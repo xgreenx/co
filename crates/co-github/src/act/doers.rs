@@ -1,5 +1,6 @@
 //! Who does an act: `co` on an account, or a program of the company's own. Whatever a doer says, GitHub is read after it.
 
+use std::error::Error;
 use std::fs;
 use std::io;
 use std::os::fd::{AsFd as _, BorrowedFd};
@@ -11,7 +12,7 @@ use co_core::{Account, At, Clock, Doer, Repo, RunError};
 use co_sys::FileLock;
 use jiff::Timestamp;
 
-use crate::act::program::Programs;
+use crate::act::program::{Programs, Runnable as _};
 use crate::act::pull_request::OnPull;
 use crate::act::release::OnRelease;
 use crate::act::workflow::OnRun;
@@ -25,8 +26,11 @@ const LATE: Duration = Duration::from_secs(600);
 
 /// Signs the company's App in.
 pub trait AppSignIn {
-    /// A token of the App for `repo` alone, or why there is none.
-    fn token(&self, repo: &Repo) -> Result<String, String>;
+    /// Why there is no token.
+    type Error: Error + Send + Sync + 'static;
+
+    /// A token of the App for `repo` alone.
+    fn token(&self, repo: &Repo) -> Result<String, Self::Error>;
 }
 
 /// The doers of the company's acts.
@@ -87,7 +91,7 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
             Doer::Account(Account::Owner) => None,
             Doer::Account(Account::App) => match self.app.token(act.repo()) {
                 Ok(token) => Some(token),
-                Err(why) => return Ended::Refused(ActError::SignIn(why).to_string()),
+                Err(why) => return Ended::Refused(ActError::SignIn(Box::new(why)).to_string()),
             },
         };
         let sign = Sign {
@@ -101,10 +105,10 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
         }
         match on.send(self.github, self.again, sign) {
             Ok(link) => Ended::Took { link },
-            Err(GitHubError::Failed { stderr, .. }) => {
-                let why = self.programs.told(&stderr);
+            Err(ref e @ GitHubError::Failed { ref stderr, .. }) => {
+                let why = self.programs.told(stderr);
                 // An answer of 400 to 499 is GitHub's no; after any other failure the call may have arrived.
-                match stderr.contains("(HTTP 4") {
+                match e.refused(|status| (400..500).contains(&status)) {
                     true => Ended::Refused(format!("GitHub refused it: {why}")),
                     false => Ended::Open(why),
                 }
@@ -161,11 +165,13 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
         let by = match doer {
             Doer::Account(Account::Owner) => Some(OWNER_LOGIN.to_owned()),
             Doer::Account(Account::App) => {
-                self.app.token(act.repo()).map_err(ActError::SignIn)?;
+                self.app
+                    .token(act.repo())
+                    .map_err(|why| ActError::SignIn(Box::new(why)))?;
                 Some(APP_LOGIN.to_owned())
             }
             Doer::Program { file, login } => {
-                self.programs.ready(file)?;
+                file.ready(&self.programs.folder)?;
                 login.clone()
             }
         };

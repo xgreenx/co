@@ -78,8 +78,8 @@ impl Desk {
     fn turn(&self, now: &str) -> Passed {
         self.at(now);
         self.duties.turn(&mut DueRows {
-            staff: Arc::new(KeptStaff::of(Arc::clone(&self.store))),
-            store: Arc::clone(&self.store),
+            staff: Arc::new(KeptStaff::of(Arc::clone(self.store.reading()))),
+            store: Arc::clone(self.store.reading()),
         })
     }
 
@@ -89,7 +89,7 @@ impl Desk {
             panic!("the turn did not run")
         };
         ids.into_iter()
-            .map(|id| self.logged(id))
+            .map(|id| self.room.logged(id))
             .map(|sent| {
                 let (_, rows) = sent.text.split_once('\n').expect("a first line");
                 (sent.to.join(" "), rows.to_owned())
@@ -114,7 +114,7 @@ fn a_due_row_is_told_to_its_owner_and_the_task_s_lead_as_its_day_starts() {
     let Passed::Told(ids) = desk.turn(NEXT) else {
         panic!("the turn did not run")
     };
-    let sent: Vec<_> = ids.into_iter().map(|id| desk.logged(id)).collect();
+    let sent: Vec<_> = ids.into_iter().map(|id| desk.room.logged(id)).collect();
     let text = "Rows of each task's plan.md that fall due:\n\
                 - T-0001, due 2026-12-18, dry-developer, open: A. Check the alert, due 2026-12-18\n";
     let shape: Vec<_> = sent
@@ -241,8 +241,8 @@ fn a_pass_whose_message_fails_tells_the_rest_at_the_next_once() {
 fn the_next_pass_is_at_the_start_of_the_next_utc_day() {
     let desk = Desk::planned(&[]);
     let duty = DueRows {
-        staff: Arc::new(KeptStaff::of(Arc::clone(&desk.store))),
-        store: Arc::clone(&desk.store),
+        staff: Arc::new(KeptStaff::of(Arc::clone(desk.store.reading()))),
+        store: Arc::clone(desk.store.reading()),
     };
     let every = |now: &str| duty.every(now.parse().unwrap());
     assert_eq!(every("2026-12-18T21:30:00Z"), Duration::from_secs(9_000));

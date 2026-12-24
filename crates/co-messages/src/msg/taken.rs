@@ -6,6 +6,7 @@ use std::fmt;
 use co_core::company::{OWNER, OWNER_WORD};
 use co_core::daemon::Route;
 use co_core::{At, QuestionId, Refusal};
+use co_store::called::called;
 use serde::{Deserialize, Serialize};
 
 use crate::answer::{Answer, Asking};
@@ -98,7 +99,7 @@ impl fmt::Display for ByMember<'_> {
         }
         let members: Vec<String> = members
             .into_iter()
-            .map(|(member, ids)| format!("{member} {}", ids.join(", ")))
+            .map(|(member, ids)| format!("{} {}", called(member), ids.join(", ")))
             .collect();
         f.write_str(&members.join("; "))
     }

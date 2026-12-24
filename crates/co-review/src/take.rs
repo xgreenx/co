@@ -1,9 +1,11 @@
 //! Why `co take` gives or refuses a task's open plan row to a standing member, as the row offers of `co plan` and
 //! `co unassign` read it too, so nobody is offered a row a take refuses.
 
-use co_core::{CODE_OWNER, Plan, Refusal, Row, StaffLimits, Work};
-use co_store::roster::{CLAUDE, Member, Roster, Session};
+use co_core::{CODE_OWNER, CompanyRoles, MANAGER, REVIEWER, Refusal, StaffLimits, Work};
+use co_store::called::called;
+use co_store::roster::{CLAUDE, Member, Session};
 use co_store::task::Task;
+use co_store::{Plan, Row};
 
 /// A standing member taking a row.
 #[derive(Clone, Copy, Debug)]
@@ -42,7 +44,8 @@ impl Takes for Task {
         let reach = row.repos_in(&self.repos);
         if role == CODE_OWNER && reach.len() != 1 {
             return Some(Refusal::new(format!(
-                "a code owner owns one repo; row {} of {} works in {}.",
+                "a {:#} owns one repo; row {} of {} works in {}.",
+                called(CODE_OWNER),
                 row.id(),
                 self.id,
                 reach.join(", ")
@@ -65,7 +68,7 @@ impl Takes for Task {
         if let Some(refusal) = self.pause_refusal() {
             return Some(refusal);
         }
-        let role = Roster::position_of(&member.role);
+        let role = CompanyRoles::position_of(&member.role);
         if let Some(held) = self.role_of(session).filter(|held| *held != role) {
             return Some(Refusal::new(format!(
                 "{} is {held} in {}; one role per session per task.",
@@ -77,9 +80,11 @@ impl Takes for Task {
         if let Some(bound) = self.binds.get(known) {
             let author = self.names.get(bound).unwrap_or(bound);
             return Some(Refusal::new(format!(
-                "{name} reviews {author}'s PRs in {}, and a reviewer of an author records no self-review of its own: \
-                 ask the manager to assign it without --reviews first.",
-                self.id
+                "{name} reviews {author}'s PRs in {}, and a {reviewer} of an author records no self-review of its own: \
+                 ask the {manager} to assign it without --reviews first.",
+                self.id,
+                reviewer = called(REVIEWER),
+                manager = called(MANAGER)
             )));
         }
         None
@@ -94,20 +99,20 @@ impl Takes for Task {
             session,
             limits,
         } = *taker;
-        let role = Roster::position_of(&member.role);
+        let role = CompanyRoles::position_of(&member.role);
         let held = self.role_of(session);
         let known = self.member_of(session).unwrap_or(&session.id);
         let name = self.names.get(known).map_or(member.name.as_str(), String::as_str);
         if row.free_for() != Some(member.role.as_str()) {
             let why = match row.free_for() == Some(role) {
-                true => " (reviewers take no developer rows)",
-                false => "",
+                true => format!(" ({}s take no {} rows)", called(&member.role), called(role)),
+                false => String::new(),
             };
             return Some(Refusal::new(format!(
                 "row {} of {} is not free for a {}{why}: its owner cell reads '{}'.",
                 row.id(),
                 self.id,
-                member.role,
+                called(&member.role),
                 row.owner
             )));
         }
@@ -127,7 +132,8 @@ impl Takes for Task {
         }
         if role == CODE_OWNER && works.len() != 1 {
             return Some(Refusal::new(format!(
-                "a code owner owns one repo; with row {} of {}, {name} works in {}.",
+                "a {:#} owns one repo; with row {} of {}, {name} works in {}.",
+                called(CODE_OWNER),
                 row.id(),
                 self.id,
                 works.join(", ")
@@ -146,7 +152,7 @@ impl Takes for Task {
             .filter(|row| self.take_refusal(taker, row).is_none())
             .map(|row| format!("- co take {} {}: {}", self.id, row.id(), Row::cut(&row.label)))
             .collect();
-        let role = &taker.member.role;
+        let role = called(&taker.member.role);
         let then = match free.is_empty() {
             true => format!("No row of {} is free for a {role}.", self.id),
             false => format!("Free for a {role} in {}:\n{}", self.id, free.join("\n")),

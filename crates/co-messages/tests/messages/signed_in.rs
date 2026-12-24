@@ -5,17 +5,20 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use co_core::{Clock as _, EachWay, Way};
+use co_core::{Clock as _, EachWay, Refusal, Way};
+use co_fixtures::clock::Hands;
 use co_messages::door::{
-    Company, DoorError, EntryCode, Holds, Joined, Joins, Knock, Let, Made, NewProof, Pass, Passkeys, ProofKind, Proven,
-    Purpose, SignInError, SignIns, Stood, Vouched,
+    Browser, Chats, Company, DoorError, EntryCode, Errand, Holds, Joined, Joins, Knock, Let, Made, NewProof, Pass,
+    Passkeys, ProofKind, Proven, Purpose, SignInError, SignIns, Stood,
 };
-use co_shown::{Identity, SignIn, SiteName};
+use co_session::prompt::Prompted;
+use co_shown::{SignIn, SiteName};
 use jiff::SignedDuration;
 use tempfile::TempDir;
 
-use crate::door::{BOSS, DEV, Hands, Office, asking, label};
+use crate::door::{BOSS, DEV, Office, asking, label};
 use crate::passkey::{AWAY, PAGE, Phone};
+use crate::provider::vouched;
 
 pub(crate) struct Desk {
     folder: TempDir,
@@ -24,33 +27,23 @@ pub(crate) struct Desk {
     pub(crate) page: Arc<SignIns>,
 }
 
-fn account(provider: &str, number: &str) -> Identity {
-    Identity {
-        provider: provider.parse().expect("a provider's name"),
-        number: number.parse().expect("a number"),
-    }
-}
-
 fn kind(provider: &str) -> ProofKind {
     ProofKind::Account(provider.parse().expect("a provider's name"))
 }
 
 /// The owner's account, new here.
 fn mail() -> NewProof {
-    NewProof::Account(Vouched {
-        account: account("mail", "ada-1"),
-        called: Some(serde_json::from_str("\"ada@example.com\"").expect("a line")),
-    })
+    NewProof::Account(vouched("mail", "ada-1", Errand::Join))
 }
 
-fn safari() -> Knock {
+pub(crate) fn safari() -> Knock {
     Knock {
         device: "100.64.0.7".parse().expect("an address"),
         browser: label("Safari, iPhone"),
     }
 }
 
-fn page(file: PathBuf, clock: &Arc<Hands>, office: &Arc<Office>) -> Arc<SignIns> {
+fn page(file: PathBuf, clock: &Arc<Hands>, office: &Arc<Office>, chats: Arc<dyn Chats>) -> Arc<SignIns> {
     let hosts = EachWay {
         inside: PAGE.parse::<SiteName>().expect("a host"),
         internet: Some(AWAY.parse().expect("a host")),
@@ -66,7 +59,7 @@ fn page(file: PathBuf, clock: &Arc<Hands>, office: &Arc<Office>) -> Arc<SignIns>
     };
     let company = Company {
         staff: office.clone(),
-        chats: office.clone(),
+        chats,
         clock: clock.clone(),
     };
     Arc::new(SignIns::open(file, asks, passkeys, company))
@@ -75,10 +68,10 @@ fn page(file: PathBuf, clock: &Arc<Hands>, office: &Arc<Office>) -> Arc<SignIns>
 impl Desk {
     fn new() -> Desk {
         let folder = tempfile::tempdir().expect("a folder");
-        let clock = Arc::new(Hands(Mutex::new("2026-12-18T12:00:00Z".parse().expect("a moment"))));
+        let clock = Arc::new(Hands::at("2026-12-18T12:00:00Z".parse().expect("a moment")));
         let office = Arc::new(Office::default());
         Desk {
-            page: page(folder.path().join(SignIns::FILE), &clock, &office),
+            page: page(folder.path().join(SignIns::FILE), &clock, &office, office.clone()),
             folder,
             clock,
             office,
@@ -104,12 +97,21 @@ impl Desk {
     }
 
     /// The daemon started anew on the same file.
-    fn restart(&mut self) {
-        self.page = page(self.file(), &self.clock, &self.office);
+    pub(crate) fn restart(&mut self) {
+        self.page = page(self.file(), &self.clock, &self.office, self.office.clone());
+    }
+
+    /// Does `during` while the file can't be written: its folder is away.
+    pub(crate) fn unwritable<T>(&self, during: impl FnOnce(&SignIns) -> T) -> T {
+        let away = self.folder.path().with_extension("away");
+        fs::rename(self.folder.path(), &away).expect("the folder goes");
+        let did = during(&self.page);
+        fs::rename(&away, self.folder.path()).expect("the folder comes back");
+        did
     }
 
     pub(crate) fn wind(&self, by: SignedDuration) {
-        *self.clock.0.lock().expect("the clock") += by;
+        self.clock.pass(by);
     }
 
     /// The owner types `code` to the manager now.
@@ -138,7 +140,7 @@ impl Desk {
     }
 
     fn mail(&self) -> Proven {
-        Proven::Account(account("mail", "ada-1"))
+        Proven::Account(vouched("mail", "ada-1", Errand::SignIn))
     }
 
     fn passkey(&self) -> Proven {
@@ -233,7 +235,7 @@ fn a_new_browser_shows_two_kinds_and_a_known_one_shows_one() {
 fn a_proof_on_no_list_gets_no_further() {
     let (desk, _) = Desk::with_two();
     for (provider, number) in [("mail", "eve-1"), ("chat", "ada-1")] {
-        let brought = Proven::Account(account(provider, number));
+        let brought = Proven::Account(vouched(provider, number, Errand::SignIn));
         let refused = desk.page.sign_in(Way::Inside, safari(), &Holds::default(), brought);
         assert!(matches!(refused, Err(SignInError::Unlisted)), "{refused:?}");
     }
@@ -378,7 +380,7 @@ fn an_ended_browser_and_one_whose_proof_is_off_the_list_are_known_no_more() {
         .expect("an answer")
         .expect("it is in");
     assert!(desk.page.holds(&browser).expect("an answer"));
-    desk.page.end(&browser).expect("ended");
+    desk.page.end(&browser).expect("ended").kept.expect("written");
     assert!(!desk.page.holds(&browser).expect("an answer"));
     let Stood::OneMore { halfway, .. } = desk.shows(&knows(&first.known), desk.passkey()) else {
         panic!("it is known no more");
@@ -390,7 +392,8 @@ fn an_ended_browser_and_one_whose_proof_is_off_the_list_are_known_no_more() {
     let Stood::In { passes, .. } = desk.shows(&holds, desk.mail()) else {
         panic!("two kinds are enough");
     };
-    assert_eq!(desk.page.take_off(&asking(BOSS), 1).expect("off").kind, kind("mail"));
+    let off = desk.page.take_off(&asking(BOSS), 1).expect("off");
+    assert_eq!(off.what.kind, kind("mail"));
     assert!(!desk.looks(&passes.look, true));
     let gone = desk.page.sign_in(Way::Inside, safari(), &Holds::default(), desk.mail());
     assert!(matches!(gone, Err(SignInError::Unlisted)), "{gone:?}");
@@ -399,16 +402,18 @@ fn an_ended_browser_and_one_whose_proof_is_off_the_list_are_known_no_more() {
     assert!(list.browsers.is_empty());
 }
 
-/// Breaks, each in turn: keep the closing in memory alone, and a restart opens the page; or open it on a code typed
-/// before the closing.
+/// Breaks, each in turn: keep the closing in memory alone, and a restart opens the page; open it on a code typed before
+/// the closing; or keep the first code at a second closing.
 #[test]
 fn a_closed_page_stays_closed_until_the_owner_types_its_code() {
     let (mut desk, first) = Desk::with_two();
-    let closed = desk.page.close().expect("closed");
-    assert_eq!(desk.page.close().expect("closed"), closed);
+    let earlier = desk.page.close().expect("closed").what;
+    let closed = desk.page.close().expect("closed").what;
+    assert_ne!(closed.code, earlier.code);
     assert!(!desk.looks(&first.look, true));
     desk.restart();
     assert_eq!(desk.page.closed().expect("an answer").as_ref(), Some(&closed));
+    desk.types(&earlier.code);
     let untyped = desk.page.reopen(&asking(BOSS));
     assert!(
         matches!(untyped, Err(SignInError::Door(DoorError::Untyped(_)))),
@@ -419,6 +424,85 @@ fn a_closed_page_stays_closed_until_the_owner_types_its_code() {
     assert_eq!(desk.page.closed().expect("an answer"), None);
     let again = desk.page.reopen(&asking(BOSS));
     assert!(matches!(again, Err(SignInError::NotClosed)), "{again:?}");
+}
+
+/// Chats in which a manager closes the page while a code is looked up.
+struct ClosesMeanwhile {
+    office: Arc<Office>,
+    page: Mutex<Option<Arc<SignIns>>>,
+}
+
+impl Chats for ClosesMeanwhile {
+    fn typed(&self, member: &str) -> Result<Vec<Prompted>, Refusal> {
+        if let Some(page) = self.page.lock().expect("the page").take() {
+            page.close().expect("closed").kept.expect("written");
+        }
+        self.office.typed(member)
+    }
+}
+
+/// Break: compare no closing before the page opens.
+#[test]
+fn a_page_closed_again_while_its_code_is_looked_up_stays_closed() {
+    let (mut desk, _) = Desk::with_two();
+    let first = desk.page.close().expect("closed").what;
+    desk.types(&first.code);
+    let chats = Arc::new(ClosesMeanwhile {
+        office: desk.office.clone(),
+        page: Mutex::default(),
+    });
+    desk.page = page(desk.file(), &desk.clock, &desk.office, chats.clone());
+    *chats.page.lock().expect("the page") = Some(desk.page.clone());
+
+    let opened = desk.page.reopen(&asking(BOSS));
+    assert!(matches!(opened, Err(SignInError::ClosedAgain)), "{opened:?}");
+    let last = desk.page.closed().expect("an answer").expect("it is closed");
+    assert_ne!(last.code, first.code);
+}
+
+/// Breaks, each in turn: write what ends before it holds; or never try again what was not written.
+#[test]
+fn what_ends_holds_at_once_and_is_written_once_the_file_can_be() {
+    type End = fn(&SignIns, &Browser) -> Result<(), SignInError>;
+    let ends: [End; 4] = [
+        |page, browser| page.end(browser).expect("ended").kept,
+        |page, _| page.end_all().expect("ended").kept,
+        |page, _| page.take_off(&asking(BOSS), 1).expect("off").kept,
+        |page, _| page.close().expect("closed").kept,
+    ];
+    for (at, end) in ends.into_iter().enumerate() {
+        let (mut desk, passes) = Desk::with_two();
+        let look = |desk: &Desk| desk.page.look(Way::Inside, &passes.look, false).expect("an answer");
+        let browser = look(&desk).expect("it is in");
+        let (kept, seen) = desk.unwritable(|page| (end(page, &browser), page.holds(&browser)));
+        assert!(matches!(kept, Err(SignInError::NotKept(_))), "{at}: {kept:?}");
+        assert!(!seen.expect("an answer"), "{at}: it holds without the file");
+
+        assert_eq!(look(&desk), None, "{at}");
+        let before = desk.page.list(&asking(BOSS)).expect("the list");
+        desk.page.tend();
+        desk.restart();
+        assert_eq!(
+            desk.page.list(&asking(BOSS)).expect("the list"),
+            before,
+            "{at}: after a restart"
+        );
+    }
+}
+
+/// Break: answer a look or a press with the error of the note.
+#[test]
+fn a_browser_looks_and_presses_though_its_last_use_can_not_be_written() {
+    let (desk, passes) = Desk::with_two();
+    for _ in 0..3 {
+        desk.wind(SignedDuration::from_hours(23));
+        let (looks, presses) = desk.unwritable(|page| {
+            let looks = page.look(Way::Inside, &passes.look, true);
+            (looks, page.press(Way::Inside, &passes.press))
+        });
+        assert!(looks.expect("an answer").is_some());
+        assert!(presses.expect("an answer").is_some());
+    }
 }
 
 /// Break: read a broken file as an empty one, and a page the owner closed is open.
@@ -444,13 +528,9 @@ fn a_broken_file_signs_nobody_in_and_no_pass_stands_in_a_whole_one() {
 #[test]
 fn a_browser_whose_code_was_typed_comes_in_no_more_once_its_proof_is_off_or_all_ended() {
     let ends: [fn(&SignIns); 3] = [
-        |page| {
-            page.take_off(&asking(BOSS), 1).expect("off");
-        },
-        |page| page.end_all().expect("ended"),
-        |page| {
-            page.close().expect("closed");
-        },
+        |page| page.take_off(&asking(BOSS), 1).expect("off").kept.expect("written"),
+        |page| page.end_all().expect("ended").kept.expect("written"),
+        |page| page.close().expect("closed").kept.expect("written"),
     ];
     for end in ends {
         let desk = Desk::new();
@@ -526,7 +606,7 @@ fn a_closed_page_answers_the_owner_s_own_network_alone() {
         refused.map(|error| error.expect("no answer").to_string())
     };
     desk.page.answers(Way::Internet).expect("it is open");
-    desk.page.close().expect("closed");
+    desk.page.close().expect("closed").kept.expect("written");
     assert_eq!(shut(&desk), [(); 4].map(|()| SignInError::Closed.to_string()));
     desk.page.answers(Way::Inside).expect("it answers there");
     assert!(matches!(
@@ -568,7 +648,11 @@ fn a_sign_in_keeps_its_earlier_proofs() {
         panic!("one browser: {:?}", list.browsers);
     };
     assert_eq!(browser.showed, [kind("mail"), ProofKind::Passkey].into());
-    desk.page.take_off(&asking(BOSS), 2).expect("off");
+    desk.page
+        .take_off(&asking(BOSS), 2)
+        .expect("off")
+        .kept
+        .expect("written");
     assert!(!desk.looks(&passes.look, true));
     assert!(
         desk.page

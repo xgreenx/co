@@ -8,6 +8,7 @@ use std::io::{self, BufRead as _, BufReader, Write as _};
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::LazyLock;
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
@@ -18,6 +19,7 @@ use co_cli::cmd::msg::ANSWER;
 use co_core::company::OWNER;
 use co_core::{Home, Pid, SessionRecord, SystemClock};
 use co_fixtures::company_session;
+use co_fixtures::staff::{held, hired};
 use co_fixtures::tasks::TaskFolder;
 use co_fixtures::transcript::StopMark;
 use co_messages::members::KeptStaff;
@@ -48,12 +50,13 @@ const ASLEEP: &str = "hearing::a_claude_asleep";
 const RUNS: &str = "co-hearing-test: runs";
 /// A line of an ordinary turn, which holds no marker.
 const TURN: &str = r#"{"type":"user","uuid":"2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e","timestamp":"2026-12-17T10:45:00.000Z","isSidechain":false,"message":{"content":[{"type":"text","text":"go on"}]}}"#;
-const HIRED: [&str; 2] = [
-    r#"{"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "local_mgr", "name": "manager", "role": "manager"}"#,
-    r#"{"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "local_dev", "name": "dev-1", "role": "developer"}"#,
-];
-const HOLD: &str =
-    r#"{"v": 1, "kind": "held", "at": "2026-12-17T10:40:01.482113+00:00", "entry": "u-1", "words": "stop all"}"#;
+static HIRED: LazyLock<[String; 2]> = LazyLock::new(|| {
+    [
+        hired("2026-12-17T10:33:00+00:00", MANAGER, "manager", "manager"),
+        hired("2026-12-17T10:33:00+00:00", DEV, "dev-1", "developer"),
+    ]
+});
+static HOLD: LazyLock<String> = LazyLock::new(|| held("2026-12-17T10:40:01.482113+00:00", "u-1", "stop all"));
 
 /// A company of a manager and a developer in a home of its own, and the hearing over it.
 struct Company {
@@ -64,7 +67,7 @@ impl Company {
     fn new() -> Company {
         let home = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
         let company = Company { home };
-        company.roster(&HIRED);
+        company.roster(&[&HIRED[0], &HIRED[1]]);
         company
     }
 
@@ -111,7 +114,7 @@ impl Company {
         let store = Arc::new(Store::folder(self.path("tasks")));
         StoreHearing::of(
             &Home::at(self.home.path()),
-            Arc::new(KeptStaff::of(store)),
+            Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
             Arc::new(SystemClock),
         )
     }
@@ -121,8 +124,8 @@ impl Company {
         let store = Arc::new(Store::folder(self.path("tasks")));
         StoreStaffed::of(
             &Home::at(self.home.path()),
-            Arc::new(KeptStaff::of(Arc::clone(&store))),
-            store,
+            Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
+            Arc::clone(store.reading()),
         )
     }
 
@@ -264,7 +267,7 @@ impl Held {
 #[test]
 fn under_a_hold_only_the_owner_the_managers_and_the_watchers_word_of_it_are_heard() {
     let company = Company::new();
-    company.roster(&[HIRED[0], HIRED[1], HOLD]);
+    company.roster(&[&HIRED[0], &HIRED[1], &HOLD]);
     let hearing = company.hearing();
     assert!(hearing.look().heard(&Company::sent("W-0001", "is the oven off?")));
     assert!(hearing.look().heard(&Company::sent(MANAGER, "merge it")));
@@ -280,7 +283,7 @@ fn a_hold_appended_since_the_last_look_is_heard_at_once() {
     let company = Company::new();
     let hearing = company.hearing();
     assert!(hearing.look().heard(&Company::sent(DEV, "a review, please")));
-    company.roster(&[HIRED[0], HIRED[1], HOLD]);
+    company.roster(&[&HIRED[0], &HIRED[1], &HOLD]);
     assert!(!hearing.look().heard(&Company::sent(DEV, "a review, please")));
 }
 
@@ -454,6 +457,27 @@ fn a_store_that_does_not_read_hears_nothing_and_keeps_the_member() {
     assert!(line.ends_with(&format!(" does not read; wait for {OWNER}")), "{line}");
 }
 
+/// With no session records read, nobody can tell whether a stop stands or a wake runs, so the member is kept from its
+/// mail, `msg.held` is refused, and the safeguard stops duty reads no transcript. Break: take the records for none.
+#[test]
+fn session_records_that_do_not_read_keep_the_member_and_are_told() {
+    let company = Company::new();
+    company.conversation(&format!("{TURN}\n"));
+    let records = company.path(".claude/sessions");
+    fs::remove_dir_all(&records).unwrap();
+    Company::write(&records, "");
+    let hearing = company.hearing();
+    assert!(hearing.look().stopped(&company_session(DEV)));
+    assert!(hearing.look().in_wake(&company_session(DEV)));
+    let line = hearing.stop_line(&company_session(DEV)).unwrap_or_default();
+    assert!(
+        line.starts_with("cannot tell whether a stop of yours stands: the session records in "),
+        "{line}"
+    );
+    assert!(Present::live(&hearing, &BTreeSet::from([DEV.to_owned()])).is_err());
+    assert!(company.staffed().transcripts().is_empty());
+}
+
 /// What `msg.held` reaches the members by: a member a live claude runs for is live, one whose record names no running
 /// process is not, and the ringer's state names the members a wake runs for.
 #[test]
@@ -533,8 +557,8 @@ fn a_member_s_open_rows_name_their_task_s_team_lead() {
     let store = Arc::clone(folder.shared());
     let staffed = StoreStaffed::of(
         &Home::at(folder.suite().root()),
-        Arc::new(KeptStaff::of(Arc::clone(&store))),
-        store,
+        Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
+        Arc::clone(store.reading()),
     );
     let row = |id: &str| Row {
         task: task.id.clone(),

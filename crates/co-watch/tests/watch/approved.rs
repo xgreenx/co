@@ -6,7 +6,7 @@ use std::sync::Arc;
 use co_core::company::{APP_LOGIN, OWNER};
 use co_core::{Body, Build, Config, Decision, Group, MergesWithoutOwner, PrLinked, PrState, Verdict};
 use co_fixtures::github::{ALL_METHODS, FakeGitHub};
-use co_fixtures::tasks::{HEAD, URL, blocker, resolved, session, verdict_of};
+use co_fixtures::tasks::{HEAD, URL, blocker, commit_id, pull, resolved, session, subject, verdict_of};
 use co_github::{Head, Known, Login, MergeState, MergeStatus};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::{PrHold, Record, Wake};
@@ -29,7 +29,7 @@ const OWNERS: &str = "https://github.com/acme/site/pull/7";
 /// A PR the App opened, open at [`HEAD`].
 fn open() -> Head {
     Head {
-        sha: HEAD.into(),
+        sha: commit_id(HEAD),
         additions: 10,
         deletions: 2,
         files: 3,
@@ -117,7 +117,7 @@ impl Merges {
     fn told(&self, now: &str) -> Vec<(String, String)> {
         self.desk.at(now);
         let passed = self.desk.duties.turn(&mut Approved {
-            staff: Arc::new(KeptStaff::of(Arc::clone(&self.desk.store))),
+            staff: Arc::new(KeptStaff::of(Arc::clone(self.desk.store.reading()))),
             room: Arc::clone(&self.desk.room),
             config: Config::load(&Build::compiled()).unwrap(),
             github: Arc::clone(&self.github),
@@ -127,7 +127,7 @@ impl Merges {
             panic!("the turn did not run")
         };
         ids.into_iter()
-            .map(|id| self.desk.logged(id))
+            .map(|id| self.desk.room.logged(id))
             .map(|sent| {
                 assert_eq!((sent.notice, sent.wake), (true, Some(Wake::Ride)));
                 let (_, lines) = sent.text.split_once('\n').expect("a first line");
@@ -166,14 +166,14 @@ fn a_pr_the_owner_merges_is_told_to_the_managers() {
     merges.write(
         "developer",
         PrLinked {
-            url: OWNERS.into(),
+            url: pull(OWNERS),
             author: String::new(),
         },
     );
     merges.write(
         "team-lead",
         Verdict {
-            subject: OWNERS.into(),
+            subject: subject(OWNERS),
             ..verdict_of("team-lead", Decision::Approve)
         },
     );
@@ -307,7 +307,7 @@ fn a_pr_with_a_standing_changes_is_not_told() {
 #[test]
 fn a_pr_pushed_since_its_approve_is_not_told() {
     let mut merges = Merges::approved();
-    merges.head().sha = "b".repeat(40);
+    merges.head().sha = commit_id(&"b".repeat(40));
     assert_eq!(merges.told(DUE), vec![]);
 }
 
@@ -337,12 +337,12 @@ fn a_pr_its_author_stands_for_waits_for_its_merge_line() {
     let url = "https://github.com/acme-labs/plugins/pull/3";
     let mut merges = Merges::new();
     let linked = PrLinked {
-        url: url.into(),
+        url: pull(url),
         author: String::new(),
     };
     merges.write("developer", linked);
     let approve = Verdict {
-        subject: url.into(),
+        subject: subject(url),
         required: groups(&["developer", "team-lead"]),
         ..verdict_of("developer", Decision::Approve)
     };

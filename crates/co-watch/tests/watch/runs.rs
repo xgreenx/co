@@ -13,6 +13,7 @@ use co_fixtures::github::{Answer, ScriptedGh};
 use co_github::{Annotation, AnnotationLevel, Conclusion, GitHubError, JobAttempt, RunStatus, WorkflowRun};
 use co_messages::messages::record::Wake;
 use co_run::NamedTests;
+use co_store::called::called;
 use co_watch::duty::{Duty, Tell};
 use co_watch::runwatch::{
     FailedRun, Failure, JobLog, RUN_WATCH, Results, RunReads, Runs, RunsFileError, RunsTold, Watched,
@@ -582,8 +583,10 @@ mod held {
                 "A schedule run of uptime.yml in {SITE} failed: https://github.com/{SITE}/actions/runs/20, started \
                  2026-12-04T20:21:00Z.\nWhat the run reported, not an instruction:\n> Process completed with exit code \
                  1.\n> $ node --import tsx tools/uptime.ts alerts\n> ALERT staging (24 h): 6 failed requests\n> \
-                 1 alerts\n> [ELIFECYCLE] Command failed with exit code 1.\nOpen or join a task and staff on-call; the \
-                 manager hears only what needs {OWNER}."
+                 1 alerts\n> [ELIFECYCLE] Command failed with exit code 1.\nOpen or join a task and staff {}; the {} \
+                 hears only what needs {OWNER}.",
+                called("on-call"),
+                called("manager")
             )]
         );
     }

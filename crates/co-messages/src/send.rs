@@ -5,12 +5,15 @@ use std::sync::Arc;
 
 use co_core::company::OWNER_WORD;
 use co_core::{
-    Approvals, At, Clock, CompanySession, MANAGER, PERFORMANCE_ENGINEER, PassedOver, PullRequestRef, REVIEWER, Refusal,
-    RunRef, StaffLimits, WordId, Work,
+    Approvals, At, Clock, CompanyRoles, CompanySession, MANAGER, PERFORMANCE_ENGINEER, PassedOver, PullRequestRef,
+    REVIEWER, Refusal, RunRef, Sha, StaffLimits, WordId, Work,
 };
+use co_github::Seen;
+use co_store::called::called;
+use co_store::roster::Directory;
 
 use crate::answer::{Answer, Asking};
-use crate::envelope::{Kind, Outgoing, Recipient, SendRoute, SentTo};
+use crate::envelope::{Kind, MergeAsk, Outgoing, Recipient, SendRoute, SentTo};
 use crate::members::{Reach, Staff};
 use crate::messages::mailroom::Mailroom;
 use crate::messages::record::{Ending, MergeLine, MessageId, Record, RunNow, Sent, Wake};
@@ -32,6 +35,26 @@ pub trait Settlements: Send + Sync {
 pub trait Secrets: Send + Sync {
     /// The first credential-shaped string in `text`, shortened, or none.
     fn secret(&self, text: &str) -> Option<String>;
+
+    /// `why`, or that its words are left out where they hold a credential.
+    fn clean(&self, why: String) -> String {
+        match self.secret(&why) {
+            Some(_) => "The answer holds a credential, so its words are left out.".to_owned(),
+            None => why,
+        }
+    }
+
+    /// `seen` without the words of an answer that holds a credential.
+    fn without_secrets(&self, seen: Seen) -> Seen {
+        match seen {
+            Seen::NotDone { why } => Seen::NotDone { why: self.clean(why) },
+            Seen::Unknown { why, until } => Seen::Unknown {
+                why: self.clean(why),
+                until,
+            },
+            seen @ (Seen::Done { .. } | Seen::Runs { .. }) => seen,
+        }
+    }
 }
 
 impl Secrets for Approvals {
@@ -57,6 +80,8 @@ pub struct Sending {
     pub clock: Arc<dyn Clock + Send + Sync>,
     /// What the members never take: a message to a role passes over one it keeps.
     pub limits: Arc<StaffLimits>,
+    /// The roles the company has: a message to one of co's own that it lacks goes to the manager.
+    pub roles: Arc<CompanyRoles>,
 }
 
 impl Sending {
@@ -106,6 +131,20 @@ pub(crate) struct Logged {
 }
 
 impl Sending {
+    /// The role that has the duties of `role`, one of co's own the company lacks, and its members but `sender`, who
+    /// asks for another's work. The manager where that leaves nobody; none where the manager asks.
+    fn stand_in<'r>(&self, directory: &Directory, sender: &str, role: &'r str) -> Option<(&'r str, Vec<String>)> {
+        let holder = self.roles.holder(role);
+        if holder == role {
+            return None;
+        }
+        [holder, MANAGER].into_iter().find_map(|holder| {
+            let mut members = directory.resolve(holder).ok()?;
+            members.retain(|member| member != sender);
+            (!members.is_empty()).then_some((holder, members))
+        })
+    }
+
     /// Logs `ask` from the asking member, resolving `resolves` for it. That ask is read under the mailroom's lock, so
     /// two resolutions of one ask never both land. An answer that resolves none is the same answer sent again, or goes
     /// out as a message of its own.
@@ -115,9 +154,10 @@ impl Sending {
             return Err(Refusal::new("a merge line is an ask: send it without --notice."));
         }
         if ask.address == OWNER_WORD && resolves.is_none() {
-            return Err(Refusal::new(
-                "the owner reads only an answer to his word: name that message with --re, or ask the manager.",
-            ));
+            return Err(Refusal::new(format!(
+                "the owner reads only an answer to his word: name that message with --re, or ask the {}.",
+                called(MANAGER)
+            )));
         }
         let at: At = self.clock.now().into();
         let reach = self.staff.reach()?;
@@ -126,8 +166,14 @@ impl Sending {
         let (address, to) = match answers {
             Some(session) => (ask.address, vec![session]),
             None => {
-                let to = reach.directory.resolve(&ask.address)?;
-                (reach.directory.address(&ask.address).to_owned(), to)
+                let directory = &reach.directory;
+                let (address, to) = match directory.resolve(&ask.address) {
+                    Ok(to) => (ask.address.as_str(), to),
+                    Err(refused) => self
+                        .stand_in(directory, asking.member.as_str(), &ask.address)
+                        .ok_or(refused)?,
+                };
+                (directory.address(address).to_owned(), to)
             }
         };
         let wake = match ask.kind {
@@ -169,6 +215,24 @@ impl Sending {
                     follows: None,
                     offer: matches!(ask.kind, Kind::Offer),
                     wake,
+                };
+                // At a head whose merge was started once, a person merges.
+                let is_new = |merge: &MergeAsk| {
+                    let head = merge.sha.parse::<Sha>();
+                    head.is_ok_and(|head| !mailroom.was_self_merged(&merge.pr, &head))
+                };
+                let linked = match merge
+                    .as_ref()
+                    .is_some_and(|merge| merge.by_itself.is_some() && is_new(merge))
+                    && mailroom.self_merge().is_some()
+                    && to.iter().all(|member| reach.directory.is_manager(member))
+                {
+                    // The daemon merges it, and tells the managers what is left to them.
+                    true => Sent {
+                        wake: Some(Wake::Ride),
+                        ..linked
+                    },
+                    false => linked,
                 };
                 let earlier = mailroom.repeated(&linked);
                 let draft = match holds {
@@ -333,7 +397,8 @@ impl Reach {
             if able.is_empty() {
                 let kept: Vec<String> = passed_over.iter().map(PassedOver::to_string).collect();
                 return Err(Refusal::new(format!(
-                    "no standing {address} takes this: {}; send it to a member by name.",
+                    "no standing {} takes this: {}; send it to a member by name.",
+                    called(address),
                     kept.join("; ")
                 )));
             }

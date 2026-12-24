@@ -17,6 +17,7 @@ use co_messages::question::{
     AnswerRoute, Answered, Answering, AskRoute, Asking, Placed, RaisedRoute, Reply, Waits as _, Whom,
 };
 use co_messages::queue::{Resolve, ResolveRoute};
+use co_store::called::called;
 use co_store::raised::{RaisedId, Stands, TaskQuestions};
 use co_store::store::CURRENT;
 use co_store::task::Tasks as _;
@@ -48,7 +49,7 @@ impl Kitchen {
         let task = folder.staffed().id;
         let desk = Desk::new();
         let mut sending = desk.sending.clone();
-        sending.staff = Arc::new(KeptStaff::of(folder.shared().clone()));
+        sending.staff = Arc::new(KeptStaff::of(Arc::clone(folder.shared().reading())));
         Kitchen {
             questioning: questioning(sending, &folder, Arc::<Book>::default()),
             task: task.parse().expect("a task"),
@@ -109,7 +110,7 @@ impl Kitchen {
             .desk
             .room
             .read(|mailroom| mailroom.inbox(member).unread().map(|sent| sent.id).collect());
-        unread.into_iter().map(|id| self.desk.logged(id)).collect()
+        unread.into_iter().map(|id| self.desk.room.logged(id)).collect()
     }
 
     /// The asks in `member`'s queue.
@@ -128,7 +129,7 @@ pub(crate) fn answer(words: &str) -> Reply {
     }
 }
 
-fn up(advice: &str) -> Reply {
+pub(crate) fn up(advice: &str) -> Reply {
     Reply::Up {
         advice: advice.to_owned(),
         details: Box::default(),
@@ -237,7 +238,10 @@ fn a_question_passed_on_leaves_its_holder_and_carries_the_advice_to_the_manager(
         "{unread:?}"
     );
     let refused = kitchen.act(LEAD, id, answer("no")).expect_err("it is the manager's");
-    assert!(refused.contains("is with the manager"), "{refused}");
+    assert!(
+        refused.contains(&format!("is with the {}", called("manager"))),
+        "{refused}"
+    );
     kitchen.act(MANAGER, id, answer("yes")).expect("an answer");
     assert_eq!(kitchen.queued(MANAGER), []);
     assert_eq!(kitchen.unread(DEVELOPER).len(), 1);

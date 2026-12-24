@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use co_core::ShortSha as _;
 use co_github::GitObjects;
 
-use super::{BRANCH, CURRENT, HEADS, Store, StoreError};
+use super::{BRANCH, CURRENT, HEADS, ReadStore, StoreError};
 use crate::task::{Task, TaskFile, Tasks};
 
 /// git reads the commit's own objects: a replacement anyone can set in the clone would read as another file.
@@ -16,7 +16,7 @@ const OWN: &str = "--no-replace-objects";
 /// main checkout by the branch's full name, so no file in the store's own folder has a say; a plain folder, which
 /// commits nothing, as its files are.
 pub struct Snapshot<'s> {
-    store: &'s Store,
+    store: &'s ReadStore,
     record: Record,
 }
 
@@ -38,7 +38,7 @@ struct Commit {
     read: RefCell<BTreeMap<String, Vec<u8>>>,
 }
 
-impl Store {
+impl ReadStore {
     /// What is committed, for a decision that rests on it: the branch's last commit as it is now. Under the store
     /// lock, inside a write, that is the last write's commit.
     pub fn snapshot(&self) -> Result<Snapshot<'_>, StoreError> {
@@ -55,7 +55,7 @@ impl Store {
 
 impl Commit {
     /// The branch's last commit and the files it holds.
-    fn of(store: &Store) -> Result<Commit, StoreError> {
+    fn of(store: &ReadStore) -> Result<Commit, StoreError> {
         let main = store.checkout();
         let git = store.git_in(&main);
         let sha = git
@@ -83,7 +83,7 @@ impl Commit {
     }
 
     /// Reads `paths` from the commit in one git.
-    fn fetch(&self, store: &Store, place: &str, paths: &[&str]) -> Result<(), StoreError> {
+    fn fetch(&self, store: &ReadStore, place: &str, paths: &[&str]) -> Result<(), StoreError> {
         let wanted: Vec<(&str, &str)> = paths
             .iter()
             .filter_map(|path| Some((*path, self.blobs.get(*path)?.as_str())))
@@ -221,11 +221,11 @@ impl Tasks for Snapshot<'_> {
         }
     }
 
-    fn listed(&self, path: &str) -> bool {
+    fn listed(&self, path: &str) -> Result<bool, StoreError> {
         match &self.record {
             Record::Folder => self.store.listed(path),
-            Record::Empty => false,
-            Record::Commit(commit) => commit.blobs.contains_key(path),
+            Record::Empty => Ok(false),
+            Record::Commit(commit) => Ok(commit.blobs.contains_key(path)),
         }
     }
 }

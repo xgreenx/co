@@ -14,7 +14,7 @@ use std::fmt;
 use clap::{ArgGroup, Args, Subcommand};
 use co_core::company::OWNER;
 use co_core::daemon::{Daemon, ask};
-use co_core::{DecisionId, NoteId, OneLine as _, Plan, Refusal, TaskId, WordId};
+use co_core::{DecisionId, NoteId, OneLine as _, Refusal, TaskId, WordId};
 use co_github::Carry;
 use co_ledger::decisions::{self, Decision, Draft, Ledger, Level, Said, Settles as _, Spoken};
 use co_ledger::notes::{self, Move, Moving, Notes, Source, State};
@@ -23,6 +23,8 @@ use co_messages::envelope::{Kind, Outgoing, SendRoute};
 use co_messages::word::ShowRoute;
 use co_review::company::Company;
 use co_review::holds::Untold;
+use co_store::Plan;
+use co_store::log::LogRow as _;
 use co_store::store::Write;
 use co_store::task::{TaskFile, Tasks as _};
 
@@ -34,7 +36,7 @@ pub use sort::DecisionSort;
 
 use show::Whole;
 
-use super::{LedgerError, Office, RECORDS};
+use super::{Office, Pen, RECORDS};
 use crate::cmd::msg::{ANSWER, BodyFile};
 
 /// `co decision`'s subcommands.
@@ -202,7 +204,7 @@ impl DecisionAdd {
     /// that rests on the decision it replaces back to its reader; the others nearest to it are named. A line of the
     /// notes log that does not read is logged and keeps no decision out. While an answer is missing it records nothing
     /// and asks.
-    pub fn run(self, office: &Office<'_>, daemon: &dyn Daemon) -> Result<Added, LedgerError> {
+    pub fn run(self, office: &Pen<'_>, daemon: &dyn Daemon) -> Result<Added, Refusal> {
         let given = self.given(daemon)?;
         self.settles.as_str().decided()?;
         let reach = self.reach.reach(self.task.as_ref())?;
@@ -225,13 +227,13 @@ impl DecisionAdd {
                 word: given.word.clone(),
             };
             let checked = draft.checked(&office.config.approvals, &*write)?;
-            let ledger = write.read_log(decisions::LOG.folder)?.parse::<Ledger>()?;
+            let ledger = Ledger::of(write)?;
             if !answered {
                 return Ok(Added::Asked(self.asks(&given.words, &ledger, office)?));
             }
             let (decision, line) = ledger.add(checked, office.now)?;
-            write.add_lines(decisions::LOG.folder, &[line], "decision")?;
-            let (notes, unread) = Notes::readable(&write.read_log(notes::LOG.folder)?);
+            write.add_rows(&[line], "decision")?;
+            let (notes, unread) = Notes::readable(&notes::Line::log_text(write)?);
             for error in unread {
                 tracing::warn!(%error, "co decision add: a line of the notes log does not read");
             }
@@ -254,7 +256,7 @@ impl DecisionAdd {
                         rechecked.push(id);
                     }
                 }
-                write.add_lines(notes::LOG.folder, &lines, "notes a decision touches")?;
+                write.add_rows(&lines, "notes a decision touches")?;
             }
             let near = notes
                 .near(&format!("{} {}", decision.settles, decision.words))
@@ -280,12 +282,12 @@ impl DecisionAdd {
 impl DecisionFix {
     /// Records the corrected time under the store lock, the caller checked as the manager first; prints the
     /// decision's line as every read now prints it.
-    pub fn run(self, office: &Office<'_>) -> Result<String, LedgerError> {
+    pub fn run(self, office: &Pen<'_>) -> Result<String, Refusal> {
         office.store.write(|write| {
             office.managers("the decision ledger belongs")?;
-            let ledger = write.read_log(decisions::LOG.folder)?.parse::<Ledger>()?;
+            let ledger = Ledger::of(write)?;
             let (decision, line) = ledger.correct(self.id, self.said, office.now)?;
-            write.add_lines(decisions::LOG.folder, &[line], "decision fixed")?;
+            write.add_rows(&[line], "decision fixed")?;
             office.print_pages(write, [&decision])?;
             Ok(format!("{}\n", decision.line()))
         })
@@ -294,10 +296,10 @@ impl DecisionFix {
 
 impl DecisionEnd {
     /// Ends the decision under the store lock, the caller checked as the manager first; prints that it is over.
-    pub fn run(self, office: &Office<'_>) -> Result<String, LedgerError> {
+    pub fn run(self, office: &Pen<'_>) -> Result<String, Refusal> {
         office.store.write(|write| {
             office.managers("the decision ledger belongs")?;
-            let ledger = write.read_log(decisions::LOG.folder)?.parse::<Ledger>()?;
+            let ledger = Ledger::of(write)?;
             let approvals = &office.config.approvals;
             let line = {
                 let by = office.caller()?;
@@ -311,24 +313,24 @@ impl DecisionEnd {
                     approvals,
                 )?
             };
-            write.add_lines(decisions::LOG.folder, &[line], "decision ended")?;
+            write.add_rows(&[line], "decision ended")?;
             office.print_pages(write, ledger.recorded(self.id))?;
             Ok(format!("{} is over: {}\n", self.id, self.why))
         })
     }
 }
 
-impl Office<'_> {
+impl Pen<'_> {
     /// Prints the page of each task that recorded one of `decisions` or that one is for, as `write` leaves the ledger.
     fn print_pages<'d>(
         &self,
         write: &mut Write<'_>,
         decisions: impl IntoIterator<Item = &'d Decision>,
-    ) -> Result<(), LedgerError> {
+    ) -> Result<(), Refusal> {
         let company = Company {
             config: self.config,
             build: self.build,
-            store: self.store,
+            store: self.office.store,
             session: self.session.clone(),
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Untold),
@@ -346,9 +348,11 @@ impl Office<'_> {
         }
         Ok(())
     }
+}
 
+impl Office<'_> {
     /// The members with an open row under `decision`, but the caller. A decision wider than a task has none.
-    fn owners_under(&self, decision: &Decision) -> Result<Vec<String>, LedgerError> {
+    fn owners_under(&self, decision: &Decision) -> Result<Vec<String>, Refusal> {
         let Some(Level::Task { task, rows }) = decision.reach.as_ref().map(|reach| reach.level()) else {
             return Ok(Vec::new());
         };

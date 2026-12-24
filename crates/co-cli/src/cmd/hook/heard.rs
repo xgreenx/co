@@ -18,7 +18,7 @@ use std::time::{Duration, SystemTime};
 use co_core::{Refusal, SessionRecords, pattern};
 use co_ledger::notes::{AnyOf, Event, On};
 use co_store::roster::Directory;
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use jiff::Timestamp;
 use regex::Regex;
 use thiserror::Error;
@@ -686,12 +686,12 @@ pub struct Transcripts {
 
 impl Transcripts {
     /// Those of the members `store` names.
-    pub(crate) fn of(company: &Company<'_>, store: &Store) -> Result<Transcripts, Refusal> {
+    pub(crate) fn of(company: &Company<'_>, store: &ReadStore) -> Result<Transcripts, Refusal> {
         let home = company.records_home()?;
         let directory = Directory::load(store).map_err(|e| Refusal::new(format!("the members: {e}")))?;
         Ok(Transcripts {
             projects: home.claude_projects(),
-            members: directory.conversations(&SessionRecords(home.claude_sessions())),
+            members: directory.conversations(&SessionRecords(home.claude_sessions()))?,
         })
     }
 
@@ -713,7 +713,7 @@ impl Firings {
         let mut firings = Firings::default();
         let mut fired: Vec<Fired> = Vec::new();
         let share = tails.len().div_ceil(THREADS).max(1);
-        let read: Vec<(usize, Vec<Fired>)> = thread::scope(|scope| {
+        let read: Vec<Vec<(usize, Vec<Fired>)>> = thread::scope(|scope| {
             let threads: Vec<_> = (0..THREADS)
                 .map(|lane| {
                     let (tails, wanted) = (&tails, &wanted);
@@ -734,10 +734,14 @@ impl Firings {
                 .collect();
             threads
                 .into_iter()
-                .flat_map(|thread| thread.join().unwrap_or_default())
-                .collect()
-        });
-        for (steps, places) in read {
+                .map(|thread| {
+                    thread
+                        .join()
+                        .map_err(|_| io::Error::other("a reader of the transcripts panicked"))
+                })
+                .collect::<io::Result<_>>()
+        })?;
+        for (steps, places) in read.into_iter().flatten() {
             firings.steps += steps;
             firings.count += places.len();
             firings.sessions += usize::from(!places.is_empty());
@@ -795,7 +799,7 @@ impl Tail {
     }
 
     /// What it tells, oldest first.
-    pub fn tellings(&self) -> io::Result<Tellings<BufReader<File>>> {
+    pub(crate) fn tellings(&self) -> io::Result<Tellings<BufReader<File>>> {
         let mut file = File::open(&self.path)?;
         file.seek(SeekFrom::Start(self.from))?;
         let mut reader = BufReader::with_capacity(1 << 20, file);

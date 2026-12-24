@@ -10,11 +10,12 @@ use std::sync::Arc;
 use std::sync::mpsc;
 
 use clap::{Args, Subcommand};
-use co_core::{At, Clock, Refusal, Repo, ShortSha as _, SystemClock, TEAM_LEAD, TaskId};
+use co_core::{At, Clock, MANAGER, Refusal, Repo, ShortSha as _, SystemClock, TEAM_LEAD, TaskId};
 use co_messages::queue::QueueCheck;
 use co_run::{End, Entry, Files, GRACE, Lane, Lanes, Out, Place, Runs, Seen, State, Stop, Turn, What};
+use co_store::called::called;
 use co_store::roster::{Directory, FOLDER, Roster};
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use co_watch::kernel::Kernel;
 use co_watch::runqueue::{Asked, Said};
 use jiff::Timestamp;
@@ -122,7 +123,7 @@ impl Caller {
 
 /// The owner's stop of all work, as the staff log of the store tells it.
 struct StaffHold {
-    store: Arc<Store>,
+    store: Arc<ReadStore>,
     /// Whether the run's log says already why it waits.
     said: Cell<bool>,
 }
@@ -148,7 +149,7 @@ impl StaffHold {
 
 impl Stop for StaffHold {
     fn holds(&self) -> bool {
-        Roster::of(&self.store)
+        Roster::of(&*self.store)
             .inspect_err(|error| tracing::warn!(%error, "co run: the staff log did not read, so the queue holds"))
             .map_or(true, |roster| roster.hold.is_some())
     }
@@ -156,7 +157,7 @@ impl Stop for StaffHold {
     fn lifted(&self) -> Result<(), Refusal> {
         // The run's log says why nothing happens. A roster that does not read has its warning there.
         if !self.said.get()
-            && let Some(hold) = Roster::of(&self.store).ok().and_then(|roster| roster.hold)
+            && let Some(hold) = Roster::of(&*self.store).ok().and_then(|roster| roster.hold)
         {
             self.said.set(true);
             writeln!(io::stdout(), "{hold}; the run starts by itself after the lift")
@@ -219,7 +220,7 @@ impl<'c, 'e> Queue<'c, 'e> {
             command,
         };
         let said = asked.said(&self.company.github()?);
-        said.map(Some).map_err(|error| Refusal::new(error.to_string()))
+        said.map(Some).map_err(Refusal::from)
     }
 
     /// The script that starts the runs of `repo`, in the company's main checkout.
@@ -390,8 +391,10 @@ impl OutArgs {
         let owner = queue.runs.one(self.id)?.entry.what.owner;
         if owner != caller.name && !caller.leads {
             return Err(Refusal::new(format!(
-                "run {} is {owner}'s: they, the manager or a team lead take it out",
-                self.id
+                "run {} is {owner}'s: they, the {} or a {:#} take it out",
+                self.id,
+                called(MANAGER),
+                called(TEAM_LEAD)
             )));
         }
         let out = Out {
@@ -411,7 +414,11 @@ impl HoldArgs {
     fn run(self, queue: &Queue<'_, '_>) -> Result<String, Refusal> {
         let caller = Caller::of(queue.company)?;
         if !caller.leads {
-            return Err(Refusal::new("the manager or a team lead holds the queue"));
+            return Err(Refusal::new(format!(
+                "the {} or a {:#} holds the queue",
+                called(MANAGER),
+                called(TEAM_LEAD)
+            )));
         }
         let id = queue.start(What {
             owner: caller.name,

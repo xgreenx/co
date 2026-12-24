@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use co_core::At;
+use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER, Quieted};
 use co_store::store::{Store, StoreError};
 use co_watch::duty::Duty;
@@ -51,7 +52,7 @@ impl Mac {
     /// Whether the file stands after a pass.
     fn slow(&self) -> bool {
         let mut duty = SlowBuilds {
-            store: Arc::clone(&self.store),
+            store: Arc::clone(self.store.reading()),
             file: self.file.clone(),
         };
         let told = duty.pass(&mut (), moment(60)).expect("a pass");

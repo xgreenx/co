@@ -1,8 +1,8 @@
 //! `co staff card` over a task folder: the manager's whole text, kept in `tests/staff/` with `OWNER` for the owner's
 //! name, and the lines a member's card starts with.
 
-use co_cli::cmd::ledger::Office;
 use co_cli::cmd::ledger::decision::{Added, DecisionAdd, ReachFlags, Replaces};
+use co_cli::cmd::ledger::{Office, Pen};
 use co_cli::cmd::staff::{CardArgs, CardText, Desk, Stands};
 use co_core::company::{OWNER, OWNER_WORD};
 use co_core::{At, Blocker, Config, Home, HookRoom, Joined, MANAGER, Refusal, TaskId};
@@ -10,6 +10,7 @@ use co_fixtures::member_name;
 use co_fixtures::tasks::{TaskFolder, session, step};
 use co_messages::messages::record::Wake;
 use co_messages::queue::Item;
+use co_store::log::LogRow as _;
 use co_store::raised::{self, Raised, RaisedId, TaskQuestions};
 use co_store::roster::{Change, FOLDER, Session};
 use co_store::store::CURRENT;
@@ -125,7 +126,7 @@ impl Hall {
     /// What `co staff card` prints for `session` and whether it is a standing member's, or its refusal.
     fn card_of(&self, session: &Session, hook: bool) -> Result<CardText, Refusal> {
         let desk = Desk {
-            store: self.folder.shared(),
+            store: self.folder.shared().reading(),
             session,
             build: self.folder.build(),
             home: &self.home,
@@ -133,7 +134,7 @@ impl Hall {
             stands: &self.daemon,
         };
         let card = CardArgs { hook, co: None };
-        Ok(card.text(&desk, CO, || Ok(PIN.to_owned()))?)
+        card.text(&desk, CO, || Ok(PIN.to_owned()))
     }
 
     /// A decision the owner took on `said`, recorded by the manager.
@@ -164,16 +165,20 @@ impl Hall {
     /// `add` run by the manager.
     fn record(&self, add: DecisionAdd) -> Outcome {
         let manager = session("local_manager");
-        let office = Office {
-            store: self.folder.store(),
-            session: &manager,
-            home: &Home::of_env()?,
+        let store = self.folder.store();
+        let pen = Pen {
+            office: Office {
+                store: store.reading(),
+                session: &manager,
+                home: &Home::of_env()?,
+                build: self.folder.build(),
+                decisions_md: self.folder.root().join("decisions.md"),
+                now: NOW.parse::<At>()?,
+            },
+            store,
             config: &Config::load(self.folder.build())?,
-            build: self.folder.build(),
-            decisions_md: self.folder.root().join("decisions.md"),
-            now: NOW.parse::<At>()?,
         };
-        match add.run(&office, &Scripted::new()).map_err(Refusal::from)? {
+        match add.run(&pen, &Scripted::new())? {
             Added::Recorded(_) => Ok(()),
             Added::Asked(asked) => Err(asked.to_string().into()),
         }

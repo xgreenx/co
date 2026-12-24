@@ -1,14 +1,15 @@
 //! The messages log's lines, as the Python co's `json.dumps` writes them, read as records and come out byte-equal;
 //! and what a message says of itself: when it wakes, whom it asks, how it shows, what it repeats.
 
-use co_core::At;
-use co_messages::messages::record::{Called, Decided, MessageId, Read, Record, Sent, Until, Wake};
-use co_messages::messages::{Prompt, WATCHER};
 use std::collections::HashSet;
 use std::mem;
 use std::time::Duration;
 
-fn id(text: &str) -> MessageId {
+use co_core::At;
+use co_messages::messages::record::{Called, Decided, MessageId, Read, Record, Sent, Until, Wake};
+use co_messages::messages::{Prompt, WATCHER};
+
+pub(crate) fn id(text: &str) -> MessageId {
     text.parse().unwrap()
 }
 
@@ -38,10 +39,15 @@ fn a_park_s_moment_is_any_full_time() {
     }
 }
 
+/// The id `M-0007` of 7: one the history gave.
+pub(crate) fn numbered(n: u32) -> MessageId {
+    id(&format!("M-{n:04}"))
+}
+
 /// Message `n`, sent `s` seconds after 10:00 from `sender` to `to`, the first recipient its address.
-fn sent(n: u32, s: u32, sender: &str, to: &[&str]) -> Sent {
+pub(crate) fn sent(n: u32, s: u32, sender: &str, to: &[&str]) -> Sent {
     Sent {
-        id: id(&format!("M-{n:04}")),
+        id: numbered(n),
         at: at(s),
         sender: sender.into(),
         name: sender.into(),
@@ -73,7 +79,7 @@ fn a_line_of_each_kind_comes_out_byte_equal() {
         assert_eq!(record.line().unwrap(), line);
         kinds.insert(mem::discriminant(&record));
     }
-    assert_eq!(kinds.len(), 17, "a line of each kind");
+    assert_eq!(kinds.len(), 21, "a line of each kind");
 }
 
 #[test]

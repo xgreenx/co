@@ -1,17 +1,19 @@
 //! A press on a button of the owner's list: what it checks, what stands in the log before its act starts, and what is
 //! told of its end.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 
 use co_core::details::Details;
 use co_core::{Acts, Clock, Doer, Refusal, TaskId};
+use co_fixtures::github::nothing_before;
 use co_github::{Act, ActError, Acting, Before, MergeMethod, Seen};
 use co_messages::awaited::Item;
 use co_messages::button::fixed::Look;
 use co_messages::button::{Grade, LastFailure, Press, Ready, Shown, Stand};
+use co_messages::doubles::Password;
 use co_messages::members::{Reach, Staff};
 use co_messages::messages::ended::EndedBy;
 use co_messages::messages::mailroom::{History, Mailroom};
@@ -21,9 +23,8 @@ use co_messages::messages::record::{
 use co_messages::messages::room::{Mending, Room};
 use co_messages::msg::press::{Busy, Looks, NotPressed, Pressing};
 use co_messages::queue::HeldPr;
-use co_messages::send::Secrets;
 use co_store::roster::Directory;
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use jiff::Timestamp;
 use tempfile::TempDir;
 
@@ -33,7 +34,7 @@ pub(crate) const PR: &str = "https://github.com/acme/site/pull/12";
 pub(crate) const PART: &str = "https://github.com/acme/site/pull/11";
 const RUN: &str = "https://github.com/acme/site/actions/runs/7";
 const BROWSER: &str = "the laptop";
-const BOSS: &str = "local_boss";
+pub(crate) const BOSS: &str = "local_boss";
 
 /// The merge of the pull request, with the owner's approval first or without.
 pub(crate) fn merge(approves: bool) -> Act {
@@ -56,7 +57,7 @@ fn approval() -> Act {
     merge(true).steps().remove(0)
 }
 
-fn done() -> Seen {
+pub(crate) fn done() -> Seen {
     Seen::Done { link: None, by: None }
 }
 
@@ -72,7 +73,7 @@ pub(crate) fn not_done(why: &str) -> Seen {
 }
 
 /// The details of an item whose manager advises against it.
-pub fn warned() -> Details {
+pub(crate) fn warned() -> Details {
     Details {
         task: None,
         step: "waits".to_owned(),
@@ -89,7 +90,7 @@ pub fn warned() -> Details {
 }
 
 /// The hold of `pr` by the member the staff calls `lead-1`.
-pub fn hold(pr: &str) -> Record {
+pub(crate) fn hold(pr: &str) -> Record {
     Record::PrHeld(PrHold {
         pr: pr.parse().expect("a pull request"),
         by: "local_lead".to_owned(),
@@ -99,7 +100,7 @@ pub fn hold(pr: &str) -> Record {
 }
 
 /// The end of [`hold`] on `pr`.
-pub fn lifted(pr: &str) -> Record {
+pub(crate) fn lifted(pr: &str) -> Record {
     Record::PrUnheld(PrUnhold {
         pr: pr.parse().expect("a pull request"),
         holder: "local_lead".to_owned(),
@@ -109,12 +110,13 @@ pub fn lifted(pr: &str) -> Record {
 }
 
 /// A company of one team lead beside the manager.
-pub struct Crew;
+pub(crate) struct Crew;
 
 impl Staff for Crew {
     fn reach(&self) -> Result<Reach, Refusal> {
         let directory = Directory {
             names: BTreeMap::from([("local_lead".to_owned(), "lead-1".to_owned())]),
+            roles: BTreeMap::from([("manager".to_owned(), BTreeSet::from([BOSS.to_owned()]))]),
             ..Directory::default()
         };
         Ok(Reach {
@@ -124,20 +126,11 @@ impl Staff for Crew {
 }
 
 /// A clock that stands still.
-pub struct Noon;
+pub(crate) struct Noon;
 
 impl Clock for Noon {
     fn now(&self) -> Timestamp {
         "2026-05-04T12:00:00Z".parse().expect("a time")
-    }
-}
-
-/// A text with the word `password` holds a credential.
-pub struct Password;
-
-impl Secrets for Password {
-    fn secret(&self, text: &str) -> Option<String> {
-        text.contains("password").then(|| "pass…".to_owned())
     }
 }
 
@@ -196,15 +189,7 @@ impl Looks for World {
 
 impl Acting for World {
     fn before(&self, _: &Act, _: &Doer) -> Result<Before, ActError> {
-        Ok(Before {
-            at: Noon.now().into(),
-            by: None,
-            program: false,
-            newest: None,
-            approvals: Vec::new(),
-            base: None,
-            draft: false,
-        })
+        Ok(nothing_before(Noon.now().into()))
     }
 
     fn start(&self, act: &Act, _: &Doer, _: &Before) -> Seen {
@@ -258,7 +243,7 @@ impl Page {
         let pressing = Pressing {
             room,
             staff: Arc::new(Crew),
-            store: Arc::new(Store::folder(folder.path().join("store"))),
+            store: Arc::new(ReadStore::folder(folder.path().join("store"))),
             clock: Arc::new(Noon),
             acts: Arc::new(acts),
             looks: world.clone(),
@@ -274,9 +259,7 @@ impl Page {
     }
 
     pub(crate) fn item(&self) -> Option<Item> {
-        self.pressing
-            .room
-            .read(|mailroom| mailroom.awaited_items().next().map(Item::from))
+        self.pressing.room.read(|mailroom| mailroom.items().next())
     }
 
     fn stand(&self) -> Stand {
@@ -379,9 +362,7 @@ impl Page {
 
     /// What the manager was told, oldest first.
     fn told(&self) -> Vec<String> {
-        let written = self.pressing.room.read(Mailroom::written);
-        let messages = written.messages(BOSS).expect("the log reads");
-        messages.into_iter().map(|message| message.text).collect()
+        self.pressing.room.texts(BOSS).expect("the log reads")
     }
 }
 
@@ -558,7 +539,7 @@ fn two_presses_start_an_act_once() {
         mark: Shown::of(merge(true), Vec::new(), None, Vec::new())
             .mark()
             .expect("a mark"),
-        ..press.clone()
+        ..press
     };
     let begun = page.pressing.press(&press, BROWSER, Grade::Full).expect("a press");
     for second in [&press, &other] {

@@ -16,7 +16,7 @@ pub mod github;
 
 pub use act::doers::{AppSignIn, Doers};
 pub use act::form::{FormError, NotAWorkflow, StartForm, WorkflowRef};
-pub use act::program::Programs;
+pub use act::program::{Programs, Runnable};
 pub use act::{Act, ActError, Acting, Before, NotAWorkflowFile, RunApproval, Seen, WorkflowFile};
 pub use carry::{Carries, Carry, CarryError, KeptCarry, Known, Lines, NoCarry};
 pub use co_core::Conclusion;
@@ -36,9 +36,9 @@ pub use github::merging::Merging;
 pub use github::mirror::{Mirror, Mirrors, Source};
 pub use github::object::{GitObject, GitObjectError, GitObjects, TreeEntry};
 pub use github::pull_request::{
-    Activity, Asked, Association, Base, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeMethod,
-    MergeMethods, MergeState, Merged, Note, Outcome, PinState, PostId, PrText, PullRequest, RequiredChecks, SearchHit,
-    SearchKind, Settlement, Title, WrittenBy,
+    Activity, Asked, Association, Base, CheckStands, Ci, Compare, FileDiff, GitHubReview, Head, HeadCheck, LinkState,
+    Look, MergeMethod, MergeMethods, MergeState, Merged, Note, Outcome, PinState, PostId, PrText, PullRequest,
+    RequiredChecks, SearchHit, SearchKind, Settlement, Tips, Title, WrittenBy,
 };
 pub use github::reader::ReadTokens;
 pub use github::state::{MergeStatus, ReviewDecision, ReviewState, RollupState};

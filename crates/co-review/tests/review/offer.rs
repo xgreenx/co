@@ -6,7 +6,7 @@ use co_core::company::OWNER_LOGIN;
 use co_core::details::His;
 use co_core::{MergesWithoutOwner, PrState, PullRequestRef};
 use co_fixtures::github::FakeGitHub;
-use co_fixtures::tasks::{HEAD, URL};
+use co_fixtures::tasks::{HEAD, URL, commit_id};
 use co_github::{Act, IssueText, Login, MergeMethod, MergeStatus, ReviewDecision, RollupState, Settlement, Title};
 use co_messages::button::Buttons;
 use co_messages::messages::record::{ByItself, MergeLine};
@@ -43,7 +43,7 @@ fn titled(mut github: FakeGitHub, outside: bool) -> Outcome<FakeGitHub> {
         by: String::new(),
         branch: "feature".to_owned(),
         fork: false,
-        head: String::new(),
+        head: commit_id(""),
         commit: None,
     };
     github.settled = BTreeMap::from([(URL.to_owned(), settled)]);
@@ -144,7 +144,7 @@ fn a_merge_that_waits_for_something_else_is_not_offered() -> Outcome {
         ("a draft", with(|ci, _, _| ci.draft = true)?),
         ("a conflict", with(|_, merge, _| merge.status = MergeStatus::Dirty)?),
         ("merged", with(|_, merge, _| merge.state = PrState::Merged)?),
-        ("a new head", with(|ci, _, _| ci.head = "b".repeat(40))?),
+        ("a new head", with(|ci, _, _| ci.head = commit_id(&"b".repeat(40)))?),
     ];
     for (why, github) in cases {
         assert_eq!(desk.whose(&titled(github, false)?, &line()?)?, Whose::NotYet, "{why}");

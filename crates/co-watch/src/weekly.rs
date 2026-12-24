@@ -7,9 +7,10 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use co_core::{Build, ConfigError, Minute, Refusal};
+use co_core::{Build, ConfigError, MANAGER, Minute, Refusal};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
+use co_store::called::called;
 use co_usage::stamp::UtcDay as _;
 use jiff::Timestamp;
 use jiff::civil::{Time, Weekday};
@@ -142,9 +143,10 @@ impl Duty for WeeklyRuns {
                 continue;
             }
             let text = format!(
-                "Weekly run due: cover {} to {} UTC; report to the manager.",
+                "Weekly run due: cover {} to {} UTC; report to the {}.",
                 Minute(since),
-                Minute(due)
+                Minute(due),
+                called(MANAGER)
             );
             tells.extend(
                 holders

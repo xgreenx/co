@@ -20,7 +20,9 @@ co-github.workspace = true
 co-store.workspace = true
 indexmap = { workspace = true, optional = true }
 jiff = { workspace = true, optional = true }
-# rustix: a prepared folder copied as one APFS clone, waitid without reaping.
+# nix: a socket that is open before it connects, which std cannot.
+nix = { workspace = true, optional = true, features = ["net"] }
+# rustix: a prepared folder copied as one APFS clone.
 rustix = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
@@ -31,8 +33,10 @@ tracing-subscriber = { workspace = true, optional = true }
 [features]
 # The test drivers, which the suites' dev-dependencies enable.
 test-helpers = [
+    "co-store/test-helpers",
     "dep:indexmap",
     "dep:jiff",
+    "dep:nix",
     "dep:rustix",
     "dep:serde",
     "dep:serde_json",

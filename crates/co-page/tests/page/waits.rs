@@ -6,8 +6,8 @@ use co_core::company::OWNER_WORD;
 use co_core::daemon::Serves as _;
 use co_core::details::{Details, His};
 use co_core::{Blocker, Build, Clock, Config, Created, DecisionId, Way};
+use co_fixtures::tasks::{assigned, linked, step};
 use co_ledger::decisions::Draft;
-use co_messages::awaited::Item;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Awaited, AwaitedEdited, AwaitedLater, Record};
 use co_messages::messages::room::Room;
@@ -15,12 +15,12 @@ use co_messages::msg::buttons::KeptButtons;
 use co_messages::word::{Came, Form, Word, Words};
 use co_page::waits::{Ended, OnOwner, Owned, OwnerWaits, WaitingHold, WaitingItem};
 use co_shown::Line;
-use co_store::store::Store;
-
+use co_store::store::ReadStore;
+use co_store::task::Step;
 use jiff::Timestamp;
 
 use crate::button::Told;
-use crate::day::{Page, assigned, at, blocker, created, linked, resolved, step};
+use crate::day::{Page, at, blocker, created, resolved};
 use crate::decisions::cart;
 use crate::talk::Everybody;
 
@@ -130,19 +130,37 @@ impl Page {
         self.owner_waits(records, told).serve(()).expect("an answer")
     }
 
-    /// The owner's words as their log holds them, for a company with `item` on the owner's list.
-    fn words(&self, item: Awaited) -> Words {
+    /// The messages' log once it holds `records`.
+    pub(crate) fn room(&self, records: Vec<Record>) -> Arc<Room> {
+        self.room_in("messages", records)
+    }
+
+    /// The same in the folder `name`.
+    fn room_in(&self, name: &str, records: Vec<Record>) -> Arc<Room> {
+        let history = History {
+            tasks: "0f1e2d".into(),
+            log: Vec::new(),
+        };
+        let folder = self.home.path().join(name);
+        let room = Room::of(Mailroom::start(&folder, &history, at(0)).expect("a start"));
+        room.add(records).expect("the list");
+        Arc::new(room)
+    }
+
+    /// The owner's words as their log holds them, for a company with the owner's list of `room`.
+    fn words(&self, room: &Arc<Room>) -> Words {
         let Config { approvals, .. } = Config::load(&Build::compiled()).expect("the settings");
         let folder = self.home.path().join("words");
-        Words::open(&folder, Arc::new(Everybody(item)), approvals, Arc::new(Now))
+        Words::open(&folder, Arc::new(Everybody(Arc::clone(room))), approvals, Arc::new(Now))
     }
 
     /// Has the owner answer `text` to `item` at [`NOW`].
     fn answer(&self, item: &Awaited, text: &str) {
-        let words = self.words(item.clone());
+        let room = self.room_in(&format!("answered-{}", item.n), vec![item.clone().into()]);
+        let words = self.words(&room);
         let word = Word::Answer {
             item: item.n,
-            mark: Item::from(item).mark().expect("a mark"),
+            mark: room.read(|mailroom| mailroom.item(item)).mark().expect("a mark"),
             text: text.to_owned(),
         };
         let form = Form {
@@ -160,23 +178,17 @@ impl Page {
 
     /// The route over a list that holds `records`, with the answers the owner gave before.
     pub(crate) fn owner_waits(&self, records: Vec<Record>, told: Option<Told>) -> OwnerWaits {
-        let history = History {
-            tasks: "0f1e2d".into(),
-            log: Vec::new(),
-        };
+        let room = self.room(records);
         let folder = self.home.path().join("messages");
-        let room = Room::of(Mailroom::start(&folder, &history, at(0)).expect("a start"));
-        room.add(records).expect("the list");
-        let room = Arc::new(room);
         let buttons = told.map(|told| {
             let buttons = KeptButtons::of(told.pressing(&room, folder.with_extension("none")));
             buttons.read_due();
             Arc::new(buttons)
         });
         OwnerWaits {
-            store: Arc::new(Store::folder(self.home.path().join("tasks"))),
+            store: Arc::new(ReadStore::folder(self.home.path().join("tasks"))),
+            words: Arc::new(self.words(&room)),
             room,
-            words: Arc::new(self.words(item(1, "Pick a name"))),
             buttons,
             staff: Arc::clone(&self.days.staff),
             screens: Arc::clone(&self.days.screens),
@@ -216,18 +228,27 @@ fn an_item_comes_whole_with_who_asks() {
     assert_eq!((waits.hidden, waits.unread), (0, 0));
 }
 
-/// Breaks: leave out what an answer ends; say of every answer that it does.
+/// Breaks: leave out what an answer ends, or what that one kept for the owner; say of every answer that it does.
 #[test]
 fn an_answer_that_ends_a_decision_says_what_that_one_settled() {
     let page = Page::open();
-    let red = page.says([cart()]).pop().expect("a decision");
-    let waits = page.waits(vec![ending(1, red)]);
-    let choices = &waits.items[0].details.as_ref().expect("the details").choices;
-    let ends: Vec<_> = choices.iter().map(|choice| choice.ends.as_ref()).collect();
-    let [Some(Ended::Decision { id, settles }), None] = ends[..] else {
-        panic!("the first alone ends one: {ends:?}");
+    let keeping = Draft {
+        keeps: Some("each new colour".into()),
+        ..cart()
     };
-    assert_eq!((*id, settles.as_str()), (red, "The cart is red."));
+    let recorded = page.says([cart(), keeping]);
+    let waits = page.waits((1..).zip(&recorded).map(|(n, id)| ending(n, *id)).collect());
+    assert_eq!(waits.items.len(), 2);
+    let kept = [None, Some("each new colour")];
+    for ((item, red), kept) in waits.items.iter().zip(recorded).zip(kept) {
+        let choices = &item.details.as_ref().expect("the details").choices;
+        let ends: Vec<_> = choices.iter().map(|choice| choice.ends.as_ref()).collect();
+        let [Some(Ended::Decision { id, settles, keeps }), None] = ends[..] else {
+            panic!("the first alone ends one: {ends:?}");
+        };
+        assert_eq!((*id, settles.as_str()), (red, "The cart is red."));
+        assert_eq!(keeps.as_ref().map(Line::as_str), kept);
+    }
 }
 
 /// Breaks: hold the item back with the decision, or say what that one settled.
@@ -403,7 +424,7 @@ fn an_open_blocker_to_the_owner_says_who_raised_it() {
     page.log("T-0001", 5, "local_gone", detailed.into());
     page.log("T-0002", 0, "local_manager", created());
     page.log("T-0002", 1, "local_manager", asked("B1", "Too late?").into());
-    page.log("T-0002", 2, "local_manager", step("done", ""));
+    page.log("T-0002", 2, "local_manager", step(Step::Done, ""));
 
     let waits = page.waits(Vec::new());
     let told = waits.blockers.iter().map(|raised| {

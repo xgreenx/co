@@ -1,6 +1,7 @@
 //! `co pr merge`: a PR merged at the head its merger names, once what a merge can miss is read: an open point of a
 //! person, a failed check, a hold, a head that moved.
 
+use co_store::store::ReadStore;
 use std::collections::BTreeSet;
 use std::fmt;
 use std::slice;
@@ -10,11 +11,12 @@ use co_core::{
     Acts, AskedMethod, At, Critical, Decision, GateName, MANAGER, PrState, PullRequestRef, Refusal, Ruling, Sha,
 };
 use co_github::{
-    Act, Acting, AskAgain, FileDiff, GitHub, GitHubReview, MergeMethod, MergeState, MergeStatus, Note, RollupState,
-    Seen,
+    Act, Acting, AskAgain, FileDiff, GitHub, GitHubReview, MergeMethod, MergeState, MergeStatus, Note, RequiredChecks,
+    RollupState, Seen,
 };
 use co_ledger::needs::Blocked;
 use co_messages::queue::HeldPr;
+use co_store::called::called;
 use co_store::task::{Judge, Tasks};
 
 use crate::company::{Company, CompanyError};
@@ -290,7 +292,7 @@ impl State {
         let last = self.reviews.iter().flat_map(|(_, verdicts)| verdicts);
         let named: Vec<String> = last
             .filter(|verdict| verdict.decision == Decision::Changes && !seen(verdict.at))
-            .map(|verdict| match verdict.sha == self.standing.ci.head {
+            .map(|verdict| match verdict.sha.as_ref() == Some(&self.standing.ci.head) {
                 true => format!("{} {} at this head", verdict.role, verdict.by),
                 false => format!("{} {} at an older head", verdict.role, verdict.by),
             })
@@ -301,16 +303,14 @@ impl State {
     /// Whether the manager holds the merge: their last verdict asks for changes at the PR's head.
     fn held(&self) -> bool {
         let mut last = self.reviews.iter().flat_map(|(_, verdicts)| verdicts);
-        last.any(|verdict| {
-            verdict.role == MANAGER && verdict.decision == Decision::Changes && verdict.sha == self.standing.ci.head
-        })
+        last.any(|verdict| verdict.holds(&self.standing.ci.head))
     }
 
     /// Why `pr` is no longer open at `head`; none while it is.
     pub(crate) fn left(&self, pr: &PullRequestRef, head: &Sha) -> Option<String> {
         let Standing { ci, merge, .. } = &self.standing;
         match merge.state {
-            PrState::Open if ci.head == head.as_str() => None,
+            PrState::Open if ci.head == *head => None,
             PrState::Open => Some(format!("{pr} is at {}, not {head}: read what changed first.", ci.head)),
             PrState::Merged | PrState::Closed => Some(format!("{pr} is {}.", merge.state)),
         }
@@ -360,7 +360,7 @@ impl State {
     }
 }
 
-impl Company<'_> {
+impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// Merges each of `requests` on its own as the answer is iterated, in their order: one refused stops no other. Every
     /// PR is read before the first merges. While GitHub works out whether one of them merges it is asked again, and after
     /// that wait every PR is read anew. One that could not merge is read anew once another merged, which may have lifted
@@ -443,11 +443,22 @@ impl Company<'_> {
 
     /// Refused when the store holds what stops `request` by now, though it held nothing when its PR was read.
     fn unstopped(&self, github: &impl GitHub, request: &MergeRequest) -> Result<(), CompanyError> {
+        self.may_merge(&request.pr)?;
+        self.unstopped_since(github, request)
+    }
+
+    /// The same of all but who merges it: the stop of all work, and whose merge it is.
+    pub(crate) fn unstopped_since(&self, github: &impl GitHub, request: &MergeRequest) -> Result<(), CompanyError> {
         let MergeRequest { pr, sha, .. } = request;
-        let look = request.look(At::from(self.store.now()));
-        self.may_merge(pr)?;
-        let url = pr.to_string();
-        if let Some(task) = self.store.tasks()?.tasks.iter().find(|task| task.asks_owner(&url)) {
+        let look = request.look(At::from(self.store.as_ref().now()));
+        if let Some(task) = self
+            .store
+            .as_ref()
+            .tasks()?
+            .tasks
+            .iter()
+            .find(|task| task.asks_owner(pr))
+        {
             let why = Critical::Task(task.id.clone());
             return Err(Refusal::new(format!("{OWNER} merges {pr}: {why}.")).into());
         }
@@ -457,13 +468,13 @@ impl Company<'_> {
         }
         let changes = self.reviews(pr)?.into_iter().flat_map(|(_, verdicts)| verdicts);
         let mut stops = changes.filter(|verdict| {
-            let held = verdict.role == MANAGER && verdict.sha == sha.as_str();
             let read = look.is_some_and(|look| verdict.at < look);
-            verdict.decision == Decision::Changes && (held || !read)
+            verdict.holds(sha) || (verdict.decision == Decision::Changes && !read)
         });
         match stops.next() {
             Some(LastVerdict { role, by, .. }) => Err(Refusal::new(format!(
-                "{pr} is not merged: {role} {by} asked for changes while the merges ran."
+                "{pr} is not merged: {} {by} asked for changes while the merges ran.",
+                called(role.as_str())
             ))
             .into()),
             None => Ok(()),
@@ -485,12 +496,11 @@ impl Company<'_> {
         let linked: BTreeSet<PullRequestRef> = PullRequestRef::linked(&text)
             .filter(|part| part.repo == pr.repo && part != pr)
             .collect();
-        let tasks = self.store.tasks()?.tasks;
+        let tasks = self.store.as_ref().tasks()?.tasks;
         let mut parts = Vec::new();
         for part in linked {
             let mut stops: Vec<PartStop> = self.holds.on(&part)?.into_iter().map(PartStop::Held).collect();
-            let url = part.to_string();
-            let asking = tasks.iter().find(|task| task.asks_owner(&url));
+            let asking = tasks.iter().find(|task| task.asks_owner(&part));
             stops.extend(asking.map(|task| PartStop::AsksOwner {
                 part: part.clone(),
                 task: task.id.clone(),
@@ -590,7 +600,7 @@ impl Company<'_> {
                 .map(|stop| stop.of_joint(pr)),
         );
         if state.held() {
-            let why = format!("the manager holds {pr}: their changes stand at its head.");
+            let why = format!("the {} holds {pr}: their changes stand at its head.", called(MANAGER));
             stops.push(Stop::company(why));
         }
         let reviews = github.reviews(pr)?;
@@ -613,6 +623,13 @@ impl Company<'_> {
                 vetoers.join(", ")
             );
             stops.push(Stop::new(veto, why));
+        }
+        let untested = ci.untested();
+        if !untested.is_empty() {
+            stops.push(Stop::company(format!(
+                "{pr} is {}.",
+                RequiredChecks::Untested(untested)
+            )));
         }
         if let (Some(_), Some(lacks)) = (&state.reviews, state.approved.lacks()) {
             stops.push(Stop::new(StopKind::Review, format!("{pr} has {lacks}.")));
@@ -706,9 +723,8 @@ impl Company<'_> {
         if let Some(hold) = &staff.hold {
             return Err(Refusal::new(format!("{pr} is not merged, all work is {hold}.")).into());
         }
-        let url = pr.to_string();
-        let listing = self.store.tasks()?;
-        let Some(task) = listing.task_of(&url) else {
+        let listing = self.store.as_ref().tasks()?;
+        let Some(task) = listing.task_of(&pr.into()) else {
             return Err(Refusal::new(format!("no task links {pr}; its author links it first: co pr link.")).into());
         };
         let owners = self

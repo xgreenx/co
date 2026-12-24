@@ -5,6 +5,7 @@
                 "url": "https://github.com/acme/site/pull/64",
                 "headRefName": "cy/faster-start",
                 "baseRefName": "main",
+                "title": "Keep a deal",
                 "isCrossRepository": false,
                 "author": {
                     "login": "acme-agent",

@@ -10,7 +10,6 @@
     clippy::unwrap_used
 )]
 
-mod blank;
 mod day;
 pub mod decisions;
 mod guides;
@@ -25,7 +24,7 @@ mod text;
 
 pub use day::{Day, DayError};
 pub use guides::Guide;
-pub use log::{Log, LogError};
+pub use log::LogError;
 pub use projects::{ProjectName, ProjectNameError, Projects};
 pub use reminders::{Reminder, Reminders};
 pub use signature::Signature;

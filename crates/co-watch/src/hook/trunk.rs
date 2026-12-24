@@ -9,12 +9,13 @@
 use crate::hook::logged::Logged;
 use crate::hook::notices::{Linked, Present, Untold};
 use crate::hook::reach::Reach;
-use crate::listed::Listed;
+use crate::listed::FirstFew;
 use crate::runwatch::{Failure, JobLog};
-use co_core::{MainRow, PullRequestRef, Repo, Sha, StaffLimits};
+use co_core::{MANAGER, MainRow, PullRequestRef, Repo, Sha, StaffLimits, TEAM_LEAD};
 use co_github::{Conclusion, Ended, Gate, GitHub, GitHubError, JobAttempt, Landed, WorkflowRun};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
+use co_store::called::called;
 use co_store::roster::Directory;
 use jiff::{SignedDuration, Timestamp};
 use lru::LruCache;
@@ -363,16 +364,15 @@ impl<G: GitHub> Trunk<G> {
     /// Who hears of a red run `pr` brought: by its task, open or closed since; the managers where no task links it.
     fn hearers(&self, pr: Option<&PullRequestRef>) -> Result<Vec<Hearers>, Untold> {
         let reached = self.reach.look();
-        let url = pr.map(PullRequestRef::to_string);
         let read = self.staff.read(|index, roster| {
             let present = Present {
                 roster,
                 limits: &self.limits,
                 reached: &*reached,
             };
-            let linked = url.as_deref().and_then(|url| {
-                Linked::find(index.open(), url)
-                    .or_else(|| Linked::find(index.tasks(), url))
+            let linked = pr.and_then(|pr| {
+                Linked::find(index.open(), pr)
+                    .or_else(|| Linked::find(index.tasks(), pr))
                     .and_then(|(task, by)| Some((Linked::of(task, by, &present)?, Linked::lead(task, &present)?)))
             });
             let Some((author, lead)) = linked else {
@@ -381,13 +381,13 @@ impl<G: GitHub> Trunk<G> {
                     .map(|manager| Hearers {
                         author: manager.clone(),
                         lead: manager,
-                        name: "The manager".to_owned(),
+                        name: format!("The {}", called(MANAGER)),
                     })
                     .collect();
             };
             let directory = Directory::of(index.tasks(), roster);
             vec![Hearers {
-                name: directory.label(&author.to).to_owned(),
+                name: called(directory.label(&author.to)).to_string(),
                 author: author.to,
                 lead: lead.to,
             }]
@@ -416,7 +416,7 @@ impl Red<'_> {
 
     /// What its notice says after the opening, where `landed` came to `branch` since the last pass, its own change first.
     fn told(&self, branch: &str, landed: &[Landed]) -> String {
-        let flaky = Listed::<NAMED>::of(
+        let flaky = FirstFew::<NAMED>::of(
             self.seen
                 .iter()
                 .map(|(name, run)| format!("{name} (red in {} too)", run.url)),
@@ -424,7 +424,7 @@ impl Red<'_> {
         let own = landed
             .first()
             .map_or_else(|| self.run.head.to_string(), Landed::to_string);
-        let brought = Listed::<NAMED>::of(self.brought().map(Failure::to_string));
+        let brought = FirstFew::<NAMED>::of(self.brought().map(Failure::to_string));
         if brought.shown.is_empty() {
             return format!("{flaky}. {branch} passed between, so likely flaky. {own} is not blamed.");
         }
@@ -433,7 +433,7 @@ impl Red<'_> {
             _ => ", without a pull request",
         };
         let mut named = BTreeSet::from([own.clone()]);
-        let also = Listed::<NAMED>::of(
+        let also = FirstFew::<NAMED>::of(
             landed
                 .iter()
                 .map(Landed::to_string)
@@ -446,7 +446,7 @@ impl Red<'_> {
         if !flaky.shown.is_empty() {
             told += &format!(" Likely flaky, for {branch} passed between: {flaky}.");
         }
-        told + " Repair it, or tell your team lead whose it is."
+        told + &format!(" Repair it, or tell your {:#} whose it is.", called(TEAM_LEAD))
     }
 }
 

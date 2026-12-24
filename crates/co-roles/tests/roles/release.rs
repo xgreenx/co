@@ -5,9 +5,9 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
 
-use co_core::{RoleNames, Sha};
+use co_core::{MemberName, RoleNames, Sha};
 use co_fixtures::github::Repo;
-use co_fixtures::tasks::{session, step};
+use co_fixtures::tasks::{commit_id, session, step};
 use co_roles::roles::{Members, WorkError};
 use co_store::task::Step;
 
@@ -28,7 +28,7 @@ impl Held {
         fs::create_dir_all(company.tmp().join("work/dev-9"))?;
         let pin = company.commit_company("cards")?;
         for task in ["dev-9", "T-0900"] {
-            company.checkout().keep(&pin, task)?;
+            company.checkout().keep(&commit_id(&pin), task)?;
         }
         Ok(Held {
             company,
@@ -57,7 +57,8 @@ impl Held {
             catalog: &catalog,
             called: RoleNames::default(),
         };
-        members.release(&self.company.root, task, name, &self.work())
+        let name = name.map(|name| name.parse::<MemberName>().expect("a member's name"));
+        members.release(&self.company.root, task, name.as_ref(), &self.work())
     }
 
     /// Why the release is refused.
@@ -118,7 +119,7 @@ fn a_standing_members_session_holds_a_task_under_another_name() -> Outcome {
 fn the_task_named_is_no_other_and_each_flag_drops_its_own() -> Outcome {
     let held = Held::open()?;
     let task = held.task("local_9", "dev-9")?;
-    held.company.checkout().keep(&held.pin, &task)?;
+    held.company.checkout().keep(&commit_id(&held.pin), &task)?;
     assert_eq!(held.release(Some(&task), None)?, None);
     held.kept()?;
     assert!(held.work().join("dev-9").exists());

@@ -57,6 +57,10 @@ export interface Row {
   /** The first sentence on it, where that is short. */
   says: string | null
   owners: string[]
+  /** Since when the member that took it holds it; none where the plan names its owner itself. */
+  taken: string | null
+  /** When its line in the plan was last written, a take of it included; none where the store cannot tell. */
+  written: string | null
   /** The role it is free for. */
   free_for: string | null
   /** What it waits for. */
@@ -106,6 +110,25 @@ export interface Decision {
   text: string | null
 }
 
+/** `page.decisions`: what the owner decided, the last recorded first. */
+export interface Decisions {
+  decisions: OwnerSaid[]
+  /** Where the rest goes on; none where this is all. */
+  next: string | null
+  /** How many are missing, since a log cannot be read. */
+  unread: number
+}
+
+/** One decision of the owner. */
+export interface OwnerSaid {
+  id: string
+  day: string
+  task: string | null
+  words: string | null
+  settles: string | null
+  replaced_by: string | null
+}
+
 /** An open blocker of a task. */
 export interface Blocker {
   id: string | null
@@ -151,6 +174,8 @@ export interface Item {
   unread?: boolean
   /** What the owner answered to it, null for words the page may not show; none while it is open, as it is again once it is written anew. */
   answered?: { at: string; words: string | null }
+  /** Set where it asks a question of a task, which the first answer ends: nothing is left to change then. */
+  question?: boolean
 }
 
 /** Where a button stands. */
@@ -203,6 +228,7 @@ export type Sent =
   | ListSent
   | ({ send: 'free_disk' } & FreeDisk)
   | ({ send: 'docker' } & DockerWish)
+  | ({ send: 'self_merge' } & Switching)
 
 export type ListSent =
   /** Several at once, in this order, each at the mark of what was read. */
@@ -310,8 +336,8 @@ export interface OwnersBlocker {
   details?: Details
 }
 
-/** A decision that an answer ends; `earlier` where the page may not name it. */
-export type Ended = 'earlier' | { decision: { id: string; settles: string } }
+/** A decision that an answer ends, with what it kept for the owner; `earlier` where the page may not name it. */
+export type Ended = 'earlier' | { decision: { id: string; settles: string; keeps?: string } }
 
 /** All the owner needs to decide. */
 export interface Details {
@@ -383,6 +409,110 @@ export interface Switches {
   stopped: string | null
   /** Since when this machine builds one thing at a time; none at all where it can't. */
   quiet: { since: string | null } | null
+}
+
+/** `page.runs`: GitHub's checks of the open requests, and the queue of the machine that the company runs on. */
+export interface TestRuns {
+  /** How far back it goes. */
+  since: string
+  requests: TestedRequest[]
+  /** By number; `null` where the queue does not read. */
+  here: QueuedRun[] | null
+}
+
+export interface TestedRequest {
+  pr: PrLink
+  /** `null` where the page may not show it. */
+  title: string | null
+  owner: string | null
+  task: string | null
+  /** When GitHub was last asked: what came after that is not known here. */
+  read: string
+  /** Whether each check that a merge needs passed, so that what still goes holds nothing up. */
+  through: boolean
+  checks: TestCheck[]
+}
+
+export interface TestCheck {
+  name: string | null
+  stands: 'waits' | 'runs' | 'passed' | 'failed'
+  /** Since when it waits or runs, or when one that ended started. */
+  since: string | null
+  ended: string | null
+}
+
+export interface QueuedRun {
+  id: number
+  owner: string | null
+  /** `null` for a run of a task that the page never shows. One that `holds` the queue has no command to run. */
+  what: { task: string | null; repo: string | null; holds: boolean; command: string | null; front: string | null } | null
+  added: string
+  /** When its turn came. */
+  started: string | null
+  ended: { at: string; how: 'passed' | 'failed' | 'answered' | 'not_run' } | null
+}
+
+/** `page.merges`: whether complete requests merge by themselves, and the requests on hold. */
+export interface Merges {
+  /**
+   * The last switch, by whom and when; none before the first, and then it is off. A member without a name is `null`. `co`
+   * is the request whose merge didn't end as it was started; `null` for one the page never shows.
+   */
+  switched: { to: Switching['switch']; by: 'owner' | { co: PrLink | null } | { member: string | null }; at: string } | null
+  /** The repositories it works for; `null` where the settings do not read. */
+  repos: string[] | null
+  /** Each hold of an open request, the oldest first. */
+  holds: HeldRequest[]
+  /** How many more there are, whose requests stay off the page. */
+  hidden: number
+  /** What `co` merged by itself in the last `merged_days`, the newest first: the last ones, and each that did not merge. */
+  merged: MergedRequest[]
+  merged_days: number
+  /** How many older ones merged that `merged` leaves out. */
+  merged_more: number
+  /** How many more there are, whose requests stay off the page. */
+  merged_hidden: number
+}
+
+/** `page.merge_titles`: the titles of the requests in `page.merges`, each that is known and may be shown. */
+export interface MergeTitles {
+  titles: { pr: HeldRequest['pr']; title: string }[]
+}
+
+/** A request whose merge `co` started by itself. */
+export interface MergedRequest {
+  pr: { owner: string; repo: string; number: number }
+  /** When the merge ended, or started where its end is not known. */
+  at: string
+  /**
+   * How it ended: merged on the account of a login, not merged or nobody can tell, each for a reason. `null` for what
+   * isn't known or may not be shown.
+   */
+  end: { merged: string | null } | { not_merged: string | null } | { untold: string | null } | 'started'
+  /** The commit it made. */
+  commit: string | null
+  /** Whose approves counted, by name. */
+  approved: string[]
+}
+
+/** A member keeps a request from merging. */
+export interface HeldRequest {
+  pr: { owner: string; repo: string; number: number }
+  /** None for a member without a name. */
+  by: string | null
+  since: string
+  /** None where it may not be shown. */
+  reason: string | null
+}
+
+/** Which way the owner turns merging by itself. */
+export interface Switching {
+  switch: 'on' | 'off'
+}
+
+/** It stands so now. */
+export interface Switched {
+  self_merge: Switching['switch']
 }
 
 /** `page.notes`: what the members learned. */
@@ -559,6 +689,8 @@ export interface Marks {
   /** A look at the disk is ready, or a run that deletes began, got on or ended. */
   disk: number
   deploys: number
+  /** A run of this machine came, began or ended, or GitHub told of new checks. */
+  runs: number
 }
 
 /**
@@ -574,6 +706,7 @@ export interface Routes {
   'page.rows': Rows
   'page.talk': Talk
   'page.history': Past
+  'page.decisions': Decisions
   'page.switches': Switches
   'page.wishes': Wishes
   'page.look': PageLook
@@ -582,6 +715,9 @@ export interface Routes {
   'page.day': Day
   'page.follow': Marks
   'disk.look': DiskLook
+  'page.merges': Merges
+  'page.runs': TestRuns
+  'page.merge_titles': MergeTitles
   'page.deploys': Deploys
 }
 
@@ -600,6 +736,9 @@ export interface Parts {
   roles?: Roles | null
   wishes?: Wishes | null
   disk?: DiskLook | null
+  merges?: Merges | null
+  runs?: TestRuns | null
+  titles?: MergeTitles | null
   look?: PageLook | null
 }
 
@@ -729,6 +868,8 @@ export interface PageLook {
   creatures: Record<string, string>
   /** The emblem that stands for a role where its members are small, by role: a name in `sigils.js`. */
   sigils: Record<string, string>
+  /** What a role is called, by role; none where that is the role's own word. */
+  names: Record<string, string>
 }
 
 /** `page.history`: what was done in a task, the newest first. */
@@ -890,4 +1031,5 @@ export type AtDoor =
   /** What goes with each press; cookies that no script reads go with the rest. */
   | { is: 'in'; press: string }
   | { is: 'gone' }
-  | { is: 'out' }
+  /** Whether a restart keeps what it ended. */
+  | { is: 'out'; written: boolean }

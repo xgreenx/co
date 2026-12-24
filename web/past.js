@@ -1,6 +1,7 @@
 // What was done in a task: its merges, what the owner decided and what was asked of the owner, the newest first.
 
 import { day, el, linked, swap } from './dom.js'
+import { reading } from './source.js'
 
 /** @import { Done, Outcome, Past } from './answers.js' */
 
@@ -50,56 +51,54 @@ export function past(read) {
   let id
   /** None while the first part is on its way, null when it did not come. @type {Past | null | undefined} */
   let held
-  /** The read that is on its way. @type {AbortController | undefined} */
-  let reads
-  let digs = false
+  const newest = reading((signal) => read(/** @type {string} */ (id), undefined, signal), (answer) => {
+    held = answer
+    draw()
+  }, () => {
+    // What was read stays when a later answer does not come.
+    held ??= null
+    draw()
+  })
+  /** The read of an earlier part that is on its way. @type {AbortController | undefined} */
+  let digs
+  /** Whether the last read of an earlier part got no answer. */
+  let failed = false
 
   function draw() {
     if (!held) {
       const again = el('button', 'button', 'Read again')
       again.type = 'button'
-      again.addEventListener('click', () => void newest())
+      again.addEventListener('click', newest.again)
       further.hidden = true
       return swap(body, el('div', '', el('p', 'quiet', held === null ? 'The history has no answer now.' : 'Reading the history…'), ...(held === null ? [again] : [])))
     }
     const { entries, next, hidden } = held
-    further.textContent = digs ? 'Reading…' : 'Earlier'
-    further.ariaDisabled = String(digs)
+    further.textContent = digs ? 'Reading…' : failed ? 'No answer. Read again' : 'Earlier'
+    further.ariaDisabled = String(!!digs)
     further.hidden = !next
     swap(body, el('div', '',
       entries.length ? el('ul', 'decided', ...entries.map(line)) : el('p', 'quiet', 'Nothing done yet.'),
       ...(hidden ? [el('p', 'quiet', `${hidden} more not shown here.`)] : [])))
   }
 
-  async function newest() {
-    if (!id) return
-    reads?.abort()
-    digs = false
-    const { signal } = (reads = new AbortController())
-    const answer = await read(id, undefined, signal).catch(() => null)
-    if (signal.aborted) return
-    // What was read stays when a later answer does not come.
-    held = answer ?? held ?? null
-    draw()
-  }
-
   async function older() {
     const before = held?.next
     if (!id || !before || digs) return
-    digs = true
+    const { signal } = (digs = new AbortController())
     draw()
-    const { signal } = (reads = new AbortController())
     const answer = await read(id, before, signal).catch(() => null)
     if (signal.aborted) return
-    digs = false
-    if (answer && held) held = { entries: [...held.entries, ...answer.entries], next: answer.next, hidden: held.hidden + answer.hidden }
+    digs = undefined
+    failed = !answer
+    if (answer && held?.next === before) held = { entries: [...held.entries, ...answer.entries], next: answer.next, hidden: held.hidden + answer.hidden }
     draw()
   }
 
   function clear() {
-    reads?.abort()
-    id = held = undefined
-    digs = false
+    newest.stop()
+    digs?.abort()
+    id = held = digs = undefined
+    failed = false
     body.replaceChildren()
   }
 
@@ -110,7 +109,7 @@ export function past(read) {
       if (task !== id) clear()
       id = task
       draw()
-      void newest()
+      newest.again()
     },
     clear,
   }

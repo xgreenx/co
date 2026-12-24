@@ -1,7 +1,8 @@
 //! `pr.hold`, `pr.unhold` and `pr.holds`: any member keeps one pull request from merging, whatever head it is at, until
 //! that member or a manager lets it go.
 
-use co_core::{At, OneLine as _, PullRequestRef, Refusal, TooLong};
+use co_core::{At, MANAGER, OneLine as _, PullRequestRef, Refusal, TooLong};
+use co_store::called::called;
 use co_store::roster::Directory;
 
 use crate::answer::{Answer, Asking};
@@ -25,7 +26,7 @@ impl Answer<HoldRoute> for Sending {
                 "the reason of a hold is one line: a refused merge prints it.",
             ));
         }
-        TooLong::check(reason).map_err(|e| Refusal::new(e.to_string()))?;
+        TooLong::check(reason)?;
         if let Some(found) = self.secrets.secret(reason) {
             return Err(Refusal::new(format!(
                 "the reason holds a credential ({found}); the log keeps every reason."
@@ -66,7 +67,8 @@ impl Answer<UnholdRoute> for Sending {
                         return Err(match standing.is_empty() {
                             true => Refusal::new(format!("nobody holds {pr}.")),
                             false => Refusal::new(format!(
-                                "none of its holds is yours: whoever set one lets it go, or the manager.\n{}",
+                                "none of its holds is yours: whoever set one lets it go, or the {}.\n{}",
+                                called(MANAGER),
                                 standing.join("\n")
                             )),
                         });

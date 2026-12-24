@@ -13,6 +13,7 @@ use co_messages::files::{Files, Picked};
 use co_messages::messages::record::Sent;
 use co_messages::queue::{Resolve, Resolved};
 use co_messages::word::{Came, Company, Form, PauseNotices, Word, WordMail, Words};
+use co_store::called::called;
 use co_store::task::{Task, Tasks as _};
 use tempfile::TempDir;
 
@@ -70,6 +71,7 @@ impl Post {
         tasks.staffed();
         let words = Words::open(folder.path(), Arc::new(Everybody), approvals, clock.clone());
         let mail = WordMail {
+            store: Arc::clone(tasks.shared()),
             words: Arc::new(words),
             room: Arc::clone(&desk.room),
             staff: Arc::clone(&desk.sending.staff),
@@ -77,7 +79,7 @@ impl Post {
             pause: PauseNotices {
                 room: Arc::clone(&desk.room),
                 staff: Arc::clone(&desk.sending.staff),
-                store: Arc::clone(tasks.shared()),
+                store: Arc::clone(tasks.shared().reading()),
                 clock: clock.clone(),
                 turn: Mutex::default(),
             },
@@ -111,6 +113,7 @@ impl Post {
         let clock = self.desk.sending.clock.clone();
         let words = Words::open(self.folder.path(), Arc::new(Everybody), approvals, clock);
         WordMail {
+            store: Arc::clone(self.tasks.shared()),
             words: Arc::new(words),
             room: Arc::clone(&self.mail.room),
             staff: Arc::clone(&self.mail.staff),
@@ -118,7 +121,7 @@ impl Post {
             pause: PauseNotices {
                 room: Arc::clone(&self.mail.room),
                 staff: Arc::clone(&self.mail.staff),
-                store: Arc::clone(self.tasks.shared()),
+                store: Arc::clone(self.tasks.shared().reading()),
                 clock: self.mail.clock.clone(),
                 turn: Mutex::default(),
             },
@@ -139,7 +142,7 @@ impl Post {
             .desk
             .room
             .read(|mailroom| mailroom.traffic().sent_since(&word.to_string(), start().into()));
-        ids.into_iter().map(|id| self.desk.logged(id)).collect()
+        ids.into_iter().map(|id| self.desk.room.logged(id)).collect()
     }
 
     /// `who`'s answer `text` to `item`, addressed to the owner.
@@ -334,7 +337,7 @@ fn an_answer_goes_to_its_word_and_rings_nobody() {
         panic!("the answer did not go")
     };
     assert_eq!(answered.to, []);
-    let answer = post.desk.logged(answered.id);
+    let answer = post.desk.room.logged(answered.id);
     assert_eq!(
         (answer.to.as_slice(), answer.reply),
         (["W-0001".to_owned()].as_slice(), Some(sent[0].id))
@@ -346,7 +349,7 @@ fn an_answer_goes_to_its_word_and_rings_nobody() {
         let Ok(Resolved::Sent(more)) = post.answer(who, item.id, "And it is clean.", false) else {
             panic!("{who} may not answer")
         };
-        let more = post.desk.logged(more.id);
+        let more = post.desk.room.logged(more.id);
         assert_eq!(
             (more.to.as_slice(), more.follows),
             (["W-0001".to_owned()].as_slice(), Some(item.id))
@@ -371,7 +374,10 @@ fn nobody_writes_to_the_owner_but_as_an_answer() {
     };
     assert_eq!(
         Desk::ask::<SendRoute, _>(post.desk.sending.clone(), ME, &unasked).map(|sent| sent.id),
-        Err("the owner reads only an answer to his word: name that message with --re, or ask the manager.".to_owned())
+        Err(format!(
+            "the owner reads only an answer to his word: name that message with --re, or ask the {}.",
+            called("manager")
+        ))
     );
     let from_boss = post.desk.send(BOSS, "me", "is the oven off?");
     let no_word = |id| format!("{id} is no word of the owner's to you, and he reads nothing else");

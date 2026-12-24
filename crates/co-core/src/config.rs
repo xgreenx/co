@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use toml::de::Error as TomlError;
 
+use indexmap::IndexSet;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
@@ -16,8 +17,8 @@ use crate::git_dir::GitDir;
 use crate::home::Home;
 use crate::process::{Command, CommandRunner, Done, Env, RunError};
 use crate::realpath::Realpath;
-use crate::refusal::Refusal;
-use crate::role::{MANAGER, RoleNames};
+use crate::refusal::{Refusal, Refuses};
+use crate::role::{CompanyRoles, MANAGER, RoleNames};
 use crate::sha::ORIGIN_MAIN;
 use crate::subject::Repo;
 
@@ -41,8 +42,8 @@ pub use merge::{
 };
 pub use notes::ClosedTasks;
 use notes::NotesFile;
-use roles::Roles;
 pub use roles::{Effort, RoleSettings};
+use roles::{RolePrompt, Roles};
 use routing::RoutingFile;
 pub use routing::{PathRule, Question, Route, Routing};
 pub use runs::MainRow;
@@ -55,9 +56,15 @@ pub use slack::{
 pub type Group = Vec<String>;
 
 /// The files a harness launcher reads, from the build folder; the watcher's own are left live.
-const LAUNCHER_FILES: [&str; 7] = ["app.toml", APPROVALS, "harness.toml", REVIEWS, ROLES, ROUTING, ORG];
-/// The role catalog: each role's prompt and settings.
-const ROLES: &str = "roles.toml";
+const LAUNCHER_FILES: [&str; 7] = [
+    "app.toml",
+    APPROVALS,
+    "harness.toml",
+    REVIEWS,
+    Build::ROLES,
+    ROUTING,
+    Build::ORG,
+];
 /// The review seats and the standing review task.
 const REVIEWS: &str = "reviews.toml";
 /// The task whose plan takes the notes a program could replace, and the tasks whose texts stay with their members.
@@ -70,8 +77,6 @@ const APPROVALS: &str = "approvals.toml";
 const ROUTING: &str = "routing.toml";
 /// The workflow runs and the main branches that are watched.
 const RUNS: &str = "runs.toml";
-/// The positions roles.toml's roles take, read with it, so the two never pair across a merge.
-const ORG: &str = "../docs/org.md";
 /// How long git has to name the main checkout.
 const GIT_DEADLINE: Duration = Duration::from_secs(60);
 
@@ -104,6 +109,20 @@ pub enum ConfigError {
         /// The names there are.
         known: Vec<String>,
     },
+    /// A review or an agreement that no role of the company gives, so what needs it would wait for ever.
+    #[error(
+        "{place} asks for {}, which no role of roles.toml gives: add the role there, or take it out here",
+        .group.join(" or ")
+    )]
+    Unseated {
+        /// What asks for it, and the file that says so.
+        place: String,
+        /// The positions, any one of which would do.
+        group: Group,
+    },
+    /// Roles without the one every company has.
+    #[error("roles.toml has no role.manager: every company needs one, who has each duty no other role has")]
+    NoManager,
     /// A setting that holds nothing where the company needs a value.
     #[error("{place} is empty")]
     Empty {
@@ -145,11 +164,7 @@ fn quoted(names: &[String]) -> String {
         .join(", ")
 }
 
-impl From<ConfigError> for Refusal {
-    fn from(error: ConfigError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for ConfigError {}
 
 /// The `build/` folder of a company checkout, with the launcher's files as it read them at its start where it
 /// pinned them.
@@ -160,6 +175,11 @@ pub struct Build {
 }
 
 impl Build {
+    /// The role catalog: each role's prompt and settings.
+    pub const ROLES: &str = "roles.toml";
+    /// The positions roles.toml's roles take, read with it, so the two never pair across a merge.
+    pub const ORG: &str = "../docs/org.md";
+
     /// The build folder at `root`, read live.
     pub fn at(root: impl Into<PathBuf>) -> Build {
         Build {
@@ -207,7 +227,8 @@ impl Build {
         })
     }
 
-    fn parse<T: DeserializeOwned>(name: &str, text: &str) -> Result<T, ConfigError> {
+    /// `text`, the build file `name`, as a `T`.
+    pub fn parse<T: DeserializeOwned>(name: &str, text: &str) -> Result<T, ConfigError> {
         toml::from_str(text).map_err(|source| ConfigError::Toml {
             name: name.to_owned(),
             source: Box::new(source),
@@ -230,7 +251,7 @@ impl Build {
                 }
                 text => text?,
             };
-            if name != ORG {
+            if name != Build::ORG {
                 Build::parse::<toml::Table>(name, &text)?;
             }
             pinned.insert(path.realpath(), text);
@@ -311,21 +332,29 @@ impl Build {
 
     /// The roles a standing member can hold: every role prompt in `roles.toml` but the manager's.
     pub fn staff_roles(&self) -> Result<BTreeSet<String>, ConfigError> {
-        let mut roles: BTreeSet<String> = self.read::<Roles>(ROLES)?.role.into_keys().collect();
+        let mut roles: BTreeSet<String> = self.read::<Roles>(Build::ROLES)?.role.into_keys().collect();
         roles.remove(MANAGER);
         Ok(roles)
     }
 
+    /// The roles the company has, the manager's among them; refused without it.
+    pub fn roles(&self) -> Result<CompanyRoles, ConfigError> {
+        let prompts = self.read::<Roles>(Build::ROLES)?.role;
+        let roles = prompts.iter().map(|(role, prompt)| (role.as_str(), prompt.briefed()));
+        let roles = CompanyRoles::of(roles);
+        roles.has(MANAGER).then_some(roles).ok_or(ConfigError::NoManager)
+    }
+
     /// What the company calls its roles.
     pub fn role_names(&self) -> Result<RoleNames, ConfigError> {
-        Ok(self.read::<Roles>(ROLES)?.names)
+        Ok(self.read::<Roles>(Build::ROLES)?.names)
     }
 
     /// When each role's weekly run falls due, by role, as `roles.toml` writes it (`tuesday 06:45`, UTC); a role that
     /// names no `every` has none.
     pub fn schedules(&self) -> Result<BTreeMap<String, String>, ConfigError> {
         Ok(self
-            .read::<Roles>(ROLES)?
+            .read::<Roles>(Build::ROLES)?
             .role
             .into_iter()
             .filter_map(|(role, prompt)| prompt.every.map(|every| (role, every)))
@@ -334,7 +363,7 @@ impl Build {
 
     /// The settings of each role, the manager's too, by role.
     pub fn role_settings(&self) -> Result<BTreeMap<String, RoleSettings>, ConfigError> {
-        let roles = self.read::<Roles>(ROLES)?.role;
+        let roles = self.read::<Roles>(Build::ROLES)?.role;
         Ok(roles
             .into_iter()
             .map(|(role, prompt)| (role, prompt.settings))
@@ -344,11 +373,8 @@ impl Build {
     /// Whether the role's prompt is a company brief, not the owner's card: its member is no copy of the owner and
     /// records nothing on a PR. A role `roles.toml` lacks has none.
     pub fn briefed(&self, role: &str) -> Result<bool, ConfigError> {
-        let roles = self.read::<Roles>(ROLES)?.role;
-        Ok(roles
-            .get(role)
-            .and_then(|prompt| prompt.brief.as_deref())
-            .is_some_and(|brief| !brief.is_empty()))
+        let roles = self.read::<Roles>(Build::ROLES)?.role;
+        Ok(roles.get(role).is_some_and(RolePrompt::briefed))
     }
 
     /// The company's main checkout, shared by every worktree of it: the folder that holds their git folder.
@@ -367,12 +393,7 @@ pub trait Groups {
 
 impl Groups for [Group] {
     fn narrowest(&self) -> Vec<Group> {
-        let mut unique: Vec<&Group> = Vec::new();
-        for g in self {
-            if !unique.contains(&g) {
-                unique.push(g);
-            }
-        }
+        let unique: IndexSet<&Group> = self.iter().collect();
         let roles = |g: &&Group| -> BTreeSet<String> { g.iter().cloned().collect() };
         unique
             .iter()
@@ -387,23 +408,31 @@ impl Groups for [Group] {
     }
 }
 
-/// The routing and approvals tables, checked against each other.
+/// The routing and approvals tables and the company's roles, checked against each other.
 #[derive(Clone, Debug)]
 pub struct Config {
     /// routing.toml.
     pub routing: Routing,
     /// approvals.toml.
     pub approvals: Approvals,
+    /// The roles of roles.toml.
+    pub roles: CompanyRoles,
 }
 
 impl Config {
-    /// Loads and checks both tables from `build`.
+    /// Loads and checks the tables from `build`.
     pub fn load(build: &Build) -> Result<Config, ConfigError> {
         let routing = Routing::try_from(build.read::<RoutingFile>(ROUTING)?)?;
         let mut approvals = Approvals::try_from(build.read::<ApprovalsFile>(APPROVALS)?)?;
         approvals.merge.route(&routing)?;
-        let config = Config { routing, approvals };
+        let roles = build.roles()?;
+        let config = Config {
+            routing,
+            approvals,
+            roles,
+        };
         config.check()?;
+        config.seated()?;
         Ok(config)
     }
 
@@ -449,6 +478,37 @@ impl Config {
                 !asked.iter().any(meets)
             })
             .collect()
+    }
+
+    /// Refused where a review or an agreement is one that no role of the company gives.
+    fn seated(&self) -> Result<(), ConfigError> {
+        let refuse = |place: String, groups: &[Group]| match groups.iter().find(|group| !self.roles.gives(group)) {
+            Some(group) => Err(ConfigError::Unseated {
+                place,
+                group: group.clone(),
+            }),
+            None => Ok(()),
+        };
+        let routing = &self.routing;
+        refuse("review.always of routing.toml".to_owned(), &routing.always)?;
+        for (importance, groups) in &routing.importance {
+            let path = routing.paths.iter().find(|rule| rule.importance == *importance);
+            let paths = path.map_or(String::new(), |rule| {
+                format!(", for {} in {}", rule.globs.globs.join(", "), rule.repo)
+            });
+            refuse(format!("review.importance {importance} of routing.toml{paths}"), groups)?;
+        }
+        for question in &routing.questions {
+            let agree = question.agree.iter().filter(|role| !role.is_empty());
+            let groups: Vec<Group> = agree.map(|role| vec![role.clone()]).collect();
+            refuse(format!("triage question {} of routing.toml", question.key), &groups)?;
+        }
+        for gate in self.approvals.gates.values() {
+            for (repo, groups) in &gate.requires {
+                refuse(format!("gate.{} of approvals.toml, for {repo}", gate.name), groups)?;
+            }
+        }
+        Ok(())
     }
 
     fn check(&self) -> Result<(), ConfigError> {

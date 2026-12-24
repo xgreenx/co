@@ -3,13 +3,13 @@
 import { readFile } from 'node:fs/promises'
 import { extname } from 'node:path'
 import { test as base, type Page } from '@playwright/test'
-import type { AskedWord, AtDoor, DockerAsked, Freeing, PressedList, Refused, SaidWord, Sent, SignInStart, Stand, Stored } from '../answers.js'
+import type { AskedWord, AtDoor, DockerAsked, Freeing, PressedList, Refused, SaidWord, Sent, SignInStart, Stand, Stored, Switched } from '../answers.js'
 import { type Answers, marks, sample } from './answers.js'
 
 const TYPES: Record<string, string> = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.webp': 'image/webp' }
 
 /** What a press is answered. */
-type Answer = Stand | PressedList | Freeing | DockerAsked | Refused | AskedWord | SaidWord | undefined
+type Answer = Stand | PressedList | Freeing | DockerAsked | Switched | Refused | AskedWord | SaidWord | undefined
 
 export class Company {
   answers: Partial<Answers> = sample()
@@ -47,9 +47,17 @@ export class Company {
 
   /** Unfolds the buttons that a phone's head folds away. */
   async unfold() {
-    const more = this.page.locator('#more')
-    await this.page.locator('#say button').first().waitFor({ state: 'attached' })
-    if (await more.isVisible()) await more.click()
+    const first = this.page.locator('#say button').first()
+    await first.waitFor({ state: 'attached' })
+    if (!(await first.isVisible())) await this.page.locator('#more').click()
+  }
+
+  /** Opens a view by its tab, or under "More" where it is not in the menu. */
+  async see(name: string) {
+    const tab = this.page.locator('.switch').getByRole('link', { name, exact: true })
+    if (await tab.isVisible()) return tab.click()
+    await this.page.locator('#more').click()
+    await this.page.locator('#views').getByRole('link', { name, exact: true }).click()
   }
 
   async open(path = '/') {
@@ -132,6 +140,19 @@ export const test = base.extend<{ company: Company }>({
     await use(new Company(page))
   },
 })
+
+/** Goes on to the next link or button. Safari on a Mac passes them over unless Option is down. */
+export const tab = (page: Page) => {
+  const passes = process.platform === 'darwin' && page.context().browser()?.browserType().name() === 'webkit'
+  return page.keyboard.press(passes ? 'Alt+Tab' : 'Tab')
+}
+
+/** Stops the page's clock at `time`, once the read that the jump sets off by itself has its answer from `route`. */
+export async function stopAt(page: Page, time: string, route: keyof Answers) {
+  const read = page.waitForResponse((answer) => answer.url().includes(route))
+  await page.clock.pauseAt(time)
+  await read
+}
 
 /**
  * Has the browser draw nothing in 3D, for a test that reads words alone: where a processor draws, a picture takes

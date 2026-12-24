@@ -24,12 +24,18 @@ indexmap.workspace = true
 jiff.workspace = true
 # libc: the O_NOFOLLOW, O_NONBLOCK and ELOOP constants only; the workspace forbids `unsafe` calls.
 libc.workspace = true
+# regex: the marks of a plan's cells.
+regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 # sha1: git's blob id of a file's bytes, compared with what git staged.
 sha1.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+
+[features]
+# test-helpers: what only the suites call: a log's lines as text, a damaged one among them.
+test-helpers = []
 
 [dev-dependencies]
 co-fixtures = { workspace = true, features = ["test-helpers"] }

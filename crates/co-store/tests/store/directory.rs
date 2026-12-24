@@ -1,6 +1,7 @@
 //! What the roster and the tasks say of the members together: who a name, a session or a role addresses, who owes
 //! a task no answer on what they learned, and who a task's moves skip or add.
 
+use co_fixtures::tasks::{commit_id, pull, subject};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::time::Duration;
@@ -10,6 +11,7 @@ use co_core::{
     StepTaken, Verdict,
 };
 use co_fixtures::Suite;
+use co_store::log::LogRow as _;
 use co_store::raised::{Raised, RaisedId, Stands, TaskQuestions};
 use co_store::roster::{CLAUDE, Change, Directory, Roster, Session};
 use co_store::task::Task;
@@ -72,10 +74,10 @@ fn roster(changes: &[Change]) -> Roster {
     text.parse().expect("a roster")
 }
 
-fn verdict(subject: &str, sha: Option<&str>, role: &str, decision: Decision) -> Body {
+fn verdict(on: &str, sha: Option<&str>, role: &str, decision: Decision) -> Body {
     Verdict {
-        subject: subject.into(),
-        sha: sha.map(str::to_owned),
+        subject: subject(on),
+        sha: sha.map(commit_id),
         role: role.into(),
         decision,
         checks: Vec::new(),
@@ -88,6 +90,7 @@ fn verdict(subject: &str, sha: Option<&str>, role: &str, decision: Decision) -> 
         since_base: None,
         since: None,
         since_bytes: 0,
+        unled: false,
     }
     .into()
 }
@@ -122,7 +125,7 @@ fn task(id: &str, bodies: impl IntoIterator<Item = (&'static str, Body)>) -> Tas
 /// The PR linked by the developer and self-reviewed at its head.
 fn linked() -> Vec<(&'static str, Body)> {
     let link = PrLinked {
-        url: URL.into(),
+        url: pull(URL),
         author: String::new(),
     };
     vec![

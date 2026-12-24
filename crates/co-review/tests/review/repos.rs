@@ -1,13 +1,13 @@
 //! The manager adds repos to a running task, or takes them off, and a refusal writes nothing.
 
 use co_core::{PrSettled, PrState, StepTaken};
-use co_fixtures::tasks::{REPO, URL};
+use co_fixtures::tasks::{REPO, URL, pull};
 use co_store::task::{Step, Tasks};
 
 use crate::fixture::{Desk, Outcome, Refused, SECOND_REPO};
 
 /// `names` as the command takes them.
-fn repos(names: &[&str]) -> Vec<String> {
+pub(crate) fn repos(names: &[&str]) -> Vec<String> {
     names.iter().map(|name| (*name).to_owned()).collect()
 }
 
@@ -117,7 +117,7 @@ fn a_repo_with_an_open_linked_pr_comes_off_once_it_settles() -> Outcome {
     desk.write_as(
         "manager",
         PrSettled {
-            url: URL.into(),
+            url: pull(URL),
             state: PrState::Merged,
         },
     )?;

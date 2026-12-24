@@ -8,11 +8,11 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
 
-use co_core::{Clock, CommandRunner, Home, MANAGER, MemberName, Refusal, TaskId};
+use co_core::{Clock, CommandRunner, Home, MANAGER, MemberName, Refusal, TaskId, Whole as _};
 use co_docker::{
     AskExtend, AskHold, Because, Container, Docker, DockerRules, DoneRoute, Due, ExtendRoute, Given, Held, Hold,
     HoldRoute, Holder, Holds, LookRoute, Machine, NotHeld, OwnersMachine, Power, Stands, Wish,
@@ -24,7 +24,7 @@ use co_messages::messages::room::Part;
 use co_messages::msg::notices::WatcherSends;
 use co_messages::send::Secrets;
 use co_store::roster::Roster;
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use co_store::task::Tasks as _;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -97,7 +97,7 @@ impl DockerHeard {
 
     /// The bell that rings as Docker answers a hold, for the first who asks.
     pub fn news(&self) -> Option<Box<dyn News>> {
-        let bell = self.bell.lock().unwrap_or_else(PoisonError::into_inner).take();
+        let bell = self.bell.lock().whole().take();
         bell.map(|bell| Box::new(bell) as Box<dyn News>)
     }
 }
@@ -113,7 +113,7 @@ pub struct Keeping {
     /// The file of the holds, [`FILE`] in the daemon's state.
     pub file: PathBuf,
     /// The store, whose roster holds the owner's hold.
-    pub store: Arc<Store>,
+    pub store: Arc<ReadStore>,
     /// The mailroom the reminders go to.
     pub sends: WatcherSends,
     /// What a credential looks like, which no reason may hold.
@@ -148,11 +148,11 @@ struct Desk {
 
 impl Desk {
     fn asked(&self) -> MutexGuard<'_, VecDeque<Asked>> {
-        self.asked.lock().unwrap_or_else(PoisonError::into_inner)
+        self.asked.lock().whole()
     }
 
     fn stands(&self) -> MutexGuard<'_, Stands> {
-        self.stands.lock().unwrap_or_else(PoisonError::into_inner)
+        self.stands.lock().whole()
     }
 }
 
@@ -163,7 +163,7 @@ impl<T> Coming<T> {
     /// The answer, once the keeper gives it.
     pub fn wait(self) -> Result<T, Refusal> {
         let answer = self.0.recv().map_err(|_| Coming::<T>::gone())?;
-        answer.map_err(|refused| Refusal::new(refused.to_string()))
+        answer.map_err(Refusal::from)
     }
 
     fn gone() -> Refusal {
@@ -176,7 +176,7 @@ impl<T> Coming<T> {
 pub struct DockerDesk {
     desk: Arc<Desk>,
     bell: Sender<Input>,
-    store: Arc<Store>,
+    store: Arc<ReadStore>,
     secrets: Arc<dyn Secrets>,
 }
 
@@ -566,7 +566,7 @@ impl Keeper {
 
     /// Refused while the owner's stop of all work stands.
     fn may_run(&self) -> Result<(), NotHeld> {
-        match Roster::of(&self.keeping.store) {
+        match Roster::of(&*self.keeping.store) {
             Ok(roster) if roster.hold.is_some() => Err(NotHeld::Stopped),
             Ok(_) => Ok(()),
             Err(error) => Err(NotHeld::Daemon(format!(

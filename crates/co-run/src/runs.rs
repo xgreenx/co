@@ -13,7 +13,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use co_core::{At, Home, IfThere as _, Refusal, Replace as _};
+use co_core::{At, Home, IfThere as _, Refuses, Replace as _};
 use co_sys::{NewSession as _, OwnFolder as _};
 use jiff::{SignedDuration, Timestamp};
 use rustix::io::Errno;
@@ -72,11 +72,7 @@ impl RunsError {
     }
 }
 
-impl From<RunsError> for Refusal {
-    fn from(error: RunsError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for RunsError {}
 
 /// The queue: a folder of runs.
 #[derive(Clone, Debug)]
@@ -341,9 +337,14 @@ impl Runs {
 
     /// Every run the folder has, by number. A file that does not read is left out with a warning.
     pub fn all(&self) -> Result<Vec<Seen>, RunsError> {
-        let read = self.ids()?.into_iter().filter_map(|id| {
+        self.only(|_| true)
+    }
+
+    /// The runs whose number `asked` names, as [`Runs::all`] reads them; no other run's file is opened.
+    pub fn only(&self, asked: impl Fn(u64) -> bool) -> Result<Vec<Seen>, RunsError> {
+        let read = self.ids()?.into_iter().filter(|id| asked(*id)).filter_map(|id| {
             self.one(id)
-                .inspect_err(|error| tracing::warn!(id, %error, "co_run::runs::Runs::all: a run is left out"))
+                .inspect_err(|error| tracing::warn!(id, %error, "co_run::runs::Runs::only: a run is left out"))
                 .ok()
         });
         Ok(read.collect())
@@ -404,7 +405,7 @@ impl Runs {
         Runs::json(&self.file(id, "out"), out)?;
         drop(order);
         // A process that has not written its number yet finds the file at its turn.
-        let Some(process) = seen.entry.process.clone() else {
+        let Some(process) = seen.entry.process else {
             return Ok(true);
         };
         let Some(group) = Pid::from_raw(process.pid.0) else {

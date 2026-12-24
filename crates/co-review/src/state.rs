@@ -1,12 +1,18 @@
 //! `co pr state`: where a PR stands, in one short block: its state, head and base, whether it merges now and who holds
 //! it, its checks, each reviewer's last verdict with the head it judged, and what people wrote since the last push.
 
-use std::fmt;
+use co_store::store::ReadStore;
+use std::time::Instant;
+use std::{fmt, slice, thread};
 
-use co_core::{At, Beginning as _, Decision, Group, PrState, PullRequestRef, Refusal, ShortSha as _, Verdict};
-use co_github::{Activity, Ci, GitHub, MergeState, MergeStatus, Note, RequiredChecks, RollupState};
+use co_core::{
+    At, Beginning as _, Decision, Group, MANAGER, PrState, PullRequestRef, Refusal, RoleKey, ScopedAnswer as _, Sha,
+    ShortSha, Verdict,
+};
+use co_github::{Activity, Ci, GitHub, Look, MergeState, MergeStatus, Note, RequiredChecks, RollupState, Tips};
 use co_ledger::needs::Blocked;
 use co_messages::queue::HeldPr;
+use co_store::called::called;
 use co_store::task::{OwnChecks, Said, Task, Tasks, Turn};
 use indexmap::{IndexMap, IndexSet};
 
@@ -30,7 +36,7 @@ pub struct Standing {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LastVerdict {
     /// The position it was given in.
-    pub role: String,
+    pub role: RoleKey,
     /// Who gave it.
     pub by: String,
     /// The decision.
@@ -38,9 +44,16 @@ pub struct LastVerdict {
     /// The checks it claims.
     pub checks: Vec<String>,
     /// The head it judged.
-    pub sha: String,
+    pub sha: Option<Sha>,
     /// When it was given.
     pub at: At,
+}
+
+impl LastVerdict {
+    /// Whether it holds the merge of its pull request at `head`: the manager's `changes`, given there.
+    pub(crate) fn holds(&self, head: &Sha) -> bool {
+        self.role == MANAGER && self.decision == Decision::Changes && self.sha.as_ref() == Some(head)
+    }
 }
 
 /// What `co pr state` prints.
@@ -61,7 +74,7 @@ pub struct State {
 /// What the approves that count at a PR's head come to.
 #[derive(Clone, Debug, Default)]
 pub struct Approved {
-    /// Who gave one, by name.
+    /// Who gave one, by name: those whose approve the merge counts.
     pub by: Vec<String>,
     /// The checks they say.
     pub said: Said,
@@ -88,16 +101,38 @@ impl Standing {
     /// The most characters of a note's first line a line quotes; its link holds the rest.
     const QUOTED: usize = 200;
 
-    /// `pr` as `github` answers it now.
-    pub fn read(github: &impl GitHub, pr: &PullRequestRef) -> Result<Standing, Refusal> {
-        let unread = || Refusal::new(format!("GitHub shows no {pr}."));
-        let asked = [pr.clone()];
-        Ok(Standing {
+    /// `pr` as `github` answers it now, with where its two ends stood in that answer. Its checks and all else are asked
+    /// together, so a push can fall between the two answers: where they name two heads both are asked once more, and
+    /// refused if they still do.
+    pub fn read(github: &impl GitHub, pr: &PullRequestRef) -> Result<(Standing, Tips), Refusal> {
+        let (mut ci, mut look) = Self::ask(github, pr)?;
+        if ci.head != look.tips.head {
+            (ci, look) = Self::ask(github, pr)?;
+        }
+        let Look { merge, activity, tips } = look;
+        if ci.head != tips.head {
+            return Err(Refusal::new(format!(
+                "The head of {pr} moved while GitHub was asked. Run it again."
+            )));
+        }
+        let standing = Standing {
             pr: pr.clone(),
-            ci: github.checks(&asked)?.remove(pr).ok_or_else(unread)?,
-            merge: github.merge_states(&asked)?.remove(pr).ok_or_else(unread)?,
-            activity: github.activity(&asked)?.remove(pr).ok_or_else(unread)?,
-        })
+            ci,
+            merge,
+            activity,
+        };
+        Ok((standing, tips))
+    }
+
+    /// The checks of `pr` and the rest of it, asked together.
+    fn ask(github: &impl GitHub, pr: &PullRequestRef) -> Result<(Ci, Look), Refusal> {
+        let (look, checks) = thread::scope(|scope| {
+            let look = scope.spawn(|| github.look(pr));
+            let checks = github.checks(slice::from_ref(pr));
+            (look.joined(), checks)
+        });
+        let unread = || Refusal::new(format!("GitHub shows no {pr}."));
+        Ok((checks?.remove(pr).ok_or_else(unread)?, look?.ok_or_else(unread)?))
     }
 
     /// What people of the repo said since the last push, oldest first; all of it where the newest commits hold no push.
@@ -123,7 +158,8 @@ impl Standing {
     /// The head's checks: the ones that failed by name, the ones billing kept from starting apart. Once the required
     /// ones passed, a cancelled one is named as that and fails nothing.
     fn checks(&self) -> String {
-        let through = self.ci.required_checks() == RequiredChecks::Passed;
+        let required = self.ci.required_checks();
+        let through = required == RequiredChecks::Passed;
         let (cancelled, failing): (Vec<_>, Vec<_>) = self
             .ci
             .failing
@@ -144,6 +180,7 @@ impl Standing {
                 format!("{} passed; {cancelled}", self.ci.passed.len())
             }
             (false, _) => parts.join("; "),
+            (true, _) if matches!(required, RequiredChecks::Untested(_)) => required.to_string(),
             (true, None) => "none".to_owned(),
             (true, Some(RollupState::Success)) => format!("{} passed", self.ci.passed.len()),
             (true, Some(state)) => state.to_string(),
@@ -196,10 +233,10 @@ impl Reviewers for Task {
 }
 
 impl LastVerdict {
-    /// Each reviewer's last verdict on the PR `url` in `task`, by member and position, in the order they first spoke.
-    fn all(task: &Task, url: &str) -> Vec<LastVerdict> {
+    /// Each reviewer's last verdict on `pr` in `task`, by member and position, in the order they first spoke.
+    fn all(task: &Task, pr: &PullRequestRef) -> Vec<LastVerdict> {
         let mut last: IndexMap<(&str, &str), LastVerdict> = IndexMap::new();
-        for entry in task.thread(url) {
+        for entry in task.thread(&pr.into()) {
             let Some(verdict) = entry.verdict() else { continue };
             let member = task.member_id(&entry.event.session);
             last.insert(
@@ -209,7 +246,7 @@ impl LastVerdict {
                     by: task.reviewer(member, verdict).to_owned(),
                     decision: verdict.decision,
                     checks: verdict.checks.clone(),
-                    sha: verdict.sha.clone().unwrap_or_default(),
+                    sha: verdict.sha.clone(),
                     at: entry.event.at,
                 },
             );
@@ -218,11 +255,13 @@ impl LastVerdict {
     }
 }
 
-impl Company<'_> {
+impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// Where `pr` stands: as `github` has it, with the verdicts of the task that links it.
     pub fn state(&mut self, github: &impl GitHub, pr: &PullRequestRef) -> Result<State, CompanyError> {
-        let at = At::from(self.store.now());
-        let standing = Standing::read(github, pr)?;
+        let at = At::from(self.store.as_ref().now());
+        let asked = Instant::now();
+        let (standing, tips) = Standing::read(github, pr)?;
+        self.carry.told(pr, &tips, asked.elapsed());
         Ok(State {
             at,
             approved: self.approved(github, pr, &standing.ci.head)?,
@@ -233,12 +272,12 @@ impl Company<'_> {
     }
 
     /// What the approves of `pr` that count at `head` come to; nothing while no task links it.
-    fn approved(&mut self, github: &impl GitHub, pr: &PullRequestRef, head: &str) -> Result<Approved, CompanyError> {
-        let (url, listing) = (pr.to_string(), self.store.tasks()?);
-        let Some(task) = listing.task_of(&url) else {
+    fn approved(&mut self, github: &impl GitHub, pr: &PullRequestRef, head: &Sha) -> Result<Approved, CompanyError> {
+        let listing = self.store.as_ref().tasks()?;
+        let Some(task) = listing.task_of(&pr.into()) else {
             return Ok(Approved::default());
         };
-        let links = listing.tasks.iter().filter(|task| task.prs.contains_key(&url));
+        let links = listing.iter().filter(|task| task.prs.contains_key(pr));
         let own = OwnChecks {
             config: self.config,
             github,
@@ -246,16 +285,22 @@ impl Company<'_> {
         };
         let mut turns = task.turns(self.carry.as_mut());
         let missing = turns.missing(pr, head, &own)?;
+        let (author, reviews) = (task.self_reviewer(pr), turns.reviews(pr, Some(head))?);
+        // The author's own stands only where the table lets it; another's while the last review of its role approves.
+        let counts = |member: &str, role: &str| match Some(member) == author {
+            true => own.allowed,
+            false => reviews.get(role).is_some_and(|last| last.decision == Decision::Approve),
+        };
         let by: IndexSet<&str> = turns
-            .ballots(&url, Some(head), None)?
+            .ballots(&pr.into(), Some(head), None)?
             .iter()
-            .filter(|(_, verdict)| verdict.decision == Decision::Approve)
+            .filter(|((member, role), verdict)| verdict.decision == Decision::Approve && counts(member, role))
             .map(|((member, _), verdict)| task.reviewer(member, verdict))
             .collect();
         Ok(Approved {
             by: by.into_iter().map(str::to_owned).collect(),
             missing: missing.map(|groups| own.asked_first(pr, task, groups)).transpose()?,
-            said: turns.said(&url, Some(head), &listing.tasks)?,
+            said: turns.said(pr, Some(head), listing.iter())?,
         })
     }
 
@@ -265,10 +310,10 @@ impl Company<'_> {
         &mut self,
         github: &impl GitHub,
         pr: &PullRequestRef,
-        head: &str,
+        head: &Sha,
     ) -> Result<Option<Vec<Group>>, CompanyError> {
-        let listing = self.store.tasks()?;
-        let Some(task) = listing.task_of(&pr.to_string()) else {
+        let listing = self.store.as_ref().tasks()?;
+        let Some(task) = listing.task_of(&pr.into()) else {
             return Ok(None);
         };
         let own = OwnChecks {
@@ -282,11 +327,10 @@ impl Company<'_> {
     /// The task that links `pr` and each reviewer's last verdict there, as the store holds them now; none when no task
     /// links it.
     pub(crate) fn reviews(&self, pr: &PullRequestRef) -> Result<Option<(String, Vec<LastVerdict>)>, CompanyError> {
-        let url = pr.to_string();
-        let listing = self.store.tasks()?;
+        let listing = self.store.as_ref().tasks()?;
         Ok(listing
-            .task_of(&url)
-            .map(|task| (task.id.clone(), LastVerdict::all(task, &url))))
+            .task_of(&pr.into())
+            .map(|task| (task.id.clone(), LastVerdict::all(task, pr))))
     }
 }
 
@@ -318,9 +362,14 @@ impl fmt::Display for State {
                         sha,
                         ..
                     } = verdict;
-                    match sha == &ci.head {
+                    let (role, sha) = (called(role.as_str()), sha.as_ref());
+                    match sha == Some(&ci.head) {
                         true => writeln!(f, "- {role} {by}: {decision} at this head")?,
-                        false => writeln!(f, "- {role} {by}: {decision} at {}, not this head", sha.short_sha())?,
+                        false => writeln!(
+                            f,
+                            "- {role} {by}: {decision} at {}, not this head",
+                            sha.map_or("", ShortSha::short_sha)
+                        )?,
                     }
                 }
             }

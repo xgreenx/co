@@ -6,12 +6,13 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
-use co_core::{MANAGER, Plan, Refusal, Row};
+use co_core::{MANAGER, Refusal};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
 use co_store::roster::Roster;
-use co_store::store::{Store, StoreError};
+use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Task, TaskFile, Tasks as _};
+use co_store::{Plan, Row};
 use co_usage::stamp::UtcDay as _;
 use jiff::Timestamp;
 use jiff::civil::Date;
@@ -27,7 +28,7 @@ pub struct DueRows {
     /// The staff, whose tasks and roster the pass reads.
     pub staff: Arc<KeptStaff>,
     /// The store, whose plans it reads.
-    pub store: Arc<Store>,
+    pub store: Arc<ReadStore>,
 }
 
 /// What the due rows duty keeps between passes.

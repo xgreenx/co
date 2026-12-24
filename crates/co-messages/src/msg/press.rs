@@ -4,13 +4,14 @@
 //! [`routes`] alone leads here, and proves first that the owner's own browser sent the press.
 
 use std::collections::BTreeSet;
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex};
 use std::{iter, slice};
 
-use co_core::{Acts, At, Clock, Doer, Refusal};
+use co_core::{Acts, At, Clock, Doer, Refusal, Whole as _};
 use co_github::{Act, ActError, Acting, Before, Seen};
+use co_store::called::called;
 use co_store::roster::RosterError;
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use thiserror::Error;
 
 use crate::awaited::{Item, NotListed};
@@ -18,11 +19,11 @@ use crate::button::fixed::Look;
 use crate::button::list::{NoList, NotNow};
 use crate::button::{Grade, LastFailure, Press, Ready, Shown, Stand};
 use crate::members::{Reach, Staff};
-use crate::messages::WatcherNotice;
 use crate::messages::mailroom::{Mailroom, MailroomError};
 use crate::messages::presses::PressedAct;
-use crate::messages::record::{Awaited, PressSeen, Pressed, Record, Wake};
+use crate::messages::record::{PressSeen, Pressed, Record, Wake};
 use crate::messages::room::Room;
+use crate::messages::{TakenOff, WatcherNotice};
 use crate::queue::HeldPr;
 use crate::send::Secrets;
 
@@ -46,7 +47,7 @@ pub trait Looks: Send + Sync {
 #[derive(Debug, Error)]
 pub enum NotPressed {
     /// The item is off the list.
-    #[error(transparent)]
+    #[error("item {} is not on your list any more", .0.0)]
     NotListed(#[from] NotListed),
     /// The item has no button.
     #[error("item {0} has no button")]
@@ -84,6 +85,9 @@ pub enum NotPressed {
     /// It takes the owner's passkey, and the press came over the internet without it.
     #[error("item {0} takes your passkey")]
     Passkey(u32),
+    /// The same for letting merge lines merge by themselves.
+    #[error("turning it on takes your passkey")]
+    OnTakesPasskey,
     /// What came with the press is not the word of the owner's passkey for it.
     #[error("your passkey did not sign this press: press again")]
     Unsigned,
@@ -112,7 +116,7 @@ pub struct Pressing {
     /// Who tells the members' names, for the holds they set.
     pub staff: Arc<dyn Staff>,
     /// Where the owner's stop of all work stands.
-    pub store: Arc<Store>,
+    pub store: Arc<ReadStore>,
     /// The time a press is written down at.
     pub clock: Arc<dyn Clock + Send + Sync>,
     /// Who does each kind of act for a press.
@@ -134,17 +138,15 @@ pub struct Busy(Arc<(Mutex<BTreeSet<u32>>, Condvar)>);
 impl Busy {
     /// Holds `item` until the hold drops; none while another holds it.
     fn hold(&self, item: u32) -> Option<Held> {
-        let mut held = self.0.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut held = self.0.0.lock().whole();
         held.insert(item).then(|| self.held(item))
     }
 
     /// Holds `item` as soon as no other does.
     fn wait(&self, item: u32) -> Held {
         let (items, freed) = &*self.0;
-        let held = items.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut free = freed
-            .wait_while(held, |held| held.contains(&item))
-            .unwrap_or_else(PoisonError::into_inner);
+        let held = items.lock().whole();
+        let mut free = freed.wait_while(held, |held| held.contains(&item)).whole();
         free.insert(item);
         self.held(item)
     }
@@ -167,7 +169,7 @@ struct Held {
 impl Drop for Held {
     fn drop(&mut self) {
         let (items, freed) = &*self.busy.0;
-        items.lock().unwrap_or_else(PoisonError::into_inner).remove(&self.item);
+        items.lock().whole().remove(&self.item);
         freed.notify_all();
     }
 }
@@ -258,7 +260,7 @@ impl Pressing {
         Ok(Some(match conflict {
             Some(by) if held.is_empty() => Stand::Conflict { by, why, failed },
             Some(by) => {
-                let conflict = iter::once(format!("Conflict, {by} is fixing it."));
+                let conflict = iter::once(format!("Conflict, {} is fixing it.", called(&by)));
                 let why = conflict.chain(why).collect();
                 Stand::Held { by: held, why, failed }
             }
@@ -304,6 +306,8 @@ impl Pressing {
         }
         let ready = match look(button)? {
             Look::Ready(mut shown) => {
+                // A look adds words. What a press starts, and its mark, is the button's own act.
+                shown.act = button.clone();
                 shown.failed = press.as_ref().and_then(PressedAct::failed);
                 let mark = shown.mark()?;
                 Ok(Ready { shown, mark })
@@ -426,8 +430,10 @@ impl Pressing {
 
     /// The item with the number `n`.
     fn item(mailroom: &Mailroom, n: u32) -> Result<Item, NotListed> {
-        let mut items = mailroom.awaited_items();
-        items.find(|item| item.n == n).map(Item::from).ok_or(NotListed(n))
+        mailroom
+            .awaited_item(n)
+            .map(|item| mailroom.item(item))
+            .ok_or(NotListed(n))
     }
 
     /// Reads what stands there before `act`, the step `step` of the press on `item`, and writes it down, while the item
@@ -467,7 +473,7 @@ impl Pressing {
                 step,
                 before: before.clone(),
             };
-            let told = mailroom.awaited_items().find(|listed| listed.n == n && alone);
+            let told = mailroom.awaited_item(n).filter(|_| alone);
             let notice = told.map(|listed| {
                 let text = format!(
                     "The owner pressed the button of item {n} in {browser}: {}\n{}",
@@ -489,7 +495,7 @@ impl Pressing {
     /// Writes down what became of the last step of the press on item `n`, and tells the manager who added the item once
     /// it ended.
     fn tell(&self, n: u32, seen: Seen) {
-        let seen = self.without_secrets(seen);
+        let seen = self.secrets.without_secrets(seen);
         let at: At = self.clock.now().into();
         let staged = |mailroom: &Mailroom| {
             let read = PressSeen {
@@ -516,15 +522,13 @@ impl Pressing {
                 Some(match &seen {
                     Seen::Done { link, .. } if !press.goes_on() => {
                         // One that is off the list already was told of as it left.
-                        let item = mailroom.awaited_items().find(|item| item.n == n)?;
+                        let item = mailroom.awaited_item(n)?;
                         let link = link.as_ref().unwrap_or(&page);
-                        Awaited::off(
-                            &item.by,
-                            &[item],
-                            format!("Done by the owner's press: {link}"),
-                            at,
-                            Wake::Now,
-                        )
+                        TakenOff {
+                            by: &item.by,
+                            items: &[item],
+                        }
+                        .off(format!("Done by the owner's press: {link}"), at, Wake::Now)
                     }
                     Seen::NotDone { why } => {
                         let why = press.failure(why);
@@ -562,27 +566,7 @@ impl Pressing {
 
     /// Why a press starts nothing, for the page.
     pub(crate) fn told(&self, why: &NotPressed) -> String {
-        self.clean(why.to_string())
-    }
-
-    /// `why`, or that its words are left out where they hold a credential.
-    fn clean(&self, why: String) -> String {
-        match self.secrets.secret(&why) {
-            Some(_) => "The answer holds a credential, so its words are left out.".to_owned(),
-            None => why,
-        }
-    }
-
-    /// `seen` without the words of an answer that holds a credential.
-    fn without_secrets(&self, seen: Seen) -> Seen {
-        match seen {
-            Seen::NotDone { why } => Seen::NotDone { why: self.clean(why) },
-            Seen::Unknown { why, until } => Seen::Unknown {
-                why: self.clean(why),
-                until,
-            },
-            seen @ (Seen::Done { .. } | Seen::Runs { .. }) => seen,
-        }
+        self.secrets.clean(why.to_string())
     }
 }
 

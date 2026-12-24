@@ -1,5 +1,6 @@
 //! `co page secret`: the page's secret at a provider goes from the owner's hand into its file.
 
+use std::fmt::Display;
 use std::io::{self, IsTerminal as _, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -26,7 +27,7 @@ impl PageSecretAt {
 
     /// Asks for the secret at the terminal and keeps it, in place of an earlier one.
     pub(crate) fn keep(&self, home: &Home, out: &mut dyn Write) -> Result<ExitCode, Refusal> {
-        let refused = |error: &dyn std::fmt::Display| Refusal::new(format!("co page secret: {error}"));
+        let refused = |error: &dyn Display| Refusal::new(format!("co page secret: {error}"));
         if !io::stdin().is_terminal() {
             return Err(refused(
                 &"type it in a terminal: what a program hands on stands in more places",

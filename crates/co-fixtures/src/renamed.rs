@@ -1,0 +1,79 @@
+//! The sample company with another name for each role.
+
+use std::env;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use tempfile::TempDir;
+
+use crate::Program as _;
+
+/// Each role's key, and what this company calls it.
+pub const CALLED: [(&str, &str); 10] = [
+    ("manager", "chef"),
+    ("team-lead", "captain"),
+    ("developer", "cook"),
+    ("reviewer", "taster"),
+    ("architect", "menu-maker"),
+    ("security-auditor", "doorkeeper"),
+    ("performance-engineer", "timekeeper"),
+    ("code-owner", "cellarer"),
+    ("release-operator", "waiter"),
+    ("on-call", "night-watch"),
+];
+
+/// Its folder: the sample's tables, and `bin` with the settings that a program there serves.
+pub struct Renamed(TempDir);
+
+impl Renamed {
+    /// The company, its roles renamed as [`CALLED`] says.
+    pub fn open() -> io::Result<Renamed> {
+        let company = Renamed(TempDir::new()?);
+        let sample = Path::new(env!("CARGO_MANIFEST_DIR"));
+        for tables in ["build", "docs"] {
+            Self::copy(&sample.join(tables), &company.at(tables))?;
+        }
+        fs::create_dir(company.at("bin"))?;
+        let settings = fs::read_to_string(company.at("build/company.toml"))?;
+        fs::write(company.at("bin/co.toml"), settings.replacen("sample = true\n", "", 1))?;
+        let mut roles = fs::read_to_string(company.at("build/roles.toml"))?;
+        for (key, called) in CALLED {
+            let row = format!("[role.{key}]\n");
+            assert!(roles.contains(&row), "no {row}");
+            roles = roles.replacen(&row, &format!("{row}called = {called:?}\n"), 1);
+        }
+        fs::write(company.at("build/roles.toml"), roles)?;
+        Ok(company)
+    }
+
+    /// `name` in the company's folder.
+    pub fn at(&self, name: &str) -> PathBuf {
+        self.0.path().join(name)
+    }
+
+    /// Runs `tests` of the running suite, each by its whole name, as a program of this company.
+    pub fn passes(&self, tests: &[&str]) -> io::Result<()> {
+        let suite = self.at("bin/co");
+        suite.copy_of(&env::current_exe()?)?;
+        let done = Command::new(&suite).arg("--exact").args(tests).output()?;
+        let said = String::from_utf8_lossy(&done.stdout);
+        let passed = format!("ok. {} passed;", tests.len());
+        assert!(done.status.success() && said.contains(&passed), "{said}");
+        Ok(())
+    }
+
+    fn copy(from: &Path, to: &Path) -> io::Result<()> {
+        fs::create_dir_all(to)?;
+        for entry in fs::read_dir(from)? {
+            let entry = entry?;
+            let to = to.join(entry.file_name());
+            match entry.file_type()?.is_dir() {
+                true => Self::copy(&entry.path(), &to)?,
+                false => drop(fs::copy(entry.path(), &to)?),
+            }
+        }
+        Ok(())
+    }
+}

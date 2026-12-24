@@ -8,13 +8,12 @@ use std::io::{self, Write};
 use co_core::{At, NoteId, Refusal, System};
 use co_github::Gh;
 use co_ledger::Signature;
-use co_ledger::notes::{self, Ending, Move, Moving, Needed, Note, Notes, State, Text, TextError};
+use co_ledger::notes::{Ending, Move, Moving, Needed, Note, Notes, State, Text, TextError};
 use co_reader::{Asked, Judged, Opened, Reader, ReaderToml, Server, Turned, Verdict, World};
 use co_store::store::Store;
 use co_usage::JobSpend;
 
 use crate::Company;
-use crate::cmd::ledger::LedgerError;
 use crate::cmd::msg::Print;
 
 /// Who moves a note the reader read.
@@ -180,12 +179,12 @@ impl<'c, 'a> NoteReader<'c, 'a> {
         let now = At::from(self.company.now());
         let approvals = &self.company.config()?.approvals;
         store.write(|write| {
-            let notes = write.read_log(notes::LOG.folder)?.parse::<Notes>()?;
+            let notes = Notes::of(write)?;
             let moving = Moving { to, because: &because };
             let signature = Signature { by: READER, at: now };
             let (_, line) = notes.move_to(id, moving, signature, approvals)?;
-            write.add_lines(notes::LOG.folder, &[line], "note read")?;
-            Ok::<_, LedgerError>(())
+            write.add_rows(&[line], "note read")?;
+            Ok::<_, Refusal>(())
         })?;
         match &judged.verdict {
             Verdict::Live { turned, mended } => {

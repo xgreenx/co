@@ -1,6 +1,7 @@
 // The name of each member seen large enough.
 
 import { el } from '../dom.js'
+import { nameOf } from '../named.js'
 import { MEMBER } from './look.js'
 
 /** @import { Spot } from './members.js' */
@@ -23,7 +24,7 @@ export function names(layer) {
       const { x, y, deep, unit } = V.seen(at)
       const px = MEMBER * unit
       if (deep < V.eye.near || px < NAMED || x < V.room.left || x > V.size.w - V.room.right || y < 0 || y > V.size.h) return []
-      const element = words.get(name) ?? el('span', 'space-name', name)
+      const element = words.get(name) ?? el('span', 'space-name', nameOf(name))
       if (!words.has(name)) layer.append(element)
       words.set(name, element)
       const spots = [{ x, y: y + reach * unit + 2, up: 0, side: 0 }, { x, y: y - px * 0.8 - 2, up: 1, side: 0 }]

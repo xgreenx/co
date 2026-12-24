@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use co_core::At;
 use co_messages::members::KeptStaff;
+use co_messages::messages::room::Part;
 use co_run::{End, Entry, GRACE, Lane, Out, Place, Runs, What};
 use co_watch::duty::Passed;
 use co_watch::runends::RunEnds;
@@ -68,13 +69,14 @@ impl Case {
 
     /// Whom a pass told, and what.
     fn told(&self) -> Vec<(String, String)> {
-        let staff = Arc::new(KeptStaff::of(Arc::clone(&self.desk.store)));
+        let staff = Arc::new(KeptStaff::of(Arc::clone(self.desk.store.reading())));
         let runs = self.runs.clone();
-        let Passed::Told(ids) = self.desk.duties.turn(&mut RunEnds { runs, staff }) else {
+        let room = Arc::clone(&self.desk.room);
+        let Passed::Told(ids) = self.desk.duties.turn(&mut RunEnds { runs, staff, room }) else {
             panic!("the pass did not run")
         };
         ids.into_iter()
-            .map(|id| self.desk.logged(id))
+            .map(|id| self.desk.room.logged(id))
             .map(|sent| (sent.to.join(" "), sent.text))
             .collect()
     }
@@ -91,6 +93,7 @@ fn now() -> At {
     NOW.parse().expect("a moment")
 }
 
+/// Break, for the mark: leave it where it stands at a pass.
 #[test]
 fn a_member_hears_once_how_its_run_ended() {
     let case = Case::new();
@@ -99,7 +102,9 @@ fn a_member_hears_once_how_its_run_ended() {
     // The queue is older than the duty: what was over by the first pass is no news.
     assert_eq!(case.told(), []);
     let waited = case.add(ADA);
+    let moves = case.desk.room.moves(Part::Runs);
     assert_eq!(case.told(), []);
+    assert!(case.desk.room.moves(Part::Runs) > moves);
     case.end(waited, End::Failed(Some(101)));
     assert_eq!(case.told(), case.notice(2, "failed, exit code 101"));
     assert_eq!(case.told(), []);

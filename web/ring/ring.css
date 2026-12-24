@@ -42,6 +42,7 @@
 .told:not(:empty) { margin-top: 1.4rem; padding: 1.1rem; border-radius: var(--r-card); background: var(--panel); }
 .told h3 { margin: 0 0 0.4rem; }
 .told p { margin: 0; }
+.told .doing { margin-bottom: 0.6rem; }
 .told li { padding: 0.35rem 0; border-top: 1px solid var(--line); }
 .told .about { min-height: var(--touch); padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; text-align: left; text-decoration: underline; text-underline-offset: 0.2em; cursor: pointer; }
 

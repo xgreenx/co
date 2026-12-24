@@ -10,15 +10,16 @@ use std::io;
 use std::mem;
 use std::ops::Not;
 use std::sync::mpsc::{self, Receiver, SyncSender};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{MANAGER, PrState, PullRequestRef, Refusal, Repo, Sha, WrittenOut};
+use co_core::{MANAGER, PrState, PullRequestRef, Refusal, Refuses, Repo, Sha, Whole as _, WrittenOut};
 use co_github::{Act, GitHub, GitHubError, Head, Landed, Merging, Mirror, Mirrors};
 use co_messages::members::{KeptStaff, Staff as _};
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::{Mending, Room};
+use co_store::called::called;
 use co_store::index::Index;
 use co_store::raised::TaskQuestions;
 use jiff::{SignedDuration, Timestamp};
@@ -102,13 +103,9 @@ impl ConflictNews {
     }
 }
 
-fn locked(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
-    shared.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 impl Hears for ConflictNews {
     fn hear(&self, event: &GitHubEvent) {
-        let mut shared = locked(&self.shared);
+        let mut shared = self.shared.lock().whole();
         match (event.kind, event.number, &event.branch) {
             (Kind::Push, _, Some(branch)) => {
                 let base = (event.repo.clone(), branch.clone());
@@ -186,9 +183,9 @@ pub enum Cause {
 }
 
 impl ConflictsTold {
-    /// The conflict of the request at `url`.
-    pub fn of(&self, url: &str) -> Option<&Conflict> {
-        self.0.get(&url.parse().ok()?)?.conflict.as_ref()
+    /// The conflict of the request `pr`.
+    pub fn of(&self, pr: &PullRequestRef) -> Option<&Conflict> {
+        self.0.get(pr)?.conflict.as_ref()
     }
 
     /// Whether a block keeps any conflict back.
@@ -244,7 +241,8 @@ impl fmt::Display for Told<'_> {
             write!(
                 f,
                 "\nItem {n} of {OWNER}'s list merges one head alone. Once the approvals stand at your new one, ask the \
-                 manager to put it there anew."
+                 {} to put it there anew.",
+                called(MANAGER)
             )?;
         }
         Ok(())
@@ -262,6 +260,27 @@ pub enum ConflictsError {
     GitHub(#[from] GitHubError),
 }
 
+/// Why a merge was not tried.
+#[derive(Debug, Error)]
+pub enum Untried {
+    /// Nobody follows the pull request's conflicts.
+    #[error("the conflicts of {0} are not followed")]
+    NotFollowed(PullRequestRef),
+    /// The head fetched is another than GitHub names.
+    #[error("GitHub names the head {named}, and the one fetched is {fetched}")]
+    Moved {
+        /// The one GitHub names.
+        named: Sha,
+        /// The one fetched.
+        fetched: Sha,
+    },
+    /// GitHub or a copy of the repository did not answer.
+    #[error(transparent)]
+    GitHub(#[from] GitHubError),
+}
+
+impl Refuses for Untried {}
+
 /// Whom a request of an open task belongs to.
 struct Owned {
     task: String,
@@ -276,16 +295,12 @@ impl Owned {
     fn all(index: &Index, gone: &BTreeSet<String>, questions: &TaskQuestions) -> BTreeMap<PullRequestRef, Owned> {
         let mut owned = BTreeMap::new();
         for task in index.open() {
-            for url in task.unsettled() {
-                let ours = task.self_reviewer(url).is_some();
-                let Some(pr) = url.parse().ok().filter(|_| ours) else {
-                    continue;
-                };
-                let blocked = questions.blocks(task, &pr);
-                owned.entry(pr).or_insert_with(|| Owned {
+            for pr in task.unsettled().filter(|pr| task.self_reviewer(pr).is_some()) {
+                let blocked = questions.blocks(task, pr);
+                owned.entry(pr.clone()).or_insert_with(|| Owned {
                     task: task.id.clone(),
                     blocked,
-                    to: task.developer(url, gone).unwrap_or(MANAGER).to_owned(),
+                    to: task.developer(pr, gone).unwrap_or(MANAGER).to_owned(),
                 });
             }
         }
@@ -342,7 +357,7 @@ impl<G: GitHub> Conflicts<G> {
         let mut heads = self.github.heads(&asked)?;
         for pr in asked {
             let read = heads.remove(&pr).filter(Self::ours);
-            let Some((read, head)) = read.and_then(|read| read.sha.parse().ok().map(|head| (read, head))) else {
+            let Some(read) = read else {
                 told.0.remove(&pr);
                 self.aside.insert(pr);
                 continue;
@@ -352,7 +367,7 @@ impl<G: GitHub> Conflicts<G> {
             let (clean, conflict) = before.map_or((None, None), |before| (before.clean, before.conflict));
             let request = Request {
                 base: read.base,
-                head,
+                head: read.sha,
                 draft: read.draft,
                 clean,
                 conflict,
@@ -424,7 +439,7 @@ impl<G: GitHub> Conflicts<G> {
             .filter(|pr| whole || due.requests.contains(*pr) || !told.0.contains_key(*pr) && !self.aside.contains(*pr));
         let asked: Vec<PullRequestRef> = asked.cloned().collect();
         self.read(asked.clone(), told)?;
-        locked(&self.heard.shared).watched = told
+        self.heard.shared.lock().whole().watched = told
             .0
             .iter()
             .map(|(pr, one)| (pr.repo.clone(), one.base.clone()))
@@ -501,13 +516,13 @@ impl<G: GitHub> Conflicts<G> {
 impl Request {
     /// Tries its merge in `mirror`, where it is number `n`, and answers whether its author has to hear of a conflict: a
     /// new one, or one of a draft that is a draft no longer.
-    fn look(&mut self, mirror: &Mirror<'_>, n: u64, now: Timestamp) -> Result<bool, GitHubError> {
+    fn look(&mut self, mirror: &Mirror<'_>, n: u64, now: Timestamp) -> Result<bool, Untried> {
         let base = mirror.base(&self.base)?;
         let fetched = mirror.head(n)?;
         if fetched != self.head {
-            return Err(GitHubError::Shape {
-                what: format!("the head GitHub names, {},", self.head),
-                answer: fetched.to_string(),
+            return Err(Untried::Moved {
+                named: self.head.clone(),
+                fetched,
             });
         }
         let files = match mirror.merge(&base, &self.head)? {
@@ -606,12 +621,12 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Conflicts<G> {
     }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
-        let bell = self.heard.bell.lock().unwrap_or_else(PoisonError::into_inner).take();
+        let bell = self.heard.bell.lock().whole().take();
         Ok(bell.map(|bell| Box::new(bell) as Box<dyn News>))
     }
 
     fn pass(&mut self, told: &mut ConflictsTold, now: Timestamp) -> Result<Vec<Tell>, ConflictsError> {
-        let mut due = mem::take(&mut locked(&self.heard.shared).due);
+        let mut due = mem::take(&mut self.heard.shared.lock().whole().due);
         let last = self
             .left
             .take()
@@ -628,7 +643,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Conflicts<G> {
                 wait: AGAIN,
             }),
         };
-        locked(&self.heard.shared).due.add(due);
+        self.heard.shared.lock().whole().due.add(due);
         if done.is_ok() {
             self.left = Some((told.clone(), whole.unwrap_or(now)));
         }

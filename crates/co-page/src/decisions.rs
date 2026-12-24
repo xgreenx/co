@@ -5,17 +5,17 @@ use std::iter;
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{Build, DecisionId, PullRequestRef, Refusal, Repo, TaskId};
+use co_core::{Build, DecisionId, Refusal, Repo, TaskId};
 use co_ledger::decisions::{Decision, Ends, Ledger, Level, Reach};
 use co_ledger::{Day, Projects};
 use co_messages::members::KeptStaff;
 use co_shown::{Line, Screens};
 use co_store::index::Index;
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use co_store::task::Task;
 use serde::{Deserialize, Serialize};
 
-use crate::reader::{Reader, repos};
+use crate::reader::{Links as _, Reader};
 
 /// `page.decisions`: the owner's decisions, the last recorded first.
 pub struct DecisionsRoute;
@@ -74,7 +74,7 @@ pub struct OwnerSaid {
 /// The `page.decisions` route's handler.
 pub struct EveryDecision {
     /// The store, for the decisions.
-    pub store: Arc<Store>,
+    pub store: Arc<ReadStore>,
     /// The tasks.
     pub staff: Arc<KeptStaff>,
     /// Where each ask gets the judge of what it answers.
@@ -98,7 +98,7 @@ impl Serves for EveryDecision {
             let asked: Vec<(&Decision, Option<&Decision>)> = ledger
                 .history()
                 .into_iter()
-                .filter(|(decision, _)| ask.task.as_ref().is_none_or(|task| concerns(decision, task)))
+                .filter(|(decision, _)| ask.task.as_ref().is_none_or(|task| decision.concerns(task)))
                 .collect();
             let reads = |decision: &Decision| places.of_decision(decision).is_some();
             let held = |decision: &Decision| {
@@ -137,9 +137,8 @@ pub(crate) struct Places {
 impl Places {
     /// Those of the tasks of `index`, and of the projects `projects`.
     pub(crate) fn of(index: &Index, projects: Projects) -> Places {
-        let tasks: HashMap<String, Vec<Repo>> = index.tasks().map(|task| (task.id.clone(), repos(task))).collect();
-        let linked = index.tasks().flat_map(Task::subjects);
-        let linked = linked.filter_map(|subject| Some(subject.parse::<PullRequestRef>().ok()?.repo));
+        let tasks: HashMap<String, Vec<Repo>> = index.tasks().map(|task| (task.id.clone(), task.repos())).collect();
+        let linked = index.tasks().flat_map(Task::requests).map(|pr| pr.repo.clone());
         let known = tasks.values().flatten().cloned().chain(linked).collect();
         Places { tasks, known, projects }
     }
@@ -169,11 +168,6 @@ impl Places {
         }
         Some(places)
     }
-}
-
-/// Whether `decision` was recorded in `task` or holds for it alone.
-pub(crate) fn concerns(decision: &Decision, task: &TaskId) -> bool {
-    decision.task.as_deref() == Some(task.as_str()) || decision.reaches_only() == Some(task.as_str())
 }
 
 impl Reader {

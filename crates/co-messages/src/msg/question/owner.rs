@@ -2,11 +2,11 @@
 //! that the word becomes.
 
 use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use co_core::company::{OWNER, OWNER_WORD};
 use co_core::details::{Belongs, Choice, Details, Draft, His, Hold, Say};
-use co_core::{At, DecisionId, MANAGER, OneLine as _, QuestionId, Refusal};
+use co_core::{At, DecisionId, MANAGER, OneLine as _, QuestionId, Refusal, Whole as _};
 use co_ledger::decisions::{self, Ledger, Level, Moment, Over, Reach, RowName};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
@@ -271,7 +271,7 @@ impl Questioning {
         if replaced.peek().is_none() {
             return Ok(());
         }
-        let ledger = Ledger::of(&*self.store).map_err(|e| Refusal::new(e.to_string()))?;
+        let ledger = Ledger::of(&*self.store)?;
         let today = self.sending.clock.now().to_zoned(TimeZone::UTC).date();
         let moment = Moment::at(&*self.store, today);
         replaced.try_for_each(|id| {
@@ -305,7 +305,7 @@ impl Questioning {
         };
         let asked = self.sending.room.read(|mailroom| {
             let open = mailroom.questions().on_item(*n)?.clone();
-            Some((open, mailroom.items().find(|item| item.n == *n)?))
+            Some((open, mailroom.item(mailroom.awaited_item(*n)?)))
         });
         let Some((open, item)) = asked else {
             return Ok(false);
@@ -368,7 +368,7 @@ impl Questioning {
             id: question.id,
             why,
         };
-        let ledger = Ledger::of(&*self.store).map_err(|e| Refusal::new(e.to_string()))?;
+        let ledger = Ledger::of(&*self.store)?;
         let taken = ledger
             .recorded(decision)
             .ok_or_else(|| refused("nobody recorded it".to_owned()))?;
@@ -391,7 +391,7 @@ impl Questioning {
             }
         }
         let listed = self.sending.room.read(|mailroom| {
-            let item = mailroom.awaited_items().find(|item| Some(item.n) == open.item)?;
+            let item = mailroom.awaited_item(open.item?)?;
             Some(item.what.clone())
         });
         let given = Given {
@@ -425,7 +425,7 @@ impl Questioning {
     }
 
     fn decide_one(&self, one: &Undecided, words: &Words) -> Result<(), Refusal> {
-        let said = words.get(one.word).map_err(|e| Refusal::new(e.to_string()))?;
+        let said = words.get(one.word)?;
         let decision = self.deciding.decides.decide(&OwnersAnswer {
             about: &one.about,
             settles: &one.settles,
@@ -447,7 +447,7 @@ impl Questioning {
 
     /// Tells the managers once that `one` became no decision, for `why`.
     fn tell_undecided(&self, one: &Undecided, why: &Refusal) -> Result<(), Refusal> {
-        let mut told = self.deciding.told.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut told = self.deciding.told.lock().whole();
         if told.contains(&one.id) {
             return Ok(());
         }

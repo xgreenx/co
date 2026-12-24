@@ -3,12 +3,13 @@
 
 use co_core::company::OWNER;
 use co_core::{
-    Account, DEVELOPER, GateName, Group, PrLinked, PrTagged, PrUntagged, PullRequestRef, Refusal, ShortSha as _,
-    TEAM_LEAD,
+    Account, CompanyRoles, DEVELOPER, GateName, Group, MANAGER, PrLinked, PrTagged, PrUntagged, PullRequestRef,
+    Refusal, Sha, ShortSha as _, TEAM_LEAD,
 };
 use co_github::PullRequest;
-use co_store::roster::{FOLDER, Roster};
-use co_store::store::Write;
+use co_store::called::called;
+use co_store::roster::Roster;
+use co_store::store::{ReadStore, Write};
 use co_store::task::{Listing, Task, Tasks};
 
 use crate::company::{Company, CompanyError};
@@ -55,7 +56,7 @@ pub struct LinkedFrom {
     /// Its branch; none when detached.
     pub branch: Option<String>,
     /// Its head commit; none before the first one.
-    pub head: Option<String>,
+    pub head: Option<Sha>,
 }
 
 impl LinkedFrom {
@@ -97,7 +98,6 @@ impl Company<'_> {
         store.write(|write| {
             let task = write.load(task_id)?;
             let pr = &link.pr.reference;
-            let url = pr.to_string();
             let linking = self.linkable(&task, &write.tasks()?, pr)?;
             if linking == Linking::Again {
                 return Ok(Linked { task, routed: false });
@@ -108,22 +108,31 @@ impl Company<'_> {
             if !outside {
                 let tags: Vec<Group> = task
                     .tagged
-                    .get(&url)
+                    .get(pr)
                     .into_iter()
                     .flat_map(|tags| tags.values().flatten().cloned())
                     .collect();
                 let groups = self.config.required(&pr.repo, &link.files, GateName::Merge, &tags);
                 if linking != Linking::New {
-                    self.seatless(&task, &url, &groups)?;
+                    self.seatless(&task, pr, &groups)?;
                 }
-                self.only_reviewer(write, &url, &groups, &self.session.id)?;
+                self.only_reviewer(write, pr, &groups, &self.session.id)?;
             }
             let author = if outside {
                 link.pr.author.to_string()
             } else {
                 String::new()
             };
-            self.append(write, task_id, PrLinked { url, author }.into(), None)?;
+            self.append(
+                write,
+                task_id,
+                PrLinked {
+                    url: pr.clone(),
+                    author,
+                }
+                .into(),
+                None,
+            )?;
             let linked = self.advanced(write, task_id, &Seen::default())?;
             Ok(Linked {
                 routed: task.route.is_none() && linked.route.is_some(),
@@ -131,14 +140,16 @@ impl Company<'_> {
             })
         })
     }
+}
 
+impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// Refused, from the store alone, where `link` would refuse `pr` whatever GitHub answers for it: this session's
     /// position links no PR, `task_id` is closed or holds no repo of `pr`, or an open task links `pr` already, but
     /// `task_id` by this session's member or in the place of one who linked it wrongly. `co pr link` asks before it
     /// reads the PR, and `link` asks again inside its write.
     pub fn may_link(&self, task_id: &str, pr: &PullRequestRef) -> Result<Linking, CompanyError> {
-        let task = self.store.load(task_id)?;
-        self.linkable(&task, &self.store.tasks()?, pr)
+        let task = self.store.as_ref().load(task_id)?;
+        self.linkable(&task, &self.store.as_ref().tasks()?, pr)
     }
 
     /// Whether `pr` needs its repo's default branch read for `link`: a PR the repo's opener account opened, in a repo
@@ -163,10 +174,11 @@ impl Company<'_> {
             .ok_or_else(|| Refusal::new("approvals.toml names no ready gate, so no position links a PR."))?;
         let linkers: Vec<&str> = linkers.owners.iter().map(String::as_str).collect();
         self.member(task, &linkers)?;
-        let (task_id, url) = (&task.id, pr.to_string());
+        let task_id = &task.id;
         if !task.open() {
             return Err(Refusal::new(format!(
-                "{task_id} is closed; link {url} to an open task; the manager opens one."
+                "{task_id} is closed; link {pr} to an open task; the {} opens one.",
+                called(MANAGER)
             ))
             .into());
         }
@@ -178,76 +190,84 @@ impl Company<'_> {
             ))
             .into());
         }
-        if let Some(owner) = tasks.task_of(&url).filter(|owner| owner.open()) {
+        if let Some(owner) = tasks.task_of(&pr.into()).filter(|owner| owner.open()) {
             let member = task.member_id(&self.session.id);
-            if owner.id == task.id && task.prs.get(&url).map(String::as_str) == Some(member) {
+            if owner.id == task.id && task.prs.get(pr).map(String::as_str) == Some(member) {
                 return Ok(Linking::Again);
             }
             if owner.id == task.id {
-                return Ok(self.corrects(task, &url)?);
+                return Ok(self.corrects(task, pr)?);
             }
-            return Err(Refusal::new(format!("{url} is already linked to {}.", owner.id)).into());
+            return Err(Refusal::new(format!("{pr} is already linked to {}.", owner.id)).into());
         }
         Ok(Linking::New)
     }
 
-    /// The link of `url`, which `task` links already, by another member than its recorded author. Refused once the PR
+    /// The link of `pr`, which `task` links already, by another member than its recorded author. Refused once the PR
     /// settled, on a PR of an outside author, to a member that reviews the PR, and after the recorded author's
     /// self-review, which says that the record is right.
-    fn corrects(&self, task: &Task, url: &str) -> Result<Linking, Refusal> {
-        let already = |why: String| Refusal::new(format!("{url} is already linked to {}{why}.", task.id));
-        let Some(author) = task.self_reviewer(url).filter(|_| !task.settled.contains_key(url)) else {
+    fn corrects(&self, task: &Task, pr: &PullRequestRef) -> Result<Linking, Refusal> {
+        let already = |why: String| Refusal::new(format!("{pr} is already linked to {}{why}.", task.id));
+        let Some(author) = task.self_reviewer(pr).filter(|_| !task.settled.contains_key(pr)) else {
             return Err(already(String::new()));
         };
         let name = task.names.get(author).map_or(author, String::as_str);
-        if task.is_reviewer(url, task.member_id(&self.session.id)) {
+        if task.is_reviewer(pr, task.member_id(&self.session.id)) {
             return Err(already(format!(
                 " by {name}, and you review it, so you are not its author"
             )));
         }
-        if task.self_reviewed(url) {
+        if task.self_reviewed(pr) {
             return Err(already(format!(" by {name}, who gave its self-review")));
         }
         Ok(Linking::Corrects(author.to_owned()))
     }
 
-    /// `task` with this session as the author of the PR at `url`, in `write`, where the PR's recorded author left the
+    /// `task` with this session as the author of `pr`, in `write`, where the PR's recorded author left the
     /// staff and this session holds its name now; else `task` as it was. The session's verdict lands in that write, so
     /// no reader counts it while the member that left is still the author.
-    pub(crate) fn inherited(&mut self, write: &mut Write<'_>, task: Task, url: &str) -> Result<Task, CompanyError> {
-        let staff = Roster::of(self.store)?;
-        let left = task.self_reviewer(url).and_then(|author| staff.left(author));
+    pub(crate) fn inherited(
+        &mut self,
+        write: &mut Write<'_>,
+        task: Task,
+        pr: &PullRequestRef,
+    ) -> Result<Task, CompanyError> {
+        let staff = Roster::of(self.store.as_ref())?;
+        let left = task.self_reviewer(pr).and_then(|author| staff.left(author));
         if left.and_then(|left| left.heir) != Some(self.session.id.as_str()) {
             return Ok(task);
         }
         let linked = PrLinked {
-            url: url.to_owned(),
+            url: pr.clone(),
             author: String::new(),
         };
         self.append(write, &task.id, linked.into(), None)
     }
 
-    /// Refused where this session's position is one whose review `groups` ask of `url`. A developer's is not: each PR
+    /// Refused where this session's position is one whose review `groups` ask of `pr`. A developer's is not: each PR
     /// asks it of its author's peers.
-    fn seatless(&self, task: &Task, url: &str, groups: &[Group]) -> Result<(), CompanyError> {
+    fn seatless(&self, task: &Task, pr: &PullRequestRef, groups: &[Group]) -> Result<(), CompanyError> {
         let role = self.member(task, &[])?;
         if role != DEVELOPER && groups.iter().any(|group| group.iter().any(|held| held == role)) {
             return Err(Refusal::new(format!(
-                "{url} is already linked to {}, and needs {role} review, your position: its author corrects the link.",
-                task.id
+                "{pr} is already linked to {}, and needs {} review, your position: its author corrects the link.",
+                task.id,
+                called(role)
             ))
             .into());
         }
         Ok(())
     }
+}
 
+impl Company<'_> {
     /// Tags an open PR with an importance of routing.toml, for its task's team lead: that importance's review groups
     /// join the ones its paths name, refused where only the PR's author could give one. A tag it carries
     /// writes nothing.
     pub fn tag(&mut self, pr: &PullRequestRef, importance: &str) -> Result<Task, CompanyError> {
         let store = self.store;
         store.write(|write| {
-            let (task, url) = self.taggable(write, pr)?;
+            let task = self.taggable(write, pr)?;
             let Some(groups) = self.config.routing.importance.get(importance) else {
                 let known: Vec<&str> = self.config.routing.importance.keys().map(String::as_str).collect();
                 return Err(Refusal::new(format!(
@@ -258,17 +278,17 @@ impl Company<'_> {
             };
             if task
                 .tags
-                .get(&url)
+                .get(pr)
                 .is_some_and(|tags| tags.iter().any(|tag| tag == importance))
             {
                 return Ok(task);
             }
-            if !task.outside.contains_key(&url) {
-                let author = task.prs.get(&url).map_or("", String::as_str);
-                self.only_reviewer(write, &url, groups, author)?;
+            if !task.outside.contains_key(pr) {
+                let author = task.prs.get(pr).map_or("", String::as_str);
+                self.only_reviewer(write, pr, groups, author)?;
             }
             let tagged = PrTagged {
-                url,
+                url: pr.clone(),
                 importance: importance.to_owned(),
                 groups: groups.clone(),
             };
@@ -280,35 +300,36 @@ impl Company<'_> {
     pub fn untag(&mut self, pr: &PullRequestRef, importance: &str) -> Result<Task, CompanyError> {
         let store = self.store;
         store.write(|write| {
-            let (task, url) = self.taggable(write, pr)?;
-            let tags = task.tags.get(&url).map_or(&[][..], Vec::as_slice);
+            let task = self.taggable(write, pr)?;
+            let tags = task.tags.get(pr).map_or(&[][..], Vec::as_slice);
             if !tags.iter().any(|tag| tag == importance) {
                 let tags = if tags.is_empty() {
                     "none".to_owned()
                 } else {
                     tags.join(", ")
                 };
-                return Err(Refusal::new(format!("{url} carries no tag '{importance}'; its tags: {tags}.")).into());
+                return Err(Refusal::new(format!("{pr} carries no tag '{importance}'; its tags: {tags}.")).into());
             }
             let untagged = PrUntagged {
-                url,
+                url: pr.clone(),
                 importance: importance.to_owned(),
             };
             self.append(write, &task.id, untagged.into(), None)
         })
     }
+}
 
-    /// The open task an open PR belongs to, for its team lead, and the PR's link.
-    fn taggable(&self, write: &Write<'_>, pr: &PullRequestRef) -> Result<(Task, String), CompanyError> {
-        let url = pr.to_string();
+impl<S: AsRef<ReadStore>> Company<'_, S> {
+    /// The open task an open PR belongs to, for its team lead.
+    fn taggable(&self, write: &Write<'_>, pr: &PullRequestRef) -> Result<Task, CompanyError> {
         let listing = write.tasks()?;
-        let open = |owner: &&Task| owner.open() && owner.prs.contains_key(&url) && !owner.settled.contains_key(&url);
-        let Some(owner) = listing.task_of(&url).filter(open) else {
-            return Err(Refusal::new(format!("{url} is no open PR of an open task; link it first.")).into());
+        let open = |owner: &&Task| owner.open() && owner.prs.contains_key(pr) && !owner.settled.contains_key(pr);
+        let Some(owner) = listing.task_of(&pr.into()).filter(open) else {
+            return Err(Refusal::new(format!("{pr} is no open PR of an open task; link it first.")).into());
         };
         let task = write.load(&owner.id)?;
-        self.member(&task, &[TEAM_LEAD])?;
-        Ok((task, url))
+        self.member(&task, &[self.config.roles.holder(TEAM_LEAD)])?;
+        Ok(task)
     }
 
     /// Refused where only the owner's account moves a base in the PR's repo and the repo's opener account opened it on
@@ -332,20 +353,26 @@ impl Company<'_> {
         Ok(())
     }
 
-    /// Refused where a review group `url` needs has staffed members and `author` is every one of them: the author's
+    /// Refused where a review group `pr` needs has staffed members and `author` is every one of them: the author's
     /// verdict is a self-review, so nobody would be left to give it. An outside author's PR has no self-review, so its
     /// linker's verdict counts and neither link nor tag asks.
-    fn only_reviewer(&self, write: &Write<'_>, url: &str, groups: &[Group], author: &str) -> Result<(), CompanyError> {
-        let roster: Roster = write.read_log(FOLDER)?.parse()?;
+    fn only_reviewer(
+        &self,
+        write: &Write<'_>,
+        pr: &PullRequestRef,
+        groups: &[Group],
+        author: &str,
+    ) -> Result<(), CompanyError> {
+        let roster = Roster::of(write)?;
         for group in groups {
-            let holds = |role: &str| group.iter().any(|position| position == Roster::position_of(role));
+            let holds = |role: &str| group.iter().any(|position| position == CompanyRoles::position_of(role));
             let holders: Vec<_> = roster.members().iter().filter(|member| holds(&member.role)).collect();
             if let Some(first) = holders.first()
                 && holders.iter().all(|member| member.session == author)
             {
                 let named = group.join(" or ");
                 return Err(Refusal::new(format!(
-                    "{url} needs {named} review, and {} is the only {named}, who does not review its own: hire a \
+                    "{pr} needs {named} review, and {} is the only {named}, who does not review its own: hire a \
                      second one, or let another member open the PR and link it, and review it yourself.",
                     first.name
                 ))

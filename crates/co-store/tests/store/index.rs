@@ -1,18 +1,20 @@
-//! The index of every task: folded once, kept current from where each log was last read, and equal to a whole fold
-//! after any appends.
+//! The index of every task: kept from one ask to the next, and equal to a whole fold after any change.
 
 use std::error::Error;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, OpenOptions, Permissions};
 use std::io::Write as _;
+use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::PathBuf;
+use std::process::Command;
+use std::sync::Arc;
 
-use co_core::{
-    Assigned, Body, Created, Decision, Event, Joined, PrLinked, StepTaken, Unassigned, Verdict, WindowGranted,
-};
+use co_core::{Assigned, Body, Created, Decision, Event, Joined, StepTaken, Unassigned, Verdict, WindowGranted};
 use co_fixtures::Suite;
+use co_fixtures::tasks::linked;
+use co_fixtures::tasks::{commit_id, pull, subject};
 use co_store::index::{Index, Shared};
 use co_store::store::Store;
-use co_store::task::Task;
+use co_store::task::{Listing, Task, Tasks as _};
 
 type Outcome = Result<(), Box<dyn Error>>;
 
@@ -71,11 +73,11 @@ impl Logs {
         self.add(task_id, &text)
     }
 
-    /// `index` taken current with `task_id`'s log, and checked equal to a whole fold of the store.
-    fn updated(&self, index: &mut Index, task_id: &str) -> Outcome {
-        index.update(&self.store, task_id)?;
-        assert_eq!(*index, Index::of(&self.store)?, "after an append to {task_id}");
-        Ok(())
+    /// The index the store keeps, checked equal to that of a store opened anew, which folds every log whole.
+    fn updated(&self) -> Result<Arc<Index>, Box<dyn Error>> {
+        let kept = self.store.index()?;
+        assert_eq!(kept, Store::folder(&self.root).index()?);
+        Ok(kept)
     }
 }
 
@@ -111,18 +113,10 @@ fn noted(step: &str, note: &str) -> Body {
     .into()
 }
 
-fn linked(url: &str) -> Body {
-    PrLinked {
-        url: url.into(),
-        author: String::new(),
-    }
-    .into()
-}
-
 fn approve(url: &str) -> Body {
     Verdict {
-        subject: url.into(),
-        sha: Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into()),
+        subject: subject(url),
+        sha: Some(commit_id("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")),
         role: "developer".into(),
         decision: Decision::Approve,
         checks: Vec::new(),
@@ -132,6 +126,7 @@ fn approve(url: &str) -> Body {
         base_sha: None,
         since: None,
         since_bytes: 0,
+        unled: false,
         findings: Vec::new(),
         read: None,
         since_base: None,
@@ -186,7 +181,7 @@ fn ids<'t>(tasks: impl IntoIterator<Item = &'t Task>) -> Vec<&'t str> {
 
 /// The tasks that link the pull request `url`.
 fn linking<'i>(index: &'i Index, url: &str) -> Vec<&'i str> {
-    ids(index.tasks().filter(|task| task.prs.contains_key(url)))
+    ids(index.tasks().filter(|task| task.prs.contains_key(&pull(url))))
 }
 
 /// test_a_task_created_again_after_done_is_open: each `created` starts a new intake, so a log created again after
@@ -194,9 +189,9 @@ fn linking<'i>(index: &'i Index, url: &str) -> Vec<&'i str> {
 #[test]
 fn a_task_created_again_after_done_is_open() -> Outcome {
     let logs = readers()?;
-    let mut index = Index::of(&logs.store)?;
+    logs.store.index()?;
     logs.write("T-0003", &[("local_manager", created())])?;
-    logs.updated(&mut index, "T-0003")?;
+    let index = logs.updated()?;
     assert_eq!(ids(index.open()), ["T-0001", "T-0003"]);
     Ok(())
 }
@@ -206,21 +201,89 @@ fn a_task_created_again_after_done_is_open() -> Outcome {
 #[test]
 fn a_log_that_is_a_link_or_a_named_pipe_is_no_log() -> Outcome {
     let logs = readers()?;
-    let mut index = Index::of(&logs.store)?;
+    logs.store.index()?;
     let (linked, piped) = (logs.root.join("T-0005"), logs.root.join("T-0006"));
     fs::create_dir_all(&linked)?;
-    std::os::unix::fs::symlink(
+    symlink(
         logs.root.join("T-0001").join("events.jsonl"),
         linked.join("events.jsonl"),
     )?;
     fs::create_dir_all(&piped)?;
-    let made = std::process::Command::new("mkfifo")
-        .arg(piped.join("events.jsonl"))
-        .status()?;
+    let made = Command::new("mkfifo").arg(piped.join("events.jsonl")).status()?;
     assert!(made.success(), "mkfifo");
-    logs.updated(&mut index, "T-0005")?;
-    logs.updated(&mut index, "T-0006")?;
+    let index = logs.updated()?;
     assert_eq!(ids(index.tasks()), ["T-0001", "T-0002", "T-0003"]);
+    Ok(())
+}
+
+/// Break: fold every log at each ask, and no task is shared; or look at no stamp, and the write stays unseen.
+#[test]
+fn the_store_reads_again_only_the_task_whose_log_changed() -> Outcome {
+    let logs = readers()?;
+    let before = logs.store.tasks()?;
+    logs.write("T-0003", &[("local_manager", created())])?;
+    let after = logs.store.tasks()?;
+    let shared = before
+        .tasks
+        .iter()
+        .zip(&after.tasks)
+        .map(|(old, new)| Arc::ptr_eq(old, new));
+    assert_eq!(shared.collect::<Vec<_>>(), [true, true, false]);
+    // Who listed the tasks before the write keeps them as they were.
+    let open = |listing: &Listing| listing.iter().map(Task::open).collect::<Vec<_>>();
+    assert_eq!(
+        (open(&before), open(&after)),
+        (vec![true, false, false], vec![true, false, true])
+    );
+    Ok(())
+}
+
+/// An edit in place before the last line is read, also when the log grew before the next ask. Break: read a log that
+/// grew on from its old end, and the old title stays.
+#[test]
+fn an_edit_that_leaves_the_last_line_is_read() -> Outcome {
+    let logs = readers()?;
+    let log = logs.root.join("T-0002").join("events.jsonl");
+    assert_eq!(logs.store.tasks()?.tasks[1].title, "Scan");
+    let edited = fs::read_to_string(&log)?.replacen("Scan", "Span", 1);
+    OpenOptions::new()
+        .write(true)
+        .open(&log)?
+        .write_all(edited.as_bytes())?;
+    logs.write("T-0002", &[("local_manager", created())])?;
+    let listing = logs.store.tasks()?;
+    let task = &listing.tasks[1];
+    assert_eq!(task.events.len(), edited.lines().count() + 1);
+    let first = Event::from_json(edited.lines().next().ok_or("a line")?)?;
+    assert_eq!(task.events.first(), first.as_ref());
+    fs::remove_file(&log)?;
+    assert_eq!(ids(logs.store.tasks()?.iter()), ["T-0001", "T-0003"]);
+    Ok(())
+}
+
+/// Break: take only "not found" for no log, and the file fails every ask.
+#[test]
+fn a_file_named_like_a_task_is_no_task() -> Outcome {
+    let logs = readers()?;
+    fs::write(logs.root.join("T-0009"), "a note")?;
+    let listing = logs.store.tasks()?;
+    assert_eq!(ids(listing.iter()), ["T-0001", "T-0002", "T-0003"]);
+    assert_eq!(logs.updated()?.broken().len(), 0);
+    Ok(())
+}
+
+/// Break: answer with the index as it was when a log does not read, and the old task stands for the new one.
+#[test]
+fn a_log_that_cannot_be_read_is_an_error_and_never_the_old_task() -> Outcome {
+    let logs = readers()?;
+    logs.store.tasks()?;
+    logs.write("T-0003", &[("local_manager", created())])?;
+    let log = logs.root.join("T-0003").join("events.jsonl");
+    fs::set_permissions(&log, Permissions::from_mode(0o000))?;
+    assert!(logs.store.tasks().is_err());
+    assert!(logs.store.tasks().is_err(), "the next ask");
+    fs::set_permissions(&log, Permissions::from_mode(0o644))?;
+    assert!(logs.store.tasks()?.tasks[2].open());
     Ok(())
 }
 
@@ -228,9 +291,16 @@ fn a_log_that_is_a_link_or_a_named_pipe_is_no_log() -> Outcome {
 #[test]
 fn a_closed_task_is_found_by_the_link_it_holds() -> Outcome {
     let logs = readers()?;
-    let index = Index::of(&logs.store)?;
-    assert_eq!(index.task_of(URL)?.map(|task| task.id.as_str()), Some("T-0002"));
-    assert!(index.task_of("https://github.com/ada/company/pull/10")?.is_none());
+    let index = logs.store.index()?;
+    assert_eq!(
+        index.task_of(&subject(URL))?.map(|task| task.id.as_str()),
+        Some("T-0002")
+    );
+    assert!(
+        index
+            .task_of(&subject("https://github.com/ada/company/pull/10"))?
+            .is_none()
+    );
     logs.write(
         "T-0004",
         &[
@@ -239,9 +309,9 @@ fn a_closed_task_is_found_by_the_link_it_holds() -> Outcome {
             ("local_manager", step("done")),
         ],
     )?;
-    let index = Index::of(&logs.store)?;
+    let index = logs.store.index()?;
     assert_eq!(
-        index.task_of(URL)?.map(|task| task.id.as_str()),
+        index.task_of(&subject(URL))?.map(|task| task.id.as_str()),
         Some("T-0002"),
         "the first closed one"
     );
@@ -254,10 +324,13 @@ fn a_closed_task_is_found_by_the_link_it_holds() -> Outcome {
 fn an_open_task_linking_the_pr_comes_before_a_closed_one() -> Outcome {
     let logs = readers()?;
     logs.write("T-0004", &[("local_manager", created()), ("local_member", linked(URL))])?;
-    let index = Index::of(&logs.store)?;
-    assert_eq!(index.task_of(URL)?.map(|task| task.id.as_str()), Some("T-0004"));
+    let index = logs.store.index()?;
+    assert_eq!(
+        index.task_of(&subject(URL))?.map(|task| task.id.as_str()),
+        Some("T-0004")
+    );
     logs.write("T-0005", &[("local_manager", created()), ("local_member", linked(URL))])?;
-    match Index::of(&logs.store)?.task_of(URL) {
+    match logs.store.index()?.task_of(&subject(URL)) {
         Err(Shared { tasks, .. }) => assert_eq!(tasks, ["T-0004", "T-0005"]),
         other => panic!("not refused: {other:?}"),
     }
@@ -275,7 +348,7 @@ fn a_log_that_does_not_load_is_named_beside_the_tasks_that_do() -> Outcome {
     for line in bad {
         let logs = readers()?;
         logs.add("T-0003", &format!("{line}\n"))?;
-        let index = Index::of(&logs.store)?;
+        let index = logs.store.index()?;
         let broken: Vec<_> = index.broken().iter().collect();
         let [(task, why)] = broken[..] else {
             panic!("{line}: {broken:?}");
@@ -291,7 +364,7 @@ fn a_log_that_does_not_load_is_named_beside_the_tasks_that_do() -> Outcome {
 #[test]
 fn a_line_cut_short_is_read_once_its_write_ends() -> Outcome {
     let logs = readers()?;
-    let mut index = Index::of(&logs.store)?;
+    logs.store.index()?;
     let line = Event {
         at: AT.parse()?,
         session: "local_member".into(),
@@ -300,7 +373,7 @@ fn a_line_cut_short_is_read_once_its_write_ends() -> Outcome {
     .to_json()?;
     let (head, tail) = line.split_at(line.len() / 2);
     logs.add("T-0001", head)?;
-    logs.updated(&mut index, "T-0001")?;
+    let index = logs.updated()?;
     let added = "https://github.com/ada/company/pull/11";
     assert_eq!(linking(&index, added), Vec::<&str>::new());
     assert_eq!(
@@ -309,7 +382,7 @@ fn a_line_cut_short_is_read_once_its_write_ends() -> Outcome {
         "a write in progress breaks nothing"
     );
     logs.add("T-0001", &format!("{tail}\n"))?;
-    logs.updated(&mut index, "T-0001")?;
+    let index = logs.updated()?;
     assert_eq!(linking(&index, added), ["T-0001"]);
     Ok(())
 }
@@ -319,13 +392,13 @@ fn a_line_cut_short_is_read_once_its_write_ends() -> Outcome {
 #[test]
 fn a_log_written_over_is_folded_again() -> Outcome {
     let logs = readers()?;
-    let mut index = Index::of(&logs.store)?;
+    logs.store.index()?;
     let log = logs.root.join("T-0002").join("events.jsonl");
     let text = fs::read_to_string(&log)?;
     let renamed = logs.root.join("T-0002").join("events.jsonl.new");
     fs::write(&renamed, text.replace("company/pull/9", "company/pull/8"))?;
     fs::rename(&renamed, &log)?;
-    logs.updated(&mut index, "T-0002")?;
+    let index = logs.updated()?;
     assert_eq!(linking(&index, URL), Vec::<&str>::new());
     let first = text.lines().next().map(|line| format!("{line}\n")).unwrap_or_default();
     OpenOptions::new()
@@ -333,14 +406,14 @@ fn a_log_written_over_is_folded_again() -> Outcome {
         .truncate(true)
         .open(&log)?
         .write_all(first.as_bytes())?;
-    logs.updated(&mut index, "T-0002")?;
+    let index = logs.updated()?;
     assert_eq!(ids(index.open()), ["T-0001", "T-0002"]);
     let retitled = first.replace("\"Scan\"", "\"Scam\"");
     OpenOptions::new()
         .write(true)
         .open(&log)?
         .write_all(retitled.as_bytes())?;
-    logs.updated(&mut index, "T-0002")?;
+    let index = logs.updated()?;
     assert_eq!(
         index
             .tasks()
@@ -349,15 +422,14 @@ fn a_log_written_over_is_folded_again() -> Outcome {
         Some("Scam")
     );
     fs::remove_dir_all(logs.root.join("T-0002"))?;
-    logs.updated(&mut index, "T-0002")?;
+    let index = logs.updated()?;
     assert_eq!(ids(index.tasks()), ["T-0001", "T-0003"]);
     Ok(())
 }
 
-/// A last line holding bytes that are no UTF-8 inside a string folds, and the index reads on from where its bytes end
-/// on disk: their text, each such byte three bytes of U+FFFD, is longer.
+/// A last line holding bytes that are no UTF-8 inside a string folds, and so does the line after it.
 #[test]
-fn a_last_line_with_bytes_that_are_no_utf8_is_read_on_from_its_end() -> Outcome {
+fn a_last_line_with_bytes_that_are_no_utf8_folds() -> Outcome {
     let logs = Logs::open()?;
     let line = |who: &str, body: Body, bad: usize| -> Result<Vec<u8>, Box<dyn Error>> {
         let event = Event {
@@ -375,13 +447,13 @@ fn a_last_line_with_bytes_that_are_no_utf8_is_read_on_from_its_end() -> Outcome 
         repos: vec![REPO.into()],
     };
     logs.add_bytes("T-0001", &line("local_manager", scan.into(), 1)?)?;
-    let mut index = Index::of(&logs.store)?;
+    logs.store.index()?;
     logs.write("T-0001", &[("local_manager", step("triage"))])?;
-    logs.updated(&mut index, "T-0001")?;
+    logs.updated()?;
     logs.add_bytes("T-0001", &line("local_manager", noted("execution", "BAD"), 600)?)?;
-    logs.updated(&mut index, "T-0001")?;
+    logs.updated()?;
     logs.write("T-0001", &[("local_member", linked(URL))])?;
-    logs.updated(&mut index, "T-0001")?;
+    let index = logs.updated()?;
     assert_eq!(linking(&index, URL), ["T-0001"]);
     Ok(())
 }
@@ -391,14 +463,14 @@ fn a_last_line_with_bytes_that_are_no_utf8_is_read_on_from_its_end() -> Outcome 
 #[test]
 fn a_log_broken_by_a_new_line_is_named_as_a_whole_fold_names_it() -> Outcome {
     let logs = readers()?;
-    let mut index = Index::of(&logs.store)?;
+    logs.store.index()?;
     logs.add(
         "T-0001",
         "{\"v\": 1, \"kind\": \"a-kind-to-come\", \"at\": \"x\", \"session\": \"s\"}\n",
     )?;
-    logs.updated(&mut index, "T-0001")?;
+    logs.updated()?;
     logs.write("T-0001", &[("local_manager", step("nowhere"))])?;
-    logs.updated(&mut index, "T-0001")?;
+    let index = logs.updated()?;
     let said = index.broken().get("T-0001").ok_or("broken")?;
     assert!(said.contains("T-0001/events.jsonl: event 4:"), "{said}");
     Ok(())
@@ -409,16 +481,16 @@ fn a_log_broken_by_a_new_line_is_named_as_a_whole_fold_names_it() -> Outcome {
 #[test]
 fn a_kind_to_come_leaves_its_task_readable() -> Outcome {
     let logs = readers()?;
-    let before = Index::of(&logs.store)?;
+    let before = logs.store.index()?;
     logs.add(
         "T-0001",
         &format!("{{\"v\":1,\"at\":\"{AT}\",\"kind\":\"a-kind-to-come\",\"session\":\"s\",\"to\":\"now\"}}\n"),
     )?;
-    let after = Index::of(&logs.store)?;
+    let after = logs.store.index()?;
     assert!(after.broken().is_empty(), "{:?}", after.broken());
     assert!(before.tasks().eq(after.tasks()));
     logs.write("T-0001", &[("local_manager", step("done"))])?;
-    let closed = Index::of(&logs.store)?;
+    let closed = logs.store.index()?;
     assert!(closed.tasks().any(|task| task.id == "T-0001" && !task.open()));
     Ok(())
 }
@@ -435,11 +507,11 @@ impl Picks {
     }
 }
 
-/// After appends of every kind, the index kept from offsets equals a whole fold.
+/// After appends of every kind, the kept index equals a whole fold.
 #[test]
-fn the_index_kept_from_offsets_equals_a_whole_fold_after_any_appends() -> Outcome {
+fn the_kept_index_equals_a_whole_fold_after_any_appends() -> Outcome {
     let logs = readers()?;
-    let mut index = Index::of(&logs.store)?;
+    logs.store.index()?;
     let tasks = ["T-0001", "T-0002", "T-0003", "T-0005"];
     let members = ["local_member", "local_rev-1", "local_perf-1", "local_gone"];
     let roles = ["developer", "architect", "team-lead", "security-auditor"];
@@ -475,9 +547,9 @@ fn the_index_kept_from_offsets_equals_a_whole_fold_after_any_appends() -> Outcom
                 logs.write(task, &[(who, body)])?;
             }
         }
-        index.update(&logs.store, "T-0006")?;
-        logs.updated(&mut index, task)?;
+        logs.updated()?;
     }
+    let index = logs.updated()?;
     assert!(index.tasks().count() >= 3, "the appends left tasks that load");
     assert!(
         index.broken().contains_key("T-0006"),

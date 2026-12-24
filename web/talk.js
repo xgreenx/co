@@ -2,7 +2,9 @@
 
 import { clock, day, el, linked, term } from './dom.js'
 import { attached } from './files.js'
+import { nameOf } from './named.js'
 import { field } from './say/field.js'
+import { reading as reads } from './source.js'
 import { svg } from './svg.js'
 
 /** @import { Said, Settled, Talk, Word, WordReader } from './answers.js' */
@@ -21,7 +23,7 @@ const outcome = (settled) =>
 /** Whether those who were asked have read a sentence. @param {WordReader[]} readers */
 function reading(readers) {
   const asked = readers.filter((reader) => reader.asked)
-  const names = (/** @type {WordReader[]} */ some) => some.map(({ member }) => member ?? 'a member').join(', ')
+  const names = (/** @type {WordReader[]} */ some) => some.map(({ member }) => (member ? nameOf(member) : 'a member')).join(', ')
   const read = asked.filter((reader) => reader.read)
   const until = asked.find((reader) => reader.until)?.until
   if (read.length) return `Read by ${names(read)}${until ? `, waits ${term(until)}` : ''}`
@@ -34,7 +36,7 @@ function line(entry) {
   /** @param {...string} words */
   const foot = (...words) => el('small', 'quiet', [...words, time].filter(Boolean).join(' · '))
   if (entry.kind === 'answer') {
-    return el('li', 'theirs', el('p', '', ...(entry.text === null ? ['An answer that is not shown here'] : linked(entry.text))), foot(entry.by ?? 'A member'))
+    return el('li', 'theirs', el('p', '', ...(entry.text === null ? ['An answer that is not shown here'] : linked(entry.text))), foot(entry.by ? nameOf(entry.by) : 'A member'))
   }
   const words = entry.kind === 'word' ? foot(reading(entry.readers)) : foot()
   return el('li', 'yours', el('p', '', ...linked(entry.text)), ...attached((entry.kind === 'word' && entry.files) || []), words, ...outcome(entry.settled))
@@ -98,7 +100,7 @@ export function talk(send) {
         own.clear()
         edit('')
         log.scrollTop = log.scrollHeight
-        return void newest()
+        return newest.again()
       }
       /** @param {string} words @param {() => void} press */
       const button = (words, press) => {
@@ -147,10 +149,12 @@ export function talk(send) {
   let opens = false
   const earlier = el('button', 'button')
   earlier.addEventListener('click', () => void older())
-  /** The read of the newest entries that is on its way, and that of older ones. @type {AbortController | undefined} */
-  let reads
-  /** @type {AbortController | undefined} */
+  /** Reads the newest entries. What was read stays when a later answer does not come. */
+  const newest = reads((signal) => /** @type {Read} */ (read)(undefined, signal), (answer) => put(held ? joined(answer, held) : answer), () => put(held ?? null))
+  /** The read of older entries that is on its way. @type {AbortController | undefined} */
   let digs
+  /** Whether the last read of older entries got no answer. */
+  let failed = false
 
   function draw() {
     const { scrollTop, scrollHeight, clientHeight } = log
@@ -162,7 +166,7 @@ export function talk(send) {
     }
     if (!held) {
       const again = el('button', 'button', 'Read again')
-      again.addEventListener('click', () => void newest())
+      again.addEventListener('click', newest.again)
       log.replaceChildren(
         el('p', 'none quiet', held === null ? 'The talk has no answer now.' : 'Reading the talk…'),
         ...(held === null ? [again] : []),
@@ -194,7 +198,7 @@ export function talk(send) {
       days.push(el('h3', '', date), el('ul', '', ...list))
     }
     lines = drawn
-    earlier.textContent = digs ? 'Reading…' : 'Earlier'
+    earlier.textContent = digs ? 'Reading…' : failed ? 'No answer. Read again' : 'Earlier'
     earlier.ariaDisabled = String(!!digs)
     log.replaceChildren(
       ...(next ? [earlier] : []),
@@ -227,14 +231,8 @@ export function talk(send) {
     if (held !== undefined) opens = false
   }
 
-  async function newest() {
-    if (!read) return
-    reads?.abort()
-    const mine = (reads = new AbortController())
-    const answer = await read(undefined, mine.signal).catch(() => null)
-    if (mine.signal.aborted) return
-    // What was read stays when a later answer does not come.
-    const now = answer ? (held ? joined(answer, held) : answer) : (held ?? null)
+  /** @param {Talk | null} now */
+  function put(now) {
     if (held !== undefined && JSON.stringify(now) === JSON.stringify(held)) return
     held = now
     draw()
@@ -248,6 +246,7 @@ export function talk(send) {
     const answer = await read(before, mine.signal).catch(() => null)
     if (mine.signal.aborted) return
     digs = undefined
+    failed = !answer
     const from = log.scrollHeight - log.scrollTop
     // Many new ones may have moved the end meanwhile: then the older ones are asked for again.
     if (answer && held?.next === before) {
@@ -279,7 +278,7 @@ export function talk(send) {
       drafts.set(name, draft)
       foot.replaceChildren(...draft)
       draw()
-      void newest()
+      newest.again()
     },
     /** Stands at what waits longest on the owner, else at the newest sentence. */
     opened() {
@@ -287,12 +286,13 @@ export function talk(send) {
       stand()
     },
     /** Reads what was said since. */
-    again: () => void newest(),
+    again: () => void (id && newest.again()),
     /** No text of a talk that may no longer be shown stays in the page. */
     clear() {
-      reads?.abort()
+      newest.stop()
       digs?.abort()
-      reads = digs = id = read = held = undefined
+      digs = id = read = held = undefined
+      failed = false
       asks = []
       opens = false
       lines = new Map()

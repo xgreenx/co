@@ -9,11 +9,11 @@ use serde_json::value::RawValue;
 use crate::json::{Given, Raw, object};
 use crate::refs::refs;
 use crate::tokens::Tokens;
-use crate::turn::Turn;
+use crate::turn::{ClosedTurn, Turn};
 
 /// The most tokens of one kind one request can hold: Kimi's context is a few hundred thousand. A count over it is a
 /// line no request wrote, and counts nothing, so a forged line moves no task's spend past what one request could.
-pub const REQUEST_TOKENS: u64 = 10_000_000;
+pub(crate) const REQUEST_TOKENS: u64 = 10_000_000;
 
 /// One line of a `wire.jsonl`, each field read on its own.
 #[derive(Deserialize)]
@@ -227,14 +227,13 @@ impl WireRead {
     /// Adds one line: a `turn.prompt` starts a turn; each `usage.record` is one billed request, a step's or, at session
     /// scope, a compaction's (`step.end` repeats a step's usage and is skipped); a Bash call and its result name the
     /// tasks as in Claude Code. Requests before any prompt, as in a subagent's log, form a turn naming nothing.
-    pub fn take(&mut self, line: &[u8], closed: &mut Vec<Turn>) {
+    pub fn take(&mut self, line: &[u8], closed: &mut Vec<ClosedTurn>) {
         let Some((at, record)) = object::<Line<'_>>(line).and_then(|line| line.record()) else {
             return;
         };
         if let Record::Prompt(text) = &record {
-            if let Some(mut done) = self.open.replace(Turn::new(at, refs(text), false)) {
-                done.close();
-                closed.push(done);
+            if let Some(done) = self.open.replace(Turn::new(at, refs(text), false)) {
+                closed.push(done.into());
             }
             return;
         }

@@ -7,18 +7,19 @@ use std::time::Duration;
 
 use co_core::company::APP_LOGIN;
 use co_core::details::{Choice, Details, His};
-use co_core::{Decision, MANAGER, MergesWithoutOwner, PrState, PullRequestRef, Refusal, RunRef};
-use co_fixtures::github::FakeGitHub;
-use co_fixtures::tasks::{HEAD, TaskFolder, URL, session, verdict_of};
-use co_github::{Act, Before, Head, Login, MergeMethod, Seen};
+use co_core::{Build, Decision, MANAGER, MergesWithoutOwner, PrState, PullRequestRef, Refusal};
+use co_fixtures::clock::StoppedAt;
+use co_fixtures::github::{FakeGitHub, nothing_before};
+use co_fixtures::tasks::{HEAD, TaskFolder, URL, commit_id, session, verdict_of};
+use co_github::{Act, Head, Login, MergeMethod, Seen};
+use co_messages::doubles::{NoSecret, OpenPrs, Unasked};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::{
-    Awaited, AwaitedDone, ByItself, Ending, MergeLine, PrHold, PrUnhold, PressSeen, Pressed, Record, RunNow, Sent, Wake,
+    Awaited, AwaitedDone, ByItself, Ending, MergeLine, PrHold, PrUnhold, PressSeen, Pressed, Record, Sent, Wake,
 };
 use co_messages::messages::room::{Part, Room};
 use co_messages::msg::merge::{Offer, Whose};
-use co_messages::msg::wait::{Heard, Hearing};
-use co_messages::send::{Secrets, Sending, Settlements};
+use co_messages::send::Sending;
 use co_watch::duty::Duty as _;
 use co_watch::event::GitHubEvent;
 use co_watch::hook::Kind;
@@ -32,44 +33,6 @@ const NOW: &str = "2026-12-20T10:00:00Z";
 const LATER: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const AUTHOR: &str = "local_developer";
 const TASK: &str = "T-0001";
-
-struct NoSecret;
-
-impl Secrets for NoSecret {
-    fn secret(&self, _: &str) -> Option<String> {
-        None
-    }
-}
-
-/// GitHub where every pull request is open.
-struct OpenPrs;
-
-impl Settlements for OpenPrs {
-    fn settled(&self, _: &PullRequestRef) -> Result<Option<Ending>, Refusal> {
-        Ok(None)
-    }
-
-    fn run(&self, _: &RunRef) -> Result<RunNow, Refusal> {
-        Ok(RunNow::default())
-    }
-}
-
-/// Nothing here asks whether a member hears.
-struct Unasked;
-
-impl Hearing for Unasked {
-    fn look(&self) -> Box<dyn Heard + '_> {
-        panic!("a merge on the owner's list wakes nobody")
-    }
-}
-
-struct At(Timestamp);
-
-impl co_core::Clock for At {
-    fn now(&self) -> Timestamp {
-        self.0
-    }
-}
 
 /// Says of each line what the test set, and counts how often it was asked.
 #[derive(Clone)]
@@ -135,7 +98,7 @@ impl Desk {
         tasks.staffed();
         let mut github = FakeGitHub::new();
         let head = Head {
-            sha: HEAD.to_owned(),
+            sha: commit_id(HEAD),
             additions: 1,
             deletions: 1,
             files: 1,
@@ -151,15 +114,16 @@ impl Desk {
         github.head_states.insert(URL.to_owned(), head);
         let room = room(&tasks.suite().root().join("messages"));
         let now: Timestamp = NOW.parse().expect("a moment");
-        let staff = Arc::new(KeptStaff::of(Arc::clone(tasks.shared())));
+        let staff = Arc::new(KeptStaff::of(Arc::clone(tasks.shared().reading())));
         let sending = Sending {
             room: Arc::clone(&room),
             staff: staff.clone(),
             secrets: Arc::new(NoSecret),
             settlements: Arc::new(OpenPrs),
             hearing: Arc::new(Unasked),
-            clock: Arc::new(At(now)),
+            clock: Arc::new(StoppedAt(now)),
             limits: Arc::default(),
+            roles: Arc::new(Build::compiled().roles().expect("the roles")),
         };
         let judge = Told(Arc::new(Mutex::new((Ok(whose), 0))));
         let news = OfferNews::of(Arc::clone(&room));
@@ -260,6 +224,30 @@ impl Desk {
         });
     }
 
+    /// The owner presses the button of `item`, and nothing tells yet what became of it.
+    fn presses(&self, item: &Awaited) {
+        let at = self.now.into();
+        self.add(Record::Pressed(Pressed {
+            n: item.n,
+            at,
+            browser: "the laptop".to_owned(),
+            button: item.button.clone(),
+            step: 0,
+            before: nothing_before(at),
+        }));
+    }
+
+    /// GitHub refuses what the press of the item `n` asked for.
+    fn fails(&self, n: u32) {
+        self.add(Record::PressSeen(PressSeen {
+            n,
+            at: self.now.into(),
+            seen: Seen::NotDone {
+                why: "GitHub refused it.".to_owned(),
+            },
+        }));
+    }
+
     fn takes_off(&self, n: u32) {
         self.add(Record::AwaitedDone(AwaitedDone {
             n,
@@ -309,7 +297,7 @@ fn a_commit_is_offered_once_and_a_new_one_anew() {
     );
     assert_eq!(desk.passes(1), (0, vec![]));
 
-    desk.head().sha = LATER.to_owned();
+    desk.head().sha = commit_id(LATER);
     desk.says(Ok(owners(LATER)));
     desk.lines("M-900002", LATER);
     let (_, listed) = desk.passes(1);
@@ -337,7 +325,7 @@ fn a_later_line_of_another_member_does_not_hide_the_authors() {
 fn a_new_commit_takes_the_older_merge_off_the_list() {
     let mut desk = Desk::open(owners(HEAD));
     assert_eq!(desk.passes(0).1.len(), 1);
-    desk.head().sha = LATER.to_owned();
+    desk.head().sha = commit_id(LATER);
     desk.hears();
     assert_eq!(desk.passes(1), (0, vec![]));
 
@@ -345,39 +333,17 @@ fn a_new_commit_takes_the_older_merge_off_the_list() {
     answered.passes(0);
     answered.answers("M-900001");
     assert_eq!(answered.passes(1).1.len(), 1);
-    answered.head().sha = LATER.to_owned();
+    answered.head().sha = commit_id(LATER);
     answered.hears();
     assert_eq!(answered.passes(1), (0, vec![]));
 
     let mut pressed = Desk::open(owners(HEAD));
     let item = pressed.passes(0).1.remove(0);
-    let at = pressed.now.into();
-    pressed.add(Record::Pressed(Pressed {
-        n: item.n,
-        at,
-        browser: "the laptop".to_owned(),
-        button: item.button,
-        step: 0,
-        before: Before {
-            at,
-            by: None,
-            program: false,
-            newest: None,
-            approvals: Vec::new(),
-            base: None,
-            draft: false,
-        },
-    }));
-    pressed.head().sha = LATER.to_owned();
+    pressed.presses(&item);
+    pressed.head().sha = commit_id(LATER);
     pressed.hears();
     assert_eq!(pressed.passes(1).1.len(), 1);
-    pressed.add(Record::PressSeen(PressSeen {
-        n: item.n,
-        at,
-        seen: Seen::NotDone {
-            why: "GitHub refused it.".to_owned(),
-        },
-    }));
+    pressed.fails(item.n);
     assert_eq!(pressed.passes(1).1, []);
 }
 
@@ -413,6 +379,63 @@ fn a_held_or_listed_request_is_not_offered() {
     };
     desk.add(Record::from(own.clone()));
     assert_eq!(desk.passes(1).1, [own]);
+}
+
+/// Breaks, each in turn: leave the older one there, and the newer merge is never offered; take one off whose press
+/// runs, or miss that it failed; one for the same commit, or one that does something else; or tell the managers of no number.
+#[test]
+fn a_new_merge_takes_the_place_of_a_members_button_for_an_older_commit() {
+    let of = |act: Option<Act>| Awaited {
+        n: 7,
+        by: "local_lead".to_owned(),
+        at: NOW.parse::<Timestamp>().expect("a moment").into(),
+        what: "Merge it".to_owned(),
+        recommend: "yes".parse().expect("an answer"),
+        link: Some(URL.parse().expect("a pull request")),
+        run: None,
+        details: None,
+        button: act,
+    };
+    let Whose::Owner(older) = owners(LATER) else {
+        panic!("the owner's");
+    };
+    let pr: PullRequestRef = URL.parse().expect("a pull request");
+    let approve = |head: &str| Act::Approve {
+        pr: pr.clone(),
+        head: head.parse().expect("a commit"),
+    };
+    let rerun = Act::ApproveRun {
+        run: "https://github.com/o/r/actions/runs/5".parse().expect("a run"),
+        attempt: 1,
+        environment: "mainnet".to_owned(),
+        head: LATER.parse().expect("a commit"),
+    };
+
+    for past in [older.act.clone(), approve(LATER)] {
+        let mut desk = Desk::open(owners(HEAD));
+        desk.add(Record::from(of(Some(past))));
+        let listed = desk.passes(0).1;
+        assert_eq!(listed.iter().map(|item| item.n).collect::<Vec<_>>(), [8]);
+        let told = desk.room.read(|mailroom| {
+            let sent = mailroom.inbox("local_manager").unread().next().cloned();
+            sent.expect("a line for the manager")
+        });
+        assert!(told.text.contains("in place of item 7"), "{}", told.text);
+    }
+    for stays in [None, Some(approve(HEAD)), Some(rerun)] {
+        let mut desk = Desk::open(owners(HEAD));
+        let own = of(stays);
+        desk.add(Record::from(own.clone()));
+        assert_eq!(desk.passes(0).1, [own]);
+    }
+    let mut pressed = Desk::open(owners(HEAD));
+    let own = of(Some(older.act));
+    pressed.add(Record::from(own.clone()));
+    pressed.presses(&own);
+    assert_eq!(pressed.passes(0).1, [own]);
+    pressed.fails(7);
+    let listed = pressed.passes(1).1;
+    assert_eq!(listed.iter().map(|item| item.n).collect::<Vec<_>>(), [8]);
 }
 
 /// GitHub is asked again for what can have changed the answer. Breaks: ask at each pass; hear no event, or none that

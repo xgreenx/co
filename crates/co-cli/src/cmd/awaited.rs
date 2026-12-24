@@ -11,7 +11,7 @@ use clap::{Args, Subcommand};
 use co_command::ghapp::AppConfig;
 use co_core::daemon::{Daemon, Unanswered, ask};
 use co_core::details::{Belongs, Choice, Details, Draft, His, Hold, Say};
-use co_core::{Build, PullRequestRef, Refusal, Repo, RunRef};
+use co_core::{Build, MANAGER, PullRequestRef, Refusal, Repo, RunRef};
 use co_messages::awaited::{
     Add, AddRoute, BlockersRoute, DoneRoute, Edit, EditRoute, Follow, FollowRoute, Followed, Item, Line, Link,
     ListRoute, NotListed, OwnersBlocker,
@@ -21,6 +21,7 @@ use co_messages::queue::QueueCheck;
 use self::button::{Acts, ButtonArgs, Now};
 use super::msg::{ANSWER, ANSWER_MARGIN, Print as _, Wait};
 use crate::{Checked, Command, Context, NO};
+use co_store::called::called;
 
 pub mod button;
 
@@ -28,8 +29,8 @@ pub mod button;
 #[derive(Debug, Subcommand)]
 pub enum WaitCommand {
     /// Put an item on the owner's list; a manager's alone. With an open task and neither a link nor a button it is a
-    /// question of that task: the task doesn't close before the answer, which goes to whom `--holds` names too, and
-    /// `co answer` takes it off in place of `co wait done`.
+    /// question of that task: the task doesn't close before the answer, and `co answer` takes it off in place of
+    /// `co wait done`. An answer goes to whom `--holds` names too.
     Add(WaitAdd),
     /// Write an item on the owner's list anew, what you leave out as it stands; a manager's alone.
     Edit(WaitEdit),
@@ -149,7 +150,7 @@ pub struct DetailsArgs {
     #[arg(long)]
     pub undo: Option<String>,
     /// What stands still until the answer: a member, a row as `T-0001/Menu`, or another item's number; as often as
-    /// needed.
+    /// needed. The answer goes to that member and to who owns that row too.
     #[arg(long)]
     pub holds: Vec<Hold>,
 }
@@ -204,9 +205,10 @@ impl WaitCommand {
                 let edit = edit.read(daemon, acts)?;
                 let item = ask::<EditRoute>(daemon, &edit, ANSWER)?;
                 let hinted = Hinted(item.details.as_ref());
+                let unnamed = Unnamed(&item);
                 let button = Now::of(acts, item.button.as_ref());
                 out.print(format_args!(
-                    "on the owner's list now: {}\n{button}{hinted}",
+                    "on the owner's list now: {}\n{button}{hinted}{unnamed}",
                     Whole(&item)
                 ))?;
             }
@@ -280,10 +282,11 @@ impl WaitAdd {
             _ => "nothing tells when it is done: take it off with `co wait done`".to_owned(),
         };
         Ok(format!(
-            "on the owner's list: {}\n{ends}\n{}{}",
+            "on the owner's list: {}\n{ends}\n{}{}{}",
             Shown(&item),
             Now::of(acts, item.button.as_ref()),
-            Hinted(item.details.as_ref())
+            Hinted(item.details.as_ref()),
+            Unnamed(&item)
         ))
     }
 }
@@ -420,6 +423,24 @@ impl fmt::Display for Blocking<'_> {
     }
 }
 
+/// A line on an item that names no member and no row as waiting for its answer.
+struct Unnamed<'a>(&'a Item);
+
+impl fmt::Display for Unnamed<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut holds = self.0.details.iter().flat_map(|details| &details.holds);
+        match holds.any(|hold| matches!(hold, Hold::Member(_) | Hold::Row { .. })) {
+            true => Ok(()),
+            false => writeln!(
+                f,
+                "hint: it names nobody who waits for the answer: `co wait edit {} --holds <a member, or a row as \
+                 T-0001/Menu>` sends it to them too",
+                self.0.n
+            ),
+        }
+    }
+}
+
 /// A line for each thing that may make the owner ask back.
 pub(crate) struct Hinted<'a>(pub(crate) Option<&'a Details>);
 
@@ -440,7 +461,8 @@ impl fmt::Display for Whole<'_> {
         let Some(details) = &item.details else {
             return write!(
                 f,
-                "\nNo details yet: a manager gives them with `co wait edit {}`.",
+                "\nNo details yet: a {} gives them with `co wait edit {}`.",
+                called(MANAGER),
                 item.n
             );
         };

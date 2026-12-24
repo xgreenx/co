@@ -17,7 +17,7 @@ use co_store::publish::{AppLogin, Pause, Publisher, Stall};
 use co_store::queue::{Queue, QueueRoute};
 use co_store::raised::TellsQuestions as _;
 use co_store::roster::Directory;
-use co_store::store::Store;
+use co_store::store::{ReadStore, Store};
 use co_store::task::{NoCarry, Task, Tasks, Telling};
 use co_watch::kernel::Kernel;
 use co_watch::watcher::{Input, Next, Watch};
@@ -351,7 +351,7 @@ impl Command for TaskArgs {
                 let (task, pin) = new.write(&ctx.company, store)?;
                 let folder = store.root().join(&task.id);
                 ctx.out
-                    .write_all(format!("{}  {}  pinned at {}\n", task.id, folder.display(), pin.as_str()).as_bytes())
+                    .write_all(format!("{}  {}  pinned at {}\n", task.id, folder.display(), pin.commit()).as_bytes())
                     .map_err(|e| Refusal::new(format!("co task new: {e}")))?;
                 Ok(ExitCode::SUCCESS)
             }
@@ -362,7 +362,7 @@ impl Command for TaskArgs {
                     .map_err(|e| Refusal::new(format!("co task move: {e}")))?;
                 Ok(ExitCode::SUCCESS)
             }
-            TaskArgs::Publish => Heard(Watch::new()).publish(&ctx.company, ctx.company.store(&checked)?),
+            TaskArgs::Publish => Heard(Watch::new()).publish(&ctx.company, ctx.company.reader()?),
         }
     }
 }
@@ -378,7 +378,7 @@ impl Heard {
     /// Pushes `store`'s branch until origin's has every commit, waking on the branch's ref folder and on a retry's
     /// deadline, and tells the managers of a stall through the daemon. A refusal is a failing publish: each write
     /// starts a publisher that refuses the same way, and the daemon tells the managers once the backlog is late.
-    fn publish(mut self, company: &Company<'_>, store: &Store) -> Result<ExitCode, Refusal> {
+    fn publish(mut self, company: &Company<'_>, store: &ReadStore) -> Result<ExitCode, Refusal> {
         let daemon = company.daemon()?;
         let mut tell = |stall: Stall| {
             if let Err(e) = daemon::ask::<UnpublishedRoute>(daemon, &UnpublishedAsk { stall }, TELL_DEADLINE) {
@@ -400,7 +400,7 @@ impl Heard {
     }
 
     /// `store`'s publisher on the App's login, and the kernel that tells this of its branch's ref folder.
-    fn publisher<'s>(&self, company: &Company<'_>, store: &'s Store) -> Result<(Publisher<'s>, Kernel), Refusal> {
+    fn publisher<'s>(&self, company: &Company<'_>, store: &'s ReadStore) -> Result<(Publisher<'s>, Kernel), Refusal> {
         let main = company.main_checkout()?;
         let user = Home::of_user().map_err(|e| Heard::refused(&e))?;
         let login = AppLogin::of(&main, user.path()).map_err(|e| Heard::refused(&e))?;

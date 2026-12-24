@@ -28,13 +28,22 @@ tempfile.workspace = true
 unused_dependencies = "warn"
 
 [lints.rust]
+redundant_imports = "deny"
 unsafe_op_in_unsafe_fn = "forbid"
+unreachable_pub = "deny"
+unused_qualifications = "deny"
 
 [lints.clippy]
 absolute_paths = "deny"
 allow_attributes = "deny"
 allow_attributes_without_reason = "deny"
 dbg_macro = "deny"
+fn_params_excessive_bools = "deny"
+ignore_without_reason = "deny"
+implicit_clone = "deny"
+match_wild_err_arm = "deny"
+redundant_clone = "deny"
 todo = "deny"
 unimplemented = "deny"
+wildcard_imports = "deny"
 undocumented_unsafe_blocks = "forbid"

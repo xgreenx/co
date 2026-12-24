@@ -10,7 +10,9 @@ pub mod questions;
 pub(crate) mod recent;
 pub mod record;
 pub mod room;
+pub mod self_merges;
 pub mod shown;
+pub mod stops;
 pub mod taken;
 pub mod traffic;
 
@@ -37,7 +39,7 @@ pub static LIFTED: LazyLock<String> =
 /// How long the same text to the same address, unanswered, is the earlier message rather than a new one.
 pub const RESENT: Duration = Duration::from_secs(120);
 
-/// A notice of the watcher's before the mailroom numbers it, as Python's `notice` and `from_watcher` log one.
+/// A notice of the watcher's before the mailroom numbers it.
 pub struct WatcherNotice {
     /// The address it was sent to, as the log keeps it: a member's session, or a role such as `manager`.
     pub address: String,
@@ -124,20 +126,29 @@ impl MergeLine {
     }
 }
 
-impl Awaited {
-    /// The watcher's message to `by`, who added `items`, that `ending` of `pr` at `at` took them off the owner's list.
+/// Items that left the owner's list together, all of one member.
+#[derive(Clone, Copy)]
+pub(crate) struct TakenOff<'a> {
+    /// Who added them.
+    pub(crate) by: &'a str,
+    /// The items.
+    pub(crate) items: &'a [&'a Awaited],
+}
+
+impl TakenOff<'_> {
+    /// The watcher's message to who added them that `ending` of `pr` at `at` took them off the owner's list.
     /// It prompts: what waited on the owner goes on now.
-    pub(crate) fn ended(by: &str, items: &[&Awaited], pr: &PullRequestRef, ending: &Ending, at: At) -> WatcherNotice {
-        Awaited::off(by, items, format!("{pr} {ending} at {at}"), at, Wake::Now)
+    pub(crate) fn ended(self, pr: &PullRequestRef, ending: &Ending, at: At) -> WatcherNotice {
+        self.off(format!("{pr} {ending} at {at}"), at, Wake::Now)
     }
 
-    /// The watcher's message to `by`, who added `items`, that `what` took them off the owner's list at `at`.
-    pub(crate) fn off(by: &str, items: &[&Awaited], what: String, at: At, wake: Wake) -> WatcherNotice {
+    /// The watcher's message to who added them that `what` took them off the owner's list at `at`.
+    pub(crate) fn off(self, what: String, at: At, wake: Wake) -> WatcherNotice {
         let mut text = format!("{what}. Off the owner's list:");
-        for item in items {
+        for item in self.items {
             text.push_str(&format!("\n- {}: {}", item.n, item.what));
         }
-        WatcherNotice::to_member(by, text, at, wake)
+        WatcherNotice::to_member(self.by, text, at, wake)
     }
 }
 
@@ -196,7 +207,7 @@ impl Sent {
             || self.word().is_some()
             || self.answer
             || self.sender == WATCHER && (self.text == *HELD || self.text == *LIFTED)
-            || directory.holds(MANAGER, &self.sender)
+            || directory.held_by(&self.sender).any(|role| role == MANAGER)
     }
 
     /// Whether it starts a harness member's turn: an answer that asks none back never does, so two launchers never
@@ -271,7 +282,7 @@ impl Sent {
         for m in logged.iter().rev().take_while(|m| m.at >= since) {
             // A meeting's messages are addressed to the meeting, which no `send` addresses.
             if m.sender == self.sender && m.address == self.address {
-                // `reply` too, unlike Python's: an answer resolves the ask it names, so the same text answering
+                // `reply` too: an answer resolves the ask it names, so the same text answering
                 // another ask is no repeat.
                 let flags = |m: &Sent| (m.notice, m.no_deadline, m.answer, m.asks_back, m.offer);
                 let same = m.text == self.text
@@ -300,7 +311,7 @@ pub struct Prompt {
     pub reminder: String,
 }
 
-/// The prompt as the mod reads it, in Python's field order.
+/// The prompt as the mod reads it, its fields in the order the mod was written for.
 #[derive(Serialize)]
 struct PromptLine<'a> {
     ids: &'a [MessageId],
@@ -334,7 +345,7 @@ impl Prompt {
         }
     }
 
-    /// The JSON line `co msg prompt` prints for the mod, as the Python co prints it: whole seconds of wait, rounded up.
+    /// The JSON line `co msg prompt` prints for the mod: whole seconds of wait, rounded up.
     pub fn line(&self) -> Result<String, serde_json::Error> {
         let wait_s = self.wait.as_secs() + u64::from(self.wait.subsec_nanos() > 0);
         StoreJson { ascii: true }.write(&PromptLine {

@@ -2,7 +2,7 @@ import { expect, test } from './open.js'
 
 test('the notes stand by how they reach a member, then by topic, the newest first', async ({ company, page }, info) => {
   await company.open()
-  await page.getByRole('link', { name: 'What we know' }).click()
+  await company.see('What we know')
   const view = page.getByRole('region', { name: 'What we know' })
   await expect(view.locator('.way[open]')).toHaveCount(1)
   await expect(view.locator('li > p').first()).toBeVisible()
@@ -98,14 +98,15 @@ test('the notes are read when their view opens, and say when they are not there'
   await expect(page.locator('#read')).toContainText('Read at')
   expect(company.reads()).not.toContain('page.notes')
   company.answers['page.notes'] = { notes: [], waiting: 0, unread: 1 }
-  await page.getByRole('link', { name: 'What we know' }).click()
+  await company.see('What we know')
   const view = page.locator('#notes')
   await expect(view.getByRole('heading')).toHaveText('0 notes the members can use')
   await expect(view).toContainText('1 line of the record can’t be read.')
   await expect(view.getByLabel('Place')).toBeHidden()
   delete company.answers['page.notes']
   company.move('store')
-  await expect(view.getByRole('heading')).toHaveText('The notes have no answer now.')
+  await expect(page.locator('#lost')).toHaveText('No answer for the notes. Shown as before; asking again.')
+  await expect(view.getByRole('heading')).toHaveText('0 notes the members can use')
 })
 
 test('a chosen place stays when one answer fails', async ({ company, page }) => {
@@ -117,7 +118,8 @@ test('a chosen place stays when one answer fails', async ({ company, page }) => 
   const answer = company.answers['page.notes']
   delete company.answers['page.notes']
   company.move('store')
-  await expect(view.locator('h2').first()).toHaveText('The notes have no answer now.')
+  await expect(page.locator('#lost')).toContainText('No answer for the notes.')
+  await expect(view.locator('li > p')).toHaveText(['The app rounds a weight up to ten grams.'])
   company.answers['page.notes'] = answer
   company.move('store')
   await expect(view.locator('li > p')).toHaveText(['The app rounds a weight up to ten grams.'])
@@ -138,7 +140,7 @@ test('a note written while the notes are read stands there once they come', asyn
   await company.open()
   const slow = Promise.withResolvers<void>()
   company.held['page.notes'] = slow.promise
-  await page.getByRole('link', { name: 'What we know' }).click()
+  await company.see('What we know')
   await expect.poll(() => company.reads()).toContain('page.notes')
   company.answers['page.notes']!.waiting = 7
   company.answers['page.waits']!.hidden = 2

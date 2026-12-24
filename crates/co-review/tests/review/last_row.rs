@@ -5,6 +5,7 @@ use std::fs;
 
 use co_core::{PrLinked, PrSettled, PrState};
 use co_fixtures::pr;
+use co_fixtures::tasks::pull;
 use co_review::last_row::LastRow;
 
 use crate::fixture::{Desk, Outcome};
@@ -46,7 +47,7 @@ impl Desk {
             task,
             "dev-row",
             PrLinked {
-                url: url.into(),
+                url: pull(url),
                 author: String::new(),
             },
         )
@@ -55,7 +56,7 @@ impl Desk {
     /// What the leads hear of dev-row after a write closed its rows `ended`, or after a link for none.
     fn heard(&self, ended: &[&str]) -> Outcome<Option<LastRow>> {
         let ended: Vec<String> = ended.iter().map(|row| (*row).to_owned()).collect();
-        Ok(self.co("dev-row").last_row(&self.task, DEV, &ended)?)
+        Ok(self.co("dev-row").last_row(&self.task.parse()?, DEV, &ended)?)
     }
 }
 
@@ -94,7 +95,7 @@ fn a_row_with_no_open_pull_request_is_left_to_start() -> Outcome {
     desk.write_as(
         "manager",
         PrSettled {
-            url: ONE.into(),
+            url: pull(ONE),
             state: PrState::Merged,
         },
     )?;
@@ -218,7 +219,7 @@ fn the_record_of_one_member_silences_no_other() -> Outcome {
     assert!(desk.heard(&["A"])?.is_some());
     let two = desk
         .co("dev-two")
-        .last_row(&desk.task, "local_dev-two", &["A".to_owned()])?;
+        .last_row(&desk.task.parse()?, "local_dev-two", &["A".to_owned()])?;
     assert!(two.is_some());
     Ok(())
 }
@@ -235,7 +236,7 @@ fn the_end_of_one_of_the_rows_heard_of_is_not_heard_again() -> Outcome {
         desk.write_as(
             "manager",
             PrSettled {
-                url: url.into(),
+                url: pull(url),
                 state: PrState::Merged,
             },
         )?;

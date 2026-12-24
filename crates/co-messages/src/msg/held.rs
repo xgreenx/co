@@ -1,15 +1,16 @@
-//! `msg.held`: the watcher's word of the owner's hold, and of its lift, to the members, as Python's `co staff hold` and
-//! `co staff lift` post it. The ask carries nothing: the daemon reads the roster for which word is due, and the log for
-//! whether it went out, so each hold and each lift is told once and a caller posts no text of its own as `co-watch`.
+//! `msg.held`: the watcher's word of the owner's hold, and of its lift, to the members. The ask carries nothing: the
+//! daemon reads the roster for which word is due, and the log for whether it went out, so each hold and each lift is
+//! told once and a caller posts no text of its own as `co-watch`.
 
 use std::collections::{BTreeSet, HashSet};
 use std::fmt;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use co_core::company::OWNER;
-use co_core::{At, Clock, MANAGER, Refusal};
+use co_core::{At, Clock, MANAGER, Refusal, Whole as _};
+use co_store::called::called;
 use co_store::roster::Roster;
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use jiff::Timestamp;
 
 use crate::answer::{Answer, Asking};
@@ -34,7 +35,7 @@ pub struct HoldNotices {
     /// Who the members are, and which of them manage.
     pub staff: Arc<dyn Staff>,
     /// The store whose roster holds the owner's hold.
-    pub store: Arc<Store>,
+    pub store: Arc<ReadStore>,
     /// Which members run now.
     pub present: Arc<dyn Present>,
     /// The daemon's clock.
@@ -56,7 +57,8 @@ impl Answer<HeldRoute> for HoldNotices {
             .is_some_and(|managers| managers.contains(me))
         {
             return Err(Refusal::new(format!(
-                "the word of {OWNER}'s hold belongs to the manager"
+                "the word of {OWNER}'s hold belongs to the {}",
+                called(MANAGER)
             )));
         }
         self.tell(Some(me))
@@ -71,7 +73,7 @@ impl HoldNotices {
         let now: At = self.clock.now().into();
         let reach = self.staff.reach()?;
         let roster =
-            Roster::of(&self.store).map_err(|e| Refusal::new(format!("the daemon cannot read the roster: {e}")))?;
+            Roster::of(&*self.store).map_err(|e| Refusal::new(format!("the daemon cannot read the roster: {e}")))?;
         let held_at = roster
             .last_held()
             .ok_or_else(|| Refusal::new(format!("{OWNER} has held no work to tell of")))?;
@@ -80,12 +82,11 @@ impl HoldNotices {
         let held = roster.hold.is_some();
         let text: &str = if held { &HELD } else { &LIFTED };
         let unread = |e: &dyn fmt::Display| Refusal::new(format!("the daemon cannot read its log: {e}"));
-        // The whole log is read outside the mailroom's lock: the read takes seconds, which every send would wait out.
-        let turn = self.turn.lock().unwrap_or_else(PoisonError::into_inner);
+        let turn = self.turn.lock().whole();
         let told = self
             .room
-            .read(|mailroom| mailroom.written())
-            .told(since)
+            .read(|mailroom| mailroom.watcher_lines(since))
+            .heard()
             .map_err(|e| unread(&e))?;
         if told.contains_key(text) {
             return Ok(None);
@@ -114,13 +115,11 @@ impl HoldNotices {
             at: now,
             wake: Wake::Now,
         };
-        let sent = notice
-            .post(&self.room, &reach.directory)
-            .map_err(|e| Refusal::new(e.to_string()))?;
+        let sent = notice.post(&self.room, &reach.directory)?;
         drop(turn);
         Ok(Some(Told { address, sent }))
     }
 }
 
-/// The address of a notice to more than one member, as Python's `notice` logs it.
+/// The address of a notice to more than one member.
 const EVERY_LIVE: &str = "every live member";

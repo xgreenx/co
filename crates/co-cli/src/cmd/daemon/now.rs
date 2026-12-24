@@ -23,7 +23,8 @@ pub struct Now {
 
 impl Company for Now {
     fn item(&self, n: u32) -> Option<Item> {
-        self.room.read(|mailroom| mailroom.items().find(|item| item.n == n))
+        self.room
+            .read(|mailroom| mailroom.awaited_item(n).map(|item| mailroom.item(item)))
     }
 
     /// A role's name names no member, though one alone may hold it; the manager's is an address of its own.
@@ -35,11 +36,9 @@ impl Company for Now {
     }
 
     fn role(&self, name: &MemberName) -> Result<bool, Refusal> {
-        let catalog = Catalog::load(&self.build).map_err(|e| Refusal::new(e.to_string()))?;
-        let called = self.build.role_names().map_err(|e| Refusal::new(e.to_string()))?;
-        Ok(called
-            .key(name.as_str())
-            .is_some_and(|key| catalog.roles.contains_key(key)))
+        let catalog = Catalog::load(&self.build)?;
+        let directory = self.staff.members()?.directory;
+        Ok(catalog.roles.contains_key(directory.address(name.as_str())))
     }
 
     fn open(&self, task: &TaskId) -> Result<bool, Refusal> {

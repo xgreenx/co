@@ -2,11 +2,12 @@
 //! and what stops it.
 
 use co_core::company::OWNER;
-use co_core::{Critical, PullRequestRef, Refusal, Ruling, Sha};
+use co_core::{Critical, PullRequestRef, Ruling};
 use co_github::{Carry, FileDiff, Gh, GitHub, MergeMethod, MergeStatus};
 use co_messages::button::fixed::{Fixed, Look};
 use co_messages::button::{Act, Buttons, Doing, Shown, ShownPart};
 use co_messages::queue::HeldPr;
+use co_store::store::ReadStore;
 use co_store::task::{Task, Tasks as _};
 
 use crate::company::{Company, CompanyError};
@@ -30,14 +31,14 @@ impl State {
     }
 }
 
-impl<'a> Company<'a> {
+impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
     /// The merge of `pr` as GitHub shows it now: its head, its base, and the method the company asks for there. With
     /// `approves` the owner's approval goes first.
     pub fn merge_of(&mut self, github: &impl GitHub, pr: &PullRequestRef, approves: bool) -> Result<Act, CompanyError> {
         let standing = self.state(github, pr)?.standing;
         let request = MergeRequest {
             pr: pr.clone(),
-            sha: Self::head(pr, &standing.ci.head)?,
+            sha: standing.ci.head,
             joint: false,
             unnamed: None,
             read: None,
@@ -56,7 +57,7 @@ impl<'a> Company<'a> {
         let standing = self.state(github, pr)?.standing;
         Ok(Act::Approve {
             pr: pr.clone(),
-            head: Self::head(pr, &standing.ci.head)?,
+            head: standing.ci.head,
         })
     }
 
@@ -65,7 +66,7 @@ impl<'a> Company<'a> {
     fn parts(&self, github: &impl GitHub, request: MergeRequest) -> Result<(Vec<HeldPr>, Vec<String>), CompanyError> {
         let (mut held, mut asking) = (Vec::new(), Vec::new());
         // Its description is read from GitHub only where a hold may stand or a task asks at all.
-        if !self.holds.may_be() && self.store.tasks()?.tasks.iter().all(Task::merges_without_owner) {
+        if !self.holds.may_be() && self.store.as_ref().tasks()?.iter().all(Task::merges_without_owner) {
             return Ok((held, asking));
         }
         for stop in self.stopped_parts(github, &MergeRequest { joint: true, ..request })? {
@@ -89,11 +90,6 @@ impl<'a> Company<'a> {
             } => format!("{path}: {reason}"),
             other => other.to_string(),
         }
-    }
-
-    fn head(pr: &PullRequestRef, head: &str) -> Result<Sha, Refusal> {
-        head.parse()
-            .map_err(|e| Refusal::new(format!("GitHub names no commit {pr} ends at: {e}")))
     }
 
     /// Any act as the owner reads it before a press, from what `github` tells now. `carry` says which approves count
@@ -156,7 +152,7 @@ impl<'a> Company<'a> {
         let approvers = &state.approved.by;
         let mut notes = Vec::new();
         if approvers.is_empty() {
-            notes.push("No reviewer approved this commit.".to_owned());
+            notes.push("No approve counts at this commit.".to_owned());
         }
         let (mut approval, mut blocks) = (Vec::new(), Vec::new());
         for Stop { kind, why } in stops {

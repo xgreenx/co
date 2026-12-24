@@ -34,8 +34,6 @@ jiff.workspace = true
 nix.workspace = true
 # p256: the signature of a passkey.
 p256.workspace = true
-# percent-encoding: what goes to a provider in an address or a form.
-percent-encoding.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -44,7 +42,7 @@ tracing.workspace = true
 
 [features]
 # test-helpers: what only the suites call: a mailroom whose sync a test holds, a room open from its first moment, and a
-# plain append of records.
+# plain append of records, one member's texts, and the doubles of what a send asks.
 test-helpers = []
 
 [dev-dependencies]

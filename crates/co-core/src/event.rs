@@ -6,12 +6,14 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
+use std::ops::Not;
 use std::str::FromStr;
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::at::{At, AtError};
+use crate::blank;
 use crate::company::read_role_or_owner;
 use crate::conclusion::Conclusion;
 use crate::config::Group;
@@ -19,8 +21,10 @@ use crate::details::Details;
 use crate::named;
 use crate::orbit::Orbit;
 use crate::pr_state::PrState;
+use crate::role::RoleKey;
 use crate::row_id::{DecisionId, NoteId, WordId};
-use crate::subject::RunRef;
+use crate::sha::Sha;
+use crate::subject::{PullRequestRef, RunRef, Subject};
 
 /// The lines of a JSON lines text. A value may hold a Unicode line break (U+2028) raw, so only `\n` splits.
 pub fn json_lines(text: &str) -> Vec<&str> {
@@ -371,7 +375,7 @@ impl fmt::Display for Learned {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrLinked {
     /// The PR's link.
-    pub url: String,
+    pub url: PullRequestRef,
     /// Its GitHub login when someone outside the company opened it, else empty.
     #[serde(default)]
     pub author: String,
@@ -382,7 +386,7 @@ pub struct PrLinked {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrOutside {
     /// The PR's link.
-    pub url: String,
+    pub url: PullRequestRef,
     /// The opener's login.
     pub author: String,
 }
@@ -392,7 +396,7 @@ pub struct PrOutside {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrSettled {
     /// The PR's link.
-    pub url: String,
+    pub url: PullRequestRef,
     /// Merged or closed, or open again.
     pub state: PrState,
 }
@@ -401,9 +405,9 @@ pub struct PrSettled {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrHeld {
     /// The held PR's link.
-    pub url: String,
+    pub url: PullRequestRef,
     /// The PR it waits on.
-    pub until: String,
+    pub until: PullRequestRef,
 }
 
 /// A linked PR its team lead tagged with an importance of routing.toml: that importance's review groups join the
@@ -411,7 +415,7 @@ pub struct PrHeld {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrTagged {
     /// The PR's link.
-    pub url: String,
+    pub url: PullRequestRef,
     /// The importance.
     pub importance: String,
     /// The importance's review groups when it was tagged.
@@ -423,7 +427,7 @@ pub struct PrTagged {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrUntagged {
     /// The PR's link.
-    pub url: String,
+    pub url: PullRequestRef,
     /// The importance.
     pub importance: String,
 }
@@ -432,11 +436,11 @@ pub struct PrUntagged {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Message {
     /// The subject the thread is about.
-    pub subject: String,
+    pub subject: Subject,
     /// The head it was written at.
-    pub sha: String,
+    pub sha: Sha,
     /// The writer's role.
-    pub role: String,
+    pub role: RoleKey,
     /// The review groups the head needed.
     #[serde(default)]
     pub required: Vec<Group>,
@@ -449,11 +453,11 @@ pub struct Message {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Verdict {
     /// The subject: a PR link, a release, a push or `route`.
-    pub subject: String,
+    pub subject: Subject,
     /// The head it judged; none for the route.
-    pub sha: Option<String>,
+    pub sha: Option<Sha>,
     /// The reviewer's role.
-    pub role: String,
+    pub role: RoleKey,
     /// The decision.
     pub decision: Decision,
     /// The checks it claims.
@@ -468,13 +472,14 @@ pub struct Verdict {
     /// The reviewer's session name.
     #[serde(default)]
     pub name: String,
-    /// The tip of a PR verdict's base branch as GitHub held it at the head; none where not read.
+    /// The commit of the base branch GitHub last compared a PR verdict's PR with, read with the head; it can lag behind
+    /// the tip. None where not read.
     #[serde(
         default,
         deserialize_with = "none_when_empty",
         skip_serializing_if = "Option::is_none"
     )]
-    pub base_sha: Option<String>,
+    pub base_sha: Option<Sha>,
     /// A typed verdict's findings (`co verdict --findings`), in the order the thread numbers them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub findings: Vec<Tags>,
@@ -483,13 +488,16 @@ pub struct Verdict {
     pub read: Option<Scope>,
     /// The commit a typed since-read ran from: its reviewer's own last typed verdict's head; none for a whole read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub since_base: Option<String>,
+    pub since_base: Option<Sha>,
     /// The commit a since-run ran from; none for a run of the whole change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub since: Option<String>,
+    pub since: Option<Sha>,
     /// The length of the diff since that commit.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub since_bytes: u64,
+    /// Whether the company had no team lead when it was given, so that the manager has the lead's part in the review.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub unled: bool,
 }
 
 impl Verdict {
@@ -531,9 +539,9 @@ impl Verdict {
     }
 }
 
-/// A text a line holds; none for an empty one, as a line says where there was nothing to write.
-fn none_when_empty<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
-    Ok(Some(String::deserialize(d)?).filter(|text| !text.is_empty()))
+/// The commit a line names; none for an empty text, as a line says where there was none to name.
+fn none_when_empty<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Sha>, D::Error> {
+    blank::deserialize(d)
 }
 
 /// A question a member put to someone above it.
@@ -583,7 +591,7 @@ impl Blocker {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pinned {
     /// The commit.
-    pub commit: String,
+    pub commit: Sha,
 }
 
 /// The task runs until the manager closes it: no merge or lessons write takes it past execution.
@@ -618,10 +626,11 @@ pub struct Resolved {
 /// session, by its entry's id, with its words, when it was sent, and the manager's conversation it is in.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Granted {
-    /// The PR's link.
+    /// The PR's link, or the subject of a dispatch or a rerun.
     pub subject: String,
-    /// The head.
-    pub sha: String,
+    /// The head; none for a dispatch or a rerun, whose line keeps an empty text.
+    #[serde(with = "blank")]
+    pub sha: Option<Sha>,
     /// The prompt's entry id.
     pub entry: String,
     /// The prompt's words.
@@ -637,7 +646,7 @@ pub struct Granted {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActGranted {
     /// The PR's link.
-    pub subject: String,
+    pub subject: PullRequestRef,
     /// The prompt's entry id.
     pub entry: String,
     /// The prompt's words.
@@ -702,9 +711,9 @@ pub struct Deployed {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Merged {
     /// The PR's link.
-    pub subject: String,
+    pub subject: PullRequestRef,
     /// The head it merges.
-    pub sha: String,
+    pub sha: Sha,
     /// The entry of the owner's grant it rests on; empty where none is needed.
     pub entry: String,
 }
@@ -718,8 +727,9 @@ pub struct RunGranted {
     pub command: String,
     /// The directory it runs in.
     pub cwd: String,
-    /// That directory's git HEAD, when it is a worktree.
-    pub head: String,
+    /// That directory's git HEAD, when it is a worktree; its line keeps an empty text else.
+    #[serde(with = "blank")]
+    pub head: Option<Sha>,
     /// A digest of its tracked edits, when it is a worktree.
     pub tree: String,
     /// Until when it holds.
@@ -770,6 +780,58 @@ struct Head {
     at: Option<String>,
     #[serde(default)]
     session: Option<String>,
+}
+
+/// What a line is on and the commits it names, as their texts.
+#[derive(Deserialize)]
+struct Named {
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
+    until: Option<String>,
+    #[serde(default)]
+    subject: Option<String>,
+    #[serde(default)]
+    sha: Option<String>,
+    #[serde(default)]
+    base_sha: Option<String>,
+    #[serde(default)]
+    since_base: Option<String>,
+    #[serde(default)]
+    since: Option<String>,
+    #[serde(default)]
+    commit: Option<String>,
+    #[serde(default)]
+    head: Option<String>,
+}
+
+impl Named {
+    /// Whether `line` of `kind` holds a text that names no pull request, no subject or no commit where it is to name
+    /// one. An empty text names no commit either, but where the field may be without one.
+    fn misnamed(kind: &str, line: &str) -> bool {
+        fn names_no<T: FromStr>(text: &Option<String>) -> bool {
+            text.as_ref().is_some_and(|text| text.parse::<T>().is_err())
+        }
+        fn names_no_commit(text: &Option<String>) -> bool {
+            text.as_ref().is_some_and(|text| !text.is_empty()) && names_no::<Sha>(text)
+        }
+        serde_json::from_str(line).is_ok_and(|named: Named| match kind {
+            "pr" | "outside" | "settled" | "tagged" | "untagged" => names_no::<PullRequestRef>(&named.url),
+            "held" => names_no::<PullRequestRef>(&named.url) || names_no::<PullRequestRef>(&named.until),
+            "act-granted" => names_no::<PullRequestRef>(&named.subject),
+            "merged" => names_no::<PullRequestRef>(&named.subject) || names_no::<Sha>(&named.sha),
+            "message" | "verdict" => {
+                let commits = [&named.sha, &named.since_base, &named.since];
+                names_no::<Subject>(&named.subject)
+                    || commits.into_iter().any(names_no::<Sha>)
+                    || names_no_commit(&named.base_sha)
+            }
+            "granted" => names_no_commit(&named.sha),
+            "pinned" => names_no::<Sha>(&named.commit),
+            "run-granted" => names_no_commit(&named.head),
+            _ => false,
+        })
+    }
 }
 
 /// A line as written: the head, then the body's own fields.
@@ -893,7 +955,9 @@ impl Event {
     /// needs nothing new.
     pub const VERSION: u32 = 1;
 
-    /// The event on one line; none for a kind this version does not know.
+    /// The event on one line; none for a kind this version does not know, and for a line on a pull request or another
+    /// subject whose link names none, or with a text for a commit that is no commit's name: it can be on nothing, and
+    /// the rest of its log still reads.
     pub fn from_json(line: &str) -> Result<Option<Event>, EventError> {
         let head: Head = serde_json::from_str(line)?;
         match head.v {
@@ -904,8 +968,14 @@ impl Event {
         let Some(kind) = head.kind else {
             return Ok(None);
         };
-        let Some(body) = Body::read(&kind, line)? else {
-            return Ok(None);
+        let body = match Body::read(&kind, line) {
+            Ok(Some(body)) => body,
+            Ok(None) => return Ok(None),
+            Err(error) if Named::misnamed(&kind, line) => {
+                tracing::warn!(%error, kind, "co_core::Event::from_json: a line whose link or commit names nothing is passed over");
+                return Ok(None);
+            }
+            Err(error) => return Err(error.into()),
         };
         let missing = |field| EventError::Envelope {
             kind: kind.clone(),

@@ -38,6 +38,21 @@ test('a ready answer goes out with one click, and a typed one with one press of 
   expect(words(company)[1]?.word).toEqual({ ...word, text: 'yes, from July' })
 })
 
+// Break: offer "Change it" at each answer, and it is refused once the question is off the list.
+test('an answer that ends its question leaves nothing to change', async ({ company, page }) => {
+  writes(company, 'Item 1: yes')
+  company.answers['page.waits']!.items[0]!.question = true
+  await company.open('/#task/T-0001')
+  const tile = page.locator('#card .tile.needs')
+  await tile.getByRole('button', { name: /^yes/ }).click()
+  await expect(tile).toContainText('You answered: yes')
+  await expect(tile.getByRole('button', { name: 'Change it' })).toHaveCount(0)
+  await page.evaluate(() => { location.hash = 'waits/1' })
+  const item = page.locator('#waits details[open]')
+  await expect(item).toContainText('You answered: yes')
+  await expect(item.getByRole('button', { name: 'Change it' })).toHaveCount(0)
+})
+
 /** Break: give the card and the list a set of forms each. */
 test('an answer given on the card stands in the list that is opened after it', async ({ company, page }) => {
   writes(company, 'Item 1: yes')
@@ -484,6 +499,21 @@ test('the card says above the buttons which decision an answer ends', async ({ c
   await expect(yes).toBeInViewport({ ratio: 1 })
   expect((await over.boundingBox())!.y).toBeLessThan((await yes.boundingBox())!.y)
   await page.screenshot({ path: info.outputPath('ends.png') })
+})
+
+// Break: say which decision ends, and leave out what it kept.
+test('the card says above the buttons what the owner no longer decides', async ({ company, page }, info) => {
+  await page.setViewportSize({ width: 390, height: 664 })
+  const decision = { id: 'P-0007', settles: 'No delivery on Sundays.', keeps: 'each new delivery day' }
+  company.answers['page.waits']!.items[0].details!.choices[0]!.ends = { decision }
+  await company.open('/#task/T-0001')
+  const tile = page.locator('#card .tile.needs')
+  const kept = tile.getByText('P-0007 then no longer keeps this for you: each new delivery day', { exact: true })
+  const yes = tile.getByRole('button', { name: /^yes/ })
+  await expect(kept).toBeInViewport({ ratio: 0.95 })
+  await expect(yes).toBeInViewport({ ratio: 1 })
+  expect((await kept.boundingBox())!.y).toBeLessThan((await yes.boundingBox())!.y)
+  await page.screenshot({ path: info.outputPath('kept.png') })
 })
 
 // Break: cut the advice after three lines.

@@ -2,6 +2,7 @@
 
 mod asking;
 mod asks;
+mod changed;
 mod filtered;
 mod inbox;
 mod list;
@@ -11,6 +12,7 @@ mod taken;
 mod wait;
 
 pub use asks::{GateArg, GateSwitch, Hand, Park};
+pub use changed::MergeFolder;
 pub use inbox::{Inbox, MarkRead, Prompt, Show, Unread};
 pub use list::{List, Since};
 pub(crate) use send::Sent;
@@ -22,10 +24,10 @@ pub use wait::{Timeout, Wait};
 use crate::Company;
 use clap::Subcommand;
 use co_core::daemon::{Daemon, Socket, StoreId, StoreKind};
-use co_core::{Build, CompanySession, Env, Group, Home, MergeTable, PullRequestRef, QuestionId, Refusal};
+use co_core::{Build, CompanySession, Env, Group, Home, MergeTable, PullRequestRef, QuestionId, Refusal, Sha};
 use co_github::GitHub;
 use co_messages::queue::QueueCheck;
-use co_review::company::Company as Reviews;
+use co_roles::knowledge::Checkout;
 use co_staff::wake::CLAUDE_CHILD;
 use co_store::roster::Session;
 use co_store::store::Store;
@@ -82,19 +84,21 @@ impl Command for MsgArgs {
                 let company = &ctx.company;
                 let github = || company.github().map(|gh| Box::new(gh) as Box<dyn GitHub>);
                 let merges = || company.config().map(|config| config.approvals.merge.clone());
-                let places = |pr: &PullRequestRef, head: &str| {
+                let places = |pr: &PullRequestRef, head: &Sha| {
                     let github = company.github()?;
-                    let mut co = Reviews {
-                        carry: Box::new(company.carry(&github)?),
-                        ..company.acting(company.reader()?)?
-                    };
+                    let mut co = company.reviewing(&github)?;
                     Ok(co.empty_places(&github, pr, head)?)
                 };
                 let daemon = desk.daemon()?;
+                let from = MergeFolder {
+                    folder: Checkout::on_disk("."),
+                    company: Checkout::on_disk(company.build().checkout()),
+                };
                 msg.run(&mut Mail {
                     daemon: &daemon,
                     github: &github,
                     merges: &merges,
+                    from: &from,
                     places: &places,
                     home: &desk.home,
                     session: &desk.session,
@@ -161,14 +165,25 @@ impl Desk {
         if let Some(copy) = Desk::copy(env) {
             return Ok(PathBuf::from(copy));
         }
+        Desk::renamed(env)?;
         Company::serves_one()?;
         Ok(Store::company_folder(&Company::main_checkout_of(build)?))
     }
 
     /// The folder `CO_STORE` names; none where it is unset or empty.
     pub(crate) fn copy(env: &Env) -> Option<&OsString> {
-        let named = |key: &str| env.0.get(OsStr::new(key)).filter(|value| !value.is_empty());
-        named(CO_STORE).or_else(|| named(COMPANY_TASKS))
+        env.0.get(OsStr::new(CO_STORE)).filter(|value| !value.is_empty())
+    }
+
+    /// Refuses an environment that names its copy in `COMPANY_TASKS`, asked where `CO_STORE` names none: the command
+    /// would write to the company's store.
+    pub(crate) fn renamed(env: &Env) -> Result<(), Refusal> {
+        match env.0.get(OsStr::new(COMPANY_TASKS)).filter(|value| !value.is_empty()) {
+            Some(_) => Err(Refusal::new(format!(
+                "{COMPANY_TASKS} is not read: name the copy in {CO_STORE}"
+            ))),
+            None => Ok(()),
+        }
     }
 
     /// The store's daemon, at the socket [`Socket::of`] names for it.
@@ -223,7 +238,7 @@ pub type Merges<'a> = dyn Fn() -> Result<MergeTable, Refusal> + 'a;
 
 /// Reads the review groups a pull request still needs at a commit, its author's own approve left out; none while no
 /// approve counts there.
-pub type EmptyPlaces<'a> = dyn Fn(&PullRequestRef, &str) -> Result<Option<Vec<Group>>, Refusal> + 'a;
+pub type EmptyPlaces<'a> = dyn Fn(&PullRequestRef, &Sha) -> Result<Option<Vec<Group>>, Refusal> + 'a;
 
 /// What a msg command asks and where it prints.
 pub struct Mail<'a> {
@@ -233,6 +248,8 @@ pub struct Mail<'a> {
     pub github: &'a Opener<'a>,
     /// Reads the merge method a merge line quotes and the test runs it should name.
     pub merges: &'a Merges<'a>,
+    /// Reads the settings files a merge line's pull request changes.
+    pub from: &'a MergeFolder,
     /// Reads the reviews a merge line's pull request lacks.
     pub places: &'a EmptyPlaces<'a>,
     /// The member's home: its co command and its wait's record.

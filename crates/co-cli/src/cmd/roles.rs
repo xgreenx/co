@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Args, Subcommand};
-use co_core::{Build, GitDir, HOST_SESSION, PullRequestRef, Refusal, Sha, TaskId};
+use co_core::{Build, GitDir, HOST_SESSION, MANAGER, MemberName, PullRequestRef, Refusal, Sha, TaskId};
 use co_github::{Git, GitReads, PinState};
 use co_messages::queue::QueueCheck;
 use co_review::company::Pin;
@@ -16,6 +16,7 @@ use co_roles::roles::{
     Catalog, Checkout, Compose, EXPORT, Member, Members, Pass, Personality, PinStateError, PinStates, Pins, Reviewer,
     Roles, TaskPin,
 };
+use co_store::called::called;
 use co_store::task::Tasks;
 
 use crate::cmd::msg::Print;
@@ -66,7 +67,7 @@ pub enum CatalogAction {
         task: Option<String>,
         /// Remove the work folder of NAME with its worktrees.
         #[arg(long, value_name = "NAME", group = "what")]
-        work: Option<String>,
+        work: Option<MemberName>,
     },
     /// Write .claude/agents/<role>.md from build/roles.toml and its pin, in the company checkout you stand in.
     Gen,
@@ -107,9 +108,10 @@ pub enum CatalogAction {
         /// The reviewing session's name.
         #[arg(long)]
         name: String,
-        /// The role that reviews: reviewer (peer review), or a role whose position reviews in flow step 8.
-        #[arg(long, default_value = "reviewer")]
-        lens: String,
+        /// The role that reviews: reviewer (peer review; the developer where the company has none), or a role whose
+        /// position reviews in flow step 8.
+        #[arg(long)]
+        lens: Option<String>,
         /// The session the brief starts.
         #[command(flatten)]
         session: SessionArgs,
@@ -155,7 +157,7 @@ impl Command for RolesArgs {
         QueueCheck::Read
     }
 
-    fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(self, ctx: &mut Context<'_>, _: Checked<Self>) -> Result<ExitCode, Refusal> {
         let RolesArgs::Roles { command } = self;
         let root = ctx.company.checkout();
         let merged = Merged {
@@ -196,7 +198,6 @@ impl Command for RolesArgs {
         let personality = Personality::new(&root, catalog.pin.clone(), None);
         let run = Run {
             company: &ctx.company,
-            checked: &checked,
             merged: &merged,
             root: &root,
             catalog: &catalog,
@@ -215,10 +216,7 @@ struct Merged<'r, 'c> {
 }
 
 impl Merged<'_, '_> {
-    fn pin_state(&self, root: &Path, commit: &str) -> Result<PinState, PinStateError> {
-        let Ok(commit) = commit.parse::<Sha>() else {
-            return Ok(PinState::Unknown);
-        };
+    fn pin_state(&self, root: &Path, commit: &Sha) -> Result<PinState, PinStateError> {
         let git = match self.git.get() {
             Some(git) => git,
             None => {
@@ -226,14 +224,13 @@ impl Merged<'_, '_> {
                 self.git.get_or_init(|| git)
             }
         };
-        Ok(git.pin_state(root, &commit)?)
+        Ok(git.pin_state(root, commit)?)
     }
 }
 
 /// One `roles` call: its checkout, the catalog there and its personality.
 struct Run<'r, 'c> {
     company: &'r Company<'c>,
-    checked: &'r Checked<RolesArgs>,
     merged: &'r Merged<'r, 'c>,
     root: &'r PathBuf,
     catalog: &'r Catalog,
@@ -262,7 +259,7 @@ impl Run<'_, '_> {
 
     fn members(&self) -> Result<Members<'_>, Refusal> {
         Ok(Members {
-            store: self.company.store(self.checked)?,
+            store: self.company.reader()?,
             catalog: self.catalog,
             called: self.merged.company.build().role_names().map_err(Run::refuse)?,
         })
@@ -298,14 +295,14 @@ impl Run<'_, '_> {
                 let folder = self.company.home()?.work();
                 let removed = self
                     .members()?
-                    .release(self.root, task.as_deref(), work.as_deref(), &folder)
+                    .release(self.root, task.as_deref(), work.as_ref(), &folder)
                     .map_err(Run::refuse)?;
                 if let Some(removed) = removed {
                     out.print(format_args!("removed {}\n", removed.display()))?;
                 }
                 if let Some(task) = &task {
                     self.drop_stale(task, out)?;
-                    let states = |root: &Path, commit: &str| self.merged.pin_state(root, commit);
+                    let states = |root: &Path, commit: &Sha| self.merged.pin_state(root, commit);
                     self.roles(&states).serve(Pass::New).map_err(Run::refuse)?;
                 }
                 Ok(ExitCode::SUCCESS)
@@ -318,7 +315,7 @@ impl Run<'_, '_> {
                 Ok(ExitCode::SUCCESS)
             }
             CatalogAction::Check => {
-                let states = |root: &Path, commit: &str| self.merged.pin_state(root, commit);
+                let states = |root: &Path, commit: &Sha| self.merged.pin_state(root, commit);
                 let problems = self.roles(&states).check(self.catalog).map_err(Run::refuse)?;
                 if problems.is_empty() {
                     out.print(format_args!(
@@ -354,10 +351,10 @@ impl Run<'_, '_> {
                     .role(members.called.key(&role).unwrap_or(&role))
                     .map_err(Run::refuse)?;
                 let task = members.store.load(task_id.as_str()).map_err(Run::refuse)?;
-                let states = |root: &Path, commit: &str| self.merged.pin_state(root, commit);
+                let states = |root: &Path, commit: &Sha| self.merged.pin_state(root, commit);
                 let pin = self
                     .pins(&states)
-                    .of(session.pin.as_str(), Some(&task))
+                    .of(session.pin.commit(), Some(&task))
                     .map_err(Run::refuse)?;
                 pin.require(&[&role.key]).map_err(Run::refuse)?;
                 let manager = self.manager(session.manager)?;
@@ -372,7 +369,7 @@ impl Run<'_, '_> {
                     reports: &reports,
                     runs: session.runs,
                     about: about.as_deref(),
-                    pin: &pin.commit,
+                    pin: pin.commit.as_str(),
                 };
                 out.print(self.compose().brief(role, &member).map_err(Run::refuse)?)?;
                 Ok(ExitCode::SUCCESS)
@@ -383,18 +380,20 @@ impl Run<'_, '_> {
                 lens,
                 session,
             } => {
+                let peer = self.catalog.peer();
                 let names = self.merged.company.build().role_names().map_err(Run::refuse)?;
+                let lens = lens.as_deref().unwrap_or(peer);
                 let role = self
                     .catalog
-                    .reviewer(names.key(&lens).unwrap_or(&lens))
+                    .reviewer(names.key(lens).unwrap_or(lens))
                     .map_err(Run::refuse)?;
-                let listing = self.company.store(self.checked)?.tasks().map_err(Run::refuse)?;
-                let states = |root: &Path, commit: &str| self.merged.pin_state(root, commit);
+                let listing = self.company.reader()?.tasks().map_err(Run::refuse)?;
+                let states = |root: &Path, commit: &Sha| self.merged.pin_state(root, commit);
                 let pin = self
                     .pins(&states)
-                    .of(session.pin.as_str(), listing.task_of(&pr.to_string()))
+                    .of(session.pin.commit(), listing.task_of(&(&pr).into()))
                     .map_err(Run::refuse)?;
-                pin.require(&[&role.key, "reviewer"]).map_err(Run::refuse)?;
+                pin.require(&[&role.key, peer]).map_err(Run::refuse)?;
                 let manager = self.manager(session.manager)?;
                 let personality = pin.personality().map_err(Run::refuse)?;
                 let reviewer = Reviewer {
@@ -402,7 +401,7 @@ impl Run<'_, '_> {
                     name: &name,
                     manager: &manager,
                     runs: session.runs,
-                    pin: &pin.commit,
+                    pin: pin.commit.as_str(),
                     personality: personality.as_str(),
                 };
                 out.print(self.compose().review(role, &reviewer).map_err(Run::refuse)?)?;
@@ -412,31 +411,38 @@ impl Run<'_, '_> {
     }
 
     /// Keeps `pin` for `task_id` when given, then serves what is new; with no pin, compares every export and prompts
-    /// folder with its commit and replaces what differs. A pin the task already keeps and serves reads no store and
-    /// starts no git; a new one drops the keep lines no open task or standing member names. Exits 1 on a problem.
+    /// folder with its commit and replaces what differs. A pin the task already keeps and serves starts no git; a new one
+    /// drops the keep lines no open task or standing member names. Exits 1 on a problem, one being a pin without the
+    /// prompt of the member it is synced for.
     fn sync(&self, pin: Option<Pin>, task_id: Option<String>, out: &mut dyn Write) -> Result<ExitCode, Refusal> {
-        let states = |root: &Path, commit: &str| self.merged.pin_state(root, commit);
+        let states = |root: &Path, commit: &Sha| self.merged.pin_state(root, commit);
         let pass = match pin {
             Some(_) => Pass::New,
             None => Pass::Verify,
         };
-        if let Some((pin, task_id)) = pin.zip(task_id) {
+        let asked = pin.zip(task_id);
+        if let Some((pin, task_id)) = &asked {
             let keeps = Checkout(self.root.clone())
-                .keeps_only(pin.as_str(), &task_id)
+                .keeps_only(pin.commit(), task_id)
                 .map_err(Run::refuse)?;
-            if !keeps || TaskPin::new(self.root, pin.as_str()).served().is_none() {
-                let task = self.members()?.task(&task_id).map_err(Run::refuse)?;
+            if !keeps || TaskPin::new(self.root, pin.commit()).served().is_none() {
+                let task = self.members()?.task(task_id).map_err(Run::refuse)?;
                 self.pins(&states)
-                    .keep(pin.as_str(), &task_id, task.as_ref())
+                    .keep(pin.commit(), task_id, task.as_ref())
                     .map_err(Run::refuse)?;
-                self.drop_stale(&task_id, out)?;
+                self.drop_stale(task_id, out)?;
             }
         }
-        let served = self.roles(&states).serve(pass).map_err(Run::refuse)?;
+        let mut served = self.roles(&states).serve(pass).map_err(Run::refuse)?;
+        if let Some((pin, task_id)) = &asked {
+            let role = self.synced(task_id)?;
+            let lacks = role.and_then(|role| TaskPin::new(self.root, pin.commit()).lacks(&role));
+            served.problems.extend(lacks);
+        }
         let mut lines: Vec<String> = served.changed.iter().chain(&served.problems).cloned().collect();
         let kept = Checkout(self.root.clone()).kept().map_err(Run::refuse)?;
         lines.extend(kept.keys().filter_map(|commit| {
-            let pin = TaskPin::new(self.root, commit.as_str());
+            let pin = TaskPin::new(self.root, commit);
             pin.written().then(|| {
                 format!(
                     "{EXPORT}/{commit}.agents/ holds the prompts of task pin {}",
@@ -452,11 +458,19 @@ impl Run<'_, '_> {
         })
     }
 
+    /// The role of the member a sync for `name`, a task or a standing member, serves; none where the store knows none.
+    fn synced(&self, name: &str) -> Result<Option<String>, Refusal> {
+        let members = self.members()?;
+        let task = members.task(name).map_err(Run::refuse)?;
+        let session = self.company.session().ok().map(|session| session.id.as_str());
+        members.synced(name, task.as_ref(), session).map_err(Run::refuse)
+    }
+
     /// The manager's session: `--manager`, else this Claude Code session's.
     fn manager(&self, given: Option<String>) -> Result<String, Refusal> {
         given
             .or_else(|| self.company.var(HOST_SESSION).map(|s| s.to_string_lossy().into_owned()))
-            .ok_or_else(|| Run::refuse("no manager session id: pass --manager local_…"))
+            .ok_or_else(|| Run::refuse(format!("no {} session id: pass --manager local_…", called(MANAGER))))
     }
 }
 

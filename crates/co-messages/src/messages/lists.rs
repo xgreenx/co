@@ -2,6 +2,7 @@
 
 use co_core::{At, Lenient};
 use co_github::Act;
+use co_store::called::called;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::button::list::{ListStand, PressedList};
@@ -94,7 +95,7 @@ impl KeptList {
                 Stand::Listed { .. } => "not started".to_owned(),
                 Stand::Ready(_) => "not started: its button does something else since the press".to_owned(),
                 Stand::Stopped { why } => format!("not started: {}", why.join(" ")),
-                Stand::Conflict { by, .. } => format!("not started: a conflict, {by} is fixing it"),
+                Stand::Conflict { by, .. } => format!("not started: a conflict, {} is fixing it", called(by)),
                 Stand::Held { by, .. } => format!("not started: {}", HeldPr::closes(by).join(" ")),
             };
             format!("item {}, {}: {stands}", listed.item, listed.words)

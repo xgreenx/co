@@ -2,8 +2,9 @@
 
 use std::fmt;
 
-use co_core::{PullRequestRef, Refusal, TaskId};
+use co_core::{MANAGER, PullRequestRef, Refusal, TaskId};
 use co_messages::queue::HeldPr;
+use co_store::called::called;
 use co_store::raised::{TaskQuestions, TellsQuestions};
 
 /// Who tells the holds that stand.
@@ -41,6 +42,6 @@ impl fmt::Display for Held<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Held(hold) = self;
         let HeldPr { pr, by, .. } = hold;
-        write!(f, "{hold} ({by} or the manager ends it: co pr unhold {pr})")
+        write!(f, "{hold} ({by} or the {} ends it: co pr unhold {pr})", called(MANAGER))
     }
 }

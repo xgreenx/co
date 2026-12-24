@@ -56,10 +56,10 @@ fn commit(sha: &str) -> Answer {
     Answer::ok(format!(r#"{{"sha": "{sha}"}}"#))
 }
 
-/// The run [`RUN`] of `roll.yml` at `sha`, from `main` of `from`.
-fn run_at(sha: &str, from: &str, event: &str, attempt: u32, status: &str) -> Answer {
+/// The run [`RUN`] of `roll.yml` at [`HEAD`], from `main` of `from`.
+fn run_at(from: &str, event: &str, attempt: u32, status: &str) -> Answer {
     Answer::ok(format!(
-        r#"{{"id": 7, "html_url": "{RUN}", "path": ".github/workflows/roll.yml", "head_repository": {{"full_name": "{from}"}}, "head_branch": "main", "head_sha": "{sha}", "event": "{event}", "status": "{status}", "conclusion": null, "run_attempt": {attempt}, "run_started_at": "2026-12-03T08:00:00Z", "updated_at": "2026-12-03T08:00:00Z"}}"#
+        r#"{{"id": 7, "html_url": "{RUN}", "path": ".github/workflows/roll.yml", "head_repository": {{"full_name": "{from}"}}, "head_branch": "main", "head_sha": "{HEAD}", "event": "{event}", "status": "{status}", "conclusion": null, "run_attempt": {attempt}, "run_started_at": "2026-12-03T08:00:00Z", "updated_at": "2026-12-03T08:00:00Z"}}"#
     ))
 }
 
@@ -187,21 +187,21 @@ fn a_branch_that_moved_stops_the_start() {
 /// Break: compare the commit alone, and a page left open runs a third attempt.
 #[test]
 fn a_run_is_offered_again_at_the_attempt_that_was_read() {
-    let ended = |attempt| run_at(HEAD, "acme/deployment", "push", attempt, "completed");
+    let ended = |attempt| run_at("acme/deployment", "push", attempt, "completed");
     assert!(matches!(
         Desk::open(&[ended(1), commit(HEAD)]).look(&rerun()),
         Look::Ready(_)
     ));
     let desk = Desk::open(&[ended(2), commit(HEAD)]);
     assert!(matches!(desk.look(&rerun()), Look::Stopped(why) if why.len() == 1));
-    let goes_on = run_at(HEAD, "acme/deployment", "push", 1, "in_progress");
+    let goes_on = run_at("acme/deployment", "push", 1, "in_progress");
     assert!(matches!(Desk::open(&[goes_on, commit(HEAD)]).look(&rerun()), Look::Stopped(why) if why.len() == 1));
 }
 
 /// Break: take any environment the run waits for.
 #[test]
 fn an_approval_is_for_an_environment_the_run_waits_for() {
-    let waiting = || run_at(HEAD, "acme/deployment", "workflow_dispatch", 1, "waiting");
+    let waiting = || run_at("acme/deployment", "workflow_dispatch", 1, "waiting");
     let desk = Desk::open(&[waiting(), waits_for("testnet", true), commit(HEAD)]);
     assert!(matches!(desk.look(&approve_run("testnet")), Look::Ready(_)));
     for waits in [waits_for("mainnet", true), waits_for("testnet", false)] {
@@ -220,7 +220,7 @@ fn shared(sha: &str) -> Answer {
 fn a_run_older_than_its_branch_says_so() {
     let shown = |answers: [Answer; 2]| {
         let [last, compare] = answers;
-        let run = run_at(HEAD, "acme/deployment", "push", 1, "waiting");
+        let run = run_at("acme/deployment", "push", 1, "waiting");
         let desk = Desk::open(&[run, waits_for("testnet", true), last, compare]);
         let shown = desk.shown(&approve_run("testnet"));
         assert_eq!(says(&shown), "Testnet gets the image.");
@@ -240,7 +240,7 @@ fn a_run_older_than_its_branch_says_so() {
 fn a_run_of_a_tag_named_as_a_branch_is_unknown() {
     let no_branch = Answer::failed("gh: No commit found for SHA: heads/main (HTTP 422)");
     for [last, compare] in [[commit(LATER), shared(LATER)], [no_branch, shared(HEAD)]] {
-        let run = run_at(HEAD, "acme/deployment", "push", 1, "waiting");
+        let run = run_at("acme/deployment", "push", 1, "waiting");
         let desk = Desk::open(&[run, waits_for("testnet", true), last, compare]);
         assert_eq!(says(&desk.shown(&approve_run("testnet"))), UNKNOWN);
     }
@@ -250,7 +250,7 @@ fn a_run_of_a_tag_named_as_a_branch_is_unknown() {
 #[test]
 fn a_run_started_by_hand_says_that_nobody_knows_its_inputs() {
     for event in ["workflow_dispatch", "repository_dispatch"] {
-        let run = run_at(HEAD, "acme/deployment", event, 1, "waiting");
+        let run = run_at("acme/deployment", event, 1, "waiting");
         let desk = Desk::open(&[run, waits_for("testnet", true), commit(HEAD)]);
         let shown = desk.shown(&approve_run("testnet"));
         assert_eq!(says(&shown), "Testnet gets the image.", "{event}");
@@ -259,7 +259,7 @@ fn a_run_started_by_hand_says_that_nobody_knows_its_inputs() {
             ["GitHub doesn't tell what the run was started with."],
             "{event}"
         );
-        let ended = run_at(HEAD, "acme/deployment", event, 1, "completed");
+        let ended = run_at("acme/deployment", event, 1, "completed");
         let shown = Desk::open(&[ended, commit(HEAD)]).shown(&rerun());
         assert_eq!(says(&shown), UNKNOWN, "{event}");
     }
@@ -270,7 +270,7 @@ fn a_run_started_by_hand_says_that_nobody_knows_its_inputs() {
 #[test]
 fn a_run_from_a_fork_is_unknown() {
     let shown = |from| {
-        let run = run_at(HEAD, from, "pull_request", 1, "waiting");
+        let run = run_at(from, "pull_request", 1, "waiting");
         Desk::open(&[run, waits_for("testnet", true), commit(HEAD)]).shown(&approve_run("testnet"))
     };
     assert_eq!(says(&shown("acme/deployment")), "Testnet gets the image.");
@@ -339,7 +339,7 @@ fn the_act_of_a_run_is_read_as_it_stands_now() {
         Answer::ok(format!("[{}]", all.join(",")))
     };
     let read = |names: &[&str], named: Option<&str>| {
-        let run = run_at(HEAD, "acme/deployment", "workflow_dispatch", 2, "waiting");
+        let run = run_at("acme/deployment", "workflow_dispatch", 2, "waiting");
         let desk = Desk::open(&[waiting(names), run]);
         let github = desk.gh.gh();
         let fixed = Fixed {
@@ -362,7 +362,7 @@ fn the_act_of_a_run_is_read_as_it_stands_now() {
     assert!(matches!(read(&both, Some("moon")), Err(FixedError::NotWaiting(_))));
     assert!(matches!(read(&[], None), Err(FixedError::NotWaiting(_))));
 
-    let desk = Desk::open(&[run_at(HEAD, "acme/deployment", "workflow_dispatch", 1, "completed")]);
+    let desk = Desk::open(&[run_at("acme/deployment", "workflow_dispatch", 1, "completed")]);
     let github = desk.gh.gh();
     let fixed = Fixed {
         github: &github,

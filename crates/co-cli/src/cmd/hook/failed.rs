@@ -7,11 +7,11 @@ use std::io::{self, Read as _, Write as _};
 use std::process::ExitCode;
 
 use clap::Args;
-use co_core::{Home, HookRoom, Refusal};
+use co_core::{Home, HookRoom, Lenient, Refusal};
 use serde::Deserialize;
 
 use crate::Context;
-use crate::cmd::hook::call::{ToolCall, ToolInput};
+use crate::cmd::hook::call::{ToolCall, ToolInput, ToolResponse};
 use crate::cmd::hook::lines::Lines;
 use crate::cmd::hook::mac::Mac;
 use crate::cmd::hook::notes::{Brought, Showable};
@@ -35,19 +35,25 @@ struct FailedInput {
     /// Whose call failed.
     #[serde(flatten)]
     whose: PostInput,
+    /// The tool.
+    #[serde(default, deserialize_with = "Lenient::option")]
+    tool_name: Option<String>,
     /// What the tool was given.
     #[serde(default)]
     tool_input: ToolInput,
+    /// What the tool answered before it failed.
+    #[serde(default, deserialize_with = "Lenient::option")]
+    tool_response: Option<ToolResponse>,
     /// What the conversation reads of the failure: `Exit code <n>`, then the output's lines.
     #[serde(default)]
-    error: String,
+    error: Option<String>,
 }
 
 impl FailedInput {
     /// Whether the output fills what Claude Code keeps of one, `limit`, so its end was dropped. Its lengths are
     /// JavaScript's, in UTF-16 units.
     fn is_cut(&self, limit: usize) -> bool {
-        let output = FailedText(&self.error).output();
+        let output = FailedText(self.error.as_deref().unwrap_or_default()).output();
         output.encode_utf16().count() + TRIMMED >= limit
     }
 }
@@ -90,7 +96,12 @@ impl FailedHook {
             && let Ok(home) = Home::of_env()
         {
             let lines = Lines::of(&home);
-            let call = serde_json::from_str::<ToolCall>(&text).ok();
+            let call = input.tool_name.map(|tool_name| ToolCall {
+                tool_name,
+                tool_input: input.tool_input,
+                tool_response: input.tool_response,
+                error: input.error,
+            });
             let refused = lines.refused(&conversation, &text);
             let calls: Vec<&ToolCall> = refused.iter().chain(&call).collect();
             let mut room = HookRoom::hook();

@@ -6,8 +6,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use co_core::{
-    Assigned, Blocker, Body, Build, Clock, Config, Decision, PrLinked, Resolved, RouteName, Routed, Routing, StepTaken,
-    Verdict,
+    Assigned, Blocker, Body, Build, Clock, Config, Decision, PrLinked, PullRequestRef, Resolved, RouteName, Routed,
+    Routing, Sha, StepTaken, Subject, Verdict,
 };
 use co_store::roster::Session;
 use co_store::store::{Store, Writer};
@@ -108,6 +108,17 @@ impl TaskFolder {
             .expect("a new task")
     }
 
+    /// Tasks `title` opened by `session` until one is `id`, which none may have yet.
+    pub fn create_up_to(&self, id: &str, title: &str, session: &Session) {
+        loop {
+            let made = self.create(title, session).id;
+            if made == id {
+                return;
+            }
+            assert!(*made < *id, "{id} is passed: {made}");
+        }
+    }
+
     /// `body` appended to `task_id` by `session`, with `text` for its thread.
     pub fn append(&self, task_id: &str, session: &Session, body: Body, text: Option<&str>) -> Result<Task, LoadError> {
         let writer = Writer {
@@ -169,7 +180,7 @@ impl TaskFolder {
             note: String::new(),
         };
         let route = Verdict {
-            subject: "route".into(),
+            subject: Subject::Route,
             sha: None,
             ..verdict_of("security-auditor", Decision::Approve)
         };
@@ -182,7 +193,7 @@ impl TaskFolder {
             (
                 "local_developer",
                 PrLinked {
-                    url: URL.into(),
+                    url: pull(URL),
                     author: String::new(),
                 }
                 .into(),
@@ -200,6 +211,21 @@ impl TaskFolder {
     }
 }
 
+/// The pull request at `url`.
+pub fn pull(url: &str) -> PullRequestRef {
+    url.parse().expect("a pull request")
+}
+
+/// The subject `text` names.
+pub fn subject(text: &str) -> Subject {
+    text.parse().expect("a subject")
+}
+
+/// The commit `text` names; a short one is filled up with zeros.
+pub fn commit_id(text: &str) -> Sha {
+    format!("{text:0<40}").parse().expect("a commit's name")
+}
+
 /// A session named `id`, with no Claude transcript.
 pub fn session(id: &str) -> Session {
     Session {
@@ -213,6 +239,27 @@ pub fn step(step: Step, note: &str) -> Body {
     StepTaken {
         step: step.name().into(),
         note: note.into(),
+    }
+    .into()
+}
+
+/// `member`, called `name`, in `role`.
+pub fn assigned(role: &str, member: &str, name: &str) -> Body {
+    Assigned {
+        role: role.into(),
+        member: member.into(),
+        name: name.into(),
+        repo: None,
+        reviews: String::new(),
+    }
+    .into()
+}
+
+/// The pull request at `url`, linked to the task.
+pub fn linked(url: &str) -> Body {
+    PrLinked {
+        url: pull(url),
+        author: String::new(),
     }
     .into()
 }
@@ -241,19 +288,20 @@ pub fn resolved(id: &str) -> Resolved {
 /// `role`'s `decision` on [`URL`] at [`HEAD`], read on [`BASE_TIP`].
 pub fn verdict_of(role: &str, decision: Decision) -> Verdict {
     Verdict {
-        subject: URL.into(),
-        sha: Some(HEAD.into()),
+        subject: subject(URL),
+        sha: Some(commit_id(HEAD)),
         role: role.into(),
         decision,
         checks: Vec::new(),
         note: String::new(),
         required: Vec::new(),
         name: String::new(),
-        base_sha: Some(BASE_TIP.into()),
+        base_sha: Some(commit_id(BASE_TIP)),
         findings: Vec::new(),
         read: None,
         since_base: None,
         since: None,
         since_bytes: 0,
+        unled: false,
     }
 }

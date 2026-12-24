@@ -17,9 +17,13 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use co_core::{
-    Command, CommandRunner, Env, GitDir, Globs, IfThere as _, Replace as _, RunError, Sha, StoreJson, System, pattern,
+    Command, CommandRunner, Env, GitDir, Globs, IfThere as _, Refusal, Refuses, Replace as _, RunError, Sha, StoreJson,
+    System, pattern,
 };
 use co_github::{GitObject, GitObjects};
+use co_store::roster::{DirectoryError, RosterError};
+use co_store::store::StoreError;
+use co_store::task::LoadError;
 use co_sys::FileLock;
 use indexmap::IndexMap;
 use regex::Regex;
@@ -91,10 +95,10 @@ pub enum PersonalityError {
     },
     /// A pin this repository does not have, even after a fetch: a typo, or a personality commit.
     #[error("{0} is not a commit of this repository; a task's pin is the company commit in its status.md")]
-    NotACommit(String),
+    NotACommit(Sha),
     /// A commit of this repository that is not on origin's main: a branch head no review approved.
     #[error("{0} is not on origin's main; a task's pin is a merged commit")]
-    NotMerged(String),
+    NotMerged(Sha),
     /// A task pin that cannot be read or serves no prompt for a role.
     #[error("{0}")]
     Pin(String),
@@ -104,7 +108,24 @@ pub enum PersonalityError {
     /// The owner's rules in the export cannot be read.
     #[error(transparent)]
     Knowledge(#[from] KnowledgeError),
+    /// The store's tasks cannot be read.
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    /// A task cannot be read.
+    #[error(transparent)]
+    Task(#[from] LoadError),
+    /// The roster cannot be read.
+    #[error(transparent)]
+    Roster(#[from] RosterError),
+    /// The members cannot be read.
+    #[error(transparent)]
+    Directory(#[from] DirectoryError),
+    /// An address that names nobody.
+    #[error(transparent)]
+    Nobody(#[from] Refusal),
 }
+
+impl Refuses for PersonalityError {}
 
 impl PersonalityError {
     /// The error for `path`.
@@ -116,31 +137,63 @@ impl PersonalityError {
     }
 }
 
-/// git's standard output with `args`, in `cwd`, fed `input`; git never waits for a credential, passphrase or host-key
-/// answer nobody is there to give.
-pub(crate) fn git(args: &[&str], cwd: Option<&Path>, input: Option<&[u8]>) -> Result<Vec<u8>, PersonalityError> {
-    let mut env = Env::current().for_repo();
-    env.0.insert(OsString::from("GIT_TERMINAL_PROMPT"), OsString::from("0"));
-    env.0
-        .entry(OsString::from("GIT_SSH_COMMAND"))
-        .or_insert_with(|| OsString::from("ssh -o BatchMode=yes"));
-    let argv = std::iter::once("git").chain(args.iter().copied()).map(str::to_owned);
-    let mut command = Command::new(argv, DEADLINE).env(env);
-    if let Some(cwd) = cwd {
-        command = command.cwd(cwd);
+/// How git runs on one repository.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Git<'a> {
+    /// What stands before each command.
+    pub(crate) options: &'a [&'a str],
+    /// The folder it runs in; none for this process's own.
+    pub(crate) cwd: Option<&'a Path>,
+}
+
+impl Git<'_> {
+    /// git's standard output with `args`, fed `input`; git never waits for a credential, passphrase or host-key
+    /// answer nobody is there to give.
+    pub(crate) fn run(&self, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, PersonalityError> {
+        let args = [self.options, args].concat();
+        let mut env = Env::current().real().for_repo();
+        env.0.insert(OsString::from("GIT_TERMINAL_PROMPT"), OsString::from("0"));
+        env.0
+            .entry(OsString::from("GIT_SSH_COMMAND"))
+            .or_insert_with(|| OsString::from("ssh -o BatchMode=yes"));
+        let argv = std::iter::once("git").chain(args.iter().copied()).map(str::to_owned);
+        let mut command = Command::new(argv, DEADLINE).env(env);
+        if let Some(cwd) = self.cwd {
+            command = command.cwd(cwd);
+        }
+        if let Some(input) = input {
+            command = command.input(input);
+        }
+        let failed = |why: String| PersonalityError::Git {
+            command: args.join(" "),
+            why,
+        };
+        match System::default().run(&command) {
+            Ok(done) if done.succeeded() => Ok(done.stdout),
+            Ok(done) => Err(failed(done.said())),
+            Err(RunError::Timeout { .. }) => Err(failed(format!("no answer in {} s", DEADLINE.as_secs()))),
+            Err(e) => Err(failed(e.to_string())),
+        }
     }
-    if let Some(input) = input {
-        command = command.input(input);
-    }
-    let failed = |why: String| PersonalityError::Git {
-        command: args.join(" "),
-        why,
-    };
-    match System::default().run(&command) {
-        Ok(done) if done.succeeded() => Ok(done.stdout),
-        Ok(done) => Err(failed(done.said())),
-        Err(RunError::Timeout { .. }) => Err(failed(format!("no answer in {} s", DEADLINE.as_secs()))),
-        Err(e) => Err(failed(e.to_string())),
+
+    /// The object each of `names` names (`<rev>:<path>` or an id), in order, read in one `git cat-file --batch` run;
+    /// none for a name git has no object for.
+    pub(crate) fn objects(&self, names: &[String]) -> Result<Vec<Option<GitObject>>, PersonalityError> {
+        if names.is_empty() {
+            return Ok(Vec::new());
+        }
+        let input: String = names.iter().map(|name| format!("{name}\n")).collect();
+        let out = self.run(&["cat-file", "--batch"], Some(input.as_bytes()))?;
+        let mut answers = GitObjects::of(&out);
+        names
+            .iter()
+            .map(|name| {
+                answers.read().map_err(|why| PersonalityError::Git {
+                    command: "cat-file --batch".to_owned(),
+                    why: format!("{name}: {why}"),
+                })
+            })
+            .collect()
     }
 }
 
@@ -187,31 +240,6 @@ pub(crate) fn blob_id(data: &[u8]) -> String {
     hex::encode(hash.finalize())
 }
 
-/// The object each of `names` names (`<rev>:<path>` or an id), in order, read in one `git cat-file --batch` run with
-/// `args` before `cat-file`; none for a name git has no object for.
-pub(crate) fn objects(
-    args: &[&str],
-    cwd: Option<&Path>,
-    names: &[String],
-) -> Result<Vec<Option<GitObject>>, PersonalityError> {
-    if names.is_empty() {
-        return Ok(Vec::new());
-    }
-    let input: String = names.iter().map(|name| format!("{name}\n")).collect();
-    let argv: Vec<&str> = args.iter().copied().chain(["cat-file", "--batch"]).collect();
-    let out = git(&argv, cwd, Some(input.as_bytes()))?;
-    let mut answers = GitObjects::of(&out);
-    names
-        .iter()
-        .map(|name| {
-            answers.read().map_err(|why| PersonalityError::Git {
-                command: "cat-file --batch".to_owned(),
-                why: format!("{name}: {why}"),
-            })
-        })
-        .collect()
-}
-
 /// A company checkout: where its exports, keep list and the machine's personality cache are.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Checkout(pub PathBuf);
@@ -219,7 +247,12 @@ pub struct Checkout(pub PathBuf);
 impl Checkout {
     /// git's standard output with `args`, run in this checkout, as text.
     fn git(&self, args: &[&str]) -> Result<String, PersonalityError> {
-        git(args, Some(&self.0), None).map(|out| String::from_utf8_lossy(&out).into_owned())
+        let git = Git {
+            cwd: Some(&self.0),
+            ..Git::default()
+        };
+        git.run(args, None)
+            .map(|out| String::from_utf8_lossy(&out).into_owned())
     }
 
     /// `personality/` as a real folder: a link there would let pruning and exports delete or write through it.
@@ -277,7 +310,7 @@ impl Checkout {
     /// Records that `task` reads `commit` here from now: its lines for earlier pins go,
     /// so an earlier pin's export stays
     /// only while another task or member keeps it, and the export of `commit` until the task is released.
-    pub fn keep(&self, commit: &str, task: &str) -> Result<(), PersonalityError> {
+    pub fn keep(&self, commit: &Sha, task: &str) -> Result<(), PersonalityError> {
         if self.keeps_only(commit, task)? {
             return Ok(());
         }
@@ -290,12 +323,12 @@ impl Checkout {
     }
 
     /// Whether `commit` is the one pin `task` keeps here.
-    pub fn keeps_only(&self, commit: &str, task: &str) -> Result<bool, PersonalityError> {
+    pub fn keeps_only(&self, commit: &Sha, task: &str) -> Result<bool, PersonalityError> {
         let kept = self.kept()?;
         let mut pins = kept
             .iter()
             .filter(|(_, tasks)| tasks.iter().any(|t| t == task))
-            .map(|(pin, _)| pin.as_str());
+            .map(|(pin, _)| pin);
         Ok(pins.next() == Some(commit) && pins.next().is_none())
     }
 
@@ -510,8 +543,11 @@ impl Personality {
 
     fn cache_git(&self, args: &[&str]) -> Result<Vec<u8>, PersonalityError> {
         let dir = format!("--git-dir={}", self.cache()?.display());
-        let all: Vec<&str> = std::iter::once(dir.as_str()).chain(args.iter().copied()).collect();
-        git(&all, None, None)
+        let git = Git {
+            options: &[&dir],
+            ..Git::default()
+        };
+        git.run(args, None)
     }
 
     /// The export's copy of `path`, when the export is stamped with the pin and its working set holds the path.
@@ -524,8 +560,10 @@ impl Personality {
 
     /// Whether the commit holds `path`.
     pub fn has(&self, path: &str) -> Result<bool, PersonalityError> {
-        if let Some(file) = self.exported_file(path)? {
-            return Ok(fs::symlink_metadata(file).is_ok_and(|meta| meta.is_file()));
+        if let Some(file) = self.exported_file(path)?
+            && fs::symlink_metadata(file).is_ok_and(|meta| meta.is_file())
+        {
+            return Ok(true);
         }
         if self.paths.get().is_none() {
             let out = self.cache_git(&["ls-tree", "-r", "-z", "--name-only", self.pin.commit.as_str()])?;
@@ -699,7 +737,7 @@ impl Personality {
     fn fetch_locked(&self) -> Result<bool, PersonalityError> {
         if !self.cache()?.exists() {
             let cache = self.cache()?.to_string_lossy();
-            git(&["init", "--quiet", "--bare", &cache], None, None)?;
+            Git::default().run(&["init", "--quiet", "--bare", &cache], None)?;
         }
         if self.has_commit() {
             return Ok(false);
@@ -773,7 +811,11 @@ impl Personality {
         }
         let ids: Vec<String> = tree.values().map(|(_, id)| id.clone()).collect();
         let dir = format!("--git-dir={}", self.cache()?.display());
-        let objects = objects(&[&dir], None, &ids)?;
+        let git = Git {
+            options: &[&dir],
+            ..Git::default()
+        };
+        let objects = git.objects(&ids)?;
         for ((path, (mode, id)), object) in tree.iter().zip(objects) {
             let Some(GitObject { data, .. }) = object.filter(|o| o.kind == "blob" && o.id == *id) else {
                 return Err(PersonalityError::Git {

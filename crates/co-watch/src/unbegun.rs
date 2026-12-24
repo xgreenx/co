@@ -9,7 +9,7 @@ use std::io;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use co_core::{Presence, PullRequestRef, Refusal, StaffRow, TEAM_LEAD, Work};
+use co_core::{DecisionId, Presence, PullRequestRef, Refusal, StaffRow, TEAM_LEAD, Work};
 use co_github::NoCarry;
 use co_messages::envelope::{MessageId, Seq};
 use co_messages::members::KeptStaff;
@@ -156,28 +156,28 @@ impl Review {
     /// or one whose author did not send it.
     fn of(index: &Index, ask: &Sent, role: &str) -> Option<Review> {
         let pr = PullRequestRef::sole_link(&ask.text)?;
-        let url = pr.to_string();
-        let task = index.task_of(&url).ok().flatten()?;
-        if task.prs.get(&url)? != task.member_id(&ask.sender) {
+        let subject = (&pr).into();
+        let task = index.task_of(&subject).ok().flatten()?;
+        if task.prs.get(&pr)? != task.member_id(&ask.sender) {
             return None;
         }
         let judged = task
-            .thread(&url)
+            .thread(&subject)
             .iter()
             .filter(|entry| entry.verdict().is_some())
             .map(|entry| task.member_id(&entry.event.session).to_owned())
             .collect();
-        let turn = Turn::of(task, &url, role);
+        let turn = Turn::of(task, &pr, role);
         Some(Review { pr, judged, turn })
     }
 }
 
 impl Turn {
-    /// The turn on `url` of a member in the position `role`; none for a position that waits for no other.
-    fn of(task: &Task, url: &str, role: &str) -> Option<Turn> {
-        let thread = task.thread(url);
+    /// The turn on `pr` of a member in the position `role`; none for a position that waits for no other.
+    fn of(task: &Task, pr: &PullRequestRef, role: &str) -> Option<Turn> {
+        let thread = task.thread(&pr.into());
         let sha = Task::head(&thread);
-        let required = task.required_at(url, &thread, sha);
+        let required = task.required_at(&pr.into(), &thread, sha);
         let last = |cast: &Cast<'_>| {
             cast.reads_last(&required)
                 .iter()
@@ -186,7 +186,7 @@ impl Turn {
         if !last(&Cast::default()) {
             return None;
         }
-        let Ok(reviews) = task.turns(&mut NoCarry).reviews(url, sha);
+        let Ok(reviews) = task.turns(&mut NoCarry).reviews(pr, sha);
         if last(&Cast(reviews.into_values().collect())) {
             return Some(Turn::Ahead);
         }
@@ -209,13 +209,6 @@ impl fmt::Display for Doing {
     }
 }
 
-/// Whether `text` names a decision of the owner's, `P-` and its number: an ask that does is its reader's alone.
-fn decided(text: &str) -> bool {
-    text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
-        .filter_map(|word| word.strip_prefix("P-"))
-        .any(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
-}
-
 /// An ask whose time is over, as its member holds it.
 struct Over {
     ask: Sent,
@@ -226,10 +219,8 @@ struct Over {
 impl Over {
     /// Whether the one pull request it links merged or closed.
     fn settled(&self, index: &Index) -> bool {
-        PullRequestRef::sole_link(&self.ask.text).is_some_and(|pr| {
-            let url = pr.to_string();
-            index.tasks().any(|task| task.settled.contains_key(&url))
-        })
+        PullRequestRef::sole_link(&self.ask.text)
+            .is_some_and(|pr| index.tasks().any(|task| task.settled.contains_key(&pr)))
     }
 }
 
@@ -275,7 +266,8 @@ impl<A: Attendance> Unbegun<A> {
         let stays = over.kept
             || ask.to.len() != 1
             || ask.moved_from.is_some()
-            || decided(&ask.text)
+            // An ask that names a decision of the owner's is its reader's alone.
+            || DecisionId::named_in(&ask.text).next().is_some()
             || review.judged.contains(&reader.session);
         if stays {
             return Ok(false);

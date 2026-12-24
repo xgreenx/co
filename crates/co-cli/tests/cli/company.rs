@@ -4,10 +4,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
-use std::io::Write;
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{Command, ExitCode};
 use std::sync::{Arc, Mutex};
 
 use clap::Parser;
@@ -21,7 +20,7 @@ use co_core::{
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::member_name;
 use co_fixtures::name;
-use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, session};
+use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, commit_id, pull, session};
 use co_fixtures::transcript::StopMark;
 use co_github::{Carry, Known};
 use co_messages::envelope::{
@@ -32,6 +31,7 @@ use co_messages::messages::record::Wake;
 use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute};
 use co_messages::question::{self, AskRoute, Asking, Placed};
 use co_messages::queue::{Item, QueueCheck, Resolve, ResolveRoute, Resolved, ReviewAsk, Stop};
+use co_store::log::LogRow as _;
 use co_store::raised::TaskQuestions;
 use co_store::roster::{Change, FOLDER};
 use co_store::store::{Store, StoreError};
@@ -40,6 +40,7 @@ use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
 use tempfile::TempDir;
 
+use crate::ran::{Ran, short_home};
 use crate::stand_in::{Answer, StandIn};
 
 /// A plan with one row free for a developer.
@@ -67,13 +68,6 @@ const QUESTIONS: &str = "# Questions\n\n## Q1 Should the courier pay?\n\
 /// What `co take` prints last, whatever the row.
 fn ask_first() -> String {
     format!("Ask whoever the row needs before code; {OWNER}'s questions go through the manager.\n")
-}
-
-/// What one `co` run ended in.
-struct Ran {
-    code: Option<i32>,
-    out: String,
-    err: String,
 }
 
 /// The notices a fake daemon took, in order, until [`Post::inbox`] reads them.
@@ -199,10 +193,7 @@ impl Case {
     fn new() -> Case {
         let folder = TaskFolder::open();
         let task = folder.staffed().id;
-        let home = tempfile::Builder::new()
-            .prefix("co")
-            .tempdir_in("/tmp")
-            .expect("a short home");
+        let home = short_home();
         Case { folder, home, task }
     }
 
@@ -254,30 +245,17 @@ impl Case {
 
     /// `co <args>` run by the member `local_<key>` on this case's store, `input` on its standard input.
     fn co(&self, key: &str, args: &[&str], input: &str) -> Ran {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_co"))
-            .args(args)
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("HOME", self.home.path())
-            .env("CO_STORE", self.folder.root())
-            .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{key}"))
-            .env("CLAUDE_CODE_SESSION_ID", format!("claude-{key}"))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("co starts");
-        let mut stdin = child.stdin.take().expect("its input");
-        if !input.is_empty() {
-            stdin.write_all(input.as_bytes()).expect("the body is written");
-        }
-        drop(stdin);
-        let ran = child.wait_with_output().expect("co ends");
-        Ran {
-            code: ran.status.code(),
-            out: String::from_utf8(ran.stdout).expect("text"),
-            err: String::from_utf8(ran.stderr).expect("text"),
-        }
+        Ran::given(
+            Command::new(env!("CARGO_BIN_EXE_co"))
+                .args(args)
+                .env_clear()
+                .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+                .env("HOME", self.home.path())
+                .env("CO_STORE", self.folder.root())
+                .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{key}"))
+                .env("CLAUDE_CODE_SESSION_ID", format!("claude-{key}")),
+            input,
+        )
     }
 
     /// `key` hired onto the staff as `role`, under the session `local_<key>` and the name `key`.
@@ -825,7 +803,7 @@ fn a_freed_row_is_offered_only_to_developers_with_no_open_pr_or_taken_row() {
         case.hire(key, "developer");
     }
     let linked = PrLinked {
-        url: URL.into(),
+        url: pull(URL),
         author: String::new(),
     };
     case.folder
@@ -1627,7 +1605,7 @@ fn a_late_verdict_on_a_merged_pr_wakes_no_one() {
     let desk = Desk::new();
     desk.approve(&["developer", "team-lead"]);
     let settled = Body::PrSettled(PrSettled {
-        url: URL.to_owned(),
+        url: pull(URL),
         state: PrState::Merged,
     });
     desk.case
@@ -1657,7 +1635,7 @@ fn a_verdict_on_a_pr_github_reports_merged_records_it_settled_and_wakes_no_one()
     assert!(!out.contains("notify"), "{out}");
     assert!(out.contains("\nmerged: no one to wake\n"), "{out}");
     let task = desk.case.folder.store().load(&desk.case.task).expect("the task");
-    let settled = task.settled.get(URL).map(|settled| settled.body.state);
+    let settled = task.settled.get(&pull(URL)).map(|settled| settled.body.state);
     assert_eq!(settled, Some(PrState::Merged));
 }
 
@@ -1863,7 +1841,7 @@ fn settled(printed: &str) -> Vec<&str> {
 fn a_verdict_at_an_earlier_commit_leaves_the_author_s_ask_open() {
     let earlier = "b".repeat(40);
     let mut desk = Desk::new();
-    desk.github.older.insert(URL.to_owned(), vec![earlier.clone()]);
+    desk.github.older.insert(URL.to_owned(), vec![commit_id(&earlier)]);
     desk.sent.1.lock().expect("the queue").open = vec![review_ask("M-0011", "developer", URL)];
     let printed = desk
         .verdict("peer", &[URL, "changes", "--sha", &earlier])

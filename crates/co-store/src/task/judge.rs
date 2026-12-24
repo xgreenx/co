@@ -5,7 +5,7 @@ use std::fmt;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use co_core::{Changed, Critical, Decision, MergeTable, PullRequestRef, Repo, Ruling, Verdict};
+use co_core::{Changed, Critical, Decision, MergeTable, PullRequestRef, Repo, Ruling, Sha, Verdict, Whole as _};
 use co_github::{FileDiff, GitHub, GitHubError};
 use indexmap::IndexMap;
 use jiff::Timestamp;
@@ -42,16 +42,16 @@ impl Said {
 }
 
 impl<C: Carries + ?Sized> Turns<'_, '_, C> {
-    /// What counts at `sha` of the PR `url`: the checks each role's last verdict there says, where it approves, and the
+    /// What counts at `sha` of `pr`: the checks each role's last verdict there says, where it approves, and the
     /// first of `tasks`, open or closed, that links it and asks the owner about its merges.
     pub fn said<'a>(
         &mut self,
-        url: &str,
-        sha: Option<&str>,
+        pr: &PullRequestRef,
+        sha: Option<&Sha>,
         tasks: impl IntoIterator<Item = &'a Task>,
     ) -> Result<Said, C::Error> {
         let last: IndexMap<&str, &Verdict> = self
-            .ballots(url, sha, None)?
+            .ballots(&pr.into(), sha, None)?
             .into_iter()
             .map(|((_, role), verdict)| (role, verdict))
             .collect();
@@ -62,7 +62,7 @@ impl<C: Carries + ?Sized> Turns<'_, '_, C> {
             checks: checks.collect(),
             asking: tasks
                 .into_iter()
-                .find(|task| task.asks_owner(url))
+                .find(|task| task.asks_owner(pr))
                 .map(|task| task.id.clone()),
         })
     }
@@ -109,7 +109,7 @@ pub struct KeptFiles(Mutex<BTreeMap<PullRequestRef, Listed>>);
 /// The files a pull request changes at a head, as GitHub listed them at a moment.
 #[derive(Debug)]
 struct Listed {
-    head: Option<String>,
+    head: Option<Sha>,
     at: Timestamp,
     files: Option<Vec<FileDiff>>,
 }
@@ -119,18 +119,18 @@ impl KeptFiles {
     pub fn ruling<G: GitHub + ?Sized>(
         &self,
         judge: &Judge<'_, G>,
-        (pr, head): (&PullRequestRef, Option<&str>),
+        (pr, head): (&PullRequestRef, Option<&Sha>),
         said: &Said,
         now: Timestamp,
     ) -> Result<Ruling, GitHubError> {
-        let mut kept = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        let mut kept = self.0.lock().whole();
         kept.retain(|_, listed| now.duration_since(listed.at).unsigned_abs() < KEPT);
-        if let Some(listed) = kept.get(pr).filter(|listed| listed.head.as_deref() == head) {
+        if let Some(listed) = kept.get(pr).filter(|listed| listed.head.as_ref() == head) {
             return Ok(judge.over(pr, said, listed.files.as_deref()));
         }
         let files = judge.github.whole_files(pr)?;
         let ruling = judge.over(pr, said, files.as_deref());
-        let head = head.map(str::to_owned);
+        let head = head.cloned();
         kept.insert(pr.clone(), Listed { head, at: now, files });
         drop(kept);
         Ok(ruling)

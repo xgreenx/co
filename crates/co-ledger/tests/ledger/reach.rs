@@ -5,7 +5,7 @@ use std::error::Error;
 use std::fs;
 
 use co_core::company::OWNER;
-use co_core::{Approvals, Body, Build, Config, Plan, Refusal};
+use co_core::{Approvals, Body, Build, Config, Refusal};
 use co_fixtures::logs::Warnings;
 use co_fixtures::tasks::{AT, REPO, TaskFolder, session, step};
 use co_ledger::decisions::{
@@ -13,6 +13,8 @@ use co_ledger::decisions::{
     Sorting,
 };
 use co_ledger::{Day, Projects, Signature};
+use co_store::Plan;
+use co_store::log::LogRow as _;
 use co_store::store::CURRENT;
 use co_store::task::{Step, Task};
 
@@ -94,7 +96,7 @@ impl Office {
         };
         let checked = draft.checked(&self.approvals, self.folder.store())?;
         let (decision, line) = self.ledger()?.add(checked, AT.parse()?)?;
-        self.write(&line);
+        self.write(&line.line()?);
         Ok(decision)
     }
 
@@ -109,7 +111,7 @@ impl Office {
             },
             &self.approvals,
         )?;
-        self.write(&line);
+        self.write(&line.line()?);
         Ok(())
     }
 
@@ -123,7 +125,7 @@ impl Office {
             },
             &self.approvals,
         )?;
-        self.write(&line);
+        self.write(&line.line()?);
         Ok(())
     }
 
@@ -323,7 +325,7 @@ fn the_last_sorting_counts_and_takes_back_an_end() -> Outcome {
     let mut office = Office::open()?;
     let old = office.add("is the front door's lock changed, or kept", "keep", None)?;
     let task = office.reach(&[], Ends::Task)?;
-    office.sort(&old, task.clone(), Some("the front door's lock is kept"))?;
+    office.sort(&old, task, Some("the front door's lock is kept"))?;
     office.end(&old, "written on the wrong one")?;
     let company = Reach::of(Level::Company, Ends::Replaced)?;
     office.sort(&old, company.clone(), None)?;

@@ -3,11 +3,12 @@
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{Build, Plan, PullRequestRef, Refusal, Repo, TableLine, TaskId};
+use co_core::{Build, PullRequestRef, Refusal, Repo, TaskId};
 use co_messages::members::KeptStaff;
 use co_shown::{Line, PageFile, Screens};
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use co_store::task::Tasks as _;
+use co_store::{Plan, TableLine};
 use serde::{Deserialize, Serialize};
 
 use crate::link::PrLink;
@@ -98,7 +99,7 @@ pub struct WishList {
     /// The build folder, whose `page.toml` names the list.
     pub build: Build,
     /// The tasks, the list's file and the plans.
-    pub store: Arc<Store>,
+    pub store: Arc<ReadStore>,
     /// The members and the tasks' repositories.
     pub staff: Arc<KeptStaff>,
     /// The judge of what the page never shows.

@@ -5,10 +5,11 @@ use std::{fs, iter};
 
 use co_core::daemon::Serves as _;
 use co_core::{Build, Config, DecisionId, Way};
-use co_ledger::decisions::{Draft, Ends, LOG, Ledger, Level, Reach, Spoken};
+use co_ledger::decisions::{Draft, Ends, Ledger, Level, Line as DecisionLine, Reach, Spoken};
 use co_page::decisions::{Ask, Decisions, DecisionsRoute, EveryDecision, OwnerSaid};
 use co_shown::Line;
-use co_store::store::{CURRENT, Store};
+use co_store::log::LogRow as _;
+use co_store::store::{CURRENT, ReadStore, Store};
 
 use crate::day::{Page, at, created};
 
@@ -37,7 +38,7 @@ impl Page {
         let build = self.home.path().join("build");
         fs::write(build.join("projects.toml"), "shop = [\"acme/shop\"]\n").expect("the projects");
         EveryDecision {
-            store: Arc::new(Store::folder(self.home.path().join("tasks"))),
+            store: Arc::new(ReadStore::folder(self.home.path().join("tasks"))),
             staff: Arc::clone(&self.days.staff),
             screens: Arc::clone(&self.days.screens),
             build: Build::at(build),
@@ -46,7 +47,7 @@ impl Page {
 
     /// Records `drafts` in turn: their ids.
     pub(crate) fn says(&self, drafts: impl IntoIterator<Item = Draft>) -> Vec<DecisionId> {
-        let folder = self.home.path().join("tasks").join(LOG.folder);
+        let folder = self.home.path().join("tasks").join(DecisionLine::FOLDER);
         fs::create_dir_all(&folder).expect("a folder");
         let log = folder.join(CURRENT);
         let approvals = Config::load(&Build::compiled()).expect("the settings").approvals;
@@ -58,7 +59,7 @@ impl Page {
                 let checked = draft.checked(&approvals, &store).expect("a decision");
                 let ledger: Ledger = text.parse().expect("the log");
                 let (decision, line) = ledger.add(checked, at(0)).expect("a line");
-                text = format!("{text}{}\n", line.trim_end());
+                text = format!("{text}{}\n", line.line().expect("a line"));
                 decision.id
             })
             .collect();
@@ -71,7 +72,7 @@ impl Page {
         let [first] = self.says([draft])[..] else {
             panic!("one decision")
         };
-        let log = self.home.path().join("tasks").join(LOG.folder).join(CURRENT);
+        let log = self.home.path().join("tasks").join(DecisionLine::FOLDER).join(CURRENT);
         let text = fs::read_to_string(&log).expect("the log");
         let line = text.lines().last().expect("its line");
         let ids: Vec<DecisionId> = iter::successors(Some(first), |id| Some(id.next()))

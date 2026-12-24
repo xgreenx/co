@@ -53,17 +53,17 @@ mod kernel {
     use kqueue::{EventData, EventFilter, FilterFlag, Watcher};
 
     /// A kqueue on the folder, for a file added, renamed or removed in it.
-    pub struct Folder(Watcher);
+    pub(crate) struct Folder(Watcher);
 
     impl Folder {
-        pub fn of(folder: &Path) -> io::Result<Folder> {
+        pub(crate) fn of(folder: &Path) -> io::Result<Folder> {
             let mut watcher = Watcher::new()?;
             watcher.add_filename(folder, EventFilter::EVFILT_VNODE, FilterFlag::NOTE_WRITE)?;
             watcher.watch()?;
             Ok(Folder(watcher))
         }
 
-        pub fn wait(&mut self, timeout: Option<Duration>) -> io::Result<bool> {
+        pub(crate) fn wait(&mut self, timeout: Option<Duration>) -> io::Result<bool> {
             let Some(event) = self.0.poll_forever(timeout) else {
                 return Ok(false);
             };
@@ -92,17 +92,17 @@ mod kernel {
     use rustix::io::Errno;
 
     /// An inotify watch on the folder, for a file added, renamed or removed in it.
-    pub struct Folder(OwnedFd);
+    pub(crate) struct Folder(OwnedFd);
 
     impl Folder {
-        pub fn of(folder: &Path) -> io::Result<Folder> {
+        pub(crate) fn of(folder: &Path) -> io::Result<Folder> {
             let fd = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK)?;
             let flags = WatchFlags::CREATE | WatchFlags::DELETE | WatchFlags::MOVED_FROM | WatchFlags::MOVED_TO;
             inotify::add_watch(&fd, folder, flags)?;
             Ok(Folder(fd))
         }
 
-        pub fn wait(&mut self, timeout: Option<Duration>) -> io::Result<bool> {
+        pub(crate) fn wait(&mut self, timeout: Option<Duration>) -> io::Result<bool> {
             let timeout = timeout
                 .map(|t| Timespec::try_from(t).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput)))
                 .transpose()?;

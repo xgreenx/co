@@ -1,11 +1,11 @@
 //! `note`: a shown note a member sends back to its reader, or ends.
 
 use clap::{Args, Subcommand, ValueEnum};
-use co_core::NoteId;
+use co_core::{NoteId, Refusal};
 use co_ledger::Signature;
-use co_ledger::notes::{self, Ending, Move, Moving, Notes};
+use co_ledger::notes::{Ending, Move, Moving, Notes};
 
-use super::ledger::{LedgerError, Office};
+use super::ledger::Pen;
 
 /// `co note`'s subcommands.
 #[derive(Debug, Subcommand)]
@@ -65,14 +65,14 @@ impl From<Over> for Ending {
 
 impl NoteCommand {
     /// Records the move under the store lock, in the caller's name; prints where the note stands.
-    pub fn run(self, office: &Office<'_>) -> Result<String, LedgerError> {
+    pub fn run(self, office: &Pen<'_>) -> Result<String, Refusal> {
         let (id, to, because) = match self {
             NoteCommand::Recheck(NoteRecheck { id, because }) => (id, Move::Waiting, because),
             NoteCommand::End(NoteEnd { id, why, because }) => (id, Move::Ended { why: why.into() }, because),
         };
         office.store.write(|write| {
             let by = office.caller()?;
-            let notes = write.read_log(notes::LOG.folder)?.parse::<Notes>()?;
+            let notes = Notes::of(write)?;
             let (standing, line) = {
                 let moving = Moving { to, because: &because };
                 notes.move_to(
@@ -85,7 +85,7 @@ impl NoteCommand {
                     &office.config.approvals,
                 )?
             };
-            write.add_lines(notes::LOG.folder, &[line], "note moved")?;
+            write.add_rows(&[line], "note moved")?;
             Ok(format!("{id} is {}\n", standing.state))
         })
     }

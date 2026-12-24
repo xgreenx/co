@@ -3,8 +3,8 @@
 
 use std::iter;
 
-use co_core::{Config, Decision, Group, MergeTable, PullRequestRef};
-use co_github::{CarryError, GitHub, GitHubError};
+use co_core::{Config, Decision, Group, MergeTable, PullRequestRef, Sha};
+use co_github::{CarryError, FileDiff, GitHub, GitHubError};
 use thiserror::Error;
 
 use super::{Carries, Cast, Task, Turns};
@@ -47,10 +47,8 @@ impl<G: GitHub> OwnChecks<'_, G> {
         let Some(files) = self.github.whole_files(pr)? else {
             return Ok(None);
         };
-        let paths = files
-            .into_iter()
-            .flat_map(|file| iter::once(file.filename).chain(file.previous_filename));
-        let (paths, tags): (Vec<String>, _) = (paths.collect(), task.tagged_groups(&pr.to_string()));
+        let paths: Vec<String> = files.iter().flat_map(FileDiff::paths).map(str::to_owned).collect();
+        let tags = task.tagged_groups(pr);
         Ok(Some(self.config.whatever_it_changes(&pr.repo, &paths, &tags)))
     }
 
@@ -78,25 +76,25 @@ impl<C: Carries<Error = CarryError> + ?Sized> Turns<'_, '_, C> {
     pub fn missing<G: GitHub>(
         &mut self,
         pr: &PullRequestRef,
-        sha: &str,
+        sha: &Sha,
         own: &OwnChecks<'_, G>,
     ) -> Result<Option<Vec<Group>>, MissingError> {
-        let url = pr.to_string();
+        let subject = pr.into();
         let task = self.task;
-        let thread = task.thread(&url);
-        let ballots = self.ballots(&url, Some(sha), None)?;
+        let thread = task.thread(&subject);
+        let ballots = self.ballots(&subject, Some(sha), None)?;
         let approves = || {
             let ballots = ballots.iter().rev();
             ballots.filter(|(_, verdict)| verdict.decision == Decision::Approve)
         };
         let required = iter::once(Some(sha))
-            .chain(approves().map(|(_, verdict)| verdict.sha.as_deref()))
-            .map(|sha| task.required_at(&url, &thread, sha))
+            .chain(approves().map(|(_, verdict)| verdict.sha.as_ref()))
+            .map(|sha| task.required_at(&subject, &thread, sha))
             .find(|required| !required.is_empty());
         let Some(required) = required else { return Ok(None) };
-        let reviews = Cast(self.reviews(&url, Some(sha))?.into_values().collect());
+        let reviews = Cast(self.reviews(pr, Some(sha))?.into_values().collect());
         let mut missing = reviews.unmet(&required, &[]);
-        let author = task.self_reviewer(&url);
+        let author = task.self_reviewer(pr);
         let stands = own.allowed && approves().any(|((member, _), _)| Some(*member) == author);
         if !stands || missing.is_empty() {
             return Ok(Some(missing));

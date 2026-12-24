@@ -3,5 +3,6 @@ main { display: grid; gap: 1rem; align-content: center; justify-items: center; b
 h1 { margin: 0; font-size: var(--t-title); line-height: 1.2; }
 p { margin: 0; }
 ul { margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
+.why { font-size: var(--t-small); overflow-wrap: anywhere; }
 .buttons { justify-content: center; }
 .code { font-size: var(--t-count); font-weight: 700; letter-spacing: 0.04em; line-height: 1.1; font-variant-numeric: tabular-nums; }

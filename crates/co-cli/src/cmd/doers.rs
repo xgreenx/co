@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::{env, fs};
 
-use co_command::ghapp::{App, AppConfig, Mint as _};
+use co_command::ghapp::{AppError, Mint as _};
 use co_core::{Acts, ActsError, Approvals, Build, Doer, Home, Repo, SystemClock};
 use co_github::{Act, ActError, Acting, AppSignIn, AskAgain, Before, Doers, Gh, Programs, Seen};
 
@@ -16,10 +16,10 @@ const LOCKS: &str = "acts";
 struct Signs(Build);
 
 impl AppSignIn for Signs {
-    fn token(&self, repo: &Repo) -> Result<String, String> {
-        AppConfig::load(&self.0)
-            .and_then(|config| App::new(config).token(&repo.to_string()))
-            .map_err(|error| error.to_string())
+    type Error = AppError;
+
+    fn token(&self, repo: &Repo) -> Result<String, AppError> {
+        self.0.token(&repo.to_string())
     }
 }
 

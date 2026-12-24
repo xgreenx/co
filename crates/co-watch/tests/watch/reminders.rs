@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use co_ledger::Reminders;
+use co_ledger::reminders::Line;
 use co_watch::duty::{Duty, Passed};
 use co_watch::reminders::DueReminders;
 use jiff::Timestamp;
@@ -18,12 +19,11 @@ const ENDS: &str = "Reminders due. End each with `co remind done <id>` or `co re
 
 impl Desk {
     /// Writes one line of the reminders log, as `co remind` does.
-    fn remind(&self, line: impl FnOnce(&Reminders, Timestamp) -> String) {
-        let log = "reminders";
+    fn remind(&self, line: impl FnOnce(&Reminders, Timestamp) -> Line) {
         self.store
             .write(|write| {
-                let open: Reminders = write.read_log(log)?.parse().unwrap();
-                write.add_lines(log, &[line(&open, SET.parse().unwrap())], "reminder")
+                let open = Reminders::of(write).unwrap();
+                write.add_rows(&[line(&open, SET.parse().unwrap())], "reminder")
             })
             .unwrap();
     }
@@ -36,13 +36,13 @@ impl Desk {
     fn reminded(&self, now: &str) -> Option<String> {
         self.at(now);
         let duty = &mut DueReminders {
-            store: Arc::clone(&self.store),
+            store: Arc::clone(self.store.reading()),
         };
         let Passed::Told(ids) = self.duties.turn(duty) else {
             panic!("the turn did not run")
         };
         assert!(ids.len() <= 1, "one list a pass");
-        let sent = self.logged(*ids.first()?);
+        let sent = self.room.logged(*ids.first()?);
         assert!(sent.notice, "a reminder asks no answer");
         assert_eq!(sent.to, ["local_manager"]);
         Some(sent.text.strip_prefix(ENDS).expect("the first line").to_owned())
@@ -104,7 +104,9 @@ fn a_postponed_reminder_comes_again_on_its_new_day_and_a_done_one_never() {
 
 #[test]
 fn the_next_pass_is_as_the_next_day_starts() {
-    let duty = DueReminders { store: desk().store };
+    let duty = DueReminders {
+        store: Arc::clone(desk().store.reading()),
+    };
     let minute = "2026-12-22T23:59:00Z".parse().unwrap();
     assert_eq!(duty.every(minute), Duration::from_secs(60));
 }

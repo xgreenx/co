@@ -9,17 +9,18 @@ use indexmap::{IndexMap, IndexSet};
 use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::{Deserialize, Deserializer};
 
-use crate::github::actions::Annotation;
+use crate::github::actions::{Annotation, RunStatus};
 use crate::github::login::{FirstLine, Login};
 use crate::github::pull_request::{
-    Activity, Asked, Association, Base, Ci, Head, LinkState, MergeMethods, Merged, Note, Settlement, Title,
+    Activity, Asked, Association, Base, CheckStands, Ci, Head, HeadCheck, LinkState, Look, MergeMethods, MergeState,
+    Merged, Note, Outcome, Settlement, Tips, Title,
 };
 use crate::github::reader::Reader;
 use crate::github::stamp::Stamp;
 use crate::github::state::{MergeStatus, ReviewDecision, RollupState};
 
 /// A fragment on `PullRequest`, its text, and how many PRs one query asks it for: GitHub caps a query's cost.
-pub(crate) trait Fragment: DeserializeOwned {
+pub(crate) trait Fragment: DeserializeOwned + Send {
     /// The fragment's name in `TEXT`.
     const NAME: &'static str;
     /// The fragment's definition.
@@ -38,6 +39,9 @@ pub(crate) trait Fragment: DeserializeOwned {
 
 /// PRs per query that reads up to 200 comments and reviews each.
 const PR_BATCH: usize = 25;
+/// PRs per query that has GitHub work out for each whether it merges and rebases, which takes the time: small ones,
+/// asked together, answer sooner.
+const MERGE_BATCH: usize = 5;
 /// PRs per query that reads two fields each.
 const STATE_BATCH: usize = 100;
 
@@ -309,6 +313,7 @@ impl From<ActivityRaw> for Activity {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ChecksRaw {
+    title: String,
     head_ref_name: String,
     base_ref_name: String,
     #[serde(default)]
@@ -362,7 +367,7 @@ struct CheckedNode {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CheckedCommit {
-    oid: String,
+    oid: Sha,
     status_check_rollup: Option<Rollup>,
 }
 
@@ -376,6 +381,12 @@ struct Rollup {
 fn uppercase<'de, D: Deserializer<'de>>(found: D) -> Result<Option<Conclusion>, D::Error> {
     let text = Option::<String>::deserialize(found)?;
     Ok(text.and_then(|text| text.to_lowercase().parse().ok()))
+}
+
+/// How far a check run got, in the same spelling.
+fn status<'de, D: Deserializer<'de>>(found: D) -> Result<Option<RunStatus>, D::Error> {
+    let text = Option::<String>::deserialize(found)?;
+    Ok(text.map(|text| RunStatus::from(text.to_lowercase())))
 }
 
 impl Rollup {
@@ -472,6 +483,8 @@ enum Context {
     CheckRun {
         id: String,
         name: String,
+        #[serde(default, deserialize_with = "status")]
+        status: Option<RunStatus>,
         #[serde(default, deserialize_with = "uppercase")]
         conclusion: Option<Conclusion>,
         started_at: Option<Stamp>,
@@ -555,6 +568,42 @@ impl Context {
             Self::StatusContext { created_at, .. } => created_at,
         };
         ended.map(|stamp| stamp.0)
+    }
+
+    /// How it ended; none where it said nothing of the commit, as a skipped one.
+    fn outcome(&self) -> Option<Outcome> {
+        match self {
+            _ if self.failed() => Some(Outcome::Failed),
+            Self::CheckRun { conclusion, .. } => (*conclusion == Some(Conclusion::Success)).then_some(Outcome::Passed),
+            Self::StatusContext { .. } => self.passed().then_some(Outcome::Passed),
+        }
+    }
+
+    /// How it stands, and since when. GitHub sets `startedAt` of a check run that waits to when its wait began.
+    fn stands(&self) -> CheckStands {
+        let (Self::CheckRun { started_at: set, .. } | Self::StatusContext { created_at: set, .. }) = self;
+        let since = set.map(|stamp| stamp.0);
+        match self {
+            _ if self.passed() || self.failed() => CheckStands::Ended {
+                outcome: self.outcome(),
+                started: self.run().and(since),
+                ended: self.ended(),
+            },
+            // One that GitHub gave up.
+            Self::CheckRun {
+                status: Some(RunStatus::Completed),
+                ..
+            } => CheckStands::Ended {
+                outcome: None,
+                started: since,
+                ended: self.ended(),
+            },
+            Self::CheckRun {
+                status: Some(RunStatus::Waiting | RunStatus::Other(_)),
+                ..
+            } => CheckStands::Waits(since),
+            _ => CheckStands::Runs(since),
+        }
     }
 
     /// Since when it is owed: a check that failed since it ended, one that runs since it started; none for one that
@@ -658,11 +707,19 @@ impl Ci {
             ),
             running: first_of_each(runs().filter(|c| !c.failed() && !c.passed()).map(Context::name)),
             required: raw.base_ref.map(RuledRef::required).unwrap_or_default(),
+            tests: Vec::new(),
             opener: raw.author.map_or_else(Login::ghost, |a| a.login),
+            title: raw.title,
             branch: raw.head_ref_name,
             base: raw.base_ref_name,
             cross: raw.is_cross_repository,
             passed: first_of_each(runs().filter(|c| c.passed()).map(Context::name)),
+            checks: runs()
+                .map(|c| HeadCheck {
+                    name: c.name().to_owned(),
+                    stands: c.stands(),
+                })
+                .collect(),
         })
     }
 }
@@ -676,9 +733,46 @@ pub(crate) struct MergeStateRaw {
     pub(crate) can_be_rebased: bool,
     pub(crate) state: PrState,
     pub(crate) base_ref_name: String,
+    /// None once the branch is deleted.
+    base_ref: Option<Heading>,
     /// None while nobody set it to merge by itself.
     pub(crate) auto_merge_request: Option<IgnoredAny>,
     pub(crate) base_repository: BaseRepository,
+}
+
+impl MergeStateRaw {
+    /// The open PR this one is stacked on: the one whose head is its base branch, where that is not the repository's
+    /// default branch. A fork's branch of that name heads another PR.
+    pub(crate) fn stacked_on(&self) -> Option<PullRequestRef> {
+        if self.state != PrState::Open || self.based_on_default() {
+            return None;
+        }
+        let headed = &self.base_ref.as_ref()?.prs.nodes;
+        headed
+            .iter()
+            .find(|pr| !pr.is_cross_repository)
+            .map(|pr| pr.url.clone())
+    }
+
+    /// Whether its base is the repository's default branch.
+    pub(crate) fn based_on_default(&self) -> bool {
+        self.base_ref_name == self.base_repository.default_branch_ref.name
+    }
+}
+
+/// A branch, with the open PRs it heads.
+#[derive(Debug, Deserialize)]
+struct Heading {
+    #[serde(rename = "associatedPullRequests")]
+    prs: Nodes<Headed>,
+}
+
+/// One PR a branch heads.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Headed {
+    url: PullRequestRef,
+    is_cross_repository: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -705,10 +799,87 @@ pub(crate) struct BranchRef {
     pub(crate) name: String,
 }
 
+impl From<MergeStateRaw> for MergeState {
+    fn from(raw: MergeStateRaw) -> Self {
+        Self {
+            stacked_on: raw.stacked_on(),
+            into_default: raw.based_on_default(),
+            methods: MergeMethods::from(&raw.base_repository),
+            status: raw.merge_state_status,
+            decision: raw.review_decision,
+            rebaseable: raw.can_be_rebased,
+            state: raw.state,
+            by_itself: raw.auto_merge_request.is_some(),
+        }
+    }
+}
+
 impl Fragment for MergeStateRaw {
     const NAME: &'static str = "MergeState";
     const TEXT: &'static str = include_str!("../../graphql/merge_state.graphql");
-    const BATCH: usize = PR_BATCH;
+    const BATCH: usize = MERGE_BATCH;
+}
+
+/// One PR of `look.graphql`.
+#[derive(Debug, Deserialize)]
+pub(crate) struct LookRaw {
+    #[serde(flatten)]
+    merge: MergeStateRaw,
+    #[serde(flatten)]
+    activity: ActivityRaw,
+    #[serde(rename = "baseRefOid")]
+    base_tip: Sha,
+    newest: Nodes<Newest>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Newest {
+    commit: NewestCommit,
+}
+
+#[derive(Debug, Deserialize)]
+struct NewestCommit {
+    oid: Sha,
+    parents: Nodes<Parent>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Parent {
+    oid: Sha,
+}
+
+impl Fragment for LookRaw {
+    const NAME: &'static str = "Look";
+    const TEXT: &'static str = concat!(
+        include_str!("../../graphql/merge_state.graphql"),
+        include_str!("../../graphql/activity.graphql"),
+        include_str!("../../graphql/look.graphql")
+    );
+    const BATCH: usize = 1;
+
+    fn whole(&self) -> bool {
+        self.activity.whole()
+    }
+}
+
+impl Look {
+    /// From one PR of the Look fragment; None for a PR with no commit.
+    pub(crate) fn of(raw: LookRaw) -> Option<Look> {
+        let newest = raw.newest.nodes.into_iter().next()?.commit;
+        let base = Base {
+            branch: raw.merge.base_ref_name.clone(),
+            tip: raw.base_tip,
+        };
+        Some(Look {
+            merge: raw.merge.into(),
+            activity: raw.activity.into(),
+            tips: Tips {
+                base,
+                head: newest.oid,
+                parents: newest.parents.nodes.into_iter().map(|parent| parent.oid).collect(),
+            },
+        })
+    }
 }
 
 /// One PR of `base.graphql`.
@@ -717,7 +888,7 @@ pub(crate) struct BaseRaw {
     #[serde(rename = "baseRefName")]
     branch: String,
     #[serde(rename = "baseRefOid")]
-    tip: String,
+    tip: Sha,
 }
 
 impl Fragment for BaseRaw {
@@ -804,7 +975,7 @@ impl From<BaseRaw> for Base {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct HeadRaw {
-    head_ref_oid: String,
+    head_ref_oid: Sha,
     additions: u64,
     deletions: u64,
     changed_files: u64,
@@ -944,7 +1115,7 @@ pub(crate) struct SettledRaw {
     closed_at: Option<Stamp>,
     head_ref_name: Option<String>,
     is_cross_repository: bool,
-    head_ref_oid: String,
+    head_ref_oid: Sha,
     merge_commit: Option<Oid>,
 }
 
@@ -985,7 +1156,7 @@ impl From<SettledRaw> for Settlement {
 /// An object's id.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Oid {
-    oid: String,
+    oid: Sha,
 }
 
 /// A GraphQL answer's data, null where gh failed whole, and why any part of it is null.

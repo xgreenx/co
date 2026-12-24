@@ -14,7 +14,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread::{self, JoinHandle};
-use tempfile::TempDir;
+
+use crate::ran::short_home;
 
 static FOLDERS: AtomicUsize = AtomicUsize::new(0);
 
@@ -24,14 +25,6 @@ fn folder(name: &str) -> PathBuf {
     let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("desk-{name}-{}-{n}", std::process::id()));
     fs::create_dir_all(&path).expect("the folder is made");
     path
-}
-
-/// A home under `/tmp`, so a copy's daemon socket under it fits a socket address.
-fn home() -> TempDir {
-    tempfile::Builder::new()
-        .prefix("co")
-        .tempdir_in("/tmp")
-        .expect("a short home")
 }
 
 /// An environment of `vars` alone.
@@ -72,7 +65,7 @@ fn co_msg(args: &[&str], tasks: &Path, home: &Path, input: &str) -> Result<Outpu
 #[test]
 fn a_test_store_runs_with_the_session_and_home_its_environment_names() {
     let tasks = folder("tasks");
-    let home = home();
+    let home = short_home();
     let desk = Desk::of(
         &env(&[
             ("CO_STORE", &tasks),
@@ -137,7 +130,7 @@ fn an_empty_company_tasks_names_no_copy_and_the_sample_reaches_no_company() {
 
 #[test]
 fn msg_with_no_daemon_is_refused_with_exit_1() -> Result<(), Box<dyn Error>> {
-    let out = co_msg(&["inbox"], &folder("tasks"), home().path(), "")?;
+    let out = co_msg(&["inbox"], &folder("tasks"), short_home().path(), "")?;
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(String::from_utf8(out.stderr)?, "co: co daemon not answering\n");
     assert_eq!(out.stdout, b"");
@@ -147,7 +140,7 @@ fn msg_with_no_daemon_is_refused_with_exit_1() -> Result<(), Box<dyn Error>> {
 #[test]
 fn a_store_folder_that_is_gone_is_refused_by_name() -> Result<(), Box<dyn Error>> {
     let gone = folder("gone").join("tasks");
-    let out = co_msg(&["inbox"], &gone, home().path(), "")?;
+    let out = co_msg(&["inbox"], &gone, short_home().path(), "")?;
     assert_eq!(out.status.code(), Some(1));
     let said = String::from_utf8(out.stderr)?;
     assert!(
@@ -217,7 +210,7 @@ fn msg_send_on_the_binary_asks_the_store_s_daemon_and_prints_its_answer() -> Res
         question: None,
         line: None,
     };
-    let home = home();
+    let home = short_home();
     let (listening, served) = Listening::send(&tasks, home.path(), sent)?;
     let out = co_msg(&["send", "dev-1", "--body-file", "-"], &tasks, home.path(), "hello\n")?;
     // The command's answer first: one that asked another socket leaves the daemon waiting for a connect.

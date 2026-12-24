@@ -16,7 +16,7 @@ use std::{env, fs, io, iter};
 use co_core::company::OWNER;
 use co_core::{Approvals, At, NoteId, Refusal, RoleNames};
 use co_ledger::decisions::{Decision, Hold, Ledger, Moment, Unit};
-use co_ledger::notes::{self, Event, Form, Needed, Notes, Source, State, Without};
+use co_ledger::notes::{Event, Form, Needed, Notes, Source, State, Without};
 use co_memory::search::Bm25;
 use co_reader::Screen;
 use co_roles::roles::Catalog;
@@ -35,7 +35,6 @@ pub use witness::{Around, Witness};
 use crate::Company;
 use crate::cmd::hook::heard::{Fired, Firings, Transcripts};
 use crate::cmd::hook::workplace::Workplace;
-use crate::cmd::ledger::LedgerError;
 use answers::{Harm, Line, Said};
 use sources::Untold;
 use witness::{Asked, Sought, Stood};
@@ -376,8 +375,8 @@ impl Proposal<'_> {
                 return Ok(standing.clone());
             }
             let (standing, line) = notes.add(form, &desk.by, self.task, desk.now)?;
-            write.add_lines(notes::LOG.folder, &[line], "note")?;
-            Ok::<_, LedgerError>(standing)
+            write.add_rows(&[line], "note")?;
+            Ok::<_, Refusal>(standing)
         })?;
         let id = kept.note.id;
         desk.log(Outcome::Kept { id });
@@ -521,7 +520,8 @@ impl Checks<'_> {
         let roles: Vec<String> = roles.into_iter().map(keyed).collect();
         match roles.iter().find(|role| !self.roles.contains(role)) {
             Some(role) => {
-                let ours = self.roles.join(", ");
+                let ours: Vec<&str> = self.roles.iter().map(|role| self.called.called(role)).collect();
+                let ours = ours.join(", ");
                 Err(Field::Roles.wrong(format!("there is no role {role:?}; ours are {ours}")))
             }
             None => Ok(roles),

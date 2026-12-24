@@ -6,21 +6,21 @@ use std::sync::Arc;
 
 use co_core::daemon::Serves as _;
 use co_core::{Acts, Clock, Doer, PullRequestRef, Refusal, Sha};
+use co_fixtures::github::nothing_before;
 use co_github::{ActError, Acting, Before, MergeMethod, Seen};
-use co_messages::awaited::Item;
 use co_messages::button::fixed::Look;
 use co_messages::button::{Act, Grade, Press, Shown, ShownPart};
+use co_messages::doubles::NoSecret;
 use co_messages::members::{Reach, Staff};
 use co_messages::messages::record::{Awaited, AwaitedEdited, PrHold, PressSeen, Pressed, Record};
 use co_messages::messages::room::{Mending, Room};
 use co_messages::msg::press::{Busy, Looks, NotPressed, Pressing};
 use co_messages::queue::HeldPr;
-use co_messages::send::Secrets;
 use co_page::waits::button::{WaitingPress, WaitingStand};
 use co_page::waits::{OnOwner, OwnerWaits, WaitingItem};
 use co_shown::Line;
 use co_store::roster::Directory;
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use jiff::Timestamp;
 
 use crate::day::{Page, at};
@@ -47,12 +47,12 @@ impl Told {
         Pressing {
             room: Arc::clone(room),
             staff: Arc::new(Nobody),
-            store: Arc::new(Store::folder(&none)),
+            store: Arc::new(ReadStore::folder(&none)),
             clock: Arc::new(Noon),
             acts: Arc::new(Acts::read(&none, false).expect("the owner does each")),
             looks: Arc::new(self),
             acting: Arc::new(Nobody),
-            secrets: Arc::new(Nobody),
+            secrets: Arc::new(NoSecret),
             busy: Busy::default(),
         }
     }
@@ -88,20 +88,12 @@ impl Clock for Noon {
     }
 }
 
-/// Starts no act, and knows no credential.
+/// Starts no act.
 struct Nobody;
 
 impl Acting for Nobody {
     fn before(&self, _: &Act, _: &Doer) -> Result<Before, ActError> {
-        Ok(Before {
-            at: Noon.now().into(),
-            by: None,
-            program: false,
-            newest: None,
-            approvals: Vec::new(),
-            base: None,
-            draft: false,
-        })
+        Ok(nothing_before(Noon.now().into()))
     }
 
     fn start(&self, _: &Act, _: &Doer, _: &Before) -> Seen {
@@ -122,12 +114,6 @@ impl Staff for Nobody {
         Ok(Reach {
             directory: Arc::new(directory),
         })
-    }
-}
-
-impl Secrets for Nobody {
-    fn secret(&self, _: &str) -> Option<String> {
-        None
     }
 }
 
@@ -182,7 +168,7 @@ fn texts<'l>(lines: impl IntoIterator<Item = &'l Line>) -> Vec<&'l str> {
 fn a_button_says_all_that_its_press_does() {
     let told = ready(
         &[("Opened by", "ada"), ("Text", "")],
-        &["No reviewer approved this commit."],
+        &["No approve counts at this commit."],
     );
     let WaitingStand::Ready(WaitingPress { shown, .. }) = stand(told) else {
         panic!("it can be pressed");
@@ -203,7 +189,7 @@ fn a_button_says_all_that_its_press_does() {
             ("What it does", "Nobody wrote down what this does."),
         ]
     );
-    assert_eq!(texts(&shown.notes), ["No reviewer approved this commit."]);
+    assert_eq!(texts(&shown.notes), ["No approve counts at this commit."]);
 }
 
 /// Break: shorten a text of a button as the page shortens others, and the mark says that the owner read its end.
@@ -221,15 +207,7 @@ fn no_text_of_a_button_is_shortened() {
 
 /// The press of `button` at item 1, which failed for `why`.
 fn failed(button: Option<Act>, why: &str) -> [Record; 2] {
-    let before = Before {
-        at: at(2),
-        by: None,
-        program: false,
-        newest: None,
-        approvals: Vec::new(),
-        base: None,
-        draft: false,
-    };
+    let before = nothing_before(at(2));
     let pressed = Pressed {
         n: 1,
         at: at(2),
@@ -474,7 +452,7 @@ fn the_marks_the_page_gets_are_those_an_answer_and_a_press_need() {
         stand => panic!("it can be pressed: {stand:?}"),
     };
     let listed = || {
-        let item = route.room.read(|room| room.awaited_items().next().map(Item::from));
+        let item = route.room.read(|room| room.items().next());
         item.expect("the item").mark().expect("a mark")
     };
     let first = read(&route);

@@ -1,0 +1,23 @@
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"pr","session":"local_s","url":"https://github.com/o/r","author":""}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"outside","session":"local_s","url":"https://github.com/o/r","author":"someone"}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"settled","session":"local_s","url":"https://github.com/o/r","state":"merged"}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"held","session":"local_s","url":"https://github.com/o/r","until":"https://github.com/o/r/pull/2"}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"tagged","session":"local_s","url":"https://github.com/o/r","importance":"security","groups":[["security-auditor"],["architect","team-lead"]]}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"untagged","session":"local_s","url":"https://github.com/o/r","importance":"security"}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"held","session":"local_s","url":"https://github.com/o/r/pull/1","until":""}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"message","session":"local_s","subject":"","sha":"abc0000000000000000000000000000000000000","role":"developer","required":[["developer"]],"name":"dev-1"}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"verdict","session":"local_s","subject":"o/r#1","sha":"abc0000000000000000000000000000000000000","role":"developer","decision":"approve","checks":["build","covers:P-1"],"note":"note","required":[["developer"]],"name":"dev-1","base_sha":"def0000000000000000000000000000000000000"}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"merged","session":"local_s","subject":"route","sha":"abc0000000000000000000000000000000000000","entry":""}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"act-granted","session":"local_s","subject":"route","entry":"e","words":"w","said":"2026-12-16T10:00:00+00:00","conversation":"conv"}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"message","session":"local_s","subject":"https://github.com/o/r/pull/1","sha":"abc","role":"developer","required":[["developer"]],"name":"dev-1"}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"verdict","session":"local_s","subject":"https://github.com/o/r/pull/1","sha":"abc","role":"developer","decision":"approve","checks":["build","covers:P-1"],"note":"note","required":[["developer"]],"name":"dev-1","base_sha":"def0000000000000000000000000000000000000"}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"verdict","session":"local_s","subject":"https://github.com/o/r/pull/1","sha":"abc0000000000000000000000000000000000000","role":"developer","decision":"approve","checks":["build","covers:P-1"],"note":"note","required":[["developer"]],"name":"dev-1","base_sha":"abc"}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"verdict","session":"local_s","subject":"https://github.com/o/r/pull/1","sha":"abc0000000000000000000000000000000000000","role":"developer","decision":"approve","checks":["build","covers:P-1"],"note":"note","required":[["developer"]],"name":"dev-1","base_sha":"def0000000000000000000000000000000000000","since_base":"abc"}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"verdict","session":"local_s","subject":"https://github.com/o/r/pull/1","sha":"abc0000000000000000000000000000000000000","role":"developer","decision":"approve","checks":["build","covers:P-1"],"note":"note","required":[["developer"]],"name":"dev-1","base_sha":"def0000000000000000000000000000000000000","since":"abc"}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"pinned","session":"local_s","commit":"abc"}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"granted","session":"local_s","subject":"https://github.com/o/r/pull/1","sha":"abc","entry":"e","words":"merge it","said":"2026-12-16T10:00:00+00:00","conversation":"conv"}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"merged","session":"local_s","subject":"https://github.com/o/r/pull/1","sha":"abc","entry":""}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"run-granted","session":"local_s","entry":"e/1","command":"gh repo create x","cwd":"/tmp","head":"abc","tree":"t","until":"2026-12-16T10:00:00+00:00","words":"w","said":"2026-12-16T10:00:00+00:00","conversation":"conv"}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"message","session":"local_s","subject":"https://github.com/o/r/pull/1","sha":"","role":"developer","required":[["developer"]],"name":"dev-1"}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"pinned","session":"local_s","commit":""}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"merged","session":"local_s","subject":"https://github.com/o/r/pull/1","sha":"","entry":""}

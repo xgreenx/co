@@ -14,7 +14,8 @@ use std::time::Duration;
 use co_core::{Build, Exited, HOST_SESSION, Home};
 use co_messages::envelope::COMPACT_WINDOW;
 use co_session::summon::Summon;
-use co_store::store::Store;
+use co_store::roster::{Roster, RosterError};
+use co_store::store::ReadStore;
 use co_sys::{NewSession, OwnFolder as _};
 use rustix::io::Errno;
 use rustix::process::{Pid as RawPid, Signal, kill_process_group};
@@ -135,19 +136,30 @@ pub struct Resume {
 }
 
 impl Resume {
+    /// The flags of the wake of the member whose session is `session`, as `store`'s staff has it; none for a session the
+    /// staff does not hold.
+    fn flags(&self, store: &ReadStore, session: &str) -> Result<Vec<OsString>, RosterError> {
+        let roster = Roster::of(store)?;
+        Ok(roster
+            .by_session(session)
+            .map(|member| Profile::of(member, &self.build).argv(&self.home, &self.servers))
+            .unwrap_or_default())
+    }
+
     /// Runs `wake` to its end and gives the conversation it continued in, which the next wake resumes. Its claude
     /// starts with the member's session profile, as `store`'s staff has it, and its prompt last; a roster that does not
     /// read fails the wake before any claude starts. `launched` hears the pid right after
     /// the spawn; its error stops the wake. A claude that refuses [`THINKING`] runs again without it.
     pub fn launch(
         &self,
-        store: &Store,
+        store: &ReadStore,
         wake: &Woken<'_>,
         launched: &mut dyn FnMut(u32) -> io::Result<()>,
     ) -> Result<Option<String>, WakeError> {
         FileName::of(wake.member)
             .ok_or_else(|| WakeError::Failed(format!("{:?} is no member id a wake prints under", wake.member)))?;
-        let flags = Profile::flags(store, wake.member, &self.build, &self.home, &self.servers)
+        let flags = self
+            .flags(store, wake.member)
             .map_err(|e| WakeError::Failed(format!("the session profile of {} did not read: {e}", wake.member)))?;
         let ids: Vec<&str> = wake.unread.iter().map(String::as_str).collect();
         let prompt = OsString::from(Summon { ids, co: &self.co }.to_string());

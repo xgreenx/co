@@ -2,16 +2,20 @@
 //! leaving `status.md` and a PR's thread, and a log read back only under the id its folder spells.
 
 use std::convert::Infallible;
-use std::fs;
+use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt;
+use std::time::Duration;
 
 use co_core::{
-    Assigned, Body, Build, Config, Decision, Event, Message, Pinned, PrLinked, ReposAdded, ReposRemoved, Verdict,
+    Assigned, Body, Build, Config, Decision, Event, Message, Pinned, PrLinked, PullRequestRef, ReposAdded,
+    ReposRemoved, Sha, Verdict,
 };
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::store::GitStore;
-use co_fixtures::tasks::{AT, HEAD, REPO, Stopped, TaskFolder, URL, session, step, verdict_of};
-use co_github::{Carry, Known};
+use co_fixtures::tasks::{
+    AT, HEAD, REPO, Stopped, TaskFolder, URL, commit_id, pull, session, step, subject, verdict_of,
+};
+use co_github::{Carry, Known, Tips};
 use co_store::store::{CURRENT, StoreError, Write, Writer};
 use co_store::task::{Carries, LoadError, NoCarry, Step, Task, TaskFile, Tasks};
 
@@ -97,7 +101,7 @@ fn a_store_that_cannot_be_listed_opens_no_task_over_one_on_disk() {
     let manager = session("local_m");
     folder.create("One", &manager);
     let log = folder.file("T-0001", CURRENT);
-    fs::set_permissions(folder.root(), fs::Permissions::from_mode(0o300)).expect("unlisted");
+    fs::set_permissions(folder.root(), Permissions::from_mode(0o300)).expect("unlisted");
     let writer = Writer {
         session: &manager,
         routing: folder.routing(),
@@ -108,7 +112,7 @@ fn a_store_that_cannot_be_listed_opens_no_task_over_one_on_disk() {
         .create("Two", &[REPO.into()], writer, &Build::compiled())
         .map(|task| task.id);
     let listed = folder.store().tasks().map(|listing| listing.tasks.len());
-    fs::set_permissions(folder.root(), fs::Permissions::from_mode(0o755)).expect("listed again");
+    fs::set_permissions(folder.root(), Permissions::from_mode(0o755)).expect("listed again");
     assert!(
         matches!(opened, Err(LoadError::Store(StoreError::Io { .. }))),
         "{opened:?}"
@@ -232,7 +236,9 @@ fn an_event_under_a_task_id_spelt_unlike_its_folder_is_refused_before_it_is_stag
                 routing,
                 carry: &mut NoCarry,
             };
-            let pinned = Pinned { commit: "a".repeat(40) };
+            let pinned = Pinned {
+                commit: commit_id(&"a".repeat(40)),
+            };
             let refused = write.append(&task.id.to_lowercase(), pinned.into(), writer, None);
             assert!(matches!(refused, Err(LoadError::NoTask { .. })), "{refused:?}");
             Ok::<_, StoreError>(())
@@ -333,7 +339,7 @@ fn a_verdict_on_a_linked_pr_appends_its_thread() {
         .expect("a verdict before the link");
     assert!(!thread.exists());
     let link = PrLinked {
-        url: URL.into(),
+        url: pull(URL),
         author: String::new(),
     };
     folder.append(&task.id, &developer, link.into(), None).expect("a link");
@@ -342,8 +348,8 @@ fn a_verdict_on_a_linked_pr_appends_its_thread() {
         .append(&task.id, &developer, verdict("developer", Decision::Approve), text)
         .expect("a self-review");
     let message = Message {
-        subject: URL.into(),
-        sha: HEAD.into(),
+        subject: subject(URL),
+        sha: commit_id(HEAD),
         role: "team-lead".into(),
         required: Vec::new(),
         name: "lead-1".into(),
@@ -512,32 +518,34 @@ fn an_advance_inside_a_write_lands_in_its_commit() {
 
 /// A carry that answers that nothing carries, and keeps the PR each question named.
 #[derive(Default)]
-struct Asked(Vec<String>);
+struct Asked(Vec<PullRequestRef>);
 
 impl Carries for Asked {
     type Error = Infallible;
 
-    fn heads(&mut self, url: &str, _sha: &str) -> Result<Vec<String>, Infallible> {
+    fn heads(&mut self, url: &PullRequestRef, _sha: &Sha) -> Result<Vec<Sha>, Infallible> {
         self.0.push(url.to_owned());
         Ok(Vec::new())
     }
 
-    fn kept(&mut self, url: &str, _sha: &str, _verdict: &Verdict) -> Result<bool, Infallible> {
+    fn kept(&mut self, url: &PullRequestRef, _sha: &Sha, _verdict: &Verdict) -> Result<bool, Infallible> {
         self.0.push(url.to_owned());
         Ok(false)
     }
 
-    fn on_base(&mut self, _url: &str, _verdict: &Verdict) -> Result<bool, Infallible> {
+    fn on_base(&mut self, _url: &PullRequestRef, _verdict: &Verdict) -> Result<bool, Infallible> {
         Ok(true)
     }
 
-    fn reads_on(&mut self, _url: &str, _before: &Verdict, _after: &Verdict) -> Result<bool, Infallible> {
+    fn reads_on(&mut self, _url: &PullRequestRef, _before: &Verdict, _after: &Verdict) -> Result<bool, Infallible> {
         Ok(true)
     }
 
     fn hold(&mut self, _held: bool) {}
 
-    fn expect(&mut self, _: &[&str]) {}
+    fn expect(&mut self, _: &[&PullRequestRef]) {}
+
+    fn told(&mut self, _: &PullRequestRef, _: &Tips, _: Duration) {}
 }
 
 /// A write re-renders `status.md` with the writer's carry for the PR its verdict judges and none for the task's other
@@ -554,12 +562,12 @@ fn a_write_asks_the_carry_only_about_the_pr_it_judges() {
         format!("https://github.com/{REPO}/pull/11"),
     ] {
         let link = PrLinked {
-            url: url.clone(),
+            url: pull(&url),
             author: String::new(),
         };
         folder.append(&task.id, &developer, link.into(), None).expect("a link");
         let review = Verdict {
-            subject: url,
+            subject: subject(&url),
             ..verdict_of("developer", Decision::Approve)
         };
         folder
@@ -580,9 +588,14 @@ fn a_write_asks_the_carry_only_about_the_pr_it_judges() {
         asked.0
     };
     let asked = write(verdict("developer", Decision::Approve));
-    assert!(!asked.is_empty() && asked.iter().all(|url| url == URL), "{asked:?}");
-    let pinned = Pinned { commit: "a".repeat(40) };
-    assert_eq!(write(pinned.into()), Vec::<String>::new());
+    assert!(
+        !asked.is_empty() && asked.iter().all(|pr| *pr == pull(URL)),
+        "{asked:?}"
+    );
+    let pinned = Pinned {
+        commit: commit_id(&"a".repeat(40)),
+    };
+    assert_eq!(write(pinned.into()), []);
 }
 
 /// A verdict is written though GitHub does not tell what its PR's head carries, and `status.md` says that whom the PR
@@ -687,8 +700,8 @@ fn the_status_links_the_thread_and_says_whose_turn() {
     let folder = TaskFolder::open();
     let task = folder.staffed();
     let message = Message {
-        subject: URL.into(),
-        sha: HEAD.into(),
+        subject: subject(URL),
+        sha: commit_id(HEAD),
         role: "security-auditor".into(),
         required: Vec::new(),
         name: String::new(),
@@ -729,11 +742,19 @@ fn the_first_pin_counts_for_the_tasks_life_and_its_status_names_it() {
     let task = folder.staffed();
     let manager = session("local_manager");
     for commit in [HEAD, OLD] {
-        let pinned = Pinned { commit: commit.into() };
+        let pinned = Pinned {
+            commit: commit_id(commit),
+        };
         folder.append(&task.id, &manager, pinned.into(), None).expect("a write");
     }
     assert_eq!(
-        folder.store().load(&task.id).expect("the task").pin.as_deref(),
+        folder
+            .store()
+            .load(&task.id)
+            .expect("the task")
+            .pin
+            .as_ref()
+            .map(Sha::as_str),
         Some(HEAD)
     );
     assert!(
@@ -789,7 +810,8 @@ fn two_tasks_one_write_creates_take_the_next_ids_in_turn() {
 }
 
 /// A file is listed only as its folder spells it and through no link: a disk that ignores case opens other
-/// spellings, and a linked folder opens files no git tree holds.
+/// spellings, and a linked folder opens files no git tree holds. A folder that does not list is an error. Break: answer
+/// that the store holds no such file.
 #[test]
 fn the_store_lists_a_file_only_as_its_folder_spells_it_and_through_no_link() {
     let folder = TaskFolder::open();
@@ -799,12 +821,21 @@ fn the_store_lists_a_file_only_as_its_folder_spells_it_and_through_no_link() {
     fs::create_dir(&elsewhere).expect("a folder outside the tasks");
     fs::write(elsewhere.join("intake.md"), "theirs").expect("their file");
     std::os::unix::fs::symlink(&elsewhere, folder.root().join("T-0009")).expect("a linked task folder");
-    let listed = |path: &str| folder.store().listed(path);
+    let listed = |path: &str| folder.store().listed(path).expect("a listing");
     assert!(listed(&format!("{}/intake.md", task.id)));
     assert!(!listed(&format!("{}/Intake.md", task.id)), "another spelling");
     assert!(!listed(&format!("./{}/intake.md", task.id)), "a path through `.`");
     assert!(!listed("T-0009/intake.md"), "a file through a linked folder");
     assert!(!listed(&format!("{}/threat-model.md", task.id)), "a missing file");
+    assert!(!listed(&format!("{}/intake.md/x", task.id)), "a path behind a file");
+    let shut = folder.root().join(&task.id);
+    fs::set_permissions(&shut, Permissions::from_mode(0o000)).expect("a folder nobody lists");
+    let unread = folder.store().listed(&format!("{}/intake.md", task.id));
+    fs::set_permissions(&shut, Permissions::from_mode(0o755)).expect("its mode put back");
+    assert!(
+        matches!(&unread, Err(StoreError::Io { path, .. }) if *path == shut),
+        "{unread:?}"
+    );
 }
 
 /// A write lists a file the store holds as the store does: a spelling the folder does not list, or a path through a
@@ -820,9 +851,9 @@ fn a_write_lists_a_file_only_as_its_folder_spells_it_and_through_no_link() {
     std::os::unix::fs::symlink(&elsewhere, folder.root().join("T-0009")).expect("a linked task folder");
     let seen = folder.store().write(|write| {
         Ok::<_, StoreError>([
-            write.listed(&format!("{}/intake.md", task.id)),
-            write.listed(&format!("{}/Intake.md", task.id)),
-            write.listed("T-0009/intake.md"),
+            write.listed(&format!("{}/intake.md", task.id))?,
+            write.listed(&format!("{}/Intake.md", task.id))?,
+            write.listed("T-0009/intake.md")?,
         ])
     });
     assert_eq!(seen.expect("the write"), [true, false, false]);
@@ -846,9 +877,9 @@ fn a_write_lists_and_reads_the_text_it_added() {
     let folder = TaskFolder::open();
     let path = format!("asides/{CURRENT}");
     let seen = folder.store().write(|write| {
-        let before = (write.listed(&path), write.text("asides", TaskFile::Log)?);
+        let before = (write.listed(&path)?, write.text("asides", TaskFile::Log)?);
         write.add_lines("asides", &["{}".to_owned()], "aside")?;
-        let after = (write.listed(&path), write.text("asides", TaskFile::Log)?);
+        let after = (write.listed(&path)?, write.text("asides", TaskFile::Log)?);
         Ok::<_, StoreError>((before, after))
     });
     assert_eq!(

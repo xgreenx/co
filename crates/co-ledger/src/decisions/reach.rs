@@ -8,8 +8,9 @@ use std::rc::Rc;
 use std::str::FromStr;
 use std::sync::Arc;
 
-use co_core::{DecisionId, OneLine as _, Plan, Refusal, Repo, Row, TaskId};
+use co_core::{DecisionId, OneLine as _, Refusal, Refuses, Repo, TaskId};
 use co_store::task::{LoadError, TaskFile, Tasks};
+use co_store::{Plan, Row};
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -81,6 +82,8 @@ pub struct RowName(String);
 #[error("{0:?} is no row's name: the first word of its label")]
 pub struct RowNameError(String);
 
+impl Refuses for RowNameError {}
+
 /// A text that names no level wider than a task.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 #[error("{0:?} is no level: owner/repository, project:<name> or company")]
@@ -108,11 +111,7 @@ pub enum ReachError {
     NoEvent,
 }
 
-impl From<ReachError> for Refusal {
-    fn from(error: ReachError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for ReachError {}
 
 /// Whether a decision holds at a moment.
 #[derive(Clone, Debug, PartialEq, Eq)]

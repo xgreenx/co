@@ -19,8 +19,7 @@ pub struct ClosedTasks(Vec<(TaskId, Regex)>);
 impl ClosedTasks {
     pub(crate) fn of(tasks: Vec<TaskId>) -> Result<ClosedTasks, RegexError> {
         let named = |task: TaskId| {
-            let number = task.as_str().trim_start_matches("T-").trim_start_matches('0');
-            let named = Regex::new(&format!(r"(?i)\bt-?0*{number}(?:\D|$)"))?;
+            let named = Regex::new(&format!(r"(?i)\bt-?0*{}(?:\D|$)", task.number()))?;
             Ok((task, named))
         };
         tasks.into_iter().map(named).collect::<Result<_, _>>().map(ClosedTasks)

@@ -1,14 +1,17 @@
 //! Tasks on the store's disk, and the writes that open a task and append its events.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::ErrorKind;
+use std::sync::Arc;
 
-use co_core::{At, Body, Build, Created, Event, IfThere as _, Routing};
+use co_core::{At, Body, Build, Created, Event, FileStamp, IfThere as _, Routing, Whole as _};
 
-use super::{CURRENT, Store, StoreError, Write};
+use super::{CURRENT, ReadStore, Store, StoreError, Write};
 use crate::Template;
+use crate::index::Index;
 use crate::roster::Session;
-use crate::task::{Carries, Entry, Judged, LoadError, Task, Tasks};
+use crate::task::{Carries, Entry, Judged, Listing, LoadError, Task, Tasks};
 
 /// The folder of the templates a new task's hand-written files start from, in the build folder.
 const TEMPLATES: &str = "templates/task";
@@ -25,7 +28,7 @@ pub struct Writer<'w, C: Carries + ?Sized> {
     pub carry: &'w mut C,
 }
 
-impl Tasks for Store {
+impl Tasks for ReadStore {
     fn place(&self) -> String {
         self.root.display().to_string()
     }
@@ -45,24 +48,58 @@ impl Tasks for Store {
             .collect())
     }
 
+    /// Each task as the store's index has it, so only a log that changed since the last ask is read. A last line cut
+    /// short, which [`Tasks::load`] refuses, is left out until its write ends; a log that cannot be read is an error.
+    fn tasks(&self) -> Result<Listing, StoreError> {
+        Ok(self.index()?.listing())
+    }
+
     /// Whether the disk holds a file spelt `path`, each part as its folder lists it and none a link: a disk that
     /// ignores case, the Mac's, opens `T-0001/Intake.md` and `./T-0001/intake.md` as `T-0001/intake.md`, and a folder
     /// reached through a link opens its target's files, paths no git tree holds.
-    fn listed(&self, path: &str) -> bool {
+    fn listed(&self, path: &str) -> Result<bool, StoreError> {
         let mut folder = self.root.clone();
         for part in path.split('/') {
-            let Ok(entries) = fs::read_dir(&folder) else {
-                return false;
+            let unread = |source| StoreError::Io {
+                path: folder.clone(),
+                source,
             };
-            if !entries.flatten().any(|entry| entry.file_name() == part) {
-                return false;
+            let mut entries = match fs::read_dir(&folder) {
+                Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => return Ok(false),
+                entries => entries.map_err(unread)?,
+            };
+            let names = entries.try_fold(false, |found, entry| Ok(found || entry?.file_name() == part));
+            if !names.map_err(unread)? {
+                return Ok(false);
             }
             folder.push(part);
             if folder.is_symlink() {
-                return false;
+                return Ok(false);
             }
         }
-        matches!(self.disk(path), Ok(Some(_)))
+        Ok(self.disk(path)?.is_some())
+    }
+}
+
+impl Tasks for Store {
+    fn place(&self) -> String {
+        self.reading().place()
+    }
+
+    fn read(&self, path: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        self.reading().read(path)
+    }
+
+    fn folders(&self) -> Result<BTreeSet<String>, StoreError> {
+        self.reading().folders()
+    }
+
+    fn tasks(&self) -> Result<Listing, StoreError> {
+        self.reading().tasks()
+    }
+
+    fn listed(&self, path: &str) -> Result<bool, StoreError> {
+        self.reading().listed(path)
     }
 }
 
@@ -82,12 +119,53 @@ impl Tasks for Write<'_> {
     }
 
     /// Whether the store lists `path`, as its folder spells it and through no link, or this write adds to it.
-    fn listed(&self, path: &str) -> bool {
-        self.store.listed(path) || self.added(path).is_some()
+    fn listed(&self, path: &str) -> Result<bool, StoreError> {
+        Ok(self.added(path).is_some() || self.store.listed(path)?)
     }
 }
 
-impl Store {
+impl ReadStore {
+    /// The index of every task as the store holds it now.
+    pub fn index(&self) -> Result<Arc<Index>, StoreError> {
+        let mut index = self.index.lock().whole();
+        Index::follow(&mut index, self)?;
+        Ok(Arc::clone(&index))
+    }
+
+    /// How each task's log stands, by the task's id.
+    pub(crate) fn stamps(&self) -> Result<BTreeMap<String, FileStamp>, StoreError> {
+        if self.git {
+            self.check_out()?;
+        }
+        let mut stamps = BTreeMap::new();
+        for id in self.names()?.into_iter().filter(|name| Task::is_id(name)) {
+            let path = self.root.join(&id).join(CURRENT);
+            let read = match fs::metadata(&path) {
+                Ok(file) if file.is_file() => FileStamp::of(&path),
+                Ok(_) => Ok(None),
+                // A name that is no folder holds no log.
+                Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Ok(None),
+                Err(e) => Err(e),
+            };
+            if let Some(stamp) = read.map_err(|source| StoreError::Io { path, source })? {
+                stamps.insert(id, stamp);
+            }
+        }
+        Ok(stamps)
+    }
+
+    /// The task `task_id` as the index keeps it: a last line without its end counts once it reads as an event, since a
+    /// write still under way leaves half of one.
+    pub(crate) fn kept(&self, task_id: &str) -> Result<Task, LoadError> {
+        let data = self
+            .disk(&format!("{task_id}/{CURRENT}"))?
+            .ok_or_else(|| self.no_task(task_id))?;
+        let ended = data.iter().rposition(|byte| *byte == b'\n').map_or(0, |end| end + 1);
+        let (lines, last) = data.split_at(ended);
+        let whole = Event::from_json(&String::from_utf8_lossy(last)).is_ok();
+        self.fold(task_id, if whole { &data } else { lines })
+    }
+
     /// The names the store's folder lists; none while the folder does not exist. Any other failure to list it is an
     /// error, so a reader never takes an unreadable store for an empty one.
     fn names(&self) -> Result<Vec<String>, StoreError> {
@@ -109,7 +187,9 @@ impl Store {
             })
             .collect()
     }
+}
 
+impl Store {
     /// Opens a task: its hand-written files from the build's templates, and its creation as the first event.
     pub fn create(
         &self,
@@ -243,9 +323,9 @@ impl Write<'_> {
         };
         if let Some(entry) = Entry::of(&event) {
             let before = self.load(&task_id)?;
-            let thread = Task::thread_path(entry.subject()).filter(|_| before.prs.contains_key(entry.subject()));
-            if let Some(thread) = thread {
-                let path = format!("{task_id}/{thread}");
+            let pr = entry.subject().pull_request().filter(|pr| before.prs.contains_key(*pr));
+            if let Some(pr) = pr {
+                let path = format!("{task_id}/{}", Task::thread_path(pr));
                 let new = Write::read(self, &path)?.is_none();
                 self.add(&path, &before.thread_entry(&entry, text.unwrap_or_default(), new))?;
             }

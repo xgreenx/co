@@ -3,20 +3,23 @@
 
 use std::convert::Infallible;
 use std::error::Error;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, OpenOptions, Permissions};
 use std::io::{self, Write as _};
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use co_cli::cmd::hook::call::{ToolCall, ToolInput, ToolResponse};
-use co_cli::cmd::hook::lines::Lines;
+use co_cli::cmd::hook::lines::{Lines, LinesError};
 use co_cli::cmd::hook::post::Conversation;
 use co_cli::cmd::hook::triggers::Table;
 use co_core::daemon::StoreId;
 use co_core::{Build, Home, HookRoom, MANAGER};
 use co_watch::duty::{Duty, News, Records};
+use co_watch::power::Outage;
 use co_watch::power::{Charge, Power, PowerTold, Supply};
 use jiff::Timestamp;
+use serde::Serialize;
 use tempfile::TempDir;
 
 use crate::triggers::read;
@@ -40,6 +43,14 @@ impl Desk {
         Lines::of(&Home::at(self.home.path()))
     }
 
+    /// The file `name` among the marks of [`CONVERSATION`].
+    fn mark(&self, name: &str) -> PathBuf {
+        Home::at(self.home.path())
+            .cache("co/lines")
+            .join(CONVERSATION)
+            .join(name)
+    }
+
     /// The line `call` adds to `conversation`.
     fn take(&self, conversation: &str, call: &ToolCall) -> Vec<String> {
         let conversation: Conversation = conversation.parse().expect("a conversation");
@@ -60,7 +71,7 @@ impl Desk {
         self.lines()
             .replied(&self.table, &conversation, reply)
             .expect("the reply reads");
-        self.lines().owed(&conversation)
+        self.lines().owed(&conversation).expect("the line reads")
     }
 
     /// What `co hook <hook>` prints for `input` in this home, whose store is a copy without a daemon.
@@ -208,7 +219,7 @@ fn an_output_pattern_finds_a_failed_call_s_text_without_its_exit_code() {
     let mut silent = merge.clone();
     silent.error = Some("Exit code 1".to_owned());
     assert_eq!(rule("Exit code").take(CONVERSATION, &silent), Vec::<String>::new());
-    let mut read = merge.clone();
+    let mut read = merge;
     read.error = Some("File does not exist.".to_owned());
     assert_eq!(rule(r"\AFile does not").take(CONVERSATION, &read), ["Mind it."]);
 }
@@ -685,7 +696,7 @@ fn a_reply_to_the_owner_that_names_a_number_without_its_link_owes_a_line_once() 
         let line = desk.owed(reply).unwrap_or_else(|| panic!("nothing owed for {reply}"));
         assert!(line.ends_with(&format!(" It named: {named}.")), "{line}");
         let conversation: Conversation = CONVERSATION.parse().expect("a conversation");
-        assert_eq!(desk.lines().owed(&conversation), None, "taken once");
+        assert_eq!(desk.lines().owed(&conversation).expect("no line"), None, "taken once");
     }
     for reply in [
         "https://github.com/o/r/pull/70 is merged.",
@@ -866,7 +877,15 @@ fn the_hooks_read_the_daemon_s_record_of_the_power() -> Result<(), Box<dyn Error
     let desk = Desk::open(Table::of(&Build::compiled())?);
     let records = Records::of(&Home::at(desk.home.path()), &StoreId::of(desk.home.path())?);
     fs::create_dir_all(&records.folder)?;
-    let save = |record: &str| fs::write(records.folder.join("power.json"), record);
+    let file = records.folder.join("power.json");
+    let save = |outage| {
+        fs::write(
+            &file,
+            serde_json::to_vec(&Kept {
+                told: PowerTold { outage },
+            })?,
+        )
+    };
     let call = |event: &str, answer: &str| {
         format!(
             r#"{{"session_id":"{CONVERSATION}","hook_event_name":"{event}","tool_name":"Bash","tool_input":{{"command":"ls"}},{answer}}}"#
@@ -874,22 +893,55 @@ fn the_hooks_read_the_daemon_s_record_of_the_power() -> Result<(), Box<dyn Error
     };
     let post = call("PostToolUse", r#""tool_response":{"stdout":""}"#);
     let failed = call("PostToolUseFailure", r#""error":"Exit code 1\nno""#);
-    let outage = |percent: u8| {
-        format!(r#"{{"told":{{"outage":{{"since":"2026-12-23T02:05:00Z","percent":{percent},"minutes":70}}}}}}"#)
+    let since = "2026-12-23T02:05:00Z".parse()?;
+    let outage = |percent| Outage {
+        since,
+        percent: Some(percent),
+        minutes: Some(70),
     };
     assert_eq!(desk.hook("post", &post)?, "", "no record");
-    save(&outage(57))?;
+    // As the daemon that ran before an update saved it.
+    fs::write(
+        &file,
+        r#"{"told":{"outage":{"since":"2026-12-23T02:05:00Z","percent":57,"minutes":70}}}"#,
+    )?;
     let told = desk.hook("post", &post)?;
     assert!(told.contains("start no long run. 57% is left, about 1:10 h."), "{told}");
     assert_eq!(desk.hook("post", &post)?, "", "once");
-    save(&outage(29))?;
+    save(Some(outage(29)))?;
     let told = desk.hook("failed", &failed)?;
     assert!(told.contains("push what is committed and stop. 29% is left"), "{told}");
-    save("{")?;
+    fs::write(&file, "{")?;
     assert_eq!(desk.hook("post", &post)?, "", "unread");
-    save(r#"{"told":{"outage":null}}"#)?;
+    save(None)?;
     let told = desk.hook("post", &post)?;
     assert!(told.contains("The Mac has power again"), "{told}");
+    Ok(())
+}
+
+/// Break: count a role that did not read as none; the line that a manager's reply owes is dropped without a word.
+#[test]
+fn a_reply_says_when_the_role_does_not_read() -> Result<(), Box<dyn Error>> {
+    let desk = Desk::open(Table::of(&Build::compiled())?);
+    let conversation: Conversation = CONVERSATION.parse()?;
+    desk.lines().renew(CONVERSATION, Some(MANAGER))?;
+    let role = desk.mark("member.role");
+    fs::remove_file(&role)?;
+    fs::create_dir(&role)?;
+    let refused = desk.lines().replied(&desk.table, &conversation, "Done.");
+    assert!(matches!(refused, Err(LinesError::Io { path, .. }) if path == role));
+    Ok(())
+}
+
+/// Break: count a line that did not read as none; what the last reply owes is dropped without a word.
+#[test]
+fn an_owed_line_that_does_not_read_is_told() -> Result<(), Box<dyn Error>> {
+    let desk = Desk::open(Table::of(&Build::compiled())?);
+    let conversation: Conversation = CONVERSATION.parse()?;
+    let owed = desk.mark("owed.line");
+    fs::create_dir_all(&owed)?;
+    let refused = desk.lines().owed(&conversation);
+    assert!(matches!(refused, Err(LinesError::Io { path, .. }) if path == owed));
     Ok(())
 }
 
@@ -961,6 +1013,24 @@ fn the_next_hook_says_the_line_of_a_refused_call() -> Result<(), Box<dyn Error>>
     conversation.write(&Recorded::answer("ls ~/.claude/skills; ls ~/.claude/plugins", true))?;
     let told = conversation.next()?;
     assert!(told.contains("run the others as plain commands"), "{told}");
+    Ok(())
+}
+
+/// Break: count a place that did not read as none; the read starts at the transcript's end, and the refusal is lost.
+#[test]
+fn a_refusal_waits_while_the_place_read_last_does_not_read() -> Result<(), Box<dyn Error>> {
+    let conversation = Recorded::open()?;
+    conversation.write("{}\n")?;
+    assert_eq!(conversation.next()?, "", "the first hook keeps the length");
+    let read = conversation.desk.mark("transcript.read");
+    let kept = fs::read(&read)?;
+    fs::set_permissions(&read, Permissions::from_mode(0o000))?;
+    conversation.write(&Recorded::answer("sed -n 5p .tasks/T-0071/plan.md", true))?;
+    assert_eq!(conversation.next()?, "", "nothing says how far it was read");
+    fs::set_permissions(&read, Permissions::from_mode(0o600))?;
+    assert_eq!(fs::read(&read)?, kept, "the place stays");
+    let told = conversation.next()?;
+    assert!(told.contains("Read the file with Read, `cat` or `tail`."), "{told}");
     Ok(())
 }
 
@@ -1054,4 +1124,10 @@ fn a_mods_call_takes_no_line() -> Result<(), Box<dyn Error>> {
     let told = desk.hook("post", &call("Read", "toolu_01F3hFGEPy7XnqpbQGMJbksc"))?;
     assert!(told.contains("It named: PR 70."), "{told}");
     Ok(())
+}
+
+/// The daemon's record of the power, as the hooks read it.
+#[derive(Serialize)]
+struct Kept {
+    told: PowerTold,
 }

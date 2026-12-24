@@ -21,6 +21,7 @@ use co_core::company::LAUNCHD_PREFIX;
 use co_core::daemon::Unanswered;
 use co_core::{CompanySession, LauncherRecord, MemberName, Pid, ProcessStart};
 use co_messages::envelope::MessageId;
+use co_messages::unaccepted::Unaccepted;
 use co_session::summon::Summon;
 use co_sys::{FileLock, NewSession, OwnFolder as _};
 use jiff::Timestamp;
@@ -294,8 +295,10 @@ impl<'m> Launch<'m> {
     }
 
     /// Records this process as the member's launcher, with no CLI running: one a former launcher left is stopped.
+    /// Refused where the record does not read: it may name one that still runs.
     fn record(&self) -> Result<LauncherRecord, LaunchError> {
-        let mut record = LauncherRecord::read(&self.folder);
+        let file = self.folder.join(LauncherRecord::FILE);
+        let mut record = LauncherRecord::read(&self.folder).map_err(LaunchError::io(&file))?;
         if let Some(left) = record.harness.take().filter(ProcessStart::runs) {
             Group(left.pid.0).signal(Signal::KILL);
             tracing::warn!(
@@ -315,12 +318,22 @@ impl<'m> Launch<'m> {
 struct Sink(Sender<Event>);
 
 impl Sink {
-    /// Turns each connection to the member's socket into a ring, once its line is read or its read timed out.
+    /// Turns each connection to the member's socket into a ring, once its line is read or its read timed out. An accept
+    /// that failed is a ring too: macOS drops the connection it was for.
     fn rings(self, listener: &UnixListener) {
         for connection in listener.incoming() {
-            let Ok(connection) = connection else { continue };
-            drop(connection.set_read_timeout(Some(RING_READ)));
-            drop(connection.take(RING_MAX).read_to_end(&mut Vec::new()));
+            match connection {
+                Ok(connection) => {
+                    drop(connection.set_read_timeout(Some(RING_READ)));
+                    drop(connection.take(RING_MAX).read_to_end(&mut Vec::new()));
+                }
+                Err(error) => {
+                    if let Err(error) = Unaccepted::outlast(error) {
+                        tracing::error!(%error, "co_staff::harness::launcher::Sink::rings: no ring is heard any more");
+                        return;
+                    }
+                }
+            }
             if self.0.send(Event::Ring).is_err() {
                 return;
             }

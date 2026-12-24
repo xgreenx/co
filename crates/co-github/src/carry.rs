@@ -9,15 +9,16 @@ use std::fs;
 use std::io;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
+use std::thread;
 use std::time::{Duration, Instant};
 
-use co_core::{Home, NotASha, PullRequestRef, Refusal, Replace as _, Repo, Sha, Verdict};
+use co_core::{Home, NotASha, PullRequestRef, Refuses, Replace as _, Repo, ScopedAnswer, Sha, Verdict, Whole as _};
 use lru::LruCache;
 use thiserror::Error;
 
 use crate::github::error::GitHubError;
-use crate::github::pull_request::{Base, Compare};
+use crate::github::pull_request::{Base, Compare, Tips};
 use crate::github::{GitHub, Result};
 
 /// How long a PR's base branch and a head's answer are reused: a PR can be retargeted, and a read that failed is asked
@@ -42,7 +43,7 @@ trait Entered<T> {
 
 impl<T> Entered<T> for Mutex<T> {
     fn enter(&self) -> MutexGuard<'_, T> {
-        self.lock().unwrap_or_else(PoisonError::into_inner)
+        self.lock().whole()
     }
 }
 
@@ -67,7 +68,7 @@ impl Known {
 
     /// The cache every `co` process keeps, `<home>/.cache/co-carry`.
     pub fn home(home: &Home) -> Self {
-        Self::new(home.path().join(".cache").join("co-carry"))
+        Self::new(home.cache("co-carry"))
     }
 
     fn path(&self, repo: &Repo, sha: &Sha) -> PathBuf {
@@ -151,11 +152,10 @@ impl Lines {
                 files: first_five(missing),
             });
         }
-        let changed = |patch: &str| patch.split('\n').filter(|l| l.starts_with(['+', '-'])).count() as u64;
         let cut: Vec<&str> = compare
             .files
             .iter()
-            .filter(|f| f.patch.as_deref().is_some_and(|p| changed(p) != f.changes))
+            .filter(|f| f.patch.is_some() && f.lines().is_none())
             .map(|f| f.filename.as_str())
             .collect();
         if !cut.is_empty() {
@@ -219,31 +219,31 @@ type Answers<Q, A> = Mutex<HashMap<Q, (Duration, A)>>;
 /// held for no read of GitHub.
 struct Read {
     /// The look at each PR that is under way, one at a time: the next finds what it read, a failure too.
-    looks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
-    /// Each PR's base branch and that branch's tip, from one read, or why that read did not tell them. Its lock is held
-    /// through the read, which is one for all the PRs a caller expects.
+    looks: Mutex<HashMap<PullRequestRef, Arc<Mutex<()>>>>,
+    /// Each PR's [`Base`], from one read, or why that read did not tell it. Its lock is held through the read, which is
+    /// one for all the PRs a caller expects.
     bases: Answers<PullRequestRef, Result<Base, Arc<GitHubError>>>,
-    heads: Answers<(String, String), Vec<String>>,
+    heads: Answers<(PullRequestRef, Sha), Vec<Sha>>,
     /// The last failed read of each PR at a commit: until it is asked again, both questions there fail with it.
-    failed: Answers<(String, String), CarryError>,
+    failed: Answers<(PullRequestRef, Sha), CarryError>,
     /// Each compare of two commits, or why GitHub's list of its files is no whole one.
-    compares: Mutex<LruCache<(Repo, String, String), Compared>>,
+    compares: Mutex<LruCache<(Repo, Sha, Sha), Compared>>,
     /// The merged PRs a PR stood on, by the PR, its head and its base's tip: a PR merges only as the tip moves.
-    below: Mutex<LruCache<(PullRequestRef, String, String), Vec<Below>>>,
+    below: Mutex<LruCache<(PullRequestRef, Sha, Sha), Vec<Below>>>,
     /// Each commit found in a branch or below a head, by repository and that branch or head: it stays there.
     held: Mutex<LruCache<(Repo, String, Sha), ()>>,
     /// Each commit a branch or a head lacked, by repository and its last commit then: a commit's history never changes.
-    lacked: Mutex<LruCache<(Repo, String, Sha), ()>>,
+    lacked: Mutex<LruCache<(Repo, Sha, Sha), ()>>,
     /// Each answer the log was told of: each look asks again.
     told: Mutex<LruCache<Told, ()>>,
 }
 
-/// An answer that shows no carry: who tells of it, the PR's link and the commits asked about.
+/// An answer that shows no carry: who tells of it, the PR and the commits asked about.
 #[derive(PartialEq, Eq, Hash)]
 struct Told {
     teller: &'static str,
-    url: String,
-    commits: Vec<String>,
+    pr: PullRequestRef,
+    commits: Vec<Sha>,
 }
 
 /// GitHub's answer about two commits, which stays as it is.
@@ -258,6 +258,24 @@ struct Below {
     landed: Sha,
     /// The base's tip it was merged on.
     onto: Sha,
+}
+
+impl Read {
+    /// The compare of `pair`, a base and a head: one between two commits never changes, so it is kept, and so is the
+    /// answer that its list of files is cut short.
+    fn compare(&self, github: &dyn GitHub, repo: &Repo, (base, head): (&Sha, &Sha)) -> Result<Compared> {
+        let key = (repo.clone(), base.clone(), head.clone());
+        if let Some(kept) = self.compares.enter().get(&key) {
+            return Ok(kept.clone());
+        }
+        let compared = match github.compare(repo, base.as_str(), head.as_str()) {
+            Ok(compare) => Ok(Arc::new(compare)),
+            Err(cut @ GitHubError::Capped { .. }) => Err(Arc::new(cut)),
+            Err(error) => return Err(error),
+        };
+        self.compares.enter().put(key, compared.clone());
+        Ok(compared)
+    }
 }
 
 impl Default for Read {
@@ -312,16 +330,19 @@ impl KeptCarry {
         })
     }
 
-    /// Runs `read`, which reads what a pass goes on to ask, once in [`FRESH`]: whoever comes while it runs waits for it.
-    /// The time counts from its start, as each answer ages from its own read, so whoever skips it finds them fresh.
-    pub fn ahead(&self, read: impl FnOnce()) {
+    /// `read`'s answer, which reads what a pass goes on to ask, once in [`FRESH`] and none in between: whoever comes
+    /// while it runs waits for it. The time counts from its start, as each answer ages from its own read, so whoever
+    /// skips it finds them fresh.
+    pub fn ahead<T>(&self, read: impl FnOnce() -> T) -> Option<T> {
         let mut began = self.ahead.enter();
         let now = (self.clock)();
-        if began.is_none_or(|at| now.saturating_sub(at) >= FRESH) {
+        let due = began.is_none_or(|at| now.saturating_sub(at) >= FRESH);
+        let answer = due.then(|| {
             *began = Some(now);
-            read();
-        }
+            read()
+        });
         drop(began);
+        answer
     }
 }
 
@@ -345,10 +366,37 @@ impl<'a> Carry<'a> {
         self.held = held;
     }
 
-    /// Names the PRs at `urls` as the ones the caller goes on to ask about: the first of them whose base is needed reads
+    /// Names `prs` as the ones the caller goes on to ask about: the first of them whose base is needed reads
     /// the bases of all in one query, and none is read before one is needed.
-    pub fn expect(&mut self, urls: &[&str]) {
-        self.expected = urls.iter().filter_map(|url| url.parse().ok()).collect();
+    pub fn expect(&mut self, prs: &[&PullRequestRef]) {
+        self.expected = prs.iter().copied().cloned().collect();
+    }
+
+    /// Keeps what an answer asked for `age` ago tells of `pr`: the parents of its head, and its base where none is kept
+    /// that is still reused, so that every comparison of a pass uses one commit. A base of another branch replaces one
+    /// read before the question at once, and what was read of the PR's earlier heads goes with it.
+    pub fn told(&mut self, pr: &PullRequestRef, tips: &Tips, age: Duration) {
+        let asked = (self.clock)().saturating_sub(age);
+        self.alone(pr, |carry| {
+            if carry.known.parents(&pr.repo, &tips.head).is_none() {
+                carry.known.keep_parents(&pr.repo, &tips.head, &tips.parents);
+            }
+            let now = (carry.clock)();
+            let mut bases = carry.read.bases.enter();
+            let kept = bases.get(pr);
+            let named = kept.and_then(|(_, kept)| kept.as_ref().ok()).map(|kept| &kept.branch);
+            let same = named == Some(&tips.base.branch);
+            let moved = named.is_some() && !same;
+            if kept.is_some_and(|(at, _)| carry.fresh(*at, now) && !(moved && *at <= asked)) {
+                return;
+            }
+            bases.insert(pr.clone(), (asked, Ok(tips.base.clone())));
+            drop(bases);
+            if !same {
+                carry.read.heads.enter().retain(|(of, _), _| of != pr);
+                carry.read.failed.enter().retain(|(of, _), _| of != pr);
+            }
+        });
     }
 
     /// Whether an answer read at `at` is reused at `now`.
@@ -368,19 +416,19 @@ impl<'a> Carry<'a> {
         Box::new(move || start.elapsed())
     }
 
-    /// The earlier heads whose verdicts count at `sha` of the PR at `url`, nearest first; read again after `FRESH`
+    /// The earlier heads whose verdicts count at `sha` of `pr`, nearest first; read again after `FRESH`
     /// unless held ([`Carry::hold`]).
-    pub fn heads(&mut self, url: &str, sha: &str) -> Result<Vec<String>, CarryError> {
-        self.alone(url, |carry| {
+    pub fn heads(&mut self, pr: &PullRequestRef, sha: &Sha) -> Result<Vec<Sha>, CarryError> {
+        self.alone(pr, |carry| {
             let now = (carry.clock)();
-            let key = (url.to_owned(), sha.to_owned());
+            let key = (pr.clone(), sha.clone());
             if let Some((at, heads)) = carry.read.heads.enter().get(&key)
                 && carry.fresh(*at, now)
             {
                 return Ok(heads.clone());
             }
-            carry.unfailed(url, sha)?;
-            let heads = carry.chain(url, sha).map_err(|error| carry.fail(url, sha, error))?;
+            carry.unfailed(pr, sha)?;
+            let heads = carry.chain(pr, sha).map_err(|error| carry.fail(pr, sha, error))?;
             let kept = carry.kept_at((carry.clock)());
             let mut read = carry.read.heads.enter();
             read.retain(|_, (at, _)| kept(*at));
@@ -390,12 +438,12 @@ impl<'a> Carry<'a> {
         })
     }
 
-    /// `look`'s answer about the PR at `url`, once no other look at that PR is under way.
-    fn alone<T>(&mut self, url: &str, look: impl FnOnce(&mut Self) -> T) -> T {
+    /// `look`'s answer about `pr`, once no other look at that PR is under way.
+    fn alone<T>(&mut self, pr: &PullRequestRef, look: impl FnOnce(&mut Self) -> T) -> T {
         let under_way = {
             let mut looks = self.read.looks.enter();
             looks.retain(|_, look| Arc::strong_count(look) > 1);
-            looks.entry(url.to_owned()).or_default().clone()
+            looks.entry(pr.clone()).or_default().clone()
         };
         let turn = under_way.enter();
         let answer = look(self);
@@ -403,57 +451,54 @@ impl<'a> Carry<'a> {
         answer
     }
 
-    /// The failure already read for the PR at `url` at `sha`, reused as an answer is.
-    fn unfailed(&self, url: &str, sha: &str) -> Result<(), CarryError> {
-        match self.read.failed.enter().get(&(url.to_owned(), sha.to_owned())) {
+    /// The failure already read for `pr` at `sha`, reused as an answer is.
+    fn unfailed(&self, pr: &PullRequestRef, sha: &Sha) -> Result<(), CarryError> {
+        match self.read.failed.enter().get(&(pr.clone(), sha.clone())) {
             Some((at, error)) if self.fresh(*at, (self.clock)()) => Err(error.clone()),
             _ => Ok(()),
         }
     }
 
     /// Keeps `error` as the PR's at `sha`, timed after the read, which may have waited out its deadline.
-    fn fail(&mut self, url: &str, sha: &str, error: GitHubError) -> CarryError {
+    fn fail(&mut self, pr: &PullRequestRef, sha: &Sha, error: GitHubError) -> CarryError {
         let error = CarryError {
-            url: url.to_owned(),
-            sha: sha.to_owned(),
+            pr: pr.clone(),
+            sha: sha.clone(),
             source: Arc::new(error),
         };
         let at = (self.clock)();
         let kept = self.kept_at(at);
         let mut failed = self.read.failed.enter();
         failed.retain(|_, (at, _)| kept(*at));
-        failed.insert((url.to_owned(), sha.to_owned()), (at, error.clone()));
+        failed.insert((pr.clone(), sha.clone()), (at, error.clone()));
         drop(failed);
         error
     }
 
-    /// Whether `teller` tells the log of the PR at `url` and these `commits` for the first time.
-    fn first(&self, teller: &'static str, url: &str, commits: &[&str]) -> bool {
+    /// Whether `teller` tells the log of `pr` and these `commits` for the first time.
+    fn first(&self, teller: &'static str, pr: &PullRequestRef, commits: &[&Sha]) -> bool {
         let told = Told {
             teller,
-            url: url.to_owned(),
-            commits: commits.iter().copied().map(String::from).collect(),
+            pr: pr.clone(),
+            commits: commits.iter().copied().cloned().collect(),
         };
         self.read.told.enter().put(told, ()).is_none()
     }
 
-    fn chain(&mut self, url: &str, sha: &str) -> Result<Vec<String>> {
-        let (Ok(pr), Ok(tip)) = (url.parse::<PullRequestRef>(), sha.parse::<Sha>()) else {
-            return Ok(Vec::new());
-        };
+    fn chain(&mut self, pr: &PullRequestRef, sha: &Sha) -> Result<Vec<Sha>> {
         let mut heads: Vec<Sha> = Vec::new();
         loop {
-            let merge = heads.last().unwrap_or(&tip).clone();
-            match self.carried(&pr, &merge) {
-                Ok(None) => return Ok(heads.into_iter().map(String::from).collect()),
+            let merge = heads.last().unwrap_or(sha).clone();
+            match self.carried(pr, &merge) {
+                Ok(None) => return Ok(heads),
                 // Only forged parents entries name a sha twice, and they carry nothing.
-                Ok(Some(earlier)) if earlier == tip || heads.contains(&earlier) => return Ok(Vec::new()),
+                Ok(Some(earlier)) if earlier == *sha || heads.contains(&earlier) => return Ok(Vec::new()),
                 Ok(Some(earlier)) => heads.push(earlier),
                 Err(error) if error.answered() => {
-                    if self.first("chain", url, &[sha]) {
+                    if self.first("chain", pr, &[sha]) {
                         tracing::warn!(
-                            pr = url,
-                            sha,
+                            %pr,
+                            %sha,
                             %error,
                             "co_github::Carry::chain: GitHub's answer shows no merge, so no earlier head's verdict counts at \
                              this commit"
@@ -468,45 +513,47 @@ impl<'a> Carry<'a> {
 
     /// Whether the PR's base branch holds the base tip `verdict` was given on; no for one with no recorded base tip. The
     /// failure of a read is kept with the commit the verdict was given at.
-    pub fn on_base(&mut self, url: &str, verdict: &Verdict) -> Result<bool, CarryError> {
-        let (Ok(pr), Some(read_on)) = (url.parse::<PullRequestRef>(), read_on(verdict)) else {
+    pub fn on_base(&mut self, pr: &PullRequestRef, verdict: &Verdict) -> Result<bool, CarryError> {
+        let Some(read_on) = &verdict.base_sha else {
             return Ok(false);
         };
-        self.shown(url, verdict, &[read_on.as_str()], |carry| {
-            let base = carry.base(&pr)?;
-            carry.holds(&pr.repo, &base.branch, &base.tip, &read_on)
+        self.shown(pr, verdict, &[read_on], |carry| {
+            let base = carry.base(pr)?;
+            carry.holds(&pr.repo, &base.branch, &base.tip, read_on)
         })
     }
 
     /// Whether the base tip `after` was given on holds the one `before` was given on; no where either names none. The
     /// failure of a read is kept with the commit `after` was given at.
-    pub fn reads_on(&mut self, url: &str, before: &Verdict, after: &Verdict) -> Result<bool, CarryError> {
-        let (Ok(pr), Some(old), Some(new)) = (url.parse::<PullRequestRef>(), read_on(before), read_on(after)) else {
+    pub fn reads_on(&mut self, pr: &PullRequestRef, before: &Verdict, after: &Verdict) -> Result<bool, CarryError> {
+        let (Some(old), Some(new)) = (&before.base_sha, &after.base_sha) else {
             return Ok(false);
         };
-        self.shown(url, after, &[old.as_str(), new.as_str()], |carry| {
-            carry.holds(&pr.repo, new.as_str(), new.as_str(), &old)
+        self.shown(pr, after, &[old, new], |carry| {
+            carry.holds(&pr.repo, new.as_str(), new, old)
         })
     }
 
     /// `held` of the base `verdict` was given on, which looks at `bases`; no where GitHub's answer does not show it.
     fn shown(
         &mut self,
-        url: &str,
+        pr: &PullRequestRef,
         verdict: &Verdict,
-        bases: &[&str],
+        bases: &[&Sha],
         held: impl FnOnce(&mut Self) -> Result<bool>,
     ) -> Result<bool, CarryError> {
-        let given = verdict.sha.as_deref().unwrap_or_default();
-        self.alone(url, |carry| {
-            carry.unfailed(url, given)?;
+        let Some(given) = &verdict.sha else {
+            return Ok(false);
+        };
+        self.alone(pr, |carry| {
+            carry.unfailed(pr, given)?;
             match held(carry) {
                 Ok(held) => Ok(held),
                 Err(error) if error.answered() => {
-                    if carry.first("shown", url, &[&[given], bases].concat()) {
+                    if carry.first("shown", pr, &[&[given], bases].concat()) {
                         tracing::warn!(
-                            pr = url,
-                            given,
+                            %pr,
+                            %given,
                             %error,
                             "co_github::Carry::shown: GitHub does not show that the base holds the one a verdict was \
                              given on, so the verdict does not count"
@@ -514,22 +561,22 @@ impl<'a> Carry<'a> {
                     }
                     Ok(false)
                 }
-                Err(error) => Err(carry.fail(url, given, error)),
+                Err(error) => Err(carry.fail(pr, given, error)),
             }
         })
     }
 
     /// Whether `line`, a branch or a head whose last commit is `tip`, holds `sha`.
-    fn holds(&mut self, repo: &Repo, line: &str, tip: &str, sha: &Sha) -> Result<bool> {
+    fn holds(&mut self, repo: &Repo, line: &str, tip: &Sha, sha: &Sha) -> Result<bool> {
         let key = (repo.clone(), line.to_owned(), sha.clone());
-        if sha.as_str() == tip || self.read.held.enter().get(&key).is_some() {
+        if sha == tip || self.read.held.enter().get(&key).is_some() {
             return Ok(true);
         }
-        let lacked = (repo.clone(), tip.to_owned(), sha.clone());
+        let lacked = (repo.clone(), tip.clone(), sha.clone());
         if self.read.lacked.enter().get(&lacked).is_some() {
             return Ok(false);
         }
-        let held = self.github.contains(repo, sha, tip)?;
+        let held = self.github.contains(repo, sha, tip.as_str())?;
         if held {
             self.read.held.enter().put(key, ());
         } else {
@@ -553,41 +600,37 @@ impl<'a> Carry<'a> {
         if !self.github.contains(repo, merged, &format!("refs/heads/{base}"))? {
             return Ok(None);
         }
-        let kept = self.lines(repo, merged.as_str(), merge.as_str(), false)?
-            == self.lines(repo, merged.as_str(), head.as_str(), false)?
-            && self.lines(repo, head.as_str(), merge.as_str(), false)?
-                == self.lines(repo, head.as_str(), merged.as_str(), false)?;
+        let kept = self.alike(repo, [(merged, merge), (merged, head)], false)?
+            && self.alike(repo, [(head, merge), (head, merged)], false)?;
         let judged = kept.then(|| head.clone());
         JUDGED.enter().insert(key, judged.clone());
         Ok(judged)
     }
 
-    /// Whether a verdict given at another commit read the PR's own lines as they are at `sha`, against the tip its base
-    /// branch has now: against the base it was given on (`same`), or against a PR below that has merged since
-    /// (`landed`). A verdict with no recorded base tip, or an answer without those lines, is no.
-    pub fn kept(&mut self, url: &str, sha: &str, verdict: &Verdict) -> Result<bool, CarryError> {
-        let Some(given) = verdict.sha.as_deref().filter(|given| !given.is_empty()) else {
+    /// Whether a verdict given at another commit read the PR's own lines as they are at `sha`, against the base GitHub
+    /// compares it with now, which can lag behind the branch's tip ([`Base::tip`]): against the base it was given on
+    /// (`same`), or against a PR below that has merged since (`landed`). A verdict with no recorded base tip, or an
+    /// answer without those lines, is no.
+    pub fn kept(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<bool, CarryError> {
+        let Some(given) = &verdict.sha else {
             return Ok(false);
         };
-        let Ok(pr) = url.parse::<PullRequestRef>() else {
+        let Some(base_sha) = &verdict.base_sha else {
             return Ok(false);
         };
-        let Some(base_sha) = verdict.base_sha.as_deref() else {
-            return Ok(false);
-        };
-        self.alone(url, |carry| {
-            carry.unfailed(url, sha)?;
-            let kept = carry.base(&pr).and_then(|base| {
-                Ok(carry.same(&pr.repo, &base.tip, sha, verdict)? || carry.landed(&pr, &base, sha, verdict)?)
+        self.alone(pr, |carry| {
+            carry.unfailed(pr, sha)?;
+            let kept = carry.base(pr).and_then(|base| {
+                Ok(carry.same(&pr.repo, &base.tip, sha, verdict)? || carry.landed(pr, &base, sha, verdict)?)
             });
             match kept {
                 Ok(same) => Ok(same),
                 Err(error) if error.answered() => {
-                    if carry.first("kept", url, &[sha, given, base_sha]) {
+                    if carry.first("kept", pr, &[sha, given, base_sha]) {
                         tracing::warn!(
-                            pr = url,
-                            sha,
-                            given,
+                            %pr,
+                            %sha,
+                            %given,
                             %error,
                             "co_github::Carry::kept: GitHub's answer does not show the PR's lines, so the verdict given at \
                              another commit does not count at this one"
@@ -595,7 +638,7 @@ impl<'a> Carry<'a> {
                     }
                     Ok(false)
                 }
-                Err(error) => Err(carry.fail(url, sha, error)),
+                Err(error) => Err(carry.fail(pr, sha, error)),
             }
         })
     }
@@ -604,17 +647,17 @@ impl<'a> Carry<'a> {
     /// commit it was given at, every line and hunk header alike: what its reviewer read, in the same place, whatever
     /// base or commits lie between. Where the base moved between the two tips, no PR file may be one it changed: there
     /// a line's place is no longer comparable. No for a verdict with no recorded base tip.
-    pub fn same(&mut self, repo: &Repo, tip: &str, head: &str, verdict: &Verdict) -> Result<bool> {
-        let (Some(given), Some(base)) = (verdict.sha.as_deref(), verdict.base_sha.as_deref()) else {
+    pub fn same(&mut self, repo: &Repo, tip: &Sha, head: &Sha, verdict: &Verdict) -> Result<bool> {
+        let (Some(given), Some(base)) = (&verdict.sha, &verdict.base_sha) else {
             return Ok(false);
         };
-        let now = self.lines(repo, tip, head, true)?;
-        if now != self.lines(repo, base, given, true)? {
+        if !self.alike(repo, [(tip, head), (base, given)], true)? {
             return Ok(false);
         }
         if base == tip {
             return Ok(true);
         }
+        let now = self.lines(repo, tip, head, true)?;
         let moved = self.compare(repo, base, tip)?;
         Ok(moved.paths().is_disjoint(&now.paths()))
     }
@@ -625,32 +668,30 @@ impl<'a> Carry<'a> {
     /// the base or `head` lacks what it merged as, since the patch then holds its lines too.
     /// The verdict was given on the base branch or on the other PR. Where two merged ones fit, nothing says which it
     /// stood on, so nothing is kept either.
-    fn landed(&mut self, pr: &PullRequestRef, base: &Base, head: &str, verdict: &Verdict) -> Result<bool> {
-        let (Some(given), Some(read_on)) = (verdict.sha.as_deref(), read_on(verdict)) else {
+    fn landed(&mut self, pr: &PullRequestRef, base: &Base, head: &Sha, verdict: &Verdict) -> Result<bool> {
+        let (Some(given), Some(read_on)) = (&verdict.sha, &verdict.base_sha) else {
             return Ok(false);
         };
         let repo = &pr.repo;
         let mut fits = 0;
         for below in self.below(pr, base, head)? {
             let now = self.lines(repo, &base.tip, head, true)?;
-            if now != self.lines(repo, below.head.as_str(), given, true)? {
+            if now != self.lines(repo, &below.head, given, true)? {
                 continue;
             }
-            let other = below.head.as_str();
-            if !self.holds(repo, other, other, &read_on)? && !self.holds(repo, &base.branch, &base.tip, &read_on)? {
+            let other = &below.head;
+            if !self.holds(repo, other.as_str(), other, read_on)?
+                && !self.holds(repo, &base.branch, &base.tip, read_on)?
+            {
                 continue;
             }
             // It merged as it was read, with nothing edited on the way in.
-            let (onto, merged) = (below.onto.as_str(), below.landed.as_str());
-            if self.lines(repo, onto, merged, false)? != self.lines(repo, onto, below.head.as_str(), false)? {
+            let (onto, merged) = (&below.onto, &below.landed);
+            if self.lines(repo, onto, merged, false)? != self.lines(repo, onto, &below.head, false)? {
                 continue;
             }
             // What else moved since the verdict: the PR below, the base before it merged, and the base after.
-            let moves = [
-                (given, below.head.as_str()),
-                (below.head.as_str(), onto),
-                (merged, base.tip.as_str()),
-            ];
+            let moves = [(given, &below.head), (&below.head, onto), (merged, &base.tip)];
             let mut apart = true;
             for (from, to) in moves {
                 apart &= self.compare(repo, from, to)?.paths().is_disjoint(&now.paths());
@@ -661,8 +702,8 @@ impl<'a> Carry<'a> {
     }
 
     /// The other PRs merged into `base` that commits of `pr` belong to: a PR holds the commits of one it stood on.
-    fn below(&mut self, pr: &PullRequestRef, base: &Base, head: &str) -> Result<Vec<Below>> {
-        let key = (pr.clone(), head.to_owned(), base.tip.clone());
+    fn below(&mut self, pr: &PullRequestRef, base: &Base, head: &Sha) -> Result<Vec<Below>> {
+        let key = (pr.clone(), head.clone(), base.tip.clone());
         if let Some(kept) = self.read.below.enter().get(&key) {
             return Ok(kept.clone());
         }
@@ -693,7 +734,7 @@ impl<'a> Carry<'a> {
         Ok(parents)
     }
 
-    /// The PR's base branch and its tip, read once per `FRESH` unless held, so every comparison of a pass uses one tip.
+    /// The PR's [`Base`], read once per `FRESH` unless held, so every comparison of a pass uses one tip.
     /// The read takes the bases of the expected PRs along, and one that fails or leaves a PR out is kept as an answer is,
     /// so a pass asks a GitHub that refuses once and not for each PR.
     fn base(&mut self, pr: &PullRequestRef) -> Result<Base> {
@@ -726,100 +767,100 @@ impl<'a> Carry<'a> {
         told(pr).map_err(GitHubError::Kept)
     }
 
-    fn lines(&mut self, repo: &Repo, base: &str, head: &str, whole: bool) -> Result<Lines> {
+    /// Whether the two compares of `pairs`, each from a base to a head, hold the same lines. GitHub is asked for both at
+    /// once.
+    fn alike(&self, repo: &Repo, pairs: [(&Sha, &Sha); 2], whole: bool) -> Result<bool> {
+        let (github, read) = (self.github, &*self.read);
+        let [one, other] = pairs;
+        let (one, other) = thread::scope(|scope| {
+            // The same pair twice is one question.
+            let ahead = (one != other).then(|| scope.spawn(|| read.compare(github, repo, other)));
+            let one = read.compare(github, repo, one);
+            let other = ahead.map_or_else(|| read.compare(github, repo, other), ScopedAnswer::joined);
+            (one, other)
+        });
+        let lines = |compared: Compared| Lines::of(&*compared.map_err(GitHubError::Kept)?, whole);
+        Ok(lines(one?)? == lines(other?)?)
+    }
+
+    fn lines(&mut self, repo: &Repo, base: &Sha, head: &Sha, whole: bool) -> Result<Lines> {
         let compare = self.compare(repo, base, head)?;
         Lines::of(&compare, whole)
     }
 
-    /// A compare between two commits never changes, so it is kept, and so is the answer that its list of files is cut
-    /// short; one naming a branch is read each time.
-    fn compare(&mut self, repo: &Repo, base: &str, head: &str) -> Result<Arc<Compare>> {
-        if base.parse::<Sha>().is_err() || head.parse::<Sha>().is_err() {
-            return self.github.compare(repo, base, head).map(Arc::new);
-        }
-        let key = (repo.to_owned(), base.to_owned(), head.to_owned());
-        if let Some(kept) = self.read.compares.enter().get(&key) {
-            return kept.clone().map_err(GitHubError::Kept);
-        }
-        let compared = match self.github.compare(repo, base, head) {
-            Ok(compare) => Ok(Arc::new(compare)),
-            Err(cut @ GitHubError::Capped { .. }) => Err(Arc::new(cut)),
-            Err(error) => return Err(error),
-        };
-        self.read.compares.enter().put(key, compared.clone());
-        compared.map_err(GitHubError::Kept)
+    fn compare(&mut self, repo: &Repo, base: &Sha, head: &Sha) -> Result<Arc<Compare>> {
+        self.read
+            .compare(self.github, repo, (base, head))?
+            .map_err(GitHubError::Kept)
     }
-}
-
-/// The base tip `verdict` was given on, where it recorded one.
-fn read_on(verdict: &Verdict) -> Option<Sha> {
-    verdict.base_sha.as_deref()?.parse().ok()
 }
 
 /// GitHub did not answer a read that tells which earlier verdicts count at a PR's commit.
 #[derive(Clone, Debug, Error)]
-#[error("GitHub did not tell which earlier verdicts count on {url} at {sha}: {source}")]
+#[error("GitHub did not tell which earlier verdicts count on {pr} at {sha}: {source}")]
 pub struct CarryError {
-    /// The PR's link.
-    pub url: String,
+    /// The PR.
+    pub pr: PullRequestRef,
     /// The commit asked about.
-    pub sha: String,
+    pub sha: Sha,
     /// The read that failed.
     pub source: Arc<GitHubError>,
 }
 
-impl From<CarryError> for Refusal {
-    fn from(error: CarryError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for CarryError {}
 
 /// What tells a task's ballot which earlier heads' verdicts count at a PR's commit.
 pub trait Carries {
     /// Why an answer was not read; [`Infallible`] for a carry that reads nothing.
     type Error: Error;
 
-    /// The earlier heads whose verdicts count at `sha` of the PR at `url`, nearest first.
-    fn heads(&mut self, url: &str, sha: &str) -> Result<Vec<String>, Self::Error>;
-    /// Whether `verdict`, given at another commit, still counts at `sha` of the PR at `url`.
-    fn kept(&mut self, url: &str, sha: &str, verdict: &Verdict) -> Result<bool, Self::Error>;
-    /// Whether the base `verdict` was given on is in the base branch the PR at `url` has now. An approve given on
+    /// The earlier heads whose verdicts count at `sha` of `pr`, nearest first.
+    fn heads(&mut self, pr: &PullRequestRef, sha: &Sha) -> Result<Vec<Sha>, Self::Error>;
+    /// Whether `verdict`, given at another commit, still counts at `sha` of `pr`.
+    fn kept(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<bool, Self::Error>;
+    /// Whether the base `verdict` was given on is in the base branch `pr` has now. An approve given on
     /// another branch counts at no commit by its head alone.
-    fn on_base(&mut self, url: &str, verdict: &Verdict) -> Result<bool, Self::Error>;
+    fn on_base(&mut self, pr: &PullRequestRef, verdict: &Verdict) -> Result<bool, Self::Error>;
     /// Whether the base `after` was given on holds the one `before` was given on.
-    fn reads_on(&mut self, url: &str, before: &Verdict, after: &Verdict) -> Result<bool, Self::Error>;
+    fn reads_on(&mut self, pr: &PullRequestRef, before: &Verdict, after: &Verdict) -> Result<bool, Self::Error>;
     /// While `held`, reuses each answer already read whatever its age, so a store write asks GitHub nothing its read
     /// before the lock already answered.
     fn hold(&mut self, held: bool);
-    /// Names the PRs at `urls` as the ones asked about next, so that one query can answer for all.
-    fn expect(&mut self, urls: &[&str]);
+    /// Names `prs` as the ones asked about next, so that one query can answer for all.
+    fn expect(&mut self, prs: &[&PullRequestRef]);
+    /// Takes what an answer of GitHub asked for `age` ago tells of `pr`, so that it is not asked again.
+    fn told(&mut self, pr: &PullRequestRef, tips: &Tips, age: Duration);
 }
 
 impl Carries for Carry<'_> {
     type Error = CarryError;
 
-    fn heads(&mut self, url: &str, sha: &str) -> Result<Vec<String>, CarryError> {
-        Carry::heads(self, url, sha)
+    fn heads(&mut self, pr: &PullRequestRef, sha: &Sha) -> Result<Vec<Sha>, CarryError> {
+        Carry::heads(self, pr, sha)
     }
 
-    fn kept(&mut self, url: &str, sha: &str, verdict: &Verdict) -> Result<bool, CarryError> {
-        Carry::kept(self, url, sha, verdict)
+    fn kept(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<bool, CarryError> {
+        Carry::kept(self, pr, sha, verdict)
     }
 
-    fn on_base(&mut self, url: &str, verdict: &Verdict) -> Result<bool, CarryError> {
-        Carry::on_base(self, url, verdict)
+    fn on_base(&mut self, pr: &PullRequestRef, verdict: &Verdict) -> Result<bool, CarryError> {
+        Carry::on_base(self, pr, verdict)
     }
 
-    fn reads_on(&mut self, url: &str, before: &Verdict, after: &Verdict) -> Result<bool, CarryError> {
-        Carry::reads_on(self, url, before, after)
+    fn reads_on(&mut self, pr: &PullRequestRef, before: &Verdict, after: &Verdict) -> Result<bool, CarryError> {
+        Carry::reads_on(self, pr, before, after)
     }
 
     fn hold(&mut self, held: bool) {
         Carry::hold(self, held);
     }
 
-    fn expect(&mut self, urls: &[&str]) {
-        Carry::expect(self, urls);
+    fn expect(&mut self, prs: &[&PullRequestRef]) {
+        Carry::expect(self, prs);
+    }
+
+    fn told(&mut self, pr: &PullRequestRef, tips: &Tips, age: Duration) {
+        Carry::told(self, pr, tips, age);
     }
 }
 
@@ -830,20 +871,20 @@ pub struct NoCarry;
 impl Carries for NoCarry {
     type Error = Infallible;
 
-    fn heads(&mut self, _url: &str, _sha: &str) -> Result<Vec<String>, Infallible> {
+    fn heads(&mut self, _pr: &PullRequestRef, _sha: &Sha) -> Result<Vec<Sha>, Infallible> {
         Ok(Vec::new())
     }
 
-    fn kept(&mut self, _url: &str, _sha: &str, _verdict: &Verdict) -> Result<bool, Infallible> {
+    fn kept(&mut self, _pr: &PullRequestRef, _sha: &Sha, _verdict: &Verdict) -> Result<bool, Infallible> {
         Ok(false)
     }
 
     /// It knows no base, so a verdict counts at its own commit whatever it was given on.
-    fn on_base(&mut self, _url: &str, _verdict: &Verdict) -> Result<bool, Infallible> {
+    fn on_base(&mut self, _pr: &PullRequestRef, _verdict: &Verdict) -> Result<bool, Infallible> {
         Ok(true)
     }
 
-    fn reads_on(&mut self, _url: &str, _before: &Verdict, _after: &Verdict) -> Result<bool, Infallible> {
+    fn reads_on(&mut self, _pr: &PullRequestRef, _before: &Verdict, _after: &Verdict) -> Result<bool, Infallible> {
         Ok(true)
     }
 
@@ -851,34 +892,41 @@ impl Carries for NoCarry {
     fn hold(&mut self, _held: bool) {}
 
     /// It asks GitHub nothing.
-    fn expect(&mut self, _urls: &[&str]) {}
+    fn expect(&mut self, _prs: &[&PullRequestRef]) {}
+
+    /// It compares nothing.
+    fn told(&mut self, _pr: &PullRequestRef, _tips: &Tips, _age: Duration) {}
 }
 
 impl<C: Carries + ?Sized> Carries for Box<C> {
     type Error = C::Error;
 
-    fn heads(&mut self, url: &str, sha: &str) -> Result<Vec<String>, C::Error> {
-        (**self).heads(url, sha)
+    fn heads(&mut self, pr: &PullRequestRef, sha: &Sha) -> Result<Vec<Sha>, C::Error> {
+        (**self).heads(pr, sha)
     }
 
-    fn kept(&mut self, url: &str, sha: &str, verdict: &Verdict) -> Result<bool, C::Error> {
-        (**self).kept(url, sha, verdict)
+    fn kept(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<bool, C::Error> {
+        (**self).kept(pr, sha, verdict)
     }
 
-    fn on_base(&mut self, url: &str, verdict: &Verdict) -> Result<bool, C::Error> {
-        (**self).on_base(url, verdict)
+    fn on_base(&mut self, pr: &PullRequestRef, verdict: &Verdict) -> Result<bool, C::Error> {
+        (**self).on_base(pr, verdict)
     }
 
-    fn reads_on(&mut self, url: &str, before: &Verdict, after: &Verdict) -> Result<bool, C::Error> {
-        (**self).reads_on(url, before, after)
+    fn reads_on(&mut self, pr: &PullRequestRef, before: &Verdict, after: &Verdict) -> Result<bool, C::Error> {
+        (**self).reads_on(pr, before, after)
     }
 
     fn hold(&mut self, held: bool) {
         (**self).hold(held);
     }
 
-    fn expect(&mut self, urls: &[&str]) {
-        (**self).expect(urls);
+    fn expect(&mut self, prs: &[&PullRequestRef]) {
+        (**self).expect(prs);
+    }
+
+    fn told(&mut self, pr: &PullRequestRef, tips: &Tips, age: Duration) {
+        (**self).told(pr, tips, age);
     }
 }
 
@@ -886,21 +934,21 @@ impl<C: Carries + ?Sized> Carries for Box<C> {
 impl<C: Carries> Carries for Option<C> {
     type Error = C::Error;
 
-    fn heads(&mut self, url: &str, sha: &str) -> Result<Vec<String>, C::Error> {
-        self.as_mut().map_or(Ok(Vec::new()), |carry| carry.heads(url, sha))
+    fn heads(&mut self, pr: &PullRequestRef, sha: &Sha) -> Result<Vec<Sha>, C::Error> {
+        self.as_mut().map_or(Ok(Vec::new()), |carry| carry.heads(pr, sha))
     }
 
-    fn kept(&mut self, url: &str, sha: &str, verdict: &Verdict) -> Result<bool, C::Error> {
-        self.as_mut().map_or(Ok(false), |carry| carry.kept(url, sha, verdict))
+    fn kept(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<bool, C::Error> {
+        self.as_mut().map_or(Ok(false), |carry| carry.kept(pr, sha, verdict))
     }
 
-    fn on_base(&mut self, url: &str, verdict: &Verdict) -> Result<bool, C::Error> {
-        self.as_mut().map_or(Ok(true), |carry| carry.on_base(url, verdict))
+    fn on_base(&mut self, pr: &PullRequestRef, verdict: &Verdict) -> Result<bool, C::Error> {
+        self.as_mut().map_or(Ok(true), |carry| carry.on_base(pr, verdict))
     }
 
-    fn reads_on(&mut self, url: &str, before: &Verdict, after: &Verdict) -> Result<bool, C::Error> {
+    fn reads_on(&mut self, pr: &PullRequestRef, before: &Verdict, after: &Verdict) -> Result<bool, C::Error> {
         self.as_mut()
-            .map_or(Ok(true), |carry| carry.reads_on(url, before, after))
+            .map_or(Ok(true), |carry| carry.reads_on(pr, before, after))
     }
 
     fn hold(&mut self, held: bool) {
@@ -909,9 +957,15 @@ impl<C: Carries> Carries for Option<C> {
         }
     }
 
-    fn expect(&mut self, urls: &[&str]) {
+    fn expect(&mut self, prs: &[&PullRequestRef]) {
         if let Some(carry) = self {
-            carry.expect(urls);
+            carry.expect(prs);
+        }
+    }
+
+    fn told(&mut self, pr: &PullRequestRef, tips: &Tips, age: Duration) {
+        if let Some(carry) = self {
+            carry.told(pr, tips, age);
         }
     }
 }

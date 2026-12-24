@@ -3,10 +3,10 @@
 use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use co_core::{Repo, Sha};
+use co_core::{Repo, Sha, Whole as _};
 use jiff::Timestamp;
 
 use crate::awaited::Item;
@@ -184,7 +184,7 @@ impl KeptButtons {
     pub fn read_due(&self) -> Timestamp {
         let room = &self.pressing.room;
         let subjects: Vec<Subject> = room.read(|mailroom| {
-            let items = mailroom.awaited_items().map(Item::from);
+            let items = mailroom.items();
             items.filter_map(|item| Subject::of(room, mailroom, item)).collect()
         });
         self.kept()
@@ -279,6 +279,6 @@ impl KeptButtons {
     }
 
     fn kept(&self) -> MutexGuard<'_, BTreeMap<u32, Kept>> {
-        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
+        self.kept.lock().whole()
     }
 }

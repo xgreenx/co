@@ -63,9 +63,9 @@ export function creatures() {
 }
 
 /** @param {Drawn} flier @returns {Creature} */
-const creature = ({ name, kind = ANY, state, at, to }) => {
+const creature = ({ name, kind = ANY, state, at, to, swell }) => {
   const its = KNOWN.has(kind) ? kind : ANY
-  return { name, kind: its, state, at, to, size: KNOWN.get(its) ?? MEMBER }
+  return { name, kind: its, state, at, to, swell, size: KNOWN.get(its) ?? MEMBER }
 }
 
 /** The small ones round a large one. @param {Creature} large @param {number} seconds @returns {Creature[]} */

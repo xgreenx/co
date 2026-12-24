@@ -1,7 +1,7 @@
 //! co-fixtures' staffed task, or a task on a `tasks` branch, the build's config, and the company each member acts
 //! through; and git in a folder of the test's.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
@@ -10,15 +10,17 @@ use std::path::{Path, PathBuf};
 
 use co_core::company::OWNER_WORD;
 use co_core::{
-    At, Blocker, Body, Build, Clock, Config, Decision, MergeTable, PullRequestRef, Refusal, ReposAdded, TaskId, Verdict,
+    At, Blocker, Body, Build, Clock, CompanyRoles, Config, Decision, MANAGER, MergeTable, PullRequestRef, Refusal,
+    ReposAdded, TaskId, Verdict,
 };
 use co_fixtures::store::Clones;
-use co_fixtures::tasks::{REPO, TaskFolder, URL, verdict_of};
+use co_fixtures::tasks::{REPO, TaskFolder, URL, subject, verdict_of};
 use co_github::Carry;
 use co_messages::queue::HeldPr;
 use co_review::company::{Company, CompanyError};
 use co_review::holds::Holds;
 use co_review::plan::{HandFile, Rewrite};
+use co_store::log::LogRow as _;
 use co_store::raised::{Raised, RaisedId, Stands, TaskQuestions, TellsQuestions};
 use co_store::roster::{Change, FOLDER, Session};
 use co_store::store::{Store, StoreError, Writer, Writers};
@@ -62,7 +64,7 @@ enum Place {
     /// co-fixtures' plain folder.
     Folder(Box<TaskFolder>),
     /// A main checkout whose `.tasks` is the `tasks` branch.
-    Branch { store: Store, clones: Clones },
+    Branch { store: Box<Store>, clones: Clones },
 }
 
 /// The holds a test sets, each told for its own pull request; none, and nobody tells them.
@@ -146,6 +148,8 @@ pub(crate) struct Desk {
     later: Option<Store>,
     /// The task's id.
     pub(crate) task: String,
+    /// The same id once a test asked for it by [`Desk::id`]; a desk without a task has none.
+    id: OnceCell<TaskId>,
 }
 
 /// A fake GitHub token, built here so no credential-shaped literal sits in the source.
@@ -175,7 +179,13 @@ impl Desk {
     pub(crate) fn committed() -> Outcome<Desk> {
         let clones = Clones::open();
         let store = clones.store(&clones.clone("main"), Writers::Any);
-        let mut desk = Desk::at(Place::Branch { store, clones }, String::new())?;
+        let mut desk = Desk::at(
+            Place::Branch {
+                store: Box::new(store),
+                clones,
+            },
+            String::new(),
+        )?;
         desk.task = desk.open_task("Gate dry run")?;
         Ok(desk)
     }
@@ -192,7 +202,13 @@ impl Desk {
             questions: AskedOf(RefCell::new(Some(Vec::new()))),
             later: None,
             task,
+            id: OnceCell::new(),
         })
+    }
+
+    /// The task's id, as the company's functions take it.
+    pub(crate) fn id(&self) -> &TaskId {
+        self.id.get_or_init(|| self.task.parse().expect("a task's id"))
     }
 
     /// The same desk an hour later, at [`LATER`]: what it writes and reads from now on.
@@ -260,6 +276,12 @@ impl Desk {
     pub(crate) fn on_own_checks(mut self, tasks: Vec<&str>) -> Outcome<Desk> {
         self.config.approvals.merge = merges(BTreeMap::from([(REPO, tasks)]), vec![Tested::build()])?;
         Ok(self)
+    }
+
+    /// The same desk in a company without a team lead.
+    pub(crate) fn without_a_lead(mut self) -> Desk {
+        self.config.roles = CompanyRoles::of([MANAGER, "developer", "security-auditor"].map(|role| (role, false)));
+        self
     }
 
     /// The same desk where no change asks for a test run.
@@ -370,7 +392,7 @@ impl Desk {
     /// A rewrite of this task's `file` to `text`, built from `base`.
     pub(crate) fn rewrite<'a>(&'a self, file: HandFile, text: &'a str, base: Option<&'a str>) -> Rewrite<'a> {
         Rewrite {
-            task_id: &self.task,
+            task_id: self.id(),
             file,
             text,
             base,
@@ -458,7 +480,7 @@ fn merges(own_checks: BTreeMap<&str, Vec<&str>>, tested: Vec<Tested>) -> Outcome
 /// An approve in `role` of the PR `url` at [`HEAD`], which needs one of each of `needs`.
 pub(crate) fn approve(url: &str, role: &str, needs: &[&str]) -> Verdict {
     Verdict {
-        subject: url.to_owned(),
+        subject: subject(url),
         required: needs.iter().map(|role| vec![(*role).to_owned()]).collect(),
         ..verdict_of(role, Decision::Approve)
     }
@@ -486,30 +508,13 @@ impl<T> Refused for Result<T, CompanyError> {
 
 /// git and files in a folder of the test's.
 pub(crate) trait Tree {
-    /// [`co_fixtures::github::Repo::git`]'s output, trimmed.
-    fn git(&self, args: &[&str]) -> Outcome<String>;
-
     /// Writes `name` with `text`.
     fn put(&self, name: &str, text: &str) -> Outcome;
-
-    /// Commits every file here with `message`; the new commit's sha.
-    fn commit(&self, message: &str) -> Outcome<String>;
 }
 
 impl Tree for Path {
-    fn git(&self, args: &[&str]) -> Outcome<String> {
-        use co_fixtures::github::Repo;
-        Ok(Repo::git(self, args)?.trim().to_owned())
-    }
-
     fn put(&self, name: &str, text: &str) -> Outcome {
         fs::write(self.join(name), text)?;
         Ok(())
-    }
-
-    fn commit(&self, message: &str) -> Outcome<String> {
-        self.git(&["add", "-A"])?;
-        self.git(&["commit", "-qm", message])?;
-        self.git(&["rev-parse", "HEAD"])
     }
 }

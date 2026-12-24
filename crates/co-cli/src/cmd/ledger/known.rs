@@ -3,16 +3,16 @@
 
 use std::fmt;
 
-use co_core::{Home, HookRoom, Repo};
-use co_ledger::notes::{LOG, Notes, Source, Standing};
+use co_core::{Home, HookRoom, Refusal, Repo};
+use co_ledger::notes::{Line, Notes, Source, Standing};
 use co_memory::{Backend, Passage, Search, SearchError, SearchFiles};
+use co_store::called::called;
+use co_store::log::LogRow as _;
 use co_store::roster::{Directory, Roster, Session};
-use co_store::store::Store;
+use co_store::store::ReadStore;
 
-use crate::cmd::ledger::LedgerError;
-
-/// The folder that keeps the notes' vectors, under a home.
-const VECTORS: &str = ".cache/co/notes";
+/// The folder that keeps the notes' vectors, in the home's cache.
+const VECTORS: &str = "co/notes";
 /// What a member does next where no note shares enough words with a question.
 const AGAIN: &str = "Ask it in other words, or see `co recall --topics`.";
 /// How a member sends back a note of the answer, once below them all.
@@ -27,7 +27,7 @@ const TOPICS: &str = "Members before you left notes: how things here behave, wha
 /// What the notes say to a question, in two parts: the decisions stand between them, so a reader who cuts the output after
 /// a few lines still holds the best of each.
 #[derive(Debug, Default)]
-pub struct Answered {
+pub(crate) struct Answered {
     /// The nearest note, with an empty line after it; empty where none answers.
     pub nearest: String,
     /// The other notes and how to send one back, or that none answers, after an empty line; empty where there is nothing
@@ -36,7 +36,7 @@ pub struct Answered {
 }
 
 /// The live notes, and the roles of the member who asks.
-pub struct Known<'k> {
+pub(crate) struct Known<'k> {
     notes: Notes,
     roles: Vec<String>,
     home: &'k Home,
@@ -44,8 +44,8 @@ pub struct Known<'k> {
 
 impl<'k> Known<'k> {
     /// The store's notes for the member of `session`. A line of the log that does not read is left out, logged.
-    pub fn of(store: &Store, session: &Session, home: &'k Home) -> Result<Known<'k>, LedgerError> {
-        let (notes, unread) = Notes::readable(&LOG.text(store)?);
+    pub(crate) fn of(store: &ReadStore, session: &Session, home: &'k Home) -> Result<Known<'k>, Refusal> {
+        let (notes, unread) = Notes::readable(&Line::log_text(store)?);
         for error in unread {
             tracing::warn!(%error, "a note did not read");
         }
@@ -63,12 +63,12 @@ impl<'k> Known<'k> {
     /// The `limit` notes nearest to `question` of those that may answer it, whoever asks, each with its roles, its
     /// places and its source; with `repo`, those of that repository alone. By words and by meaning; by words where the
     /// model is missing or does not run. One line where none answers, and nothing while no note is live.
-    pub fn answer(&self, question: &str, limit: usize, repo: Option<&Repo>) -> Answered {
+    pub(crate) fn answer(&self, question: &str, limit: usize, repo: Option<&Repo>) -> Answered {
         let about =
             |standing: &&Standing| repo.is_none_or(|repo| standing.note.places().any(|place| place == repo.as_str()));
         let mut seen = self.notes.answering(question);
         seen.retain(about);
-        let files = SearchFiles::of(self.home, &self.home.path().join(VECTORS));
+        let files = SearchFiles::of(self.home, &self.home.cache(VECTORS));
         let meant = (!seen.is_empty() && files.model.is_dir()).then(|| Self::meant(&seen, question, limit, &files));
         let near = match meant {
             Some(Ok(near)) => near,
@@ -130,7 +130,7 @@ impl<'k> Known<'k> {
 
     /// The topics the member may ask, as a session's start prints them, within one hook's output; empty when there are
     /// none.
-    pub fn topics(&self) -> String {
+    pub(crate) fn topics(&self) -> String {
         let roles: Vec<&str> = self.roles.iter().map(String::as_str).collect();
         let topics = self.notes.topics(&roles);
         if topics.is_empty() {
@@ -150,7 +150,8 @@ impl fmt::Display for Entry<'_> {
         let Entry(Standing { note, .. }) = self;
         write!(f, "{} ", note.id)?;
         if !note.form.roles.is_empty() {
-            write!(f, "({}) ", note.form.roles.join(", "))?;
+            let roles: Vec<String> = note.form.roles.iter().map(|role| called(role).to_string()).collect();
+            write!(f, "({}) ", roles.join(", "))?;
         }
         let places: Vec<&str> = note.places().collect();
         if !places.is_empty() {

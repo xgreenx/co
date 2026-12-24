@@ -12,16 +12,19 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Env, IfThere as _, OneLine as _, Realpath, System, pattern};
+use co_core::{Command, CommandRunner, Env, IfThere as _, MemberName, OneLine as _, Realpath, System, pattern};
+use co_store::roster::RosterError;
+use co_store::store::StoreError;
 use percent_encoding::percent_decode_str;
 use regex::Regex;
 use thiserror::Error;
+
+use super::personality::PersonalityError;
 
 /// A remote that answers no ref list within this counts as one that did not answer.
 const REMOTE: Duration = Duration::from_secs(60);
 /// A git in the folder that runs this long is hung.
 const LOCAL: Duration = Duration::from_secs(3600);
-static NAME: LazyLock<Regex> = pattern!(r"^[A-Za-z0-9][A-Za-z0-9._-]*$");
 /// What a build tool's cache starts its CACHEDIR.TAG with: cargo's downloads and targets, scarb's targets.
 const CACHE: &[u8] = b"Signature: 8a477f597d28d172789f06886806bc55";
 /// What git keeps in a repository's own folder besides `modules` and `worktrees`.
@@ -34,9 +37,6 @@ static PLAIN: LazyLock<Regex> = pattern!(
 /// Why a work folder stays.
 #[derive(Debug, Error)]
 pub enum WorkError {
-    /// A name that is not a session's: a path, or empty.
-    #[error("{0:?} is not a session name")]
-    Name(String),
     /// The folder is a symlink.
     #[error("{} is a link; remove it by hand", .0.display())]
     Link(PathBuf),
@@ -86,9 +86,18 @@ pub enum WorkError {
         /// Why.
         source: io::Error,
     },
-    /// The member still holds an open task, or the store that would say so cannot be read.
+    /// The member still holds an open task, or may hold one that cannot be read.
     #[error("{0}")]
     Held(String),
+    /// The store that would say what the member holds cannot be read.
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    /// The roster cannot be read.
+    #[error(transparent)]
+    Roster(#[from] RosterError),
+    /// The task's pin was not let go.
+    #[error(transparent)]
+    Pin(#[from] PersonalityError),
 }
 
 /// A git in exactly the repository at a folder: no variable and no parent folder names another.
@@ -431,12 +440,9 @@ pub struct Folder {
 }
 
 impl Folder {
-    /// The work folder of session `name` under `work`, or why the name or the folder is refused.
-    pub fn new(name: &str, work: &Path) -> Result<Folder, WorkError> {
-        if !NAME.is_match(name) {
-            return Err(WorkError::Name(name.to_owned()));
-        }
-        let path = work.join(name);
+    /// The work folder of member `name` under `work`, or why it is refused.
+    pub fn new(name: &MemberName, work: &Path) -> Result<Folder, WorkError> {
+        let path = work.join(name.as_str());
         if path.is_symlink() {
             return Err(WorkError::Link(path));
         }

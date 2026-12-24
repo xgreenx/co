@@ -6,7 +6,7 @@ use co_core::company::{OWNER, OWNER_LOGIN};
 use co_core::{Build, Decision, MergesWithoutOwner, PrLinked, PrState, PullRequestRef, Verdict};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::pr;
-use co_fixtures::tasks::{HEAD, URL, verdict_of};
+use co_fixtures::tasks::{HEAD, URL, commit_id, pull, verdict_of};
 use co_github::{Login, MergeMethod, MergeStatus, ReviewDecision, ReviewState, RollupState};
 use co_messages::button::fixed::Look;
 use co_messages::button::{Act, Buttons, Shown};
@@ -80,7 +80,7 @@ fn a_merge_says_who_approved_its_commit_and_what_is_open_on_it() -> Outcome {
     assert_eq!(fact(&shown, "Goes into"), Some("main"));
     assert_eq!(fact(&shown, "Files"), Some("1"));
     assert_eq!(fact(&shown, "Approved by"), None);
-    assert_eq!(shown.notes, ["No reviewer approved this commit."]);
+    assert_eq!(shown.notes, ["No approve counts at this commit."]);
 
     let needs = ["team-lead", "security-auditor"];
     desk.write_as("team-lead", approve(URL, "team-lead", &needs))?;
@@ -103,11 +103,11 @@ fn a_merge_says_who_approved_its_commit_and_what_is_open_on_it() -> Outcome {
 fn an_approve_counts_on_its_base_and_past_a_merge_of_main() -> Outcome {
     for (sha, on_base, by, notes) in [
         (OLD, true, Some("dry-team-lead"), &[][..]),
-        (HEAD, false, None, &["No reviewer approved this commit."]),
+        (HEAD, false, None, &["No approve counts at this commit."]),
     ] {
         let desk = Desk::open()?;
         let given = Verdict {
-            sha: Some(sha.to_owned()),
+            sha: Some(commit_id(sha)),
             ..approve(URL, "team-lead", &["team-lead"])
         };
         desk.write_as("team-lead", given)?;
@@ -199,7 +199,10 @@ fn an_owner_approves_no_pull_request_of_their_own() -> Outcome {
 fn neither_has_a_button_at_another_commit_or_once_it_is_closed() -> Outcome {
     let desk = Desk::open()?;
     for (github, says) in [
-        (with(|ci, _, _| ci.head = "b".repeat(40))?, "read what changed first"),
+        (
+            with(|ci, _, _| ci.head = commit_id(&"b".repeat(40)))?,
+            "read what changed first",
+        ),
         (with(|_, merge, _| merge.state = PrState::Closed)?, "is closed"),
     ] {
         for act in [merge(MergeMethod::Squash, true)?, approval()?] {
@@ -364,7 +367,7 @@ fn a_merge_says_what_it_needs_the_owner_for() -> Outcome {
     let part = pr!(10);
     let another = desk.open_task("Another")?;
     let linked = PrLinked {
-        url: part.to_owned(),
+        url: pull(part),
         author: String::new(),
     };
     desk.write_to(&another, "manager", linked)?;
@@ -408,5 +411,39 @@ fn a_merge_that_joins_a_held_request_is_on_hold() -> Outcome {
 
     desk.holds.0.replace(Some(Vec::new()));
     desk.ready(&joint, &act)?;
+    Ok(())
+}
+
+/// The owner reads the names of those whose approve the merge counts. Breaks, each in turn: name the author, whose own
+/// approve stands for no review here; leave the author out where the table lets it stand; or name a member whose role
+/// asks for changes since.
+#[test]
+fn a_merge_names_those_whose_approve_counts() -> Outcome {
+    let act = merge(MergeMethod::Squash, false)?;
+    let by = |desk: &Desk| -> Outcome<Option<String>> {
+        let shown = desk.ready(&github(), &act)?;
+        Ok(fact(&shown, "Approved by").map(str::to_owned))
+    };
+    let approves = |desk: &Desk, key: &str, role: &str| desk.write_as(key, approve(URL, role, &["developer"]));
+
+    let desk = Desk::open()?;
+    approves(&desk, "developer", "developer")?;
+    assert_eq!(by(&desk)?, None);
+    approves(&desk, "peer", "developer")?;
+    assert_eq!(by(&desk)?.as_deref(), Some("dry-peer"));
+    desk.write_as(
+        "other",
+        Verdict {
+            decision: Decision::Changes,
+            ..approve(URL, "developer", &["developer"])
+        },
+    )?;
+    assert_eq!(by(&desk)?, None);
+    let notes = desk.ready(&github(), &act)?.notes;
+    assert_eq!(notes[0], "No approve counts at this commit.");
+
+    let own = Desk::open()?.on_own_checks(vec![&desk.task])?;
+    approves(&own, "developer", "developer")?;
+    assert_eq!(by(&own)?.as_deref(), Some("dry-developer"));
     Ok(())
 }

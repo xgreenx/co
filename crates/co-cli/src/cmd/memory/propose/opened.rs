@@ -7,7 +7,7 @@ use co_core::{NoteId, Refusal};
 use co_ledger::notes::{Needed, Notes, Place, Shown, Source, Standing, Without};
 use co_messages::envelope::ShowRoute;
 use co_reader::{Opened, Screen};
-use co_store::store::Store;
+use co_store::store::ReadStore;
 
 use super::have::Have;
 use super::witness::Around;
@@ -31,7 +31,7 @@ struct Opening<'p> {
 
 impl Evidence {
     /// What the reader is shown beside note `id` of `store`.
-    pub(crate) fn of(company: &Company<'_>, store: &Store, id: NoteId) -> Result<Evidence, Refusal> {
+    pub(crate) fn of(company: &Company<'_>, store: &ReadStore, id: NoteId) -> Result<Evidence, Refusal> {
         let notes = Notes::of(store)?;
         let transcripts = Transcripts::of(company, store)?;
         let closed = company.build().closed_tasks()?;

@@ -6,7 +6,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use co_fixtures::github::Repo as _;
 use co_fixtures::store::command;
+use co_fixtures::tasks::commit_id;
 use co_fixtures::{Prepared, Suite};
 use co_review::change::{ChangeError, Checkout, SinceError, SinceRead};
 
@@ -41,7 +43,7 @@ impl Clone {
         let suite = Suite::open()?;
         let path = suite.root().join("clone");
         prepared.copy(&path)?;
-        let commits = path.git(&["log", "--reverse", "--format=%H"])?;
+        let commits = path.run(&["log", "--reverse", "--format=%H"]);
         let (base, head) = commits.trim().split_once('\n').ok_or("two commits")?;
         Ok(Clone {
             suite,
@@ -52,14 +54,14 @@ impl Clone {
 
     /// Commits the base and the head, the objects named by `format`'s hash.
     fn fill(path: &Path, format: &str) -> Outcome {
-        path.git(&["init", "-q", "-b", "main", &format!("--object-format={format}")])?;
+        path.run(&["init", "-q", "-b", "main", &format!("--object-format={format}")]);
         path.put("a.txt", "one\n")?;
         path.put("c.txt", "gone\n")?;
-        path.commit("the base")?;
+        path.commit_all("the base");
         path.put("a.txt", "two\n")?;
         path.put("b.txt", "new\n")?;
         fs::remove_file(path.join("c.txt"))?;
-        path.commit("the head")?;
+        path.commit_all("the head");
         Ok(())
     }
 
@@ -80,8 +82,8 @@ fn no_attribute_of_the_clone_hides_a_file_s_text() -> Outcome {
     let path = c.path();
     path.put(".gitattributes", "*.txt -diff\n")?;
     path.put("a.txt", "three\n")?;
-    let head = path.commit("hide the text")?;
-    path.git(&["config", "diff.external", "true"])?;
+    let head = path.commit_all("hide the text");
+    path.run(&["config", "diff.external", "true"]);
     let diff = String::from_utf8(c.checkout().tree_diff(&c.base, &head)?)?;
     assert!(!diff.contains("Binary files"), "{diff}");
     assert!(diff.contains("diff --git a/a.txt b/a.txt"), "{diff}");
@@ -101,10 +103,10 @@ fn no_setting_of_the_caller_changes_the_bytes() -> Outcome {
     let c = Clone::new()?;
     let path = c.path();
     path.put("f.txt", "alpha\n1\n2\n3\n4\nfive\n")?;
-    let base = path.commit("a hunk under a header")?;
+    let base = path.commit_all("a hunk under a header");
     path.put("f.txt", "alpha\n1\n2\n3\n4\n5\n")?;
     path.put("\u{e9}.txt", "accent\n")?;
-    let head = path.commit("a name git quotes")?;
+    let head = path.commit_all("a name git quotes");
     let plain = c.checkout().tree_diff(&base, &head)?;
     let text = String::from_utf8_lossy(&plain);
     assert!(text.contains(r#""b/\303\251.txt""#), "{text}");
@@ -176,13 +178,13 @@ fn no_setting_of_the_clone_changes_the_bytes() -> Outcome {
     let lines: String = (1..=20).map(|n| format!("line {n}\n")).collect();
     path.put("long.txt", &lines)?;
     path.put("\u{e9}.txt", "accent\n")?;
-    let from = path.commit("a long file and a name git quotes")?;
+    let from = path.commit_all("a long file and a name git quotes");
     path.put(".gitattributes", "*.txt diff=named\n")?;
     path.put("long.txt", &lines.replace("line 15\n", "changed\n"))?;
     path.put("\u{e9}.txt", "accent again\n")?;
-    let to = path.commit("change both")?;
-    path.git(&["config", "core.quotePath", "false"])?;
-    path.git(&["config", "diff.named.xfuncname", "^(line 1)$"])?;
+    let to = path.commit_all("change both");
+    path.run(&["config", "core.quotePath", "false"]);
+    path.run(&["config", "diff.named.xfuncname", "^(line 1)$"]);
     let diff = String::from_utf8(c.checkout().tree_diff(&from, &to)?)?;
     assert!(diff.contains(r#""b/\303\251.txt""#), "{diff}");
     assert!(diff.contains("@@ -12,7 +12,7 @@ line 11\n"), "{diff}");
@@ -195,15 +197,15 @@ fn no_setting_of_the_clone_changes_the_bytes() -> Outcome {
 fn a_merge_of_the_base_into_the_pr_s_files_stays_in_the_diff() -> Outcome {
     let c = Clone::new()?;
     let path = c.path();
-    path.git(&["checkout", "-q", "-b", "side", &c.base])?;
+    path.run(&["checkout", "-q", "-b", "side", &c.base]);
     path.put("a.txt", "one\nfrom main\n")?;
-    path.git(&["commit", "-qam", "main changes a PR file"])?;
-    path.git(&["checkout", "-q", "main"])?;
+    path.run(&["commit", "-qam", "main changes a PR file"]);
+    path.run(&["checkout", "-q", "main"]);
     // The merge conflicts on a.txt; the commit below resolves it.
     command(&path).args(["merge", "-q", "--no-edit", "side"]).output()?;
     path.put("a.txt", "two\nfrom main\n")?;
-    path.git(&["commit", "-qam", "merge main, both lines kept"])?;
-    let merged = path.git(&["rev-parse", "HEAD"])?;
+    path.run(&["commit", "-qam", "merge main, both lines kept"]);
+    let merged = path.run(&["rev-parse", "HEAD"]);
     let diff = String::from_utf8(c.checkout().tree_diff(&c.head, &merged)?)?;
     assert!(diff.contains("+from main"), "{diff}");
     Ok(())
@@ -256,12 +258,12 @@ fn a_commit_resolves_in_full_or_is_refused() -> Outcome {
 fn the_merge_base_is_where_the_head_left_the_base() -> Outcome {
     let c = Clone::new()?;
     let path = c.path();
-    path.git(&["checkout", "-q", "-b", "trunk", &c.base])?;
+    path.run(&["checkout", "-q", "-b", "trunk", &c.base]);
     path.put("d.txt", "on the base branch\n")?;
-    let tip = path.commit("the base moves on")?;
+    let tip = path.commit_all("the base moves on");
     assert_eq!(c.checkout().merge_base(&tip, &c.head)?, c.base);
-    path.git(&["checkout", "-q", "--orphan", "alone"])?;
-    let alone = path.commit("no shared history")?;
+    path.run(&["checkout", "-q", "--orphan", "alone"]);
+    let alone = path.commit_all("no shared history");
     let refused = c.checkout().merge_base(&alone, &c.head);
     assert!(matches!(refused, Err(ChangeError::NoMergeBase { .. })), "{refused:?}");
     Ok(())
@@ -282,7 +284,7 @@ impl Clone {
     fn later(&self) -> Outcome<String> {
         let path = self.path();
         path.put("a.txt", "two\nthree\n")?;
-        path.commit("one more line")
+        Ok(path.commit_all("one more line"))
     }
 }
 
@@ -294,15 +296,15 @@ fn a_since_read_measures_its_step_and_the_whole_patch_from_where_the_head_left_t
     let c = Clone::new()?;
     let later = c.later()?;
     let path = c.path();
-    path.git(&["checkout", "-q", "-b", "trunk", &c.base])?;
+    path.run(&["checkout", "-q", "-b", "trunk", &c.base]);
     path.put("d.txt", &"on the base branch\n".repeat(50))?;
-    let tip = path.commit("the base moves on")?;
+    let tip = path.commit_all("the base moves on");
     let read = SinceRead {
-        role: "developer",
-        since: &c.head,
-        head: &later,
-        base_sha: &tip,
-        read_on: Some(&c.base),
+        role: &"developer".into(),
+        since: &commit_id(&c.head),
+        head: &commit_id(&later),
+        base_sha: &commit_id(&tip),
+        read_on: Some(&commit_id(&c.base)),
     };
     let measured = c.checkout().measure(&read)?;
     assert_eq!(measured.step.diff, c.checkout().tree_diff(&c.head, &later)?);
@@ -316,10 +318,10 @@ impl Clone {
     /// Commits `text` as `name` on the base's branch, and the base's tip after it.
     fn trunk(&self, name: &str, text: &str) -> Outcome<String> {
         let path = self.path();
-        path.git(&["checkout", "-q", "-B", "trunk", &self.base])?;
+        path.run(&["checkout", "-q", "-B", "trunk", &self.base]);
         path.put(name, text)?;
-        let tip = path.commit("the base moves on")?;
-        path.git(&["checkout", "-q", "main"])?;
+        let tip = path.commit_all("the base moves on");
+        path.run(&["checkout", "-q", "main"]);
         Ok(tip)
     }
 
@@ -331,17 +333,17 @@ impl Clone {
             .args(["merge", "-q", "--no-ff", "--no-commit", other])
             .output()?;
         path.put(name, text)?;
-        path.commit("merge the base")
+        Ok(path.commit_all("merge the base"))
     }
 
     /// The step to `head` as a reviewer of the PR's first head reads it, the base's tip at `tip`.
     fn step(&self, head: &str, tip: &str) -> Outcome<(Option<String>, String, String)> {
         let read = SinceRead {
-            role: "developer",
-            since: &self.head,
-            head,
-            base_sha: tip,
-            read_on: Some(&self.base),
+            role: &"developer".into(),
+            since: &commit_id(&self.head),
+            head: &commit_id(head),
+            base_sha: &commit_id(tip),
+            read_on: Some(&commit_id(&self.base)),
         };
         let step = self.checkout().measure(&read)?.step;
         Ok((step.merged, step.files, String::from_utf8(step.diff)?))
@@ -424,25 +426,25 @@ fn a_merge_git_cannot_make_leaves_the_step_whole() -> Outcome {
     let c = Clone::new()?;
     let path = c.path();
     let lines = |first: &str, last: &str| format!("{first}\n{}{last}\n", "between\n".repeat(20));
-    path.git(&["checkout", "-q", "--detach", &c.base])?;
+    path.run(&["checkout", "-q", "--detach", &c.base]);
     path.put("e.txt", &lines("one", "one"))?;
-    let fork = path.commit("the fork")?;
+    let fork = path.commit_all("the fork");
     path.put("e.txt", &lines("one", "the base"))?;
-    let tip = path.commit("the base moves on")?;
-    path.git(&["checkout", "-q", "--detach", &fork])?;
+    let tip = path.commit_all("the base moves on");
+    path.run(&["checkout", "-q", "--detach", &fork]);
     path.put("e.txt", &lines("the PR", "one"))?;
-    let read = path.commit("the PR")?;
-    path.git(&["merge", "-q", "--no-edit", &tip])?;
-    let head = path.git(&["rev-parse", "HEAD"])?.trim().to_owned();
+    let read = path.commit_all("the PR");
+    path.run(&["merge", "-q", "--no-edit", &tip]);
+    let head = path.run(&["rev-parse", "HEAD"]);
     let since = SinceRead {
-        role: "developer",
-        since: &read,
-        head: &head,
-        base_sha: &tip,
-        read_on: Some(&c.base),
+        role: &"developer".into(),
+        since: &commit_id(&read),
+        head: &commit_id(&head),
+        base_sha: &commit_id(&tip),
+        read_on: Some(&commit_id(&c.base)),
     };
-    assert_eq!(c.checkout().measure(&since)?.step.merged, Some(tip.clone()));
-    let blob = path.git(&["rev-parse", &format!("{fork}:e.txt")])?;
+    assert_eq!(c.checkout().measure(&since)?.step.merged, Some(tip));
+    let blob = path.run(&["rev-parse", &format!("{fork}:e.txt")]);
     let (folder, file) = blob.trim().split_at(2);
     fs::remove_file(path.join(".git/objects").join(folder).join(file))?;
     let step = c.checkout().measure(&since)?.step;
@@ -456,11 +458,11 @@ fn a_since_read_of_a_commit_the_clone_lacks_names_the_fetch() -> Outcome {
     let c = Clone::new()?;
     let missing = "f".repeat(40);
     let read = SinceRead {
-        role: "developer",
-        since: &missing,
-        head: &c.head,
-        base_sha: &c.base,
-        read_on: Some(&c.base),
+        role: &"developer".into(),
+        since: &commit_id(&missing),
+        head: &commit_id(&c.head),
+        base_sha: &commit_id(&c.base),
+        read_on: Some(&commit_id(&c.base)),
     };
     let said = c
         .checkout()
@@ -484,15 +486,15 @@ fn a_since_read_of_a_commit_the_clone_lacks_names_the_fetch() -> Outcome {
 fn a_since_read_from_a_head_the_pr_left_is_refused() -> Outcome {
     let c = Clone::new()?;
     let path = c.path();
-    path.git(&["checkout", "-q", "-b", "pushed-over", &c.base])?;
+    path.run(&["checkout", "-q", "-b", "pushed-over", &c.base]);
     path.put("e.txt", "a head the PR left\n")?;
-    let left = path.commit("rewritten away")?;
+    let left = path.commit_all("rewritten away");
     let read = SinceRead {
-        role: "security-auditor",
-        since: &left,
-        head: &c.head,
-        base_sha: &c.base,
-        read_on: Some(&c.base),
+        role: &"security-auditor".into(),
+        since: &commit_id(&left),
+        head: &commit_id(&c.head),
+        base_sha: &commit_id(&c.base),
+        read_on: Some(&commit_id(&c.base)),
     };
     let refused = c.checkout().measure(&read);
     assert!(matches!(refused, Err(SinceError::Unrelated { .. })), "{refused:?}");
@@ -513,18 +515,19 @@ fn a_read_since_a_verdict_on_another_base_is_refused() -> Outcome {
     let c = Clone::new()?;
     let tip = c.trunk("d.txt", "on the base\n")?;
     let head = c.later()?;
+    let (base, first) = (commit_id(&c.base), commit_id(&c.head));
     let since = |read_on| {
         let read = SinceRead {
-            role: "developer",
-            since: &c.head,
-            head: &head,
-            base_sha: &tip,
+            role: &"developer".into(),
+            since: &first,
+            head: &commit_id(&head),
+            base_sha: &commit_id(&tip),
             read_on,
         };
         c.checkout().measure(&read)
     };
-    assert!(since(Some(&c.base)).is_ok());
-    assert!(matches!(since(Some(&c.head)), Err(SinceError::OtherBase { .. })));
+    assert!(since(Some(&base)).is_ok());
+    assert!(matches!(since(Some(&first)), Err(SinceError::OtherBase { .. })));
     assert!(matches!(since(None), Err(SinceError::OtherBase { .. })));
     Ok(())
 }

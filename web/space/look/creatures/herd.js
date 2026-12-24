@@ -47,6 +47,7 @@ import { BODY, HALO, HALO_LIGHT, SIGN, SIGN_LIGHT, SKIN, SPARK, SPARK_LIGHT } fr
  * @property {{ x: number, y: number, z: number }} to the way it looks
  * @property {keyof typeof STATES} state
  * @property {number} size half the length of a creature of size 1
+ * @property {number} [swell] how many times that it is drawn, however far it is
  */
 /**
  * @typedef {object} Shape
@@ -282,7 +283,7 @@ export function herd(kinds, most) {
 
         at.set(one.at.x, one.at.y, one.at.z)
         const real = one.size * kind.size
-        const half = kind.sign ? real * Math.max(1, Math.min(MOST_GROWN, LEAST / sizes[k].px)) : real
+        const half = (one.swell ?? 1) * (kind.sign ? real * Math.max(1, Math.min(MOST_GROWN, LEAST / sizes[k].px)) : real)
         const drift = (kind.stir ?? 1) * (1 - pose.haste) * (1 - 0.8 * pose.fold)
         const t = ((kind.stir ?? 1) * pose.beat) / (Math.PI * 2 * kind.tempo)
         at.x += Math.sin(t * 0.47) * 0.05 * half * drift

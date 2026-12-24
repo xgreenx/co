@@ -12,7 +12,8 @@ use std::{fs, thread};
 
 use co_core::daemon::{Caller, Handler, Reply, Route};
 use co_core::details::{Details, Draft};
-use co_core::{At, Clock, LONGEST_TEXT, Limit, Never, PullRequestRef, Refusal, RunRef, StaffLimits, TaskId};
+use co_core::{At, Build, Clock, LONGEST_TEXT, Limit, Never, PullRequestRef, Refusal, RunRef, StaffLimits, TaskId};
+use co_fixtures::clock::Hands;
 use co_fixtures::member_name;
 use co_github::MergeMethod;
 use co_messages::answer::{Answer, Asking, Identify, Served};
@@ -21,20 +22,21 @@ use co_messages::awaited::{
     OwnersBlocker,
 };
 use co_messages::button::Act;
+use co_messages::doubles::{NoSecret, Unasked};
 use co_messages::envelope::{Kind, MergeAsk, MessageId, Outgoing, ReadRoute, SendRoute, SentTo};
 use co_messages::members::{Reach, Staff};
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Awaited, Ending, Record, RunNow, Sent, Until, Wake};
+use co_messages::messages::record::{Awaited, Ending, Record, RunNow, Until, Wake};
 use co_messages::messages::room::Room;
 use co_messages::msg::awaited::{Blockers, Following};
 use co_messages::msg::delivered::Deliveries;
 use co_messages::msg::reads::Reading;
-use co_messages::msg::wait::{Heard, Hearing};
 use co_messages::queue::{
     Gate, GateRoute, Gating, HeldPr, HoldPr, HoldRoute, HoldsRoute, Item, Listed, OpenRoute, Owing, Resolve,
     ResolveRoute, Resolved, ReviewAsk, SelfMerge, SelfMergeRoute, SelfMergeSwitch, SelfMergeSwitchRoute, UnholdRoute,
 };
 use co_messages::send::{Secrets, Sending, Settlements};
+use co_store::called::called;
 use co_store::roster::Directory;
 use co_store::store::CURRENT;
 use jiff::{SignedDuration, Timestamp};
@@ -91,7 +93,7 @@ fn directory() -> Directory {
     }
 }
 
-struct Fixed(Reach);
+pub(crate) struct Fixed(pub(crate) Reach);
 
 impl Staff for Fixed {
     fn reach(&self) -> Result<Reach, Refusal> {
@@ -99,17 +101,8 @@ impl Staff for Fixed {
     }
 }
 
-/// No test here parks a wait, so no send asks what keeps one.
-struct Unasked;
-
-impl Hearing for Unasked {
-    fn look(&self) -> Box<dyn Heard + '_> {
-        panic!("a send asked for a look with no wait parked")
-    }
-}
-
 /// No member owes an answer on what it learned.
-struct OwesNone;
+pub(crate) struct OwesNone;
 
 impl Owing for OwesNone {
     fn learned(&self, _: &str) -> Result<Vec<TaskId>, Refusal> {
@@ -127,15 +120,6 @@ impl Identify for As {
             member: self.0.parse().expect("a session"),
             session: self.0.parse().expect("a session"),
         })
-    }
-}
-
-/// No text holds a credential.
-struct Clean;
-
-impl Secrets for Clean {
-    fn secret(&self, _: &str) -> Option<String> {
-        None
     }
 }
 
@@ -170,15 +154,6 @@ impl Settlements for Prs {
     fn run(&self, run: &RunRef) -> Result<RunNow, Refusal> {
         let runs = self.runs.lock().expect("the runs");
         runs.get(&run.id).cloned().ok_or_else(|| Refusal::new("gh: HTTP 404"))
-    }
-}
-
-/// A clock the test moves.
-struct Hands(Mutex<Timestamp>);
-
-impl Clock for Hands {
-    fn now(&self) -> Timestamp {
-        *self.0.lock().expect("the clock")
     }
 }
 
@@ -300,7 +275,7 @@ fn a_manager_s_item_stands_on_the_list_every_member_reads_until_a_manager_takes_
 fn only_a_manager_adds_an_item_or_takes_one_off() {
     let desk = Desk::new();
     assert_eq!(desk.add(BOSS, "Pick a name.", None), Ok(1));
-    let refused = "the owner's list is a manager's to change";
+    let refused = &*format!("the owner's list is a {}'s to change", called("manager"));
     for who in [ME, LEAD] {
         assert_eq!(desk.add(who, "Pay me.", None), Err(refused.to_owned()));
         let done = Desk::ask::<DoneRoute, _>(desk.sending.clone(), who, &1);
@@ -871,7 +846,7 @@ impl Desk {
         let staff: Arc<dyn Staff> = Arc::new(Fixed(Reach {
             directory: Arc::new(directory()),
         }));
-        let clock = Arc::new(Hands(Mutex::new(start())));
+        let clock = Arc::new(Hands::at(start()));
         let deliveries = Deliveries::open(folder.path().join(Deliveries::FILE), folder.path().join("projects"));
         let runs: Arc<Mutex<BTreeMap<u64, RunNow>>> = Arc::default();
         Desk {
@@ -879,7 +854,7 @@ impl Desk {
             sending: Sending {
                 room: Arc::clone(&room),
                 staff: Arc::clone(&staff),
-                secrets: Arc::new(Clean),
+                secrets: Arc::new(NoSecret),
                 settlements: Arc::new(Prs {
                     runs: Arc::clone(&runs),
                     ..Prs::default()
@@ -887,6 +862,7 @@ impl Desk {
                 hearing: Arc::new(Unasked),
                 clock: clock.clone(),
                 limits: Arc::new(limits),
+                roles: Arc::new(Build::compiled().roles().expect("the roles")),
             },
             reading: Reading {
                 room: Arc::clone(&room),
@@ -945,12 +921,6 @@ impl Desk {
         Desk::ask::<SendRoute, _>(self.sending.clone(), from, &outgoing)
             .expect("a notice")
             .id
-    }
-
-    /// The message `id` as the log holds it.
-    pub(crate) fn logged(&self, id: MessageId) -> Sent {
-        let line = self.room.read(|mailroom| mailroom.line(id)).expect("it is logged");
-        line.message().expect("the log reads")
     }
 
     pub(crate) fn resolve(&self, who: &'static str, resolve: Resolve) -> Result<Resolved, String> {
@@ -1019,8 +989,7 @@ impl Desk {
     }
 
     pub(crate) fn wind(&self, by: SignedDuration) {
-        let mut now = self.clock.0.lock().expect("the clock");
-        *now = now.checked_add(by).expect("a later moment");
+        self.clock.pass(by);
     }
 }
 
@@ -1275,12 +1244,12 @@ fn an_acknowledgement_closes_its_ask_and_rides_and_a_plain_answer_prompts() {
     let acknowledged = desk.resolved(ME, noted(first, true));
     assert_eq!(desk.open(ME), [], "the acknowledgement closes the ask");
     assert!(desk.room.read(|mailroom| mailroom.answered(first)));
-    let acknowledgement = desk.logged(acknowledged.id);
+    let acknowledgement = desk.room.logged(acknowledged.id);
     assert_eq!(acknowledgement.wakes(), Wake::Ride);
     assert!(!acknowledgement.prompts() && acknowledgement.answer && acknowledgement.notice);
 
     let second = desk.send(LEAD, "me", "which base?");
-    let answer = desk.logged(desk.resolved(ME, noted(second, false)).id);
+    let answer = desk.room.logged(desk.resolved(ME, noted(second, false)).id);
     assert_eq!(answer.wakes(), Wake::Now);
     assert!(answer.prompts());
 }
@@ -1596,7 +1565,10 @@ fn no_member_resolves_another_member_s_ask() {
 fn a_manager_alone_lets_lines_merge_by_themselves_and_any_member_ends_it() {
     let desk = Desk::new();
     let stands = || Desk::ask::<SelfMergeRoute, _>(desk.sending.clone(), ME, &());
-    let refused = Err("a manager alone lets merge lines merge by themselves".to_owned());
+    let refused = Err(format!(
+        "a {} alone lets merge lines merge by themselves",
+        called("manager")
+    ));
     assert_eq!(desk.self_merge(ME, SelfMergeSwitch::On), refused);
     assert_eq!(stands(), Ok(SelfMerge::Off));
 
@@ -1630,7 +1602,7 @@ fn only_a_manager_switches_the_gate_and_a_switch_that_changes_nothing_is_refused
     let desk = Desk::new();
     assert_eq!(
         desk.gate(ME, Gate::On),
-        Err("the ask gate is a manager's to switch".to_owned())
+        Err(format!("the ask gate is a {}'s to switch", called("manager")))
     );
     let on = desk.gate(BOSS, Gate::On).expect("the manager's gate");
     assert_eq!(on.at, desk.at());
@@ -1645,7 +1617,7 @@ fn only_a_manager_switches_the_gate_and_a_switch_that_changes_nothing_is_refused
     let ask = desk.send(LEAD, "me", "which base?");
     assert_eq!(
         desk.gate(ME, Gate::Off),
-        Err("the ask gate is a manager's to switch".to_owned())
+        Err(format!("the ask gate is a {}'s to switch", called("manager")))
     );
 
     assert_eq!(desk.gate(BOSS, Gate::Off).map(|off| off.told), Ok(Vec::new()));
@@ -1758,7 +1730,7 @@ fn an_answer_to_its_reader_s_own_message_wakes_the_reader_and_closes_once_read()
         "{unread:?}"
     );
     assert_eq!(desk.open(ME), [], "read, it holds neither the turn nor a step");
-    let logged = desk.logged(thanks);
+    let logged = desk.room.logged(thanks);
     assert_eq!((logged.follows, logged.closes()), (Some(answer.id), true));
 
     let order = desk.send(LEAD, "me", "take row 2");
@@ -1781,7 +1753,7 @@ fn an_answer_that_asks_one_back_stays_open_for_its_reader() {
     let first = desk.resolved(LEAD, back(ask)).id;
     assert_eq!(desk.open(LEAD), [], "it answers the ask");
     assert_eq!(desk.open(ME), [lead_s(first, desk.at())]);
-    let logged = desk.logged(first);
+    let logged = desk.room.logged(first);
     assert!(logged.answer && logged.asks_back && logged.summons());
     let done = desk.resolved(ME, to_lead(first, false)).id;
     assert_eq!(desk.open(ME), [], "its answer closes it");

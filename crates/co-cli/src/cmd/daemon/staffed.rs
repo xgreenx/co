@@ -5,17 +5,18 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use co_core::{Home, MANAGER, Plan, SessionRecords};
+use co_core::{Home, MANAGER, SessionRecords};
 use co_messages::members::KeptStaff;
 use co_session::transcript::Transcript;
-use co_store::store::Store;
+use co_store::Plan;
+use co_store::store::ReadStore;
 use co_watch::ring::RingState;
 use co_watch::safeguards::{Row, Staffed};
 
 /// The company's members over its store, Claude Code's session records and transcripts, and the ringer's state.
 pub struct StoreStaffed {
     staff: Arc<KeptStaff>,
-    store: Arc<Store>,
+    store: Arc<ReadStore>,
     records: SessionRecords,
     /// Claude Code's projects folder, which holds every session's transcript.
     projects: PathBuf,
@@ -25,7 +26,7 @@ pub struct StoreStaffed {
 
 impl StoreStaffed {
     /// The members of the company `staff` keeps over `store`, for the user whose home is `home`.
-    pub fn of(home: &Home, staff: Arc<KeptStaff>, store: Arc<Store>) -> StoreStaffed {
+    pub fn of(home: &Home, staff: Arc<KeptStaff>, store: Arc<ReadStore>) -> StoreStaffed {
         StoreStaffed {
             staff,
             store,
@@ -37,7 +38,7 @@ impl StoreStaffed {
 }
 
 impl Staffed for StoreStaffed {
-    /// None, with a warning, while the store or the ringer's state does not read.
+    /// None, with a warning, while the store, the ringer's state or the session records do not read.
     fn transcripts(&self) -> Vec<(String, Transcript)> {
         let members = match self.staff.members() {
             Ok(members) => members,
@@ -53,7 +54,13 @@ impl Staffed for StoreStaffed {
                 return Vec::new();
             }
         };
-        let records = self.records.all();
+        let records = match self.records.all() {
+            Ok(records) => records,
+            Err(error) => {
+                tracing::warn!(%error, "co daemon: safeguard stops are not read");
+                return Vec::new();
+            }
+        };
         let directory = &members.directory;
         let counted: BTreeSet<&String> = directory
             .staff

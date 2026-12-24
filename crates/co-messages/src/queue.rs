@@ -7,10 +7,15 @@ use std::path::PathBuf;
 
 use co_core::daemon::Route;
 use co_core::{At, MemberName, PullRequestRef, Refusal, TaskId};
+use co_store::called::called;
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
+use jiff::{Timestamp, ToSpan as _};
 use serde::{Deserialize, Serialize};
 
 use crate::envelope::{MessageId, SentTo};
 use crate::messages::record::{MergeLine, PrHold, Until, Wake};
+use crate::messages::self_merges::StartedMerge;
 
 /// One open item in a member's queue.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -222,6 +227,26 @@ impl Route for SelfMergeRoute {
     const WRITES: bool = false;
 }
 
+/// `self_merge.list`: the merges the daemon started by itself from a UTC day on, or of the last days, in that order.
+pub struct SelfMergesRoute;
+
+impl SelfMergesRoute {
+    /// How many days back it goes when none is asked.
+    pub const DAYS: i64 = 7;
+
+    /// The first UTC day it goes back to at `now` when none is asked.
+    pub fn first_day(now: Timestamp) -> Date {
+        now.to_zoned(TimeZone::UTC).date().saturating_sub(Self::DAYS.days())
+    }
+}
+
+impl Route for SelfMergesRoute {
+    const NAME: &'static str = "self_merge.list";
+    type Ask = Option<Date>;
+    type Answer = Vec<StartedMerge>;
+    const WRITES: bool = false;
+}
+
 /// Which way it is switched.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -250,7 +275,7 @@ pub enum SelfMerge {
 impl fmt::Display for SelfMerge {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            SelfMerge::On { by, at } => write!(f, "on since {at}, by {by}"),
+            SelfMerge::On { by, at } => write!(f, "on since {at}, by {}", called(by)),
             SelfMerge::Off => f.write_str("off"),
         }
     }
@@ -326,7 +351,7 @@ impl HeldPr {
 impl fmt::Display for HeldPr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let HeldPr { pr, by, at, reason } = self;
-        write!(f, "{by} holds {pr} since {at}: {reason}")
+        write!(f, "{} holds {pr} since {at}: {reason}", called(by))
     }
 }
 

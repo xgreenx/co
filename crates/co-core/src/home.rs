@@ -60,6 +60,11 @@ impl Home {
         }
     }
 
+    /// The folder `name` of what can be made again.
+    pub fn cache(&self, name: &str) -> PathBuf {
+        self.0.join(".cache").join(name)
+    }
+
     /// co-watch's own folder.
     pub fn watcher(&self) -> PathBuf {
         self.work().join("watcher")
@@ -82,12 +87,12 @@ impl Home {
 
     /// The harness members' launchers, one folder each, named by the member: its lock and record.
     pub fn launchers(&self) -> PathBuf {
-        self.0.join(".cache").join("co-harness")
+        self.cache("co-harness")
     }
 
     /// The co daemon's socket for the store `id`, on which launchd listens and hands the daemon each connection.
     pub fn daemon_socket(&self, id: &StoreId) -> PathBuf {
-        self.0.join(".cache").join("co").join(id.as_str()).join("co.sock")
+        self.cache("co").join(id.as_str()).join("co.sock")
     }
 
     /// The socket of the owner's page for the store `id`, beside the daemon's.

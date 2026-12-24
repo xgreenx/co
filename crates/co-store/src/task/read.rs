@@ -1,8 +1,9 @@
 //! Task folders to read: the store on disk, a write in progress, or one commit of the store's branch.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
-use co_core::{Event, EventError, Refusal, json_lines};
+use co_core::{Event, EventError, Refuses, Subject, json_lines};
 use thiserror::Error;
 
 use super::{Task, TaskError, TaskFile};
@@ -51,26 +52,27 @@ pub enum LoadError {
     Store(#[from] StoreError),
 }
 
-impl From<LoadError> for Refusal {
-    fn from(error: LoadError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for LoadError {}
 
 /// Every readable task, by id, and why each unreadable one does not load.
 #[derive(Debug, Default)]
 pub struct Listing {
-    /// The tasks that load, in id order.
-    pub tasks: Vec<Task>,
+    /// The tasks that load, in id order; a store's own are shared with its index.
+    pub tasks: Vec<Arc<Task>>,
     /// Each task whose log does not load, with why.
     pub broken: BTreeMap<String, String>,
 }
 
 impl Listing {
+    /// The tasks that load, in id order.
+    pub fn iter(&self) -> impl Iterator<Item = &Task> {
+        self.tasks.iter().map(|task| &**task)
+    }
+
     /// The task that links a PR or holds verdicts on `subject`: the first open one, else the first closed one, since a
     /// PR only closed tasks hold may link to a new task.
-    pub fn task_of(&self, subject: &str) -> Option<&Task> {
-        let mut holding = self.tasks.iter().filter(|task| task.subjects().contains(subject));
+    pub fn task_of(&self, subject: &Subject) -> Option<&Task> {
+        let mut holding = self.iter().filter(|task| task.holds(subject));
         let first = holding.next()?;
         if first.open() {
             return Some(first);
@@ -91,8 +93,8 @@ pub trait Tasks {
     fn folders(&self) -> Result<BTreeSet<String>, StoreError>;
 
     /// Whether the tasks hold a file spelt `path`.
-    fn listed(&self, path: &str) -> bool {
-        matches!(self.read(path), Ok(Some(_)))
+    fn listed(&self, path: &str) -> Result<bool, StoreError> {
+        Ok(self.read(path)?.is_some())
     }
 
     /// The text of `file` in a task's folder, empty when it is missing.
@@ -110,7 +112,12 @@ pub trait Tasks {
     fn events(&self, task_id: &str) -> Result<Vec<Event>, LoadError> {
         let path = format!("{}/{CURRENT}", self.spelt(task_id)?);
         let data = self.read(&path)?.unwrap_or_default();
-        let text = String::from_utf8_lossy(&data);
+        self.events_in(path, &data)
+    }
+
+    /// The events `data`, the log at `path`, holds.
+    fn events_in(&self, path: String, data: &[u8]) -> Result<Vec<Event>, LoadError> {
+        let text = String::from_utf8_lossy(data);
         let mut events = Vec::new();
         for (line, text) in (1..).zip(json_lines(&text)) {
             match Event::from_json(text) {
@@ -132,10 +139,14 @@ pub trait Tasks {
     /// The task its log folds to.
     fn load(&self, task_id: &str) -> Result<Task, LoadError> {
         let path = format!("{}/{CURRENT}", self.spelt(task_id)?);
-        let events = self.events(task_id)?;
-        if events.is_empty() && self.read(&path)?.is_none() {
-            return Err(self.no_task(task_id));
-        }
+        let data = self.read(&path)?.ok_or_else(|| self.no_task(task_id))?;
+        self.fold(task_id, &data)
+    }
+
+    /// The task `data`, the log of `task_id`, folds to.
+    fn fold(&self, task_id: &str, data: &[u8]) -> Result<Task, LoadError> {
+        let path = format!("{task_id}/{CURRENT}");
+        let events = self.events_in(path.clone(), data)?;
         Task::fold(task_id, events).map_err(|source| LoadError::Fold {
             place: self.place(),
             path,
@@ -148,7 +159,7 @@ pub trait Tasks {
         let mut listing = Listing::default();
         for task_id in self.folders()?.into_iter().filter(|name| Task::is_id(name)) {
             match self.load(&task_id) {
-                Ok(task) => listing.tasks.push(task),
+                Ok(task) => listing.tasks.push(Arc::new(task)),
                 Err(LoadError::Store(error)) => return Err(error),
                 Err(error) => {
                     listing.broken.insert(task_id, error.to_string());

@@ -6,13 +6,14 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::sync::LazyLock;
 
+use co_core::{Beginning as _, Cell as _, pattern};
+use indexmap::IndexMap;
 use jiff::civil::Date;
 use regex::{Captures, Regex};
 
 pub use label::{Label, unmarked};
 
-use crate::pattern;
-use crate::text::{Beginning as _, Cell as _, word};
+use crate::task::Take;
 
 /// The `state` of a plan row whose work is over; any other value, an empty cell included, leaves it open.
 const CLOSED: [&str; 2] = [DONE, DROPPED];
@@ -66,6 +67,11 @@ static LAST: LazyLock<Regex> = pattern!(r"(?i)^\W*(?:release|report)\b");
 /// The state of an open row somebody can work on or has in a pull request: `open`, alone or with the request's link.
 static AT_WORK: LazyLock<Regex> = pattern!(r"(?i)^(?:open(?:\s*\(.*https?://\S+/pull/\d.*)?)?$");
 static ANY_WORD: LazyLock<Regex> = pattern!(r"\w");
+
+/// A letter, digit or `_`, as a regex's `\w` reads one.
+fn word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
 
 fn name_char(c: char) -> bool {
     word(c) || c == '-'
@@ -239,6 +245,12 @@ impl Row {
     /// The name of the member whose take wrote the owner cell, while it reads as a take.
     pub fn taker(&self) -> Option<&str> {
         TOOK.captures(&self.owner).and_then(|c| c.get(1)).map(|m| m.as_str())
+    }
+
+    /// The one of its task's `takes` that wrote the owner cell; none where the plan names its owner itself.
+    pub fn taken_in<'a>(&self, takes: &'a IndexMap<String, Take>) -> Option<&'a Take> {
+        let take = takes.get(self.id())?;
+        (self.taker() == Some(take.name.as_str())).then_some(take)
     }
 
     /// The file paths and globs the files cell names, links left out, as review rules match them.
@@ -522,18 +534,11 @@ impl Plan {
     /// Ids of the rows that read otherwise here than in `planned`: changed, added or removed.
     pub fn differing(&self, planned: &Plan) -> Vec<String> {
         let (mine, theirs) = (self.rows(), planned.rows());
-        let count = |rows: &[Row]| {
-            let mut counts: HashMap<String, usize> = HashMap::new();
-            for r in rows {
-                *counts.entry(r.line.clone()).or_default() += 1;
-            }
-            counts
-        };
-        let (ours, its) = (count(&mine), count(&theirs));
+        let [ours, its] = [&mine, &theirs].map(|rows| rows.iter().map(|r| r.line.as_str()).collect::<Counts<'_>>());
         let ids: BTreeSet<String> = mine
             .iter()
             .chain(&theirs)
-            .filter(|r| ours.get(&r.line) != its.get(&r.line))
+            .filter(|r| ours.0.get(r.line.as_str()) != its.0.get(r.line.as_str()))
             .map(|r| r.id().to_owned())
             .collect();
         ids.into_iter().collect()
@@ -674,8 +679,8 @@ impl Plan {
     /// Each id that several rows carry here, more than in `before` and one of them open, with the line and the label of
     /// each of those rows.
     pub fn repeated_since(&self, before: &Plan) -> Vec<String> {
-        let (rows, Ids(old)) = (self.rows(), Ids::from(before.rows().as_slice()));
-        let Ids(ids) = Ids::from(rows.as_slice());
+        let (rows, held) = (self.rows(), before.rows());
+        let [Counts(ids), Counts(old)] = [&rows, &held].map(|rows| rows.iter().map(Row::id).collect());
         ids.into_iter()
             .filter(|(id, count)| *count > 1.max(old.get(id).copied().unwrap_or_default()))
             .filter_map(|(id, _)| {
@@ -701,13 +706,14 @@ impl Plan {
     /// out, and one whose id `before` held twice was left out until now, so it counts as freed.
     pub fn freed_since(&self, before: &Plan) -> Vec<Row> {
         let old = before.rows();
-        let twice = Ids::from(old.as_slice()).twice();
+        let twice = old.iter().map(Row::id).collect::<Counts<'_>>().twice();
         let was: HashMap<&str, Option<&str>> = old
             .iter()
             .filter(|r| !twice.contains(r.id()))
             .map(|r| (r.id(), r.free_for()))
             .collect();
-        let Ids(ids) = Ids::from(self.rows().as_slice());
+        let rows = self.rows();
+        let Counts(ids) = rows.iter().map(Row::id).collect();
         self.open_rows()
             .into_iter()
             .filter(|r| {
@@ -761,7 +767,7 @@ struct Key {
 
 impl Key {
     fn of(one: &Plan, other: &Plan) -> Key {
-        let twice = |plan: &Plan| Ids::from(plan.rows().as_slice()).twice();
+        let twice = |plan: &Plan| plan.rows().iter().map(Row::id).collect::<Counts<'_>>().twice();
         Key {
             twice: twice(one).into_iter().chain(twice(other)).collect(),
         }
@@ -775,23 +781,27 @@ impl Key {
     }
 }
 
-/// How many rows carry each id.
-struct Ids(BTreeMap<String, usize>);
+/// How many times each text comes, of the ids or the lines of a plan's rows.
+struct Counts<'r>(BTreeMap<&'r str, usize>);
 
-impl Ids {
-    /// The ids more than one row carries.
+impl Counts<'_> {
+    /// Those that come more than once.
     fn twice(self) -> BTreeSet<String> {
-        self.0.into_iter().filter(|&(_, n)| n > 1).map(|(id, _)| id).collect()
+        self.0
+            .into_iter()
+            .filter(|&(_, n)| n > 1)
+            .map(|(text, _)| text.to_owned())
+            .collect()
     }
 }
 
-impl From<&[Row]> for Ids {
-    fn from(rows: &[Row]) -> Ids {
+impl<'r> FromIterator<&'r str> for Counts<'r> {
+    fn from_iter<I: IntoIterator<Item = &'r str>>(texts: I) -> Self {
         let mut counts = BTreeMap::new();
-        for r in rows {
-            *counts.entry(r.id().to_owned()).or_default() += 1;
+        for text in texts {
+            *counts.entry(text).or_default() += 1;
         }
-        Ids(counts)
+        Counts(counts)
     }
 }
 

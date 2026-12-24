@@ -19,7 +19,7 @@ use co_messages::envelope::MessageId;
 use co_messages::messages::record::Wake;
 use co_messages::msg::notices::WatcherSends;
 use co_store::roster::Roster;
-use co_store::store::Store;
+use co_store::store::ReadStore;
 #[cfg(target_os = "macos")]
 use co_sys::Notifications;
 use jiff::Timestamp;
@@ -34,6 +34,8 @@ use crate::watcher::Input;
 pub const RECHECK: Duration = Duration::from_secs(30);
 /// The longest a duty waits after a failed turn, so one whose next pass is a day away tries again the same day.
 pub const RETRY: Duration = Duration::from_secs(300);
+/// The role that looks into an alert, a failed run or a visitor's report.
+pub(crate) const ON_CALL: &str = "on-call";
 /// What tells a duty's thread to stop.
 const STOP: Input = Input::Stopped("duties");
 /// The folder of the duties' records in the daemon's state.
@@ -247,7 +249,7 @@ impl Passed {
 /// and the clock.
 pub struct Duties {
     /// The store, whose roster holds the owner's hold.
-    pub store: Arc<Store>,
+    pub store: Arc<ReadStore>,
     /// The mailroom the messages go to.
     pub sends: WatcherSends,
     /// The duties' records.
@@ -268,7 +270,7 @@ impl Duties {
 
     fn pass<D: Duty>(&self, duty: &mut D) -> Passed {
         let now = self.clock.now();
-        match Roster::of(&self.store) {
+        match Roster::of(&*self.store) {
             Ok(roster) if roster.hold.is_some() => return Passed::Held,
             Ok(_) => {}
             Err(error) => {

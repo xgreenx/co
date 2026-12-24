@@ -1,6 +1,7 @@
 // Where a button stands, in words, and all that is read before a press.
 
 import { el, linked, moment, onGitHub } from './dom.js'
+import { nameOf } from './named.js'
 
 /** @import { Ready, Shown, Stand } from './answers.js' */
 
@@ -42,7 +43,7 @@ export function said(stand) {
           el(
             'div',
             '',
-            el('h4', '', ...linked(`${by} holds ${part ? `${part}, which it joins,` : 'it'} since ${moment(since)}`)),
+            el('h4', '', ...linked(`${nameOf(by)} holds ${part ? `${part}, which it joins,` : 'it'} since ${moment(since)}`)),
             ...reason.map((text) => el('p', '', text)),
           ),
         ),
@@ -50,7 +51,7 @@ export function said(stand) {
         ...(stand.failed ? failure('Its last press failed', stand.failed) : []),
       ]
     case 'conflict':
-      return [grey(`Conflict, ${stand.by} is fixing it`), ...(stand.why.length ? [lines(stand.why)] : []), ...(stand.failed ? failure('Its last press failed', stand.failed) : [])]
+      return [grey(`Conflict, ${nameOf(stand.by)} is fixing it`), ...(stand.why.length ? [lines(stand.why)] : []), ...(stand.failed ? failure('Its last press failed', stand.failed) : [])]
     case 'listed':
       return [el('h4', '', 'Pressed with others'), el('p', '', 'It waits for its turn.')]
     case 'pressed':

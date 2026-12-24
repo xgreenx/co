@@ -1,17 +1,21 @@
 //! GitHub's batched and listed answers, read through a `gh` that prints recorded answers: a PR GitHub cannot resolve
 //! drops alone, a fork's branch heads no stack, and names and texts keep every character.
 
+use co_fixtures::tasks::commit_id;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::slice;
+use std::time::Duration;
 
 use co_core::company::{APP_LOGIN, BOT_LOGIN, OWNER_LOGIN};
-use co_core::{At, PrState, PullRequestRef};
+use co_core::{At, MainRow, PrState, PullRequestRef};
+use co_fixtures::Program as _;
 use co_fixtures::github::{Answer, ScriptedGh, ci_at, opened};
 use co_github::{
-    Asked, Association, Base, ByPr, Ci, GitHub, GitHubError, GitHubReview, Head, Login, MergeStatus, Merged, Note,
-    Outcome, PostId, PullRequest, RequiredChecks, ReviewDecision, ReviewState, RollupState,
+    Asked, Association, Base, ByPr, CheckStands, Ci, Gh, GitHub, GitHubError, GitHubReview, Head, Login, MergeStatus,
+    Merged, Note, Outcome, PostId, PullRequest, RequiredChecks, ReviewDecision, ReviewState, RollupState, Tips,
 };
+use tempfile::TempDir;
 
 use crate::{repo, sha};
 
@@ -40,7 +44,7 @@ fn unresolved(stdout: String) -> Answer {
 /// An open PR of READABLE at HEAD on `main`, with the count GitHub gives.
 fn at_head(count: u64) -> PullRequest {
     let mut pr = opened(reference(READABLE), HEAD);
-    (pr.base, pr.base_sha, pr.changed_count) = ("main".into(), "b".repeat(40), count);
+    (pr.base, pr.base_sha, pr.changed_count) = ("main".into(), Some(commit_id(&"b".repeat(40))), count);
     pr
 }
 
@@ -109,7 +113,7 @@ fn a_head_names_each_user_asked_to_review_it_and_when_last() {
     let script = ScriptedGh::new(&[Answer::ok(format!(r#"{{"data": {{"p0": {{"pullRequest": {pr}}}}}}}"#))]);
     let found = script.gh().heads(&[reference(READABLE)]).expect("the heads");
     let head = Head {
-        sha: HEAD.into(),
+        sha: commit_id(HEAD),
         additions: 10,
         deletions: 2,
         files: 3,
@@ -190,35 +194,93 @@ fn a_link_reads_whether_github_marks_the_pr_a_draft() {
     assert_eq!(drafts, [true, false]);
 }
 
-/// A PR based on `main` stacks on nothing, though a fork's PR may head a `main` of its own. Break: drop the
-/// default-branch test in `merge_states`.
+/// One query tells the stacks of all: a PR stands on the open PR its own repository's base branch heads, not on a fork's
+/// from a branch of that name; on none where it is based on `main`, though a fork's PR may head a `main` of its own; and
+/// on none whose branch is gone. Breaks: take the first PR listed; drop the default-branch test.
 #[test]
-fn only_a_pr_based_off_the_default_branch_asks_for_the_open_pr_heading_its_base() {
-    let raw = |base: &str| {
+fn a_pr_stacks_on_the_open_pr_that_heads_its_base() {
+    let own = r#"{"url": "https://github.com/acme/tools/pull/279", "isCrossRepository": false}"#;
+    let fork = r#"{"url": "https://github.com/acme/tools/pull/300", "isCrossRepository": true}"#;
+    let raw = |base: &str, headed: Option<&[&str]>| {
+        let base_ref = headed.map_or("null".to_owned(), |prs| {
+            format!(r#"{{"associatedPullRequests": {{"nodes": [{}]}}}}"#, prs.join(", "))
+        });
         format!(
-            r#"{{"pullRequest": {{"mergeStateStatus": "CLEAN", "reviewDecision": null, "canBeRebased": true, "state": "OPEN", "baseRefName": "{base}", "baseRepository": {{"defaultBranchRef": {{"name": "main"}}, "rebaseMergeAllowed": true, "mergeCommitAllowed": true, "squashMergeAllowed": true}}}}}}"#
+            r#"{{"pullRequest": {{"mergeStateStatus": "CLEAN", "reviewDecision": null, "canBeRebased": true, "state": "OPEN", "baseRefName": "{base}", "baseRef": {base_ref}, "baseRepository": {{"defaultBranchRef": {{"name": "main"}}, "rebaseMergeAllowed": true, "mergeCommitAllowed": true, "squashMergeAllowed": true}}}}}}"#
         )
     };
-    let base = "https://github.com/acme/tools/pull/279";
-    let script = ScriptedGh::new(&[
-        Answer::ok(format!(
-            r#"{{"data": {{"p0": {}, "p1": {}}}}}"#,
-            raw("failure-close"),
-            raw("main")
-        )),
-        Answer::ok(format!(r#"[{{"url": "{base}", "isCrossRepository": false}}]"#)),
-    ]);
-    let prs = [
-        reference("https://github.com/acme/tools/pull/280"),
-        reference("https://github.com/acme/tools/pull/281"),
+    let asked = [
+        (raw("failure-close", Some(&[fork, own])), Some(279)),
+        (raw("failure-close", Some(&[fork])), None),
+        (raw("main", Some(&[own])), None),
+        (raw("gone", None), None),
     ];
+    let fields: Vec<String> = asked
+        .iter()
+        .enumerate()
+        .map(|(i, (raw, _))| format!(r#""p{i}": {raw}"#))
+        .collect();
+    let script = ScriptedGh::new(&[Answer::ok(format!(r#"{{"data": {{{}}}}}"#, fields.join(", ")))]);
+    let pr = |number: u64| reference(&format!("https://github.com/acme/tools/pull/{number}"));
+    let prs: Vec<PullRequestRef> = (280..).map(pr).take(asked.len()).collect();
     let states = script.gh().merge_states(&prs).expect("the merge states");
-    assert_eq!(states[&prs[0]].stacked_on, Some(reference(base)));
-    assert_eq!(states[&prs[1]].stacked_on, None);
-    let calls = script.calls();
-    assert_eq!(calls.len(), 2, "one head asked, for the PR off another branch");
-    let asked = calls[1].join(" ");
-    assert!(asked.contains("-R acme/tools --head failure-close"), "{asked}");
+    for (at, (raw, on)) in prs.iter().zip(asked) {
+        assert_eq!(states[at].stacked_on, on.map(pr), "{raw}");
+    }
+    assert_eq!(script.calls().len(), 1);
+}
+
+/// Two queries that each wait for the other end only when both are open at once: a pipe opens once it has a reader and
+/// a writer. Break: ask one batch after the other.
+#[test]
+fn the_queries_for_many_prs_go_out_together() {
+    let dir = TempDir::new().expect("a temporary folder");
+    let gh = dir.path().join("gh");
+    gh.script(
+        r#"#!/bin/sh
+met=$(dirname "$0")/met
+mkfifo "$met" 2>/dev/null
+case "$*" in
+*"number: 9)"*) echo here > "$met" ;;
+*) read -r _ < "$met" ;;
+esac
+echo '{"data": {}}'
+"#,
+    )
+    .expect("an executable script");
+    let prs: Vec<PullRequestRef> = (1..=9)
+        .map(|number| reference(&format!("https://github.com/acme/tools/pull/{number}")))
+        .collect();
+    let states = Gh::new(gh).with_deadline(Duration::from_secs(5)).merge_states(&prs);
+    assert!(states.expect("both answers").is_empty());
+}
+
+/// One query answers for the merge, the notes, the base's tip and the last commit with its parents; a PR with no commit
+/// shows nothing. Break: read the parents from the commits that tell of a push.
+#[test]
+fn a_look_reads_a_pr_from_one_answer() {
+    let look = |newest: &str| {
+        let raw = format!(
+            r#"{{"data": {{"p0": {{"pullRequest": {{"mergeStateStatus": "CLEAN", "reviewDecision": null, "canBeRebased": true, "state": "OPEN", "baseRefName": "main", "baseRepository": {{"defaultBranchRef": {{"name": "main"}}, "rebaseMergeAllowed": true, "mergeCommitAllowed": true, "squashMergeAllowed": true}}, "author": {{"login": "ada", "__typename": "User"}}, "authorAssociation": "MEMBER", "commits": {{"nodes": [{{"commit": {{"committedDate": "2026-12-03T08:00:00Z", "url": "https://github.com/acme/tools/commit/1", "message": "one", "author": null, "parents": {{"totalCount": 1}}}}}}]}}, "comments": {{"nodes": []}}, "reviews": {{"nodes": []}}, "baseRefOid": "{OLD}", "newest": {{"nodes": [{newest}]}}}}}}}}}}"#
+        );
+        let script = ScriptedGh::new(&[Answer::ok(raw)]);
+        let look = script.gh().look(&reference(READABLE)).expect("the answer");
+        assert_eq!(script.calls().len(), 1);
+        look
+    };
+    let merged = format!(
+        r#"{{"commit": {{"oid": "{HEAD}", "parents": {{"nodes": [{{"oid": "{OLD}"}}, {{"oid": "{HEAD}"}}]}}}}}}"#
+    );
+    let shown = look(&merged).expect("a PR with a commit");
+    assert_eq!(shown.merge.status, MergeStatus::Clean);
+    assert!(shown.activity.pushed.is_some());
+    let base = Base {
+        branch: "main".to_owned(),
+        tip: sha(OLD),
+    };
+    let (head, parents) = (sha(HEAD), vec![sha(OLD), sha(HEAD)]);
+    assert_eq!(shown.tips, Tips { base, head, parents });
+    assert_eq!(look(""), None);
 }
 
 /// Each setting on alone. Break: read one of the three from another's field.
@@ -298,34 +360,11 @@ fn a_merge_state_reads_github_s_words() {
     }
 }
 
-/// `gh pr list --head` takes no owner. Break: take the first PR listed.
-#[test]
-fn a_fork_s_pr_from_a_branch_of_the_same_name_heads_no_stack() {
-    let fork = r#"{"url": "https://github.com/acme/tools/pull/300", "isCrossRepository": true}"#;
-    let own = r#"{"url": "https://github.com/acme/tools/pull/279", "isCrossRepository": false}"#;
-    let script = ScriptedGh::new(&[Answer::ok(format!("[{fork}, {own}]"))]);
-    assert_eq!(
-        script
-            .gh()
-            .head_of(&repo("acme/tools"), "failure-close")
-            .expect("the head"),
-        Some(reference("https://github.com/acme/tools/pull/279"))
-    );
-    let script = ScriptedGh::new(&[Answer::ok(format!("[{fork}]"))]);
-    assert_eq!(
-        script
-            .gh()
-            .head_of(&repo("acme/tools"), "failure-close")
-            .expect("the head"),
-        None
-    );
-}
-
 /// Break: read a dismissed request for changes as one that stands.
 #[test]
 fn a_dismissed_request_for_changes_holds_nothing() {
     let review = |state| GitHubReview {
-        commit: HEAD.into(),
+        commit: Some(commit_id(HEAD)),
         body: "Changes requested: the cap is wrong.".into(),
         state,
         author: "bo".into(),
@@ -348,7 +387,7 @@ fn a_review_keeps_a_line_break_of_unicode() {
         let script = ScriptedGh::new(&[Answer::ok(line)]);
         let reviews = script.gh().reviews(&reference(READABLE)).expect("the reviews");
         let review = GitHubReview {
-            commit: HEAD.into(),
+            commit: Some(commit_id(HEAD)),
             body: format!("a{mark}b"),
             state: ReviewState::Commented,
             author: BOT_LOGIN.to_owned(),
@@ -576,8 +615,8 @@ fn a_review_with_a_null_commit_or_author_reads_as_empty() {
     let script = ScriptedGh::new(&[Answer::ok(line)]);
     let reviews = script.gh().reviews(&reference(READABLE)).expect("the reviews");
     assert_eq!(
-        (reviews[0].commit.as_str(), reviews[0].author.as_str(), reviews[0].id),
-        ("", "", 3)
+        (&reviews[0].commit, reviews[0].author.as_str(), reviews[0].id),
+        (&None, "", 3)
     );
 }
 
@@ -747,11 +786,6 @@ fn unpaid() -> Answer {
     annotated(&["run-1", "run-2", "run-3"].map(|run| (run, Some(UNPAID))))
 }
 
-/// The query of the script's call `n`.
-fn asked(script: &ScriptedGh, n: usize) -> String {
-    script.calls()[n].last().cloned().expect("the query")
-}
-
 /// A check run GitHub never started for the account's billing reads failed and refused, and its PR is not red; one
 /// that ran and failed is red. Break: ask no annotation of a failed run, or drop the billing words, and PR 64 reads red
 /// under a billing stop.
@@ -765,7 +799,7 @@ fn a_run_github_refused_for_billing_is_not_red() {
     assert_eq!(ci.failing, ["Unit tests", "Benchmarks", "Release build"]);
     assert_eq!(ci.refused, ci.failing);
     assert!(!ci.red());
-    let query = asked(&script, 1);
+    let query = script.query(1);
     assert!(query.contains(r#"nodes(ids: ["run-1", "run-2", "run-3"])"#), "{query}");
     assert!(query.contains("annotations(first: 1) { nodes { message } }"), "{query}");
 
@@ -791,7 +825,7 @@ fn a_head_with_no_failed_check_run_costs_one_query_without_annotations() {
     let ci = script.gh().checks(slice::from_ref(&engine)).expect("the checks")[&engine].clone();
     assert_eq!(ci.failing.len(), 2, "commit statuses, which hold no annotation");
     assert_eq!(script.calls().len(), 1);
-    assert!(!asked(&script, 0).contains("annotations"), "{}", asked(&script, 0));
+    assert!(!script.query(0).contains("annotations"), "{}", script.query(0));
 }
 
 /// Break: read no error of the second query, and a billing stop reads as red code.
@@ -810,12 +844,12 @@ fn the_bases_of_many_prs_are_one_query() {
         reference("https://github.com/acme/site/pull/1"),
         reference("https://github.com/acme/site/pull/2"),
     ];
-    let answer = r#"{"data": {"p0": {"pullRequest": {"baseRefName": "main", "baseRefOid": "c0ffee"}}, "p1": null}}"#;
+    let answer = r#"{"data": {"p0": {"pullRequest": {"baseRefName": "main", "baseRefOid": "c0ffee0000000000000000000000000000000000"}}, "p1": null}}"#;
     let script = ScriptedGh::new(&[Answer::ok(answer)]);
     let bases = script.gh().bases(&[one.clone(), gone]).expect("the bases");
     let base = Base {
         branch: "main".to_owned(),
-        tip: "c0ffee".to_owned(),
+        tip: commit_id("c0ffee"),
     };
     assert_eq!(bases, [(one, base)].into());
     assert_eq!(script.calls().len(), 1);
@@ -864,10 +898,10 @@ fn ci_is_red_since_the_first_check_that_ran_and_failed() {
         let [first, last] = [failed, last].map(|at| at.map(|at| at.parse::<At>().expect("co's form of a time")));
         let ci = &checks[&reference(pr)];
         assert_eq!((ci.failed, ci.last_owed), (first, last), "{pr}");
-        let query = asked(&script, 0);
+        let query = script.query(0);
         assert!(query.contains("completedAt") && query.contains("createdAt"), "{query}");
         if pr == tools {
-            let annotations = asked(&script, 1);
+            let annotations = script.query(1);
             assert!(
                 annotations.contains(r#"(ids: ["run-1", "run-4", "run-5"])"#),
                 "{annotations}"
@@ -877,12 +911,35 @@ fn ci_is_red_since_the_first_check_that_ran_and_failed() {
 }
 
 /// A made-up answer for PR 31: one machine's first try was cancelled, `lints` was cancelled once and failed once, `docs`
-/// runs, and the base's rules require `ci` and `sign-off`.
+/// runs, `tests on windows` waits for a machine, GitHub gave `nightly` up, and the base's rules require `ci` and `sign-off`.
 const CANCELLED: &str = include_str!("../checks/cancelled-try.json");
+
+/// The settings name what tests a head by its repository and its base branch. Break: name it for every branch, or for
+/// every repository.
+#[test]
+fn a_head_is_tested_by_the_jobs_the_settings_name_for_its_base() {
+    let pr = reference("https://github.com/acme/site/pull/31");
+    let row = |repo: &str, branch: &str, job: &str| {
+        let row =
+            "[[main]]\nrepo = \"REPO\"\nbranch = \"BRANCH\"\nworkflows = { \"ci.yml\" = \"JOB\" }\nrepair = \"30m\"\n";
+        row.replace("REPO", repo).replace("BRANCH", branch).replace("JOB", job)
+    };
+    let rows = [
+        row("acme/site", "main", "whole"),
+        row("acme/site", "next", "other"),
+        row("acme/tools", "main", "tools"),
+    ];
+    let mains = MainRow::read(&rows.concat()).expect("the rows");
+    let script = ScriptedGh::new(&[Answer::ok(CANCELLED), annotated(&[])]);
+    let checks = script.gh().testing_by(mains).checks(slice::from_ref(&pr));
+    assert_eq!(checks.expect("the checks")[&pr].tests, ["whole"]);
+}
 
 /// A cancelled check is told from a failed one, one that runs from both, and the rules' checks are named whether they
 /// run or not. One that started after the last failure is owed since its start. Break: drop `baseRef` from
-/// checks.graphql; count a check that also failed as cancelled; or take the time of the failed ones alone.
+/// checks.graphql; count a check that also failed as cancelled; take the time of the failed ones alone; or drop `status`
+/// from the query, and a check that waits seems to run; or count a completed status alone as no end, and one that GitHub
+/// gave up seems to run.
 #[test]
 fn a_heads_checks_tell_the_cancelled_the_running_and_the_required() {
     let pr = reference("https://github.com/acme/site/pull/31");
@@ -890,12 +947,36 @@ fn a_heads_checks_tell_the_cancelled_the_running_and_the_required() {
     let ci = script.gh().checks(slice::from_ref(&pr)).expect("the checks")[&pr].clone();
     assert_eq!(ci.failing, ["tests on macos", "lints"]);
     assert_eq!(ci.cancelled, ["tests on macos"]);
-    assert_eq!(ci.running, ["docs"]);
-    let started = "2026-12-02T07:33:10+00:00".parse().expect("co's form of a time");
-    assert_eq!(ci.last_owed, Some(started));
+    // One that GitHub gave up told nothing, so a merge still waits for it.
+    assert_eq!(ci.running, ["nightly", "tests on windows", "docs"]);
+    let at = |time: &str| -> Option<At> { Some(time.parse().expect("co's form of a time")) };
+    let stands = |name: &str| {
+        ci.checks
+            .iter()
+            .rfind(|check| check.name == name)
+            .map(|check| check.stands)
+    };
+    assert_eq!(
+        stands("tests on windows"),
+        Some(CheckStands::Waits(at("2026-12-02T07:31:20+00:00")))
+    );
+    assert_eq!(stands("docs"), Some(CheckStands::Runs(at("2026-12-02T07:33:10+00:00"))));
+    let (started, ended) = (at("2026-12-02T07:30:05+00:00"), at("2026-12-02T07:32:40+00:00"));
+    let over = |outcome, started, ended| {
+        Some(CheckStands::Ended {
+            outcome,
+            started,
+            ended,
+        })
+    };
+    assert_eq!(stands("lints"), over(Some(Outcome::Failed), started, ended));
+    let (started, ended) = (at("2026-12-01T07:31:20+00:00"), at("2026-12-02T07:31:20+00:00"));
+    assert_eq!(stands("nightly"), over(None, started, ended));
+    assert_eq!(ci.last_owed, at("2026-12-02T07:33:10+00:00"));
     assert_eq!(ci.required, ["ci", "sign-off"]);
     let query = script.calls()[0].last().cloned().expect("the query");
     assert!(query.contains("requiredStatusChecks { context }"), "{query}");
+    assert!(query.split_whitespace().any(|field| field == "status"), "{query}");
 }
 
 /// A made-up answer for PRs 51 to 56, whose heads each ran their checks twice; on the last two, `tests` runs anew and
@@ -928,12 +1009,13 @@ fn the_newest_run_of_a_check_speaks_for_it() {
         ]
     );
     assert!(checks[&prs[0]].failing.is_empty(), "{:?}", checks[&prs[0]]);
-    assert!(asked(&script, 0).contains("workflowRun { event workflow { id } }"));
+    assert!(script.query(0).contains("workflowRun { event workflow { id } }"));
 }
 
 /// The required checks alone say how a head stands: the ones the rules require; without rules `ci`, or every check of
-/// a head that runs no `ci`. Break: read the rollup's own state, or count a required check the head does not run yet
-/// as passed.
+/// a head that runs no `ci`; and beside them the ones that test the change. Break: read the rollup's own state; count a
+/// check the head does not run yet as passed, a required one or one that tests the change; or let those that test the
+/// change stand in place of the others.
 #[test]
 fn the_required_checks_of_a_head_decide_how_it_stands() {
     let names = |names: &[&str]| -> Vec<String> { names.iter().map(ToString::to_string).collect() };
@@ -982,6 +1064,55 @@ fn the_required_checks_of_a_head_decide_how_it_stands() {
             },
             RequiredChecks::Failed(names(&["ci"])),
             "FAILED: ci",
+        ),
+        (
+            Ci {
+                tests: names(&["ci"]),
+                ..head(&[], &[], &[], &["DCO"])
+            },
+            RequiredChecks::Untested(names(&["ci"])),
+            "not tested yet: ci",
+        ),
+        (
+            Ci {
+                tests: names(&["ci"]),
+                state: None,
+                ..head(&[], &[], &[], &[])
+            },
+            RequiredChecks::Untested(names(&["ci"])),
+            "not tested yet: ci",
+        ),
+        (
+            Ci {
+                tests: names(&["ci"]),
+                ..head(&[], &[], &["ci"], &["DCO"])
+            },
+            RequiredChecks::Running(names(&["ci"])),
+            "still running: ci",
+        ),
+        (
+            Ci {
+                tests: names(&["ci"]),
+                ..head(&[], &["site"], &[], &["DCO", "ci"])
+            },
+            RequiredChecks::Passed,
+            "passed",
+        ),
+        (
+            Ci {
+                tests: names(&["whole"]),
+                ..head(&[], &["format"], &[], &["DCO", "whole"])
+            },
+            RequiredChecks::Failed(names(&["format"])),
+            "FAILED: format",
+        ),
+        (
+            Ci {
+                tests: names(&["whole"]),
+                ..head(&["DCO"], &[], &["whole"], &["DCO"])
+            },
+            RequiredChecks::Running(names(&["whole"])),
+            "still running: whole",
         ),
     ] {
         assert_eq!(ci.required_checks(), stands, "{ci:?}");

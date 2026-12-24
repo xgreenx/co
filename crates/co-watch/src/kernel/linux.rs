@@ -37,7 +37,7 @@ const CHANGES: WatchFlags = WatchFlags::MODIFY
 const EVENTS_READ: usize = 4096;
 
 /// The thread that blocks in `poll` and posts what it hears.
-pub struct Listener {
+pub(crate) struct Listener {
     requests: Requests,
     notify: Notify,
 }
@@ -64,7 +64,7 @@ struct Notify {
 
 impl Listener {
     /// An inotify descriptor, and no process awaited yet.
-    pub fn new(requests: Requests, inputs: Sender<Input>) -> io::Result<Listener> {
+    pub(crate) fn new(requests: Requests, inputs: Sender<Input>) -> io::Result<Listener> {
         let inotify = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK)?;
         Ok(Listener {
             requests,
@@ -80,7 +80,7 @@ impl Listener {
 
     /// Blocks in `poll` and posts each change and exit, until asked to stop or the loop is gone; an error from `poll`,
     /// inotify or the request pipe ends it.
-    pub fn run(mut self) -> io::Result<()> {
+    pub(crate) fn run(mut self) -> io::Result<()> {
         loop {
             if let Asked::Stop = self.wait()? {
                 return Ok(());

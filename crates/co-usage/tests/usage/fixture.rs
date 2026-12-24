@@ -557,14 +557,14 @@ pub(crate) fn listed(id: &str) -> Listed {
 }
 
 /// When the tasks opened, and each PR was linked.
-fn opened() -> At {
+pub(crate) fn opened() -> At {
     "2026-11-01T11:00:00+00:00".parse().expect("a moment")
 }
 
 /// The PR at `url` as the board lists it, on its author's move.
 pub(crate) fn linked(url: &str) -> Pr {
     Pr {
-        url: url.to_owned(),
+        url: url.parse().expect("a pull request"),
         author: String::new(),
         linked: opened(),
         turn: Turn {
@@ -717,7 +717,12 @@ impl Reading for Read {
 
     fn turns(&self) -> Vec<(Vec<String>, u64)> {
         self.every_turn()
-            .map(|turn| (turn.named.iter().map(ToString::to_string).collect(), turn.total().input))
+            .map(|turn| {
+                (
+                    turn.named().iter().map(ToString::to_string).collect(),
+                    turn.tokens().input,
+                )
+            })
             .collect()
     }
 }

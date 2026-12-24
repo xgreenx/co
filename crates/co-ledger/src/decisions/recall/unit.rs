@@ -4,13 +4,14 @@
 use std::sync::LazyLock;
 
 use co_core::company::OWNER;
-use co_core::{OneLine as _, pattern};
+use co_core::{OneLine as _, TaskId, pattern};
+use co_store::store::MESSAGES;
 use co_store::task::TaskFile;
 use regex::Regex;
 use serde::Deserialize;
 
 use crate::guides::Guide;
-use crate::log::{Log, LogError};
+use crate::log::{LogError, Rows};
 use crate::text::Words;
 
 /// The owner's dated quote as the store records it: `<owner>, 2026-01-31 ~10:00 UTC: "keep both shelves"`.
@@ -24,6 +25,9 @@ static HEADING: LazyLock<Regex> = pattern!(r"^(#+) (.*)");
 
 /// A line that starts a table row or a list item.
 static ITEM: LazyLock<Regex> = pattern!(r"^(?:[-*|] ?\S|\d+\. )");
+
+/// A line that starts a table row.
+const ROW: char = '|';
 
 /// A table's or a section's rule, which says nothing.
 static RULE: LazyLock<Regex> = pattern!(r"^[|\s:-]*$");
@@ -85,6 +89,10 @@ struct Relayed {
     text: String,
 }
 
+impl Rows for Relayed {
+    const LOG: &'static str = MESSAGES;
+}
+
 /// Where the parts of one text stand.
 struct Place<'p> {
     tier: Tier,
@@ -95,7 +103,8 @@ struct Place<'p> {
 
 impl Place<'_> {
     /// Each table row, list item and paragraph of `text`, under the headings above it. What is indented under an item is
-    /// the item's, and a block of code is of the part it stands in, its blank lines and comments too.
+    /// the item's. A block of code is of the part it stands in, its blank lines and comments too; under a table row it is
+    /// a part of its own.
     fn parts(&self, text: &str) -> Vec<Unit> {
         let mut parts = Vec::new();
         let mut headings: Vec<(usize, &str)> = Vec::new();
@@ -104,7 +113,9 @@ impl Place<'_> {
         for (n, line) in text.lines().enumerate() {
             let fence = line.trim_start().starts_with("```");
             let heading = HEADING.captures(line).filter(|_| !code);
-            if !code && (heading.is_some() || line.trim().is_empty() || ITEM.is_match(line)) {
+            let row = lines.last().is_some_and(|(_, line)| line.starts_with(ROW));
+            let starts = heading.is_some() || line.trim().is_empty() || ITEM.is_match(line) || (fence && row);
+            if !code && starts {
                 parts.extend(self.part(&headings, std::mem::take(&mut lines)));
             }
             code ^= fence;
@@ -144,14 +155,14 @@ impl Place<'_> {
 
 impl Unit {
     /// A task file's rows, items and paragraphs.
-    pub fn of_file(task: &str, title: &str, file: TaskFile, text: &str) -> Vec<Unit> {
+    pub fn of_file(task: &TaskId, title: &str, file: TaskFile, text: &str) -> Vec<Unit> {
         let tier = match file {
             TaskFile::Meetings => Tier::Meetings,
             _ => Tier::TaskFiles,
         };
         let place = Place {
             tier,
-            task,
+            task: task.as_str(),
             title,
             file: file.name(),
         };
@@ -174,10 +185,10 @@ impl Unit {
     }
 
     /// The rows, items and paragraphs of a review thread of `task`.
-    pub fn of_thread(task: &str, name: &str, text: &str) -> Vec<Unit> {
+    pub fn of_thread(task: &TaskId, name: &str, text: &str) -> Vec<Unit> {
         let place = Place {
             tier: Tier::Relays,
-            task,
+            task: task.as_str(),
             title: "",
             file: &format!("threads/{name}"),
         };
@@ -209,8 +220,7 @@ impl Unit {
 
     /// Each message the messages log's text holds as sent, by its parts.
     pub fn of_messages(log: &str) -> Result<Vec<Unit>, LogError> {
-        let messages: Vec<Relayed> = Log { folder: "messages" }.rows(log)?;
-        Ok(messages
+        Ok(Relayed::rows(log)?
             .into_iter()
             .filter(|m| m.kind == "sent")
             .flat_map(|m| Unit::of_message(&m.id, &format!("{} to {}", m.name, m.address), &m.text))

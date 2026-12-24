@@ -2,13 +2,14 @@
 
 import { called, clock, el, SETTLES, style } from './dom.js'
 import { map } from './map/map.js'
+import { learn } from './named.js'
 import { opens, REST, stops, walk } from './needs.js'
 import { forms } from './say/say.js'
-import { askWord, expectPress, follow, freeDisk, lately, press, pressList, read, say, wishDocker } from './source.js'
+import { AGAIN_MS, askWord, expectMerges, expectPress, follow, freeDisk, lately, press, pressList, read, reading, say, switchMerges, wishDocker } from './source.js'
 import { arrive, leave, readTo } from './visit.js'
 import { waiting } from './waiting.js'
 
-/** @import { DockerWish, Life, Marks, Parts, Routes } from './answers.js' */
+/** @import { DockerWish, Life, Marks, Parts, Routes, Switching } from './answers.js' */
 
 /** Each part, its route and the marks that move with it; the first is read first. */
 const PARTS = /** @type {const} */ ([
@@ -17,15 +18,19 @@ const PARTS = /** @type {const} */ ([
   ['members', 'page.members', ['staff']],
   ['traffic', 'msg.traffic', ['mail']],
   ['switches', 'page.switches', ['store', 'quiet']],
-  ['look', 'page.look', []],
 ])
 /** The tasks are long and move with every write. The first change is read at once; what follows it waits, longer behind another window. */
 const PACE_MS = 10_000
 const BEHIND_MS = 60_000
 /** So far back a shape that shows the members asks for what happened: nothing older is played. */
 const DAY_MS = 60_000
-/** The wait after a lost connection, which nothing announces the end of. */
-const AGAIN_MS = 5_000
+/** How long the first picture waits for what the roles are called; later their names replace the keys. */
+const NAMES_MS = 2_000
+/** What a part is called where it got no answer; the others show that themselves. @type {Partial<Record<keyof Parts, string>>} */
+const NAMES = {
+  tasks: 'the tasks', members: 'the members', traffic: 'the messages', versions: 'the versions', missed: 'what changed',
+  notes: 'the notes', roles: 'the roles', wishes: 'your wishes', merges: 'the merges', runs: 'the test runs', disk: 'the disk',
+}
 /** How long the list may take after a press without an answer. */
 const LOOK_MS = 10_000
 /** The longest a timer here waits: a browser fires one of 25 days at once. */
@@ -39,16 +44,18 @@ const needs = byId('needs')
 let shape = map(byId('shape'), open, [needs])
 /** Reads anew what waits. An old list shows no press, so without an answer none stays. */
 const look = () =>
-  take('waits', 'page.waits', AbortSignal.timeout(LOOK_MS)).catch(() => {
+  take('waits', 'page.waits', AbortSignal.timeout(LOOK_MS)).then(() => {}, () => {
     old = began
     parts = { ...parts, waits: null }
     draw()
+    awaitNext(null)
   })
 /** When the next thing put off comes back, which moves no mark. @type {ReturnType<typeof setTimeout> | undefined} */
 let returns
 /** @param {Parts['waits']} waits */
 function awaitNext(waits) {
   clearTimeout(returns)
+  if (!waits) returns = setTimeout(() => running && look(), AGAIN_MS)
   const [next] = waits?.later ?? []
   // No sooner than a while from now, for a clock here that is ahead of the server's.
   if (next) returns = setTimeout(look, Math.min(Math.max(Date.parse(next.until) - Date.now(), AGAIN_MS), LONGEST_MS))
@@ -99,6 +106,15 @@ async function wishMachine(wish) {
   }
 }
 
+/** Turns merging by itself on or off. @param {Switching['switch']} to */
+async function switchSelf(to) {
+  try {
+    return await switchMerges(to)
+  } finally {
+    readOpened()
+  }
+}
+
 /** Deletes from the disk. A look that began before the press doesn't know of it. @param {string[]} marks */
 async function free(marks) {
   if (asked?.part === 'disk') asked.stop.abort()
@@ -123,13 +139,15 @@ async function free(marks) {
 const VIEWS = /** @type {const} */ ([
   ['shape', 'to-tasks'],
   ['waits', 'to-waits'],
-  ['priorities', 'to-priorities'],
-  ['ring', 'to-ring'],
-  ['versions', 'to-versions'],
   ['missed', 'to-missed'],
+  ['priorities', 'to-priorities'],
+  ['merges', 'to-merges'],
+  ['runs', 'to-runs'],
+  ['ring', 'to-ring'],
+  ['wishes', 'to-wishes'],
+  ['versions', 'to-versions'],
   ['notes', 'to-notes'],
   ['roles', 'to-roles'],
-  ['wishes', 'to-wishes'],
   ['disk', 'to-disk'],
 ])
 /** A script whose style comes beside it. @template T @param {Promise<T>} script @param {string} href */
@@ -161,7 +179,7 @@ const LATER = {
       show: list.show,
     }
   },
-  priorities: async (place) => (await import('./priorities.js')).priorities(place, open, says.send),
+  priorities: async (place) => (await styled(import('./priorities.js'), 'priorities.css')).priorities(place, open, says.send),
   ring: async (place) => (await import('./ring/ring.js')).ring(place, open),
   versions: async (place) => (await import('./versions.js')).versions(place),
   missed: async (place) =>
@@ -171,7 +189,9 @@ const LATER = {
     const [{ roles }, { says }] = await Promise.all([import('./roles.js'), tools()])
     return roles(place, says)
   },
-  wishes: async (place) => (await import('./wishes.js')).wishes(place),
+  wishes: async (place) => (await styled(import('./wishes.js'), 'wishes.css')).wishes(place),
+  merges: async (place) => (await styled(import('./merges.js'), 'merges.css')).merges(place, switchSelf, expectMerges),
+  runs: async (place) => (await styled(import('./runs.js'), 'runs.css')).runs(place, open),
   disk: async (place) => (await import('./disk.js')).disk(place, measure, free, wishMachine),
 }
 /** Those of them that were opened, `null` until their files are there. @type {Map<string, View | null>} */
@@ -201,6 +221,8 @@ let view = 'shape'
 let parts = {}
 /** @type {Marks | undefined} */
 let marks
+/** Those up to which every part was read. A read that the hidden page broke off is made again from them. @type {Marks | undefined} */
+let settled
 /** Since when the owner was away, as `arrive` tells it. @type {string | undefined} */
 let since
 /** What happened to the tasks lately, for a shape that shows the members. @type {Life['day']} */
@@ -208,7 +230,22 @@ let day
 /** @type {string | undefined} */
 let role
 
+/** The parts whose last read got no answer. @type {Set<keyof Parts>} */
+const lost = new Set()
+/** Whether the marks themselves got none. */
+let offline = false
+
+/** Says what the page shows from before, since no answer came. A view that has nothing to show says so itself. */
+function tell() {
+  const beside = (/** @type {keyof Parts} */ part) => part !== view && VIEWS.some(([name]) => name === part)
+  const names = [...lost].filter((part) => parts[part] && !beside(part)).flatMap((part) => NAMES[part] ?? [])
+  byId('lost').textContent = offline
+    ? 'No connection. Trying again.'
+    : names.length ? `No answer for ${new Intl.ListFormat('en').format(names)}. Shown as before; asking again.` : ''
+}
+
 function draw() {
+  tell()
   const { waits } = parts
   const all = waiting(waits).length + (waits?.hidden ?? 0)
   const unread = parts.tasks?.unread ?? 0
@@ -265,7 +302,7 @@ async function choose(name) {
   shape.close()
   try {
     if (name === 'space' && !next) throw new Error('the space did not load')
-    shape = next ? next.space(byId('shape'), open, { bar: byId('rest'), over: head, beside: [needs] }, stand) : map(byId('shape'), open, [needs])
+    shape = next ? next.space(byId('shape'), open, { bar: byId('rest'), over: head, beside: [needs], put }, stand) : map(byId('shape'), open, [needs])
   } catch {
     return flat()
   }
@@ -275,8 +312,11 @@ async function choose(name) {
   stood = ''
   side?.again()
   void drawCard()
-  if (running) void takeDay(running.signal)
+  if (running) void takeDay(running.signal).catch(() => {})
 }
+
+/** Puts a member on a task, as the form of the task's card does. @type {import('./space/carry.js').Put} */
+const put = (member, task) => says.reach((form) => form.put(task, member))
 
 /** Where 3D fails, the flat map stands in. */
 function flat() {
@@ -307,10 +347,53 @@ function showNamed() {
   if (key) opened.get('waits')?.show?.(key)
 }
 
+/** The views in the menu until the owner chooses. @type {string[]} */
+const FIRST = VIEWS.slice(0, 8).map(([name]) => name)
+/** Those he chose, in his order. A view that a later version brings is none of them, so it stands under "More". */
+let chosen = FIRST
+try {
+  // Only this browser keeps them.
+  const kept = JSON.parse(localStorage.getItem('menu') ?? '[]').filter((/** @type {string} */ name) => VIEWS.some(([one]) => one === name))
+  if (kept.length) chosen = kept
+} catch {
+  // What is no choice is none.
+}
+/** Puts the tabs in his order. */
+function arrange() {
+  const tabs = byId('to-tasks').parentElement
+  for (const name of chosen) for (const [one, link] of VIEWS) if (one === name) tabs?.append(byId(link))
+  for (const [name, link] of VIEWS) if (!chosen.includes(name)) tabs?.append(byId(link))
+  tuck()
+}
+/** The open view has its tab, chosen or not. */
+function tuck() {
+  for (const [name, link] of VIEWS) byId(link).hidden = name !== view && !chosen.includes(name)
+}
+const panel = byId('under')
+/** @type {Promise<ReturnType<typeof import('./menu.js').menu>> | undefined} */
+let menu
+panel.addEventListener('beforetoggle', (event) => {
+  if (/** @type {ToggleEvent} */ (event).newState !== 'open') return
+  panel.style.setProperty('--at', `${byId('more').offsetLeft}px`)
+  menu ??= styled(import('./menu.js'), 'menu.css').then(({ menu }) =>
+    menu(byId('views'), VIEWS.map(([name, link]) => ({ name, tab: byId(link) })), FIRST, chosen, (names) => {
+      chosen = names
+      arrange()
+    }))
+  menu.then((it) => it.opens(), () => (menu = undefined))
+})
+/** In a narrow window the buttons in the head's row stand under "More" too. */
+const narrow = matchMedia('(max-width: 37.5rem)')
+const fold = () => (narrow.matches ? panel.append(byId('rest')) : panel.after(byId('rest')))
+narrow.addEventListener('change', fold)
+fold()
+arrange()
+
 /** Shows the view that the address names; a card opens over the view that stands. */
 function drawView() {
   const name = location.hash.slice(1).split('/')[0]
   if (name !== 'task') view = VIEWS.find(([place]) => place === name)?.[0] ?? 'shape'
+  tuck()
   for (const [place, link] of VIEWS) {
     byId(place).hidden = place !== view
     const tab = byId(link)
@@ -557,16 +640,21 @@ addEventListener('popstate', () => {
   showNamed()
 })
 
+/** Settles once the page knows what the roles are called: no other part is drawn before. */
+let naming = Promise.resolve()
+
 /**
  * Reads a part and draws it. What waits is read again when a newer read was drawn or a press was answered meanwhile.
  * @param {keyof Parts} part
  * @param {keyof Routes} route
  * @param {AbortSignal} signal
  * @param {Record<string, string>} [fields] of its ask
+ * @returns {Promise<boolean>} whether an answer came
  */
 async function take(part, route, signal, fields) {
   const mine = ++began
   const answer = await (part === 'traffic' ? lately(signal) : read(route, signal, fields)).catch(() => null)
+  if (part !== 'look') await naming
   signal.throwIfAborted()
   if (part === 'waits') {
     if (mine <= old) return take(part, route, signal, fields)
@@ -575,10 +663,16 @@ async function take(part, route, signal, fields) {
   }
   // What is read beside the others is asked for without a change. An equal answer leaves it as it stands, with what is
   // marked in it and a press that has begun.
-  const same = !PARTS.some(([one]) => one === part) && JSON.stringify(answer) === JSON.stringify(parts[part])
-  if (!same) parts = { ...parts, [part]: answer }
+  if (answer) lost.delete(part)
+  else lost.add(part)
+  // What was read before stays without an answer, but for the list of what waits: an old one shows no press.
+  const now = answer ?? (part === 'waits' ? null : (parts[part] ?? null))
+  const same = !PARTS.some(([one]) => one === part) && JSON.stringify(now) === JSON.stringify(parts[part])
+  if (!same) parts = { ...parts, [part]: now }
+  if (part === 'look') learn(parts.look?.names ?? {})
   draw()
   if (part === 'traffic') play()
+  return !!answer
 }
 
 /** Has the members do what happened, where the shape shows them. */
@@ -590,10 +684,9 @@ let asking
 /**
  * Reads the day where the shape shows the members. A new ask ends the one before.
  * @param {AbortSignal} signal
- * @param {boolean} [moved]
  */
-async function takeDay(signal, moved = true) {
-  if (!shape.live || (day && !moved)) return
+async function takeDay(signal) {
+  if (!shape.live) return
   asking?.abort()
   asking = new AbortController()
   const own = AbortSignal.any([asking.signal, signal])
@@ -601,8 +694,9 @@ async function takeDay(signal, moved = true) {
   const since = new Date(Date.now() - DAY_MS).toISOString().replace(/\.\d+Z$/, '+00:00')
   const answer = await read('page.day', own, { since }).catch(() => null)
   if (own.aborted) return
-  day = answer
+  day = answer ?? day ?? null
   play()
+  if (!answer) throw new Error('the day has no answer')
 }
 
 /**
@@ -611,8 +705,14 @@ async function takeDay(signal, moved = true) {
  * @param {boolean} [opens]
  */
 function readOpened(opens = false) {
+  tell()
   if (view === 'versions') readBeside('versions', 'versions.read')
   if (view === 'notes') readBeside('notes', 'page.notes')
+  if (view === 'merges') {
+    readBeside('merges', 'page.merges')
+    takeTitles()
+  }
+  if (view === 'runs') readBeside('runs', 'page.runs')
   if (view === 'wishes') readBeside('wishes', 'page.wishes')
   if (view === 'disk' && (opens || !parts.disk || told?.disk !== diskAsked)) readBeside('disk', 'disk.look')
   if (view === 'roles' && (opens || !parts.roles || told?.staff !== staffAsked)) readBeside('roles', 'page.roles')
@@ -625,6 +725,12 @@ let told
 let staffAsked
 /** The disk's mark when the disk was last asked. @type {Marks['disk'] | undefined} */
 let diskAsked
+/** When a part beside the others is asked for again that got no answer. @type {ReturnType<typeof setTimeout> | undefined} */
+let later
+function besideAgain() {
+  clearTimeout(later)
+  later = setTimeout(() => running && readOpened(), AGAIN_MS)
+}
 /** The ask under way beside the others. @type {{ part: keyof Parts, stop: AbortController, signal: AbortSignal } | undefined} */
 let asked
 
@@ -645,13 +751,29 @@ function readBeside(part, route, fields) {
   if (part === 'roles') staffAsked = told?.staff
   if (part === 'disk') diskAsked = told?.disk
   take(part, route, mine.signal, fields)
-    .catch(() => {})
-    .finally(() => {
+    .catch(() => true)
+    .then((came) => {
       if (asked !== mine) return
       asked = undefined
+      if (!came) {
+        if (part === 'roles') staffAsked = undefined
+        if (part === 'disk') diskAsked = undefined
+        return besideAgain()
+      }
       // What a mark told of while the answer was on its way may not be in it.
       if (told !== then) readOpened()
     })
+}
+
+/** The last ask for the titles of the requests that merge. @type {AbortController | undefined} */
+let titling
+
+/** Reads those titles in an ask of their own, so that the list never waits for GitHub. A new ask ends the one before. */
+function takeTitles() {
+  if (!running) return
+  titling?.abort()
+  titling = new AbortController()
+  take('titles', 'page.merge_titles', AbortSignal.any([titling.signal, running.signal])).catch(() => {})
 }
 
 /** When the tasks were last read for a change, and whether they changed since. */
@@ -665,6 +787,8 @@ addEventListener('focus', () => rest?.abort())
 
 /** The next marks; those held once more when late tasks may be read. @param {AbortSignal} signal */
 async function moves(signal) {
+  // After a lost connection nothing may have moved: asked without marks, the server answers at once.
+  if (offline) return follow(undefined, signal)
   if (!late || !marks) return follow(marks, signal)
   const over = new AbortController()
   rest = over
@@ -693,6 +817,7 @@ async function readMissed() {
     signal.throwIfAborted()
     parts = { ...parts, missed: answer }
     draw()
+    if (!answer) besideAgain()
   } catch {
     // The next move asks again.
   } finally {
@@ -727,45 +852,85 @@ async function cardClosed() {
   if (dialog.open) await new Promise((done) => dialog.addEventListener('close', done, { once: true }))
 }
 
+/** Throws where no answer came. @param {Promise<boolean>} came */
+async function sure(came) {
+  if (!(await came)) throw new Error('no answer')
+}
+
 /** @param {AbortSignal} signal */
 async function live(signal) {
+  /** The reads of this time in view, each by itself: none waits for another. @type {Map<string, ReturnType<typeof reading>>} */
+  const reads = new Map()
+  /**
+   * Reads `name` where it is not on its way yet, or once more after that when it `moved`.
+   * @param {string} name
+   * @param {boolean} moved
+   * @param {(signal: AbortSignal) => Promise<unknown>} ask throws without an answer
+   */
+  const keep = (name, moved, ask) => {
+    const one = reads.get(name) ?? reading(ask, () => queueMicrotask(whole))
+    reads.set(name, one)
+    if (moved || !one.busy()) one.again()
+  }
+  /** Says when all was read. */
+  const whole = () => {
+    if (signal.aborted || [...reads.values()].some((one) => one.busy())) return
+    settled = marks
+    byId('read').textContent = `Read at ${clock(new Date())}`
+  }
+  const stop = () => reads.forEach((one) => one.stop())
+  signal.addEventListener('abort', () => {
+    stop()
+    marks = settled
+  })
   while (!signal.aborted) {
     try {
       const next = await moves(signal)
       const held = marks
       told = next
+      offline = false
+      tell()
       if (held && (held.started !== next.started || held.unnamed !== next.unnamed)) {
         // What may be shown has changed: nothing read before stays, nor what is on its way.
+        stop()
+        reads.clear()
+        lost.clear()
         asked?.stop.abort()
+        titling?.abort()
         missing?.abort()
         missing = undefined
         asking?.abort()
         old = began
         parts = {}
-        marks = undefined
+        marks = settled = undefined
         day = undefined
         play()
         draw()
       }
-      const moved = PARTS.filter(
-        ([part, , on]) => parts[part] == null || on.some((mark) => marks?.[mark] !== next[mark]),
-      )
+      const has = marks
+      const stirs = (/** @type {typeof PARTS[number]} */ [, , on]) => on.some((/** @type {keyof Marks} */ mark) => has?.[mark] !== next[mark])
+      const moved = PARTS.filter((one) => parts[one[0]] == null || stirs(one))
       const changed = !!parts.tasks && (late || moved.some(([part]) => part === 'tasks'))
       late = changed && left() > 0
       if (changed && !late) paced = performance.now()
       const now = PARTS.filter((one) => (changed && one[0] === 'tasks' ? !late : moved.includes(one)))
+      if (!parts.look) {
+        const first = Promise.withResolvers()
+        if (!reads.has('look')) naming = Promise.race([first.promise, new Promise((done) => setTimeout(done, NAMES_MS))]).then(() => {})
+        keep('look', false, (own) => sure(take('look', 'page.look', own)).finally(() => first.resolve(undefined)))
+      }
       readOpened()
       if (marks?.store !== next.store || marks?.mail !== next.mail) shown?.again()
       if (marks?.deploys !== next.deploys) shown?.deployed()
-      await Promise.all([
-        ...now.map(([part, route]) => take(part, route, signal)),
-        takeDay(signal, marks?.store !== next.store),
-      ])
+      // A list of what waits that did not come is asked for again by `awaitNext`.
+      for (const one of now) keep(one[0], stirs(one), (own) => (one[0] === 'waits' ? take(one[0], one[1], own) : sure(take(one[0], one[1], own))))
+      if (shape.live && (!day || has?.store !== next.store)) keep('day', has?.store !== next.store, takeDay)
       marks = next
-      byId('read').textContent = `Read at ${clock(new Date())}`
+      whole()
     } catch {
       if (signal.aborted) return
-      byId('read').textContent = 'No connection. Trying again.'
+      offline = true
+      tell()
       await new Promise((again) => setTimeout(again, AGAIN_MS))
     }
   }

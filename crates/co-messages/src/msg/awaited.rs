@@ -6,7 +6,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use co_core::details::{Belongs, Draft};
-use co_core::{At, OneLine as _, PullRequestRef, Refusal, TooLong};
+use co_core::{At, MANAGER, OneLine as _, PullRequestRef, Refusal, TooLong};
+use co_store::called::called;
 
 use crate::answer::{Answer, Asking};
 use crate::awaited::{
@@ -29,14 +30,17 @@ impl Sending {
     pub(crate) fn managers_alone(&self, asking: &Asking) -> Result<(), Refusal> {
         match self.manages(asking)? {
             true => Ok(()),
-            false => Err(Refusal::new("the owner's list is a manager's to change")),
+            false => Err(Refusal::new(format!(
+                "the owner's list is a {}'s to change",
+                called(MANAGER)
+            ))),
         }
     }
 
     /// Refused when `what` is empty, too long, of more than one line or holds a credential.
     pub(crate) fn sentence(&self, what: &str) -> Result<(), Refusal> {
         self.check(what)?;
-        TooLong::check(what).map_err(|e| Refusal::new(e.to_string()))?;
+        TooLong::check(what)?;
         match what.is_one_line() {
             true => Ok(()),
             false => Err(Refusal::new(
@@ -110,11 +114,6 @@ impl Sending {
     }
 }
 
-/// The owner's list as `mailroom` holds it.
-fn items(mailroom: &Mailroom) -> Vec<Item> {
-    mailroom.items().collect()
-}
-
 impl Answer<AddRoute> for Sending {
     /// Puts the item on the list for a manager, as no question. A text of more than one line, an empty one or one with a
     /// credential is refused, and so are details that are not whole and a link that ended already or does not read. An
@@ -146,7 +145,7 @@ impl Answer<AddRoute> for Sending {
                 details: Some(details.clone()),
                 button: add.button.clone(),
             };
-            let added = Item::from(&item);
+            let added = mailroom.item(&item);
             Ok::<_, Refusal>((vec![Record::from(item)], added))
         };
         let added = self
@@ -178,11 +177,7 @@ impl Answer<EditRoute> for Sending {
             return Err(Refusal::new(format!("item {} can't wait on itself", edit.n)));
         }
         let staged = |mailroom: &Mailroom| {
-            let mut item = mailroom
-                .awaited_items()
-                .find(|item| item.n == edit.n)
-                .cloned()
-                .ok_or(NotListed(edit.n))?;
+            let mut item = mailroom.awaited_item(edit.n).cloned().ok_or(NotListed(edit.n))?;
             mailroom.listed(edit.details.held_items())?;
             edit.details.decides_nothing(item.details.as_ref())?;
             if mailroom.press(edit.n).is_some_and(PressedAct::is_open) {
@@ -203,7 +198,7 @@ impl Answer<EditRoute> for Sending {
                 }
             }
             if let Some(button) = &edit.button {
-                Link::fits(Item::from(&item).link.as_ref(), button)?;
+                Link::fits(item.ends().as_ref(), button)?;
             }
             let recommend = edit.recommend.as_ref().unwrap_or(&item.recommend).clone();
             let edited = AwaitedEdited {
@@ -232,7 +227,8 @@ impl Answer<DoneRoute> for Sending {
     fn answer(&self, asking: &Asking, n: u32) -> Result<Item, Refusal> {
         self.managers_alone(asking)?;
         let staged = |mailroom: &Mailroom| {
-            let item = mailroom.items().find(|item| item.n == n).ok_or(NotListed(n))?;
+            let item = mailroom.awaited_item(n).ok_or(NotListed(n))?;
+            let item = mailroom.item(item);
             if let Some(open) = mailroom.questions().on_item(n) {
                 return Err(QuestionError::Asks(n, open.question.id).into());
             }
@@ -251,7 +247,7 @@ impl Answer<DoneRoute> for Sending {
 
 impl Answer<ListRoute> for Sending {
     fn answer(&self, _: &Asking, (): ()) -> Result<Vec<Item>, Refusal> {
-        Ok(self.room.read(items))
+        Ok(self.room.read(|mailroom| mailroom.items().collect()))
     }
 }
 
@@ -304,7 +300,7 @@ impl Answer<FollowRoute> for Following {
             match known != Some(changes) || moved(&blockers) {
                 true => Followed::List {
                     changes,
-                    items: items(mailroom),
+                    items: mailroom.items().collect(),
                     blockers,
                 },
                 false => Followed::Unchanged,

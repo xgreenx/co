@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::ffi::OsString;
-use std::fs;
-use std::os::unix::fs::symlink;
+use std::fs::{self, Permissions};
+use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::slice;
@@ -14,7 +14,7 @@ use std::time::Duration;
 use co_core::company::OWNER_LOGIN;
 use co_core::{Acts, At, Build, Config, Decision, PrState, PullRequestRef, Refusal, TaskId};
 use co_fixtures::github::{ALL_METHODS, FakeGitHub, Repo as _, ci_at, opened};
-use co_fixtures::tasks::{HEAD, session};
+use co_fixtures::tasks::{HEAD, commit_id, pull, session, subject};
 use co_github::{Activity, AskAgain, Carry, Login, MergeMethod, MergeState, MergeStatus, RollupState};
 use co_messages::queue::HeldPr;
 use co_review::company::{Assignment, Company, CompanyError};
@@ -23,9 +23,11 @@ use co_review::link::{Link, LinkedFrom};
 use co_review::live::Live;
 use co_review::merge::{MergeRequest, Merging};
 use co_review::verdict::Judgment;
+use co_store::log::LogRow as _;
 use co_store::raised::{TaskQuestions, TellsQuestions};
 use co_store::roster::{Change, FOLDER};
 use co_store::store::{Store, StoreError};
+use co_store::task::{NoCarry, Tasks as _, Who};
 use tempfile::TempDir;
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
@@ -113,6 +115,42 @@ impl Small {
         root.run(&["rev-parse", "HEAD"])
     }
 
+    /// Has its program read folders of acts, as `co update` does: nothing goes to a folder without a table, and a doer
+    /// that is none is named, as is a program that can't run there. Break: ask no program whether it is ready.
+    fn reads_acts(&self) -> Outcome {
+        let acts = self.root().join("build/acts");
+        let folder = acts.to_str().ok_or("no text")?;
+        self.co(&["settings", "acts", folder])?;
+        fs::create_dir(&acts)?;
+        fs::write(acts.join("acts.toml"), "[press]\nmerge = \"nobody\"\n")?;
+        for args in [&["settings", "acts", folder][..], &["settings"]] {
+            let refused = self.co(args).expect_err("a bad doer").to_string();
+            assert!(refused.contains("[press] merge"), "{refused}");
+        }
+        fs::write(acts.join("acts.toml"), "[press]\nmerge = \"program:land\"\n")?;
+        let run = ["settings", "acts", folder];
+        let program = acts.join("land");
+        fs::set_permissions(&acts, Permissions::from_mode(0o755))?;
+        for (mode, lacks) in [
+            (None, "No such file"),
+            (Some(0o644), "not marked as a program"),
+            (Some(0o755), ""),
+        ] {
+            if let Some(mode) = mode {
+                fs::write(&program, "#!/bin/sh\n")?;
+                fs::set_permissions(&program, Permissions::from_mode(mode))?;
+            }
+            match self.co(&run) {
+                Ok(_) => assert_eq!(lacks, "", "{mode:?}"),
+                Err(refused) => assert!(
+                    !lacks.is_empty() && refused.to_string().contains(lacks),
+                    "{mode:?}: {refused}"
+                ),
+            }
+        }
+        Ok(fs::remove_dir_all(&acts)?)
+    }
+
     /// What `bin/co <args>` prints for the manager; a refusal fails the test with its words.
     fn co(&self, args: &[&str]) -> Outcome<String> {
         let path = std::env::var_os("PATH").unwrap_or_default();
@@ -137,18 +175,19 @@ impl Small {
 }
 
 /// The company at work: its settings and its tasks, as each member acts on them.
-struct Office {
+pub(crate) struct Office {
     build: Build,
     config: Config,
     store: Store,
 }
 
 impl Office {
-    fn of(small: &Small) -> Outcome<Office> {
-        let build = Build::at(small.root().join("build"));
+    /// The company with its settings in `build` and its tasks in `tasks`.
+    pub(crate) fn of(build: &Path, tasks: &Path) -> Outcome<Office> {
+        let build = Build::at(build);
         Ok(Office {
             config: Config::load(&build)?,
-            store: Store::folder(small.tasks()),
+            store: Store::folder(tasks),
             build,
         })
     }
@@ -182,12 +221,12 @@ impl Office {
 
     /// The approve of `key` on the first request of `task_id` at its head.
     fn approve(&self, github: &FakeGitHub, key: &str, task_id: &str) -> Outcome<Result<(), CompanyError>> {
-        let live = Live::read(github, &self.config, &FIRST.parse()?, Some(HEAD));
+        let live = Live::read(github, &self.config, &FIRST.parse()?, Some(&commit_id(HEAD)));
         let judged = self.member(key).verdict(&Judgment {
             task_id,
-            subject: FIRST,
+            subject: &subject(FIRST),
             decision: Some(Decision::Approve),
-            sha: Some(HEAD),
+            sha: Some(&commit_id(HEAD)),
             checks: &[],
             note: "read",
             on_behalf: None,
@@ -201,11 +240,16 @@ impl Office {
         Ok(judged.map(drop))
     }
 
-    /// The manager's merge of the first request: the method, or why it did not merge.
-    fn merge(&self, github: &FakeGitHub) -> Outcome<Result<MergeMethod, String>> {
+    /// The merge of `pr` at `head` by the manager `local_<key>`: the method, or why it did not merge.
+    pub(crate) fn merge(
+        &self,
+        github: &FakeGitHub,
+        key: &str,
+        (pr, head): (&str, &str),
+    ) -> Outcome<Result<MergeMethod, String>> {
         let request = MergeRequest {
-            pr: FIRST.parse()?,
-            sha: HEAD.parse()?,
+            pr: pr.parse()?,
+            sha: head.parse()?,
             joint: false,
             unnamed: None,
             read: None,
@@ -219,7 +263,7 @@ impl Office {
                 apart: Duration::ZERO,
             },
         };
-        let mut manager = self.member("manager");
+        let mut manager = self.member(key);
         let attempt = manager
             .merge(merging, slice::from_ref(&request), |_, _| ())
             .next()
@@ -228,19 +272,19 @@ impl Office {
             return Ok(Err(why.to_string()));
         }
         match github.merged.lock().map_err(|_| "the merges")?.as_slice() {
-            [(url, head, method)] if url == FIRST && head == HEAD => Ok(Ok(*method)),
+            [(url, sha, method)] if url == pr && sha == head => Ok(Ok(*method)),
             merges => Err(format!("{merges:?}").into()),
         }
     }
 }
 
-/// GitHub with the company's first request open, its checks passed and nothing said.
-fn github() -> Outcome<FakeGitHub> {
+/// GitHub with `pr` open at `head` of `branch`, a change of `file`, its checks passed and nothing said.
+pub(crate) fn github((pr, head): (&str, &str), branch: &str, file: &str) -> Outcome<FakeGitHub> {
     let mut github = FakeGitHub::new();
-    github.add(FIRST, HEAD, &["README.md"]);
-    let mut ci = ci_at(HEAD, Some(RollupState::Success), BRANCH, "main");
+    github.add(pr, head, &[file]);
+    let mut ci = ci_at(head, Some(RollupState::Success), branch, "main");
     ci.passed = vec!["tests".to_owned()];
-    github.ci.insert(FIRST.to_owned(), ci);
+    github.ci.insert(pr.to_owned(), ci);
     let state = MergeState {
         status: MergeStatus::Clean,
         decision: None,
@@ -251,18 +295,18 @@ fn github() -> Outcome<FakeGitHub> {
         by_itself: false,
         methods: ALL_METHODS,
     };
-    github.merge_state.insert(FIRST.to_owned(), state);
+    github.merge_state.insert(pr.to_owned(), state);
     let activity = Activity {
         pushed: None,
         notes: Vec::new(),
         opener: Login::from(&*OWNER_LOGIN),
     };
-    github.activities.insert(FIRST.to_owned(), activity);
+    github.activities.insert(pr.to_owned(), activity);
     Ok(github)
 }
 
 /// Breaks, each in turn, in `sample`: empty `always` in `routing.toml`, and no review is missing;
-/// take `agents/reviewer.md` away, and no prompt is written; take `sample = true` out of `company.toml`, and an untouched
+/// leave `unled` out of a verdict, and its turn waits for a team lead; take `agents/reviewer.md` away, and no prompt is written; take `sample = true` out of `company.toml`, and an untouched
 /// copy is served.
 #[test]
 fn a_copy_of_the_small_company_takes_a_request_to_its_merge() -> Outcome {
@@ -275,17 +319,18 @@ fn a_copy_of_the_small_company_takes_a_request_to_its_merge() -> Outcome {
     let settings = small.root().join("build/company.toml");
     fs::write(&settings, fs::read_to_string(&settings)?.replace("sample = true\n", ""))?;
     small.co(&["settings"])?;
+    small.reads_acts()?;
     small.co(&["roles", "gen"])?;
     small.co(&["roles", "check"])?;
     small.push(&["build", ".claude"], "The prompts");
     small.co(&["task", "new", "--repo", REPO, "The first page"])?;
 
-    let office = Office::of(&small)?;
+    let office = Office::of(&small.root().join("build"), &small.tasks())?;
     let task = "T-0001";
     office.hire("dev-1", "developer")?;
     office.hire("rev-1", "reviewer")?;
     office.member("manager").assign(&Assignment {
-        task_id: task,
+        task_id: &task.parse()?,
         role: "developer",
         member: "local_dev-1",
         name: "dev-1",
@@ -302,21 +347,71 @@ fn a_copy_of_the_small_company_takes_a_request_to_its_merge() -> Outcome {
         default: Some("main".to_owned()),
         from: LinkedFrom {
             branch: Some(BRANCH.to_owned()),
-            head: Some(HEAD.to_owned()),
+            head: Some(commit_id(HEAD)),
         },
     };
     office.member("dev-1").link(task, &link)?;
-    let github = github()?;
+    let github = github((FIRST, HEAD), BRANCH, "README.md")?;
     office.approve(&github, "dev-1", task)??;
     let missing = || {
         office
             .member("manager")
-            .empty_places(&github, &FIRST.parse().expect("a link"), HEAD)
+            .empty_places(&github, &FIRST.parse().expect("a link"), &commit_id(HEAD))
     };
     assert_eq!(missing()?, Some(vec![vec!["developer".to_owned()]]));
     office.approve(&github, "rev-1", task)??;
     assert_eq!(missing()?, Some(Vec::new()));
+    let judged = office.store.load(task)?;
+    let turn = judged.turns(&mut NoCarry).turn(&pull(FIRST))?.ok_or("no turn")?;
+    assert_eq!((turn.who, turn.notify), (Who::Merge, vec!["local_manager".to_owned()]));
 
-    assert_eq!(office.merge(&github)?, Ok(MergeMethod::Squash));
+    assert_eq!(
+        office.merge(&github, "manager", (FIRST, HEAD))?,
+        Ok(MergeMethod::Squash)
+    );
+    Ok(())
+}
+
+/// The small company without its reviewer: a developer reads a colleague's pull request by its own card. Breaks, each in
+/// turn, in `co roles review`: ask the pin for the reviewer's prompt; send its reader to `agents/reviewer.md`.
+#[test]
+fn a_company_without_a_reviewer_has_a_developer_review() -> Outcome {
+    let small = Small::open()?;
+    let root = small.root();
+    let edit = |file: &str, change: &dyn Fn(String) -> Option<String>| -> Outcome {
+        let path = root.join(file);
+        let text = change(fs::read_to_string(&path)?).ok_or("the sample reads otherwise")?;
+        Ok(fs::write(&path, text)?)
+    };
+    fs::remove_file(root.join("agents/reviewer.md"))?;
+    edit("docs/org.md", &|text| {
+        let row = text.lines().find(|line| line.starts_with("| **Reviewer** |"))?;
+        Some(text.replace(&format!("{row}\n"), ""))
+    })?;
+    edit("build/company.toml", &|text| Some(text.replace("sample = true\n", "")))?;
+    let commit = small.push(&["build", "docs", "agents"], "The company");
+    edit("build/roles.toml", &|text| {
+        let (before, _) = text.split_once("[role.reviewer]")?;
+        Some(before.replace(NO_COMMIT, &commit))
+    })?;
+    small.co(&["settings"])?;
+    small.co(&["roles", "gen"])?;
+    let pin = small.push(&["build", ".claude"], "The prompts");
+    let review = [
+        "roles",
+        "review",
+        FIRST,
+        "--name",
+        "review-1",
+        "--manager",
+        "local_manager",
+        "--pin",
+        &pin,
+    ];
+    let prompt = small.co(&review)?;
+    assert!(
+        prompt.contains(FIRST) && !prompt.contains("agents/reviewer.md"),
+        "{prompt}"
+    );
     Ok(())
 }

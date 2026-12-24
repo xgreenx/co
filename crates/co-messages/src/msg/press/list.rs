@@ -6,6 +6,7 @@ use std::iter;
 
 use co_core::At;
 use co_github::{Act, Before, Seen};
+use co_store::called::called;
 use co_store::roster::Roster;
 
 use super::{Begun, Held, NotPressed, Origin, Pressing};
@@ -285,7 +286,7 @@ impl Pressing {
     /// Refuses the next item of `kept` where the owner stopped all work after he last let the list run, and where that
     /// can't be read. A list that he lets run while the stop stands goes on: his later word counts.
     fn may_start(&self, kept: &KeptList) -> Result<(), NotPressed> {
-        match Roster::of(&self.store)?.hold {
+        match Roster::of(&*self.store)?.hold {
             Some(hold) if hold.at >= kept.said_at() => Err(NotPressed::AllStopped),
             Some(_) | None => Ok(()),
         }
@@ -340,7 +341,10 @@ impl Pressing {
         {
             Stand::Ready(ready) | Stand::Failed { next: Some(ready), .. } => Ok(ready),
             Stand::Stopped { why } => Err(NotPressed::Stopped(n, why.join(" "))),
-            Stand::Conflict { by, .. } => Err(NotPressed::Stopped(n, format!("It conflicts, and {by} is fixing it."))),
+            Stand::Conflict { by, .. } => Err(NotPressed::Stopped(
+                n,
+                format!("It conflicts, and {} is fixing it.", called(&by)),
+            )),
             Stand::Held { by, .. } => Err(NotPressed::OnHold(n, HeldPr::closes(&by))),
             Stand::Failed { why, next: None, .. } => Err(NotPressed::Stopped(n, why)),
             Stand::Listed { .. } => Err(NotPressed::InList(n)),

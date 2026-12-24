@@ -1,5 +1,7 @@
 // What the open card reads of its task alone.
 
+import { reading } from './source.js'
+
 /**
  * The answer about one task. It stays when a later one does not come.
  * @template T
@@ -10,30 +12,20 @@
 export function held(ask, came, lost = () => {}) {
   /** @type {string | undefined} */
   let id
-  /** @type {AbortController | undefined} */
-  let reads
-
-  async function again() {
-    if (!id) return
-    reads?.abort()
-    const { signal } = (reads = new AbortController())
-    const answer = await ask(id, signal).catch(() => null)
-    if (signal.aborted) return
-    if (answer) came(answer)
-    else lost()
-  }
+  const reads = reading((signal) => ask(/** @type {string} */ (id), signal), came, lost)
 
   return {
     /** Whether it is another task than before. @param {string} task */
     show(task) {
       if (task === id) return false
+      reads.stop()
       id = task
-      void again()
+      reads.again()
       return true
     },
-    again: () => void again(),
+    again: () => void (id && reads.again()),
     clear() {
-      reads?.abort()
+      reads.stop()
       id = undefined
     },
   }

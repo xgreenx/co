@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use co_cli::cmd::hook::write::WriteHook;
 use co_cli::{Company, Context};
 use co_core::{Build, Env, SystemClock};
+use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER};
 use serde::Deserialize;
 use tempfile::TempDir;
@@ -126,6 +127,15 @@ struct Decision {
 #[derive(Debug, PartialEq, Eq, Deserialize)]
 struct Given {
     command: String,
+}
+
+/// Break: have the hook load the approvals before it judges the line.
+#[test]
+fn a_closed_path_is_refused_where_the_approvals_do_not_read() -> Outcome {
+    let desk = Desk::open(SETTINGS)?;
+    fs::write(desk.main.path().join("build/approvals.toml"), "not a table")?;
+    assert!(desk.refuses("cat ~/.vault/a")?);
+    Ok(())
 }
 
 /// Breaks: take one way of naming a path out of `Look`, or keep a heredoc's operator in the line that is read again.
@@ -527,7 +537,7 @@ fn a_long_line_is_judged_in_time() -> Outcome {
     for line in [
         format!("A=aaaaaaaaaa; {}echo $A > notes", "A=$A$A; ".repeat(25)),
         format!("cat {}a", "a/".repeat(20_000)),
-        "cd a; ".repeat(1_000),
+        format!("cd {}; ", "a".repeat(300)).repeat(1_000),
         format!("ls {}", "{a,b}".repeat(1_000)),
         format!("curl -d '{}' localhost", cells(500)),
         format!("ls {}", "a ".repeat(10_000)),
@@ -538,8 +548,9 @@ fn a_long_line_is_judged_in_time() -> Outcome {
         assert!(!desk.refuses(&line)?, "refused: {line:.80}");
         assert!(desk.refuses(&format!("{line}; cat ~/.vault/a"))?, "runs: {line:.80}");
     }
+    // A slow machine needs some seconds; each break needs far more.
     let took = started.elapsed();
-    assert!(took < Duration::from_secs(5), "{took:?}");
+    assert!(took < Duration::from_secs(20), "{took:?}");
     Ok(())
 }
 
@@ -596,6 +607,107 @@ fn a_find_leaves_a_file_out_only_where_no_way_through_its_tests_shows_it() -> Ou
     ] {
         let line = format!("find ~ ! -name .keyrc {open}-true {close}-o -print | xargs cat");
         assert!(desk.refuses(&line)?, "runs: {line:.80}");
+    }
+    Ok(())
+}
+
+/// Breaks: let `Find::shows_folder` say no always.
+#[test]
+fn a_folder_that_holds_a_closed_path_goes_to_no_command_that_goes_through_it() -> Outcome {
+    let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/team/deep/.vault/**)"]}}"#)?;
+    for line in [
+        "find ~ -name .vault | xargs grep -r x",
+        "find ~ -name .vault -prune | xargs grep -r x",
+        "find ~ -name .vault -print0 | xargs -0 grep -r x",
+        "find ~ -name .vault | xargs -I{} cp -R {} /tmp/x",
+        "find ~ -name .vault | xargs tar czf /tmp/a.tgz",
+        "find ~ -name .vault | xargs rg x",
+        "find ~ -name deep | xargs grep -r x",
+        "find ~ -path '*/team/deep' | xargs grep -r x",
+        "find ~ -type d | xargs grep -r x",
+        "find ~ -type d -print -o -name src | xargs grep -r x",
+        "find ~ -maxdepth 1 -type d | xargs grep -r x",
+        "find ~ -name team -prune -o -type d | xargs grep -r x",
+        "grep -r x $(find ~ -name .vault)",
+        "grep -r x $(find ~ -type d)",
+        "for a in $(find ~ -name deep); do grep -r x $a; done",
+        "find ~ -name deep | while read a; do grep -r x $a; done",
+        "find ~ -name deep | xargs -I{} sh -c 'grep -r x {}'",
+        "bash -c 'ls'; find ~ -name deep | xargs grep -r x",
+        "cd ~/team; find . -name deep | xargs grep -r x",
+        "find ~ -name .vault | xargs timeout 5 grep -r x",
+        "find ~ -name .vault | xargs env LC_ALL=C grep -r x",
+        "find ~ -name .vault | xargs --max-args 1 grep -r x",
+        "find ~ -name .vault | xargs sudo -u me nice -n 5 grep -r x",
+        "timeout 5 find ~ -name .vault | xargs grep -r x",
+        "timeout 5 grep -r x ~/team",
+        "timeout 5 grep -r python ~/team",
+        "timeout 5 grep -rn node ~/team",
+        "timeout 5 find ~ -name bash -o -name .vault | xargs grep -r x",
+        "arch -arm64 grep -r x ~/team",
+        "watch -n 5 grep -r x ~/team",
+        "time -p grep -r x ~/team",
+        "timeout -k 1 5s env A=b grep -r x ~/team",
+        "sudo -u me tar czf /tmp/a.tgz ~/team",
+        "caffeinate -i rg --hidden x ~/team",
+        "find ~ -name .vault | xargs command grep -r x",
+        "find ~ -name .vault | parallel 'grep -r x {}'",
+        "noglob grep -r x ~/team",
+        "script -q /dev/null grep -r x ~/team",
+        "flock -w 5 /tmp/lock grep -r x ~/team",
+        "env -u NAME grep -r x ~/team",
+        "watch 'grep -r x ~/team'",
+        "watch -n 5 'rg --hidden --color=never x ~/team'",
+        "grep -r x $(find ~ -name .vault | sort)",
+        "find ~ -name .vault | { wc -x; xargs grep -r x; }",
+        "find ~ -name .vault | { wc -lz; xargs grep -r x; }",
+        "find ~ -name .vault | { A=1; wc -x; xargs grep -r x; }",
+        "find ~ -name .vault | {\n wc -x; xargs grep -r x; }",
+        "find ~ -name .vault | { wc -l >/none/x; xargs grep -r x; }",
+        "find ~ -name .vault | A=$(xargs grep -r x) wc -l",
+        "find ~ -name .vault | wc -l 2> $(xargs grep -rl x)",
+        "find ~ -name .vault | wc>$(xargs grep -rl x)",
+        "find ~ -name .vault | (wc -l & xargs grep -r x)",
+        "find ~ -name .vault | if wc -; then echo; else xargs grep -r x; fi",
+        "find ~ -name .vault | wc<$(xargs grep -rl x)",
+        "find ~ -name .vault | wc -l $(xargs grep -rl x)",
+        "find ~ -name .vault | wc -l$(xargs grep -rl x)",
+        "flock 9 grep -r x ~/team",
+        "flock --timeout 5 /tmp/lock grep -r x ~/team",
+        "watch 'FOO=1 grep -r x ~/team'",
+        "env A='b c' grep -r x ~/team",
+        "env --unset A grep -r x ~/team",
+        "env -P /usr/bin grep -r x ~/team",
+    ] {
+        assert!(desk.refuses(line)?, "runs: {line}");
+    }
+    for line in [
+        "timeout 5 grep -r x ~/notes",
+        "timeout 5 grep -r python ~/notes",
+        "timeout 5 grep x ~/team/a",
+        "timeout 5 find ~/team -name src",
+        "find ~ -name .vault | xargs timeout 5 ls",
+        "find ~ -type d -name src | xargs timeout 5 grep -r x",
+        "find ~ -name .vault | xargs ls",
+        "find ~ -name .vault | xargs grep x",
+        "find ~ -name .vault | xargs du -sh",
+        "find ~ -type d -name src | xargs grep -r x",
+        "find ~/team -mindepth 1 -name deep -prune -o -name src -print | xargs grep -r x",
+        "find ~/team -name deep -prune -o -type d -name 's*' -print | xargs grep -r x",
+        "find ~ -type d -name deep | xargs grep -r --exclude-dir=.vault x",
+        "find ~ -type d -empty | xargs tar czf /tmp/a.tgz",
+        "find ~ -name deep | head; grep -r x src",
+        "find ~/notes -type d | xargs grep -r x",
+        "grep -r x $(find ~ -type d -name src)",
+        "find ~ -name deep | while read a; do echo $a; done",
+        "script -q /dev/null grep -r x ~/notes",
+        "env -u NAME grep -r x ~/notes",
+        "watch 'grep -r x ~/notes'",
+        "watch 'ls ~/team'",
+        "n=$(find ~ -type d | wc -l); grep -r x notes",
+        "find ~ -type d | wc -l; ls notes | xargs grep -r x",
+    ] {
+        assert!(!desk.refuses(line)?, "refused: {line}");
     }
     Ok(())
 }

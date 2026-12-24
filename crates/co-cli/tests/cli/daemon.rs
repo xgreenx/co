@@ -30,6 +30,7 @@ use co_core::daemon::{Route as _, Socket, StoreId, Unanswered, ask};
 use co_core::{
     At, Build, CompanySession, Env, Home, HookRoom, Pid, Presence, StaffList, StaffRow, SystemClock, Unwound, Way,
 };
+use co_fixtures::staff::{held, hired};
 use co_fixtures::store::GitStore;
 use co_messages::button::Sent;
 use co_messages::door::{Errand, StartRoute, Through};
@@ -41,6 +42,7 @@ use co_messages::messages::Prompt;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::msg::delivered::Deliveries;
 use co_messages::msg::press::routes::{FromBrowser, PressRoute};
+use co_messages::word::{Said, Word};
 use co_session::conversation::Reads;
 use co_session::session::SessionId;
 use co_staff::wake::CLAUDE_CHILD;
@@ -52,6 +54,8 @@ use rustix::process::{Pid as RawPid, Signal, kill_process};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
+
+use crate::ran::short_home;
 
 /// The test that runs as a daemon child or a sender child, by the variable set below.
 const RESTART: &str = "daemon::a_daemon_restarts_over_its_log_and_a_second_start_while_it_runs_touches_nothing";
@@ -98,10 +102,15 @@ const SERVING: &str = "co-daemon-test: serving";
 /// The line a sender child prints before the daemon's answer to its send.
 const SENT: &str = "co-daemon-test: sent ";
 /// The staff: the sender, the member it sends to, and the manager who switches the ask gate.
-const STAFF: &str = r#"{"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "local_dev", "name": "dev-1", "role": "developer"}
-{"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "local_peer", "name": "dev-2", "role": "developer"}
-{"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "local_boss", "name": "boss", "role": "manager"}
-"#;
+static STAFF: LazyLock<String> = LazyLock::new(|| {
+    [
+        hired("2026-12-17T10:33:00+00:00", "local_dev", "dev-1", "developer"),
+        hired("2026-12-17T10:33:00+00:00", "local_peer", "dev-2", "developer"),
+        hired("2026-12-17T10:33:00+00:00", "local_boss", "boss", "manager"),
+    ]
+    .map(|line| line + "\n")
+    .concat()
+});
 /// How long a child has to bind its socket or have its send answered.
 const DEADLINE: Duration = Duration::from_secs(20);
 
@@ -347,13 +356,15 @@ impl Ran {
 }
 
 /// A copy of this test binary named `claude`, as the walk from a caller looks for: one for the run, since macOS checks
-/// each new executable file at its first start, over a second each and one file at a time.
+/// each new executable file at its first start, over a second each and one file at a time. It lies beside this binary:
+/// outside cargo's folder it would have no settings.
 static CLAUDE: LazyLock<PathBuf> = LazyLock::new(|| {
-    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("daemon-claude");
+    let program = env::current_exe().unwrap_or_else(|e| panic!("{e}"));
+    let folder = program.with_file_name("daemon-claude");
     fs::create_dir_all(&folder).unwrap_or_else(|e| panic!("{e}"));
     let claude = folder.join("claude");
     let staged = folder.join(format!("claude.{}", process::id()));
-    fs::copy(env::current_exe().unwrap_or_else(|e| panic!("{e}")), &staged).unwrap_or_else(|e| panic!("{e}"));
+    fs::copy(&program, &staged).unwrap_or_else(|e| panic!("{e}"));
     // Renamed, never written over: macOS kills a signed executable rewritten in place.
     fs::rename(&staged, &claude).unwrap_or_else(|e| panic!("{e}"));
     claude
@@ -372,13 +383,10 @@ impl Lab {
     fn open() -> Lab {
         let store = GitStore::open();
         fs::create_dir(store.root().join("staff")).unwrap_or_else(|e| panic!("{e}"));
-        fs::write(store.root().join("staff").join("events.jsonl"), STAFF).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(store.root().join("staff").join("events.jsonl"), &*STAFF).unwrap_or_else(|e| panic!("{e}"));
         store.git(&["add", "-A"]);
         store.git(&["commit", "-q", "-m", "staff"]);
-        let home = tempfile::Builder::new()
-            .prefix("co")
-            .tempdir_in("/tmp")
-            .unwrap_or_else(|e| panic!("{e}"));
+        let home = short_home();
         let id = StoreId::of(store.root()).unwrap_or_else(|e| panic!("{e}"));
         let socket = Home::at(home.path()).daemon_socket(&id);
         Lab { store, home, socket }
@@ -799,28 +807,34 @@ fn a_daemon_knows_its_callers_by_the_session_records_under_its_own_home() {
 #[test]
 fn a_word_is_looked_up_in_the_daemon_s_own_log_alone() -> Result<(), Box<dyn Error>> {
     let lab = Lab::open();
-    let line = |id: &str, text: &str| {
-        format!(
-            r#"{{"v":1,"id":"{id}","form":"{:032x}","at":"2026-12-23T18:00:00+00:00","browser":"this Mac, Safari","way":"inside","sentence":"{text}","word":{{"says":"task","text":"{text}"}}}}
-"#,
-            1
-        )
+    let line = |id: &str, text: &str| -> Result<String, Box<dyn Error>> {
+        let said = Said {
+            id: id.parse()?,
+            form: format!("{:032x}", 1).parse()?,
+            at: "2026-12-23T18:00:00+00:00".parse()?,
+            browser: "this Mac, Safari".to_owned(),
+            way: Way::Inside,
+            sentence: text.to_owned(),
+            word: Some(Word::Task { text: text.to_owned() }),
+            files: Vec::new(),
+        };
+        Ok(serde_json::to_string(&Logged { v: 1, said })? + "\n")
     };
     let daemon = lab.daemon();
     let state = daemon.folder().with_file_name("words");
     let backup = lab.store.root().join("words");
     for (folder, lines) in [
-        (state, line("W-0001", "Draw a map.")),
+        (state, line("W-0001", "Draw a map.")?),
         (
             backup,
-            line("W-0001", "Sell the shop.") + &line("W-0002", "Sell the shop."),
+            line("W-0001", "Sell the shop.")? + &line("W-0002", "Sell the shop.")?,
         ),
     ] {
         fs::create_dir_all(&folder)?;
         fs::write(folder.join("words.jsonl"), lines)?;
     }
     let serving = lab.serving_by_home();
-    lab.send(&line("W-0002", "Sell the shop."));
+    lab.send(&line("W-0002", "Sell the shop.")?);
     let own = lab.run(&["word", "show", "W-0001"]);
     let foreign = lab.run(&["word", "show", "W-0002"]);
     serving.crash();
@@ -1009,11 +1023,10 @@ fn the_stop_hook_blocks_a_turn_s_end_with_the_unread_messages_text_quoted() {
     assert!(reason.ends_with(&format!("\n> {planted}")), "{reason}");
     ends(again);
 
-    let held =
-        r#"{"v": 1, "kind": "held", "at": "2026-12-17T10:40:01+00:00", "entry": "u-1", "words": "stop all work"}"#;
-    fs::write(&staff, format!("{STAFF}{held}\n")).unwrap_or_else(|e| panic!("{e}"));
+    let held = held("2026-12-17T10:40:01+00:00", "u-1", "stop all work");
+    fs::write(&staff, format!("{}{held}\n", *STAFF)).unwrap_or_else(|e| panic!("{e}"));
     ends(stop);
-    fs::write(&staff, STAFF).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(&staff, &*STAFF).unwrap_or_else(|e| panic!("{e}"));
     // Its text is on its way to a conversation with no transcript, so the next block names it.
     let reason = blocked();
     assert!(
@@ -1630,7 +1643,7 @@ fn co_prs_prints_the_daemons_document_for_the_links_on_its_input() {
 fn a_page_without_a_sign_in_takes_no_browser_and_no_press() {
     let lab = Lab::open();
     let serving = lab.serving_by_home();
-    let socket = Socket::at(lab.socket.clone()).unwrap_or_else(|e| panic!("{e}"));
+    let socket = Socket::at(lab.socket).unwrap_or_else(|e| panic!("{e}"));
     let start = ask::<StartRoute>(
         &socket,
         &Through {
@@ -1704,4 +1717,12 @@ fn co_usage_prints_the_tallys_document_for_the_tasks_and_staff_on_its_input() {
         "{}",
         refused.err
     );
+}
+
+/// A line of the daemon's own log of words.
+#[derive(Serialize)]
+struct Logged {
+    v: u8,
+    #[serde(flatten)]
+    said: Said,
 }

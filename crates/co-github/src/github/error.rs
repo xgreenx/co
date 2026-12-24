@@ -1,6 +1,6 @@
 //! How a read of GitHub or of the local checkout fails, one variant per remedy.
 
-use co_core::{Refusal, Repo, RunError};
+use co_core::{Refuses, Repo, RunError, Sha};
 use std::io;
 use std::sync::Arc;
 use std::time::Duration;
@@ -67,7 +67,7 @@ pub enum GitHubError {
         /// The PR's link.
         url: String,
         /// The head the count was read at.
-        head: String,
+        head: Sha,
         /// GitHub's count.
         counted: u64,
         /// The list read.
@@ -81,9 +81,9 @@ pub enum GitHubError {
         /// The PR's link.
         url: String,
         /// The head asked for.
-        head: String,
+        head: Sha,
         /// The head GitHub holds now.
-        now: String,
+        now: Sha,
     },
     /// Refs GitHub cannot resolve, or a repo it does not show.
     #[error("{repo} has no {refs}")]
@@ -148,9 +148,7 @@ impl GitHubError {
     /// call it refused because it holds no such commit, PR, repo or log, or no longer.
     pub fn answered(&self) -> bool {
         match self {
-            Self::Failed { stderr, .. } => ["(HTTP 404)", "(HTTP 410)", "(HTTP 422)"]
-                .iter()
-                .any(|gone| stderr.contains(gone)),
+            Self::Failed { .. } => self.refused(|status| matches!(status, 404 | 410 | 422)),
             Self::Kept(error) => error.answered(),
             Self::Run { .. } | Self::Paused { .. } => false,
             _ => true,
@@ -162,7 +160,16 @@ impl GitHubError {
     /// Whether GitHub does not show what was asked, or does not know the login that asked: it says neither which of
     /// the two, nor whether another login would see it.
     pub(crate) fn hidden(&self) -> bool {
-        matches!(self, Self::Failed { stderr, .. } if ["(HTTP 401)", "(HTTP 404)"].iter().any(|no| stderr.contains(no)))
+        self.refused(|status| matches!(status, 401 | 404))
+    }
+
+    /// Whether `gh` failed over an answer of GitHub's whose HTTP status is one of `statuses`.
+    pub(crate) fn refused(&self, statuses: impl Fn(u16) -> bool) -> bool {
+        let Self::Failed { stderr, .. } = self else {
+            return false;
+        };
+        let named = stderr.split("(HTTP ").skip(1);
+        named.filter_map(|rest| rest.get(..3)?.parse().ok()).any(statuses)
     }
 
     /// Whether a rate limit is used up, as GitHub said just now or a moment ago.
@@ -175,8 +182,4 @@ impl GitHubError {
     }
 }
 
-impl From<GitHubError> for Refusal {
-    fn from(error: GitHubError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for GitHubError {}

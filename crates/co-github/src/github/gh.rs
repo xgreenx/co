@@ -2,31 +2,32 @@
 
 use std::collections::HashMap;
 use std::fs::{self, DirEntry};
+use std::io;
 use std::os::fd::BorrowedFd;
 use std::path::{Path, PathBuf};
 use std::slice;
 use std::sync::Mutex;
+#[cfg(feature = "test-helpers")]
 use std::time::Duration;
-use std::{io, iter};
 
-use co_core::{PrState, PullRequestRef, Repo, RunRef, Sha};
+use co_core::{MainRow, PrState, PullRequestRef, Repo, RunRef, Sha, UrlWord, Whole as _};
 use serde::Serialize;
 use serde::de::IgnoredAny;
 use tempfile::TempDir;
 
 use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, Landed, RunStand, WorkflowRun};
-use crate::github::api::{Api, quoted};
+use crate::github::api::Api;
 use crate::github::error::GitHubError;
 use crate::github::graphql::{
-    ActivityRaw, BaseRaw, ChecksRaw, FILE, FileAt, HeadRaw, HistoryAt, MERGED, MergeStateRaw, MergedBelowRaw,
+    ActivityRaw, BaseRaw, ChecksRaw, FILE, FileAt, HeadRaw, HistoryAt, LookRaw, MERGED, MergeStateRaw, MergedBelowRaw,
     SettledRaw, StateRaw,
 };
-use crate::github::listed::{Listed, ViewedPr};
+use crate::github::listed::ViewedPr;
 use crate::github::pause::{Pauses, Quota};
 use crate::github::process::{Run, Tool};
 use crate::github::pull_request::{
-    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeMethods, MergeState, Merged, Note,
-    PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
+    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, Look, MergeState, Merged, Note, PostId,
+    PrText, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
 };
 use crate::github::reader::ReadTokens;
 use crate::github::rest::{
@@ -50,10 +51,12 @@ const RUNS: usize = 30;
 pub struct Gh {
     pub(crate) api: Api,
     files: Mutex<HashMap<String, KeptFiles>>,
+    /// What tests each main branch.
+    mains: Vec<MainRow>,
 }
 
 /// An open PR's paths, with the base and head they were read at.
-type KeptFiles = ((String, String), Vec<String>);
+type KeptFiles = ((Sha, Sha), Vec<String>);
 
 /// On whose account a write goes to GitHub, and under which lock.
 #[derive(Clone, Copy, Debug)]
@@ -75,10 +78,12 @@ impl Gh {
                 reserve: false,
             },
             files: Mutex::new(HashMap::new()),
+            mains: Vec::new(),
         }
     }
 
     /// The same, with each call bounded by `deadline` instead.
+    #[cfg(feature = "test-helpers")]
     pub fn with_deadline(self, deadline: Duration) -> Self {
         Self {
             api: Api {
@@ -90,6 +95,7 @@ impl Gh {
     }
 
     /// The same, asking nothing for `pause` instead of a minute after GitHub refuses a call for a rate limit.
+    #[cfg(feature = "test-helpers")]
     pub fn with_pause(self, pause: Duration) -> Self {
         Self {
             api: Api {
@@ -111,6 +117,11 @@ impl Gh {
         }
     }
 
+    /// The same, a head counting as tested only once each job that `mains` names for its base branch has run there.
+    pub fn testing_by(self, mains: Vec<MainRow>) -> Self {
+        Self { mains, ..self }
+    }
+
     /// The same, reading on the login `gh` holds once the App's limit is used up: for a verdict and a merge, which
     /// wait for no limit.
     pub fn with_reserve(self) -> Self {
@@ -123,21 +134,13 @@ impl Gh {
         }
     }
 
-    /// The repo's open PR whose head is `branch` of the repo itself; a fork's branch of that name heads another PR.
-    pub fn head_of(&self, repo: &Repo, branch: &str) -> Result<Option<PullRequestRef>> {
-        let found: Vec<Listed> = self.api.of(repo).json(&[
-            "pr",
-            "list",
-            "-R",
-            repo.as_str(),
-            "--head",
-            branch,
-            "--state",
-            "open",
-            "--json",
-            "url,isCrossRepository",
-        ])?;
-        Ok(found.into_iter().find(|pr| !pr.is_cross_repository).map(|pr| pr.url))
+    /// The jobs that test what goes into `branch` of `repo`.
+    fn tests(&self, repo: &Repo, branch: &str) -> Vec<String> {
+        let rows = self
+            .mains
+            .iter()
+            .filter(|row| row.repo == *repo && row.branch == branch);
+        rows.flat_map(|row| row.workflows.values().cloned()).collect()
     }
 
     /// How the PR stands now, in one read.
@@ -164,15 +167,19 @@ impl Gh {
     }
 
     /// The head GitHub holds for the PR now.
-    fn pr_head(&self, pr: &PullRequestRef) -> Result<String> {
+    fn pr_head(&self, pr: &PullRequestRef) -> Result<Sha> {
         let route = format!("repos/{}/pulls/{}", pr.repo, pr.number);
-        Ok(self.api.of(&pr.repo).rest::<Pull>(&route)?.head.sha.into())
+        Ok(self.api.of(&pr.repo).rest::<Pull>(&route)?.head.sha)
     }
 
     /// The text of `files` for an open PR: one compare of its base branch with the head, or, where the compare
     /// reaches GitHub's cap, the PR's own list, read while GitHub holds the same head on both sides of it.
     fn open_files(&self, pr: &PullRequest) -> Result<Vec<FileDiff>> {
-        match self.compare(&pr.reference.repo, &format!("refs/heads/{}", pr.base), &pr.head_sha) {
+        match self.compare(
+            &pr.reference.repo,
+            &format!("refs/heads/{}", pr.base),
+            pr.head_sha.as_str(),
+        ) {
             Ok(compare) => Ok(compare.files),
             Err(GitHubError::Capped { .. }) => {
                 let files = self.pr_files(&pr.reference)?;
@@ -223,12 +230,7 @@ impl GitHub for Gh {
     }
 
     fn activity(&self, prs: &[PullRequestRef]) -> Result<ByPr<Activity>> {
-        Ok(self
-            .api
-            .pull_requests::<ActivityRaw>(prs)?
-            .into_iter()
-            .map(|(pr, raw)| (pr, raw.into()))
-            .collect())
+        self.api.each::<ActivityRaw, _>(prs)
     }
 
     fn touched(&self, pr: &PullRequestRef) -> Result<Touched> {
@@ -246,41 +248,20 @@ impl GitHub for Gh {
         let refused = self.api.holder().refused_runs(&failed)?;
         Ok(read
             .into_iter()
-            .filter_map(|(pr, raw)| Some((pr, Ci::of(raw, &refused)?)))
+            .filter_map(|(pr, raw)| {
+                let mut ci = Ci::of(raw, &refused)?;
+                ci.tests = self.tests(&pr.repo, &ci.base);
+                Some((pr, ci))
+            })
             .collect())
     }
 
     fn merge_states(&self, prs: &[PullRequestRef]) -> Result<ByPr<MergeState>> {
-        let mut found = ByPr::new();
-        for (pr, raw) in self.api.pull_requests::<MergeStateRaw>(prs)? {
-            let into_default = raw.base_ref_name == raw.base_repository.default_branch_ref.name;
-            let stacked_on = if raw.state != PrState::Open || into_default {
-                None
-            } else {
-                self.head_of(&pr.repo, &raw.base_ref_name)?
-            };
-            let state = MergeState {
-                status: raw.merge_state_status,
-                decision: raw.review_decision,
-                rebaseable: raw.can_be_rebased,
-                state: raw.state,
-                stacked_on,
-                into_default,
-                methods: MergeMethods::from(&raw.base_repository),
-                by_itself: raw.auto_merge_request.is_some(),
-            };
-            found.insert(pr, state);
-        }
-        Ok(found)
+        self.api.each::<MergeStateRaw, _>(prs)
     }
 
     fn heads(&self, prs: &[PullRequestRef]) -> Result<ByPr<Head>> {
-        Ok(self
-            .api
-            .pull_requests::<HeadRaw>(prs)?
-            .into_iter()
-            .map(|(pr, raw)| (pr, raw.into()))
-            .collect())
+        self.api.each::<HeadRaw, _>(prs)
     }
 
     fn pr_states(&self, prs: &[PullRequestRef]) -> Result<ByPr<PrState>> {
@@ -292,30 +273,20 @@ impl GitHub for Gh {
     }
 
     fn links(&self, prs: &[PullRequestRef]) -> Result<ByPr<LinkState>> {
-        Ok(self
-            .api
-            .pull_requests::<StateRaw>(prs)?
-            .into_iter()
-            .map(|(pr, raw)| (pr, raw.into()))
-            .collect())
+        self.api.each::<StateRaw, _>(prs)
     }
 
     fn bases(&self, prs: &[PullRequestRef]) -> Result<ByPr<Base>> {
-        Ok(self
-            .api
-            .pull_requests::<BaseRaw>(prs)?
-            .into_iter()
-            .map(|(pr, raw)| (pr, raw.into()))
-            .collect())
+        self.api.each::<BaseRaw, _>(prs)
+    }
+
+    fn look(&self, pr: &PullRequestRef) -> Result<Option<Look>> {
+        let read = self.api.pull_requests::<LookRaw>(slice::from_ref(pr))?.remove(pr);
+        Ok(read.and_then(Look::of))
     }
 
     fn settlements(&self, prs: &[PullRequestRef]) -> Result<ByPr<Settlement>> {
-        Ok(self
-            .api
-            .pull_requests::<SettledRaw>(prs)?
-            .into_iter()
-            .map(|(pr, raw)| (pr, raw.into()))
-            .collect())
+        self.api.each::<SettledRaw, _>(prs)
     }
 
     /// Every path the PR changes at `pr.head_sha`, with the old path of each rename. An open PR's come from one
@@ -325,13 +296,14 @@ impl GitHub for Gh {
     /// own list is final and is read instead: after a merge commit the base holds the head, and that compare lists
     /// nothing; its length must be the count read with the head.
     fn changed_files(&self, pr: &PullRequest) -> Result<Vec<String>> {
-        let heads = (pr.base_sha.clone(), pr.head_sha.clone());
         let url = pr.reference.to_string();
         let open = pr.state != PrState::Merged;
-        if open && !pr.base_sha.is_empty() {
-            let kept = self.files.lock().unwrap_or_else(|p| p.into_inner());
+        let base = pr.base_sha.as_ref().filter(|_| open);
+        let heads = base.map(|base| (base.clone(), pr.head_sha.clone()));
+        if let Some(heads) = &heads {
+            let kept = self.files.lock().whole();
             if let Some((at, paths)) = kept.get(&url)
-                && *at == heads
+                && at == heads
             {
                 return Ok(paths.clone());
             }
@@ -350,15 +322,9 @@ impl GitHub for Gh {
                 listed: files.len(),
             });
         }
-        let paths: Vec<String> = files
-            .into_iter()
-            .flat_map(|file| iter::once(file.filename).chain(file.previous_filename))
-            .collect();
-        if open && !pr.base_sha.is_empty() {
-            self.files
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .insert(url, (heads, paths.clone()));
+        let paths: Vec<String> = files.iter().flat_map(FileDiff::paths).map(str::to_owned).collect();
+        if let Some(heads) = heads {
+            self.files.lock().whole().insert(url, (heads, paths.clone()));
         }
         Ok(paths)
     }
@@ -522,11 +488,11 @@ impl GitHub for Gh {
     fn runs(&self, repo: &Repo, workflow: &str, event: &str, branch: Option<&str>) -> Result<Vec<WorkflowRun>> {
         let mut route = format!(
             "repos/{repo}/actions/workflows/{}/runs?event={}",
-            quoted(workflow),
-            quoted(event)
+            UrlWord(workflow),
+            UrlWord(event)
         );
         if let Some(branch) = branch.filter(|b| !b.is_empty()) {
-            route.push_str(&format!("&branch={}", quoted(branch)));
+            route.push_str(&format!("&branch={}", UrlWord(branch)));
         }
         route.push_str(&format!("&per_page={RUNS}"));
         let page: Runs = self.api.of(repo).rest(&route)?;
@@ -620,8 +586,8 @@ impl GitHub for Gh {
     fn issues(&self, repo: &Repo, label: &str, creator: &str) -> Result<Vec<Issue>> {
         let route = format!(
             "repos/{repo}/issues?state=open&labels={}&creator={}&per_page={ISSUES}",
-            quoted(label),
-            quoted(creator)
+            UrlWord(label),
+            UrlWord(creator)
         );
         let mut issues: Vec<ListedIssue> = self.api.holder().rest(&route)?;
         issues.retain(|issue| !issue.is_pr());

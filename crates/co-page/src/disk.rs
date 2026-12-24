@@ -4,11 +4,11 @@
 use std::io;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Build, Clock, CommandRunner, Home, Refusal};
+use co_core::{At, Build, Clock, CommandRunner, Home, Refusal, Whole as _};
 use co_disk::{Disk, DiskRules, Kind, KindName, Look, Ran, Run, RunLog, Stay, Thing, Users, UsersError};
 use co_docker::{GaveBack, Machine, OwnersMachine};
 use co_messages::button::Mark;
@@ -16,7 +16,7 @@ use co_messages::messages::room::{Part, Room};
 use co_messages::msg::press::routes::FreesDisk;
 use co_shown::{Line, PageScreen, Screens};
 use co_store::roster::Roster;
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use co_sys::FreeSpace as _;
 use serde::{Deserialize, Serialize};
 
@@ -207,7 +207,7 @@ pub struct DiskLooker {
     /// Who hears that a look is ready.
     pub room: Arc<Room>,
     /// The staff's log, which says whether the owner stopped all work.
-    pub store: Arc<Store>,
+    pub store: Arc<ReadStore>,
     /// Where a run writes each step down first.
     pub log: PathBuf,
     /// What the page never shows.
@@ -324,7 +324,7 @@ impl Serves for DiskLooks {
 impl Kept {
     /// The looks, those of a thread that panicked too: each field is set whole.
     fn looks(&self) -> MutexGuard<'_, Looks> {
-        self.looks.lock().unwrap_or_else(PoisonError::into_inner)
+        self.looks.lock().whole()
     }
 
     /// Deletes `chosen` for the press of `pressed`, then takes a look at what is left.
@@ -366,7 +366,7 @@ impl DiskLooker {
     /// Whether the owner stopped all work since the press of `pressed`, his later word than any stop before it; so too
     /// where nobody can tell.
     fn stopped(&self, pressed: At) -> bool {
-        Roster::of(&self.store)
+        Roster::of(&*self.store)
             .inspect_err(|error| tracing::warn!(%error, "co disk: the staff log did not read, so nothing goes"))
             .map_or(true, |roster| roster.hold.is_some_and(|hold| hold.at >= pressed))
     }
@@ -384,7 +384,8 @@ impl DiskLooker {
             stopped: &|| self.stopped(pressed),
             clock: &*self.clock,
         };
-        run.free(chosen).map_err(|error| Refusal::new(error.to_string()))
+        run.free(chosen)
+            .map_err(|error| Refusal::new(format!("the clean-up stopped: {error}")))
     }
 
     /// Who uses what now; while Docker is off, what its containers can see once it is on.

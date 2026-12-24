@@ -1,7 +1,7 @@
 //! A push to a pull request its reviewers judged: which of their verdicts it left behind, the command that prints each
 //! one what changed since its own, and the word that the new head's CI passed.
 
-use co_core::{Body, ShortSha as _};
+use co_core::{Body, PullRequestRef, Sha, ShortSha as _};
 use co_store::task::{Carries, Task};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -10,10 +10,10 @@ use std::path::Path;
 pub(crate) struct Pushed<'p> {
     /// The task.
     pub(crate) task: &'p Task,
-    /// The PR, as the task spells its link.
-    pub(crate) url: &'p str,
+    /// The PR.
+    pub(crate) url: &'p PullRequestRef,
     /// The head's full sha.
-    pub(crate) head: &'p str,
+    pub(crate) head: &'p Sha,
 }
 
 impl<'p> Pushed<'p> {
@@ -25,12 +25,21 @@ impl<'p> Pushed<'p> {
     /// The members that gave the PR a verdict and none at this head: neither its author, nor one of `gone`, nor one the
     /// task unassigned since. A standing reviewer gives its verdict with no role on the task.
     pub(crate) fn reviewers(&self, gone: &BTreeSet<String>) -> BTreeSet<&'p str> {
-        let task = self.task;
+        Pushed::reviewers_of(self.task, self.url, Some(self.head), gone)
+    }
+
+    /// The same for the PR `url` of `task` at `head`; with none, whoever gave it a verdict at any head.
+    pub(crate) fn reviewers_of(
+        task: &'p Task,
+        url: &PullRequestRef,
+        head: Option<&Sha>,
+        gone: &BTreeSet<String>,
+    ) -> BTreeSet<&'p str> {
         let mut given = BTreeMap::new();
         for event in &task.events {
             match &event.body {
-                Body::Verdict(verdict) if verdict.subject == self.url => {
-                    let here = verdict.sha.as_deref() == Some(self.head);
+                Body::Verdict(verdict) if verdict.subject.pull_request() == Some(url) => {
+                    let here = head.is_some() && verdict.sha.as_ref() == head;
                     *given.entry(task.member_id(&event.session)).or_insert(false) |= here;
                 }
                 Body::Unassigned(left) if !task.members.contains_key(&left.member) => {
@@ -39,7 +48,7 @@ impl<'p> Pushed<'p> {
                 _ => {}
             }
         }
-        let author = task.self_reviewer(self.url);
+        let author = task.self_reviewer(url);
         given
             .into_iter()
             .filter(|(member, answered)| !answered && Some(*member) != author && !gone.contains(*member))
@@ -54,7 +63,10 @@ impl<'p> Pushed<'p> {
         reviewers: BTreeSet<&'p str>,
         carry: &mut C,
     ) -> Result<BTreeSet<&'p str>, C::Error> {
-        let ballots = self.task.turns(carry).ballots(self.url, Some(self.head), None)?;
+        let ballots = self
+            .task
+            .turns(carry)
+            .ballots(&self.url.into(), Some(self.head), None)?;
         let counted: BTreeSet<&str> = ballots.keys().map(|(member, _)| *member).collect();
         Ok(&reviewers - &counted)
     }

@@ -1,5 +1,6 @@
 //! The look-ups as the reader's session asks for them: a line in, a line out.
 
+use co_fixtures::tasks::commit_id;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -12,6 +13,7 @@ use co_github::github::pull_request::Account;
 use co_github::{Association, Head, Login, SearchHit, SearchKind};
 use co_ledger::decisions::{Draft, Ledger};
 use co_reader::{Server, World};
+use co_store::log::LogRow as _;
 use co_store::store::{CURRENT, Store};
 use serde::Deserialize;
 
@@ -20,7 +22,7 @@ const PR: &str = "https://github.com/o/tool/pull/7";
 /// An open pull request by one of the repository's own people, or by somebody else.
 fn opened(member: bool) -> Head {
     Head {
-        sha: "c".repeat(40),
+        sha: commit_id(&"c".repeat(40)),
         additions: 1,
         deletions: 0,
         files: 1,
@@ -66,6 +68,27 @@ struct Outcome {
 #[derive(Deserialize)]
 struct Part {
     text: String,
+}
+
+/// A tool server that a test asks.
+pub(crate) trait Asked {
+    /// What `call`, a tool call's parameters, is answered, and whether it is an error.
+    fn asks(&self, call: &str) -> (String, bool);
+
+    fn answer(&self, call: &str) -> String {
+        let (text, is_error) = self.asks(call);
+        assert!(!is_error, "{call} was refused: {text}");
+        text
+    }
+}
+
+impl Asked for Desk {
+    fn asks(&self, call: &str) -> (String, bool) {
+        let out = self.serve(&format!(
+            r#"{{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {call}}}"#
+        ));
+        serde_json::from_slice::<Response>(&out).expect("one line").said()
+    }
 }
 
 impl Desk {
@@ -128,7 +151,7 @@ impl Desk {
             let checked = draft.checked(&self.approvals, &self.store).expect("a sound draft");
             let ledger = lines.parse::<Ledger>().expect("a ledger");
             let (_, line) = ledger.add(checked, now).expect("a decision");
-            lines.push_str(&line);
+            lines.push_str(&line.line().expect("a line"));
             lines.push('\n');
             fs::write(&log, &lines).expect("the ledger");
         }
@@ -166,20 +189,6 @@ impl Desk {
             .serve(request.as_bytes(), &mut out)
             .expect("an answer");
         out
-    }
-
-    /// What `call`, a tool call's parameters, is answered, and whether it is an error.
-    fn asks(&self, call: &str) -> (String, bool) {
-        let out = self.serve(&format!(
-            r#"{{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {call}}}"#
-        ));
-        serde_json::from_slice::<Response>(&out).expect("one line").said()
-    }
-
-    fn answer(&self, call: &str) -> String {
-        let (text, is_error) = self.asks(call);
-        assert!(!is_error, "{call} was refused: {text}");
-        text
     }
 
     fn refusal(&self, call: &str) -> String {

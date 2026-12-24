@@ -15,6 +15,8 @@ pub mod answer;
 pub mod awaited;
 pub mod button;
 pub mod door;
+#[cfg(feature = "test-helpers")]
+pub mod doubles;
 pub mod envelope;
 pub mod files;
 pub mod members;
@@ -25,5 +27,6 @@ pub mod queue;
 pub mod send;
 pub mod server;
 pub mod traffic;
+pub mod unaccepted;
 pub mod underway;
 pub mod word;

@@ -15,14 +15,11 @@ use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 use tempfile::TempDir;
 
+use crate::mailroom::id;
+
 const MEMBERS: [&str; 4] = ["local_a", "local_b", "local_c", "local_d"];
 const TEXTS: [&str; 3] = ["Which base?", "PR 9 is ready.", "text naming \"local_a\" in its words"];
 const PRS: [&str; 2] = ["https://github.com/o/r/pull/1", "https://github.com/o/r/pull/2"];
-
-/// Ids in the daemon's range, so any cut of the log appends as the daemon would.
-fn id(n: u32) -> MessageId {
-    format!("M-{}", 200_000 + n).parse().expect("an id")
-}
 
 fn meeting(n: u32) -> MeetingId {
     format!("G-{}", 200_000 + n).parse().expect("a meeting id")
@@ -350,6 +347,8 @@ impl Queues {
                 | Record::Ungated(_)
                 | Record::SelfMergeOn(_)
                 | Record::SelfMergeOff(_)
+                | Record::SelfMergeStarted(_)
+                | Record::SelfMergeEnded(_)
                 | Record::Awaited(_)
                 | Record::AwaitedChoice(_)
                 | Record::AwaitedEdited(_)

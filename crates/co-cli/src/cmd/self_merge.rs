@@ -7,11 +7,14 @@ use clap::Subcommand;
 use co_core::daemon::ask;
 use co_core::{PullRequestRef, Refusal};
 use co_messages::messages::record::MergeLine;
+use co_messages::messages::self_merges::StartedMerge;
 use co_messages::queue::{
-    LastMergeLinesRoute, QueueCheck, SelfMerge, SelfMergeRoute, SelfMergeSwitch, SelfMergeSwitchRoute, Stop,
+    LastMergeLinesRoute, QueueCheck, SelfMerge, SelfMergeRoute, SelfMergeSwitch, SelfMergeSwitchRoute, SelfMergesRoute,
+    Stop,
 };
 use co_review::by_itself::{Found, MergeLines};
 use co_review::company::Company;
+use jiff::civil::Date;
 
 use crate::cmd::msg::{ANSWER, Print};
 use crate::main_head::MainHead;
@@ -24,10 +27,17 @@ pub enum SelfMergeCommand {
     On,
     /// Ends that at once: any member's.
     Off,
-    /// Tells whether a pull request would merge by itself now, and all that keeps it from it. It merges nothing.
+    /// Tells whether a pull request would merge by itself now, and all that keeps it from it, at its head where it has no
+    /// merge line. It merges nothing.
     Try {
         /// The pull request's link.
         url: PullRequestRef,
+    },
+    /// Lists what the daemon merged by itself, by UTC day: the last days', where no day is named.
+    List {
+        /// From this UTC day on, as `2026-12-15`.
+        #[arg(long)]
+        since: Option<Date>,
     },
 }
 
@@ -36,11 +46,11 @@ impl Command for SelfMergeCommand {
         match self {
             SelfMergeCommand::On => QueueCheck::Forward,
             SelfMergeCommand::Off => QueueCheck::Stop(Stop::Hold),
-            SelfMergeCommand::Try { .. } => QueueCheck::Read,
+            SelfMergeCommand::Try { .. } | SelfMergeCommand::List { .. } => QueueCheck::Read,
         }
     }
 
-    fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(self, ctx: &mut Context<'_>, _: Checked<Self>) -> Result<ExitCode, Refusal> {
         let place = &ctx.company;
         if place.copy_folder().is_some() {
             return Err(Refusal::new(
@@ -50,7 +60,12 @@ impl Command for SelfMergeCommand {
         let switch = match self {
             SelfMergeCommand::On => SelfMergeSwitch::On,
             SelfMergeCommand::Off => SelfMergeSwitch::Off,
-            SelfMergeCommand::Try { url } => return Self::tries(url, ctx, checked),
+            SelfMergeCommand::Try { url } => return Self::tries(url, ctx),
+            SelfMergeCommand::List { since } => {
+                let merges = ask::<SelfMergesRoute>(place.daemon()?, &since, ANSWER)?;
+                ctx.out.print(Listed(merges))?;
+                return Ok(ExitCode::SUCCESS);
+            }
         };
         let stands = ask::<SelfMergeSwitchRoute>(place.daemon()?, &switch, ANSWER)?;
         ctx.out.print(Stands(stands))?;
@@ -60,7 +75,7 @@ impl Command for SelfMergeCommand {
 
 impl SelfMergeCommand {
     /// Runs `co self-merge try`.
-    fn tries(url: PullRequestRef, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn tries(url: PullRequestRef, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
         let place = &ctx.company;
         let github = place.github()?.with_reserve();
         let checkout = place.main_checkout()?;
@@ -71,9 +86,9 @@ impl SelfMergeCommand {
         let mut co = Company {
             config: &config,
             carry: Box::new(place.carry(&github)?),
-            ..place.acting(place.store(&checked)?)?
+            ..place.looking()?
         };
-        let found = co.by_itself(&github, &Told(place), &mains, &url)?;
+        let found = co.tried(&github, &Told(place), &mains, &url)?;
         let stands = ask::<SelfMergeRoute>(place.daemon()?, &(), ANSWER)?;
         ctx.out.print(Tried { url, found })?;
         ctx.out.print(Stands(stands))?;
@@ -97,6 +112,24 @@ struct Stands(SelfMerge);
 impl fmt::Display for Stands {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "merging by itself is {}", self.0)
+    }
+}
+
+/// What `co self-merge list` prints.
+struct Listed(Vec<StartedMerge>);
+
+impl fmt::Display for Listed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.0.is_empty() {
+            return writeln!(f, "nothing merged by itself");
+        }
+        for merges in self.0.chunk_by(|a, b| a.day() == b.day()) {
+            writeln!(f, "{}", merges[0].day())?;
+            for merge in merges {
+                writeln!(f, "- {merge}")?;
+            }
+        }
+        Ok(())
     }
 }
 

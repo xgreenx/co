@@ -12,7 +12,7 @@ use co_core::{At, Way};
 use co_messages::door::{
     AnswersRoute, BringRoute, Brings, Brought, BroughtBy, BrowserLabel, Code, EntryCode, Errand, Holds, Joins,
     JoinsRoute, Knock, LeaveRoute, Let, Look, LookRoute, Pass, ProofKind, ProveRoute, ProvenWith, Proves, Returns,
-    SignOut, SignOutRoute, SignsOut, StartRoute, Stood, Through, Trip,
+    SignOut, SignOutRoute, SignedOut, SignsOut, StartRoute, Stood, Through, Trip,
 };
 use co_messages::msg::press::routes::{ChallengeRoute, FromBrowser, PressRoute};
 use co_messages::word::{FileRoom, FileRoomRoute};
@@ -107,7 +107,10 @@ pub enum AtDoor {
     /// Its code has run out, it brought nothing, or it is signed in no more and ended nothing.
     Gone,
     /// It is signed in no more.
-    Out,
+    Out {
+        /// Whether a restart keeps what it ended.
+        written: bool,
+    },
 }
 
 /// How a browser comes back from a provider.
@@ -242,10 +245,11 @@ impl Door<'_> {
         Ok(held.and_then(|pass| Pass::try_from(pass.to_owned()).ok()))
     }
 
-    /// The pass it presses with; none for a text that is no pass.
-    fn press_pass(&self) -> Result<Option<Pass>, RequestError> {
+    /// The pass it presses with; what it gets without one, or for a text that is no pass.
+    fn press_pass(&self) -> Result<Result<Pass, Answer>, RequestError> {
         let sent = self.head.one(PRESS_PASS)?;
-        Ok(sent.and_then(|pass| Pass::try_from(pass.to_owned()).ok()))
+        let pass = sent.and_then(|pass| Pass::try_from(pass.to_owned()).ok());
+        Ok(pass.ok_or(Answer::Forbidden))
     }
 
     /// Whether the browser is signed in. `uses`: the owner loads the page, which keeps its browser signed in.
@@ -336,8 +340,9 @@ impl Door<'_> {
 
     /// What a browser gets that may not send a file now; none for one that may.
     pub(crate) fn sends(&self) -> Result<Option<Answer>, RequestError> {
-        let Some(pass) = self.press_pass()? else {
-            return Ok(Some(Answer::Forbidden));
+        let pass = match self.press_pass()? {
+            Ok(pass) => pass,
+            Err(answer) => return Ok(Some(answer)),
         };
         Ok(match self.ask::<FileRoomRoute, _>(pass) {
             Ok(FileRoom::Free) => None,
@@ -396,15 +401,16 @@ impl Door<'_> {
     /// Ends what the owner chose. A browser that is signed in no more is out by itself, and ends nothing beyond that.
     fn out(&self, body: &[u8]) -> Result<Answer, Stopped> {
         let ends = sent(body)?;
-        let ended = match self.pass(Cookie::Look)? {
+        let did = match self.pass(Cookie::Look)? {
             Some(pass) => self.ask::<SignOutRoute, _>(SignOut { pass, ends })?,
-            None => false,
+            None => SignedOut::Nothing,
         };
-        if !ended && ends != SignsOut::Here {
+        if did == SignedOut::Nothing && ends != SignsOut::Here {
             return Ok(Answer::at_door(&AtDoor::Gone, Vec::new()));
         }
         let cookies = [Cookie::Look, Cookie::Known].map(|cookie| cookie.unset(self.way));
-        Ok(Answer::at_door(&AtDoor::Out, cookies.into()))
+        let written = did != SignedOut::Unwritten;
+        Ok(Answer::at_door(&AtDoor::Out { written }, cookies.into()))
     }
 
     /// The answer to a browser that is signed in: the page gets the pass for presses, and every other stays out of its
@@ -422,8 +428,9 @@ impl Door<'_> {
 
     /// What the browser presses with and what it sends; else what it gets instead.
     fn pressed(&self, body: &[u8]) -> Result<Result<FromBrowser, Answer>, RequestError> {
-        let Some(pass) = self.press_pass()? else {
-            return Ok(Err(Answer::Forbidden));
+        let pass = match self.press_pass()? {
+            Ok(pass) => pass,
+            Err(answer) => return Ok(Err(answer)),
         };
         let read = |text: &str| serde_json::from_slice(&URL_SAFE_NO_PAD.decode(text).ok()?).ok();
         let signed = match self.head.one(PRESS_SIGNED)?.map(read) {

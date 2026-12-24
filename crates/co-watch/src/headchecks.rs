@@ -6,11 +6,12 @@
 use crate::event::{GitHubEvent, PrChange};
 use crate::hook::Kind;
 use crate::prs::Hears;
-use co_core::PullRequestRef;
+use co_core::{PullRequestRef, Sha, Whole as _};
 use co_github::{ByPr, Ci, GitHub, GitHubError, RollupState};
+use co_messages::messages::room::{Part, Room};
 use jiff::Timestamp;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// How long an answer stands with no event: a commit status, and a repository no webhook covers, announce nothing.
@@ -19,6 +20,7 @@ pub const PERIOD: Duration = Duration::from_secs(5 * 60);
 /// The checks of each PR asked about, and the GitHub they are read from.
 pub struct HeadChecks<G> {
     github: Arc<G>,
+    room: Arc<Room>,
     kept: Mutex<HashMap<PullRequestRef, Kept>>,
     /// Held over a read of GitHub, so two who ask at once read it once.
     reading: Mutex<()>,
@@ -28,40 +30,49 @@ pub struct HeadChecks<G> {
 #[derive(Default)]
 struct Kept {
     /// Its head when it was last read, which a check's event may name alone.
-    head: Option<String>,
+    head: Option<Sha>,
     stands: Stands,
+    /// What GitHub last answered, and when it was asked; it stays when an event moves the PR.
+    told: Option<(Box<Ci>, Timestamp)>,
 }
 
 /// Whether an answer stands.
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 enum Stands {
     /// None does: the next who asks has GitHub read.
     #[default]
     Moved,
     /// A read is under way, and no event came since it began.
     Reading,
-    /// GitHub answered this, asked at this time.
-    Read(Box<Ci>, Timestamp),
+    /// What GitHub last told does.
+    Read,
 }
 
 impl Kept {
     /// The answer that stands at `now`.
     fn answer(&self, now: Timestamp) -> Option<&Ci> {
-        match &self.stands {
-            Stands::Read(ci, at) if now.duration_since(*at).unsigned_abs() < PERIOD => Some(ci.as_ref()),
-            Stands::Moved | Stands::Reading | Stands::Read(..) => None,
+        self.stood()
+            .filter(|(_, at)| now.duration_since(*at).unsigned_abs() < PERIOD)
+            .map(|(ci, _)| ci.as_ref())
+    }
+
+    /// What GitHub told and no event moved since.
+    fn stood(&self) -> Option<&(Box<Ci>, Timestamp)> {
+        match self.stands {
+            Stands::Read => self.told.as_ref(),
+            Stands::Moved | Stands::Reading => None,
         }
     }
 
     /// Whether `event`, which names this PR, may have moved its checks.
     fn moved_by(&self, event: &GitHubEvent) -> bool {
-        let Stands::Read(ci, _) = &self.stands else {
+        let Some((ci, _)) = self.stood() else {
             return true;
         };
         let waits = matches!(ci.state, Some(RollupState::Pending | RollupState::Expected));
         match event.kind {
             Kind::PullRequest => event.change != Some(PrChange::Aside),
-            _ if event.head.as_ref().is_some_and(|head| head.to_string() != ci.head) => true,
+            _ if event.head.as_ref().is_some_and(|head| *head != ci.head) => true,
             _ if ci.running.is_empty() && !waits => true,
             Kind::CheckRun => !event.going && !ci.red(),
             _ => !event.going,
@@ -70,10 +81,11 @@ impl Kept {
 }
 
 impl<G> HeadChecks<G> {
-    /// The checks as `github` tells them.
-    pub fn of(github: Arc<G>) -> HeadChecks<G> {
+    /// The checks as `github` tells them; `room` is told of each read that brought some.
+    pub fn of(github: Arc<G>, room: Arc<Room>) -> HeadChecks<G> {
         HeadChecks {
             github,
+            room,
             kept: Mutex::default(),
             reading: Mutex::default(),
         }
@@ -84,20 +96,31 @@ impl<G> HeadChecks<G> {
         Arc::clone(&self.github)
     }
 
+    /// What GitHub last told of each PR it was asked about after `since`, and when that was, whether it still stands or
+    /// not. GitHub is not asked.
+    pub fn told(&self, since: Timestamp) -> Vec<(PullRequestRef, Ci, Timestamp)> {
+        let kept = self.kept.lock().whole();
+        let told = kept.iter().filter_map(|(pr, one)| {
+            let (ci, at) = one.told.as_ref().filter(|(_, at)| *at >= since)?;
+            Some((pr.clone(), ci.as_ref().clone(), *at))
+        });
+        told.collect()
+    }
+
     /// The PRs whose checks `event` may have moved: each is read again once somebody asks. Hearing it twice moves no
     /// more than once, unless a read began between.
     pub fn hear(&self, event: &GitHubEvent) -> Vec<PullRequestRef> {
         if !matches!(event.kind, Kind::PullRequest | Kind::CheckSuite | Kind::CheckRun) {
             return Vec::new();
         }
-        let head = event.head.as_ref().map(ToString::to_string);
-        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let head = event.head.as_ref();
+        let mut kept = self.kept.lock().whole();
         if let Some(number) = event.number {
             let repo = event.repo.clone();
             kept.entry(PullRequestRef { repo, number }).or_default();
         }
         let named = kept.iter_mut().filter(|(pr, one)| {
-            let at_head = head.is_some() && one.head == head;
+            let at_head = head.is_some() && one.head.as_ref() == head;
             pr.repo == event.repo && (event.number == Some(pr.number) || at_head)
         });
         let mut moved = Vec::new();
@@ -122,20 +145,25 @@ impl<G: GitHub> HeadChecks<G> {
     /// How the checks of each of `prs` stand at `now`: GitHub is read, once for all of them, for those no answer stands
     /// for. A PR GitHub names no commit of is left out.
     pub fn read(&self, prs: &[PullRequestRef], now: Timestamp) -> Result<ByPr<Ci>, GitHubError> {
-        let reading = self.reading.lock().unwrap_or_else(PoisonError::into_inner);
+        let reading = self.reading.lock().whole();
         let (mut found, due) = self.standing(prs, now);
         if !due.is_empty() {
             let read = self.github.checks(&due);
             self.keep(&due, read.as_ref().ok(), now);
-            found.extend(read?);
+            drop(reading);
+            let read = read?;
+            // A PR GitHub tells nothing of is read at each ask: a mark for it would have the page ask on and on.
+            if !read.is_empty() {
+                self.room.moved(Part::Runs);
+            }
+            found.extend(read);
         }
-        drop(reading);
         Ok(found)
     }
 
     /// The answers that stand for `prs` at `now`, and the PRs without one, each marked as being read.
     fn standing(&self, prs: &[PullRequestRef], now: Timestamp) -> (ByPr<Ci>, Vec<PullRequestRef>) {
-        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut kept = self.kept.lock().whole();
         let mut found = ByPr::new();
         let mut due = Vec::new();
         for pr in prs {
@@ -153,15 +181,16 @@ impl<G: GitHub> HeadChecks<G> {
     /// Keeps what the read of `due` told at `at`, but for a PR an event moved since the read began. One it told nothing
     /// of, or a read that failed, is read again at the next ask.
     fn keep(&self, due: &[PullRequestRef], read: Option<&ByPr<Ci>>, at: Timestamp) {
-        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut kept = self.kept.lock().whole();
         for pr in due {
             let one = kept.entry(pr.clone()).or_default();
             let told = read.and_then(|read| read.get(pr));
             if let Some(ci) = told {
                 one.head = Some(ci.head.clone());
+                one.told = Some((Box::new(ci.clone()), at));
             }
-            one.stands = match (&one.stands, told) {
-                (Stands::Reading, Some(ci)) => Stands::Read(Box::new(ci.clone()), at),
+            one.stands = match (one.stands, told) {
+                (Stands::Reading, Some(_)) => Stands::Read,
                 _ => Stands::Moved,
             };
         }

@@ -3,16 +3,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::PathBuf;
 
+use co_core::Home;
+use co_fixtures::github::Repo as _;
 use co_fixtures::knowledge::LIB;
 use co_roles::knowledge::{
-    Check, Checkout, CheckoutError, Checkouts, Finding, KnowledgeError, Level, Outside, OutsideError, Playbooks,
+    Check, Checkout, CheckoutError, Checkouts, Finding, KnowledgeError, Level, Named, Outside, OutsideError, Playbooks,
     PrVerdicts, Quote, Scope, Sentence, State, Verdict,
 };
 
 use super::fixture::{
-    Cite, Findings, LISTENS, OTHER, Opts, Outcome, PAGES, READS, READS_AGAIN, REPO, Repo, RuleLine, World, outside,
-    record,
+    Cite, Findings, LISTENS, OTHER, Opts, Outcome, PAGES, READS, READS_AGAIN, REPO, RuleLine, World, outside, record,
 };
 
 #[test]
@@ -84,7 +86,7 @@ fn a_duplicate_of_product_docs_is_found() -> Outcome {
 #[test]
 fn a_duplicate_of_a_company_rule_is_found() -> Outcome {
     let w = World::new()?;
-    let rules = w.base().join("rules.jsonl");
+    let rules = w.shelf.base().join("rules.jsonl");
     let statement = format!("{PAGES} Ribbon lengths have a ceiling.");
     let line = RuleLine {
         id: "LT-68",
@@ -105,7 +107,7 @@ fn a_duplicate_of_a_company_rule_is_found() -> Outcome {
 #[test]
 fn a_record_quoting_a_short_command_is_not_a_restatement() -> Outcome {
     let w = World::new()?;
-    let texts = w.base().join("skill.md");
+    let texts = w.shelf.base().join("skill.md");
     fs::write(
         &texts,
         "Print from a branch: gh workflow run print-all.yml --ref <branch>\n",
@@ -129,8 +131,8 @@ fn a_planted_stale_citation_is_found() -> Outcome {
         "// Read the dial every interval; there is no broadcast.",
         "listen(weather);",
     );
-    fs::write(w.product().join("src/lib.rs"), changed)?;
-    Repo(&w.product()).commit_all("listen instead")?;
+    fs::write(w.shelf.product().join("src/lib.rs"), changed)?;
+    w.shelf.product().commit_all("listen instead");
     let all = w.check(Opts::default())?;
     let stale = all.errors(Check::Citations);
     assert_eq!(stale.len(), 1, "{all:?}");
@@ -147,8 +149,8 @@ fn a_planted_stale_citation_is_found() -> Outcome {
 fn a_missing_file_is_stale() -> Outcome {
     let w = World::new()?;
     w.put("repos/acme/station/heat-source", &record(READS))?;
-    Repo(&w.product()).git(&["rm", "-q", "src/lib.rs"])?;
-    Repo(&w.product()).commit_all("drop lib")?;
+    w.shelf.product().run(&["rm", "-q", "src/lib.rs"]);
+    w.shelf.product().commit_all("drop lib");
     let all = w.check(Opts::default())?;
     assert!(all.said(Check::Citations).contains("is gone"), "{all:?}");
     Ok(())
@@ -158,8 +160,8 @@ fn a_missing_file_is_stale() -> Outcome {
 fn a_moved_line_is_not_stale() -> Outcome {
     let w = World::new()?;
     w.put("repos/acme/station/heat-source", &record(READS))?;
-    fs::write(w.product().join("src/lib.rs"), format!("// header\n\n{LIB}"))?;
-    Repo(&w.product()).commit_all("header")?;
+    fs::write(w.shelf.product().join("src/lib.rs"), format!("// header\n\n{LIB}"))?;
+    w.shelf.product().commit_all("header");
     let (_, verdicts) = w.status("repos/acme/station/heat-source")?;
     assert_eq!(verdicts[0], Verdict::Moved { line: 5 });
     assert_eq!(
@@ -323,7 +325,7 @@ fn an_unknown_supersedes_and_a_cycle_are_refused() -> Outcome {
 fn an_edited_merged_record_is_refused() -> Outcome {
     let w = World::new()?;
     w.put("repos/acme/station/heat-source", &record(READS))?;
-    Repo(&w.root()).commit_all("add record")?;
+    w.shelf.root().commit_all("add record");
     w.put("repos/acme/station/heat-source", &record(LISTENS))?;
     let found = w.load()?.edits("HEAD")?;
     assert_eq!(found.iter().map(|f| f.check).collect::<Vec<_>>(), [Check::Immutable]);
@@ -335,7 +337,7 @@ fn an_edited_merged_record_is_refused() -> Outcome {
 fn a_base_the_history_lacks_is_refused() -> Outcome {
     let w = World::new()?;
     w.put("repos/acme/station/heat-source", &record(READS))?;
-    Repo(&w.root()).commit_all("add record")?;
+    w.shelf.root().commit_all("add record");
     w.put("repos/acme/station/heat-source", &record(LISTENS))?;
     let knowledge = w.load()?;
     let no_base = |base: &str| {
@@ -344,8 +346,8 @@ fn a_base_the_history_lacks_is_refused() -> Outcome {
         })
     };
     assert!(no_base("origin/main"));
-    Repo(&w.root()).git(&["checkout", "-q", "--orphan", "other"])?;
-    Repo(&w.root()).commit_all("another history")?;
+    w.shelf.root().run(&["checkout", "-q", "--orphan", "other"]);
+    w.shelf.root().commit_all("another history");
     assert!(no_base("main"));
     Ok(())
 }
@@ -355,11 +357,11 @@ fn a_base_the_history_lacks_is_refused() -> Outcome {
 fn a_root_read_at_a_ref_it_lacks_is_refused() -> Outcome {
     let w = World::new()?;
     w.put("repos/acme/station/heat-source", &record(READS))?;
-    Repo(&w.root()).commit_all("add record")?;
+    w.shelf.root().commit_all("add record");
     let at = "refs/heads/no-such";
-    let refused = Playbooks::read(&Checkout::at(w.root(), at)).err();
+    let refused = Playbooks::read(&Checkout::at(w.shelf.root(), at)).err();
     assert!(
-        matches!(&refused, Some(KnowledgeError::Checkout(CheckoutError::NoRef { at: named, path })) if named == at && *path == w.root()),
+        matches!(&refused, Some(KnowledgeError::Checkout(CheckoutError::NoRef { at: named, path })) if named == at && *path == w.shelf.root()),
         "{refused:?}"
     );
     Ok(())
@@ -369,14 +371,14 @@ fn a_root_read_at_a_ref_it_lacks_is_refused() -> Outcome {
 fn a_branch_is_compared_with_the_commit_it_left_main_at() -> Outcome {
     let w = World::new()?;
     w.put("repos/acme/station/heat-source", &record(READS))?;
-    Repo(&w.root()).commit_all("add record")?;
-    Repo(&w.root()).git(&["checkout", "-q", "-b", "change"])?;
+    w.shelf.root().commit_all("add record");
+    w.shelf.root().run(&["checkout", "-q", "-b", "change"]);
     w.put("repos/acme/station/heat-source", &record(LISTENS))?;
-    Repo(&w.root()).commit_all("edit it")?;
-    Repo(&w.root()).git(&["checkout", "-q", "main"])?;
+    w.shelf.root().commit_all("edit it");
+    w.shelf.root().run(&["checkout", "-q", "main"]);
     w.put("repos/acme/station/ribbon", &record(PAGES).key("api/ribbon"))?;
-    Repo(&w.root()).commit_all("one more on main")?;
-    Repo(&w.root()).git(&["checkout", "-q", "change"])?;
+    w.shelf.root().commit_all("one more on main");
+    w.shelf.root().run(&["checkout", "-q", "change"]);
     let knowledge = w.load()?;
     let edited: Vec<String> = knowledge.edits("main")?.into_iter().map(|f| f.subject).collect();
     assert_eq!(edited, ["repos/acme/station/heat-source.json"]);
@@ -388,11 +390,11 @@ fn a_branch_is_compared_with_the_commit_it_left_main_at() -> Outcome {
 fn a_merged_record_turned_into_a_link_is_refused() -> Outcome {
     let w = World::new()?;
     w.put("repos/acme/station/heat-source", &record(READS))?;
-    Repo(&w.root()).commit_all("add record")?;
-    let file = w.root().join("repos/acme/station/heat-source.json");
+    w.shelf.root().commit_all("add record");
+    let file = w.shelf.root().join("repos/acme/station/heat-source.json");
     fs::remove_file(&file)?;
-    symlink(w.product().join("README.md"), &file)?;
-    Repo(&w.root()).commit_all("link it")?;
+    symlink(w.shelf.product().join("README.md"), &file)?;
+    w.shelf.root().commit_all("link it");
     let found = w.load()?.edits("HEAD~1")?;
     assert_eq!(found.iter().map(|f| f.check).collect::<Vec<_>>(), [Check::Immutable]);
     Ok(())
@@ -401,8 +403,8 @@ fn a_merged_record_turned_into_a_link_is_refused() -> Outcome {
 #[test]
 fn new_records_are_not_edits() -> Outcome {
     let w = World::new()?;
-    fs::write(w.root().join(".keep"), "")?;
-    Repo(&w.root()).commit_all("base")?;
+    fs::write(w.shelf.root().join(".keep"), "")?;
+    w.shelf.root().commit_all("base");
     w.put("repos/acme/station/heat-source", &record(READS))?;
     assert_eq!(w.load()?.edits("HEAD")?, Vec::<Finding>::new());
     Ok(())
@@ -412,10 +414,10 @@ fn new_records_are_not_edits() -> Outcome {
 #[test]
 fn a_record_committed_since_the_base_is_no_edit() -> Outcome {
     let w = World::new()?;
-    fs::write(w.root().join(".keep"), "")?;
-    Repo(&w.root()).commit_all("base")?;
+    fs::write(w.shelf.root().join(".keep"), "")?;
+    w.shelf.root().commit_all("base");
     w.put("repos/acme/station/heat-source", &record(READS))?;
-    Repo(&w.root()).commit_all("add record")?;
+    w.shelf.root().commit_all("add record");
     assert_eq!(w.load()?.edits("HEAD~1")?, Vec::<Finding>::new());
     Ok(())
 }
@@ -424,8 +426,8 @@ fn a_record_committed_since_the_base_is_no_edit() -> Outcome {
 fn moving_a_repo_folder_is_refused() -> Outcome {
     let w = World::new()?;
     w.put("repos/acme/station/heat-source", &record(READS))?;
-    Repo(&w.root()).commit_all("base")?;
-    Repo(&w.root()).git(&["mv", "repos/acme", "repos/acme-labs"])?;
+    w.shelf.root().commit_all("base");
+    w.shelf.root().run(&["mv", "repos/acme", "repos/acme-labs"]);
     let found = w.load()?.edits("HEAD")?;
     let said: Vec<(Check, &str)> = found.iter().map(|f| (f.check, f.subject.as_str())).collect();
     assert_eq!(said, [(Check::Immutable, "repos/acme/station/heat-source.json")]);
@@ -437,14 +439,14 @@ fn moving_a_repo_folder_is_refused() -> Outcome {
 fn moving_one_record_to_another_scope_is_refused() -> Outcome {
     let w = World::new()?;
     w.put("repos/acme/station/heat-source", &record(READS))?;
-    Repo(&w.root()).commit_all("base")?;
-    fs::create_dir_all(w.root().join("repos/acme/gateway"))?;
+    w.shelf.root().commit_all("base");
+    fs::create_dir_all(w.shelf.root().join("repos/acme/gateway"))?;
     let to = [
         "mv",
         "repos/acme/station/heat-source.json",
         "repos/acme/gateway/heat-source.json",
     ];
-    Repo(&w.root()).git(&to)?;
+    w.shelf.root().run(&to);
     let moved: Vec<String> = w.load()?.edits("HEAD")?.into_iter().map(|f| f.subject).collect();
     assert_eq!(moved, ["repos/acme/station/heat-source.json"]);
     Ok(())
@@ -545,7 +547,7 @@ fn a_citation_lacking_its_field_names_the_field() -> Outcome {
 #[test]
 fn a_rule_holding_a_line_separator_reads_whole() -> Outcome {
     let w = World::new()?;
-    let rules = w.base().join("rules.jsonl");
+    let rules = w.shelf.base().join("rules.jsonl");
     let statement = format!("{PAGES}\u{2028}Ribbon lengths have a ceiling.");
     let line = RuleLine {
         id: "LT-68",
@@ -562,17 +564,37 @@ fn a_rule_holding_a_line_separator_reads_whole() -> Outcome {
 #[test]
 fn a_rules_glob_through_an_unlisted_folder_refuses() -> Outcome {
     let w = World::new()?;
-    let locked = w.base().join("rules/locked");
+    let locked = w.shelf.base().join("rules/locked");
     fs::create_dir_all(&locked)?;
     fs::write(locked.join("owner.jsonl"), "")?;
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o000))?;
-    let glob = w.base().join("rules/*/*.jsonl").to_string_lossy().into_owned();
+    let glob = w.shelf.base().join("rules/*/*.jsonl").to_string_lossy().into_owned();
     let refused = Outside::load(&[glob], &[]).err();
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o755))?;
     assert!(
         matches!(&refused, Some(KnowledgeError::Outside(OutsideError::Folder { folder, .. })) if *folder == locked),
         "{refused:?}"
     );
+    Ok(())
+}
+
+/// A leading `~` is this user's home folder; another user's, and a `~` further in, are read as written. Break: join
+/// `~ada/src` to the home folder too.
+#[test]
+fn a_checkout_below_the_home_folder_is_named_with_a_tilde() -> Outcome {
+    let home = Home::of_env()?;
+    for (written, path) in [
+        ("~/src", home.path().join("src")),
+        ("~", home.path().to_owned()),
+        ("~ada/src", PathBuf::from("~ada/src")),
+        ("/srv/~/src", PathBuf::from("/srv/~/src")),
+    ] {
+        let named: Named = format!("Acme/Station={written}@main").parse()?;
+        assert_eq!(
+            (named.repo.as_str(), named.checkout),
+            ("acme/station", Checkout::at(path, "main"))
+        );
+    }
     Ok(())
 }
 
@@ -717,7 +739,7 @@ fn pairs_show_nearest_neighbours_and_shared_citations() -> Outcome {
         "repos/acme/station/ribbon",
         &record(PAGES).key("api/ribbon").quote("pub fn follow", 2),
     )?;
-    Repo(&w.root()).commit_all("seed")?;
+    w.shelf.root().commit_all("seed");
     let ticks = record("Dial reads happen once per tick.").key("station/ticks");
     w.put("repos/acme/station/same-line", &ticks)?;
     let knowledge = w.load()?;
@@ -757,10 +779,10 @@ fn sentences_skip_short_lines() {
 fn changes_since_a_base_git_cannot_read_are_refused() -> Outcome {
     let w = World::new()?;
     w.put("repos/acme/station/heat-source", &record(READS))?;
-    Repo(&w.root()).commit_all("add record")?;
+    w.shelf.root().commit_all("add record");
     w.put("repos/acme/station/heat-source", &record(LISTENS))?;
-    let tree = Repo(&w.root()).git(&["rev-parse", "HEAD^{tree}"])?;
-    fs::remove_file(w.root().join(".git/objects").join(&tree[..2]).join(&tree[2..]))?;
+    let tree = w.shelf.root().run(&["rev-parse", "HEAD^{tree}"]);
+    fs::remove_file(w.shelf.root().join(".git/objects").join(&tree[..2]).join(&tree[2..]))?;
     let knowledge = w.load()?;
     for refused in [knowledge.edits("HEAD").err(), knowledge.added("HEAD").err()] {
         let refused = refused.map(|e| e.to_string());
@@ -781,7 +803,7 @@ fn a_root_with_a_part_it_cannot_read_is_refused() -> Outcome {
         ("repos/acme/station", 0o700),
         ("repos/acme/station/heat-source.json", 0o600),
     ] {
-        let part = w.root().join(part);
+        let part = w.shelf.root().join(part);
         fs::set_permissions(&part, fs::Permissions::from_mode(0o000))?;
         let refused = w.load().err().map(|e| e.to_string());
         fs::set_permissions(&part, fs::Permissions::from_mode(mode))?;
@@ -799,21 +821,21 @@ fn a_root_with_a_part_it_cannot_read_is_refused() -> Outcome {
 fn a_citation_it_cannot_read_is_unverified() -> Outcome {
     let w = World::new()?;
     w.put("repos/acme/station/heat-source", &record(READS))?;
-    let cited = w.product().join("src/lib.rs");
+    let cited = w.shelf.product().join("src/lib.rs");
     fs::set_permissions(&cited, fs::Permissions::from_mode(0o000))?;
     let read = w.status("repos/acme/station/heat-source");
     fs::set_permissions(&cited, fs::Permissions::from_mode(0o600))?;
-    let missing = Checkout::on_disk(w.product().join("no-such-clone"));
+    let missing = Checkout::on_disk(w.shelf.product().join("no-such-clone"));
     let folder = tempfile::tempdir()?;
     let outside = Checkout::on_disk(folder.path());
-    let blob = Repo(&w.product()).git(&["rev-parse", "HEAD:src/lib.rs"])?;
+    let blob = w.shelf.product().run(&["rev-parse", "HEAD:src/lib.rs"]);
     let quote = Quote {
         repo: "acme/station".to_owned(),
         path: "src/lib.rs".to_owned(),
         line: 1,
         quote: "gone".to_owned(),
     };
-    let committed = Checkout::at(w.product(), "HEAD");
+    let committed = Checkout::at(w.shelf.product(), "HEAD");
     assert_eq!(
         committed.find(&Quote {
             path: "src/none.rs".to_owned(),
@@ -821,7 +843,7 @@ fn a_citation_it_cannot_read_is_unverified() -> Outcome {
         }),
         Verdict::Stale("src/none.rs is gone".to_owned())
     );
-    fs::remove_file(w.product().join(".git/objects").join(&blob[..2]).join(&blob[2..]))?;
+    fs::remove_file(w.shelf.product().join(".git/objects").join(&blob[..2]).join(&blob[2..]))?;
     for verdict in [
         read?.1[0].clone(),
         missing.has(&w.first),

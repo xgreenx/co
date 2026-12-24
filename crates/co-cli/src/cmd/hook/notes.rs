@@ -5,9 +5,9 @@
 
 use std::path::Path;
 
-use co_core::{At, Clock as _, GitDir, Home, HookRoom, Repo, SystemClock, ToolUseId};
-use co_ledger::notes::{LOG, Needed, Note, Notes, Showing, Showings, Standing};
-use co_store::roster::Roster;
+use co_core::{At, Clock as _, CompanyRoles, GitDir, Home, HookRoom, Repo, SystemClock, ToolUseId};
+use co_ledger::notes::{Line, Needed, Note, Notes, Showing, Showings, Standing};
+use co_store::log::LogRow as _;
 
 use crate::Company;
 use crate::cmd::hook::call::ToolCall;
@@ -123,8 +123,7 @@ impl Showable<'_> {
             .reader()
             .inspect_err(|error| tracing::warn!(%error, "co hook: no store to read the notes in"))
             .ok()?;
-        let log = store
-            .read_log(LOG.folder)
+        let log = Line::log_text(&**store)
             .inspect_err(|error| tracing::warn!(%error, "co hook: the notes did not read"))
             .ok()?;
         let (notes, unread) = Notes::readable(&log);
@@ -142,7 +141,7 @@ impl Showable<'_> {
         let note = needed
             .filter(|note| {
                 let roles = &note.form.roles;
-                let mine = [member.role.as_str(), Roster::position_of(&member.role)];
+                let mine = [member.role.as_str(), CompanyRoles::position_of(&member.role)];
                 roles.is_empty() || roles.iter().any(|role| mine.contains(&role.as_str()))
             })
             .filter(|note| {

@@ -1,6 +1,6 @@
-//! A pull request as `gh pr view` and `gh pr list` print it.
+//! A pull request as `gh pr view` prints it.
 
-use co_core::{PrState, PullRequestRef};
+use co_core::{PrState, Sha};
 use serde::Deserialize;
 
 use crate::github::Result;
@@ -13,10 +13,10 @@ use crate::github::pull_request::PullRequest;
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ViewedPr {
     url: String,
-    head_ref_oid: String,
+    head_ref_oid: Sha,
     base_ref_name: String,
     #[serde(default)]
-    base_ref_oid: String,
+    base_ref_oid: Option<Sha>,
     author: GhAuthor,
     changed_files: u64,
     state: PrState,
@@ -29,14 +29,6 @@ struct GhAuthor {
     login: Login,
     #[serde(default)]
     is_bot: bool,
-}
-
-/// A PR of `gh pr list --json url,isCrossRepository`.
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Listed {
-    pub(crate) url: PullRequestRef,
-    pub(crate) is_cross_repository: bool,
 }
 
 impl ViewedPr {

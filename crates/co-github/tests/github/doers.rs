@@ -1,14 +1,16 @@
 //! A merge and an approval, each started once by its doer and then read from GitHub.
 
 use std::fs::{self, File, Permissions};
+use std::io;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
 
 use co_core::company::{APP_LOGIN, OWNER_LOGIN};
-use co_core::{Approvals, At, Build, Clock, Config, Doer, Repo};
+use co_core::{Approvals, At, Build, Config, Doer, Repo};
 use co_fixtures::Program;
+use co_fixtures::clock::StoppedAt;
 use co_fixtures::github::{Answer, ScriptedGh};
 use co_github::{Act, ActError, Acting, AppSignIn, AskAgain, Before, Doers, Gh, MergeMethod, Programs, Seen};
 use jiff::Timestamp;
@@ -26,21 +28,14 @@ const START: &str = "2026-12-03T08:00:00Z";
 /// Ten minutes and a second after [`START`].
 const LATE: &str = "2026-12-03T08:10:01Z";
 
-/// A clock that stands.
-struct Stopped(Timestamp);
-
-impl Clock for Stopped {
-    fn now(&self) -> Timestamp {
-        self.0
-    }
-}
-
 /// The App, with a token or none.
 struct App(Option<&'static str>);
 
 impl AppSignIn for App {
-    fn token(&self, _: &Repo) -> Result<String, String> {
-        self.0.map(str::to_owned).ok_or_else(|| "no key".to_owned())
+    type Error = io::Error;
+
+    fn token(&self, _: &Repo) -> io::Result<String> {
+        self.0.map(str::to_owned).ok_or_else(|| io::Error::other("no key"))
     }
 }
 
@@ -75,7 +70,7 @@ impl Company {
         file
     }
 
-    fn doers(&self) -> Doers<'_, App, Stopped> {
+    fn doers(&self) -> Doers<'_, App, StoppedAt> {
         Doers {
             github: &self.gh,
             app: App(self.app.0),
@@ -89,7 +84,7 @@ impl Company {
                 times: 1,
                 apart: Duration::ZERO,
             },
-            clock: Stopped(self.now.parse().expect("a time")),
+            clock: StoppedAt(self.now.parse().expect("a time")),
         }
     }
 }
@@ -179,12 +174,6 @@ fn approved(id: u64, head: &str, by: &str) -> Answer {
     ))
 }
 
-/// How many of `script`'s calls write.
-fn writes(script: &ScriptedGh) -> usize {
-    let writes = |call: &Vec<String>| call.iter().any(|arg| arg == "-X");
-    script.calls().iter().filter(|call| writes(call)).count()
-}
-
 /// Break: merge whatever the pull request ends at, without `sha`.
 #[test]
 fn the_owners_account_merges_at_the_head_that_was_named() {
@@ -240,7 +229,7 @@ fn a_merge_that_a_rule_holds_back_doesnt_start() {
         assert!(matches!(refused, Err(ActError::Stands(_))), "{state}: {refused:?}");
         let seen = company.doers().start(&merge(), &doer("owner"), &before(&OWNER_LOGIN));
         assert!(matches!(seen, Seen::NotDone { .. }), "{state}: {seen:?}");
-        assert_eq!(writes(&script), 0);
+        assert_eq!(script.writes(), 0);
     }
     let script = ScriptedGh::new(&[mergeable("blocked"), Answer::ok("[]")]);
     let company = Company::new(script.gh());
@@ -268,7 +257,7 @@ fn a_draft_is_marked_ready_and_then_merged() {
         body.contains("markPullRequestReadyForReview") && body.contains(r#""id":"PR_12""#),
         "{body}"
     );
-    assert_eq!(writes(&script), 2);
+    assert_eq!(script.writes(), 2);
 }
 
 /// GitHub tells what holds a draft back only once it is ready. Break: merge without a second look, and the account passes
@@ -282,7 +271,7 @@ fn a_draft_that_a_rule_holds_back_is_marked_ready_and_not_merged() {
         panic!("{seen:?}")
     };
     assert!(why.contains("marked ready") && why.contains("a rule of main"), "{why}");
-    assert_eq!(writes(&script), 1);
+    assert_eq!(script.writes(), 1);
 }
 
 /// Its author holds it back that way, before the start's own look or right after it. Break: mark ready whatever is a
@@ -299,7 +288,7 @@ fn a_pull_request_made_a_draft_since_the_look_stays_one() {
             matches!(&seen, Seen::NotDone { why } if why.contains("made a draft since")),
             "{seen:?}"
         );
-        assert_eq!(writes(&script), 0);
+        assert_eq!(script.writes(), 0);
     }
 }
 
@@ -414,7 +403,7 @@ fn after_a_failed_program_nobody_knows_for_ten_minutes() {
     company.now = LATE;
     let seen = company.doers().seen(&merge(), &before("ada"), None);
     assert!(matches!(seen, Seen::NotDone { .. }), "{seen:?}");
-    assert_eq!(writes(&script), 0);
+    assert_eq!(script.writes(), 0);
 }
 
 /// Break: wait ten minutes for what GitHub refused.
@@ -465,7 +454,7 @@ fn a_merge_into_another_branch_than_the_one_read_never_starts() {
     let script = ScriptedGh::new(&[pull(HEAD, "release", None)]);
     let refused = Company::new(script.gh()).doers().before(&merge(), &doer("owner"));
     assert!(matches!(refused, Err(ActError::Stands(_))), "{refused:?}");
-    assert_eq!(writes(&script), 0);
+    assert_eq!(script.writes(), 0);
 
     let script = ScriptedGh::new(&[pull(HEAD, "release", None)]);
     let before = Before {
@@ -476,7 +465,7 @@ fn a_merge_into_another_branch_than_the_one_read_never_starts() {
         .doers()
         .start(&merge(), &doer("owner"), &before);
     assert!(matches!(seen, Seen::NotDone { .. }), "{seen:?}");
-    assert_eq!(writes(&script), 0);
+    assert_eq!(script.writes(), 0);
 }
 
 /// Break: start on what stood there at the press, not on what stands there now.
@@ -487,7 +476,7 @@ fn nothing_starts_once_the_base_or_the_head_has_changed() {
         let company = Company::new(script.gh());
         let seen = company.doers().start(&merge(), &doer("owner"), &before(&OWNER_LOGIN));
         assert!(matches!(seen, Seen::NotDone { .. }), "{seen:?}");
-        assert_eq!(writes(&script), 0);
+        assert_eq!(script.writes(), 0);
     }
 }
 

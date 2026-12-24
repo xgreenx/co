@@ -7,7 +7,7 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use co_core::Build;
+use co_core::{Build, Sha};
 use co_fixtures::Prepared;
 use co_fixtures::github::Repo;
 use co_fixtures::roles::{ORG, REVIEWER, ROLES, THINKING};
@@ -23,11 +23,8 @@ const FIXTURE_PIN: &str = "cccccccccccccccccccccccccccccccccccccccc";
 pub(crate) const CORE: &str = "# Core\n\n- **LN-59** Answer first.\n";
 
 /// Whether a task pin is on origin's main, as `co roles` reads it.
-pub(crate) fn merged(root: &Path, commit: &str) -> Result<PinState, PinStateError> {
-    match commit.parse() {
-        Ok(commit) => Ok(Git::new("git").pin_state(root, &commit)?),
-        Err(_) => Ok(PinState::Unknown),
-    }
+pub(crate) fn merged(root: &Path, commit: &Sha) -> Result<PinState, PinStateError> {
+    Ok(Git::new("git").pin_state(root, commit)?)
 }
 
 /// A personality remote and a company checkout pinned to it.
@@ -75,7 +72,7 @@ impl Pinned {
             commit,
         };
         company.roles(true)?;
-        let templates = Path::new(env!("CARGO_MANIFEST_DIR")).join("../co-fixtures/build/templates");
+        let templates = Build::compiled().path().join("templates");
         let copied = Command::new("cp")
             .arg("-R")
             .arg(&templates)
@@ -257,4 +254,18 @@ impl Files for Path {
         assert_eq!(found, want);
         Ok(())
     }
+}
+
+/// A file gone from the export is still the commit's. Break: answer from the export alone, and the commit seems to hold
+/// no such file.
+#[test]
+fn a_file_missing_from_the_export_is_still_held_by_its_commit() -> Outcome {
+    let company = Pinned::open()?;
+    let personality = company.personality(&company.catalog()?);
+    personality.sync()?;
+    assert!(personality.has("agents/CORE.md")?);
+    fs::remove_file(personality.export.join("agents/CORE.md"))?;
+    assert!(personality.has("agents/CORE.md")?);
+    assert!(!personality.has("agents/none.md")?);
+    Ok(())
 }

@@ -21,8 +21,11 @@ use thiserror::Error;
 
 use super::catalog::Catalog;
 use super::compose::AGENTS;
-use super::personality::{Checkout, EXPORT, PROMPTS, PersonalityError, STAMP, Tree, blob_id, git, objects};
+use super::personality::{Checkout, EXPORT, Git, PROMPTS, PersonalityError, STAMP, Tree, blob_id};
 
+/// `roles.toml` and `docs/org.md` as a commit names them.
+const ROLES: &str = "build/roles.toml";
+const ORG: &str = "docs/org.md";
 /// Starts each commit in [`LOG`]'s output.
 const ENTRY: char = '\u{1}';
 /// Ends each of a commit's fields there.
@@ -36,7 +39,7 @@ static SQUASH: LazyLock<Regex> = pattern!(r"^(?P<title>.+) \(#(?P<number>[0-9]+)
 static MERGE: LazyLock<Regex> = pattern!(r"^Merge pull request #(?P<number>[0-9]+) from ");
 
 /// Whether a company commit is on origin's main, asked of GitHub's checkout only for a pin not served yet.
-pub type PinStates<'p> = &'p dyn Fn(&Path, &str) -> Result<PinState, PinStateError>;
+pub type PinStates<'p> = &'p dyn Fn(&Path, &Sha) -> Result<PinState, PinStateError>;
 
 /// Why GitHub's checkout cannot say whether a pin is on origin's main.
 #[derive(Debug, Error)]
@@ -81,17 +84,41 @@ pub struct Change {
     pub number: Option<u64>,
 }
 
-impl Change {
-    /// The change a commit with this subject and body made. GitHub ends a squash's subject with the pull request's
-    /// number; a merge's names it, and the title starts the body.
-    fn of(at: At, subject: &str, body: &str) -> Change {
+/// A commit as [`LOG`] prints it.
+struct Logged<'e> {
+    at: At,
+    subject: &'e str,
+    body: &'e str,
+    /// The files it changed, a line each.
+    files: &'e str,
+}
+
+impl<'e> Logged<'e> {
+    /// The commit `entry` prints; none for a text that is none.
+    fn of(entry: &'e str) -> Option<Logged<'e>> {
+        let mut fields = entry.splitn(4, FIELD);
+        let at = Timestamp::from_second(fields.next()?.parse().ok()?).ok()?;
+        Some(Logged {
+            at: at.into(),
+            subject: fields.next()?,
+            body: fields.next()?,
+            files: fields.next()?,
+        })
+    }
+}
+
+impl From<&Logged<'_>> for Change {
+    /// The change the commit made. GitHub ends a squash's subject with the pull request's number; a merge's names it,
+    /// and the title starts the body.
+    fn from(commit: &Logged<'_>) -> Change {
+        let Logged { subject, body, .. } = *commit;
         let (found, title) = match (SQUASH.captures(subject), MERGE.captures(subject)) {
             (Some(squash), _) => (squash.name("number"), squash.name("title").map(|title| title.as_str())),
             (None, Some(merge)) => (merge.name("number"), body.lines().next()),
             (None, None) => (None, None),
         };
         Change {
-            at,
+            at: commit.at,
             subject: title.unwrap_or(subject).to_owned(),
             number: found.and_then(|number| number.as_str().parse().ok()),
         }
@@ -103,32 +130,28 @@ impl Change {
 pub struct TaskPin {
     root: PathBuf,
     /// The company commit.
-    pub commit: String,
+    pub commit: Sha,
     /// `personality/<commit>.agents/`.
     pub prompts: PathBuf,
 }
 
 impl TaskPin {
     /// The pin `commit` in the checkout at `root`, unchecked: one the keep list or a test names.
-    pub fn new(root: &Path, commit: &str) -> TaskPin {
+    pub fn new(root: &Path, commit: &Sha) -> TaskPin {
         TaskPin {
             root: root.to_path_buf(),
-            commit: commit.to_owned(),
+            commit: commit.clone(),
             prompts: root.join(EXPORT).join(format!("{commit}{PROMPTS}")),
         }
     }
 
     /// The pin of a company commit on origin's main, fetched when this clone does not have it yet. Only main's
     /// commits passed review, so a branch head, even one in this clone, is refused.
-    pub fn resolve(root: &Path, commit: &str, pin_state: PinStates<'_>) -> Result<TaskPin, PersonalityError> {
-        let commit: Sha = commit.parse().map_err(|_| {
-            PersonalityError::Pin(format!("a pin is a full 40-character company commit, not {commit:?}"))
-        })?;
-        let commit = commit.as_str();
+    pub fn resolve(root: &Path, commit: &Sha, pin_state: PinStates<'_>) -> Result<TaskPin, PersonalityError> {
         match pin_state(root, commit) {
             Ok(PinState::Merged) => Ok(TaskPin::new(root, commit)),
-            Ok(PinState::Unknown) => Err(PersonalityError::NotACommit(commit.to_owned())),
-            Ok(PinState::Unmerged) => Err(PersonalityError::NotMerged(commit.to_owned())),
+            Ok(PinState::Unknown) => Err(PersonalityError::NotACommit(commit.clone())),
+            Ok(PinState::Unmerged) => Err(PersonalityError::NotMerged(commit.clone())),
             Err(e) => Err(e.into()),
         }
     }
@@ -138,9 +161,17 @@ impl TaskPin {
         self.commit.short_sha()
     }
 
+    /// git in the pin's repository.
+    fn git(&self) -> Git<'_> {
+        Git {
+            cwd: Some(&self.root),
+            ..Git::default()
+        }
+    }
+
     /// The text of `path` at the pin.
     fn show(&self, path: &str) -> Result<String, PersonalityError> {
-        let out = git(&["show", &format!("{}:{path}", self.commit)], Some(&self.root), None)?;
+        let out = self.git().run(&["show", &format!("{}:{path}", self.commit)], None)?;
         Ok(String::from_utf8_lossy(&out).into_owned())
     }
 
@@ -159,13 +190,13 @@ impl TaskPin {
 
     /// The personality commit `build/roles.toml` pins at this commit.
     pub fn personality(&self) -> Result<Sha, PersonalityError> {
-        self.personality_in(&self.show("build/roles.toml")?)
+        self.personality_in(&self.show(ROLES)?)
     }
 
     /// The personality commit a `build/roles.toml` of this pin names.
     fn personality_in(&self, text: &str) -> Result<Sha, PersonalityError> {
-        let roles: Roles = toml::from_str(text)
-            .map_err(|e| PersonalityError::Pin(format!("build/roles.toml at {}: {e}", self.short())))?;
+        let roles: Roles =
+            toml::from_str(text).map_err(|e| PersonalityError::Pin(format!("{ROLES} at {}: {e}", self.short())))?;
         Ok(roles.personality.commit)
     }
 
@@ -187,14 +218,13 @@ impl TaskPin {
     ) -> Result<Vec<Result<Committed, PersonalityError>>, PersonalityError> {
         let names: Vec<String> = pins
             .iter()
-            .flat_map(|pin| {
-                [
-                    format!("{}:{AGENTS}", pin.commit),
-                    format!("{}:build/roles.toml", pin.commit),
-                ]
-            })
+            .flat_map(|pin| [format!("{}:{AGENTS}", pin.commit), format!("{}:{ROLES}", pin.commit)])
             .collect();
-        let mut objects = objects(&[], Some(root), &names)?.into_iter();
+        let git = Git {
+            cwd: Some(root),
+            ..Git::default()
+        };
+        let mut objects = git.objects(&names)?.into_iter();
         Ok(pins
             .iter()
             .map(|pin| {
@@ -202,7 +232,7 @@ impl TaskPin {
                 let prompts = pin.prompt_ids(tree)?;
                 let toml = toml
                     .filter(|toml| toml.kind == "blob")
-                    .ok_or_else(|| pin.missing("build/roles.toml"))?;
+                    .ok_or_else(|| pin.missing(ROLES))?;
                 let personality = pin.personality_in(&String::from_utf8_lossy(&toml.data))?;
                 Ok(Committed { prompts, personality })
             })
@@ -219,9 +249,9 @@ impl TaskPin {
 
     /// Each role prompt committed at the pin, by file name, read in two git processes.
     pub fn roles(&self) -> Result<BTreeMap<String, String>, PersonalityError> {
-        let tree = objects(&[], Some(&self.root), &[format!("{}:{AGENTS}", self.commit)])?;
+        let tree = self.git().objects(&[format!("{}:{AGENTS}", self.commit)])?;
         let ids = self.prompt_ids(tree.into_iter().next().flatten())?;
-        let blobs = objects(&[], Some(&self.root), &ids.values().cloned().collect::<Vec<_>>())?;
+        let blobs = self.git().objects(&ids.values().cloned().collect::<Vec<_>>())?;
         ids.into_iter()
             .zip(blobs)
             .map(|((name, _), blob)| {
@@ -235,24 +265,23 @@ impl TaskPin {
 
     /// The catalog of roles committed at the pin.
     pub fn catalog(&self) -> Result<Catalog, PersonalityError> {
-        let (roles, org) = (self.show("build/roles.toml")?, self.show("docs/org.md")?);
+        let (roles, org) = (self.show(ROLES)?, self.show(ORG)?);
         Catalog::of(&roles, &org).map_err(|e| PersonalityError::Pin(format!("the roles at {}: {e}", self.short())))
     }
 
     /// The last change of each role prompt on the pin's first-parent history, by file name, read in one git process.
     pub fn changes(&self) -> Result<BTreeMap<String, Change>, PersonalityError> {
-        let out = git(
+        let out = self.git().run(
             &[
                 "log",
                 "--first-parent",
                 "-m",
                 "--name-only",
                 LOG,
-                &self.commit,
+                self.commit.as_str(),
                 "--",
                 AGENTS,
             ],
-            Some(&self.root),
             None,
         )?;
         let unread = |entry: &str| PersonalityError::Git {
@@ -261,13 +290,10 @@ impl TaskPin {
         };
         let mut changes = BTreeMap::new();
         for entry in String::from_utf8_lossy(&out).split(ENTRY).skip(1) {
-            let [at, subject, body, files] = entry.splitn(4, FIELD).collect::<Vec<_>>()[..] else {
-                return Err(unread(entry));
-            };
-            let at = at.parse().ok().and_then(|at| Timestamp::from_second(at).ok());
-            let at = at.ok_or_else(|| unread(entry))?;
-            let change = Change::of(at.into(), subject, body);
-            let folder = files
+            let commit = Logged::of(entry).ok_or_else(|| unread(entry))?;
+            let change = Change::from(&commit);
+            let folder = commit
+                .files
                 .lines()
                 .filter_map(|file| file.strip_prefix(AGENTS)?.strip_prefix('/'));
             for file in folder {
@@ -279,7 +305,7 @@ impl TaskPin {
 
     /// Refuses a brief for a role the pin has no prompt for, before anyone is started.
     pub fn require(&self, keys: &[&str]) -> Result<(), PersonalityError> {
-        let tree = objects(&[], Some(&self.root), &[format!("{}:{AGENTS}", self.commit)])?;
+        let tree = self.git().objects(&[format!("{}:{AGENTS}", self.commit)])?;
         let roles = self.prompt_ids(tree.into_iter().next().flatten())?;
         let missing: Vec<String> = keys
             .iter()
@@ -310,6 +336,17 @@ impl TaskPin {
     /// Whether the prompts folder is a folder: written, stamped or not.
     pub fn written(&self) -> bool {
         fs::symlink_metadata(&self.prompts).is_ok_and(|meta| meta.is_dir())
+    }
+
+    /// That the prompts folder, once written, holds no prompt for the role `key`; none where it does.
+    pub fn lacks(&self, key: &str) -> Option<String> {
+        let card = format!("{key}.md");
+        (self.written() && !self.prompts.join(&card).is_file()).then(|| {
+            format!(
+                "task pin {} has no {AGENTS}/{card}, so this role cannot load there; ask who named the pin for a newer one",
+                self.short()
+            )
+        })
     }
 
     /// Stamps a folder an older co wrote whole with the personality commit the pin names.

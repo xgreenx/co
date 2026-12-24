@@ -5,14 +5,14 @@ use std::fmt;
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Group, StaffLimits};
+use co_core::{At, Group, PullRequestRef, StaffLimits};
 use co_github::KeptCarry;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::roster::{Roster, RosterError, Seating};
-use crate::store::{Store, StoreError};
+use crate::store::{ReadStore, StoreError};
 use crate::task::{Ahead as _, Carries, Seated, Task, Tasks};
 
 /// `store.queue`: `co queue` in either form.
@@ -32,7 +32,7 @@ pub struct Queue {
     pub lines: Vec<Line>,
     /// The PRs in no line because GitHub did not tell which earlier verdicts count on them.
     #[serde(default)]
-    pub unread: Vec<String>,
+    pub unread: Vec<PullRequestRef>,
 }
 
 /// The PRs one seat type holds up.
@@ -50,7 +50,7 @@ pub struct Line {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Wait {
     /// The PR's link.
-    pub url: String,
+    pub url: PullRequestRef,
     /// When the wait began, as its seat tells it.
     pub since: At,
 }
@@ -69,7 +69,11 @@ pub enum QueueError {
 impl Queue {
     /// The queue of `store`, its seats held by each task's members or else the standing staff, with the earlier heads
     /// `carry` hands to each PR's head; `limits` keep a standing member from the seats it never takes.
-    pub fn read<C: Carries + ?Sized>(store: &Store, limits: &StaffLimits, carry: &mut C) -> Result<Queue, QueueError> {
+    pub fn read<C: Carries + ?Sized>(
+        store: &ReadStore,
+        limits: &StaffLimits,
+        carry: &mut C,
+    ) -> Result<Queue, QueueError> {
         let standing = Roster::of(store)?.seating(limits);
         Queue::of(store, &standing, carry)
     }
@@ -78,11 +82,11 @@ impl Queue {
     /// the standing members in `standing`, with the earlier heads `carry` hands to each PR's
     /// head. A done task's PRs wait on no one, as the board lists open tasks alone. A PR the carry cannot tell of is
     /// `unread`, never waiting on a seat that may have answered.
-    pub fn of<C: Carries + ?Sized>(store: &Store, standing: &Seating, carry: &mut C) -> Result<Queue, QueueError> {
+    pub fn of<C: Carries + ?Sized>(store: &ReadStore, standing: &Seating, carry: &mut C) -> Result<Queue, QueueError> {
         let listing = store.tasks()?;
         let mut lines: IndexMap<Group, Line> = IndexMap::new();
         let mut unread = Vec::new();
-        let open = || listing.tasks.iter().filter(|task| task.open());
+        let open = || listing.iter().filter(|task| task.open());
         carry.expect(&open().flat_map(Task::unsettled).collect::<Vec<_>>());
         for task in open() {
             let mut turns = task.turns(carry);
@@ -91,7 +95,7 @@ impl Queue {
                     Ok(seats) => seats,
                     Err(error) => {
                         tracing::warn!(%error, "co_store::queue::Queue::of: the seats the PR waits on are not known");
-                        unread.push(url.to_owned());
+                        unread.push(url.clone());
                         continue;
                     }
                 };
@@ -106,7 +110,7 @@ impl Queue {
                     });
                     line.unheld += usize::from(seat.holders.is_empty());
                     line.waiting.push(Wait {
-                        url: url.to_owned(),
+                        url: url.clone(),
                         since: seat.since,
                     });
                 }
@@ -148,7 +152,7 @@ impl fmt::Display for Queue {
 /// The daemon's answer to [`QueueRoute`]: its store folded at each ask, with the daemon's one carry.
 pub struct Queues {
     /// The store.
-    pub store: Arc<Store>,
+    pub store: Arc<ReadStore>,
     /// What the daemon has read of GitHub to tell which earlier verdicts count.
     pub carry: Arc<KeptCarry>,
     /// What the standing members never take.
@@ -158,7 +162,7 @@ pub struct Queues {
 impl Queues {
     /// The queue now.
     pub fn queue(&self) -> Result<Queue, QueueError> {
-        self.carry.read_ahead(&self.store.tasks()?.tasks);
+        self.carry.read_ahead(&self.store)?;
         self.carry.lend(|carry| Queue::read(&self.store, &self.limits, carry))
     }
 }

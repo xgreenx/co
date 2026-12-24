@@ -4,14 +4,16 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
 use std::io::{self, Write as _};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::Args;
+use clap::{Args, Subcommand};
 use co_adapters::config::HarnessToml;
 use co_command::ghapp::AppConfig;
-use co_core::{Build, Config, MainRow, Refusal};
+use co_core::{Acts, Build, Config, MainRow, Refusal};
 use co_disk::DiskRules;
 use co_docker::DockerRules;
+use co_github::Runnable as _;
 use co_ledger::{Guide, Projects};
 use co_memory::config::MemoryToml;
 use co_messages::button::Buttons;
@@ -37,7 +39,21 @@ use crate::{Checked, Command, Context};
 /// `co settings`: reads every setting, and prints those the services read at their start, one name a line, as
 /// `co update` asks for them.
 #[derive(Debug, Args)]
-pub struct SettingsArgs {}
+pub struct SettingsArgs {
+    #[command(subcommand)]
+    alone: Option<Alone>,
+}
+
+/// One part of the settings.
+#[derive(Debug, Subcommand)]
+enum Alone {
+    /// Read who does each act on GitHub from a folder, and whether each program it names can run there, as `co update`
+    /// does before it puts it beside the program.
+    Acts {
+        /// The folder of `acts.toml`.
+        folder: PathBuf,
+    },
+}
 
 impl Command for SettingsArgs {
     /// It reads only the settings, so it never waits on a queue.
@@ -51,6 +67,14 @@ impl Command for SettingsArgs {
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
         let main = ctx.company.main_checkout()?;
         let build = Build::at(main.join("build"));
+        if let Some(Alone::Acts { folder }) = self.alone {
+            let refused = |e: &dyn Error| Refusal::new(format!("co settings acts: {e}"));
+            let acts = Acts::of(&folder, &build).map_err(|e| refused(&e))?;
+            for program in acts.programs() {
+                program.ready(&folder).map_err(|e| refused(&e))?;
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
         for setting in Setting::ALL {
             setting
                 .read(&build)
@@ -76,6 +100,8 @@ impl Command for SettingsArgs {
 /// A file of `build/` a new version of which must read before anybody meets it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Setting {
+    /// Who does each act on GitHub.
+    Acts,
     /// The clusters and alerts of the site alerts.
     Alerts,
     /// The GitHub App.
@@ -132,7 +158,8 @@ pub enum Setting {
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 26] = [
+    pub const ALL: [Setting; 27] = [
+        Setting::Acts,
         Setting::Alerts,
         Setting::App,
         Setting::Approvals,
@@ -164,6 +191,7 @@ impl Setting {
     /// Its file in `build/`.
     pub fn file(self) -> &'static str {
         match self {
+            Setting::Acts => "acts/acts.toml",
             Setting::Alerts => "alerts.toml",
             Setting::App => "app.toml",
             Setting::Approvals => "approvals.toml",
@@ -253,6 +281,7 @@ impl Setting {
             return Ok(());
         }
         match self {
+            Setting::Acts => drop(Acts::of(&build.path().join("acts"), build)?),
             Setting::Alerts => drop(AlertSource::of(build)?),
             Setting::App => drop(AppConfig::load(build)?),
             Setting::Approvals | Setting::Routing => drop(Config::load(build)?),

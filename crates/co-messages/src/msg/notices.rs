@@ -6,12 +6,15 @@
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{At, Clock, CompanySession, MANAGER, Refusal, StaffLimits};
+use co_core::{
+    At, Clock, CompanyRoles, CompanySession, MANAGER, Refusal, Refuses, StaffLimits, TEAM_LEAD, WATCHER, Whole as _,
+};
+use co_store::called::called;
 use co_store::publish::{LATE, Stall};
-use co_store::store::{Store, StoreError, Unpublished};
+use co_store::store::{ReadStore, StoreError, Unpublished};
 use jiff::Timestamp;
 use serde_json::value::RawValue;
 use thiserror::Error;
@@ -39,7 +42,7 @@ pub struct WakeNotices {
     /// The daemon's clock, which a wake's start is read against.
     pub clock: Arc<dyn Clock + Send + Sync>,
     /// The task store, whose unpublished commits the publisher's notice names.
-    pub store: Arc<Store>,
+    pub store: Arc<ReadStore>,
     /// The log the publisher's output goes to, which a failing publish's notice names.
     pub publish_log: PathBuf,
     /// Each stall told, by the oldest unpublished commit's time: a backlog's stall is told once.
@@ -95,7 +98,7 @@ pub enum NoticeError {
         waiting: Unpublished,
     },
     /// This stall of this backlog was told already.
-    #[error("{waiting}: the managers were told of this already")]
+    #[error("{waiting}: the {}s were told of this already", called(MANAGER))]
     Told {
         /// What origin's branch lacks.
         waiting: Unpublished,
@@ -116,6 +119,8 @@ pub enum NoticeError {
     #[error("the notice did not log: {0}")]
     Log(#[from] MailroomError),
 }
+
+impl Refuses for NoticeError {}
 
 impl WakeNotices {
     /// Tells `ask.member` that its wake for `ask.woken`, started at `ask.since`, has ended, and which messages it sent
@@ -252,7 +257,7 @@ impl WakeNotices {
     }
 
     fn told(&self) -> MutexGuard<'_, HashSet<(Stall, Timestamp)>> {
-        self.told.lock().unwrap_or_else(PoisonError::into_inner)
+        self.told.lock().whole()
     }
 
     /// The staff now, refused unless it names `member`.
@@ -293,9 +298,9 @@ impl Handler for WakeNotices {
     }
 }
 
-/// The watcher's own messages to an address, which its timed duties send, logged as Python's `from_watcher` logs
-/// them: the address resolves as `co msg send` resolves it, so a role with standing members reaches one free member and
-/// `manager` every manager. When every recipient is off it goes to the managers.
+/// The watcher's own messages to an address, which its timed duties send: the address resolves as `co msg send`
+/// resolves it, so a role with standing members reaches one free member and `manager` every manager. When every
+/// recipient is off it goes to the managers.
 #[derive(Clone)]
 pub struct WatcherSends {
     /// The daemon's mailroom.
@@ -315,7 +320,27 @@ impl WatcherSends {
     pub fn send(&self, address: &str, text: &str, notice: bool, wake: Wake) -> Result<MessageId, NoticeError> {
         let at: At = self.clock.now().into();
         let reach = self.staff.reach()?;
-        let to = reach.directory.resolve(address)?;
+        // A duty names a role of co's own, which the company may lack or nobody may have today: the managers hear it, once
+        // where the duty tells them the same by their own role.
+        let (address, to) = match reach.directory.resolve(address) {
+            Err(_) if CompanyRoles::known(address) => {
+                let managers = reach.directory.resolve(MANAGER)?;
+                let told = |mailroom: &Mailroom| {
+                    let ids = managers.iter().map(|manager| {
+                        let mut unread = mailroom.inbox(manager).unread();
+                        unread
+                            .find(|sent| sent.sender == WATCHER && sent.text == text)
+                            .map(|sent| sent.id)
+                    });
+                    ids.collect::<Option<Vec<_>>>()?.into_iter().max()
+                };
+                if let Some(id) = self.room.read(told) {
+                    return Ok(id);
+                }
+                (MANAGER, managers)
+            }
+            to => (address, to?),
+        };
         let (address, to) = match reach.but_off(to, &self.limits) {
             Ok(to) => (address, to),
             Err(_) => (MANAGER, reach.directory.resolve(MANAGER)?),
@@ -343,9 +368,9 @@ impl WatcherSends {
 }
 
 impl WatcherNotice {
-    /// Logs it in `room`'s mailroom, as Python's `notice` and `from_watcher` log one, and says who got it by
-    /// `directory`'s names. A watcher's notice prompts its recipients, so the ringer rings or wakes each as for any
-    /// message due, and a recipient's parked wait counts as rung.
+    /// Logs it in `room`'s mailroom, and says who got it by `directory`'s names. A watcher's notice prompts its
+    /// recipients, so the ringer rings or wakes each as for any message due, and a recipient's parked wait counts as
+    /// rung.
     pub(crate) fn post(self, room: &Room, directory: &Directory) -> Result<SentTo, NoticeError> {
         let sessions: Vec<CompanySession> = self
             .to
@@ -386,7 +411,7 @@ impl WatcherNotice {
     }
 }
 
-/// Python's `HANDOVER`: what the member's session is told once a wake that ran beside it has ended.
+/// What the member's session is told once a wake that ran beside it has ended.
 struct Handover<'a> {
     woken: &'a [MessageId],
     sent: &'a [MessageId],
@@ -409,7 +434,7 @@ impl fmt::Display for Handover<'_> {
     }
 }
 
-/// Python's `sized` text: what the managers are told of a wake that read more context than a compacted one does.
+/// What the managers are told of a wake that read more context than a compacted one does.
 struct Large<'a> {
     name: &'a str,
     member: &'a CompanySession,
@@ -444,10 +469,11 @@ impl fmt::Display for Unheard<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{} has not read {}: its session was rung twice and sits idle. Do not wait on it: ask its team lead or \
+            "{} has not read {}: its session was rung twice and sits idle. Do not wait on it: ask its {:#} or \
              another member.",
-            self.name,
-            Ids(self.ids)
+            called(self.name),
+            Ids(self.ids),
+            called(TEAM_LEAD)
         )
     }
 }
@@ -478,7 +504,7 @@ impl fmt::Display for Stalled<'_> {
     }
 }
 
-/// Ids joined by `, `, as Python's `", ".join(ids)` writes them.
+/// Ids joined by `, `.
 struct Ids<'a>(&'a [MessageId]);
 
 impl fmt::Display for Ids<'_> {
@@ -493,7 +519,7 @@ impl fmt::Display for Ids<'_> {
     }
 }
 
-/// A count with commas between groups of three digits, as Python's `{:,}` writes it.
+/// A count with commas between groups of three digits.
 struct Grouped(u64);
 
 impl fmt::Display for Grouped {

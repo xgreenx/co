@@ -4,10 +4,10 @@
 
 use co_core::company::{OWNER, OWNER_WORD};
 use co_core::{
-    At, Body, Event, MergesWithoutOwner, Moved, Paused, Refusal, Resumed, Routing, TaskId, Unplaced, WordId,
+    At, Body, Event, MergesWithoutOwner, Moved, Paused, Refusal, Refuses, Resumed, Routing, TaskId, Unplaced, WordId,
 };
 use co_github::NoCarry;
-use co_store::roster::{Change, FOLDER, Hold, Proof, Quieted, Roster, RosterError, Session};
+use co_store::roster::{Change, Hold, Proof, Quieted, Roster, RosterError, Session};
 use co_store::store::{Store, StoreError, Writer};
 use co_store::task::{LoadError, Task, Tasks as _};
 use thiserror::Error;
@@ -111,11 +111,7 @@ impl NotChanged {
     }
 }
 
-impl From<NotChanged> for Refusal {
-    fn from(error: NotChanged) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for NotChanged {}
 
 /// What a word can change in a task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -313,7 +309,7 @@ impl Changes<'_> {
     /// another word holds again.
     fn stop(&self, said: &Said) -> Result<bool, NotChanged> {
         self.store.write(|write| {
-            let roster = write.read_log(FOLDER)?.parse::<Roster>()?;
+            let roster = Roster::of(write)?;
             let entry = said.id.to_string();
             if roster.held_by(&entry) {
                 return Ok(roster.hold.is_some());
@@ -323,7 +319,7 @@ impl Changes<'_> {
                 entry,
                 words: said.sentence.clone(),
             };
-            write.add_lines(FOLDER, &[Change::from(hold).line()?], "held")?;
+            write.add_rows(&[Change::from(hold)], "held")?;
             Ok(true)
         })
     }
@@ -332,7 +328,7 @@ impl Changes<'_> {
     /// the same word again, it writes nothing. It is refused for a word said before the hold.
     fn go_on(&self, said: &Said) -> Result<bool, NotChanged> {
         self.store.write(|write| {
-            let roster = write.read_log(FOLDER)?.parse::<Roster>()?;
+            let roster = Roster::of(write)?;
             if roster.hold.is_none() || roster.lifts.contains(&said.id.to_string()) {
                 return Ok(roster.hold.is_some());
             }
@@ -342,7 +338,7 @@ impl Changes<'_> {
                 typed: &said.sentence,
             };
             let lift = roster.lift(&proof, write.now())?;
-            write.add_lines(FOLDER, &[lift.line()?], "lifted")?;
+            write.add_rows(&[lift], "lifted")?;
             Ok(false)
         })
     }
@@ -356,8 +352,7 @@ impl Changes<'_> {
         until: impl FnOnce(&[AwaitedLater]) -> Result<Option<At>, NotChanged>,
     ) -> Result<Item, NotChanged> {
         let staged = |mailroom: &Mailroom| {
-            let mut items = mailroom.awaited_items();
-            let item = items.find(|item| item.n == n).ok_or(NotSaid::Gone(NotListed(n)))?;
+            let item = mailroom.awaited_item(n).ok_or(NotSaid::Gone(NotListed(n)))?;
             let before = mailroom.put_off(n);
             if before.iter().any(|later| later.word == said.id) {
                 return Ok((Vec::new(), ()));
@@ -381,7 +376,7 @@ impl Changes<'_> {
                 (),
             ))
         };
-        let stands = |mailroom: &Mailroom, ()| mailroom.items().find(|item| item.n == n);
+        let stands = |mailroom: &Mailroom, ()| mailroom.awaited_item(n).map(|item| mailroom.item(item));
         let item = self.room.append(staged, stands).map_err(|e| match e {
             Unappended::Refused(refused) => refused,
             Unappended::Unlogged(error) => NotChanged::Mailroom(error),
@@ -410,7 +405,7 @@ impl Changes<'_> {
     /// `taken`; whether they do then.
     fn builds(&self, said: &Said, on: bool, taken: Option<WordId>) -> Result<bool, NotChanged> {
         self.store.write(|write| {
-            let quiet = write.read_log(FOLDER)?.parse::<Roster>()?.quiet;
+            let quiet = Roster::of(write)?.quiet;
             let slow = |quieted: Option<&Quieted>| quieted.is_some_and(|quieted| quieted.on);
             let (last, before) = (quiet.last(), quiet.iter().rev().nth(1));
             let by = |word| move |quieted: &Quieted| quieted.word == Some(word);
@@ -440,7 +435,7 @@ impl Changes<'_> {
                 by: OWNER.to_owned(),
                 word: Some(said.id),
             };
-            write.add_lines(FOLDER, &[Change::Quiet(quieted).line()?], "quiet")?;
+            write.add_rows(&[Change::Quiet(quieted)], "quiet")?;
             Ok(on)
         })
     }

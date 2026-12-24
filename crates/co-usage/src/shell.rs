@@ -5,6 +5,7 @@ use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::iter;
 use std::mem;
+use std::ptr;
 use std::sync::LazyLock;
 
 use co_core::pattern;
@@ -48,7 +49,7 @@ static VARIABLE: LazyLock<Regex> = pattern!(r"\$\{?(\w+)\}?");
 const FILLED: usize = 1 << 20;
 
 /// One command of a line.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ran {
     /// The variables set for it alone, as in `CI=1 cargo test`, each with its value.
     pub set: Vec<String>,
@@ -64,6 +65,8 @@ pub struct Ran {
     pub from: Vec<String>,
     /// What the line does after it.
     pub then: Then,
+    /// Whether nothing stands before its program: no `(` or `{`, no word such as `if` or `env`, no variable, no file.
+    pub leads: bool,
 }
 
 impl fmt::Display for Ran {
@@ -107,10 +110,18 @@ impl Ran {
             .peekable();
         let between = |word: &String| !word.is_empty() && word.chars().all(|c| BETWEEN.contains(c));
         let mut all = Vec::new();
+        let mut opened = false;
         while words.peek().is_some() {
             let command: Vec<String> = iter::from_fn(|| words.next_if(|word| !between(word))).collect();
             let operators: String = iter::from_fn(|| words.next_if(between)).collect();
-            all.extend(Ran::of(&command, Then::of(&operators)));
+            let leads = !mem::replace(&mut opened, operators.trim_end().ends_with('('));
+            let ran = Ran::of(&command, Then::of(&operators));
+            // One that is left out, as a bare `A=1` or `{`, stands before the next.
+            opened |= ran.is_none();
+            all.extend(ran.map(|ran| Ran {
+                leads: leads && ran.leads,
+                ..ran
+            }));
         }
         all
     }
@@ -147,8 +158,10 @@ impl Ran {
     fn of(words: &[String], then: Then) -> Option<Ran> {
         let (into, from) = (Ran::redirected(words, '>'), Ran::redirected(words, '<'));
         let mut run_by_another = false;
+        let mut unsets = false;
         let mut opens = false;
         let mut set = Vec::new();
+        let first = words.first();
         let mut words = words.iter().skip_while(|word| {
             if mem::take(&mut opens) {
                 return true;
@@ -156,6 +169,13 @@ impl Ran {
             if word.starts_with(OPENERS) {
                 // A sign alone stands before its file.
                 opens = word.ends_with(OPENERS);
+                return true;
+            }
+            if mem::replace(
+                &mut unsets,
+                run_by_another && ["-C", "-P", "-u", "--unset"].contains(&word.as_str()),
+            ) {
+                // These of `env` take the word after them.
                 return true;
             }
             let sets = SET.is_match(word);
@@ -167,7 +187,9 @@ impl Ran {
             BEFORE.contains(&word.as_str()) || RUNNERS.contains(&word.as_str()) || sets || run_by_another && option
         });
         // A file can stand right on the program's name, as in `sort<notes`.
-        let program = words.next().and_then(|word| word.split(OPENERS).next());
+        let word = words.next();
+        let leads = word.zip(first).is_some_and(|(word, first)| ptr::eq(word, first));
+        let program = word.and_then(|word| word.split(OPENERS).next());
         let program = program.map(Ran::unquoted).unwrap_or_default();
         if program.is_empty() && into.is_empty() && from.is_empty() {
             return None;
@@ -181,6 +203,7 @@ impl Ran {
             into,
             from,
             then,
+            leads,
         })
     }
 

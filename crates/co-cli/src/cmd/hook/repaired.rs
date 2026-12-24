@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use co_core::{At, Build, Clock as _, ConfigError, Home, Refusal, SystemClock, ToolUseId};
+use co_watch::listed::FirstFew;
 use serde::{Deserialize, Serialize};
 
 use crate::Company;
@@ -119,14 +120,9 @@ impl Repaired {
                 places.push(place);
             }
         }
-        let more = match places.len().saturating_sub(NAMED) {
-            0 => String::new(),
-            more => format!(" and {more} more"),
-        };
-        places.truncate(NAMED);
         format!(
-            "zsh would have misread this command, so it ran with {}{more}. The rest ran as you wrote it.",
-            places.join(", ")
+            "zsh would have misread this command, so it ran with {}. The rest ran as you wrote it.",
+            FirstFew::<NAMED>::of(places)
         )
     }
 }

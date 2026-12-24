@@ -1,11 +1,12 @@
 //! acts.toml: who does each kind of act on GitHub, for the members and for the buttons of the owner's page. It stands in
 //! one folder with the company's own programs that do some.
 
+use crate::Refuses;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 use std::str::FromStr;
-use std::{env, fmt, fs, io};
+use std::{fmt, fs, io};
 
 use crate::IfThere as _;
 use serde::Deserialize;
@@ -14,7 +15,7 @@ use toml::de::Error as TomlError;
 
 use super::Build;
 use super::merge::{Account, ByRepo, ByRepoError, UnknownWord};
-use crate::company::OWNER_WORD;
+use crate::company::{OWNER_WORD, running};
 use crate::subject::Repo;
 
 /// The tables, in the folder of the programs.
@@ -188,6 +189,8 @@ pub enum ActsError {
     },
 }
 
+impl Refuses for ActsError {}
+
 /// A doer for each repository, or a table by repository with a `*`.
 #[derive(Default, Deserialize)]
 #[serde(untagged)]
@@ -307,6 +310,14 @@ impl Doers {
         }
         .of(repo)
     }
+
+    fn programs(&self) -> impl Iterator<Item = &ProgramFile> {
+        let kinds = [&self.merge, &self.approve, &self.apply, &self.release];
+        kinds.into_iter().flat_map(ByRepo::sets).filter_map(|doer| match doer {
+            Doer::Account(_) => None,
+            Doer::Program { file, .. } => Some(file),
+        })
+    }
 }
 
 /// Who does each kind of act.
@@ -323,7 +334,12 @@ impl Acts {
     /// The tables of the installed `co` that runs, from the folder beside it that carries its name; without the folder
     /// or the file, who does each act where nobody says otherwise.
     pub fn installed(build: &Build) -> Result<Acts, ActsError> {
-        Acts::read(&Acts::folder()?, Acts::app_named(build)?)
+        Acts::of(&Acts::folder()?, build)
+    }
+
+    /// The tables in `folder`, for the company whose settings stand in `build`.
+    pub fn of(folder: &Path, build: &Build) -> Result<Acts, ActsError> {
+        Acts::read(folder, Acts::has_app(folder, build.path())?)
     }
 
     /// Whether the company the installed `co` serves has an App, `build` its settings' folder.
@@ -333,24 +349,15 @@ impl Acts {
 
     /// The folder beside the program that runs.
     fn folder() -> Result<PathBuf, ActsError> {
-        let program = env::current_exe()
-            .and_then(fs::canonicalize)
-            .map_err(ActsError::Program)?;
-        Ok(Acts::beside(&program))
+        Ok(Acts::beside(&running().map_err(ActsError::Program)?))
     }
 
     /// Whether the company has an App: its settings stand in `folder`, beside the tables, or in `build`. Where one of
     /// them alone has the file, an App counts as there, so that no removal in a checkout moves an act to the owner's
     /// account.
     pub fn has_app(folder: &Path, build: &Path) -> Result<bool, ActsError> {
-        for path in [folder.join(APP), build.join(APP)] {
-            match path.try_exists() {
-                Ok(true) => return Ok(true),
-                Ok(false) => {}
-                Err(source) => return Err(ActsError::Unread { path, source }),
-            }
-        }
-        Ok(false)
+        let stands = |path: PathBuf| path.try_exists().map_err(|source| ActsError::Unread { path, source });
+        Ok(stands(folder.join(APP))? || stands(build.join(APP))?)
     }
 
     /// The folder of the tables and the programs of the installed `program`.
@@ -358,6 +365,11 @@ impl Acts {
         let mut name: OsString = program.into();
         name.push(FOLDER);
         name.into()
+    }
+
+    /// The company's own programs that do some act, one named twice listed twice.
+    pub fn programs(&self) -> impl Iterator<Item = &ProgramFile> {
+        [&self.members, &self.press].into_iter().flat_map(Doers::programs)
     }
 
     /// The tables in `folder`, for a company that has an App or none.

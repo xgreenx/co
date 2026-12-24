@@ -7,10 +7,11 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::path::PathBuf;
 use std::str::FromStr;
-use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use co_core::{
-    Approvals, AsSeen, Build, ConfigError, DecisionId, Orbit, PullRequestRef, Refusal, Repo, TaskId, from_text, pattern,
+    Approvals, AsSeen, Build, ConfigError, DecisionId, Orbit, PullRequestRef, Refusal, Repo, TaskId, Whole as _,
+    from_text, pattern,
 };
 use regex::{Error as RegexError, Regex, RegexSet, SetMatches, escape};
 use serde::{Deserialize, Serialize};
@@ -300,7 +301,7 @@ impl PageList {
             source,
         };
         let shapes = Shapes::of(&self.platforms).map_err(|source| refused("platforms", source))?;
-        let numbers = hidden.tasks.iter().filter_map(|task| Hidden::number(task).parse().ok());
+        let numbers = hidden.tasks.iter().filter_map(|task| task.number().parse().ok());
         let tasks = numbers.collect();
         let (patterns, names) = hidden.patterns().map_err(|source| refused("unnamed", source))?;
         Ok(PageScreen {
@@ -402,15 +403,11 @@ impl Hidden {
 
     /// A task by its id, by the word and its number, or as its folders and branches spell it, `t8`, `t8-fix`.
     fn task(task: &TaskId) -> String {
-        let number = Hidden::number(task);
+        let number = task.number();
         format!(
             "(?i){START}(?:{}|tasks?{GAP}{{0,3}}{EARLIER}0*{number}){END}",
             Hidden::id('t', &format!("{EARLIER}0*{number}"))
         )
-    }
-
-    fn number(task: &TaskId) -> &str {
-        task.as_str().trim_start_matches(['T', '-', '0'])
     }
 
     /// The number of an id after its letter: `t8`, `T-0008`, `T 0008`; `t 8` alone is the end of a word and a number.
@@ -442,7 +439,7 @@ impl Tally {
     fn count(&self, held: Held, text: &str) {
         let mut hash = DefaultHasher::new();
         text.hash(&mut hash);
-        let mut counts = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut counts = self.0.lock().whole();
         let texts = counts.entry(held).or_default();
         if texts.insert(hash.finish()) {
             tracing::info!(kind = %held, texts = texts.len(), "held back from the owner's page");

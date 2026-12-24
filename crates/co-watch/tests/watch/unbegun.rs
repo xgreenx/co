@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use co_core::{
     Body, CompanySession, Decision, Group, PrSettled, PrState, Presence, Refusal, StaffRow, TEAM_LEAD, Verdict,
 };
-use co_fixtures::tasks::{URL, session, verdict_of};
+use co_fixtures::tasks::{URL, pull, session, verdict_of};
 use co_messages::members::{KeptStaff, Reach, Staff};
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::record::{Record, Sent, Wake};
@@ -77,7 +77,7 @@ impl Asks {
                 limits: Arc::clone(&sends.limits),
             },
             begun: Arc::new(Begun::default()),
-            staff: Arc::new(KeptStaff::of(Arc::clone(&desk.store))),
+            staff: Arc::new(KeptStaff::of(Arc::clone(desk.store.reading()))),
             attendance: rows.clone(),
             clocks: Clocks::default(),
         };
@@ -163,7 +163,7 @@ impl Asks {
             panic!("the turn did not run: {passed:?}")
         };
         ids.into_iter()
-            .map(|id| self.desk.logged(id))
+            .map(|id| self.desk.room.logged(id))
             .map(|sent| (sent.to.join(" "), sent.wake, sent.text))
             .collect()
     }
@@ -359,7 +359,7 @@ fn an_ask_older_than_a_day_or_of_a_merged_request_neither_moves_nor_is_told() {
 
     for state in [PrState::Merged, PrState::Closed] {
         let mut asks = Asks::new();
-        let settled = PrSettled { url: URL.into(), state };
+        let settled = PrSettled { url: pull(URL), state };
         asks.desk
             .tasks
             .append(TASK, &session(AUTHOR), Body::from(settled), None)

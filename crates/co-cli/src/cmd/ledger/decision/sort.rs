@@ -4,12 +4,12 @@ use std::collections::BTreeSet;
 
 use clap::Args;
 use co_core::{DecisionId, Refusal};
-use co_ledger::decisions::{self, Ends, Ledger, Level, Reach, Settles as _, Sorting};
+use co_ledger::decisions::{Ends, Ledger, Level, Reach, Settles as _, Sorting};
 use co_ledger::{Projects, Signature};
 use serde::Deserialize;
 
 use super::{ForRows, ReachFlags, Until, Whom};
-use crate::cmd::ledger::{LedgerError, Office};
+use crate::cmd::ledger::Pen;
 use crate::cmd::msg::BodyFile;
 
 /// `co decision sort`.
@@ -63,15 +63,14 @@ enum LevelName {
 impl DecisionSort {
     /// Records each under one store lock, the caller checked as the manager first. Every refusal is named at once, and
     /// then nothing is written.
-    pub fn run(self, office: &Office<'_>) -> Result<String, LedgerError> {
+    pub fn run(self, office: &Pen<'_>) -> Result<String, Refusal> {
         let sorted = self.sorted()?;
         let projects = Projects::of(office.build)?;
         let approvals = &office.config.approvals;
         office.store.write(|write| {
             office.managers("the decision ledger belongs")?;
             let by = office.caller()?;
-            let log = write.read_log(decisions::LOG.folder)?;
-            let ledger = log.parse::<Ledger>()?;
+            let ledger = Ledger::of(write)?;
             let mut refused = Vec::new();
             let mut lines = Vec::new();
             let mut seen = BTreeSet::new();
@@ -110,19 +109,16 @@ impl DecisionSort {
                 }
             }
             if !refused.is_empty() {
-                return Err(Refusal::new(format!("nothing is written:\n{}", refused.join("\n"))).into());
+                return Err(Refusal::new(format!("nothing is written:\n{}", refused.join("\n"))));
             }
-            let mut after = log;
-            for line in &lines {
-                after.push_str(line.trim_end());
-                after.push('\n');
-            }
-            let after = after.parse::<Ledger>()?;
+            write.add_rows(&lines, "decisions sorted")?;
+            let after = Ledger::of(write)?;
+            let mut ended = Vec::new();
             for Sorted { id, replaced_by, .. } in &sorted {
                 if !replaced_by.is_empty() && after.replacing(*id).is_empty() {
                     let news: Vec<String> = replaced_by.iter().map(ToString::to_string).collect();
                     let why = format!("replaced by {}", news.join(", "));
-                    lines.push(after.end(
+                    ended.push(after.end(
                         *id,
                         &why,
                         Signature {
@@ -133,7 +129,7 @@ impl DecisionSort {
                     )?);
                 }
             }
-            write.add_lines(decisions::LOG.folder, &lines, "decisions sorted")?;
+            write.add_rows(&ended, "replaced decisions ended")?;
             let touched = sorted
                 .iter()
                 .flat_map(|one| [ledger.recorded(one.id), after.recorded(one.id)]);
@@ -151,7 +147,7 @@ impl DecisionSort {
     }
 
     /// What the flags or the file name, each line of the file read and its faults named together.
-    fn sorted(self) -> Result<Vec<Sorted>, LedgerError> {
+    fn sorted(self) -> Result<Vec<Sorted>, Refusal> {
         let Some(file) = self.file else {
             let id = self.id.ok_or_else(|| Refusal::new("name the decision: P-…"))?;
             let reach = self
@@ -176,7 +172,8 @@ impl DecisionSort {
             .enumerate()
             .filter(|(_, line)| !line.trim().is_empty())
         {
-            let read = serde_json::from_str::<FileLine>(line).map_err(|e| Refusal::new(e.to_string()));
+            let read = serde_json::from_str::<FileLine>(line)
+                .map_err(|error| Refusal::new(format!("it does not read: {error}")));
             match read.and_then(Sorted::try_from) {
                 Ok(one) => sorted.push(one),
                 Err(error) => refused.push(format!("line {}: {error}", at + 1)),
@@ -184,7 +181,7 @@ impl DecisionSort {
         }
         match refused.is_empty() {
             true => Ok(sorted),
-            false => Err(Refusal::new(format!("nothing is written:\n{}", refused.join("\n"))).into()),
+            false => Err(Refusal::new(format!("nothing is written:\n{}", refused.join("\n")))),
         }
     }
 }

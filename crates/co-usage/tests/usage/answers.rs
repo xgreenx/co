@@ -5,9 +5,11 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
 use co_usage::{Ask, Document};
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 
-use crate::fixture::{Company, Counts, Line, Tool, co, job};
+use co_core::Presence;
+
+use crate::fixture::{Company, Counts, Line, Tool, co, job, opened};
 
 /// A developer's transcript with turns on two tasks and a subagent, and the manager's.
 fn company() -> Company {
@@ -53,6 +55,142 @@ fn an_answer_reads_on_only_the_log_that_grew() {
     let after = tally.answer(&co(), Timestamp::UNIX_EPOCH);
     assert_eq!(tally.opened(), read + 1);
     assert_eq!(after.input("T-0001") - before.input("T-0001"), 99);
+}
+
+/// Break: compare the ask's time alone, or keep the answer past its minute.
+#[test]
+fn an_equal_ask_within_a_minute_takes_the_last_answer_and_reads_no_log() {
+    let company = company();
+    let tally = company.tally();
+    tally.first_pass();
+    let before = tally.served(&co(), Timestamp::UNIX_EPOCH);
+    let read = tally.opened();
+
+    company.transcript("cd").append(&[
+        Line::user("Work on T-0001", "13:00"),
+        Line::assistant("d99", 99, vec![], ""),
+    ]);
+    let within = Timestamp::UNIX_EPOCH + SignedDuration::from_secs(59);
+    assert_eq!(tally.served(&co(), within), before);
+    assert_eq!(tally.opened(), read);
+
+    let after = tally.served(&co(), Timestamp::UNIX_EPOCH + SignedDuration::from_secs(60));
+    assert_eq!(after.input("T-0001") - before.input("T-0001"), 99);
+}
+
+/// Break: keep an answer whatever it left unread.
+#[test]
+fn an_answer_that_left_a_place_unread_serves_no_second_ask() {
+    let company = company();
+    let tally = company.tally();
+    tally.first_pass();
+    let project = company.project();
+    let set = |mode: u32| fs::set_permissions(&project, Permissions::from_mode(mode)).unwrap_or_else(|e| panic!("{e}"));
+
+    set(0o000);
+    let half = tally.served(&co(), Timestamp::UNIX_EPOCH);
+    set(0o755);
+    assert_eq!(half.unlisted, 1);
+    assert_eq!(tally.served(&co(), Timestamp::UNIX_EPOCH).unlisted, 0);
+}
+
+/// Break: compare the whole staff list, whose counts change with every message.
+#[test]
+fn a_staff_row_whose_state_or_counts_changed_takes_the_last_answer() {
+    let company = company();
+    let tally = company.tally();
+    tally.first_pass();
+    let before = tally.served(&co(), Timestamp::UNIX_EPOCH);
+    let read = tally.opened();
+    let mut busier = co();
+    for row in busier.staff.iter_mut().flatten() {
+        row.state = Presence::Working;
+        row.unread += 3;
+        row.since = Some(opened());
+    }
+
+    company.transcript("cd").append(&[
+        Line::user("Work on T-0001", "13:00"),
+        Line::assistant("d99", 99, vec![], ""),
+    ]);
+    assert_eq!(tally.served(&busier, Timestamp::UNIX_EPOCH), before);
+    assert_eq!(tally.opened(), read);
+}
+
+/// Break: compare the whole task list, whose titles, blockers, verdicts and counts of decisions change all day.
+#[test]
+fn a_task_whose_title_or_decisions_changed_takes_the_last_answer() {
+    let company = company();
+    let tally = company.tally();
+    tally.first_pass();
+    let before = tally.served(&co(), Timestamp::UNIX_EPOCH);
+    let read = tally.opened();
+    let mut later = co();
+    for task in &mut later.tasks {
+        task.title.push_str(", renamed");
+        task.decisions += 2;
+    }
+
+    company.transcript("cd").append(&[
+        Line::user("Work on T-0001", "13:00"),
+        Line::assistant("d99", 99, vec![], ""),
+    ]);
+    assert_eq!(tally.served(&later, Timestamp::UNIX_EPOCH), before);
+    assert_eq!(tally.opened(), read);
+}
+
+/// Break: leave the members' roles out of the comparison.
+#[test]
+fn a_member_in_another_role_is_answered_anew() {
+    let company = company();
+    let tally = company.tally();
+    tally.first_pass();
+    tally.served(&co(), Timestamp::UNIX_EPOCH);
+    let mut moved = co();
+    for row in moved.staff.iter_mut().flatten() {
+        row.role = "developer".to_owned();
+    }
+
+    assert_eq!(
+        tally.served(&moved, Timestamp::UNIX_EPOCH),
+        tally.answer(&moved, Timestamp::UNIX_EPOCH)
+    );
+}
+
+/// Break: serve the last answer to any ask.
+#[test]
+fn another_ask_within_the_minute_is_answered_anew() {
+    let company = company();
+    let tally = company.tally();
+    tally.first_pass();
+    let all = tally.served(&co(), Timestamp::UNIX_EPOCH);
+    let none = Ask {
+        tasks: Vec::new(),
+        ..co()
+    };
+
+    assert_ne!(tally.served(&none, Timestamp::UNIX_EPOCH), all);
+    assert_eq!(
+        tally.served(&none, Timestamp::UNIX_EPOCH),
+        tally.answer(&none, Timestamp::UNIX_EPOCH)
+    );
+}
+
+/// Break: take the clock's going back for a young answer.
+#[test]
+fn an_answer_from_a_later_clock_serves_no_earlier_ask() {
+    let company = company();
+    let tally = company.tally();
+    tally.first_pass();
+    let later = Timestamp::UNIX_EPOCH + SignedDuration::from_secs(3600);
+    let before = tally.served(&co(), later);
+
+    company.transcript("cd").append(&[
+        Line::user("Work on T-0001", "13:00"),
+        Line::assistant("d99", 99, vec![], ""),
+    ]);
+    let earlier = tally.served(&co(), Timestamp::UNIX_EPOCH);
+    assert_eq!(earlier.input("T-0001") - before.input("T-0001"), 99);
 }
 
 /// Break: count each turn whatever its day, and an old task leads the week; or keep a week's answer, and the next whole
@@ -259,4 +397,21 @@ fn a_projects_folder_gone_drops_every_transcripts_spend() {
     assert!(!before.tasks.is_empty());
     assert!(after.tasks.is_empty());
     assert_eq!(after.unlisted, 0);
+}
+
+/// Breaks: take a message log or session records that do not list for none; or let the listing of the logs set the count
+/// anew after the message log was read, and an answer before the first pass ends counts as whole.
+#[test]
+fn a_message_log_or_session_records_that_do_not_list_count_as_not_read() {
+    let places = |company: &Company| [company.places().messages, company.places().sessions.0];
+    for place in 0..2 {
+        let company = company();
+        let folder = &places(&company)[place];
+        if folder.is_dir() {
+            fs::remove_dir_all(folder).unwrap_or_else(|e| panic!("{e}"));
+        }
+        fs::write(folder, "").unwrap_or_else(|e| panic!("{e}"));
+        let first = company.tally().answer(&co(), Timestamp::UNIX_EPOCH).unlisted;
+        assert_eq!((first, company.answer(&co()).unlisted), (1, 1), "{}", folder.display());
+    }
 }

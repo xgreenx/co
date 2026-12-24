@@ -39,8 +39,8 @@ impl Questioning {
     /// Refused unless the decision `id` holds where `ask` is asked and keeps something for the owner.
     fn kept(&self, scene: &Scene, ask: &Asking, id: DecisionId) -> Result<(), Refusal> {
         let refused = |why: String| QuestionError::NotKept { id, why };
-        let ledger = Ledger::of(&*self.store).map_err(|e| Refusal::new(e.to_string()))?;
-        let projects = Projects::of(&self.build).map_err(|e| Refusal::new(e.to_string()))?;
+        let ledger = Ledger::of(&*self.store)?;
+        let projects = Projects::of(&self.build)?;
         let today = self.sending.clock.now().to_zoned(TimeZone::UTC).date();
         let holding = ledger.holding(&scene.task, &projects, &Moment::at(&*self.store, today));
         let decision = holding

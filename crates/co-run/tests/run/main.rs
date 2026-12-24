@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use co_core::{At, Clock as _, Refusal, SystemClock};
 use co_fixtures::Program as _;
+use co_fixtures::github::Repo as _;
 use co_run::{End, Entry, Files, GRACE, Lane, Out, Runs, State, Stop, Turn, What};
 use jiff::{SignedDuration, Timestamp};
 use nix::sys::signal::{Signal, kill};
@@ -83,8 +84,7 @@ impl Machine {
         let clone = folder.path().join("clone");
         fs::create_dir(&clone).expect("a folder");
         fs::write(clone.join("tested"), "as added\n").expect("a file");
-        let init = Command::new("git").args(["init", "-q"]).current_dir(&clone).status();
-        assert!(init.expect("git runs").success());
+        clone.init("main");
         let runs = Runs::at(folder.path().join("runs")).expect("a queue");
         Machine { folder, runs }
     }
@@ -119,8 +119,7 @@ impl Machine {
     /// [`talking`](Machine::talking) in a clone of its own.
     fn apart(&self, name: &str) -> What {
         let clone = self.path(&format!("clone of {name}"));
-        let cloned = Command::new("git").args(["init", "-q"]).arg(&clone).status();
-        assert!(cloned.expect("git runs").success());
+        clone.init("main");
         fs::write(clone.join("tested"), name).expect("a file");
         let files = Files::of(&clone).expect("the files");
         What {
@@ -334,6 +333,21 @@ fn what_a_killed_run_started_keeps_its_place() {
     machine.go("third");
     machine.ended(second);
     machine.ended(third);
+}
+
+#[test]
+fn only_the_runs_asked_for_are_read() {
+    let machine = Machine::new();
+    let ids = [(); 3].map(|()| machine.add(machine.what(&["true"])));
+    for id in ids {
+        machine.ended(id);
+    }
+    let [first, second, third] = ids;
+    let read = machine.runs.only(|id| id != second).expect("the runs");
+    assert_eq!(
+        read.iter().map(|seen| seen.entry.id).collect::<Vec<_>>(),
+        [first, third]
+    );
 }
 
 #[test]

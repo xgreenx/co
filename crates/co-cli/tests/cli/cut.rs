@@ -7,13 +7,16 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, ExitCode};
+use std::sync::LazyLock;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use co_cli::cmd::limits::LimitsArgs;
 use co_cli::{Company, Context};
+use co_core::SessionRecord;
 use co_core::company::OWNER;
 use co_core::{Build, Clock, Env};
+use co_fixtures::staff::{held, hired};
 use co_store::roster::FOLDER;
 use jiff::Timestamp;
 use tempfile::TempDir;
@@ -23,8 +26,7 @@ const DAY: &str = "2026-12-17";
 /// What a member that goes on reads last.
 const LOOK: &str = "Look first at what the cut calls left behind, then go on.";
 /// The owner's hold of all work, as `co hold` appends it.
-const HELD: &str =
-    r#"{"v": 1, "kind": "held", "at": "2026-12-17T10:40:00+00:00", "entry": "u-1", "words": "stop all"}"#;
+static HELD: LazyLock<String> = LazyLock::new(|| held("2026-12-17T10:40:00+00:00", "u-1", "stop all"));
 
 /// A clock on which time passes only while somebody waits by it, and what happens in the first wait.
 struct Waits {
@@ -65,8 +67,11 @@ impl Staff {
         let hires: Vec<String> = members
             .iter()
             .map(|member| {
-                format!(
-                    r#"{{"v": 1, "kind": "hired", "at": "{DAY}T09:00:00+00:00", "session": "local_{member}", "name": "{member}", "role": "developer"}}"#
+                hired(
+                    &format!("{DAY}T09:00:00+00:00"),
+                    &format!("local_{member}"),
+                    member,
+                    "developer",
                 )
             })
             .collect();
@@ -74,10 +79,13 @@ impl Staff {
         let records = staff.home.path().join(".claude").join("sessions");
         fs::create_dir_all(&records).expect("the records folder");
         for (n, member) in members.iter().enumerate() {
-            let record = format!(
-                r#"{{"hostSessionId": "local_{member}", "sessionId": "{}", "updatedAt": {n}}}"#,
-                Self::conversation(n)
-            );
+            let record = SessionRecord {
+                session_id: Some(Self::conversation(n)),
+                host_session_id: Some(format!("local_{member}")),
+                updated_at: Some(n as i64),
+                ..SessionRecord::default()
+            };
+            let record = serde_json::to_vec(&record).expect("a record");
             fs::write(records.join(format!("{n}.json")), record).expect("a record");
             let first = format!(
                 r#"{{"type":"user","uuid":"{}","timestamp":"{DAY}T09:00:00.000Z","isSidechain":false,"origin":{{"kind":"peer"}},"message":{{"content":"start"}}}}"#,
@@ -99,7 +107,7 @@ impl Staff {
     fn hold(&self) {
         let path = self.tasks.path().join(FOLDER).join("events.jsonl");
         let log = fs::read_to_string(&path).expect("the staff log");
-        fs::write(path, format!("{log}{HELD}\n")).expect("the staff log");
+        fs::write(path, format!("{log}{}\n", *HELD)).expect("the staff log");
     }
 
     /// The `n`th member's conversation.

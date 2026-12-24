@@ -13,12 +13,13 @@ use std::os::unix::fs::FileExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use crate::messages::WatcherNotice;
+use crate::messages::{TakenOff, WatcherNotice};
 use co_core::details::Details;
-use co_core::{At, PullRequestRef, QuestionId, Repo, RunRef, Sha, TaskId, WATCHER, WordId};
+use co_core::{At, PullRequestRef, QuestionId, Refuses, Repo, RunRef, Sha, TaskId, WATCHER, Whole as _, WordId};
 use co_github::Act;
 use co_store::store::CURRENT;
 use co_sys::{FileLock, OwnFolder as _};
+use jiff::civil::Date;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
@@ -31,9 +32,11 @@ use super::questions::{Open, Questions};
 use super::recent::Recent;
 use super::record::{
     Awaited, AwaitedDone, AwaitedLater, AwaitedRunDone, Ending, Genesis, Imported, KindOf, Merge, MergeLine, Merged,
-    MessageId, Parked, PrHold, PrUnhold, Read, Record, RunEnded, RunEnding, RunNow, Sent, Settled, Switch, Until, Wake,
+    MessageId, Parked, Read, Record, RunEnded, RunEnding, RunNow, Sent, Settled, Switch, Until, Wake,
 };
+use super::self_merges::{SelfMerges, StartedMerge};
 use super::shown::DecisionsShown;
+use super::stops::Stops;
 use super::taken::{Marks, Taken};
 use super::traffic::Traffic;
 use crate::awaited::{Item, NotListed};
@@ -152,7 +155,7 @@ pub enum MailroomError {
     /// A record could not be written as a line.
     #[error("a record is no line: {0}")]
     Json(#[from] serde_json::Error),
-    /// A message the daemon appends under an id below [`MessageId::DAEMON`], Python's range.
+    /// A message the daemon appends under an id below [`MessageId::DAEMON`], the range of the lines Python logged.
     #[error("message {id} is below {}, the daemon's first message id", MessageId::DAEMON)]
     BelowFloor {
         /// The id.
@@ -187,6 +190,8 @@ pub enum MailroomError {
         kind: &'static str,
     },
 }
+
+impl Refuses for MailroomError {}
 
 impl Mailroom {
     /// Starts the log in `folder` from `history`: the history's file, then the daemon's own file with its genesis line
@@ -307,7 +312,7 @@ impl Mailroom {
     /// The mailroom with `sync` in place of the file's, for a test that holds an append there.
     #[cfg(feature = "test-helpers")]
     pub fn syncing(self, sync: impl Fn(&File) -> io::Result<()> + Send + Sync + 'static) -> Mailroom {
-        let mut tail = self.tail.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut tail = self.tail.lock().whole();
         tail.held = Some(HeldSync(Box::new(sync)));
         drop(tail);
         self
@@ -473,6 +478,12 @@ impl Mailroom {
         })
     }
 
+    /// The lines of what the watcher sent at `since` or later, each read once the mailroom's lock is let go.
+    pub fn watcher_lines(&self, since: At) -> WatcherLines {
+        let sent = self.index.traffic.sent_since(WATCHER, since);
+        WatcherLines(sent.into_iter().filter_map(|id| self.line(id)).collect())
+    }
+
     /// Whether an answer to `id` is logged, or to the ask a hand passed it on as: a park until one would wait for
     /// nothing.
     pub fn answered(&self, id: MessageId) -> bool {
@@ -546,27 +557,29 @@ impl Mailroom {
         self.index.offered.get(pr).is_some_and(|heads| heads.contains(head))
     }
 
-    /// The holds that stand on `pr`, one a member, in the order set.
-    pub fn pr_holds(&self, pr: &PullRequestRef) -> &[PrHold] {
-        self.index.holds.get(pr).map(Vec::as_slice).unwrap_or_default()
+    /// What keeps pull requests from merging.
+    pub(crate) fn stops(&self) -> &Stops {
+        &self.index.stops
     }
 
-    /// The holds that stand on the pull requests of `repo`, by pull request, each one's in the order set.
-    pub fn repo_holds(&self, repo: &Repo) -> Vec<PrHold> {
-        let mut holds: Vec<_> = self.index.holds.iter().filter(|(pr, _)| pr.repo == *repo).collect();
-        holds.sort_by_key(|(pr, _)| pr.number);
-        holds.into_iter().flat_map(|(_, holds)| holds.clone()).collect()
+    /// The merges the daemon started by itself from the UTC day `since` on, in that order.
+    pub fn self_merges_since(&self, since: Date) -> impl DoubleEndedIterator<Item = &StartedMerge> {
+        self.index.self_merges.since(since)
     }
 
-    /// Whether a hold stands on any pull request.
-    pub fn holds_any(&self) -> bool {
-        self.index.holds.values().any(|holds| !holds.is_empty())
+    /// The merges the daemon started by itself whose end nobody knows yet.
+    pub fn open_self_merges(&self) -> impl Iterator<Item = &StartedMerge> {
+        self.index.self_merges.open()
     }
 
-    /// The switch that lets merge lines merge by themselves, while it stands. Off without one, and from a line of a
-    /// kind this co does not know on, which may be a stop.
-    pub fn self_merge(&self) -> Option<&Switch> {
-        self.index.self_merge.as_ref()
+    /// Whether the daemon ever started the merge of `pr` at `head` by itself, however that ended.
+    pub fn was_self_merged(&self, pr: &PullRequestRef, head: &Sha) -> bool {
+        self.index.self_merges.was_started(pr, head)
+    }
+
+    /// Whether one of those in `repo` has not ended.
+    pub fn self_merges_in(&self, repo: &Repo) -> bool {
+        self.index.self_merges.runs_in(repo)
     }
 
     /// How far `member` was shown the owner's decisions the last time; none before the first.
@@ -641,6 +654,11 @@ impl Mailroom {
         self.index.items.values()
     }
 
+    /// The item `n` of the owner's list; none where it is not on it.
+    pub fn awaited_item(&self, n: u32) -> Option<&Awaited> {
+        self.index.items.get(&n)
+    }
+
     /// The task that the item `n` of the owner's list belongs to, on the list still or not; none for one of the whole
     /// company.
     pub fn task_of_item(&self, n: u32) -> Option<&TaskId> {
@@ -658,12 +676,19 @@ impl Mailroom {
         self.awaited_items().map(|item| self.item(item))
     }
 
-    /// `item` as it is read, with the time it comes back at, where the owner put it off, and the question it asks.
-    pub(crate) fn item(&self, item: &Awaited) -> Item {
+    /// `item` as it is read, with the time it comes back at, where the owner put it off, and the question it asks. Every
+    /// [`Item`] of a log is made here, so its mark is the same for whoever asks for it.
+    pub fn item(&self, item: &Awaited) -> Item {
         Item {
+            n: item.n,
+            what: item.what.clone(),
+            recommend: item.recommend.clone(),
+            link: item.ends(),
+            since: item.at,
+            details: item.details.clone(),
+            button: item.button.clone(),
             until: self.put_off(item.n).last().and_then(|later| later.until),
             question: self.questions().on_item(item.n).map(|open| open.question.id),
-            ..Item::from(item)
         }
     }
 
@@ -675,7 +700,7 @@ impl Mailroom {
 
     /// When the item `n` of the owner's list was last written, added or anew; none for one off the list.
     pub fn asked_at(&self, n: u32) -> Option<At> {
-        let added = self.index.items.get(&n)?.at;
+        let added = self.awaited_item(n)?.at;
         Some(self.index.rewritten.get(&n).copied().unwrap_or(added))
     }
 
@@ -713,7 +738,7 @@ impl Mailroom {
 
     /// The address of the manager who added `item`, while it is on the owner's list.
     pub(crate) fn adder(&self, item: u32) -> Option<&str> {
-        self.index.items.get(&item).map(|item| item.by.as_str())
+        self.awaited_item(item).map(|item| item.by.as_str())
     }
 
     /// The number the next item on the owner's list gets.
@@ -786,7 +811,7 @@ impl Mailroom {
                     RunEnding::Approved(_) => Wake::Ride,
                     RunEnding::Rejected(_) | RunEnding::Ended(_) => Wake::Now,
                 };
-                Awaited::off(by, items, format!("{run} {ending}, seen at {at}"), at, wake)
+                TakenOff { by, items }.off(format!("{run} {ending}, seen at {at}"), at, wake)
             })
             .collect();
         if let Some(how) = &now.ended
@@ -832,7 +857,7 @@ impl Mailroom {
         }
         let told = adders
             .iter()
-            .map(|(by, items)| Awaited::ended(by, items, pr, ending, at));
+            .map(|(by, items)| TakenOff { by, items }.ended(pr, ending, at));
         records.extend(self.numbered(told));
         records
     }
@@ -871,7 +896,7 @@ impl Mailroom {
         self.index.gate.as_ref().map(|gate| gate.since)
     }
 
-    /// Whether the ask `id` keeps its member's turn from ending: logged while the ask gate stands.
+    /// Whether the ask `id` keeps its member's turn from ending: logged while the ask gate stands, and none that rides.
     pub fn gates(&self, id: MessageId) -> bool {
         self.index.gate.as_ref().is_some_and(|gate| gate.asks.contains(&id))
     }
@@ -964,12 +989,11 @@ impl Written {
         Ok(found)
     }
 
-    /// Who heard each of the watcher's texts at `since` or later: whether the owner's hold or its lift was told, and to
-    /// whom.
-    pub fn told(&self, since: At) -> Result<HashMap<String, HashSet<String>>, MailroomError> {
+    /// Who heard each text the watcher ever sent, from the whole log; [`Mailroom::watcher_lines`] has those of late.
+    pub fn told(&self) -> Result<HashMap<String, HashSet<String>>, MailroomError> {
         let mut told: HashMap<String, HashSet<String>> = HashMap::new();
         self.sent(|sent| {
-            if sent.sender == WATCHER && sent.at >= since {
+            if sent.sender == WATCHER {
                 told.entry(sent.text).or_default().extend(sent.to);
             }
         })?;
@@ -1075,6 +1099,22 @@ impl Line {
     }
 }
 
+/// The lines of what the watcher sent since a moment, each read alone, whatever the log's length.
+#[derive(Debug)]
+pub struct WatcherLines(Vec<Line>);
+
+impl WatcherLines {
+    /// Who heard each text: whether a word of the owner was told, and to whom.
+    pub fn heard(&self) -> Result<HashMap<String, HashSet<String>>, MailroomError> {
+        let mut heard: HashMap<String, HashSet<String>> = HashMap::new();
+        for line in &self.0 {
+            let sent = line.message()?;
+            heard.entry(sent.text).or_default().extend(sent.to);
+        }
+        Ok(heard)
+    }
+}
+
 /// Which file of the log a line is in.
 #[derive(Clone, Copy, Debug)]
 enum Part {
@@ -1141,12 +1181,12 @@ struct Index {
     merging: HashMap<PullRequestRef, Vec<MergeLine>>,
     /// The heads whose merge or approval the owner's list ever had a button for, by their pull request, until it merged.
     offered: HashMap<PullRequestRef, BTreeSet<Sha>>,
-    /// The holds that stand, by their pull request.
-    holds: HashMap<PullRequestRef, Vec<PrHold>>,
+    /// What keeps pull requests from merging.
+    stops: Stops,
     /// The ask gate, while it stands.
     gate: Option<AskGate>,
-    /// The switch that lets merge lines merge by themselves, while it stands.
-    self_merge: Option<Switch>,
+    /// The merges the daemon started by itself.
+    self_merges: SelfMerges,
     /// The items on the owner's list, by their numbers.
     items: BTreeMap<u32, Awaited>,
     /// The items of a task that left it, by their numbers.
@@ -1225,7 +1265,7 @@ impl Index {
                         inbox.got(sent, place);
                         if asks {
                             inbox.add_ask(sent);
-                            if let Some(gate) = &mut self.gate {
+                            if let Some(gate) = self.gate.as_mut().filter(|_| sent.prompts()) {
                                 gate.asks.insert(sent.id);
                             }
                         }
@@ -1267,7 +1307,9 @@ impl Index {
             }
             Record::Settled(Settled { pr, .. }) => self.came(&Until::Settled(pr.clone())),
             Record::MergeLine(line) => self.merging.entry(line.pr.clone()).or_default().push(line.clone()),
-            Record::Merged(Merged { pr, .. }) => {
+            Record::Merged(merged) => {
+                let pr = &merged.pr;
+                self.self_merges.merged(merged);
                 self.offered.remove(pr);
                 for line in self.merging.remove(pr).unwrap_or_default() {
                     self.closed(line.id);
@@ -1280,20 +1322,12 @@ impl Index {
                 })
             }
             Record::Ungated(_) => self.gate = None,
-            Record::SelfMergeOn(switch) => self.self_merge = Some(switch.clone()),
-            Record::SelfMergeOff(_) => self.self_merge = None,
-            Record::PrHeld(hold) => {
+            Record::SelfMergeOn(_) | Record::SelfMergeOff(_) | Record::PrHeld(_) | Record::PrUnheld(_) => {
                 self.list_changes += 1;
-                let holds = self.holds.entry(hold.pr.clone()).or_default();
-                holds.retain(|held| held.by != hold.by);
-                holds.push(hold.clone());
+                self.stops.add(record);
             }
-            Record::PrUnheld(PrUnhold { pr, holder, .. }) => {
-                self.list_changes += 1;
-                if let Some(holds) = self.holds.get_mut(pr) {
-                    holds.retain(|held| held.by != *holder);
-                }
-            }
+            Record::SelfMergeStarted(start) => self.self_merges.started(start),
+            Record::SelfMergeEnded(ended) => self.self_merges.ended(ended),
             Record::Awaited(item) | Record::AwaitedChoice(item) => {
                 self.last_item = self.last_item.max(item.n);
                 self.list_changes += 1;
@@ -1528,7 +1562,7 @@ impl Index {
     /// Passes over a line of `kind`, which this co does not know: nothing merges by itself after it.
     fn skips(&mut self, kind: String) {
         self.unknown.count(kind);
-        self.self_merge = None;
+        self.stops.skipped();
     }
 }
 
@@ -1563,8 +1597,8 @@ type Syncs = dyn Fn(&File) -> io::Result<()> + Send + Sync;
 struct HeldSync(Box<Syncs>);
 
 #[cfg(feature = "test-helpers")]
-impl std::fmt::Debug for HeldSync {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for HeldSync {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("HeldSync")
     }
 }

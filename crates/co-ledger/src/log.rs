@@ -1,20 +1,12 @@
 //! A ledger log outside every task, `<folder>/events.jsonl` on the tasks branch: its lines, as co writes and reads
 //! them.
 
-use co_core::{Object, Refusal, StoreJson, json_lines};
-use co_store::store::{CURRENT, StoreError};
-use co_store::task::Tasks;
+use co_core::{Object, Refuses, json_lines};
+use co_store::store::StoreError;
 use serde::de::{DeserializeOwned, Error as _};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::value::RawValue;
 use thiserror::Error;
-
-/// A ledger log: decisions, notes or reminders.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Log {
-    /// Its folder in the task store.
-    pub folder: &'static str,
-}
 
 /// Why a ledger log does not read: the store, or a line that reads as no row of it.
 #[derive(Debug, Error)]
@@ -52,37 +44,32 @@ pub enum LogError {
     },
 }
 
-impl From<LogError> for Refusal {
-    fn from(error: LogError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for LogError {}
 
-impl Log {
-    /// The log's text in `tasks`; empty when there is none yet.
-    pub fn text(self, tasks: &(impl Tasks + ?Sized)) -> Result<String, StoreError> {
-        tasks.text_at(&format!("{}/{CURRENT}", self.folder))
-    }
+/// A row as a log's text holds it.
+pub(crate) trait Rows: DeserializeOwned {
+    /// The log's folder, as an error names it.
+    const LOG: &'static str;
 
     /// Each row of the log's text, its blank lines left out. A row of another version is refused by its id before
     /// its fields are read.
-    pub(crate) fn rows<T: DeserializeOwned>(self, text: &str) -> Result<Vec<T>, LogError> {
-        self.each(text).collect()
+    fn rows(text: &str) -> Result<Vec<Self>, LogError> {
+        Self::each(text).collect()
     }
 
     /// Each line of the log's text that is not blank, as its row or why it is none.
-    pub(crate) fn each<T: DeserializeOwned>(self, text: &str) -> impl Iterator<Item = Result<T, LogError>> {
+    fn each(text: &str) -> impl Iterator<Item = Result<Self, LogError>> {
         json_lines(text)
             .into_iter()
             .enumerate()
             .filter(|(_, line)| !line.trim().is_empty())
-            .map(move |(at, line)| self.row(at + 1, line))
+            .map(|(at, line)| Self::row(at + 1, line))
     }
 
     /// The row line `line` of the log holds.
-    fn row<T: DeserializeOwned>(self, line: usize, text: &str) -> Result<T, LogError> {
+    fn row(line: usize, text: &str) -> Result<Self, LogError> {
         let unread = |source| LogError::Unread {
-            folder: self.folder,
+            folder: Self::LOG,
             line,
             source,
         };
@@ -92,16 +79,10 @@ impl Log {
         }
         let spelled = |id: &RawValue| serde_json::from_str(id.get()).unwrap_or_else(|_| id.get().to_owned());
         Err(LogError::Version {
-            folder: self.folder,
+            folder: Self::LOG,
             id: id.map_or("without an id".to_owned(), spelled),
             found: v.map_or("none", RawValue::get).to_owned(),
         })
-    }
-
-    /// The line that records `row`, as the Python co wrote it: `json.dumps(row, ensure_ascii=False)`.
-    #[expect(clippy::expect_used, reason = "a row holds no map, so it always serializes")]
-    pub(crate) fn line<T: Serialize>(self, row: &T) -> String {
-        StoreJson { ascii: false }.write(row).expect("a ledger row serializes")
     }
 }
 

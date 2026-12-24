@@ -19,7 +19,7 @@ pub struct RunLog {
 /// A step of a run.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Record {
+pub(crate) enum Record {
     /// A run began.
     Began {
         /// When.
@@ -68,7 +68,7 @@ pub enum Record {
 
 /// What goes of a thing, and the folder it is moved to first.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Take {
+pub(crate) struct Take {
     /// The thing's kind.
     pub kind: KindName,
     /// Its path from the home on.

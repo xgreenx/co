@@ -1,7 +1,9 @@
 //! The names the company's crates share: roles, what a company calls them, and the members that are no role's.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub use crate::company::PANEL;
@@ -41,6 +43,47 @@ const KNOWN: [&str; 9] = [
     CODE_OWNER,
 ];
 
+/// The key of a role, as the store holds it. It takes every text: a store of another company, or an old line, may hold
+/// one that no settings name.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct RoleKey(String);
+
+impl RoleKey {
+    /// The key as the store spells it.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// Whether it is one of `group`.
+    pub fn is_in(&self, group: &[String]) -> bool {
+        group.contains(&self.0)
+    }
+}
+
+impl From<&str> for RoleKey {
+    fn from(key: &str) -> RoleKey {
+        RoleKey(key.to_owned())
+    }
+}
+
+impl PartialEq<str> for RoleKey {
+    fn eq(&self, key: &str) -> bool {
+        self.0 == key
+    }
+}
+
+impl PartialEq<&str> for RoleKey {
+    fn eq(&self, key: &&str) -> bool {
+        self.0 == *key
+    }
+}
+
+impl fmt::Display for RoleKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 /// A role `roles.toml` calls what it can't be called.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 #[error("role.{key} is called {called:?}{why}")]
@@ -62,6 +105,60 @@ enum Unfit {
     /// The key of the role it holds, or what that one is called.
     #[error(", which names role.{0} too: give it another")]
     Taken(String),
+}
+
+/// The roles a company has: those `roles.toml` gives a prompt, whether or not a member holds one today.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CompanyRoles {
+    all: BTreeSet<String>,
+    /// The positions its members' verdicts count for: a role on a company brief records none.
+    reviewing: BTreeSet<String>,
+}
+
+impl CompanyRoles {
+    /// The roles in `briefed`, each with whether it is on a company brief.
+    pub fn of<'r>(briefed: impl IntoIterator<Item = (&'r str, bool)>) -> CompanyRoles {
+        let mut roles = CompanyRoles::default();
+        for (role, brief) in briefed {
+            roles.all.insert(role.to_owned());
+            if !brief {
+                roles.reviewing.insert(CompanyRoles::position_of(role).to_owned());
+            }
+        }
+        roles
+    }
+
+    /// The review position a member's verdict counts for: the reviewer card reviews as the peer developer.
+    pub fn position_of(role: &str) -> &str {
+        if role == REVIEWER { DEVELOPER } else { role }
+    }
+
+    /// Whether `role` is one co itself knows by its key.
+    pub fn known(role: &str) -> bool {
+        KNOWN.contains(&role)
+    }
+
+    /// Whether the company has `role`.
+    pub fn has(&self, role: &str) -> bool {
+        self.all.contains(role)
+    }
+
+    /// Whether a verdict of one of its roles can meet `group`.
+    pub fn gives(&self, group: &[String]) -> bool {
+        group.iter().any(|position| self.reviewing.contains(position))
+    }
+
+    /// The role that has `role`'s duties here: itself, or for one of co's own that the company lacks the manager. A
+    /// missing reviewer's are the developer's, who reads a peer's pull request, where the company has one.
+    pub fn holder<'r>(&self, role: &'r str) -> &'r str {
+        if !CompanyRoles::known(role) || self.has(role) {
+            role
+        } else if role == REVIEWER && self.has(DEVELOPER) {
+            DEVELOPER
+        } else {
+            MANAGER
+        }
+    }
 }
 
 /// What a company calls its roles. Settings and stores hold a role's key, whatever it is called; people and members

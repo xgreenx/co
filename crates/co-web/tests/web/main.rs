@@ -1,7 +1,9 @@
 //! The server of the owner's page, asked over its socket as a proxy asks it.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs::DirEntry;
 use std::io::{Read, Write};
+use std::net::Shutdown;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -12,11 +14,12 @@ use std::time::{Duration, Instant};
 
 use co_core::Way;
 use co_core::daemon::{Daemon, Reply, Route, Unanswered};
+use co_fixtures::crowded::{At, Crowded};
 use co_messages::button::{Sent, Stand};
 use co_messages::door::{
     AnswersRoute, BringRoute, Brings, Brought, BroughtBy, Encoded, Errand, Holds, Joined, Joins, JoinsRoute, Knock,
     LeaveRoute, Leaves, Leaving, Let, Look, LookRoute, Pass, ProofKind, ProveRoute, ProvenWith, Proves, Returns,
-    SignInStart, SignOut, SignOutRoute, Signed, SignsOut, StartRoute, Stood, Through, Trip,
+    SignInStart, SignOut, SignOutRoute, Signed, SignedOut, SignsOut, StartRoute, Stood, Through, Trip,
 };
 use co_messages::envelope::Seq;
 use co_messages::files::{FileKind, Files, LARGEST, Stored};
@@ -234,13 +237,14 @@ fn marks(moves: u64) -> Marks {
         quiet: 0,
         disk: 0,
         deploys: 0,
+        runs: 0,
     }
 }
 
 /// The question of a page that holds the marks after `moves` changes.
 fn follows(moves: u64) -> String {
     format!(
-        "/answers/page.follow?started=2026-05-04T09%3A00%3A00%2B00%3A00&mail=7&store={moves}&staff=0&waits=3&prs=0&unnamed=1&quiet=0&disk=0&deploys=0"
+        "/answers/page.follow?started=2026-05-04T09%3A00%3A00%2B00%3A00&mail=7&store={moves}&staff=0&waits=3&prs=0&unnamed=1&quiet=0&disk=0&deploys=0&runs=0"
     )
 }
 
@@ -648,9 +652,11 @@ const KEY: &str = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaxfR8uEsQkf4vOblY6RA8ncDf
 const SAFARI: &str = "User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15\r\n";
 const CHROME: &str = "User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36\r\n";
 
-/// Where the browser stands after a step at the door.
-fn at_door(answer: &Answered) -> AtDoor {
-    serde_json::from_str(&answer.body).unwrap_or_else(|e| panic!("{} {}: {e}", answer.status, answer.body))
+impl Answered {
+    /// Where the browser stands after a step at the door.
+    fn at_door(&self) -> AtDoor {
+        serde_json::from_str(&self.body).unwrap_or_else(|e| panic!("{} {}: {e}", self.status, self.body))
+    }
 }
 
 /// The cookie `name` that a browser keeps for `seconds`.
@@ -659,7 +665,7 @@ fn keeps(name: &str, value: &str, seconds: u32) -> String {
 }
 
 /// Breaks: leave a cookie in the browser that signed out, and its next sign-in takes one proof less; or tell one that is
-/// signed in no more that it ended what still stands.
+/// signed in no more that it ended what still stands; or keep to itself that a restart undoes what ended.
 #[test]
 fn a_browser_signs_out_and_keeps_nothing() {
     let look = format!("Cookie: __Host-look={}\r\n", "b".repeat(64));
@@ -669,14 +675,15 @@ fn a_browser_signs_out_and_keeps_nothing() {
         ("\"all\"", SignsOut::All),
         ("\"page\"", SignsOut::Page),
     ] {
-        for was_in in [true, false] {
-            let company = Company::default().replies::<SignOutRoute>(&Reply::Answer(was_in));
+        for did in [SignedOut::Written, SignedOut::Unwritten, SignedOut::Nothing] {
+            let company = Company::default().replies::<SignOutRoute>(&Reply::Answer(did));
             let answer = Page::of(company.clone()).post("/door/out", &look, body);
-            if was_in || ends == SignsOut::Here {
-                assert_eq!(at_door(&answer), AtDoor::Out);
+            if did != SignedOut::Nothing || ends == SignsOut::Here {
+                let written = did != SignedOut::Unwritten;
+                assert_eq!(answer.at_door(), AtDoor::Out { written });
                 assert_eq!(answer.cookies, gone);
             } else {
-                assert_eq!(at_door(&answer), AtDoor::Gone);
+                assert_eq!(answer.at_door(), AtDoor::Gone);
                 assert_eq!(answer.cookies, [""; 0]);
             }
             let asked = company.asked_by::<SignOutRoute, _>(Way::Inside);
@@ -684,12 +691,12 @@ fn a_browser_signs_out_and_keeps_nothing() {
         }
     }
     for (body, at) in [
-        ("\"here\"", AtDoor::Out),
+        ("\"here\"", AtDoor::Out { written: true }),
         ("\"all\"", AtDoor::Gone),
         ("\"page\"", AtDoor::Gone),
     ] {
         let answer = Page::of(Company::default()).post("/door/out", "", body);
-        assert_eq!(at_door(&answer), at);
+        assert_eq!(answer.at_door(), at);
     }
 }
 
@@ -722,7 +729,7 @@ fn a_browser_at_the_door_is_named_by_what_it_sends() {
     ] {
         let answer = page.post("/door/passkey", headers, signed);
         let shown = shown.clone();
-        assert_eq!(at_door(&answer), AtDoor::OneMore { shown, until }, "{name}");
+        assert_eq!(answer.at_door(), AtDoor::OneMore { shown, until }, "{name}");
         assert_eq!(
             answer.cookies,
             [keeps("halfway", &"b".repeat(64), 600), keeps("trip", "", 0)]
@@ -766,7 +773,7 @@ fn a_browser_comes_back_from_a_provider_and_signs_in() {
     let page = Page::of(company.clone());
 
     let left = page.post("/door/leave", SAFARI, r#"{"provider":"mail","errand":"sign_in"}"#);
-    assert_eq!(at_door(&left), AtDoor::Leaves { to: leaves.address });
+    assert_eq!(left.at_door(), AtDoor::Leaves { to: leaves.address });
     let leaving = Leaving {
         provider: trip.provider.clone(),
         errand: Errand::SignIn,
@@ -786,7 +793,7 @@ fn a_browser_comes_back_from_a_provider_and_signs_in() {
         "9".repeat(64)
     );
     let signed_in = page.post("/door/back", &holds, &back);
-    assert_eq!(at_door(&signed_in), AtDoor::In { press: pass("c") });
+    assert_eq!(signed_in.at_door(), AtDoor::In { press: pass("c") });
     let set = [
         keeps("look", &"d".repeat(64), 34_560_000),
         keeps("known", &"e".repeat(64), 34_560_000),
@@ -863,7 +870,7 @@ fn a_browser_brings_new_proofs_and_waits_for_their_code() {
     let company = Company::default().replies::<BringRoute>(&Reply::Answer(joined));
     let page = Page::of(company.clone());
     let answer = page.post("/door/new-passkey", SAFARI, &made);
-    assert_eq!(at_door(&answer), code);
+    assert_eq!(answer.at_door(), code);
     let joining = keeps("joining", &"5".repeat(64), 600);
     assert_eq!(answer.cookies, [joining, keeps("trip", "", 0)]);
     assert!(!answer.body.contains(&"5".repeat(64)), "{}", answer.body);
@@ -892,9 +899,9 @@ fn a_browser_brings_new_proofs_and_waits_for_their_code() {
         let company = Company::default().replies::<JoinsRoute>(&Reply::Answer(joins));
         let page = Page::of(company.clone());
         let answer = page.post("/door/joins", &holds, "");
-        assert_eq!((at_door(&answer), answer.cookies.len()), (told, set));
+        assert_eq!((answer.at_door(), answer.cookies.len()), (told, set));
         assert_eq!(company.asked_by::<JoinsRoute, _>(Way::Inside), [pass("5")]);
-        assert_eq!(at_door(&page.post("/door/joins", SAFARI, "")), AtDoor::Gone);
+        assert_eq!(page.post("/door/joins", SAFARI, "").at_door(), AtDoor::Gone);
         assert!(company.asked_by::<JoinsRoute, _>(Way::Inside).is_empty());
     }
 }
@@ -1203,10 +1210,13 @@ fn each_view_that_loads_by_itself_gets_its_answer() {
         report: None,
         failed: Some(Failed { why: None }),
     };
-    let look = PageLook {
-        creatures: BTreeMap::from([("writer".to_owned(), "moth".to_owned())]),
-        sigils: BTreeMap::from([("writer".to_owned(), "flag".to_owned())]),
-        orbits: BTreeMap::new(),
+    let look = look::Look {
+        drawn: PageLook {
+            creatures: BTreeMap::from([("writer".to_owned(), "moth".to_owned())]),
+            sigils: BTreeMap::from([("writer".to_owned(), "flag".to_owned())]),
+            orbits: BTreeMap::new(),
+        },
+        names: BTreeMap::from([("writer".to_owned(), "author".to_owned())]),
     };
     let wishes = Wishes {
         wishes: Vec::new(),
@@ -1268,7 +1278,7 @@ fn each_view_that_loads_by_itself_gets_its_answer() {
 
     let answer = page.get("/answers/page.look");
     assert_eq!(
-        serde_json::from_str::<PageLook>(&answer.body).expect("the answer"),
+        serde_json::from_str::<look::Look>(&answer.body).expect("the answer"),
         look
     );
     assert_eq!(company.asked::<look::LookRoute>(), [()]);
@@ -1299,8 +1309,8 @@ fn a_question_that_does_not_fit_its_route_is_refused_without_its_words() {
         "msg.traffic",
         "msg.traffic?since=2026-05-04T09:30:00%2B00:00&after=M-000001",
         "page.follow?store=1",
-        "page.follow?started=2026-05-04T09:00:00%2B00:00&mail=7&store=-1&staff=0&waits=3&prs=0&unnamed=1&quiet=0&disk=0&deploys=0",
-        "page.follow?started=2026-05-04T09:00:00%2B00:00&mail=7&store=1&staff=0&waits=3&prs=0&unnamed=1&quiet=0&disk=0&deploys=0&poll=9",
+        "page.follow?started=2026-05-04T09:00:00%2B00:00&mail=7&store=-1&staff=0&waits=3&prs=0&unnamed=1&quiet=0&disk=0&deploys=0&runs=0",
+        "page.follow?started=2026-05-04T09:00:00%2B00:00&mail=7&store=1&staff=0&waits=3&prs=0&unnamed=1&quiet=0&disk=0&deploys=0&runs=0&poll=9",
     ] {
         let answer = page.get(&format!("/answers/{question}"));
         assert_eq!(
@@ -1508,7 +1518,7 @@ impl Page {
         let Ok(listed) = std::fs::read_dir(self.folder.path().join("files")) else {
             return Vec::new();
         };
-        let name = |entry: std::fs::DirEntry| entry.file_name().into_string().expect("a name");
+        let name = |entry: DirEntry| entry.file_name().into_string().expect("a name");
         listed.map(|entry| name(entry.expect("an entry"))).collect()
     }
 
@@ -1649,7 +1659,7 @@ fn a_file_that_stops_halfway_leaves_nothing() {
         sends()
     );
     stream.write_all(head.as_bytes()).expect("the request is sent");
-    stream.shutdown(std::net::Shutdown::Write).expect("it stops");
+    stream.shutdown(Shutdown::Write).expect("it stops");
     let mut answer = String::new();
     stream.read_to_string(&mut answer).expect("the answer");
     assert!(answer.starts_with("HTTP/1.1 400 Bad Request"), "{answer}");
@@ -1753,7 +1763,7 @@ fn a_browser_keeps_the_cookies_of_the_two_doors_apart() {
          Sec-Fetch-Site: same-origin\r\nContent-Length: {}\r\n\r\n{signed}",
         signed.len()
     ));
-    assert_eq!(at_door(&signed_in), AtDoor::In { press: pass("c") });
+    assert_eq!(signed_in.at_door(), AtDoor::In { press: pass("c") });
     assert!(
         signed_in
             .cookies
@@ -1820,4 +1830,19 @@ fn each_ask_for_a_new_look_at_the_disk_reaches_the_daemon() {
     }
     page.get("/answers/disk.look");
     assert_eq!(company.asked::<DiskRoute>(), [AskDisk { again: false }]);
+}
+
+/// Break: end the server at the first accept that fails for want of a descriptor.
+#[test]
+fn a_server_out_of_descriptors_serves_again_once_some_close() {
+    let Some(process) = Crowded::child("a_server_out_of_descriptors_serves_again_once_some_close") else {
+        return;
+    };
+    let page = Page::of(Company::default());
+
+    let knock = process.knock(&At::Unix(&page.socket));
+    process.turned_away();
+    drop(knock);
+
+    assert_eq!(page.get("/").status, "HTTP/1.1 200 OK");
 }

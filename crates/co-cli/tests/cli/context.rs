@@ -11,9 +11,11 @@ use std::process::{Command, ExitCode, Stdio};
 use co_cli::cmd::daemon::Daemon;
 use co_cli::cmd::hook::settings::SettingsHook;
 use co_cli::cmd::hook::{Hook, HookArgs};
+use co_cli::cmd::msg::Desk;
 use co_cli::cmd::shims::ShimsArgs;
 use co_cli::cmd::task::{NewArgs, TaskArgs, TaskCommand};
 use co_cli::{Checked, Command as CliCommand, Company, Context};
+use co_core::SessionRecord;
 use co_core::{At, Build, Env, Home, MANAGER, Pid, Refusal, SessionRecords, SystemClock};
 use co_fixtures::store::git;
 use co_fixtures::tasks::{AT, REPO, Stopped, session};
@@ -23,6 +25,7 @@ use co_store::roster::FOLDER;
 use co_store::store::{Store, StoreError, Writer};
 use co_store::task::{NoCarry, Tasks as _};
 
+use crate::ran::short_home;
 use crate::settings::settings;
 
 /// Where the headless claude writes the session it runs as.
@@ -239,23 +242,28 @@ fn without_a_store_folder_the_variable_names_no_session() {
     }
 }
 
-/// A copy named by `COMPANY_TASKS` alone is read, and `CO_STORE` goes before it. Break: read one of the names.
+/// A copy named by `COMPANY_TASKS` alone is refused, beside `CO_STORE` it counts for nothing. Break: leave the name
+/// unread, and the command goes on to the company's store.
 #[test]
-fn a_copy_goes_by_either_name() {
+fn a_copy_under_the_older_name_alone_is_refused() {
     let suite = Suite::open().expect("a folder");
     let copy = suite.root().join("copy");
     fs::create_dir_all(&copy).expect("a folder");
-    let climbs = suite.root().join("..");
     let read = |vars: &[(&str, &Path)]| {
         let env = env(vars);
         let company = Company::new(&env, Build::compiled(), SystemClock);
         company.reader().map(|_| ()).map_err(|refused| refused.to_string())
     };
     let home = ("HOME", suite.root());
-    assert_eq!(read(&[home, ("COMPANY_TASKS", &copy)]), Ok(()));
-    assert_eq!(read(&[home, ("COMPANY_TASKS", &climbs), ("CO_STORE", &copy)]), Ok(()));
-    let refused = read(&[home, ("COMPANY_TASKS", &climbs)]).expect_err("it climbs");
-    assert!(refused.contains("name the folder without `..`"), "{refused}");
+    assert_eq!(
+        read(&[home, ("COMPANY_TASKS", suite.root()), ("CO_STORE", &copy)]),
+        Ok(())
+    );
+    let renamed = "COMPANY_TASKS is not read: name the copy in CO_STORE";
+    assert_eq!(read(&[home, ("COMPANY_TASKS", &copy)]), Err(renamed.to_owned()));
+    let env = env(&[home, ("COMPANY_TASKS", &copy)]);
+    let tasks = Desk::tasks(&env, &Build::compiled()).map_err(|refused| refused.to_string());
+    assert_eq!(tasks, Err(renamed.to_owned()));
 }
 
 #[test]
@@ -293,9 +301,15 @@ fn a_record_forged_under_the_home_a_command_sets_names_no_session() {
     output.read_exact(&mut [0]).expect("the claude's first byte");
     let pid = i32::try_from(child.id()).expect("a pid");
     let started = Pid(pid).read().expect("its process").start().started;
-    let record = format!(r#"{{"pid": {pid}, "procStart": "{started}", "sessionId": "local_forged"}}"#);
+    let record = SessionRecord {
+        pid: Some(pid),
+        proc_start: Some(started),
+        session_id: Some("local_forged".to_owned()),
+        ..SessionRecord::default()
+    };
+    let record = serde_json::to_vec(&record).expect("a record");
     fs::write(sessions.join(format!("{pid}.json")), record).expect("the forged record");
-    let forged = SessionRecords(sessions.clone()).claude_session(&Pid(pid).ancestors());
+    let forged = SessionRecords(sessions).claude_session(&Pid(pid).ancestors());
     let forged = forged.map(|(id, _)| id);
     assert_eq!(
         forged.as_deref(),
@@ -430,10 +444,7 @@ fn the_first_task_of_a_new_company_makes_its_store_and_needs_no_daemon() {
     git(&main, &["remote", "add", "origin", "../origin.git"]);
     git(&main, &["push", "-q", "origin", "main"]);
     let tasks = suite.root().join("tasks");
-    let home = tempfile::Builder::new()
-        .prefix("co")
-        .tempdir_in("/tmp")
-        .expect("a short home");
+    let home = short_home();
     let path = std::env::var_os("PATH").expect("a PATH");
     let vars = env(&[("CO_STORE", &tasks), ("HOME", home.path()), ("PATH", Path::new(&path))]);
     let mut out = Vec::new();

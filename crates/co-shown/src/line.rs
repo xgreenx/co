@@ -40,14 +40,14 @@ pub enum Held {
     Ip,
 }
 
-/// A text off the socket, which is a line only in the shape [`Line::of`] writes.
+/// A text off the socket, which is a [`Line`] or a passage only in the shape its own `of` writes.
 #[derive(Deserialize)]
-struct Received(String);
+pub(crate) struct Received(pub(crate) String);
 
 /// A text that is no line as [`Line::of`] writes one.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("not one plain line of 1 to {LONGEST_TEXT} characters")]
-struct LineError;
+pub(crate) struct LineError;
 
 impl Line {
     /// `text` as one line, cut where it is longer; held where the page may not show it. It is judged without the marks

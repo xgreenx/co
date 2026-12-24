@@ -7,6 +7,8 @@ use co_messages::envelope::{Arrived, Kind, MessageId, Outgoing, ReadRoute};
 use co_messages::messages::record::{MeetingId, Wake};
 use co_messages::queue::{Item, OpenRoute};
 
+use crate::messages::id;
+
 #[test]
 fn what_a_wait_receives_has_no_body() {
     let arrived = Arrived {
@@ -14,9 +16,8 @@ fn what_a_wait_receives_has_no_body() {
         senders: vec![member_name("lead-2")],
         unread: 1,
     };
-    let written = serde_json::to_value(&arrived).unwrap_or_else(|e| panic!("{e}"));
-    let fields: Vec<&String> = written.as_object().map(|o| o.keys().collect()).unwrap_or_default();
-    assert_eq!(fields, ["ids", "senders", "unread"]);
+    let written = serde_json::to_string(&arrived).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(written, r#"{"ids":["M-0001"],"senders":["lead-2"],"unread":1}"#);
 }
 
 #[test]
@@ -77,10 +78,6 @@ fn a_send_names_what_it_asks_of_its_recipients() {
             format!("\"{text}\"")
         );
     }
-}
-
-fn id(text: &str) -> MessageId {
-    text.parse().unwrap_or_else(|e| panic!("{e}"))
 }
 
 #[test]

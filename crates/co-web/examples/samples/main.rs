@@ -6,28 +6,32 @@ mod day;
 mod deploys;
 mod disk;
 mod history;
+mod merges;
 mod roles;
+mod runs;
 mod talk;
 mod traffic;
 mod versions;
 mod waits;
 mod wishes;
 
+use co_fixtures::tasks::{commit_id, pull, subject};
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use co_core::daemon::{Route as _, Serves};
 use co_core::{
     Assigned, At, AtError, Blocker, Body, Build, Clock, Config, Created, Decision, Event, Moved, NoteId, Orbit,
-    PrLinked, Presence, Refusal, StaffList, StaffRoute, StaffRow, StepTaken, TaskId, Verdict,
+    PrLinked, Presence, Refusal, StaffList, StaffRoute, StaffRow, StepTaken, Taken, TaskId, Verdict, Whole as _,
 };
 use co_ledger::Signature;
-use co_ledger::decisions::{Draft, Ends, LOG, Ledger, Level, Reach};
+use co_ledger::decisions::{Draft, Ends, Ledger, Level, Line, Reach};
 use co_ledger::notes::{
-    AnyOf, Event as Trigger, Form, LOG as NOTES, Move, Moving, Needed, Notes, On, Program, Showing, Shown, Source,
+    AnyOf, Event as Trigger, Form, Line as NoteLine, Move, Moving, Needed, Notes, On, Program, Showing, Shown, Source,
     Topic, Without,
 };
 use co_messages::members::KeptStaff;
@@ -40,15 +44,19 @@ use co_page::deploys::DeploysRoute;
 use co_page::disk::DiskRoute;
 use co_page::history::HistoryRoute;
 use co_page::members::{Crew, Crews, MembersRoute};
+use co_page::merges::{MergeTitlesRoute, MergesRoute};
 use co_page::notes::{Learned, LiveNotes, NotesRoute};
 use co_page::roles::RolesRoute;
 use co_page::rows::{Ask, Rows, RowsRoute, TaskPlan};
+use co_page::runs::RunsRoute;
 use co_page::switches::{Switched, Switches, SwitchesRoute};
 use co_page::talk::TalkRoute;
 use co_page::tasks::{OpenTasks, Standing, TasksRoute};
 use co_page::waits::WaitsRoute;
 use co_page::wishes::WishesRoute;
+use co_page::written::Written;
 use co_shown::{PageList, PageScreen, Screens, Stored};
+use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER as STAFF};
 use co_store::store::{CURRENT, Store};
 use co_watch::versions::VersionsRoute;
@@ -88,6 +96,12 @@ fn main() -> Outcome<ExitCode> {
         (MembersRoute::NAME, typescript("members", "Members", &company.crew()?)?),
         (TasksRoute::NAME, typescript("tasks", "Tasks", &company.standing()?)?),
         (RowsRoute::NAME, typescript("rows", "Rows", &company.plan()?)?),
+        (MergesRoute::NAME, typescript("merges", "Merges", &merges::sample()?)?),
+        (
+            MergeTitlesRoute::NAME,
+            typescript("titles", "MergeTitles", &merges::titles()?)?,
+        ),
+        (RunsRoute::NAME, typescript("runs", "TestRuns", &runs::sample()?)?),
         (NotesRoute::NAME, typescript("notes", "Notes", &company.learned()?)?),
         (DayRoute::NAME, typescript("day", "Day", &day::sample()?)?),
         (HistoryRoute::NAME, typescript("past", "Past", &history::sample()?)?),
@@ -142,7 +156,7 @@ impl Screens for Open {
         let approvals = Config::load(&Build::compiled())
             .map_err(|error| Refusal::new(error.to_string()))?
             .approvals;
-        let stored = std::collections::BTreeMap::<TaskId, Stored>::new();
+        let stored = BTreeMap::<TaskId, Stored>::new();
         Ok(Arc::new(PageList::of(&self.0)?.screen(&stored, approvals)?))
     }
 }
@@ -159,14 +173,14 @@ impl Hand {
     }
 
     fn set(&self, at: &str) -> Outcome {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = at.parse()?;
+        *self.0.lock().whole() = at.parse()?;
         Ok(())
     }
 }
 
 impl Clock for Hand {
     fn now(&self) -> Timestamp {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        *self.0.lock().whole()
     }
 }
 
@@ -243,7 +257,7 @@ const TASKS: [Sample; 5] = [
         step: "execution",
         done: 18,
         open: &[
-            ("Calendar: days without delivery", "dev-1"),
+            ("Calendar: days without delivery", "dev-1 (took; was free (developer))"),
             ("Basket: seeds by weight", "dev-2, rev-1"),
             ("Receipt", "free (developer)"),
             ("Search", "free (developer)"),
@@ -376,7 +390,7 @@ impl Company {
     }
 
     fn staff(&self) -> Arc<KeptStaff> {
-        Arc::new(KeptStaff::of(self.store()))
+        Arc::new(KeptStaff::of(Arc::clone(self.store().reading())))
     }
 
     fn screens(&self) -> Arc<dyn Screens> {
@@ -440,6 +454,16 @@ impl Company {
             note: String::new(),
         };
         self.log(task.id, at, LEAD, step.into())?;
+        for (row, _) in task.open.iter().filter(|(_, owner)| owner.contains("(took")) {
+            let taken = Taken {
+                role: "developer".into(),
+                member: "local_dev".into(),
+                name: "dev-1".into(),
+                row: row.split(' ').next().unwrap_or_default().into(),
+                repos: Vec::new(),
+            };
+            self.log(task.id, "2026-05-04T09:35:00+00:00", "local_dev", taken.into())?;
+        }
         if let Some(to) = task.orbit {
             let placed = format!("2026-05-0{}T08:00:00+00:00", nth + 1);
             self.log(task.id, &placed, LEAD, Moved { to, word: None }.into())?;
@@ -457,13 +481,13 @@ impl Company {
     /// Links `url` in `task` as `author` with its own review, and the reviews it needs when it is `approved`.
     fn pull_request(&self, task: &str, url: &str, author: &str, approved: bool) -> Outcome {
         let link = PrLinked {
-            url: url.into(),
+            url: pull(url),
             author: String::new(),
         };
         self.log(task, "2026-05-03T09:00:00+00:00", author, link.into())?;
         let verdict = |role: &str| Verdict {
-            subject: url.into(),
-            sha: Some(HEAD.into()),
+            subject: subject(url),
+            sha: Some(commit_id(HEAD)),
             role: role.into(),
             decision: Decision::Approve,
             checks: Vec::new(),
@@ -476,6 +500,7 @@ impl Company {
             since_base: None,
             since: None,
             since_bytes: 0,
+            unled: false,
         };
         self.log(task, "2026-05-04T09:30:00+00:00", author, verdict("developer").into())?;
         if approved {
@@ -505,7 +530,7 @@ impl Company {
 
     /// Records the decision `draft`.
     fn record(&self, draft: Draft) -> Outcome {
-        let folder = self.tasks().join(LOG.folder);
+        let folder = self.tasks().join(Line::FOLDER);
         fs::create_dir_all(&folder)?;
         let log = folder.join(CURRENT);
         let text = if log.exists() {
@@ -518,7 +543,7 @@ impl Company {
         let (_, line) = text
             .parse::<Ledger>()?
             .add(checked, "2026-05-04T09:00:00+00:00".parse()?)?;
-        Ok(fs::write(log, format!("{text}{}\n", line.trim_end()))?)
+        Ok(fs::write(log, format!("{text}{}\n", line.line()?))?)
     }
 
     /// `body` at the end of the log of `task`, by `session`.
@@ -542,7 +567,7 @@ impl Company {
 
     /// Adds the note `form`, written at `at`; its reader lets it in when `live`, found by `found` too.
     fn learn(&self, at: &str, form: Form, live: bool, found: Option<Topic>) -> Outcome<NoteId> {
-        let folder = self.tasks().join(NOTES.folder);
+        let folder = self.tasks().join(NoteLine::FOLDER);
         fs::create_dir_all(&folder)?;
         let log = folder.join(CURRENT);
         let mut text = if log.exists() {
@@ -555,7 +580,7 @@ impl Company {
         let (standing, line) = text
             .parse::<Notes>()?
             .add(form.checked(&approvals)?, "dev-1", None, written)?;
-        text = format!("{text}{}\n", line.trim_end());
+        text = format!("{text}{}\n", line.line()?);
         if live {
             let moving = Moving {
                 to: Move::Live {
@@ -571,7 +596,7 @@ impl Company {
             };
             let notes = text.parse::<Notes>()?;
             let (_, line) = notes.move_to(standing.note.id, moving, signature, &approvals)?;
-            text = format!("{text}{}\n", line.trim_end());
+            text = format!("{text}{}\n", line.line()?);
         }
         fs::write(log, text)?;
         Ok(standing.note.id)
@@ -641,7 +666,7 @@ impl Company {
         let route = LiveNotes {
             staff: self.staff(),
             screens: self.screens(),
-            store: self.store(),
+            store: Arc::clone(self.store().reading()),
             shown: self.shown(),
         };
         Ok(route.serve(())?)
@@ -663,7 +688,8 @@ impl Company {
             staff: self.staff(),
             screens: self.screens(),
             build: self.build(),
-            store: self.store(),
+            written: Written::default(),
+            store: Arc::clone(self.store().reading()),
         };
         Ok(route.serve(())?)
     }
@@ -673,7 +699,7 @@ impl Company {
         let route = TaskPlan {
             staff: self.staff(),
             screens: self.screens(),
-            store: self.store(),
+            store: Arc::clone(self.store().reading()),
         };
         Ok(route.serve(Ask {
             task: "T-0001".parse()?,

@@ -7,17 +7,16 @@ use std::time::Duration;
 
 use co_core::{Approvals, At, NoteId, Refusal, Repo, WATCHER};
 use co_github::{GitHub, GitHubError};
-use co_ledger::notes::{self, Move, Moving, Notes, Quotation, Source};
+use co_ledger::notes::{Move, Moving, Notes, Quotation, Source};
 use co_ledger::{LogError, Signature};
 use co_store::store::{Store, StoreError};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::day::DAY;
 use crate::duty::{Duty, Tell};
 
-/// How long after a pass the next one reads the files.
-const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 /// The ref a file is read at: the tip of its repository's default branch.
 const DEFAULT_BRANCH: &str = "HEAD";
 
@@ -133,7 +132,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for NoteSources<G> {
             return Ok(Vec::new());
         }
         self.store.write(|write| {
-            let notes = write.read_log(notes::LOG.folder)?.parse::<Notes>()?;
+            let notes = Notes::of(write)?;
             let mut lines = Vec::new();
             for standing in notes.live() {
                 let id = standing.note.id;
@@ -150,7 +149,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for NoteSources<G> {
                     lines.push(line);
                 }
             }
-            write.add_lines(notes::LOG.folder, &lines, "notes whose source changed")?;
+            write.add_rows(&lines, "notes whose source changed")?;
             Ok(Vec::new())
         })
     }

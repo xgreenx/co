@@ -5,13 +5,14 @@ use std::sync::Arc;
 use co_core::company::OWNER_WORD;
 use co_core::daemon::Serves as _;
 use co_core::{Blocker, Body, Refusal, Resolved, RouteName, Routed};
+use co_fixtures::tasks::step;
 use co_messages::members::KeptStaff;
 use co_page::steps::{Ask, Span, TaskSteps, Walk, Walked};
 use co_store::raised::{Raised, RaisedId, Stands};
 use co_store::store::Store;
 use co_store::task::Step;
 
-use crate::day::{Page, at, blocker, step};
+use crate::day::{Page, at, blocker};
 
 const TASK: &str = "T-0001";
 const LEAD: &str = "local_lead";
@@ -22,11 +23,11 @@ impl Page {
     }
 
     fn walked(&self, task: &str) -> Result<Walked, Refusal> {
-        // A kept index reads only what the store's journal names, which these lines are not in.
+        // The test's lines stand in no journal, so a kept index would miss them.
         let store = Arc::new(Store::folder(self.home.path().join("tasks")));
         let route = TaskSteps {
             questions: self.questions.clone(),
-            staff: Arc::new(KeptStaff::of(store)),
+            staff: Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
             screens: self.days.screens.clone(),
         };
         let task = task.parse().expect("a task");
@@ -71,17 +72,17 @@ fn times(walks: &[Walk]) -> Vec<(Step, Span)> {
 #[test]
 fn each_step_stands_with_its_time() {
     let page = Page::open();
-    let steps = |all: &[(u32, &str, &str)]| {
+    let steps = |all: &[(u32, Step, &str)]| {
         for &(second, name, note) in all {
             page.log(TASK, second, LEAD, step(name, note));
         }
     };
     steps(&[
-        (10, "triage", ""),
-        (20, "execution", "rows A to C"),
-        (30, "execution", "row D"),
-        (50, "planning", "one more part"),
-        (60, "execution", ""),
+        (10, Step::Triage, ""),
+        (20, Step::Execution, "rows A to C"),
+        (30, Step::Execution, "row D"),
+        (50, Step::Planning, "one more part"),
+        (60, Step::Execution, ""),
     ]);
     let walks = page.walks(TASK).expect("the steps");
     let until = |from, to| span(from, Some(to));
@@ -94,7 +95,7 @@ fn each_step_stands_with_its_time() {
     ];
     assert_eq!(times(&walks), told);
 
-    steps(&[(90, "done", "")]);
+    steps(&[(90, Step::Done, "")]);
     told[4].1.ended = Some(at(90));
     assert_eq!(times(&page.walks(TASK).expect("the steps")), told);
 
@@ -104,16 +105,16 @@ fn each_step_stands_with_its_time() {
     assert_eq!(serde_json::from_str::<Walk>(&wire).expect("it reads"), walks[4]);
 }
 
-/// Breaks, each in turn: count a blocker for a member; count a question that blocks nothing; count two that overlap twice; or leave a wait whole in each step
-/// it reaches into.
+/// Breaks, each in turn: count a blocker for a member; count a question that blocks nothing; count an overlap twice; or
+/// count a wait whole in each step it reaches.
 #[test]
 fn a_blocker_for_the_owner_is_a_wait_of_the_steps_it_stood_in() {
     let page = Page::open();
-    page.log(TASK, 10, LEAD, step("planning", ""));
+    page.log(TASK, 10, LEAD, step(Step::Planning, ""));
     page.blocks("B1", OWNER_WORD, 12, Some(18));
     page.blocks("B2", OWNER_WORD, 15, Some(25));
     page.blocks("B3", "manager", 26, Some(40));
-    page.log(TASK, 20, LEAD, step("execution", ""));
+    page.log(TASK, 20, LEAD, step(Step::Execution, ""));
     page.blocks("B4", OWNER_WORD, 50, None);
     for (id, blocks, from, until) in [("Q-0001", true, 28, 30), ("Q-0002", false, 32, 34)] {
         let asked = Raised {
@@ -156,13 +157,13 @@ fn the_steps_ahead_are_those_of_its_route() {
         let page = Page::open();
         let ahead = || page.walked(TASK).expect("the steps").ahead;
         assert_eq!(ahead(), [Step::Triage]);
-        page.log(TASK, 10, LEAD, step("triage", ""));
+        page.log(TASK, 10, LEAD, step(Step::Triage, ""));
         assert_eq!(ahead(), [], "no route yet");
         page.log(TASK, 11, LEAD, routed(route));
         assert_eq!(ahead(), all);
-        page.log(TASK, 20, LEAD, step("execution", ""));
+        page.log(TASK, 20, LEAD, step(Step::Execution, ""));
         assert_eq!(ahead(), [Step::Knowledge, Step::Learning]);
-        page.log(TASK, 30, LEAD, step("done", ""));
+        page.log(TASK, 30, LEAD, step(Step::Done, ""));
         assert_eq!(ahead(), []);
     }
 }

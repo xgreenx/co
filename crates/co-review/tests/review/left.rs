@@ -8,7 +8,7 @@ use co_store::roster::CLAUDE;
 use co_store::task::{Step, Tasks};
 
 use crate::fixture::{Desk, Outcome, Refused, stuck};
-use crate::new::{self, PIN};
+use crate::new::PIN;
 
 /// The staffed task, on which `local_before` holds a role beside `local_<heir>`: both were hired as `name`, and
 /// `local_<heir>` last.
@@ -59,19 +59,19 @@ fn a_team_lead_that_left_writes_nothing_and_the_one_with_its_name_does() -> Outc
     let mut before = desk.co("before");
     let refused = [
         before.step(task, Step::Knowledge, "").refused(),
-        before.resolve(task, "B1", "go").refused(),
+        before.resolve(&task.parse()?, "B1", "go").refused(),
         before.learned(task, Learned { note: None }).refused(),
         before
             .plan(&desk.rewrite(HandFile::Plan, "# theirs\n", Some(&base)))
             .refused(),
-        before.take(task, "A").refused(),
+        before.take(&task.parse()?, "A").refused(),
     ];
     assert_eq!(refused, [(); 5].map(|()| replaced.refusal()));
     assert_eq!(desk.store().load(task)?.events.len(), events);
     assert_eq!(desk.held("plan.md")?, base);
 
     let mut now = desk.co("team-lead");
-    now.resolve(task, "B1", "go")?;
+    now.resolve(&task.parse()?, "B1", "go")?;
     now.plan(&desk.rewrite(HandFile::Plan, "# mine\n", Some(&base)))?;
     assert_eq!(now.step(task, Step::Knowledge, "")?.step(), Step::Knowledge);
     Ok(())
@@ -109,14 +109,14 @@ fn a_conversation_that_joined_as_a_member_that_left_takes_a_row_as_the_standing_
 
     let mut now = desk.co("new");
     now.session.claude = Some("claude-before".into());
-    let refused = now.take(task, "B").refused();
+    let refused = now.take(&task.parse()?, "B").refused();
     assert!(
         refused.ends_with(&format!(
             "\nFree for a developer in {task}:\n- co take {task} A: A. the gate"
         )),
         "{refused}"
     );
-    let (taken, _) = now.take(task, "A")?;
+    let (taken, _) = now.take(&task.parse()?, "A")?;
     assert_eq!(taken.members.get("local_new").map(String::as_str), Some(DEVELOPER));
     assert_eq!(taken.names.get("local_new").map(String::as_str), Some("dev-1"));
     assert!(
@@ -124,7 +124,7 @@ fn a_conversation_that_joined_as_a_member_that_left_takes_a_row_as_the_standing_
             .contains("| A. the gate | dev-1 (took; was free (developer)) |")
     );
     desk.write_as("manager", stuck(DEVELOPER))?;
-    now.resolve(task, "B1", "go")?;
+    now.resolve(&task.parse()?, "B1", "go")?;
     Ok(())
 }
 
@@ -137,12 +137,12 @@ fn a_manager_that_left_opens_no_task_and_hands_none_over() -> Outcome {
     fs::create_dir_all(&records.0)?;
     let before = "local_before";
 
-    assert_eq!(new::open(desk, "before", PIN).refused(), replaced.refusal());
+    assert_eq!(desk.opens("before", PIN).refused(), replaced.refusal());
     let handed = desk.co("before").handover("local_manager", before, &records);
     assert_eq!(handed.refused(), replaced.refusal());
     assert_eq!(desk.store().tasks()?.tasks.len(), 1);
 
-    new::open(desk, "manager", PIN)?;
+    desk.opens("manager", PIN)?;
     desk.co("manager").handover(before, "local_manager", &records)?;
     assert!(!desk.store().load(&desk.task)?.members.contains_key(before));
     Ok(())
@@ -153,7 +153,7 @@ fn a_manager_that_left_opens_no_task_and_hands_none_over() -> Outcome {
 fn a_member_the_staff_never_held_writes_on() -> Outcome {
     let desk = Desk::open()?;
     desk.write_as("manager", stuck(DEVELOPER))?;
-    desk.co("developer").resolve(&desk.task, "B1", "go")?;
+    desk.co("developer").resolve(desk.id(), "B1", "go")?;
     assert_eq!(desk.store().load(&desk.task)?.resolutions.len(), 1);
     Ok(())
 }

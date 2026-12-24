@@ -134,7 +134,7 @@ impl Query {
 pub(crate) fn source(text: &str) -> Result<AlertSource, AlertsError> {
     let folder = tempfile::tempdir().unwrap();
     fs::write(folder.path().join("alerts.toml"), text).unwrap();
-    AlertSource::of(&Build::at(folder.path()))
+    AlertSource::of(&Build::at(folder.path())).map(|source| source.unwrap())
 }
 
 /// The watcher's alert record, kept from pass to pass.
@@ -586,14 +586,9 @@ fn an_alert_listed_twice_tells_once() {
     assert_eq!(told, vec!["> platform=apple", "> platform=google"]);
 }
 
-/// The site alerts do not run without `alerts.toml`, and the log names the file. Break: take a missing file for a source
-/// without a cluster.
+/// The site alerts do not run without `alerts.toml`. Break: take a missing file for a source without a cluster.
 #[test]
 fn a_build_without_the_file_has_no_source() {
     let folder = tempfile::tempdir().unwrap();
-    let refused = AlertSource::of(&Build::at(folder.path())).unwrap_err();
-    assert!(
-        refused.to_string().starts_with("alerts.toml is unreadable: "),
-        "{refused}"
-    );
+    assert!(AlertSource::of(&Build::at(folder.path())).unwrap().is_none());
 }

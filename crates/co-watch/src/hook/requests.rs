@@ -6,7 +6,7 @@
 use crate::hook::logged::Logged;
 use crate::hook::notices::{Linked, Untold, since};
 use co_core::company::OWNER;
-use co_core::{At, PullRequestRef, StaffLimits};
+use co_core::{At, PullRequestRef, Sha, StaffLimits};
 use co_github::{Asked, GitHub, Head, SearchKind};
 use co_ledger::needs::REVIEW_REQUESTED;
 use co_messages::members::KeptStaff;
@@ -31,7 +31,7 @@ impl Reviews {
 
     /// How the notice of the request `asked` of `pr` at `sha` opens, whatever the rest says: one of that opening
     /// told the request.
-    fn opening(&self, pr: &PullRequestRef, sha: &str, asked: &Asked) -> String {
+    fn opening(&self, pr: &PullRequestRef, sha: &Sha, asked: &Asked) -> String {
         let since = since(asked.at);
         format!("{}: {pr} requests {OWNER}'s review at {sha}{since}, ", self.task)
     }
@@ -100,17 +100,17 @@ impl<G: GitHub> Requests<G> {
     pub(crate) fn tell(&self, log: &mut Logged, prs: &[PullRequestRef]) -> Result<(), Untold> {
         let task = &self.reviews.task;
         let read = self.staff.read(|index, roster| {
-            let unlinked = |pr: &&PullRequestRef| Linked::find(index.open(), &pr.to_string()).is_none();
+            let unlinked = |pr: &&PullRequestRef| Linked::find(index.open(), pr).is_none();
             let covered = prs.iter().filter(|pr| self.reviews.covers(pr));
             let unlinked: Vec<PullRequestRef> = covered.filter(unlinked).cloned().collect();
             let asked: HashSet<&PullRequestRef> = unlinked.iter().collect();
             let verdicts = index.tasks().flat_map(|task| task.verdicts());
             let judged = verdicts.filter_map(|verdict| {
-                let pr: PullRequestRef = verdict.body.subject.parse().ok()?;
+                let pr = verdict.body.subject.pull_request()?;
                 let sha = verdict.body.sha.clone()?;
-                asked.contains(&pr).then_some((pr, sha, verdict.at))
+                asked.contains(pr).then_some((pr.clone(), sha, verdict.at))
             });
-            let judged: Vec<(PullRequestRef, String, At)> = judged.collect();
+            let judged: Vec<(PullRequestRef, Sha, At)> = judged.collect();
             let review = index.open().find(|open| open.id == *task);
             let lead = review.and_then(|review| review.lead(&roster.gone(&self.limits)));
             (unlinked, judged, lead.map(str::to_owned))
@@ -131,7 +131,7 @@ impl<G: GitHub> Requests<G> {
             Untold
         })?;
         // A request GitHub gives no time for counts as older than any verdict.
-        let reviewed = |pr: &PullRequestRef, sha: &str, asked: &Asked| {
+        let reviewed = |pr: &PullRequestRef, sha: &Sha, asked: &Asked| {
             let mut verdicts = judged.iter().filter(|(judged, _, _)| judged == pr);
             verdicts.any(|(_, head, at)| head == sha && Some(*at) > asked.at)
         };

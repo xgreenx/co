@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use co_core::IfThere as _;
 use co_store::roster::{FOLDER, Roster, RosterError};
-use co_store::store::{CURRENT, Store};
+use co_store::store::{CURRENT, ReadStore};
 use jiff::Timestamp;
 use thiserror::Error;
 
@@ -21,7 +21,7 @@ const EVERY: Duration = Duration::from_secs(60);
 /// The slow build duty over the file `file`.
 pub struct SlowBuilds {
     /// The store whose staff log says how the builds go.
-    pub store: Arc<Store>,
+    pub store: Arc<ReadStore>,
     /// The file that slows the builds while it stands.
     pub file: PathBuf,
 }
@@ -58,7 +58,7 @@ impl Duty for SlowBuilds {
     /// Writes the file while the log's last word is slow, and removes one that is no newer than a last word of full speed:
     /// a file somebody writes by hand after that stays theirs.
     fn pass(&mut self, _: &mut (), _: Timestamp) -> Result<Vec<Tell>, SlowBuildsError> {
-        let roster = Roster::of(&self.store)?;
+        let roster = Roster::of(&*self.store)?;
         if let Some(last) = roster.quiet.last() {
             let kept = match last.on {
                 true => self.write(last.at.into()),

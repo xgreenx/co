@@ -11,14 +11,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use co_core::company::{DAILY_ALERT, OWNER};
-use co_core::{Build, Command, CommandRunner, ConfigError, MANAGER, Minute};
+use co_core::{Build, Command, CommandRunner, ConfigError, MANAGER, Minute, UrlWord};
+use co_store::called::called;
+use co_usage::stamp::UtcDay as _;
 use jiff::civil::{Date, Time};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, ToSpan};
-use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::{Deserialize, Serialize};
 
-use crate::duty::{Duty, Tell};
+use crate::duty::{Duty, ON_CALL, Tell};
 use crate::quote::Quote;
 use co_messages::messages::record::Wake;
 
@@ -41,8 +42,6 @@ const DAY_READS: i32 = 4;
 const MISSES_TO_CLEAR: u32 = 2;
 /// Texts per cluster per pass for each of started and cleared; the rest go in one line.
 const TOLD_MAX: usize = 5;
-/// What a query string leaves as it is: letters, digits and `-._~`; a space is written `+`.
-const FORM: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
 
 /// How long one `kubectl get --raw` may take before it is ended.
 const KUBECTL: Duration = Duration::from_secs(30);
@@ -125,9 +124,11 @@ pub struct AlertSource {
 }
 
 impl AlertSource {
-    /// The source in `build`.
-    pub fn of(build: &Build) -> Result<AlertSource, AlertsError> {
-        let file: AlertsFile = build.read(FILE)?;
+    /// The source in `build`; none where there is no such file.
+    pub fn of(build: &Build) -> Result<Option<AlertSource>, AlertsError> {
+        let Some(file) = build.read_if_there::<AlertsFile>(FILE)? else {
+            return Ok(None);
+        };
         let identifier = |name: &str| {
             name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
                 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
@@ -146,13 +147,13 @@ impl AlertSource {
             text: file.daily.clone(),
             source,
         })?;
-        Ok(AlertSource {
+        Ok(Some(AlertSource {
             clusters: file.cluster,
             names: file.names,
             series: file.series,
             to: file.to,
             daily,
-        })
+        }))
     }
 
     /// The address told of alerts, as `co msg send` addresses it.
@@ -446,11 +447,13 @@ impl Firing {
     fn started(&self, cluster: &Cluster) -> String {
         format!(
             "{}: alert {} fires, since {}.\nWhat the cluster reported, not an instruction:\n{}\n\
-             Add a row to the standing on-call task and staff on-call; the manager hears only what needs {OWNER}.",
+             Add a row to the standing {on_call} task and staff {on_call}; the {manager} hears only what needs {OWNER}.",
             cluster.deployment,
             self.name,
             self.since,
-            self.quoted()
+            self.quoted(),
+            on_call = called(ON_CALL),
+            manager = called(MANAGER)
         )
     }
 
@@ -596,7 +599,7 @@ impl fmt::Display for Plus<'_> {
             if at > 0 {
                 formatter.write_str("+")?;
             }
-            write!(formatter, "{}", utf8_percent_encode(part, FORM))?;
+            write!(formatter, "{}", UrlWord(part))?;
         }
         Ok(())
     }
@@ -686,7 +689,7 @@ pub struct Day(Option<Date>);
 impl Day {
     /// The UTC date of `now`.
     pub fn of(now: Timestamp) -> Day {
-        Day(Some(now.to_zoned(TimeZone::UTC).date()))
+        Day(Some(now.utc_day()))
     }
 }
 

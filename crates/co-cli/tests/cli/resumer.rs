@@ -6,10 +6,12 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::LazyLock;
 use std::thread;
 
 use co_cli::wake::Resumer;
 use co_core::{Build, CompanySession, Home};
+use co_fixtures::staff::hired;
 use co_fixtures::store::GitStore;
 use co_fixtures::{Program, Suite};
 use co_session::session::SessionId;
@@ -24,7 +26,8 @@ const RESUMED: &str = "0f6d3a52-8a5e-4c39-9a11-6d1f2b7c4e01";
 /// The conversation a wake prints it continued in.
 const CONTINUED: &str = "7b2e9c14-3d6f-4a80-b5c2-1e9d8f0a6b37";
 
-const HIRED: &str = r#"{"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "local_peer", "name": "dev-2", "role": "developer"}"#;
+static HIRED: LazyLock<String> =
+    LazyLock::new(|| hired("2026-12-17T10:33:00+00:00", "local_peer", "dev-2", "developer"));
 
 /// A folder with `bin/claude` in it, a resume whose wakes find that claude first, and a store whose staff holds
 /// `local_peer` as the developer dev-2.
@@ -100,7 +103,7 @@ impl Fake {
     }
 
     fn waker(&self) -> Resumer {
-        Resumer::new(self.resume.clone(), Arc::clone(&self.store))
+        Resumer::new(self.resume.clone(), Arc::clone(self.store.reading()))
     }
 }
 

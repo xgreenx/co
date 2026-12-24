@@ -10,6 +10,7 @@ use jiff::Timestamp;
 
 use super::files::OnDisk;
 use super::{CURRENT, MESSAGES, Store, StoreError};
+use crate::log::LogRow;
 use crate::task::TaskFile;
 
 /// One write in progress, under the store lock. Each method that adds to the store takes it, so nothing writes
@@ -65,9 +66,25 @@ impl<'s> Write<'s> {
         self.store.read_log_through(folder, |path| self.read(path))
     }
 
+    /// Appends `rows` to their log; `kind` names the part in the commit. No row, no part.
+    pub fn add_rows<R: LogRow>(&mut self, rows: &[R], kind: &str) -> Result<(), StoreError> {
+        let lines = rows.iter().map(R::line).collect::<Result<Vec<_>, _>>();
+        let lines = lines.map_err(|source| StoreError::Unwritten {
+            folder: R::FOLDER,
+            source,
+        })?;
+        self.append_lines(R::FOLDER, &lines, kind)
+    }
+
+    /// Appends `lines` to `folder`'s log, damaged ones too.
+    #[cfg(feature = "test-helpers")]
+    pub fn add_lines(&mut self, folder: &str, lines: &[String], kind: &str) -> Result<(), StoreError> {
+        self.append_lines(folder, lines, kind)
+    }
+
     /// Appends `lines` to `folder`'s log outside every task, each line ended; `kind` names the part in the commit.
     /// No line, no part.
-    pub fn add_lines(&mut self, folder: &str, lines: &[String], kind: &str) -> Result<(), StoreError> {
+    fn append_lines(&mut self, folder: &str, lines: &[String], kind: &str) -> Result<(), StoreError> {
         if lines.is_empty() {
             return Ok(());
         }
@@ -285,6 +302,8 @@ impl<'s> Write<'s> {
         if let Err(undo) = self.undo(&before, &after) {
             tracing::warn!(%undo, "taking back a failed write left part of it on disk; the next write restores it");
         }
+        // Whoever read the store meanwhile has the lines that are gone again.
+        store.journal_folders(&self.folders());
         Err(error)
     }
 

@@ -141,7 +141,8 @@ impl Proof<'_> {
                  {OWNER}'s message, without what the app put around it"
             ))
         })?;
-        let at = Timestamp::try_from(prompt.at).map_err(|e| Refusal::new(e.to_string()))?;
+        let at = Timestamp::try_from(prompt.at)
+            .map_err(|error| Refusal::new(format!("the prompt's time does not read: {error}")))?;
         Ok(Proven {
             entry: prompt.uuid.clone(),
             words: prompt.words.clone(),

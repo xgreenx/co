@@ -4,7 +4,8 @@
 use std::fmt;
 
 use co_core::company::OWNER_WORD;
-use co_core::{At, Refusal};
+use co_core::{At, MANAGER, Refusal};
+use co_store::called::called;
 
 use crate::answer::{Answer, Asking};
 use crate::messages::WatcherNotice;
@@ -22,7 +23,10 @@ impl Answer<GateRoute> for Sending {
         let directory = &reach.directory;
         let member = asking.member.as_str();
         if !directory.is_manager(member) {
-            return Err(Refusal::new("the ask gate is a manager's to switch"));
+            return Err(Refusal::new(format!(
+                "the ask gate is a {}'s to switch",
+                called(MANAGER)
+            )));
         }
         let staged = |mailroom: &Mailroom| match gate {
             Gate::On => {
@@ -81,7 +85,7 @@ impl fmt::Display for OlderAsks {
             self.since
         )?;
         for (id, from) in &self.asks {
-            write!(f, "\n- {id} from {from}")?;
+            write!(f, "\n- {id} from {}", called(from))?;
         }
         Ok(())
     }

@@ -4,26 +4,29 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::path::Path;
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
 use co_core::{Acts, Clock, Doer, Refusal};
+use co_fixtures::github::nothing_before;
+use co_fixtures::staff::held;
 use co_github::{Act, ActError, Acting, Before, MergeMethod, Seen};
-use co_messages::awaited::Item;
 use co_messages::button::fixed::Look;
 use co_messages::button::list::{ListPress, ListStand, NotNow, Pick, PressedList};
 use co_messages::button::{Grade, Mark, Meaning, Press, Shown, Stand};
 use co_messages::door::Browser;
+use co_messages::doubles::Password;
 use co_messages::messages::lists::ListLine;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Awaited, AwaitedDone, AwaitedEdited, Ending, Record};
 use co_messages::messages::room::Room;
 use co_messages::msg::press::{Busy, Looks, NotPressed, Pressing};
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use jiff::Timestamp;
 use tempfile::TempDir;
 
-use crate::press::{Crew, Noon, Password, hold, warned};
+use crate::press::{Crew, Noon, done, hold, not_done, warned};
 
 /// An hour after [`Noon`].
 struct Hour;
@@ -44,10 +47,8 @@ fn laptop() -> Browser {
 
 const BOSS: &str = "local_boss";
 /// The owner's stop of all work an hour before [`Noon`], and half an hour after it.
-const STOP_BEFORE: &str =
-    r#"{"v": 1, "kind": "held", "at": "2026-05-04T11:00:00+00:00", "entry": "u-1", "words": "stop all"}"#;
-const STOP_AFTER: &str =
-    r#"{"v": 1, "kind": "held", "at": "2026-05-04T12:30:00+00:00", "entry": "u-1", "words": "stop all"}"#;
+static STOP_BEFORE: LazyLock<String> = LazyLock::new(|| held("2026-05-04T11:00:00+00:00", "u-1", "stop all"));
+static STOP_AFTER: LazyLock<String> = LazyLock::new(|| held("2026-05-04T12:30:00+00:00", "u-1", "stop all"));
 const RUN: &str = "https://github.com/acme/site/actions/runs/7";
 
 /// The page of the pull request that the button of `item` merges.
@@ -71,19 +72,11 @@ fn merge_at(byte: &str, item: u32) -> Act {
     }
 }
 
-pub(crate) fn done() -> Seen {
-    Seen::Done { link: None, by: None }
-}
-
 pub(crate) fn runs(waits: bool) -> Seen {
     Seen::Runs {
         link: RUN.to_owned(),
         waits,
     }
-}
-
-fn not_done(why: &str) -> Seen {
-    Seen::NotDone { why: why.to_owned() }
 }
 
 fn unknown() -> Seen {
@@ -99,6 +92,8 @@ fn unknown() -> Seen {
 pub(crate) struct World {
     stops: Mutex<BTreeMap<String, String>>,
     clicks: Mutex<BTreeSet<String>>,
+    /// Whether a look writes into the act it shows.
+    writes: AtomicBool,
     starts: Mutex<BTreeMap<String, VecDeque<Seen>>>,
     reads: Mutex<BTreeMap<String, Seen>>,
     started: Mutex<Vec<String>>,
@@ -134,7 +129,11 @@ impl World {
                     says: "The site gets it.".to_owned(),
                     passkey: false,
                 });
-                Look::Ready(Box::new(Shown::of(act.clone(), Vec::new(), meaning, Vec::new())))
+                let mut shown = Shown::of(act.clone(), Vec::new(), meaning, Vec::new());
+                if let Act::Merge { approves, .. } = &mut shown.act {
+                    *approves |= self.writes.load(Ordering::SeqCst);
+                }
+                Look::Ready(Box::new(shown))
             }
         }
     }
@@ -155,15 +154,7 @@ impl Acting for World {
         if let Some(happens) = self.reading.lock().expect("what happens").take() {
             happens();
         }
-        Ok(Before {
-            at: Noon.now().into(),
-            by: None,
-            program: false,
-            newest: None,
-            approvals: Vec::new(),
-            base: None,
-            draft: false,
-        })
+        Ok(nothing_before(Noon.now().into()))
     }
 
     fn start(&self, act: &Act, _: &Doer, _: &Before) -> Seen {
@@ -232,7 +223,7 @@ impl Page {
         Pressing {
             room: Arc::new(room),
             staff: Arc::new(Crew),
-            store: Arc::new(Store::folder(folder.path().join("store"))),
+            store: Arc::new(ReadStore::folder(folder.path().join("store"))),
             clock: Arc::new(Noon),
             acts: Arc::new(acts),
             looks: world.clone(),
@@ -361,7 +352,7 @@ impl Page {
 
     /// Where its button stands on the owner's list.
     pub(crate) fn stand(&self, item: u32) -> Stand {
-        let read = |mailroom: &Mailroom| mailroom.awaited_items().find(|listed| listed.n == item).map(Item::from);
+        let read = |mailroom: &Mailroom| mailroom.items().find(|listed| listed.n == item);
         let item = self.pressing.room.read(read).expect("it is on the list");
         let stand = self.pressing.stand(&item).expect("GitHub answers");
         stand.expect("it has a button")
@@ -391,9 +382,7 @@ impl Page {
 
     /// What the manager was told, oldest first.
     fn told(&self) -> Vec<String> {
-        let written = self.pressing.room.read(Mailroom::written);
-        let messages = written.messages(BOSS).expect("the log reads");
-        messages.into_iter().map(|message| message.text).collect()
+        self.pressing.room.texts(BOSS).expect("the log reads")
     }
 
     /// The manager takes `item` off the list.
@@ -422,6 +411,23 @@ fn a_list_runs_in_its_order_and_its_manager_hears_of_it_twice() {
     assert_eq!(told.len(), 2, "{told:?}");
     assert!(told[0].contains("the laptop") && told[0].contains("item 2: Merge part 2\nitem 4: Merge part 4\nitem 3:"));
     assert!(told[1].contains("list 1 ended") && told[1].contains(&page(3)));
+}
+
+/// The mark and what starts are the button's own act, whatever a look writes into the one it shows. Break: leave the
+/// look's act in what is shown.
+#[test]
+fn a_look_that_writes_into_its_act_changes_no_press() {
+    let page = Page::new();
+    page.world.writes.store(true, Ordering::SeqCst);
+    page.pressed(&[1, 2]);
+    assert_eq!(page.started(), pages(&[1, 2]));
+    let Stand::Ready(ready) = page.stand(3) else {
+        panic!("a button to press");
+    };
+    assert_eq!(ready.shown.act, merge(3));
+    let begun = page.pressing.press(&page.alone(3), "the laptop", Grade::Full);
+    begun.expect("a press").finish();
+    assert_eq!(page.started(), pages(&[1, 2, 3]));
 }
 
 /// Break: compare the marks at each item's turn alone, and the first item merges before the owner hears that the second
@@ -696,7 +702,7 @@ fn a_stop_of_all_work_ends_the_turns_of_a_list_pressed_before_it() {
     let list = Page::new();
     list.starts(1, runs(true));
     list.pressed(&[1, 2, 3]);
-    list.roster(&[STOP_AFTER]);
+    list.roster(&[&STOP_AFTER]);
     list.reads(1, done());
     list.pressing.read_again();
     list.runs();
@@ -719,7 +725,7 @@ fn a_stop_of_all_work_ends_the_turns_of_a_list_pressed_before_it() {
 fn a_stop_of_all_work_while_github_is_read_starts_nothing_more() {
     let list = Page::new();
     let folder = list.folder.path().to_owned();
-    list.world.while_read(move || Page::roster_in(&folder, &[STOP_AFTER]));
+    list.world.while_read(move || Page::roster_in(&folder, &[&STOP_AFTER]));
     list.pressed(&[1, 2]);
     assert_eq!(list.started(), pages(&[]));
     assert!(list.is_stopped_at(1));
@@ -745,7 +751,7 @@ fn a_list_that_may_run_no_longer_once_github_is_read_keeps_its_turn() {
 #[test]
 fn a_list_pressed_while_all_work_is_stopped_runs() {
     let list = Page::new();
-    list.roster(&[STOP_BEFORE]);
+    list.roster(&[&STOP_BEFORE]);
     list.pressed(&[1, 2]);
     assert_eq!(list.started(), pages(&[1, 2]));
 }

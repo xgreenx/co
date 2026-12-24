@@ -4,16 +4,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use co_core::{Approvals, Build, MANAGER, Plan, Refusal, TaskId};
+use co_core::{Approvals, Build, MANAGER, Refusal, TaskId, Whole as _};
 use co_ledger::decisions::Ledger;
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::{Part, Room};
 use co_shown::{PageList, PageScreen, Screens, Stored, Unnamed};
-use co_store::store::Store;
+use co_store::Plan;
+use co_store::store::ReadStore;
 use co_store::task::{TaskFile, Tasks as _};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -29,7 +30,7 @@ pub struct StoreScreens {
     build: Build,
     approvals: Approvals,
     staff: Arc<KeptStaff>,
-    store: Arc<Store>,
+    store: Arc<ReadStore>,
     /// Told of each judge that takes the place of one over the same list.
     room: Arc<Room>,
     kept: Mutex<Option<Kept>>,
@@ -49,7 +50,7 @@ impl StoreScreens {
         build: Build,
         approvals: Approvals,
         staff: Arc<KeptStaff>,
-        store: Arc<Store>,
+        store: Arc<ReadStore>,
         room: Arc<Room>,
     ) -> StoreScreens {
         StoreScreens {
@@ -75,9 +76,8 @@ impl StoreScreens {
             }
             let held = index.tasks().filter_map(|task| {
                 let id = listed.iter().find(|id| id.as_str() == task.id)?;
-                let prs = task.subjects().into_iter().filter_map(|subject| subject.parse().ok());
                 let held = Stored {
-                    prs: prs.collect(),
+                    prs: task.requests().cloned().collect(),
                     ..Stored::default()
                 };
                 Some((TaskId::clone(id), held))
@@ -125,7 +125,7 @@ impl Screens for StoreScreens {
     /// does not: whatever follows the file counts that.
     /// Asked from inside `Room::read` or `Room::wait` it would wait on itself for good: ask it before or after.
     fn screen(&self) -> Result<Arc<PageScreen>, Refusal> {
-        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut kept = self.kept.lock().whole();
         let list = PageList::of(&self.build).map_err(StoreScreens::unread)?;
         let stored = self.stored(&list)?;
         if let Some(kept) = kept.as_ref().filter(|kept| kept.list == list && kept.stored == stored) {

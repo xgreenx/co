@@ -7,14 +7,16 @@ use std::sync::{Arc, Mutex};
 use co_core::daemon::Serves as _;
 use co_core::details::Details;
 use co_core::{
-    Assigned, At, Blocker, Body, Build, Config, Created, Decision, Event, Fix, Moved, Orbit, PrLinked, PrSettled,
-    PrState, Refusal, ReposAdded, Resolved, StepTaken, Tags, Taken, TaskId, Trigger, Verdict,
+    At, Blocker, Body, Build, Config, Created, Decision, Event, Fix, Moved, Orbit, PrSettled, PrState, Refusal,
+    ReposAdded, Resolved, Tags, Taken, TaskId, Trigger, Verdict,
 };
+use co_fixtures::tasks::{assigned, linked, pull, step, subject};
 use co_messages::members::KeptStaff;
 use co_page::day::{Ask, Day, DayRoute, Days, Did, Happened};
 use co_shown::{Line, PageList, PageScreen, Screens, Stored};
 use co_store::raised::{Raised, TaskQuestions, TellsQuestions};
 use co_store::store::{CURRENT, Store};
+use co_store::task::Step;
 use tempfile::TempDir;
 
 /// A pull request the page may show, and one a listed task links.
@@ -90,7 +92,7 @@ impl Page {
         let store = Arc::new(Store::folder(home.path().join("tasks")));
         let page = Page {
             days: Days {
-                staff: Arc::new(KeptStaff::of(store)),
+                staff: Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
                 screens: Arc::new(Listed(Build::at(build))),
             },
             home,
@@ -154,35 +156,8 @@ pub(crate) fn created() -> Body {
     .into()
 }
 
-pub(crate) fn assigned(role: &str, member: &str, name: &str) -> Body {
-    Assigned {
-        role: role.into(),
-        member: member.into(),
-        name: name.into(),
-        repo: None,
-        reviews: String::new(),
-    }
-    .into()
-}
-
-pub(crate) fn linked(url: &str) -> Body {
-    PrLinked {
-        url: url.into(),
-        author: String::new(),
-    }
-    .into()
-}
-
 pub(crate) fn settled(url: &str, state: PrState) -> Body {
-    PrSettled { url: url.into(), state }.into()
-}
-
-pub(crate) fn step(step: &str, note: &str) -> Body {
-    StepTaken {
-        step: step.into(),
-        note: note.into(),
-    }
-    .into()
+    PrSettled { url: pull(url), state }.into()
 }
 
 pub(crate) fn taken(row: &str) -> Body {
@@ -216,9 +191,9 @@ pub(crate) fn resolved(decision: &str) -> Body {
     .into()
 }
 
-pub(crate) fn verdict(subject: &str) -> Verdict {
+pub(crate) fn verdict(on: &str) -> Verdict {
     Verdict {
-        subject: subject.into(),
+        subject: subject(on),
         sha: None,
         role: "developer".into(),
         decision: Decision::Changes,
@@ -232,6 +207,7 @@ pub(crate) fn verdict(subject: &str) -> Verdict {
         since_base: None,
         since: None,
         since_bytes: 0,
+        unled: false,
     }
 }
 
@@ -263,7 +239,7 @@ fn each_event_comes_once_oldest_first_with_its_member_s_name() {
         .into(),
     );
     page.log("T-0002", 0, "local_manager", created());
-    page.log("T-0002", 2, "local_manager", step("execution", ""));
+    page.log("T-0002", 2, "local_manager", step(Step::Execution, ""));
 
     let day = page.ask(since(1));
 
@@ -383,7 +359,7 @@ fn no_event_names_what_the_page_never_shows() {
     };
     page.log("T-0004", 0, "local_manager", created());
     let hidden = [
-        ("T-0008", step("execution", "")),
+        ("T-0008", step(Step::Execution, "")),
         ("T-0001", linked(HIDDEN)),
         (
             "T-0001",
@@ -394,8 +370,8 @@ fn no_event_names_what_the_page_never_shows() {
         ("T-0001", blocker("Which?", &["as T-0008 does", "none"]).into()),
         ("T-0001", detailed.into()),
         ("T-0001", resolved("by P-0012")),
-        ("T-0001", step("execution", "after #70")),
-        ("T-0001", step("execution", "T\u{200b}-0008 waits")),
+        ("T-0001", step(Step::Execution, "after #70")),
+        ("T-0001", step(Step::Execution, "T\u{200b}-0008 waits")),
         ("T-0004", taken("Prices")),
     ];
     for (task, body) in hidden {
@@ -505,7 +481,7 @@ fn a_member_named_after_a_listed_task_shows_nowhere() {
         "local_manager",
         assigned("developer", "local_fix", "t8-fix"),
     );
-    page.log("T-0001", 2, "local_fix", step("execution", ""));
+    page.log("T-0001", 2, "local_fix", step(Step::Execution, ""));
     page.log("T-0002", 0, "local_manager", created());
     page.log("T-0002", 3, "local_manager", assigned("developer", "local_fix", ""));
     page.log("T-0001", 4, "local_dev", linked(OPEN));

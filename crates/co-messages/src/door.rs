@@ -6,8 +6,9 @@ use std::net::IpAddr;
 use std::path::PathBuf;
 
 use co_core::daemon::Route;
-use co_core::{At, Refusal, Way};
+use co_core::{At, MANAGER, Refusal, Way};
 use co_session::prompt::Prompted;
+use co_store::called::called;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -25,7 +26,7 @@ mod turns;
 pub use desk::{
     BringRoute, Brings, BroughtBy, CloseRoute, DoorNews, EnrollRoute, JoinsRoute, LeaveRoute, Leaving, NoSignIn,
     ProveRoute, ProvenWith, Proves, ProviderButton, ReopenRoute, SignInDesk, SignInStart, SignOut, SignOutRoute,
-    SignedInRoute, SignsOut, StartRoute, TakeNewRoute, TakeOffRoute,
+    SignedInRoute, SignedOut, SignsOut, StartRoute, TakeNewRoute, TakeOffRoute,
 };
 pub(crate) use pass::Random;
 pub use pass::{BrowserLabel, EntryCode, NotABrowserLabel, NotAPass, NotAnEntryCode, Pass, PassDigest};
@@ -35,8 +36,8 @@ pub use provider::{
     Vouched,
 };
 pub use signed_in::{
-    Brought, BrowserHere, Closed, Company, Enrolled, Holds, Joined, Joins, Let, Listed, NewProof, Proof, ProofKind,
-    Proven, SignInError, SignIns, SignedIn, Stood,
+    Brought, BrowserHere, Closed, Company, Ended, Enrolled, Holds, Joined, Joins, Let, Listed, NewProof, Proof,
+    ProofKind, Proven, SignInError, SignIns, SignedIn, Stood,
 };
 pub use turns::Turns;
 
@@ -137,7 +138,7 @@ impl Route for LookRoute {
 #[derive(Debug, Error)]
 pub enum DoorError {
     /// The caller is no manager.
-    #[error("the door of the owner's page is a manager's")]
+    #[error("the door of the owner's page is a {}'s", called(MANAGER))]
     NotManager,
     /// No browser shows that code now.
     #[error("no browser waits with the code {0}: a code lasts ten minutes and lets in one browser")]
@@ -178,7 +179,7 @@ impl From<DoorError> for Refusal {
     fn from(error: DoorError) -> Refusal {
         match error {
             DoorError::Refused(refusal) => refusal,
-            other => Refusal::new(other.to_string()),
+            other => Refusal::of(other),
         }
     }
 }

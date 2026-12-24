@@ -14,6 +14,7 @@ use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Awaited, AwaitedDone, Ending, Record};
 use co_messages::messages::room::Room;
 use co_messages::word::{Applied, Changes, Company, NotChanged, NotSaid, PauseNotices, Said, Word, Words};
+use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER, Roster};
 use co_store::store::StoreError;
 use co_store::task::{Step, Task, Tasks as _};
@@ -143,8 +144,8 @@ impl Desk {
     fn tell(&self, said: &Said) -> Vec<(String, Vec<String>)> {
         let notices = PauseNotices {
             room: Arc::clone(&self.room),
-            staff: self.tasks.shared().clone(),
-            store: self.tasks.shared().clone(),
+            staff: Arc::clone(self.tasks.shared().reading()) as Arc<_>,
+            store: Arc::clone(self.tasks.shared().reading()),
             clock: Arc::new(Stopped),
             turn: Mutex::new(()),
         };

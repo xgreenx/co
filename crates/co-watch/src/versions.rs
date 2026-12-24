@@ -3,11 +3,11 @@
 //! ask, once the last look is [`PERIOD`] old; a look that fails leaves the last report standing, with the reason. Each text leaves as the owner's page may show it.
 
 use std::slice;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Build, Clock, PullRequestRef, Refusal, RunRef};
+use co_core::{At, Build, Clock, PullRequestRef, Refusal, RunRef, Whole as _};
 use co_github::{GitHub, GitHubError, WorkflowRun};
 use co_shown::{Line, PageScreen, Screens, VersionsReport};
 use jiff::Timestamp;
@@ -319,9 +319,9 @@ impl<G: GitHub + Send + Sync> Serves for Versions<G> {
     /// Refused where the page's settings do not read, or name no report.
     fn serve(&self, (): ()) -> Result<Document, Refusal> {
         let screen = self.screens.screen()?;
-        let source = VersionsReport::of(&self.build).map_err(|error| Refusal::new(error.to_string()))?;
+        let source = VersionsReport::of(&self.build)?;
         let source = source.ok_or_else(|| Refusal::new("versions.read: page.toml names no report of versions"))?;
-        let mut held = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut held = self.kept.lock().whole();
         let last = held.take();
         let kept = held.insert(self.refreshed(last, source));
         let judge = Judge {

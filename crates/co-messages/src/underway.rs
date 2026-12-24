@@ -2,10 +2,10 @@
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use co_core::{At, Conclusion, MemberName, Repo, RunRef, Sha, TaskId};
+use co_core::{At, Conclusion, MemberName, Repo, RunRef, Sha, TaskId, Whole as _};
 use co_github::{JobAttempt, RunStatus};
 use jiff::Timestamp;
 
@@ -156,8 +156,8 @@ impl From<JobAttempt> for Step {
     fn from(job: JobAttempt) -> Step {
         let stands = match (job.conclusion, &job.status) {
             (Some(how), _) => StepStands::Ended(how),
-            (None, RunStatus::Open(status)) if status == "in_progress" => StepStands::Goes,
-            (None, RunStatus::Open(status)) if status == "waiting" => StepStands::Waits,
+            (None, RunStatus::InProgress) => StepStands::Goes,
+            (None, RunStatus::Waiting) => StepStands::Waits,
             (None, _) => StepStands::Queued,
         };
         Step {
@@ -229,7 +229,7 @@ impl Underway {
     }
 
     fn kept(&self) -> MutexGuard<'_, BTreeMap<String, Vec<Running>>> {
-        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
+        self.kept.lock().whole()
     }
 }
 

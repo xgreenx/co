@@ -1,8 +1,11 @@
 //! `page.history`: what was done in a task.
 
+use std::sync::Arc;
+
 use co_core::daemon::Serves as _;
 use co_core::details::Details;
 use co_core::{PrLinked, PrSettled, PrState};
+use co_fixtures::tasks::pull;
 use co_messages::messages::record::{Awaited, AwaitedDone, Ending, Record};
 use co_page::history::{Ask, Past, TaskHistory};
 
@@ -18,12 +21,12 @@ pub(crate) fn sample() -> Outcome<Past> {
     company.decide("2026-05-04", "Seeds are sold by weight.")?;
     let url = "https://github.com/acme/site/pull/12";
     let link = PrLinked {
-        url: url.into(),
+        url: pull(url),
         author: String::new(),
     };
     company.log("T-0001", "2026-05-03T09:00:00+00:00", "local_dev", link.into())?;
     let merged = PrSettled {
-        url: url.into(),
+        url: pull(url),
         state: PrState::Merged,
     };
     company.log("T-0001", "2026-05-04T07:40:00+00:00", "local_dev", merged.into())?;
@@ -56,7 +59,7 @@ pub(crate) fn sample() -> Outcome<Past> {
         ending: Ending::Approved("ada".into()),
     };
     let route = TaskHistory {
-        store: company.store(),
+        store: Arc::clone(company.store().reading()),
         room: company.room(vec![asked.into(), Record::AwaitedDone(approved)])?,
         staff: company.staff(),
         screens: company.screens(),

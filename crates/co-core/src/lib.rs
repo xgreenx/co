@@ -11,6 +11,7 @@
 )]
 
 mod at;
+pub mod blank;
 mod chat;
 mod clock;
 pub mod company;
@@ -33,7 +34,6 @@ mod lenient;
 mod okapi;
 mod orbit;
 mod pattern;
-mod plan;
 mod pr_state;
 mod process;
 mod realpath;
@@ -41,6 +41,7 @@ mod refusal;
 mod replace;
 mod role;
 mod row_id;
+mod scoped;
 mod seen;
 mod sha;
 pub mod shlex;
@@ -51,6 +52,7 @@ mod there;
 mod tool_use;
 mod url_path;
 mod way;
+mod whole;
 mod written;
 
 pub use at::{At, AtError, Minute};
@@ -78,23 +80,23 @@ pub use leaving::{Leaving, Proof, Stays};
 pub use lenient::{Lenient, Object};
 pub use okapi::Okapi;
 pub use orbit::Orbit;
-pub use plan::{Label, Plan, Row, TableLine, unmarked};
 pub use pr_state::{PrState, PrStateError};
 pub use process::{
     Attendance, Callers, Command, CommandRunner, Done, Env, Exited, FormerName, HOST_SESSION, HoldError,
     LauncherRecord, LauncherRoots, LimitWindow, Own, Owned, Pid, PlanLimit, Presence, Proc, ProcessStart, RunError,
-    SessionRecord, SessionRecords, Sessions, System, Unwound, Waiting, Wakes,
+    SessionRecord, SessionRecords, Sessions, SessionsError, System, Unwound, Waiting, Wakes,
 };
 pub use realpath::Realpath;
-pub use refusal::Refusal;
+pub use refusal::{Refusal, Refuses};
 #[doc(hidden)]
 pub use regex;
 pub use replace::Replace;
 pub use role::{
-    ARCHITECT, CODE_OWNER, DEVELOPER, MANAGER, PANEL, PERFORMANCE_ENGINEER, RELEASE_OPERATOR, REVIEWER, RoleNames,
-    SECURITY_AUDITOR, TEAM_LEAD, WATCHER,
+    ARCHITECT, CODE_OWNER, CompanyRoles, DEVELOPER, MANAGER, PANEL, PERFORMANCE_ENGINEER, RELEASE_OPERATOR, REVIEWER,
+    RoleKey, RoleNames, SECURITY_AUDITOR, TEAM_LEAD, WATCHER,
 };
 pub use row_id::{ChatTaskId, DecisionId, NoteId, QuestionId, ReminderId, RowId, RowIdError, WordId};
+pub use scoped::ScopedAnswer;
 pub use seen::{AsSeen, WrittenOut};
 pub use sha::{NotASha, ORIGIN_MAIN, Sha, ShortSha};
 pub use staff::{StaffList, StaffRoute, StaffRow};
@@ -102,6 +104,7 @@ pub use subject::{PullRequestRef, PushRef, ReleaseRef, Repo, RepoError, RunRef, 
 pub use text::{Beginning, Cell, EveryLine, Fold, Headed, Hex, LONGEST_TEXT, OneLine, STOPWORDS, TooLong};
 pub use there::IfThere;
 pub use tool_use::ToolUseId;
-pub use url_path::UrlPath;
+pub use url_path::{UrlPath, UrlWord};
 pub use way::{EachWay, Way};
+pub use whole::Whole;
 pub use written::named;

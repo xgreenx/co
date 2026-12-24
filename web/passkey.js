@@ -17,17 +17,30 @@ export const bytes = (written) =>
   Uint8Array.from(atob(written.replaceAll('-', '+').replaceAll('_', '/')), (letter) => letter.charCodeAt(0))
 
 /**
- * What a passkey says to `challenge`; null where none was shown. The browser offers those of this page by itself.
+ * The passkey that the browser gives for `ask`, or its own reason why it gives none.
+ * @param {() => Promise<Credential | null>} ask
+ */
+export async function given(ask) {
+  try {
+    return { used: /** @type {PublicKeyCredential | null} */ (await ask()), why: '' }
+  } catch (error) {
+    return { used: null, why: String(error) }
+  }
+}
+
+/**
+ * What a passkey says to `challenge`; none where none was shown, with the browser's reason. The browser offers those of
+ * this page by itself.
  * @param {string} challenge
  */
 export async function signed(challenge) {
   /** @type {CredentialRequestOptions} */
   const options = { publicKey: { challenge: bytes(challenge), rpId: location.hostname, userVerification: 'required' } }
-  const used = /** @type {PublicKeyCredential | null} */ (await navigator.credentials.get(options).catch(() => null))
-  if (!used) return null
-  const said = /** @type {AuthenticatorAssertionResponse} */ (used.response)
-  const told = { client: text(said.clientDataJSON), device: text(said.authenticatorData) }
-  return { number: text(used.rawId), told, signature: text(said.signature) }
+  const { used, why } = await given(() => navigator.credentials.get(options))
+  if (!used) return { said: null, why }
+  const answer = /** @type {AuthenticatorAssertionResponse} */ (used.response)
+  const told = { client: text(answer.clientDataJSON), device: text(answer.authenticatorData) }
+  return { said: { number: text(used.rawId), told, signature: text(answer.signature) }, why }
 }
 
 /**
@@ -90,7 +103,7 @@ export function touches(ask) {
       late.delete(key)
       const challenge = await (kept && Date.now() - kept.at < LASTS_MS ? kept.asked : ask(sent))
       if (challenge === null) return ''
-      const said = await signed(challenge)
+      const { said } = await signed(challenge)
       return said && text(new TextEncoder().encode(JSON.stringify(said)))
     },
   }

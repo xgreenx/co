@@ -1,14 +1,17 @@
 //! The sign-in at the owner's page through the daemon's routes, and what the managers hear of it.
 
-use std::sync::{Arc, Mutex};
+use std::fs;
+use std::sync::Arc;
 
 use co_core::daemon::{Caller, Handler, Reply, Route};
 use co_core::{Clock as _, EachWay, Refusal, Way};
+use co_fixtures::clock::Hands;
 use co_messages::answer::{Asking, Identify};
 use co_messages::door::{
     BringRoute, Brings, BroughtBy, CloseRoute, Company, DoorNews, EnrollRoute, EntryCode, Errand, Holds, Joined, Joins,
-    JoinsRoute, Knock, Look, LookRoute, Made, Pass, Passkeys, ProveRoute, ProvenWith, Proves, ReopenRoute, SignInDesk,
-    SignIns, SignOut, SignOutRoute, SignedInRoute, SignsOut, StartRoute, Stood, TakeNewRoute, TakeOffRoute, Through,
+    JoinsRoute, Look, LookRoute, Made, Pass, Passkeys, ProveRoute, ProvenWith, Proves, ReopenRoute, SignInDesk,
+    SignIns, SignOut, SignOutRoute, SignedInRoute, SignedOut, SignsOut, StartRoute, Stood, TakeNewRoute, TakeOffRoute,
+    Through,
 };
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::room::Room;
@@ -16,9 +19,10 @@ use co_shown::{Line, SignIn, SiteName};
 use serde_json::value::to_raw_value;
 use tempfile::TempDir;
 
-use crate::door::{BOSS, DEV, Hands, Office, asking, label};
+use crate::door::{BOSS, DEV, Office, asking, label};
 use crate::passkey::{AWAY, PAGE, Phone};
 use crate::provider::{Page, back, says};
+use crate::signed_in::safari;
 
 /// Names the session whose process asks: 1 the manager's, any other the developer's.
 struct ByPid;
@@ -34,14 +38,19 @@ struct Desk {
     office: Arc<Office>,
     clock: Arc<Hands>,
     room: Arc<Room>,
-    _folders: [TempDir; 2],
+    folders: [TempDir; 2],
 }
 
 impl Desk {
+    /// What the managers were told, oldest first.
+    fn told(&self) -> Vec<String> {
+        self.room.texts(BOSS).expect("the log reads")
+    }
+
     /// One that asks a new browser for two kinds of proofs, over a provider that vouches for one account.
     fn open() -> Desk {
         let folder = tempfile::tempdir().expect("a folder");
-        let clock = Arc::new(Hands(Mutex::new("2026-12-18T12:00:00Z".parse().expect("a moment"))));
+        let clock = Arc::new(Hands::at("2026-12-18T12:00:00Z".parse().expect("a moment")));
         let office = Arc::new(Office::default());
         let history = History {
             tasks: "9a8b7c".into(),
@@ -80,7 +89,7 @@ impl Desk {
             office,
             clock,
             room,
-            _folders: [folder, secrets],
+            folders: [folder, secrets],
         }
     }
 
@@ -115,20 +124,6 @@ impl Desk {
 
     fn types(&self, code: &EntryCode) {
         self.office.said(BOSS, &code.to_string(), true, self.clock.now());
-    }
-
-    /// What the managers were told, oldest first.
-    fn told(&self) -> Vec<String> {
-        let written = self.room.read(Mailroom::written);
-        let sent = written.messages(BOSS).expect("the log");
-        sent.into_iter().map(|sent| sent.text).collect()
-    }
-}
-
-fn safari() -> Knock {
-    Knock {
-        device: "100.64.0.7".parse().expect("an address"),
-        browser: label("Safari, iPhone"),
     }
 }
 
@@ -245,14 +240,48 @@ fn a_browser_that_is_signed_in_closes_the_page_and_the_managers_hear_the_code() 
         desk.browser::<_, SignOutRoute>(Way::Inside, SignOut { pass, ends })
             .expect("an answer")
     };
-    assert!(!closes(passes.press));
+    assert_eq!(closes(passes.press), SignedOut::Nothing);
     assert!(desk.asks::<SignedInRoute>(1, &()).expect("the list").closed.is_none());
-    assert!(closes(passes.look));
+    assert_eq!(closes(passes.look), SignedOut::Written);
     let list = desk.asks::<SignedInRoute>(1, &()).expect("the list");
     assert!(list.browsers.is_empty());
     let code = list.closed.expect("it is closed").code.to_string();
     assert!(desk.told().last().is_some_and(|text| text.contains(&code)));
     assert!(desk.asks::<SignedInRoute>(2, &()).is_err(), "a developer reads no list");
+}
+
+/// Breaks, each in turn: let the browser believe that a restart keeps it; or tell the managers nothing of the file.
+#[test]
+fn a_page_closed_without_its_file_answers_nobody_and_the_managers_hear_of_both() {
+    let desk = Desk::open();
+    desk.asks::<TakeNewRoute>(1, &()).expect("open");
+    let joined = desk.brings(None, BroughtBy::Account(back(Errand::Join)));
+    desk.types(&joined.code);
+    desk.asks::<EnrollRoute>(1, &joined.code).expect("on the list");
+    let joins = desk.browser::<_, JoinsRoute>(Way::Inside, joined.pass);
+    let Joins::In { passes } = joins.expect("an answer") else {
+        panic!("its code was typed");
+    };
+    let file = desk.folders[0].path().join(SignIns::FILE);
+    fs::remove_file(&file).expect("the file");
+    // A folder in the file's place takes no write.
+    fs::create_dir(&file).expect("a folder");
+
+    let out = SignOut {
+        pass: passes.look,
+        ends: SignsOut::Page,
+    };
+    let did = desk.browser::<_, SignOutRoute>(Way::Inside, out).expect("an answer");
+    assert_eq!(did, SignedOut::Unwritten);
+    let list = desk.asks::<SignedInRoute>(1, &()).expect("the list");
+    let code = list.closed.expect("it is closed").code.to_string();
+    let told = desk.told();
+    let [.., closed, unwritten] = &told[..] else {
+        panic!("the managers hear of both: {told:?}");
+    };
+    assert!(closed.contains(&code), "{closed}");
+    assert!(unwritten.contains("a restart of the daemon undoes it"), "{unwritten}");
+    assert!(desk.asks::<CloseRoute>(1, &()).is_err(), "a manager reads why");
 }
 
 /// Breaks: take a proof off for whoever asks; close the page for them; open it again for them, once the owner typed its

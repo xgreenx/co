@@ -24,6 +24,7 @@ use serde::Deserialize;
 use serde::de::IgnoredAny;
 use tempfile::TempDir;
 
+use crate::ran::short_home;
 use crate::stand_in::{Answer, StandIn};
 
 /// How long a test waits for the fake daemon to be asked; a step that never asks fails the test rather than hang it.
@@ -45,6 +46,8 @@ impl Command for Step {
 
 /// The store's log the notes go to.
 const NOTES: &str = "reminders";
+/// The refusal of a write by a command that only reads.
+const READS_ONLY: &str = "this command only reads, so nothing writes through it.";
 
 /// A command with the queue check `.0` that writes a line naming it to the store's [`NOTES`] log, through the store
 /// its check opens.
@@ -110,10 +113,7 @@ impl Case {
         let folder = TaskFolder::open();
         // A store in use: the first write of an empty one asks no daemon.
         fs::create_dir_all(folder.root().join("T-0001")).expect("the store's folder");
-        let home = tempfile::Builder::new()
-            .prefix("co")
-            .tempdir_in("/tmp")
-            .expect("a short home");
+        let home = short_home();
         let env = Env(BTreeMap::from([
             (OsString::from("CO_STORE"), folder.root().as_os_str().to_owned()),
             (OsString::from("HOME"), home.path().as_os_str().to_owned()),
@@ -142,14 +142,6 @@ impl Case {
     /// The lines the store's [`NOTES`] log holds.
     fn notes(&self) -> String {
         self.folder.store().read_log(NOTES).expect("the notes")
-    }
-
-    /// The refusal of a write through a store open to read only.
-    fn read_only(&self) -> String {
-        format!(
-            "{} is open to read only, so nothing writes through it",
-            self.folder.root().display()
-        )
     }
 
     /// A daemon at the store's socket under this case's home that names `open` as the caller's queue and shows no
@@ -541,12 +533,12 @@ fn a_stop_a_resolution_and_a_read_run_without_the_daemon() {
     }
 }
 
-/// Break: hand `Read` the writable store, and a forward body behind a read writes.
+/// Break: hand `Read` the store to write, and a forward body behind a read writes.
 #[test]
-fn a_read_gets_a_store_that_refuses_its_writes() {
+fn a_read_gets_no_store_to_write() {
     let case = Case::new("local_developer");
     let refused = case.run(Note(QueueCheck::Read)).expect_err("a read writes nothing");
-    assert_eq!(refused.to_string(), case.read_only());
+    assert_eq!(refused.to_string(), READS_ONLY);
     assert_eq!(case.notes(), "");
 }
 
@@ -566,11 +558,11 @@ fn a_stop_and_a_resolution_write() {
 fn a_hold_that_runs_a_read_inside_it_still_writes() {
     let case = Case::new("local_developer");
     let (_, out) = case.run(Around(Note(QueueCheck::Read))).expect("the hold");
-    assert_eq!(out, format!("{}\n", case.read_only()));
+    assert_eq!(out, format!("{}\n", READS_ONLY));
     assert_eq!(case.notes(), "around\n");
 }
 
-/// Break: let the read-only store be a stop's already open, and the read writes through it.
+/// Break: hand a read the store a stop already opened, and the read writes through it.
 #[test]
 fn a_read_after_a_write_in_one_call_is_still_refused() {
     let case = Case::new("local_developer");
@@ -582,7 +574,7 @@ fn a_read_after_a_write_in_one_call_is_still_refused() {
     let code = ctx.run(Note(QueueCheck::Stop(Stop::Hold))).expect("the stop writes");
     assert_eq!(code, ExitCode::SUCCESS);
     let refused = ctx.run(Note(QueueCheck::Read)).expect_err("the read");
-    assert_eq!(refused.to_string(), case.read_only());
+    assert_eq!(refused.to_string(), READS_ONLY);
     assert_eq!(case.notes(), "Stop(Hold)\n");
 }
 
@@ -707,7 +699,6 @@ fn each_command_meets_the_queue_as_it_says() {
                 "docker done T-0001",
                 "next",
                 "webhook",
-                "hook-listen",
                 "hook stop",
                 "hook post",
                 "hook failed",
@@ -728,6 +719,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "update",
                 "commands",
                 "settings",
+                "settings acts folder",
                 "staff card --hook",
                 "staff list --json",
                 "harness run dev-2",
@@ -743,6 +735,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "pr diff https://github.com/ada/company/pull/9",
                 "pr state https://github.com/ada/company/pull/9",
                 "self-merge try https://github.com/ada/company/pull/9",
+                "self-merge list",
                 "roles hook",
                 "roles sync",
                 "roles release --task T-0001",

@@ -1,3 +1,19 @@
+/* The dialog of the forms */
+.again { inset: 1rem 0; box-sizing: border-box; width: min(46rem, 100%); max-height: calc(100dvh - 2rem); margin: auto; overflow: auto; color: var(--ink); }
+.again .buttons { margin-top: 1rem; }
+.again h2 { margin: 0; font-size: var(--t-ask); line-height: 1.3; }
+.say.calm { border-color: var(--rim); background: var(--panel); box-shadow: none; }
+.say.calm small { color: var(--quiet); }
+.say fieldset { display: grid; gap: 0.8rem; margin: 0.8rem 0 0; padding: 0; border: 0; }
+.say label { display: grid; gap: 0.3rem; }
+.say :is(textarea, select, input) { box-sizing: border-box; width: 100%; min-height: var(--touch); padding: 0.6rem 0.8rem; border: 1px solid var(--rim); border-radius: 0.8rem; background: var(--ground); color: var(--ink); font: inherit; }
+.again .line { flex-wrap: nowrap; }
+.again .line .button { flex: none; min-height: var(--touch); font-size: 1rem; }
+.say small { display: block; margin-top: 0.9rem; }
+.say .goes { margin: 0.4rem 0 0; overflow-wrap: anywhere; white-space: pre-wrap; unicode-bidi: isolate; }
+.say mark { padding: 0 0.2rem; border-radius: 0.3rem; background: var(--press); color: var(--on-press); font-size: 0.75em; }
+.again::backdrop { background: var(--shade); }
+
 /* What a form is given: its pictures and its tools */
 .field { display: grid; gap: 0.6rem; min-width: 0; }
 .field ul { display: flex; gap: 0.5rem; margin: 0; padding: 0; overflow-x: auto; overscroll-behavior-x: contain; list-style: none; }

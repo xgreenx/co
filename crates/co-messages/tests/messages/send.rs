@@ -12,22 +12,26 @@ use std::time::{Duration, Instant};
 
 use co_core::company::{OWNER, PANEL};
 use co_core::daemon::{Caller, Handler, Reply, Request, Route};
-use co_core::{At, Clock, CompanySession, Limit, Never, PullRequestRef, Refusal, RunRef, StaffLimits};
+use co_core::{At, Build, Clock, CompanyRoles, CompanySession, Limit, Never, PullRequestRef, Refusal, StaffLimits};
+use co_fixtures::clock::Hands;
 use co_fixtures::member_name;
-use co_messages::answer::{Asking, Identify, Served};
+use co_messages::answer::{Asking, Served};
+use co_messages::doubles::OpenPrs;
 use co_messages::envelope::{Kind, MergeAsk, Outgoing, SendRoute, SentTo};
 use co_messages::members::{Reach, Staff};
 use co_messages::messages::WatcherNotice;
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{ByItself, Ending, Merge, MergeLine, MessageId, Record, RunNow, Sent, Wake};
+use co_messages::messages::record::{ByItself, Merge, MergeLine, MessageId, Record, Sent, Wake};
 use co_messages::messages::room::Room;
 use co_messages::msg::wait::{Heard, Hearing};
-use co_messages::send::{Secrets, Sending, Settlements};
+use co_messages::send::{Secrets, Sending};
 use co_messages::server::{Limits, Server};
 use co_store::roster::{Directory, Session};
 use jiff::{SignedDuration, Timestamp};
 use serde_json::value::{RawValue, to_raw_value};
 use tempfile::TempDir;
+
+use crate::reads::Me;
 
 const ME: &str = "local_me";
 const DEV_A: &str = "local_dev-a";
@@ -89,47 +93,12 @@ impl Staff for Fixed {
     }
 }
 
-/// Every caller runs as `me`.
-struct Me;
-
-impl Identify for Me {
-    fn asking(&self, _: &Caller) -> Result<Asking, Refusal> {
-        Ok(Asking {
-            name: member_name("me"),
-            member: ME.parse().unwrap_or_else(|e| panic!("{e}")),
-            session: ME.parse().unwrap_or_else(|e| panic!("{e}")),
-        })
-    }
-}
-
 /// A text holding `ghp_` holds a credential.
 struct Tokens;
 
 impl Secrets for Tokens {
     fn secret(&self, text: &str) -> Option<String> {
         text.contains("ghp_").then(|| "ghp_…".to_owned())
-    }
-}
-
-/// GitHub where every pull request is open.
-struct OpenPrs;
-
-impl Settlements for OpenPrs {
-    fn settled(&self, _: &PullRequestRef) -> Result<Option<Ending>, Refusal> {
-        Ok(None)
-    }
-
-    fn run(&self, _: &RunRef) -> Result<RunNow, Refusal> {
-        Ok(RunNow::default())
-    }
-}
-
-/// A clock the test moves.
-struct Hands(Mutex<Timestamp>);
-
-impl Clock for Hands {
-    fn now(&self) -> Timestamp {
-        *self.0.lock().unwrap_or_else(|e| panic!("{e}"))
     }
 }
 
@@ -197,8 +166,23 @@ impl Desk {
         Desk::limited(StaffLimits::default())
     }
 
+    /// The desk of a company that has `roles` alone, each held by nobody yet.
+    fn with_roles(roles: &[&str]) -> Desk {
+        let company = CompanyRoles::of(roles.iter().map(|role| (*role, false)));
+        let desk = Desk::of(StaffLimits::default(), company);
+        let mut reach = desk.staff.0.lock().unwrap_or_else(|e| panic!("{e}"));
+        let directory = Arc::make_mut(&mut reach.directory);
+        directory.roles.clear();
+        drop(reach);
+        desk
+    }
+
     /// The desk whose members never take what `limits` lists.
     fn limited(limits: StaffLimits) -> Desk {
+        Desk::of(limits, Build::compiled().roles().expect("the roles"))
+    }
+
+    fn of(limits: StaffLimits, roles: CompanyRoles) -> Desk {
         let folder = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
         let at: Timestamp = "2026-12-17T20:00:00Z".parse().unwrap_or_else(|e| panic!("{e}"));
         let history = History {
@@ -211,7 +195,7 @@ impl Desk {
         let staff = Arc::new(Fixed(Mutex::new(Reach {
             directory: Arc::new(directory()),
         })));
-        let clock = Arc::new(Hands(Mutex::new(at)));
+        let clock = Arc::new(Hands::at(at));
         let hearing = Arc::new(Ear::default());
         let sending = Sending {
             room: Arc::clone(&room),
@@ -221,6 +205,7 @@ impl Desk {
             hearing: hearing.clone(),
             clock: clock.clone(),
             limits: Arc::new(limits),
+            roles: Arc::new(roles),
         };
         Desk {
             _folder: folder,
@@ -292,10 +277,7 @@ impl Desk {
     }
 
     fn later(&self, seconds: i64) {
-        let mut now = self.clock.0.lock().unwrap_or_else(|e| panic!("{e}"));
-        *now = now
-            .checked_add(SignedDuration::from_secs(seconds))
-            .unwrap_or_else(|e| panic!("{e}"));
+        self.clock.pass(SignedDuration::from_secs(seconds));
     }
 
     /// `member`'s unread messages as logged.
@@ -653,7 +635,7 @@ fn line<Q: serde::Serialize>(route: &str, ask: Q) -> Vec<u8> {
 #[test]
 fn a_send_answers_while_another_connections_handler_is_held() {
     let desk = Desk::new();
-    let send: Arc<dyn Handler> = desk.served.clone();
+    let send: Arc<dyn Handler> = desk.served;
     let (holder, started, release) = Holder::of();
     let server = Arc::new(
         Server::of([send, Arc::new(holder) as Arc<dyn Handler>], Limits::DAEMON).unwrap_or_else(|e| panic!("{e}")),
@@ -904,4 +886,50 @@ fn a_message_to_a_member_that_is_off_is_refused_with_the_reason() {
     assert_eq!(desk.room.read(Mailroom::next_id), before, "nothing is logged");
     let (to, _) = dispatched(desk.ask("developer", "please look"));
     assert_eq!(to, ["dev-b"]);
+}
+
+/// A message to a role the company lacks goes to its manager and says so; one to a role it has and nobody fills today is
+/// refused. Breaks: ask the roles before the names, and a member named as a role never hears; answer the manager
+/// for any role nobody fills.
+#[test]
+fn a_message_to_a_role_the_company_lacks_goes_to_its_manager() {
+    let asked = |desk: &Desk| desk.ask("release-operator", "is the release ready?");
+    let desk = Desk::with_roles(&["manager", "developer"]);
+    desk.holds("local_boss", "manager");
+    let sent = asked(&desk).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        (sent.sessions(), sent.id),
+        (vec!["local_boss".to_owned()], MessageId::DAEMON)
+    );
+    desk.holds("local_rel", "release-operator");
+    let sent = asked(&desk).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(sent.sessions(), ["local_rel"]);
+
+    let desk = Desk::new();
+    desk.holds("local_boss", "manager");
+    let refused = asked(&desk).map(|sent| sent.sessions());
+    assert!(refused.is_err(), "{refused:?}");
+}
+
+/// A message to a reviewer the company lacks goes to a developer other than its sender, who reviews instead, and to the
+/// manager where there is none. Break: let the manager have a missing reviewer's duties, or keep the sender among the
+/// developers.
+#[test]
+fn a_message_to_a_missing_reviewer_goes_to_who_reviews_instead() {
+    for (roles, developers, hears) in [
+        (&["manager", "developer"][..], &["local_dev"][..], "local_dev"),
+        (&["manager", "developer"][..], &[ME, "local_dev"][..], "local_dev"),
+        (&["manager", "developer"][..], &[ME][..], "local_boss"),
+        (&["manager"][..], &[][..], "local_boss"),
+    ] {
+        let desk = Desk::with_roles(roles);
+        desk.holds("local_boss", "manager");
+        for developer in developers {
+            desk.holds(developer, "developer");
+        }
+        let sent = desk
+            .ask("reviewer", "who reads this pull request?")
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(sent.sessions(), [hears], "{roles:?} {developers:?}");
+    }
 }

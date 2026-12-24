@@ -57,7 +57,7 @@ pub(crate) struct Shelf {
 
 impl Asked {
     /// The search for `terms`, by the words too of those that `worded` holds for.
-    pub fn of(terms: &[&str], worded: impl Fn(&str) -> bool) -> Asked {
+    pub(crate) fn of(terms: &[&str], worded: impl Fn(&str) -> bool) -> Asked {
         let mut words = HashMap::new();
         for term in terms.iter().filter(|term| worded(term)) {
             let term = term.folded();
@@ -73,7 +73,7 @@ impl Asked {
     }
 
     /// Every term and every word: the most a record can hold.
-    pub fn whole(&self) -> Matched {
+    pub(crate) fn whole(&self) -> Matched {
         Matched {
             phrases: self.phrases.len(),
             words: self.words.len(),
@@ -81,7 +81,7 @@ impl Asked {
     }
 
     /// What `text` holds of the search.
-    pub fn look(&self, text: &str) -> Looked {
+    pub(crate) fn look(&self, text: &str) -> Looked {
         let text = text.folded();
         let mut looked = Looked {
             phrases: self
@@ -148,7 +148,7 @@ fn stem(word: &str) -> Cow<'_, str> {
 
 impl Shelf {
     /// The shelf of the records `looked` at.
-    pub fn of(asked: &Asked, looked: &[Looked]) -> Shelf {
+    pub(crate) fn of(asked: &Asked, looked: &[Looked]) -> Shelf {
         let holding = |word: usize| looked.iter().filter(|record| record.counts[word] > 0).count();
         Shelf {
             texts: Okapi::of(looked.iter().map(|record| record.length)),
@@ -157,7 +157,7 @@ impl Shelf {
     }
 
     /// How well the record `looked` at answers the search.
-    pub fn answer(&self, looked: &Looked) -> Answer {
+    pub(crate) fn answer(&self, looked: &Looked) -> Answer {
         let held = looked.counts.iter().zip(&self.holding).filter(|(count, _)| **count > 0);
         Answer {
             matched: Matched {
@@ -173,12 +173,12 @@ impl Shelf {
 
 impl Answer {
     /// Whether the record holds anything of the search.
-    pub fn matches(&self) -> bool {
+    pub(crate) fn matches(&self) -> bool {
         self.matched != Matched::default()
     }
 
     /// The order by phrases, then by weight.
-    pub fn total_cmp(&self, other: &Answer) -> Ordering {
+    pub(crate) fn total_cmp(&self, other: &Answer) -> Ordering {
         let phrases = self.matched.phrases.cmp(&other.matched.phrases);
         phrases.then_with(|| self.weight.total_cmp(&other.weight))
     }

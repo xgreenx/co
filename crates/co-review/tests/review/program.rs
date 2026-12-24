@@ -1,15 +1,15 @@
 //! The plan rows of the notes a program could take the place of.
 
+use co_core::NoteId;
 use co_core::company::PROGRAM_REPOSITORY;
-use co_core::{NoteId, Plan};
 use co_fixtures::tasks::AT;
 use co_ledger::Signature;
 use co_ledger::notes::{
-    End, Ending, Form, LOG, Move, Moving, Needed, Notes, Place, Program, Source, State, Topic, Without,
+    End, Ending, Form, Line, Move, Moving, Needed, Notes, Place, Program, Source, State, Topic, Without,
 };
 use co_review::plan::HandFile;
 use co_review::program::{HEADING, SmallTask, built};
-use co_store::store::StoreError;
+use co_store::Plan;
 
 use crate::fixture::{Desk, Outcome};
 
@@ -197,10 +197,8 @@ impl Desk {
         Ok(added.note.id)
     }
 
-    fn line(&self, line: String) -> Outcome {
-        self.store()
-            .log(LOG.folder, "notes", |_| Ok::<_, StoreError>(vec![line]))?;
-        Ok(())
+    fn line(&self, line: Line) -> Outcome {
+        Ok(self.store().write(|write| write.add_rows(&[line], "notes"))?)
     }
 
     fn notes(&self) -> Outcome<Notes> {

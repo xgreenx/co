@@ -1,13 +1,14 @@
 //! Where the buttons of the owner's list stand between two reads of GitHub, and when GitHub is read again.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use co_core::daemon::Serves as _;
 use co_core::details::Details;
 use co_core::{Clock, Sha, Way};
+use co_fixtures::clock::Hands;
 use co_messages::awaited::Item;
 use co_messages::button::list::{ListPress, Pick};
 use co_messages::button::{Act, Grade, Mark, Press, Ready, Sent, Shown, Stand};
@@ -18,7 +19,6 @@ use co_messages::msg::buttons::KeptButtons;
 use co_messages::msg::press::Pressing;
 use co_messages::msg::press::routes::{Became, FromBrowser, Presses};
 use co_messages::word::Worded;
-use jiff::Timestamp;
 
 use crate::press::{HEAD, PART, PR, Page, hold, lifted, merge, runs};
 use crate::press_routes::Disk;
@@ -28,15 +28,6 @@ use crate::word_mail::Post;
 
 /// A pull request no button is about.
 const OTHER: u64 = 13;
-
-/// A clock the test moves.
-struct Hands(Mutex<Timestamp>);
-
-impl Clock for Hands {
-    fn now(&self) -> Timestamp {
-        *self.0.lock().expect("the time")
-    }
-}
 
 /// The buttons kept of a page whose item 1 merges a pull request.
 struct List {
@@ -48,7 +39,7 @@ struct List {
 impl List {
     fn open() -> List {
         let page = Page::with(merge(false), vec![runs()]);
-        let clock = Arc::new(Hands(Mutex::new("2026-05-04T12:00:00Z".parse().expect("a time"))));
+        let clock = Arc::new(Hands::at("2026-05-04T12:00:00Z".parse().expect("a time")));
         let pressing = Pressing {
             clock: clock.clone(),
             ..page.pressing.clone()
@@ -59,7 +50,7 @@ impl List {
 
     /// Lets `time` pass, then reads what is due.
     fn after(&self, time: Duration) {
-        *self.clock.0.lock().expect("the time") += time;
+        self.clock.pass(time);
         self.buttons.read_due();
     }
 
@@ -76,7 +67,7 @@ impl List {
     /// Item `n` as the list holds it.
     fn item(&self, n: u32) -> Item {
         let room = &self.page.pressing.room;
-        let item = room.read(|mailroom| mailroom.awaited_items().find(|item| item.n == n).map(Item::from));
+        let item = room.read(|mailroom| mailroom.items().find(|item| item.n == n));
         item.expect("the item is on the list")
     }
 
@@ -282,7 +273,7 @@ fn a_refused_press_has_its_button_read_again_soon() {
     let desk = Desk::with_two().0;
     let pass = desk.inside("Safari").press;
     let presses = Presses {
-        door: Some(desk.page.clone()),
+        door: Some(desk.page),
         pressing: list.page.pressing.clone(),
         buttons: list.buttons.clone(),
         words: Post::new().mail,

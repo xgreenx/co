@@ -11,28 +11,30 @@ use super::msg::ANSWER;
 use super::note::NoteCommand;
 use clap::{Args, Subcommand};
 use co_core::company::{BOARD_ACCOUNTS, OWNER};
-use co_core::daemon::{self, Daemon, ask};
+use co_core::daemon::{Daemon, ask};
 use co_core::{
-    At, Build, ClosedTasks, Config, Home, IfThere as _, MANAGER, Refusal, ReminderId, Repo, Ruling, StoreJson,
+    At, Build, ClosedTasks, Config, Home, IfThere as _, MANAGER, MergeTable, Refusal, ReminderId, Repo, Ruling,
+    StoreJson, TaskId,
 };
 use co_github::GitHub;
 use co_ledger::decisions::{Asker, Ledger, Moment, Recall, Unit};
 use co_ledger::needs::{Needs, Reads};
-use co_ledger::reminders::{self, Reminders};
+use co_ledger::reminders::Reminders;
 use co_ledger::{Day, Guide, Projects};
 use co_messages::awaited::{Item, ListRoute};
 use co_messages::envelope::{InboxAsk, InboxRoute, Received};
 use co_messages::queue::QueueCheck;
+use co_store::called::called;
 use co_store::roster::{Directory, Roster, Session};
-use co_store::store::Store;
-use co_store::task::{Judge, Task, TaskFile, Tasks};
+use co_store::store::{ReadStore, Store};
+use co_store::task::{Judge, Listing, Task, TaskFile, Tasks};
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
-use std::error::Error;
 use std::fs;
+use std::ops::Deref;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -147,22 +149,6 @@ your team lead.\n";
 /// own, so a quote relayed to others is not searched.
 const OWN_MAIL_ONLY: &str = "messages: only those to or from you were searched\n";
 
-/// Why a ledger command did not run, as the refusal co prints: a check's own words, or the error that stopped it.
-#[derive(Debug)]
-pub struct LedgerError(Refusal);
-
-impl<E: Error> From<E> for LedgerError {
-    fn from(error: E) -> LedgerError {
-        LedgerError(Refusal::new(error.to_string()))
-    }
-}
-
-impl From<LedgerError> for Refusal {
-    fn from(LedgerError(refusal): LedgerError) -> Refusal {
-        refusal
-    }
-}
-
 impl Command for LedgerArgs {
     fn queue(&self) -> QueueCheck {
         match self {
@@ -175,18 +161,11 @@ impl Command for LedgerArgs {
 
     fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
         let company = &ctx.company;
-        let office = Office {
-            store: company.store(&checked)?,
-            session: company.session()?,
-            home: company.home()?,
-            config: company.config()?,
-            build: company.build(),
-            decisions_md: company.build().decisions_md(),
-            now: At::from(company.now()),
-        };
+        let writes = || Pen::of(company, company.store(&checked)?);
+        let reads = || Office::of(company, company.reader()?);
         let printed = match self {
             LedgerArgs::Decision(DecisionCommand::Add(add)) => {
-                let recorded = match add.run(&office, company.daemon()?)? {
+                let recorded = match add.run(&writes()?, company.daemon()?)? {
                     Added::Asked(asked) => {
                         ctx.out.write_all(asked.to_string().as_bytes()).ok();
                         return Ok(ExitCode::FAILURE);
@@ -202,15 +181,20 @@ impl Command for LedgerArgs {
                 }
                 printed
             }
-            LedgerArgs::Decision(DecisionCommand::Fix(fix)) => fix.run(&office)?,
-            LedgerArgs::Decision(DecisionCommand::Sort(sort)) => sort.run(&office)?,
-            LedgerArgs::Decision(DecisionCommand::End(end)) => end.run(&office)?,
-            LedgerArgs::Decision(DecisionCommand::List(list)) => list.run(&office)?,
-            LedgerArgs::Decision(DecisionCommand::Show(show)) => show.run(&office)?,
-            LedgerArgs::Recall(recall) => recall.run(&office, company.daemon()?)?,
-            LedgerArgs::Needs(needs) => needs.run(&office, &company.github()?, company.daemon()?)?,
-            LedgerArgs::Remind(remind) => remind.run(&office)?,
-            LedgerArgs::Note(note) => note.run(&office)?,
+            LedgerArgs::Decision(DecisionCommand::Fix(fix)) => fix.run(&writes()?)?,
+            LedgerArgs::Decision(DecisionCommand::Sort(sort)) => sort.run(&writes()?)?,
+            LedgerArgs::Decision(DecisionCommand::End(end)) => end.run(&writes()?)?,
+            LedgerArgs::Decision(DecisionCommand::List(list)) => list.run(&reads()?)?,
+            LedgerArgs::Decision(DecisionCommand::Show(show)) => show.run(&reads()?)?,
+            LedgerArgs::Recall(recall) => recall.run(&reads()?, company.daemon()?)?,
+            LedgerArgs::Needs(needs) => needs.run(
+                &reads()?,
+                &company.config()?.approvals.merge,
+                &company.github()?,
+                company.daemon()?,
+            )?,
+            LedgerArgs::Remind(remind) => remind.run(&writes()?)?,
+            LedgerArgs::Note(note) => note.run(&writes()?)?,
         };
         // Standard output may be closed; what was written is in the store either way.
         ctx.out.write_all(printed.as_bytes()).ok();
@@ -218,17 +202,15 @@ impl Command for LedgerArgs {
     }
 }
 
-/// Where a ledger command runs: the company's store, the caller's session, the build and its tables, the
-/// `docs/decisions.md` recall reads, and the moment it runs at.
+/// Where a ledger command runs: the company's store, the caller's session, the build, the `docs/decisions.md` recall
+/// reads, and the moment it runs at.
 pub struct Office<'o> {
     /// The company's store.
-    pub store: &'o Store,
+    pub store: &'o ReadStore,
     /// The caller's session.
     pub session: &'o Session,
     /// The caller's home, which holds the model that searches the notes by meaning.
     pub home: &'o Home,
-    /// The build's tables: the credential patterns a decision is checked for, and who merges each repo.
-    pub config: &'o Config,
     /// The build, whose briefs say which roles owe an answer on what they learned.
     pub build: &'o Build,
     /// The company's decision record, read when it is a file.
@@ -239,16 +221,16 @@ pub struct Office<'o> {
 
 /// The company's tasks and members, read once for a whole search, and the tasks that stay with their members.
 struct Staffed {
-    tasks: Vec<Task>,
+    tasks: Listing,
     directory: Directory,
     closed: ClosedTasks,
 }
 
 impl Staffed {
     /// The tasks and members of `store`, `build` naming the closed ones.
-    fn of(store: &Store, build: &Build) -> Result<Staffed, LedgerError> {
-        let tasks = store.tasks()?.tasks;
-        let directory = Directory::of(&tasks, &Roster::of(store)?);
+    fn of(store: &ReadStore, build: &Build) -> Result<Staffed, Refusal> {
+        let tasks = store.tasks()?;
+        let directory = Directory::of(tasks.iter(), &Roster::of(store)?);
         Ok(Staffed {
             tasks,
             directory,
@@ -268,9 +250,52 @@ impl Staffed {
     }
 }
 
+/// An office with what a write there needs: the store that writes, and the credential patterns a text is checked for.
+pub struct Pen<'o> {
+    /// The office, over the same store.
+    pub office: Office<'o>,
+    /// The company's store.
+    pub store: &'o Store,
+    /// The build's tables.
+    pub config: &'o Config,
+}
+
+impl<'o> Pen<'o> {
+    /// The pen of `company`'s caller over `store`.
+    fn of(company: &'o crate::Company<'_>, store: &'o Store) -> Result<Pen<'o>, Refusal> {
+        Ok(Pen {
+            office: Office::of(company, store.reading())?,
+            store,
+            config: company.config()?,
+        })
+    }
+}
+
+impl<'o> Deref for Pen<'o> {
+    type Target = Office<'o>;
+
+    fn deref(&self) -> &Office<'o> {
+        &self.office
+    }
+}
+
+impl<'o> Office<'o> {
+    /// The office of `company`'s caller over `store`.
+    fn of(company: &'o crate::Company<'_>, store: &'o ReadStore) -> Result<Office<'o>, Refusal> {
+        Ok(Office {
+            store,
+            session: company.session()?,
+            home: company.home()?,
+            build: company.build(),
+            decisions_md: company.build().decisions_md(),
+            now: At::from(company.now()),
+        })
+    }
+}
+
 impl Office<'_> {
     /// The caller's name on the staff, or its session when it is no member.
-    pub fn caller(&self) -> Result<String, LedgerError> {
+    pub fn caller(&self) -> Result<String, Refusal> {
         let directory = Directory::load(self.store)?;
         Ok(directory
             .member(self.session)
@@ -279,7 +304,7 @@ impl Office<'_> {
     }
 
     /// The caller as recall sorts decisions for them: by the open tasks they are on, today.
-    fn asker(&self, staffed: &Staffed) -> Result<Asker<'_, Store>, LedgerError> {
+    fn asker(&self, staffed: &Staffed) -> Result<Asker<'_, ReadStore>, Refusal> {
         let me = staffed.directory.member(self.session);
         let mine = staffed
             .tasks
@@ -290,10 +315,10 @@ impl Office<'_> {
     }
 
     /// Refused when `what` stays with the members of `task`, and the caller is none.
-    fn shown(&self, what: &str, task: &str) -> Result<(), LedgerError> {
-        match Staffed::of(self.store, self.build)?.shows(task, self.session) {
+    fn shown(&self, what: &str, task: &TaskId) -> Result<(), Refusal> {
+        match Staffed::of(self.store, self.build)?.shows(task.as_str(), self.session) {
             true => Ok(()),
-            false => Err(Refusal::new(format!("{what} stays with the members of {task}")).into()),
+            false => Err(Refusal::new(format!("{what} stays with the members of {task}"))),
         }
     }
 
@@ -303,7 +328,7 @@ impl Office<'_> {
     }
 
     /// Refuses a caller that manages no open task and is no standing manager: `what` belongs to the manager.
-    fn managers(&self, what: &str) -> Result<(), LedgerError> {
+    fn managers(&self, what: &str) -> Result<(), Refusal> {
         let directory = Directory::load(self.store)?;
         let manages = directory.member(self.session).is_some_and(|me| {
             directory
@@ -313,21 +338,24 @@ impl Office<'_> {
         });
         match manages {
             true => Ok(()),
-            false => Err(Refusal::new(format!("{what} to the manager")).into()),
+            false => Err(Refusal::new(format!("{what} to the {}", called(MANAGER)))),
         }
     }
 
     /// The units recall searches, in the order ties keep: `docs/decisions.md`, each task's files, each task's
     /// meetings, the company's own texts, then with `mail` the messages, the store's own and then each of `mail` it does
     /// not hold, and each task's review threads. A task whose texts stay with its members gives none to any other caller.
-    fn units(&self, staffed: &Staffed, mail: Option<&[Received]>) -> Result<Vec<Unit>, LedgerError> {
-        let shown = |id: &String| id.starts_with("T-") && staffed.shows(id, self.session);
-        let tasks: Vec<String> = self.store.folders()?.into_iter().filter(shown).collect();
+    fn units(&self, staffed: &Staffed, mail: Option<&[Received]>) -> Result<Vec<Unit>, Refusal> {
+        let folders = self.store.folders()?.into_iter();
+        let tasks: Vec<TaskId> = folders
+            .filter_map(|folder| folder.parse().ok())
+            .filter(|id: &TaskId| staffed.shows(id.as_str(), self.session))
+            .collect();
         let mut titles = BTreeMap::new();
         for task in &tasks {
             titles.insert(
                 task.clone(),
-                Unit::title(task, &self.store.text(task, TaskFile::Status)?),
+                Unit::title(task.as_str(), &self.store.text(task.as_str(), TaskFile::Status)?),
             );
         }
         let mut units = match self.decisions_md.is_file() {
@@ -342,7 +370,12 @@ impl Office<'_> {
             .flat_map(|names| tasks.iter().map(move |task| (names, task)))
         {
             for &file in names {
-                units.extend(Unit::of_file(task, &titles[task], file, &self.store.text(task, file)?));
+                units.extend(Unit::of_file(
+                    task,
+                    &titles[task],
+                    file,
+                    &self.store.text(task.as_str(), file)?,
+                ));
             }
         }
         units.extend(Guide::all(self.build)?.iter().flat_map(Unit::of_guide));
@@ -360,7 +393,7 @@ impl Office<'_> {
                     .filter(|unit| !held.contains(&unit.file)),
             );
             for task in &tasks {
-                let folder = self.store.root().join(task).join("threads");
+                let folder = self.store.root().join(task.as_str()).join("threads");
                 let entries = fs::read_dir(&folder)
                     .if_there()
                     .map_err(|e| Refusal::new(format!("{}: {e}", folder.display())))?;
@@ -380,21 +413,13 @@ impl Office<'_> {
         }
         Ok(units)
     }
-
-    /// The merge table over the files `github` lists.
-    fn judge<'g>(&'g self, github: &'g (dyn GitHub + Sync)) -> Judge<'g, dyn GitHub + Sync + 'g> {
-        Judge {
-            table: &self.config.approvals.merge,
-            github,
-        }
-    }
 }
 
 impl RecallArgs {
     /// The member's live note nearest to these terms. Then the `limit` best records, four of five with the owner's words
     /// on them, and the nearest places in the company's own texts; with `all`, the caller's mail too, every message to or
     /// from it that `daemon` holds. Then the other notes near them, and whom to ask where none of it answers.
-    pub fn run(self, office: &Office<'_>, daemon: &dyn Daemon) -> Result<String, LedgerError> {
+    pub fn run(self, office: &Office<'_>, daemon: &dyn Daemon) -> Result<String, Refusal> {
         let known = Known::of(office.store, office.session, office.home)?;
         if self.topics {
             return Ok(known.topics());
@@ -403,7 +428,7 @@ impl RecallArgs {
         let every = InboxAsk { all: true, after: None };
         let mail = self
             .all
-            .then(|| daemon::ask::<InboxRoute>(daemon, &every, ANSWER))
+            .then(|| ask::<InboxRoute>(daemon, &every, ANSWER))
             .transpose()?;
         let staffed = Staffed::of(office.store, office.build)?;
         let units = office.units(&staffed, mail.as_deref())?;
@@ -436,9 +461,10 @@ impl NeedsArgs {
     pub fn run(
         self,
         office: &Office<'_>,
+        table: &MergeTable,
         github: &(dyn GitHub + Sync),
         daemon: &dyn Daemon,
-    ) -> Result<String, LedgerError> {
+    ) -> Result<String, Refusal> {
         let reads = Reads {
             store: office.store,
             github,
@@ -446,7 +472,7 @@ impl NeedsArgs {
         };
         let staffed = Staffed::of(office.store, office.build)?;
         let needs = Needs::of(&reads, office.now, |pr, said| {
-            Ok(office.judge(github).ruling(pr, said)? != Ruling::Company)
+            Ok(Judge { table, github }.ruling(pr, said)? != Ruling::Company)
         })?
         .shown(|task| staffed.shows(task, office.session));
         let waits = ask::<ListRoute>(daemon, &(), ANSWER)
@@ -458,7 +484,11 @@ impl NeedsArgs {
                     waits,
                     board: needs.board(),
                 };
-                format!("{}\n", StoreJson { ascii: false }.write(&pane)?)
+                let written = StoreJson { ascii: false }.write(&pane);
+                format!(
+                    "{}\n",
+                    written.map_err(|error| Refusal::new(format!("the open items are no JSON: {error}")))?
+                )
             }
             false => format!("{}{}", Listed(waits.as_deref()), needs.text()),
         })
@@ -467,10 +497,10 @@ impl NeedsArgs {
 
 impl RemindCommand {
     /// Adds, postpones or closes a reminder under the store lock, the caller checked as the manager first.
-    pub fn run(self, office: &Office<'_>) -> Result<String, LedgerError> {
+    pub fn run(self, office: &Pen<'_>) -> Result<String, Refusal> {
         office.store.write(|write| {
             office.managers(&format!("reminders for {OWNER} belong"))?;
-            let open = write.read_log(reminders::LOG.folder)?.parse::<Reminders>()?;
+            let open = Reminders::of(write)?;
             let (said, line, kind) = match self {
                 RemindCommand::Add(add) => {
                     let (r, line) = open.add(add.due, &add.text, add.link.as_deref(), office.now)?;
@@ -489,7 +519,7 @@ impl RemindCommand {
                     (format!("{} done\n", r.id), line, "reminder done")
                 }
             };
-            write.add_lines(reminders::LOG.folder, &[line], kind)?;
+            write.add_rows(&[line], kind)?;
             Ok(said)
         })
     }

@@ -86,7 +86,7 @@ fn a_brief_with_no_rows_given_reads_the_members_rows_from_the_plan() -> Outcome 
         )
     };
     assert_eq!(
-        co.brief(&desk.task, "local_peer", None)?,
+        co.brief(desk.id(), "local_peer", None)?,
         brief("Your part comes in the plan.\n")
     );
     fs::write(desk.path("plan.md"), OWNED)?;
@@ -94,9 +94,9 @@ fn a_brief_with_no_rows_given_reads_the_members_rows_from_the_plan() -> Outcome 
         "Your rows of {}:\n| A. `next_owners` | dry-developer | `build/co/task.py` |\n",
         folder.join("plan.md").display()
     );
-    assert_eq!(co.brief(&desk.task, "local_developer", None)?, brief(&rows));
+    assert_eq!(co.brief(desk.id(), "local_developer", None)?, brief(&rows));
     assert_eq!(
-        co.brief(&desk.task, "local_peer", None)?,
+        co.brief(desk.id(), "local_peer", None)?,
         brief("Your part comes in the plan.\n")
     );
     Ok(())

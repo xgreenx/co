@@ -33,6 +33,8 @@ async function away(page: Page, open: () => Promise<void>) {
   await page.clock.install({ time: new Date('2026-05-04T10:00:00Z') })
   await page.addInitScript(() => localStorage.setItem('visit', JSON.stringify({ left: '2026-05-04T06:00:00.000Z' })))
   await open()
+  // A read on its way would end with the minute that the clock jumps, and wait for ever to go out again.
+  await expect(page.locator('#read')).toContainText('Read at')
   await page.clock.pauseAt(new Date('2026-05-04T10:01:00Z'))
 }
 
@@ -77,12 +79,12 @@ test('a playback tells task after task, and waits while a card is open', async (
 test('a playback ends with Stop, and with another view', async ({ company, page }) => {
   await away(page, () => company.open())
   for (const end of [
-    page.getByRole('button', { name: 'Stop', exact: true }),
-    page.getByRole('link', { name: 'Versions' }),
+    () => page.getByRole('button', { name: 'Stop', exact: true }).click(),
+    () => company.see('Versions'),
   ]) {
     await play(page)
     await expect(page.locator('.playback')).toContainText('1 of 5')
-    await end.click()
+    await end()
     await expect(page.locator('.playback')).toHaveCount(0)
     await expect(page.locator('[data-told]')).toHaveCount(0)
   }

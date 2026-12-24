@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Build, DecisionId, PrState, PullRequestRef, Refusal, Repo, TaskId};
+use co_core::{At, Build, DecisionId, PullRequestRef, Refusal, Repo, TaskId};
 use co_ledger::decisions::{Decision, Ledger};
 use co_ledger::{Day, Projects};
 use co_messages::button::{Act, Shown};
@@ -14,13 +14,12 @@ use co_messages::messages::ended::{EndedBy, EndedItem};
 use co_messages::messages::record::{Ending, RunEnding};
 use co_messages::messages::room::Room;
 use co_shown::{Line, Screens};
-use co_store::store::Store;
-use co_store::task::Task;
+use co_store::store::ReadStore;
 use serde::{Deserialize, Serialize};
 
-use crate::decisions::{Places, concerns};
+use crate::decisions::Places;
 use crate::place::{Number, Place};
-use crate::reader::Reader;
+use crate::reader::{Links as _, Reader};
 
 /// `page.history`: what was done in a task, the newest first.
 pub struct HistoryRoute;
@@ -142,7 +141,7 @@ enum Piece<'p> {
 /// The `page.history` route's handler.
 pub struct TaskHistory {
     /// The store, for the decisions.
-    pub store: Arc<Store>,
+    pub store: Arc<ReadStore>,
     /// The mailroom, for what was asked of the owner.
     pub room: Arc<Room>,
     /// The tasks and the members.
@@ -164,7 +163,7 @@ impl Serves for TaskHistory {
         let projects = Projects::of(&self.build)?;
         let (known, places) = self.staff.read(|index, _| {
             let known = index.task(&task);
-            let known = known.map(|known| (known.title.clone(), merges(known)));
+            let known = known.map(|known| (known.title.clone(), known.merges()));
             (known, Places::of(index, projects))
         })?;
         let (title, merges) = known.unzip();
@@ -179,7 +178,7 @@ impl Serves for TaskHistory {
         });
         let history = ledger.history().into_iter();
         let decided = history
-            .filter(|(decision, _)| concerns(decision, &task))
+            .filter(|(decision, _)| decision.concerns(&task))
             .map(|(decision, by)| {
                 let place = Place::new(decision.said.civil(), Number::Decision(decision.id));
                 (place, Piece::Decided { decision, by })
@@ -210,15 +209,6 @@ impl Serves for TaskHistory {
             hidden: part.hidden,
         })
     }
-}
-
-/// Each pull request that `task` links and that merged, with when its log wrote that down.
-fn merges(task: &Task) -> Vec<(PullRequestRef, At)> {
-    let settled = task.settled.values();
-    let merged = settled.filter(|settled| settled.body.state == PrState::Merged);
-    merged
-        .filter_map(|settled| Some((settled.body.url.parse().ok()?, settled.at)))
-        .collect()
 }
 
 impl Reader {

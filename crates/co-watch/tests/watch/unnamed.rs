@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use co_core::{Build, Config, MANAGER, PrLinked};
-use co_fixtures::tasks::{REPO, TaskFolder, session};
+use co_fixtures::tasks::{REPO, TaskFolder, pull, session};
 use co_messages::members::KeptStaff;
 use co_messages::messages::room::{Part, Room};
 use co_shown::Screens;
@@ -36,7 +36,7 @@ impl Page {
         fs::create_dir(&build).expect("the settings folder");
         let store = Arc::clone(folder.shared());
         let approvals = Config::load(&Build::compiled()).expect("the sample loads").approvals;
-        let staff = Arc::new(KeptStaff::of(Arc::clone(&store)));
+        let staff = Arc::new(KeptStaff::of(Arc::clone(store.reading())));
         let room = room(&folder.suite().root().join("messages"));
         let page = Page {
             list: build.join("page.toml"),
@@ -44,7 +44,7 @@ impl Page {
                 Build::at(build),
                 approvals,
                 staff,
-                store,
+                Arc::clone(store.reading()),
                 Arc::clone(&room),
             )),
             room,
@@ -73,7 +73,7 @@ impl Page {
 
     fn link(&self, url: &str) {
         let linked = PrLinked {
-            url: url.into(),
+            url: pull(url),
             author: String::new(),
         };
         self.folder

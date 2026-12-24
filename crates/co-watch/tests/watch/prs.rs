@@ -1,9 +1,14 @@
 //! `prs.read`: which PRs GitHub is asked about, in how many reads and when, and what is answered when it does not.
 
+use std::collections::BTreeSet;
+use std::sync::Arc;
+use std::time::Duration;
+
 use co_core::daemon::Serves as _;
-use co_core::{At, Clock, PrSettled, PrState, PullRequestRef};
+use co_core::{At, PrSettled, PrState, PullRequestRef};
+use co_fixtures::clock::Hands;
 use co_fixtures::github::{Answer, Batch, FakeGitHub, ScriptedGh, ci_at};
-use co_fixtures::tasks::{AT, REPO, TaskFolder, URL, session};
+use co_fixtures::tasks::{AT, REPO, TaskFolder, URL, commit_id, pull, session};
 use co_github::{Ci, RollupState, Settlement, Title};
 use co_messages::members::KeptStaff;
 use co_messages::messages::room::{Part, Room};
@@ -12,10 +17,6 @@ use co_watch::event::GitHubEvent;
 use co_watch::headchecks::{HeadChecks, PERIOD};
 use co_watch::hook::Kind;
 use co_watch::prs::{Ask, Checks, Document, Hears as _, Prs, Standing, TITLES, Titled, VERSION};
-use jiff::Timestamp;
-use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
 use tempfile::TempDir;
 
 use crate::judge::Judge;
@@ -30,22 +31,6 @@ const HIDDEN: &str = "https://github.com/acme/shop/pull/70";
 /// The head of [`URL`], and of every other PR.
 const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
 const OTHER: &str = "89abcdef0123456789abcdef0123456789abcdef";
-
-/// A clock the test moves, started at [`AT`].
-struct Hands(Mutex<Timestamp>);
-
-impl Hands {
-    fn pass(&self, time: Duration) {
-        let mut now = self.0.lock().expect("an unpoisoned clock");
-        *now += time;
-    }
-}
-
-impl Clock for Hands {
-    fn now(&self) -> Timestamp {
-        *self.0.lock().expect("an unpoisoned clock")
-    }
-}
 
 /// The failed checks of [`URL`]: one names a listed task, one holds a mark that turns text.
 const RED: [&str; 3] = ["Tests", "Follow T-0008", "Lint\u{202e}s"];
@@ -85,7 +70,7 @@ impl Board {
                 by: String::new(),
                 branch: "t010-board-prs".into(),
                 fork: false,
-                head: head.into(),
+                head: commit_id(head),
                 commit: None,
             };
             github.settled.insert(url.to_owned(), settlement);
@@ -100,15 +85,15 @@ impl Board {
         ]
         .into();
         let github = Arc::new(github);
-        let clock = Arc::new(Hands(Mutex::new(AT.parse().expect("a moment"))));
-        let staff = Arc::new(KeptStaff::of(Arc::clone(folder.shared())));
+        let clock = Arc::new(Hands::at(AT.parse().expect("a moment")));
+        let staff = Arc::new(KeptStaff::of(Arc::clone(folder.shared().reading())));
         let judge = Arc::new(Judge::sample());
         let messages = tempfile::tempdir().expect("a folder");
         let room = room(messages.path());
         Board {
             prs: Arc::new(Prs::of(
                 staff,
-                Arc::new(HeadChecks::of(Arc::clone(&github))),
+                Arc::new(HeadChecks::of(Arc::clone(&github), Arc::clone(&room))),
                 judge.clone(),
                 clock.clone(),
                 Arc::clone(&room),
@@ -137,7 +122,7 @@ impl Board {
     /// [`URL`]'s task records it as merged, which GitHub still calls open.
     fn records_the_merge(&self) {
         let merged = PrSettled {
-            url: URL.to_owned(),
+            url: pull(URL),
             state: PrState::Merged,
         };
         let settled = self
@@ -386,6 +371,23 @@ fn titles_come_only_when_asked_for_and_to_so_many_prs() {
     );
 }
 
+/// The page's titles come for any number of PRs, each only where the page may show it, and none that a stranger wrote.
+/// Breaks: give a stranger's title; or ask for all of them at once, which is refused.
+#[test]
+fn own_titles_leave_a_stranger_s_out() {
+    let board = Board::open();
+    let mut prs: Vec<PullRequestRef> = (1000..=1000 + TITLES as u64)
+        .map(|number| pr(&format!("https://github.com/ada/company/pull/{number}")))
+        .collect();
+    prs.insert(0, pr(URL));
+    prs.extend([OPEN, MERGED, CLOSED, HIDDEN].map(pr));
+    let titles = board.prs.own_titles(&prs).expect("the store reads");
+    assert_eq!(
+        titles.into_keys().collect::<BTreeSet<_>>(),
+        [URL, MERGED].map(pr).into()
+    );
+}
+
 /// An open PR is read again [`PERIOD`] after its last read, a merged one never. Break: read at every ask, or read a
 /// merged PR again.
 #[test]
@@ -512,11 +514,12 @@ fn a_failed_read_names_no_hidden_pr_to_the_page() {
     let folder = TaskFolder::open();
     let script = ScriptedGh::new(&[Answer::hung(30)]);
     let gh = script.gh().with_deadline(Duration::from_millis(300));
-    let checks = Arc::new(HeadChecks::of(Arc::new(gh)));
-    let clock = Arc::new(Hands(Mutex::new(AT.parse().expect("a moment"))));
-    let staff = Arc::new(KeptStaff::of(Arc::clone(folder.shared())));
+    let clock = Arc::new(Hands::at(AT.parse().expect("a moment")));
+    let staff = Arc::new(KeptStaff::of(Arc::clone(folder.shared().reading())));
     let messages = tempfile::tempdir().expect("a folder");
-    let prs = Prs::of(staff, checks, Arc::new(Judge::sample()), clock, room(messages.path()));
+    let room = room(messages.path());
+    let checks = Arc::new(HeadChecks::of(Arc::new(gh), Arc::clone(&room)));
+    let prs = Prs::of(staff, checks, Arc::new(Judge::sample()), clock, room);
     let board = Ask {
         prs: vec![pr(OPEN), pr(HIDDEN)],
         titles: false,

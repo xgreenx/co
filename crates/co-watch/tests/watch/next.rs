@@ -9,12 +9,14 @@ use std::time::Duration;
 use co_core::company::OWNER;
 use co_core::{
     At, Body, Clock as _, Config, Decision, MergesWithoutOwner, PrSettled, PrState, PullRequestRef, Refusal, Ruling,
-    StaffLimits, TaskId, Verdict,
+    Sha, StaffLimits, TaskId, Verdict,
 };
 use co_fixtures::github::{ALL_METHODS, Asked, Batch, FakeGitHub, ci_at};
 use co_fixtures::member_name;
-use co_fixtures::tasks::{AT, HEAD, Stopped, TaskFolder, URL, session, verdict_of};
-use co_github::{Carry, Ci, Compare, GitHub, KeptCarry, Known, MergeMethods, MergeState, MergeStatus, RollupState};
+use co_fixtures::tasks::{AT, HEAD, Stopped, TaskFolder, URL, commit_id, pull, session, verdict_of};
+use co_github::{
+    Carry, Ci, Compare, GitHub, KeptCarry, Known, MergeMethods, MergeState, MergeStatus, RollupState, Tips,
+};
 use co_messages::answer::{Answer, Asking};
 use co_messages::envelope::MessageId;
 use co_messages::messages::record::Wake;
@@ -69,7 +71,7 @@ impl Desk {
     /// The developer's self-review at `sha`, requiring the auditor and the team lead.
     fn self_review(&self, sha: &str) {
         let own = Verdict {
-            sha: Some(sha.into()),
+            sha: Some(commit_id(sha)),
             required: REQUIRED.iter().map(|group| vec![(*group).to_owned()]).collect(),
             ..verdict_of("developer", Decision::Approve)
         };
@@ -111,8 +113,8 @@ impl Desk {
     fn on_pr(&self, why: &str) -> Move {
         Move {
             task: self.task.clone(),
-            pr: URL.to_owned(),
-            why: format!("{URL}: {why}"),
+            pr: Some(pull(URL)),
+            why: vec![why.to_owned()],
         }
     }
 }
@@ -150,7 +152,10 @@ struct OneQuestion;
 
 impl Waits for OneQuestion {
     fn waiting(&self, _: &str) -> Vec<Waiting> {
-        vec![question("Q-0001", "M-0008", true, false)]
+        vec![Waiting {
+            mine: true,
+            ..question("Q-0001", "M-0008")
+        }]
     }
 }
 
@@ -166,29 +171,31 @@ struct MainMerged;
 impl Carries for MainMerged {
     type Error = Infallible;
 
-    fn heads(&mut self, _url: &str, sha: &str) -> Result<Vec<String>, Infallible> {
-        Ok(if sha == MERGED {
-            vec![HEAD.to_owned()]
+    fn heads(&mut self, _url: &PullRequestRef, sha: &Sha) -> Result<Vec<Sha>, Infallible> {
+        Ok(if sha.as_str() == MERGED {
+            vec![commit_id(HEAD)]
         } else {
             Vec::new()
         })
     }
 
-    fn kept(&mut self, _url: &str, sha: &str, _verdict: &Verdict) -> Result<bool, Infallible> {
-        Ok(sha == MERGED)
+    fn kept(&mut self, _url: &PullRequestRef, sha: &Sha, _verdict: &Verdict) -> Result<bool, Infallible> {
+        Ok(sha.as_str() == MERGED)
     }
 
-    fn on_base(&mut self, _url: &str, _verdict: &Verdict) -> Result<bool, Infallible> {
+    fn on_base(&mut self, _url: &PullRequestRef, _verdict: &Verdict) -> Result<bool, Infallible> {
         Ok(true)
     }
 
-    fn reads_on(&mut self, _url: &str, _before: &Verdict, _after: &Verdict) -> Result<bool, Infallible> {
+    fn reads_on(&mut self, _url: &PullRequestRef, _before: &Verdict, _after: &Verdict) -> Result<bool, Infallible> {
         Ok(true)
     }
 
     fn hold(&mut self, _held: bool) {}
 
-    fn expect(&mut self, _: &[&str]) {}
+    fn expect(&mut self, _: &[&PullRequestRef]) {}
+
+    fn told(&mut self, _: &PullRequestRef, _: &Tips, _: Duration) {}
 }
 
 /// An ask, or an unread message, from dev-4, `id`.
@@ -219,8 +226,8 @@ fn task(id: &str) -> TaskId {
     id.parse().expect("a task id")
 }
 
-/// Question `id`, carried by the ask `ask`: the member's to answer, or its own.
-fn question(id: &str, ask: &str, mine: bool, late: bool) -> Waiting {
+/// Question `id` in time, carried by the ask `ask`: the member's to answer.
+fn question(id: &str, ask: &str) -> Waiting {
     Waiting {
         id: id.parse().expect("a question"),
         about: "T-0071/Menu".parse().expect("a row"),
@@ -228,8 +235,8 @@ fn question(id: &str, ask: &str, mine: bool, late: bool) -> Waiting {
         to: "team-lead".to_owned(),
         since: "2026-12-18T10:00:00+00:00".parse().expect("a moment"),
         ask: ask.parse().expect("an id"),
-        mine,
-        late,
+        mine: false,
+        late: false,
     }
 }
 
@@ -244,19 +251,18 @@ fn hold(pr: &str) -> HeldPr {
 }
 
 fn every() -> Next {
-    let pr = "https://github.com/o/r/pull/5";
     Next {
         questions: Vec::new(),
         moves: vec![
             Move {
                 task: "T-0071".to_owned(),
-                pr: pr.to_owned(),
-                why: format!("{pr}: review it; {pr}: merge it; plain"),
+                pr: Some(pull("https://github.com/o/r/pull/5")),
+                why: vec!["review it".to_owned(), "merge it; plain".to_owned()],
             },
             Move {
                 task: "T-0001".to_owned(),
-                pr: String::new(),
-                why: ": answer the question; other".to_owned(),
+                pr: None,
+                why: vec!["answer the question".to_owned(), "other".to_owned()],
             },
         ],
         asks: vec![item("M-0001", true), item("M-0002", true)],
@@ -265,16 +271,16 @@ fn every() -> Next {
             task: "T-0071".to_owned(),
             hold: hold("https://github.com/o/r/pull/6"),
         }],
-        red: vec!["https://github.com/o/r/pull/9".to_owned()],
+        red: vec![pull("https://github.com/o/r/pull/9")],
         unread: vec![
             Unread {
                 task: "T-0071".to_owned(),
-                pr: "https://github.com/o/r/pull/7".to_owned(),
+                pr: pull("https://github.com/o/r/pull/7"),
                 unknown: Unknown::Merge,
             },
             Unread {
                 task: "T-0071".to_owned(),
-                pr: "https://github.com/o/r/pull/8".to_owned(),
+                pr: pull("https://github.com/o/r/pull/8"),
                 unknown: Unknown::Ci,
             },
         ],
@@ -297,8 +303,8 @@ fn taken(id: &str, by: &str) -> TakenBy {
     }
 }
 
-/// Moves print as nextmoves.py's `Next.text` printed them. Break: dropping the PR prefix strip prints `review it` as
-/// `https://github.com/o/r/pull/5: review it`.
+/// Each move prints on one line, its PR once before its reasons. Break: print the reasons as the wire holds them, and
+/// the PR's link stands before each.
 #[test]
 fn the_report_prints_a_line_each() {
     assert_eq!(
@@ -321,6 +327,20 @@ fn the_report_prints_a_line_each() {
     );
 }
 
+/// A move goes over the wire as one text of its reasons, the PR's link before each, and with an empty link where it is
+/// on the task itself: a client and a daemon of two versions read each other.
+///
+/// Break: split a PR's reasons at every `; `, or a task's at all, and the reasons read back are others.
+#[test]
+fn a_move_reads_and_writes_the_wire_as_one_text() {
+    let line = r#"[{"task":"T-0071","pr":"https://github.com/o/r/pull/5","why":"https://github.com/o/r/pull/5: review it; https://github.com/o/r/pull/5: merge it; plain"},{"task":"T-0001","pr":"","why":"answer the question; other"}]"#;
+    let moves: Vec<Move> = serde_json::from_str(line).expect("the moves read");
+    let [on_pr, on_task] = every().moves.try_into().expect("two moves");
+    let whole = vec!["answer the question; other".to_owned()];
+    assert_eq!(moves, [on_pr, Move { why: whole, ..on_task }]);
+    assert_eq!(serde_json::to_string(&moves).expect("the moves write"), line);
+}
+
 /// Break: print a question that waits too long under the moves; or print the ask that carries one as a second line.
 #[test]
 fn a_late_question_stands_on_top_and_the_ask_that_carries_one_stands_there_once() {
@@ -333,8 +353,14 @@ fn a_late_question_stands_on_top_and_the_ask_that_carries_one_stands_there_once(
         ..every()
     };
     let next = next.asked(vec![
-        question("Q-0001", "M-0001", true, false),
-        question("Q-0002", "M-0009", false, true),
+        Waiting {
+            mine: true,
+            ..question("Q-0001", "M-0001")
+        },
+        Waiting {
+            late: true,
+            ..question("Q-0002", "M-0009")
+        },
     ]);
     assert_eq!(
         next.to_string(),
@@ -400,7 +426,7 @@ fn red_at_the_head_shows_and_a_billing_refusal_does_not() {
     let desk = Desk::open();
     let red = github(ci(HEAD, RollupState::Failure, &["Tests"]));
     let next = desk.next("developer", Some(&red), &mut NoCarry).expect("the moves");
-    assert_eq!(next.red, [URL]);
+    assert_eq!(next.red, [pull(URL)]);
     let passed = github(ci(HEAD, RollupState::Success, &[]));
     let next = desk.next("developer", Some(&passed), &mut NoCarry).expect("the moves");
     assert_eq!((next.red, next.unread), (Vec::new(), Vec::new()));
@@ -409,7 +435,7 @@ fn red_at_the_head_shows_and_a_billing_refusal_does_not() {
         ..ci(HEAD, RollupState::Failure, &["Tests"])
     });
     let next = desk.next("developer", Some(&refused), &mut NoCarry).expect("the moves");
-    assert_eq!(next.red, Vec::<String>::new());
+    assert_eq!(next.red, []);
 }
 
 /// A PR whose CI or merge state GitHub did not tell prints as unread, never as passed or as nobody's move. Break: fold
@@ -424,7 +450,7 @@ fn a_pr_github_did_not_tell_is_unread() {
     let next = desk.next("developer", Some(&failing), &mut NoCarry).expect("the moves");
     let unread = Unread {
         task: desk.task.clone(),
-        pr: URL.to_owned(),
+        pr: pull(URL),
         unknown: Unknown::Ci,
     };
     assert_eq!((next.red, next.unread), (Vec::new(), vec![unread.clone()]));
@@ -444,8 +470,8 @@ fn a_pr_github_did_not_tell_is_unread() {
     };
     let next = desk.next("developer", Some(&untold), &mut NoCarry).expect("the moves");
     let unread = Unread {
-        task: desk.task.clone(),
-        pr: URL.to_owned(),
+        task: desk.task,
+        pr: pull(URL),
         unknown: Unknown::Merge,
     };
     assert_eq!((next.moves, next.unread), (Vec::new(), vec![unread]));
@@ -473,7 +499,7 @@ fn a_pr_at_merge_is_the_managers_by_its_files_and_unread_without_them() {
     let unlisted = next(None, "manager");
     let unread = Unread {
         task: desk.task.clone(),
-        pr: URL.to_owned(),
+        pr: pull(URL),
         unknown: Unknown::Files,
     };
     assert_eq!((unlisted.moves, unlisted.unread), (Vec::new(), vec![unread]));
@@ -508,7 +534,7 @@ fn a_pr_whose_carry_github_did_not_tell_is_unread() {
     let mut carry = Carry::new(&github, Known::new(cache.path()), Carry::monotonic());
     let unread = Unread {
         task: desk.task.clone(),
-        pr: URL.to_owned(),
+        pr: pull(URL),
         unknown: Unknown::Carry,
     };
     let next = desk.next("developer", Some(&github), &mut carry).expect("the moves");
@@ -606,7 +632,7 @@ fn a_second_ask_makes_no_compare() {
     };
     let carry = Arc::new(KeptCarry::new(github.clone(), known, Carry::monotonic()));
     let mut nexts = Nexts {
-        store: desk.folder.shared().clone(),
+        store: Arc::clone(desk.folder.shared().reading()),
         merge: desk.config.approvals.merge.clone(),
         github: github.clone(),
         carry: carry.clone(),
@@ -621,7 +647,7 @@ fn a_second_ask_makes_no_compare() {
         },
     };
     let queues = Queues {
-        store: desk.folder.shared().clone(),
+        store: Arc::clone(desk.folder.shared().reading()),
         carry,
         limits: StaffLimits::default(),
     };
@@ -666,7 +692,7 @@ fn a_prs_files_are_read_once_for_a_head_and_an_hour() {
             github: &github,
         };
         let now = Stopped.now() + Duration::from_secs(60 * minute);
-        let ruling = kept.ruling(&judge, (&pr, Some(head)), &Said::default(), now);
+        let ruling = kept.ruling(&judge, (&pr, Some(&commit_id(head))), &Said::default(), now);
         ruling.ok().map(|ruling| ruling == Ruling::Company)
     };
     let (ours, owners) = (Some("src/lib.rs"), Some("build/routing.toml"));
@@ -702,7 +728,7 @@ fn a_merged_pr_drops() {
     let next = desk.next("manager", Some(&merged), &mut NoCarry).expect("the moves");
     assert_eq!(next.moves, []);
     let settled = PrSettled {
-        url: URL.to_owned(),
+        url: pull(URL),
         state: PrState::Merged,
     };
     desk.write("developer", settled);

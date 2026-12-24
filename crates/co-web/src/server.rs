@@ -10,13 +10,14 @@ use std::time::{Duration, Instant};
 use co_core::Way;
 use co_core::daemon::{Daemon, Route as _};
 use co_messages::files::{Files, LARGEST, MOST, Stored};
+use co_messages::unaccepted::Unaccepted;
 use co_messages::word::LONGEST;
 use co_page::follow::FollowRoute;
 use co_shown::Site;
 use co_watch::request::{Bodies, Connection, RequestError, RequestHead};
 use co_watch::slots::Slots;
 
-use crate::answer::{Answer, file_head};
+use crate::answer::{Answer, Answers as _};
 use crate::door::{Door, PAGE, STEPS};
 use crate::files::File as PageFile;
 use crate::question::{NoAnswer, Question, Shared};
@@ -89,8 +90,8 @@ impl<D: Daemon + Sync> Server<D> {
         }
     }
 
-    /// Serves `listener`, to which the proxy brings what comes by `way`, until accepting fails: each connection on its own
-    /// thread, at most [`CONNECTIONS`] at once.
+    /// Serves `listener`, to which the proxy brings what comes by `way`, until the listener fails: each connection on its
+    /// own thread, at most [`CONNECTIONS`] at once.
     pub fn serve(&self, way: Way, listener: &UnixListener) -> io::Error {
         let doorway = &Doorway {
             server: self,
@@ -108,8 +109,12 @@ impl<D: Daemon + Sync> Server<D> {
                             drop(slot);
                         });
                     }
-                    Err(e) if e.kind() == io::ErrorKind::ConnectionAborted => drop(slot),
-                    Err(e) => break e,
+                    Err(error) => {
+                        drop(slot);
+                        if let Err(error) = Unaccepted::outlast(error) {
+                            break error;
+                        }
+                    }
                 }
             }
         })
@@ -127,7 +132,7 @@ impl<D: Daemon + Sync> Doorway<'_, D> {
         let sent = match answer {
             Takes::Answer(answer) => connection.answer(&answer.bytes(), Instant::now() + ANSWER_DEADLINE),
             Takes::File(stored, mut file) => {
-                connection.answer_from(&file_head(&stored), &mut file, Instant::now() + FILE_DEADLINE)
+                connection.answer_from(&stored.head(), &mut file, Instant::now() + FILE_DEADLINE)
             }
         };
         if let Err(error) = sent {

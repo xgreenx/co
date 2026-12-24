@@ -12,18 +12,20 @@ use co_core::company::APP_LOGIN;
 use co_core::daemon::{Request, Route as _};
 use co_core::{Assigned, PrLinked};
 use co_fixtures::github::Repo;
-use co_fixtures::tasks::{REPO, TaskFolder, URL, session};
+use co_fixtures::tasks::{REPO, TaskFolder, URL, pull, session};
 use co_fixtures::{Program, account, name};
 use co_messages::envelope::{Kind, Outgoing, SendRoute, SentTo};
 use co_messages::messages::record::MergeLine;
 use co_messages::queue::Item;
 use co_review::merge::MergeRequest;
+use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER};
 use co_store::store::StoreError;
 use co_store::task::{Task, Tasks};
 use serde::Serialize;
 use tempfile::TempDir;
 
+use crate::ran::{Ran, short_home};
 use crate::stand_in::{Answer, StandIn};
 
 /// A PR no task links yet.
@@ -58,13 +60,6 @@ struct Author<'a> {
     login: &'a str,
 }
 
-/// What one `co` run ended in.
-struct Ran {
-    code: Option<i32>,
-    out: String,
-    err: String,
-}
-
 /// co-fixtures' staffed task, a home short enough for the daemon's socket under it, a folder for stand-in tools, and
 /// the messages its daemon took.
 struct Case {
@@ -80,10 +75,7 @@ impl Case {
     fn new() -> Case {
         let folder = TaskFolder::open();
         let task = folder.staffed().id;
-        let home = tempfile::Builder::new()
-            .prefix("co")
-            .tempdir_in("/tmp")
-            .expect("a short home");
+        let home = short_home();
         let case = Case {
             folder,
             home,
@@ -153,22 +145,17 @@ impl Case {
         let path = std::env::var_os("PATH").unwrap_or_default();
         let mut paths = vec![self.tools.path().to_path_buf()];
         paths.extend(std::env::split_paths(&path));
-        let done = Command::new(env!("CARGO_BIN_EXE_co"))
-            .args(args)
-            .current_dir(cwd)
-            .env_clear()
-            .env("PATH", std::env::join_paths(paths).expect("a PATH"))
-            .env("HOME", self.home.path())
-            .env("CO_STORE", self.folder.root())
-            .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{key}"))
-            .env("CLAUDE_CODE_SESSION_ID", format!("claude-{key}"))
-            .output()
-            .expect("co runs");
-        Ran {
-            code: done.status.code(),
-            out: String::from_utf8_lossy(&done.stdout).into_owned(),
-            err: String::from_utf8_lossy(&done.stderr).into_owned(),
-        }
+        Ran::of(
+            Command::new(env!("CARGO_BIN_EXE_co"))
+                .args(args)
+                .current_dir(cwd)
+                .env_clear()
+                .env("PATH", std::env::join_paths(paths).expect("a PATH"))
+                .env("HOME", self.home.path())
+                .env("CO_STORE", self.folder.root())
+                .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{key}"))
+                .env("CLAUDE_CODE_SESSION_ID", format!("claude-{key}")),
+        )
     }
 
     /// The staffed task as the store holds it now.
@@ -179,7 +166,7 @@ impl Case {
     /// `url` linked to the staffed task by its author.
     fn linked(&self, url: &str) {
         let linked = PrLinked {
-            url: url.into(),
+            url: pull(url),
             author: String::new(),
         };
         self.folder
@@ -283,7 +270,10 @@ fn a_link_from_the_prs_branch_reads_the_pr_and_the_checkout_and_links_it() {
     case.gh(&head, &"b".repeat(40));
     let ran = case.co("developer", &["pr", "link", &case.task, NEW], &checkout.path());
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
-    assert_eq!(case.task().prs.get(NEW).map(String::as_str), Some("local_developer"));
+    assert_eq!(
+        case.task().prs.get(&pull(NEW)).map(String::as_str),
+        Some("local_developer")
+    );
     assert!(
         case.sent.lock().expect("the messages").is_empty(),
         "a first link replaces nobody"
@@ -402,7 +392,10 @@ fn a_pr_taken_from_a_member_is_told_to_both() {
     );
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
     assert!(ran.out.starts_with(&told), "{}", ran.out);
-    assert_eq!(case.task().prs.get(NEW).map(String::as_str), Some("local_architect"));
+    assert_eq!(
+        case.task().prs.get(&pull(NEW)).map(String::as_str),
+        Some("local_architect")
+    );
     let sent = case.sent.lock().expect("the messages");
     let sent: Vec<(&str, Kind, &str)> = sent
         .iter()
@@ -431,7 +424,7 @@ fn a_link_takes_the_checkout_a_harness_member_names() {
         elsewhere.path(),
     );
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
-    assert!(case.task().prs.contains_key(NEW));
+    assert!(case.task().prs.contains_key(&pull(NEW)));
 }
 
 /// Each prints every tag the PR carries after its write, in order. Break: print the importance named rather than the
@@ -449,7 +442,7 @@ fn a_tag_and_its_taking_back_print_the_tags_the_pr_carries_after() {
         assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{tag:?}");
         assert_eq!(ran.out, format!("{URL} tagged: {carried}\n"), "{tag:?}");
     }
-    assert_eq!(case.task().tags.get(URL).map(Vec::len).unwrap_or_default(), 0);
+    assert_eq!(case.task().tags.get(&pull(URL)).map(Vec::len).unwrap_or_default(), 0);
 }
 
 /// `diff` runs through the same `pr` arm: the PR's change read from its clone. Break: print nothing for `diff`.
@@ -468,8 +461,8 @@ fn a_diff_prints_the_prs_change_from_its_clone() {
     assert!(ran.out.contains("-one\n+two\n"), "{}", ran.out);
 }
 
-/// `check` is another name of `state`: the same answer from the same calls. Break: drop the alias, and it asks GitHub
-/// nothing.
+/// `check` is another name of `state`: the same answer from the same calls, in any order: two go out at once. Break: drop
+/// the alias, and it asks GitHub nothing.
 #[test]
 fn a_check_answers_as_state_does() {
     let case = Case::new();
@@ -482,7 +475,10 @@ fn a_check_answers_as_state_does() {
     let calls = case.gh_calls();
     assert!(!calls.is_empty(), "{state:?}");
     assert_eq!(asked("check"), state);
-    assert_eq!(case.gh_calls(), [calls.clone(), calls].concat());
+    let (mut twice, mut all) = ([calls.clone(), calls].concat(), case.gh_calls());
+    twice.sort_unstable();
+    all.sort_unstable();
+    assert_eq!(all, twice);
 }
 
 /// The stand-in `gh` writes each call it gets, and a refused merge makes none.

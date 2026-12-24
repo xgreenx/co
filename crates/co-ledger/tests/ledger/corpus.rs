@@ -9,11 +9,14 @@ use std::error::Error;
 use std::fs;
 use std::path::PathBuf;
 
-use co_core::{Approvals, At, Build, Config, DecisionId, ReminderId, json_lines};
+use co_core::{Approvals, At, DecisionId, ReminderId, json_lines};
 use co_ledger::decisions::{Draft, Ledger, Reach, Said, Sorting};
 use co_ledger::{Day, Reminders, Signature};
+use co_store::log::LogRow as _;
 use co_store::store::Store;
 use serde::Deserialize;
+
+use crate::decisions::approvals;
 
 /// The store `CO_TASKS` names.
 fn tasks() -> PathBuf {
@@ -86,12 +89,6 @@ impl Replay {
     }
 }
 
-fn approvals() -> Approvals {
-    Config::load(&Build::compiled())
-        .expect("this checkout's build files load")
-        .approvals
-}
-
 /// A decisions log line by its kind: an added decision, which [`Ledger`] reads whole, or what a later line says of one.
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -124,15 +121,21 @@ fn decision(before: &str, line: &str, approvals: &Approvals, store: &Store) -> R
     let ledger = before.parse::<Ledger>()?;
     match serde_json::from_str(line)? {
         Written::Added {} => {}
-        Written::Corrected { at, id, said } => return Ok(ledger.correct(id, said, at)?.1),
+        Written::Corrected { at, id, said } => return Ok(ledger.correct(id, said, at)?.1.line()?),
         Written::Sorted {
             id,
             reach,
             settles,
             by,
             at,
-        } => return Ok(ledger.sort(id, Sorting { reach, settles }, Signature { by: &by, at }, approvals)?),
-        Written::Ended { id, why, by, at } => return Ok(ledger.end(id, &why, Signature { by: &by, at }, approvals)?),
+        } => {
+            return Ok(ledger
+                .sort(id, Sorting { reach, settles }, Signature { by: &by, at }, approvals)?
+                .line()?);
+        }
+        Written::Ended { id, why, by, at } => {
+            return Ok(ledger.end(id, &why, Signature { by: &by, at }, approvals)?.line()?);
+        }
     }
     let read: Ledger = line.parse()?;
     let decision = (*read.newest().first().ok_or("the line records no decision")?).clone();
@@ -151,7 +154,7 @@ fn decision(before: &str, line: &str, approvals: &Approvals, store: &Store) -> R
         keeps: None,
     };
     let (_, written) = ledger.add(draft.checked(approvals, store)?, decision.at)?;
-    Ok(written)
+    Ok(written.line()?)
 }
 
 /// A reminders log line by its kind.
@@ -184,7 +187,7 @@ fn reminder(before: &str, line: &str) -> Result<String, Box<dyn Error>> {
         Change::Moved { at, id, due } => reminders.postpone(id, due, at)?,
         Change::Done { at, id } => reminders.close(id, at)?,
     };
-    Ok(written)
+    Ok(written.line()?)
 }
 
 /// An `added` line written before reminders kept a link apart, which `co remind` now writes with an empty one.

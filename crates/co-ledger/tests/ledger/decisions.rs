@@ -17,6 +17,7 @@ use co_ledger::decisions::{
     SourceError, Unit, WORDS_DECIDE,
 };
 use co_ledger::{LogError, Projects, Signature};
+use co_store::log::LogRow as _;
 use co_store::store::{CURRENT, Store, StoreError};
 use co_store::task::{Task, TaskFile, Tasks};
 use jiff::civil::date;
@@ -33,7 +34,7 @@ const TASK_FILES: [TaskFile; 4] = [
 ];
 
 /// This checkout's approvals, whose credential patterns `co decision add` refuses.
-fn approvals() -> Approvals {
+pub(crate) fn approvals() -> Approvals {
     Config::load(&Build::compiled())
         .expect("this checkout's build files load")
         .approvals
@@ -158,7 +159,7 @@ impl Disk {
             .create(true)
             .append(true)
             .open(folder.join(CURRENT))?;
-        writeln!(log, "{line}")?;
+        writeln!(log, "{}", line.line()?)?;
         Ok(decision)
     }
 }
@@ -220,7 +221,7 @@ impl Records {
         let (decision, line) = self
             .ledger()?
             .add(checked, "2026-12-17T10:00:00+00:00".parse::<At>()?)?;
-        self.log.push_str(&format!("{line}\n"));
+        self.log.push_str(&format!("{}\n", line.line()?));
         Ok(decision)
     }
 
@@ -229,7 +230,7 @@ impl Records {
         let (decision, line) = self
             .ledger()?
             .correct(id, said.parse()?, "2026-12-19T00:30:00+00:00".parse::<At>()?)?;
-        self.log.push_str(&format!("{line}\n"));
+        self.log.push_str(&format!("{}\n", line.line()?));
         Ok(decision)
     }
 
@@ -252,7 +253,7 @@ impl Records {
                         .filter_map(|&file| {
                             files
                                 .get(file.name())
-                                .map(|text| Unit::of_file(task, &title, file, text))
+                                .map(|text| Unit::of_file(&task.parse().expect("a task id"), &title, file, text))
                         })
                         .flatten()
                         .collect::<Vec<_>>()
@@ -265,7 +266,7 @@ impl Records {
             for (task, files) in &self.tasks {
                 for (name, text) in files {
                     if let Some(thread) = name.strip_prefix("threads/") {
-                        units.extend(Unit::of_thread(task, thread, text));
+                        units.extend(Unit::of_thread(&task.parse().expect("a task id"), thread, text));
                     }
                 }
             }
@@ -745,7 +746,7 @@ fn a_rewritten_line_is_found_by_the_question_it_replaced() -> Outcome {
         },
         &records.approvals,
     )?;
-    records.log.push_str(&format!("{line}\n"));
+    records.log.push_str(&format!("{}\n", line.line()?));
 
     let printed = records.recalled(&[asked])?;
 
@@ -965,7 +966,7 @@ fn a_source_in_a_task_folder_spelt_unlike_it_is_refused() -> Outcome {
 ///
 /// Break: read the source's file without checking each part's spelling, and a case-blind disk quotes `intake.md`
 /// for `Intake.md` and `./T-0014/intake.md`, paths the gate's git tree does not hold. A folder reached through a link
-/// is no folder of that tree either, and a folder that cannot be listed holds no source.
+/// is no folder of that tree either, and a folder that cannot be listed is refused as unread.
 #[test]
 fn a_source_spelt_unlike_the_store_lists_it_is_refused() -> Outcome {
     let disk = Disk::open()?;
@@ -1005,7 +1006,8 @@ fn a_source_spelt_unlike_the_store_lists_it_is_refused() -> Outcome {
     assert_eq!(linked, unlisted("T-0014/linked/said.md"));
     // Root lists a folder whatever its mode.
     if !listed {
-        assert_eq!(unreadable, unlisted("T-0014/shut/said.md"));
+        let unreadable = unreadable.1.err().unwrap_or_default();
+        assert!(unreadable.starts_with(&shut.display().to_string()), "{unreadable}");
     }
     let added = disk.add(row("2026-11-26", ".tasks/T-0014/intake.md:1", "s", TRUSTED))?;
     assert_eq!(added.id.to_string(), "P-0001");
@@ -1409,6 +1411,23 @@ fn a_word_is_found_in_any_of_its_forms() -> Outcome {
         let printed = records.recalled(&[asked])?;
         assert!(printed.starts_with("T-0004 Rota (plan.md)"), "{asked}: {printed}");
     }
+    Ok(())
+}
+
+/// A code block under a table's row is a record of its own. Break: read it as the row's.
+#[test]
+fn a_code_block_ends_the_table_above_it() -> Outcome {
+    let mut records = Records::new();
+    let plan = "| Ladder | open |\n```sh\nclimb the ladder\n\n# up\n```\n| Rung | open |\n";
+    records.task("T-0006", "Shed", &[("plan.md", plan)]);
+    let printed = records.recalled(&["ladder"])?;
+    assert!(printed.contains("    :1 | Ladder | open |\n"), "{printed}");
+    assert!(
+        printed.contains("    :2 ```sh climb the ladder # up ```\n"),
+        "{printed}"
+    );
+    let printed = records.recalled(&["rung"])?;
+    assert!(printed.contains("    :7 | Rung | open |\n"), "{printed}");
     Ok(())
 }
 

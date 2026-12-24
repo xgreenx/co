@@ -2,13 +2,13 @@
 //! decisions in force on the open tasks, as whole lines within one hook's output.
 
 use co_core::company::OWNER;
-use co_core::{At, HookRoom, MANAGER, OneLine as _, TaskId};
+use co_core::{At, HookRoom, MANAGER, OneLine as _, Refusal, TaskId};
 use co_ledger::Day;
 use co_ledger::decisions::Ledger;
 use co_ledger::needs::Question;
 use co_messages::queue::Item;
 use co_store::raised::TaskQuestions;
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use co_store::task::{Task, Tasks};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -16,7 +16,6 @@ use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::fmt;
 
-use crate::cmd::ledger::LedgerError;
 use crate::cmd::staff::Stands;
 
 /// What a manager reads.
@@ -51,8 +50,8 @@ struct LeftOut<'c> {
 
 impl<'c> ManagerCard<'c> {
     /// The card over `store` for a manager of whom the daemon tells `stands`.
-    pub(crate) fn of(store: &Store, stands: &dyn Stands, co: &'c str) -> Result<ManagerCard<'c>, LedgerError> {
-        let every = store.tasks()?.tasks;
+    pub(crate) fn of(store: &ReadStore, stands: &dyn Stands, co: &'c str) -> Result<ManagerCard<'c>, Refusal> {
+        let every = store.tasks()?;
         let tasks: Vec<&Task> = every.iter().filter(|task| task.open()).collect();
         let mut open = match stands.items() {
             Ok(items) => items.iter().map(|item| Queued(item).to_string()).collect(),

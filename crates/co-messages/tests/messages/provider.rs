@@ -11,6 +11,7 @@ use std::time::Duration;
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use co_core::{Command, CommandRunner, Done, EachWay, Env, ProviderId, RunError, Way};
+use co_fixtures::clock::Hands;
 use co_messages::door::{
     BACK, Claim, Errand, NotASecret, PageSecret, Pass, ProviderError, Providers, Returns, Trip, Turns, Vouched,
 };
@@ -18,8 +19,6 @@ use co_shown::{Identity, Provider};
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 use tempfile::TempDir;
-
-use crate::door::Hands;
 
 const NOW: &str = "2026-12-18T12:00:00Z";
 const CLIENT: &str = "12-ab.id.example";
@@ -138,7 +137,7 @@ impl Page {
                     asked: Mutex::new(asked),
                 }),
                 turns: Turns::default(),
-                clock: Arc::new(Hands(Mutex::new(NOW.parse().expect("a moment")))),
+                clock: Arc::new(Hands::at(NOW.parse().expect("a moment"))),
             },
             secrets: folder,
         }
@@ -151,6 +150,20 @@ impl Page {
         };
         Page::of(serde_json::to_vec(&token).expect("an answer"), Vec::new())
     }
+}
+
+/// The account `number` of `provider`, as it vouches for it on the way back from `errand`.
+pub(crate) fn vouched(provider: &str, number: &'static str, errand: Errand) -> Vouched {
+    let mut page = Page::told(&Says { sub: number, ..says() });
+    let provider: ProviderId = provider.parse().expect("a provider's name");
+    let mail = page.providers.all.remove(&id()).expect("the provider");
+    page.providers.all.insert(provider.clone(), mail);
+    let secret: PageSecret = "s3-cr".parse().expect("a secret");
+    secret.keep(page.secrets.path(), &provider).expect("it is kept");
+    let mut back = back(errand);
+    back.trip.provider = provider;
+    let answer = page.providers.account(Way::Inside, SENDER, &back);
+    answer.expect("vouched for")
 }
 
 /// Break: send no challenge, or one that is the verifier itself, and whoever sees the address can use the code; or ask at
@@ -232,11 +245,8 @@ fn an_account_counts_only_in_an_answer_to_this_page_and_this_sign_in() {
             .providers
             .account(Way::Internet, SENDER, &back(errand))
             .expect("vouched for");
-        let Vouched {
-            account: of,
-            called: by,
-        } = vouched;
-        assert_eq!((&of, by.as_ref().map(|line| line.as_str())), (&account, called));
+        let by = vouched.called().map(|line| line.as_str());
+        assert_eq!((vouched.account(), by), (&account, called));
     }
     let now = says().exp - 1;
     let wrong = [

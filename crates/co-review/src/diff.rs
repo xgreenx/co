@@ -3,6 +3,8 @@
 
 use co_core::{Refusal, Tags};
 use co_github::PullRequest;
+use co_store::called::called;
+use co_store::store::ReadStore;
 
 use crate::change::{ChangeError, Checkout};
 use crate::company::{Company, CompanyError};
@@ -21,7 +23,7 @@ pub struct DiffAsk<'a> {
     pub on_behalf: Option<&'a str>,
 }
 
-impl Company<'_> {
+impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// The change of a PR from a clone, as `co pr diff` prints it: its base, head, merge base, files and the tree diff,
     /// or with `since` only the change since the head of this member's own last typed verdict in its position there
     /// (with `on_behalf`, the manager's subagent's), or the whole change under a line that says why where
@@ -34,23 +36,25 @@ impl Company<'_> {
             since,
             on_behalf,
         } = *asked;
-        let url = pr.reference.to_string();
+        let Some(base_sha) = &pr.base_sha else {
+            return Err(Refusal::new(format!("GitHub named no base commit of {}: ask again", pr.reference)).into());
+        };
         let unfetched = |why: ChangeError| match why {
             ChangeError::Missing { .. } | ChangeError::NoMergeBase { .. } => Refusal::new(format!(
                 "{why}: {}",
-                clone.fetch([pr.base_sha.as_str(), pr.head_sha.as_str()])
+                clone.fetch([base_sha.as_str(), pr.head_sha.as_str()])
             )),
-            other => Refusal::new(other.to_string()),
+            other => Refusal::of(other),
         };
-        let head = clone.resolve(&pr.head_sha).map_err(unfetched)?;
-        let tip = clone.resolve(&pr.base_sha).map_err(unfetched)?;
+        let head = clone.resolve(pr.head_sha.as_str()).map_err(unfetched)?;
+        let tip = clone.resolve(base_sha.as_str()).map_err(unfetched)?;
         let start = clone.merge_base(&tip, &head).map_err(unfetched)?;
         let mut lines = vec![
-            format!("base: {} {}", pr.base, pr.base_sha),
+            format!("base: {} {}", pr.base, base_sha),
             format!("head: {head}"),
             format!("merge base: {start}"),
         ];
-        let reviewer = match self.reviewer(&url, on_behalf) {
+        let reviewer = match self.reviewer(&pr.reference, on_behalf) {
             Ok(reviewer) => Some(reviewer),
             Err(CompanyError::Refused(_)) if !since && on_behalf.is_none() => None,
             Err(other) => return Err(other),
@@ -58,15 +62,19 @@ impl Company<'_> {
         let mut step = None;
         if since && let Some(Reviewer { task, member, role }) = &reviewer {
             let read = Since {
-                url: &url,
+                pr: &pr.reference,
                 member,
                 role,
-                head: &head,
-                base_sha: &pr.base_sha,
+                head: &pr.head_sha,
+                base_sha,
             };
             match read.measure(task, clone) {
                 Ok(base) => {
-                    lines.push(format!("since: {}, the head of your last {role} verdict", base.sha));
+                    lines.push(format!(
+                        "since: {}, the head of your last {} verdict",
+                        base.sha,
+                        called(role.as_str())
+                    ));
                     if let Some(merged) = &base.step.merged {
                         lines.push(format!(
                             "merged since: {merged} of {}; shown is only what differs from git's own merge",
@@ -98,11 +106,12 @@ impl Company<'_> {
         };
         lines.extend(["files:".to_owned(), files.trim_end_matches('\n').to_owned()]);
         if let Some(Reviewer { task, member, role }) = &reviewer {
-            let before = task.prior(&url, member, role);
+            let before = task.prior(&pr.reference, member, role);
             if !before.is_empty() {
                 lines.push(String::new());
                 lines.push(format!(
-                    "your last {role} verdict, changes, held these findings; `prior` judges each:"
+                    "your last {} verdict, changes, held these findings; `prior` judges each:",
+                    called(role.as_str())
                 ));
                 lines.extend(before.iter().enumerate().map(|(n, found)| Self::held(n + 1, found)));
             }
