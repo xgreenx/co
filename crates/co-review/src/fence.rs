@@ -2,9 +2,8 @@
 
 use std::sync::LazyLock;
 
+use co_core::pattern;
 use regex::Regex;
-
-use crate::pattern;
 
 /// A line opening or closing a Markdown fenced block, whose numbered lines are quoted text, not findings: a list
 /// item's marker when the quote is the item's first line (`   - ```yaml`, `1. ```yaml`), its fence and what follows
