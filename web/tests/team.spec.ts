@@ -60,6 +60,23 @@ test('a row that is taken while the card is open counts from then', async ({ com
   await expect(first).toContainText('3 min')
 })
 
+// Break: keep the times of the task that was shown before.
+test('a piece has no time of another task whose piece has its name', async ({ company, page }) => {
+  three(company)
+  const [, other] = company.answers['page.tasks']!.tasks
+  other!.rows = [{ id: 'Basket', label: 'Stops: a piece', owners: ['dev-1'], free_for: null, on_hold: null }]
+  await company.open('/#task/T-0001')
+  const open = page.locator('#card .team').getByRole('button', { name: 'Open Team' })
+  await open.click({ position: { x: 20, y: 12 } })
+  const first = page.locator('#card .mates li').first()
+  await expect(first).toContainText('22 min')
+  company.answers['page.rows'] = undefined
+  await page.evaluate(() => { location.hash = '#task/T-0002' })
+  await open.click({ position: { x: 20, y: 12 } })
+  await expect(first).toContainText('Stops: a piece')
+  await expect(first).not.toContainText('min')
+})
+
 test('a kind without an emblem has its name, and so have those that nobody knows', async ({ company, page }) => {
   three(company)
   company.answers['page.look']!.sigils = {}
