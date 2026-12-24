@@ -32,7 +32,7 @@ use co_watch::event::{By, GitHubEvent, GitHubRoute, OutsidePost, PrChange};
 use co_watch::headchecks::HeadChecks;
 use co_watch::hook::{
     AGAIN, AN_HOUR, Addressed, GitHubPorts, IssueWatch, Kind, Ledgers, Notices, Notify, READINGS, Reach, Reports,
-    Reviews, RoomNotices, Settles, TaskSettles, Unlinked,
+    Reviews, RoomNotices, Settles, TaskSettles, Unlinked, WorkerReads,
 };
 use jiff::SignedDuration;
 use serde_json::value::{RawValue, to_raw_value};
@@ -350,22 +350,24 @@ impl Worker {
             mains: on.mains.clone(),
         };
         let ports = GitHubPorts {
-            staff,
-            limits: on.limits.clone(),
-            checks: Arc::new(HeadChecks::of(Arc::clone(&on.github))),
-            merges: Config::load(&Build::compiled())
-                .expect("the build's tables")
-                .approvals
-                .merge,
-            roles: on.roles.clone(),
+            reads: WorkerReads {
+                staff,
+                limits: on.limits.clone(),
+                checks: Arc::new(HeadChecks::of(Arc::clone(&on.github))),
+                merges: Config::load(&Build::compiled())
+                    .expect("the build's tables")
+                    .approvals
+                    .merge,
+                roles: on.roles.clone(),
+                reach: Arc::clone(&on.reach),
+                clock: Arc::new(on.clock.clone()),
+            },
             ledgers: Ledgers {
                 notices: notify,
                 settles,
                 records,
             },
             unlinked,
-            reach: Arc::clone(&on.reach),
-            clock: Arc::new(on.clock.clone()),
         };
         let notices = Notices::start(ports, &on.home).expect("the worker starts");
         Worker {
