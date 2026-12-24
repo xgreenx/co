@@ -30,6 +30,15 @@ impl Slots {
         *open += 1;
         (Slot(self), waited)
     }
+
+    /// A slot, where one is free now.
+    pub fn free(&self) -> Option<Slot<'_>> {
+        let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        (*open < self.max).then(|| {
+            *open += 1;
+            Slot(self)
+        })
+    }
 }
 
 /// One of the slots, given back when dropped.

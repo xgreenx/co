@@ -191,7 +191,7 @@ export type Sent =
   /** Run the item a list stopped at, as it was read now, then the rest. */
   | { send: 'go_on'; list: number; press: Press }
   /** The sentence of a word; nothing is written down. */
-  | { send: 'ask'; word: Word }
+  | { send: 'ask'; word: Word; files?: Picked[] }
   | ({ send: 'word' } & WordSent)
   /** Leave the item a list stopped at, and run the rest. */
   | { send: 'skip'; list: number; item: number }
@@ -218,11 +218,30 @@ export type Word =
   /** Sets back what stood there before the named word. */
   | { says: 'undo'; word: string }
 
+/** A file for a word, stored before: at most 10 go with one text, and a text may be empty beside them. */
+export interface Picked {
+  sum: string
+  /** What the owner's computer calls it. */
+  name: string
+}
+
+/**
+ * The answer to `POST /files`, whose body is the file, 50 MB at most, sent with the pass of a press. `GET /files/<sum>`
+ * gives it back. 503: two arrive already. 507: there is no room.
+ */
+export interface Stored {
+  sum: string
+  /** By its bytes: a browser saves `pdf` and `other` and shows the rest. */
+  kind: 'png' | 'jpeg' | 'webp' | 'gif' | 'pdf' | 'text' | 'other'
+  size: number
+}
+
 /** A word as it goes out, with the mark of the sentence the server gave for it. */
 export interface WordSent {
   /** The number this page drew for the form. */
   form: string
   word: Word
+  files?: Picked[]
   /** The digest of that sentence. */
   mark: string
 }
