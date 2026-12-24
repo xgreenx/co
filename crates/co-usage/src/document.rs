@@ -2,9 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use co_core::StaffRow;
 use co_core::daemon::Route;
-use co_store::board::Listed;
+use co_core::{PullRequestRef, StaffRow};
+use co_store::board::{Listed, ListedStep, Member};
 use co_store::task::Step;
 use indexmap::IndexMap;
 use jiff::Timestamp;
@@ -40,11 +40,20 @@ pub struct Ask {
 }
 
 impl Ask {
-    /// Whether an answer to `other` answers this ask too: the same tasks, day and standing members by session, name and
-    /// role. A member's state may differ, since an answer's live states may be a minute old; the staff list's other
-    /// fields change with every message and are not read.
+    /// Whether an answer to `other` answers this ask too: the same day, tasks by id, steps, members and pull request
+    /// links, and standing members by session, name and role. A member's state may differ, since an answer's live
+    /// states may be a minute old; the other fields of a task or a staff row change with every message, verdict or
+    /// decision and are not read.
     pub(crate) fn answered_by(&self, other: &Ask) -> bool {
-        self.tasks == other.tasks && self.since == other.since && self.members().eq(other.members())
+        self.since == other.since && self.listed().eq(other.listed()) && self.members().eq(other.members())
+    }
+
+    /// Each task's id, steps, members and pull request links.
+    fn listed(&self) -> impl Iterator<Item = (&str, &[ListedStep], &[Member], Vec<&PullRequestRef>)> {
+        self.tasks.iter().map(|task| {
+            let prs = task.prs.iter().map(|pr| &pr.url).collect();
+            (task.id.as_str(), task.steps.as_slice(), task.members.as_slice(), prs)
+        })
     }
 
     /// Each standing member's session, name and role.

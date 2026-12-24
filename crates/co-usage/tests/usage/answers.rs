@@ -117,6 +117,24 @@ fn a_staff_row_whose_state_or_counts_changed_takes_the_last_answer() {
     assert_eq!(tally.opened(), read);
 }
 
+/// Break: compare the whole task list, whose titles, blockers, verdicts and counts of decisions change all day.
+#[test]
+fn a_task_whose_title_or_decisions_changed_takes_the_last_answer() {
+    let company = company();
+    let tally = company.tally();
+    tally.first_pass();
+    let before = tally.served(&co(), Timestamp::UNIX_EPOCH);
+    let read = tally.opened();
+    let mut later = co();
+    for task in &mut later.tasks {
+        task.title.push_str(", renamed");
+        task.decisions += 2;
+    }
+
+    assert_eq!(tally.served(&later, Timestamp::UNIX_EPOCH), before);
+    assert_eq!(tally.opened(), read);
+}
+
 /// Break: leave the members' roles out of the comparison.
 #[test]
 fn a_member_in_another_role_is_answered_anew() {
