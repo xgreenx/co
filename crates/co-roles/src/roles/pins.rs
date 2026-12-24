@@ -306,6 +306,17 @@ impl TaskPin {
         fs::symlink_metadata(&self.prompts).is_ok_and(|meta| meta.is_dir())
     }
 
+    /// That the prompts folder, once written, holds no prompt for the role `key`; none where it does.
+    pub fn lacks(&self, key: &str) -> Option<String> {
+        let card = format!("{key}.md");
+        (self.written() && !self.prompts.join(&card).is_file()).then(|| {
+            format!(
+                "task pin {} has no {AGENTS}/{card}, so this role cannot load there; ask who named the pin for a newer one",
+                self.short()
+            )
+        })
+    }
+
     /// Stamps a folder an older co wrote whole with the personality commit the pin names.
     pub fn stamp(&self, personality: &Sha) -> Result<(), PersonalityError> {
         let stamp = self.prompts.join(STAMP);

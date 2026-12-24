@@ -25,6 +25,9 @@ static HEADING: LazyLock<Regex> = pattern!(r"^(#+) (.*)");
 /// A line that starts a table row or a list item.
 static ITEM: LazyLock<Regex> = pattern!(r"^(?:[-*|] ?\S|\d+\. )");
 
+/// A line that starts a table row.
+const ROW: char = '|';
+
 /// A table's or a section's rule, which says nothing.
 static RULE: LazyLock<Regex> = pattern!(r"^[|\s:-]*$");
 
@@ -95,7 +98,8 @@ struct Place<'p> {
 
 impl Place<'_> {
     /// Each table row, list item and paragraph of `text`, under the headings above it. What is indented under an item is
-    /// the item's, and a block of code is of the part it stands in, its blank lines and comments too.
+    /// the item's. A block of code is of the part it stands in, its blank lines and comments too; under a table row it is
+    /// a part of its own.
     fn parts(&self, text: &str) -> Vec<Unit> {
         let mut parts = Vec::new();
         let mut headings: Vec<(usize, &str)> = Vec::new();
@@ -104,7 +108,9 @@ impl Place<'_> {
         for (n, line) in text.lines().enumerate() {
             let fence = line.trim_start().starts_with("```");
             let heading = HEADING.captures(line).filter(|_| !code);
-            if !code && (heading.is_some() || line.trim().is_empty() || ITEM.is_match(line)) {
+            let row = lines.last().is_some_and(|(_, line)| line.starts_with(ROW));
+            let starts = heading.is_some() || line.trim().is_empty() || ITEM.is_match(line) || (fence && row);
+            if !code && starts {
                 parts.extend(self.part(&headings, std::mem::take(&mut lines)));
             }
             code ^= fence;

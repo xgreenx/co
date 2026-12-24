@@ -67,6 +67,22 @@ impl Members<'_> {
         }
     }
 
+    /// The role of whom a sync for `name` serves: the standing member of that name, else the member of `task` whose
+    /// session is `session`; none for anybody else.
+    pub fn synced(
+        &self,
+        name: &str,
+        task: Option<&Task>,
+        session: Option<&str>,
+    ) -> Result<Option<String>, PersonalityError> {
+        if let Some(member) = Roster::of(self.store)?.member(name) {
+            return Ok(Some(member.role.clone()));
+        }
+        Ok(task
+            .zip(session)
+            .and_then(|(task, session)| task.members.get(session).cloned()))
+    }
+
     /// The names a keep line may hold and still be served: each open task's id and its members' names, and each
     /// standing member's name. A pin only others name is dropped.
     pub fn alive(&self) -> Result<BTreeSet<String>, PersonalityError> {

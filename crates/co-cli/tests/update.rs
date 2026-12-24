@@ -113,6 +113,15 @@ const CURL: &str = r#"#!/bin/sh
 sed -e "s|https://github.com/|http://$RELEASES/|" -e 's|"=https"|"=http"|' | /usr/bin/curl "$@"
 "#;
 
+/// A stand-in for git: the system's, and once it has named the commit's settings, the pull to the commit PULLED.
+const PULLING: &str = r#"#!/bin/sh
+export PATH="${PATH#*:}"
+git "$@" || exit
+case "$*" in rev-parse*build/company.toml)
+  git reset -q --hard "$PULLED" ;;
+esac
+"#;
+
 /// The program of a release: like the one [`CARGO`] writes, it answers what an update asks of it.
 const RELEASED: &str = r#"#!/bin/sh
 case "$1" in --help) ;; commands) printf "msg\nmsg send\nsettings\n" ;; settings) printf "limits.toml\n" ;; msg) ;; *) echo "built by GitHub" ;; esac
@@ -1443,6 +1452,7 @@ fn a_failed_git_read_is_a_refusal_naming_the_read() {
     let checkout = Checkout::open();
     checkout.git(&["rm", "-rq", "build/rust"]);
     checkout.git(&["commit", "-qm", "gone"]);
+    let head = checkout.git(&["rev-parse", "HEAD"]);
 
     let ran = checkout.update(&[]);
 
@@ -1454,8 +1464,9 @@ fn a_failed_git_read_is_a_refusal_naming_the_read() {
         })
     );
     assert!(
-        ran.err
-            .contains("co update: git rev-parse HEAD:build/rust HEAD:build/company.toml failed"),
+        ran.err.contains(&format!(
+            "co update: git rev-parse {head}:build/rust {head}:build/company.toml failed"
+        )),
         "{}",
         ran.err
     );
@@ -2024,6 +2035,36 @@ fn each_binary_stands_beside_the_settings_of_its_commit() {
 
 /// A table that reads, as far as the binaries here can tell.
 const TABLE: (&str, &str, u32) = ("acts.toml", "[act]\nmerge = \"owner\"\n", 0o644);
+
+/// An update reads one commit, whatever is pulled while it runs; the next one takes what was pulled. Break: read the acts
+/// from HEAD.
+#[test]
+fn a_pull_during_an_update_waits_for_the_next() {
+    let checkout = Checkout::open();
+    checkout.act(&[TABLE]);
+    let before = checkout.tree();
+    assert_eq!(checkout.update(&[]).stopped(), None);
+    let read = checkout.acts(&before);
+    let head = checkout.git(&["rev-parse", "HEAD"]);
+    checkout.act(&[("acts.toml", "[act]\nmerge = \"app\"\n", 0o644)]);
+    let after = checkout.settle("two");
+    let pulled = checkout.git(&["rev-parse", "HEAD"]);
+    checkout.git(&["reset", "-q", "--hard", &head]);
+    let git = checkout._folder.path().join("tools").join("git");
+    git.script(PULLING).expect("git");
+
+    let ran = checkout.update(&[("PULLED", &pulled)]);
+
+    assert_eq!(ran.stopped(), None, "{}", ran.err);
+    assert_eq!(checkout.git(&["rev-parse", "HEAD"]), pulled);
+    assert_eq!(checkout.current(), format!("co-{before}"));
+    assert_eq!(checkout.acts(&before), read);
+    fs::remove_file(git).expect("git goes");
+    let ran = checkout.update(&[]);
+    assert_eq!(ran.stopped(), None, "{}", ran.err);
+    assert_eq!(checkout.current(), format!("co-{after}"));
+    assert_ne!(checkout.acts(&after), read);
+}
 
 /// Who does an act changes with an update alone, to what is merged: tables, programs and the App's settings. Breaks, each
 /// in turn: copy the checkout's folder; copy no `app.toml`; write over the folder instead of putting a new one there.
