@@ -236,6 +236,7 @@ impl Company<'_, Store> {
                 answers.push(Answered {
                     to: to.clone(),
                     grounds,
+                    mended: given.mended.clone(),
                 });
             }
             self.log(at, RowBody::Answered { answers }, "answered")?;
@@ -326,7 +327,7 @@ impl Company<'_, Store> {
         let lists = Lists {
             head: &head,
             waits: &waits,
-            reviewer: &settings.reviewer,
+            settings: &settings,
         };
         if settings.mode == Mode::Told {
             weighed.said = format!("{}not held up: {lists}", weighed.said);
@@ -391,7 +392,7 @@ impl AskedHead {
 struct Lists<'h> {
     head: &'h AskedHead,
     waits: &'h Waiting,
-    reviewer: &'h str,
+    settings: &'h OutsideCalls,
 }
 
 impl fmt::Display for Lists<'_> {
@@ -405,10 +406,18 @@ impl fmt::Display for Lists<'_> {
             }
             Waiting::Unjudged(_) => writeln!(
                 f,
-                "judge each answer with \"answers\" in the findings file: held, or the number of a finding.\n{}",
-                self.reviewer.trim()
+                "judge each answer with \"answers\" in the findings file: held, or the number of a finding.\n{}\n",
+                self.settings.reviewer.trim()
             )?,
         }
+        if let Waiting::Unjudged(open) = self.waits {
+            Texts {
+                settings: self.settings,
+                open,
+            }
+            .fmt(f)?;
+        }
+        let mut shape = None;
         for (number, (place, questions)) in (1..).zip(&self.head.points) {
             let mut open = questions.iter().filter(|(question, _)| waiting(question)).peekable();
             if open.peek().is_none() {
@@ -424,20 +433,58 @@ impl fmt::Display for Lists<'_> {
                     for (question, standing) in open {
                         if let Standing::Answered(grounds) = standing {
                             writeln!(f, "   {} of {}: {grounds}", question.question, question.set)?;
+                            shape.get_or_insert(Held {
+                                set: &question.set,
+                                place: number,
+                                question: &question.question,
+                                held: true,
+                            });
                         }
                     }
                 }
             }
         }
-        Ok(())
+        let Some(shape) = shape else { return Ok(()) };
+        let shape = serde_json::to_string(&shape).map_err(|_| fmt::Error)?;
+        writeln!(
+            f,
+            "\nAn entry of \"answers\": {shape}, or with \"finding\":1 in place of \"held\":true; [1,2] names \
+             two places."
+        )
     }
+}
+
+/// The text of each question in `open`, a line each.
+struct Texts<'h> {
+    settings: &'h OutsideCalls,
+    open: &'h [Question],
+}
+
+impl fmt::Display for Texts<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (name, text) in &self.settings.question {
+            if self.open.iter().any(|question| question.question == *name) {
+                writeln!(f, "{name}: {text}")?;
+            }
+        }
+        writeln!(f)
+    }
+}
+
+/// A judgement as a reviewer writes it.
+#[derive(Serialize)]
+struct Held<'h> {
+    set: &'h SetName,
+    place: usize,
+    question: &'h QuestionName,
+    held: bool,
 }
 
 /// An entry of the list an author fills.
 #[derive(Serialize)]
 struct Blank<'h> {
     set: &'h SetName,
-    place: usize,
+    place: Vec<usize>,
     question: &'h QuestionName,
     shown: &'static str,
 }
@@ -472,33 +519,43 @@ impl fmt::Display for AskedOfAuthor {
             example.bad,
             example.why
         )?;
-        for (name, text) in &self.settings.question {
-            if open.iter().any(|question| question.question == *name) {
-                writeln!(f, "{name}: {text}")?;
-            }
+        Texts {
+            settings: &self.settings,
+            open: &open,
         }
-        writeln!(f)?;
-        let mut blanks = Vec::new();
+        .fmt(f)?;
+        let mut blanks: Vec<Blank<'_>> = Vec::new();
         for (number, (place, questions)) in (1..).zip(&self.head.points) {
             let mut names = Vec::new();
             for (question, _) in questions.iter().filter(|(_, standing)| *standing == Standing::Open) {
                 names.push(question.question.to_string());
-                let blank = Blank {
-                    set: &question.set,
-                    place: number,
-                    question: &question.question,
-                    shown: "",
-                };
-                blanks.push(serde_json::to_string(&blank).map_err(|_| fmt::Error)?);
+                match blanks
+                    .iter_mut()
+                    .find(|blank| *blank.set == question.set && *blank.question == question.question)
+                {
+                    Some(blank) => blank.place.push(number),
+                    None => blanks.push(Blank {
+                        set: &question.set,
+                        place: vec![number],
+                        question: &question.question,
+                        shown: "",
+                    }),
+                }
             }
             if names.is_empty() {
                 continue;
             }
             writeln!(f, "{number}. {place}: {}", names.join(", "))?;
         }
+        let blanks: Vec<String> = blanks
+            .iter()
+            .map(serde_json::to_string)
+            .collect::<Result<_, _>>()
+            .map_err(|_| fmt::Error)?;
         writeln!(
             f,
-            "\nAnswer with `co pr link {} {} --answers -` and this list, `cannot` in place of `shown` where it fits:\n\
+            "\nAnswer with `co pr link {} {} --answers -` and this list. `cannot` stands in place of `shown` where it \
+             fits, an entry each where the places differ, and \"mended\":\"<commit>\" where an answer led to one:\n\
              {{\"answers\": [\n{}\n]}}",
             self.task_id,
             self.pr,

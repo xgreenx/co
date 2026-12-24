@@ -12,6 +12,7 @@ use co_review::findings::Findings;
 use co_review::live::Live;
 use co_review::merge::MergeRequest;
 use co_review::verdict::Judgment;
+use co_store::task::{TaskFile, Tasks};
 use serde::Serialize;
 
 use crate::findings::{DROPPED, Doc, Found};
@@ -57,10 +58,10 @@ const TWO: &[&str] = &[
 const UNBOUND: &[&str] = &["fn go() {", "    http.get(first);", "    http.get(second);", "}"];
 
 /// An entry of the list, as each side writes it.
-#[derive(Clone, Copy, Default, Serialize)]
+#[derive(Clone, Copy, Serialize)]
 struct Entry {
     set: &'static str,
-    place: usize,
+    place: Place,
     question: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     shown: Option<&'static str>,
@@ -70,6 +71,16 @@ struct Entry {
     held: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     finding: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mended: Option<&'static str>,
+}
+
+/// The calls an entry speaks of, by their numbers.
+#[derive(Clone, Copy, Serialize)]
+#[serde(untagged)]
+enum Place {
+    One(usize),
+    Several(&'static [usize]),
 }
 
 /// A list on its own, as an author writes it.
@@ -88,12 +99,13 @@ struct Review<'e> {
 
 const SILENT: Entry = Entry {
     set: "calls",
-    place: 1,
+    place: Place::One(1),
     question: "silent",
     shown: None,
     cannot: None,
     held: None,
     finding: None,
+    mended: None,
 };
 const REFUSING: Entry = Entry {
     question: "refusing",
@@ -219,8 +231,8 @@ fn places(text: &str) -> Vec<&str> {
     text.lines().filter(numbered).collect()
 }
 
-/// Breaks: let an approve through with an answer unjudged; ask at a later head for what is judged already; keep an
-/// answer whose shown line is gone.
+/// Breaks: let an approve through with an answer unjudged; judge without the questions' texts; ask at a later head for
+/// what is judged already; keep an answer whose shown line is gone.
 #[test]
 fn an_approve_waits_for_the_answers_and_a_later_head_asks_for_what_is_new() -> Outcome {
     let mut case = Case::open("held")?;
@@ -246,6 +258,9 @@ fn an_approve_waits_for_the_answers_and_a_later_head_asks_for_what_is_new() -> O
         why.contains("refusing of calls: cannot: \"the caller sends nothing\""),
         "{why}"
     );
+    assert!(why.contains("silent: It never answers?"), "{why}");
+    let entry = serde_json::to_string(&HELD[0])?;
+    assert!(why.contains(&format!("An entry of \"answers\": {entry}")), "{why}");
     assert_eq!(case.refused(&HELD)?, "");
     assert_eq!(case.refused(&[])?, "", "the judgements stand");
 
@@ -331,7 +346,20 @@ fn the_author_answers_and_one_reviewer_judges() -> Outcome {
 fn an_entry_that_fits_no_question_is_refused_with_why() -> Outcome {
     let case = Case::open("held")?;
     let cases = [
-        (Entry { place: 2, ..ANSWERS[0] }, "the places are 1 to 1"),
+        (
+            Entry {
+                place: Place::Several(&[1, 2]),
+                ..ANSWERS[0]
+            },
+            "the places are 1 to 1",
+        ),
+        (
+            Entry {
+                place: Place::Several(&[]),
+                ..ANSWERS[0]
+            },
+            "an entry names a place",
+        ),
         (
             Entry {
                 question: "empty",
@@ -376,6 +404,33 @@ fn an_entry_that_fits_no_question_is_refused_with_why() -> Outcome {
     };
     let stray = case.weigh("peer", &[], &[nothing]).err().map(|e| e.to_string());
     assert!(stray.is_some_and(|why| why.contains("this review has no finding 1")));
+    Ok(())
+}
+
+/// One entry speaks for each call it names, and the record keeps the commit an answer led to.
+///
+/// Breaks: take the first place alone; drop the commit.
+#[test]
+fn one_entry_speaks_for_several_calls_and_names_its_commit() -> Outcome {
+    let mut case = Case::open("held")?;
+    case.push(HEAD, TWO);
+    let asked = case.link("developer", None)?;
+    assert!(
+        asked.contains(r#"{"set":"calls","place":[1,2],"question":"silent","shown":""}"#),
+        "{asked}"
+    );
+    let both = |entry: Entry| Entry {
+        place: Place::Several(&[1, 2]),
+        ..entry
+    };
+    let silent = Entry {
+        mended: Some(HEAD),
+        ..both(ANSWERS[0])
+    };
+    case.link("developer", Some(&[silent, both(ANSWERS[1])]))?;
+    let record = case.desk.store().text(&case.desk.task, TaskFile::Answers)?;
+    assert_eq!(record.matches(&format!(r#""mended": "{HEAD}""#)).count(), 2, "{record}");
+    assert_eq!(case.refused(&HELD.map(both))?, "");
     Ok(())
 }
 

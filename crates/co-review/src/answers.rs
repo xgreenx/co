@@ -16,6 +16,7 @@ mod asking;
 mod given;
 
 pub use asking::{AskedAt, AskedOfAuthor, Ring, Weighed};
+pub(crate) use given::Entry;
 pub use given::{Given, GivenAnswers, GivenAnswersError, GivenGrounds};
 
 /// The name of a set of questions.
@@ -131,6 +132,9 @@ struct Answered {
     to: Question,
     #[serde(flatten)]
     grounds: Grounds,
+    /// The commit it led to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mended: Option<Sha>,
 }
 
 /// What an answer rests on.

@@ -27,7 +27,7 @@ use serde::de::{DeserializeOwned, IntoDeserializer};
 use serde::{Deserialize, Deserializer};
 use thiserror::Error;
 
-use crate::answers::Given;
+use crate::answers::{Entry, Given};
 use crate::fence::VerdictText;
 use crate::verdict::Said;
 
@@ -270,7 +270,7 @@ pub struct Findings {
     components: Vec<Component>,
     #[serde(default)]
     prior: Vec<Prior>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "Entry::list")]
     answers: Vec<Given>,
 }
 
