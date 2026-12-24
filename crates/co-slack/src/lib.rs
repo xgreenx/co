@@ -16,6 +16,7 @@ mod book;
 mod call;
 mod event;
 mod mind;
+mod missed;
 mod news;
 mod queue;
 mod room;
@@ -30,10 +31,13 @@ pub use book::{Book, BookError, Noted};
 pub use call::{APP_TOKEN, BOT_TOKEN, Slack, SlackCallError, SlackHost, SlackSelf};
 pub use event::{Heard, Ignored};
 pub use mind::{ChatQuestion, Mind};
+pub use missed::MISSED;
 pub use news::NEWS;
 pub use room::Room;
 pub use run::Patience;
 pub use say::{Spot, Unsaid, Utterance};
 pub use socket::{Connection, ConnectionError, Delivery, Pushed};
-pub use team::{Cancelled, ChatAsker, ChatTask, Handover, NewsId, TaskNews, TaskNewsKind, Team, TeamShut};
+pub use team::{
+    Cancelled, ChatAsker, ChatTask, Handover, News, NewsId, NewsKind, TaskNews, TaskNewsKind, Team, TeamShut,
+};
 pub use thread::{Remark, Speaker};

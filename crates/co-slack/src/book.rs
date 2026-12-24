@@ -199,22 +199,37 @@ impl Book {
         self.messages.get(message).map_or(&[], Vec::as_slice)
     }
 
+    /// The answer that `message` got.
+    pub(crate) fn answer(&self, message: &ChatMessage) -> Option<&ChatMessage> {
+        match &self.steps(message).last()?.step {
+            ChatStep::Done { answer } => answer.as_ref(),
+            _ => None,
+        }
+    }
+
     /// Each message that is not done yet, the oldest first.
     pub(crate) fn waiting(&self) -> Vec<Heard> {
         self.unfinished().filter_map(Heard::again).collect()
     }
 
-    /// Each thread in which something was heard since `since`, with the time of the newest message heard there. A
-    /// message outside every thread is the first of its own.
+    /// Each thread in which something was answered, or waits for it, since `since`, with the time of the newest message
+    /// heard there. A message outside every thread is the first of its own.
     pub(crate) fn threads(&self, since: Timestamp) -> BTreeMap<(SlackConversation, SlackTime), SlackTime> {
         let mut threads = BTreeMap::new();
-        for heard in self.messages.values().filter_map(|steps| Heard::again(steps)) {
-            if Timestamp::from(heard.time) >= since {
-                let newest = threads.entry((heard.conversation, heard.thread)).or_insert(heard.time);
+        for steps in self.messages.values() {
+            let is_silent = matches!(steps.last(), Some(last) if last.step == ChatStep::Done { answer: None });
+            if let Some(heard) = Heard::again(steps)
+                && Timestamp::from(heard.time) >= since
+            {
+                let (newest, is_ours) = threads
+                    .entry((heard.conversation, heard.thread))
+                    .or_insert((heard.time, false));
                 *newest = heard.time.max(*newest);
+                *is_ours |= !is_silent;
             }
         }
-        threads
+        let ours = threads.into_iter().filter(|(_, (_, is_ours))| *is_ours);
+        ours.map(|(thread, (newest, _))| (thread, newest)).collect()
     }
 
     /// Each place in which something was heard, with the time of the newest message heard there.

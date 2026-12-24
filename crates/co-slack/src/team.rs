@@ -82,18 +82,39 @@ impl fmt::Display for NewsId {
     }
 }
 
+/// Something the team wants of the application.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct News {
+    /// Its number.
+    pub id: NewsId,
+    /// What it is.
+    pub what: NewsKind,
+}
+
+/// What a piece of news is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum NewsKind {
+    /// Something became of a task: it is said.
+    Task(TaskNews),
+    /// A message is to be forgotten: its answer goes out of the chat, and its record is deleted.
+    Forget {
+        /// The message.
+        message: ChatMessage,
+    },
+}
+
 /// Something that became of a task from a chat.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TaskNews {
-    /// Its number.
-    pub id: NewsId,
     /// The first message of the thread the task was given in.
     pub thread: ChatMessage,
     /// Who gave it.
     pub from: ChatPerson,
     /// What became of it.
-    pub what: TaskNewsKind,
+    pub kind: TaskNewsKind,
 }
 
 /// What became of a task.
@@ -144,5 +165,5 @@ pub trait Team: Send + Sync {
     /// Cancels the task that `task` gave, as `by` wants.
     fn cancel(&self, task: &ChatMessage, by: &ChatAsker) -> Result<Cancelled, TeamShut>;
     /// The news after `after`, all that is kept without one, the oldest first. It returns once there is any.
-    fn news(&self, after: Option<NewsId>) -> Result<Vec<TaskNews>, TeamShut>;
+    fn news(&self, after: Option<NewsId>) -> Result<Vec<News>, TeamShut>;
 }

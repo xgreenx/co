@@ -15,6 +15,7 @@ use crate::book::Noted;
 use crate::call::SlackCallError;
 use crate::event::Heard;
 use crate::mind::Mind;
+use crate::missed::{Look, Missed};
 use crate::news::Newest;
 use crate::queue::{Due, Dues};
 use crate::socket::Pushed;
@@ -22,6 +23,8 @@ use crate::team::Team;
 
 /// How long a message that fails again and again is tried.
 const TRIED: SignedDuration = SignedDuration::from_hours(24);
+/// How often something is tried whose answer does not read, while others wait behind it.
+const UNREAD: u32 = 5;
 /// How far back a thread is looked through for what was missed.
 const LOOKED: SignedDuration = SignedDuration::from_hours(72);
 /// How long the application waits.
@@ -53,6 +56,16 @@ impl Patience {
             Unsettled::Slack(SlackCallError::Busy { after, .. }) => wait.max(*after),
             _ => wait,
         }
+    }
+}
+
+impl Unsettled {
+    /// Whether this one thing is given up after `tries` failures before, so that the next has its turn.
+    fn is_over(&self, tries: u32) -> bool {
+        let Unsettled::Slack(error) = self else {
+            return false;
+        };
+        error.is_final() || (!error.is_general() && tries >= UNREAD)
     }
 }
 
@@ -89,10 +102,13 @@ impl<T: Team + 'static, M: Mind + 'static> Attendant<T, M> {
         }
         let (this, newest) = (Arc::clone(self), Newest::of(folder));
         thread::spawn(move || this.tell_all(&newest, patience));
+        let missed = Arc::new(Missed::of(folder));
+        let (this, looks, heard) = (Arc::clone(self), Arc::clone(&missed), Arc::clone(&dues));
+        thread::spawn(move || this.catch_up(&looks, &heard, patience));
         let mut tries = 0;
         loop {
             let begun = Instant::now();
-            match self.listen(&dues, patience) {
+            match self.listen(&missed, &dues, patience) {
                 Ok(()) => tries = 0,
                 Err(error @ Unsettled::Book(_)) => return Err(error),
                 Err(error) => {
@@ -108,10 +124,10 @@ impl<T: Team + 'static, M: Mind + 'static> Attendant<T, M> {
     }
 
     /// Hears what Slack pushes, until it wants a new connection.
-    fn listen(&self, dues: &Dues, patience: Patience) -> Result<(), Unsettled> {
+    fn listen(&self, missed: &Missed, dues: &Dues, patience: Patience) -> Result<(), Unsettled> {
         let mut connection = self.slack.connect(patience.quiet)?;
-        // What comes from now on waits in the connection: heard before what was missed, it would hide that.
-        self.catch_up(dues)?;
+        // Before anything new is heard: that would hide what was missed.
+        self.note_missed(missed)?;
         loop {
             match connection.pushed()? {
                 Pushed::Refresh => return Ok(()),
@@ -135,31 +151,48 @@ impl<T: Team + 'static, M: Mind + 'static> Attendant<T, M> {
         Ok(noted)
     }
 
-    /// Hears what was said while there was no connection, in the places and threads it was spoken to before.
-    fn catch_up(&self, dues: &Dues) -> Result<(), Unsettled> {
+    /// Has the places and threads it was spoken to before looked through for what was said without a connection.
+    fn note_missed(&self, missed: &Missed) -> Result<(), Unsettled> {
         let since = Timestamp::now() - LOOKED;
-        let (places, threads) = {
-            let mut book = self.book();
-            book.expire(now())?;
-            (book.places(), book.threads(since))
-        };
-        let threads = threads
-            .into_iter()
-            .map(|((place, thread), last)| self.slack.missed_in((&place, thread), last, &self.own));
-        let places = places
-            .into_iter()
-            .map(|(place, last)| self.slack.missed(&place, last, &self.own));
-        // The places first: a message heard in a thread is newer than what its place still has to tell.
-        for missed in places.chain(threads) {
-            match missed {
-                Ok(missed) => {
-                    for heard in missed {
-                        self.hear(heard, dues)?;
-                    }
+        let mut book = self.book();
+        book.expire(now())?;
+        let places = book.places().into_iter();
+        let places = places.map(|(place, last)| Look::of(place, None, last));
+        let threads = book.threads(since).into_iter();
+        let threads = threads.map(|((place, thread), last)| Look::of(place, Some(thread), last));
+        missed.add(places.chain(threads));
+        Ok(())
+    }
+
+    /// Hears what was missed, one place or thread after the other.
+    fn catch_up(&self, missed: &Missed, dues: &Dues, patience: Patience) {
+        let mut tries = 0;
+        loop {
+            let look = missed.first();
+            match self.look(&look, dues) {
+                Ok(()) => {}
+                Err(error) if error.is_over(tries) => {
+                    tracing::warn!(%error, "slack: what was missed in one place stays unheard");
                 }
-                Err(error) if error.is_gone() => tracing::info!(%error, "slack: nothing to catch up on"),
-                Err(error) => return Err(error.into()),
+                Err(error) => {
+                    tracing::warn!(%error, "slack: what was missed waits");
+                    pause(patience.after(tries, &error));
+                    tries = tries.saturating_add(1);
+                    continue;
+                }
             }
+            tries = 0;
+            missed.done(&look);
+        }
+    }
+
+    fn look(&self, look: &Look, dues: &Dues) -> Result<(), Unsettled> {
+        let missed = match look.thread {
+            None => self.slack.missed(&look.conversation, look.last, &self.own),
+            Some(thread) => self.slack.missed_in((&look.conversation, thread), look.last, &self.own),
+        };
+        for heard in missed? {
+            self.hear(heard, dues)?;
         }
         Ok(())
     }
@@ -191,7 +224,13 @@ impl<T: Team + 'static, M: Mind + 'static> Attendant<T, M> {
         loop {
             let told = self.team.news(after).map_err(Unsettled::from).and_then(|news| {
                 for news in news {
-                    self.tell(&news)?;
+                    match self.tell(&news) {
+                        Err(error) if error.is_over(tries) => {
+                            tracing::warn!(news = %news.id, %error, "slack: a task's news stays untold");
+                        }
+                        told => told?,
+                    }
+                    tries = 0;
                     after = Some(news.id);
                     if let Err(error) = newest.write(news.id) {
                         tracing::warn!(%error, "slack: the newest news is not written down");

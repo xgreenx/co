@@ -153,20 +153,47 @@ enum Sent<'a> {
     Nothing,
 }
 
-/// Slack's words for a place, a thread or a message that is there no more, or not for the application.
-const GONE: [&str; 6] = [
-    "channel_not_found",
-    "not_in_channel",
-    "is_archived",
-    "thread_not_found",
-    "message_not_found",
-    "messages_tab_disabled",
+/// Slack's words for what every call meets: the token, the application's rights, or Slack itself.
+const GENERAL: [&str; 23] = [
+    "access_denied",
+    "accesslimited",
+    "account_inactive",
+    "deprecated_endpoint",
+    "ekm_access_denied",
+    "enterprise_is_restricted",
+    "fatal_error",
+    "internal_error",
+    "invalid_auth",
+    "method_deprecated",
+    "missing_scope",
+    "not_allowed_token_type",
+    "not_authed",
+    "org_login_required",
+    "rate_limited",
+    "ratelimited",
+    "request_timeout",
+    "service_unavailable",
+    "team_access_not_granted",
+    "team_added_to_org",
+    "token_expired",
+    "token_revoked",
+    "two_factor_setup_required",
 ];
 
 impl SlackCallError {
-    /// Whether what the call was about is there no more, so that no further try helps.
-    pub(crate) fn is_gone(&self) -> bool {
-        matches!(self, SlackCallError::Refused { error, .. } if GONE.contains(&error.as_str()))
+    /// Whether every call meets it, so that a later try of the same one may go through.
+    pub(crate) fn is_general(&self) -> bool {
+        match self {
+            SlackCallError::Refused { error, .. } => GENERAL.contains(&error.as_str()),
+            SlackCallError::Endless { .. } | SlackCallError::Answer { .. } | SlackCallError::Id { .. } => false,
+            _ => true,
+        }
+    }
+
+    /// Whether Slack refuses this one call, or its list has no end: no further try helps.
+    pub(crate) fn is_final(&self) -> bool {
+        let is_its_own = matches!(self, SlackCallError::Refused { .. } | SlackCallError::Endless { .. });
+        is_its_own && !self.is_general()
     }
 }
 

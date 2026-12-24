@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::book::Noted;
 use crate::call::SlackSelf;
+use crate::say::Spot;
 
 /// Somebody's message to the application.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,6 +56,15 @@ impl Heard {
     /// Its name in the record.
     pub fn message(&self) -> ChatMessage {
         self.at(self.time)
+    }
+
+    /// Where its answer stands.
+    pub(crate) fn spot(&self) -> Spot {
+        Spot {
+            conversation: self.conversation.clone(),
+            thread: self.thread,
+            mark: self.time.to_string(),
+        }
     }
 
     /// The name of the message its thread began with.

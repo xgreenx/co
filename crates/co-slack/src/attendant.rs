@@ -18,7 +18,9 @@ use crate::mind::{ChatQuestion, Mind};
 use crate::room::Room;
 use crate::say::{Spot, Unsaid, Utterance};
 use crate::socket::ConnectionError;
-use crate::team::{Cancelled, ChatAsker, ChatTask, Handover, TaskNews, TaskNewsKind, Team, TeamShut};
+use crate::team::{
+    Cancelled, ChatAsker, ChatTask, Handover, News, NewsId, NewsKind, TaskNews, TaskNewsKind, Team, TeamShut,
+};
 use crate::thread::Speaker;
 
 const IN_CHANNEL: &str = "Please ask me in a channel.";
@@ -77,6 +79,8 @@ pub struct Attendant<T, M> {
     book: Mutex<Book>,
     /// What the model made of a message that is not settled yet, so that no failure after it costs a second reading.
     read: Mutex<BTreeMap<ChatMessage, Read>>,
+    /// The answers to messages forgotten meanwhile that Slack has not taken back yet.
+    back: Mutex<BTreeMap<ChatMessage, ChatMessage>>,
     /// When somebody was told last that they reached a limit.
     told: Mutex<BTreeMap<SlackPerson, Timestamp>>,
 }
@@ -112,6 +116,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
             approvals,
             book: Mutex::new(book),
             read: Mutex::default(),
+            back: Mutex::default(),
             told: Mutex::default(),
         })
     }
@@ -124,6 +129,10 @@ impl<T: Team, M: Mind> Attendant<T, M> {
     /// Settles `heard`, which the record holds: it answers, or stays silent, and writes down that it is done.
     pub fn settle(&self, heard: &Heard, now: At) -> Result<(), Unsettled> {
         let message = heard.message();
+        let back = held(&self.back).get(&message).cloned();
+        if let Some(answer) = back {
+            return Ok(self.take_back(&message, &answer)?);
+        }
         let steps = self.book().steps(&message).to_vec();
         if steps.last().is_none_or(|last| last.step.is_last()) {
             return Ok(());
@@ -133,7 +142,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         }
         match self.answered(heard, &steps, now) {
             Ok(answer) => self.done(&message, answer, now),
-            Err(Unsettled::Slack(error)) if error.is_gone() => {
+            Err(Unsettled::Slack(error)) if error.is_final() => {
                 tracing::info!(%error, "slack: a message has no place for its answer");
                 self.done(&message, None, now)
             }
@@ -144,12 +153,8 @@ impl<T: Team, M: Mind> Attendant<T, M> {
     /// The answer to `heard`, as it stands in its thread now; none where nothing is said.
     fn answered(&self, heard: &Heard, steps: &[ChatRecord], now: At) -> Result<Option<ChatMessage>, Unsettled> {
         let message = heard.message();
-        let spot = Spot {
-            conversation: heard.conversation.clone(),
-            thread: heard.thread,
-            mark: heard.time.to_string(),
-        };
-        if steps.iter().any(|record| matches!(record.step, ChatStep::Says { .. }))
+        let spot = heard.spot();
+        if Self::may_stand(steps)
             && let Some(post) = self.posted(&spot)?
         {
             return Ok(Some(post));
@@ -181,8 +186,61 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         held(&self.read).remove(message);
         let done = ChatStep::Done { answer: answer.clone() };
         match (self.step(message, done, now)?, answer) {
-            (false, Some(ChatMessage::Slack { conversation, time })) => Ok(self.slack.unsay(&conversation, time)?),
+            (false, Some(answer)) => Ok(self.take_back(message, &answer)?),
             (true, _) | (false, None) => Ok(()),
+        }
+    }
+
+    /// Takes `answer` to the forgotten `message` back. After a failure the next try to settle the message does.
+    fn take_back(&self, message: &ChatMessage, answer: &ChatMessage) -> Result<(), SlackCallError> {
+        held(&self.back).insert(message.clone(), answer.clone());
+        self.unsay(answer)?;
+        held(&self.back).remove(message);
+        Ok(())
+    }
+
+    /// Takes `answer` out of the chat. One that Slack keeps for good stays there.
+    fn unsay(&self, answer: &ChatMessage) -> Result<(), SlackCallError> {
+        let ChatMessage::Slack { conversation, time } = answer;
+        match self.slack.unsay(conversation, *time) {
+            Err(error) if error.is_final() => {
+                tracing::warn!(%error, "slack: an answer to a forgotten message stays");
+                Ok(())
+            }
+            unsaid => unsaid,
+        }
+    }
+
+    /// Whether a post may stand that `steps` doesn't name: a death came between the two.
+    fn may_stand(steps: &[ChatRecord]) -> bool {
+        let is_said = |record: &ChatRecord| matches!(record.step, ChatStep::Says { .. });
+        steps.iter().any(is_said) && !steps.last().is_some_and(|last| last.step.is_last())
+    }
+
+    /// Forgets `message`: its answer first, so that a failure leaves something to try again.
+    fn forget(&self, message: &ChatMessage) -> Result<(), Unsettled> {
+        let steps = self.book().steps(message).to_vec();
+        if Self::may_stand(&steps)
+            && let Some(heard) = Heard::again(&steps)
+            && let Some(post) = self.posted(&heard.spot())?
+        {
+            self.unsay(&post)?;
+        }
+        let mut unsaid = None;
+        loop {
+            let answer = {
+                let mut book = self.book();
+                match book.answer(message).cloned() {
+                    // An answer that came meanwhile goes too.
+                    Some(answer) if unsaid.as_ref() != Some(&answer) => answer,
+                    _ => {
+                        book.forget(message)?;
+                        return Ok(());
+                    }
+                }
+            };
+            self.unsay(&answer)?;
+            unsaid = Some(answer);
         }
     }
 
@@ -411,16 +469,24 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         })
     }
 
-    /// Says `news` in its task's thread, once however often it comes. Where somebody from outside reads along now, it
-    /// goes to whoever gave the task, alone; so it does where the place is gone.
-    pub fn tell(&self, news: &TaskNews) -> Result<(), Unsettled> {
+    /// Does what `news` wants, once however often it comes.
+    pub fn tell(&self, news: &News) -> Result<(), Unsettled> {
+        match &news.what {
+            NewsKind::Task(task) => self.say(news.id, task),
+            NewsKind::Forget { message } => self.forget(message),
+        }
+    }
+
+    /// Says `news`, the piece `id`, in its task's thread. Where somebody from outside reads along now, it
+    /// goes to whoever gave the task, alone; so it does where Slack takes nothing there.
+    fn say(&self, id: NewsId, news: &TaskNews) -> Result<(), Unsettled> {
         let ChatMessage::Slack { conversation, time } = &news.thread;
         let spot = Spot {
             conversation: conversation.clone(),
             thread: *time,
-            mark: news.id.to_string(),
+            mark: id.to_string(),
         };
-        let Some(utterance) = self.news(&news.what) else {
+        let Some(utterance) = self.news(&news.kind) else {
             return Ok(());
         };
         let ChatPerson::Slack { person } = &news.from;
@@ -431,17 +497,17 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         };
         let said = match said {
             Err(Unsaid::Overheard) => self.slack.tell(person, &spot.mark, &utterance),
-            Err(Unsaid::Call(error)) if error.is_gone() => self.slack.tell(person, &spot.mark, &utterance),
+            Err(Unsaid::Call(error)) if error.is_final() => self.slack.tell(person, &spot.mark, &utterance),
             said => said,
         };
         match said {
             Ok(_) => Ok(()),
             Err(Unsaid::Overheard) => {
-                tracing::warn!(news = %news.id, "slack: nobody may hear a task's news any more");
+                tracing::warn!(news = %id, "slack: nobody may hear a task's news any more");
                 Ok(())
             }
-            Err(Unsaid::Call(error)) if error.is_gone() => {
-                tracing::warn!(news = %news.id, %error, "slack: a task's news reaches nobody any more");
+            Err(Unsaid::Call(error)) if error.is_final() => {
+                tracing::warn!(news = %id, %error, "slack: a task's news reaches nobody any more");
                 Ok(())
             }
             Err(Unsaid::Call(error)) => Err(error.into()),

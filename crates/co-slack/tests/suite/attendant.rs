@@ -5,11 +5,15 @@ use std::thread;
 
 use co_core::{ChatPerson, ChatStep, ChatWords, SlackPlace, SlackStanding};
 use co_reader::Ask;
-use co_slack::{Attendant, Cancelled, ChatAsker, ChatTask, Handover, Heard, NewsId, TaskNews, TaskNewsKind, Unsettled};
+use co_slack::{
+    Attendant, Cancelled, ChatAsker, ChatTask, Handover, Heard, News, NewsId, NewsKind, TaskNews, TaskNewsKind,
+    Unsettled,
+};
 
 use crate::made_up::{MadeUp, Reply};
 use crate::office::{
-    ANSWERED, ASKED, Did, FAILED, MEMBERS, Office, POSTED, Post, REPLIES, WITH_A_GUEST, at, attendant, heard, slack,
+    ANSWERED, ASKED, DELETED, Did, FAILED, MEMBERS, Office, POSTED, Post, REPLIES, WITH_A_GUEST, at, attendant, heard,
+    slack,
 };
 
 fn asker(user: &str) -> ChatAsker {
@@ -325,13 +329,69 @@ fn a_task_is_cancelled_from_its_thread() {
     assert_eq!(said(&slack), [line]);
 }
 
-fn news(what: TaskNewsKind) -> TaskNews {
-    TaskNews {
+fn news(kind: TaskNewsKind) -> News {
+    News {
         id: NewsId(7),
-        thread: heard("U0ADA", "", 0).message(),
-        from: asker("U0ADA").person,
-        what,
+        what: NewsKind::Task(TaskNews {
+            thread: heard("U0ADA", "", 0).message(),
+            from: asker("U0ADA").person,
+            kind,
+        }),
     }
+}
+
+/// That `heard` is to be forgotten.
+fn forget(heard: &Heard) -> News {
+    News {
+        id: NewsId(8),
+        what: NewsKind::Forget {
+            message: heard.message(),
+        },
+    }
+}
+
+/// How often an answer was taken out of the channel since the last look.
+fn unsaid(slack: &MadeUp) -> usize {
+    let calls = slack.calls().into_iter();
+    calls.filter(|call| call.line == "POST /api/chat.delete").count()
+}
+
+/// Break: forget the record first, and the answer stays once Slack fails.
+#[test]
+fn a_message_is_forgotten_once_its_answer_is_gone() {
+    let slack = slack(&[("chat.delete", &[FAILED, DELETED])]);
+    let office = Office::that_reads(Ask::Question);
+    let attendant = attendant(&slack, &office);
+    let question = heard("U0ADA", "When is it shut?", 0);
+    settle(&attendant, &question, 1).expect("settled");
+    attendant.tell(&forget(&question)).expect_err("Slack is down");
+    let last = |attendant: &Attendant<_, _>| {
+        let book = attendant.book();
+        book.steps(&question.message()).last().map(|last| last.step.clone())
+    };
+    assert!(matches!(last(&attendant), Some(ChatStep::Done { .. })));
+    attendant.tell(&forget(&question)).expect("forgotten");
+    assert_eq!(last(&attendant), Some(ChatStep::Forgotten));
+    assert_eq!(unsaid(&slack), 2);
+    attendant.tell(&forget(&question)).expect("forgotten before");
+    assert_eq!(unsaid(&slack), 0);
+}
+
+/// Break: look at the record alone, which a death kept from naming the post.
+#[test]
+fn an_answer_the_record_does_not_name_is_forgotten_too() {
+    let slack = slack(&[(REPLIES, &[ANSWERED])]);
+    let office = Office::that_reads(Ask::Question);
+    let attendant = attendant(&slack, &office);
+    let question = heard("U0ADA", "When is it shut?", 0);
+    let words = "At six.".to_owned();
+    attendant.book().take(&question, at(1)).expect("taken");
+    attendant
+        .book()
+        .step(&question.message(), ChatStep::Says { words }, at(1))
+        .expect("a step");
+    attendant.tell(&forget(&question)).expect("forgotten");
+    assert_eq!(unsaid(&slack), 1);
 }
 
 /// Break: name the post by the task, and only its first news is told.
@@ -374,7 +434,7 @@ fn news_whose_thread_a_guest_reads_or_nobody_goes_to_whoever_gave_the_task() {
 /// Break: hand on the last refusal, and later news waits behind this one for ever.
 #[test]
 fn news_that_reaches_nobody_any_more_is_passed_over() {
-    const GONE: Reply = Reply(200, "", r#"{"ok":false,"error":"not_in_channel"}"#);
+    const GONE: Reply = Reply(200, "", r#"{"ok":false,"error":"restricted_action_thread_locked"}"#);
     const SHUT: Reply = Reply(200, "", r#"{"ok":false,"error":"messages_tab_disabled"}"#);
     let slack = slack(&[("chat.postMessage", &[GONE, SHUT])]);
     let office = Office::that_reads(Ask::Question);
@@ -417,6 +477,8 @@ fn what_passes_the_door_reads_as_it_was_written() -> serde_json::Result<()> {
     let news = news(TaskNewsKind::RequestMerged {
         request: "https://github.com/ada/shop/pull/7".parse().expect("a request"),
     });
-    assert_eq!(serde_json::from_str::<TaskNews>(&serde_json::to_string(&news)?)?, news);
+    assert_eq!(serde_json::from_str::<News>(&serde_json::to_string(&news)?)?, news);
+    let forget = forget(&heard("U0ADA", "", 1));
+    assert_eq!(serde_json::from_str::<News>(&serde_json::to_string(&forget)?)?, forget);
     Ok(())
 }

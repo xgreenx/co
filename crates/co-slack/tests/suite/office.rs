@@ -6,8 +6,7 @@ use std::sync::{Arc, Mutex};
 use co_core::{Approvals, At, Build, ChatMessage, Config, Leaving, SlackSettings};
 use co_reader::{Ask, AskError, Replied, Reply as Answer, ReplyError, Shelf};
 use co_slack::{
-    Attendant, Book, Cancelled, ChatAsker, ChatQuestion, ChatTask, Handover, Heard, Mind, NewsId, TaskNews, Team,
-    TeamShut,
+    Attendant, Book, Cancelled, ChatAsker, ChatQuestion, ChatTask, Handover, Heard, Mind, News, NewsId, Team, TeamShut,
 };
 use jiff::Timestamp;
 use serde::Deserialize;
@@ -64,7 +63,7 @@ const USERS: Reply = Reply(
 );
 pub const POSTED: Reply = Reply(200, "", r#"{"ok":true,"channel":"C0SHOP","ts":"1760000005.000100"}"#);
 pub const FAILED: Reply = Reply(500, "", "");
-const DELETED: Reply = Reply(200, "", r#"{"ok":true}"#);
+pub const DELETED: Reply = Reply(200, "", r#"{"ok":true}"#);
 pub const MEMBERS: &str = "conversations.members?channel=C0SHOP&limit=200";
 pub const REPLIES: &str =
     "conversations.replies?channel=C0SHOP&ts=1760000000%2E000100&limit=200&include_all_metadata=true";
@@ -105,7 +104,7 @@ pub fn slack(replies: &[(&'static str, &[Reply])]) -> MadeUp {
 }
 
 /// Both ends of a wait for news: after which it is asked, and what comes.
-type Asked = (SyncSender<Option<NewsId>>, Receiver<TaskNews>);
+type Asked = (SyncSender<Option<NewsId>>, Receiver<News>);
 
 /// The team and the model, which do what a test laid down and keep what they were asked.
 pub struct Office {
@@ -182,7 +181,7 @@ impl Team for &Office {
         Ok(self.cancelled)
     }
 
-    fn news(&self, after: Option<NewsId>) -> Result<Vec<TaskNews>, TeamShut> {
+    fn news(&self, after: Option<NewsId>) -> Result<Vec<News>, TeamShut> {
         let shut = || TeamShut("no news here".to_owned());
         let news = self.news.lock().expect("the news");
         let (asked, given) = news.as_ref().ok_or_else(shut)?;
