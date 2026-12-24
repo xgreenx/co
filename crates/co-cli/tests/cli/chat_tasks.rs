@@ -370,6 +370,17 @@ fn a_task_after_the_file_is_gone_still_reaches_the_manager() -> Outcome {
     Ok(())
 }
 
+/// `fixtures/slack.json` holds an entry of each kind as this version writes it, so it changes with the version alone.
+/// Break: rename a field or an answer.
+#[test]
+fn a_kept_file_reads_and_comes_back_as_written() -> Outcome {
+    let office = Office::open()?;
+    let text = include_str!("../fixtures/slack.json").trim_end();
+    fs::write(office.folder.path().join("slack.json"), text)?;
+    assert_eq!(serde_json::to_string(&office.tasks.file.read()?)?, text);
+    Ok(())
+}
+
 /// Break: read another version as this one, or write over it.
 #[test]
 fn a_file_of_another_version_is_left_alone() -> Outcome {
