@@ -64,6 +64,36 @@ test('a red mark stands beside what waits on the owner and what is blocked', asy
   await page.screenshot({ path: info.outputPath('marks.png') })
 })
 
+// Break: leave the sun out of the discs that a name keeps off.
+test('no name lies on the sun', async ({ company, page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await company.open()
+  await enter(page)
+  const words = (await page.locator('.space-sun').boundingBox())!
+  // The sun stands left of its words; a press on it brings it to the middle.
+  await page.mouse.click(words.x - 12, words.y + words.height / 2)
+  const { width, height } = page.viewportSize()!
+  const at = { x: width / 2, y: height / 2 }
+  const drag = async (x: number, y: number) => {
+    await page.mouse.move(width / 4, height * 0.7)
+    await page.mouse.down({ button: 'right' })
+    await page.mouse.move(width / 4 + x, height * 0.7 + y, { steps: 4 })
+    await page.mouse.up({ button: 'right' })
+  }
+  // From the side the planets pass before the sun and behind it.
+  await drag(0, -290)
+  await page.mouse.move(at.x, at.y)
+  for (let i = 0; i < 4; i++) await page.mouse.wheel(0, 300)
+  const on = () => page.locator('.space-title:not(.space-sun, .space-unseen)').evaluateAll((all, { x, y }) => all.filter((one) => {
+    const { left, right, top, bottom } = one.getBoundingClientRect()
+    return Math.hypot(Math.max(left - x, 0, x - right), Math.max(top - y, 0, y - bottom)) < 15
+  }).map((one) => one.textContent), at)
+  for (let i = 0; i < 40; i++) {
+    await drag(40, 0)
+    await expect.poll(on).toEqual([])
+  }
+})
+
 test('the head lies over the space, its buttons in one bar at the bottom left', async ({ company, page }) => {
   await company.open()
   const { width, height } = page.viewportSize()!
