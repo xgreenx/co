@@ -19,6 +19,8 @@ const AIMS = 30
 /** The words stand so far over the pointer, clear of a finger, px. */
 const OVER = { mouse: 26, touch: 64 }
 const TOLD_MS = 4000
+/** A finger hides what it holds, so that is drawn so many times larger. */
+const SWELL = 1.6
 
 /**
  * @param {HTMLElement} sky
@@ -36,6 +38,8 @@ export function carry(sky, V, crew, planets, put) {
   /** @type {{ name: string, far: number, touch: boolean, aim: Aim | undefined } | undefined} */
   let held
   let telling = 0
+  /** @type {HTMLElement | undefined} */
+  let covered
   const spot = new Vector3()
 
   /** @param {{ x: number, y: number }} q */
@@ -61,6 +65,14 @@ export function carry(sky, V, crew, planets, put) {
 
   /** @param {string} name @param {Task} task */
   const works = (name, task) => task.rows.some(({ owners }) => owners.includes(name))
+
+  /** The words of the planet under the hand give way to those of the hand. @param {Aim} [aim] */
+  function cover(aim) {
+    if (covered === aim?.title) return
+    covered?.classList.remove('space-covered')
+    covered = aim?.title
+    covered?.classList.add('space-covered')
+  }
 
   /** @param {string} text @param {{ x: number, y: number }} q @param {boolean} touch */
   function say(text, { x, y }, touch) {
@@ -114,7 +126,8 @@ export function carry(sky, V, crew, planets, put) {
       // Never behind the planet it is held over.
       const far = aim ? Math.min(held.far, aim.seenAt.distanceTo(V.eye.position) - aim.radius * 1.3) : held.far
       V.aim(q.x, q.y).at(Math.max(far, V.eye.near * 2), spot)
-      crew.hold(name, { x: spot.x, y: spot.y, z: spot.z })
+      crew.hold(name, { x: spot.x, y: spot.y, z: spot.z }, touch ? SWELL : 1)
+      cover(aim)
       const who = nameOf(name)
       say(!aim ? `${who}: let go on a task` : held.aim ? `Put ${who} on ${called(aim.task)}` : `${who} is on ${called(aim.task)} already`, q, touch)
     },
@@ -133,6 +146,7 @@ export function carry(sky, V, crew, planets, put) {
       const { name, aim, touch } = held
       held = undefined
       words.hidden = true
+      cover()
       crew.hold(name, undefined)
       if (!lets || !aim || !put) return
       const { x, y, task } = aim

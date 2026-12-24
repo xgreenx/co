@@ -35,6 +35,8 @@ const PRESS = 6
 /** From this radius on the screen a planet is large enough for the hand. */
 const LARGE = 14
 const FINGER = 20
+/** A finger that rests this long on a member takes it; one that moves sooner turns the view. */
+const TAKE_RESTS_MS = 200
 const NEAR_WHEEL = 60
 /** A wheel that rests this long, or a pointer that goes this far, px, aims anew. */
 const WHEEL_RESTS_MS = 500
@@ -83,6 +85,8 @@ export function hands(sky, V, does, close, signal) {
   let down
   /** @type {Thing | undefined} */
   let held
+  /** The timer of a finger that rests on a member. */
+  let resting = 0
   /** Where each finger is. @type {Map<number, { x: number, y: number }>} */
   const fingers = new Map()
   /** @type {Set<string>} */
@@ -197,6 +201,7 @@ export function hands(sky, V, does, close, signal) {
       sky.setPointerCapture(event.pointerId)
       fingers.set(event.pointerId, q)
       if (fingers.size > 1) {
+        clearTimeout(resting)
         // The second finger takes the space, so the first lets its planet go.
         held?.touch?.free()
         held = undefined
@@ -207,7 +212,16 @@ export function hands(sky, V, does, close, signal) {
       const other = event.button === 2 || event.shiftKey || event.altKey
       const finger = event.pointerType === 'touch'
       const turn = other !== finger
-      down = { q, last: q, thing, member: other ? undefined : does.carry.under(q, finger), turn, moved: false }
+      const member = other ? undefined : does.carry.under(q, finger)
+      down = { q, last: q, thing, member: finger ? undefined : member, turn, moved: false }
+      if (finger && member) resting = window.setTimeout(() => {
+        if (!down) return
+        down.moved = true
+        does.carry.take(member, true)
+        does.carry.move(fingers.get(event.pointerId) ?? q)
+        sky.classList.add('space-held')
+        does.moved()
+      }, TAKE_RESTS_MS)
       if (thing && beside(q, thing, grip)) grip.sub(thing.seenAt)
     },
     { signal },
@@ -225,7 +239,8 @@ export function hands(sky, V, does, close, signal) {
       }
       if (down && !down.moved && Math.hypot(q.x - down.q.x, q.y - down.q.y) >= PRESS) {
         down.moved = true
-        if (down.member) does.carry.take(down.member, event.pointerType === 'touch')
+        clearTimeout(resting)
+        if (down.member) does.carry.take(down.member, false)
         else if (!down.turn && down.thing?.touch && down.thing.px > LARGE) held = down.thing
         sky.classList.add('space-held')
       }
@@ -254,6 +269,7 @@ export function hands(sky, V, does, close, signal) {
       end,
       (event) => {
         fingers.delete(event.pointerId)
+        clearTimeout(resting)
         const [left] = fingers.values()
         if (left) {
           // The finger that stays goes on from where it is.
@@ -339,6 +355,7 @@ export function hands(sky, V, does, close, signal) {
   // A key that is let go elsewhere is let go here too.
   addEventListener('keyup', ({ code }) => { if (keys.delete(code)) go() }, { signal })
   addEventListener('blur', letGo, { signal })
+  signal.addEventListener('abort', () => clearTimeout(resting))
 
   return {
     /** Whether a hand is on the space. */

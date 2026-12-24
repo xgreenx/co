@@ -17,6 +17,7 @@ import { aligned, flown, long, ring, soft } from './way.js'
  * @property {string | null} place the task it is at, or the nearer one of the two it flies between; null is the sun
  * @property {number} close how far it has come towards the sun with a question for the owner, 0 to 1
  * @property {number} held how far it belongs to that place, 0 to 1: one on its ring moves on with the planet
+ * @property {number} [swell] how many times its size it is drawn
  */
 /**
  * @typedef {object} Member
@@ -29,7 +30,7 @@ import { aligned, flown, long, ring, soft } from './way.js'
  * @property {string | undefined} visit the task a playback sends it to, until it sets out
  * @property {{ place: string | null, stood: { at: Spot, radius: number } | undefined, seat: number, close: number, since: number, takes: number, turn: number } | undefined} flight
  *   place, stood, seat, close: those it leaves; since: when it sets out, which may be a little later
- * @property {Spot | undefined} hand where a hand holds it
+ * @property {{ at: Spot, swell: number } | undefined} hand where a hand holds it, and how many times its size it is there
  * @property {{ from: Spot, since: number } | undefined} back it was let go there and flies home
  * @property {{ whom: string | null, until: number } | undefined} speech whom: null for the owner
  * @property {number} close how far it has come towards the sun with a question for the owner, 0 to 1
@@ -175,12 +176,12 @@ export function members(spot, far = usual) {
       }
     },
 
-    /** A hand holds it there, or lets it go. @param {string} name @param {Spot | undefined} at */
-    hold(name, at) {
+    /** A hand holds it there, or lets it go. @param {string} name @param {Spot | undefined} at @param {number} [swell] */
+    hold(name, at, swell = 1) {
       const one = all.get(name)
       if (!one) return
-      if (at) Object.assign(one, { hand: at, back: undefined, flight: undefined })
-      else if (one.hand) Object.assign(one, { hand: undefined, back: { from: one.hand, since: clock } })
+      if (at) Object.assign(one, { hand: { at, swell }, back: undefined, flight: undefined })
+      else if (one.hand) Object.assign(one, { hand: undefined, back: { from: one.hand.at, since: clock } })
     },
 
     /** @param {number} dt seconds @param {boolean} [still] each is where it belongs at once @returns {Flier[]} */
@@ -200,8 +201,9 @@ export function members(spot, far = usual) {
         const last = one.at
         const { flight, hand, back } = one
         if (hand) {
-          Object.assign(one, { at: hand, to: turned(last, hand, one.to) })
-          return { name, role, state: 'way', at: hand, to: one.to, place: one.place, close: 0, held: 0 }
+          const { at, swell } = hand
+          Object.assign(one, { at, to: turned(last, at, one.to) })
+          return { name, role, state: 'way', at, to: one.to, place: one.place, close: 0, held: 0, swell }
         }
         const home = back && !still ? (clock - back.since) / BACK : 1
         if (back && home < 1) {

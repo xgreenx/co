@@ -907,6 +907,58 @@ async function take(page: Page) {
   }).toPass()
 }
 
+// Breaks: take a member as the finger comes down; let a finger that rests take none.
+test('a finger takes a member once it rested there, and turns the view when it moves at once', async ({ company, page }) => {
+  company.press = (sent) => {
+    if (sent.send === 'ask') return { ask: { sentence: 'dev-2 for Oven', mark: 'c4' } }
+    if (sent.send === 'word') return { said: { id: 'W-0001', sentence: 'dev-2 for Oven', undoable: false } }
+  }
+  await company.open()
+  await enter(page)
+  const carry = page.locator('.space-carry')
+  /** A finger comes down on a member's sign and goes over to a planet; `rests` and `goes on` are the two halves of it. */
+  const finger = (way: 'at once' | 'rests' | 'lifts' | 'goes on') =>
+    page.evaluate((way) => {
+      const sky = document.querySelector<HTMLElement>('.space-sky')!
+      // No browser captures a finger that a script made.
+      sky.setPointerCapture = () => {}
+      const middle = (element: Element) => {
+        const { x, y, width, height } = element.getBoundingClientRect()
+        return { clientX: x + width / 2, clientY: y + height / 2 }
+      }
+      const send = (type: string, at: { clientX: number, clientY: number }) =>
+        sky.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 7, pointerType: 'touch', ...at }))
+      const to = middle(document.querySelector('.space-title[data-task="T-0004"]')!)
+      const away = (at: typeof to) => Math.hypot(at.clientX - to.clientX, at.clientY - to.clientY)
+      // The longest way turns the view the most.
+      const [from] = [...document.querySelectorAll('.space-sign:not(.space-unseen)')].map(middle).sort((a, b) => away(b) - away(a))
+      if (way === 'lifts') return send('pointercancel', from)
+      if (way !== 'goes on') send('pointerdown', from)
+      if (way === 'rests') return
+      for (const part of [0.25, 0.5, 0.75, 1])
+        send('pointermove', { clientX: from.clientX + (to.clientX - from.clientX) * part, clientY: from.clientY + (to.clientY - from.clientY) * part })
+      send('pointerup', to)
+    }, way)
+
+  const at = () => middle(page, '.space-title[data-task="T-0004"]')
+  const before = await at()
+  await finger('at once')
+  await expect.poll(async () => Math.hypot((await at()).x - before.x, (await at()).y - before.y)).toBeGreaterThan(20)
+  await expect(carry).toBeHidden()
+  expect(company.sent).toEqual([])
+
+  // They move, so where one was a moment ago nobody may be.
+  await expect(async () => {
+    await finger('lifts')
+    await finger('rests')
+    await expect(carry).toBeVisible({ timeout: 1000 })
+  }).toPass()
+  await finger('goes on')
+  await expect(page.locator('dialog.say')).toContainText('Written down as W-0001.')
+  const words = company.sent.flatMap((sent) => (sent.send === 'word' ? [sent.word] : []))
+  expect(words).toEqual([{ says: 'assign', member: expect.any(String), task: 'T-0004' }])
+})
+
 // Break: send no word as the hand lets go, or send it wherever it does.
 test('a member pulled onto a task is put on it, and let go elsewhere it is not', async ({ company, page }, info) => {
   company.press = (sent) => {
