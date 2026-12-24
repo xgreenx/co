@@ -394,7 +394,7 @@ export function space(place, open, lost, look = plain) {
       one.orbit = orbit < 0 ? ORBITS.length : orbit
       // On another orbit it starts from where it is now.
       if (!fresh) one.angle += before - turned[one.orbit]
-      one.goal = { angle: one.angle + turnTo(one.angle, at.angle), distance: (now.rings.get(task.orbit) ?? 0) }
+      one.goal = { angle: one.angle + turnTo(one.angle, at.angle), distance: now.rings.get(task.orbit) ?? 0 }
       if (fresh) Object.assign(one, { angle: at.angle, distance: one.goal.distance, goal: { ...one.goal, angle: at.angle } })
       one.task = task
       one.asks = all.filter((wait) => wait.task === task.id).length
@@ -409,7 +409,7 @@ export function space(place, open, lost, look = plain) {
       return [one]
     })
     spread = shown.length ? now : undefined
-    const radii = [...ORBITS.map(([name]) => name), null].map((name) => (now.rings.get(name) ?? 0))
+    const radii = [...ORBITS.map(([name]) => name), null].map((name) => now.rings.get(name) ?? 0)
     floor.orbits(radii)
     const inner = Math.min(...radii.filter((radius) => radius > 0))
     laps = radii.map((radius) => (radius > 0 ? LAP * (radius / inner) ** 1.5 : LAP))
