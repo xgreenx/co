@@ -167,6 +167,13 @@ fn a_merge_that_waits_for_something_else_is_not_offered() -> Outcome {
     let lines = [
         ("a joint one", MergeLine { joint: true, ..line()? }),
         (
+            "a run not named",
+            MergeLine {
+                unnamed: Some(vec!["cargo test".into()]),
+                ..line()?
+            },
+        ),
+        (
             "another member's",
             MergeLine {
                 by: "local_peer".to_owned(),
