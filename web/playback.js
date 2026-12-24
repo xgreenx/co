@@ -1,13 +1,10 @@
 // What happened while the owner was away, played back on the map: beat after beat, each with its words.
 
-import { el, moment, style } from './dom.js'
+import { el, moment } from './dom.js'
 import { acts } from './life.js'
 import { change } from './missed.js'
 
 /** @import { Act, Happened, Missed, Shape } from './answers.js' */
-
-// The style comes with the script.
-await style('playback.css')
 
 /** The whole of it takes no longer, seconds, however much happened. */
 const WHOLE = 40

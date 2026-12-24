@@ -1,6 +1,6 @@
 // The page: it holds the answers, reads again what changed, and shows what the address names.
 
-import { SETTLES, called, clock, el } from './dom.js'
+import { called, clock, el, SETTLES, style } from './dom.js'
 import { map } from './map/map.js'
 import { opens, REST, stops, walk } from './needs.js'
 import { buttons } from './press.js'
@@ -112,6 +112,9 @@ const VIEWS = /** @type {const} */ ([
   ['wishes', 'to-wishes'],
   ['disk', 'to-disk'],
 ])
+/** A script whose style comes beside it. @template T @param {Promise<T>} script @param {string} href */
+const styled = async (script, href) => (await Promise.all([script, style(href)]))[0]
+
 /**
  * The views whose scripts load when they are opened. One with a large style brings it along; the others' stand in the
  * page.
@@ -142,7 +145,7 @@ const LATER = {
   ring: async (place) => (await import('./ring/ring.js')).ring(place, open),
   versions: async (place) => (await import('./versions.js')).versions(place),
   missed: async (place) =>
-    (await import('./missed.js')).missed(place, open, () => since, () => void readMissed(), () => void playBack()),
+    (await styled(import('./missed.js'), 'missed.css')).missed(place, open, () => since, () => void readMissed(), () => void playBack()),
   notes: async (place) => (await import('./notes.js')).notes(place),
   roles: async (place) => (await import('./roles.js')).roles(place, says),
   wishes: async (place) => (await import('./wishes.js')).wishes(place),
@@ -664,7 +667,7 @@ async function playBack() {
   location.hash = '#shape'
   playing?.abort()
   const { signal } = (playing = new AbortController())
-  const { playback } = await import('./playback.js')
+  const { playback } = await styled(import('./playback.js'), 'playback.css')
   // On a phone the flat map tells it.
   if (deep && !shape.live && matchMedia('(pointer: fine)').matches) await choose('space')
   const names = new Map(tasks?.tasks.map((task) => [task.id, called(task)]))

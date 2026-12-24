@@ -1,15 +1,12 @@
 // A field to type in, with files beside the text: pasted, dropped or picked.
 
-import { el, once, style } from '../dom.js'
+import { el, once } from '../dom.js'
 import { size } from '../files.js'
 import { keep } from '../source.js'
 import { svg } from '../svg.js'
 import { inSight } from './words.js'
 
 /** @import { Picked } from '../answers.js' */
-
-// The style comes with the script.
-await style('say/field.css')
 
 /** The most files that go with one text, and the most bytes of one. */
 const MOST = 10

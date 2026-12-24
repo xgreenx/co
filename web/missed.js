@@ -1,14 +1,11 @@
 // What happened while the owner was away: what each task changed, those that wait on the owner first.
 
-import { called, el, moment, style } from './dom.js'
+import { called, el, moment } from './dom.js'
 import { ORBITS } from './orbits.js'
 import { moment as asked, read } from './source.js'
 import { waiting } from './waiting.js'
 
 /** @import { Day, Happened, Missed, Parts } from './answers.js' */
-
-// The style comes with the script.
-await style('missed.css')
 
 /** How many tasks stand open to read; the rest are a click away. */
 const SHOWN = 12
