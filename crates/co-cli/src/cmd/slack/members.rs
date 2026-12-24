@@ -11,6 +11,7 @@ use co_core::{Approvals, ChatTaskId, IdError, Leaving, Refusal, RowIdError, Slac
 use co_messages::answer::{Answer, Asking, Identify, Served};
 use co_messages::members::Staff as _;
 use co_messages::messages::room::Part;
+use co_messages::word::Company as _;
 use co_slack::{NewsKind, TaskNews, TaskNewsKind};
 use serde::{Deserialize, Serialize};
 
