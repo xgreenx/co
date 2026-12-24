@@ -58,14 +58,19 @@ history_task = "T-0001"
 }
 
 /// An installed program in the `bin` of a company of its own.
-struct Installed(TempDir);
+struct Installed(TempDir, String);
 
 impl Installed {
     /// This suite's `co`, named as `co update` names a build of it.
     fn open() -> Result<Installed, Box<dyn Error>> {
+        Installed::named(&format!("co-{BUILD}"))
+    }
+
+    /// This suite's `co` under `name`.
+    fn named(name: &str) -> Result<Installed, Box<dyn Error>> {
         let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR"))?;
         fs::create_dir(dir.path().join("bin"))?;
-        let installed = Installed(dir);
+        let installed = Installed(dir, name.to_owned());
         fs::hard_link(env!("CARGO_BIN_EXE_co"), installed.program()?)?;
         Ok(installed)
     }
@@ -78,11 +83,16 @@ impl Installed {
     }
 
     fn program(&self) -> Result<PathBuf, Box<dyn Error>> {
-        Ok(self.0.path().canonicalize()?.join(format!("bin/co-{BUILD}")))
+        Ok(self.0.path().canonicalize()?.join("bin").join(&self.1))
     }
 
     fn file(&self) -> Result<PathBuf, Box<dyn Error>> {
-        Ok(self.0.path().canonicalize()?.join(format!("bin/co-{BUILD}.toml")))
+        Ok(self
+            .0
+            .path()
+            .canonicalize()?
+            .join("bin")
+            .join(format!("{}.toml", self.1)))
     }
 
     /// `co hook settings`, whose commands name the company's checkout.
@@ -129,18 +139,27 @@ fn the_app_s_settings_beside_the_program_name_an_app() -> Outcome {
     Ok(())
 }
 
-/// Break: let it serve the sample.
+/// One that anyone downloaded, under the name they gave it, and one `co update` installed. Break: refuse the sample to a
+/// program `co update` named alone, and one called `co` serves it.
 #[test]
-fn an_installed_program_without_settings_names_the_missing_file() -> Outcome {
-    let installed = Installed::open()?;
+fn a_program_without_settings_says_what_is_missing_and_what_comes_next() -> Outcome {
+    for name in ["co", "company-tool", &format!("co-{BUILD}")] {
+        let installed = Installed::named(name)?;
 
-    assert_eq!(
-        installed.refusal()?,
-        format!(
-            "co: no company's settings: {} is missing\n",
-            installed.file()?.display()
-        )
-    );
+        assert_eq!(
+            installed.refusal()?,
+            format!(
+                "co has no settings yet: no file {name}.toml beside {}\n\
+                 Set up a company:   https://github.com/xgreenx/co#set-up-a-company\n\
+                 Look around first:  co --help\n",
+                installed.program()?.display()
+            )
+        );
+        for asked in ["--help", "--version"] {
+            let ran = Command::new(installed.program()?).arg(asked).output()?;
+            assert!(ran.status.success() && !ran.stdout.is_empty(), "{asked}");
+        }
+    }
     Ok(())
 }
 

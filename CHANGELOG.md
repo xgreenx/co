@@ -11,7 +11,7 @@ The first version with a number of its own. "Before" means a program built from 
 **What you have to do**
 
 - **Read the licence.** `co` is source-available under the [Functional Source License 1.1](LICENSE.md). You may use it, also at work, change it and pass it on. You may not offer it to others in a commercial product or service that takes its place, or that of another product we make with it, or does much the same. Two years after a version comes out, that version is also under Apache 2.0.
-- **Put your settings beside the program.** `co` reads them when it starts, from the file that has its name and `.toml`; before, they were built in. In your company's folder: `ln -s ../build/company.toml bin/co.toml`, then `bin/co settings`, which names the first setting that is wrong. Without that file a program you download serves the sample company, not yours.
+- **Put your settings beside the program.** `co` reads them when it starts, from the file that has its name and `.toml`; before, they were built in. In your company's folder: `ln -s ../build/company.toml bin/co.toml`, then `bin/co settings`, which names the first setting that is wrong.
 - **Give these settings their new names,** or `co` refuses the file:
   - `approvals.toml`: `positions` is now `roles`
   - `reviews.toml`: `seats` is now `roles`
