@@ -360,6 +360,8 @@ impl Serves for OwnerWaits {
 /// An item of the owner's list with what an answer or a press needs.
 struct Marked {
     awaited: Awaited,
+    /// Whether it asks a question of a task.
+    question: bool,
     mark: Mark,
     /// Where its button stands; none without one.
     stand: Option<Standing>,
@@ -377,6 +379,7 @@ impl Marked {
     ) -> Result<Marked, serde_json::Error> {
         let mark = item.mark()?;
         Ok(Marked {
+            question: item.question.is_some(),
             answered: answers.remove(&awaited.n).filter(|answer| answer.mark == mark),
             mark,
             stand: buttons.and_then(|buttons| buttons.stand(item)),
@@ -437,6 +440,7 @@ impl Reader {
     fn awaited(&self, marked: &Marked, mut repos: Vec<Repo>, ended: &Settled) -> Result<WaitingItem, Held> {
         let Marked {
             awaited: item,
+            question,
             mark,
             stand,
             answered,
@@ -467,7 +471,7 @@ impl Reader {
                 at: answer.at,
                 words: self.words(&answer.text, &repos),
             }),
-            question: item.question.is_some(),
+            question: *question,
         })
     }
 
