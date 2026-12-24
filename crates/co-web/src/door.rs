@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 use std::net::IpAddr;
+use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -241,6 +242,12 @@ impl Door<'_> {
         Ok(held.and_then(|pass| Pass::try_from(pass.to_owned()).ok()))
     }
 
+    /// The pass it presses with; none for a text that is no pass.
+    fn press_pass(&self) -> Result<Option<Pass>, RequestError> {
+        let sent = self.head.one(PRESS_PASS)?;
+        Ok(sent.and_then(|pass| Pass::try_from(pass.to_owned()).ok()))
+    }
+
     /// Whether the browser is signed in. `uses`: the owner loads the page, which keeps its browser signed in.
     pub(crate) fn lets(&self, uses: bool) -> Result<Result<bool, NoAnswer>, RequestError> {
         let Some(pass) = self.pass(Cookie::Look)? else {
@@ -256,8 +263,12 @@ impl Door<'_> {
     }
 
     fn ask<R: Route<Ask = Through<A>>, A>(&self, ask: A) -> Result<R::Answer, NoAnswer> {
+        self.ask_within::<R, A>(ask, DEADLINE)
+    }
+
+    fn ask_within<R: Route<Ask = Through<A>>, A>(&self, ask: A, deadline: Duration) -> Result<R::Answer, NoAnswer> {
         let ask = Through { way: self.way, ask };
-        daemon::ask::<R>(self.daemon, &ask, DEADLINE).map_err(|unanswered| {
+        daemon::ask::<R>(self.daemon, &ask, deadline).map_err(|unanswered| {
             tracing::debug!(%unanswered, route = R::NAME, "co web: a step at the door has no answer");
             NoAnswer::from(&unanswered)
         })
@@ -325,8 +336,7 @@ impl Door<'_> {
 
     /// What a browser gets that may not send a file now; none for one that may.
     pub(crate) fn sends(&self) -> Result<Option<Answer>, RequestError> {
-        let pass = self.head.one(PRESS_PASS)?.unwrap_or_default();
-        let Ok(pass) = Pass::try_from(pass.to_owned()) else {
+        let Some(pass) = self.press_pass()? else {
             return Ok(Some(Answer::Forbidden));
         };
         Ok(match self.ask::<FileRoomRoute, _>(pass) {
@@ -412,8 +422,7 @@ impl Door<'_> {
 
     /// What the browser presses with and what it sends; else what it gets instead.
     fn pressed(&self, body: &[u8]) -> Result<Result<FromBrowser, Answer>, RequestError> {
-        let pass = self.head.one(PRESS_PASS)?.unwrap_or_default();
-        let Ok(pass) = Pass::try_from(pass.to_owned()) else {
+        let Some(pass) = self.press_pass()? else {
             return Ok(Err(Answer::Forbidden));
         };
         let read = |text: &str| serde_json::from_slice(&URL_SAFE_NO_PAD.decode(text).ok()?).ok();
@@ -441,17 +450,13 @@ impl Door<'_> {
     /// Hands on what the owner pressed, and answers where that stands then. The daemon says whether the pass is good.
     pub(crate) fn press(&self, body: &[u8]) -> Result<Answer, RequestError> {
         let ask = match self.pressed(body)? {
-            Ok(ask) => Through { way: self.way, ask },
+            Ok(ask) => ask,
             Err(answer) => return Ok(answer),
         };
-        let became = daemon::ask::<PressRoute>(self.daemon, &ask, GITHUB_DEADLINE);
-        Ok(match became {
+        Ok(match self.ask_within::<PressRoute, _>(ask, GITHUB_DEADLINE) {
             Ok(Some(became)) => Answer::json(&became),
             Ok(None) => Answer::Forbidden,
-            Err(unanswered) => {
-                tracing::debug!(%unanswered, "co web: a press has no answer");
-                Answer::Without(NoAnswer::from(&unanswered))
-            }
+            Err(reason) => Answer::Without(reason),
         })
     }
 }

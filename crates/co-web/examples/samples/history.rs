@@ -46,6 +46,7 @@ pub(crate) fn sample() -> Outcome<Past> {
             by: None,
             undo: "Take it off again.".into(),
             holds: Vec::new(),
+            his: None,
         }),
         button: None,
     };

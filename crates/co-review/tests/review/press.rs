@@ -51,7 +51,7 @@ impl Desk {
     fn ready(&self, github: &FakeGitHub, act: &Act) -> Outcome<Shown> {
         match self.before(github, act)? {
             Look::Ready(shown) => Ok(*shown),
-            Look::Stopped(why) => Err(format!("stopped: {why:?}").into()),
+            closed => Err(format!("closed: {closed:?}").into()),
         }
     }
 
@@ -59,7 +59,7 @@ impl Desk {
     fn stopped(&self, github: &FakeGitHub, act: &Act) -> Outcome<String> {
         match self.before(github, act)? {
             Look::Stopped(why) => Ok(why.join("\n")),
-            Look::Ready(shown) => Err(format!("it can be pressed: {shown:?}").into()),
+            other => Err(format!("not stopped: {other:?}").into()),
         }
     }
 }
@@ -227,7 +227,7 @@ fn what_stops_a_merge_is_read_before_an_approval() -> Outcome {
 fn an_approval_says_who_holds_the_request_or_that_nobody_can_tell() -> Outcome {
     let desk = Desk::open()?;
     let says = |text: &str| -> Outcome<bool> {
-        let shown = desk.ready(&github(), &approval()?)?;
+        let shown = desk.ready(&joining(&[])?, &approval()?)?;
         Ok(shown.notes.iter().any(|note| note.contains(text)))
     };
     assert!(!says("holds")?);
@@ -386,5 +386,27 @@ fn a_merge_says_what_it_needs_the_owner_for() -> Outcome {
     let shown = desk.ready(&joint, &act)?;
     let both = fact(&shown, "It needs you for").unwrap_or_default();
     assert!(both.starts_with(&workflow) && both.ends_with(&waits), "{shown:?}");
+    Ok(())
+}
+
+/// Break: leave the held parts out of the look, and the owner learns only after his press that the merge stops at one.
+#[test]
+fn a_merge_that_joins_a_held_request_is_on_hold() -> Outcome {
+    let desk = Desk::open()?;
+    let act = merge(MergeMethod::Squash, false)?;
+    let part = pr!(10);
+    let joint = joining(&[part])?;
+    let hold = Told::hold_on(part)?;
+    desk.holds.0.replace(Some(vec![hold.clone()]));
+    let by = vec![hold];
+    let held = |why| Look::Held { by: by.clone(), why };
+    assert_eq!(desk.before(&joint, &act)?, held(Vec::new()));
+
+    let shown = desk.ready(&joint, &approval()?)?;
+    let says = |note: &String| note.contains("dev-1 holds") && note.contains(part);
+    assert!(shown.notes.iter().any(says), "{shown:?}");
+
+    desk.holds.0.replace(Some(Vec::new()));
+    desk.ready(&joint, &act)?;
     Ok(())
 }

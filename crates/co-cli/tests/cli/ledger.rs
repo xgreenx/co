@@ -267,6 +267,7 @@ fn decision(words: &str) -> DecisionAdd {
         words: Some(words.into()),
         words_file: None,
         word: None,
+        keeps: None,
     }
 }
 
@@ -713,6 +714,7 @@ fn recall_prints_the_decision_of_the_callers_task_first() -> Outcome {
             supersedes: None,
             reach: Some(Reach::of(level, ends)?),
             word: None,
+            keeps: None,
         };
         let draft = draft.checked(&desk.config.approvals, store)?;
         let (_, line) = Ledger::of(store)?.add(draft, NOW.parse()?)?;
@@ -870,6 +872,7 @@ fn needs_opens_with_the_owner_s_list() -> Outcome {
         details: None,
         button: None,
         until: None,
+        question: None,
     };
     desk.mail.listed = Some(vec![item.clone()]);
 

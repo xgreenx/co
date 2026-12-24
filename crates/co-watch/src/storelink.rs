@@ -5,8 +5,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use co_core::{MANAGER, TEAM_LEAD};
-use co_messages::messages::record::Wake;
 use co_store::store::{Store, StoreError};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -60,8 +58,6 @@ impl Duty for StoreLink {
             "**The task store's link to git is gone, so no write lands: {error}.** Nothing committed is lost. Bring it \
              back by build/task-folder.md, \"A lost link\", and find what removed it."
         );
-        Ok([MANAGER, TEAM_LEAD]
-            .map(|address| Tell::notice(address, &text, Wake::Now))
-            .into())
+        Ok(Tell::leads(&text).into())
     }
 }

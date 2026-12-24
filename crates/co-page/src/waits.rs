@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use co_core::company::OWNER_WORD;
 use co_core::daemon::{Route, Serves};
-use co_core::details::{Details, Hold};
-use co_core::{At, Blocker, Clock, DecisionId, Held, Line, MemberName, Refusal, Repo, Screens, TaskId};
+use co_core::details::{Details, His, Hold};
+use co_core::{At, Blocker, Clock, DecisionId, MemberName, Refusal, Repo, TaskId};
 use co_ledger::decisions::{Decision, Ledger};
 use co_messages::awaited::{Item, Link};
 use co_messages::button::Mark;
@@ -16,6 +16,7 @@ use co_messages::messages::record::Awaited;
 use co_messages::messages::room::Room;
 use co_messages::msg::buttons::{KeptButtons, Standing};
 use co_messages::word::{Answered, Words};
+use co_shown::{Held, Line, Screens};
 use co_store::store::Store;
 use co_store::task::{Recorded, Task};
 use serde::{Deserialize, Serialize};
@@ -64,11 +65,11 @@ pub struct OnOwner {
 pub struct WaitingItem {
     /// Its number.
     pub n: u32,
-    /// The manager that added it.
+    /// The member that added it, or whose question it asks.
     pub by: Option<MemberName>,
     /// What the owner is asked to do.
     pub what: Line,
-    /// What the manager recommends.
+    /// What that member recommends.
     pub recommend: Line,
     /// What ends it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -162,6 +163,26 @@ pub struct WaitingDetails {
     /// What stands still until the owner answers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub holds: Vec<WaitingHold>,
+    /// What makes it the owner's to decide; none where a manager put it to the owner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub his: Option<Owned>,
+}
+
+/// What makes a question the owner's to decide.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Owned {
+    /// Its topic.
+    Topic(Line),
+    /// A decision that the page may show.
+    Decision {
+        /// Its number.
+        id: DecisionId,
+        /// What it keeps for the owner.
+        keeps: Line,
+    },
+    /// A decision that names what the page never shows, or that nobody recorded.
+    Earlier,
 }
 
 /// An answer the owner can give.
@@ -226,16 +247,23 @@ pub struct OwnerWaits {
     pub clock: Arc<dyn Clock + Send + Sync>,
 }
 
-/// The decisions that an answer ends.
+/// The decisions that an answer ends, or that keep a question for the owner.
 type Settled = BTreeMap<DecisionId, Decision>;
 
 impl OwnerWaits {
-    /// The decisions that a choice of `awaited` ends.
+    /// The decisions that a choice of `awaited` ends, or that keep one of them for the owner.
     fn ended(&self, awaited: &[Marked]) -> Result<Settled, Refusal> {
         let details = awaited.iter().filter_map(|marked| marked.awaited.details.as_ref());
-        let choices = details.flat_map(|details| &details.choices);
-        let mut ids = choices.filter_map(|choice| choice.replaces).peekable();
-        // Few items end a decision, and only those read the ledger.
+        let mut ids = details
+            .flat_map(|details| {
+                let keeps = match details.his {
+                    Some(His::Decision(id)) => Some(id),
+                    Some(His::Topic(_)) | None => None,
+                };
+                details.choices.iter().filter_map(|choice| choice.replaces).chain(keeps)
+            })
+            .peekable();
+        // Few items name a decision, and only those read the ledger.
         if ids.peek().is_none() {
             return Ok(Settled::new());
         }
@@ -479,24 +507,39 @@ impl Reader {
         })
     }
 
-    /// The `decision` that an answer to an item of `task` ends, as the page shows it. `repos` are those of `task`, so one
-    /// that another task holds is not judged by them, and stays unnamed.
+    /// The `decision` that an answer to an item of `task` ends, as the page shows it.
     fn ends(&self, decision: Option<&Decision>, task: Option<&TaskId>, repos: &[Repo]) -> Ended {
         let shown = |decision: &Decision| {
-            let mut tasks = [decision.task.as_deref(), decision.source.task()].into_iter().flatten();
-            let own = tasks.all(|other| task.is_some_and(|task| task.as_str() == other));
-            if !own || self.hides(decision, decision.reach.as_ref(), repos) {
-                return None;
-            }
             Some(Ended::Decision {
                 id: decision.id,
                 settles: self.shows(&decision.settles, repos).ok()?,
             })
         };
-        decision.and_then(shown).unwrap_or(Ended::Earlier)
+        let named = decision.filter(|decision| self.may_name(decision, task, repos));
+        named.and_then(shown).unwrap_or(Ended::Earlier)
     }
 
-    /// `details` as the page shows them, with those of the decisions `ended` that a choice ends.
+    /// The `decision` that keeps an item of `task` for the owner, as the page shows it.
+    fn keeps(&self, decision: Option<&Decision>, task: Option<&TaskId>, repos: &[Repo]) -> Owned {
+        let shown = |decision: &Decision| {
+            Some(Owned::Decision {
+                id: decision.id,
+                keeps: self.shows(decision.keeps.as_deref()?, repos).ok()?,
+            })
+        };
+        let named = decision.filter(|decision| self.may_name(decision, task, repos));
+        named.and_then(shown).unwrap_or(Owned::Earlier)
+    }
+
+    /// Whether an item of `task` may name `decision`. `repos` are those of `task`, so one that another task holds is not
+    /// judged by them, and stays unnamed.
+    fn may_name(&self, decision: &Decision, task: Option<&TaskId>, repos: &[Repo]) -> bool {
+        let mut tasks = [decision.task.as_deref(), decision.source.task()].into_iter().flatten();
+        let own = tasks.all(|other| task.is_some_and(|task| task.as_str() == other));
+        own && !self.hides(decision, decision.reach.as_ref(), repos)
+    }
+
+    /// `details` as the page shows them, with those of the decisions `ended` that they name.
     fn details(&self, details: &Details, repos: &[Repo], ended: &Settled) -> Result<WaitingDetails, Held> {
         let line = |text: &str| self.shows(text, repos);
         let choices = details.choices.iter().map(|choice| {
@@ -518,6 +561,12 @@ impl Reader {
                 Hold::Wait(n) => WaitingHold::Wait(*n),
             })
         });
+        let his = details.his.as_ref().map(|his| {
+            Ok(match his {
+                His::Topic(topic) => Owned::Topic(line(topic)?),
+                His::Decision(id) => self.keeps(ended.get(id), details.task.as_ref(), repos),
+            })
+        });
         Ok(WaitingDetails {
             task: details.task.clone(),
             step: line(&details.step)?,
@@ -529,6 +578,7 @@ impl Reader {
             by: details.by.as_deref().map(line).transpose()?,
             undo: line(&details.undo)?,
             holds: holds.collect::<Result<_, _>>()?,
+            his: his.transpose()?,
         })
     }
 }

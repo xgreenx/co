@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::LazyLock;
 
-use co_core::{Build, ConfigError, Effort, Refusal, ShortSha as _, pattern};
+use co_core::{Build, ConfigError, Effort, Refusal, Sha, ShortSha as _, pattern};
 use indexmap::IndexMap;
 use regex::Regex;
 use serde::Deserialize;
@@ -16,7 +16,6 @@ const ORG: &str = "../docs/org.md";
 /// The role catalog, in the build folder.
 const ROLES: &str = "roles.toml";
 
-static SHA: LazyLock<Regex> = pattern!(r"^[0-9a-f]{40}$");
 /// `| **Team lead** (one per feature) | `feature-lead` | manager | 3 discovery, … | merges for its feature; … |`
 static ROW: LazyLock<Regex> = pattern!(
     r"^\|\s*\*\*(?P<name>[^*]+)\*\*[^|]*\|(?P<cards>[^|]*)\|(?P<reports>[^|]*)\|(?P<steps>[^|]*)\|(?P<approves>[^|]*)\|\s*$"
@@ -57,7 +56,7 @@ pub struct Pin {
     /// The personality repository, `owner/repo`.
     pub repo: String,
     /// The full commit.
-    pub commit: String,
+    pub commit: Sha,
     /// The paths exported, each a file, a folder or a glob.
     pub paths: Vec<String>,
     /// The sections every session reads at start.
@@ -67,7 +66,7 @@ pub struct Pin {
 impl Pin {
     /// The commit's first seven characters.
     pub fn short(&self) -> &str {
-        self.commit.short_sha()
+        self.commit.as_str().short_sha()
     }
 }
 
@@ -281,12 +280,6 @@ impl Catalog {
             source: Box::new(e),
         })?;
         let positions = Position::table(org);
-        if !SHA.is_match(&raw.personality.commit) {
-            return Err(CatalogError::Invalid(format!(
-                "personality.commit must be a full 40-character sha, not {:?}",
-                raw.personality.commit
-            )));
-        }
         Ok(Catalog {
             pin: raw.personality,
             common_read: Read::rows(raw.common.read)?,

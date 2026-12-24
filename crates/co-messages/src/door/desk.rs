@@ -8,7 +8,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use co_core::company::OWNER;
 use co_core::daemon::{Handler, Route, Serves};
-use co_core::{At, Clock, Line, MANAGER, ProviderId, Refusal, Way};
+use co_core::{At, Clock, MANAGER, ProviderId, Refusal, Way};
+use co_shown::Line;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;

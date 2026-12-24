@@ -22,19 +22,17 @@ use crate::subject::Repo;
 
 mod acts;
 mod approvals;
-mod docker;
 mod limits;
 mod merge;
 mod notes;
-mod page;
 mod roles;
 mod routing;
+mod runs;
 mod slack;
 
 pub use acts::{Acts, ActsError, Doer, Kind, NoDoer, NoProgramFile, ProgramFile};
 use approvals::ApprovalsFile;
 pub use approvals::{Approvals, Gate, GateName};
-pub use docker::{DockerRules, Mount, MountError, MountPath};
 pub use limits::{Limit, Never, PassedOver, StaffLimits, Work};
 use merge::MergeFile;
 pub use merge::{
@@ -42,15 +40,11 @@ pub use merge::{
 };
 pub use notes::ClosedTasks;
 use notes::NotesFile;
-use page::PageFile;
-pub use page::{
-    HeaderName, HttpsAddress, Identity, PageList, PageLook, PageScreen, Provider, Screens, Shows, SignIn, Site,
-    SiteError, SiteName, Stored, Unnamed, UnnamedError, VersionsReport,
-};
 use roles::Roles;
 pub use roles::{Effort, RoleSettings};
 use routing::RoutingFile;
 pub use routing::{PathRule, Question, Route, Routing};
+pub use runs::MainRow;
 pub use slack::{
     SlackAnswers, SlackChannel, SlackConversation, SlackGrant, SlackIdError, SlackLevel, SlackLimits, SlackPerson,
     SlackPlace, SlackRevision, SlackRight, SlackSettings, SlackSource, SlackStanding, SlackTime, SlackWorkspace,
@@ -73,16 +67,14 @@ const LAUNCHER_FILES: [&str; 7] = [
 const REVIEWS: &str = "reviews.toml";
 /// The task whose plan takes the notes a program could replace, and the tasks whose texts stay with their members.
 const NOTES: &str = "notes.toml";
-/// What the owner's page never shows, and its look.
-const PAGE: &str = "page.toml";
-/// The virtual machine Docker runs in.
-const DOCKER: &str = "docker.toml";
 /// What the members never take.
 const LIMITS: &str = "limits.toml";
 /// The roles and gates.
 const APPROVALS: &str = "approvals.toml";
 /// The table of who reviews which path.
 const ROUTING: &str = "routing.toml";
+/// The workflow runs and the main branches that are watched.
+const RUNS: &str = "runs.toml";
 /// The positions roles.toml's roles take, read with it, so the two never pair across a merge.
 const ORG: &str = "../docs/org.md";
 /// How long git has to name the main checkout.
@@ -158,18 +150,6 @@ fn quoted(names: &[String]) -> String {
         .join(", ")
 }
 
-/// `path` as settings write it, with a `~/` at its start read as the user's home.
-fn expanded(path: String) -> Result<PathBuf, ConfigError> {
-    let Some(rest) = path.strip_prefix("~/") else {
-        return Ok(PathBuf::from(path));
-    };
-    let home = Home::of_user().map_err(|source| ConfigError::Read {
-        name: "the user database".to_owned(),
-        source,
-    })?;
-    Ok(home.path().join(rest))
-}
-
 impl From<ConfigError> for Refusal {
     fn from(error: ConfigError) -> Refusal {
         Refusal::new(error.to_string())
@@ -211,6 +191,18 @@ impl Build {
     /// The checkout's `docs/decisions.md`, the rulings by their `D-…` ids.
     pub fn decisions_md(&self) -> PathBuf {
         self.checkout().join("docs").join("decisions.md")
+    }
+
+    /// `path` as settings write it, with a `~/` at its start read as the user's home.
+    pub fn expanded(path: String) -> Result<PathBuf, ConfigError> {
+        let Some(rest) = path.strip_prefix("~/") else {
+            return Ok(PathBuf::from(path));
+        };
+        let home = Home::of_user().map_err(|source| ConfigError::Read {
+            name: "the user database".to_owned(),
+            source,
+        })?;
+        Ok(home.path().join(rest))
     }
 
     fn on_disk(name: &str, path: &Path) -> Result<String, ConfigError> {
@@ -296,52 +288,6 @@ impl Build {
         })
     }
 
-    /// Where its `page.toml` lies, which a company without the owner's page does not have.
-    pub fn page_file(&self) -> PathBuf {
-        self.root.join(PAGE)
-    }
-
-    /// What the owner's page never shows, as `page.toml` lists it. Without the file this refuses, so that no answer
-    /// goes out unjudged.
-    pub fn unnamed(&self) -> Result<PageList, ConfigError> {
-        Ok(PageList::of(self.read::<PageFile>(PAGE)?))
-    }
-
-    /// How the owner's page draws and names the company, as `page.toml` says. A creature for a role `roles.toml` lacks
-    /// is refused.
-    pub fn page_look(&self) -> Result<PageLook, ConfigError> {
-        let roles = self.read::<Roles>("roles.toml")?.role;
-        PageLook::of(self.read(PAGE)?, roles.into_keys())
-    }
-
-    /// The file that lists what the owner wished for, by its path among the tasks, as `page.toml` names it.
-    pub fn wishes(&self) -> Result<Option<String>, ConfigError> {
-        Ok(self.read::<PageFile>(PAGE)?.wishes)
-    }
-
-    /// The file that keeps this machine's builds quiet while it stands, as `page.toml` names it; none where it names
-    /// none, and without `page.toml`.
-    pub fn quiet_file(&self) -> Result<Option<PathBuf>, ConfigError> {
-        let page: Option<PageFile> = self.read_if_there(PAGE)?;
-        page.and_then(|page| page.quiet).map(expanded).transpose()
-    }
-
-    /// Where the page's versions are reported, as `page.toml` says; none where it names no report.
-    pub fn versions_report(&self) -> Result<Option<VersionsReport>, ConfigError> {
-        Ok(self.read::<PageFile>(PAGE)?.versions)
-    }
-
-    /// Where the owner's page stands and who opens it, as `page.toml` says; none where it says nothing of it.
-    pub fn site(&self) -> Result<Option<Site>, ConfigError> {
-        Ok(self.read::<PageFile>(PAGE)?.site)
-    }
-
-    /// [`Build::site`] as origin's main last held `page.toml`: a line of the working tree alone names nobody who vouches
-    /// for the owner.
-    pub fn site_on_main(&self, runner: &dyn CommandRunner) -> Result<Option<Site>, Refusal> {
-        Ok(self.read_on_main::<PageFile>(PAGE, runner)?.site)
-    }
-
     /// The build file `name` as origin's main last held it.
     pub fn read_on_main<T: DeserializeOwned>(&self, name: &str, runner: &dyn CommandRunner) -> Result<T, Refusal> {
         let argv = ["git", "show", &format!("refs/remotes/origin/main:./{name}")].map(String::from);
@@ -353,12 +299,6 @@ impl Build {
             .and_then(Done::checked)
             .map_err(|error| Refusal::new(format!("{name} on origin's main is not read: {error}")))?;
         Ok(Build::parse(name, &String::from_utf8_lossy(&shown.stdout))?)
-    }
-
-    /// The virtual machine Docker runs in, as `docker.toml` describes it; none without the file, and then co neither
-    /// starts nor stops one.
-    pub fn docker(&self) -> Result<Option<DockerRules>, ConfigError> {
-        self.read_if_there(DOCKER)
     }
 
     /// What the members never take, as `limits.toml` lists it.

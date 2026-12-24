@@ -14,6 +14,9 @@ function head({ power, on_since }) {
 const holder = ({ by, because, until }) =>
   el('li', '', el('strong', '', by ? (by.name ?? 'A member') : 'You'), `${by?.task ? ` for ${by.task}` : ''}, until ${moment(until)}${because ? `: ${because}` : ''}`)
 
+/** What a wish of the owner changes: the end of their own hold, or why the last wish came to nothing. @param {DockerMachine} machine */
+const own = ({ holds, refused }) => JSON.stringify([holds.find(({ by }) => !by)?.until, refused])
+
 /**
  * @param {(wish: DockerWish['wish']) => Promise<DockerAsked | Refused>} press
  * @param {(id: string, words: string, act: () => void, off: boolean) => HTMLElement} button
@@ -22,8 +25,8 @@ const holder = ({ by, because, until }) =>
 export function docker(press, button, draw) {
   let busy = false
   let note = ''
-  /** Whether no answer came to the last press, so the next state tells. */
-  let unheard = false
+  /** What stood at a press that got no answer; once it changes, the press was heard. @type {string | undefined} */
+  let unheard
   /** @type {DockerMachine | undefined} */
   let seen
 
@@ -31,14 +34,15 @@ export function docker(press, button, draw) {
   async function send(wish) {
     busy = true
     note = ''
-    unheard = false
+    unheard = undefined
+    const stood = seen && own(seen)
     draw()
     try {
       const answer = await press(wish)
       if ('refused' in answer) note = `Nothing changed: ${answer.refused}`
     } catch {
       note = 'No answer came. Whether it was heard shows here soon.'
-      unheard = true
+      unheard = stood
     }
     busy = false
     draw()
@@ -46,9 +50,9 @@ export function docker(press, button, draw) {
 
   /** @param {DockerMachine} machine */
   return (machine) => {
-    if (unheard && machine !== seen) {
+    if (unheard !== undefined && unheard !== own(machine)) {
       note = ''
-      unheard = false
+      unheard = undefined
     }
     seen = machine
     const { power, holds, off_at, refused, cores, memory_gib, minutes } = machine

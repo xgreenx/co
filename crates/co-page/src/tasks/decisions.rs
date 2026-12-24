@@ -2,9 +2,10 @@
 
 use std::cmp::Reverse;
 
-use co_core::{DecisionId, Line};
+use co_core::DecisionId;
 use co_ledger::Day;
 use co_ledger::decisions::Decision;
+use co_shown::Line;
 use serde::{Deserialize, Serialize};
 
 use crate::decisions::Places;

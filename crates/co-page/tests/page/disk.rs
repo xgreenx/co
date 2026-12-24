@@ -64,8 +64,8 @@ impl CommandRunner for Machine {
     }
 }
 
-/// A machine that a member and the owner hold.
-struct Held;
+/// A machine that stands so, and that a member and the owner hold.
+struct Held(Power);
 
 impl OwnersMachine for Held {
     fn stands(&self) -> Stands {
@@ -82,7 +82,7 @@ impl OwnersMachine for Held {
             task: task.parse().expect("a task"),
         };
         Stands {
-            power: Power::On,
+            power: self.0,
             on_since: Some(moment("10:00")),
             holds: vec![
                 hold(member("T-0001"), Some("the tests")),
@@ -94,7 +94,7 @@ impl OwnersMachine for Held {
             given: Given {
                 cores: 4,
                 memory_gib: 8,
-                folders: Vec::new(),
+                mounts: Vec::new(),
                 longest: SignedDuration::from_mins(30),
             },
         }
@@ -117,6 +117,11 @@ struct Page {
 impl Page {
     /// A page over settings that origin's main holds as `main`, and the working tree as `tree`.
     fn open(main: &str, tree: &str, docker: i32) -> Page {
+        Page::beside(main, tree, docker, Power::On)
+    }
+
+    /// The same beside a machine that stands so.
+    fn beside(main: &str, tree: &str, docker: i32, power: Power) -> Page {
         let home = tempfile::tempdir().expect("a folder");
         let company = home.path().join("company");
         fs::create_dir_all(home.path().join("cache")).expect("a cache");
@@ -152,7 +157,7 @@ impl Page {
             store: Arc::clone(&store),
             log: home.path().join("runs"),
             screens: Arc::new(Listed(Build::at(company.join("build")))),
-            docker: Some(Arc::new(Held)),
+            docker: Some(Arc::new(Held(power))),
         });
         Page {
             home,
@@ -291,6 +296,20 @@ fn all_stays_while_docker_does_not_answer() {
     assert!(looked.docker_off);
     assert!(looked.kinds.iter().all(|kind| kind.goes.is_empty()));
     assert!(page.has_package());
+}
+
+/// Breaks: judge by the settings while the machine starts; or call the look one that Docker answered.
+#[test]
+fn a_look_goes_by_the_machine_s_settings_only_while_it_is_off() {
+    for (power, off) in [(Power::Off, true), (Power::Starting, false)] {
+        let page = Page::beside(CACHE, CACHE, 1, power);
+        let own = page.home.path().join(".colima/default");
+        fs::create_dir_all(&own).expect("the machine's folder");
+        fs::write(own.join("colima.yaml"), "mounts:\n  - location: ~/shared\n").expect("its file");
+        let looked = page.looked();
+        assert_eq!((looked.by_settings, looked.docker_off), (off, !off), "{power:?}");
+        assert_eq!(looked.kinds[1].things, usize::from(off), "{power:?}");
+    }
 }
 
 /// Breaks: begin a second run at a second press; or show the page the old look once the run ended.

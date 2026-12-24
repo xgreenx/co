@@ -6,9 +6,10 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::{fmt, fs, io};
+use std::{fmt, fs};
 
-use co_core::{At, Clock, EachWay, Identity, Line, ProviderId, Refusal, Replace as _, SignIn, Way};
+use co_core::{At, Clock, EachWay, IfThere as _, ProviderId, Refusal, Replace as _, Way};
+use co_shown::{Identity, Line, SignIn};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -435,17 +436,14 @@ impl State {
 impl File {
     fn read(path: &Path) -> Result<File, String> {
         let unread = |why: &dyn std::fmt::Display| format!("{}: {why}", path.display());
-        let bytes = match fs::read(path) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Ok(File {
-                    v: VERSION,
-                    next: 1,
-                    proofs: Vec::new(),
-                    browsers: Vec::new(),
-                    closed: None,
-                });
-            }
-            read => read.map_err(|e| unread(&e))?,
+        let Some(bytes) = fs::read(path).if_there().map_err(|e| unread(&e))? else {
+            return Ok(File {
+                v: VERSION,
+                next: 1,
+                proofs: Vec::new(),
+                browsers: Vec::new(),
+                closed: None,
+            });
         };
         let file: File = serde_json::from_slice(&bytes).map_err(|e| unread(&e))?;
         match file.v {

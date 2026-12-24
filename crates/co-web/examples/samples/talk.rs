@@ -108,6 +108,7 @@ impl Desk {
             store: company.store(),
             routing: routing.clone(),
             deciding: Arc::new(Deciding::by(Arc::new(Unasked))),
+            build: company.build(),
         };
         let mail = WordMail {
             words: Arc::new(words),
@@ -185,6 +186,7 @@ pub(crate) fn sample() -> Outcome<Talk> {
             supersedes: supersedes.map(str::parse).transpose()?,
             reach: None,
             word: None,
+            keeps: None,
         })
     };
     // The page shows no mail address.

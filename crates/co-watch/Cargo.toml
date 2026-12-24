@@ -23,6 +23,7 @@ co-messages.workspace = true
 co-reader.workspace = true
 co-run.workspace = true
 co-session.workspace = true
+co-shown.workspace = true
 co-store.workspace = true
 # co-sys: the space a file has for itself and a disk has free; the notification macOS posts at a change of the power.
 co-sys.workspace = true
@@ -49,8 +50,6 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
-# toml: `build/alerts.toml`, the alert watch's clusters, alert names and addresses.
-toml.workspace = true
 tracing.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -63,6 +62,7 @@ nix.workspace = true
 co-fixtures = { workspace = true, features = ["test-helpers"] }
 co-messages = { workspace = true, features = ["test-helpers"] }
 tempfile.workspace = true
+toml.workspace = true
 
 [lints]
 workspace = true

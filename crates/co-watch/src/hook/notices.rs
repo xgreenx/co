@@ -30,12 +30,11 @@ use crate::hook::reports::{Reports, Watch};
 use crate::hook::requests::{Requests, Reviews};
 use crate::hook::trunk::Trunk;
 use crate::prs::Hears;
-use crate::runwatch::MainRow;
 use co_core::company::OWNER_LOGIN;
 use co_core::daemon::Serves;
 use co_core::{
-    At, Clock, Home, MANAGER, MergeTable, PrState, PullRequestRef, Refusal, Repo, Ruling, RunRef, Sha, ShortSha as _,
-    StaffLimits, TEAM_LEAD,
+    At, Clock, Home, MANAGER, MainRow, MergeTable, PrState, PullRequestRef, Refusal, Repo, Ruling, RunRef, Sha,
+    ShortSha as _, StaffLimits, TEAM_LEAD,
 };
 use co_github::{Activity, Carry, Ci, GitHub, GitHubError, Known, Login, Outcome, ReviewState, RunStand, Settlement};
 use co_messages::members::KeptStaff;
@@ -751,17 +750,9 @@ impl<G: GitHub> Teller<G> {
     /// task holds such an approve.
     fn released(&mut self, repo: &Repo, sha: &Sha) -> Result<(), Untold> {
         let reached = self.reach.look();
-        let approved = self.staff.read(|index, roster| {
-            Approved::at(
-                index,
-                sha,
-                &Present {
-                    roster,
-                    limits: &self.limits,
-                    reached: &*reached,
-                },
-            )
-        });
+        let approved = self
+            .staff
+            .read(|index, roster| Approved::at(index, sha, &self.present(roster, &*reached)));
         let Approved(approved) = approved.map_err(|e| {
             tracing::warn!(%repo, %sha, error = %e, "co watch.github: the releases approved were not read");
             Untold
@@ -1151,17 +1142,19 @@ impl<G: GitHub> Teller<G> {
         Ok(())
     }
 
+    /// The staff of `roster`, whom notices reach where `reached` says so.
+    fn present<'p>(&'p self, roster: &'p Roster, reached: &'p dyn Fn(&str) -> bool) -> Present<'p> {
+        Present {
+            roster,
+            limits: &self.limits,
+            reached,
+        }
+    }
+
     /// The standing managers' sessions, those fired or off aside.
     fn managers(&self) -> Result<Vec<String>, Untold> {
         let reached = self.reach.look();
-        let read = self.staff.read(|_, roster| {
-            let present = Present {
-                roster,
-                limits: &self.limits,
-                reached: &*reached,
-            };
-            present.managers()
-        });
+        let read = self.staff.read(|_, roster| self.present(roster, &*reached).managers());
         read.map_err(|e| {
             tracing::warn!(error = %e, "co watch.github: the managers were not read");
             Untold
@@ -1181,17 +1174,7 @@ impl<G: GitHub> Teller<G> {
                     };
                     // A fork's branch is no base of the repo's PRs, whatever its name.
                     let stackable = !settlement.fork && open.repo == pr.repo && open != *pr;
-                    if stackable
-                        && let Some(linked) = Linked::of(
-                            task,
-                            by,
-                            &Present {
-                                roster,
-                                limits: &self.limits,
-                                reached: &*reached,
-                            },
-                        )
-                    {
+                    if stackable && let Some(linked) = Linked::of(task, by, &self.present(roster, &*reached)) {
                         waiting.push((open, linked));
                     }
                 }
@@ -1266,8 +1249,8 @@ impl<G: GitHub> Teller<G> {
     /// Each open task linking `url`, in any case, with its own spelling of the link; none when the tasks do not read.
     fn linking(&self, url: &str) -> Vec<(Task, String)> {
         let linking = |task: &Task| {
-            let linked = task.prs.keys().find(|linked| linked.eq_ignore_ascii_case(url))?;
-            Some((task.clone(), linked.clone()))
+            let (linked, _) = task.linked(url)?;
+            Some((task.clone(), linked.to_owned()))
         };
         self.staff
             .read(|index, _| index.open().filter_map(linking).collect())
@@ -1282,15 +1265,7 @@ impl<G: GitHub> Teller<G> {
         let reached = self.reach.look();
         self.staff.read(|index, roster| {
             let (task, by) = Linked::find(index.open(), url)?;
-            Linked::of(
-                task,
-                by,
-                &Present {
-                    roster,
-                    limits: &self.limits,
-                    reached: &*reached,
-                },
-            )
+            Linked::of(task, by, &self.present(roster, &*reached))
         })
     }
 
@@ -1395,8 +1370,8 @@ impl Linked {
     /// The first of `tasks` linking `url`, in any case, and the member who linked it.
     pub(crate) fn find<'i>(mut tasks: impl Iterator<Item = &'i Task>, url: &str) -> Option<(&'i Task, &'i str)> {
         tasks.find_map(|task| {
-            let (_, by) = task.prs.iter().find(|(linked, _)| linked.eq_ignore_ascii_case(url))?;
-            Some((task, by.as_str()))
+            let (_, by) = task.linked(url)?;
+            Some((task, by))
         })
     }
 

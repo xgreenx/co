@@ -2,17 +2,18 @@
 
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use co_core::daemon::Serves as _;
 use co_core::details::Details;
 use co_core::{
-    Assigned, At, Blocker, Body, Build, Config, Created, Decision, Event, Fix, Line, Moved, Orbit, PageScreen,
-    PrLinked, PrSettled, PrState, Refusal, ReposAdded, Resolved, Screens, StepTaken, Stored, Tags, Taken, Trigger,
-    Verdict,
+    Assigned, At, Blocker, Body, Build, Config, Created, Decision, Event, Fix, Moved, Orbit, PrLinked, PrSettled,
+    PrState, Refusal, ReposAdded, Resolved, StepTaken, Tags, Taken, TaskId, Trigger, Verdict,
 };
 use co_messages::members::KeptStaff;
 use co_page::day::{Ask, Day, DayRoute, Days, Did, Happened};
+use co_shown::{Line, PageList, PageScreen, Screens, Stored};
+use co_store::raised::{Raised, TaskQuestions, TellsQuestions};
 use co_store::store::{CURRENT, Store};
 use tempfile::TempDir;
 
@@ -41,13 +42,34 @@ impl Screens for Listed {
         let stored = [("T-0004", prices), ("T-0008", hidden)];
         let stored = stored.map(|(task, held)| (task.parse().expect("a task"), held)).into();
         let approvals = Config::load(&Build::compiled()).expect("the settings").approvals;
-        Ok(Arc::new(self.0.unnamed()?.screen(&stored, approvals)?))
+        Ok(Arc::new(PageList::of(&self.0)?.screen(&stored, approvals)?))
+    }
+}
+
+/// The questions asked in the tasks.
+#[derive(Default)]
+pub(crate) struct Asked(Mutex<Vec<(TaskId, Raised)>>);
+
+impl Asked {
+    /// `raised` is asked in `task`.
+    pub(crate) fn add(&self, task: &str, raised: Raised) {
+        let task = task.parse().expect("a task");
+        self.0.lock().expect("the questions").push((task, raised));
+    }
+}
+
+impl TellsQuestions for Asked {
+    fn of(&self, tasks: &[TaskId]) -> Result<TaskQuestions, Refusal> {
+        let asked = self.0.lock().expect("the questions");
+        let own = asked.iter().filter(|(task, _)| tasks.contains(task));
+        Ok(own.cloned().collect())
     }
 }
 
 /// The task logs of a company, its list, and the route over both.
 pub(crate) struct Page {
     pub(crate) home: TempDir,
+    pub(crate) questions: Arc<Asked>,
     pub(crate) days: Days,
 }
 
@@ -72,6 +94,7 @@ impl Page {
                 screens: Arc::new(Listed(Build::at(build))),
             },
             home,
+            questions: Arc::default(),
         };
         for task in ["T-0001", "T-0008"] {
             page.log(task, 0, "local_manager", created());
@@ -352,6 +375,7 @@ fn no_event_names_what_the_page_never_shows() {
         by: None,
         undo: String::new(),
         holds: vec!["T-0008/Till".parse().expect("a hold")],
+        his: None,
     };
     let detailed = Blocker {
         details: Some(details),

@@ -5,12 +5,13 @@ use std::io::Write as _;
 use std::sync::Arc;
 
 use co_core::daemon::Serves as _;
-use co_core::{Build, Config, Home, Line, NoteId};
+use co_core::{Build, Config, Home, NoteId};
 use co_ledger::Signature;
 use co_ledger::notes::{
     AnyOf, Ending, Event, Form, LOG, Move, Moving, Needed, Notes, On, Program, Showings, Shown, Source, Topic, Without,
 };
 use co_page::notes::{Learned, LiveNotes};
+use co_shown::Line;
 use co_store::store::{CURRENT, Store};
 
 use crate::day::{OPEN, Page, at};

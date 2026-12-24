@@ -453,6 +453,7 @@ dependencies = [
  "co-roles",
  "co-run",
  "co-session",
+ "co-shown",
  "co-slack",
  "co-staff",
  "co-store",
@@ -492,7 +493,6 @@ dependencies = [
  "signal-hook",
  "tempfile",
  "thiserror 2.0.21",
- "toml",
  "tracing",
  "tracing-subscriber",
 ]
@@ -640,6 +640,7 @@ dependencies = [
  "co-ledger",
  "co-messages",
  "co-session",
+ "co-shown",
  "co-store",
  "co-sys",
  "hex",
@@ -670,6 +671,7 @@ dependencies = [
  "co-ledger",
  "co-messages",
  "co-roles",
+ "co-shown",
  "co-store",
  "co-sys",
  "jiff",
@@ -779,6 +781,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "co-shown"
+version = "0.1.0"
+dependencies = [
+ "co-core",
+ "co-fixtures",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "co-slack"
 version = "0.1.0"
 dependencies = [
@@ -861,7 +877,6 @@ dependencies = [
  "hex",
  "indexmap",
  "jiff",
- "libc",
  "memchr",
  "memmap2",
  "regex",
@@ -886,6 +901,7 @@ dependencies = [
  "co-reader",
  "co-run",
  "co-session",
+ "co-shown",
  "co-store",
  "co-sys",
  "co-usage",
@@ -920,6 +936,7 @@ dependencies = [
  "co-ledger",
  "co-messages",
  "co-page",
+ "co-shown",
  "co-store",
  "co-watch",
  "flate2",

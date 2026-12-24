@@ -429,8 +429,8 @@ impl Transcript {
     }
 }
 
-/// How long a forward step waits for the model's line before it refuses.
-const ANSWERED: Duration = Duration::from_secs(5);
+/// A deadline for the model's line, which a test waits out.
+const ANSWERED: Duration = Duration::from_millis(100);
 
 /// Claude Code writes the model's line after the call it holds has started. Break: refuse on the first look, and a step
 /// is refused over a message the model has read; look only once more, and a line written later is missed.
@@ -485,7 +485,13 @@ fn a_forward_step_whose_messages_stay_unanswered_is_refused_at_the_deadline() {
     let transcript = Transcript::of(&case);
     let daemon = case.serve(move |_| transcript.open());
     let started = Instant::now();
-    let refused = case.run(Step(QueueCheck::Forward)).expect_err("no answer").to_string();
+    let refused = Context {
+        company: Company::new(&case.env, Build::compiled(), SystemClock),
+        out: &mut Vec::new(),
+    }
+    .run_within(Step(QueueCheck::Forward), ANSWERED)
+    .expect_err("no answer")
+    .to_string();
     assert!(refused.contains("- unread M-0002 from dev-2"), "{refused}");
     assert!(started.elapsed() >= ANSWERED, "{:?}", started.elapsed());
     assert_eq!(daemon.try_iter().count(), 2);
@@ -544,7 +550,7 @@ fn a_read_gets_a_store_that_refuses_its_writes() {
     assert_eq!(case.notes(), "");
 }
 
-/// Break: hand a stop or a resolution the store open to read, and `co block` or `co resolve` cannot write.
+/// Break: hand a stop or a resolution the store open to read, and `co task keep-back` or `co resolve` cannot write.
 #[test]
 fn a_stop_and_a_resolution_write() {
     let case = Case::new("local_developer");
@@ -800,7 +806,7 @@ fn each_command_meets_the_queue_as_it_says() {
         (QueueCheck::Stop(Stop::Gate), &["msg gate on"][..]),
         (
             QueueCheck::Stop(Stop::Block),
-            &["block T-0001 w --recommend r", "ask T-0001 w --why r"][..],
+            &["block T-0001 w --why r", "ask T-0001 w --why r"][..],
         ),
         (
             QueueCheck::Stop(Stop::Changes),

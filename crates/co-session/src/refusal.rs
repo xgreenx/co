@@ -2,9 +2,10 @@
 //! or the turn ended unanswered. Read from Claude Code's own line fields, never from a message's content.
 
 use std::fs::File;
-use std::io::{self, ErrorKind};
+use std::io;
 use std::time::SystemTime;
 
+use co_core::IfThere as _;
 use memchr::memmem;
 use serde::{Deserialize, Serialize};
 
@@ -163,9 +164,8 @@ impl Transcript {
             stops: Vec::new(),
             kept: Refusals::default(),
         };
-        let file = match File::open(self.path()) {
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(refused),
-            file => file?,
+        let Some(file) = File::open(self.path()).if_there()? else {
+            return Ok(refused);
         };
         let mut lines = Forward::open(file, kept.place.as_ref())?;
         if lines.began() > 0 {

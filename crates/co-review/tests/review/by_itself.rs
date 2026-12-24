@@ -1,13 +1,16 @@
 //! What keeps a merge line from merging by itself: a complete one is kept by nothing, and each reason alone keeps it.
 
 use std::collections::BTreeMap;
+use std::sync::PoisonError;
 
 use co_core::company::OWNER_LOGIN;
-use co_core::{Decision, MergesWithoutOwner, PrState, PrTagged, PullRequestRef, Refusal, Verdict};
-use co_fixtures::github::FakeGitHub;
+use co_core::{Conclusion, Decision, MainRow, MergesWithoutOwner, PrState, PrTagged, PullRequestRef, Refusal, Verdict};
+use co_fixtures::github::{FakeGitHub, TRUNK};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, REPO, URL, verdict_of};
-use co_github::{Committed, IssueText, Login, MergeStatus, Note, RollupState, Touched};
+use co_github::{
+    Committed, IssueText, JobAttempt, Login, MergeStatus, Note, RollupState, RunStatus, Touched, WorkflowRun,
+};
 use co_messages::messages::record::{ByItself, MergeLine};
 use co_review::by_itself::{Leaves, MergeLines};
 use co_store::roster::Change;
@@ -80,6 +83,7 @@ struct Complete {
     desk: Desk,
     github: FakeGitHub,
     lines: Lines,
+    mains: Vec<MainRow>,
 }
 
 impl Complete {
@@ -94,24 +98,50 @@ impl Complete {
             notes: Vec::new(),
         };
         github.touched.insert(URL.to_owned(), touched);
-        Ok(Complete {
+        let mains = MainRow::read(&format!(
+            "[[main]]\nrepo = {REPO:?}\nbranch = {TRUNK:?}\nrepair = \"30m\"\n\
+             workflows = {{ \"ci.yml\" = \"ci\", \"macos.yml\" = \"macos\" }}\n"
+        ))?;
+        let mut request = Complete {
             pr: URL,
             desk: Complete::on(Desk::open()?.approved(URL)?)?,
             github,
             lines: Lines(BTreeMap::from([(URL.to_owned(), vec![line(URL, &[])?])])),
-        })
+            mains,
+        };
+        for workflow in ["ci.yml", "macos.yml"] {
+            request.pushes(workflow, vec![pushed(1, workflow, Conclusion::Success)?]);
+        }
+        Ok(request)
     }
 
     /// `desk`, where requests of the company's repo may merge by themselves.
     fn on(desk: Desk) -> Outcome<Desk> {
         desk.with_merge_table(&format!(
-            "[gate.merge.self]\nrepos = [{REPO:?}]\nby_hand = [\"security\"]\nby_hand_paths = [\"**/Cargo.lock\"]\n"
+            "[gate.merge.self]\nrepos = [{REPO:?}]\nby_hand = [\"security\"]\nby_hand_paths = [\"**/Cargo.lock\"]\n\
+             [[gate.merge.self.after_merge]]\nrepo = {REPO:?}\njobs = [\"The page\"]\npaths = [\"web/**\"]\n"
         ))
     }
 
     /// Has it change `path` alone.
     fn changes(&mut self, path: &str) {
         self.github.files.insert(URL.to_owned(), vec![path.to_owned()]);
+    }
+
+    /// Has `runs` be the last of `workflow` on the default branch.
+    fn pushes(&mut self, workflow: &str, runs: Vec<WorkflowRun>) {
+        let asked = [REPO, workflow, "push", TRUNK].map(str::to_owned);
+        let kept = self
+            .github
+            .workflow_runs
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner);
+        kept.insert(asked, runs);
+    }
+
+    /// Has `jobs` be those of the run `run`.
+    fn runs_jobs(&mut self, run: u64, jobs: Vec<JobAttempt>) {
+        self.github.attempts.insert((REPO.to_owned(), run), jobs);
     }
 
     /// Its line.
@@ -127,7 +157,7 @@ impl Complete {
     /// What keeps it from merging by itself, each in words.
     fn leaves(&self) -> Outcome<Vec<String>> {
         let mut co = self.desk.co("manager");
-        let found = co.by_itself(&self.github, &self.lines, &self.pr.parse()?)?;
+        let found = co.by_itself(&self.github, &self.lines, &self.mains, &self.pr.parse()?)?;
         Ok(found.leaves.iter().map(Leaves::to_string).collect())
     }
 }
@@ -291,6 +321,170 @@ fn each_reason_alone_keeps_a_complete_request_from_merging_by_itself() -> Outcom
         Vec::<String>::new(),
         "a stranger's word from before the head"
     );
+    Ok(())
+}
+
+/// The run `id` of `workflow` that a push to the default branch started, which ended as `conclusion`.
+fn pushed(id: u64, workflow: &str, conclusion: Conclusion) -> Outcome<WorkflowRun> {
+    Ok(WorkflowRun {
+        id,
+        workflow: workflow.to_owned(),
+        head: OLDER.parse()?,
+        url: format!("https://github.com/{REPO}/actions/runs/{id}"),
+        started: BEFORE.parse()?,
+        changed: MADE.parse()?,
+        conclusion: Some(conclusion),
+        attempt: 1,
+    })
+}
+
+/// How the job `name` of a run ended, on a `machine` or without one.
+fn job(name: &str, machine: bool, conclusion: Conclusion) -> JobAttempt {
+    JobAttempt {
+        id: 1,
+        name: name.to_owned(),
+        attempt: 1,
+        machine,
+        status: RunStatus::Completed,
+        conclusion: Some(conclusion),
+        started: None,
+        ended: None,
+    }
+}
+
+/// That the job `job` keeps a request, as it failed in the run `run`.
+fn red(job: &str, run: u32) -> [String; 1] {
+    [format!(
+        "{TRUNK} is red: the job \"{job}\" failed, https://github.com/{REPO}/actions/runs/{run}"
+    )]
+}
+
+/// Breaks: read the newest run alone, and one that was dropped hides the red one under it; read past a pass, and a
+/// repaired branch stays red; count a run no machine took, and GitHub's trouble stops every merge.
+#[test]
+fn a_red_default_branch_keeps_every_request_until_the_same_workflow_passes() -> Outcome {
+    let failed = || vec![job("Tests on macOS", true, Conclusion::Failure)];
+    let given_up = || {
+        vec![
+            job("Tests on macOS", false, Conclusion::Cancelled),
+            job("macos", true, Conclusion::Failure),
+        ]
+    };
+    let told = |runs: Vec<WorkflowRun>, jobs: Vec<(u64, Vec<JobAttempt>)>| -> Outcome<Vec<String>> {
+        let mut request = Complete::open()?;
+        request.pushes("macos.yml", runs);
+        for (run, jobs) in jobs {
+            request.runs_jobs(run, jobs);
+        }
+        request.leaves()
+    };
+    let run = |id, conclusion| pushed(id, "macos.yml", conclusion);
+
+    let newest = vec![run(7, Conclusion::Failure)?];
+    assert_eq!(told(newest, vec![(7, failed())])?, red("Tests on macOS", 7));
+    let dropped = vec![run(9, Conclusion::Cancelled)?, run(7, Conclusion::Failure)?];
+    assert_eq!(told(dropped, vec![(7, failed())])?, red("Tests on macOS", 7));
+    let repaired = vec![run(8, Conclusion::Success)?, run(7, Conclusion::Failure)?];
+    assert_eq!(told(repaired, vec![(7, failed())])?, Vec::<String>::new());
+    let unserved = vec![run(8, Conclusion::Failure)?, run(7, Conclusion::Success)?];
+    assert_eq!(told(unserved, vec![(8, given_up())])?, Vec::<String>::new());
+    Ok(())
+}
+
+/// Break: read the first row of the branch alone.
+#[test]
+fn a_red_workflow_in_a_second_row_of_the_branch_keeps_the_request() -> Outcome {
+    let mut request = Complete::open()?;
+    let mut second = request.mains[0].clone();
+    request.mains[0].workflows.remove("macos.yml");
+    second.workflows.remove("ci.yml");
+    request.mains.push(second);
+    request.pushes("macos.yml", vec![pushed(7, "macos.yml", Conclusion::Failure)?]);
+    request.runs_jobs(7, vec![job("Tests on macOS", true, Conclusion::Failure)]);
+    assert_eq!(request.leaves()?, red("Tests on macOS", 7));
+    Ok(())
+}
+
+/// Break: take a list without an answer for a pass.
+#[test]
+fn a_workflow_whose_last_runs_all_say_nothing_leaves_the_request_to_a_person() -> Outcome {
+    let mut request = Complete::open()?;
+    let unsaid = [format!(
+        "none of the last runs of macos.yml on {TRUNK} tells whether it passes"
+    )];
+    let dropped = pushed(9, "macos.yml", Conclusion::Cancelled)?;
+    request.pushes("macos.yml", vec![dropped]);
+    assert_eq!(request.leaves()?, unsaid);
+    request.pushes("macos.yml", Vec::new());
+    assert_eq!(request.leaves()?, unsaid);
+    Ok(())
+}
+
+/// Break: take a repository without a row for one whose checks pass; or read the row of another branch.
+#[test]
+fn a_default_branch_whose_checks_nobody_named_leaves_the_request_to_a_person() -> Outcome {
+    let unwatched = [format!("no [[main]] row of runs.toml names the checks on {TRUNK}")];
+    let mut request = Complete::open()?;
+    request.mains[0].branch = "release".to_owned();
+    assert_eq!(request.leaves()?, unwatched);
+    request.mains.clear();
+    assert_eq!(request.leaves()?, unwatched);
+    Ok(())
+}
+
+/// Breaks: let a red job of the page keep every request; let it keep none; count the check that fails with it; look at
+/// the first failed job alone; let a run whose lints got no machine hide the red one before it.
+#[test]
+fn a_job_that_runs_after_a_merge_keeps_the_requests_whose_files_it_tests() -> Outcome {
+    let told = |changes: &str, failed: &[&str]| -> Outcome<Vec<String>> {
+        let mut request = Complete::open()?;
+        request.changes(changes);
+        // The page failed in the newer run, whose lints got no machine.
+        let page = job("The page", true, Conclusion::Failure);
+        request.runs_jobs(8, vec![page, job("Lints", false, Conclusion::Cancelled)]);
+        let runs = vec![
+            pushed(8, "ci.yml", Conclusion::Failure)?,
+            pushed(7, "ci.yml", Conclusion::Failure)?,
+        ];
+        request.pushes("ci.yml", runs);
+        // `ci` passes when the others did, so it fails with any other.
+        let failed = failed.iter().chain(&["ci"]);
+        let jobs = failed.map(|name| job(name, true, Conclusion::Failure)).collect();
+        request.runs_jobs(7, jobs);
+        request.leaves()
+    };
+    assert_eq!(told("web/main.js", &["The page"])?, red("The page", 8));
+    assert_eq!(told("src/lib.rs", &["The page"])?, Vec::<String>::new());
+    assert_eq!(told("src/lib.rs", &["The page", "Lints"])?, red("Lints", 7));
+    assert_eq!(told("src/lib.rs", &[])?, red("ci", 7));
+    Ok(())
+}
+
+/// Break: judge a run by its own conclusion, which stays failed over a second try, or count the jobs of each attempt.
+#[test]
+fn a_run_that_passed_when_tried_again_ends_what_was_red_before() -> Outcome {
+    let told = |last: JobAttempt| -> Outcome<Vec<String>> {
+        let mut request = Complete::open()?;
+        request.changes("src/lib.rs");
+        let again = WorkflowRun {
+            attempt: 2,
+            ..pushed(8, "ci.yml", Conclusion::Failure)?
+        };
+        request.pushes("ci.yml", vec![again, pushed(7, "ci.yml", Conclusion::Failure)?]);
+        let lints = |conclusion| job("Lints", true, conclusion);
+        let second = |job: JobAttempt| JobAttempt { attempt: 2, ..job };
+        let jobs = vec![
+            lints(Conclusion::Failure),
+            second(lints(Conclusion::Success)),
+            second(last),
+        ];
+        request.runs_jobs(8, jobs);
+        request.runs_jobs(7, vec![lints(Conclusion::Failure)]);
+        request.leaves()
+    };
+    assert_eq!(told(job("ci", true, Conclusion::Success))?, Vec::<String>::new());
+    // The page alone is red, and tests no file of the request.
+    assert_eq!(told(job("The page", true, Conclusion::Failure))?, Vec::<String>::new());
     Ok(())
 }
 

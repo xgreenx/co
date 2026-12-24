@@ -9,16 +9,16 @@
 use crate::hook::logged::Logged;
 use crate::hook::notices::{Linked, Present, Untold};
 use crate::hook::reach::Reach;
-use crate::runwatch::{Failure, JobLog, MainRow};
-use co_core::{PullRequestRef, Repo, Sha, StaffLimits};
-use co_github::{Conclusion, Gate, GitHub, GitHubError, JobAttempt, Landed, Tested, WorkflowRun};
+use crate::listed::Listed;
+use crate::runwatch::{Failure, JobLog};
+use co_core::{MainRow, PullRequestRef, Repo, Sha, StaffLimits};
+use co_github::{Conclusion, Ended, Gate, GitHub, GitHubError, JobAttempt, Landed, WorkflowRun};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
 use co_store::roster::Directory;
 use jiff::{SignedDuration, Timestamp};
 use lru::LruCache;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
@@ -239,35 +239,26 @@ impl<G: GitHub> Trunk<G> {
 
     /// How `run` ended, as its workflow's `gate` job and the others tell.
     fn end(&mut self, repo: &Repo, gate: &str, run: &WorkflowRun) -> Result<End, GitHubError> {
-        let Some(conclusion) = &run.conclusion else {
-            return Ok(End::Silent);
-        };
-        if *conclusion == Conclusion::Success {
-            return Ok(End::Passed);
-        }
         let attempt = (run.id, run.attempt);
         if let Some(end) = self.ended.get(&attempt) {
             return Ok(end.clone());
         }
-        let jobs = self.github.job_attempts(repo, run.id)?;
-        let end = match Gate(gate).tested(run.attempt, &jobs) {
-            Tested::Passed => End::Passed,
-            Tested::Red(_) => End::Red(self.failures(repo, &Gate(gate).failed(run.attempt, &jobs))?),
-            _ if !conclusion.failed() => End::Silent,
-            Tested::NoMachine => End::NoMachine,
-            Tested::Open if jobs.iter().any(|job| job.machine) => {
-                End::Red(BTreeSet::from([Failure::Check(gate.to_owned())]))
-            }
-            Tested::Open if jobs.is_empty() && *conclusion == Conclusion::Cancelled => End::Silent,
-            Tested::Open if jobs.is_empty() => End::Red(BTreeSet::from([Failure::Check(run.workflow.clone())])),
-            Tested::Open => End::NoMachine,
+        let end = match Gate(gate).ended(run, || self.github.job_attempts(repo, run.id))? {
+            Ended::Passed => End::Passed,
+            Ended::Red { failed, .. } => End::Red(self.failures(repo, &failed)?),
+            Ended::Broken(name) => End::Red(BTreeSet::from([Failure::Check(name)])),
+            Ended::NoMachine => End::NoMachine,
+            Ended::Silent => End::Silent,
         };
-        self.ended.put(attempt, end.clone());
+        // Of these no job was read; a run that goes on ends in the same attempt.
+        if !matches!(run.conclusion, None | Some(Conclusion::Success)) {
+            self.ended.put(attempt, end.clone());
+        }
         Ok(end)
     }
 
     /// The tests and lints the logs of `jobs` name as failed, and each job whose log names none or is gone.
-    fn failures(&self, repo: &Repo, jobs: &[&JobAttempt]) -> Result<BTreeSet<Failure>, GitHubError> {
+    fn failures(&self, repo: &Repo, jobs: &[JobAttempt]) -> Result<BTreeSet<Failure>, GitHubError> {
         let mut failures = BTreeSet::new();
         for job in jobs {
             let named = match self.github.job_log(repo, job.id) {
@@ -425,7 +416,7 @@ impl Red<'_> {
 
     /// What its notice says after the opening, where `landed` came to `branch` since the last pass, its own change first.
     fn told(&self, branch: &str, landed: &[Landed]) -> String {
-        let flaky = Listed::of(
+        let flaky = Listed::<NAMED>::of(
             self.seen
                 .iter()
                 .map(|(name, run)| format!("{name} (red in {} too)", run.url)),
@@ -433,7 +424,7 @@ impl Red<'_> {
         let own = landed
             .first()
             .map_or_else(|| self.run.head.to_string(), Landed::to_string);
-        let brought = Listed::of(self.brought().map(Failure::to_string));
+        let brought = Listed::<NAMED>::of(self.brought().map(Failure::to_string));
         if brought.shown.is_empty() {
             return format!("{flaky}. {branch} passed between, so likely flaky. {own} is not blamed.");
         }
@@ -442,7 +433,7 @@ impl Red<'_> {
             _ => ", without a pull request",
         };
         let mut named = BTreeSet::from([own.clone()]);
-        let also = Listed::of(
+        let also = Listed::<NAMED>::of(
             landed
                 .iter()
                 .map(Landed::to_string)
@@ -483,30 +474,5 @@ impl<'r> Blamed<'r> {
             }
         }
         Blamed(blamed)
-    }
-}
-
-/// The first [`NAMED`] of a list, and how many more it has.
-struct Listed {
-    shown: Vec<String>,
-    more: usize,
-}
-
-impl Listed {
-    fn of(all: impl Iterator<Item = String>) -> Listed {
-        let mut shown: Vec<String> = all.collect();
-        let more = shown.len().saturating_sub(NAMED);
-        shown.truncate(NAMED);
-        Listed { shown, more }
-    }
-}
-
-impl fmt::Display for Listed {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.shown.join(", "))?;
-        match self.more {
-            0 => Ok(()),
-            more => write!(f, " and {more} more"),
-        }
     }
 }

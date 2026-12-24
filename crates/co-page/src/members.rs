@@ -3,7 +3,8 @@
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Line, MemberName, PageScreen, Presence, Refusal, Screens, StaffRoute, StaffRow};
+use co_core::{At, MemberName, Presence, Refusal, StaffRoute, StaffRow};
+use co_shown::{Line, PageScreen, Screens};
 use serde::{Deserialize, Serialize};
 
 /// `page.members`: the standing members, by role then name.

@@ -2,12 +2,14 @@
 
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, DockerRules, Done, Env, Home, RunError};
+use co_core::{Command, CommandRunner, Done, Env, Home, IfThere as _, RunError};
 use serde::Deserialize;
 use yaml_rust2::{ScanError, Yaml, YamlLoader};
+
+use crate::rules::DockerRules;
 
 /// The machine co starts; a stop ends each one that runs.
 const PROFILE: &str = "default";
@@ -66,6 +68,9 @@ pub enum MachineError {
     /// Its own file takes keys from elsewhere, so what a start would run is not known.
     #[error("{0} takes keys from another place by `<<`: write them out")]
     Merged(PathBuf),
+    /// Its own file is not there, or names its folders in a way that does not read.
+    #[error("{0} does not say which folders its containers can see")]
+    Mounts(PathBuf),
     /// Lima adds this file to every start.
     #[error("{0} is there, and lima adds its commands and folders to every start: take it away")]
     Added(PathBuf),
@@ -144,20 +149,20 @@ impl Machine<'_> {
         self.folder().join("docker.sock")
     }
 
-    /// Refused while a file could name commands for its start. Its own is not there before the first start.
-    fn runs_nothing(&self) -> Result<(), MachineError> {
+    /// Its own file and what it says, once nothing else has a say in a start; none before the first one.
+    fn own(&self) -> Result<Option<(PathBuf, Vec<Yaml>)>, MachineError> {
         for name in ADDED {
             let path = self.home.path().join(".colima/_lima/_config").join(name);
-            match fs::symlink_metadata(&path) {
-                Ok(_) => return Err(MachineError::Added(path)),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            match fs::symlink_metadata(&path).if_there() {
+                Ok(None) => {}
+                Ok(Some(_)) => return Err(MachineError::Added(path)),
                 Err(error) => return Err(MachineError::Unread { path, error }),
             }
         }
         let path = self.folder().join("colima.yaml");
-        let text = match fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        let text = match fs::read_to_string(&path).if_there() {
+            Ok(Some(text)) => text,
+            Ok(None) => return Ok(None),
             Err(error) => return Err(MachineError::Unread { path, error }),
         };
         let documents = match YamlLoader::load_from_str(&text) {
@@ -167,6 +172,41 @@ impl Machine<'_> {
         if documents.iter().any(|document| !document["<<"].is_badvalue()) {
             return Err(MachineError::Merged(path));
         }
+        Ok(Some((path, documents)))
+    }
+
+    /// The folders of this computer in its own file: those of its last start, and of the next one that names none.
+    pub fn mounted(&self) -> Result<Vec<PathBuf>, MachineError> {
+        let Some((path, documents)) = self.own()? else {
+            return Err(MachineError::Mounts(self.folder().join("colima.yaml")));
+        };
+        let home = self.home.path();
+        let mounts = match documents.as_slice() {
+            [document] => &document["mounts"],
+            _ => &Yaml::BadValue,
+        };
+        let folder = |mount: &Yaml| {
+            let folder = Path::new(mount["location"].as_str()?);
+            match folder.strip_prefix("~") {
+                Ok(below) => Some(home.join(below)),
+                Err(_) => folder.is_absolute().then(|| folder.to_owned()),
+            }
+        };
+        let folders = match mounts {
+            Yaml::Null => Some(Vec::new()),
+            // To colima an empty list is the whole home.
+            Yaml::Array(mounts) if mounts.is_empty() => Some(vec![home.to_owned()]),
+            Yaml::Array(mounts) => mounts.iter().map(folder).collect(),
+            _ => None,
+        };
+        folders.ok_or(MachineError::Mounts(path))
+    }
+
+    /// Refused while a file could name commands for its start.
+    fn runs_nothing(&self) -> Result<(), MachineError> {
+        let Some((path, documents)) = self.own()? else {
+            return Ok(());
+        };
         let none = documents.iter().all(|document| match &document["provision"] {
             Yaml::BadValue | Yaml::Null => true,
             Yaml::Array(commands) => commands.is_empty(),

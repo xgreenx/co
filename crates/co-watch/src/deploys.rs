@@ -5,15 +5,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
-use std::fs;
 use std::io;
 use std::mem;
-use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use co_core::{Conclusion, Deployed, MemberName, Refusal, Repo, Routing, RunRef, Sha, WATCHER};
+use co_core::{Build, Conclusion, ConfigError, Deployed, MemberName, Refusal, Repo, Routing, RunRef, Sha, WATCHER};
 use co_github::{GitHub, GitHubError, NoCarry, WorkflowRun};
 use co_messages::members::KeptStaff;
 use co_messages::msg::prompt::Starts;
@@ -24,7 +22,6 @@ use co_store::task::{LoadError, Tasks as _};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-use toml::de::Error as TomlError;
 
 use crate::duty::{Duty, News, Tell};
 use crate::event::GitHubEvent;
@@ -32,6 +29,8 @@ use crate::hook::Kind;
 use crate::prs::Hears;
 use crate::safeguards::Staffed;
 
+/// The table in the build folder.
+const FILE: &str = "deploys.toml";
 /// How long after a pass the next one looks, for a run whose event was lost.
 const EVERY: Duration = Duration::from_secs(900);
 /// How long while a step may start unseen: GitHub tells of a job once it is queued and once it ends, never as it starts.
@@ -62,51 +61,11 @@ struct DeploysFile {
     deploy: Vec<DeployRow>,
 }
 
-/// Why `build/deploys.toml` gave no rows.
-#[derive(Debug, Error)]
-pub enum DeploysFileError {
-    /// The file did not read.
-    #[error("{path}: {source}")]
-    Unread {
-        /// The file.
-        path: PathBuf,
-        /// Why.
-        source: io::Error,
-    },
-    /// The file is no table of deployments.
-    #[error("{path}: {source}")]
-    Unparsed {
-        /// The file.
-        path: PathBuf,
-        /// Why.
-        source: TomlError,
-    },
-}
-
-impl From<DeploysFileError> for Refusal {
-    fn from(error: DeploysFileError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
-
 impl DeployRow {
-    /// The rows of the file at `path`; none where there is no such file.
-    pub fn load(path: &Path) -> Result<Vec<DeployRow>, DeploysFileError> {
-        let text = match fs::read_to_string(path) {
-            Ok(text) => text,
-            Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(source) => {
-                return Err(DeploysFileError::Unread {
-                    path: path.to_owned(),
-                    source,
-                });
-            }
-        };
-        let file: DeploysFile = toml::from_str(&text).map_err(|source| DeploysFileError::Unparsed {
-            path: path.to_owned(),
-            source,
-        })?;
-        Ok(file.deploy)
+    /// The rows of `deploys.toml` in `build`; none where there is no such file.
+    pub fn all(build: &Build) -> Result<Vec<DeployRow>, ConfigError> {
+        let file = build.read_if_there::<DeploysFile>(FILE)?;
+        Ok(file.map(|file| file.deploy).unwrap_or_default())
     }
 
     /// The key of its runs that `event` started in the duty's record.
@@ -409,9 +368,7 @@ impl<G: GitHub, S: Staffed> Deploys<G, S> {
         };
         let pr = pr.to_string();
         let mut linking: BTreeSet<String> = self.staff.read(|index, _| {
-            let links = index
-                .open()
-                .filter(|task| task.prs.keys().any(|url| url.eq_ignore_ascii_case(&pr)));
+            let links = index.open().filter(|task| task.linked(&pr).is_some());
             links.map(|task| task.id.clone()).collect()
         })?;
         if !own.is_empty() {

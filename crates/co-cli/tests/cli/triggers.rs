@@ -1,16 +1,25 @@
 //! `co hook triggers`: where the plain trigger rules fire in a Claude Code transcript.
 
+use std::fs;
 use std::io::Cursor;
 use std::ops::Range;
 
 use co_cli::cmd::hook::triggers::{Fact, Fire, Table, TableError};
 use co_core::Build;
 
+/// The table of a build whose `triggers.toml` holds `text`.
+pub(crate) fn read(text: &str) -> Result<Table, TableError> {
+    let folder = tempfile::tempdir().unwrap();
+    fs::write(folder.path().join("triggers.toml"), text).unwrap();
+    Table::of(&Build::at(folder.path()))
+}
+
 /// A table of one rule named `rule`, fired by `when` and delivering one fact.
 fn table(when: &str) -> Table {
-    format!("[[rule]]\nname = \"rule\"\nwhen = [{when}]\ndeliver = [{{ fact = \"Clean up.\", source = \"P-0005\" }}]\n")
-        .parse()
-        .unwrap()
+    read(&format!(
+        "[[rule]]\nname = \"rule\"\nwhen = [{when}]\ndeliver = [{{ fact = \"Clean up.\", source = \"P-0005\" }}]\n"
+    ))
+    .unwrap()
 }
 
 /// The fire of the one-rule table at `line`, delivered at `delivered`.
@@ -189,15 +198,14 @@ fn a_message_pattern_fires_on_a_message_a_hook_brought_and_on_one_a_command_prin
 /// Break: let every rule that says a line speak at one result; both fire at the first.
 #[test]
 fn a_replay_says_one_line_a_result() {
-    let table: Table = ["first", "second"]
+    let rules = ["first", "second"]
         .map(|name| {
             format!(
                 "[[rule]]\nname = \"{name}\"\nwhen = [{{ output = \"x\" }}]\nsay = {{ live = true, line = \"l\" }}\n"
             )
         })
-        .concat()
-        .parse()
-        .unwrap();
+        .concat();
+    let table = read(&rules).unwrap();
     let transcript = Transcript::default()
         .call("a", "Bash", r#"{"command":"ls"}"#)
         .result("a", "x")
@@ -261,11 +269,11 @@ fn a_line_that_is_no_entry_fires_nothing_and_the_next_one_still_fires() {
 
 #[test]
 fn a_pattern_that_is_no_regular_expression_refuses_the_table_naming_the_file() {
-    let refused = "[[rule]]\nname = \"rule\"\nwhen = [{ call = \"(unclosed\" }]\ndeliver = []\n".parse::<Table>();
-    let Err(TableError::Toml(error)) = refused else {
-        panic!("the table parsed: {refused:?}");
-    };
-    assert!(TableError::Toml(error).to_string().starts_with("triggers.toml: "));
+    let refused = read("[[rule]]\nname = \"rule\"\nwhen = [{ call = \"(unclosed\" }]\ndeliver = []\n").unwrap_err();
+    assert!(
+        refused.to_string().starts_with("triggers.toml does not parse: "),
+        "{refused}"
+    );
 }
 
 #[test]

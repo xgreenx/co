@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use co_core::daemon::Serves as _;
-use co_core::{Acts, Clock, Doer, Line, PullRequestRef, Refusal, Sha};
+use co_core::{Acts, Clock, Doer, PullRequestRef, Refusal, Sha};
 use co_github::{ActError, Acting, Before, MergeMethod, Seen};
 use co_messages::awaited::Item;
 use co_messages::button::fixed::Look;
@@ -14,9 +14,11 @@ use co_messages::members::{Reach, Staff};
 use co_messages::messages::record::{Awaited, AwaitedEdited, PrHold, PressSeen, Pressed, Record};
 use co_messages::messages::room::{Mending, Room};
 use co_messages::msg::press::{Busy, Looks, NotPressed, Pressing};
+use co_messages::queue::HeldPr;
 use co_messages::send::Secrets;
 use co_page::waits::button::{WaitingPress, WaitingStand};
 use co_page::waits::{OnOwner, OwnerWaits, WaitingItem};
+use co_shown::Line;
 use co_store::roster::Directory;
 use co_store::store::Store;
 use jiff::Timestamp;
@@ -35,6 +37,8 @@ pub(crate) enum Told {
         notes: Vec<String>,
     },
     Stopped(Vec<String>),
+    /// The merge joins these held requests.
+    Held(Vec<HeldPr>),
 }
 
 impl Told {
@@ -63,6 +67,10 @@ impl Looks for Told {
                 Ok(Look::Ready(Box::new(shown)))
             }
             Told::Stopped(why) => Ok(Look::Stopped(why.clone())),
+            Told::Held(by) => Ok(Look::Held {
+                by: by.clone(),
+                why: Vec::new(),
+            }),
         }
     }
 
@@ -358,17 +366,33 @@ fn a_held_merge_says_who_holds_it_and_why_apart_from_what_else_stops_it() {
     };
     let held = |told: Told| match stands(told, Vec::new()) {
         Some(WaitingStand::Held { by, why, failed: None }) => {
-            let by = by
-                .iter()
-                .map(|hold| (hold.by.to_string(), hold.since, texts(&hold.reason).join(" ")));
+            let by = by.iter().map(|hold| {
+                let part = hold.part.as_ref().map(Line::to_string);
+                (part, hold.by.to_string(), hold.since, texts(&hold.reason).join(" "))
+            });
             (by.collect::<Vec<_>>(), texts(&why).join(" "))
         }
         stand => panic!("it is held: {stand:?}"),
     };
-    let by = vec![("lead-1".to_owned(), at(3), "The index is missing.".to_owned())];
+    let own = (None, "lead-1".to_owned(), at(3), "The index is missing.".to_owned());
+    let by = vec![own.clone()];
     assert_eq!(held(ready(&[], &[])), (by.clone(), String::new()));
     let red = Told::Stopped(vec!["A check is red.".to_owned()]);
     assert_eq!(held(red), (by, "A check is red.".to_owned()));
+    let part = "https://github.com/acme/shop/pull/8";
+    let joined = HeldPr {
+        pr: part.parse().expect("a pull request"),
+        by: "dev-1".to_owned(),
+        at: at(4),
+        reason: "It drops a column.".to_owned(),
+    };
+    let other = (
+        Some(part.to_owned()),
+        "dev-1".to_owned(),
+        at(4),
+        "It drops a column.".to_owned(),
+    );
+    assert_eq!(held(Told::Held(vec![joined])).0, [own, other]);
 
     let past = |why: &str| failed(Some(merge.clone()), why).to_vec();
     let last = |why: &str| match stands(ready(&[], &[]), past(why)) {

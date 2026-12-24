@@ -11,10 +11,10 @@ use std::time::Duration;
 use co_core::{Doer, PrState, PullRequestRef, Repo as RepoName, RunRef, Sha};
 use co_github::github::Result;
 use co_github::{
-    Act, ActError, Acting, ActionsRun, Activity, Annotation, Base, Before, ByPr, Ci, Compare, FileDiff, Gh, GitHub,
-    GitHubError, GitHubReview, GitReads, Head, Headline, Issue, IssueText, JobAttempt, Landed, LinkState, Login,
-    MergeMethod, MergeMethods, MergeState, Merged, Note, PR_FILES, PinState, PostId, PrText, PullRequest, RollupState,
-    RunStand, SearchHit, SearchKind, Seen, Settlement, Touched, WorkflowRun,
+    Act, ActError, Acting, ActionsRun, Activity, Annotation, Base, Before, ByPr, COMPARE_FILES, Ci, Compare, FileDiff,
+    Gh, GitHub, GitHubError, GitHubReview, GitReads, Head, Headline, Issue, IssueText, JobAttempt, Landed, LinkState,
+    Login, MergeMethod, MergeMethods, MergeState, Merged, Note, PR_FILES, PinState, PostId, PrText, PullRequest,
+    RollupState, RunStand, SearchHit, SearchKind, Seen, Settlement, Touched, WorkflowRun,
 };
 use tempfile::TempDir;
 
@@ -213,6 +213,8 @@ pub struct Together {
 pub enum Read {
     /// `search`.
     Search,
+    /// A compare of two commits.
+    Compare,
     /// A batched read.
     Batch(Batch),
 }
@@ -751,11 +753,19 @@ impl GitHub for FakeGitHub {
 
     fn compare(&self, repo: &RepoName, base: &str, head: &str) -> Result<Compare> {
         let local = self.read(Asked::Compare(repo.to_string(), base.to_owned(), head.to_owned()))?;
+        self.arrive(Read::Compare)?;
         if let Some(compare) = self
             .compares
             .get(&(base.to_owned(), head.to_owned()))
             .or(self.compare_any.as_ref())
         {
+            if compare.files.len() >= COMPARE_FILES {
+                return Err(GitHubError::Capped {
+                    what: format!("{repo}'s compare of {base} with {head}"),
+                    listed: compare.files.len(),
+                    cap: COMPARE_FILES,
+                });
+            }
             return Ok(compare.clone());
         }
         match local {

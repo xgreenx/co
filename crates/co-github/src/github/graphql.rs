@@ -350,11 +350,7 @@ impl RuledRef {
         let rules = self.rules.map(|rules| rules.nodes).unwrap_or_default();
         let checks = rules.into_iter().filter_map(|rule| rule.parameters);
         let names = checks.flat_map(|asked| asked.required_status_checks);
-        names
-            .map(|check| check.context)
-            .collect::<IndexSet<_>>()
-            .into_iter()
-            .collect()
+        first_of_each(names.map(|check| check.context))
     }
 }
 
@@ -627,8 +623,8 @@ impl Fragment for ChecksRaw {
 }
 
 /// Names in their first order, each once.
-fn first_of_each<'a>(names: impl Iterator<Item = &'a str>) -> Vec<String> {
-    names.collect::<IndexSet<_>>().into_iter().map(str::to_owned).collect()
+fn first_of_each<N: Eq + Hash + Into<String>>(names: impl Iterator<Item = N>) -> Vec<String> {
+    names.collect::<IndexSet<_>>().into_iter().map(Into::into).collect()
 }
 
 impl Ci {

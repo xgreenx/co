@@ -5,10 +5,11 @@ use std::iter;
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{Build, DecisionId, Line, PullRequestRef, Refusal, Repo, Screens, TaskId};
+use co_core::{Build, DecisionId, PullRequestRef, Refusal, Repo, TaskId};
 use co_ledger::decisions::{Decision, Ends, Ledger, Level, Reach};
 use co_ledger::{Day, Projects};
 use co_messages::members::KeptStaff;
+use co_shown::{Line, Screens};
 use co_store::index::Index;
 use co_store::store::Store;
 use co_store::task::Task;
@@ -205,6 +206,7 @@ impl Reader {
             source,
             supersedes,
             asked,
+            keeps,
             word,
             at: _,
             said: _,
@@ -227,6 +229,7 @@ impl Reader {
         let texts = texts
             .chain(task.as_deref())
             .chain(asked.as_deref())
+            .chain(keeps.as_deref())
             .chain(word.as_ref().map(|word| word.sentence.as_str()))
             .chain(ended_by);
         self.screen.names(texts.chain(made.iter().map(String::as_str)), repos)

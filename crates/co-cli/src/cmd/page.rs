@@ -9,12 +9,13 @@ use std::thread;
 
 use clap::{Args, Subcommand};
 use co_core::daemon::{Daemon, ask};
-use co_core::{Line, Refusal, Way};
+use co_core::{Refusal, Way};
 use co_messages::door::{
     BrowserHere, CloseRoute, EnrollRoute, Enrolled, EntryCode, ReopenRoute, SignedIn, SignedInRoute, TakeNewRoute,
     TakeOffRoute,
 };
 use co_messages::queue::QueueCheck;
+use co_shown::{Line, Site};
 use co_web::Server;
 
 use secret::PageSecretAt;
@@ -197,9 +198,7 @@ impl Company<'_> {
     /// the internet where the settings name an address there.
     fn page(&self) -> Result<ExitCode, Refusal> {
         let refused = |why: &dyn fmt::Display| Refusal::new(format!("co page: {why}"));
-        let site = self
-            .build()
-            .site()
+        let site = Site::of(self.build())
             .map_err(|e| refused(&e))?
             .ok_or_else(|| refused(&"page.toml has no [site], so nobody is the page's owner"))?;
         let (hosts, sockets) = (site.hosts(), self.page_sockets()?);

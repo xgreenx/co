@@ -11,6 +11,7 @@ use co_core::{Command, PullRequestRef, Repo, Sha};
 use co_sys::OwnFolder as _;
 
 use crate::github::Result;
+use crate::github::actions::Landed;
 use crate::github::error::GitHubError;
 use crate::github::merging::Merging;
 use crate::github::process::{Run, Tool};
@@ -117,15 +118,6 @@ pub struct Mirror<'m> {
     git: Tool,
 }
 
-/// A commit on a base's own line.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Landing {
-    /// The commit.
-    pub commit: Sha,
-    /// The pull request its first line says it came with.
-    pub pr: Option<PullRequestRef>,
-}
-
 impl Mirror<'_> {
     /// Fetches `bases` and the newest head of each of `requests`, and lets every other one go.
     pub fn fetch(&self, bases: &BTreeSet<String>, requests: &BTreeSet<u64>) -> Result<()> {
@@ -212,20 +204,17 @@ impl Mirror<'_> {
         match done.code {
             Some(0) => self.sha(done.stdout.trim()).map(Some),
             Some(1) => Ok(None),
-            _ => Err(GitHubError::Failed {
-                command: command.line(),
-                stderr: done.stderr.trim().to_owned(),
-            }),
+            _ => Err(done.failed(command.line())),
         }
     }
 
     /// The commits that brought the base from `since` to `tip`, the oldest first: of a merge its own commit alone.
-    pub fn landings(&self, since: &Sha, tip: &Sha) -> Result<Vec<Landing>> {
+    pub fn landings(&self, since: &Sha, tip: &Sha) -> Result<Vec<Landed>> {
         let range = format!("{since}..{tip}");
         let printed = self.git(&["log", "--first-parent", "--reverse", "--format=%H %s", &range])?;
         let landing = |line: &str| {
             let (commit, subject) = line.split_once(' ').unwrap_or((line, ""));
-            Ok(Landing {
+            Ok(Landed {
                 commit: self.sha(commit)?,
                 pr: self.named(subject),
             })
