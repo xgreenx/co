@@ -22,7 +22,7 @@ use co_store::task::{Step, Tasks as _};
 use jiff::SignedDuration;
 use tempfile::TempDir;
 
-use crate::question::{ARCHITECT, DEVELOPER, Kitchen, LEAD, MANAGER, answer, whom};
+use crate::question::{ARCHITECT, DEVELOPER, Kitchen, LEAD, MANAGER, PEER, answer, whom};
 use crate::resolve::Desk;
 use crate::word::Press as _;
 
@@ -887,7 +887,7 @@ fn a_decision_taken_elsewhere_tells_what_the_owner_read() {
 
 /// Breaks, each in `Add::question()`: take one with a link or of a closed task for a question; leave out whom it holds
 /// up; hold the task's other moves with it. And: let `co wait done` take it off, or let an edit give it a button or
-/// another task.
+/// another task; or answer only whom the question named when it was asked.
 #[test]
 fn a_managers_item_of_an_open_task_is_a_question_unless_its_link_ends_it() {
     let office = Office::new();
@@ -961,8 +961,23 @@ fn a_managers_item_of_an_open_task_is_a_question_unless_its_link_ends_it() {
         );
     }
 
+    let edit = Edit {
+        n: item.n,
+        what: None,
+        recommend: None,
+        details: Draft {
+            holds: Some(vec!["dry-peer".parse().expect("a member")]),
+            ..Draft::default()
+        },
+        button: None,
+        no_button: false,
+    };
+    let item = Desk::ask::<EditRoute, _>(questioning.sending.clone(), MANAGER, &edit).expect("an edit");
+
     let said = office.answers(1, &item, "yes");
-    assert!(office.last(DEVELOPER).text.contains("The menu goes live."));
+    for waiting in [DEVELOPER, PEER] {
+        assert!(office.last(waiting).text.contains("The menu goes live."), "{waiting}");
+    }
     assert_eq!(office.kept(), [(said.id, "The menu goes live.".to_owned(), None)]);
 
     let manager = session(MANAGER);

@@ -634,6 +634,7 @@ impl Questioning {
             let details = item.and_then(|item| item.details.as_ref());
             let holds = details.into_iter().flat_map(|details| &details.holds);
             for whom in holds.filter_map(|hold| Whom::held(hold, &about.task)?.ok()) {
+                // The item shows the question's own row in its asker's place: nobody named the row's owner as waiting.
                 let asked_for = matches!(&whom, Whom::Row(row) if about.row.as_ref() == Some(row));
                 if !asked_for && !needing.contains(&whom) {
                     needing.push(whom);

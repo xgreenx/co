@@ -27,7 +27,7 @@ use crate::question_owner::{Book, beside, questioning};
 use crate::resolve::Desk;
 
 pub(crate) const DEVELOPER: &str = "local_developer";
-const PEER: &str = "local_peer";
+pub(crate) const PEER: &str = "local_peer";
 pub(crate) const LEAD: &str = "local_team-lead";
 pub(crate) const ARCHITECT: &str = "local_architect";
 const AUDITOR: &str = "local_security-auditor";
