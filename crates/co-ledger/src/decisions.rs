@@ -543,7 +543,7 @@ impl Ledger {
         id: DecisionId,
         task: &TaskId,
         moment: &Moment<'_, impl Tasks + ?Sized>,
-    ) -> Result<(), Refusal> {
+    ) -> Result<&Decision, Refusal> {
         let decision = self.known(id)?;
         let level = decision.reach.as_ref().map(Reach::level);
         if !matches!(level, Some(Level::Task { task: named, rows }) if named == task && rows.is_empty()) {
@@ -551,7 +551,7 @@ impl Ledger {
         }
         match self.hold(decision, moment) {
             Hold::Over(over) => Err(Refusal::new(format!("{id} is over: {over}"))),
-            Hold::Holds | Hold::Unsorted => Ok(()),
+            Hold::Holds | Hold::Unsorted => Ok(decision),
         }
     }
 

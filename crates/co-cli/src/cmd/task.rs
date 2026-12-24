@@ -250,7 +250,7 @@ pub struct MergesArgs {
     pub id: TaskId,
     /// on: the company merges what the table of `approvals.toml` leaves to it (manager); off: the owner is asked first
     pub to: MergesSwitch,
-    /// the owner's decision that switches it on, for the whole of this task
+    /// the owner's decision that switches it on, for the whole of this task and newer than its off
     #[arg(long, value_name = "decision", required_if_eq("to", "on"))]
     pub by: Option<DecisionId>,
 }

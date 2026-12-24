@@ -6,7 +6,7 @@ use std::str::FromStr;
 
 use co_core::company::OWNER;
 use co_core::{
-    Assigned, Body, Build, CODE_OWNER, Config, ConfigError, DEVELOPER, DecisionId, Event, GateName, Joined,
+    Assigned, At, Body, Build, CODE_OWNER, Config, ConfigError, DEVELOPER, DecisionId, Event, GateName, Joined,
     LearnedOwed, MANAGER, MergesWithoutOwner, Moved, Orbit, Pinned, Plan, PullRequestRef, Refusal, Repo, ReposAdded,
     ReposRemoved, Row, SessionRecords, Sha, Taken, TaskId, Unassigned,
 };
@@ -18,6 +18,7 @@ use co_store::roster::{Directory, DirectoryError, Roster, RosterError, Session};
 use co_store::store::{Store, StoreError, Write, Writer};
 use co_store::task::{Carries, CarryError, LoadError, MissingError, Task, TaskFile, Tasks};
 use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
 
 use crate::holds::Holds;
@@ -749,7 +750,7 @@ impl Company<'_> {
 
     /// Sets who merges the pull requests of an open task, and writes nothing where it stands so already. Any member may
     /// have the owner asked, since that only makes the company ask more. The company merges them again on the manager's
-    /// word alone, by a decision that holds for the whole of this task.
+    /// word alone, by a decision that holds for the whole of this task and that the owner took since they are asked.
     pub fn set_merges(&mut self, task_id: &TaskId, to: Merges) -> Result<Task, CompanyError> {
         let store = self.store;
         store.write(|write| {
@@ -764,8 +765,17 @@ impl Company<'_> {
             }
             if let Merges::Company(id) = to {
                 let ledger = write.read_log(LOG.folder)?.parse::<Ledger>()?;
-                let today = store.now().to_zoned(TimeZone::UTC).date();
-                ledger.whole_task(id, task_id, &Moment::at(&*write, today))?;
+                let now = store.now();
+                let today = now.to_zoned(TimeZone::UTC).date();
+                let decision = ledger.whole_task(id, task_id, &Moment::at(&*write, today))?;
+                // The ledger keeps the minute it was said in, not the second.
+                let from = |since: At| Timestamp::from(since).saturating_sub(SignedDuration::from_mins(1));
+                if let Some(since) = task.asks_owner_since()
+                    && !decision.said.between(from(since).unwrap_or(since.into()), now)
+                {
+                    let why = format!("{id} is from before {since}, when {task_id} was set to ask {OWNER}");
+                    return Err(Refusal::new(why).into());
+                }
             }
             if task.merges_without_owner() == on {
                 return Ok(task);

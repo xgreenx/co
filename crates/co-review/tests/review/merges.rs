@@ -7,13 +7,14 @@ use co_store::task::Tasks;
 
 use crate::fixture::{Desk, Outcome, Refused};
 
+const TODAY: &str = "2026-12-17";
 const DAY: &str = "2026-11-26T09:00:00+00:00";
 
 impl Desk {
-    /// The id of a decision for `level` until `ends`, written to the ledger.
-    fn decision(&self, level: Level, ends: Ends) -> Outcome<DecisionId> {
+    /// The id of a decision for `level` until `ends`, said on `day` and written to the ledger.
+    fn decision(&self, day: &str, level: Level, ends: Ends) -> Outcome<DecisionId> {
         let draft = Draft {
-            said: "2026-11-26".parse()?,
+            said: day.parse()?,
             words: "merge it yourselves".to_owned(),
             settles: "who merges".to_owned(),
             task: None,
@@ -29,13 +30,18 @@ impl Desk {
         Ok(decision.id)
     }
 
-    /// The id of one for the whole of `task`.
+    /// The id of one for the whole of `task`, said today.
     fn decision_for(&self, task: &TaskId, ends: Ends) -> Outcome<DecisionId> {
+        self.decision_of(TODAY, task, ends)
+    }
+
+    /// The id of one for the whole of `task`, said on `day`.
+    fn decision_of(&self, day: &str, task: &TaskId, ends: Ends) -> Outcome<DecisionId> {
         let level = Level::Task {
             task: task.clone(),
             rows: Vec::new(),
         };
-        self.decision(level, ends)
+        self.decision(day, level, ends)
     }
 }
 
@@ -62,7 +68,7 @@ fn any_member_has_the_owner_asked_and_the_manager_ends_it_by_a_decision() -> Out
     Ok(())
 }
 
-/// Break: take any decision of the ledger.
+/// Breaks: take any decision of the ledger; take one from before the owner was asked for, and it undoes their newer press.
 #[test]
 fn only_a_decision_that_holds_for_the_whole_task_ends_it() -> Outcome {
     let desk = Desk::open()?;
@@ -76,10 +82,11 @@ fn only_a_decision_that_holds_for_the_whole_task_ends_it() -> Outcome {
             "is no decision for the whole of",
         ),
         (
-            desk.decision(Level::Company, Ends::Replaced)?,
+            desk.decision(TODAY, Level::Company, Ends::Replaced)?,
             "is no decision for the whole of",
         ),
         (desk.decision_for(&task, past)?, "is over"),
+        (desk.decision_of("2026-12-16", &task, Ends::Task)?, "is from before"),
         ("P-9999".parse()?, "is no decision of the ledger"),
     ];
     for (id, says) in unfit {

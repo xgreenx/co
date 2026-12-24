@@ -1241,7 +1241,8 @@ fn a_hold_set_while_one_merges_stops_the_next() -> Outcome {
     Ok(())
 }
 
-/// Breaks: ask the one task the pull request belongs to, and the closed one that linked it before is missed; judge only as
+/// Breaks: ask the one task the pull request belongs to, and the closed one that linked it before is missed; compare the
+/// links as they are spelled, and one in capitals is missed; judge only as
 /// it is read, and a setting written while the first of several merges is missed.
 #[test]
 fn a_task_that_asks_the_owner_merges_nothing_even_once_closed() -> Outcome {
@@ -1257,7 +1258,7 @@ fn a_task_that_asks_the_owner_merges_nothing_even_once_closed() -> Outcome {
     let requests = [request.clone(), request.clone()];
     let earlier = desk.open_task("Another")?;
     let linked = PrLinked {
-        url: URL.to_owned(),
+        url: URL.replace("/company/", "/Company/"),
         author: String::new(),
     };
     let asks = MergesWithoutOwner {
@@ -1577,6 +1578,50 @@ fn a_part_held_while_one_merges_stops_the_joint_request() -> Outcome {
         refused.starts_with(&format!("Held while the merges ran: dev-1 holds {part}")),
         "{refused}"
     );
+    Ok(())
+}
+
+/// Breaks: look for the parts' holds alone, and a part whose task asks for the owner merges with the joint request; look
+/// only as the requests are read, and a setting written while the first of several merges is missed.
+#[test]
+fn a_part_whose_task_asks_the_owner_stops_the_joint_request() -> Outcome {
+    let part = pr!(10);
+    let desk = Desk::open()?.approved(URL)?;
+    let github = joining(&[part])?;
+    let request = |joint| -> Outcome<MergeRequest> {
+        Ok(MergeRequest {
+            pr: URL.parse()?,
+            sha: HEAD.parse()?,
+            joint,
+            unnamed: None,
+            read: None,
+        })
+    };
+    let another = desk.open_task("Another")?;
+    let linked = PrLinked {
+        url: part.to_owned(),
+        author: String::new(),
+    };
+    desk.write_to(&another, "manager", linked)?;
+    let requests = [request(false)?, request(true)?];
+    let says = format!("{OWNER} merges {part}: {another} asks {OWNER} about each merge (co task merges)");
+    let mut co = desk.co("team-lead");
+    let mut attempts = co.merge(github.merging(), &requests, |_, _| ());
+    assert!(attempts.next().ok_or("the first")?.merged.is_ok());
+    let asks = MergesWithoutOwner {
+        on: false,
+        decision: None,
+        word: None,
+    };
+    desk.write_to(&another, "manager", asks)?;
+    let second = attempts.next().ok_or("the second")?.merged.expect_err("a part");
+    assert_eq!(second.to_string(), format!("Held while the merges ran: {says}"));
+
+    let mut co = desk.co("team-lead");
+    let mut attempts = co.merge(github.merging(), &requests[1..], |_, _| ());
+    let refused = attempts.next().ok_or("the attempt")?.merged.expect_err("a part");
+    let joins = format!("{URL} joins a request of {OWNER}'s: {says}.");
+    assert!(refused.to_string().contains(&joins), "{refused}");
     Ok(())
 }
 
