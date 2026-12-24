@@ -248,7 +248,7 @@ fn a_held_pr_is_told_with_who_holds_it_since_when_and_why() {
         reason: "The index is missing.".into(),
     };
     merges.desk.room.add(vec![Record::PrHeld(hold)]).unwrap();
-    let held = format!("the end of {LEAD}'s hold, set 2026-12-17T12:00:00+00:00: The index is missing.");
+    let held = "the end of dry-team-lead's hold, set 2026-12-17T12:00:00+00:00: The index is missing.";
     assert_eq!(
         merges.told(DUE),
         vec![(
