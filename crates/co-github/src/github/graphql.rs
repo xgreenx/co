@@ -480,7 +480,7 @@ enum Context {
         conclusion: Option<Conclusion>,
         started_at: Option<Stamp>,
         completed_at: Option<Stamp>,
-        check_suite: Option<Suite>,
+        check_suite: Option<Box<Suite>>,
     },
     StatusContext {
         context: String,
@@ -530,7 +530,7 @@ impl Context {
     /// The suite of a check run; none of a commit status.
     fn suite(&self) -> Option<&Suite> {
         match self {
-            Self::CheckRun { check_suite, .. } => check_suite.as_ref(),
+            Self::CheckRun { check_suite, .. } => check_suite.as_deref(),
             Self::StatusContext { .. } => None,
         }
     }
