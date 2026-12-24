@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use co_core::{At, Build, Clock as _, ConfigError, Home, Refusal, SystemClock, ToolUseId};
-use co_store::roster::Directory;
 use co_watch::listed::FirstFew;
 use serde::{Deserialize, Serialize};
 
@@ -44,12 +43,11 @@ impl ShellToml {
         Ok(build.read_if_there(FILE)?.unwrap_or_default())
     }
 
-    /// Whether the lines of `member`, as `directory` knows them, are put right.
-    fn serves(&self, directory: &Directory, member: &str) -> bool {
-        match &self.members {
-            Some(named) => named.iter().any(|name| name == directory.label(member)),
-            None => directory.staff.contains(member) || directory.is_manager(member),
-        }
+    /// Whether the lines of `member`, one of the staff or the manager, are put right.
+    fn serves(&self, member: &str) -> bool {
+        self.members
+            .as_ref()
+            .is_none_or(|named| named.iter().any(|name| name == member))
     }
 }
 
@@ -99,22 +97,18 @@ impl Repaired {
         if misread.repairs().is_empty() {
             return Ok(None);
         }
-        let Ok(session) = company
-            .session()
-            .inspect_err(|error| tracing::warn!(%error, "co: no session names a member"))
-        else {
-            return Ok(None);
+        let store = company.reader()?;
+        // The staff is one file; only for a session that is not on it are the tasks read, which name the manager.
+        let member = match company.staff_member(store) {
+            Some(member) => Some(member.name),
+            None => company.manager(store)?,
         };
-        let directory = Directory::load(company.reader()?)?;
-        let Some(member) = directory
-            .member(session)
-            .filter(|member| settings.serves(&directory, member))
-        else {
+        let Some(member) = member.filter(|name| settings.serves(name)) else {
             return Ok(None);
         };
         let repaired = Repaired {
             at: At::from(SystemClock.now()),
-            member: directory.label(member).to_owned(),
+            member,
             conversation: call.conversation.map(str::to_owned),
             call: call.id.cloned(),
             written: call.line.to_owned(),

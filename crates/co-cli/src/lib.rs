@@ -572,6 +572,22 @@ impl<'a> Company<'a> {
         roster.by_session(&session.id).cloned()
     }
 
+    /// The name of the manager whose session runs the command, as `store`'s tasks and staff give it; none for anybody
+    /// else, and logged where no session is known.
+    pub(crate) fn manager(&self, store: &ReadStore) -> Result<Option<String>, Refusal> {
+        let Ok(session) = self
+            .session()
+            .inspect_err(|error| tracing::warn!(%error, "co: no session names a member"))
+        else {
+            return Ok(None);
+        };
+        let directory = Directory::load(store)?;
+        Ok(directory
+            .member(session)
+            .filter(|member| directory.is_manager(member))
+            .map(|member| directory.label(member).to_owned()))
+    }
+
     /// The home of the store's daemon, whose Claude Code records and transcripts tell each member's conversation:
     /// `HOME`'s beside a `CO_STORE` folder, else the user database's, which a command cannot redirect by setting
     /// `HOME`.
