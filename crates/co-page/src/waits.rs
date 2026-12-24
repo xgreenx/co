@@ -8,11 +8,11 @@ use co_core::daemon::{Route, Serves};
 use co_core::details::{Details, Hold};
 use co_core::{At, Blocker, Clock, Held, Line, MemberName, Refusal, Repo, Screens, TaskId};
 use co_messages::awaited::{Item, Link};
-use co_messages::button::{Mark, Stand};
+use co_messages::button::Mark;
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Awaited;
 use co_messages::messages::room::Room;
-use co_messages::msg::buttons::{KeptButtons, LastStand};
+use co_messages::msg::buttons::{KeptButtons, Standing};
 use co_messages::word::{Answered, Words};
 use co_store::task::{Recorded, Task};
 use serde::{Deserialize, Serialize};
@@ -256,8 +256,9 @@ impl Serves for OwnerWaits {
             }));
             let (blockers, hidden_blockers) = shown(index.open().flat_map(|task| reader.to_owner(task)));
             let lists = pressed.iter().map(|kept| {
-                let now = |n: u32| numbered(n).and_then(|marked| marked.stand.as_ref());
-                reader.pressed(kept, now)
+                // Until GitHub is read, a stopped list says why it stopped.
+                let now = |n: u32| numbered(n)?.stand.as_ref().filter(|now| now.told);
+                reader.pressed(kept, |n| now(n).map(|now| &now.stand))
             });
             let (lists, hidden_lists) = shown(lists);
             let broken = index.broken().keys();
@@ -280,7 +281,7 @@ struct Marked {
     awaited: Awaited,
     mark: Mark,
     /// Where its button stands; none without one.
-    stand: Option<LastStand>,
+    stand: Option<Standing>,
     /// The owner's answer to the item as it is now.
     answered: Option<Answered>,
 }
@@ -347,16 +348,12 @@ impl Reader {
             Link::Run(run) => run.repo.clone(),
         }));
         repos.extend(item.button.as_ref().map(|act| act.repo().clone()));
-        let read = stand.as_ref().and_then(|stand| match stand {
-            LastStand::Read(stand) => Some(stand),
-            LastStand::Unread => None,
-        });
         let texts = [item.what.as_str(), item.recommend.as_str()]
             .into_iter()
             .chain(linked.as_deref())
             .chain(by.as_ref().map(MemberName::as_str))
             .chain(item.details.iter().flat_map(Details::texts))
-            .chain(read.into_iter().flat_map(Stand::texts));
+            .chain(stand.iter().flat_map(|now| now.stand.texts()));
         self.nameless(texts, &repos)?;
         let details = item.details.as_ref().map(|details| self.details(details, &repos));
         let button = stand.as_ref().zip(item.button.as_ref());
@@ -369,7 +366,9 @@ impl Reader {
             since: item.at,
             details: details.transpose()?,
             mark: mark.clone(),
-            stand: button.map(|(stand, act)| self.stand(stand, act, &repos)).transpose()?,
+            stand: button
+                .map(|(now, act)| self.stand(&now.stand, act, &repos))
+                .transpose()?,
             answered: answered.as_ref().map(|answer| WaitingAnswer {
                 at: answer.at,
                 words: self.words(&answer.text, &repos),

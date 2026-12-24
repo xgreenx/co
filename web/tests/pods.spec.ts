@@ -20,6 +20,7 @@ function space() {
     planets,
     hear: (...events: Happened[]) =>
       all.live({ day: { events, titles: {}, next: null, unread: 0 }, moves: { asks: [], messages: [], more: false } }, true),
+    again: all.again,
     at(seconds: number, still = false) {
       const { flies } = all.frame(0, still, [], eye, 900, seconds)
       expect(flies).toBe(shown.length > 0)
@@ -65,4 +66,12 @@ test('sixteen pods at most are drawn, in two draws', () => {
   expect(counts()).toEqual([16, 16])
   frame(all, POD, 900, lasts)
   expect(object.visible).toBe(false)
+})
+
+// Break: send pods for new acts alone.
+test('a request that was merged long ago sends its pod again in a playback', () => {
+  const { again, at } = space()
+  const id = 'old'
+  again([{ id, at: '2026-05-04T07:00:00+00:00', act: 'moon', task: 'T-0001', pr: id, what: 'merged' }])
+  expect(at(1)).toHaveLength(1)
 })

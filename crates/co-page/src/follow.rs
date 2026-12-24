@@ -68,6 +68,8 @@ pub struct Marks {
     pub unnamed: u64,
     /// Whether this machine builds quietly.
     pub quiet: u64,
+    /// The deployments that go on. One that ends stands in its task, so it moves `store` too.
+    pub deploys: u64,
 }
 
 /// The `page.follow` route's handler.
@@ -97,6 +99,7 @@ impl Follows {
             prs: self.room.moves(Part::Prs),
             unnamed: self.room.moves(Part::Unnamed),
             quiet: self.room.moves(Part::Quiet),
+            deploys: self.room.moves(Part::Deploys),
         }
     }
 }

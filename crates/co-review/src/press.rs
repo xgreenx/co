@@ -93,8 +93,8 @@ impl<'a> Company<'a> {
     /// `act` as its owner reads it before a press, from what `github` tells now; none for an act that is no pull
     /// request's. A merge has a button unless GitHub itself refuses it, but for an approval that the press gives first
     /// and a draft that it marks ready: every stop of the company's own is a note there. An approval has one while the
-    /// pull request is open at the act's head, and what keeps that from merging is read with it. A member's hold is
-    /// not told here: whoever takes the press looks for one.
+    /// pull request is open at the act's head, and what keeps that from merging is read with it. A member's hold
+    /// on a merge is not told here: whoever takes the press looks for one.
     pub fn before_press(
         &mut self,
         github: &impl GitHub,
@@ -174,7 +174,12 @@ impl<'a> Company<'a> {
                     ));
                 }
             }
-            None => notes.extend(blocks),
+            None => {
+                notes.extend(blocks);
+                if let Err(why) = &state.holds {
+                    notes.push(format!("Nobody can tell who holds {pr}: {why}"));
+                }
+            }
         }
         if approves && state.standing.ci.opener.is_owner() {
             why.push(format!(

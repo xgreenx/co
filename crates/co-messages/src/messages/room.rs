@@ -46,6 +46,8 @@ pub enum Part {
     Unnamed,
     /// Whether this machine builds quietly.
     Quiet,
+    /// The deployments that go on.
+    Deploys,
 }
 
 /// How often each part changed since the daemon started.
@@ -58,6 +60,7 @@ struct Moves {
     answers: AtomicU64,
     unnamed: AtomicU64,
     quiet: AtomicU64,
+    deploys: AtomicU64,
 }
 
 impl Moves {
@@ -70,6 +73,7 @@ impl Moves {
             Part::Answers => &self.answers,
             Part::Unnamed => &self.unnamed,
             Part::Quiet => &self.quiet,
+            Part::Deploys => &self.deploys,
         }
     }
 }
