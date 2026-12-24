@@ -494,6 +494,7 @@ async function live(signal) {
       const now = PARTS.filter((one) => (changed && one[0] === 'tasks' ? !late : moved.includes(one)))
       readOpened()
       if (marks?.store !== next.store || marks?.mail !== next.mail) shown?.again()
+      if (marks?.deploys !== next.deploys) shown?.deployed()
       await Promise.all([
         ...now.map(([part, route]) => take(part, route, signal)),
         takeDay(signal, marks?.store !== next.store),

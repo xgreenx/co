@@ -32,6 +32,9 @@ export const moment = (at) => new Date(at).toISOString().replace(/\.\d+Z$/, '+00
 /** The plan of a task, its done rows too. @param {string} task @param {AbortSignal} signal */
 export const plan = (task, signal) => read('page.rows', signal, { task })
 
+/** The deployments of a task. @param {string} task @param {AbortSignal} signal */
+export const deploys = (task, signal) => read('page.deploys', signal, { task })
+
 /** How far back the messages between members are read. */
 const LATELY_MS = 30 * 60_000
 

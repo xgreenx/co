@@ -1,6 +1,7 @@
 // The card of a task: one screen of tiles, each of which opens over the whole card and goes back. The tile that waits on
 // the owner acts in place. Its layout follows its own size, so it stands in any place.
 
+import { deployments } from './deploys.js'
 import { called, day, el, ending, linked, moment, prLink, swap } from './dom.js'
 import { settled } from './press.js'
 import { plan, said } from './source.js'
@@ -339,6 +340,8 @@ export function card(place, acts, says, close) {
   const aim = el('p', 'aim')
   const doing = el('ul', 'some')
   status.body.append(now, aim, doing)
+  const steps = el('div', 'steps')
+  status.body.append(steps)
   const work = edge()
   status.place.append(work)
   const mark = el('span', 'mark')
@@ -349,6 +352,7 @@ export function card(place, acts, says, close) {
 
   const goal = el('p', 'goal')
   const rules = el('div', 'rules')
+  const runs = part('Deployments', 'deploys')
   const holds = part('What holds it up', 'holds')
   const turns = el('div', '')
   const prs = part('Pull requests', 'prs')
@@ -358,9 +362,11 @@ export function card(place, acts, says, close) {
   const done = finished()
   const people = el('ul', 'pieces')
   const words = talk()
+  let drawDeploys = () => {}
+  const deploys = deployments(() => drawDeploys())
   /** What each page holds. @type {Record<Name, HTMLElement[]>} */
   const inside = {
-    status: [goal, rules, holds.place, prs.place, turns],
+    status: [goal, rules, runs.place, holds.place, prs.place, turns],
     needs: [asking],
     decisions: [decided],
     parts: [rows.place, done.place],
@@ -421,8 +427,8 @@ export function card(place, acts, says, close) {
       shut()
     }
     title.textContent = called(task)
-    goal.textContent = aim.textContent = task.goal
-    goal.hidden = aim.hidden = !task.goal
+    goal.textContent = task.goal
+    goal.hidden = !task.goal
     share.place.hidden = !task.filled
     sub.textContent = task.filled ? `${task.filled.done} of ${task.filled.all} pieces done` : ''
     if (task.filled) share.fill(task.filled.done / task.filled.all)
@@ -432,8 +438,19 @@ export function card(place, acts, says, close) {
     const who = on.map((name) => ({ name, member: members?.members.find((member) => member.name === name) }))
     const busy = new Set(who.filter(({ member }) => member?.state === 'working').map(({ name }) => name))
     const working = !task.paused && busy.size > 0
-    now.textContent = task.paused ? 'Paused' : working ? 'In work' : own.length ? 'Waits for you' : 'Nobody at work on it'
-    work.hidden = !working
+    deploys.show(task.id)
+    drawDeploys = () => {
+      const goes = deploys.now()
+      now.textContent = goes ? goes.title : task.paused ? 'Paused' : working ? 'In work' : own.length ? 'Waits for you' : 'Nobody at work on it'
+      aim.textContent = goes ? goes.name : task.goal
+      aim.hidden = !aim.textContent
+      status.more.textContent = goes?.place ?? ''
+      work.hidden = goes ? goes.waits : !working
+      doing.hidden = !!goes
+      swap(steps, el('div', '', ...(goes ? [goes.road] : [])))
+      runs.fill(deploys.all())
+    }
+    drawDeploys()
     const underWay = task.rows.filter((row) => row.owners.some((owner) => busy.has(owner)))
     /** @param {Row} row */
     const pieceName = (row) => row.label ?? row.id ?? 'A piece not shown here'
@@ -487,12 +504,15 @@ export function card(place, acts, says, close) {
     show,
     /** Reads what was said since. */
     again: words.again,
+    /** Reads its deployments anew. */
+    deployed: deploys.again,
     back: shut,
     /** No text of a task that may no longer be shown stays in the page. */
     clear() {
       first.clear()
       done.clear()
       words.clear()
+      deploys.clear()
       place.replaceChildren()
     },
   }
