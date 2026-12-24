@@ -465,7 +465,7 @@ impl Company<'_> {
         match stops.next() {
             Some(LastVerdict { role, by, .. }) => Err(Refusal::new(format!(
                 "{pr} is not merged: {} {by} asked for changes while the merges ran.",
-                called(role)
+                called(&role)
             ))
             .into()),
             None => Ok(()),
