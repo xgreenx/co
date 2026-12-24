@@ -30,7 +30,7 @@ fn the_settings_send_github_s_credentials_to_the_app_alone_and_refuse_ssh() {
     let env = GitSettings::SESSION.env();
     let at = |name: &str| env.get(name).map(String::as_str);
     assert_eq!(at("GIT_TERMINAL_PROMPT"), Some("0"));
-    assert_eq!(at("GIT_CONFIG_COUNT"), Some("9"));
+    assert_eq!(at("GIT_CONFIG_COUNT"), Some("8"));
     assert_eq!(at("GIT_CONFIG_KEY_0"), Some("credential.helper"));
     assert_eq!(at("GIT_CONFIG_VALUE_0"), Some(""), "no helper but the App's");
     assert_eq!(
@@ -38,16 +38,15 @@ fn the_settings_send_github_s_credentials_to_the_app_alone_and_refuse_ssh() {
         Some(format!("!\"$HOME/{CHECKOUT}/bin/gh-app\" git-credential").as_str())
     );
     assert_eq!(at("GIT_CONFIG_KEY_5"), Some("protocol.ssh.allow"));
-    assert_eq!(env.len(), 2 + 2 * 9);
+    assert_eq!(env.len(), 2 + 2 * 8);
 }
 
 #[test]
 fn a_clone_of_the_program_s_repository_includes_its_own_settings() {
     let env = GitSettings::SESSION.env();
     for (n, address) in [
-        (6, format!("**/{PROGRAM_REPOSITORY}")),
-        (7, format!("**/{PROGRAM_REPOSITORY}.git")),
-        (8, format!("git@github.com:{PROGRAM_REPOSITORY}*")),
+        (6, format!("**/{PROGRAM_REPOSITORY}*")),
+        (7, format!("git@github.com:{PROGRAM_REPOSITORY}*")),
     ] {
         assert_eq!(
             env[&format!("GIT_CONFIG_KEY_{n}")],

@@ -18,6 +18,7 @@ The first version with a number of its own. "Before" means a program built from 
   - `memory.toml`: the table `[intake]` is gone, and its switch `only_way` stands at the top; without it `co` refuses the file, and a write into a memory folder with it
   - `approvals.toml` and `routing.toml`: the owner is `owner`, not a name
 - **Raise `disk_under` in `triggers.toml` by 7 %.** It counts in GB of a thousand MB, as `co disk` and `co update` do; before, in GiB. What was 40 is 43.
+- **Shorten git's settings in `.claude/settings.json`.** `GIT_CONFIG_COUNT` is now `8`: the pattern `**/<owner>/<name>*` in `GIT_CONFIG_KEY_6` stands for the two before, and covers each repository of that owner whose name begins so. What stood under 8 stands under 7. Until then `co` names the first entry that differs as a session starts.
 - **Look for slips in `routing.toml`.** `co` refuses the file for a key it does not know. `co settings` names each switch that a file leaves out, `ask_waits` there and `on` and `closed` in `shell.toml`: it is off.
 - **Say in `roles.toml` what a role may do.** `records = true` for each role that writes a knowledge record, `effort` where `medium` is not enough, `user_servers = true` for a role whose sessions load your own MCP servers.
 - **Keep `[role.manager]` in `roles.toml`.** `co` refuses a file without it. Every other role may go: the manager has the duties of each of `co`'s own that the file leaves out, and a developer those of a missing `reviewer`.

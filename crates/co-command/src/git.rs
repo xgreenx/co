@@ -29,20 +29,17 @@ pub struct GitSettings {
 pub enum GitKey {
     /// The name itself.
     Name(&'static str),
-    /// The file included in a clone with a remote at the repository of co's own code: what stands before
-    /// `owner/name` in the remote's address, and after it.
-    ProgramClone(&'static str, &'static str),
+    /// The file included in a clone with a remote at the repository of co's own code, or at one of its owner whose name
+    /// begins with that name: what stands before `owner/name` in the remote's address.
+    ProgramClone(&'static str),
 }
 
 impl fmt::Display for GitKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             GitKey::Name(name) => f.write_str(name),
-            GitKey::ProgramClone(before, after) => {
-                write!(
-                    f,
-                    "includeIf.hasconfig:remote.*.url:{before}{PROGRAM_REPOSITORY}{after}.path"
-                )
+            GitKey::ProgramClone(before) => {
+                write!(f, "includeIf.hasconfig:remote.*.url:{before}{PROGRAM_REPOSITORY}*.path")
             }
         }
     }
@@ -55,8 +52,8 @@ pub enum GitValue {
     Text(&'static str),
     /// The command of the App's credential helper in the main checkout.
     AppHelper,
-    /// The settings of a clone of co's own repository, in the main checkout: the address its commits carry and its
-    /// hooks.
+    /// The settings of a clone of co's own repository or of one beside it, in the main checkout: the address its
+    /// commits carry and its hooks.
     ProgramConfig,
 }
 
@@ -81,7 +78,7 @@ pub struct Difference {
 
 impl GitSettings {
     /// The company's: no helper but the App's for github.com, which needs the repository's path, no ssh, and in a clone
-    /// of co's own repository, which is public, its settings there.
+    /// of co's own repository or of one beside it, which are public, their settings there.
     pub const SESSION: GitSettings = GitSettings {
         config: &[
             (GitKey::Name("credential.helper"), GitValue::Text("")),
@@ -102,9 +99,8 @@ impl GitSettings {
                 GitValue::Text("ssh://git@github.com/"),
             ),
             (GitKey::Name("protocol.ssh.allow"), GitValue::Text("never")),
-            (GitKey::ProgramClone("**/", ""), GitValue::ProgramConfig),
-            (GitKey::ProgramClone("**/", ".git"), GitValue::ProgramConfig),
-            (GitKey::ProgramClone("git@github.com:", "*"), GitValue::ProgramConfig),
+            (GitKey::ProgramClone("**/"), GitValue::ProgramConfig),
+            (GitKey::ProgramClone("git@github.com:"), GitValue::ProgramConfig),
         ],
     };
 
