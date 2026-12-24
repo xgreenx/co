@@ -30,11 +30,13 @@ memchr.workspace = true
 # allocation that size stays in it on macOS.
 memmap2.workspace = true
 regex.workspace = true
-serde.workspace = true
+# serde's rc: refs that many turns name are held once.
+serde = { workspace = true, features = ["rc"] }
 # raw_value: a tool call's arguments and a message's content are read as their JSON text first, then as the shape a
 # reader needs.
 serde_json = { workspace = true, features = ["raw_value"] }
 sha2.workspace = true
+thiserror.workspace = true
 toml.workspace = true
 tracing.workspace = true
 
