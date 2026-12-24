@@ -37,10 +37,7 @@ impl Merging {
         match (done.code, tree) {
             (Some(0), Some(tree)) => Ok(Merging::Clean(tree)),
             (Some(1), Some(_)) => Ok(Merging::Conflicts(parts.map(str::to_owned).collect())),
-            _ => Err(GitHubError::Failed {
-                command: command.line(),
-                stderr: done.stderr.trim().to_owned(),
-            }),
+            _ => Err(done.failed(command.line())),
         }
     }
 }
