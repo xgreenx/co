@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use co_core::{Command, CommandRunner, Done, Env, Refuses, RunError, System};
 use co_github::{Ancestry, Fork, Holds, Merging};
+use co_store::called::called;
 use tempfile::TempDir;
 use thiserror::Error;
 
@@ -84,7 +85,7 @@ pub enum SinceError {
         fetch: Box<Fetch>,
     },
     /// The PR's head does not descend from the reviewer's last head.
-    #[error("{since}, the head of your last {role} verdict, is no ancestor of {head}: read the whole change")]
+    #[error("{since}, the head of your last {} verdict, is no ancestor of {head}: read the whole change", called(.role))]
     Unrelated {
         /// The reviewer's role.
         role: String,
@@ -94,7 +95,7 @@ pub enum SinceError {
         head: String,
     },
     /// The PR's base does not hold the one the reviewer's last verdict was given on.
-    #[error("the base of your last {role} verdict is not in the PR's base {base_sha}: read the whole change")]
+    #[error("the base of your last {} verdict is not in the PR's base {base_sha}: read the whole change", called(.role))]
     OtherBase {
         /// The reviewer's role.
         role: String,

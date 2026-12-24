@@ -52,6 +52,7 @@ use co_session::conversation::Reads;
 use co_shown::PageFile;
 use co_staff::harness::Launchers;
 use co_staff::staff::Standings;
+use co_store::called;
 use co_store::publish::{LOG, Spawn};
 use co_store::roster::Session;
 use co_store::store::{Store, Writers};
@@ -420,11 +421,8 @@ impl Daemon {
             self.folder(),
             &self.home.state_dir(&self.id),
         )));
-        let called = self
-            .build
-            .role_names()
-            .map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
-        let kept = Arc::new(KeptStaff::of(self.store.clone()).calling(called));
+        let called = called::names().map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
+        let kept = Arc::new(KeptStaff::of(self.store.clone()).calling(called.clone()));
         let (arriving, arrived) = mpsc::sync_channel(1);
         let (missing, missed) = mpsc::sync_channel(1);
         let screens = self.screens(Arc::clone(&kept), Arc::clone(&room));

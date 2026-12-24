@@ -3,6 +3,7 @@
 
 use co_core::{Refusal, Tags};
 use co_github::PullRequest;
+use co_store::called::called;
 
 use crate::change::{ChangeError, Checkout};
 use crate::company::{Company, CompanyError};
@@ -65,7 +66,11 @@ impl Company<'_> {
             };
             match read.measure(task, clone) {
                 Ok(base) => {
-                    lines.push(format!("since: {}, the head of your last {role} verdict", base.sha));
+                    lines.push(format!(
+                        "since: {}, the head of your last {} verdict",
+                        base.sha,
+                        called(role)
+                    ));
                     if let Some(merged) = &base.step.merged {
                         lines.push(format!(
                             "merged since: {merged} of {}; shown is only what differs from git's own merge",
@@ -101,7 +106,8 @@ impl Company<'_> {
             if !before.is_empty() {
                 lines.push(String::new());
                 lines.push(format!(
-                    "your last {role} verdict, changes, held these findings; `prior` judges each:"
+                    "your last {} verdict, changes, held these findings; `prior` judges each:",
+                    called(role)
                 ));
                 lines.extend(before.iter().enumerate().map(|(n, found)| Self::held(n + 1, found)));
             }

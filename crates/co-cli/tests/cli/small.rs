@@ -153,18 +153,19 @@ impl Small {
 }
 
 /// The company at work: its settings and its tasks, as each member acts on them.
-struct Office {
+pub(crate) struct Office {
     build: Build,
     config: Config,
     store: Store,
 }
 
 impl Office {
-    fn of(small: &Small) -> Outcome<Office> {
-        let build = Build::at(small.root().join("build"));
+    /// The company with its settings in `build` and its tasks in `tasks`.
+    pub(crate) fn of(build: &Path, tasks: &Path) -> Outcome<Office> {
+        let build = Build::at(build);
         Ok(Office {
             config: Config::load(&build)?,
-            store: Store::folder(small.tasks()),
+            store: Store::folder(tasks),
             build,
         })
     }
@@ -217,11 +218,16 @@ impl Office {
         Ok(judged.map(drop))
     }
 
-    /// The manager's merge of the first request: the method, or why it did not merge.
-    fn merge(&self, github: &FakeGitHub) -> Outcome<Result<MergeMethod, String>> {
+    /// The merge of `pr` at `head` by the manager `local_<key>`: the method, or why it did not merge.
+    pub(crate) fn merge(
+        &self,
+        github: &FakeGitHub,
+        key: &str,
+        (pr, head): (&str, &str),
+    ) -> Outcome<Result<MergeMethod, String>> {
         let request = MergeRequest {
-            pr: FIRST.parse()?,
-            sha: HEAD.parse()?,
+            pr: pr.parse()?,
+            sha: head.parse()?,
             joint: false,
             unnamed: None,
             read: None,
@@ -235,7 +241,7 @@ impl Office {
                 apart: Duration::ZERO,
             },
         };
-        let mut manager = self.member("manager");
+        let mut manager = self.member(key);
         let attempt = manager
             .merge(merging, slice::from_ref(&request), |_, _| ())
             .next()
@@ -244,19 +250,19 @@ impl Office {
             return Ok(Err(why.to_string()));
         }
         match github.merged.lock().map_err(|_| "the merges")?.as_slice() {
-            [(url, head, method)] if url == FIRST && head == HEAD => Ok(Ok(*method)),
+            [(url, sha, method)] if url == pr && sha == head => Ok(Ok(*method)),
             merges => Err(format!("{merges:?}").into()),
         }
     }
 }
 
-/// GitHub with the company's first request open, its checks passed and nothing said.
-fn github() -> Outcome<FakeGitHub> {
+/// GitHub with `pr` open at `head` of `branch`, a change of `file`, its checks passed and nothing said.
+pub(crate) fn github((pr, head): (&str, &str), branch: &str, file: &str) -> Outcome<FakeGitHub> {
     let mut github = FakeGitHub::new();
-    github.add(FIRST, HEAD, &["README.md"]);
-    let mut ci = ci_at(HEAD, Some(RollupState::Success), BRANCH, "main");
+    github.add(pr, head, &[file]);
+    let mut ci = ci_at(head, Some(RollupState::Success), branch, "main");
     ci.passed = vec!["tests".to_owned()];
-    github.ci.insert(FIRST.to_owned(), ci);
+    github.ci.insert(pr.to_owned(), ci);
     let state = MergeState {
         status: MergeStatus::Clean,
         decision: None,
@@ -267,13 +273,13 @@ fn github() -> Outcome<FakeGitHub> {
         by_itself: false,
         methods: ALL_METHODS,
     };
-    github.merge_state.insert(FIRST.to_owned(), state);
+    github.merge_state.insert(pr.to_owned(), state);
     let activity = Activity {
         pushed: None,
         notes: Vec::new(),
         opener: Login::from(&*OWNER_LOGIN),
     };
-    github.activities.insert(FIRST.to_owned(), activity);
+    github.activities.insert(pr.to_owned(), activity);
     Ok(github)
 }
 
@@ -297,7 +303,7 @@ fn a_copy_of_the_small_company_takes_a_request_to_its_merge() -> Outcome {
     small.push(&["build", ".claude"], "The prompts");
     small.co(&["task", "new", "--repo", REPO, "The first page"])?;
 
-    let office = Office::of(&small)?;
+    let office = Office::of(&small.root().join("build"), &small.tasks())?;
     let task = "T-0001";
     office.hire("dev-1", "developer")?;
     office.hire("rev-1", "reviewer")?;
@@ -323,7 +329,7 @@ fn a_copy_of_the_small_company_takes_a_request_to_its_merge() -> Outcome {
         },
     };
     office.member("dev-1").link(task, &link)?;
-    let github = github()?;
+    let github = github((FIRST, HEAD), BRANCH, "README.md")?;
     office.approve(&github, "dev-1", task)??;
     let missing = || {
         office
@@ -337,7 +343,10 @@ fn a_copy_of_the_small_company_takes_a_request_to_its_merge() -> Outcome {
     let turn = judged.turns(&mut NoCarry).turn(&pull(FIRST))?.ok_or("no turn")?;
     assert_eq!((turn.who, turn.notify), (Who::Merge, vec!["local_manager".to_owned()]));
 
-    assert_eq!(office.merge(&github)?, Ok(MergeMethod::Squash));
+    assert_eq!(
+        office.merge(&github, "manager", (FIRST, HEAD))?,
+        Ok(MergeMethod::Squash)
+    );
     Ok(())
 }
 

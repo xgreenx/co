@@ -3,10 +3,11 @@
 
 use co_core::company::OWNER;
 use co_core::{
-    Account, CompanyRoles, DEVELOPER, GateName, Group, PrLinked, PrTagged, PrUntagged, PullRequestRef, Refusal,
-    ShortSha as _, TEAM_LEAD,
+    Account, CompanyRoles, DEVELOPER, GateName, Group, MANAGER, PrLinked, PrTagged, PrUntagged, PullRequestRef,
+    Refusal, ShortSha as _, TEAM_LEAD,
 };
 use co_github::PullRequest;
+use co_store::called::called;
 use co_store::roster::{FOLDER, Roster};
 use co_store::store::Write;
 use co_store::task::{Listing, Task, Tasks};
@@ -174,7 +175,8 @@ impl Company<'_> {
         let task_id = &task.id;
         if !task.open() {
             return Err(Refusal::new(format!(
-                "{task_id} is closed; link {pr} to an open task; the manager opens one."
+                "{task_id} is closed; link {pr} to an open task; the {} opens one.",
+                called(MANAGER)
             ))
             .into());
         }
@@ -246,8 +248,9 @@ impl Company<'_> {
         let role = self.member(task, &[])?;
         if role != DEVELOPER && groups.iter().any(|group| group.iter().any(|held| held == role)) {
             return Err(Refusal::new(format!(
-                "{pr} is already linked to {}, and needs {role} review, your position: its author corrects the link.",
-                task.id
+                "{pr} is already linked to {}, and needs {} review, your position: its author corrects the link.",
+                task.id,
+                called(role)
             ))
             .into());
         }

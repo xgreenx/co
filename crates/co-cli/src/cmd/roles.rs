@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Args, Subcommand};
-use co_core::{Build, GitDir, HOST_SESSION, PullRequestRef, Refusal, Sha, TaskId};
+use co_core::{Build, GitDir, HOST_SESSION, MANAGER, PullRequestRef, Refusal, Sha, TaskId};
 use co_github::{Git, GitReads, PinState};
 use co_messages::queue::QueueCheck;
 use co_review::company::Pin;
@@ -16,6 +16,7 @@ use co_roles::roles::{
     Catalog, Checkout, Compose, EXPORT, Member, Members, Pass, Personality, PinStateError, PinStates, Pins, Reviewer,
     Roles, TaskPin,
 };
+use co_store::called::called;
 use co_store::task::Tasks;
 
 use crate::cmd::msg::Print;
@@ -459,7 +460,7 @@ impl Run<'_, '_> {
     fn manager(&self, given: Option<String>) -> Result<String, Refusal> {
         given
             .or_else(|| self.company.var(HOST_SESSION).map(|s| s.to_string_lossy().into_owned()))
-            .ok_or_else(|| Run::refuse("no manager session id: pass --manager local_…"))
+            .ok_or_else(|| Run::refuse(format!("no {} session id: pass --manager local_…", called(MANAGER))))
     }
 }
 

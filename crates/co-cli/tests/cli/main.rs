@@ -35,6 +35,7 @@ mod pr;
 mod propose;
 mod publish;
 mod queue;
+mod renamed;
 mod repaired;
 mod resumer;
 mod ring;

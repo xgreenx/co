@@ -6,10 +6,11 @@ use super::{ANSWER, EmptyPlaces, Mail, Opener, Print as _, StaysOpen};
 use clap::Args;
 use co_core::company::OWNER_WORD;
 use co_core::daemon::ask;
-use co_core::{AskedMethod, Group, MergeTable, PullRequestRef, Refusal, Sha};
+use co_core::{AskedMethod, Group, MANAGER, MergeTable, PullRequestRef, Refusal, Sha};
 use co_github::{FileDiff, GitHubError, RequiredChecks};
 use co_messages::envelope::{ByItself, Kind, MergeAsk, MessageId, Outgoing, SendRoute, SentTo};
 use co_messages::queue::{QueueCheck, Resolve, ResolveRoute, Resolved};
+use co_store::called::called;
 use co_store::task::Turn;
 use jiff::Timestamp;
 use std::collections::BTreeSet;
@@ -198,7 +199,8 @@ impl Send {
         if let Some(landing) = landing {
             mail.out.print(&landing)?;
             if landing.checks.hold() {
-                mail.out.print("the manager can't merge this yet\n")?;
+                mail.out
+                    .print(format_args!("the {} can't merge this yet\n", called(MANAGER)))?;
             }
         }
         if let Some(places) = places {

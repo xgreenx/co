@@ -15,6 +15,7 @@ use co_github::{
 };
 use co_ledger::needs::Blocked;
 use co_messages::queue::HeldPr;
+use co_store::called::called;
 use co_store::task::{Judge, Tasks};
 
 use crate::company::{Company, CompanyError};
@@ -467,7 +468,8 @@ impl Company<'_> {
         });
         match stops.next() {
             Some(LastVerdict { role, by, .. }) => Err(Refusal::new(format!(
-                "{pr} is not merged: {role} {by} asked for changes while the merges ran."
+                "{pr} is not merged: {} {by} asked for changes while the merges ran.",
+                called(&role)
             ))
             .into()),
             None => Ok(()),
@@ -593,7 +595,7 @@ impl Company<'_> {
                 .map(|stop| stop.of_joint(pr)),
         );
         if state.held() {
-            let why = format!("the manager holds {pr}: their changes stand at its head.");
+            let why = format!("the {} holds {pr}: their changes stand at its head.", called(MANAGER));
             stops.push(Stop::company(why));
         }
         let reviews = github.reviews(pr)?;
