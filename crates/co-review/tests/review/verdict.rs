@@ -659,7 +659,7 @@ fn a_finding_the_lead_leaves_open_is_approved_over_in_the_lead_s_own_word() -> O
         "M-0007 leaves a finding of the security-auditor open: it is fixed, or carried on"
     );
     approve("peer", &lead)?;
-    assert!(bench.thread().ends_with(
+    assert!(bench.thread().trim_end().ends_with(
         "Prior findings:\n- 1: not fixed, the team lead leaves it open in M-0007, sent \
                  2999-01-01T00:00:00+00:00: \"**Finding 1 stays open.**\""
     ));
