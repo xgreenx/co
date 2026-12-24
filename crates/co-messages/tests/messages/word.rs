@@ -337,7 +337,7 @@ fn an_answer_to_an_item_that_changed_is_refused() {
         .say(1, answer("Which colour?", "Blue."))
         .expect_err("it is off the list");
     assert!(matches!(gone, NotSaid::Gone(_)), "{gone}");
-    assert_eq!(gone.to_string(), "question 5 is not on your list any more");
+    assert_eq!(gone.to_string(), "item 5 is not on your list any more");
     assert_eq!(desk.log(), "");
 }
 
