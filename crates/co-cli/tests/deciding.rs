@@ -19,7 +19,7 @@ fn answer(n: u32) -> Said {
     Said {
         id: format!("W-{n:04}").parse().expect("a word's id"),
         form: format!("{n:032x}").parse().expect("a form's number"),
-        at: "2026-12-18T12:00:00Z".parse().expect("a moment"),
+        at: "2026-12-18T12:00:00+00:00".parse().expect("a moment"),
         browser: "this Mac, Safari".to_owned(),
         way: Way::Inside,
         sentence: "Item 1, “Does the menu go live?”: Only the drinks. The rest waits.".to_owned(),
