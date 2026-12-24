@@ -48,7 +48,11 @@ const OWN: Reply = Reply(
     r#"{"ok":true,"team_id":"T0EXAMPLE","user_id":"U0BOT","bot_id":"B0BOT"}"#,
 );
 const SHOP: Reply = Reply(200, "", r#"{"ok":true,"channel":{"id":"C0SHOP"}}"#);
-const DIRECT: Reply = Reply(200, "", r#"{"ok":true,"channel":{"id":"D0ADA","is_im":true}}"#);
+const DIRECT: Reply = Reply(
+    200,
+    "",
+    r#"{"ok":true,"channel":{"id":"D0ADA","is_im":true,"user":"U0ADA"}}"#,
+);
 const OURS: Reply = Reply(200, "", r#"{"ok":true,"members":["U0ADA","U0CAT","U0BOT"]}"#);
 pub const WITH_A_GUEST: Reply = Reply(200, "", r#"{"ok":true,"members":["U0ADA","U0GUS","U0BOT"]}"#);
 const USERS: Reply = Reply(
@@ -88,12 +92,11 @@ pub const ANSWERED: Reply = Reply(
 
 /// A Slack whose channel only the company reads, but where `replies` say otherwise.
 pub fn slack(replies: &[(&'static str, &[Reply])]) -> MadeUp {
-    let usual: [(&'static str, &[Reply]); 10] = [
+    let usual: [(&'static str, &[Reply]); 9] = [
         ("auth.test", &[OWN]),
         ("conversations.info?channel=C0SHOP", &[SHOP]),
         ("conversations.info?channel=D0ADA", &[DIRECT]),
         (MEMBERS, &[OURS]),
-        ("conversations.members?channel=D0ADA&limit=200", &[OURS]),
         ("users.list?limit=200", &[USERS]),
         (REPLIES, &[ASKED]),
         ("chat.postMessage", &[POSTED]),
