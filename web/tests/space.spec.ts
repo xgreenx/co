@@ -898,9 +898,11 @@ async function take(page: Page) {
     const box = (await page.locator('.space-sign').first().boundingBox())!
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
     await soon(sky).toHaveClass(/space-take/, { timeout: 200 })
+    await soon(page.locator('.space-carry')).toBeVisible({ timeout: 200 })
     await page.mouse.down()
     await page.mouse.move(box.x + 30, box.y + 30, { steps: 3 })
-    if (await page.locator('.space-carry').isHidden()) await page.mouse.up()
+    const held = await page.locator('.space-carry').filter({ hasText: 'let go on a task' }).isVisible()
+    if (!held) await page.mouse.up()
     await soon(page.locator('.space-carry')).toContainText('let go on a task', { timeout: 200 })
   }).toPass()
 }

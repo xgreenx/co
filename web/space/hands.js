@@ -245,7 +245,7 @@ export function hands(sky, V, does, close, signal) {
       }
       feel(q)
       sky.classList.toggle('space-over', !!(held ?? meant(q)))
-      sky.classList.toggle('space-take', !!does.carry.under(q, event.pointerType === 'touch'))
+      sky.classList.toggle('space-take', !down?.moved && does.carry.hover(q, event.pointerType === 'touch'))
     },
     { signal },
   )
@@ -276,6 +276,7 @@ export function hands(sky, V, does, close, signal) {
     'pointerleave',
     () => {
       was = undefined
+      does.carry.leave()
       for (const thing of does.things()) thing.touch?.near(null)
       does.moved()
     },

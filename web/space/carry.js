@@ -65,6 +65,7 @@ export function carry(sky, V, crew, planets, put) {
   /** @param {string} text @param {{ x: number, y: number }} q @param {boolean} touch */
   function say(text, { x, y }, touch) {
     clearTimeout(telling)
+    telling = 0
     words.textContent = text
     words.hidden = false
     const half = words.offsetWidth / 2 + 8
@@ -88,6 +89,15 @@ export function carry(sky, V, crew, planets, put) {
         least = away
       }
       return best
+    },
+    /** Says whom the pointer would take; true where it would take one. @param {{ x: number, y: number }} q @param {boolean} touch */
+    hover(q, touch) {
+      if (held) return true
+      if (telling) return false
+      const name = touch ? undefined : this.under(q, touch)
+      if (name) say(nameOf(name), q, touch)
+      else words.hidden = true
+      return !!name
     },
     /** @param {string} name @param {boolean} touch */
     take(name, touch) {
@@ -128,7 +138,14 @@ export function carry(sky, V, crew, planets, put) {
       const { x, y, task } = aim
       if (await put(name, task)) return
       say('The form did not load. Load the page again', { x, y }, touch)
-      telling = window.setTimeout(() => { words.hidden = true }, TOLD_MS)
+      telling = window.setTimeout(() => {
+        telling = 0
+        words.hidden = true
+      }, TOLD_MS)
+    },
+    /** The pointer left the space. */
+    leave() {
+      if (!held && !telling) words.hidden = true
     },
     busy: () => !!held,
     /** @param {Thing} thing */
