@@ -60,7 +60,13 @@ export const answer = ({ answered }) =>
 const line = (text) => el('p', '', ...linked(text))
 
 /** What an answer ends, as the end of a sentence. @param {Ended} ends */
-export const ended = (ends) => (ends === 'earlier' ? 'an earlier decision.' : `${ends.decision.id}: ${ends.decision.settles}`)
+const ended = (ends) => (ends === 'earlier' ? 'an earlier decision.' : `${ends.decision.id}: ${ends.decision.settles}`)
+
+/** All that ends with an answer, as sentences, the first as the end of one. @param {Ended} ends */
+export const over = (ends) => [
+  ended(ends),
+  ...(ends !== 'earlier' && ends.decision.keeps ? [`${ends.decision.id} then no longer keeps this for you: ${ends.decision.keeps}`] : []),
+]
 
 /** Why it is the owner's to decide, as a sentence. @param {Owned} his */
 export function owned(his) {
@@ -89,7 +95,7 @@ export function whole({ by: asker, recommend, link, since, details }, { tasks },
     part(`What to do: ${takes}`, el('ol', '', ...act.map((one) => el('li', '', ...linked(one))))),
     ...ends,
     part(advice, line(because)),
-    ...choices.map(({ say, then, ends }) => part(`With \u201c${say}\u201d`, line(then), ...(ends ? [line(`This ends ${ended(ends)}`)] : []))),
+    ...choices.map(({ say, then, ends }) => part(`With \u201c${say}\u201d`, line(then), ...(ends ? over(ends).map((text, at) => line(at ? text : `This ends ${text}`)) : []))),
     ...(holds?.length ? [part('What stands still', line(`${[...new Set(holds.map((hold) => held(hold, tasks?.tasks ?? [])))].join(', ')}.`))] : []),
     part('To take it back', line(undo)),
     el('p', 'quiet', `${asked}${by ? `. An answer helps: ${by}` : ''}`),

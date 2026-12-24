@@ -311,8 +311,8 @@ export interface OwnersBlocker {
   details?: Details
 }
 
-/** A decision that an answer ends; `earlier` where the page may not name it. */
-export type Ended = 'earlier' | { decision: { id: string; settles: string } }
+/** A decision that an answer ends, with what it kept for the owner; `earlier` where the page may not name it. */
+export type Ended = 'earlier' | { decision: { id: string; settles: string; keeps?: string } }
 
 /** All the owner needs to decide. */
 export interface Details {

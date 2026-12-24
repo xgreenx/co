@@ -154,7 +154,7 @@ pub(crate) struct Subject {
     said: usize,
     /// The members' holds in its repository: only GitHub tells which others it joins.
     holds: Vec<PrHold>,
-    /// Whether a press of its item runs, which keeps the item where it is.
+    /// Whether a press of an item on it runs, a member's own too, which keeps that where it is.
     pressed: bool,
     /// Whether its task asks the owner about each merge.
     asks: bool,
@@ -168,8 +168,8 @@ impl Subject {
             said: 0,
             holds: mailroom.repo_holds(&pr.repo),
             pressed: mailroom
-                .offers()
-                .any(|item| item.link.as_ref() == Some(pr) && mailroom.press(item.n).is_some_and(PressedAct::is_open)),
+                .items_on(pr)
+                .any(|item| mailroom.press(item.n).is_some_and(PressedAct::is_open)),
             asks: false,
         };
         let listed = mailroom.offers().filter_map(|item| item.link.as_ref());

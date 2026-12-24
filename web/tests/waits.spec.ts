@@ -30,17 +30,18 @@ test('all that waits stands on one page, and the first is open in full', async (
   await expect(list).toBeHidden()
 })
 
-/** Break: leave out what the answer ends. */
+/** Break: leave out what the answer ends, or what that decision kept for the owner. */
 test('an answer that ends a decision says which', async ({ company, page }) => {
   const [asked] = company.answers['page.waits']!.items
   const [first, second] = asked.details!.choices
-  first.ends = { decision: { id: 'P-0007', settles: 'No delivery on Sundays.' } }
+  first.ends = { decision: { id: 'P-0007', settles: 'No delivery on Sundays.', keeps: 'each new delivery day' } }
   second.ends = 'earlier'
   await company.open('/#waits')
   const open = page.locator('#waits details[open]')
   await expect(open).toContainText('This ends P-0007: No delivery on Sundays.')
   await expect(open).toContainText('This ends an earlier decision.')
   await expect(open.getByText('This ends')).toHaveCount(2)
+  await expect(open.getByText('no longer keeps')).toHaveText(['P-0007 then no longer keeps this for you: each new delivery day'])
 })
 
 /** Break: leave out why it came to the owner. */
