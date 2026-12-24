@@ -2,8 +2,8 @@ name: Release
 
 # Builds `co` for macOS on Apple's chips from every commit pushed to main, once `ci` passed it, and puts it into a
 # release: a numbered version where the push changes the number in crates/co-cli/Cargo.toml, else the latest state of
-# main, marked as a pre-release. Until a first version is out, a version
-# stays a draft and a push that changes no number builds nothing.
+# main, marked as a pre-release. Until a first version is out, a version stays a draft and a push that changes no number
+# builds nothing.
 on:
   # Nothing else starts it. A tag would run the workflow file of its own commit.
   push:
@@ -345,7 +345,8 @@ jobs:
               echo
               echo '[package.metadata.co]'
               echo "version = \"$TAG\""
-              echo "sha256 = \"$SHA256\""
+              echo "commit = \"$GITHUB_SHA\""
+              echo "sha256.${PROGRAM#co-} = \"$SHA256\""
               echo '```'
             } >> notes.md
             kind=(--title "$TAG")
