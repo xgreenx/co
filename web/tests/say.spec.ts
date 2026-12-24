@@ -320,7 +320,8 @@ test('what was answered before stands as answered on the card, and open once it 
   company.move('waits')
   await tile.locator('.advise').click()
   await expect(tile).toContainText('You answered: yes')
-  first.answered = { at: '2026-05-04T11:00:00Z', words: 'yes' }
+  // The list keeps an answer as one line, not as it was typed.
+  first.answered = { at: '2026-05-04T11:00:00Z', words: 'yes …' }
   company.move('waits')
   await tile.getByRole('button', { name: 'Open Needs you' }).click({ position: { x: 20, y: 12 } })
   await expect(page.locator('#card .page .ask')).toContainText('You answered at')
