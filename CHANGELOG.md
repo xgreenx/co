@@ -46,6 +46,6 @@ The first version with a number of its own. "Before" means a program built from 
   - `[creatures]` and `[orbits]`: how each role looks on the page, and what each orbit is called
   - `[versions]`: the check that reports the versions pinned for testnet and mainnet
   - `[site]`: the page's address, its owner's login and the headers of the proxy before it; `co page` serves the page there
-  - `[site.sign_in]`: how many proofs open that page and who vouches for the owner's accounts; `co page take-new` and `co page add` put the first ones on its list, by the code the page shows; with `internet`, the page's address there, `co page` also serves whoever comes over the open internet, on a socket of its own and only once signed in
+  - `[site.sign_in]`: how many proofs open that page and who vouches for the owner's accounts; `co page take-new` and `co page add` put the first ones on its list, by the code the page shows; with `internet`, the page's address there, `co page` also serves whoever comes over the open internet, on a socket of its own and only once signed in; the page signs a browser out, or all of them, and closes that address
 - `buttons.toml`: what each button of that page does, in a sentence. With `passkey = true`, a press on it over the open internet takes the owner's passkey, as each act does that no entry covers.
 - No file, but a command: `co msg taken <id>` says that you have a message and nothing more. It ends the ask and sends nothing; the sender finds it in `co next` for an hour.
