@@ -260,6 +260,8 @@ npx playwright install chromium webkit
 npm test
 ```
 
+The checks of a pull request leave the browsers out: `npm test` runs on `main`, after the merge.
+
 ## Licence
 
 `co` is source-available under the [Functional Source License 1.1](LICENSE.md) (`FSL-1.1-ALv2`). You may use it, also at work, read it, change it and pass it on. You may not offer it to others in a commercial product or service that takes its place or does much the same. Pass the licence and the copyright notices on with each copy, a changed one too. Two years after a version comes out, that version is also under Apache 2.0.
