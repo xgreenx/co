@@ -245,7 +245,7 @@ fn the_author_of_a_request_on_the_owner_s_list_hears_what_its_new_head_needs() {
         Record::Awaited(Awaited {
             n,
             by: "local_manager".to_owned(),
-            at: NOW.parse().expect("a time"),
+            at: now().into(),
             what: "Merge the shop".to_owned(),
             recommend: "merge".parse().expect("an answer"),
             link: Some(pull(9)),
