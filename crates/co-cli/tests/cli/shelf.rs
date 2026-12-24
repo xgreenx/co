@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::slice;
 use std::sync::Arc;
 
 use co_cli::cmd::slack::merged::{Merged, SETTINGS};
@@ -175,7 +176,7 @@ fn a_source_that_can_not_be_read_stays_out_until_it_can() -> Result<(), Box<dyn 
     let company = Company::that_opens(&["acme/late", "acme/shop"])?;
     let shop = format!("acme/shop {}", company.hosts("acme/shop")?);
     let [files, requests, _] = company.told()?;
-    assert_eq!(files, [shop.clone()]);
+    assert_eq!(files, slice::from_ref(&shop));
     assert_eq!(requests, ["https://github.com/acme/shop/pull/1"]);
 
     let late = format!("acme/late {}", company.hosts("acme/late")?);
