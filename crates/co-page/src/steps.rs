@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use co_core::company::OWNER_WORD;
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Refusal, Screens, TaskId};
+use co_core::{At, Refusal, RouteName, Screens, TaskId};
 use co_messages::members::KeptStaff;
 use co_store::task::{Step, Stepped, Task};
 use serde::{Deserialize, Serialize};
@@ -29,11 +29,13 @@ pub struct Ask {
     pub task: TaskId,
 }
 
-/// The steps a task went through.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// The steps of a task.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Walked {
-    /// They, the first one first. One it went back to stands here again. The last one goes on unless the task is done.
+    /// Those it went through, the first one first. One it went back to stands here again. The last one goes on unless the task is done.
     pub steps: Vec<Walk>,
+    /// The steps its route has after the one it stands at, in order; none until it has a route, and none once it is done.
+    pub ahead: Vec<Step>,
 }
 
 /// One stay at a step.
@@ -85,12 +87,16 @@ impl Serves for TaskSteps {
         let reader = Reader::of(&self.staff, &*self.screens)?;
         let known = self.staff.read(|index, _| {
             let known = index.tasks().find(|known| known.id == task.as_str())?;
-            Some((known.title.clone(), repos(known), walks(known)))
+            let walked = Walked {
+                steps: walks(known),
+                ahead: ahead(known),
+            };
+            Some((known.title.clone(), repos(known), walked))
         })?;
-        let (title, repos, steps) =
-            known.map_or_else(Default::default, |(title, repos, steps)| (Some(title), repos, steps));
+        let (title, repos, walked) =
+            known.map_or_else(Default::default, |(title, repos, walked)| (Some(title), repos, walked));
         reader.may_show(StepsRoute::NAME, &task, title.as_deref(), &repos)?;
-        Ok(Walked { steps })
+        Ok(walked)
     }
 }
 
@@ -114,6 +120,18 @@ fn walks(task: &Task) -> Vec<Walk> {
             }
         })
         .collect()
+}
+
+/// The steps that `task` has before it on its route.
+fn ahead(task: &Task) -> Vec<Step> {
+    let Some(route) = &task.route else {
+        return Vec::new();
+    };
+    let skipped = |step| {
+        route.name == RouteName::Direct && matches!(step, Step::Discovery | Step::Clarification | Step::Planning)
+    };
+    let after = Step::ALL.into_iter().filter(|step| *step > task.step());
+    after.filter(|step| *step != Step::Done && !skipped(*step)).collect()
 }
 
 /// When a blocker of `task` for the owner was open, in order; those that overlap are one.

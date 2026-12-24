@@ -2,8 +2,8 @@
 
 use co_core::company::OWNER_WORD;
 use co_core::daemon::Serves as _;
-use co_core::{Blocker, Body, Refusal, Resolved};
-use co_page::steps::{Ask, Span, TaskSteps, Walk};
+use co_core::{Blocker, Body, Refusal, Resolved, RouteName, Routed};
+use co_page::steps::{Ask, Span, TaskSteps, Walk, Walked};
 use co_store::task::Step;
 
 use crate::day::{Page, at, blocker, step};
@@ -13,12 +13,16 @@ const LEAD: &str = "local_lead";
 
 impl Page {
     fn walks(&self, task: &str) -> Result<Vec<Walk>, Refusal> {
+        Ok(self.walked(task)?.steps)
+    }
+
+    fn walked(&self, task: &str) -> Result<Walked, Refusal> {
         let route = TaskSteps {
             staff: self.days.staff.clone(),
             screens: self.days.screens.clone(),
         };
         let task = task.parse().expect("a task");
-        Ok(route.serve(Ask { task })?.steps)
+        route.serve(Ask { task })
     }
 
     /// The blocker `id` for `to` stands in the log of the task from the second `from` until `until`.
@@ -113,6 +117,35 @@ fn a_blocker_for_the_owner_is_a_wait_of_the_steps_it_stood_in() {
             vec![span(20, Some(25)), span(50, None)],
         ]
     );
+}
+
+/// Breaks, each in turn: name the steps that the short route skips; name some before the route is known; or name the end as
+/// a step.
+#[test]
+fn the_steps_ahead_are_those_of_its_route() {
+    let routed = |route| -> Body {
+        Routed {
+            route,
+            answers: [].into(),
+            agree: Vec::new(),
+            note: String::new(),
+        }
+        .into()
+    };
+    let last = [Step::Execution, Step::Knowledge, Step::Learning];
+    let long = [&[Step::Discovery, Step::Clarification, Step::Planning][..], &last].concat();
+    for (route, all) in [(RouteName::Direct, last.to_vec()), (RouteName::Discovery, long)] {
+        let page = Page::open();
+        let ahead = || page.walked(TASK).expect("the steps").ahead;
+        page.log(TASK, 10, LEAD, step("triage", ""));
+        assert_eq!(ahead(), [], "no route yet");
+        page.log(TASK, 11, LEAD, routed(route));
+        assert_eq!(ahead(), all);
+        page.log(TASK, 20, LEAD, step("execution", ""));
+        assert_eq!(ahead(), [Step::Knowledge, Step::Learning]);
+        page.log(TASK, 30, LEAD, step("done", ""));
+        assert_eq!(ahead(), []);
+    }
 }
 
 /// Break: answer for a task the page never shows, or refuse it in words of its own.

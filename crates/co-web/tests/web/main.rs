@@ -1110,7 +1110,10 @@ fn each_view_that_loads_by_itself_gets_its_answer() {
         wishes: Vec::new(),
         unread: 5,
     };
-    let walked = Walked { steps: Vec::new() };
+    let walked = Walked {
+        steps: Vec::new(),
+        ahead: Vec::new(),
+    };
     let company = Company::default()
         .replies::<NotesRoute>(&Reply::Answer(learned.clone()))
         .replies::<DecisionsRoute>(&Reply::Answer(decided.clone()))
