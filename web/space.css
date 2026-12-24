@@ -1,5 +1,29 @@
 /* The space: dark in both themes. Its words are HTML over the picture and keep their size at every depth. */
 body:has(.space:not([hidden])) { display: flex; flex-direction: column; min-height: 100dvh; }
+/* The space fills the window, and the head of the page floats over it. */
+:root:has(.space:not([hidden])) { scrollbar-color: #56606c #05070c; }
+body:has(.space:not([hidden])) header {
+  --base: #05070c;
+  --glass: #6f93b3;
+  --edge: #b9d6ee;
+  --glow: #0000;
+  --solid: 78%;
+  --blur: 0;
+  --quiet: #c6d2de;
+  --you: #ff7585;
+  position: absolute; z-index: 2; inset: 0 0 auto; color: var(--ink); color-scheme: dark; pointer-events: none;
+}
+body:has(.space:not([hidden])) header > * { pointer-events: auto; }
+body:has(.space:not([hidden])) #count { padding: 0.35rem 1.1rem 0.35rem 0.9rem; color: var(--ink); font-size: 1rem; }
+body:has(.space:not([hidden])) .more { background: color-mix(in srgb, var(--base) var(--solid), transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 55%, transparent); }
+body:has(.space:not([hidden])) #count b { color: var(--you); font-size: 2.25rem; }
+@media (min-width: 37.51rem) {
+  body:has(.space:not([hidden])) header { gap: 0.6rem; padding: 0.9rem; }
+  body:has(.space:not([hidden])) .rest { position: static; order: 2; display: flex; align-items: center; gap: 0.55rem; margin: 0 0 0 auto; padding: 0.25rem 1.1rem 0.25rem 0.25rem; border: 0; }
+}
+body:has(.space:not([hidden])) .first { color: var(--ink); color-scheme: dark; }
+/* What it covers would shine through. */
+body:has(.space:not([hidden])) .rest:popover-open { --solid: 94%; }
 main:has(> .space:not([hidden])) { display: grid; grid-template-rows: minmax(0, 1fr); flex: 1; padding: 0; }
 .space { position: relative; min-height: 26rem; overflow: hidden; background: #05070c; color: var(--ink); color-scheme: dark; }
 .space > .none { position: absolute; inset: auto 0 1rem; margin: 0; }

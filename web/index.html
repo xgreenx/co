@@ -25,11 +25,14 @@
         <a href="#roles" id="to-roles">Roles</a>
         <a href="#wishes" id="to-wishes">Wishes</a>
       </nav>
-      <button type="button" class="button" id="depth" hidden></button>
       <p class="count" id="count" role="status"></p>
-      <div class="buttons" id="say"></div>
-      <p class="quiet" id="unread" role="status"></p>
-      <p class="quiet" id="read" role="status"></p>
+      <button type="button" class="button more" popovertarget="rest" aria-label="More">⋯</button>
+      <div class="rest" id="rest" popover>
+        <button type="button" class="button" id="depth" hidden></button>
+        <div class="buttons" id="say"></div>
+        <p class="quiet" id="unread" role="status"></p>
+        <p class="quiet" id="read" role="status"></p>
+      </div>
     </header>
     <main>
       <section id="shape" aria-label="Tasks"></section>
