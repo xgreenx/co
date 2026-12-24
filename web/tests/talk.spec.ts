@@ -36,7 +36,7 @@ test('the chat opens over the card with all that was said, the newest last', asy
   await expect(talk.locator('.settled')).toHaveText(['DecisionCustomers pay at the door.', 'Decision, replaced by P-0002P-0001, not shown here'])
   await expect(talk.locator('.log h3')).toHaveText(['1 May', '2 May', '4 May'])
   await expect(talk.getByText('Read by lead-1')).toBeAttached()
-  await expect(talk.getByText('Not read yet by lead-1')).toBeInViewport()
+  await expect(talk.getByText('Not read yet by lead-1')).toBeAttached()
   expect(company.queries['page.talk']).toBe('?task=T-0001')
   expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false)
   await page.screenshot({ path: info.outputPath('talk.png') })
@@ -78,6 +78,8 @@ test('a new sentence comes in by itself, and markup in it shows as text', async 
 })
 
 test('older sentences come by a press, and the reader keeps his place', async ({ company, page: tab }) => {
+  // Without an open question the chat opens at its end.
+  Object.assign(company.answers['page.waits']!, { items: [], blocked: [] })
   company.answers['page.talk'] = page(90, 41, 'p41')
   await opened(company, tab)
   const log = tab.getByRole('region', { name: 'What was said' })

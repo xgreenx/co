@@ -419,6 +419,15 @@ test('the pieces say that more comes, and none moves when it is there', async ({
   expect(await places()).toEqual(before)
 })
 
+/** Break: leave the note away where no answer came. */
+test('the pieces say when nobody told what each one says', async ({ company, page }) => {
+  delete company.answers['page.rows']
+  await company.open('/#task/T-0001')
+  const card = page.getByRole('dialog')
+  await card.getByRole('button', { name: 'Open Pieces' }).click({ position: { x: 20, y: 12 } })
+  await expect(card).toContainText('What each one says has no answer now.')
+})
+
 /** Break: open the card only once its task is there. */
 test('a card by its address says at once that it comes', async ({ company, page }) => {
   let come = () => {}
