@@ -146,9 +146,14 @@ pub struct WordReader {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "is", rename_all = "snake_case")]
 pub enum Stands {
+    /// It has gone to nobody yet.
+    Unsent {
+        /// When it was said.
+        since: At,
+    },
     /// Nobody it waits for has read it.
     Sent {
-        /// The member it waits for; none before it goes out, and for one without a name.
+        /// The member it waits for; none for one without a name.
         to: Option<MemberName>,
         /// Since when it waits there.
         since: At,
@@ -177,9 +182,10 @@ impl Stands {
     /// Its place on the way to an answer: of several members the furthest one counts.
     fn step(&self) -> u8 {
         match self {
-            Stands::Sent { .. } => 0,
-            Stands::Taken { .. } => 1,
-            Stands::Writing { .. } => 2,
+            Stands::Unsent { .. } => 0,
+            Stands::Sent { .. } => 1,
+            Stands::Taken { .. } => 2,
+            Stands::Writing { .. } => 3,
         }
     }
 }
@@ -335,10 +341,7 @@ impl<S> TaskTalk<S> {
         // The lines are found under the mailroom's lock and read off the disk without it.
         let (sent, answers) = self.room.read(|mailroom| mailroom.word_lines(word.id));
         let mut readers = Vec::new();
-        let mut stands = sent.is_empty().then_some(Stands::Sent {
-            to: None,
-            since: word.at,
-        });
+        let mut stands = sent.is_empty().then_some(Stands::Unsent { since: word.at });
         for line in sent {
             let mut message = line.message().map_err(|error| Self::unread(word, &error))?;
             if !message.notice {

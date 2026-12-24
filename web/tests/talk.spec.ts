@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test'
-import type { Said, Talk } from '../answers.js'
+import type { Said, Stands, Talk } from '../answers.js'
 import { joined } from '../talk.js'
 import { type Company, expect, stopAt, test } from './open.js'
 
@@ -36,7 +36,7 @@ test('the chat opens over the card with all that was said, the newest last', asy
   await expect(talk.locator('.settled')).toHaveText(['Decision, replaced by P-0002P-0001, not shown here', 'DecisionCustomers pay at the door.'])
   await expect(talk.locator('.log h3')).toHaveText(['1 May', '2 May', '4 May'])
   await expect(talk.getByText('Read by lead-1')).toBeAttached()
-  await expect(talk.getByText('Not read yet by lead-1')).toBeAttached()
+  await expect(talk.getByText('Nobody has read it yet, it waits for lead-1')).toBeAttached()
   expect(company.queries['page.talk']).toBe('?task=T-0001')
   expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false)
   await page.screenshot({ path: info.outputPath('talk.png') })
@@ -50,9 +50,10 @@ test('a sentence says what its reader waits for', async ({ company, page }) => {
   const [first, , second] = company.answers['page.talk']!.entries
   if (first.kind !== 'word' || second.kind !== 'word') throw new Error('two words stand there')
   Object.assign(first.readers[0], { read: true, until: 'https://github.com/acme/site/pull/12' })
+  first.stands = { is: 'taken', by: 'lead-1', role: 'team-lead', since: null }
   second.readers[0].until = '2026-05-05T10:00:00+00:00'
   const talk = await opened(company, page)
-  await expect(talk).toContainText('Read by lead-1, waits for https://github.com/acme/site/pull/12')
+  await expect(talk).toContainText('lead-1 has it, waits for https://github.com/acme/site/pull/12')
   await expect(talk).toContainText(/Read by lead-1, waits until 5 May, \d\d:00/)
 })
 
@@ -492,4 +493,62 @@ for (const how of ['yes', 'no', 'Another answer', 'Later'])
     await page.locator('#card').getByRole('button', { name: 'Back' }).click()
     await expect(talk).toBeHidden()
     await expect(page.locator('#card .status')).toBeVisible()
+  })
+
+/** Break: leave `staff` out of what the talk follows. */
+test('under each message stands who has it, with a moving sign while a member is on it', async ({ company, page: tab }, info) => {
+  await tab.clock.setFixedTime('2026-05-04T12:00:00Z')
+  const word = (n: number, read: boolean, stands?: Stands): Said => ({
+    place: `p${n}`, day: '2026-05-04', at: `2026-05-04T11:0${n}:00Z`, kind: 'word', id: `W-000${n}`, text: `Message ${n}`, task: 'T-0001',
+    readers: [{ member: 'lead-1', asked: true, read, until: null }], ...(stands ? { stands } : {}), settled: [],
+  })
+  const by = { by: 'lead-1', role: 'team-lead' }
+  const talk = (last?: Stands): Talk => ({
+    entries: [
+      word(4, true, last),
+      word(3, true, { is: 'taken', ...by, since: null }),
+      word(2, true, { is: 'taken', ...by, since: '2026-05-03T11:08:00Z' }),
+      word(1, false, { is: 'sent', to: 'lead-1', since: '2026-05-04T11:01:00Z' }),
+    ],
+    next: null,
+    hidden: 0,
+  })
+  company.answers['page.talk'] = talk({ is: 'writing', ...by, since: '2026-05-04T11:09:00Z' })
+  const place = await opened(company, tab)
+  const under = (n: number) => place.locator('.yours', { hasText: `Message ${n}` }).locator('small')
+  await expect(under(1)).toContainText('Nobody has read it yet, it waits for lead-1')
+  await expect(under(2)).toContainText(/lead-1 has it since 3 May, \d\d:08/)
+  await expect(under(3)).toContainText('lead-1 has it')
+  await expect(under(4)).toContainText(/lead-1 is on it since \d\d:09/)
+  await expect(under(4).locator('.dots')).toBeVisible()
+  await expect(place.locator('.dots')).toHaveCount(1)
+  await under(4).scrollIntoViewIfNeeded()
+  await tab.screenshot({ path: info.outputPath('stands.png') })
+  company.answers['page.talk'] = talk({ is: 'taken', ...by, since: '2026-05-04T11:09:00Z' })
+  company.move('staff')
+  await expect(under(4)).toContainText('lead-1 has it')
+  await expect(place.locator('.dots')).toHaveCount(0)
+  company.answers['page.talk'] = talk()
+  company.move('mail')
+  await expect(under(4)).toContainText('Read by lead-1')
+})
+
+/** Break: leave out the timer of `draw`, or give a word that went to nobody the words of one that nobody has read. */
+for (const [stands, first, late] of [
+  [{ is: 'sent', to: 'lead-1' }, 'Sent to lead-1', 'Nobody has read it yet, it waits for lead-1'],
+  [{ is: 'sent', to: null }, 'Sent', 'Nobody has read it yet'],
+  [{ is: 'unsent' }, 'On its way', 'Not sent to anybody yet'],
+] as const)
+  test(`a message first says "${first}", and after two minutes "${late}"`, async ({ company, page: tab }) => {
+    await tab.clock.install({ time: '2026-05-04T12:00:00Z' })
+    const at = '2026-05-04T11:59:30Z'
+    company.answers['page.talk'] = {
+      entries: [{ place: 'p1', day: '2026-05-04', at, kind: 'word', id: 'W-0001', text: 'Hello', task: 'T-0001', readers: [], stands: { ...stands, since: at }, settled: [] }],
+      next: null,
+      hidden: 0,
+    }
+    const place = await opened(company, tab)
+    await expect(place.locator('.yours small strong')).toHaveText(first)
+    await tab.clock.runFor(100_000)
+    await expect(place.locator('.yours small strong')).toHaveText(late)
   })

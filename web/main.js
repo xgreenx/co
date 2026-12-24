@@ -922,6 +922,7 @@ async function live(signal) {
       }
       readOpened()
       if (marks?.store !== next.store || marks?.mail !== next.mail) shown?.again()
+      if (marks?.staff !== next.staff) shown?.turned()
       if (marks?.deploys !== next.deploys) shown?.deployed()
       // A list of what waits that did not come is asked for again by `awaitNext`.
       for (const one of now) keep(one[0], stirs(one), (own) => (one[0] === 'waits' ? take(one[0], one[1], own) : sure(take(one[0], one[1], own))))

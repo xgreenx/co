@@ -672,7 +672,7 @@ fn a_word_says_how_far_it_is_until_it_is_answered() {
         stands
     };
     let name = |name: &str| Some(name.parse::<MemberName>().expect("a name"));
-    assert!(matches!(stands(&said), Some(Stands::Sent { to: None, .. })));
+    assert!(matches!(stands(&said), Some(Stands::Unsent { .. })));
 
     said.mail.deliver().expect("it goes");
     let sent = |member: &str| matches!(stands(&said), Some(Stands::Sent { to, .. }) if to == name(member));
