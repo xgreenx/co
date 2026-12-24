@@ -283,7 +283,7 @@ fn a_list_goes_no_further_once_the_page_is_closed() {
     let press = office.desk.inside("Safari").press;
     let door = Arc::clone(&office.desk.page);
     office.page.world.during(move || {
-        door.close().expect("closed");
+        door.close().expect("closed").kept.expect("written");
     });
     office.takes(&press, Sent::PressList(office.page.press(&[1, 2, 3])));
     let ends = |mailroom: &Mailroom| mailroom.lists().all(|kept| kept.list.is_ended()).then_some(());

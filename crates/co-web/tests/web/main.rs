@@ -18,7 +18,7 @@ use co_messages::button::{Sent, Stand};
 use co_messages::door::{
     AnswersRoute, BringRoute, Brings, Brought, BroughtBy, Encoded, Errand, Holds, Joined, Joins, JoinsRoute, Knock,
     LeaveRoute, Leaves, Leaving, Let, Look, LookRoute, Pass, ProofKind, ProveRoute, ProvenWith, Proves, Returns,
-    SignInStart, SignOut, SignOutRoute, Signed, SignsOut, StartRoute, Stood, Through, Trip,
+    SignInStart, SignOut, SignOutRoute, Signed, SignedOut, SignsOut, StartRoute, Stood, Through, Trip,
 };
 use co_messages::envelope::Seq;
 use co_messages::files::{FileKind, Files, LARGEST, Stored};
@@ -663,7 +663,7 @@ fn keeps(name: &str, value: &str, seconds: u32) -> String {
 }
 
 /// Breaks: leave a cookie in the browser that signed out, and its next sign-in takes one proof less; or tell one that is
-/// signed in no more that it ended what still stands.
+/// signed in no more that it ended what still stands; or keep to itself that a restart undoes what ended.
 #[test]
 fn a_browser_signs_out_and_keeps_nothing() {
     let look = format!("Cookie: __Host-look={}\r\n", "b".repeat(64));
@@ -673,11 +673,12 @@ fn a_browser_signs_out_and_keeps_nothing() {
         ("\"all\"", SignsOut::All),
         ("\"page\"", SignsOut::Page),
     ] {
-        for was_in in [true, false] {
-            let company = Company::default().replies::<SignOutRoute>(&Reply::Answer(was_in));
+        for did in [SignedOut::Written, SignedOut::Unwritten, SignedOut::Nothing] {
+            let company = Company::default().replies::<SignOutRoute>(&Reply::Answer(did));
             let answer = Page::of(company.clone()).post("/door/out", &look, body);
-            if was_in || ends == SignsOut::Here {
-                assert_eq!(answer.at_door(), AtDoor::Out);
+            if did != SignedOut::Nothing || ends == SignsOut::Here {
+                let written = did != SignedOut::Unwritten;
+                assert_eq!(answer.at_door(), AtDoor::Out { written });
                 assert_eq!(answer.cookies, gone);
             } else {
                 assert_eq!(answer.at_door(), AtDoor::Gone);
@@ -688,7 +689,7 @@ fn a_browser_signs_out_and_keeps_nothing() {
         }
     }
     for (body, at) in [
-        ("\"here\"", AtDoor::Out),
+        ("\"here\"", AtDoor::Out { written: true }),
         ("\"all\"", AtDoor::Gone),
         ("\"page\"", AtDoor::Gone),
     ] {
