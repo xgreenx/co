@@ -2,8 +2,10 @@
 
 use std::collections::BTreeMap;
 use std::mem;
-use std::sync::{Condvar, Mutex, PoisonError};
+use std::sync::{Condvar, Mutex};
 use std::time::Duration;
+
+use co_core::Whole as _;
 
 /// How long the counts of one line are gathered.
 const GATHERED: Duration = Duration::from_secs(60);
@@ -25,7 +27,7 @@ struct Counted {
 impl Counts {
     /// Counts one more of `reason`.
     pub(crate) fn add(&self, reason: &'static str) {
-        let mut counted = self.counted.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut counted = self.counted.lock().whole();
         let first = counted.reasons.is_empty();
         *counted.reasons.entry(reason).or_default() += 1;
         if first {
@@ -37,15 +39,15 @@ impl Counts {
     /// [`Counts::end`], whose line names the last ones.
     pub(crate) fn write(&self) {
         loop {
-            let counted = self.counted.lock().unwrap_or_else(PoisonError::into_inner);
+            let counted = self.counted.lock().whole();
             let counted = self
                 .came
                 .wait_while(counted, |counted| counted.reasons.is_empty() && !counted.ended)
-                .unwrap_or_else(PoisonError::into_inner);
+                .whole();
             let (mut counted, _) = self
                 .came
                 .wait_timeout_while(counted, GATHERED, |counted| !counted.ended)
-                .unwrap_or_else(PoisonError::into_inner);
+                .whole();
             let reasons = mem::take(&mut counted.reasons);
             let ended = counted.ended;
             drop(counted);
@@ -64,7 +66,7 @@ impl Counts {
 
     /// Ends [`Counts::write`].
     pub(crate) fn end(&self) {
-        self.counted.lock().unwrap_or_else(PoisonError::into_inner).ended = true;
+        self.counted.lock().whole().ended = true;
         self.came.notify_all();
     }
 }

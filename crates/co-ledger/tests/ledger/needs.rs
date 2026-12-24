@@ -3,13 +3,15 @@
 
 use std::error::Error;
 use std::fs;
-use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use co_core::company::{
     APP_LOGIN, BLOCKING_LABEL, BOARD_ACCOUNTS, BOARD_FIXTURES, OWNER, OWNER_LOGIN, OWNER_NAME_WORD, OWNER_WORD, Setting,
 };
 use co_core::details::Details;
-use co_core::{At, Blocker, Body, Clock, Decision, Message, PrLinked, PrState, PullRequestRef, Resolved, Verdict};
+use co_core::{
+    At, Blocker, Body, Clock, Decision, Message, PrLinked, PrState, PullRequestRef, Resolved, Verdict, Whole as _,
+};
 use co_fixtures::github::{ALL_METHODS, Batch, FakeGitHub, Read, Together};
 use co_fixtures::tasks::{AT as STOPPED, TaskFolder, URL, commit_id, pull, session, step, subject, verdict_of};
 use co_github::github::pull_request::{Account, Label};
@@ -47,7 +49,7 @@ struct Set(Arc<Mutex<Timestamp>>);
 
 impl Clock for Set {
     fn now(&self) -> Timestamp {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        *self.0.lock().whole()
     }
 }
 
@@ -91,7 +93,7 @@ impl Case {
     }
 
     fn at(&self, moment: &str) {
-        *self.clock.0.lock().unwrap_or_else(PoisonError::into_inner) = at(moment).into();
+        *self.clock.0.lock().whole() = at(moment).into();
     }
 
     fn needs_at(&self, now: At, table: Table) -> Result<Needs, Box<dyn Error>> {

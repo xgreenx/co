@@ -1,7 +1,7 @@
 //! Dated reminders for the owner: the manager adds them and marks them done, and the board shows the open ones. One log
 //! outside every task, `reminders/events.jsonl` on the tasks branch.
 
-use co_core::{At, Refusal, ReminderId, pattern};
+use co_core::{At, Refusal, ReminderId, blank, pattern};
 use co_store::log::LogRow;
 use co_store::task::Tasks;
 use regex::Regex;
@@ -10,7 +10,6 @@ use std::collections::BTreeMap;
 use std::str::FromStr;
 use std::sync::LazyLock;
 
-use crate::blank;
 use crate::day::Day;
 use crate::log::{LogError, Rows, Version};
 

@@ -10,7 +10,6 @@
     clippy::unwrap_used
 )]
 
-mod blank;
 mod day;
 pub mod decisions;
 mod guides;

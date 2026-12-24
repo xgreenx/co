@@ -5,11 +5,11 @@ use std::fs::{self, File};
 use std::io::{self, ErrorKind};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex, PoisonError, TryLockError};
+use std::sync::{Arc, LazyLock, Mutex, TryLockError};
 use std::time::SystemTime;
 
 use co_core::pattern;
-use co_core::{IfThere as _, Replace as _};
+use co_core::{IfThere as _, Replace as _, Whole as _};
 use hex::FromHexError;
 use regex::bytes::Regex;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
@@ -326,7 +326,7 @@ impl<T: Clone> Grown<T> {
     /// removed.
     fn of(&self, path: &Path, read: impl FnOnce(Option<T>) -> io::Result<T>) -> io::Result<Option<Arc<T>>> {
         let slot = self.slot(path);
-        let mut kept = slot.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut kept = slot.lock().whole();
         let Some(stat) = Stat::of(path)? else {
             *kept = None;
             return Ok(None);
@@ -343,7 +343,7 @@ impl<T: Clone> Grown<T> {
 
     /// The slot of the file at `path`, an empty one when none was read yet.
     fn slot(&self, path: &Path) -> Arc<Slot<T>> {
-        let mut slots = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut slots = self.0.lock().whole();
         let slot = Arc::clone(slots.entry(path.to_owned()).or_default());
         drop(slots);
         slot
@@ -353,7 +353,7 @@ impl<T: Clone> Grown<T> {
 impl<T> Grown<T> {
     /// Each file's kept value and the stat it was taken at, by path; a file under a read now is left out.
     fn kept(&self) -> Vec<(PathBuf, Stat, Arc<T>)> {
-        let slots = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let slots = self.0.lock().whole();
         let each: Vec<(PathBuf, Arc<Slot<T>>)> = slots
             .iter()
             .map(|(path, slot)| (path.clone(), Arc::clone(slot)))
@@ -363,7 +363,7 @@ impl<T> Grown<T> {
             .filter_map(|(path, slot)| {
                 let held = match slot.try_lock() {
                     Ok(held) => held,
-                    Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+                    Err(TryLockError::Poisoned(poisoned)) => Err(poisoned).whole(),
                     Err(TryLockError::WouldBlock) => return None,
                 };
                 let kept = held.as_ref().map(|(stat, value)| (path, *stat, Arc::clone(value)));

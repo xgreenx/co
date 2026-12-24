@@ -16,9 +16,11 @@ use std::io;
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::num::NonZeroUsize;
 use std::sync::mpsc::{self, Receiver, SyncSender};
-use std::sync::{Condvar, Mutex, PoisonError};
+use std::sync::{Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
+
+use co_core::Whole as _;
 
 /// The port on 127.0.0.1 the tunnel forwards `/github` to.
 pub const PORT: u16 = 18795;
@@ -242,11 +244,11 @@ impl Handed {
     /// that hand-off: a redelivery is dropped only once the daemon has the event, and hands it on itself when the
     /// first hand-off failed. The wait ends within that connection's [`HAND_OFF`].
     fn claim(&self, delivery: &Delivery) -> Option<Claim<'_>> {
-        let mut ids = self.ids.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut ids = self.ids.lock().whole();
         loop {
             match ids.get(delivery).copied() {
                 Some(Hand::Done) => return None,
-                Some(Hand::Running) => ids = self.ended.wait(ids).unwrap_or_else(PoisonError::into_inner),
+                Some(Hand::Running) => ids = self.ended.wait(ids).whole(),
                 None => break,
             }
         }
@@ -260,7 +262,7 @@ impl Handed {
 
     /// Ends the hand-off of `delivery`: recorded as taken when `taken`, else forgotten, so a redelivery hands it on.
     fn end(&self, delivery: Delivery, taken: bool) {
-        let mut ids = self.ids.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut ids = self.ids.lock().whole();
         if taken {
             ids.put(delivery, Hand::Done);
         } else {

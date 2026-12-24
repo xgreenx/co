@@ -105,12 +105,15 @@ impl CompanyRoles {
         group.iter().any(|position| self.reviewing.contains(position))
     }
 
-    /// The role whose duties `role` has here: itself, or the manager for one of co's own that the company lacks.
+    /// The role that has `role`'s duties here: itself, or for one of co's own that the company lacks the manager. A
+    /// missing reviewer's are the developer's, who reads a peer's pull request, where the company has one.
     pub fn holder<'r>(&self, role: &'r str) -> &'r str {
-        if CompanyRoles::known(role) && !self.has(role) {
-            MANAGER
-        } else {
+        if !CompanyRoles::known(role) || self.has(role) {
             role
+        } else if role == REVIEWER && self.has(DEVELOPER) {
+            DEVELOPER
+        } else {
+            MANAGER
         }
     }
 }

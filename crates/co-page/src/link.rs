@@ -1,6 +1,6 @@
 //! A pull request as the page links it.
 
-use co_core::PullRequestRef;
+use co_core::{PullRequestRef, Refusal};
 use serde::{Deserialize, Serialize};
 
 /// A pull request.
@@ -12,6 +12,17 @@ pub struct PrLink {
     pub repo: String,
     /// Its number.
     pub number: u64,
+}
+
+impl PrLink {
+    /// The pull request it links.
+    pub(crate) fn request(&self) -> Result<PullRequestRef, Refusal> {
+        let repo = format!("{}/{}", self.owner, self.repo).parse().map_err(Refusal::of)?;
+        Ok(PullRequestRef {
+            repo,
+            number: self.number,
+        })
+    }
 }
 
 impl From<PullRequestRef> for PrLink {

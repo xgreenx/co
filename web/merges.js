@@ -4,7 +4,7 @@
 import { commitLink, el, linked, moment, once, prLink, swap } from './dom.js'
 import { nameOf } from './named.js'
 
-/** @import { HeldRequest, MergedRequest, Merges, Parts, Refused, Switching, Switched } from './answers.js' */
+/** @import { HeldRequest, MergedRequest, Merges, MergeTitles, Parts, Refused, Switching, Switched } from './answers.js' */
 
 const lists = new Intl.ListFormat('en-GB')
 
@@ -37,14 +37,17 @@ function head(merges) {
   ]
 }
 
-/** @param {HeldRequest} held */
-const line = ({ pr, by, since, reason }) =>
+/** Which request it is, where its title stands in place of that. @param {HeldRequest['pr']} pr */
+const which = ({ repo, number }) => `${number} of ${repo}`
+
+/** @param {HeldRequest} held @param {string} [title] */
+const line = ({ pr, by, since, reason }, title) =>
   el(
     'li',
     '',
-    el('strong', '', prLink(pr)),
+    el('strong', '', prLink(pr, title)),
     el('p', '', ...linked(reason ?? 'The reason is kept off this page; ask in the chat.')),
-    el('p', 'quiet', `Held by ${by ? nameOf(by) : 'a member'} since ${moment(since)}`),
+    el('p', 'quiet', `${title ? `${which(pr)}, held` : 'Held'} by ${by ? nameOf(by) : 'a member'} since ${moment(since)}`),
   )
 
 /** How it ended. @param {MergedRequest} merged */
@@ -59,15 +62,18 @@ function ended({ pr, at, end, commit }) {
   return [`${said}, ${when}: `, ...linked(`${why?.replace(/\.$/, '') ?? 'the reason is kept off this page'}.`)]
 }
 
-/** @param {MergedRequest} merged */
-const outcome = (merged) =>
-  el(
+/** @param {MergedRequest} merged @param {string} [title] */
+function outcome(merged, title) {
+  const by = merged.approved.length ? [`approved by ${lists.format(merged.approved.map(nameOf))}`] : []
+  const said = [...(title ? [which(merged.pr)] : []), ...by].join(', ')
+  return el(
     'li',
     '',
-    el('strong', '', prLink(merged.pr)),
+    el('strong', '', prLink(merged.pr, title)),
     el('p', '', ...ended(merged)),
-    ...(merged.approved.length ? [el('p', 'quiet', `Approved by ${lists.format(merged.approved.map(nameOf))}`)] : []),
+    ...(said ? [el('p', 'quiet', said.charAt(0).toUpperCase() + said.slice(1))] : []),
   )
+}
 
 /**
  * @param {HTMLElement} place
@@ -81,6 +87,12 @@ export function merges(place, press, expect) {
   let note = ''
   /** @type {Merges | null | undefined} */
   let now
+  /** The last titles that came: a read that fails takes none away, and the page forgets them with all it read. @type {MergeTitles['titles']} */
+  let titles = []
+
+  /** @param {HeldRequest['pr']} pr */
+  const titleOf = ({ owner, repo, number }) =>
+    titles.find(({ pr }) => pr.number === number && pr.repo === repo && pr.owner === owner)?.title
 
   /** @param {Switching['switch']} to */
   async function send(to) {
@@ -121,10 +133,10 @@ export function merges(place, press, expect) {
       ...button(now),
       ...(note ? [el('p', 'late', note)] : []),
       el('h2', '', all ? `On hold: ${all}` : 'Nothing is on hold'),
-      ...(holds.length ? [el('ul', '', ...holds.map(line))] : []),
+      ...(holds.length ? [el('ul', '', ...holds.map((held) => line(held, titleOf(held.pr))))] : []),
       ...(hidden ? [el('p', 'quiet', `${hidden} of them kept off this page; ask in the chat.`)] : []),
       ...(merged.length || unseen ? [el('h2', '', `Merges by itself, last ${merged_days} days`)] : []),
-      ...(merged.length ? [el('ul', '', ...merged.map(outcome))] : []),
+      ...(merged.length ? [el('ul', '', ...merged.map((one) => outcome(one, titleOf(one.pr))))] : []),
       ...(more ? [el('p', 'quiet', `${more} more merged; ask in the chat.`)] : []),
       ...(unseen ? [el('p', 'quiet', `${unseen} more kept off this page; ask in the chat.`)] : []),
     ]
@@ -134,10 +146,11 @@ export function merges(place, press, expect) {
 
   return {
     /** @param {Parts} parts */
-    update({ merges }) {
+    update({ merges, titles: read }) {
       // The switch itself answers a press whose answer was lost.
       if (merges?.switched?.at !== now?.switched?.at) note = ''
       now = merges
+      if (read !== null) titles = read?.titles ?? []
       draw()
     },
   }

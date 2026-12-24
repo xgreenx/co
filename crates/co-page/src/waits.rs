@@ -20,7 +20,7 @@ use co_store::store::Store;
 use co_store::task::{Recorded, Task};
 use serde::{Deserialize, Serialize};
 
-use crate::reader::{Reader, repos};
+use crate::reader::{Links as _, Reader};
 
 pub mod button;
 pub mod list;
@@ -315,8 +315,8 @@ impl Serves for OwnerWaits {
                 let task = named.and_then(|id| index.task(id));
                 // A bare `#7` may be a pull request of any repository where no task that reads says which.
                 let repos = match task {
-                    Some(task) => repos(task),
-                    None => index.tasks().flat_map(repos).collect(),
+                    Some(task) => task.repos(),
+                    None => index.tasks().flat_map(Task::repos).collect(),
                 };
                 reader.awaited(marked, repos, &ended)
             };
@@ -475,7 +475,7 @@ impl Reader {
         let Ok(id) = task.id.parse::<TaskId>() else {
             return Vec::new();
         };
-        let repos = repos(task);
+        let repos = task.repos();
         task.owners_blockers()
             .map(|raised| self.blocker(&id, raised, &repos))
             .collect()

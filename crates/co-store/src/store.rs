@@ -22,12 +22,13 @@ use std::io::{self, Write as _};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::str::Utf8Error;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard};
 use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
 use co_core::{
-    Approvals, Clock, CommandRunner, Done, Env, Fold as _, GitDir, IfThere as _, Refuses, RunError, System, SystemClock,
+    Approvals, Clock, CommandRunner, Done, Env, Fold as _, GitDir, IfThere as _, Refuses, RunError, System,
+    SystemClock, Whole as _,
 };
 use co_sys::FileLock;
 use jiff::Timestamp;
@@ -1156,7 +1157,7 @@ impl Store {
 
     /// Each thread's write in progress; a thread that panicked mid-write left no write to keep.
     fn writing(&self) -> MutexGuard<'_, HashMap<ThreadId, Option<File>>> {
-        self.writing.lock().unwrap_or_else(PoisonError::into_inner)
+        self.writing.lock().whole()
     }
 
     /// git in `cwd`.

@@ -19,7 +19,7 @@ pub use place::{Place, Source};
 pub use quotation::Quotation;
 pub use showing::{Showing, Showings};
 
-use co_core::{Approvals, At, NoteId, Refusal};
+use co_core::{Approvals, At, NoteId, Refusal, blank};
 use co_store::log::LogRow;
 use co_store::task::Tasks;
 use serde::{Deserialize, Serialize};
@@ -27,7 +27,6 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
 
-use crate::blank;
 use crate::log::{LogError, Rows, Version};
 use crate::signature::Signature;
 

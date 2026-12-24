@@ -1,8 +1,10 @@
 //! One wait at the daemon for all the pages that wait for a change.
 
-use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
+
+use co_core::Whole as _;
 
 use co_core::daemon::{self, Daemon};
 use co_page::follow::{Follow, FollowRoute, Followed, Marks};
@@ -57,10 +59,7 @@ impl Follower {
         state.pages += 1;
         if state.asking {
             let joined = state.asks;
-            state = self
-                .ended
-                .wait_while(state, |state| state.asks == joined)
-                .unwrap_or_else(PoisonError::into_inner);
+            state = self.ended.wait_while(state, |state| state.asks == joined).whole();
             state.pages -= 1;
         } else {
             state.asking = true;
@@ -83,7 +82,7 @@ impl Follower {
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        self.state.lock().whole()
     }
 }
 
