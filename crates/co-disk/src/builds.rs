@@ -125,6 +125,7 @@ impl Found {
 }
 
 /// Locks that keep a program from working until they are dropped.
+#[derive(Default)]
 pub(crate) struct Held(Vec<File>);
 
 impl Held {
