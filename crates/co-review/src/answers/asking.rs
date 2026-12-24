@@ -88,18 +88,20 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
             .map(|(path, patch, text)| ChangedFile { path, patch, text })
             .collect();
         asked.points = questions.points(&read);
+        for AskedPoint { set, place, .. } in &mut asked.points {
+            place.keep_new(&log.touched(set));
+        }
         asked.limit = questions.at_once(files.iter().map(|file| file.changes).sum());
         for (question, (grounds, _)) in log.answers(self.at.sha) {
             let same = |point: &&AskedPoint| point.set == question.set && point.place.id() == question.place;
             let Some(point) = asked.points.iter().find(same) else {
                 continue;
             };
-            let known = log.touched(&question.set);
             let gone = match grounds {
                 Grounds::Shown { at, .. } => !self.text(&at.file)?.is_some_and(|text| at.stands_in(text)),
                 Grounds::Cannot(_) => false,
             };
-            if gone || point.place.touched().iter().any(|line| !known.contains(&line.id)) {
+            if gone || !point.place.touched().is_empty() {
                 asked.lost.push(question.clone());
             }
         }

@@ -23,6 +23,8 @@ pub use given::{Given, GivenAnswers, GivenAnswersError, GivenGrounds};
 
 /// How many of the lines that put a change in a scope stand beside its questions.
 const SHOWN: usize = 3;
+/// How many characters of a removed line stand there.
+const TEXT_SHOWN: usize = 60;
 
 /// The name of a set of questions.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
@@ -112,8 +114,10 @@ pub enum AskedPlace {
     Change {
         /// The scopes of the set that it is in; none for a set asked of any change.
         scopes: Vec<ScopeName>,
-        /// The lines that put it there.
+        /// The lines that put it there, but for those an earlier head was asked with.
         touched: Vec<TouchedLine>,
+        /// How many lines put it there, the earlier ones too.
+        lines: usize,
     },
 }
 
@@ -155,11 +159,18 @@ impl AskedPlace {
         }
     }
 
-    /// The lines that put the change in its scopes.
+    /// The lines it keeps of those that put the change in its scopes.
     fn touched(&self) -> &[TouchedLine] {
         match self {
             AskedPlace::Line(_) => &[],
             AskedPlace::Change { touched, .. } => touched,
+        }
+    }
+
+    /// Keeps the lines that are not in `known`: a line stands once in the log, however many heads have it.
+    fn keep_new(&mut self, known: &HashSet<&CallId>) {
+        if let AskedPlace::Change { touched, .. } = self {
+            touched.retain(|line| !known.contains(&line.id));
         }
     }
 }
@@ -168,22 +179,29 @@ impl fmt::Display for AskedPlace {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             AskedPlace::Line(AskedLine { id, of, line }) => write!(f, "{}:{line} `{}` ({of})", id.file, id.text),
-            AskedPlace::Change { scopes, touched } => {
+            AskedPlace::Change { scopes, touched, lines } => {
                 f.write_str("the change")?;
                 if scopes.is_empty() {
                     return Ok(());
                 }
                 let scopes: Vec<String> = scopes.iter().map(ScopeName::to_string).collect();
                 write!(f, " ({}", scopes.join(", "))?;
-                let (shown, more) = touched.split_at(touched.len().min(SHOWN));
-                for (at, TouchedLine { id, line }) in shown.iter().enumerate() {
+                if touched.is_empty() {
+                    return write!(f, ": {lines} line(s), none new)");
+                }
+                let shown = touched.len().min(SHOWN);
+                for (at, TouchedLine { id, line }) in touched.iter().take(shown).enumerate() {
                     write!(f, "{} {}", if at == 0 { ":" } else { "," }, id.file)?;
                     match line {
                         Some(line) => write!(f, ":{line}")?,
+                        None if id.text.chars().count() > TEXT_SHOWN => {
+                            let text: String = id.text.chars().take(TEXT_SHOWN).collect();
+                            write!(f, " without `{text}…`")?;
+                        }
                         None => write!(f, " without `{}`", id.text)?,
                     }
                 }
-                match more.len() {
+                match lines.saturating_sub(shown) {
                     0 => f.write_str(")"),
                     more => write!(f, " and {more} more)"),
                 }
@@ -387,7 +405,7 @@ impl AskedPoint {
 #[derive(Clone, Debug)]
 struct AskedHead {
     points: Vec<(AskedPlace, Vec<(Question, Standing)>)>,
-    /// The questions past the limit.
+    /// The questions past the limit, whichever of those before them are answered.
     later: Vec<QuestionName>,
     unread: Vec<String>,
 }

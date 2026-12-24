@@ -78,7 +78,7 @@ checked_text!(
     |text| {
         text.rsplit_once(':').is_some_and(|(file, line)| {
             let number = line.parse::<usize>();
-            file.contains('/') && number.is_ok_and(|number| number > 0)
+            !file.is_empty() && number.is_ok_and(|number| number > 0)
         })
     },
     String,
@@ -270,6 +270,7 @@ impl QuestionSet {
             .collect();
         Some(AskedPlace::Change {
             scopes: scopes.cloned().collect(),
+            lines: lines.len(),
             touched: lines.into_iter().collect(),
         })
     }

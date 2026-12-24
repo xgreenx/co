@@ -24,7 +24,7 @@ any = true
 [[set.question]]
 name = "simpler"
 text = "Which line can go?"
-card = "cards/developer.md:6"
+card = "AGENTS.md:6"
 "#;
 const SCOPES: &str = r#"
 comment = '^//'

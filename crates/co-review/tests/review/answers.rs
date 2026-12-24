@@ -621,9 +621,19 @@ fn a_change_is_asked_a_few_questions_at_one_time_and_told_of_the_rest() -> Outco
         case.desk.task
     );
     assert!(asked.ends_with(&rest), "{asked}");
+    let first = Entry {
+        place: Place::One(3),
+        set: "stored",
+        question: "old-reader",
+        cannot: Some("nobody reads it yet"),
+        ..SILENT
+    };
+    let answered = case.link("developer", Some(&[first]))?;
+    assert_eq!(places(&answered), expected[..2], "an answer brings no further question");
+    assert!(answered.ends_with(&rest), "{answered}");
     let all = case.linked("developer", None, true)?;
     let expected = [
-        "3. the change (stored-shape: src/net.rs:3): old-reader, old-rows",
+        "3. the change (stored-shape: src/net.rs:3): old-rows",
         "4. the change: simpler",
     ];
     assert_eq!(places(&all).split_off(2), expected, "{all}");
@@ -632,7 +642,7 @@ fn a_change_is_asked_a_few_questions_at_one_time_and_told_of_the_rest() -> Outco
 }
 
 /// Breaks: let an approve wait for a set's answer; keep an answer at a head with a new line in the set's scope, or end
-/// it at one without; count only added lines as new.
+/// it at one without; count only added lines as new; record a line at each head that has it.
 #[test]
 fn an_answer_about_the_whole_change_holds_until_a_new_line_is_in_its_scope() -> Outcome {
     let mut case = Case::with_sets("held")?;
@@ -659,9 +669,15 @@ fn an_answer_about_the_whole_change_holds_until_a_new_line_is_in_its_scope() -> 
     assert_eq!(
         places(&same),
         [
-            "1. the change (stored-shape: src/net.rs:2): old-rows",
+            "1. the change (stored-shape: 1 line(s), none new): old-rows",
             "2. the change: simpler"
         ]
+    );
+    let record = case.desk.store().text(&case.desk.task, TaskFile::Answers)?;
+    assert_eq!(
+        record.matches("#[derive(Serialize)]").count(),
+        1,
+        "a line stands once in the record, however many heads have it"
     );
 
     case.push(
@@ -674,16 +690,16 @@ fn an_answer_about_the_whole_change_holds_until_a_new_line_is_in_its_scope() -> 
         ],
     );
     let again = case.link("developer", None)?;
-    let expected = "1. the change (stored-shape: src/net.rs:1, src/net.rs:3): old-reader, old-rows";
+    let expected = "1. the change (stored-shape: src/net.rs:3 and 1 more): old-reader, old-rows";
     assert_eq!(places(&again), [expected, "2. the change: simpler"]);
 
     let both = ["#[derive(Serialize)]", "struct Row;"];
     case.link("developer", Some(&[stored]))?;
     case.push(&"e".repeat(40), &both);
     let patch = case.github.patches.get_mut("src/net.rs").expect("the patch");
-    patch.push_str("-#[derive(Debug, Serialize)]\n-struct Gone;\n");
+    patch.push_str("-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, Serialize)]\n-struct Gone;\n");
     let gone = case.link("developer", None)?;
-    let expected = "1. the change (stored-shape: src/net.rs:1, src/net.rs without `#[derive(Debug, Serialize)]`): \
+    let expected = "1. the change (stored-shape: src/net.rs without `#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash,…` and 1 more): \
                     old-reader, old-rows";
     assert_eq!(places(&gone), [expected, "2. the change: simpler"]);
     Ok(())
