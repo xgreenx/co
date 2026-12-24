@@ -10,6 +10,7 @@ use co_core::{Env, MANAGER, System};
 use co_fixtures::Program as _;
 use co_messages::messages::record::Wake;
 use co_watch::checks::{Check, Checks, ChecksTold};
+use co_watch::dockerkeep::DockerNews;
 use co_watch::duty::{Duty, RETRY, Tell};
 use jiff::Timestamp;
 use tempfile::TempDir;
@@ -99,6 +100,42 @@ fn each_check_runs_at_its_pace_across_a_restart_and_what_it_prints_is_told() {
         restarted.pass(&mut told, at("2026-12-09T12:00:00Z")).expect("a pass"),
         first
     );
+}
+
+/// Breaks: run it while Docker is off, and its day is lost; or let a pass without Docker hold up the next check.
+#[test]
+fn a_check_that_needs_docker_waits_until_it_answers() {
+    let checkout = Checkout::new();
+    checkout.program("disk", "echo cleaned");
+    checkout.program("queue", "echo 'Four wait.'");
+    let rows = ROWS.replacen("every = \"1d\"", "every = \"1d\"\nneeds = \"docker\"", 1);
+    let checks = |rows: &str| {
+        let checks = checkout.load(rows).expect("the checks");
+        Checks::new(checks, checkout.root().to_owned(), System::default(), Env::current())
+    };
+    let (docker, heard) = DockerNews::of();
+    let mut duty = checks(&rows).hearing(Some(heard));
+    let mut told = ChecksTold::default();
+    let cleaned = Tell::notice(MANAGER, "cleaned", Wake::Now);
+    let queue = Tell::notice("team-lead", "Four wait.", Wake::Now);
+
+    assert_eq!(duty.pass(&mut told, at(NOON)).expect("a pass"), [queue]);
+    assert_eq!(duty.every(at(NOON)), Duration::from_secs(600));
+
+    let mut news = duty.news().expect("a bell").expect("news of Docker");
+    docker.answered();
+    news.wait().expect("its ring");
+    let later = at("2026-12-08T12:05:00Z");
+    assert_eq!(duty.pass(&mut told, later).expect("a pass"), [cleaned.clone()]);
+    assert!(duty.pass(&mut told, later).expect("a pass").is_empty(), "a day apart");
+
+    docker.off();
+    let next_day = at("2026-12-09T12:05:00Z");
+    assert!(!duty.pass(&mut told, next_day).expect("a pass").contains(&cleaned));
+
+    // No keeper of the machine, so nobody would tell of it.
+    let mut alone = checks(&rows);
+    assert!(alone.pass(&mut told, next_day).expect("a pass").contains(&cleaned));
 }
 
 /// Break: record a failed run, and the check is quiet for a day; or let it end the pass, and the next check waits.

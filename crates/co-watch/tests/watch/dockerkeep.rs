@@ -355,6 +355,24 @@ fn the_others_are_asked_to_end_though_one_container_is_gone() {
     assert_eq!(bench.mac.calls(), OFF);
 }
 
+/// Breaks: tell of Docker as its machine starts; or leave it told of once the machine is off.
+#[test]
+fn docker_is_told_of_from_its_answer_to_a_hold_until_the_machine_goes_off() {
+    let bench = Bench::new();
+    let heard = bench.keep.heard();
+    bench.mac.break_at(&[Fault::Silent]);
+    bench.hold("dry-developer").expect_err("a Docker that says nothing");
+    assert!(!heard.answers(), "on, and silent");
+
+    bench.mac.break_at(&[]);
+    bench.hold("dry-developer").expect("a hold");
+    assert!(heard.answers());
+    heard.news().expect("a bell").wait().expect("its ring");
+
+    bench.at("10:35");
+    assert_eq!((bench.power(), heard.answers()), (Power::Off, false));
+}
+
 /// Break: go by the first hold that ends.
 #[test]
 fn it_stays_on_for_the_last_of_two_holders() {

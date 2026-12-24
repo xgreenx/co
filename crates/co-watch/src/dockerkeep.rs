@@ -6,7 +6,8 @@ use std::collections::VecDeque;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
@@ -28,6 +29,7 @@ use co_store::task::Tasks as _;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
+use crate::duty::News;
 use crate::kernel::Kernel;
 use crate::state::StateFile;
 use crate::watcher::Input;
@@ -43,6 +45,62 @@ const AGAIN: SignedDuration = SignedDuration::from_mins(5);
 
 /// What tells the thread to stop.
 const STOP: Input = Input::Stopped("docker");
+
+/// What tells the checks whether Docker answers.
+pub struct DockerNews {
+    answers: Arc<AtomicBool>,
+    bell: SyncSender<()>,
+}
+
+/// What [`DockerNews`] last said, and its bell.
+#[derive(Clone)]
+pub struct DockerHeard {
+    answers: Arc<AtomicBool>,
+    bell: Arc<Mutex<Option<Receiver<()>>>>,
+}
+
+impl DockerNews {
+    /// What tells, and what the checks take from it.
+    pub fn of() -> (DockerNews, DockerHeard) {
+        let answers = Arc::default();
+        // One place: news that waits already covers the next.
+        let (bell, rung) = mpsc::sync_channel(1);
+        let news = DockerNews {
+            answers: Arc::clone(&answers),
+            bell,
+        };
+        let heard = DockerHeard {
+            answers,
+            bell: Arc::new(Mutex::new(Some(rung))),
+        };
+        (news, heard)
+    }
+
+    /// Docker has answered a hold.
+    pub fn answered(&self) {
+        self.answers.store(true, Ordering::Release);
+        // Full or closed: a look is due already, or nobody looks.
+        let _ = self.bell.try_send(());
+    }
+
+    /// The machine goes off, or is off.
+    pub fn off(&self) {
+        self.answers.store(false, Ordering::Release);
+    }
+}
+
+impl DockerHeard {
+    /// Whether Docker has answered a hold since the machine came on.
+    pub fn answers(&self) -> bool {
+        self.answers.load(Ordering::Acquire)
+    }
+
+    /// The bell that rings as Docker answers a hold, for the first who asks.
+    pub fn news(&self) -> Option<Box<dyn News>> {
+        let bell = self.bell.lock().unwrap_or_else(PoisonError::into_inner).take();
+        bell.map(|bell| Box::new(bell) as Box<dyn News>)
+    }
+}
 
 /// What the keeper works with.
 pub struct Keeping {
@@ -195,6 +253,7 @@ impl Answer<LookRoute> for DockerDesk {
 /// minutes. It leaves the machine as it is, and the next daemon reads the holds and goes on.
 pub struct DockerKeep {
     desk: DockerDesk,
+    heard: DockerHeard,
 }
 
 impl DockerKeep {
@@ -212,13 +271,19 @@ impl DockerKeep {
         };
         let kernel = Kernel::start(bell)?;
         let shared = Arc::clone(&desk.desk);
+        let (news, heard_of) = DockerNews::of();
         thread::Builder::new().name("co docker".to_owned()).spawn(move || {
-            Keeper::of(keeping, Arc::clone(&shared), kernel).run(&heard);
+            Keeper::of(keeping, Arc::clone(&shared), news, kernel).run(&heard);
             // First no more asks come, then those that wait end: their answers would never come.
             drop(heard);
             shared.asked().clear();
         })?;
-        Ok(DockerKeep { desk })
+        Ok(DockerKeep { desk, heard: heard_of })
+    }
+
+    /// What the checks hear of Docker.
+    pub fn heard(&self) -> DockerHeard {
+        self.heard.clone()
     }
 
     /// Where members ask it.
@@ -238,6 +303,7 @@ impl Drop for DockerKeep {
 struct Keeper {
     keeping: Keeping,
     desk: Arc<Desk>,
+    news: DockerNews,
     kernel: Kernel,
     kept: Kept,
     /// None while the file did not open.
@@ -250,10 +316,11 @@ struct Keeper {
 }
 
 impl Keeper {
-    fn of(keeping: Keeping, desk: Arc<Desk>, kernel: Kernel) -> Keeper {
+    fn of(keeping: Keeping, desk: Arc<Desk>, news: DockerNews, kernel: Kernel) -> Keeper {
         let mut keeper = Keeper {
             keeping,
             desk,
+            news,
             kernel,
             kept: Kept::default(),
             file: None,
@@ -351,6 +418,7 @@ impl Keeper {
         };
         if self.power == Power::Off {
             self.again = None;
+            self.news.off();
         }
     }
 
@@ -549,6 +617,7 @@ impl Keeper {
         match Docker::of_machine(&self.machine()).running() {
             Ok(ids) => {
                 self.refused = None;
+                self.news.answered();
                 let running = self.described(&ids);
                 Ok(Held {
                     until,
@@ -570,6 +639,7 @@ impl Keeper {
     /// Ends the containers, gives the freed disk back, and stops the machine unless somebody holds it meanwhile.
     fn go_off(&mut self) {
         self.power = Power::Stopping;
+        self.news.off();
         self.publish(None);
         let docker = Docker::of_machine(&self.machine());
         match docker.running().and_then(|ids| docker.stop(&ids)) {
