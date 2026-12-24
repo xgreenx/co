@@ -1,9 +1,9 @@
-//! `update`: fetches the program GitHub built of the commit of co's own repository that the main checkout pins, or builds
-//! that commit where the pin holds no checksum of one, or the committed `build/rust` where it pins none, into
+//! `update`: fetches the program GitHub built of the commit of co's own repository that the main checkout pins, or
+//! builds that commit where the pin holds no checksum of one, or the committed `build/rust` where it pins none, into
 //! `bin/co-<tree>`, turns the symlink `bin/co-current` to it once it answers the `--help` of every command it lists,
-//! puts the company's acts beside it, and restarts the launchd jobs that run it, as it does when the settings they read
-//! at their start changed and still read; `commands`, that list; and the ask by which the daemon tells the managers what
-//! stopped an update.
+//! puts the company's acts and the page its settings name beside it, and restarts the launchd jobs that run it, as it
+//! does when the settings they read at their start changed and still read; `commands`, that list; and the ask by which
+//! the daemon tells the managers what stopped an update.
 
 use std::convert::Infallible;
 use std::env;
@@ -38,11 +38,13 @@ use thiserror::Error;
 use crate::{Checked, Cli, Command as CliCommand, Context};
 use beside::{ACTS, APP, Folder, Listed, NoFile};
 use fetch::{FetchError, Program};
-use pin::{FOLDER, PIN, Pin, PinError};
+use pin::{FOLDER, PIN, Pin, PinError, Source};
+use web::WEB;
 
 mod beside;
 mod fetch;
 mod pin;
+mod web;
 
 /// The symlink that names the binary serving now.
 pub(crate) const CURRENT: &str = "co-current";
@@ -221,11 +223,12 @@ co_core::checked_text!(Tree, |id| (40..=64).contains(&id.len()) && id.is_hex(), 
     Refusal::new(format!("{id:?} names no build"))
 });
 
-/// What an update writes in `bin`: a binary, its settings, its acts, or the staging copy a killed update leaves.
+/// What an update writes in `bin`: a binary, its settings, its acts, the link to its page, or the staging copy a killed
+/// update leaves.
 enum Built {
-    /// `co-<tree>`, and `co-<tree>.toml` and `co-<tree>.acts` beside it.
+    /// `co-<tree>`, and `co-<tree>.toml`, `co-<tree>.acts` and `co-<tree>.web` beside it.
     Binary,
-    /// `.co-<tree>`, and `.co-<tree>.acts`.
+    /// `.co-<tree>`, `.co-<tree>.acts` and `.co-<tree>.web`.
     Staged,
 }
 
@@ -240,9 +243,9 @@ impl Built {
         tree.parse::<Tree>().ok().map(|_| built)
     }
 
-    /// The binary that `name` belongs to: itself, or the one whose settings or acts it holds.
+    /// The binary that `name` belongs to: itself, or the one whose settings, acts or page it holds.
     fn binary(name: &str) -> &str {
-        [".toml", ".acts"]
+        [".toml", ".acts", ".web"]
             .iter()
             .find_map(|suffix| name.strip_suffix(suffix))
             .unwrap_or(name)
@@ -366,6 +369,8 @@ pub enum Step {
     Serve,
     /// A file the services read at their start, or the acts' folder, does not read with the binary they would run.
     Settings,
+    /// The page that the settings name is not proven, did not come, or does not read with the binary that would serve it.
+    Page,
     /// A launchd job did not restart onto the new binary.
     Restart(Job),
     /// Anything else: a git read, a file of `bin`, the disk's free space unread.
@@ -422,6 +427,7 @@ impl fmt::Display for Failed {
                 "co update: a file of build/ does not read with {tree}, so no service was restarted; those running \
                  keep the settings they started with"
             ),
+            Step::Page => write!(f, "co update: the page that {WEB} names was not laid beside {tree}"),
             Step::Restart(job) => {
                 return write!(
                     f,
@@ -456,7 +462,7 @@ impl Tell for CompanyDaemon {
 }
 
 /// What stopped an update, and the line it writes for it.
-struct Stop {
+pub(crate) struct Stop {
     /// What the managers are told.
     failed: Failed,
     /// The line, after `co update: `.
@@ -493,7 +499,7 @@ enum Unfit {
 }
 
 /// What a main checkout's HEAD says to build.
-struct Sources {
+pub(crate) struct Sources {
     /// The commit HEAD named, which all of this is read from.
     commit: Sha,
     /// The name of its binary.
@@ -504,6 +510,8 @@ struct Sources {
     settings: String,
     /// What stands beside its binary for the acts on GitHub.
     acts: Listed,
+    /// The page that its binary serves; none leaves it the one compiled in.
+    page: Option<Source>,
 }
 
 /// The program an update installs.
@@ -602,6 +610,7 @@ impl Update<'_> {
         }
         let settings = self.settings(&binary, &sources)?;
         self.place(&sources, &binary)?;
+        self.lay(&sources, &binary)?;
         let settled = bin.join(SETTLED);
         if moved {
             Update::swap(&bin, &tree)?;
@@ -609,7 +618,7 @@ impl Update<'_> {
         } else if let Some(settings) = &settings
             && fs::read_to_string(&settled).ok().as_ref() != Some(settings)
         {
-            Update::mark(&bin, &tree)?;
+            Update::mark(&bin, &tree, &Job::ALL)?;
             writeln!(out, "co update: the settings changed").ok();
         }
         if let Some(settings) = settings {
@@ -725,6 +734,7 @@ impl Update<'_> {
                 "the main checkout's HEAD is not in origin/main",
             ));
         }
+        let page = self.page(&commit)?;
         let acts = format!("{ACTS}/");
         let acts = self.printed(&["ls-tree", "-z", commit.as_str(), "--", &acts, APP])?;
         let acts = Listed::of(&acts)
@@ -735,6 +745,7 @@ impl Update<'_> {
             pin,
             settings,
             acts,
+            page,
         })
     }
 
@@ -778,11 +789,7 @@ impl Update<'_> {
 
     /// Whether `binary` reads the acts in `staged`; this program reads them for one that has no command for it.
     fn reads(&self, binary: &Path, staged: &Path) -> Result<(), Unfit> {
-        let listed = self.asked(binary, vec!["commands".to_owned()])?;
-        if String::from_utf8_lossy(&listed.stdout)
-            .lines()
-            .any(|line| line == CHECK.join(" "))
-        {
+        if self.lists(binary, &CHECK)? {
             let argv = CHECK
                 .map(str::to_owned)
                 .into_iter()
@@ -974,11 +981,7 @@ impl Update<'_> {
                 format!("no service restarts: {} {fault}", tree.binary()),
             )
         };
-        let listed = self.asked(binary, vec!["commands".to_owned()]).map_err(stopped)?;
-        if !String::from_utf8_lossy(&listed.stdout)
-            .lines()
-            .any(|line| line == "settings")
-        {
+        if !self.lists(binary, &["settings"]).map_err(stopped)? {
             return Ok(None);
         }
         let read = self.asked(binary, vec!["settings".to_owned()]).map_err(stopped)?;
@@ -1003,6 +1006,15 @@ impl Update<'_> {
             self.asked(binary, path.help())?;
         }
         Ok(())
+    }
+
+    /// Whether `binary` has the command of these `words`.
+    fn lists(&self, binary: &Path, words: &[&str]) -> Result<bool, Unfit> {
+        let listed = self.asked(binary, vec!["commands".to_owned()])?;
+        let words = words.join(" ");
+        Ok(String::from_utf8_lossy(&listed.stdout)
+            .lines()
+            .any(|line| line == words))
     }
 
     /// What `binary` answers to `args`; its failure in words, as "does not serve `co commands` (exit 2)".
@@ -1034,14 +1046,14 @@ impl Update<'_> {
         };
         fs::remove_file(&link).if_there().map_err(unwritten(&link))?;
         symlink(tree.binary(), &link).map_err(unwritten(&link))?;
-        Update::mark(bin, tree)?;
+        Update::mark(bin, tree, &Job::ALL)?;
         let current = bin.join(CURRENT);
         fs::rename(&link, &current).map_err(unwritten(&current))
     }
 
-    /// Writes every job's restart marker; one that stands keeps the plist it names.
-    fn mark(bin: &Path, tree: &Tree) -> Result<(), Stop> {
-        for job in Job::ALL {
+    /// Writes the restart marker of each of `jobs`; one that stands keeps the plist it names.
+    fn mark(bin: &Path, tree: &Tree, jobs: &[Job]) -> Result<(), Stop> {
+        for job in jobs {
             let marker = bin.join(job.marker());
             OpenOptions::new()
                 .create(true)
@@ -1127,7 +1139,7 @@ impl Update<'_> {
     }
 
     /// Removes each staging copy and, when the link moved from `previous`, each binary other than `tree`'s and
-    /// `previous`, with its settings and its acts.
+    /// `previous`, with its settings, its acts and its link to a page; then each page that no link leads to.
     fn prune(bin: &Path, tree: &Tree, moved: Option<Option<&Path>>, err: &mut dyn Write) {
         let entries = match fs::read_dir(bin) {
             Ok(entries) => entries,
@@ -1160,6 +1172,9 @@ impl Update<'_> {
             if let Err(e) = removed {
                 writeln!(err, "co update: {}: {e}", entry.path().display()).ok();
             }
+        }
+        if let Err(e) = Update::prune_pages(bin) {
+            writeln!(err, "co update: an old page stays in {}: {e}", bin.display()).ok();
         }
     }
 

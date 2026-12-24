@@ -298,16 +298,22 @@ impl Desk {
     }
 
     /// The company calls `role` as `called` says, in a settings folder `at` that has every other file of the build.
-    pub(crate) fn calling(mut self, at: &Path, role: &str, called: &str) -> Outcome<Desk> {
-        for file in fs::read_dir(self.build.path())? {
-            let file = file?;
-            symlink(file.path(), at.join(file.file_name()))?;
-        }
+    pub(crate) fn calling(self, at: &Path, role: &str, called: &str) -> Outcome<Desk> {
         let row = format!("[role.{role}]\n");
         let roles = self.build.text("roles.toml")?;
         let roles = roles.replacen(&row, &format!("{row}called = {called:?}\n"), 1);
-        fs::remove_file(at.join("roles.toml"))?;
-        fs::write(at.join("roles.toml"), roles)?;
+        self.with_settings(at, "roles.toml", &roles)
+    }
+
+    /// The settings file `name` holds `text`, in a settings folder `at` that has every other file of the build.
+    pub(crate) fn with_settings(mut self, at: &Path, name: &str, text: &str) -> Outcome<Desk> {
+        for file in fs::read_dir(self.build.path())? {
+            let file = file?;
+            if file.file_name() != name {
+                symlink(file.path(), at.join(file.file_name()))?;
+            }
+        }
+        fs::write(at.join(name), text)?;
         self.build = Build::at(at);
         Ok(self)
     }

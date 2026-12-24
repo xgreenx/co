@@ -18,10 +18,10 @@ use co_watch::request::{Bodies, Connection, RequestError, RequestHead};
 use co_watch::slots::Slots;
 
 use crate::answer::{Answer, Answers as _};
-use crate::door::{Door, PAGE, STEPS};
-use crate::files::File as PageFile;
+use crate::door::{Door, STEPS};
 use crate::question::{NoAnswer, Question, Shared};
 use crate::site::Admits as _;
+use crate::web_page::WebPage;
 
 /// The most connections served at once at each door; past them the next waits in the kernel's queue until one ends.
 pub const CONNECTIONS: usize = 16;
@@ -46,10 +46,17 @@ const UPLOADS: usize = 2;
 const FILE_DEADLINE: Duration = Duration::from_secs(600);
 /// Where a browser sends a file, and below it each one by its sum.
 const FILES: &str = "/files";
+/// Where a browser sends a press.
+const PRESS: &str = "/press";
+/// Where it asks what the owner's passkey has to sign for one.
+const CHALLENGE: &str = "/press/challenge";
+/// The addresses that the server answers itself. No file of a page stands at one of them or below it.
+pub(crate) const OWN: [&str; 4] = [ANSWERS, STEPS, FILES, PRESS];
 
 /// The server of the owner's page.
 pub struct Server<D> {
     site: Site,
+    page: WebPage,
     daemon: D,
     shared: Shared,
     files: Files,
@@ -79,10 +86,11 @@ struct Doorway<'s, D> {
 }
 
 impl<D: Daemon + Sync> Server<D> {
-    /// The server of the page at `site`, which asks `daemon` and keeps what the owner sends in `files`.
-    pub fn new(site: Site, daemon: D, files: Files) -> Server<D> {
+    /// The server of `page` at `site`, which asks `daemon` and keeps what the owner sends in `files`.
+    pub fn new(site: Site, page: WebPage, daemon: D, files: Files) -> Server<D> {
         Server {
             site,
+            page,
             daemon,
             shared: Shared::default(),
             files,
@@ -248,18 +256,19 @@ impl<D: Daemon + Sync> Doorway<'_, D> {
         let door = self.door(head);
         let (path, query) = head.path().split_once('?').unwrap_or((head.path(), ""));
         let Some(name) = path.strip_prefix(ANSWERS) else {
-            let path = if path.starts_with(STEPS) {
-                PAGE
-            } else if PageFile::is_at_the_door(path) {
-                path
+            let page = &self.server.page;
+            let file = if path.starts_with(STEPS) {
+                Some(page.stranger())
+            } else if let Some(open) = page.open(path) {
+                Some(open)
             } else {
                 match door.lets(path == "/")? {
-                    Ok(true) => path,
-                    Ok(false) => PAGE,
+                    Ok(true) => page.at(path),
+                    Ok(false) => Some(page.stranger()),
                     Err(reason) => return Ok(Answer::Without(reason)),
                 }
             };
-            return Ok(PageFile::at(path).map_or(Answer::NotFound, Answer::File));
+            return Ok(file.map_or(Answer::NotFound, Answer::File));
         };
         if head.one("sec-fetch-site")?.is_some_and(|site| site != "same-origin") {
             return Ok(Answer::Forbidden);
@@ -292,7 +301,7 @@ impl<D: Daemon + Sync> Doorway<'_, D> {
     /// The answer to what a page of this site sends.
     fn post(&self, connection: &mut Connection<UnixStream>, mut head: RequestHead) -> Result<Answer, RequestError> {
         let length = head.length(match head.path() {
-            "/press" | "/press/challenge" => PRESS_MAX,
+            PRESS | CHALLENGE => PRESS_MAX,
             _ => BODY_MAX,
         })?;
         let mut reserved = self.bodies.reserve();
@@ -302,8 +311,8 @@ impl<D: Daemon + Sync> Doorway<'_, D> {
             return door.step(step, &body);
         }
         match head.path() {
-            "/press/challenge" => door.challenge(&body),
-            "/press" => {
+            CHALLENGE => door.challenge(&body),
+            PRESS => {
                 let answer = door.press(&body);
                 // Without an answer of the daemon too: it may have written it all the same.
                 if !matches!(

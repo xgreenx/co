@@ -49,19 +49,19 @@ pub(crate) enum PinError {
     #[error("GitHub did not say whether {pin} is on main with its checks passed: {error}")]
     Unread {
         /// The commit asked about.
-        pin: Pin,
+        pin: Source,
         /// GitHub's answer.
         error: Box<GitHubError>,
     },
     /// Its repository's main does not hold it.
     #[error("{0} is not on its repository's main")]
-    OffMain(Pin),
+    OffMain(Source),
     /// A job of a run of its own on main failed.
     #[error("{0} is red on main: the job \"{1}\" failed")]
-    Red(Pin, String),
+    Red(Source, String),
     /// Its checks have not passed.
     #[error("{0} has no run of {checks} on main that ended in success, the newest: {1}", checks = LINUX.path)]
-    Unchecked(Pin, String),
+    Unchecked(Source, String),
 }
 
 /// A workflow whose run checks a commit.
@@ -72,13 +72,20 @@ struct Checks {
     gate: Gate<'static>,
 }
 
+/// A commit of a repository on GitHub.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Source {
+    /// The repository.
+    pub(crate) repo: Repo,
+    /// The commit.
+    pub(crate) rev: Sha,
+}
+
 /// A commit of the repository that holds co's code.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Pin {
-    /// The repository.
-    repo: Repo,
     /// The commit.
-    rev: Sha,
+    source: Source,
     /// The release that holds its program; none where the manifest names none.
     release: Option<Box<Release>>,
 }
@@ -141,8 +148,7 @@ impl Pin {
         match (repo, rev.parse()) {
             (Some(repo), Ok(_)) if repo.as_str() != PROGRAM_REPOSITORY => Err(PinError::Elsewhere(repo)),
             (Some(repo), Ok(rev)) => Ok(Some(Pin {
-                repo,
-                rev,
+                source: Source { repo, rev },
                 release: package.and_then(|package| package.metadata.co),
             })),
             _ => Err(PinError::Line),
@@ -151,14 +157,17 @@ impl Pin {
 
     /// The commit's 40 characters.
     pub(crate) fn rev(&self) -> &str {
-        self.rev.as_str()
+        self.source.rev.as_str()
     }
 
     /// What names its program: the commit and, where the manifest holds one of its program for this platform, the
     /// checksum, each on its line.
     pub(crate) fn names(&self) -> String {
-        let sum = self.release.as_ref().and_then(|release| release.sum(&self.rev).ok());
-        iter::once(self.rev.to_string())
+        let sum = self
+            .release
+            .as_ref()
+            .and_then(|release| release.sum(&self.source.rev).ok());
+        iter::once(self.source.rev.to_string())
             .chain(sum.map(Sum::to_string))
             .map(|name| name + "\n")
             .collect()
@@ -166,19 +175,39 @@ impl Pin {
 
     /// Its repository's address.
     pub(crate) fn url(&self) -> String {
-        format!("https://github.com/{}", self.repo)
+        self.source.url()
     }
 
     /// The program GitHub built of it, asked for with `env`; none where the manifest names no release.
     pub(crate) fn fetch(&self, env: &Env) -> Option<Result<Program, FetchError>> {
         self.release
             .as_ref()
-            .map(|release| release.fetch(&self.repo, &self.rev, env))
+            .map(|release| release.fetch(&self.source.repo, &self.source.rev, env))
     }
 
     /// Refused unless GitHub says that the commit is on its repository's main and that its checks on Linux passed.
     /// Answers what its checks on macOS say where they have not passed.
     pub(crate) fn prove(&self, github: &dyn GitHub) -> Result<Option<String>, PinError> {
+        let source = &self.source;
+        let runs = source.prove(github)?;
+        Ok(match source.outcome(&MACOS, &runs, github) {
+            Ok(Outcome::Passed) => None,
+            Ok(Outcome::Red(job)) => Some(format!("{self} is red on macOS: the job \"{job}\" failed")),
+            Ok(Outcome::Open(newest)) => Some(format!("{self} has not passed on macOS, the newest run: {newest}")),
+            Err(e) => Some(format!("GitHub did not say whether {self} passed on macOS: {e}")),
+        })
+    }
+}
+
+impl Source {
+    /// Its repository's address.
+    pub(crate) fn url(&self) -> String {
+        format!("https://github.com/{}", self.repo)
+    }
+
+    /// Refused unless GitHub says that the commit is on its repository's main and that its checks on Linux passed.
+    /// Answers every run of its.
+    pub(crate) fn prove(&self, github: &dyn GitHub) -> Result<Vec<ActionsRun>, PinError> {
         let unread = |error| PinError::Unread {
             pin: self.clone(),
             error: Box::new(error),
@@ -188,16 +217,10 @@ impl Pin {
         }
         let runs = github.head_runs(&self.repo, &self.rev).map_err(unread)?;
         match self.outcome(&LINUX, &runs, github).map_err(unread)? {
-            Outcome::Passed => {}
-            Outcome::Red(job) => return Err(PinError::Red(self.clone(), job)),
-            Outcome::Open(newest) => return Err(PinError::Unchecked(self.clone(), newest)),
+            Outcome::Passed => Ok(runs),
+            Outcome::Red(job) => Err(PinError::Red(self.clone(), job)),
+            Outcome::Open(newest) => Err(PinError::Unchecked(self.clone(), newest)),
         }
-        Ok(match self.outcome(&MACOS, &runs, github) {
-            Ok(Outcome::Passed) => None,
-            Ok(Outcome::Red(job)) => Some(format!("{self} is red on macOS: the job \"{job}\" failed")),
-            Ok(Outcome::Open(newest)) => Some(format!("{self} has not passed on macOS, the newest run: {newest}")),
-            Err(e) => Some(format!("GitHub did not say whether {self} passed on macOS: {e}")),
-        })
     }
 
     /// What `checks` say of this commit's files, from the newest of their `runs` on main back: the first that passed or
@@ -219,11 +242,11 @@ impl Pin {
 }
 
 impl Checks {
-    /// Their runs among `runs` at `pin` on main, from its repository and no fork, newest first.
-    fn among<'a>(&self, runs: &'a [ActionsRun], pin: &Pin) -> Vec<&'a ActionsRun> {
+    /// Their runs among `runs` at `source` on main, from its repository and no fork, newest first.
+    fn among<'a>(&self, runs: &'a [ActionsRun], source: &Source) -> Vec<&'a ActionsRun> {
         let mut found: Vec<_> = runs
             .iter()
-            .filter(|run| run.path == self.path && run.head_repo == pin.repo.as_str() && run.head_sha == pin.rev)
+            .filter(|run| run.path == self.path && run.head_repo == source.repo.as_str() && run.head_sha == source.rev)
             .filter(|run| run.head_branch == MAIN && run.event != RunEvent::PullRequest)
             .collect();
         found.sort_by_key(|run| Reverse(run.id));
@@ -232,6 +255,12 @@ impl Checks {
 }
 
 impl fmt::Display for Pin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.source.fmt(f)
+    }
+}
+
+impl fmt::Display for Source {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}@{}", self.repo, self.rev)
     }

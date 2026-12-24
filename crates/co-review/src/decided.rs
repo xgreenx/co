@@ -4,8 +4,9 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use co_core::company::OWNER;
+use co_core::{DecisionId, PullRequestRef, Refusal};
 use co_ledger::Projects;
-use co_ledger::decisions::{Holding, Ledger, Level, Line, Moment, PAGE};
+use co_ledger::decisions::{Hold, Holding, Ledger, Level, Line, Moment, Over, PAGE, Reach};
 use co_store::log::LogRow as _;
 use co_store::store::{ReadStore, Write};
 use co_store::task::{Task, Tasks};
@@ -18,6 +19,39 @@ use crate::company::{Company, CompanyError};
 /// The day of `now`, as every end of a decision is held against it.
 fn day(now: Timestamp) -> Date {
     now.to_zoned(TimeZone::UTC).date()
+}
+
+/// The owner's recorded yes to a merge that is theirs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Yes {
+    /// The decision that records it.
+    pub decision: DecisionId,
+    /// What it settles.
+    pub settles: String,
+    /// The request whose merge it says yes to.
+    pub(crate) pr: PullRequestRef,
+    /// Whether its words or what it settles link the request.
+    pub(crate) links: bool,
+}
+
+impl Yes {
+    /// What its merger reads before it counts: a decision that does not link the request may be about something else.
+    /// None for one that links it, and for `read`, the decision its merger has read.
+    pub(crate) fn to_read(&self, read: Option<DecisionId>) -> Option<String> {
+        let seen = self.links || read == Some(self.decision);
+        (!seen).then(|| {
+            format!(
+                "{} does not link {}. It settles: {}",
+                self.decision, self.pr, self.settles
+            )
+        })
+    }
+}
+
+impl fmt::Display for Yes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "by {OWNER}'s word, {}: {}", self.decision, self.settles)
+    }
 }
 
 /// The owner's decisions as a store holds them.
@@ -87,6 +121,50 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             &Moment::at(self.store.as_ref(), day(self.store.as_ref().now())),
         );
         Ok(Wider(&holding).to_string())
+    }
+
+    /// The owner's yes to the merge of `pr` that `id` records. Refused unless it is recorded and holds for `pr`: for a
+    /// task that links it, its repository, a project that has it, or the company. One for a single act counts where it
+    /// links `pr`: the act is that merge, and no other request merges by it.
+    pub(crate) fn yes_to(&self, id: DecisionId, pr: &PullRequestRef) -> Result<Yes, CompanyError> {
+        let refused = |why: String| Refusal::new(format!("{pr} is not merged by {id}: {why}."));
+        let store = self.store.as_ref();
+        let ledger = Ledger::of(store)?;
+        let decision = ledger
+            .recorded(id)
+            .ok_or_else(|| refused("nobody recorded it".to_owned()))?;
+        let links = [&decision.words, &decision.settles]
+            .into_iter()
+            .any(|text| PullRequestRef::linked(text).any(|linked| linked == *pr));
+        match ledger.hold(decision, &Moment::at(store, day(store.now()))) {
+            Hold::Holds => {}
+            Hold::Over(Over::Used) if links => {}
+            Hold::Over(Over::Used) => {
+                let why = format!(
+                    "it is for one act and does not link this request. It settles: {}",
+                    decision.settles
+                );
+                return Err(refused(why).into());
+            }
+            Hold::Over(over) => return Err(refused(format!("it is over, {over}")).into()),
+            Hold::Unsorted => return Err(refused("nobody has said for whom it holds".to_owned()).into()),
+        }
+        let reached = match decision.reach.as_ref().map(Reach::level) {
+            Some(Level::Task { task, .. }) => store.load(task.as_str())?.prs.contains_key(pr),
+            Some(Level::Repository(repo)) => *repo == pr.repo,
+            Some(Level::Project(name)) => Projects::of(self.build)?.of_repo(&pr.repo).any(|of| of == name),
+            Some(Level::Company) => true,
+            None => false,
+        };
+        match reached {
+            true => Ok(Yes {
+                decision: id,
+                settles: decision.settles.clone(),
+                pr: pr.clone(),
+                links,
+            }),
+            false => Err(refused("it holds for something else".to_owned()).into()),
+        }
     }
 
     /// The decisions as the store holds them now, and none, with a warning, when their log does not read.
