@@ -6,8 +6,7 @@ use std::sync::{Arc, Mutex};
 use co_core::company::OWNER;
 use co_core::daemon::Serves as _;
 use co_core::{
-    Build, Clock as _, Config, DecisionId, MemberName, PullRequestRef, Refusal, RunRef, StaffLimits, TaskId, Way,
-    WordId,
+    Clock as _, Config, DecisionId, MemberName, PullRequestRef, Refusal, RunRef, StaffLimits, TaskId, Way, WordId,
 };
 use co_ledger::decisions::Draft;
 use co_messages::awaited::Item;
@@ -86,7 +85,11 @@ struct Desk {
 
 impl Desk {
     fn of(company: &Company) -> Outcome<Desk> {
-        let Config { approvals, routing, .. } = Config::load(&Build::compiled())?;
+        let Config {
+            approvals,
+            routing,
+            roles,
+        } = Config::load(&Build::compiled())?;
         let clock = Arc::new(Hand::at("2026-05-04T08:00:00Z")?);
         let room = company.room(Vec::new())?;
         let words = Words::open(
@@ -105,7 +108,7 @@ impl Desk {
                 hearing: Arc::new(Unasked),
                 clock: clock.clone(),
                 limits: Arc::clone(&limits),
-                roles: Arc::new(Build::compiled().roles().expect("the roles")),
+                roles: Arc::new(roles),
             },
             store: company.store(),
             routing: routing.clone(),

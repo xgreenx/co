@@ -621,7 +621,10 @@ impl VerdictArgs {
         let times = task.verdict_times(&subject, task.member_id(recorded.session), &recorded.body.role);
         if let [.., found, _] = times.as_slice() {
             for word in &words {
-                out.print(format_args!("left open by {}\n", word.said(&task, &subject, *found)))?;
+                out.print(format_args!(
+                    "left open by {}\n",
+                    word.said(&task, task.judge(&subject), &subject, *found)
+                ))?;
             }
         }
         if !task.prs.contains_key(&subject) {

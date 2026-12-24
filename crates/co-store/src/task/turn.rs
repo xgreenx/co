@@ -831,6 +831,8 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
     /// over. The team lead is the one the task lists, else the standing member whose team-lead verdict stands at the
     /// head. The manager is woken only where the PR has neither. A PR GitHub reported merged or closed is no one's
     /// turn, whoever merged it.
+    /// In a company without a team lead ([`Task::judge`]) the manager decides a round where it gave a verdict; where it
+    /// gave none, a standing `changes` is the author's once every position has a verdict, and else the manager merges.
     pub fn turn(&mut self, url: &str) -> Result<Option<Turn>, C::Error> {
         let task = self.task;
         if let Some(settled) = task.settled.get(url) {
