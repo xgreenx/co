@@ -10,6 +10,7 @@ import { Scene, Vector3, WebGLRenderer } from '../three/three.js'
 import { waiting } from '../waiting.js'
 import { arrows } from './arrows.js'
 import { carry } from './carry.js'
+import { shift } from './shift.js'
 import { crowd, RING } from './crowd.js'
 import { ground } from './ground.js'
 import { hands } from './hands.js'
@@ -30,6 +31,7 @@ await style('space.css')
 /** @import { Parts, Shape, Task } from '../answers.js' */
 /** @import { Places } from '../map/places.js' */
 /** @import { Put } from './carry.js' */
+/** @import { Move } from './shift.js' */
 /** @import { Thing } from './hands.js' */
 /** @import { Look, Planet } from './look.js' */
 /** @import { Named } from './names.js' */
@@ -70,13 +72,13 @@ const SLOW_PICTURE_MS = 20
  * It throws where the browser has no 3D.
  * @param {HTMLElement} place
  * @param {(task: string, page?: 'needs') => void} open
- * @param {{ bar: HTMLElement, over: HTMLElement[], beside?: HTMLElement[], put?: Put }} head the bar its button stands in, what lies over
- *   it at its top and its foot, and what stands in it anywhere: words and arrows keep clear of both; put puts a member on a task
+ * @param {{ bar: HTMLElement, over: HTMLElement[], beside?: HTMLElement[], put?: Put, move?: Move }} head the bar its button stands in, what lies over
+ *   it at its top and its foot, and what stands in it anywhere: words and arrows keep clear of both; put puts a member on a task, move a task on an orbit
  * @param {(canvas: HTMLCanvasElement) => void} lost the browser took its 3D away; the canvas hears when it is back
  * @param {Look} [look]
  * @returns {Shape}
  */
-export function space(place, open, { bar, over, beside = [], put }, lost, look = plain) {
+export function space(place, open, { bar, over, beside = [], put, move }, lost, look = plain) {
   const renderer = new WebGLRenderer({ powerPreference: 'low-power' })
   const off = new AbortController()
   const { signal } = off
@@ -175,6 +177,7 @@ export function space(place, open, { bar, over, beside = [], put }, lost, look =
   const away = (one) => Math.hypot(one.x - V.middle().x, one.y - V.middle().y)
   const near = () => order.find((one) => one.px > NEAR && away(one) < one.px)
 
+  const shifted = shift(sky, V, move)
   const carried = carry(sky, V, crew, () => order, put)
   const hand = hands(
     sky,
@@ -198,6 +201,7 @@ export function space(place, open, { bar, over, beside = [], put }, lost, look =
       },
       moved,
       carry: carried,
+      shift: shifted,
     },
     close,
     signal,
@@ -288,6 +292,7 @@ export function space(place, open, { bar, over, beside = [], put }, lost, look =
     const members = crew.frame(travels() ? dt : 0, still.matches, balls, V.eye, V.size.h, clock)
     const fastest = write(members.drawn)
     carried.frame()
+    shifted.frame()
     if (ready) renderer.render(scene, V.eye)
     if (lively) {
       watch(gap)
@@ -460,6 +465,7 @@ export function space(place, open, { bar, over, beside = [], put }, lost, look =
     spread = shown.length ? now : undefined
     const radii = [...ORBITS.map(([name]) => name), null].map((name) => now.rings.get(name) ?? 0)
     floor.orbits(radii)
+    shifted.orbits(radii)
     heaven.orbits?.(radii)
     const inner = Math.min(...radii.filter((radius) => radius > 0))
     laps = radii.map((radius) => (radius > 0 ? LAP * (radius / inner) ** 1.5 : LAP))
@@ -634,6 +640,7 @@ export function space(place, open, { bar, over, beside = [], put }, lost, look =
       heaven.close()
       small.close()
       carried.close()
+      shifted.close()
       crew.close()
       floor.close()
       renderer.dispose()

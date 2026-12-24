@@ -300,7 +300,7 @@ async function choose(name) {
   shape.close()
   try {
     if (name === 'space' && !next) throw new Error('the space did not load')
-    shape = next ? next.space(byId('shape'), open, { bar: byId('rest'), over: head, beside: [needs], put }, stand) : map(byId('shape'), open, [needs])
+    shape = next ? next.space(byId('shape'), open, { bar: byId('rest'), over: head, beside: [needs], put, move }, stand) : map(byId('shape'), open, [needs])
   } catch {
     return flat()
   }
@@ -315,6 +315,8 @@ async function choose(name) {
 
 /** Puts a member on a task, as the form of the task's card does. @type {import('./space/carry.js').Put} */
 const put = (member, task) => says.reach((form) => form.put(task, member))
+/** Moves a task to an orbit, as the button on its card does. @type {import('./space/shift.js').Move} */
+const move = (task, to) => says.reach((form) => form.open({ title: called(task), make: () => ({ says: 'orbit', task: task.id, to }) }))
 
 /** Where 3D fails, the flat map stands in. */
 function flat() {
