@@ -283,6 +283,8 @@ impl Unread {
                 fs::copy(table.path(), build.join(table.file_name()))?;
             }
         }
+        fs::create_dir(main.join("docs"))?;
+        fs::copy(Build::compiled().path().join(Build::ORG), build.join(Build::ORG))?;
         fs::write(build.join("approvals.toml"), "")?;
         let hired = Change::Hired {
             at: "2026-12-22T08:00:00+00:00".parse()?,
