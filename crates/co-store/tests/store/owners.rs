@@ -5,14 +5,15 @@ use std::collections::BTreeSet;
 
 use co_core::company::{OWNER, OWNER_WORD};
 use co_core::{
-    Assigned, Blocker, Body, Created, Decision, Dispatched, Event, Group, MANAGER, Plan, PrLinked, PrOutside,
-    PrSettled, PrState, Resolved, RouteName, Routed, Row, Standing, StepTaken, Verdict,
+    Assigned, Blocker, Body, Created, Decision, Dispatched, Event, Group, MANAGER, PrLinked, PrOutside, PrSettled,
+    PrState, Resolved, RouteName, Routed, Standing, StepTaken, Verdict,
 };
 use co_fixtures::Suite;
 use co_fixtures::github::{ALL_METHODS, Batch, FakeGitHub};
 use co_github::{Carries, Carry, Known, MergeMethods, MergeStatus, ReviewDecision};
 use co_store::raised::{Raised, RaisedId, Stands, TaskQuestions};
 use co_store::task::{MergeState, Merger, Merges, Moves, NoCarry, Owners, Staffing, Step, Task};
+use co_store::{Plan, Row};
 use indexmap::IndexMap;
 
 const REPO: &str = "ada/company";

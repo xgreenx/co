@@ -16,7 +16,7 @@ use clap::{Args, Subcommand};
 use co_core::company::OWNER;
 use co_core::daemon::ask;
 use co_core::{
-    Acts, At, Body, CompanySession, Config, Decision, DecisionId, MANAGER, PullRequestRef, Refusal, Routing, Row, Sha,
+    Acts, At, Body, CompanySession, Config, Decision, DecisionId, MANAGER, PullRequestRef, Refusal, Routing, Sha,
     ShortSha as _, Subject, TEAM_LEAD, TaskId, Verdict,
 };
 use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known};
@@ -42,6 +42,7 @@ use co_review::merge::{Attempt, MergeRequest, Merged, Merging};
 use co_review::plan::{Freed, HandFile, Planned, Rewrite};
 use co_review::verdict::{Judgment, Word};
 use co_staff::card::RECENT_ASK;
+use co_store::Row;
 use co_store::raised::{TaskQuestions, TellsQuestions};
 use co_store::roster::{Directory, Member, Roster};
 use co_store::store::Store;

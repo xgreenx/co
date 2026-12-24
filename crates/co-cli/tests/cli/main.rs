@@ -30,6 +30,7 @@ mod misread;
 mod msg;
 mod note_reader;
 mod page;
+mod parts;
 mod pr;
 mod propose;
 mod publish;

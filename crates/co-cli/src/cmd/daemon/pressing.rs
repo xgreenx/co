@@ -1,15 +1,16 @@
 //! What a press of the owner's page reads on GitHub and starts there, as the daemon does both.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::time::Duration;
 use std::{io, slice, thread};
 
-use co_core::{Acts, ActsError, Build, Config, PullRequestRef, Refusal, SystemClock, WATCHER};
+use co_core::{Acts, ActsError, Build, Config, Env, PullRequestRef, Refusal, SystemClock, WATCHER};
 use co_github::{Act, AskAgain, Carry, Gh, Known};
 use co_messages::button::Buttons;
 use co_messages::button::fixed::Look;
-use co_messages::members::Staff;
+use co_messages::members::{KeptStaff, Staff};
 use co_messages::messages::record::MergeLine;
 use co_messages::messages::room::Room;
 use co_messages::msg::buttons::KeptButtons;
@@ -17,17 +18,22 @@ use co_messages::msg::merge::Whose;
 use co_messages::msg::press::routes::Presses;
 use co_messages::msg::press::words_alone::WordsAlone;
 use co_messages::msg::press::{Busy, Looks, Pressing};
+use co_messages::msg::self_merge::{Complete, Standing};
 use co_messages::queue::HeldPr;
+use co_messages::send::Sending;
+use co_review::by_itself::MergeLines;
 use co_review::company::Company;
 use co_review::holds::Holds;
 use co_store::roster::Session;
 use co_store::store::Store;
 use co_watch::event::GitHubEvent;
-use co_watch::offers::Judges;
+use co_watch::offers::{Judges, OfferNews};
 use co_watch::prs::Hears;
+use co_watch::selfmerge::{Judged, Judges as LineJudges, SelfMerging};
 
 use super::Daemon;
 use crate::cmd::doers::CompanyDoers;
+use crate::main_head::MainHead;
 
 /// An act or a merge line as GitHub and the store tell of it, read anew for each look.
 pub struct LiveLooks {
@@ -90,6 +96,46 @@ impl Judges for LiveLooks {
     }
 }
 
+/// A merge line that may merge by itself, by the rules that the newest commit of the main branch holds: neither an edit
+/// in the main checkout nor what the daemon read as it started gives one a merge.
+pub struct LiveLines {
+    looks: LiveLooks,
+    /// The main checkout.
+    main: PathBuf,
+}
+
+/// The merge lines in the daemon's own mailroom.
+struct RoomLines<'l>(&'l Room);
+
+impl MergeLines for RoomLines<'_> {
+    fn last(&self, pr: &PullRequestRef) -> Result<Vec<MergeLine>, Refusal> {
+        Ok(self.0.read(|mailroom| mailroom.last_merge_lines(pr).cloned().collect()))
+    }
+}
+
+impl LineJudges for LiveLines {
+    fn standing(&self, pr: &PullRequestRef) -> Result<Standing, Refusal> {
+        let main = MainHead::of(&Env::current(), &self.main);
+        let head = main.newest()?;
+        let config = main.gated_at(&head, &self.looks.config)?;
+        if !config.approvals.merge.by_itself().contains(&pr.repo) {
+            return Ok(Standing::ByHand);
+        }
+        let mains = main.mains(&head)?;
+        let mut company = Company {
+            config: &config,
+            ..self.looks.company()
+        };
+        let found = company.by_itself(&*self.looks.github, &RoomLines(&self.looks.room), &mains, pr)?;
+        Ok(found.standing())
+    }
+
+    fn unstopped(&self, complete: &Complete) -> Result<(), Refusal> {
+        let company = self.looks.company();
+        Ok(company.unstopped_by_itself(&*self.looks.github, complete)?)
+    }
+}
+
 impl Looks for LiveLooks {
     fn look(&self, act: &Act) -> Result<Look, Refusal> {
         let mut company = self.company();
@@ -125,6 +171,33 @@ impl Daemon {
             known: Known::home(&self.home),
             room: Arc::clone(room),
         }
+    }
+
+    /// What merges complete merge lines by themselves, with what the routes `news` hear.
+    pub fn self_merging(
+        &self,
+        room: &Arc<Room>,
+        staff: &Arc<KeptStaff>,
+        sending: Sending,
+        news: OfferNews,
+    ) -> Result<SelfMerging<Gh, LiveLines, CompanyDoers>, ActsError> {
+        let github = self.github();
+        let folder = self.home.state_dir(&self.id);
+        let approvals = &self.config.approvals;
+        Ok(SelfMerging {
+            staff: Arc::clone(staff),
+            sending,
+            judge: LiveLines {
+                looks: self.looks(room, &github),
+                main: self.main.clone(),
+            },
+            acting: CompanyDoers::installed(&github, &self.build, approvals, &self.home, &folder)?,
+            acts: Acts::installed(&self.build)?,
+            again: AskAgain::default(),
+            github,
+            news,
+            judged: Judged::default(),
+        })
     }
 
     fn pressing(&self, room: &Arc<Room>, github: &Arc<Gh>, staff: &Arc<dyn Staff>) -> Result<Pressing, ActsError> {

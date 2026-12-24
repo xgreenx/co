@@ -14,7 +14,7 @@ use std::fmt;
 use clap::{ArgGroup, Args, Subcommand};
 use co_core::company::OWNER;
 use co_core::daemon::{Daemon, ask};
-use co_core::{DecisionId, NoteId, OneLine as _, Plan, Refusal, TaskId, WordId};
+use co_core::{DecisionId, NoteId, OneLine as _, Refusal, TaskId, WordId};
 use co_github::Carry;
 use co_ledger::decisions::{self, Decision, Draft, Ledger, Level, Said, Settles as _, Spoken};
 use co_ledger::notes::{self, Move, Moving, Notes, Source, State};
@@ -23,6 +23,7 @@ use co_messages::envelope::{Kind, Outgoing, SendRoute};
 use co_messages::word::ShowRoute;
 use co_review::company::Company;
 use co_review::holds::Untold;
+use co_store::Plan;
 use co_store::store::Write;
 use co_store::task::{TaskFile, Tasks as _};
 

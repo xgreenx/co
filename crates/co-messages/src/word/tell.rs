@@ -4,7 +4,8 @@ use std::collections::{BTreeSet, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use co_core::company::OWNER;
-use co_core::{Body, Clock, MANAGER, Plan, Refusal, TEAM_LEAD, WordId};
+use co_core::{Body, Clock, MANAGER, Refusal, TEAM_LEAD, WordId};
+use co_store::Plan;
 use co_store::store::Store;
 use co_store::task::{Task, TaskFile, Tasks as _};
 

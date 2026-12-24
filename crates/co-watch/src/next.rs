@@ -6,7 +6,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use co_core::daemon::Route;
-use co_core::{MergeTable, Minute, Plan, PrState, PullRequestRef, Refusal, Refuses, Row, Ruling, TaskId};
+use co_core::{MergeTable, Minute, PrState, PullRequestRef, Refusal, Refuses, Ruling, TaskId};
 use co_github::{ByPr, Gh, GitHub, KeptCarry};
 use co_messages::answer::{Answer, Asking};
 use co_messages::msg::taken::{ByMember, TakenBy, Takers};
@@ -18,6 +18,7 @@ use co_store::store::{Snapshot, Store, StoreError};
 use co_store::task::{
     Ahead as _, Carries, Judge, KeptFiles, MergeState, Merger, Merges, Moves, Step, Task, TaskFile, Tasks as _, Who,
 };
+use co_store::{Plan, Row};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;

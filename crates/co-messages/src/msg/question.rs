@@ -9,10 +9,11 @@ use std::sync::Arc;
 use co_core::company::{OWNER, OWNER_WORD};
 use co_core::details::{Choice, Draft, Say};
 use co_core::{
-    At, Build, DecisionId, EveryLine as _, MANAGER, MemberName, OneLine as _, Plan, QuestionId, Refusal, Refuses,
-    Routing, TEAM_LEAD, TaskId, TooLong,
+    At, Build, DecisionId, EveryLine as _, MANAGER, MemberName, OneLine as _, QuestionId, Refusal, Refuses, Routing,
+    TEAM_LEAD, TaskId, TooLong,
 };
 use co_ledger::decisions::Settles as _;
+use co_store::Plan;
 use co_store::raised::TaskQuestions;
 use co_store::roster::{Directory, Session};
 use co_store::store::Store;

@@ -33,6 +33,7 @@ use super::record::{
     Awaited, AwaitedDone, AwaitedLater, AwaitedRunDone, Ending, Genesis, Imported, KindOf, Merge, MergeLine, Merged,
     MessageId, Parked, PrHold, PrUnhold, Read, Record, RunEnded, RunEnding, RunNow, Sent, Settled, Switch, Until, Wake,
 };
+use super::self_merges::{SelfMerges, StartedMerge};
 use super::shown::DecisionsShown;
 use super::taken::{Marks, Taken};
 use super::traffic::Traffic;
@@ -569,6 +570,21 @@ impl Mailroom {
     /// kind this co does not know on, which may be a stop.
     pub fn self_merge(&self) -> Option<&Switch> {
         self.index.self_merge.as_ref()
+    }
+
+    /// The merges the daemon started by itself whose end nobody knows yet.
+    pub fn open_self_merges(&self) -> impl Iterator<Item = &StartedMerge> {
+        self.index.self_merges.open()
+    }
+
+    /// Whether the daemon ever started the merge of `pr` at `head` by itself, however that ended.
+    pub fn was_self_merged(&self, pr: &PullRequestRef, head: &Sha) -> bool {
+        self.index.self_merges.was_started(pr, head)
+    }
+
+    /// Whether one of those in `repo` has not ended.
+    pub fn self_merges_in(&self, repo: &Repo) -> bool {
+        self.index.self_merges.runs_in(repo)
     }
 
     /// How far `member` was shown the owner's decisions the last time; none before the first.
@@ -1149,6 +1165,8 @@ struct Index {
     gate: Option<AskGate>,
     /// The switch that lets merge lines merge by themselves, while it stands.
     self_merge: Option<Switch>,
+    /// The merges the daemon started by itself.
+    self_merges: SelfMerges,
     /// The items on the owner's list, by their numbers.
     items: BTreeMap<u32, Awaited>,
     /// The items of a task that left it, by their numbers.
@@ -1284,6 +1302,8 @@ impl Index {
             Record::Ungated(_) => self.gate = None,
             Record::SelfMergeOn(switch) => self.self_merge = Some(switch.clone()),
             Record::SelfMergeOff(_) => self.self_merge = None,
+            Record::SelfMergeStarted(start) => self.self_merges.started(start),
+            Record::SelfMergeEnded(ended) => self.self_merges.ended(ended),
             Record::PrHeld(hold) => {
                 self.list_changes += 1;
                 let holds = self.holds.entry(hold.pr.clone()).or_default();

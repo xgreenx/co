@@ -397,6 +397,18 @@ pub struct Switch {
     pub at: At,
 }
 
+/// Who ended that complete merge lines merge by themselves, and when.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SelfMergeOff {
+    /// The member's session, or the watcher.
+    pub by: String,
+    /// When.
+    pub at: At,
+    /// The pull request whose merge ended otherwise than the watcher started it; none for a member's word.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr: Option<PullRequestRef>,
+}
+
 /// A member's stop of one pull request's merge, at whatever head it is, until a `pr_unheld` line ends it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrHold {
@@ -694,6 +706,34 @@ impl PressSeen {
     }
 }
 
+/// The merge of a complete merge line's pull request, written down before the daemon starts it by itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SelfMergeStarted {
+    /// The merge line.
+    pub line: MessageId,
+    /// When.
+    pub at: At,
+    /// The merge.
+    pub act: Act,
+    /// Whose approves counted, each as its role and name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub approved: Vec<String>,
+    /// What stood on GitHub then.
+    pub before: Before,
+}
+
+/// How a merge that the daemon started by itself ended.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SelfMergeEnded {
+    /// The pull request.
+    pub pr: PullRequestRef,
+    /// When it was read.
+    pub at: At,
+    /// What GitHub showed; for an end this co does not know, that nobody can tell.
+    #[serde(deserialize_with = "PressSeen::known")]
+    pub seen: Seen,
+}
+
 /// One line of the messages log.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -724,7 +764,13 @@ pub enum Record {
     SelfMergeOn(Switch),
     /// None does from here.
     #[serde(rename = "self_merge_off")]
-    SelfMergeOff(Switch),
+    SelfMergeOff(SelfMergeOff),
+    /// A merge the daemon starts by itself, before it starts.
+    #[serde(rename = "self_merge_started")]
+    SelfMergeStarted(SelfMergeStarted),
+    /// How it ended.
+    #[serde(rename = "self_merge_ended")]
+    SelfMergeEnded(SelfMergeEnded),
     /// A pull request held back from its merge.
     #[serde(rename = "pr_held")]
     PrHeld(PrHold),

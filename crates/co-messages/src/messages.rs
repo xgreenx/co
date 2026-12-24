@@ -10,6 +10,7 @@ pub mod questions;
 pub(crate) mod recent;
 pub mod record;
 pub mod room;
+pub mod self_merges;
 pub mod shown;
 pub mod taken;
 pub mod traffic;

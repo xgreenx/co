@@ -22,3 +22,9 @@
 {"v": 1, "kind": "awaited_done", "n": 2, "at": "2026-12-17T11:09:00+00:00", "ending": "closed"}
 {"v": 1, "kind": "genesis", "at": "2026-12-17T16:00:00+00:00", "tasks": "9a8b7c", "history": "e3b0c4"}
 {"v": 1, "kind": "imported", "line": "{\"v\": 1, \"kind\": \"sent\"}", "file": "events.jsonl", "offset": 42}
+{"v": 1, "kind": "self_merge_started", "line": "M-200000", "at": "2026-12-17T11:06:00+00:00", "act": {"does": "merge", "pr": "https://github.com/o/r/pull/7", "head": "9a8b7c0000000000000000000000000000000000", "base": "main", "how": "squash", "approves": false}, "before": {"at": "2026-12-17T11:06:00+00:00"}}
+{"v": 1, "kind": "self_merge_started", "line": "M-200000", "at": "2026-12-17T11:06:00+00:00", "act": {"does": "merge", "pr": "https://github.com/o/r/pull/7", "head": "9a8b7c0000000000000000000000000000000000", "base": "main", "how": "squash", "approves": false}, "approved": ["developer dev-1"], "before": {"at": "2026-12-17T11:06:00+00:00", "by": "a-merger", "base": "main"}}
+{"v": 1, "kind": "self_merge_ended", "pr": "https://github.com/o/r/pull/7", "at": "2026-12-17T11:07:00+00:00", "seen": {"is": "not_done", "why": "GitHub refused it"}}
+{"v": 1, "kind": "self_merge_on", "by": "local_boss", "at": "2026-12-17T11:08:00+00:00"}
+{"v": 1, "kind": "self_merge_off", "by": "local_boss", "at": "2026-12-17T11:09:00+00:00"}
+{"v": 1, "kind": "self_merge_off", "by": "daemon", "at": "2026-12-17T11:10:00+00:00", "pr": "https://github.com/o/r/pull/7"}
