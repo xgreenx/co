@@ -32,7 +32,6 @@ impl Task {
         page.members();
         page.triage(routing);
         page.verdicts(carry);
-        page.blockers();
         page.lines.join("\n") + "\n"
     }
 
@@ -183,36 +182,6 @@ impl Page<'_> {
                     Cell(&verdict.note)
                 ));
             }
-        }
-    }
-
-    fn blockers(&mut self) {
-        let task = self.task;
-        if task.blockers.is_empty() {
-            return;
-        }
-        self.text(&[
-            "",
-            "## Blockers",
-            "",
-            "| id | from | to | what | options | recommend | resolved |",
-            "|---|---|---|---|---|---|---|",
-        ]);
-        for (id, recorded) in &task.blockers {
-            let blocker = &recorded.body;
-            let resolved = task
-                .resolutions
-                .get(id)
-                .map_or("open", |done| done.body.decision.as_str());
-            self.lines.push(format!(
-                "| {id} | {} | {} | {} | {} | {} | {} |",
-                blocker.role,
-                blocker.to,
-                Cell(&blocker.what),
-                Cell(&blocker.options.join("; ")),
-                Cell(&blocker.recommend),
-                Cell(resolved)
-            ));
         }
     }
 }

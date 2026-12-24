@@ -30,6 +30,7 @@ use crate::question::{
 };
 use crate::send::{Dispatched, Sending};
 
+mod item;
 mod owner;
 mod straight;
 
@@ -123,6 +124,9 @@ pub enum QuestionError {
         "this question goes to a member: leave out `--step`, `--by` and `--undo`. It goes to the owner with a topic of the owner's, with `--kept-by P-…`, or with an answer that ends a decision"
     )]
     Members,
+    /// Somebody who has no part in the task would hold it.
+    #[error("only a member of {0} holds it with a question; `co ask` asks one that holds nothing")]
+    Stranger(TaskId),
     /// The decision keeps nothing for the owner where the question is asked.
     #[error("{id} does not keep this question for the owner: {why}")]
     NotKept {
@@ -464,7 +468,7 @@ impl Asking {
             choices: self.choices,
             recommend: self.recommend,
             because: self.because.map(trimmed).unwrap_or_default(),
-            blocks: false,
+            blocks: self.blocks,
             needs: self.needs,
             told: self.told,
         }
@@ -902,6 +906,9 @@ impl Answer<AskRoute> for Questioning {
         }
         self.replaceable(&ask.choices, &ask.about)?;
         let asker = by.member.as_str();
+        if ask.blocks && !scene.task.members.contains_key(asker) {
+            return Err(QuestionError::Stranger(task.clone()).into());
+        }
         match self.answerer(&scene, &ask)? {
             Answerer::Owner(his) => return self.straight(by, &scene, ask, his),
             Answerer::Member if scene.directory().is_manager(asker) => return self.straight(by, &scene, ask, None),
@@ -1021,7 +1028,29 @@ impl Answer<AnswerRoute> for Questioning {
 }
 
 impl Answer<RaisedRoute> for Questioning {
-    fn answer(&self, _: &answer::Asking, tasks: Vec<TaskId>) -> Result<TaskQuestions, Refusal> {
-        Ok(self.sending.room.read(|mailroom| mailroom.questions().of(&tasks)))
+    /// The questions of `tasks`; of one whose texts stay with its members, any other caller learns that it was asked, to
+    /// whom and since when.
+    fn answer(&self, by: &answer::Asking, tasks: Vec<TaskId>) -> Result<TaskQuestions, Refusal> {
+        let told = self.sending.room.read(|mailroom| mailroom.questions().of(&tasks));
+        let closed = self.build.closed_tasks().map_err(|e| Refusal::new(e.to_string()))?;
+        let mut kept = tasks
+            .iter()
+            .filter(|task| closed.named(task.as_str()).is_some())
+            .peekable();
+        if kept.peek().is_none() {
+            return Ok(told);
+        }
+        let Reach { directory, .. } = self.sending.staff.reach()?;
+        let caller = Session {
+            id: by.member.as_str().to_owned(),
+            claude: None,
+        };
+        kept.try_fold(told, |told, id| {
+            let task = self.store.load(id.as_str()).map_err(|e| Refusal::new(e.to_string()))?;
+            Ok(match directory.shows(&task, &caller, &closed) {
+                true => told,
+                false => told.without_texts(id),
+            })
+        })
     }
 }

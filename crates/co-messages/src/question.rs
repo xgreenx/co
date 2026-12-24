@@ -131,6 +131,9 @@ pub struct Asking {
     /// What the owner needs beside the question; for one that goes to the owner alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<Box<Draft>>,
+    /// Whether the task's other moves wait for the answer. A daemon older than this field refuses a question with it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub blocks: bool,
 }
 
 /// Where a question is now.

@@ -5,11 +5,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use co_core::company::OWNER;
-use co_core::details::{Choice, Draft, His, Hold};
+use co_core::details::{Belongs, Choice, Draft, His, Hold};
 use co_core::{Build, Config, DecisionId, MemberName, QuestionId, Refusal, TaskId, WordId};
-use co_fixtures::tasks::{TaskFolder, session};
+use co_fixtures::tasks::{TaskFolder, URL, session, step};
 use co_ledger::decisions::{self, Ends, LOG, Ledger, Level, Reach, RowName};
-use co_messages::awaited::{DoneRoute, Edit, EditRoute, Item};
+use co_messages::awaited::{Add, AddRoute, DoneRoute, Edit, EditRoute, Item, Link};
 use co_messages::messages::questions::{Asked, Question};
 use co_messages::messages::record::{Record, Sent, Wake};
 use co_messages::messages::room::Room;
@@ -17,6 +17,7 @@ use co_messages::msg::question::{Decides, Deciding, OwnersAnswer, Questioning};
 use co_messages::question::{Answered, Asking, Reply};
 use co_messages::send::Sending;
 use co_messages::word::{Company, PauseNotices, Said, Word, WordMail, Words};
+use co_store::task::{Step, Tasks as _};
 use jiff::SignedDuration;
 use tempfile::TempDir;
 
@@ -257,7 +258,7 @@ fn up(advice: &str) -> Reply {
 }
 
 /// What the owner needs beside a question.
-fn beside() -> Draft {
+pub(crate) fn beside() -> Draft {
     Draft {
         step: Some("The menu is written.".to_owned()),
         by: Some("no hurry".to_owned()),
@@ -870,4 +871,67 @@ fn a_decision_taken_elsewhere_tells_what_the_owner_read() {
         .expect("it answers");
     let told = office.last(DEVELOPER).text;
     assert!(told.contains(TURNED) && told.contains(&item.what), "{told}");
+}
+
+/// Breaks, each in `Add::question()`: take one with a link or of a closed task for a question; leave out whom it holds
+/// up; hold the task's other moves with it. And: let `co wait done` take it off.
+#[test]
+fn a_managers_item_of_an_open_task_is_a_question_unless_its_link_ends_it() {
+    let office = Office::new();
+    let Kitchen {
+        questioning,
+        task,
+        folder,
+        ..
+    } = &office.kitchen;
+    let own = office.kitchen.question();
+    let add = |link: Option<&str>| {
+        let add = Add {
+            what: own.what.clone(),
+            recommend: "no".parse().expect("an answer"),
+            link: link.map(|pr| Link::PullRequest(pr.parse().expect("a PR"))),
+            details: Draft {
+                task: Some(Belongs::Task(task.clone())),
+                why: Some(own.why.clone()),
+                act: Some(vec!["Read the menu.".to_owned()]),
+                because: own.because.clone(),
+                choices: Some(own.choices.clone()),
+                takes: Some("a minute".to_owned()),
+                holds: Some(vec!["dry-developer".parse().expect("a member")]),
+                ..beside()
+            },
+            button: None,
+        };
+        Desk::ask::<AddRoute, _>(questioning.clone(), MANAGER, &add)
+    };
+    let linked = add(Some(URL)).expect("an item");
+    assert_eq!((linked.question, office.kitchen.open()), (None, Vec::new()));
+
+    let item = add(None).expect("a question");
+    let id = item.question.expect("its question");
+    assert_eq!(office.kitchen.open(), [id]);
+    let details = item.details.as_ref().expect("its details");
+    assert_eq!(
+        (details.takes.as_str(), &details.act[..]),
+        ("a minute", &["Read the menu.".to_owned()][..])
+    );
+    let held = folder.store().load(task.as_str()).expect("the task");
+    assert_eq!(office.kitchen.raised().holding(&held), []);
+    let done = Desk::ask::<DoneRoute, _>(questioning.sending.clone(), MANAGER, &item.n).expect_err("it asks");
+    assert!(done.contains("--take-back"), "{done}");
+
+    let said = office.answers(1, &item, "yes");
+    assert!(office.last(DEVELOPER).text.contains("The menu goes live."));
+    assert_eq!(office.kept(), [(said.id, "The menu goes live.".to_owned(), None)]);
+
+    folder
+        .append(
+            task.as_str(),
+            &session(MANAGER),
+            step(Step::Done, "stopped: no menu"),
+            None,
+        )
+        .expect("it closes");
+    let late = add(None).expect("an item");
+    assert_eq!((late.question, office.kitchen.open()), (None, Vec::new()));
 }

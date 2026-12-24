@@ -187,7 +187,7 @@ mod gate {
     /// and a stop's check runs no forward step's body:
     ///
     /// ```compile_fail,E0308
-    /// use co_cli::cmd::company::{BlockArgs, ForwardArgs};
+    /// use co_cli::cmd::{company::ForwardArgs, question::BlockArgs};
     /// use co_cli::{Checked, Command, Context};
     ///
     /// fn reuse(ctx: &mut Context<'_>, checked: Checked<BlockArgs>, step: ForwardArgs) {
