@@ -7,11 +7,12 @@ use std::sync::Arc;
 
 use clap::Args;
 use co_core::daemon::{Handler, Route, ask};
-use co_core::{ChatTaskId, IdError, Leaving, Refusal, RowIdError, SlackLink, TaskId};
+use co_core::{ChatTaskId, IdError, Refusal, RowIdError, SlackLink, TaskId};
 use co_messages::answer::{Answer, Asking, Identify, Served};
 use co_messages::members::Staff as _;
 use co_messages::messages::room::Part;
 use co_messages::word::Company as _;
+use co_reader::Leaving;
 use co_slack::{NewsKind, TaskNews, TaskNewsKind};
 use serde::{Deserialize, Serialize};
 
