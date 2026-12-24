@@ -205,12 +205,9 @@ fn a_notice_leaves_a_merge_line_open_and_an_answer_ends_it() {
         };
         desk.resolved(ME, answer).line
     };
-    let open = || {
-        desk.room
-            .read(|mailroom| (mailroom.waits_on(&pr), mailroom.open_ask(ME, line).is_ok()))
-    };
+    let open = || (desk.room.read(|mailroom| mailroom.waits_on(&pr)), desk.open(ME).len());
     assert_eq!(answer("I have it.", true), Some(line));
-    assert_eq!(open(), (true, true));
+    assert_eq!(open(), (true, 1));
     assert_eq!(answer("Its base is red: send it again.", false), None);
-    assert_eq!(open(), (false, false));
+    assert_eq!(open(), (false, 0));
 }

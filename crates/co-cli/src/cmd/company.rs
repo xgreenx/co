@@ -834,10 +834,11 @@ impl MergeArgs {
 
     /// The merge line `word` names; a link is refused with what to leave out.
     fn line(word: &str) -> Result<MessageId, String> {
-        word.parse().map_err(|why| match word.parse::<PullRequestRef>() {
-            Ok(_) => MergeArgs::EITHER.to_owned(),
-            Err(_) => why.to_string(),
-        })
+        word.parse::<MessageId>()
+            .map_err(|why| match word.parse::<PullRequestRef>() {
+                Ok(_) => MergeArgs::EITHER.to_owned(),
+                Err(_) => why.to_string(),
+            })
     }
 
     /// The merges asked, each once, `lines` holding the merge lines of the ids named; and why an id gives none.
