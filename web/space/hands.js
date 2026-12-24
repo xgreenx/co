@@ -178,6 +178,12 @@ export function hands(sky, V, does, close, signal) {
     does.moved()
   }
 
+  function letGo() {
+    if (!keys.size) return
+    keys.clear()
+    go()
+  }
+
   sky.addEventListener(
     'pointerdown',
     (event) => {
@@ -288,6 +294,8 @@ export function hands(sky, V, does, close, signal) {
   document.addEventListener(
     'keydown',
     (event) => {
+      // While Cmd is down, a Mac tells of no key that is let go.
+      if (event.key === 'Meta') letGo()
       if (event.metaKey || event.ctrlKey || event.altKey || !sky.clientWidth) return
       // The keys are the space's while nothing else on the page has them.
       const { target } = event
@@ -311,7 +319,7 @@ export function hands(sky, V, does, close, signal) {
   )
   // A key that is let go elsewhere is let go here too.
   addEventListener('keyup', ({ code }) => { if (keys.delete(code)) go() }, { signal })
-  addEventListener('blur', () => { if (keys.size) { keys.clear(); go() } }, { signal })
+  addEventListener('blur', letGo, { signal })
 
   return {
     /** Whether a hand is on the space. */

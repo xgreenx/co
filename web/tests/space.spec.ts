@@ -112,7 +112,7 @@ test('an arrow leads to what lies outside, and one key back', async ({ company, 
   await expect(seen(page, 'T-0003')).toBeVisible()
 })
 
-test('he flies by a drag, by a key that is held, and sees the space from below', async ({ company, page }) => {
+test('a drag and a held key fly, and the space is seen from below', async ({ company, page }) => {
   await company.open()
   await enter(page)
   const sun = async () => (await page.locator('.space-sun').boundingBox())!
@@ -142,6 +142,22 @@ test('he flies by a drag, by a key that is held, and sees the space from below',
   await page.keyboard.up('Shift')
   await expect.poll(() => down(lowest)).toBeLessThan(-60)
   await expect(seen(page, lowest)).toBeVisible()
+})
+
+test('a key that is let go under Cmd stops', async ({ company, page }) => {
+  await company.open()
+  await enter(page)
+  const x = async () => (await middle(page, '.space-sun')).x
+  const before = await x()
+  const key = (type: string, init: { code: string; key: string; metaKey?: boolean }) =>
+    page.evaluate(([type, init]) => void document.body.dispatchEvent(new KeyboardEvent(type, { ...init, bubbles: true })), [type, init] as const)
+  await key('keydown', { code: 'KeyD', key: 'd' })
+  await expect.poll(x).toBeLessThan(before - 20)
+  await key('keydown', { code: 'MetaLeft', key: 'Meta', metaKey: true })
+  await page.waitForTimeout(1000)
+  const rests = await x()
+  await page.waitForTimeout(500)
+  expect(Math.abs((await x()) - rests)).toBeLessThan(5)
 })
 
 test('one finger turns the space, two shift it and come closer', async ({ company, page }) => {

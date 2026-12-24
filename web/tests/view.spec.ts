@@ -40,7 +40,7 @@ for (const [from, slant] of [['above', 0.92], ['below', -0.92]] as const) {
   })
 }
 
-test('he comes as close to a planet that travels on as to one that stands', () => {
+test('a zoom comes as close to a planet that travels on as to one that stands', () => {
   const ends = [0, 1].map((way) => {
     const V = flight()
     const spot = { ...planet }
@@ -82,7 +82,7 @@ test('a key carries as far at 30 pictures a second as at 120, and stops when it 
   expect(Math.abs(ways[0] / ways[1] - 1)).toBeLessThan(0.04)
 })
 
-test('a key that is only tapped moves him too', () => {
+test('a key that is only tapped moves the view too', () => {
   const V = flight()
   V.keys([0, 0, 1], true)
   V.keys([0, 0, 0], false)
@@ -90,7 +90,7 @@ test('a key that is only tapped moves him too', () => {
   expect(V.at.z).toBeLessThan(-50)
 })
 
-test('he never loses the space', () => {
+test('the space is never lost', () => {
   const V = flight()
   V.keys([1, 1, 0], true)
   for (let i = 0; i < 2000; i++) V.step(0, 1 / 60)
