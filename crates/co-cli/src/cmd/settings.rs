@@ -20,6 +20,7 @@ use co_messages::button::Buttons;
 use co_messages::queue::QueueCheck;
 use co_reader::ReaderToml;
 use co_review::outside::OutsideCalls;
+use co_review::scope::Scopes;
 use co_run::Lanes;
 use co_shown::{PageList, PageLook};
 use co_staff::servers::WakeServers;
@@ -168,6 +169,8 @@ pub enum Setting {
     Routing,
     /// The workflows whose runs are watched.
     Runs,
+    /// What a change touches, by its lines.
+    Scopes,
     /// The members whose Bash lines are put right where zsh would misread them.
     Shell,
     /// The hints a session gets at a certain command or output.
@@ -178,7 +181,7 @@ pub enum Setting {
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 28] = [
+    pub const ALL: [Setting; 29] = [
         Setting::Acts,
         Setting::Alerts,
         Setting::App,
@@ -204,6 +207,7 @@ impl Setting {
         Setting::Roles,
         Setting::Routing,
         Setting::Runs,
+        Setting::Scopes,
         Setting::Shell,
         Setting::Triggers,
         Setting::Wake,
@@ -237,6 +241,7 @@ impl Setting {
             Setting::Roles => "roles.toml",
             Setting::Routing => "routing.toml",
             Setting::Runs => "runs.toml",
+            Setting::Scopes => "scopes.toml",
             Setting::Shell => "shell.toml",
             Setting::Triggers => "triggers.toml",
             Setting::Wake => "wake.toml",
@@ -257,6 +262,7 @@ impl Setting {
                 | Setting::Outside
                 | Setting::Projects
                 | Setting::Recall
+                | Setting::Scopes
                 | Setting::Shell
                 | Setting::Triggers
         )
@@ -321,6 +327,7 @@ impl Setting {
             Setting::Memory => MemoryToml::of(build).map(|_| ())?,
             Setting::Notes => drop(build.closed_tasks()?),
             Setting::Outside => drop(OutsideCalls::of(build)?),
+            Setting::Scopes => drop(Scopes::of(build)?),
             Setting::Page => {
                 PageList::of(build)?;
                 PageLook::of(build)?;

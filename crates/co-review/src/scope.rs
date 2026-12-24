@@ -13,8 +13,39 @@ use crate::outside::ChangedFile;
 /// The settings' name in the build folder.
 const SCOPES: &str = "scopes.toml";
 
+/// Something of a file at the base and at the head of a change.
+struct Sides<T> {
+    base: T,
+    head: T,
+}
+
 /// Items of a file, each as its lines from 0.
 type Items = Vec<Range<usize>>;
+
+impl<'t> Sides<Vec<&'t str>> {
+    /// The lines of the file whose text at the head is `text`, by its changed `lines`.
+    fn of(text: &'t str, lines: impl Iterator<Item = &'t Line<'t>>) -> Self {
+        let head: Vec<&str> = text.lines().collect();
+        let base = Line::base(&head, lines);
+        Sides { base, head }
+    }
+
+    /// The items that `marks` open.
+    fn items(&self, marks: &AnyOf) -> Sides<Items> {
+        Sides {
+            base: marks.items(&self.base),
+            head: marks.items(&self.head),
+        }
+    }
+}
+
+impl Sides<Items> {
+    /// Whether `line` stands in one of them, on its own side.
+    fn hold(&self, line: &Line<'_>) -> bool {
+        let items = if line.added { &self.head } else { &self.base };
+        items.iter().any(|item| item.contains(&line.at.saturating_sub(1)))
+    }
+}
 
 /// What a change touches, as the settings name it: `stored-shape`.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
@@ -136,43 +167,43 @@ impl Scopes {
         self.scope.iter().any(|scope| scope.reads(path, &self.skip))
     }
 
-    /// The lines that put the change of `files` in a scope, in the settings' order.
+    /// The lines that put the change of `files` in a scope, in the settings' order. A scope compares only the lines it
+    /// reads: what moves in from anywhere else is new to it.
     pub fn scopes(&self, files: &[ChangedFile<'_>]) -> Vec<Touched> {
-        let (added, removed): (Vec<_>, Vec<_>) = Line::of(files.iter().map(|file| file.patch))
-            .into_iter()
-            .partition(|line| line.added);
-        let texts: Vec<Vec<&str>> = files.iter().map(|file| file.text.lines().collect()).collect();
-        let tests: Vec<Items> = texts.iter().map(|text| self.tests.items(text)).collect();
+        let lines = Line::all(files.iter().map(|file| file.patch));
+        let texts: Vec<Sides<'_>> = (0..)
+            .zip(files)
+            .map(|(at, file)| Sides::of(file.text, lines.iter().filter(|line| line.file == at)))
+            .collect();
+        let tests: Vec<Sides<Items>> = texts.iter().map(|text| text.items(&self.tests)).collect();
         let mut found = Vec::new();
         for scope in &self.scope {
-            let read = |file: usize| files.get(file).filter(|file| scope.reads(file.path, &self.skip));
-            let within: Vec<Option<Items>> = (0..)
-                .zip(&texts)
-                .map(|(file, text)| {
-                    scope
-                        .within
-                        .as_ref()
-                        .filter(|_| read(file).is_some())
-                        .map(|mark| mark.items(text))
-                })
-                .collect();
-            let stands = |line: &Line<'_>| {
-                let holds = |items: &Items| items.iter().any(|item| item.contains(&(line.at.saturating_sub(1))));
-                !self.comment.0.is_match(line.text)
-                    && !scope.unless.0.is_match(line.text)
-                    && !tests.get(line.file).is_some_and(holds)
-                    && within.get(line.file).and_then(Option::as_ref).is_none_or(holds)
+            let read: Vec<bool> = files.iter().map(|file| scope.reads(file.path, &self.skip)).collect();
+            let within: Option<Vec<Sides<Items>>> = scope
+                .within
+                .as_ref()
+                .map(|marks| texts.iter().map(|text| text.items(marks)).collect());
+            let stands =
+                |items: &[Sides<Items>], line: &Line<'_>| items.get(line.file).is_some_and(|items| items.hold(line));
+            let reads = |line: &&Line<'_>| {
+                read.get(line.file).is_some_and(|read| *read)
+                    && !self.comment.0.is_match(line.text)
+                    && !stands(&tests, line)
+                    && within.as_deref().is_none_or(|within| stands(within, line))
             };
+            let (added, removed): (Vec<_>, Vec<_>) = Line::unmoved(lines.iter().copied().filter(reads).collect())
+                .into_iter()
+                .partition(|line| line.added);
             let told = scope
                 .added
                 .told_by(&added, &removed)
                 .chain(scope.removed.told_by(&removed, &added));
             let told: Vec<Touched> = told
-                .filter(|line| stands(line))
+                .filter(|line| !scope.unless.0.is_match(line.text))
                 .filter_map(|line| {
                     Some(Touched {
                         scope: scope.name.clone(),
-                        file: read(line.file)?.path.to_owned(),
+                        file: files.get(line.file)?.path.to_owned(),
                         line: line.added.then_some(line.at),
                     })
                 })

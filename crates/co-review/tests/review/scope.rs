@@ -25,6 +25,7 @@ files = ['\.rs$']
 skip = ['^page/']
 within = ['^#\[derive\(Serialize\)\]']
 added = ['^\s+\w+: ']
+removed = ['^\s+\w+: ']
 unless = ['skipped']
 [[scope]]
 name = "test"
@@ -95,6 +96,28 @@ fn a_scope_within_an_item_reads_that_item_alone() {
     let stored = [found("stored-shape", "a.rs", Some(3))];
     assert_eq!(touched(&[("a.rs", patch, text), ("page/a.rs", "", "")]), stored);
     assert_eq!(touched(&[("page/a.rs", patch, text)]), []);
+}
+
+/// Breaks: judge a removed line by the text at the head, and the tests' function is gone while the type's field is not.
+#[test]
+fn a_removed_line_is_judged_by_the_text_it_stood_in() {
+    let patch = "@@ -1,13 +1,3 @@\n fn a() {}\n-#[derive(Serialize)]\n-struct A {\n-    a: u8,\n-}\n+fn b() {}\n-struct B {\n-    b: \
+                 u8,\n-}\n fn c() {}\n-#[cfg(test)]\n-mod tests {\n-fn d() {}\n-}\n";
+    let gone = [found("stored-shape", "a.rs", None)];
+    assert_eq!(touched(&[("a.rs", patch, "fn a() {}\nfn b() {}\nfn c() {}\n")]), gone);
+}
+
+/// Breaks: compare the lines of files that no scope reads too, or those of the tests, and nothing is found.
+#[test]
+fn a_line_that_comes_from_where_a_scope_reads_nothing_is_new() {
+    let to = ("a.rs", "@@ -0,0 +1 @@\n+pub fn a() {}\n", "pub fn a() {}\n");
+    let gone = "@@ -1 +0,0 @@\n-pub fn a() {}\n";
+    let tests = "@@ -1,4 +0,0 @@\n-#[cfg(test)]\n-mod tests {\n-pub fn a() {}\n-}\n";
+    let new = [found("public-item", "a.rs", Some(1))];
+    assert_eq!(touched(&[to, ("notes.md", gone, "")]), new);
+    assert_eq!(touched(&[to, ("tests/a.rs", gone, "")]), new);
+    assert_eq!(touched(&[to, ("b.rs", tests, "")]), new);
+    assert_eq!(touched(&[to, ("b.rs", gone, "")]), []);
 }
 
 /// Break: end a table at its first blank line or its indent, and the second dependency is lost.

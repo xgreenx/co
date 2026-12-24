@@ -66,8 +66,11 @@ pub(crate) struct Line<'p> {
     pub(crate) file: usize,
     /// Whether the change adds it.
     pub(crate) added: bool,
-    /// Its number at the head, from 1; for a removed line, that of the line after it.
+    /// Its number from 1, at the head for an added line and at the base for a removed one.
     pub(crate) at: usize,
+    /// The number at the head of the first line that the change leaves or adds there: its own for an added line, that
+    /// of the line after it for a removed one.
+    pub(crate) head: usize,
     /// Its text.
     pub(crate) text: &'p str,
 }
@@ -77,36 +80,57 @@ impl<'p> Line<'p> {
     pub(crate) fn all(patches: impl IntoIterator<Item = &'p str>) -> Vec<Line<'p>> {
         let mut lines = Vec::new();
         for (file, patch) in patches.into_iter().enumerate() {
-            let mut at = 0;
+            let (mut base, mut head) = (0, 0);
             for line in patch.lines() {
                 if let Some(hunk) = line.strip_prefix("@@ ") {
-                    at = Line::head_start(hunk).unwrap_or(at);
+                    (base, head) = Line::starts(hunk).unwrap_or((base, head));
                 } else if let Some(text) = line.strip_prefix('-') {
                     lines.push(Line {
                         file,
                         added: false,
-                        at,
+                        at: base,
+                        head,
                         text,
                     });
+                    base += 1;
                 } else if let Some(text) = line.strip_prefix('+') {
                     lines.push(Line {
                         file,
                         added: true,
-                        at,
+                        at: head,
+                        head,
                         text,
                     });
-                    at += 1;
+                    head += 1;
                 } else if !line.starts_with('\\') {
-                    at += 1;
+                    base += 1;
+                    head += 1;
                 }
             }
         }
         lines
     }
 
-    /// The same, without a line that the change only indents, or moves, from one file to another too.
-    pub(crate) fn of(patches: impl IntoIterator<Item = &'p str>) -> Vec<Line<'p>> {
-        let mut lines = Line::all(patches);
+    /// The text at the base of the file whose text at the head is `head`, by its changed `lines` in their order.
+    pub(crate) fn base(head: &[&'p str], lines: impl IntoIterator<Item = &'p Line<'p>>) -> Vec<&'p str> {
+        let mut base = Vec::with_capacity(head.len());
+        let mut next = 0;
+        for line in lines {
+            let until = line.head.saturating_sub(1);
+            base.extend(head.get(next..until).unwrap_or_default());
+            next = next.max(until);
+            if line.added {
+                next += 1;
+            } else {
+                base.push(line.text);
+            }
+        }
+        base.extend(head.get(next..).unwrap_or_default());
+        base
+    }
+
+    /// `lines` without those that only move among them, or get another indent.
+    pub(crate) fn unmoved(mut lines: Vec<Line<'p>>) -> Vec<Line<'p>> {
         let mut moved: HashMap<&str, (usize, usize)> = HashMap::new();
         for line in &lines {
             let (added, removed) = moved.entry(line.text.trim()).or_default();
@@ -128,9 +152,10 @@ impl<'p> Line<'p> {
         lines
     }
 
-    /// Where a hunk starts at the head, by its header without the leading `@@`: `-1,4 +1,6 @@`.
-    fn head_start(hunk: &str) -> Option<usize> {
-        let (_, head) = hunk.split_once('+')?;
-        head.split([',', ' ']).next()?.parse().ok()
+    /// Where a hunk starts at the base and at the head, by its header without the leading `@@`: `-1,4 +1,6 @@`.
+    fn starts(hunk: &str) -> Option<(usize, usize)> {
+        let (base, head) = hunk.strip_prefix('-')?.split_once(" +")?;
+        let start = |side: &str| side.split([',', ' ']).next()?.parse().ok();
+        Some((start(base)?, start(head)?))
     }
 }
