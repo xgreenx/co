@@ -127,6 +127,8 @@ pub struct Out {
 pub enum State {
     /// Its process waits for its turn.
     Waiting,
+    /// Its turn has come, and its repository's script waits for a lock of its own.
+    AtLock,
     /// Its turn has come.
     Running,
     /// It ended by itself.
@@ -150,7 +152,11 @@ impl State {
     pub fn open(&self) -> bool {
         matches!(
             self,
-            State::Waiting | State::Running | State::Out { building: true, .. } | State::Died { building: true }
+            State::Waiting
+                | State::AtLock
+                | State::Running
+                | State::Out { building: true, .. }
+                | State::Died { building: true }
         )
     }
 }
@@ -159,6 +165,7 @@ impl fmt::Display for State {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             State::Waiting => f.write_str("waiting"),
+            State::AtLock => f.write_str("waiting at its lane's lock"),
             State::Running => f.write_str("running"),
             State::Ended(end) => end.fmt(f),
             State::Out { out, building } => {

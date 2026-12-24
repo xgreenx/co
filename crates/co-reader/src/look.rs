@@ -10,7 +10,8 @@ use std::time::Duration;
 
 use co_core::company::{OWNER, REPOSITORY};
 use co_core::{
-    Approvals, ClosedTasks, Command, CommandRunner, DecisionId, Env, OneLine as _, PullRequestRef, RunError,
+    Approvals, ClosedTasks, Command, CommandRunner, DecisionId, Env, ORIGIN_MAIN, OneLine as _, PullRequestRef,
+    RunError,
 };
 use co_github::{GitHub, GitHubError, Head, SearchHit, SearchKind};
 use co_ledger::LogError;
@@ -25,8 +26,6 @@ use crate::server::Looks;
 const LOOKS: &str = include_str!("looks.json");
 /// How long one git command or one command's help may take.
 const DEADLINE: Duration = Duration::from_secs(60);
-/// The branch every repository is read at.
-const MAIN: &str = "refs/remotes/origin/main";
 /// The most characters one answer holds, a search's, which only points at the lines to read, and one line of either.
 pub(crate) const ANSWER: usize = 5_000;
 pub(crate) const FOUND: usize = 2_000;
@@ -214,6 +213,16 @@ impl LookError {
     pub(crate) fn refused(why: impl Into<String>) -> LookError {
         LookError::Refused(why.into())
     }
+
+    /// A look-up's answer `text`, refused where it holds a credential.
+    pub(crate) fn unless_secret(text: String, approvals: &Approvals) -> Result<String, LookError> {
+        match approvals.note_secret(&text) {
+            Some(_) => Err(LookError::refused(
+                "the answer holds a credential: ask for another part",
+            )),
+            None => Ok(text),
+        }
+    }
 }
 
 /// What the look-ups read: the clones at their main, the store's decisions, GitHub, and the commands' help.
@@ -307,12 +316,7 @@ impl World<'_> {
             Call::Pull(pull) => self.pull(pull),
             Call::Pulls(pulls) => self.pulls(pulls),
         }?;
-        match self.approvals.note_secret(&text) {
-            Some(_) => Err(LookError::refused(
-                "the answer holds a credential: ask for another part",
-            )),
-            None => Ok(text),
-        }
+        LookError::unless_secret(text, self.approvals)
     }
 
     fn place(&self, repository: &str) -> Result<Place<'_>, LookError> {
@@ -373,12 +377,12 @@ impl World<'_> {
             if search.any_case {
                 args.push("-i");
             }
-            args.extend(["-e", &search.text, MAIN, "--"]);
+            args.extend(["-e", &search.text, ORIGIN_MAIN, "--"]);
             args.extend(path.as_deref());
             let hits = self.git(&place, &args, &[0, 1])?;
             found.extend(hits.lines().map(|line| {
                 let line = line
-                    .strip_prefix(MAIN)
+                    .strip_prefix(ORIGIN_MAIN)
                     .map_or(line, |rest| rest.trim_start_matches(':'));
                 format!("{}:{}", place.name, search.around(line))
             }));
@@ -389,7 +393,7 @@ impl World<'_> {
     fn read(&self, read: &Read) -> Result<String, LookError> {
         let place = self.place(&read.repository)?;
         let path = Self::inside(Some(&read.path))?.unwrap_or_default();
-        let object = format!("{MAIN}:{path}");
+        let object = format!("{ORIGIN_MAIN}:{path}");
         let known = self.git(&place, &["cat-file", "-t", &object], &[0, 128])?;
         match known.trim() {
             "tree" => {
@@ -423,7 +427,7 @@ impl World<'_> {
         let mut args = vec!["log", COMMITS, "--no-color", "--format=%h %cs %s", "-i", "-F"];
         args.extend(changed.as_deref());
         args.extend(message.as_deref());
-        args.extend([MAIN, "--"]);
+        args.extend([ORIGIN_MAIN, "--"]);
         args.extend(path.as_deref());
         Ok(Lines(self.git(&place, &args, &[0])?.lines()).cut("commits", ANSWER))
     }

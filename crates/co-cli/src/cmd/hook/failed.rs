@@ -16,6 +16,7 @@ use crate::cmd::hook::lines::Lines;
 use crate::cmd::hook::mac::Mac;
 use crate::cmd::hook::notes::{Brought, Showable};
 use crate::cmd::hook::post::{Event, GAP, Output, PostInput};
+use crate::cmd::hook::triggers::FailedText;
 
 /// The variable that sets how many characters of a command's output Claude Code keeps.
 pub const LIMIT: &str = "BASH_MAX_OUTPUT_LENGTH";
@@ -46,7 +47,7 @@ impl FailedInput {
     /// Whether the output fills what Claude Code keeps of one, `limit`, so its end was dropped. Its lengths are
     /// JavaScript's, in UTF-16 units.
     fn is_cut(&self, limit: usize) -> bool {
-        let output = self.error.split_once('\n').map_or("", |(_, output)| output);
+        let output = FailedText(&self.error).output();
         output.encode_utf16().count() + TRIMMED >= limit
     }
 }

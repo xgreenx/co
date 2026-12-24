@@ -552,22 +552,12 @@ impl Pressing {
 
     /// The watcher's message with `text` to the manager at the address `by`, who added the item. It prompts.
     fn to_the_adder(by: &str, text: String, at: At) -> WatcherNotice {
-        WatcherNotice {
-            address: by.to_owned(),
-            to: vec![by.to_owned()],
-            text,
-            at,
-            wake: Wake::Now,
-        }
+        WatcherNotice::to_member(by, text, at, Wake::Now)
     }
 
     /// The watcher's message with `text` to each manager of `by`.
     fn to_each(mailroom: &Mailroom, by: &[String], text: &str, at: At) -> Vec<Record> {
-        let ids = iter::successors(Some(mailroom.next_id()), |id| Some(id.next()));
-        by.iter()
-            .zip(ids)
-            .map(|(by, id)| Record::Sent(Self::to_the_adder(by, text.to_owned(), at).sent(id)))
-            .collect()
+        mailroom.numbered(by.iter().map(|by| Self::to_the_adder(by, text.to_owned(), at)))
     }
 
     /// Why a press starts nothing, for the page.

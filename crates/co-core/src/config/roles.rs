@@ -4,16 +4,38 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-/// `roles.toml`'s role prompts, by role.
+use crate::role::{BadRoleName, RoleNames};
+
+/// `roles.toml` as written.
 #[derive(Deserialize)]
+struct RolesFile {
+    role: BTreeMap<String, RolePrompt>,
+}
+
+/// `roles.toml`'s role prompts, by role, and what the company calls each role.
+#[derive(Deserialize)]
+#[serde(try_from = "RolesFile")]
 pub(crate) struct Roles {
     pub(crate) role: BTreeMap<String, RolePrompt>,
+    pub(crate) names: RoleNames,
+}
+
+impl TryFrom<RolesFile> for Roles {
+    type Error = BadRoleName;
+
+    fn try_from(RolesFile { role }: RolesFile) -> Result<Roles, BadRoleName> {
+        let called = role.iter().map(|(key, prompt)| (key.clone(), prompt.called.clone()));
+        let names = RoleNames::of(called.collect())?;
+        Ok(Roles { role, names })
+    }
 }
 
 /// A role prompt: the owner's card, or a company brief, when the role's weekly run falls due if it has one, and its
 /// settings.
 #[derive(Deserialize)]
 pub(crate) struct RolePrompt {
+    /// What people and members call the role, where that is not its key.
+    called: Option<String>,
     #[serde(default)]
     pub(crate) brief: Option<String>,
     #[serde(default)]

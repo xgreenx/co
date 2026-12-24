@@ -400,10 +400,7 @@ impl Company<'_> {
         if ci.cross {
             leaves.push(Leaves::Fork);
         }
-        let files = match github.pr_files(pr) {
-            Err(GitHubError::Capped { .. }) => Vec::new(),
-            read => read?,
-        };
+        let files = github.whole_files(pr)?.unwrap_or_default();
         let files: Vec<Changed<'_>> = files.iter().map(Changed::from).collect();
         let table = &self.config.approvals.merge;
         let spared = |job: &str| table.spares(&pr.repo, job, &files);

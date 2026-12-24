@@ -48,7 +48,8 @@ impl Answer<ResolveRoute> for Sending {
 impl Sending {
     /// `answer` to the caller's ask `item`, sent to the ask's sender, whom its address must name, or to the standing
     /// member that has the name of a sender that left the staff. With none but the caller, it is logged to the sender,
-    /// so the ask closes. As a notice, it is an acknowledgement that rides with the sender's next wake. When `item` is
+    /// so the ask closes. As a notice, it is an acknowledgement that rides with the sender's next wake, and a merge line
+    /// stays open, which its pull request's merge answers. When `item` is
     /// no open ask of the caller's, the same message to its address, resolving nothing: it asks nothing back where the
     /// member it goes to sent the caller `item`, and is a new message where not. One that repeats the answer `item` got
     /// is that answer.
@@ -100,8 +101,9 @@ impl Sending {
             ));
         }
         let word = self
+            .room
             .message(item)?
-            .filter(|sent| sent.to.iter().any(|to| to == asking.member.as_str()))
+            .filter(|sent| sent.reaches(asking.member.as_str()))
             .and_then(|sent| sent.word())
             .ok_or_else(|| {
                 Refusal::new(format!(
@@ -117,19 +119,10 @@ impl Sending {
             .map(|logged| Resolved::Sent(logged.sent))
     }
 
-    /// The message `id`; none where the log holds none.
-    pub(crate) fn message(&self, id: MessageId) -> Result<Option<Sent>, Refusal> {
-        self.room
-            .read(|mailroom| mailroom.line(id))
-            .map(|line| line.message())
-            .transpose()
-            .map_err(|e| Refusal::new(format!("the daemon's log cannot be read: {e}")))
-    }
-
     /// Whether `item` is a message of `asker`'s, or of the member it stands for, that reached `member`.
     fn wrote(&self, asker: &str, item: MessageId, member: &str, directory: &Directory) -> Result<bool, Refusal> {
-        Ok(self.message(item)?.is_some_and(|sent| {
-            sent.to.iter().any(|to| to == member) && (sent.sender == asker || directory.heir(&sent.sender) == asker)
+        Ok(self.room.message(item)?.is_some_and(|sent| {
+            sent.reaches(member) && (sent.sender == asker || directory.heir(&sent.sender) == asker)
         }))
     }
 

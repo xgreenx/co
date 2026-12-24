@@ -384,7 +384,7 @@ impl fmt::Display for Unnamed {
             Unnamed::Runs(runs) => runs.iter().try_for_each(|run| {
                 writeln!(
                     f,
-                    "names no run of `{run}`, which approvals.toml asks for the files it changes"
+                    "does not hold the words `{run}`, the run approvals.toml asks for the files it changes"
                 )
             }),
             Unnamed::Unread(e) => {
@@ -547,6 +547,12 @@ impl fmt::Display for Sent<'_> {
         }
         if let Some(question) = self.sent.question {
             writeln!(f, "{}", StaysOpen(question))?;
+        }
+        if let Some(line) = self.sent.line {
+            writeln!(
+                f,
+                "{line} is a merge line, so it stays open until its pull request merges; an answer without --notice ends it."
+            )?;
         }
         Ok(())
     }

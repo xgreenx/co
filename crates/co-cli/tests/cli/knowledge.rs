@@ -4,11 +4,13 @@
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
 use co_fixtures::github::Repo as _;
 use co_fixtures::knowledge::{BOOK, LIB};
 use co_fixtures::{Prepared, Suite};
+
+use crate::done::Done;
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -31,23 +33,6 @@ impl Repo<'_> {
         self.git(&["add", "-A"])?;
         self.git(&["commit", "-q", "-m", message])?;
         Ok(())
-    }
-}
-
-/// What `co` printed and how it exited.
-struct Done {
-    code: Option<i32>,
-    stdout: String,
-    stderr: String,
-}
-
-impl Done {
-    fn of(output: Output) -> Outcome<Done> {
-        Ok(Done {
-            code: output.status.code(),
-            stdout: String::from_utf8(output.stdout)?,
-            stderr: String::from_utf8(output.stderr)?,
-        })
     }
 }
 

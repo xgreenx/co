@@ -20,7 +20,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{At, CompanySession, MANAGER, MemberName, Minute, PullRequestRef, StoreJson, WordId};
+use co_core::{At, CompanySession, MANAGER, MemberName, Minute, PullRequestRef, Refusal, StoreJson, WordId};
 use co_store::roster::Directory;
 use serde::Serialize;
 
@@ -54,6 +54,33 @@ pub struct WatcherNotice {
 }
 
 impl WatcherNotice {
+    /// One to the session `member` alone.
+    pub(crate) fn to_member(member: &str, text: String, at: At, wake: Wake) -> WatcherNotice {
+        WatcherNotice {
+            address: member.to_owned(),
+            to: vec![member.to_owned()],
+            text,
+            at,
+            wake,
+        }
+    }
+
+    /// One to every manager in `directory`.
+    pub(crate) fn to_managers(
+        directory: &Directory,
+        text: String,
+        at: At,
+        wake: Wake,
+    ) -> Result<WatcherNotice, Refusal> {
+        Ok(WatcherNotice {
+            address: MANAGER.to_owned(),
+            to: directory.resolve(MANAGER)?,
+            text,
+            at,
+            wake,
+        })
+    }
+
     /// The message it logs as `id`: a notice from [`WATCHER`].
     pub fn sent(self, id: MessageId) -> Sent {
         Sent {
@@ -94,13 +121,7 @@ impl MergeLine {
                 Wake::Now,
             )
         };
-        WatcherNotice {
-            address: self.by.clone(),
-            to: vec![self.by.clone()],
-            text,
-            at,
-            wake,
-        }
+        WatcherNotice::to_member(&self.by, text, at, wake)
     }
 }
 
@@ -117,13 +138,7 @@ impl Awaited {
         for item in items {
             text.push_str(&format!("\n- {}: {}", item.n, item.what));
         }
-        WatcherNotice {
-            address: by.to_owned(),
-            to: vec![by.to_owned()],
-            text,
-            at,
-            wake,
-        }
+        WatcherNotice::to_member(by, text, at, wake)
     }
 }
 
@@ -144,13 +159,7 @@ impl Awaited {
                 self.what
             ),
         };
-        WatcherNotice {
-            address: self.by.clone(),
-            to: vec![self.by.clone()],
-            text,
-            at: later.at,
-            wake: Wake::Ride,
-        }
+        WatcherNotice::to_member(&self.by, text, later.at, Wake::Ride)
     }
 }
 
@@ -173,7 +182,7 @@ impl Sent {
 
     /// Whether `member` may open it: its sender, or a member it went to.
     pub fn opens_to(&self, member: &str) -> bool {
-        self.sender == member || self.to.iter().any(|to| to == member)
+        self.sender == member || self.reaches(member)
     }
 
     /// Whether it prompts its recipient's session now; any other rides with the session's next wake.
@@ -239,7 +248,7 @@ impl Sent {
     }
 
     /// Whether it went to `member`.
-    fn reaches(&self, member: &str) -> bool {
+    pub(crate) fn reaches(&self, member: &str) -> bool {
         self.to.iter().any(|to| to == member)
     }
 

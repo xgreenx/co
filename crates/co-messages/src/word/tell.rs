@@ -65,11 +65,7 @@ impl PauseNotices {
         let members = task.members.keys().filter(|member| working.contains(member));
         let hear: BTreeSet<&String> = managers.chain(members).filter(|m| !heard.contains(*m)).collect();
         let (leads, others): (Vec<&String>, Vec<&String>) = hear.into_iter().partition(|member| {
-            let manages = directory
-                .roles
-                .get(MANAGER)
-                .is_some_and(|roles| roles.contains(*member));
-            manages || task.members.get(*member).is_some_and(|role| role == TEAM_LEAD)
+            directory.is_manager(member) || task.members.get(*member).is_some_and(|role| role == TEAM_LEAD)
         });
         let free = match turned.paused {
             true => None,

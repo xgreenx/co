@@ -3,7 +3,7 @@
 
 use co_core::company::OWNER;
 use co_core::{Critical, PullRequestRef, Refusal, Ruling, Sha};
-use co_github::{Carry, FileDiff, Gh, GitHub, GitHubError, MergeMethod, MergeStatus};
+use co_github::{Carry, FileDiff, Gh, GitHub, MergeMethod, MergeStatus};
 use co_messages::button::fixed::{Fixed, Look};
 use co_messages::button::{Act, Buttons, Doing, Shown, ShownPart};
 use co_messages::queue::HeldPr;
@@ -150,10 +150,9 @@ impl<'a> Company<'a> {
             read: None,
         };
         let stops = self.stops(github, &request, &state)?;
-        let (files, capped) = match github.pr_files(pr) {
-            Err(GitHubError::Capped { .. }) => (Vec::new(), true),
-            read => (read?, false),
-        };
+        let files = github.whole_files(pr)?;
+        let capped = files.is_none();
+        let files = files.unwrap_or_default();
         let approvers = &state.approved.by;
         let mut notes = Vec::new();
         if approvers.is_empty() {
