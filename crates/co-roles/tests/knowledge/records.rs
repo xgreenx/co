@@ -804,7 +804,8 @@ fn a_citation_it_cannot_read_is_unverified() -> Outcome {
     let read = w.status("repos/acme/station/heat-source");
     fs::set_permissions(&cited, fs::Permissions::from_mode(0o600))?;
     let missing = Checkout::on_disk(w.product().join("no-such-clone"));
-    for verdict in [read?.1[0].clone(), missing.has(&w.first)] {
+    let outside = Checkout::on_disk(tempfile::tempdir()?.path());
+    for verdict in [read?.1[0].clone(), missing.has(&w.first), outside.has(&w.first)] {
         assert!(matches!(verdict, Verdict::Unverified(_)), "{verdict:?}");
     }
     Ok(())
