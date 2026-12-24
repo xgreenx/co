@@ -332,3 +332,54 @@ test('what was answered before stands as answered on the card, and open once it 
   await expect(tile.locator('.advise')).toBeVisible()
   await expect(tile).toContainText('Needs you')
 })
+
+// Breaks: send the answer as one to an item; or leave the button of the advice out.
+test('what blocks a task is answered on the card as advised, by a word about the task', async ({ company, page }, info) => {
+  writes(company, 'About T-0002: the one by the sea')
+  await company.open('/#task/T-0002')
+  const tile = page.locator('#card .tile.needs')
+  await expect(tile).toContainText('Which town comes second?')
+  await expect(tile.locator('.says .button')).toHaveText(['As advisedthe one by the sea', 'Another answer'])
+  await expect(tile).not.toContainText('We advise')
+  await page.screenshot({ path: info.outputPath('advised.png') })
+  await tile.locator('.advise').click()
+  await expect(tile).toContainText('You answered: the one by the sea')
+  expect(words(company).map(({ word }) => word)).toEqual([{ says: 'about', task: 'T-0002', text: '“Which town comes second?”: the one by the sea' }])
+})
+
+// Breaks: go on to the next while an answer is changed; or keep it open once the second one is sent.
+test('an answer can be changed, and the last one counts', async ({ company, page }) => {
+  writes(company, 'Item 1: no')
+  const waits = company.answers['page.waits']!
+  const [first] = waits.items
+  waits.items = [first, { ...structuredClone(first), n: 8, mark: '8'.repeat(64), what: 'Sell bulbs too?' }]
+  await company.open('/#task/T-0001')
+  const tile = page.locator('#card .tile.needs')
+  await page.clock.pauseAt('2026-05-04T12:01:00Z')
+  await tile.locator('.advise').click()
+  await expect(tile).toContainText('You answered: yes')
+  await tile.getByRole('button', { name: 'Change it' }).click()
+  await page.clock.runFor(5_000)
+  await expect(tile).toContainText('Offer delivery on Sundays?')
+  await expect(tile).toContainText('You answered: yes')
+  await tile.getByRole('button', { name: 'Keep it' }).click()
+  await tile.getByRole('button', { name: 'Change it' }).click()
+  await tile.getByRole('button', { name: 'no', exact: true }).click()
+  await expect(tile).toContainText('You answered: no')
+  await expect(tile.getByRole('button', { name: 'Change it' })).toBeVisible()
+  await page.clock.runFor(2_000)
+  await expect(tile).toContainText('Sell bulbs too?')
+  expect(words(company).map(({ word }) => word)).toEqual(['yes', 'no'].map((text) => ({ says: 'answer', item: 1, mark: first.mark, text })))
+})
+
+// Break: give the red tile the narrow side.
+test('at half a screen every answer stands on the red tile, and no tile is cut', async ({ company, page }, info) => {
+  await page.setViewportSize({ width: 740, height: 720 })
+  await company.open('/#task/T-0001')
+  const tile = page.locator('#card .tile.needs')
+  for (const name of ['yes advised', 'no', 'Another answer', 'Later']) await expect(tile.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 0.99 })
+  const [red, status] = await Promise.all(['needs', 'status'].map((name) => page.locator(`#card .tile.${name}`).boundingBox()))
+  expect(red!.width).toBeGreaterThan(status!.width)
+  expect(await page.locator('#card .needs > .body').evaluate((one) => one.scrollHeight - one.clientHeight)).toBeLessThan(2)
+  await page.screenshot({ path: info.outputPath('half.png') })
+})

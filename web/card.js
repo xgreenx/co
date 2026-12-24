@@ -467,7 +467,7 @@ export function card(place, acts, says, close) {
     drawDeploys = () => {
       const goes = deploys.now()
       now.textContent = goes ? goes.name : task.paused ? 'Paused' : working ? 'In work' : left ? 'Waits for you' : 'Nobody at work on it'
-      aim.textContent = goes ? goes.title : task.goal
+      aim.textContent = goes ? (goes.title === goes.name ? '' : goes.title) : task.goal
       aim.hidden = !aim.textContent
       status.more.textContent = goes?.place ?? ''
       work.hidden = goes ? goes.waits : !working

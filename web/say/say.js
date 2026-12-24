@@ -105,7 +105,7 @@ export function forms(ask, send, draw) {
      * @param {Wait} wait @param {'list' | 'tile'} where a tile says itself that an answer was written down
      */
     wait(wait, where = 'list') {
-      const { n, mark, details, recommend, task, what } = wait
+      const { n, mark, details, recommend, stand, task, what } = wait
       if (n === undefined ? !task : !mark) return []
       /** What blocks a task has no number, so an answer to it is a word about the task. @param {string} text @returns {Word} */
       const words = (text) => (n === undefined || !mark ? { says: 'about', task: `${task}`, text: `“${what}”: ${text}` } : { says: 'answer', item: n, mark, text })
@@ -131,7 +131,8 @@ export function forms(ask, send, draw) {
         }
         return one
       })
-      if (!choices.length && recommend) {
+      // Where a button of its own ends it, that one is the advice.
+      if (!choices.length && recommend && !stand) {
         const one = button('As advised', ({ answer }) => answer(words, wait, keep, brief, recommend))
         one.classList.add('advise', 'whole')
         one.append(el('small', '', recommend))
