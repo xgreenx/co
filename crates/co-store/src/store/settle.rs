@@ -1,7 +1,7 @@
 //! The store brought to its last commit before a write: people's edits are committed, and a change to a file only co
 //! writes is dropped.
 
-use std::{fs, io};
+use std::fs;
 
 use co_core::{Fold as _, IfThere as _, RunError};
 
