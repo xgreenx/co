@@ -701,11 +701,11 @@ impl Ringer {
 
     /// Runs a wake [`Ringer::tick`] claimed, to its end, and records how it ended. Right before the launch it reads
     /// again whether the member's session came up and whether the owner's hold stands, and launches nothing if so. A
-    /// failed wake forgets its messages, which wake the member again after [`RETRY`], a cut one or one that launched
-    /// nothing at once, unless its session runs and is rung for them. A wake that
-    /// launched is handed over to its member's session that runs now, if one does, however it ended; one that answered
-    /// tells the managers of a context past `COMPACT_WINDOW`. `saved` is called once the launched claude's pid is saved:
-    /// a tick from then on finds it, so one must follow for a hold that came before.
+    /// failed wake forgets its messages, which wake the member again after [`RETRY`]; a cut one, or one that launched
+    /// nothing, at once, unless its session runs and is rung for them. A wake that launched is handed over to its
+    /// member's session that runs now, if one does, however it ended; one that answered tells the managers of a
+    /// context past `COMPACT_WINDOW`. `saved` is called once the launched claude's pid is saved: a tick from then on
+    /// finds it, so one must follow for a hold that came before.
     pub fn run(&self, wake: &Wake, saved: &dyn Fn()) -> Result<Ran, StateError> {
         if let Some(why) = self.left(wake) {
             let mut kept = self.kept();
