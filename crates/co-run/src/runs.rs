@@ -337,9 +337,14 @@ impl Runs {
 
     /// Every run the folder has, by number. A file that does not read is left out with a warning.
     pub fn all(&self) -> Result<Vec<Seen>, RunsError> {
-        let read = self.ids()?.into_iter().filter_map(|id| {
+        self.only(|_| true)
+    }
+
+    /// The runs whose number `asked` names, as [`Runs::all`] reads them; no other run's file is opened.
+    pub fn only(&self, asked: impl Fn(u64) -> bool) -> Result<Vec<Seen>, RunsError> {
+        let read = self.ids()?.into_iter().filter(|id| asked(*id)).filter_map(|id| {
             self.one(id)
-                .inspect_err(|error| tracing::warn!(id, %error, "co_run::runs::Runs::all: a run is left out"))
+                .inspect_err(|error| tracing::warn!(id, %error, "co_run::runs::Runs::only: a run is left out"))
                 .ok()
         });
         Ok(read.collect())

@@ -336,6 +336,18 @@ fn what_a_killed_run_started_keeps_its_place() {
 }
 
 #[test]
+fn only_the_runs_asked_for_are_read() {
+    let machine = Machine::new();
+    let ids = [(); 3].map(|()| machine.add(machine.what(&["true"])));
+    for id in ids {
+        machine.ended(id);
+    }
+    let [first, second, third] = ids;
+    let read = machine.runs.only(|id| id != second).expect("the runs");
+    assert_eq!(read.iter().map(|seen| seen.entry.id).collect::<Vec<_>>(), [first, third]);
+}
+
+#[test]
 fn a_started_run_whose_file_names_no_place_has_the_first() {
     let machine = Machine::new();
     let first = machine.add_of_two(machine.apart("first"));
