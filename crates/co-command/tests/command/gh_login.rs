@@ -670,12 +670,12 @@ fn a_call_that_may_name_another_repository_runs_as_the_app() {
         true,
     );
     let site = "https://github.com/acme/site/pull/9";
-    let engine = [("GH_REPO", "acme/engine")];
-    let calls: [(&[&str], &[(&str, &str)]); 11] = [
-        (&["pr", "merge", "https://github.com:443/acme/site/pull/9"], &engine),
+    let engine = Some("acme/engine");
+    let calls: [(&[&str], Option<&str>); 11] = [
+        (&["pr", "merge", "https://github.com:443/acme/site/pull/9"], engine),
         (
             &["pr", "comment", "HTTPS://x@github.com/acme/site/pull/9", "-b", "x"],
-            &engine,
+            engine,
         ),
         (
             &[
@@ -685,29 +685,27 @@ fn a_call_that_may_name_another_repository_runs_as_the_app() {
                 "-R",
                 "acme/engine",
             ],
-            &[],
+            None,
         ),
-        (&["pr", "comment", site, "-R", "acme/engine", "-b", "x"], &[]),
-        (&["pr", "comment", site, "-b", "x"], &[("GH_REPO", "acme/engine")]),
+        (&["pr", "comment", site, "-R", "acme/engine", "-b", "x"], None),
+        (&["pr", "comment", site, "-b", "x"], engine),
         (
             &["pr", "comment", "http://www.github.com/acme/site/pull/9", "-b", "x"],
-            &[("GH_REPO", "acme/engine")],
+            engine,
         ),
-        (&["pr", "comment", "9", "--body", "-Racme/engine"], &[]),
+        (&["pr", "comment", "9", "--body", "-Racme/engine"], None),
         (
             &["pr", "comment", "9", "-R", "acme/engine", "-wR", "acme/site", "-b", "x"],
-            &[],
+            None,
         ),
-        (&["pr", "merge", "9", "--body", "-Racme/engine"], &[]),
-        (
-            &["api", "-X", "PUT", "repos/acme/site/pulls/9/merge"],
-            &[("GH_REPO", "acme/engine")],
-        ),
-        (&["pr", "comment", "9", "-b", "x"], &[]),
+        (&["pr", "merge", "9", "--body", "-Racme/engine"], None),
+        (&["api", "-X", "PUT", "repos/acme/site/pulls/9/merge"], engine),
+        (&["pr", "comment", "9", "-b", "x"], None),
     ];
-    for (args, given) in calls {
+    for (args, gh_repo) in calls {
+        let given: Vec<_> = gh_repo.map(|repo| ("GH_REPO", repo)).into_iter().collect();
         let env = folder
-            .env_by(&acts, args, given, &App::default())
+            .env_by(&acts, args, &given, &App::default())
             .expect("an environment");
         assert!(token(&env).is_some(), "{args:?} runs on the owner's login");
     }
