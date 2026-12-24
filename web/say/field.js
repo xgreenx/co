@@ -31,8 +31,6 @@ function drop(event) {
   if (event.type === 'drop') add?.([...dataTransfer.files])
   else dataTransfer.dropEffect = add ? 'copy' : 'none'
 }
-document.addEventListener('dragover', drop)
-document.addEventListener('drop', drop)
 
 /** The picture as every browser shows it; any other file as it is. @param {File} file */
 async function readable(file) {
@@ -61,6 +59,9 @@ let last = Promise.resolve()
  * @param {string} words what it is for
  */
 export function field(words) {
+  // The same listener is added once, however many fields there are.
+  document.addEventListener('dragover', drop)
+  document.addEventListener('drop', drop)
   const text = el('textarea', '')
   text.rows = 4
   const told = el('p', 'changed')

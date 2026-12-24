@@ -12,15 +12,13 @@ const PICTURES = ['png', 'jpeg', 'webp', 'gif']
 export const size = (bytes) =>
   bytes < 1_000 ? `${bytes} bytes` : bytes < 1_000_000 ? `${Math.ceil(bytes / 1_000)} KB` : `${Math.ceil(bytes / 1_000_000)} MB`
 
-/** A picture is fetched once it comes into sight. @type {WeakMap<Element, () => void>} */
-const unseen = new WeakMap()
-const sight = new IntersectionObserver((seen) => {
-  for (const { isIntersecting, target } of seen) {
-    if (!isIntersecting) continue
-    sight.unobserve(target)
-    unseen.get(target)?.()
-  }
-})
+/** Runs `then` once `place` comes into sight. @param {Element} place @param {() => void} then */
+const seen = (place, then) =>
+  new IntersectionObserver((all, sight) => {
+    if (!all.some(({ isIntersecting }) => isIntersecting)) return
+    sight.disconnect()
+    then()
+  }).observe(place)
 
 /** @param {Attached} file */
 function one({ sum, name, kind, size: length }) {
@@ -37,7 +35,7 @@ function one({ sum, name, kind, size: length }) {
   }
   link.className = 'picture'
   link.ariaLabel = name
-  unseen.set(link, async () => {
+  seen(link, async () => {
     const shown = el('img', '')
     shown.alt = name
     const free = () => URL.revokeObjectURL(shown.src)
@@ -52,7 +50,6 @@ function one({ sum, name, kind, size: length }) {
     shown.src = URL.createObjectURL(picture)
     link.append(shown)
   })
-  sight.observe(link)
   return el('li', '', link)
 }
 
