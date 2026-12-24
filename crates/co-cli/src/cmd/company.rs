@@ -616,6 +616,7 @@ impl VerdictArgs {
             live: live.as_ref(),
             typed: typed.as_ref(),
             words: &words,
+            judged: &[],
             clone: self.clone.as_deref(),
         };
         let weighed = co.weigh(github, &judgment)?;
@@ -626,7 +627,10 @@ impl VerdictArgs {
         if let Some(refused) = weighed.refused {
             return Err(refused);
         }
-        let task = co.verdict(&judgment)?;
+        let task = co.verdict(&Judgment {
+            judged: &weighed.judged,
+            ..judgment
+        })?;
         let recorded = task
             .verdicts()
             .next_back()

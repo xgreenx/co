@@ -182,12 +182,13 @@ impl Company<'_, Store> {
                 Ok::<_, CompanyError>(())
             })?;
         }
-        self.head(at)
+        self.head(at, &[])
     }
 
-    /// What the log holds asked at `at`.
-    fn head(&self, at: AskedAt<'_>) -> Result<AskedHead, CompanyError> {
-        let log = AnswerLog::of(self.store.as_ref(), at.task_id, at.pr)?;
+    /// What the log holds asked at `at`, with `more` after its lines.
+    fn head(&self, at: AskedAt<'_>, more: &[AnswerRow]) -> Result<AskedHead, CompanyError> {
+        let mut log = AnswerLog::of(self.store.as_ref(), at.task_id, at.pr)?;
+        log.0.extend_from_slice(more);
         log.at(at.sha)
             .ok_or_else(|| Refusal::new(format!("nothing is asked of {} at {}", at.pr, at.sha)).into())
     }
@@ -243,7 +244,7 @@ impl Company<'_, Store> {
                 });
             }
             self.log(at, RowBody::Answered { answers }, "answered")?;
-            head = self.head(at)?;
+            head = self.head(at, &[])?;
         }
         let asked = AskedOfAuthor {
             task_id: at.task_id,
@@ -255,8 +256,8 @@ impl Company<'_, Store> {
     }
 
     /// The author's answers weighed for the verdict `asked` by the one reviewer that judges them: the security auditor
-    /// where a review group is the auditor's alone, else a developer that isn't the author. Its judgements are
-    /// recorded. Nothing for any other verdict, and for one that does not stand at the live head.
+    /// where a review group is the auditor's alone, else a developer that isn't the author. The verdict records its
+    /// judgements. Nothing for any other verdict, and for one that does not stand at the live head.
     pub fn weigh(&self, github: &impl GitHub, asked: &Judgment<'_>) -> Result<Weighed, CompanyError> {
         let Some(settings) = self.questions_asked()? else {
             return Ok(Weighed::default());
@@ -323,12 +324,14 @@ impl Company<'_, Store> {
                 judgement,
             });
         }
+        let mut judged = Vec::new();
         if !judgements.is_empty() {
-            self.log(at, RowBody::Judged { judgements }, "judged")?;
-            head = self.head(at)?;
+            judged.push(self.row(at, RowBody::Judged { judgements }));
+            head = self.head(at, &judged)?;
         }
         let mut weighed = Weighed {
             said: head.unread().to_string(),
+            judged,
             ..Weighed::default()
         };
         let Some(waits) = head.waits().filter(|_| decision == Some(Decision::Approve)) else {
@@ -372,6 +375,8 @@ pub struct Weighed {
     pub refused: Option<Refusal>,
     /// Whom the refusal waits for, and what it is told.
     pub rings: Option<Ring>,
+    /// The lines that go into the record with the verdict ([`Judgment::judged`]).
+    pub judged: Vec<AnswerRow>,
 }
 
 /// A message to the member an approve waits for.
