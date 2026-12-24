@@ -4,6 +4,7 @@
 
 use std::collections::BTreeSet;
 use std::convert::Infallible;
+use std::time::Duration;
 
 use co_core::{
     Assigned, At, Body, Created, Decision, Event, Fix, Joined, Message, PrLinked, PrOutside, PrSettled, PrState,
@@ -12,7 +13,7 @@ use co_core::{
 use co_fixtures::Suite;
 use co_fixtures::github::{Batch, FakeGitHub};
 use co_fixtures::tasks::{commit_id, pull, subject};
-use co_github::{Carry, Known};
+use co_github::{Carry, Known, Tips};
 use co_store::roster::{Directory, Roster, Seating, Session};
 use co_store::task::{Carries, NoCarry, SinceSize, Task, Turn, Who};
 use indexmap::{IndexMap, IndexSet};
@@ -1268,6 +1269,8 @@ impl Carries for OtherBase {
     fn hold(&mut self, _held: bool) {}
 
     fn expect(&mut self, _urls: &[&PullRequestRef]) {}
+
+    fn told(&mut self, _: &PullRequestRef, _: &Tips, _: Duration) {}
 }
 
 /// An approve counts on the base it was read on; a `changes` stands whatever the base. Break: leave `on_base` out of

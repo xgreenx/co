@@ -1,0 +1,9 @@
+# One PR as a single answer shows it: whether it merges now (MergeState), who said what on it (Activity), its base
+# branch's tip, and its last commit with all its parents, so that an earlier head's verdict is looked for without a
+# question more. `co pr state` and every merge ask it beside Checks, whose head it is held against.
+fragment Look on PullRequest {
+  ...MergeState
+  ...Activity
+  baseRefOid
+  newest: commits(last: 1) { nodes { commit { oid parents(first: 100) { nodes { oid } } } } }
+}
