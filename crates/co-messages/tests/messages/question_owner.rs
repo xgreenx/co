@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use co_core::company::OWNER;
 use co_core::details::{Draft, Hold};
 use co_core::{Build, Config, DecisionId, MemberName, QuestionId, Refusal, TaskId, WordId};
-use co_fixtures::tasks::TaskFolder;
+use co_fixtures::tasks::{TaskFolder, session};
 use co_ledger::decisions::{self, Ends, LOG, Ledger, Level, Reach, RowName};
 use co_messages::awaited::{DoneRoute, Edit, EditRoute, Item};
 use co_messages::messages::record::{Sent, Wake};
@@ -441,10 +441,7 @@ fn a_decision_the_owner_took_elsewhere_ends_a_question_it_answers() {
     let older = office.decided(&task, SignedDuration::from_hours(1));
     let (id, _) = office.with_the_owner();
     office.kitchen.desk.wind(SignedDuration::from_mins(5));
-    let elsewhere = office
-        .kitchen
-        .folder
-        .create("Another", &co_fixtures::tasks::session(MANAGER));
+    let elsewhere = office.kitchen.folder.create("Another", &session(MANAGER));
     let elsewhere = office.decided(&elsewhere.id.parse().expect("a task"), SignedDuration::ZERO);
     let decision = office.decided(&task, SignedDuration::ZERO);
     let ends = |who, decision| office.kitchen.act(who, id, Reply::Decision { decision });

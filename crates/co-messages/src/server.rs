@@ -10,6 +10,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use co_core::daemon::{self, Caller, Handler, Reply, Request, Stamp};
+#[cfg(target_os = "macos")]
+use nix::sys::socket::audit_token_t;
 use serde_json::value::RawValue;
 use thiserror::Error;
 
@@ -288,7 +290,7 @@ pub trait Peer: Sized {
 
     /// The process an audit token names.
     #[cfg(target_os = "macos")]
-    fn of_token(token: &nix::sys::socket::audit_token_t) -> Self;
+    fn of_token(token: &audit_token_t) -> Self;
 }
 
 impl Peer for Caller {
@@ -300,7 +302,7 @@ impl Peer for Caller {
     }
 
     #[cfg(target_os = "macos")]
-    fn of_token(token: &nix::sys::socket::audit_token_t) -> Caller {
+    fn of_token(token: &audit_token_t) -> Caller {
         // libbsm's `audit_token_to_pid` and `audit_token_to_pidversion` read words 5 and 7 as C ints; the pid
         // version wraps negative after some months of uptime, which is still the same process's version.
         Caller {

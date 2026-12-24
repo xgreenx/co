@@ -15,7 +15,7 @@ use co_messages::messages::record::{Ending, Read, Record, RunNow, Sent};
 use co_messages::msg::question::{Decides, Deciding, OwnersAnswer, Questioning};
 use co_messages::msg::wait::{Heard, Hearing};
 use co_messages::send::{Sending, Settlements};
-use co_messages::word::{Came, Form, PauseNotices, Word, WordMail, Worded, Words};
+use co_messages::word::{Came, Company as WordCompany, Form, PauseNotices, Word, WordMail, Worded, Words};
 use co_page::talk::{Ask, Talk, TaskTalk};
 
 use crate::{Build, Company, Hand, LEAD, Mail, Member, Outcome, TASKS};
@@ -26,7 +26,7 @@ const MEMBERS: [Member; 2] = [("manager", MANAGER, "manager"), ("team-lead", LEA
 /// Every task of the company is open and led by its one team lead.
 struct Led;
 
-impl co_messages::word::Company for Led {
+impl WordCompany for Led {
     fn item(&self, _: u32) -> Option<Item> {
         None
     }
