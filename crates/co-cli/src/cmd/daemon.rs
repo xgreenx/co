@@ -31,6 +31,7 @@ use co_core::{
     At, Build, Clock, Command, CommandRunner, Config, Env, Home, PrState, Refusal, SessionRecords, StaffLimits, System,
     SystemClock, Unwound, WATCHER, Wakes,
 };
+use co_docker::DockerRules;
 use co_github::{Carry, Gh, Known, Mirrors, Source};
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::{History, Mailroom, Writer};
@@ -634,7 +635,7 @@ impl Daemon {
         if !self.company {
             return Ok(None);
         }
-        let rules = match Build::at(self.main.join(BUILD)).docker() {
+        let rules = match DockerRules::of(&Build::at(self.main.join(BUILD))) {
             Ok(Some(rules)) => rules,
             Ok(None) => return Ok(None),
             Err(error) => {
