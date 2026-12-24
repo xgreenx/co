@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{At, MANAGER, Repo};
+use co_core::{At, Build, MANAGER, Repo};
 use co_fixtures::github::{Answer, ScriptedGh};
 use co_github::{Annotation, AnnotationLevel, Conclusion, GitHubError, JobAttempt, RunStatus, WorkflowRun};
 use co_messages::messages::record::Wake;
@@ -868,10 +868,10 @@ mod held {
     #[test]
     fn no_workflow_run_row_filters_by_branch() {
         let folder = tempfile::tempdir().expect("a temp folder");
-        let file = folder.path().join("runs.toml");
+        let build = Build::at(folder.path());
         for rule in ["branch = \"main\"", "held = true"] {
             fs::write(
-                &file,
+                build.path().join("runs.toml"),
                 format!(
                     "[[watch]]\nrepo = \"{SITE}\"\nworkflows = [\"publish.yml\"]\nevent = \"workflow_run\"\nto = \
                      \"team-lead\"\n{rule}\n"
@@ -879,7 +879,7 @@ mod held {
             )
             .expect("the rows write");
             assert!(
-                matches!(Watched::load(&file), Err(RunsFileError::WorkflowRunFiltered { repo, .. }) if repo.as_str() == SITE),
+                matches!(Watched::all(&build), Err(RunsFileError::WorkflowRunFiltered { repo, .. }) if repo.as_str() == SITE),
                 "{rule}"
             );
         }

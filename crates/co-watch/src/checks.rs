@@ -3,19 +3,20 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::convert::Infallible;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 use std::{fs, io};
 
-use co_core::{Command, CommandRunner, Env, ProgramFile, RunError};
+use co_core::{Build, Command, CommandRunner, ConfigError, Env, ProgramFile, RunError};
 use co_messages::messages::record::Wake;
 use jiff::{Span, SpanRelativeTo, Timestamp};
 use serde::{Deserialize, Serialize};
-use toml::de::Error as TomlError;
 
 use crate::dockerkeep::DockerHeard;
 use crate::duty::{Duty, News, RETRY, Tell};
 
+/// The table in the build folder.
+const FILE: &str = "checks.toml";
 /// The folder of the checks' programs, from the main checkout's root.
 const PROGRAMS: &str = "build/checks";
 /// How long a check has to end before it is stopped.
@@ -88,49 +89,21 @@ struct ChecksFile {
 /// Why `build/checks.toml` gave no checks.
 #[derive(Debug, thiserror::Error)]
 pub enum ChecksFileError {
-    /// The file did not read.
-    #[error("{path}: {source}")]
-    Unread {
-        /// The file.
-        path: PathBuf,
-        /// Why.
-        source: io::Error,
-    },
-    /// The file is no list of checks.
-    #[error("{path}: {source}")]
-    Unparsed {
-        /// The file.
-        path: PathBuf,
-        /// Why.
-        source: TomlError,
-    },
+    /// The file did not read or parse.
+    #[error(transparent)]
+    Config(#[from] ConfigError),
     /// Two checks share a name, and one's run would count as the other's.
-    #[error("{path}: two checks are named {name}")]
-    Twice {
-        /// The file.
-        path: PathBuf,
-        /// The name.
-        name: String,
-    },
+    #[error("{FILE}: two checks are named {0}")]
+    Twice(String),
 }
 
 impl Check {
-    /// The checks of the file at `path`.
-    pub fn load(path: &Path) -> Result<Vec<Check>, ChecksFileError> {
-        let text = fs::read_to_string(path).map_err(|source| ChecksFileError::Unread {
-            path: path.to_owned(),
-            source,
-        })?;
-        let file: ChecksFile = toml::from_str(&text).map_err(|source| ChecksFileError::Unparsed {
-            path: path.to_owned(),
-            source,
-        })?;
+    /// The checks of `checks.toml` in `build`.
+    pub fn all(build: &Build) -> Result<Vec<Check>, ChecksFileError> {
+        let file: ChecksFile = build.read(FILE)?;
         let mut names = HashSet::new();
         match file.check.iter().find(|check| !names.insert(&check.name)) {
-            Some(check) => Err(ChecksFileError::Twice {
-                path: path.to_owned(),
-                name: check.name.clone(),
-            }),
+            Some(check) => Err(ChecksFileError::Twice(check.name.clone())),
             None => Ok(file.check),
         }
     }
