@@ -126,18 +126,18 @@ impl ChatTasks {
     }
 
     /// Sends each message that did not go yet, such as one of a task taken as the daemon ended, and lets go what is
-    /// kept no more.
+    /// kept no more. One that fails waits for the next call, and the others go.
     pub fn deliver(&self) -> Result<(), Refusal> {
         let handed = self.file.read()?;
         let opened = Self::opened(&self.now.staff)?;
         let waits = |id: ChatTaskId| self.now.room.read(|mailroom| !mailroom.sent_chat(id));
         for given in handed.given().iter().filter(|given| waits(given.id)) {
-            let letters = self.of_given(given, &handed)?;
-            self.send(given.id, letters)?;
+            let letters = self.of_given(given, &handed);
+            self.try_send(given.id, letters);
         }
         for cancel in handed.cancelled().iter().filter(|cancel| waits(cancel.id)) {
-            let letters = self.of_cancel(cancel, &handed, &opened)?;
-            self.send(cancel.id, letters)?;
+            let letters = self.of_cancel(cancel, &handed, &opened);
+            self.try_send(cancel.id, letters);
         }
         // Whatever still did not go wants no message.
         let now = self.clock.now().into();
@@ -226,19 +226,27 @@ impl ChatTasks {
         })
     }
 
-    /// `text` for the team lead of `task`; none while it has none, or its lead is off.
+    /// `text` for the team lead of `task`; none while it has none that a message reaches.
     fn to_lead(&self, task: &TaskId, text: &str) -> Result<Option<Letter>, Refusal> {
         let Some(lead) = self.now.lead(task)? else {
             return Ok(None);
         };
         let reach = self.now.staff.reach()?;
-        let to = reach.but_off(reach.directory.resolve(&lead)?, &self.now.limits);
+        let named = reach.directory.resolve(&lead);
+        let to = named.and_then(|to| reach.but_off(to, &self.now.limits));
         Ok(to.ok().map(|to| Letter {
             address: reach.directory.label(&lead).to_owned(),
             to,
             text: text.to_owned(),
             asks: true,
         }))
+    }
+
+    /// [`ChatTasks::send`], with what fails in the log.
+    fn try_send(&self, id: ChatTaskId, letters: Result<Vec<Letter>, Refusal>) {
+        if let Err(error) = letters.and_then(|letters| self.send(id, letters)) {
+            tracing::error!(%id, %error, "words from the chat wait: they did not go out as a message");
+        }
     }
 
     /// Logs `letters` as the messages of `id`, unless they went.
