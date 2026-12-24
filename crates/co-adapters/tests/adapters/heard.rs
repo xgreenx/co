@@ -7,7 +7,7 @@ use co_adapters::{Adapter, Ended, Heard, Output};
 
 /// What the launcher heard, as tests compare it.
 #[derive(Debug, PartialEq)]
-pub enum Got {
+pub(crate) enum Got {
     Started(String),
     Ended(Ended),
     Finished(String),
@@ -18,7 +18,7 @@ pub enum Got {
 
 impl Got {
     /// `heard`, with an error as its text.
-    pub fn of(heard: Heard) -> Got {
+    pub(crate) fn of(heard: Heard) -> Got {
         match heard {
             Heard::Started(conversation) => Got::Started(conversation.0),
             Heard::Ended(ended) => Got::Ended(ended),
@@ -31,7 +31,7 @@ impl Got {
 }
 
 /// A vendor's adapter that reads its own recordings.
-pub trait Recorded {
+pub(crate) trait Recorded {
     /// Every line of each file of the vendor's folder of recordings, in turn, as the launcher hears it.
     fn hear(&mut self, files: &[(Output, &str)]) -> Vec<Got>;
 }

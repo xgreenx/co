@@ -33,7 +33,7 @@ const MACOS: Checks = Checks {
 
 /// Why a commit is not built.
 #[derive(Debug, thiserror::Error)]
-pub enum PinError {
+pub(crate) enum PinError {
     /// The manifest is no manifest, has no `co-cli`, or names a release by half.
     #[error("{PIN} does not read: {0}")]
     Manifest(#[from] TomlError),
@@ -74,7 +74,7 @@ struct Checks {
 
 /// A commit of the repository that holds co's code.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Pin {
+pub(crate) struct Pin {
     /// The repository.
     repo: Repo,
     /// The commit.
@@ -127,7 +127,7 @@ enum Outcome {
 
 impl Pin {
     /// The commit `manifest` names; none when its `co-cli` is a folder of the checkout.
-    pub fn of(manifest: &str) -> Result<Option<Pin>, PinError> {
+    pub(crate) fn of(manifest: &str) -> Result<Option<Pin>, PinError> {
         let Manifest { package, dependencies } = toml::from_str(manifest)?;
         let co = dependencies.co;
         let (git, rev) = match (co.git, co.rev, co.path) {
@@ -150,13 +150,13 @@ impl Pin {
     }
 
     /// The commit's 40 characters.
-    pub fn rev(&self) -> &str {
+    pub(crate) fn rev(&self) -> &str {
         self.rev.as_str()
     }
 
     /// What names its program: the commit and, where the manifest holds one of its program for this platform, the
     /// checksum, each on its line.
-    pub fn names(&self) -> String {
+    pub(crate) fn names(&self) -> String {
         let sum = self.release.as_ref().and_then(|release| release.sum(&self.rev).ok());
         iter::once(self.rev.to_string())
             .chain(sum.map(Sum::to_string))
@@ -165,12 +165,12 @@ impl Pin {
     }
 
     /// Its repository's address.
-    pub fn url(&self) -> String {
+    pub(crate) fn url(&self) -> String {
         format!("https://github.com/{}", self.repo)
     }
 
     /// The program GitHub built of it, asked for with `env`; none where the manifest names no release.
-    pub fn fetch(&self, env: &Env) -> Option<Result<Program, FetchError>> {
+    pub(crate) fn fetch(&self, env: &Env) -> Option<Result<Program, FetchError>> {
         self.release
             .as_ref()
             .map(|release| release.fetch(&self.repo, &self.rev, env))
@@ -178,7 +178,7 @@ impl Pin {
 
     /// Refused unless GitHub says that the commit is on its repository's main and that its checks on Linux passed.
     /// Answers what its checks on macOS say where they have not passed.
-    pub fn prove(&self, github: &dyn GitHub) -> Result<Option<String>, PinError> {
+    pub(crate) fn prove(&self, github: &dyn GitHub) -> Result<Option<String>, PinError> {
         let unread = |error| PinError::Unread {
             pin: self.clone(),
             error: Box::new(error),

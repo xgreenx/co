@@ -54,7 +54,7 @@ const DIRECT: Reply = Reply(
     r#"{"ok":true,"channel":{"id":"D0ADA","is_im":true,"user":"U0ADA"}}"#,
 );
 const OURS: Reply = Reply(200, "", r#"{"ok":true,"members":["U0ADA","U0CAT","U0BOT"]}"#);
-pub const WITH_A_GUEST: Reply = Reply(200, "", r#"{"ok":true,"members":["U0ADA","U0GUS","U0BOT"]}"#);
+pub(crate) const WITH_A_GUEST: Reply = Reply(200, "", r#"{"ok":true,"members":["U0ADA","U0GUS","U0BOT"]}"#);
 const USERS: Reply = Reply(
     200,
     "",
@@ -65,14 +65,14 @@ const USERS: Reply = Reply(
         {"id":"U0BOT","team_id":"T0EXAMPLE","is_bot":true}
     ]}"#,
 );
-pub const POSTED: Reply = Reply(200, "", r#"{"ok":true,"channel":"C0SHOP","ts":"1760000005.000100"}"#);
-pub const FAILED: Reply = Reply(500, "", "");
-pub const DELETED: Reply = Reply(200, "", r#"{"ok":true}"#);
-pub const MEMBERS: &str = "conversations.members?channel=C0SHOP&limit=200";
-pub const REPLIES: &str =
+pub(crate) const POSTED: Reply = Reply(200, "", r#"{"ok":true,"channel":"C0SHOP","ts":"1760000005.000100"}"#);
+pub(crate) const FAILED: Reply = Reply(500, "", "");
+pub(crate) const DELETED: Reply = Reply(200, "", r#"{"ok":true}"#);
+pub(crate) const MEMBERS: &str = "conversations.members?channel=C0SHOP&limit=200";
+pub(crate) const REPLIES: &str =
     "conversations.replies?channel=C0SHOP&ts=1760000000%2E000100&limit=200&include_all_metadata=true";
 /// The thread before anything was answered.
-pub const ASKED: Reply = Reply(
+pub(crate) const ASKED: Reply = Reply(
     200,
     "",
     r#"{"ok":true,"messages":[
@@ -80,7 +80,7 @@ pub const ASKED: Reply = Reply(
     ]}"#,
 );
 /// The thread with the application's answer to its first message.
-pub const ANSWERED: Reply = Reply(
+pub(crate) const ANSWERED: Reply = Reply(
     200,
     "",
     r#"{"ok":true,"messages":[
@@ -91,7 +91,7 @@ pub const ANSWERED: Reply = Reply(
 );
 
 /// A Slack whose channel only the company reads, but where `replies` say otherwise.
-pub fn slack(replies: &[(&'static str, &[Reply])]) -> MadeUp {
+pub(crate) fn slack(replies: &[(&'static str, &[Reply])]) -> MadeUp {
     let usual: [(&'static str, &[Reply]); 9] = [
         ("auth.test", &[OWN]),
         ("conversations.info?channel=C0SHOP", &[SHOP]),
@@ -214,12 +214,12 @@ impl Mind for &Office {
 }
 
 /// `seconds` after the first message.
-pub fn at(seconds: i64) -> At {
+pub(crate) fn at(seconds: i64) -> At {
     At::from(Timestamp::from_second(1_760_000_000 + seconds).expect("a time"))
 }
 
 /// The message `user` wrote `seconds` after the first one, in a thread of its own.
-pub fn heard(user: &str, words: &str, seconds: i64) -> Heard {
+pub(crate) fn heard(user: &str, words: &str, seconds: i64) -> Heard {
     let time = format!("{}.000100", 1_760_000_000 + seconds).parse().expect("a time");
     Heard {
         conversation: "T0EXAMPLE/C0SHOP".parse().expect("a channel"),
@@ -231,14 +231,14 @@ pub fn heard(user: &str, words: &str, seconds: i64) -> Heard {
     }
 }
 
-pub fn attendant<'o>(slack: &MadeUp, office: &'o Office) -> Attendant<&'o Office, &'o Office> {
+pub(crate) fn attendant<'o>(slack: &MadeUp, office: &'o Office) -> Attendant<&'o Office, &'o Office> {
     let approvals: Approvals = Config::load(&Build::compiled()).expect("the build files").approvals;
     let book = Book::open(slack.folder(), at(0)).expect("a record");
     Attendant::new(slack.slack(), book, office, office, approvals).expect("an application")
 }
 
 #[derive(Debug, PartialEq, Eq, Deserialize)]
-pub struct Post {
+pub(crate) struct Post {
     pub channel: String,
     pub thread_ts: Option<String>,
     pub text: String,

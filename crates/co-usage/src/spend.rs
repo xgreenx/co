@@ -88,7 +88,7 @@ impl Spend {
 /// A member's tokens on one UTC day up to `until`, as it counted them from its CLI's own store.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Counted {
+pub(crate) struct Counted {
     /// The member's key.
     pub member: String,
     /// The UTC day.
@@ -109,12 +109,12 @@ pub struct Counted {
 
 impl Counted {
     /// Its tokens, priced.
-    pub fn tokens(&self) -> Tokens {
+    pub(crate) fn tokens(&self) -> Tokens {
         Tokens::counted(self.input, 0, self.cache_read, self.output).priced(&self.model, 0)
     }
 
     /// The rows of `path` by member; none when the file is not there, and a line of no row's shape counts nothing.
-    pub fn read(path: &Path) -> BTreeMap<String, Vec<Counted>> {
+    pub(crate) fn read(path: &Path) -> BTreeMap<String, Vec<Counted>> {
         let mut found: BTreeMap<String, Vec<Counted>> = BTreeMap::new();
         let text = match fs::read(path).if_there() {
             Ok(Some(text)) => text,

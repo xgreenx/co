@@ -17,7 +17,7 @@ use crate::log::{AgentFiles, Kind};
 const ABSENT: [ErrorKind; 2] = [ErrorKind::NotFound, ErrorKind::NotADirectory];
 
 /// A log the listing found.
-pub struct Found {
+pub(crate) struct Found {
     /// The log.
     pub path: PathBuf,
     /// Its kind.
@@ -52,7 +52,7 @@ impl Name for Path {
 /// One listing of the logs: those found, the subagents' meta files by session name, and the folders and files it could
 /// not read, whose logs stand as last read.
 #[derive(Default)]
-pub struct Listing {
+pub(crate) struct Listing {
     /// The logs found.
     pub found: Vec<Found>,
     /// The subagents' meta files, by their session's name.
@@ -63,7 +63,7 @@ pub struct Listing {
 
 impl Listing {
     /// Every log under `places`, and the subagents' meta files by session name.
-    pub fn of(places: &Places) -> Listing {
+    pub(crate) fn of(places: &Places) -> Listing {
         let mut listing = Listing::default();
         for project in listing.entries(&places.projects) {
             for entry in listing.entries(&project) {
@@ -165,7 +165,7 @@ impl Listing {
     }
 
     /// Whether `path` is, or lies under, a folder or file it could not read.
-    pub fn missed(&self, path: &Path) -> bool {
+    pub(crate) fn missed(&self, path: &Path) -> bool {
         self.unread.iter().any(|unread| path.starts_with(unread))
     }
 }

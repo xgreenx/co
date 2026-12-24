@@ -25,7 +25,7 @@ const LARGEST: u64 = 500_000_000;
 /// The release that holds the program of a pinned commit, as the pin's `[package.metadata.co]` names it.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Release {
+pub(crate) struct Release {
     /// Its tag.
     version: Version,
     /// The commit it was built of.
@@ -71,7 +71,7 @@ impl Sum {
 
 /// Why a release gave no program.
 #[derive(Debug, Error)]
-pub enum FetchError {
+pub(crate) enum FetchError {
     /// The release was built of another commit than the pinned one.
     #[error("the release {version} the pin names was built of {commit}, not of the pinned commit")]
     Stale {
@@ -109,11 +109,11 @@ pub enum FetchError {
 }
 
 /// A program whose SHA-256 is the pin's.
-pub struct Program(Vec<u8>);
+pub(crate) struct Program(Vec<u8>);
 
 impl Program {
     /// Writes it to `to` as a new file, which others may read and run only once it is whole.
-    pub fn write(&self, to: &Path) -> io::Result<()> {
+    pub(crate) fn write(&self, to: &Path) -> io::Result<()> {
         fs::remove_file(to).if_there()?;
         let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(to)?;
         file.write_all(&self.0)?;
@@ -124,7 +124,7 @@ impl Program {
 impl Release {
     /// The program of `rev` for this platform out of the releases of `repo`, asked with `env`. One of another SHA-256
     /// is fetched once more, and is the answer unless the right one comes then.
-    pub fn fetch(&self, repo: &Repo, rev: &Sha, env: &Env) -> Result<Program, FetchError> {
+    pub(crate) fn fetch(&self, repo: &Repo, rev: &Sha, env: &Env) -> Result<Program, FetchError> {
         let pinned = self.sum(rev)?;
         let url = format!(
             "https://github.com/{repo}/releases/download/{}/co-{}",
@@ -139,7 +139,7 @@ impl Release {
     }
 
     /// The SHA-256 of the program of `rev` for this platform.
-    pub fn sum(&self, rev: &Sha) -> Result<&Sum, FetchError> {
+    pub(crate) fn sum(&self, rev: &Sha) -> Result<&Sum, FetchError> {
         let version = self.version.to_string();
         if self.commit != *rev {
             let commit = self.commit.clone();

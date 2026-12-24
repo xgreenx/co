@@ -33,7 +33,7 @@ pub(crate) const API_VALUED: [&str; 17] = [
 
 /// gh's arguments after `gh`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct GhArgs {
+pub(crate) struct GhArgs {
     /// The repo `-R`/`--repo` names, the last one given.
     pub repo: Option<String>,
     /// The other arguments, in order.
@@ -43,7 +43,7 @@ pub struct GhArgs {
 impl GhArgs {
     /// `args` without `-R`/`--repo`, which gh accepts anywhere after `pr` or `release`: `-R o/r`, `-Ro/r`,
     /// `--repo=o/r`.
-    pub fn of(args: &[String]) -> GhArgs {
+    pub(crate) fn of(args: &[String]) -> GhArgs {
         let mut repo = None;
         let mut rest = Vec::new();
         let mut it = args.iter();
@@ -64,11 +64,11 @@ impl GhArgs {
 
 /// `gh api`'s arguments after `api`.
 #[derive(Clone, Copy, Debug)]
-pub struct ApiArgs<'a>(pub &'a [String]);
+pub(crate) struct ApiArgs<'a>(pub &'a [String]);
 
 impl ApiArgs<'_> {
     /// The route: the first word that is neither a flag nor a valued flag's value.
-    pub fn route(self) -> Option<String> {
+    pub(crate) fn route(self) -> Option<String> {
         let mut words = self.words();
         words.find_map(|Flag { name, .. }| (!name.starts_with('-') || name == "-").then_some(name))
     }
@@ -93,7 +93,7 @@ impl ApiArgs<'_> {
     }
 
     /// The repository of the pull request the call merges, in lower case; None for every other call.
-    pub fn merges_in(self) -> Option<String> {
+    pub(crate) fn merges_in(self) -> Option<String> {
         if self.method().as_deref() != Some("PUT") {
             return None;
         }
@@ -104,7 +104,7 @@ impl ApiArgs<'_> {
 
     /// Whether the call writes: gh sends POST when fields or input are given without a method, and a route sent
     /// with any method but GET writes.
-    pub fn writes(self) -> bool {
+    pub(crate) fn writes(self) -> bool {
         let method = self.method();
         self.route().is_some() && method.is_some_and(|method| method != "GET")
     }

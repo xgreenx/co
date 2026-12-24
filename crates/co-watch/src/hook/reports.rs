@@ -23,7 +23,7 @@ use std::sync::Arc;
 /// The most issues told in an hour: a public form may take more than that from one visitor.
 pub const AN_HOUR: usize = 6;
 /// How long an issue waits for its first comment, which the site writes after it; past it the issue is read alone.
-pub const COMMENTED: SignedDuration = SignedDuration::from_mins(10);
+pub(crate) const COMMENTED: SignedDuration = SignedDuration::from_mins(10);
 /// How long after a reading that did not come through the next one of the same issue is tried.
 pub const AGAIN: SignedDuration = SignedDuration::from_mins(10);
 /// How many readings an issue gets before it is told as not read.

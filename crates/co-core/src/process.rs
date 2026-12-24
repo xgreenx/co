@@ -192,6 +192,15 @@ pub struct SessionRecord {
     pub former_names: Vec<FormerName>,
 }
 
+impl SessionRecord {
+    /// The record in the file `path`, or none. Claude writes a shorter record over a longer one and cuts the rest off
+    /// afterwards, so a running claude's record can have the end of its former one behind it.
+    fn read(path: &Path) -> Option<SessionRecord> {
+        let raw = fs::read(path).ok()?;
+        SessionRecord::deserialize(&mut serde_json::Deserializer::from_slice(&raw)).ok()
+    }
+}
+
 /// A name a session had, with the conversation it was given in: the one the session runs, or one before a `/clear`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -214,7 +223,7 @@ pub struct SessionRecords(pub PathBuf);
 impl SessionRecords {
     /// The record of `pid`, or none.
     pub fn record(&self, pid: Pid) -> Option<SessionRecord> {
-        serde_json::from_slice(&fs::read(self.0.join(format!("{}.json", pid.0))).ok()?).ok()
+        SessionRecord::read(&self.0.join(format!("{}.json", pid.0)))
     }
 
     /// The Claude conversations the records of `member`'s processes name ([`SessionRecord::conversations`]).

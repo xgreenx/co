@@ -9,9 +9,9 @@ use co_core::company::APP_LOGIN;
 use co_core::details::{Choice, Details, His};
 use co_core::{Build, Decision, MANAGER, MergesWithoutOwner, PrState, PullRequestRef, Refusal};
 use co_fixtures::clock::StoppedAt;
-use co_fixtures::github::FakeGitHub;
+use co_fixtures::github::{FakeGitHub, nothing_before};
 use co_fixtures::tasks::{HEAD, TaskFolder, URL, commit_id, session, verdict_of};
-use co_github::{Act, Before, Head, Login, MergeMethod, Seen};
+use co_github::{Act, Head, Login, MergeMethod, Seen};
 use co_messages::doubles::{NoSecret, OpenPrs, Unasked};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::{
@@ -233,15 +233,7 @@ impl Desk {
             browser: "the laptop".to_owned(),
             button: item.button.clone(),
             step: 0,
-            before: Before {
-                at,
-                by: None,
-                program: false,
-                newest: None,
-                approvals: Vec::new(),
-                base: None,
-                draft: false,
-            },
+            before: nothing_before(at),
         }));
     }
 

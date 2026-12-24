@@ -84,17 +84,41 @@ pub struct Change {
     pub number: Option<u64>,
 }
 
-impl Change {
-    /// The change a commit with this subject and body made. GitHub ends a squash's subject with the pull request's
-    /// number; a merge's names it, and the title starts the body.
-    fn of(at: At, subject: &str, body: &str) -> Change {
+/// A commit as [`LOG`] prints it.
+struct Logged<'e> {
+    at: At,
+    subject: &'e str,
+    body: &'e str,
+    /// The files it changed, a line each.
+    files: &'e str,
+}
+
+impl<'e> Logged<'e> {
+    /// The commit `entry` prints; none for a text that is none.
+    fn of(entry: &'e str) -> Option<Logged<'e>> {
+        let mut fields = entry.splitn(4, FIELD);
+        let at = Timestamp::from_second(fields.next()?.parse().ok()?).ok()?;
+        Some(Logged {
+            at: at.into(),
+            subject: fields.next()?,
+            body: fields.next()?,
+            files: fields.next()?,
+        })
+    }
+}
+
+impl From<&Logged<'_>> for Change {
+    /// The change the commit made. GitHub ends a squash's subject with the pull request's number; a merge's names it,
+    /// and the title starts the body.
+    fn from(commit: &Logged<'_>) -> Change {
+        let Logged { subject, body, .. } = *commit;
         let (found, title) = match (SQUASH.captures(subject), MERGE.captures(subject)) {
             (Some(squash), _) => (squash.name("number"), squash.name("title").map(|title| title.as_str())),
             (None, Some(merge)) => (merge.name("number"), body.lines().next()),
             (None, None) => (None, None),
         };
         Change {
-            at,
+            at: commit.at,
             subject: title.unwrap_or(subject).to_owned(),
             number: found.and_then(|number| number.as_str().parse().ok()),
         }
@@ -266,13 +290,10 @@ impl TaskPin {
         };
         let mut changes = BTreeMap::new();
         for entry in String::from_utf8_lossy(&out).split(ENTRY).skip(1) {
-            let [at, subject, body, files] = entry.splitn(4, FIELD).collect::<Vec<_>>()[..] else {
-                return Err(unread(entry));
-            };
-            let at = at.parse().ok().and_then(|at| Timestamp::from_second(at).ok());
-            let at = at.ok_or_else(|| unread(entry))?;
-            let change = Change::of(at.into(), subject, body);
-            let folder = files
+            let commit = Logged::of(entry).ok_or_else(|| unread(entry))?;
+            let change = Change::from(&commit);
+            let folder = commit
+                .files
                 .lines()
                 .filter_map(|file| file.strip_prefix(AGENTS)?.strip_prefix('/'));
             for file in folder {

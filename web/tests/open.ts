@@ -133,6 +133,19 @@ export const test = base.extend<{ company: Company }>({
   },
 })
 
+/** Goes on to the next link or button. Safari on a Mac passes them over unless Option is down. */
+export const tab = (page: Page) => {
+  const passes = process.platform === 'darwin' && page.context().browser()?.browserType().name() === 'webkit'
+  return page.keyboard.press(passes ? 'Alt+Tab' : 'Tab')
+}
+
+/** Stops the page's clock at `time`, once the read that the jump sets off by itself has its answer from `route`. */
+export async function stopAt(page: Page, time: string, route: keyof Answers) {
+  const read = page.waitForResponse((answer) => answer.url().includes(route))
+  await page.clock.pauseAt(time)
+  await read
+}
+
 /**
  * Has the browser draw nothing in 3D, for a test that reads words alone: where a processor draws, a picture takes
  * seconds, and the space moves on by a picture at a time. Runs in the page, before the space opens.

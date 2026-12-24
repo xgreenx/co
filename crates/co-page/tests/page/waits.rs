@@ -6,7 +6,7 @@ use co_core::company::OWNER_WORD;
 use co_core::daemon::Serves as _;
 use co_core::details::{Details, His};
 use co_core::{Blocker, Build, Clock, Config, Created, DecisionId, Way};
-use co_fixtures::tasks::{assigned, linked};
+use co_fixtures::tasks::{assigned, linked, step};
 use co_ledger::decisions::Draft;
 use co_messages::awaited::Item;
 use co_messages::messages::mailroom::{History, Mailroom};
@@ -17,10 +17,11 @@ use co_messages::word::{Came, Form, Word, Words};
 use co_page::waits::{Ended, OnOwner, Owned, OwnerWaits, WaitingHold, WaitingItem};
 use co_shown::Line;
 use co_store::store::Store;
+use co_store::task::Step;
 use jiff::Timestamp;
 
 use crate::button::Told;
-use crate::day::{Page, at, blocker, created, resolved, step};
+use crate::day::{Page, at, blocker, created, resolved};
 use crate::decisions::cart;
 use crate::talk::Everybody;
 
@@ -418,7 +419,7 @@ fn an_open_blocker_to_the_owner_says_who_raised_it() {
     page.log("T-0001", 5, "local_gone", detailed.into());
     page.log("T-0002", 0, "local_manager", created());
     page.log("T-0002", 1, "local_manager", asked("B1", "Too late?").into());
-    page.log("T-0002", 2, "local_manager", step("done", ""));
+    page.log("T-0002", 2, "local_manager", step(Step::Done, ""));
 
     let waits = page.waits(Vec::new());
     let told = waits.blockers.iter().map(|raised| {

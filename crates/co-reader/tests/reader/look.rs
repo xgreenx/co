@@ -70,6 +70,27 @@ struct Part {
     text: String,
 }
 
+/// A tool server that a test asks.
+pub(crate) trait Asked {
+    /// What `call`, a tool call's parameters, is answered, and whether it is an error.
+    fn asks(&self, call: &str) -> (String, bool);
+
+    fn answer(&self, call: &str) -> String {
+        let (text, is_error) = self.asks(call);
+        assert!(!is_error, "{call} was refused: {text}");
+        text
+    }
+}
+
+impl Asked for Desk {
+    fn asks(&self, call: &str) -> (String, bool) {
+        let out = self.serve(&format!(
+            r#"{{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {call}}}"#
+        ));
+        serde_json::from_slice::<Response>(&out).expect("one line").said()
+    }
+}
+
 impl Desk {
     fn open() -> Desk {
         let suite = Suite::open().expect("a folder");
@@ -168,20 +189,6 @@ impl Desk {
             .serve(request.as_bytes(), &mut out)
             .expect("an answer");
         out
-    }
-
-    /// What `call`, a tool call's parameters, is answered, and whether it is an error.
-    fn asks(&self, call: &str) -> (String, bool) {
-        let out = self.serve(&format!(
-            r#"{{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {call}}}"#
-        ));
-        serde_json::from_slice::<Response>(&out).expect("one line").said()
-    }
-
-    fn answer(&self, call: &str) -> String {
-        let (text, is_error) = self.asks(call);
-        assert!(!is_error, "{call} was refused: {text}");
-        text
     }
 
     fn refusal(&self, call: &str) -> String {

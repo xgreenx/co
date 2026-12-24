@@ -34,7 +34,7 @@ impl DecisionShow {
             .recorded(self.id)
             .ok_or_else(|| Refusal::new(format!("{} is no decision of the ledger", self.id)))?;
         if let Some(task) = decision.reaches_only() {
-            office.shown(&self.id.to_string(), task)?;
+            office.shown(&self.id.to_string(), &task.parse()?)?;
         }
         let hold = ledger.hold(decision, &Moment::at(office.store, office.today()));
         let whole = Whole {

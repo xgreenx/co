@@ -1,7 +1,7 @@
 import type { Locator, Page } from '@playwright/test'
 import type { Said, Talk } from '../answers.js'
 import { joined } from '../talk.js'
-import { type Company, expect, test } from './open.js'
+import { type Company, expect, stopAt, test } from './open.js'
 
 const said = (n: number): Said => ({ place: `p${n}`, day: '2026-05-01', at: null, kind: 'said', text: `Sentence ${n}`, settled: [] })
 /** The sentences from the newest number down to the oldest. */
@@ -105,13 +105,18 @@ test('new entries go before those that are held', () => {
 })
 
 test('a talk without an answer says so and is read again', async ({ company, page }) => {
+  await page.clock.install({ time: '2026-05-04T12:00:00Z' })
   const { 'page.talk': talk } = company.answers
   delete company.answers['page.talk']
   await opened(company, page)
   await expect(page.locator('#card')).toContainText('The talk has no answer now.')
+  // Else the page reads it again by itself, and the button is gone before the press.
+  await stopAt(page, '2026-05-04T12:01:00Z', 'page.talk')
+  await expect(page.locator('#card')).toContainText('The talk has no answer now.')
   company.answers['page.talk'] = talk
   await page.getByRole('button', { name: 'Read again' }).click()
   await expect(page.locator('#card .log li:is(.yours, .theirs)')).toHaveCount(5)
+  await page.clock.resume()
   // What was read stays when a later answer does not come.
   delete company.answers['page.talk']
   company.reads()

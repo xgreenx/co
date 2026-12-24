@@ -132,7 +132,7 @@ impl SessionRecords {
         for entry in entries {
             let path = entry.map_err(unread)?.path();
             if path.extension().is_some_and(|extension| extension == "json") {
-                records.extend(fs::read(path).ok().and_then(|raw| serde_json::from_slice(&raw).ok()));
+                records.extend(SessionRecord::read(&path));
             }
         }
         Ok(Sessions(records))

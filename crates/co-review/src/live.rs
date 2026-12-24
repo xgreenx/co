@@ -101,7 +101,7 @@ pub(crate) struct OnPr<'a> {
 impl<'a> OnPr<'a> {
     /// The PR as GitHub has it, when the record names its live head; refused for an approve or a typed review of any
     /// other commit, or when GitHub did not answer.
-    pub fn at_head(&self, sha: &Sha, decision: Decision) -> Result<&'a AtHead, Refusal> {
+    pub(crate) fn at_head(&self, sha: &Sha, decision: Decision) -> Result<&'a AtHead, Refusal> {
         let Some(live) = self.live else {
             return Err(Refusal::new(format!(
                 "GitHub did not answer, so the live head of {} is unknown: the {decision} is not recorded. Run it \
@@ -127,7 +127,7 @@ impl<'a> OnPr<'a> {
 
     /// The review groups a record at `sha` carries: those of the live head, none at another commit, which must be
     /// one of the PR's or one its thread holds an entry at (`in_thread`).
-    pub fn groups(&self, sha: &Sha, in_thread: bool) -> Result<Vec<Group>, Refusal> {
+    pub(crate) fn groups(&self, sha: &Sha, in_thread: bool) -> Result<Vec<Group>, Refusal> {
         if let Some(head) = self.live.and_then(|live| live.at(sha)) {
             return Ok(head.required.clone());
         }

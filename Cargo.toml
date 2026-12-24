@@ -110,6 +110,7 @@ wildcard_imports = "deny"
 [workspace.lints.rust]
 redundant_imports = "deny"
 unsafe_code = "forbid"
+unreachable_pub = "deny"
 unused_qualifications = "deny"
 
 # A backtrace names its lines; a debugger sees no variables.
