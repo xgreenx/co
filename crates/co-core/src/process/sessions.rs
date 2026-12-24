@@ -9,7 +9,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::{Pid, SessionRecord, SessionRecords, lstart};
-use crate::{At, Home};
+use crate::{At, Changed as _, Home};
 
 /// The session records read at one moment, live or not.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -186,7 +186,7 @@ impl Wakes {
     /// failed, which answered none of its messages. An empty result is a wake still running.
     pub fn woken_at(&self, member: &str) -> Option<At> {
         let path = self.0.join(format!("{member}.json"));
-        let ended = Timestamp::try_from(fs::metadata(&path).ok()?.modified().ok()?).ok()?;
+        let ended = fs::metadata(&path).ok()?.changed()?;
         let result: WakeResult = fs::read(&path)
             .ok()
             .and_then(|raw| serde_json::from_slice(&raw).ok())

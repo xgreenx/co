@@ -2,10 +2,11 @@
 //! read, whose logs stand as last read.
 
 use std::collections::HashMap;
-use std::fs::{self, Metadata};
+use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
+use co_core::Changed as _;
 use jiff::Timestamp;
 
 use super::Places;
@@ -25,18 +26,6 @@ pub struct Found {
     pub size: u64,
     /// When it last changed; none where the system keeps no time.
     pub changed: Option<Timestamp>,
-}
-
-/// A file's last change, which orders and dates the logs.
-trait Changed {
-    /// When it last changed; none where the system keeps no such time.
-    fn changed(&self) -> Option<Timestamp>;
-}
-
-impl Changed for Metadata {
-    fn changed(&self) -> Option<Timestamp> {
-        Timestamp::try_from(self.modified().ok()?).ok()
-    }
 }
 
 /// What a listed path's name says.

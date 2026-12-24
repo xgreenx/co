@@ -3,13 +3,13 @@
 
 use std::collections::BTreeMap;
 
-use co_core::{Repo, RunRef, Sha};
+use co_core::{Repo, RunRef, Sha, UrlPath};
 use serde::{Deserialize, Serialize};
 
 use crate::RunApproval;
 use crate::github::Result;
 use crate::github::actions::ActionsRun;
-use crate::github::api::{Api, quoted, quoted_path};
+use crate::github::api::{Api, quoted};
 use crate::github::error::GitHubError;
 use crate::github::gh::Gh;
 use crate::github::graphql::Author;
@@ -218,7 +218,7 @@ impl Gh {
 
     /// The commit the ref `name` of `kind` stands at; none while there is no such ref.
     fn ref_head(&self, repo: &Repo, kind: &str, name: &str) -> Result<Option<Sha>> {
-        let route = format!("repos/{repo}/commits/{kind}/{}", quoted_path(name));
+        let route = format!("repos/{repo}/commits/{kind}/{}", UrlPath(name));
         match self.api.seen::<CommitName>(&route) {
             Ok(commit) => Ok(Some(commit.sha)),
             Err(error @ GitHubError::Failed { .. }) if error.answered() => Ok(None),

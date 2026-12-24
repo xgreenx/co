@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Instant;
 
-use co_core::{At, PullRequestRef, Refusal, RunRef, Sha, TaskId};
+use co_core::{At, Deadline as _, PullRequestRef, Refusal, RunRef, Sha, TaskId};
 use co_store::raised::{TaskQuestions, TellsQuestions};
 
 use super::mailroom::{Mailroom, MailroomError, Tail};
@@ -323,10 +323,7 @@ impl Room {
             if let Some(found) = ready(&mailroom) {
                 break Some(found);
             }
-            let Some(left) = deadline
-                .checked_duration_since(Instant::now())
-                .filter(|left| !left.is_zero())
-            else {
+            let Some(left) = deadline.left() else {
                 break None;
             };
             mailroom = self

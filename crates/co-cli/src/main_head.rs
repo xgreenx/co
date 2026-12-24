@@ -4,8 +4,7 @@ use std::fmt::Display;
 use std::path::Path;
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Config, Env, GitDir, Refusal, System};
-use co_github::github::checkout::ORIGIN_MAIN;
+use co_core::{Command, CommandRunner, Config, Env, GitDir, ORIGIN_MAIN, Refusal, System};
 use co_github::{Git, GitReads};
 
 /// How long a fetch of main's head, or a read of it, may take.

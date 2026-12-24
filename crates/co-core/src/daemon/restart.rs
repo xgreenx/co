@@ -5,6 +5,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use crate::Deadline as _;
+
 /// The changes to a daemon's socket folder from the moment it is watched: watch it before the ask that may find no
 /// daemon, so a bind between that ask and the sleep is not missed.
 pub struct Restart {
@@ -29,10 +31,7 @@ impl Restart {
     /// again and finds no daemon as before.
     pub fn wait(&mut self) -> bool {
         let left = match self.until {
-            Some(until) => match until
-                .checked_duration_since(Instant::now())
-                .filter(|left| !left.is_zero())
-            {
+            Some(until) => match until.left() {
                 Some(left) => Some(left),
                 None => return false,
             },
