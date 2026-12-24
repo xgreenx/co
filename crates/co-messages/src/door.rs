@@ -30,7 +30,10 @@ pub use desk::{
 use pass::Salt;
 pub use pass::{BrowserLabel, EntryCode, NotABrowserLabel, NotAPass, NotAnEntryCode, Pass, PassDigest};
 pub use passkey::{Encoded, Made, Passkey, PasskeyError, PasskeyKey, Passkeys, Purpose, Signed, Told};
-pub use provider::{BACK, Claim, Code, Errand, Leaves, NotACode, ProviderError, Providers, Returns, Trip, Vouched};
+pub use provider::{
+    BACK, Claim, Code, Errand, Leaves, NotACode, NotASecret, PageSecret, ProviderError, Providers, Returns, Trip,
+    Vouched,
+};
 pub use signed_in::{
     Brought, BrowserHere, Closed, Company, Enrolled, Holds, Joined, Joins, Let, Listed, NewProof, Proof, ProofKind,
     Proven, SignInError, SignIns, SignedIn, Stood,

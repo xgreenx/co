@@ -8,22 +8,23 @@ use std::time::Duration;
 
 use co_core::company::OWNER;
 use co_core::{
-    At, Body, Clock as _, Config, Decision, PrSettled, PrState, Refusal, Ruling, StaffLimits, TaskId, Verdict,
+    At, Body, Clock as _, Config, Decision, PrSettled, PrState, PullRequestRef, Refusal, Ruling, StaffLimits, TaskId,
+    Verdict,
 };
 use co_fixtures::github::{ALL_METHODS, Asked, Batch, FakeGitHub, ci_at};
 use co_fixtures::member_name;
-use co_fixtures::tasks::{HEAD, Stopped, TaskFolder, URL, session, verdict_of};
+use co_fixtures::tasks::{AT, HEAD, Stopped, TaskFolder, URL, session, verdict_of};
 use co_github::{Carry, Ci, Compare, GitHub, KeptCarry, Known, MergeMethods, MergeState, MergeStatus, RollupState};
 use co_messages::answer::{Answer, Asking};
 use co_messages::envelope::MessageId;
 use co_messages::messages::record::Wake;
 use co_messages::msg::taken::{TakenBy, Takers};
-use co_messages::queue::{Item, OpenRoute};
+use co_messages::queue::{HeldPr, HoldsRoute, Item, OpenRoute};
 use co_store::queue::Queues;
 use co_store::task::{Carries, Judge, KeptFiles, NoCarry, Said};
 use co_watch::conflicts::{Conflict, ConflictsTold, Request};
 use co_watch::duty::Records;
-use co_watch::next::{Move, Next, NextError, NextRoute, Nexts, Reads, Unknown, Unread};
+use co_watch::next::{Halted, Move, Next, NextError, NextRoute, Nexts, Reads, Unknown, Unread};
 use tempfile::TempDir;
 
 /// The head a merge of main made on top of [`HEAD`].
@@ -37,6 +38,8 @@ struct Desk {
     task: String,
     config: Config,
     conflicts: ConflictsTold,
+    /// What the daemon answers of the holds.
+    holds: Result<Vec<HeldPr>, Refusal>,
 }
 
 impl Desk {
@@ -49,6 +52,7 @@ impl Desk {
             task,
             config,
             conflicts: ConflictsTold::default(),
+            holds: Ok(Vec::new()),
         }
     }
 
@@ -89,6 +93,7 @@ impl Desk {
             github,
             files: &KeptFiles::default(),
             conflicts: &self.conflicts,
+            holds: &|_| self.holds.clone(),
         };
         Next::of(&format!("local_{key}"), &reads, carry, Vec::new())
     }
@@ -195,6 +200,16 @@ fn task(id: &str) -> TaskId {
     id.parse().expect("a task id")
 }
 
+/// dev-4's hold on `pr`.
+fn hold(pr: &str) -> HeldPr {
+    HeldPr {
+        pr: pr.parse().expect("a PR link"),
+        by: "dev-4".to_owned(),
+        at: AT.parse().expect("a moment"),
+        reason: "it drops a store".to_owned(),
+    }
+}
+
 fn every() -> Next {
     let pr = "https://github.com/o/r/pull/5";
     Next {
@@ -212,6 +227,10 @@ fn every() -> Next {
         ],
         asks: vec![item("M-0001", true), item("M-0002", true)],
         learned: vec![task("T-0073")],
+        held: vec![Halted {
+            task: "T-0071".to_owned(),
+            hold: hold("https://github.com/o/r/pull/6"),
+        }],
         red: vec!["https://github.com/o/r/pull/9".to_owned()],
         unread: vec![
             Unread {
@@ -254,6 +273,7 @@ fn the_report_prints_a_line_each() {
          ask: M-0001 from dev-4, unanswered\n\
          ask: M-0002 from dev-4, unanswered\n\
          learned: T-0073: say what you learned (co memory learned T-0073 <N-… or nothing>)\n\
+         held: T-0071: dev-4 holds https://github.com/o/r/pull/6 since 2026-12-17T10:00:00+00:00: it drops a store\n\
          CI red: https://github.com/o/r/pull/9\n\
          unread: T-0071 https://github.com/o/r/pull/7: GitHub did not tell its merge state, so its move may be \
          another's\n\
@@ -439,6 +459,42 @@ impl Answer<OpenRoute> for Items {
     }
 }
 
+impl Answer<HoldsRoute> for Items {
+    fn answer(&self, _: &Asking, _: Vec<PullRequestRef>) -> Result<Vec<HeldPr>, Refusal> {
+        Ok(Vec::new())
+    }
+}
+
+/// Breaks, each in turn: ask no hold, and the manager is told to merge it; tell its author nothing; tell every member;
+/// or take holds that were not read for none.
+#[test]
+fn a_held_pr_is_nobodys_merge_and_its_manager_and_author_hear_who_holds_it() {
+    let mut desk = Desk::open();
+    desk.at_merge();
+    let next = |desk: &Desk, key: &str| {
+        let github = github(ci(HEAD, RollupState::Success, &[]));
+        desk.next(key, Some(&github), &mut NoCarry).expect("the moves")
+    };
+    desk.holds = Ok(vec![hold(URL)]);
+    let held = Next {
+        held: vec![Halted {
+            task: desk.task.clone(),
+            hold: hold(URL),
+        }],
+        ..Next::default()
+    };
+    for key in ["manager", "developer"] {
+        assert_eq!(next(&desk, key), held, "{key}");
+    }
+    assert_eq!(next(&desk, "team-lead"), Next::default());
+    desk.holds = Err(Refusal::new("the daemon did not answer"));
+    let unread = next(&desk, "manager");
+    assert_eq!((unread.moves, unread.unread[0].unknown), (Vec::new(), Unknown::Holds));
+    desk.holds = Ok(Vec::new());
+    let merge = desk.on_pr(&format!("your merge, under {OWNER}'s window"));
+    assert_eq!(next(&desk, "manager").moves, [merge]);
+}
+
 /// What the daemon reads of the marks on a member's messages.
 struct Taken(Vec<TakenBy>);
 
@@ -486,6 +542,7 @@ fn a_second_ask_makes_no_compare() {
         github: github.clone(),
         carry: carry.clone(),
         files: KeptFiles::default(),
+        holds: Arc::new(Items(Vec::new())),
         items: Arc::new(Items(vec![item("M-0008", true)])),
         taken: Arc::new(Taken(vec![taken("M-0009", "dev-9")])),
         records: Records {
@@ -621,6 +678,7 @@ fn only_the_queues_asks_and_owed_answers_print() {
         github: None,
         files: &KeptFiles::default(),
         conflicts: &ConflictsTold::default(),
+        holds: &|_| Ok(Vec::new()),
     };
     let learned = Item::Learned { task: task("T-0073") };
     let queue = vec![item("M-0007", false), item("M-0008", true), learned];

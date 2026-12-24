@@ -8,7 +8,9 @@ use std::time::Duration;
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use co_core::{Command, CommandRunner, Done, Env, Identity, Provider, ProviderId, RunError};
-use co_messages::door::{BACK, Claim, Errand, Pass, ProviderError, Providers, Returns, Trip, Vouched};
+use co_messages::door::{
+    BACK, Claim, Errand, NotASecret, PageSecret, Pass, ProviderError, Providers, Returns, Trip, Vouched,
+};
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 use tempfile::TempDir;
@@ -112,9 +114,8 @@ pub(crate) struct Page {
 impl Page {
     fn of(answer: Vec<u8>, asked: Vec<Command<'static>>) -> Page {
         let folder = tempfile::tempdir().expect("a folder");
-        let secret = folder.path().join("mail");
-        fs::write(&secret, "s3-cr/et\n").expect("the secret");
-        fs::set_permissions(&secret, Permissions::from_mode(0o600)).expect("its mode");
+        let secret: PageSecret = " s3-cr/et\n".parse().expect("a secret");
+        secret.keep(folder.path(), &id()).expect("it is kept");
         let provider = r#"{"name": "Mail", "issuer": "https://id.example", "authorize": "https://id.example/auth",
             "token": "https://id.example/token", "client": "12-ab.id.example", "shows": "email"}"#;
         let provider: Provider = serde_json::from_str(provider).expect("a provider");
@@ -309,5 +310,13 @@ fn another_way_back_an_open_secret_and_an_answer_without_a_shape_are_refused() {
             matches!(refused, Err(ProviderError::Unread(_))),
             "{answer}: {refused:?}"
         );
+    }
+}
+
+/// Break: take what is left of a paste that went wrong, and no sign-in goes through until somebody finds out why.
+#[test]
+fn a_text_that_is_no_secret_is_refused() {
+    for text in ["", " \n", "two words", "s3\u{e9}", &"s".repeat(1025)] {
+        assert_eq!(text.parse::<PageSecret>().err(), Some(NotASecret), "{text:?}");
     }
 }
