@@ -58,11 +58,19 @@ test('a role reads as the company calls it, and what is sent keeps its key', asy
   Object.assign(answers['page.look']!, { names: { developer: 'cook', manager: 'chef' }, sigils: { developer: 'code', manager: 'crown' } })
   const look = Promise.withResolvers<void>()
   company.held['page.look'] = look.promise
-  const members = page.waitForResponse(/page\.members/)
-  await company.open('/#task/T-0001')
-  await members
-  await expect(page.locator('#card .team')).toHaveCount(0)
+  const roles = page.waitForResponse(/page\.roles/)
+  await company.open('/#roles/developer')
+  await roles
   look.resolve()
+  await expect(page.locator('#roles article h2').first()).toHaveText('cook')
+  await expect(page.getByRole('navigation', { name: 'Roles' }).getByRole('link').filter({ hasText: 'cook' })).toHaveCount(1)
+  await page.getByRole('button', { name: 'One more' }).click()
+  const form = page.locator('dialog.say')
+  await expect(form.getByRole('heading')).toHaveText('cook')
+  await expect(form).toContainText('The chef does it.')
+  await form.getByRole('button', { name: 'Close' }).click()
+
+  await company.open('/#task/T-0001')
   const tile = page.locator('#card .team')
   await expect(tile.getByRole('img', { name: '1 chef, 1 cook, 1 reviewer' })).toBeVisible()
   await expect(tile.locator('.sigil')).toHaveCount(2)
@@ -75,12 +83,6 @@ test('a role reads as the company calls it, and what is sent keeps its key', asy
   const ring = page.getByRole('region', { name: 'Interactions' })
   await ring.getByRole('button', { name: 'chef' }).click()
   await expect(ring.locator('.told')).toContainText('chef chef')
-
-  await company.open('/#roles/developer')
-  await page.getByRole('button', { name: 'One more' }).click()
-  const form = page.locator('dialog.say')
-  await expect(form).toContainText('The chef does it.')
-  await form.getByRole('button', { name: 'Close' }).click()
 
   await company.open('/#task/T-0001')
   await page.locator('#card').getByRole('button', { name: 'Open Status' }).click()

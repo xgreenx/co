@@ -220,7 +220,7 @@ async function wait({ code, brought, until }) {
   const from = await start()
   if (mine !== turn) return
   place.replaceChildren(
-    el('h1', '', 'Type this code where you had the page opened'),
+    el('h1', '', 'Type this code in the chat where you had the page opened'),
     el('p', 'code', code),
     el('ul', '', ...brought.map((one) => el('li', '', named(one, from)))),
     el('p', 'quiet', `It stands for exactly these: type it only if each is yours. By hand, until ${clock(new Date(until))}; a pasted code does not count. This page then opens by itself.`),
