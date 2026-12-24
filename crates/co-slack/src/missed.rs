@@ -5,7 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, PoisonError};
 
-use co_core::{IfThere as _, SlackConversation, SlackTime};
+use co_core::{IfThere as _, Replace as _, SlackConversation, SlackTime};
 use serde::{Deserialize, Serialize};
 
 /// The file with them, in the application's folder.
@@ -103,11 +103,7 @@ impl Missed {
     }
 
     fn write(&self, waiting: &[Look]) {
-        let write = || -> io::Result<()> {
-            let spare = self.file.with_extension("new");
-            fs::write(&spare, serde_json::to_vec(waiting)?)?;
-            fs::rename(&spare, &self.file)
-        };
+        let write = || -> io::Result<()> { self.file.replace_with(&serde_json::to_vec(waiting)?) };
         if let Err(error) = write() {
             tracing::warn!(%error, "slack: what is to be looked through is not written down");
         }

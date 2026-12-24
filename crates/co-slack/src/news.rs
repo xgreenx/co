@@ -4,7 +4,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use co_core::IfThere as _;
+use co_core::{IfThere as _, Replace as _};
 
 use crate::team::NewsId;
 
@@ -35,8 +35,6 @@ impl Newest {
 
     /// Writes down that `news` was told.
     pub(crate) fn write(&self, news: NewsId) -> io::Result<()> {
-        let spare = self.0.with_extension("new");
-        fs::write(&spare, serde_json::to_vec(&news)?)?;
-        fs::rename(&spare, &self.0)
+        self.0.replace_with(&serde_json::to_vec(&news)?)
     }
 }
