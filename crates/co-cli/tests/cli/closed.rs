@@ -230,6 +230,9 @@ fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
         "node -p \"fs.readFileSync(os.homedir()+'/.vault/a')\"",
         "node --eval=\"fs.readFileSync(os.homedir()+'/.vault/a')\"",
         "perl -lne \"open(F, '$HOME/.vault/a')\"",
+        "cat ~/.vault/a\\ b",
+        "cat \"$HOME/.vault/a b\"",
+        "pushd ~ && cat .vault/a",
         "grep -r key ~",
         "grep -rn key docs ~/",
         "cd ~ && grep -R key .",
@@ -309,6 +312,7 @@ fn text_for_a_reader_and_a_path_beside_a_closed_one_run() -> Outcome {
         "grep -r key ~/notes",
         "grep -r --exclude-dir=.vault key ~",
         "ls ~",
+        "tool 'see ~/.vault/a'",
     ] {
         assert!(!desk.refuses(line)?, "refused: {line}");
     }

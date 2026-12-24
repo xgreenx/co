@@ -304,7 +304,7 @@ impl Look<'_> {
         if named.is_some() {
             return named;
         }
-        if ran.program == "cd" && !ran.args.iter().any(|arg| arg == "-") {
+        if matches!(ran.program.as_str(), "cd" | "pushd") && !ran.args.iter().any(|arg| arg == "-") {
             let to = ran.args.iter().find(|arg| !arg.starts_with('-'));
             let folder = at(self.home, &self.folder, start(to.map_or("~", |to| to)));
             if folder.as_os_str().len() <= LONGEST {
@@ -323,7 +323,8 @@ impl Look<'_> {
         let mut args = self.named_args(ran).into_iter();
         args.find_map(|word| match word.contains(char::is_whitespace) {
             true if ran.program == "eval" => self.line(word),
-            true => None,
+            // A text, or a path with a blank in it, which only its start tells apart.
+            true => self.path(word, false),
             false => self.word(word, false),
         })
     }
