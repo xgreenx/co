@@ -8,6 +8,7 @@ use co_github::{MergeStatus, ReviewDecision};
 use indexmap::{IndexMap, IndexSet};
 
 use super::{Carries, MergeState, Step, Turn, Turns, Who};
+use crate::raised::TaskQuestions;
 
 /// Whose move an open task waits on: each member that owns it, with why. With none, `held` says why the task rests: its
 /// step, a blocker to the owner, or PRs that wait on the owner's merge or an outside author; empty while nobody owns a
@@ -127,6 +128,8 @@ pub struct Moves<'m> {
     pub rows: &'m [Row],
     /// What the gate and GitHub say of its PRs.
     pub merges: &'m dyn Merges,
+    /// The questions asked in it.
+    pub questions: &'m TaskQuestions,
 }
 
 /// What keeps GitHub's merge button from working on an approved PR.
@@ -138,8 +141,8 @@ enum Stop {
 }
 
 impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
-    /// Whose move the task waits on, from its events alone. An open blocker to the owner holds it; another open blocker
-    /// is its addressee's. Otherwise by step: intake and triage are the managers', or at triage the members whose route
+    /// Whose move the task waits on, from its events alone. An open blocker or blocking question to the owner holds it;
+    /// another is its addressee's. Otherwise by step: intake and triage are the managers', or at triage the members whose route
     /// agreement is missing; discovery, planning and knowledge the team leads'; execution each open PR's turn, else
     /// with no open PR the team leads', naming each open plan row; learning the managers'. Clarification rests but
     /// for its open PRs' turns, done rests, and so does a PR only the owner merges,
@@ -154,21 +157,20 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         if !task.open() {
             return Owners::held("done");
         }
-        let blockers = task.open_blockers();
-        let to_owner: Vec<&str> = blockers
+        let blockers = moves.questions.holding(task);
+        let to_owner: Vec<String> = blockers
             .iter()
-            .filter(|raised| raised.body.to == OWNER_WORD)
-            .map(|raised| raised.body.id.as_str())
+            .filter(|b| b.to == OWNER_WORD)
+            .map(|b| b.id.named())
             .collect();
         if !to_owner.is_empty() {
-            return Owners::held(format!("blocker {} to {OWNER}", to_owner.join(", ")));
+            return Owners::held(format!("{} to {OWNER}", to_owner.join(", ")));
         }
         let managers = task.holding(&[MANAGER], gone);
         if !blockers.is_empty() {
-            let found = blockers.iter().map(|raised| {
-                let b = &raised.body;
+            let found = blockers.iter().map(|b| {
                 let holders = task.holding(&[b.to.as_str()], gone);
-                Found::new(&holders, format!("answer blocker {}", b.id), "")
+                Found::new(&holders, format!("answer {}", b.id.named()), "")
             });
             return Owners::of(found, &managers);
         }

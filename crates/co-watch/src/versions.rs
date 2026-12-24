@@ -7,8 +7,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Build, Clock, Line, PageScreen, PullRequestRef, Refusal, RunRef, Screens, VersionsReport};
+use co_core::{At, Build, Clock, PullRequestRef, Refusal, RunRef};
 use co_github::{GitHub, GitHubError, WorkflowRun};
+use co_shown::{Line, PageScreen, Screens, VersionsReport};
 use jiff::Timestamp;
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
@@ -343,10 +344,7 @@ impl<G: GitHub> Versions<G> {
     /// The last report as the page may show it; none where `page.toml` names no report.
     pub fn document(&self) -> Result<Option<Document>, Refusal> {
         let screen = self.screens.screen()?;
-        let source = self
-            .build
-            .versions_report()
-            .map_err(|error| Refusal::new(error.to_string()))?;
+        let source = VersionsReport::of(&self.build).map_err(|error| Refusal::new(error.to_string()))?;
         let Some(source) = source else {
             return Ok(None);
         };

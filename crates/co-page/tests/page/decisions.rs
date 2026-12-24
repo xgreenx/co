@@ -4,9 +4,10 @@ use std::sync::Arc;
 use std::{fs, iter};
 
 use co_core::daemon::Serves as _;
-use co_core::{Build, Config, DecisionId, Line, Way};
+use co_core::{Build, Config, DecisionId, Way};
 use co_ledger::decisions::{Draft, Ends, LOG, Ledger, Level, Reach, Spoken};
 use co_page::decisions::{Ask, Decisions, DecisionsRoute, EveryDecision, OwnerSaid};
+use co_shown::Line;
 use co_store::store::{CURRENT, Store};
 
 use crate::day::{Page, at, created};
@@ -22,6 +23,7 @@ pub(crate) fn cart() -> Draft {
         supersedes: None,
         reach: None,
         word: None,
+        keeps: None,
     }
 }
 

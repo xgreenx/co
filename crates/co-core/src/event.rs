@@ -17,6 +17,7 @@ use crate::company::read_role_or_owner;
 use crate::conclusion::Conclusion;
 use crate::config::Group;
 use crate::details::Details;
+use crate::named;
 use crate::orbit::Orbit;
 use crate::pr_state::PrState;
 use crate::row_id::{DecisionId, NoteId, WordId};
@@ -82,29 +83,13 @@ pub enum Decision {
     Changes,
 }
 
-impl Decision {
-    fn word(self) -> &'static str {
-        match self {
-            Decision::Approve => "approve",
-            Decision::Changes => "changes",
-        }
-    }
-}
-
-impl fmt::Display for Decision {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.word())
-    }
-}
+crate::named!(Decision);
 
 impl FromStr for Decision {
     type Err = EventError;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        [Decision::Approve, Decision::Changes]
-            .into_iter()
-            .find(|d| d.word() == text)
-            .ok_or_else(|| EventError::Decision { found: text.to_owned() })
+        named(text).ok_or_else(|| EventError::Decision { found: text.to_owned() })
     }
 }
 
@@ -118,14 +103,7 @@ pub enum Trigger {
     Crafted,
 }
 
-impl fmt::Display for Trigger {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Trigger::Realistic => "realistic",
-            Trigger::Crafted => "crafted",
-        })
-    }
-}
+crate::named!(Trigger);
 
 /// What a finding's fix costs: small, or costly (a lot of rework, a breaking change, code left inconsistent).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -137,14 +115,7 @@ pub enum Fix {
     Costly,
 }
 
-impl fmt::Display for Fix {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Fix::Small => "small",
-            Fix::Costly => "costly",
-        })
-    }
-}
+crate::named!(Fix);
 
 /// How much of a PR a typed review read: the whole change, or the change since its reviewer's own last verdict.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -328,14 +299,7 @@ pub enum RouteName {
     Discovery,
 }
 
-impl fmt::Display for RouteName {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            RouteName::Direct => "direct",
-            RouteName::Discovery => "discovery",
-        })
-    }
-}
+crate::named!(RouteName);
 
 /// The task's route, from the triage answers.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

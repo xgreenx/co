@@ -32,8 +32,6 @@ signal-hook.workspace = true
 thiserror.workspace = true
 # tempfile: a gh call's standard input, kept for gh once the shim read it.
 tempfile.workspace = true
-# toml: the GitHub App's `app.toml`.
-toml.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]

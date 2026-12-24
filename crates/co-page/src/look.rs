@@ -1,7 +1,8 @@
 //! `page.look`: how the owner's page draws and names the company.
 
 use co_core::daemon::{Route, Serves};
-use co_core::{Build, PageLook, Refusal};
+use co_core::{Build, Refusal};
+use co_shown::PageLook;
 
 /// `page.look`: the creature and the emblem of each role, and the name of each orbit.
 pub struct LookRoute;
@@ -24,6 +25,6 @@ impl Serves for Looks {
     type Error = Refusal;
 
     fn serve(&self, (): ()) -> Result<PageLook, Refusal> {
-        Ok(self.build.page_look()?)
+        Ok(PageLook::of(&self.build)?)
     }
 }

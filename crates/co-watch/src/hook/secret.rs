@@ -1,11 +1,11 @@
 //! The webhook's secret, which signs every delivery, and the signature a delivery carries.
 
+use co_sys::PlainFile as _;
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 use std::fmt;
-use std::fs::OpenOptions;
 use std::io::{self, Read};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
@@ -66,16 +66,10 @@ impl Secret {
                 source,
             },
         };
-        let mut file = OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(path)
-            .map_err(unread)?;
-        let metadata = file.metadata().map_err(unread)?;
-        if !metadata.file_type().is_file() {
+        let Some(mut file) = path.open_plain().map_err(unread)? else {
             return Err(SecretError::NotAFile { path: path.to_owned() });
-        }
-        let mode = metadata.permissions().mode() & 0o777;
+        };
+        let mode = file.metadata().map_err(unread)?.permissions().mode() & 0o777;
         if mode & 0o077 != 0 {
             return Err(SecretError::Open {
                 path: path.to_owned(),

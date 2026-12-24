@@ -22,6 +22,7 @@ impl Desk {
             supersedes: None,
             reach: Some(Reach::of(level, ends)?),
             word: None,
+            keeps: None,
         };
         let store = self.store();
         let draft = draft.checked(&self.config().approvals, store)?;

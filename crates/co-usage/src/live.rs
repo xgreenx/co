@@ -1,12 +1,12 @@
 //! What runs now: a harness launcher's turn, a session's subagents not finished.
 
 use std::collections::HashMap;
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::Read as _;
-use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
 use co_core::LauncherRecord;
+use co_sys::PlainFile as _;
 use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
 use serde_json::value::RawValue;
@@ -59,16 +59,10 @@ impl Launcher {
     /// conversation, and at its end; the flag and the file's time come from one open file, so a turn that ends during
     /// the board's read reads ended.
     pub fn turn_start(&self) -> Option<Timestamp> {
-        let file = OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(self.folder.join("record.json"))
-            .ok()?;
+        let file = self.folder.join("record.json").open_plain().ok()??;
         let saved = file.metadata().ok()?;
         let mut text = Vec::new();
-        if saved.is_file() {
-            file.take(RECORD_READ).read_to_end(&mut text).ok()?;
-        }
+        file.take(RECORD_READ).read_to_end(&mut text).ok()?;
         let record: LauncherRecord = object(&text)?;
         if !record.busy {
             return None;

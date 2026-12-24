@@ -29,9 +29,10 @@ use co_command::git::GitValue;
 use co_core::company::LAUNCHD_PREFIX;
 use co_core::daemon::{Handler, Socket, StoreId, StoreKind};
 use co_core::{
-    At, Build, Clock, Command, CommandRunner, Config, Env, Home, PrState, QuestionId, Refusal, SessionRecords,
-    StaffLimits, System, SystemClock, TaskId, Unwound, WATCHER, Wakes,
+    At, Build, Clock, Command, CommandRunner, Config, Env, Home, MainRow, PrState, Refusal, SessionRecords,
+    StaffLimits, System, SystemClock, Unwound, WATCHER, Wakes,
 };
+use co_docker::DockerRules;
 use co_github::{Carry, FetchLogin, Gh, Known, Mirrors, Source};
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::{History, Mailroom, Writer};
@@ -44,10 +45,10 @@ use co_messages::underway::Underway;
 use co_reader::{ReaderToml, ReportReader};
 use co_review::company::Company;
 use co_review::holds::Untold;
-use co_review::questions::Questions;
 use co_review::step::Seen;
 use co_run::Runs as Queue;
 use co_session::conversation::Reads;
+use co_shown::PageFile;
 use co_slack::Doorkeeper;
 use co_staff::harness::Launchers;
 use co_staff::staff::Standings;
@@ -79,7 +80,7 @@ use co_watch::quiet::SlowBuilds;
 use co_watch::reminders::DueReminders;
 use co_watch::ring::RingState;
 use co_watch::runends::RunEnds;
-use co_watch::runwatch::{MainRow, Runs, Watched};
+use co_watch::runwatch::{Runs, Watched};
 use co_watch::safeguards::Safeguards;
 use co_watch::storelink::StoreLink;
 use co_watch::unbegun::{Clocks, Unbegun};
@@ -108,16 +109,6 @@ use crate::{Checked, Command as CliCommand, Context};
 const MESSAGES: &str = "messages";
 /// What the stop judgements read of the transcripts, in the daemon's state folder, saved as it ends.
 const READS: &str = "transcript-reads";
-/// The clusters and alerts the site alerts and the daily line read, in the main checkout.
-const ALERTS: &str = "build/alerts.toml";
-/// The company's own checks, in the main checkout.
-const CHECKS: &str = "build/checks.toml";
-/// Where the weekly budget's use is read, in the main checkout.
-const BUDGET: &str = "build/budget.toml";
-/// The workflows whose failed and recovered runs the run watch tells, in the main checkout.
-const RUNS: &str = "build/runs.toml";
-/// The workflows whose runs deploy something, in the main checkout.
-const DEPLOYS: &str = "build/deploys.toml";
 /// The folder of the repositories' copies in the daemon's state.
 const MIRRORS: &str = "mirrors";
 /// The settings folder of the main checkout, whose roles name their weekly runs.
@@ -134,15 +125,6 @@ struct StoreSettles {
     room: Arc<Room>,
 }
 
-/// The open questions in the daemon's own mailroom.
-struct RoomQuestions<'r>(&'r Room);
-
-impl Questions for RoomQuestions<'_> {
-    fn open(&self, task: &TaskId) -> Result<Vec<QuestionId>, Refusal> {
-        Ok(self.0.read(|mailroom| mailroom.questions().of(task)))
-    }
-}
-
 impl TaskSettles for StoreSettles {
     fn settled(&self, task: &Task, states: &[(&str, PrState)]) -> Result<(), Refusal> {
         let company = Company {
@@ -155,7 +137,7 @@ impl TaskSettles for StoreSettles {
             },
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Untold),
-            questions: Box::new(RoomQuestions(&self.room)),
+            questions: Box::new(&*self.room),
         };
         company.advance(&task.id, &Seen::reported(task, states.iter().copied()))?;
         Ok(())
@@ -678,7 +660,7 @@ impl Daemon {
         if !self.company {
             return Vec::new();
         }
-        MainRow::load(&self.main.join(RUNS)).unwrap_or_else(|error| {
+        MainRow::all(&Build::at(self.main.join(BUILD))).unwrap_or_else(|error| {
             tracing::error!(%error, "co daemon: no main branch is watched");
             Vec::new()
         })
@@ -727,7 +709,7 @@ impl Daemon {
         if !self.company {
             return Ok(None);
         }
-        let rules = match Build::at(self.main.join(BUILD)).docker() {
+        let rules = match DockerRules::of(&Build::at(self.main.join(BUILD))) {
             Ok(Some(rules)) => rules,
             Ok(None) => return Ok(None),
             Err(error) => {
@@ -802,8 +784,7 @@ impl Daemon {
     /// The file that keeps this machine's builds quiet while it stands; none where the settings name none, and with an
     /// error in the log where they do not read.
     fn quiet_file(&self) -> Option<PathBuf> {
-        Build::at(self.main.join(BUILD))
-            .quiet_file()
+        PageFile::quiet(&Build::at(self.main.join(BUILD)))
             .inspect_err(
                 |error| tracing::error!(%error, "co daemon: the page does not show whether the builds are quiet"),
             )
@@ -815,7 +796,7 @@ impl Daemon {
         let journal = self.store.journal();
         Ok(Sources {
             journal: journal.map_err(|e| Refusal::new(format!("co daemon: the store's journal: {e}")))?,
-            list: Build::at(self.main.join(BUILD)).page_file(),
+            list: PageFile::path(&Build::at(self.main.join(BUILD))),
             quiet: self.quiet_file(),
             sessions: SessionRecords(self.home.claude_sessions()),
         })
@@ -850,7 +831,8 @@ impl Daemon {
         });
         let mut running = Running::default();
         let started = |e: io::Error| Refusal::new(format!("co daemon: a duty's thread: {e}"));
-        match AlertSource::load(&self.main.join(ALERTS)) {
+        let build = Build::at(self.main.join(BUILD));
+        match AlertSource::of(&build) {
             Ok(source) => {
                 let (source, kube) = (Arc::new(source), Kubectl { runner });
                 let alerts = SiteAlerts {
@@ -862,17 +844,17 @@ impl Daemon {
             }
             Err(error) => tracing::error!(%error, "co daemon: the site alerts and the daily line do not run"),
         }
-        match Watched::load(&self.main.join(RUNS)) {
+        match Watched::all(&build) {
             Ok(rows) => running
                 .start(&duties, Runs::new(rows, self.github()))
                 .map_err(started)?,
             Err(error) => tracing::error!(%error, "co daemon: the run watch does not run"),
         }
-        match WeeklyRuns::of(&Build::at(self.main.join(BUILD)), Arc::clone(&kept)) {
+        match WeeklyRuns::of(&build, Arc::clone(&kept)) {
             Ok(weekly) => running.start(&duties, weekly).map_err(started)?,
             Err(error) => tracing::error!(%error, "co daemon: the weekly runs are not told"),
         }
-        match Check::load(&self.main.join(CHECKS)) {
+        match Check::all(&build) {
             Ok(checks) => {
                 let checks = Checks::new(checks, self.main.clone(), System::default(), Env::current());
                 let checks = checks.hearing(docker);
@@ -880,7 +862,7 @@ impl Daemon {
             }
             Err(error) => tracing::error!(%error, "co daemon: the company's own checks do not run"),
         }
-        match Budget::load(&self.main.join(BUDGET)) {
+        match Budget::of(&build) {
             Ok(Budget {
                 accounts: Some(file),
                 counted,
@@ -901,7 +883,7 @@ impl Daemon {
             Ok(Budget { accounts: None, .. }) => {}
             Err(error) => tracing::error!(%error, "co daemon: the weekly budget's pace is not told"),
         }
-        let list = Build::at(self.main.join(BUILD)).page_file();
+        let list = PageFile::path(&Build::at(self.main.join(BUILD)));
         running.start(&duties, LostEntries { screens, list }).map_err(started)?;
         let unbegun = Unbegun {
             sends: duties.sends.clone(),
@@ -987,7 +969,7 @@ impl Daemon {
         if !self.company {
             return Vec::new();
         }
-        DeployRow::load(&self.main.join(DEPLOYS)).unwrap_or_else(|error| {
+        DeployRow::all(&Build::at(self.main.join(BUILD))).unwrap_or_else(|error| {
             tracing::error!(%error, "co daemon: the deployments are not followed");
             Vec::new()
         })

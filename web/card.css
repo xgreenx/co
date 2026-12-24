@@ -75,6 +75,8 @@
 .home .road { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); padding-top: 0.3rem; }
 .home .road li { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 0.15rem; font-size: 0.75rem; line-height: 1.2; text-align: center; }
 .home .road li + li::before { content: ''; position: absolute; top: 0.7rem; right: calc(50% + 0.9rem); width: calc(100% - 1.8rem); height: 2px; background: #ffffff59; }
+/* A press on a step is one on its tile, whose button lies under it. */
+.home .road { pointer-events: none; }
 .home .road li:is(.done, .goes)::before { background: var(--bright); }
 .home .road :is(b, small) { overflow: hidden; max-width: 100%; font-size: inherit; text-overflow: ellipsis; white-space: nowrap; }
 /* What is left stands beside places that have no words yet. */

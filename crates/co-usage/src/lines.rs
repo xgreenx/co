@@ -1,10 +1,10 @@
 //! A log's whole lines past an offset, a piece at a time: a line still being written waits.
 
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::{self, ErrorKind, Read as _, Seek as _, SeekFrom};
-use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
 
+use co_sys::PlainFile as _;
 use memmap2::MmapMut;
 
 /// The most a reader's pages keep between reads: those a line longer than that grew are let go at the next read.
@@ -41,18 +41,11 @@ impl Reader {
             self.pages = None;
         }
         self.filled = 0;
-        let file = match OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(path)
-        {
-            Ok(file) => file,
-            Err(_) => {
-                return Piece {
-                    lines: &[],
-                    end: offset,
-                };
-            }
+        let Ok(Some(file)) = path.open_plain() else {
+            return Piece {
+                lines: &[],
+                end: offset,
+            };
         };
         match self.fill(&file, offset, limit, whole) {
             Ok(end) => Piece {
@@ -89,9 +82,6 @@ impl Reader {
     /// Reads `file`'s whole lines past `offset` into the pages and returns the offset after them.
     fn fill(&mut self, file: &File, offset: u64, limit: u64, whole: bool) -> io::Result<u64> {
         let meta = file.metadata()?;
-        if !meta.is_file() {
-            return Ok(offset);
-        }
         let mut file = file;
         file.seek(SeekFrom::Start(offset))?;
         let piece = usize::try_from(limit).unwrap_or(usize::MAX);

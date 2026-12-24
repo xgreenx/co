@@ -15,6 +15,7 @@ use co_github::{GitHubError, GitReads, PinState};
 use co_ledger::LogError;
 use co_ledger::decisions::{LOG, Ledger, Moment};
 use co_messages::button::fixed::FixedError;
+use co_store::raised::TellsQuestions;
 use co_store::roster::{Directory, DirectoryError, Roster, RosterError, Session};
 use co_store::store::{Store, StoreError, Write, Writer};
 use co_store::task::{Carries, CarryError, LoadError, MissingError, Task, TaskFile, Tasks, Telling};
@@ -24,7 +25,6 @@ use thiserror::Error;
 
 use crate::holds::Holds;
 use crate::plan::{HandFile, LastPlanned, Planned, Rewrite};
-use crate::questions::Questions;
 use crate::take::{Taker, Takes};
 
 /// Who merges what `[gate.merge]` leaves to the company, in one task.
@@ -159,7 +159,7 @@ pub struct Company<'a> {
     /// Which pull requests members hold back from their merge.
     pub holds: Box<dyn Holds + 'a>,
     /// The open questions of a task, which keep it from closing.
-    pub questions: Box<dyn Questions + 'a>,
+    pub questions: Box<dyn TellsQuestions + 'a>,
 }
 
 impl Company<'_> {
@@ -323,12 +323,16 @@ impl Company<'_> {
                 self.append(write, task_id, Joined { claude_session: claude }.into(), None)?;
             }
         }
-        let writer = Writer {
+        Ok(write.append(task_id, body, self.writer(), text)?)
+    }
+
+    /// This session, as the writer of a task's events.
+    fn writer(&mut self) -> Writer<'_, dyn Carries<Error = CarryError> + '_> {
+        Writer {
             session: &self.session,
             routing: &self.config.routing,
             carry: self.carry.as_mut(),
-        };
-        Ok(write.append(task_id, body, writer, text)?)
+        }
     }
 
     /// Ends `old`'s place on each open task it manages once `new` manages it too, as
@@ -476,10 +480,7 @@ impl Company<'_> {
             let member = task.member_of(&session).unwrap_or(&session.id).to_owned();
             let name = task.names.get(&member).unwrap_or(&standing.name).clone();
             let plan = TaskFile::Plan;
-            let last = LastPlanned {
-                task_id,
-                text: store.snapshot()?.planned(task_id)?,
-            };
+            let last = LastPlanned::of(store, task_id)?;
             let claim = |text: &str| {
                 let plan = Plan::from(text);
                 let [row] = rows_named(&plan).try_into().map_err(count)?;
@@ -568,12 +569,8 @@ impl Company<'_> {
             if let Some(task) = listing.tasks.iter().find(given) {
                 return Err(Refusal::new(format!("{} is open for that message already.", task.id)).into());
             }
-            let writer = Writer {
-                session: &self.session,
-                routing: &self.config.routing,
-                carry: self.carry.as_mut(),
-            };
-            let task = write.create(title, &names, writer, self.build)?;
+            let build = self.build;
+            let task = write.create(title, &names, self.writer(), build)?;
             // In the write that opens it: a task without it would never be told of in its thread.
             if let Some(chatted) = chatted {
                 self.append(write, &task.id, chatted.clone().into(), None)?;
@@ -929,10 +926,7 @@ impl Company<'_> {
                 ))
                 .into());
             }
-            let last = LastPlanned {
-                task_id,
-                text: store.snapshot()?.planned(task_id)?,
-            };
+            let last = LastPlanned::of(store, task_id)?;
             let restore = |text: &str| {
                 let plan = Plan::from(text);
                 let owners: HashMap<String, String> = plan

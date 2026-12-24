@@ -10,7 +10,7 @@ publish = false
 
 # A crate's `[package.metadata.co] layer` is its place in the layer table: it and its tests depend only on crates of a
 # lower layer, and its tests also on a crate marked `harness` (`co-cli/tests/cli/layers.rs`). Every crate takes the
-# workspace's lints but the one marked `unsafe_allowed`.
+# workspace's lints but the one marked `unsafe_allowed`. A crate's source has at most the `lines` it names, if any.
 [workspace.dependencies]
 co-adapters = { path = "crates/co-adapters" }
 co-command = { path = "crates/co-command" }
@@ -28,6 +28,7 @@ co-review = { path = "crates/co-review" }
 co-roles = { path = "crates/co-roles" }
 co-run = { path = "crates/co-run" }
 co-session = { path = "crates/co-session" }
+co-shown = { path = "crates/co-shown" }
 co-slack = { path = "crates/co-slack" }
 co-staff = { path = "crates/co-staff" }
 co-store = { path = "crates/co-store" }
@@ -109,6 +110,19 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# Each load of the settings compiles their patterns, which takes these crates many times longer unoptimised.
+[profile.dev.package.aho-corasick]
+opt-level = 3
+
+[profile.dev.package.memchr]
+opt-level = 3
+
+[profile.dev.package.regex-automata]
+opt-level = 3
+
+[profile.dev.package.regex-syntax]
+opt-level = 3
 
 # The gate's hook catches a panic and answers it with a deny; `abort` would end the process before it answers.
 [profile.release]

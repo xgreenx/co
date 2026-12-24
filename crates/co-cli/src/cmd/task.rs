@@ -17,6 +17,7 @@ use co_store::board::{BoardRoute, Form};
 use co_store::page::Page;
 use co_store::publish::{AppLogin, Pause, Publisher, Stall};
 use co_store::queue::{Queue, QueueRoute};
+use co_store::raised::TellsQuestions as _;
 use co_store::roster::Directory;
 use co_store::store::Store;
 use co_store::task::{NoCarry, Task, Tasks, Telling};
@@ -189,7 +190,14 @@ impl ShowArgs {
             return Err(refused(&format!("{id} stays with its members")));
         }
         let github = company.pr_states()?;
-        Page::of(store, &task, github.as_ref().map(|github| github as &dyn GitHub)).map_err(|e| refused(&e))
+        let github = github.as_ref().map(|github| github as &dyn GitHub);
+        let questions = task
+            .id
+            .parse()
+            .map_err(|e| refused(&e))
+            .and_then(|id| company.of(&[id]));
+        let questions = questions.inspect_err(|error| tracing::warn!(%error, "co task show: the questions"));
+        Page::of(store, &task, github, questions.as_ref().ok()).map_err(|e| refused(&e))
     }
 }
 
@@ -399,7 +407,7 @@ impl Command for TaskArgs {
             TaskArgs::Task(TaskCommand::Move(moved)) => {
                 moved.write(&ctx.company, ctx.company.store(&checked)?)?;
                 ctx.out
-                    .write_all(format!("{:<5}  {}\n", moved.to.to_string(), moved.id.as_str()).as_bytes())
+                    .write_all(format!("{:<5}  {}\n", moved.to, moved.id.as_str()).as_bytes())
                     .map_err(|e| Refusal::new(format!("co task move: {e}")))?;
                 Ok(ExitCode::SUCCESS)
             }

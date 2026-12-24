@@ -15,6 +15,7 @@ mod disk;
 mod holds;
 mod machine;
 mod routes;
+mod rules;
 
 pub use containers::{Container, Docker, DockerError};
 pub use disk::{GaveBack, TRIMMER, TrimError, UNHURRIED};
@@ -24,3 +25,4 @@ pub use routes::{
     AskExtend, AskHold, Because, DoneRoute, ExtendRoute, Given, Held, HoldRoute, LookRoute, NoReason, NotHeld,
     OwnersMachine, Power, Stands, Wish,
 };
+pub use rules::{DockerRules, Mount, MountError, MountPath};

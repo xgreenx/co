@@ -227,6 +227,7 @@ fn details() -> Details {
         by: None,
         undo: "Cut the old key again.".into(),
         holds: Vec::new(),
+        his: None,
     }
 }
 

@@ -23,7 +23,7 @@ use co_store::store::Store;
 use co_watch::event::GitHubEvent;
 use co_watch::prs::Hears;
 
-use super::{Daemon, RoomQuestions};
+use super::Daemon;
 use crate::cmd::doers::CompanyDoers;
 
 /// An act as GitHub and the store tell of it, read anew for each look.
@@ -44,6 +44,10 @@ impl Holds for RoomHolds<'_> {
         let LiveLooks { room, store, .. } = self.0;
         Ok(room.held(&store.reach()?.directory, slice::from_ref(pr)))
     }
+
+    fn may_be(&self) -> bool {
+        self.0.room.holds_any()
+    }
 }
 
 impl Looks for LiveLooks {
@@ -58,7 +62,7 @@ impl Looks for LiveLooks {
             },
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(RoomHolds(self)),
-            questions: Box::new(RoomQuestions(&self.room)),
+            questions: Box::new(&*self.room),
         };
         let carry = Carry::new(&*self.github, self.known.clone(), Carry::monotonic());
         // A sentence that can't be read is left out; the act stays what it is.

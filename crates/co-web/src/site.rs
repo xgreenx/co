@@ -1,6 +1,7 @@
 //! Which requests are the owner's.
 
-use co_core::{Site, Way};
+use co_core::Way;
+use co_shown::Site;
 use co_watch::request::{RequestError, RequestHead};
 
 /// What the page's site takes.

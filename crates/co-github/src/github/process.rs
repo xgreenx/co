@@ -65,6 +65,14 @@ impl Done {
     pub(crate) fn ok(&self) -> bool {
         self.code == Some(0)
     }
+
+    /// The failure of `command`, which ended so.
+    pub(crate) fn failed(&self, command: String) -> GitHubError {
+        GitHubError::Failed {
+            command,
+            stderr: self.stderr.trim().to_owned(),
+        }
+    }
 }
 
 /// A command run to its end or its deadline by `process`, whichever comes first.
@@ -77,10 +85,7 @@ pub(crate) trait Run {
     fn answer(&self, process: &dyn CommandRunner) -> Result<String, GitHubError> {
         let done = self.within(process)?;
         if !done.ok() {
-            return Err(GitHubError::Failed {
-                command: self.line(),
-                stderr: done.stderr.trim().to_owned(),
-            });
+            return Err(done.failed(self.line()));
         }
         Ok(done.stdout)
     }
