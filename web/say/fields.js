@@ -53,7 +53,7 @@ export function fields(send) {
    * @param {(text: string) => Word} says @param {Wait} wait
    * @param {(text: string) => void} given @param {boolean} brief @param {string} [ready]
    */
-  function answer(says, { key, what }, given, brief, ready) {
+  function answer(says, { key, what, n, mark }, given, brief, ready) {
     if (ready) return open({ title: what, make: () => says(ready), waits: true, brief, said: () => given(ready) })
     const own = text(`answer ${key}`, 'Your answer')
     const said = () => {
@@ -63,7 +63,10 @@ export function fields(send) {
       given(text)
     }
     const make = () => (own.ready() ? says(own.text()) : null)
-    open({ title: what, fields: [own.place], files: own.files, tools: own.tools, make, waits: true, brief, said })
+    /** A question back, which leaves the item where it is. @returns {Word | null} */
+    const back = () => (own.ready() && n !== undefined && mark ? { says: 'ask_back', item: n, mark, text: own.text() } : null)
+    const other = n === undefined || !mark ? undefined : { words: 'Ask back', make: back, said: own.clear }
+    open({ title: what, fields: [own.place], files: own.files, tools: own.tools, make, waits: true, brief, said, other })
   }
 
   /** @param {number} item @param {Wait} wait */

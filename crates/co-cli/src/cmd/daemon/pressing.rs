@@ -1,16 +1,12 @@
 //! What a press of the owner's page reads on GitHub and starts there, as the daemon does both.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::time::Duration;
-use std::{env, fs, io, slice, thread};
+use std::{io, slice, thread};
 
-use co_command::ghapp::{App, AppConfig, Mint as _};
-use co_core::{
-    Acts, ActsError, Approvals, Build, Buttons, Config, Doer, PullRequestRef, Refusal, Repo, SystemClock, WATCHER,
-};
-use co_github::{Act, ActError, Acting, AppSignIn, AskAgain, Before, Carry, Doers, Gh, Known, Programs, Seen};
+use co_core::{Acts, ActsError, Build, Buttons, Config, PullRequestRef, Refusal, SystemClock, WATCHER};
+use co_github::{Act, AskAgain, Carry, Gh, Known};
 use co_messages::button::fixed::Look;
 use co_messages::members::Staff;
 use co_messages::messages::room::Room;
@@ -27,62 +23,7 @@ use co_watch::event::GitHubEvent;
 use co_watch::prs::Hears;
 
 use super::{Daemon, RoomQuestions};
-
-/// The folder of the acts' locks in the daemon's state folder.
-const LOCKS: &str = "acts";
-
-/// The App `app.toml` of this build names, read at each act.
-struct Signs(Build);
-
-impl AppSignIn for Signs {
-    fn token(&self, repo: &Repo) -> Result<String, String> {
-        AppConfig::load(&self.0)
-            .and_then(|config| App::new(config).token(&repo.to_string()))
-            .map_err(|error| error.to_string())
-    }
-}
-
-/// The company's doers, over what the daemon holds.
-struct DaemonDoers {
-    github: Arc<Gh>,
-    build: Build,
-    approvals: Approvals,
-    /// The folder of the company's own programs.
-    programs: PathBuf,
-    home: PathBuf,
-    locks: PathBuf,
-}
-
-impl DaemonDoers {
-    fn doers(&self) -> Doers<'_, Signs, SystemClock> {
-        Doers {
-            github: &self.github,
-            app: Signs(self.build.clone()),
-            programs: Programs {
-                folder: self.programs.clone(),
-                home: self.home.clone(),
-                approvals: &self.approvals,
-            },
-            locks: self.locks.clone(),
-            again: AskAgain::default(),
-            clock: SystemClock,
-        }
-    }
-}
-
-impl Acting for DaemonDoers {
-    fn before(&self, act: &Act, doer: &Doer) -> Result<Before, ActError> {
-        self.doers().before(act, doer)
-    }
-
-    fn start(&self, act: &Act, doer: &Doer, before: &Before) -> Seen {
-        self.doers().start(act, doer, before)
-    }
-
-    fn seen(&self, act: &Act, before: &Before, link: Option<&str>) -> Seen {
-        self.doers().seen(act, before, link)
-    }
-}
+use crate::cmd::doers::CompanyDoers;
 
 /// An act as GitHub and the store tell of it, read anew for each look.
 struct LiveLooks {
@@ -147,17 +88,9 @@ impl Daemon {
     }
 
     fn pressing(&self, room: &Arc<Room>, github: &Arc<Gh>, staff: &Arc<dyn Staff>) -> Result<Pressing, ActsError> {
-        let program = env::current_exe()
-            .and_then(fs::canonicalize)
-            .map_err(ActsError::Program)?;
-        let doers = DaemonDoers {
-            github: Arc::clone(github),
-            build: self.build.clone(),
-            approvals: self.config.approvals.clone(),
-            programs: Acts::beside(&program),
-            home: self.home.path().to_owned(),
-            locks: self.home.state_dir(&self.id).join(LOCKS),
-        };
+        let approvals = &self.config.approvals;
+        let folder = self.home.state_dir(&self.id);
+        let doers = CompanyDoers::installed(github, &self.build, approvals, &self.home, &folder)?;
         let looks = LiveLooks {
             github: Arc::clone(github),
             config: self.config.clone(),

@@ -114,7 +114,7 @@ impl Followed {
                 let Ok(pr) = url.parse::<PullRequestRef>() else {
                     continue;
                 };
-                if Followed::held(task, &pr) {
+                if task.blocks(&pr) {
                     continue;
                 }
                 let links = index.tasks().filter(|task| task.prs.contains_key(url));
@@ -127,13 +127,6 @@ impl Followed {
             }
         }
         followed
-    }
-
-    /// Whether an open block of `task` links `pr`.
-    fn held(task: &Task, pr: &PullRequestRef) -> bool {
-        let blocks = task.open_blockers();
-        let mut linked = blocks.iter().flat_map(|block| PullRequestRef::linked(&block.what));
-        linked.any(|other| other == *pr)
     }
 
     /// How the approves stand at `sha`; none where the last verdict that counts there does not approve or a `changes`

@@ -16,7 +16,7 @@ alone = true
 
 [repo."ada/engine"]
 run = "build/run.sh"
-ci = { check = "ci", covers = ["cargo test"] }
+ci = { check = "ci", covers = ["cargo test", "cargo clippy --locked -- -D warnings"] }
 "#;
 
 fn lanes() -> Lanes {
@@ -85,6 +85,8 @@ fn tests_by_name_and_the_check_of_one_crate_are_short() {
     for line in [
         "cargo test -p engine a_name",
         "cargo test --package=engine --test suite a_name -- --exact",
+        "cargo test --workspace --test suite a_name",
+        "cargo test --locked --workspace --test suite a_name -- --exact",
         "cargo check -p engine",
     ] {
         assert_eq!(Lane::of(&words(line)), Lane::Short, "{line}");
@@ -97,6 +99,13 @@ fn tests_by_name_and_the_check_of_one_crate_are_short() {
         "cargo test a_name",
         "cargo test -p engine -p wheel a_name",
         "cargo test --workspace -p engine a_name",
+        "cargo test --workspace a_name",
+        "cargo test --workspace --test suite",
+        "cargo test --workspace --test s* a_name",
+        "cargo test --workspace --test suite --test other a_name",
+        "cargo test --workspace --test suite --bins a_name",
+        "cargo test --workspace -p engine --test suite a_name",
+        "cargo check --workspace -p engine",
         "cargo check",
         "cargo build -p engine",
         "all-tests -p engine a_name",
@@ -124,6 +133,16 @@ fn a_check_answers_the_programs_it_covers_in_its_repository_alone() {
         "--manifest-path other/Cargo.toml",
     ] {
         assert_eq!(check("ada/engine", &format!("cargo test {changed}")), None, "{changed}");
+    }
+    // Breaks: take no option of the command that the settings name for known; or take a lint for a word of no account.
+    let lints = "cargo clippy --locked -- -D warnings";
+    assert_eq!(check("ada/engine", lints), Some("ci".to_owned()));
+    for other in [
+        "cargo clippy --locked".to_owned(),
+        format!("{lints} -D clippy::pedantic"),
+        format!("{lints} -W clippy::pedantic"),
+    ] {
+        assert_eq!(check("ada/engine", &other), None, "{other}");
     }
     assert_eq!(check("ada/engine", "cargo check"), None);
     assert_eq!(check("ada/other", "cargo test -p engine"), None);

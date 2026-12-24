@@ -31,7 +31,7 @@ pub use spoken::Spoken;
 pub use unseen::{OwnRows, Since};
 
 use co_core::company::OWNER;
-use co_core::{Approvals, At, ClosedTasks, DecisionId, Refusal, TaskId};
+use co_core::{Approvals, At, ClosedTasks, DecisionId, Refusal, TaskId, WordId};
 use co_store::store::StoreError;
 use co_store::task::{Task, Tasks};
 use jiff::Timestamp;
@@ -535,6 +535,12 @@ impl Ledger {
             return Hold::Unsorted;
         };
         moment.over(reach).map_or(Hold::Holds, Hold::Over)
+    }
+
+    /// The newest decision that stands on the word `id` of the owner's page.
+    pub fn on_word(&self, id: WordId) -> Option<DecisionId> {
+        let stands = |decision: &&Decision| decision.word.as_ref().is_some_and(|word| word.id == id);
+        self.every().into_values().rfind(stands).map(|decision| decision.id)
     }
 
     /// Every decision ever added, by id.

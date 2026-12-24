@@ -304,9 +304,13 @@ impl Repo {
         Some(self.path.join(url).realpath())
     }
 
-    fn born(&self) -> bool {
-        self.git(&["rev-parse", "--verify", "--quiet", "HEAD"])
-            .is_ok_and(|head| !head.is_empty())
+    /// Whether `HEAD` is a commit, not a branch without one yet. A branch git cannot read is an error.
+    fn born(&self) -> Result<bool, WorkError> {
+        let head = self.git(&["rev-parse", "--verify", "--quiet", "HEAD"]);
+        if head.is_ok_and(|head| !head.is_empty()) {
+            return Ok(true);
+        }
+        Ok(self.git(&["branch", "--show-current"])?.trim().is_empty())
     }
 }
 
@@ -579,7 +583,7 @@ impl Audit<'_> {
         }
         known.extend(remotes.iter().map(|(name, _)| format!("--remotes={name}")));
         known.extend(repo.boundary()?);
-        if revs.contains(&"HEAD") && !repo.born() {
+        if revs.contains(&"HEAD") && !repo.born()? {
             return Ok(None);
         }
         let mut probe: Vec<&str> = known.iter().map(String::as_str).collect();

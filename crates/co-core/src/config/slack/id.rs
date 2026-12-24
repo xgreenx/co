@@ -4,7 +4,10 @@
 use std::fmt;
 use std::str::FromStr;
 
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
+
+use super::SlackPlace;
 
 /// A text that is no id of Slack's.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -40,7 +43,60 @@ pub struct SlackChannel {
     channel: String,
 }
 
+/// Where messages follow one another: a channel, a message to several people at once, or one to the application alone.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct SlackConversation {
+    workspace: SlackWorkspace,
+    id: String,
+}
+
+/// When a message was written, which is its name in its conversation: `1760000000.000100`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct SlackTime {
+    seconds: u64,
+    micros: u32,
+}
+
+impl SlackConversation {
+    /// Its workspace.
+    pub fn workspace(&self) -> &SlackWorkspace {
+        &self.workspace
+    }
+
+    /// Its id in Slack's calls.
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// What kind of place it is.
+    pub fn place(&self) -> SlackPlace {
+        match self.id.starts_with('D') {
+            true => SlackPlace::Direct,
+            false => SlackPlace::Channel(SlackChannel {
+                workspace: self.workspace.clone(),
+                channel: self.id.clone(),
+            }),
+        }
+    }
+}
+
+impl From<SlackTime> for Timestamp {
+    /// The moment, or the last one there is for a time past every calendar.
+    fn from(time: SlackTime) -> Timestamp {
+        let seconds = i64::try_from(time.seconds).unwrap_or(i64::MAX);
+        let nanos = i32::try_from(time.micros).unwrap_or(0).saturating_mul(1_000);
+        Timestamp::new(seconds, nanos).unwrap_or(Timestamp::MAX)
+    }
+}
+
 impl SlackPerson {
+    /// The user `user` of `workspace`.
+    pub fn of(workspace: &SlackWorkspace, user: &str) -> Result<SlackPerson, SlackIdError> {
+        format!("{workspace}/{user}").parse()
+    }
+
     /// Their workspace.
     pub fn workspace(&self) -> &SlackWorkspace {
         &self.workspace
@@ -109,6 +165,83 @@ impl FromStr for SlackChannel {
                 what: "channel of Slack, such as T0EXAMPLE/C0EXAMPLE",
             }),
         }
+    }
+}
+
+impl FromStr for SlackConversation {
+    type Err = SlackIdError;
+
+    fn from_str(text: &str) -> Result<SlackConversation, SlackIdError> {
+        match text.split_once('/') {
+            Some((workspace, id)) if is_id(id, &['C', 'G', 'D']) => Ok(SlackConversation {
+                workspace: workspace.parse()?,
+                id: id.to_owned(),
+            }),
+            _ => Err(SlackIdError {
+                text: text.to_owned(),
+                what: "conversation in Slack, such as T0EXAMPLE/C0EXAMPLE",
+            }),
+        }
+    }
+}
+
+impl FromStr for SlackTime {
+    type Err = SlackIdError;
+
+    fn from_str(text: &str) -> Result<SlackTime, SlackIdError> {
+        let digits = |part: &str| part.bytes().all(|byte| byte.is_ascii_digit());
+        let read = text
+            .split_once('.')
+            .filter(|(seconds, micros)| digits(seconds) && !seconds.starts_with('0') && digits(micros))
+            .filter(|(_, micros)| micros.len() == 6)
+            .and_then(|(seconds, micros)| Some((seconds.parse().ok()?, micros.parse().ok()?)));
+        match read {
+            Some((seconds, micros)) => Ok(SlackTime { seconds, micros }),
+            None => Err(SlackIdError {
+                text: text.to_owned(),
+                what: "time of a message in Slack, such as 1760000000.000100",
+            }),
+        }
+    }
+}
+
+impl fmt::Display for SlackConversation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}/{}", self.workspace, self.id)
+    }
+}
+
+impl fmt::Display for SlackTime {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{:06}", self.seconds, self.micros)
+    }
+}
+
+impl TryFrom<String> for SlackConversation {
+    type Error = SlackIdError;
+
+    fn try_from(text: String) -> Result<SlackConversation, SlackIdError> {
+        text.parse()
+    }
+}
+
+impl TryFrom<String> for SlackTime {
+    type Error = SlackIdError;
+
+    fn try_from(text: String) -> Result<SlackTime, SlackIdError> {
+        text.parse()
+    }
+}
+
+impl From<SlackConversation> for String {
+    fn from(conversation: SlackConversation) -> String {
+        conversation.to_string()
+    }
+}
+
+impl From<SlackTime> for String {
+    fn from(time: SlackTime) -> String {
+        time.to_string()
     }
 }
 

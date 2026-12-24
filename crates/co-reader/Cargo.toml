@@ -26,6 +26,8 @@ regex.workspace = true
 serde.workspace = true
 # raw_value: the look-ups' schemas and claude's own tool answers pass through as written.
 serde_json = { workspace = true, features = ["raw_value"] }
+# tempfile: what one question may draw on, a file its session's look-ups read.
+tempfile.workspace = true
 thiserror.workspace = true
 toml.workspace = true
 tracing.workspace = true
