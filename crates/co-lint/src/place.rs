@@ -25,13 +25,6 @@ pub enum Finding {
         /// The types their values have elsewhere.
         types: [String; 2],
     },
-    /// Three or more neighbours are numbers of one type.
-    Numbers {
-        /// The parameters.
-        names: Vec<String>,
-        /// The type each is written with.
-        written: String,
-    },
     /// A free function takes a type of its own crate first.
     Method {
         /// The type.
@@ -63,12 +56,6 @@ impl fmt::Display for Place {
                 f,
                 "`{function}({first}, {second}: {written})`: a caller can swap the two and it compiles; elsewhere they \
                  are `{one}` and `{two}`"
-            ),
-            Finding::Numbers { names, written } => write!(
-                f,
-                "`{function}({}: {written})`: a caller can mix these numbers up and it compiles; a struct would name \
-                 them",
-                names.join(", ")
             ),
             Finding::Method { of } => write!(f, "`{function}(&{of}, …)`: a method of `{of}`"),
             Finding::Methods { of } => write!(

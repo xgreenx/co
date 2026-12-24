@@ -2,7 +2,6 @@
 //! reads the source and builds nothing. What it knows of a repository's types it learns from that repository.
 
 pub mod names;
-pub mod numbers;
 pub mod objects;
 pub mod place;
 pub mod rust_file;
@@ -31,7 +30,6 @@ impl<'s> Repository<'s> {
     /// Every place in `source`, by line.
     pub fn places(&self, source: &RustFile) -> Vec<Place> {
         let mut places = self.names.swaps(source);
-        places.extend(source.numbers());
         places.extend(self.objects.methods(source));
         places.sort_by_key(|place| place.line);
         places

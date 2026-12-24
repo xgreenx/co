@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::num::NonZero;
 use std::path::{Path, PathBuf};
-use std::{fs, io, thread};
+use std::{fs, io, panic, thread};
 
 use proc_macro2::TokenTree;
 use syn::punctuated::Punctuated;
@@ -23,10 +23,6 @@ const TESTS: [&str; 3] = ["tests.rs", "_test.rs", "test_helpers.rs"];
 const PLAIN: [&str; 18] = [
     "str", "String", "bool", "char", "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128",
     "isize", "f32", "f64",
-];
-/// The plain types that are numbers.
-const NUMBERS: [&str; 14] = [
-    "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize", "f32", "f64",
 ];
 /// Types whose one argument is the value they hold.
 const HOLDERS: [&str; 5] = ["Option", "Arc", "Box", "Cow", "Rc"];
@@ -49,15 +45,6 @@ impl Parameter {
     /// Whether its type says nothing about the value.
     pub(crate) fn is_plain(&self) -> bool {
         self.holds.as_deref().is_some_and(|holds| PLAIN.contains(&holds))
-    }
-
-    /// Whether it is a number that has a name of its own: none that goes unused, and no `x` beside a `y`.
-    pub(crate) fn is_named_number(&self) -> bool {
-        let number = self
-            .written
-            .as_deref()
-            .is_some_and(|written| NUMBERS.contains(&written));
-        number && self.name.len() > 1 && !self.name.starts_with('_')
     }
 }
 
@@ -119,20 +106,29 @@ impl RustFile {
         paths.sort();
         let threads = thread::available_parallelism().map_or(1, NonZero::get);
         let read = |path: &PathBuf| {
-            let text = fs::read_to_string(path).ok()?;
-            RustFile::of(path.strip_prefix(folder).ok()?.to_path_buf(), &text)
+            let unread = |error: io::Error| io::Error::new(error.kind(), format!("{}: {error}", path.display()));
+            let text = fs::read(path).map_err(unread)?;
+            let path = path.strip_prefix(folder).unwrap_or(path).to_path_buf();
+            Ok(RustFile::of(path, &String::from_utf8_lossy(&text)))
         };
-        Ok(thread::scope(|scope| {
+        thread::scope(|scope| {
             // One thread for each share, all started before the first is awaited.
             let shares: Vec<_> = paths
                 .chunks(paths.len().div_ceil(threads).max(1))
-                .map(|share| scope.spawn(move || share.iter().filter_map(read).collect::<Vec<_>>()))
+                .map(|share| {
+                    scope.spawn(move || {
+                        share
+                            .iter()
+                            .filter_map(|path| read(path).transpose())
+                            .collect::<Vec<_>>()
+                    })
+                })
                 .collect();
             shares
                 .into_iter()
-                .flat_map(|share| share.join().unwrap_or_default())
+                .flat_map(|share| share.join().unwrap_or_else(|panic| panic::resume_unwind(panic)))
                 .collect()
-        }))
+        })
     }
 
     fn walk(folder: &Path, paths: &mut Vec<PathBuf>) -> io::Result<()> {

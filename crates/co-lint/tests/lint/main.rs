@@ -1,6 +1,7 @@
 //! co-lint's suite: which neighbouring parameters are told, and which stay quiet.
 
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 
 use co_lint::{Finding, Repository, RustFile};
@@ -28,7 +29,6 @@ fn told(code: &str) -> Vec<String> {
     let line = |place: &co_lint::Place| {
         let found = match &place.finding {
             Finding::Swap { names, .. } => names.join(" "),
-            Finding::Numbers { names, .. } => names.join(" "),
             Finding::Method { of } => format!("of {of}"),
             Finding::Methods { of } => format!("with others of {of}"),
         };
@@ -51,7 +51,7 @@ fn neighbours_of_one_plain_type_with_two_types_elsewhere_are_told() {
     );
 }
 
-/// Breaks: tell a parameter that goes unused; tell two values of one type; tell two plain types that differ; tell a method of a foreign trait.
+/// Breaks: take each condition with a `not` in it for one of live code; tell a parameter that goes unused; tell two values of one type; tell two plain types that differ; tell a method of a foreign trait.
 #[test]
 fn what_no_type_would_tell_apart_stays_quiet() {
     for quiet in [
@@ -70,31 +70,13 @@ fn what_no_type_would_tell_apart_stays_quiet() {
     }
 }
 
-/// Breaks: tell two numbers; tell texts; tell numbers of two types; tell coordinates; read a condition with `not` as one
-/// of tests.
-#[test]
-fn three_numbers_of_one_type_side_by_side_are_told() {
-    let live = "#[cfg(not(test))] fn window(from: u64, to: u64, last: u64) {}";
-    assert_eq!(told(live), ["1 window from to last"]);
-    for quiet in [
-        "fn window(from: u64, to: u64) {}",
-        "fn window(from: &str, to: &str, last: &str) {}",
-        "fn window(from: u64, to: u64, last: u32) {}",
-        "fn window(x: u64, y: u64, z: u64) {}",
-        "fn window(from: u64, _to: u64, last: u64) {}",
-    ] {
-        assert_eq!(told(quiet), [""; 0], "{quiet}");
-    }
-}
-
 /// Breaks: take a type that is shown as a text for a plain value; tell a type of another repository that has the name of
 /// one of ours; tell a method; tell a value that only wraps a text; tell one function of a type from another crate.
 #[test]
 fn a_free_function_with_an_object_first_is_told() {
     let read = |path: &str, text: &str| RustFile::of(PathBuf::from(path), text).expect("a Rust file");
     let told = |code: &str| {
-        let types =
-            "pub struct Run<'a> { of: &'a u8, ended: bool } pub struct Sha(String); impl Display for Run<'_> {}";
+        let types = "pub struct Run<'a> { of: &'a u8, ended: bool } pub struct Sha(String);";
         let sources = [read("low/src/run.rs", types), read("high/src/code.rs", code)];
         let places = Repository::of(&sources).places(&sources[1]);
         places
@@ -104,7 +86,7 @@ fn a_free_function_with_an_object_first_is_told() {
     };
     let own = Finding::Method { of: "Own".to_owned() };
     assert_eq!(
-        told("struct Own { n: u8, m: u8 } fn a(own: &Own) {}"),
+        told("struct Own { n: u8, m: u8 } impl Display for Own {} fn a(own: &Own) {}"),
         [("a".to_owned(), own)]
     );
     let run = || Finding::Methods { of: "Run".to_owned() };
@@ -160,6 +142,15 @@ fn a_folder_is_read_without_its_tests_and_its_unfinished_files() {
     let sources = RustFile::under(folder.path()).expect("the folder reads");
     let paths: Vec<_> = sources.iter().map(|source| source.path.display().to_string()).collect();
     assert_eq!(paths, ["src/lib.rs"]);
+}
+
+/// Break: leave a file out that does not read.
+#[test]
+fn a_file_that_does_not_read_is_an_error() {
+    let folder = TempDir::new().expect("a folder");
+    symlink("nowhere", folder.path().join("lost.rs")).expect("a link to nothing");
+    let error = RustFile::under(folder.path()).expect_err("it does not read");
+    assert!(error.to_string().contains("lost.rs"), "{error}");
 }
 
 /// Break: leave the types out of the line.
