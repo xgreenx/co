@@ -15,9 +15,7 @@ use co_cli::cmd::company::{CompanyArgs, VerdictReads};
 use co_cli::{Command as _, Context};
 use co_core::company::{CHECKOUT, OWNER};
 use co_core::daemon::{Request, Route as _};
-use co_core::{
-    At, Body, Build, Env, PrLinked, PrSettled, PrState, QuestionId, Refusal, SessionRecord, SystemClock, TaskId,
-};
+use co_core::{At, Body, Build, Env, PrLinked, PrSettled, PrState, Refusal, SessionRecord, SystemClock, TaskId};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::member_name;
 use co_fixtures::name;
@@ -32,6 +30,7 @@ use co_messages::messages::record::Wake;
 use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute};
 use co_messages::question;
 use co_messages::queue::{Item, QueueCheck, Resolve, ResolveRoute, Resolved, ReviewAsk, Stop};
+use co_store::raised::TaskQuestions;
 use co_store::roster::{Change, FOLDER};
 use co_store::store::{Store, StoreError};
 use co_store::task::{Step, TaskFile, Tasks};
@@ -99,7 +98,7 @@ enum Written {
     Resolution(Resolve),
     Shown(MessageId),
     Read(Vec<MessageId>),
-    Task(TaskId),
+    Tasks(Vec<TaskId>),
 }
 
 impl Post {
@@ -222,15 +221,17 @@ impl Case {
         let (taken, stands, refusal) = (post.clone(), stands.map(str::to_owned), refusal.map(str::to_owned));
         let tasks = self.folder.root().to_owned();
         // A notice's ask is the message, a resolution's the resolution and a shown message's its id, a read mark's the
-        // ids, an open question's the task; every other route asks nothing.
+        // ids, the questions' the tasks; every other route asks nothing.
         stand_in.serve(
             move |asked: Request<Option<Written>>| match (asked.route.as_str(), asked.ask, &refusal) {
                 (StandsRoute::NAME, _, _) => Answer::of(&stands),
                 (SendRoute::NAME, Some(_), Some(refusal)) => Answer::refused(refusal),
                 (SendRoute::NAME, Some(Written::Message(outgoing)), None) => Answer::of(&taken.take(outgoing)),
                 (ResolveRoute::NAME, Some(Written::Resolution(resolve)), None) => Answer::of(&taken.resolve(resolve)),
-                (question::OpenRoute::NAME, Some(Written::Task(task)), _) if tasks.join(task.as_str()).is_dir() => {
-                    Answer::of(&Vec::<QuestionId>::new())
+                (question::RaisedRoute::NAME, Some(Written::Tasks(asked)), _)
+                    if asked.iter().all(|task| tasks.join(task.as_str()).is_dir()) =>
+                {
+                    Answer::of(&TaskQuestions::default())
                 }
                 (DecisionsRoute::NAME, Some(Written::Decisions(DecisionsAsk::New)), _) => {
                     taken.1.lock().expect("the queue").decided = true;
@@ -1556,11 +1557,8 @@ fn a_message_that_fails_leaves_the_verdict_and_names_whom_to_wake() {
         "{out}"
     );
     let task = desk.case.folder.store().load(&desk.case.task).expect("the task");
-    let last = task.verdicts.last().expect("a verdict");
-    assert_eq!(
-        (last.session.as_str(), last.body.role.as_str()),
-        ("local_peer", "developer")
-    );
+    let last = task.verdicts().next_back().expect("a verdict");
+    assert_eq!((last.session, last.body.role.as_str()), ("local_peer", "developer"));
 }
 
 /// A verdict whose PR's carry GitHub does not tell is recorded and exits well, naming nobody's turn; a `changes` says
@@ -1585,7 +1583,7 @@ fn a_carry_github_does_not_tell_leaves_the_verdict() {
                   local_developer --body-file -`\n";
     assert_eq!(recorded(&out, "changes").as_deref(), Some(untold), "{out}");
     let task = desk.case.folder.store().load(&desk.case.task).expect("the task");
-    let last = task.verdicts.last().expect("a verdict");
+    let last = task.verdicts().next_back().expect("a verdict");
     assert_eq!(last.session, "local_peer");
 }
 

@@ -1,0 +1,166 @@
+//! What was raised in a task and waits, or waited, for a word: the blockers in its own log and the questions the
+//! company's messages hold.
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use co_core::{At, Blocker, Decision, PullRequestRef, QuestionId, Refusal, TaskId};
+use serde::{Deserialize, Serialize};
+
+use crate::task::{Recorded, Task};
+
+/// What names a thing raised in a task.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RaisedId {
+    /// A blocker, `B1`: a name in its task alone.
+    Blocker(String),
+    /// A question.
+    Question(QuestionId),
+}
+
+impl fmt::Display for RaisedId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            RaisedId::Blocker(id) => f.write_str(id),
+            RaisedId::Question(id) => id.fmt(f),
+        }
+    }
+}
+
+/// A blocker or a question of a task.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Raised {
+    /// What names it.
+    pub id: RaisedId,
+    /// Whom it waits on, or waited on last: a role, or the owner.
+    pub to: String,
+    /// Since when it waits on them.
+    pub since: At,
+    /// Whether the task's other moves wait for its end.
+    pub blocks: bool,
+    /// Whether it still waits.
+    pub stands: Stands,
+}
+
+impl Raised {
+    /// Its line while it waits.
+    pub fn what(&self) -> Option<&str> {
+        match &self.stands {
+            Stands::Open { what, .. } => Some(what),
+            Stands::Ended(_) => None,
+        }
+    }
+}
+
+/// Whether a thing raised still waits.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stands {
+    /// It waits.
+    Open {
+        /// The session of the member that raised it.
+        asker: String,
+        /// Its line.
+        what: String,
+        /// Its other texts, for whoever judges whether it may show.
+        beside: Vec<String>,
+    },
+    /// It ended then.
+    Ended(At),
+}
+
+/// The questions asked in some tasks, by task.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskQuestions(BTreeMap<TaskId, Vec<Raised>>);
+
+impl FromIterator<(TaskId, Raised)> for TaskQuestions {
+    fn from_iter<I: IntoIterator<Item = (TaskId, Raised)>>(questions: I) -> TaskQuestions {
+        let mut told = TaskQuestions::default();
+        for (task, raised) in questions {
+            told.0.entry(task).or_default().push(raised);
+        }
+        told
+    }
+}
+
+impl TaskQuestions {
+    /// The questions asked in the task `task_id`, ended or not.
+    pub fn asked(&self, task_id: &str) -> impl Iterator<Item = &Raised> {
+        let of_task = self.0.iter().filter(move |(id, _)| id.as_str() == task_id);
+        of_task.flat_map(|(_, asked)| asked)
+    }
+
+    /// The ids of the open questions of the task `task_id`.
+    pub fn open(&self, task_id: &str) -> Vec<&RaisedId> {
+        let open = self.asked(task_id).filter(|raised| raised.what().is_some());
+        open.map(|raised| &raised.id).collect()
+    }
+
+    /// What was raised in `task` and holds its other moves, while it waits.
+    pub fn holding(&self, task: &Task) -> Vec<Raised> {
+        let blockers = task.open_blockers().into_iter().map(Raised::from);
+        let questions = self
+            .asked(&task.id)
+            .filter(|raised| raised.blocks && raised.what().is_some());
+        blockers.chain(questions.cloned()).collect()
+    }
+
+    /// Whether an open blocker or blocking question of `task` links `pr`, which waits on that word.
+    pub fn blocks(&self, task: &Task, pr: &PullRequestRef) -> bool {
+        let holding = self.holding(task);
+        let mut linked = holding.iter().filter_map(Raised::what).flat_map(PullRequestRef::linked);
+        linked.any(|other| other == *pr)
+    }
+
+    /// Whether `task` links a PR, no verdict was `changes` and nothing held its other moves, ended or not.
+    pub fn quiet(&self, task: &Task) -> bool {
+        let changes = task.verdicts().any(|v| v.body.decision == Decision::Changes);
+        !task.prs.is_empty() && !changes && !self.raised(task).iter().any(|raised| raised.blocks)
+    }
+
+    /// All that was raised in `task`, ended or not: its blockers, then its questions.
+    pub fn raised(&self, task: &Task) -> Vec<Raised> {
+        let blockers = task.blockers.iter().map(|(id, raised)| {
+            let open = Raised::from(raised);
+            match task.resolutions.get(id) {
+                Some(resolved) => Raised {
+                    stands: Stands::Ended(resolved.at),
+                    ..open
+                },
+                None => open,
+            }
+        });
+        blockers.chain(self.asked(&task.id).cloned()).collect()
+    }
+}
+
+/// A blocker nobody resolved.
+impl From<&Recorded<Blocker>> for Raised {
+    fn from(raised: &Recorded<Blocker>) -> Raised {
+        let blocker = &raised.body;
+        Raised {
+            id: RaisedId::Blocker(blocker.id.clone()),
+            to: blocker.to.clone(),
+            since: raised.at,
+            blocks: true,
+            stands: Stands::Open {
+                asker: raised.session.clone(),
+                what: blocker.what.clone(),
+                beside: blocker.texts().map(str::to_owned).collect(),
+            },
+        }
+    }
+}
+
+/// Who tells the questions of tasks.
+pub trait TellsQuestions {
+    /// The questions of `tasks`, the ended ones too, in the order asked. An error where nobody tells them.
+    fn of(&self, tasks: &[TaskId]) -> Result<TaskQuestions, Refusal>;
+}
+
+impl<T: TellsQuestions + ?Sized> TellsQuestions for &T {
+    fn of(&self, tasks: &[TaskId]) -> Result<TaskQuestions, Refusal> {
+        T::of(self, tasks)
+    }
+}

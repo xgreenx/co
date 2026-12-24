@@ -16,7 +16,7 @@ use co_ledger::decisions::{
     Asker, Decision, Draft, Ends, Hold, Ledger, Level, Moment, Over, Reach, Recall, Said, SaidError, Sorting, Source,
     SourceError, Unit, WORDS_DECIDE,
 };
-use co_ledger::{LogError, Signature};
+use co_ledger::{LogError, Projects, Signature};
 use co_store::store::{CURRENT, Store, StoreError};
 use co_store::task::{Task, TaskFile, Tasks};
 use jiff::civil::date;
@@ -287,7 +287,7 @@ impl Records {
             repos: vec!["acme/site".to_owned()],
             ..Task::default()
         };
-        let projects = Build::compiled().projects()?;
+        let projects = Projects::of(&Build::compiled())?;
         let asker = Asker::of(Moment::at(self, date(2026, 12, 22)), [&mine], &projects);
         let units = self.units(everything);
         let hits = Recall::new(terms.iter().copied())?.search(&self.ledger()?, &units, &asker, limit);
@@ -885,6 +885,18 @@ fn a_row_of_another_version_is_refused() {
     assert_eq!(
         refused.map_err(|e| e.to_string()),
         Err("decisions row P-0002 is version 2; this co reads 1".to_owned())
+    );
+}
+
+/// Break: read the row through a map, where the later of two ids wins.
+#[test]
+fn a_row_that_names_its_id_twice_is_refused() {
+    let refused = "{\"v\": 1, \"kind\": \"added\", \"id\": \"P-0001\", \"id\": \"P-0002\"}\n"
+        .parse::<Ledger>()
+        .map(|_| ());
+    assert!(
+        matches!(&refused, Err(LogError::Unread { line: 1, source, .. }) if source.to_string().contains("duplicate field `id`")),
+        "{refused:?}"
     );
 }
 

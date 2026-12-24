@@ -2,7 +2,7 @@
 //! first, and one record without them. Then where the company's own texts come nearest.
 
 use co_core::company::OWNER;
-use co_core::{DecisionId, Refusal, pattern};
+use co_core::{DecisionId, OneLine as _, Refusal, pattern};
 use co_store::task::Tasks;
 use regex::Regex;
 use std::cmp::Ordering;
@@ -14,7 +14,6 @@ use thiserror::Error;
 
 use super::asker::{Asker, Nearness, Standing, State};
 use super::{Decision, Ledger, WORDS_DECIDE};
-use crate::text::Words;
 
 mod unit;
 mod weigh;

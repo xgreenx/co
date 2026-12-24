@@ -1,0 +1,73 @@
+//! `recall.toml` and `projects.toml`, as the ledger reads them.
+
+use std::fs;
+
+use co_core::Build;
+use co_ledger::{Guide, ProjectName, Projects};
+
+/// `recall.toml` lists a folder, whose Markdown files read by name, and a file; one that is not there takes only itself
+/// from the search, and a company without the table has no guides. Break: read the folder's other files, or refuse.
+#[test]
+fn the_guides_read_a_folder_and_a_file() {
+    let company = tempfile::tempdir().expect("a folder");
+    let at = |path: &str| company.path().join(path);
+    for folder in ["build", "docs"] {
+        fs::create_dir(at(folder)).expect("a folder");
+    }
+    let build = Build::at(at("build"));
+    assert_eq!(Guide::all(&build).expect("no recall.toml"), []);
+    for (file, text) in [
+        ("docs/shop.md", "# Shop\n"),
+        ("docs/bikes.md", "# Bikes\n"),
+        ("docs/price.csv", "1,2\n"),
+        ("KEYS.md", "# Keys\n"),
+        ("build/recall.toml", "guides = [\"docs\", \"GONE.md\", \"KEYS.md\"]\n"),
+    ] {
+        fs::write(at(file), text).expect("a file");
+    }
+    let guides = Guide::all(&build).expect("recall.toml reads");
+    let files: Vec<(&str, &str)> = guides
+        .iter()
+        .map(|one| (one.file.as_str(), one.text.as_str()))
+        .collect();
+    assert_eq!(
+        files,
+        [
+            ("docs/bikes.md", "# Bikes\n"),
+            ("docs/shop.md", "# Shop\n"),
+            ("KEYS.md", "# Keys\n")
+        ]
+    );
+}
+
+/// A folder has one name however `recall.toml` spells it. Break: join the spelling as it stands.
+#[test]
+fn a_guide_is_named_by_its_plain_path() {
+    let company = tempfile::tempdir().expect("a folder");
+    let at = |path: &str| company.path().join(path);
+    for folder in ["build", "docs"] {
+        fs::create_dir(at(folder)).expect("a folder");
+    }
+    fs::write(at("docs/keys.md"), "# Keys\n").expect("a file");
+    for spelt in ["docs", "docs/", "./docs", "docs//keys.md", "./docs/./keys.md"] {
+        fs::write(at("build/recall.toml"), format!("guides = [\"{spelt}\"]\n")).expect("a file");
+        let guides = Guide::all(&Build::at(at("build"))).expect("recall.toml reads");
+        let files: Vec<&str> = guides.iter().map(|one| one.file.as_str()).collect();
+        assert_eq!(files, ["docs/keys.md"], "{spelt}");
+    }
+}
+
+/// Break: match a glob against the repository's name as GitHub spells it, or give a repository its first project alone.
+#[test]
+fn a_repository_is_part_of_each_project_that_names_it() {
+    let projects = Projects::of(&Build::compiled()).expect("projects.toml reads");
+    let of = |repo: &str| -> Vec<String> {
+        let repo = repo.parse().expect("a repository");
+        projects.of_repo(&repo).map(ToString::to_string).collect()
+    };
+    assert_eq!(of("acme-labs/core-contracts"), ["core"]);
+    assert_eq!(of("Acme-Labs/Indexer"), ["core", "site"]);
+    assert_eq!(of("acme/infra"), Vec::<String>::new());
+    assert!("acme.site".parse::<ProjectName>().is_ok());
+    assert!("Core".parse::<ProjectName>().is_err());
+}

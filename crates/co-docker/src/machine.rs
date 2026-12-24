@@ -5,9 +5,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, DockerRules, Done, Env, Home, RunError};
+use co_core::{Command, CommandRunner, Done, Env, Home, RunError};
 use serde::Deserialize;
 use yaml_rust2::{ScanError, Yaml, YamlLoader};
+
+use crate::rules::DockerRules;
 
 /// The machine co starts; a stop ends each one that runs.
 const PROFILE: &str = "default";

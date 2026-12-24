@@ -26,7 +26,7 @@ pub struct AskArgs {
     #[arg(long)]
     pub why: String,
     /// An answer and what it settles, such as `yes: The menu goes live.`; once for each answer, two or more. Without
-    /// one the answer is free words.
+    /// one the answer is free words. `yes (replaces P-0001): …` ends that decision once the owner presses it.
     #[arg(long = "choice")]
     pub choices: Vec<Choice>,
     /// The answer you recommend.
@@ -45,6 +45,16 @@ pub struct AskArgs {
     /// Who else hears the answer at the next turn; once for each. The task's lead always does.
     #[arg(long = "tell")]
     pub told: Vec<Whom>,
+    /// Where the task stands, for the owner. A manager's question goes on the owner's list at once, with this, `--by`
+    /// and `--undo`.
+    #[arg(long)]
+    pub step: Option<String>,
+    /// Until when the owner's answer helps, or `no hurry`.
+    #[arg(long)]
+    pub by: Option<String>,
+    /// How the owner's answer is taken back, or that it can't be.
+    #[arg(long)]
+    pub undo: Option<String>,
 }
 
 /// Answer a question that is with you, pass it on, or take back your own.
@@ -91,6 +101,12 @@ impl Command for AskArgs {
 impl AskArgs {
     /// Asks it of `daemon`: where it is.
     fn put(self, daemon: &dyn Daemon) -> Result<Placed, Refusal> {
+        let owner = Draft {
+            step: self.step,
+            by: self.by,
+            undo: self.undo,
+            ..Draft::default()
+        };
         let asking = Asking {
             about: self.about,
             what: self.what,
@@ -101,6 +117,7 @@ impl AskArgs {
             topic: self.topic,
             needs: self.needs,
             told: self.told,
+            owner: (owner != Draft::default()).then(|| Box::new(owner)),
         };
         Ok(ask::<AskRoute>(daemon, &asking, ANSWER)?)
     }

@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use clap::Args;
 use co_core::daemon::ask;
 use co_core::{Clock as _, Refusal, System, SystemClock};
-use co_disk::{Disk, Kind, KindName, Look, Users};
+use co_disk::{Disk, DiskRules, Kind, KindName, Look, Users};
 use co_docker::{Docker, LookRoute, Machine, UNHURRIED};
 use co_messages::queue::QueueCheck;
 use co_sys::Bytes;
@@ -34,7 +34,7 @@ impl DiskArgs {
     }
 
     fn looked(&self, ctx: &Context<'_>) -> Result<String, Refusal> {
-        let rules = ctx.company.build().disk()?;
+        let rules = DiskRules::of(ctx.company.build())?;
         let disk = Disk {
             rules: &rules,
             home: ctx.company.home()?.path(),

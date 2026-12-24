@@ -1,7 +1,7 @@
 //! A push to a pull request its reviewers judged: which of their verdicts it left behind, the command that prints each
 //! one what changed since its own, and the word that the new head's CI passed.
 
-use co_core::Body;
+use co_core::{Body, ShortSha as _};
 use co_store::task::{Carries, Task};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -67,7 +67,7 @@ impl<'p> Pushed<'p> {
             "{}: {url} is at {}, past your verdict. What changed since, from a clone: `git fetch origin {head} && {} pr \
              diff {url} --since`",
             task.id,
-            head.get(..7).unwrap_or(head),
+            head.short_sha(),
             co.display()
         )
     }
@@ -75,7 +75,7 @@ impl<'p> Pushed<'p> {
     /// The notice to a reviewer that CI passed at the head, where its verdict is still to come.
     pub(crate) fn passed(&self) -> String {
         let Pushed { task, url, head } = self;
-        let short = head.get(..7).unwrap_or(head);
+        let short = head.short_sha();
         format!("{}: {url}: CI passed at {short}, past your verdict", task.id)
     }
 }

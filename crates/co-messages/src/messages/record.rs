@@ -53,23 +53,11 @@ macro_rules! numbered {
             }
         }
 
-        impl TryFrom<String> for $name {
-            type Error = IdError;
-
-            fn try_from(text: String) -> Result<Self, Self::Error> {
-                text.parse()
-            }
-        }
+        co_core::as_text!($name);
 
         impl fmt::Display for $name {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 write!(f, concat!($kind, "-{:04}"), self.0)
-            }
-        }
-
-        impl From<$name> for String {
-            fn from(id: $name) -> Self {
-                id.to_string()
             }
         }
     };
@@ -295,19 +283,7 @@ impl fmt::Display for Until {
     }
 }
 
-impl TryFrom<String> for Until {
-    type Error = UntilError;
-
-    fn try_from(text: String) -> Result<Self, Self::Error> {
-        text.parse()
-    }
-}
-
-impl From<Until> for String {
-    fn from(until: Until) -> Self {
-        until.to_string()
-    }
-}
+co_core::as_text!(Until);
 
 /// A member's park of an ask in its queue: out of the queue until an event, for a reason it gives.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -402,11 +378,12 @@ pub struct Merged {
     pub commit: String,
 }
 
-/// A manager's switch of the ask gate: from a `gated` line on, each ask sent since it keeps its member's
-/// turn from ending until answered, handed on or parked; an `ungated` line ends that.
+/// Who switched something, and when. From a `gated` line on, each ask sent since it keeps its member's turn from ending
+/// until answered, handed on or parked; an `ungated` line ends that. From a `self_merge_on` line on, complete merge lines
+/// merge by themselves; a `self_merge_off` line ends that.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Switch {
-    /// The manager's session.
+    /// The member's session.
     pub by: String,
     /// When.
     pub at: At,
@@ -734,6 +711,12 @@ pub enum Record {
     Gated(Switch),
     /// The ask gate turned off.
     Ungated(Switch),
+    /// Complete merge lines merge by themselves from here.
+    #[serde(rename = "self_merge_on")]
+    SelfMergeOn(Switch),
+    /// None does from here.
+    #[serde(rename = "self_merge_off")]
+    SelfMergeOff(Switch),
     /// A pull request held back from its merge.
     #[serde(rename = "pr_held")]
     PrHeld(PrHold),

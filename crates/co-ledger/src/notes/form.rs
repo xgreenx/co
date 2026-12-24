@@ -415,14 +415,7 @@ impl fmt::Display for Text {
     }
 }
 
-impl fmt::Display for How {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            How::Extends => "extends",
-            How::Replaces => "replaces",
-        })
-    }
-}
+co_core::named!(How);
 
 impl fmt::Display for Known {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -448,19 +441,7 @@ impl FromStr for Known {
     }
 }
 
-impl TryFrom<String> for Known {
-    type Error = KnownError;
-
-    fn try_from(text: String) -> Result<Self, Self::Error> {
-        text.parse()
-    }
-}
-
-impl From<Known> for String {
-    fn from(known: Known) -> String {
-        known.to_string()
-    }
-}
+co_core::as_text!(Known);
 
 /// Refuses `texts` when one holds a credential `approvals` names.
 pub(crate) fn refuse_secret<'a>(

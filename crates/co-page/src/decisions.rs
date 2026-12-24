@@ -5,9 +5,9 @@ use std::iter;
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{Build, DecisionId, Line, Projects, PullRequestRef, Refusal, Repo, Screens, TaskId};
-use co_ledger::Day;
+use co_core::{Build, DecisionId, Line, PullRequestRef, Refusal, Repo, Screens, TaskId};
 use co_ledger::decisions::{Decision, Ends, Ledger, Level, Reach};
+use co_ledger::{Day, Projects};
 use co_messages::members::KeptStaff;
 use co_store::index::Index;
 use co_store::store::Store;
@@ -91,7 +91,7 @@ impl Serves for EveryDecision {
     fn serve(&self, ask: Ask) -> Result<Decisions, Refusal> {
         let reader = Reader::of(&self.staff, &*self.screens)?;
         let ledger = Ledger::of(&*self.store)?;
-        let projects = self.build.projects()?;
+        let projects = Projects::of(&self.build)?;
         self.staff.read(|index, _| {
             let places = Places::of(index, projects);
             let asked: Vec<(&Decision, Option<&Decision>)> = ledger

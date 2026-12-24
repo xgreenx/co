@@ -16,6 +16,7 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
+use toml::de::Error as TomlError;
 
 use crate::duty::{Duty, Tell};
 
@@ -45,7 +46,7 @@ pub enum PaceError {
         /// The file.
         path: PathBuf,
         /// Why.
-        source: toml::de::Error,
+        source: TomlError,
     },
     /// The file lists no accounts.
     #[error("{path}: {source}")]

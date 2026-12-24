@@ -9,14 +9,16 @@ use std::time::SystemTime;
 
 use co_core::company::OWNER;
 use co_core::{
-    At, Build, ConfigError, DEVELOPER, MANAGER, REVIEWER, Refusal, StaffLimits, StoreJson, TEAM_LEAD, WordId,
+    At, Build, ConfigError, DEVELOPER, MANAGER, Minute, REVIEWER, Refusal, StaffLimits, StoreJson, TEAM_LEAD, WordId,
     json_lines,
 };
 use co_session::prompt::Prompted;
 use jiff::Timestamp;
+use serde::de::Error as SerdeError;
 use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
+use crate::raised::TaskQuestions;
 use crate::store::{Store, StoreError};
 use crate::task::{Staffing, Task};
 use proof::{Proven, Unlifted};
@@ -152,7 +154,7 @@ impl Stops {
         match (line.members, line.said) {
             (None, _) => Ok(None),
             (Some(members), Some(said)) => Ok(Some(Stops { said, members })),
-            (Some(_), None) => Err(serde::de::Error::missing_field("said")),
+            (Some(_), None) => Err(SerdeError::missing_field("said")),
         }
     }
 
@@ -235,11 +237,7 @@ impl From<Hold> for Change {
 impl fmt::Display for Hold {
     /// What everybody reads first while it stands.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "held by {OWNER} since {} UTC: wait",
-            Timestamp::from(self.at).strftime("%Y-%m-%d %H:%M")
-        )
+        write!(f, "held by {OWNER} since {} UTC: wait", Minute::from(self.at))
     }
 }
 
@@ -574,8 +572,13 @@ impl Roster {
     /// The task's members who owe no answer on what they learned: everybody but its manager when it is quiet; else
     /// its standing team leads, assigned to run the rounds and merge, a member on a company brief (the red team, which
     /// gets its messages alone), and whoever was fired since. `build` says which roles are briefed.
-    pub fn owe_none<'t>(&self, task: &'t Task, build: &Build) -> Result<BTreeSet<&'t str>, ConfigError> {
-        if task.quiet() {
+    pub fn owe_none<'t>(
+        &self,
+        task: &'t Task,
+        questions: &TaskQuestions,
+        build: &Build,
+    ) -> Result<BTreeSet<&'t str>, ConfigError> {
+        if questions.quiet(task) {
             let members = task.members.iter().filter(|(_, role)| *role != MANAGER);
             return Ok(members.map(|(member, _)| member.as_str()).collect());
         }

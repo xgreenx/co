@@ -21,7 +21,10 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use co_core::company::OWNER;
-use co_core::{Acts, Build, Clock, Command, CommandRunner, ConfigError, Env, RunError, System, SystemClock};
+use co_core::{
+    Account, Acts, ActsError, Build, Clock, Command, CommandRunner, ConfigError, Env, Repo, RunError, System,
+    SystemClock,
+};
 use indexmap::IndexMap;
 use jiff::{SignedDuration, Timestamp};
 use nix::errno::Errno;
@@ -31,6 +34,7 @@ use regex::Regex;
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+use toml::de::Error as TomlError;
 
 use crate::path::PosixPath;
 use crate::python::Pattern;
@@ -63,7 +67,7 @@ pub enum AppError {
     Config(#[from] ConfigError),
     /// `app.toml` does not parse.
     #[error("app.toml does not parse: {0}")]
-    Toml(#[from] toml::de::Error),
+    Toml(#[from] TomlError),
     /// `app.toml`'s key starts with a `~` that names no home.
     #[error("app.toml's key {key} names no home: {source}")]
     Home {
@@ -188,6 +192,9 @@ pub enum AppError {
         /// Why it does not.
         source: serde_json::Error,
     },
+    /// The table of who does each act doesn't read, so nobody can tell whose login git gets.
+    #[error("whose login git gets is unknown: {0}. `co update` puts the company's committed table in its place")]
+    Acts(String),
     /// git's request could not be read, or the answer written.
     #[error(transparent)]
     Io(#[from] io::Error),
@@ -719,14 +726,21 @@ pub trait Mint {
         }
     }
 
-    /// git's credential helper `get`: the bot's token for the one repository git asks about.
+    /// git's credential helper `get`: the App's token for the one repository git asks about, where `acts` has the App
+    /// push there. git does not tell a push from a fetch, so one login does both.
     ///
-    /// It needs `credential.useHttpPath`, so git names the repository; any other host or protocol gets nothing, and
-    /// git moves on without the owner's credentials, which the session's config has dropped.
-    fn credential(&self, request: &str) -> Result<String, AppError> {
-        Ok(match Fields::of(request).github_repo()? {
-            None => String::new(),
-            Some(repo) => format!("username=x-access-token\npassword={}\n", self.token(&repo)?),
+    /// It needs `credential.useHttpPath`, so git names the repository. Any other host or protocol gets nothing, nor
+    /// does a repository the owner pushes to: git then asks the next helper it is set up with, and in a session, whose
+    /// settings drop the owner's, there is none.
+    fn credential(&self, acts: &Result<Acts, ActsError>, request: &str) -> Result<String, AppError> {
+        let Some(name) = Fields::of(request).github_repo()? else {
+            return Ok(String::new());
+        };
+        let repo: Repo = name.parse().map_err(|_| AppError::NoPath)?;
+        let acts = acts.as_ref().map_err(|why| AppError::Acts(why.to_string()))?;
+        Ok(match acts.push(&repo) {
+            Account::Owner => String::new(),
+            Account::App => format!("username=x-access-token\npassword={}\n", self.token(&name)?),
         })
     }
 }
@@ -961,11 +975,11 @@ pub enum GhApp {
 }
 
 impl GhApp {
-    /// Answers the call on `out`, reading git's request from `input`.
-    pub fn answer(
+    /// Answers the call on `out`, reading git's request from `input`; `acts` says who pushes.
+    pub fn answer<H: Http, C: Clock>(
         &self,
-        app: &impl Mint,
-        cache: &TokenCache,
+        app: &App<H, C>,
+        acts: &Result<Acts, ActsError>,
         input: &mut dyn Read,
         out: &mut dyn Write,
     ) -> Result<(), AppError> {
@@ -975,8 +989,8 @@ impl GhApp {
                 let mut request = String::new();
                 input.read_to_string(&mut request)?;
                 match operation {
-                    Operation::Get => Ok(out.write_all(app.credential(&request)?.as_bytes())?),
-                    Operation::Erase => cache.erase(&request),
+                    Operation::Get => Ok(out.write_all(app.credential(acts, &request)?.as_bytes())?),
+                    Operation::Erase => app.cache.erase(&request),
                     // store: the token git used was kept when it was minted.
                     Operation::Store | Operation::Other(_) => Ok(()),
                 }

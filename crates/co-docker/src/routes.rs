@@ -3,12 +3,13 @@
 use std::path::PathBuf;
 
 use co_core::daemon::Route;
-use co_core::{DockerRules, Mount, OneLine as _, Refusal, TaskId};
+use co_core::{OneLine as _, Refusal, TaskId};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::holds::{Hold, HoldError};
 use crate::machine::Machine;
+use crate::rules::{DockerRules, Mount};
 
 /// The most characters a reason has.
 const LONGEST: usize = 200;

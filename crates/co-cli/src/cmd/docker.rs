@@ -6,9 +6,10 @@ use std::time::Duration;
 
 use clap::{Args, Subcommand};
 use co_core::daemon::{Daemon, ask};
-use co_core::{Mount, Refusal, TaskId};
+use co_core::{Refusal, TaskId};
 use co_docker::{
-    AskExtend, AskHold, Because, DoneRoute, ExtendRoute, Given, Held, HoldRoute, Holder, LookRoute, Power, Stands,
+    AskExtend, AskHold, Because, DockerRules, DoneRoute, ExtendRoute, Given, Held, HoldRoute, Holder, LookRoute, Mount,
+    Power, Stands,
 };
 use co_messages::queue::QueueCheck;
 use jiff::{SignedDuration, Timestamp};
@@ -207,7 +208,7 @@ impl Command for DockerArgs {
     }
 
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
-        if ctx.company.build().docker()?.is_none() {
+        if DockerRules::of(ctx.company.build())?.is_none() {
             return Err(Refusal::new(
                 "no `docker.toml` describes a machine, so co neither starts nor stops one",
             ));

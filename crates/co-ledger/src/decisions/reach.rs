@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::str::FromStr;
 use std::sync::Arc;
 
-use co_core::{DecisionId, Plan, ProjectName, Projects, Refusal, Repo, Row, TaskId};
+use co_core::{DecisionId, OneLine as _, Plan, Refusal, Repo, Row, TaskId};
 use co_store::task::{LoadError, TaskFile, Tasks};
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
@@ -16,7 +16,7 @@ use thiserror::Error;
 
 use super::CheckError;
 use crate::day::Day;
-use crate::text::Words;
+use crate::projects::{ProjectName, Projects};
 
 /// For whom a decision holds, and what ends it: only the pairs that fit each other.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -246,19 +246,7 @@ impl FromStr for RowName {
     }
 }
 
-impl TryFrom<String> for RowName {
-    type Error = RowNameError;
-
-    fn try_from(text: String) -> Result<Self, Self::Error> {
-        text.parse()
-    }
-}
-
-impl From<RowName> for String {
-    fn from(name: RowName) -> String {
-        name.0
-    }
-}
+co_core::as_text!(RowName);
 
 impl FromStr for Level {
     type Err = LevelError;

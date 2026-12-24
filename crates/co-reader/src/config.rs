@@ -24,10 +24,7 @@ pub struct ReaderToml {
 impl ReaderToml {
     /// The file in `build`.
     pub fn of(build: &Build) -> Result<ReaderToml, ConfigError> {
-        toml::from_str(&build.text(FILE)?).map_err(|source| ConfigError::Toml {
-            name: FILE.to_owned(),
-            source: Box::new(source),
-        })
+        build.read(FILE)
     }
 
     /// Each repository's clone, by `<owner>/<name>`.

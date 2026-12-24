@@ -1,20 +1,20 @@
 //! approvals.toml: the roles, and who may ready, merge, release or push.
 
 use std::collections::BTreeMap;
-use std::fmt;
 use std::path::PathBuf;
 use std::str::FromStr;
 
 use regex::{Captures, Regex};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::line::readings;
+use crate::named;
 
 use super::merge::{MergeRow, MergeTable};
 use super::{ConfigError, Group, expanded};
 
 /// A gate of approvals.toml.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum GateName {
     /// Marking a PR ready.
@@ -29,35 +29,19 @@ pub enum GateName {
 
 impl GateName {
     const ALL: [GateName; 4] = [GateName::Ready, GateName::Merge, GateName::Release, GateName::Push];
-
-    fn word(self) -> &'static str {
-        match self {
-            GateName::Ready => "ready",
-            GateName::Merge => "merge",
-            GateName::Release => "release",
-            GateName::Push => "push",
-        }
-    }
 }
 
-impl fmt::Display for GateName {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.word())
-    }
-}
+crate::named!(GateName);
 
 impl FromStr for GateName {
     type Err = ConfigError;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        GateName::ALL
-            .into_iter()
-            .find(|g| g.word() == text)
-            .ok_or_else(|| ConfigError::Unknown {
-                what: "gate",
-                named: vec![text.to_owned()],
-                known: GateName::ALL.iter().map(|g| g.word().to_owned()).collect(),
-            })
+        named(text).ok_or_else(|| ConfigError::Unknown {
+            what: "gate",
+            named: vec![text.to_owned()],
+            known: GateName::ALL.iter().map(|g| g.to_string()).collect(),
+        })
     }
 }
 

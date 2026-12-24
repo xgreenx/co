@@ -1466,7 +1466,7 @@ fn a_joint_request_merges_by_a_merge_commit_or_not_at_all() -> Outcome {
 
 /// PR 9 as a joint request, which links itself and `parts`. Each is open, and its one commit [`OLD`] is in the head's
 /// history.
-fn joining(parts: &[&str]) -> Outcome<FakeGitHub> {
+pub(crate) fn joining(parts: &[&str]) -> Outcome<FakeGitHub> {
     let mut github = github();
     let text = IssueText {
         opened: AT.parse()?,

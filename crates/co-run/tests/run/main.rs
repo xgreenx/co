@@ -2,6 +2,8 @@
 //! tests, and a run taken out. Each command says over a named pipe that it started and goes on when a second one says
 //! so, so no test waits for a time.
 
+mod lanes;
+
 use std::fs::{self, File};
 use std::io::{self, BufRead as _, BufReader, Write as _};
 use std::num::NonZeroUsize;
@@ -9,10 +11,11 @@ use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
+use std::time::Duration;
 
-use co_core::{At, Clock as _, Lane, Refusal, SystemClock};
+use co_core::{At, Clock as _, Refusal, SystemClock};
 use co_fixtures::Program as _;
-use co_run::{End, Entry, Files, Out, Runs, State, Stop, Turn, What};
+use co_run::{End, Entry, Files, GRACE, Lane, Out, Runs, State, Stop, Turn, What};
 use jiff::{SignedDuration, Timestamp};
 use nix::sys::signal::{Signal, kill};
 use nix::sys::stat::Mode;
@@ -556,7 +559,7 @@ fn a_run_taken_out_ends_with_all_it_started() {
         why: "answered".to_owned(),
         at: At::from(SystemClock.now()),
     };
-    machine.runs.take_out(run, &out).expect("it goes");
+    machine.runs.take_out(run, &out, GRACE).expect("it goes");
     let gone = State::Out {
         out: out.clone(),
         building: false,
@@ -567,7 +570,7 @@ fn a_run_taken_out_ends_with_all_it_started() {
     machine.go("next");
     machine.ended(next);
     assert_eq!(machine.journal(), ["run starts", "next starts", "next ends"]);
-    assert!(machine.runs.take_out(run, &out).is_err(), "it is over");
+    assert!(machine.runs.take_out(run, &out, GRACE).is_err(), "it is over");
 }
 
 #[test]
@@ -647,7 +650,7 @@ fn a_hold_keeps_every_run_waiting_until_it_is_out() {
         at: At::from(SystemClock.now()),
     };
     assert_eq!(machine.state(held), State::Waiting);
-    machine.runs.take_out(hold, &out).expect("it goes");
+    machine.runs.take_out(hold, &out, GRACE).expect("it goes");
     machine.started("held");
     machine.go("held");
     machine.ended(held);
@@ -689,7 +692,10 @@ fn no_signal_goes_to_a_group_whose_number_another_process_has_by_now() {
         why: "answered".to_owned(),
         at: At::from(SystemClock.now()),
     };
-    assert!(!machine.runs.take_out(killed, &out).expect("an answer"), "it goes on");
+    assert!(
+        !machine.runs.take_out(killed, &out, GRACE).expect("an answer"),
+        "it goes on"
+    );
     drop(bystander.stdin.take());
     assert!(bystander.wait().expect("it ends").success(), "a signal ended it");
     machine.go("killed");
@@ -716,7 +722,13 @@ fn a_run_taken_out_is_listed_and_can_be_taken_out_again_while_it_blocks() {
         at: At::from(SystemClock.now()),
     };
     for _ in 0..2 {
-        assert!(!machine.runs.take_out(left, &out).expect("an answer"), "it goes on");
+        assert!(
+            !machine
+                .runs
+                .take_out(left, &out, Duration::from_millis(200))
+                .expect("an answer"),
+            "it goes on"
+        );
         assert!(machine.state(left).open(), "it takes a place");
     }
     let next = machine.add(machine.talking("next"));

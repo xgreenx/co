@@ -5,8 +5,8 @@ use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use co_core::{Command, CommandRunner, DockerRules, Done, Home, MountPath, RunError};
-use co_docker::{Docker, Given, Machine, MachineError, Power, Stands};
+use co_core::{Command, CommandRunner, Done, Home, RunError};
+use co_docker::{Docker, DockerRules, Given, Machine, MachineError, MountPath, Power, Stands};
 use tempfile::TempDir;
 
 /// A computer that writes down each call and answers all with one text.

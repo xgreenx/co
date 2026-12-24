@@ -10,7 +10,7 @@ use std::io::{self, Write as _};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
-use co_core::{Build, Home, HookRoom, MANAGER, Refusal};
+use co_core::{Build, Headed as _, Home, HookRoom, MANAGER, Refusal};
 use co_sys::OwnFolder as _;
 use co_watch::power::PowerTold;
 use serde::Deserialize;
@@ -39,6 +39,8 @@ struct Recorded {
 const ASKED: &str = "asked.note";
 /// The mark of a conversation told that the Mac runs on its battery, until it is told that power is back.
 const BATTERY: &str = "battery.told";
+/// The folder in the home where the lines added to each conversation are marked: a folder per conversation.
+const TOLD: &str = ".cache/co/lines";
 
 /// What each conversation was told: a folder per conversation, an empty file per rule.
 pub struct Lines {
@@ -84,7 +86,7 @@ impl Lines {
     /// The marks under `home`.
     pub fn of(home: &Home) -> Lines {
         Lines {
-            told: home.lines_told(),
+            told: home.path().join(TOLD),
             home: home.path().to_owned(),
             room: HookRoom::hook(),
         }
@@ -245,7 +247,7 @@ impl Lines {
             return line.to_owned();
         };
         let whole = match fs::read_to_string(&file) {
-            Ok(text) => format!("{line}\n\n{}", Skill(text).body()),
+            Ok(text) => format!("{line}\n\n{}", text.past_head()),
             Err(error) => {
                 tracing::warn!(file = %file.display(), %error, "co hook: a rule's file did not read");
                 return format!("{line} The file {} did not read.", file.display());
@@ -342,19 +344,5 @@ impl Lines {
     /// The folder of `conversation`.
     fn folder(&self, conversation: &Conversation) -> PathBuf {
         self.told.join(conversation.as_str())
-    }
-}
-
-/// A skill file's text.
-struct Skill(String);
-
-impl Skill {
-    /// The text past its frontmatter, the `---` block that names and describes the skill for a listing.
-    fn body(&self) -> &str {
-        self.0
-            .strip_prefix("---\n")
-            .and_then(|rest| rest.split_once("\n---\n"))
-            .map_or(self.0.as_str(), |(_, body)| body)
-            .trim_start()
     }
 }

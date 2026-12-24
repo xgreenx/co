@@ -2,12 +2,20 @@
 
 #![deny(dead_code)]
 #![deny(missing_docs)]
+#![deny(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::print_stderr,
+    clippy::print_stdout,
+    clippy::unwrap_used
+)]
 
 mod containers;
 mod disk;
 mod holds;
 mod machine;
 mod routes;
+mod rules;
 
 pub use containers::{Container, Docker, DockerError};
 pub use disk::{GaveBack, TRIMMER, TrimError, UNHURRIED};
@@ -17,3 +25,4 @@ pub use routes::{
     AskExtend, AskHold, Because, DoneRoute, ExtendRoute, Given, Held, HoldRoute, LookRoute, NoReason, NotHeld,
     OwnersMachine, Power, Stands, Wish,
 };
+pub use rules::{DockerRules, Mount, MountError, MountPath};

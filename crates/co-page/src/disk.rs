@@ -9,7 +9,7 @@ use std::thread;
 
 use co_core::daemon::{Route, Serves};
 use co_core::{At, Build, Clock, CommandRunner, Home, Line, PageScreen, Refusal, Screens};
-use co_disk::{Disk, Kind, KindName, Look, Ran, Run, RunLog, Stay, Thing, Users, UsersError};
+use co_disk::{Disk, DiskRules, Kind, KindName, Look, Ran, Run, RunLog, Stay, Thing, Users, UsersError};
 use co_docker::{GaveBack, Machine, OwnersMachine};
 use co_messages::button::Mark;
 use co_messages::messages::room::{Part, Room};
@@ -371,7 +371,7 @@ impl DiskLooker {
     }
 
     fn free(&self, chosen: &[Kind], pressed: At) -> Result<(), Refusal> {
-        let rules = self.build.disk_on_main(&*self.runner)?;
+        let rules = DiskRules::on_main(&self.build, &*self.runner)?;
         let run = Run {
             disk: &Disk {
                 rules: &rules,
@@ -401,7 +401,7 @@ impl DiskLooker {
     }
 
     fn look(&self) -> Result<Found, Refusal> {
-        let rules = self.build.disk_on_main(&*self.runner)?;
+        let rules = DiskRules::on_main(&self.build, &*self.runner)?;
         let disk = Disk {
             rules: &rules,
             home: &self.home,

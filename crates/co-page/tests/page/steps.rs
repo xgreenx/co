@@ -7,6 +7,7 @@ use co_core::daemon::Serves as _;
 use co_core::{Blocker, Body, Refusal, Resolved, RouteName, Routed};
 use co_messages::members::KeptStaff;
 use co_page::steps::{Ask, Span, TaskSteps, Walk, Walked};
+use co_store::raised::{Raised, RaisedId, Stands};
 use co_store::store::Store;
 use co_store::task::Step;
 
@@ -24,6 +25,7 @@ impl Page {
         // A kept index reads only what the store's journal names, which these lines are not in.
         let store = Arc::new(Store::folder(self.home.path().join("tasks")));
         let route = TaskSteps {
+            questions: self.questions.clone(),
             staff: Arc::new(KeptStaff::of(store)),
             screens: self.days.screens.clone(),
         };
@@ -102,7 +104,7 @@ fn each_step_stands_with_its_time() {
     assert_eq!(serde_json::from_str::<Walk>(&wire).expect("it reads"), walks[4]);
 }
 
-/// Breaks, each in turn: count a blocker for a member; count two that overlap twice; or leave a wait whole in each step
+/// Breaks, each in turn: count a blocker for a member; count a question that blocks nothing; count two that overlap twice; or leave a wait whole in each step
 /// it reaches into.
 #[test]
 fn a_blocker_for_the_owner_is_a_wait_of_the_steps_it_stood_in() {
@@ -113,6 +115,16 @@ fn a_blocker_for_the_owner_is_a_wait_of_the_steps_it_stood_in() {
     page.blocks("B3", "manager", 26, Some(40));
     page.log(TASK, 20, LEAD, step("execution", ""));
     page.blocks("B4", OWNER_WORD, 50, None);
+    for (id, blocks, from, until) in [("Q-0001", true, 28, 30), ("Q-0002", false, 32, 34)] {
+        let asked = Raised {
+            id: RaisedId::Question(id.parse().expect("an id")),
+            to: OWNER_WORD.to_owned(),
+            since: at(from),
+            blocks,
+            stands: Stands::Ended(at(until)),
+        };
+        page.questions.add(TASK, asked);
+    }
     let walks = page.walks(TASK).expect("the steps");
     let waits: Vec<_> = walks.iter().map(|walk| walk.logged_waits.clone()).collect();
     assert_eq!(
@@ -120,7 +132,7 @@ fn a_blocker_for_the_owner_is_a_wait_of_the_steps_it_stood_in() {
         [
             vec![],
             vec![span(12, Some(20))],
-            vec![span(20, Some(25)), span(50, None)],
+            vec![span(20, Some(25)), span(28, Some(30)), span(50, None)],
         ]
     );
 }
