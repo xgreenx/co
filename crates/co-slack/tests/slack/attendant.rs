@@ -204,10 +204,10 @@ fn a_message_forgotten_while_its_answer_is_written_gets_none() {
 /// Break: count the messages, not those a model read; or tell of the limit each time.
 #[test]
 fn past_a_limit_one_line_an_hour_says_so_and_a_named_task_still_arrives() {
-    let threads = [1, 2].map(|seconds| {
-        let thread = format!(
-            "conversations.replies?channel=C0SHOP&ts=176000000{seconds}%2E000100&limit=200&include_all_metadata=true"
-        );
+    let threads = [1, 2, 6, 3_700].map(|seconds| {
+        let time = 1_760_000_000 + seconds;
+        let thread =
+            format!("conversations.replies?channel=C0SHOP&ts={time}%2E000100&limit=200&include_all_metadata=true");
         (&*thread.leak(), &[ASKED][..])
     });
     let (slack, office) = (slack(&threads), Office::that_reads(Ask::Question));

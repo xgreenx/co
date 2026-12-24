@@ -71,7 +71,8 @@ fn a_new_connection_takes_the_place_of_the_old_one() {
     assert_eq!(post(&slack).thread_ts.as_deref(), Some("1760000000.000100"));
     let refresh = r#"{"type":"disconnect","reason":"refresh_requested"}"#;
     first.send(Message::text(refresh)).expect("sent");
-    slack.socket().send(mention(1)).expect("sent");
+    let mut socket = slack.socket();
+    socket.send(mention(1)).expect("sent");
     assert_eq!(post(&slack).thread_ts.as_deref(), Some("1760000001.000100"));
 }
 
@@ -175,7 +176,8 @@ fn what_is_pushed_is_heard_while_the_rest_waits() {
     let desk = desk(&slack, Office::that_reads(Ask::Task));
     hear(&desk, &first, true);
     start(&slack, &desk);
-    slack.socket().send(mention(1)).expect("sent");
+    let mut socket = slack.socket();
+    socket.send(mention(1)).expect("sent");
     assert_eq!(post(&slack).thread_ts.as_deref(), Some("1760000001.000100"));
     let waits = fs::read_to_string(slack.folder().join(MISSED)).expect("a file");
     assert_eq!(waits.matches(&format!(r#""last":"{first}""#)).count(), 2, "{waits}");
@@ -219,7 +221,8 @@ fn what_was_unfinished_is_settled_and_a_gone_channel_holds_nothing_up() {
     let end = desk.book().steps(&gone.message()).last().map(|end| end.step.clone());
     assert_eq!(end, Some(ChatStep::Done { answer: None }));
     // The catching up went on past the channel that is gone.
-    slack.socket().send(mention(2)).expect("sent");
+    let mut socket = slack.socket();
+    socket.send(mention(2)).expect("sent");
     assert_eq!(post(&slack).thread_ts.as_deref(), Some("1760000002.000100"));
 }
 

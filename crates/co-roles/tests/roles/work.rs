@@ -722,3 +722,17 @@ fn no_parent_folder_names_another_repository() -> Outcome {
     b.refused(&["repo: git rev-parse: "])?;
     Ok(())
 }
+
+/// The branch's file in the repository outside is damaged, and its last commit holds no file, so `git status` is clean.
+/// Break: take a HEAD that git cannot read for a branch without a commit.
+#[test]
+fn a_worktree_whose_head_git_cannot_read_is_refused() -> Outcome {
+    let b = Bench::new()?;
+    let tree = b.mine().join("wt");
+    b.repo().git(&["worktree", "add", "-q", "-b", "mine", &tree.arg()])?;
+    tree.git(&["rm", "-q", "-r", "."])?;
+    tree.git(&["commit", "-q", "-m", "no file left"])?;
+    fs::write(b.repo().join(".git/refs/heads/mine"), "damaged\n")?;
+    b.refused(&["wt: git branch: fatal: "])?;
+    Ok(())
+}

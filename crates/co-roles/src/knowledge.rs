@@ -157,7 +157,7 @@ impl Knowledge {
         let source = Checkout::on_disk(root);
         let Playbooks { books, mut findings } = Playbooks::read(&source)?;
         // A link's text can change in a commit that touches no file here.
-        findings.extend(source.entries().into_iter().filter(|e| e.link).map(|e| {
+        findings.extend(source.entries()?.into_iter().filter(|e| e.link).map(|e| {
             let rel = e
                 .path
                 .strip_prefix(root)
@@ -517,21 +517,17 @@ impl Knowledge {
     pub fn added(&self, base: &str) -> Result<BTreeSet<String>, KnowledgeError> {
         let repo = Checkout::on_disk(&self.root);
         let since = repo.merge_base(base)?;
-        let listed = repo
-            .git(&[
-                "diff",
-                "-z",
-                "--name-only",
-                "--diff-filter=A",
-                "--relative",
-                &since,
-                "--",
-                ".",
-            ])
-            .unwrap_or_default();
-        let untracked = repo
-            .git(&["ls-files", "-z", "--others", "--exclude-standard"])
-            .unwrap_or_default();
+        let listed = repo.answer(&[
+            "diff",
+            "-z",
+            "--name-only",
+            "--diff-filter=A",
+            "--relative",
+            &since,
+            "--",
+            ".",
+        ])?;
+        let untracked = repo.answer(&["ls-files", "-z", "--others", "--exclude-standard"])?;
         Ok(listed
             .split('\0')
             .chain(untracked.split('\0'))
@@ -545,9 +541,7 @@ impl Knowledge {
     pub fn edits(&self, base: &str) -> Result<Vec<Finding>, KnowledgeError> {
         let repo = Checkout::on_disk(&self.root);
         let since = repo.merge_base(base)?;
-        let changed = repo
-            .git(&["diff", "-z", "--name-status", "--no-renames", &since, "--", "."])
-            .unwrap_or_default();
+        let changed = repo.answer(&["diff", "-z", "--name-status", "--no-renames", &since, "--", "."])?;
         let fields: Vec<&str> = changed.split('\0').collect();
         Ok(fields
             .as_chunks::<2>()
