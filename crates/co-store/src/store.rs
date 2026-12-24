@@ -3,10 +3,10 @@
 //! publishes the commits.
 
 mod files;
-mod fold;
 mod git;
 mod journal;
 mod live;
+mod logs;
 mod query;
 mod settle;
 mod snapshot;
@@ -34,7 +34,6 @@ use thiserror::Error;
 use crate::publish::Spawn;
 use crate::task::{Task, TaskFile};
 
-pub use fold::Fold;
 pub use journal::{JOURNAL, JOURNAL_LIMIT, JournalPlace, Journaled};
 pub use live::LiveStore;
 pub use snapshot::Snapshot;
@@ -43,8 +42,8 @@ pub use write::Write;
 
 use files::Blob;
 pub(crate) use files::OnDisk;
-use fold::Number;
 use git::Git;
+use logs::Number;
 
 /// The folder of the message log, outside every task.
 pub const MESSAGES: &str = "messages";

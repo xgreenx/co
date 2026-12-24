@@ -930,7 +930,6 @@ impl Written {
             if sent.sender == member || sent.to.iter().any(|to| to == member) {
                 found.push(sent);
             }
-            true
         })?;
         Ok(found)
     }
@@ -943,33 +942,28 @@ impl Written {
             if sent.sender == WATCHER && sent.at >= since {
                 told.entry(sent.text).or_default().extend(sent.to);
             }
-            true
         })?;
         Ok(told)
     }
 
-    /// Runs `each` on every message of the history, then of the daemon's own file up to `end`, until it returns false.
+    /// Runs `each` on every message of the history, then of the daemon's own file up to `end`.
     /// Both files are checked as a start checks them before any message is read: the own file's chain line by line,
     /// and the history against the hash its genesis line names, so a line rewritten in place refuses the read. Each
     /// file is read a line at a time, once to check it and once for its messages.
-    fn sent(&self, mut each: impl FnMut(Sent) -> bool) -> Result<(), MailroomError> {
+    fn sent(&self, mut each: impl FnMut(Sent)) -> Result<(), MailroomError> {
         self.check()?;
         for (file, end) in [(&self.history, None), (&self.own, Some(self.end))] {
             let mut number = 0;
-            let mut more = true;
             file.scan(end, |line| {
                 number += 1;
                 let line = line.strip_suffix(b"\n").unwrap_or(line);
                 if !line.trim_ascii().is_empty()
                     && let Record::Sent(sent) = file.logged(line, number)?
                 {
-                    more = each(sent);
+                    each(sent);
                 }
-                Ok(more)
+                Ok(true)
             })?;
-            if !more {
-                return Ok(());
-            }
         }
         Ok(())
     }
