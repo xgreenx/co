@@ -67,9 +67,9 @@ impl fmt::Display for Proof {
     }
 }
 
-/// `text` with each wide, small or ornate form of a character as the plain one. The full stop of Chinese and Japanese is
-/// a host's dot between two Latin letters or digits, and else ends a sentence. Where a Latin letter or digit meets a
-/// [`JOINED`] one, a name begins or ends: a space parts them.
+/// `text` with each wide, small or ornate form of a character as the plain one. The full stop of Chinese and Japanese
+/// ends a sentence beside a [`JOINED`] letter, before a space and at the end, and else is a host's dot. Where a Latin
+/// letter or digit meets a [`JOINED`] one, a name begins or ends: a space parts them.
 fn folded(text: &str) -> String {
     let latin = |c: char| c.is_ascii_alphanumeric();
     let joined = |c: char| !c.is_ascii() && JOINED.is_match(c.encode_utf8(&mut [0; 4]));
@@ -80,7 +80,8 @@ fn folded(text: &str) -> String {
         if latin(before) && joined(c) || joined(before) && latin(c) {
             plain.push(' ');
         }
-        let dot = c == '\u{3002}' && latin(before) && rest.peek().is_some_and(|&after| latin(after));
+        let ends = |after: char| joined(after) || after.is_whitespace();
+        let dot = c == '\u{3002}' && !joined(before) && rest.peek().is_some_and(|&after| !ends(after));
         plain.push(if dot { '.' } else { c });
         before = c;
     }
