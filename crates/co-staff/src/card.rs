@@ -4,9 +4,9 @@
 use std::fmt;
 
 use co_core::company::OWNER;
-use co_core::{Build, ConfigError};
+use co_core::{Build, CompanyRoles, ConfigError};
 use co_roles::roles::{Part, Templates};
-use co_store::roster::{CLAUDE, Member, Roster};
+use co_store::roster::{CLAUDE, Member};
 
 /// The words a free row's offer opens with when it cites a decision the owner took within [`ASKED_HOURS`].
 pub const RECENT_ASK: RecentAsk = RecentAsk;
@@ -40,7 +40,7 @@ pub struct Card<'m> {
 impl<'m> Card<'m> {
     /// The card of `member`, its role read in the build's `roles.toml` and `reviews.toml`.
     pub fn of(member: &'m Member, build: &Build) -> Result<Card<'m>, ConfigError> {
-        let position = Roster::position_of(&member.role);
+        let position = CompanyRoles::position_of(&member.role);
         Ok(Card {
             member,
             briefed: build.briefed(&member.role)?,

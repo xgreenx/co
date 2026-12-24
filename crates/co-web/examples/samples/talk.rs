@@ -85,7 +85,11 @@ struct Desk {
 
 impl Desk {
     fn of(company: &Company) -> Outcome<Desk> {
-        let Config { approvals, routing, .. } = Config::load(&Build::compiled())?;
+        let Config {
+            approvals,
+            routing,
+            roles,
+        } = Config::load(&Build::compiled())?;
         let clock = Arc::new(Hand::at("2026-05-04T08:00:00Z")?);
         let room = company.room(Vec::new())?;
         let words = Words::open(
@@ -104,6 +108,7 @@ impl Desk {
                 hearing: Arc::new(Unasked),
                 clock: clock.clone(),
                 limits: Arc::clone(&limits),
+                roles: Arc::new(roles),
             },
             store: company.store(),
             routing: routing.clone(),

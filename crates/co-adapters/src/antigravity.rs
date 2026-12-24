@@ -205,7 +205,7 @@ impl ReadUsage for AgyUsage {
         let answer = String::from_utf8_lossy(&done.stdout).trim().to_owned();
         let limits = AgyUsage::limits(&answer).map_err(|error| AdapterError::Usage {
             vendor: Vendor::Antigravity,
-            why: format!("`agy usage --json` printed no usage it reads: {error}"),
+            why: error.into(),
         })?;
         Ok(UsageRead { limits, answer })
     }

@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use co_core::company::OWNER_WORD;
 use co_core::{
-    Approvals, At, Clock, CompanySession, MANAGER, PERFORMANCE_ENGINEER, PassedOver, PullRequestRef, REVIEWER, Refusal,
-    RunRef, Sha, StaffLimits, WordId, Work,
+    Approvals, At, Clock, CompanyRoles, CompanySession, MANAGER, PERFORMANCE_ENGINEER, PassedOver, PullRequestRef,
+    REVIEWER, Refusal, RunRef, Sha, StaffLimits, WordId, Work,
 };
 use co_github::Seen;
 
@@ -78,6 +78,8 @@ pub struct Sending {
     pub clock: Arc<dyn Clock + Send + Sync>,
     /// What the members never take: a message to a role passes over one it keeps.
     pub limits: Arc<StaffLimits>,
+    /// The roles the company has: a message to one of co's own that it lacks goes to the manager.
+    pub roles: Arc<CompanyRoles>,
 }
 
 impl Sending {
@@ -147,8 +149,15 @@ impl Sending {
         let (address, to) = match answers {
             Some(session) => (ask.address, vec![session]),
             None => {
-                let to = reach.directory.resolve(&ask.address)?;
-                (reach.directory.address(&ask.address).to_owned(), to)
+                let directory = &reach.directory;
+                let (address, to) = match directory.resolve(&ask.address) {
+                    Ok(to) => (ask.address.as_str(), to),
+                    Err(refused) => match self.roles.holder(&ask.address) {
+                        holder if holder == ask.address => return Err(refused),
+                        holder => (holder, directory.resolve(holder)?),
+                    },
+                };
+                (directory.address(address).to_owned(), to)
             }
         };
         let wake = match ask.kind {

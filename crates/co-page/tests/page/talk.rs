@@ -139,6 +139,7 @@ impl Said {
                 hearing: Arc::new(Unasked),
                 clock: Arc::new(SystemClock),
                 limits: Arc::clone(&limits),
+                roles: Arc::new(Build::compiled().roles().expect("the roles")),
             },
             store: Arc::clone(&store),
             routing: routing.clone(),

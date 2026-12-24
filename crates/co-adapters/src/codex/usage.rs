@@ -2,13 +2,13 @@
 //! request its own status panel answers from. Codex signs the request with the member's sign-in in its home.
 
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use co_core::{LimitWindow, PlanLimit};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::usage::{Asked, ReadUsage, UsageRead};
+use crate::usage::{Asked, NoUsage, ReadUsage, UsageRead};
 use crate::{AdapterError, Vendor};
 
 /// The request's id; the server answers it by the same.
@@ -128,12 +128,12 @@ pub struct ServerUsage {
 
 impl ServerUsage {
     /// The plan's limits in `answer`, the server's line answering the read; the shorter window first.
-    pub fn limits(answer: &str) -> Result<Vec<PlanLimit>, String> {
-        let answer: Answer = serde_json::from_str(answer).map_err(|error| error.to_string())?;
+    pub fn limits(answer: &str) -> Result<Vec<PlanLimit>, NoUsage> {
+        let answer: Answer = serde_json::from_str(answer)?;
         if let Some(failure) = answer.error {
-            return Err(format!("codex answered no usage: {}", failure.message));
+            return Err(NoUsage::Refused(failure.message));
         }
-        let snapshot = answer.result.ok_or("codex's answer names no limits")?.rate_limits;
+        let snapshot = answer.result.ok_or(NoUsage::Unnamed("limits"))?.rate_limits;
         let group = snapshot.limit_name.unwrap_or_default();
         Ok([&snapshot.primary, &snapshot.secondary]
             .into_iter()
@@ -150,13 +150,13 @@ impl ServerUsage {
 
 impl ReadUsage for ServerUsage {
     fn read(&self, home: &Path, env: &[(&'static str, String)]) -> Result<UsageRead, AdapterError> {
-        let failed = |why: String| AdapterError::Usage {
+        let failed = |why| AdapterError::Usage {
             vendor: Vendor::Codex,
             why,
         };
-        let mut argv: Vec<OsString> = vec![PathBuf::from(&self.executable).into(), "app-server".into()];
+        let mut argv: Vec<OsString> = vec!["app-server".into()];
         argv.extend(self.switches.iter().map(OsString::from));
-        let mut server = Asked::start(Vendor::Codex, &argv, home, env)?;
+        let mut server = Asked::start(Vendor::Codex, (self.executable.as_ref(), &argv), home, env)?;
         let hello = Initialize {
             client_info: ClientInfo {
                 name: "co",

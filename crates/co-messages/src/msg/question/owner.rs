@@ -305,7 +305,7 @@ impl Questioning {
         };
         let asked = self.sending.room.read(|mailroom| {
             let open = mailroom.questions().on_item(*n)?.clone();
-            Some((open, mailroom.items().find(|item| item.n == *n)?))
+            Some((open, mailroom.item(mailroom.awaited_item(*n)?)))
         });
         let Some((open, item)) = asked else {
             return Ok(false);
@@ -391,7 +391,7 @@ impl Questioning {
             }
         }
         let listed = self.sending.room.read(|mailroom| {
-            let item = mailroom.awaited_items().find(|item| Some(item.n) == open.item)?;
+            let item = mailroom.awaited_item(open.item?)?;
             Some(item.what.clone())
         });
         let given = Given {

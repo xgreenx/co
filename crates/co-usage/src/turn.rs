@@ -1,5 +1,6 @@
 //! A turn: a prompt and every request until the next.
 
+use std::ops::Not;
 use std::sync::Arc;
 
 use co_core::TaskId;
@@ -48,10 +49,10 @@ pub struct Turn {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub used: Vec<Arc<str>>,
     /// A notice started it, not a person's or a session's word.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "Not::not")]
     pub notice: bool,
     /// It called a tool that does more than look.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "Not::not")]
     pub acted: bool,
     /// The tool calls that launched its subagents.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

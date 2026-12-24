@@ -44,6 +44,13 @@ pub(crate) struct RolePrompt {
     pub(crate) settings: RoleSettings,
 }
 
+impl RolePrompt {
+    /// Whether it is a company brief, not the owner's card.
+    pub(crate) fn briefed(&self) -> bool {
+        self.brief.as_deref().is_some_and(|brief| !brief.is_empty())
+    }
+}
+
 /// What `roles.toml` sets for a role; one it leaves out has its default.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
