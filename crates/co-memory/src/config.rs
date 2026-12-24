@@ -7,11 +7,11 @@ use serde::Deserialize;
 pub const FILE: &str = "memory.toml";
 
 /// `build/memory.toml`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MemoryToml {
-    /// Whether `co hook write` refuses a write into a Claude project's memory folder.
-    #[serde(default)]
+    /// Whether `co hook write` refuses a write into a Claude project's memory folder. The file must say it: a slip in the
+    /// key would switch the refusal off.
     only_way: bool,
 }
 
