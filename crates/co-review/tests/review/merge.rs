@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use co_core::company::OWNER;
 use co_core::{AskedMethod, At, Decision, PrLinked, PrState, PrTagged, PullRequestRef, Verdict};
-use co_fixtures::github::{ALL_METHODS, FakeGitHub, ci_at};
+use co_fixtures::github::{ALL_METHODS, FakeGitHub, ci_at, opened};
 use co_fixtures::pr;
 use co_fixtures::tasks::{AT, HEAD, URL, step, verdict_of};
 use co_github::{
@@ -1136,10 +1136,7 @@ fn joining(parts: &[&str]) -> Outcome<FakeGitHub> {
             asked: Vec::new(),
         };
         github.head_states.insert((*part).to_owned(), head);
-        let mut own = github.prs.get(URL).ok_or("PR 9")?.clone();
-        own.reference = part.parse()?;
-        own.head_sha = OLD.to_owned();
-        github.prs.insert((*part).to_owned(), own);
+        github.prs.insert((*part).to_owned(), opened(part.parse()?, OLD));
         let repo = part.parse::<PullRequestRef>()?.repo.to_string();
         github.holds.insert((repo, OLD.to_owned(), HEAD.to_owned()));
     }
