@@ -19,7 +19,7 @@ use co_fixtures::store::{Clones, GitStore, command, git};
 use co_fixtures::{Program, Suite};
 use co_store::log::LogRow;
 use co_store::roster::Roster;
-use co_store::store::{CURRENT, HELD, Journaled, MESSAGES, ROTATE_AT, Store, StoreError, Writers};
+use co_store::store::{CURRENT, HELD, MESSAGES, ROTATE_AT, Store, StoreError, Writers};
 use co_store::task::{TaskFile, Tasks};
 use serde::ser::Error as _;
 use serde::{Serialize, Serializer};
