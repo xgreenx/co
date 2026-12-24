@@ -2,6 +2,7 @@
 
 import { lasted } from './deploys.js'
 import { el, moment } from './dom.js'
+import { sigil } from './sigils.js'
 
 /** @import { Member, Parts, Row, Task } from './answers.js' */
 
@@ -36,20 +37,22 @@ const state = ({ works, waits }) => (works ? 'works' : waits ? 'waits' : 'rests'
 /** How long already; nothing where nobody can tell. @param {Mate} mate */
 const long = ({ since }) => (since ? lasted(Math.max(60_000, Date.now() - Date.parse(since))) : '')
 
-/** The tile: each by their role, with what they have in hand. @param {Mate[]} all */
-export const crew = (all) =>
+/** The emblem of their role, if it has one. @param {Mate} mate @param {Parts} parts @param {number} size */
+const emblem = ({ member }, { look }, size) => sigil(member && look?.sigils[member.role ?? ''], size) ?? ''
+
+/** The tile: each by their role, with how long they have had what is in hand. @param {Mate[]} all @param {Parts} parts */
+export const crew = (all, parts) =>
   all.length
     ? el('ul', 'some', ...all.map((mate) => {
-      const { name, member, works, waits, row } = mate
-      const now = works ? (row?.id ?? 'at work') : waits ? `waits for ${waits}` : 'rests'
-      const one = el('li', state(mate), el('b', '', member?.role ?? name), el('small', '', [now, long(mate)].filter(Boolean).join(', ')))
+      const { name, member, works, waits } = mate
+      const one = el('li', state(mate), emblem(mate, parts, 20), el('span', '', member?.role ?? name), el('small', '', works ? long(mate) || 'at work' : waits ? 'waits' : 'rests'))
       one.title = name
       return one
     }))
     : el('p', 'quiet', 'nobody')
 
-/** The page of the tile: who waits for another hangs below them. @param {Mate[]} all */
-export function everyone(all) {
+/** The page of the tile: who waits for another hangs below them. @param {Mate[]} all @param {Parts} parts */
+export function everyone(all, parts) {
   if (!all.length) return el('ul', '', el('li', 'quiet', 'Nobody is on it.'))
   const under = (/** @type {Mate} */ { waits }) => all.find(({ name, works }) => works && name === waits)
   const list = all.filter((mate) => !under(mate)).flatMap((mate) => [mate, ...all.filter((one) => under(one) === mate)])
@@ -59,6 +62,7 @@ export function everyone(all) {
     const has = !works && row ? `has ${row.label ?? row.id ?? 'a piece not shown here'}` : ''
     const from = since ? `since ${moment(since)}` : ''
     return el('li', `${state(mate)}${under(mate) ? ' under' : ''}`,
+      emblem(mate, parts, 40),
       el('div', '', el('small', '', [member?.role, name].filter(Boolean).join(', ')), el('b', '', now), el('small', '', [from, has].filter(Boolean).join(', '))),
       el('span', 'long', long(mate)))
   }))

@@ -474,8 +474,8 @@ export function card(place, acts, says, close) {
     takes.show(task.id)
     drawTeam = () => {
       const all = mates(task, parts, since)
-      team.fill(crew(all))
-      swap(people, everyone(all))
+      team.fill(crew(all, parts))
+      swap(people, everyone(all, parts))
     }
     drawTeam()
 
