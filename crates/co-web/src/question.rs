@@ -89,54 +89,61 @@ type Read = fn(Fields, &dyn Daemon, &Follower) -> Result<String, NoAnswer>;
 pub(crate) struct Question {
     /// The route's name.
     pub(crate) name: &'static str,
+    /// A sample of its answer, as `cargo run -p co-web --example samples` writes it. The file of a new route starts
+    /// empty.
+    pub(crate) sample: &'static str,
     read: Read,
 }
 
 /// Every one a page may ask.
-const QUESTIONS: [Question; 22] = [
-    Question::whole::<TasksRoute>(),
-    Question::of::<RowsRoute>(),
-    Question::whole::<WaitsRoute>(),
-    Question::whole::<MembersRoute>(),
-    Question::whole::<MergesRoute>(),
-    Question::whole::<MergeTitlesRoute>(),
-    Question::whole::<RunsRoute>(),
-    Question::of::<DayRoute>(),
-    Question::of::<TrafficRoute>(),
-    Question::whole::<SwitchesRoute>(),
+pub(crate) const QUESTIONS: [Question; 22] = [
+    Question::whole::<TasksRoute>(include_str!("../answers/page.tasks.json")),
+    Question::of::<RowsRoute>(include_str!("../answers/page.rows.json")),
+    Question::whole::<WaitsRoute>(include_str!("../answers/page.waits.json")),
+    Question::whole::<MembersRoute>(include_str!("../answers/page.members.json")),
+    Question::whole::<MergesRoute>(include_str!("../answers/page.merges.json")),
+    Question::whole::<MergeTitlesRoute>(include_str!("../answers/page.merge_titles.json")),
+    Question::whole::<RunsRoute>(include_str!("../answers/page.runs.json")),
+    Question::of::<DayRoute>(include_str!("../answers/page.day.json")),
+    Question::of::<TrafficRoute>(include_str!("../answers/msg.traffic.json")),
+    Question::whole::<SwitchesRoute>(include_str!("../answers/page.switches.json")),
     Question {
         name: DiskRoute::NAME,
+        sample: include_str!("../answers/disk.look.json"),
         read: |fields, daemon, _| answer::<DiskRoute>(&fields.disk()?, daemon),
     },
-    Question::of::<TalkRoute>(),
-    Question::of::<HistoryRoute>(),
-    Question::whole::<NotesRoute>(),
-    Question::of::<DecisionsRoute>(),
-    Question::whole::<RolesRoute>(),
-    Question::of::<DeploysRoute>(),
-    Question::of::<StepsRoute>(),
-    Question::whole::<VersionsRoute>(),
-    Question::whole::<LookRoute>(),
-    Question::whole::<WishesRoute>(),
+    Question::of::<TalkRoute>(include_str!("../answers/page.talk.json")),
+    Question::of::<HistoryRoute>(include_str!("../answers/page.history.json")),
+    Question::whole::<NotesRoute>(include_str!("../answers/page.notes.json")),
+    Question::of::<DecisionsRoute>(include_str!("../answers/page.decisions.json")),
+    Question::whole::<RolesRoute>(include_str!("../answers/page.roles.json")),
+    Question::of::<DeploysRoute>(include_str!("../answers/page.deploys.json")),
+    Question::of::<StepsRoute>(include_str!("../answers/page.steps.json")),
+    Question::whole::<VersionsRoute>(include_str!("../answers/versions.read.json")),
+    Question::whole::<LookRoute>(include_str!("../answers/page.look.json")),
+    Question::whole::<WishesRoute>(include_str!("../answers/page.wishes.json")),
     Question {
         name: FollowRoute::NAME,
+        sample: include_str!("../answers/page.follow.json"),
         read: |fields, daemon, follower| json(&follower.follow(fields.marks()?, daemon)?),
     },
 ];
 
 impl Question {
     /// A route that takes no field.
-    const fn whole<R: Route<Ask = ()>>() -> Question {
+    const fn whole<R: Route<Ask = ()>>(sample: &'static str) -> Question {
         Question {
             name: R::NAME,
+            sample,
             read: |fields, daemon, _| fields.none().and_then(|ask| answer::<R>(&ask, daemon)),
         }
     }
 
     /// A route whose ask is the query's fields.
-    const fn of<R: Route>() -> Question {
+    const fn of<R: Route>(sample: &'static str) -> Question {
         Question {
             name: R::NAME,
+            sample,
             read: |fields, daemon, _| fields.ask().and_then(|ask| answer::<R>(&ask, daemon)),
         }
     }

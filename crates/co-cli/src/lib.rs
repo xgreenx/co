@@ -48,7 +48,7 @@ pub mod cmd {
 }
 
 // The crates a company's own tests of its tables use, so its package depends on this one alone.
-pub use {co_adapters, co_command, co_core, co_memory, co_reader, co_roles, co_watch};
+pub use {co_adapters, co_command, co_core, co_memory, co_reader, co_roles, co_watch, co_web};
 
 mod landing;
 pub mod main_head;

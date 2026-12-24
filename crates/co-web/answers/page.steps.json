@@ -1,0 +1,32 @@
+{
+  "steps": [
+    {
+      "step": "intake",
+      "started": "2026-05-01T07:00:00+00:00",
+      "ended": "2026-05-01T07:00:00+00:00",
+      "logged_waits": []
+    },
+    {
+      "step": "discovery",
+      "started": "2026-05-01T07:00:00+00:00",
+      "ended": "2026-05-03T08:00:00+00:00",
+      "logged_waits": [
+        {
+          "started": "2026-05-02T09:00:00+00:00",
+          "ended": "2026-05-02T11:00:00+00:00"
+        }
+      ]
+    },
+    {
+      "step": "planning",
+      "started": "2026-05-03T08:00:00+00:00",
+      "ended": null,
+      "logged_waits": []
+    }
+  ],
+  "ahead": [
+    "execution",
+    "knowledge",
+    "learning"
+  ]
+}
