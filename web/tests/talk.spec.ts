@@ -236,6 +236,22 @@ test('a line that was not sent waits in its own talk', async ({ company, page })
   await expect(talk.getByRole('textbox')).toHaveCount(1)
 })
 
+// Break: make a talk of its own for each card.
+test('a line that was not sent is there again once the card was closed', async ({ company, page }) => {
+  const { talk, text, send } = await writing(company, page)
+  await text.fill('Half a line')
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  await expect(page.locator('#card')).toBeHidden()
+  await page.evaluate(() => (location.hash = '#task/T-0001'))
+  await page.getByRole('button', { name: /^Chat/ }).click()
+  await expect(text).toHaveValue('Half a line')
+  await expect(talk.getByRole('textbox')).toHaveCount(1)
+  await send.click()
+  await expect(text).toHaveValue('')
+  expect(about(company)).toMatchObject([{ word: { text: 'Half a line' } }])
+})
+
 test('the Enter key sends at a computer and makes a new line on a phone', async ({ company, page, isMobile }) => {
   const { text } = await writing(company, page)
   await text.fill('One')

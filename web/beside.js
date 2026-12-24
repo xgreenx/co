@@ -94,8 +94,10 @@ export function beside(dialog, head, cover, close) {
 
   /** Where a finger came down on the card. @type {{ id: number, x: number, y: number, swipes: boolean } | undefined} */
   let down
-  dialog.addEventListener('pointerdown', ({ pointerType, pointerId: id, clientX: x, clientY: y }) => {
-    down = !on && pointerType === 'touch' ? { id, x, y, swipes: false } : undefined
+  dialog.addEventListener('pointerdown', ({ target, pointerType, pointerId: id, clientX: x, clientY: y }) => {
+    // A field takes the finger's way itself: a slider its value, a text its marks.
+    const field = target instanceof Element && target.closest('input, textarea')
+    down = !on && pointerType === 'touch' && !field ? { id, x, y, swipes: false } : undefined
   })
   dialog.addEventListener('pointermove', ({ pointerId, clientX, clientY }) => {
     if (down?.id !== pointerId) return
