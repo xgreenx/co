@@ -131,7 +131,7 @@ impl Query {
 }
 
 /// The source of a build whose `alerts.toml` holds `text`.
-fn source(text: &str) -> Result<AlertSource, AlertsError> {
+pub(crate) fn source(text: &str) -> Result<AlertSource, AlertsError> {
     let folder = tempfile::tempdir().unwrap();
     fs::write(folder.path().join("alerts.toml"), text).unwrap();
     AlertSource::of(&Build::at(folder.path()))

@@ -8,7 +8,7 @@ use co_cli::cmd::hook::triggers::{Fact, Fire, Table, TableError};
 use co_core::Build;
 
 /// The table of a build whose `triggers.toml` holds `text`.
-fn read(text: &str) -> Result<Table, TableError> {
+pub(crate) fn read(text: &str) -> Result<Table, TableError> {
     let folder = tempfile::tempdir().unwrap();
     fs::write(folder.path().join("triggers.toml"), text).unwrap();
     Table::of(&Build::at(folder.path()))
