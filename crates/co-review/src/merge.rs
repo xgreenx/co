@@ -36,8 +36,14 @@ impl MergeRequest {
 /// What lifts a [`Stop`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StopKind {
-    /// Something outside the merge has to change first: the PR, its base, GitHub's rules or somebody's word.
+    /// GitHub merges it only once this has changed: the PR, its base, or what a rule of the branch asks for.
     ForGood,
+    /// Its author marks it ready.
+    Draft,
+    /// Who holds it, or the manager, lets it go.
+    Held,
+    /// The company's own rule, which the owner's press passes.
+    Company,
     /// The approval GitHub asks for.
     Approval,
     /// An approve of each review group its change needs. `co pr merge` tells it and merges.
@@ -60,14 +66,14 @@ impl Stop {
         Stop { kind, why }
     }
 
-    fn for_good(why: String) -> Stop {
-        Stop::new(StopKind::ForGood, why)
+    fn company(why: String) -> Stop {
+        Stop::new(StopKind::Company, why)
     }
 
     /// The refusal of `pr`'s merge by `stops`, read at `looked`: the first one reading does not lift, else all of them
     /// to be read. None without one of either.
     fn refusal(stops: &[Stop], pr: &PullRequestRef, looked: At) -> Option<Refusal> {
-        let stands = |stop: &&Stop| matches!(stop.kind, StopKind::ForGood | StopKind::Approval);
+        let stands = |stop: &&Stop| !matches!(stop.kind, StopKind::Review | StopKind::ToRead);
         if let Some(stop) = stops.iter().find(stands) {
             return Some(Refusal::new(stop.why.clone()));
         }
@@ -307,7 +313,14 @@ impl Company<'_> {
     ) -> Result<Mergeable<'r>, CompanyError> {
         self.company_merges(github, request, state)?;
         self.may_merge(&request.pr)?;
+        state.holds.as_ref().map_err(Refusal::clone)?;
         let stops = self.stops(github, request, state)?;
+        // GitHub may name what it works out now beside these.
+        let settled = state.standing.merge.status != MergeStatus::Unknown;
+        let stands = |stop: &Stop| !matches!(stop.kind, StopKind::Review | StopKind::ToRead);
+        if !settled && !stops.iter().any(stands) {
+            return Err(CompanyError::Unsettled(request.pr.clone()));
+        }
         if let Some(refusal) = Stop::refusal(&stops, &request.pr, state.at) {
             return Err(refusal.into());
         }
@@ -316,12 +329,11 @@ impl Company<'_> {
     }
 
     /// All that keeps `request`'s PR from merging, whoever merges it, from `state` and what `github` tells of its
-    /// reviews. For good: it is not open or at another head than `state`'s, and then nothing else is told; it is a
-    /// draft, stacked, held by a member, or goes into a branch that is not the repo's default; GitHub blocks it; a
-    /// person's changes request or the manager's changes at its head stand; a review group its change needs has not
-    /// approved it. To be read, and left out where it is older than the moment `request` names: open points, a
-    /// reviewer's standing changes, and checks that failed or still run. An error while GitHub has not worked out
-    /// whether it merges and nothing else stops it for good.
+    /// reviews. It is not open or at another head than `state`'s, and then nothing else is told; it is a draft,
+    /// stacked, held by a member, or goes into a branch that is not the repo's default; GitHub blocks it; a person's
+    /// changes request or the manager's changes at its head stand; a review group its change needs has not approved
+    /// it. To be read, and left out where it is older than the moment `request` names: open points, a reviewer's
+    /// standing changes, and checks that failed or still run.
     pub fn stops(
         &self,
         github: &impl GitHub,
@@ -331,48 +343,48 @@ impl Company<'_> {
         let MergeRequest { pr, sha, .. } = request;
         let Standing { ci, merge, .. } = &state.standing;
         if let Some(why) = state.left(pr, sha) {
-            return Ok(vec![Stop::for_good(why)]);
+            return Ok(vec![Stop::new(StopKind::ForGood, why)]);
         }
         let mut stops = Vec::new();
         if ci.draft {
             let why = format!("{pr} is a draft: its author marks it ready.");
-            stops.push(Stop::for_good(why));
+            stops.push(Stop::new(StopKind::Draft, why));
         }
         if let Some(base) = &merge.stacked_on {
-            stops.push(Stop::for_good(format!("{pr} merges after {base}, its base.")));
+            stops.push(Stop::company(format!("{pr} merges after {base}, its base.")));
         }
         if !merge.into_default {
-            stops.push(Stop::for_good(format!(
+            stops.push(Stop::company(format!(
                 "{pr} would merge into {}, not the repo's default branch: retarget it first.",
                 ci.base
             )));
         }
-        let holds = state.holds.as_ref().map_err(Refusal::clone)?;
-        stops.extend(holds.iter().map(|hold| Stop::for_good(Held(hold).to_string())));
+        let holds = state.holds.iter().flatten();
+        stops.extend(holds.map(|hold| Stop::new(StopKind::Held, Held(hold).to_string())));
         if state.held() {
             let why = format!("the manager holds {pr}: their changes stand at its head.");
-            stops.push(Stop::for_good(why));
-        }
-        if merge.status == MergeStatus::Unknown && stops.is_empty() {
-            return Err(CompanyError::Unsettled(pr.clone()));
+            stops.push(Stop::company(why));
         }
         let reviews = github.reviews(pr)?;
         let vetoers = GitHubReview::vetoers(&reviews);
+        let mut veto = StopKind::Company;
         // An unstable PR merges: its checks are read below.
         if let Some(blocked) = Blocked::of(Some(merge)).filter(|blocked| *blocked != Blocked::CiRed) {
             let why = format!("{pr} does not merge: {blocked}.");
             match blocked {
-                Blocked::Draft if ci.draft => {}                       // told above
-                Blocked::ChangesRequested if !vetoers.is_empty() => {} // told below, by name
+                Blocked::Draft if ci.draft => {} // told above
+                Blocked::ChangesRequested if !vetoers.is_empty() => veto = StopKind::ForGood, // told below, by name
                 Blocked::NeedsApproval => stops.push(Stop::new(StopKind::Approval, why)),
-                _ => stops.push(Stop::for_good(why)),
+                Blocked::Draft => stops.push(Stop::new(StopKind::Draft, why)),
+                _ => stops.push(Stop::new(StopKind::ForGood, why)),
             }
         }
         if !vetoers.is_empty() {
-            stops.push(Stop::for_good(format!(
+            let why = format!(
                 "{} asked for changes on {pr}; each lifts it on GitHub first.",
                 vetoers.join(", ")
-            )));
+            );
+            stops.push(Stop::new(veto, why));
         }
         if let (Some(_), Some(lacks)) = (&state.reviews, state.approved.lacks()) {
             stops.push(Stop::new(StopKind::Review, format!("{pr} has {lacks}.")));

@@ -7,7 +7,7 @@ import { POD } from './look.js'
 import { members } from './members.js'
 
 /** @import { PerspectiveCamera } from 'three' */
-/** @import { Life, Parts } from '../answers.js' */
+/** @import { Act, Life, Parts } from '../answers.js' */
 /** @import { Flock, Pods } from './look.js' */
 /** @import { Spot } from './members.js' */
 
@@ -38,6 +38,12 @@ export function crowd(flock, pods, spot) {
     all.stand(staff && tasks ? standings(staff, tasks, life.moves ?? { asks: [], messages: [], more: false }) : [])
   }
 
+  /** Sends a pod for each request that is merged. @param {Act[]} done */
+  function launch(done) {
+    for (const act of done)
+      if (act.act === 'moon' && act.what === 'merged') flights.push({ task: act.task, since: clock, seed: Math.random() })
+  }
+
   return {
     object,
     paint: flock.paint,
@@ -51,9 +57,12 @@ export function crowd(flock, pods, spot) {
       life = now
       stand()
       if (!life.day || !life.moves) return
-      for (const act of all.play(acts(life.day.events, life.moves.messages), seen ? Date.now() : Infinity)) {
-        if (act.act === 'moon' && act.what === 'merged') flights.push({ task: act.task, since: clock, seed: Math.random() })
-      }
+      launch(all.play(acts(life.day.events, life.moves.messages), seen ? Date.now() : Infinity))
+    },
+    /** Shows acts of the past once more. @param {Act[]} past */
+    again(past) {
+      all.again(past)
+      launch(past)
     },
     /**
      * Who is drawn, how far below its place each reaches, and whether a member or a pod flies.

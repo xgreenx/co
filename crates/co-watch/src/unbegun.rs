@@ -1,6 +1,7 @@
 //! Asks nobody has begun: ten minutes after a member got one, a first read of a pull request moves to a free member of
 //! the same role. Any that stays is told once: a review to its reader, and each to its asker, with what the member
-//! does now.
+//! does now. One that stood open when the daemon started, that is older than a day, or whose pull request merged or
+//! closed is no news.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -8,7 +9,7 @@ use std::io;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use co_core::{Presence, PullRequestRef, Refusal, StaffRow, Work};
+use co_core::{Presence, PullRequestRef, Refusal, StaffRow, TEAM_LEAD, Work};
 use co_github::NoCarry;
 use co_messages::envelope::{MessageId, Seq};
 use co_messages::members::KeptStaff;
@@ -18,6 +19,7 @@ use co_messages::msg::begun::Begun;
 use co_messages::msg::moved::Move;
 use co_messages::msg::notices::{NoticeError, WatcherSends};
 use co_store::index::Index;
+use co_store::roster::Directory;
 use co_store::task::{Cast, Task};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -27,6 +29,10 @@ use crate::duty::{Duty, News, Tell};
 
 /// How long a member has to begin an ask.
 pub const BEGIN: SignedDuration = SignedDuration::from_mins(10);
+/// How long an ask, or the turn it waited for, is news.
+const FRESH: SignedDuration = SignedDuration::from_hours(24);
+/// The most asks one pass tells of. More that run out together are a fault of the count, not of their readers.
+const MOST: usize = 10;
 /// How long the duty sleeps while no ask's time runs: the room's news wakes it.
 const IDLE: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -55,25 +61,38 @@ pub struct Unbegun<A> {
 
 /// When each open ask's time began to run.
 #[derive(Debug, Default)]
-pub struct Clocks(BTreeMap<Held, Timestamp>);
+pub struct Clocks {
+    began: BTreeMap<Held, Timestamp>,
+    /// The open asks that get no time: those of the first look, those that are no news, and those that ran out with
+    /// too many others. None before that look.
+    passed_over: Option<BTreeSet<Held>>,
+}
 
 impl Clocks {
-    /// Begins the time of each of `open` that has none at `now`, begins anew one that ran into a hold that began at
-    /// `held`, and forgets every other ask.
+    /// Begins the time of each of `open` that has none at `now`, but for those passed over, begins anew one that ran
+    /// into a hold that began at `held`, and forgets every other ask.
     fn run(&mut self, open: &BTreeSet<Held>, held: Option<Timestamp>, now: Timestamp) {
-        self.0.retain(|ask, _| open.contains(ask));
-        for ask in open {
-            let began = self.0.entry(ask.clone()).or_insert(now);
+        self.began.retain(|ask, _| open.contains(ask));
+        let passed_over = self.passed_over.get_or_insert_with(|| open.clone());
+        passed_over.retain(|ask| open.contains(ask));
+        for ask in open.difference(passed_over) {
+            let began = self.began.entry(ask.clone()).or_insert(now);
             if held.is_some_and(|held| held > *began) {
                 *began = now;
             }
         }
     }
 
+    /// Takes the time from `asks`, until each leaves its queue.
+    fn pass_over(&mut self, asks: Vec<Held>) {
+        self.began.retain(|ask, _| !asks.contains(ask));
+        self.passed_over.get_or_insert_default().extend(asks);
+    }
+
     /// The asks whose time is over at `now`.
     fn over(&self, now: Timestamp) -> Vec<Held> {
         let over = |began: &Timestamp| *began + BEGIN <= now;
-        self.0
+        self.began
             .iter()
             .filter(|(_, began)| over(began))
             .map(|(ask, _)| ask.clone())
@@ -82,7 +101,7 @@ impl Clocks {
 
     /// When the next ask's time ends after `now`.
     fn next(&self, now: Timestamp) -> Option<Timestamp> {
-        self.0
+        self.began
             .values()
             .map(|began| *began + BEGIN)
             .filter(|end| *end > now)
@@ -120,6 +139,16 @@ enum Turn {
     Ahead,
     /// The last verdict before it was given then.
     Came(Timestamp),
+}
+
+impl Turn {
+    /// When a review of this turn became its reader's: at the turn, else when it was asked.
+    fn since(turn: Option<&Turn>, asked: Timestamp) -> Timestamp {
+        match turn {
+            Some(Turn::Came(at)) => asked.max(*at),
+            Some(Turn::Ahead) | None => asked,
+        }
+    }
 }
 
 impl Review {
@@ -194,6 +223,24 @@ struct Over {
     kept: bool,
 }
 
+impl Over {
+    /// Whether the one pull request it links merged or closed.
+    fn settled(&self, index: &Index) -> bool {
+        PullRequestRef::sole_link(&self.ask.text).is_some_and(|pr| {
+            let url = pr.to_string();
+            index.tasks().any(|task| task.settled.contains_key(&url))
+        })
+    }
+}
+
+/// The staff as a pass reads it, once.
+struct Staffed<'a> {
+    /// What each standing member does now.
+    rows: &'a [StaffRow],
+    /// The members' names.
+    directory: &'a Directory,
+}
+
 /// The two members of an ask.
 struct Between<'a> {
     /// Who holds it.
@@ -223,7 +270,7 @@ impl<A: Attendance> Unbegun<A> {
 
     /// Whether `over` moved to a free one of `rows` in the reader's position: a first read asked of one member, which
     /// moved from none before, that no decision gives to its reader and its reader did not park.
-    fn moved(&self, over: &Over, review: &Review, reader: &StaffRow, rows: &[StaffRow]) -> Result<bool, NoticeError> {
+    fn moved(&self, over: &Over, review: &Review, reader: &StaffRow, staff: &Staffed<'_>) -> Result<bool, NoticeError> {
         let ask = &over.ask;
         let stays = over.kept
             || ask.to.len() != 1
@@ -241,12 +288,21 @@ impl<A: Attendance> Unbegun<A> {
                 && !review.judged.contains(&row.session)
                 && self.sends.limits.over(&row.name, Work::Message(&ask.text)).is_none()
         };
-        let able: Vec<&str> = rows.iter().filter(takes).map(|row| row.session.as_str()).collect();
+        let able: Vec<&str> = staff
+            .rows
+            .iter()
+            .filter(takes)
+            .map(|row| row.session.as_str())
+            .collect();
+        if able.is_empty() {
+            return Ok(false);
+        }
         let moving = Move {
             ask: ask.id,
             pr: &review.pr,
             from: &reader.session,
             able: &able,
+            directory: staff.directory,
         };
         Ok(self.sends.move_on(&moving, &self.begun)?.is_some())
     }
@@ -308,7 +364,8 @@ impl<A: Attendance> Duty for Unbegun<A> {
             self.begun.keep(&open);
             open
         });
-        let held = self.staff.members()?.roster.last_held().map(Timestamp::from);
+        let members = self.staff.members()?;
+        let held = members.roster.last_held().map(Timestamp::from);
         self.clocks.run(&open, held, now);
         told.0.retain(|ask| open.contains(ask));
         let over = self.clocks.over(now).into_iter();
@@ -319,28 +376,63 @@ impl<A: Attendance> Duty for Unbegun<A> {
             return Ok(Vec::new());
         }
         let rows = &self.attendance.rows()?;
-        let mut tells = Vec::new();
-        for (held, over) in waiting {
-            let row = |member: &str| rows.iter().find(|row| row.session == member);
-            let (Some(reader), Some(asker)) = (row(&held.0), row(&over.ask.sender)) else {
-                continue;
+        let staff = Staffed {
+            rows,
+            directory: &members.directory,
+        };
+        let row = |member: &str| rows.iter().find(|row| row.session == member);
+        let between = |(held, over): (Held, Over)| {
+            let (reader, asker) = (row(&held.0)?, row(&over.ask.sender)?);
+            Some((held, over, Between { reader, asker }))
+        };
+        let waiting: Vec<_> = waiting.into_iter().filter_map(between).collect();
+        let reviews: Vec<_> = self.staff.read(|index, _| {
+            let read = |(_, over, between): &(Held, Over, Between<'_>)| {
+                (over.settled(index), Review::of(index, &over.ask, &between.reader.role))
             };
-            let review = self.staff.read(|index, _| Review::of(index, &over.ask, &reader.role))?;
+            waiting.iter().map(read).collect()
+        })?;
+        let (mut due, mut stale) = (Vec::new(), Vec::new());
+        for ((held, over, between), (settled, review)) in waiting.into_iter().zip(reviews) {
             match review.as_ref().and_then(|review| review.turn.as_ref()) {
                 Some(Turn::Ahead) => continue,
                 Some(Turn::Came(at)) if *at + BEGIN > now => {
-                    self.clocks.0.insert(held, *at);
+                    self.clocks.began.insert(held, *at);
                     continue;
                 }
                 Some(Turn::Came(_)) | None => {}
             }
+            let turn = review.as_ref().and_then(|review| review.turn.as_ref());
+            if !settled && now.duration_since(Turn::since(turn, over.ask.at.into())) <= FRESH {
+                due.push((held, over, review, between));
+            } else {
+                stale.push(held);
+            }
+        }
+        self.clocks.pass_over(stale);
+        let new: Vec<Held> = due
+            .iter()
+            .map(|(held, ..)| held)
+            .filter(|held| !told.0.contains(*held))
+            .cloned()
+            .collect();
+        if new.len() > MOST {
+            let text = format!(
+                "{} asks ran ten minutes unbegun at once, so none of them is told.",
+                new.len()
+            );
+            self.clocks.pass_over(new);
+            return Ok(vec![Tell::notice(TEAM_LEAD, text, Wake::Ride)]);
+        }
+        let mut tells = Vec::new();
+        for (held, over, review, between) in due {
             if let Some(review) = &review
-                && self.moved(&over, review, reader, rows)?
+                && self.moved(&over, review, between.reader, &staff)?
             {
                 continue;
             }
             if told.0.insert(held) {
-                tells.extend(self.tells(&over, review.as_ref(), &Between { reader, asker }, now));
+                tells.extend(self.tells(&over, review.as_ref(), &between, now));
             }
         }
         Ok(tells)

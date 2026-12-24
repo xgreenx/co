@@ -105,6 +105,11 @@ impl Home {
         self.0.join(".local").join("state").join("co").join(id.as_str())
     }
 
+    /// The page's secret at each provider that vouches for the owner's accounts, in a file of the provider's name.
+    pub fn provider_secrets(&self) -> PathBuf {
+        self.0.join(".config").join("co").join("page")
+    }
+
     /// Where `co hook post` keeps, one file per Claude conversation, how the daemon's message log stood at its last
     /// ask.
     pub fn post_cursors(&self) -> PathBuf {

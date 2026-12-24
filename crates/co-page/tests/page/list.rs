@@ -45,6 +45,7 @@ fn stopped(why: &str) -> Vec<Record> {
             name: "the laptop".parse().expect("a name"),
             since: at(0),
         },
+        went_on: None,
         by: vec!["local_manager".to_owned()],
         acts: vec![act; 3],
     };
@@ -73,7 +74,7 @@ fn stands(told: Told) -> Vec<WaitingStand> {
 /// Break: show the item a list stopped at as the list keeps it, and the page offers no way to go on with it.
 #[test]
 fn a_stopped_list_says_what_going_on_does_now() {
-    let stands = stands(ready(&[], &[], None));
+    let stands = stands(ready(&[], &[]));
     let [
         WaitingStand::Done { .. },
         WaitingStand::Ready(now),

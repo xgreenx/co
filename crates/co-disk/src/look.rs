@@ -104,9 +104,14 @@ impl Kind {
 }
 
 impl Disk<'_> {
+    /// The free bytes of the disk `folder` stands on.
+    pub fn free(folder: &Path) -> io::Result<u64> {
+        let space = statvfs(folder)?;
+        Ok(space.f_bavail * space.f_frsize)
+    }
+
     /// What would go now. Where nobody knows who uses what, everything stays.
     pub fn look(&self, now: At, users: &Result<Users, UsersError>) -> io::Result<Look> {
-        let space = statvfs(self.home)?;
         let mut builds = Kind::new(KindName::Builds);
         for folder in self.build_folders() {
             self.sort(&mut builds, &folder, self.build(&folder, users));
@@ -124,7 +129,7 @@ impl Disk<'_> {
         }
         Ok(Look {
             looked_at: now,
-            free: space.f_bavail * space.f_frsize,
+            free: Disk::free(self.home)?,
             kinds,
         })
     }

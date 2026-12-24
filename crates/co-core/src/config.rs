@@ -14,7 +14,7 @@ use serde::de::DeserializeOwned;
 use crate::company::{self, OWNER_WORD};
 use crate::git_dir::GitDir;
 use crate::home::Home;
-use crate::process::{Command, CommandRunner, Env, RunError};
+use crate::process::{Command, CommandRunner, Done, Env, RunError};
 use crate::realpath::Realpath;
 use crate::refusal::Refusal;
 use crate::role::MANAGER;
@@ -38,7 +38,7 @@ mod wake;
 pub use acts::{Acts, ActsError, Doer, Kind, NoDoer, NoProgramFile, ProgramFile};
 use approvals::ApprovalsFile;
 pub use approvals::{Approvals, Gate, GateName};
-pub use buttons::{Buttons, Doing, Meaning};
+pub use buttons::{Buttons, Doing};
 pub use disk::{Cache, DiskRules};
 pub use guides::Guide;
 use guides::RecallFile;
@@ -351,6 +351,25 @@ impl Build {
         Ok(self.toml::<PageFile>(PAGE)?.site)
     }
 
+    /// [`Build::site`] as origin's main last held `page.toml`: a line of the working tree alone names nobody who vouches
+    /// for the owner.
+    pub fn site_on_main(&self, runner: &dyn CommandRunner) -> Result<Option<Site>, Refusal> {
+        Ok(self.on_main::<PageFile>(PAGE, runner)?.site)
+    }
+
+    /// The build file `name` as origin's main last held it.
+    fn on_main<T: DeserializeOwned>(&self, name: &str, runner: &dyn CommandRunner) -> Result<T, Refusal> {
+        let argv = ["git", "show", &format!("refs/remotes/origin/main:./{name}")].map(String::from);
+        let command = Command::new(argv, GIT_DEADLINE)
+            .cwd(&self.root)
+            .env(Env::current().real().for_repo());
+        let shown = runner
+            .run(&command)
+            .and_then(Done::checked)
+            .map_err(|error| Refusal::new(format!("{name} on origin's main is not read: {error}")))?;
+        Ok(Build::parse(name, &String::from_utf8_lossy(&shown.stdout))?)
+    }
+
     /// The company's own texts that `co recall` searches, as `recall.toml` lists them; none without the file.
     pub fn guides(&self) -> Result<Vec<Guide>, ConfigError> {
         let listed: RecallFile = match self.toml(RECALL) {
@@ -363,6 +382,12 @@ impl Build {
     /// What may go from the machine's disk, as `disk.toml` lists it.
     pub fn disk(&self) -> Result<DiskRules, ConfigError> {
         self.toml(DISK)
+    }
+
+    /// What may go from the machine's disk, as origin's main last held `disk.toml`: a line of the working tree alone
+    /// lets nothing go.
+    pub fn disk_on_main(&self, runner: &dyn CommandRunner) -> Result<DiskRules, Refusal> {
+        self.on_main(DISK, runner)
     }
 
     /// What the machine's queue of builds and tests may start, as `lanes.toml` lists it.
@@ -507,13 +532,15 @@ impl Config {
         Ok(config)
     }
 
-    /// These tables with the merge gate of `approvals`, the text of an approvals.toml at another commit. `routing`, the
-    /// text of that commit's routing.toml, gives the paths of the importances its rows name, and nothing else.
+    /// These tables with the merge gate of `approvals`, the text of an approvals.toml at another commit, and with
+    /// `routing`, the text of that commit's routing.toml: the paths of an importance, and which reviews a path asks for
+    /// beyond those every PR needs. The reviews a PR needs are those its verdicts recorded.
     pub fn with_merge_gate(&self, approvals: &str, routing: &str) -> Result<Config, ConfigError> {
         let file = Build::parse::<MergeFile>(APPROVALS, approvals)?;
         let (gate, mut merge) = file.gate.merge.split();
-        merge.route(&Routing::try_from(Build::parse::<RoutingFile>(ROUTING, routing)?)?)?;
         let mut config = self.clone();
+        config.routing = Routing::try_from(Build::parse::<RoutingFile>(ROUTING, routing)?)?;
+        merge.route(&config.routing)?;
         config.approvals.gates.insert(GateName::Merge, gate);
         config.approvals.merge = merge;
         config.check()?;

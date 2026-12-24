@@ -1,4 +1,4 @@
-//! The list of buttons the owner pressed last, as the log holds it: how far it came, and what its managers are told.
+//! The lists of buttons the owner pressed, as the log holds them: how far each came, and what its managers are told.
 
 use co_core::{At, Lenient};
 use co_github::Act;
@@ -8,6 +8,7 @@ use crate::button::Stand;
 use crate::button::list::{ListStand, PressedList};
 use crate::door::Browser;
 use crate::messages::presses::PressedAct;
+use crate::queue::HeldPr;
 
 /// A pressed list, with what its later turns need.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -16,6 +17,9 @@ pub struct KeptList {
     pub list: PressedList,
     /// The browser that sent the press, or the last one that let it go on.
     pub browser: Browser,
+    /// When the owner last let it go on after it stopped; none for a list that never did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub went_on: Option<At>,
     /// The managers who added its items, by their addresses.
     pub by: Vec<String>,
     /// What each item's button does, in the list's order: an item somebody else did is off the owner's list by its turn.
@@ -29,7 +33,7 @@ pub struct ListLine {
     pub n: u32,
     /// When.
     pub at: At,
-    /// All of it; none for one this co can't read, which a later one wrote: nothing more of that one starts.
+    /// All of it; none for one this co can't read, which another one wrote: nothing more of that one starts.
     #[serde(
         default,
         deserialize_with = "ListLine::known",
@@ -46,6 +50,11 @@ impl ListLine {
 }
 
 impl KeptList {
+    /// When the owner last said that it runs: by its press, or by letting it go on.
+    pub(crate) fn said_at(&self) -> At {
+        self.went_on.unwrap_or(self.list.at)
+    }
+
     /// What the button of `item` does.
     pub(crate) fn act(&self, item: u32) -> Option<&Act> {
         let place = self.list.items.iter().position(|listed| listed.item == item)?;
@@ -80,8 +89,9 @@ impl KeptList {
                 Stand::Pressed { link: Some(link), .. } => format!("not done yet, {link}"),
                 Stand::Pressed { link: None, .. } => "not done yet".to_owned(),
                 Stand::Listed { .. } => "not started".to_owned(),
-                Stand::Ready(_) => "not started: it has changed since the owner read it".to_owned(),
+                Stand::Ready(_) => "not started: its button does something else since the press".to_owned(),
                 Stand::Stopped { why } => format!("not started: {}", why.join(" ")),
+                Stand::Held { by, .. } => format!("not started: {}", HeldPr::closes(by).join(" ")),
             };
             format!("item {}, {}: {stands}", listed.item, listed.words)
         });

@@ -88,6 +88,10 @@ export function space(place, open, lost, look = plain) {
   sunTitle.href = '#waits'
   sunTitle.draggable = false
   const layer = el('div', 'space-titles', sunTitle)
+  /** The task that a playback tells of: its planet alone shines. An ended one is told at the sun. @type {string | undefined} */
+  let told
+  /** @param {Body} one */
+  const shines = (one) => (told === undefined ? one.awake : one.id === told)
   const outside = arrows()
   const home = el('button', 'button space-home', 'Whole space')
   home.type = 'button'
@@ -138,6 +142,9 @@ export function space(place, open, lost, look = plain) {
     V.fly(null, { z: outer * 0.1, far: V.whole(outer), usual: true, still: quick || still.matches })
     moved()
   }
+  /** Whether a thing stands in the last picture with room for its words. @param {Thing} thing */
+  const stands = ({ x, y, seen }) =>
+    seen && x > STEP_OUT && y > STEP_OUT && x < V.size.w - STEP_OUT && y < V.size.h - 2 * STEP_OUT
   const near = () => order.find((one) => one.px > NEAR && Math.hypot(one.x - V.size.w / 2, one.y - V.size.h / 2) < one.px)
 
   const hand = hands(
@@ -248,7 +255,7 @@ export function space(place, open, lost, look = plain) {
     }
     if (!lively) join()
     floor.frame(V.at, renderer.getPixelRatio(), company && { x: company.at.x, z: company.at.z, wide: PLANET * 1.24 })
-    const lights = order.filter((one) => one.seen).map((one) => ({ at: one.seenAt, px: one.px, share: one.share, awake: one.awake }))
+    const lights = order.filter((one) => one.seen).map((one) => ({ at: one.seenAt, px: one.px, share: one.share, awake: shines(one) }))
     small.frame(lights, V.eye, V.size.h, clock)
     const balls = [sun, ...order.filter((one) => one.seen && one.px >= FULL)]
     const members = crew.frame(travels() ? dt : 0, still.matches, balls, V.eye, V.size.h, clock)
@@ -304,7 +311,7 @@ export function space(place, open, lost, look = plain) {
       return { element: one.title, spots: seen ? spots : [], discs: others, always: seen && one.title === focused }
     }
     /** The near one's words come first, then the one the keyboard is on, then what waits. @param {Body} one */
-    const rank = (one) => (one === close ? 4 : 0) + (one.title === focused ? 2 : 0) + (one.asks ? 1 : 0)
+    const rank = (one) => (one.id === told ? 8 : 0) + (one === close ? 4 : 0) + (one.title === focused ? 2 : 0) + (one.asks ? 1 : 0)
     const under = Math.min(sun.px, h * 0.3) * 1.12 + 6
     const sunSpots = [
       { x: sun.x, y: sun.y + under, up: 0, side: 0 },
@@ -397,7 +404,7 @@ export function space(place, open, lost, look = plain) {
       one.share = task.filled ? task.filled.done / task.filled.all : 0
       one.awake = awake(task, one.asks)
       one.planet.part(one.share)
-      one.planet.wake(one.awake)
+      one.planet.wake(shines(one))
       one.ring.set(one.share, one.awake)
       const share = task.filled ? `${Math.floor(one.share * 100)}%` : 'no plan to count'
       const waits = one.asks ? [el('em', '', `${one.asks} ${one.asks === 1 ? 'waits' : 'wait'} on you`)] : []
@@ -504,8 +511,7 @@ export function space(place, open, lost, look = plain) {
       if (!(target instanceof HTMLElement) || !target.matches(':focus-visible')) return
       const one = target === sunTitle ? sun : order.find(({ title }) => title === target)
       if (!one) return
-      const { x, y, seen } = one
-      if (seen && x > STEP_OUT && y > STEP_OUT && x < V.size.w - STEP_OUT && y < V.size.h - 2 * STEP_OUT) return ask()
+      if (stands(one)) return ask()
       fly(one, V.at.far)
     },
     { signal },
@@ -530,6 +536,21 @@ export function space(place, open, lost, look = plain) {
       crew.live(life, travels() && performance.now() - touched < GONE_MS)
       // Else the next picture comes by itself, or none is wanted.
       if (still.matches) ask()
+    },
+    tell(beat) {
+      const first = told === undefined
+      told = beat?.task
+      sky.classList.toggle('space-telling', !!beat)
+      for (const one of order) {
+        one.title.toggleAttribute('data-told', one.id === told)
+        one.planet.wake(shines(one))
+      }
+      const planet = order.find(({ id }) => id === told)
+      sunTitle.toggleAttribute('data-told', !!beat && !planet)
+      // The first beat follows another view, so nobody sees the jump.
+      if (beat && !stands(planet ?? sun)) whole(first)
+      if (beat) crew.again(beat.acts)
+      ask()
     },
     close() {
       off.abort()

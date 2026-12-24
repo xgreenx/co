@@ -88,14 +88,16 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
                 Err(why) => return Ended::Refused(ActError::SignIn(why).to_string()),
             },
         };
-        match on.send(
-            self.github,
-            self.again,
-            Sign {
-                token: token.as_deref(),
-                lock,
-            },
-        ) {
+        let sign = Sign {
+            token: token.as_deref(),
+            lock,
+        };
+        match on.prepare(self.github, self.again, sign) {
+            Ok(None) => {}
+            Ok(Some(why)) => return Ended::Refused(why),
+            Err(e) => return Ended::Refused(format!("GitHub did not make it ready for the act: {e}")),
+        }
+        match on.send(self.github, self.again, sign) {
             Ok(link) => Ended::Took { link },
             Err(GitHubError::Failed { stderr, .. }) => {
                 let why = self.programs.told(&stderr);
