@@ -791,7 +791,7 @@ test('a space closed while its colours change keeps the ones chosen', async ({ c
   chosen.forEach((part, i) => expect(closed[i]).toBeCloseTo(part))
 })
 
-// Break: let the bar wrap again in space.css.
+// Break: give the bar's notes in space.css `flex: 0 1 auto`: with wider letters they take a row of their own.
 test('the bar with the look in it stays one row, with wider letters too', async ({ company, page }) => {
   await company.open()
   await enter(page)
@@ -812,8 +812,8 @@ test('the bar with the look in it stays one row, with wider letters too', async 
   }
 })
 
-// Breaks, each in turn, in space.css: keep the bar in one row while all work stands still, too; or give its parts
-// `flex: none` in every state, and what stands in one of them takes no second row.
+// Breaks, each in turn, in space.css: give the bar `flex-wrap: nowrap`; or its parts `flex: none`, and what stands in one
+// of them takes no second row.
 for (const [state, stopped] of [['goes on', null], ['stands still', '2026-05-04T09:50:00Z']] as const)
   test(`while all work ${state}, every button of the bar can be pressed`, async ({ company, page }) => {
     company.answers['page.switches'] = { stopped, quiet: null }
@@ -822,7 +822,7 @@ for (const [state, stopped] of [['goes on', null], ['stands still', '2026-05-04T
     await enter(page)
     await expect(page.locator('#say').getByRole('button', { name: stopped ? 'Let all work go on' : 'Stop all work' })).toBeVisible()
     const whole = async (width: number, room: number) => {
-      for (const letters of ['0', '0.12em', '0.2em']) {
+      for (const letters of ['0', '0.2em', '0.35em']) {
         await page.evaluate((letters) => {
           const wider = new CSSStyleSheet()
           wider.replaceSync(`body, button { letter-spacing: ${letters} !important }`)

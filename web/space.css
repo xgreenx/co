@@ -26,18 +26,14 @@ body:has(.space:not([hidden])).stopped #say > .quiet { color: var(--you); font-w
   body:has(.space:not([hidden])) .rest { position: fixed; inset: auto auto 0.9rem 0.9rem; display: flex; flex-wrap: wrap; align-items: center; gap: 0.55rem; width: max-content; max-width: calc(100% - 1.8rem); margin: 0; padding: 0.25rem 1.1rem 0.25rem 0.25rem; border: 0; overflow: visible; }
   body:has(.space:not([hidden])) .rest > .button { order: 0; padding-inline: 1rem; }
   body:has(.space:not([hidden])):has(.playback) .rest { bottom: 6rem; }
+  /* Its notes take no room when the row breaks, only what the buttons leave: with wider letters they are cut, the time
+     first, and the bar takes a second row of the space once the buttons fill one. */
+  body:has(.space:not([hidden])) .rest > .quiet { flex: 999 1 0; min-width: 0; max-width: max-content; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  body:has(.space:not([hidden])) .rest > #read { flex-grow: 1; }
   /* What the card leaves is theirs, and it is too little for words. */
   :root[data-card] body .rest > .quiet { display: none; }
   :root[data-card] body .rest { max-width: calc(100% - var(--card-share) - 1.8rem); }
   :root[data-card=left] body .rest { left: calc(var(--card-share) + 0.9rem); }
-}
-/* With wider letters its notes are cut, the time first, before the bar takes a second row of the space. Beside a card, and
-   while all work stands still, it holds more than one row has room for: there it wraps, and so does each part of it. */
-@media (min-width: 48rem) {
-  :root:not([data-card]) body:not(.stopped):has(.space:not([hidden])) .rest { flex-wrap: nowrap; }
-  :root:not([data-card]) body:not(.stopped):has(.space:not([hidden])) .rest > * { flex: none; }
-  :root:not([data-card]) body:not(.stopped):has(.space:not([hidden])) .rest > .quiet { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  :root:not([data-card]) body:not(.stopped):has(.space:not([hidden])) .rest > #read { flex-shrink: 999; }
 }
 main:has(> .space:not([hidden])) { display: grid; grid-template-rows: minmax(0, 1fr); flex: 1; padding: 0; }
 .space { position: relative; min-height: 26rem; overflow: hidden; background: #05070c; color: var(--ink); color-scheme: dark; }
