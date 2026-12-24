@@ -69,6 +69,9 @@ struct Scope {
     /// A line that doesn't, though one of those matches it.
     #[serde(default)]
     unless: AnyOf,
+    /// How many such lines a change must hold at least.
+    #[serde(default)]
+    lines: usize,
 }
 
 /// Regular expressions of which one match is enough. One with a group `name` tells only what the other side of the
@@ -159,13 +162,19 @@ impl Scopes {
                 .added
                 .told_by(&added, &removed)
                 .chain(scope.removed.told_by(&removed, &added));
-            found.extend(told.filter(|line| stands(line)).filter_map(|line| {
-                Some(Touched {
-                    scope: scope.name.clone(),
-                    file: read(line.file)?.path.to_owned(),
-                    line: line.added.then_some(line.at),
+            let told: Vec<Touched> = told
+                .filter(|line| stands(line))
+                .filter_map(|line| {
+                    Some(Touched {
+                        scope: scope.name.clone(),
+                        file: read(line.file)?.path.to_owned(),
+                        line: line.added.then_some(line.at),
+                    })
                 })
-            }));
+                .collect();
+            if told.len() >= scope.lines {
+                found.extend(told);
+            }
         }
         found
     }

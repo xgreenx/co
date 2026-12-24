@@ -32,6 +32,11 @@ files = ['(^|/)tests/']
 skip = []
 added = ['#\[test\]']
 [[scope]]
+name = "large"
+files = ['\.txt$']
+added = ['\S']
+lines = 2
+[[scope]]
 name = "dependency"
 files = ['Cargo\.toml$']
 within = ['^\[dependencies\]']
@@ -119,5 +124,17 @@ fn a_scope_with_exceptions_of_its_own_reads_what_the_others_leave_out() {
     assert_eq!(
         touched(&[("tests/a.rs", file, text)]),
         [found("test", "tests/a.rs", Some(1))]
+    );
+}
+
+/// Break: ask for more than `lines` in place of as many, and the second change is in no scope.
+#[test]
+fn a_scope_that_counts_needs_as_many_lines_in_all_files_together() {
+    let one = "@@ -0,0 +1 @@\n+first\n";
+    let other = "@@ -0,0 +1 @@\n+second\n";
+    assert_eq!(touched(&[("a.txt", one, "first\n")]), []);
+    assert_eq!(
+        touched(&[("a.txt", one, "first\n"), ("b.txt", other, "second\n")]),
+        [found("large", "a.txt", Some(1)), found("large", "b.txt", Some(1))]
     );
 }
