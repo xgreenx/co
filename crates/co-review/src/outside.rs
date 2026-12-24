@@ -1,0 +1,395 @@
+//! `outside.toml`: how a call to another service is told in a changed file, which kinds there are, and what each kind's
+//! author is asked. A call is a statement with an added or changed line that one of its language's patterns matches.
+
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+
+use co_core::{Build, ConfigError, Refuses, checked_text};
+use indexmap::IndexMap;
+use regex::{Regex, RegexSet};
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+/// The settings' name in the build folder.
+const OUTSIDE: &str = "outside.toml";
+
+/// A kind of call, as the settings name it: `chain-read`.
+#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct CallKind(String);
+
+checked_text!(CallKind, is_name, String, |text| format!(
+    "a kind is lower-case words joined by `-`: {text:?}"
+));
+
+/// A question about a call, as the settings name it: `silent`.
+#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct QuestionName(String);
+
+checked_text!(QuestionName, is_name, String, |text| format!(
+    "a question's name is lower-case words joined by `-`: {text:?}"
+));
+
+/// Whether `text` is lower-case words joined by `-`.
+fn is_name(text: &str) -> bool {
+    text.split('-')
+        .all(|word| !word.is_empty() && word.bytes().all(|b| b.is_ascii_lowercase()))
+}
+
+/// What the questions about calls do.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+pub enum Mode {
+    /// Nobody is asked.
+    #[default]
+    Off,
+    /// The questions are printed.
+    Told,
+    /// An approve without the answers is refused.
+    Held,
+}
+
+/// `outside.toml`, whose patterns name only its kinds, and its kinds only its questions.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OutsideCalls {
+    /// What the questions do.
+    #[serde(default)]
+    pub mode: Mode,
+    /// What an author reads above the questions.
+    pub author: String,
+    /// What a reviewer reads above the author's answers.
+    pub reviewer: String,
+    /// Each question's words.
+    pub question: IndexMap<QuestionName, String>,
+    /// Each kind of call.
+    pub kind: IndexMap<CallKind, CallAsks>,
+    /// An answer that holds and one that doesn't.
+    pub example: Example,
+    /// The files that are read for no call, by their path.
+    skip: AnyOf,
+    /// Each language's files and calls.
+    language: IndexMap<String, Language>,
+}
+
+/// A kind of call to another service.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CallAsks {
+    /// What the call does, in words.
+    pub what: String,
+    /// The questions its author answers.
+    pub asks: Vec<QuestionName>,
+}
+
+/// One call with a good and a bad answer to a question.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Example {
+    /// The call, in words.
+    pub call: String,
+    /// The question answered.
+    pub question: QuestionName,
+    /// An answer that holds.
+    pub good: String,
+    /// One that doesn't.
+    pub bad: String,
+    /// Why it doesn't.
+    pub why: String,
+}
+
+/// How a language's files are told, and the calls in them.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Language {
+    /// How its files' names end.
+    files: Vec<String>,
+    /// A line that is a comment.
+    comment: Regexp,
+    /// A line that declares or imports a name, and calls nothing.
+    #[serde(default)]
+    names: AnyOf,
+    /// The line above an item that only tests hold.
+    #[serde(default)]
+    tests: AnyOf,
+    /// Its calls; the first that matches a line gives the call's kind.
+    call: Vec<CallPattern>,
+}
+
+/// A line that calls another service.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CallPattern {
+    /// The call's kind.
+    kind: CallKind,
+    /// The line holds one of these.
+    find: AnyOf,
+    /// And none of these.
+    #[serde(default)]
+    unless: AnyOf,
+}
+
+/// A regular expression.
+#[derive(Debug, Deserialize)]
+#[serde(try_from = "String")]
+struct Regexp(Regex);
+
+impl TryFrom<String> for Regexp {
+    type Error = regex::Error;
+
+    fn try_from(text: String) -> Result<Regexp, regex::Error> {
+        Regex::new(&text).map(Regexp)
+    }
+}
+
+/// Regular expressions of which one match is enough; none matches nothing.
+#[derive(Debug, Default, Deserialize)]
+#[serde(try_from = "Vec<String>")]
+struct AnyOf(RegexSet);
+
+impl TryFrom<Vec<String>> for AnyOf {
+    type Error = regex::Error;
+
+    fn try_from(texts: Vec<String>) -> Result<AnyOf, regex::Error> {
+        RegexSet::new(texts).map(AnyOf)
+    }
+}
+
+/// Settings that are no table of kinds, questions and patterns, or that name one they don't hold.
+#[derive(Debug, Error)]
+pub enum OutsideCallsError {
+    /// The build folder holds no such file, or it does not parse.
+    #[error(transparent)]
+    Config(#[from] ConfigError),
+    /// A pattern gives a kind that is not there.
+    #[error("{OUTSIDE}: a call of {language} has the kind {kind}, which [kind] does not hold")]
+    NoKind {
+        /// The pattern's language.
+        language: String,
+        /// The kind it gives.
+        kind: CallKind,
+    },
+    /// A kind or the example asks a question that is not there.
+    #[error("{OUTSIDE}: {by} asks {question}, which [question] does not hold")]
+    NoQuestion {
+        /// The kind, or `[example]`.
+        by: String,
+        /// The question it asks.
+        question: QuestionName,
+    },
+}
+
+impl Refuses for OutsideCallsError {}
+
+/// A file of a change.
+#[derive(Clone, Copy, Debug)]
+pub struct ChangedFile<'f> {
+    /// Its path at the head.
+    pub path: &'f str,
+    /// Its patch as GitHub gives it; none where GitHub leaves it out, and then every line counts as changed.
+    pub patch: Option<&'f str>,
+    /// Its whole text at the head.
+    pub text: &'f str,
+}
+
+/// What a call is known by at a later head: its line's number may move.
+#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+pub struct CallId {
+    /// The file.
+    pub file: String,
+    /// Its first matching line, without the white space around it.
+    pub text: String,
+    /// Which of the file's lines with that text it is, from 1.
+    pub nth: usize,
+}
+
+/// A call to another service that a change adds or changes.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OutsideCall {
+    /// What it is known by.
+    pub id: CallId,
+    /// Its kind.
+    pub kind: CallKind,
+    /// Its line's number at this head, from 1.
+    pub line: usize,
+}
+
+impl OutsideCalls {
+    /// The settings of the build folder.
+    pub fn of(build: &Build) -> Result<OutsideCalls, OutsideCallsError> {
+        let outside: OutsideCalls = build.read(OUTSIDE)?;
+        for (language, kind) in outside
+            .language
+            .iter()
+            .flat_map(|(name, l)| l.call.iter().map(move |c| (name, &c.kind)))
+        {
+            if !outside.kind.contains_key(kind) {
+                return Err(OutsideCallsError::NoKind {
+                    language: language.clone(),
+                    kind: kind.clone(),
+                });
+            }
+        }
+        let example = [("[example]".to_owned(), &outside.example.question)];
+        let asked = outside
+            .kind
+            .iter()
+            .flat_map(|(name, kind)| kind.asks.iter().map(move |q| (name.to_string(), q)));
+        match asked
+            .chain(example)
+            .find(|(_, question)| !outside.question.contains_key(*question))
+        {
+            Some((by, question)) => Err(OutsideCallsError::NoQuestion {
+                by,
+                question: question.clone(),
+            }),
+            None => Ok(outside),
+        }
+    }
+
+    /// Whether the file at `path` is read for calls: a language's file that is no test, example or generated code.
+    pub fn reads(&self, path: &str) -> bool {
+        self.language_of(path).is_some()
+    }
+
+    /// The calls that `file`'s change adds or changes, in its lines' order.
+    pub fn calls(&self, file: &ChangedFile<'_>) -> Vec<OutsideCall> {
+        let Some(language) = self.language_of(file.path) else {
+            return Vec::new();
+        };
+        let lines: Vec<&str> = file.text.lines().collect();
+        let changed = file.patch.map(|patch| Patch(patch).added());
+        let tests = language.only_tests(&lines);
+        let mut seen: HashMap<&str, usize> = HashMap::new();
+        let mut statement = Statement::default();
+        let mut calls = Vec::new();
+        for (at, line) in lines.iter().enumerate() {
+            let text = line.trim();
+            let nth = seen.entry(text).and_modify(|n| *n += 1).or_insert(1);
+            if language.comment.0.is_match(line) {
+                continue;
+            }
+            statement.goes_to(line);
+            let new = changed.as_ref().is_none_or(|changed| changed.contains(&(at + 1)));
+            if !new || statement.called || tests.iter().any(|tests| tests.contains(&at)) {
+                continue;
+            }
+            if let Some(kind) = language.kind_of(line) {
+                statement.called = true;
+                let id = CallId {
+                    file: file.path.to_owned(),
+                    text: text.to_owned(),
+                    nth: *nth,
+                };
+                calls.push(OutsideCall {
+                    id,
+                    kind: kind.clone(),
+                    line: at + 1,
+                });
+            }
+        }
+        calls
+    }
+
+    fn language_of(&self, path: &str) -> Option<&Language> {
+        let ends = |language: &&Language| language.files.iter().any(|end| path.ends_with(end.as_str()));
+        self.language
+            .values()
+            .find(ends)
+            .filter(|_| !self.skip.0.is_match(path))
+    }
+}
+
+impl Language {
+    /// The kind of the call in `line`, if it calls.
+    fn kind_of(&self, line: &str) -> Option<&CallKind> {
+        let calls = |call: &&CallPattern| call.find.0.is_match(line) && !call.unless.0.is_match(line);
+        self.call
+            .iter()
+            .find(calls)
+            .filter(|_| !self.names.0.is_match(line))
+            .map(|call| &call.kind)
+    }
+
+    /// The lines, from 0, of the items that only tests hold: each from its mark to the line that closes it, no deeper
+    /// than the mark.
+    fn only_tests(&self, lines: &[&str]) -> Vec<Range<usize>> {
+        let mut items: Vec<Range<usize>> = Vec::new();
+        for (at, mark) in lines.iter().enumerate().filter(|(_, line)| self.tests.0.is_match(line)) {
+            if items.last().is_some_and(|item| item.contains(&at)) {
+                continue;
+            }
+            let closes = |line: &&str| indent(line) == indent(mark) && line.trim_end().ends_with(['}', ';', ',']);
+            let length = lines.iter().skip(at).position(closes).unwrap_or(lines.len());
+            items.push(at..at + length + 1);
+        }
+        items
+    }
+}
+
+/// The statement that a file's lines are read in.
+#[derive(Default)]
+struct Statement {
+    /// How deep its first line stands; none between two statements.
+    depth: Option<usize>,
+    /// Whether the line before ended it.
+    ended: bool,
+    /// Whether a call was found in it.
+    called: bool,
+}
+
+impl Statement {
+    /// Reads on to `line`, which goes on with this statement or opens the next.
+    fn goes_to(&mut self, line: &str) {
+        let text = line.trim();
+        let goes_on = |depth| indent(line) > depth || text.starts_with(['.', ')', ']', '}', '?']);
+        if self.ended || text.is_empty() || !self.depth.is_some_and(goes_on) {
+            *self = Statement {
+                depth: (!text.is_empty()).then(|| indent(line)),
+                ..Statement::default()
+            };
+        }
+        self.ended = text.ends_with([';', '{', '}']);
+    }
+}
+
+/// How many characters of white space `line` opens with.
+fn indent(line: &str) -> usize {
+    line.chars().take_while(|c| c.is_whitespace()).count()
+}
+
+/// A file's hunks, as GitHub gives them.
+struct Patch<'p>(&'p str);
+
+impl Patch<'_> {
+    /// The numbers at the head, from 1, of the lines it adds. A line that it only moves or indents is none.
+    fn added(&self) -> HashSet<usize> {
+        let mut removed: HashMap<&str, usize> = HashMap::new();
+        for text in self.0.lines().filter_map(|line| line.strip_prefix('-')) {
+            *removed.entry(text.trim()).or_default() += 1;
+        }
+        let mut added = HashSet::new();
+        let mut next = 0;
+        for line in self.0.lines() {
+            if let Some(hunk) = line.strip_prefix("@@ ") {
+                next = Patch::head_start(hunk).unwrap_or(next);
+            } else if let Some(text) = line.strip_prefix('+') {
+                match removed.get_mut(text.trim()).filter(|left| **left > 0) {
+                    Some(left) => *left -= 1,
+                    None => _ = added.insert(next),
+                }
+                next += 1;
+            } else if !line.starts_with(['-', '\\']) {
+                next += 1;
+            }
+        }
+        added
+    }
+
+    /// Where a hunk starts at the head, by its header without the leading `@@`: `-1,4 +1,6 @@`.
+    fn head_start(hunk: &str) -> Option<usize> {
+        let (_, head) = hunk.split_once('+')?;
+        head.split([',', ' ']).next()?.parse().ok()
+    }
+}
