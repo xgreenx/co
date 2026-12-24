@@ -14,7 +14,6 @@
 pub mod cmd {
     pub mod agent;
     pub mod awaited;
-    pub mod browser;
     pub mod company;
     pub mod daemon;
     pub mod disk;
@@ -63,11 +62,11 @@ use clap::{Parser, Subcommand};
 use cmd::daemon::hearing::StoreHearing;
 use cmd::msg::Desk;
 use cmd::{
-    agent::AgentArgs, awaited::WaitCommand, browser::BrowserCommand, company::CompanyArgs, daemon::DaemonArgs,
-    disk::DiskArgs, hook::HookArgs, knowledge::KnowledgeArgs, ledger::LedgerArgs, limits::LimitsArgs,
-    memory::MemoryArgs, msg::MsgArgs, page::PageArgs, prs::PrsArgs, roles::RolesArgs, run::RunCommand,
-    settings::SettingsArgs, shims::ShimsArgs, staff::StaffArgs, task::TaskArgs, timeout::TimeoutArgs,
-    update::CommandsArgs, update::UpdateArgs, usage::UsageArgs, watch::WatchArgs, word::WordCommand,
+    agent::AgentArgs, awaited::WaitCommand, company::CompanyArgs, daemon::DaemonArgs, disk::DiskArgs, hook::HookArgs,
+    knowledge::KnowledgeArgs, ledger::LedgerArgs, limits::LimitsArgs, memory::MemoryArgs, msg::MsgArgs, page::PageArgs,
+    prs::PrsArgs, roles::RolesArgs, run::RunCommand, settings::SettingsArgs, shims::ShimsArgs, staff::StaffArgs,
+    task::TaskArgs, timeout::TimeoutArgs, update::CommandsArgs, update::UpdateArgs, usage::UsageArgs, watch::WatchArgs,
+    word::WordCommand,
 };
 use co_core::company::{Settings, SettingsError};
 use co_core::daemon::{self, Daemon, NoSocket, Socket, StoreId, StoreKind};
@@ -735,9 +734,6 @@ pub enum Area {
     /// The owner's list: what waits on the owner now. A manager adds an item and takes it off.
     #[command(subcommand)]
     Wait(WaitCommand),
-    /// The browsers let onto the owner's page. A manager lets one in and takes it out.
-    #[command(subcommand)]
-    Browser(BrowserCommand),
     /// The owner's words from the page, looked up by their number.
     #[command(subcommand)]
     Word(WordCommand),
@@ -801,7 +797,6 @@ impl Command for Area {
             Area::Hook(args) => args.queue(),
             Area::Msg(args) => args.queue(),
             Area::Wait(args) => args.queue(),
-            Area::Browser(args) => args.queue(),
             Area::Word(args) => args.queue(),
             Area::Watch(args) => args.queue(),
             Area::Company(args) => args.queue(),
@@ -839,7 +834,6 @@ impl Command for Area {
             Area::Hook(args) => checked.hand(ctx, args),
             Area::Msg(args) => checked.hand(ctx, args),
             Area::Wait(args) => checked.hand(ctx, args),
-            Area::Browser(args) => checked.hand(ctx, args),
             Area::Word(args) => checked.hand(ctx, args),
             Area::Watch(args) => checked.hand(ctx, args),
             Area::Company(args) => checked.hand(ctx, args),

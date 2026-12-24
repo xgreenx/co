@@ -619,11 +619,30 @@ export interface Shape {
   close(): void
 }
 
-/** Where a browser that is not let in stands: the answer to `/door/knock` and `/door/enter`. */
+/** A kind of proof by which the owner signs in. */
+export type ProofKind = 'passkey' | { account: string }
+
+/** What the page at the door needs to ask for proofs: the answer to `/door/start`. */
+export interface SignInStart {
+  /** What a passkey signs, in base64 for addresses. */
+  challenge: string
+  providers: { provider: string; name: string }[]
+}
+
+/** A new proof, and what its provider calls the account. */
+export interface Brought {
+  kind: ProofKind
+  called: string | null
+}
+
+/** Where a browser that is not signed in stands: the answer to every other step at `/door/`. */
 export type AtDoor =
-  /** The code to show, and the pass that asks whether it was typed. */
-  | { is: 'code'; code: string; pass: string; until: string }
+  | { is: 'leaves'; to: string }
+  /** The kinds it showed, and until when another counts beside them. */
+  | { is: 'one_more'; shown: ProofKind[]; until: string }
+  /** The code for exactly the new proofs beside it. */
+  | { is: 'code'; code: string; brought: Brought[]; until: string }
   | { is: 'waits'; until: string }
-  /** What goes with each press; a cookie that no script reads goes with the rest. */
-  | { is: 'in'; name: string; press: string }
+  /** What goes with each press; cookies that no script reads go with the rest. */
+  | { is: 'in'; press: string }
   | { is: 'gone' }
