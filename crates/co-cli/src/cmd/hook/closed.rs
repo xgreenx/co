@@ -16,6 +16,7 @@ use co_core::{Globs, IfThere as _, Refusal, pattern};
 use co_usage::shell::{Heredoc, Ran, Script, Then};
 use regex::{NoExpand, Regex};
 use serde::Deserialize;
+use thiserror::Error;
 
 mod find;
 
@@ -227,7 +228,11 @@ impl Closed {
         };
         let rules = settings.permissions.deny.into_iter();
         let rules = rules.filter_map(|spelled| Rule::of(spelled, main, home).transpose());
-        Ok(Closed(rules.collect::<Result<_, String>>().map_err(unread)?))
+        Ok(Closed(
+            rules
+                .collect::<Result<_, RuleError>>()
+                .map_err(|e| unread(e.to_string()))?,
+        ))
     }
 
     /// The first closed path that `line`, run in `folder`, reads or changes.
@@ -296,9 +301,19 @@ impl Closed {
     }
 }
 
+/// A rule whose path does not read.
+#[derive(Debug, Error)]
+#[error("{spelled}: {why}")]
+struct RuleError {
+    /// The rule, as the settings spell it.
+    spelled: String,
+    /// What its path lacks.
+    why: <Globs as TryFrom<Vec<String>>>::Error,
+}
+
 impl Rule {
     /// The rule `spelled`; none for one that closes no path.
-    fn of(spelled: String, main: &Path, home: &Path) -> Result<Option<Rule>, String> {
+    fn of(spelled: String, main: &Path, home: &Path) -> Result<Option<Rule>, RuleError> {
         let Some((tool, path)) = spelled.strip_suffix(')').and_then(|rule| rule.split_once('(')) else {
             return Ok(None);
         };
@@ -322,7 +337,10 @@ impl Rule {
         let folder = path.strip_suffix("/**").map(str::to_owned);
         let is_folder = folder.is_some();
         let paths = folder.into_iter().chain([path]).collect::<Vec<_>>();
-        let paths = Globs::try_from(paths).map_err(|e| format!("{spelled}: {e}"))?;
+        let paths = Globs::try_from(paths).map_err(|why| RuleError {
+            spelled: spelled.clone(),
+            why,
+        })?;
         Ok(Some(Rule {
             spelled,
             reads,

@@ -24,7 +24,7 @@ use co_ledger::decisions::Ledger;
 use co_ledger::needs::Question;
 use co_messages::envelope::{Kind, MessageId, Outgoing, Received, SendRoute, Sender, SentTo, ShowRoute, StandsRoute};
 use co_messages::members::KeptStaff;
-use co_messages::messages::record::MergeLine;
+use co_messages::messages::record::{IdError, MergeLine};
 use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute};
 use co_messages::question;
 use co_messages::queue::{
@@ -53,6 +53,7 @@ use co_watch::event::{GitHubEvent, GitHubRoute};
 use co_watch::ring::Processes;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
+use thiserror::Error;
 
 use crate::cmd::doers::CompanyDoers;
 use crate::cmd::msg::ring::Machine;
@@ -767,17 +768,28 @@ pub struct MergeArgs {
     read: Option<At>,
 }
 
+/// A word that names no merge line.
+#[derive(Debug, Error)]
+enum MergeLineError {
+    /// It is a pull request's link.
+    #[error("{}", MergeArgs::EITHER)]
+    Link,
+    /// It is no message's id.
+    #[error(transparent)]
+    Id(IdError),
+}
+
 impl MergeArgs {
     /// Which of a merge line and a link to leave out.
     const EITHER: &str = "a merge line names its pull request and head itself. Leave out the link and --at, or leave out \
                           --re and merge `co pr merge <PR link> --at <head>`";
 
     /// The merge line `word` names; a link is refused with what to leave out.
-    fn line(word: &str) -> Result<MessageId, String> {
+    fn line(word: &str) -> Result<MessageId, MergeLineError> {
         word.parse::<MessageId>()
             .map_err(|why| match word.parse::<PullRequestRef>() {
-                Ok(_) => MergeArgs::EITHER.to_owned(),
-                Err(_) => why.to_string(),
+                Ok(_) => MergeLineError::Link,
+                Err(_) => MergeLineError::Id(why),
             })
     }
 

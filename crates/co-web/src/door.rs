@@ -242,10 +242,11 @@ impl Door<'_> {
         Ok(held.and_then(|pass| Pass::try_from(pass.to_owned()).ok()))
     }
 
-    /// The pass it presses with; none for a text that is no pass.
-    fn press_pass(&self) -> Result<Option<Pass>, RequestError> {
+    /// The pass it presses with; what it gets without one, or for a text that is no pass.
+    fn press_pass(&self) -> Result<Result<Pass, Answer>, RequestError> {
         let sent = self.head.one(PRESS_PASS)?;
-        Ok(sent.and_then(|pass| Pass::try_from(pass.to_owned()).ok()))
+        let pass = sent.and_then(|pass| Pass::try_from(pass.to_owned()).ok());
+        Ok(pass.ok_or(Answer::Forbidden))
     }
 
     /// Whether the browser is signed in. `uses`: the owner loads the page, which keeps its browser signed in.
@@ -336,8 +337,9 @@ impl Door<'_> {
 
     /// What a browser gets that may not send a file now; none for one that may.
     pub(crate) fn sends(&self) -> Result<Option<Answer>, RequestError> {
-        let Some(pass) = self.press_pass()? else {
-            return Ok(Some(Answer::Forbidden));
+        let pass = match self.press_pass()? {
+            Ok(pass) => pass,
+            Err(answer) => return Ok(Some(answer)),
         };
         Ok(match self.ask::<FileRoomRoute, _>(pass) {
             Ok(FileRoom::Free) => None,
@@ -422,8 +424,9 @@ impl Door<'_> {
 
     /// What the browser presses with and what it sends; else what it gets instead.
     fn pressed(&self, body: &[u8]) -> Result<Result<FromBrowser, Answer>, RequestError> {
-        let Some(pass) = self.press_pass()? else {
-            return Ok(Err(Answer::Forbidden));
+        let pass = match self.press_pass()? {
+            Ok(pass) => pass,
+            Err(answer) => return Ok(Err(answer)),
         };
         let read = |text: &str| serde_json::from_slice(&URL_SAFE_NO_PAD.decode(text).ok()?).ok();
         let signed = match self.head.one(PRESS_SIGNED)?.map(read) {

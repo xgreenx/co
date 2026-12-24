@@ -14,6 +14,8 @@ use co_fixtures::github::Repo;
 use co_fixtures::store::GitStore;
 use tempfile::TempDir;
 
+use crate::ran::short_home;
+
 type Outcome = Result<(), Box<dyn Error>>;
 
 /// The build of an installed program, as its name holds it.
@@ -236,7 +238,7 @@ fn a_program_names_its_build_to_the_daemon() -> Outcome {
     symlink(Build::compiled().path(), installed.0.path().join("build"))?;
     let store = GitStore::open();
     // Under `/tmp`, so the socket under it fits a socket address.
-    let home = tempfile::Builder::new().prefix("co").tempdir_in("/tmp")?;
+    let home = short_home();
     let socket = Home::at(home.path()).daemon_socket(&StoreId::of(store.root())?);
     fs::create_dir_all(socket.parent().ok_or("the socket's folder")?)?;
     let listener = UnixListener::bind(&socket)?;
