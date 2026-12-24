@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use co_core::company::{OWNER, OWNER_WORD};
 use co_core::details::{Belongs, Draft, Hold, Say};
-use co_core::{DecisionId, MANAGER, QuestionId, Refusal};
+use co_core::{DecisionId, MANAGER, OneLine as _, QuestionId, Refusal};
 use co_ledger::decisions::{self, Ledger, Moment, Over, RowName};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
@@ -63,11 +63,6 @@ pub(super) struct ToOwner {
     pub(super) recommend: Option<Say>,
 }
 
-/// `text` on one line.
-fn on_a_line(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
 impl Question {
     /// What stands still until its answer: its row or its asker, and who else it holds up.
     fn holds(&self, scene: &Scene) -> Result<Vec<Hold>, Refusal> {
@@ -105,9 +100,9 @@ impl Question {
         Ok(Draft {
             task: given.task.or_else(|| Some(Belongs::Task(self.about.task.clone()))),
             step: given.step,
-            why: given.why.or_else(|| Some(on_a_line(&self.why))),
+            why: given.why.or_else(|| Some(self.why.one_line())),
             act: given.act.or_else(|| Some(vec!["Press your answer".to_owned()])),
-            because: given.because.or_else(|| Some(on_a_line(advice))),
+            because: given.because.or_else(|| Some(advice.one_line())),
             choices: given.choices.or(choices),
             takes: given.takes.or_else(|| Some("one press".to_owned())),
             by: given.by,
@@ -192,7 +187,7 @@ impl Questioning {
         let choices = item.details.map(|details| details.choices).unwrap_or_default();
         let settled = Settled::of(&choices, text);
         let settles = said.typed().map(|typed| match settled.then {
-            _ if !read => on_a_line(&said.sentence),
+            _ if !read => said.sentence.one_line(),
             Some(then) => then.to_owned(),
             None => format!("{} {OWNER}: {}", item.what, typed.lines().next().unwrap_or_default()),
         });

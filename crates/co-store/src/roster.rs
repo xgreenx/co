@@ -9,7 +9,7 @@ use std::time::SystemTime;
 
 use co_core::company::OWNER;
 use co_core::{
-    At, Build, ConfigError, DEVELOPER, MANAGER, REVIEWER, Refusal, StaffLimits, StoreJson, TEAM_LEAD, WordId,
+    At, Build, ConfigError, DEVELOPER, MANAGER, Minute, REVIEWER, Refusal, StaffLimits, StoreJson, TEAM_LEAD, WordId,
     json_lines,
 };
 use co_session::prompt::Prompted;
@@ -235,11 +235,7 @@ impl From<Hold> for Change {
 impl fmt::Display for Hold {
     /// What everybody reads first while it stands.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "held by {OWNER} since {} UTC: wait",
-            Timestamp::from(self.at).strftime("%Y-%m-%d %H:%M")
-        )
+        write!(f, "held by {OWNER} since {} UTC: wait", Minute::from(self.at))
     }
 }
 
