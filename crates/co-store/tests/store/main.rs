@@ -13,6 +13,7 @@ mod orbit;
 mod owners;
 mod query;
 mod queue;
+mod renamed;
 mod roster;
 mod snapshot;
 mod tasks;

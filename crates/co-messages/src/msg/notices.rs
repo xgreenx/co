@@ -96,7 +96,7 @@ pub enum NoticeError {
         waiting: Unpublished,
     },
     /// This stall of this backlog was told already.
-    #[error("{waiting}: the managers were told of this already")]
+    #[error("{waiting}: the {}s were told of this already", called(MANAGER))]
     Told {
         /// What origin's branch lacks.
         waiting: Unpublished,
