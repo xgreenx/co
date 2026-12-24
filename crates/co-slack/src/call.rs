@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use co_command::ghapp::CurlQuoted;
-use co_core::{Command, CommandRunner as _, Env, RunError, SlackIdError, SlackPerson, SlackWorkspace, System};
+use co_core::{
+    Command, CommandRunner as _, Env, Replace as _, RunError, SlackIdError, SlackPerson, SlackWorkspace, System,
+};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -17,6 +19,10 @@ use serde::{Deserialize, Serialize};
 pub const APP_TOKEN: &str = "app-token";
 /// The file of the token that reads and posts, in the application's folder.
 pub const BOT_TOKEN: &str = "bot-token";
+/// What the first starts with.
+const APP: &str = "xapp-";
+/// What the second starts with.
+const BOT: &str = "xoxb-";
 /// How long one call may take.
 const TIMEOUT: Duration = Duration::from_secs(20);
 /// The most bytes of one answer.
@@ -60,11 +66,47 @@ impl Token {
     /// The token in the file `name` of `folder`, which starts with `kind`.
     fn read(folder: &Path, name: &'static str, kind: &'static str) -> Result<Token, SlackCallError> {
         let text = fs::read_to_string(folder.join(name)).map_err(|source| SlackCallError::Token { name, source })?;
+        Token::of(&text, name, kind)
+    }
+
+    /// The token `text` is, for the file `name`, without the space around it.
+    fn of(text: &str, name: &'static str, kind: &'static str) -> Result<Token, SlackCallError> {
         let token = text.trim();
         match token.starts_with(kind) && token.bytes().all(|byte| byte.is_ascii_graphic()) {
             true => Ok(Token(token.to_owned())),
             false => Err(SlackCallError::NoToken { name, kind }),
         }
+    }
+}
+
+/// The application's two tokens.
+#[derive(Clone, Debug)]
+pub struct SlackTokens {
+    app: Token,
+    bot: Token,
+}
+
+impl SlackTokens {
+    /// The tokens that `app`, which opens the connection, and `bot`, which reads and posts, are.
+    pub fn of(app: &str, bot: &str) -> Result<SlackTokens, SlackCallError> {
+        Ok(SlackTokens {
+            app: Token::of(app, APP_TOKEN, APP)?,
+            bot: Token::of(bot, BOT_TOKEN, BOT)?,
+        })
+    }
+
+    /// The tokens in `folder`.
+    fn read(folder: &Path) -> Result<SlackTokens, SlackCallError> {
+        Ok(SlackTokens {
+            app: Token::read(folder, APP_TOKEN, APP)?,
+            bot: Token::read(folder, BOT_TOKEN, BOT)?,
+        })
+    }
+
+    /// Writes them into `folder`, each in a file that this account alone reads.
+    pub fn keep(&self, folder: &Path) -> io::Result<()> {
+        folder.join(APP_TOKEN).replace_with(self.app.0.as_bytes())?;
+        folder.join(BOT_TOKEN).replace_with(self.bot.0.as_bytes())
     }
 }
 
@@ -79,10 +121,10 @@ pub enum SlackCallError {
         /// Why.
         source: io::Error,
     },
-    /// A file holds no token of its kind.
-    #[error("the file {name} holds no token that starts with {kind}")]
+    /// A text is no token of its kind.
+    #[error("{name}: no token that starts with {kind}")]
     NoToken {
-        /// The file.
+        /// Its file.
         name: &'static str,
         /// What the token starts with.
         kind: &'static str,
@@ -210,8 +252,7 @@ pub struct Slack {
     host: SlackHost,
     folder: PathBuf,
     curl: PathBuf,
-    app: Token,
-    bot: Token,
+    tokens: SlackTokens,
 }
 
 /// Who the application is in Slack.
@@ -238,8 +279,7 @@ impl Slack {
             host,
             folder: folder.to_owned(),
             curl: curl.to_owned(),
-            app: Token::read(folder, APP_TOKEN, "xapp-")?,
-            bot: Token::read(folder, BOT_TOKEN, "xoxb-")?,
+            tokens: SlackTokens::read(folder)?,
         })
     }
 
@@ -256,7 +296,7 @@ impl Slack {
             user_id: String,
         }
         let method = "auth.test";
-        let own: Own = self.call(&self.bot, method, &Sent::Nothing)?;
+        let own: Own = self.call(&self.tokens.bot, method, &Sent::Nothing)?;
         let id = |source| SlackCallError::Id { method, source };
         let workspace: SlackWorkspace = own.team_id.parse().map_err(id)?;
         let user = SlackPerson::of(&workspace, &own.user_id).map_err(id)?;
@@ -269,7 +309,7 @@ impl Slack {
         struct Opened {
             url: String,
         }
-        let opened: Opened = self.call(&self.app, "apps.connections.open", &Sent::Nothing)?;
+        let opened: Opened = self.call(&self.tokens.app, "apps.connections.open", &Sent::Nothing)?;
         Ok(opened.url)
     }
 
@@ -279,7 +319,7 @@ impl Slack {
         method: &'static str,
         asked: &[(&str, &str)],
     ) -> Result<T, SlackCallError> {
-        self.call(&self.bot, method, &Sent::Query(asked))
+        self.call(&self.tokens.bot, method, &Sent::Query(asked))
     }
 
     /// Has `method` do what `told` says.
@@ -289,7 +329,7 @@ impl Slack {
         told: &impl Serialize,
     ) -> Result<T, SlackCallError> {
         let json = serde_json::to_string(told).map_err(|source| SlackCallError::Answer { method, source })?;
-        self.call(&self.bot, method, &Sent::Json(json))
+        self.call(&self.tokens.bot, method, &Sent::Json(json))
     }
 
     fn call<T: DeserializeOwned>(

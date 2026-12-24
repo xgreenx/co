@@ -722,6 +722,8 @@ fn each_command_meets_the_queue_as_it_says() {
                 "page",
                 "page list",
                 "page secret mail",
+                "slack --door slack.sock",
+                "slack key",
                 "update",
                 "commands",
                 "settings",

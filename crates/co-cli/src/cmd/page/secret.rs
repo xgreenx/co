@@ -1,5 +1,6 @@
 //! `co page secret`: the page's secret at a provider goes from the owner's hand into its file.
 
+use std::fmt::Display;
 use std::io::{self, IsTerminal as _, Write};
 use std::process::ExitCode;
 
@@ -20,26 +21,31 @@ pub struct PageSecretAt {
 impl PageSecretAt {
     /// Asks for the secret at the terminal and keeps it, in place of an earlier one.
     pub(crate) fn keep(&self, home: &Home, out: &mut dyn Write) -> Result<ExitCode, Refusal> {
-        let refused = |error: &dyn std::fmt::Display| Refusal::new(format!("co page secret: {error}"));
-        if !io::stdin().is_terminal() {
-            return Err(refused(
-                &"type it in a terminal: what a program hands on stands in more places",
-            ));
-        }
+        let refused = |error: &dyn Display| Refusal::new(format!("co page secret: {error}"));
         let provider = self.provider.as_str();
-        out.print(format_args!(
-            "The page's secret at {provider}, which does not show as you paste it: "
-        ))?;
-        let secret: PageSecret = unshown()
+        let secret: PageSecret = typed(&format_args!("The page's secret at {provider}"), out)
             .map_err(|error| refused(&error))?
             .parse()
             .map_err(|error| refused(&error))?;
         secret
             .keep(&home.provider_secrets(), &self.provider)
             .map_err(|error| refused(&error))?;
-        out.print(format_args!("\nkept: the page shows it to {provider} alone\n"))?;
+        out.print(format_args!("kept: the page shows it to {provider} alone\n"))?;
         Ok(ExitCode::SUCCESS)
     }
+}
+
+/// The secret somebody types at the terminal when asked for `what`; nothing shows it.
+pub(crate) fn typed(what: &dyn Display, out: &mut dyn Write) -> Result<String, Refusal> {
+    if !io::stdin().is_terminal() {
+        return Err(Refusal::new(
+            "type it in a terminal: what a program hands on stands in more places",
+        ));
+    }
+    out.print(format_args!("{what}, which does not show as you paste it: "))?;
+    let line = unshown().map_err(|error| Refusal::new(error.to_string()))?;
+    out.print("\n")?;
+    Ok(line)
 }
 
 /// A line typed at the terminal, which does not show it.

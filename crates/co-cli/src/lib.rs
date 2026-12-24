@@ -71,8 +71,8 @@ use cmd::{
     docker::DockerArgs, hook::HookArgs, knowledge::KnowledgeArgs, ledger::LedgerArgs, limits::LimitsArgs,
     memory::MemoryArgs, msg::MsgArgs, page::PageArgs, prs::PrsArgs, question::AnswerArgs, question::AskArgs,
     roles::RolesArgs, run::RunCommand, self_merge::SelfMergeCommand, settings::SettingsArgs, shims::ShimsArgs,
-    slack::SlackCommand, staff::StaffArgs, task::TaskArgs, timeout::TimeoutArgs, update::CommandsArgs,
-    update::UpdateArgs, usage::UsageArgs, watch::WatchArgs, word::WordCommand,
+    slack::SlackArgs, staff::StaffArgs, task::TaskArgs, timeout::TimeoutArgs, update::CommandsArgs, update::UpdateArgs,
+    usage::UsageArgs, watch::WatchArgs, word::WordCommand,
 };
 use co_core::company::{Settings, SettingsError};
 use co_core::daemon::{self, Daemon, NoSocket, Socket, StoreId, StoreKind};
@@ -758,9 +758,8 @@ pub enum Area {
     /// The owner's words from the page, looked up by their number.
     #[command(subcommand)]
     Word(WordCommand),
-    /// `slack`: the company's application in Slack.
-    #[command(subcommand, hide = true)]
-    Slack(SlackCommand),
+    /// The company's application in Slack, and what the team does in its threads.
+    Slack(SlackArgs),
     /// `next` and `webhook`: what waits on the caller, and GitHub's webhook deliveries.
     #[command(flatten)]
     Watch(WatchArgs),

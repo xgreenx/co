@@ -3,12 +3,14 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fmt;
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{Command, CommandRunner, Env, RunError};
+use co_core::{Command, CommandRunner, Env, Replace as _, RunError};
 use co_usage::{Headless, HeadlessEnd, Tokens};
 use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::{Deserialize, Serialize};
@@ -66,6 +68,9 @@ impl<'b> Bounds<'b> {
     }
 }
 
+/// The file of the key, in the folder of the application it pays for.
+pub const API_KEY: &str = "api-key";
+
 /// The key of an API account, which pays for a session in place of the user's sign-in. It is never printed.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ApiKey(String);
@@ -94,6 +99,18 @@ impl fmt::Debug for ApiKey {
 }
 
 impl ApiKey {
+    /// The key that [`ApiKey::keep`] left in `folder`.
+    pub fn read(folder: &Path) -> io::Result<ApiKey> {
+        let text = fs::read_to_string(folder.join(API_KEY))?;
+        text.parse()
+            .map_err(|error: NoApiKey| io::Error::new(io::ErrorKind::InvalidData, error))
+    }
+
+    /// Writes it into `folder`, in a file that this account alone reads.
+    pub fn keep(&self, folder: &Path) -> io::Result<()> {
+        folder.join(API_KEY).replace_with(self.0.as_bytes())
+    }
+
     /// The environment of a session this key pays for: [`bare`] of `caller`, at home in `home`, a folder without a
     /// sign-in, so that a refused key ends the session. It writes nowhere else.
     pub(crate) fn session(&self, caller: &Env, home: &Path) -> Env {
