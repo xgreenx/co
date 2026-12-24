@@ -85,7 +85,7 @@ use super::managers::Managers;
 use super::now::Now;
 use super::pressing::{PressNews, Takes, Tended};
 use super::{BUILD, Daemon};
-use crate::cmd::slack::shelf::{Sources, ToldPages};
+use crate::cmd::slack::shelf::{ShelfSources, ToldPages};
 
 /// Handlers of the server's routes.
 type Handlers = Vec<Arc<dyn Handler>>;
@@ -180,12 +180,12 @@ impl<'d> Routes<'d> {
     }
 
     /// What the company's application in Slack answers from.
-    pub fn slack_sources(&self) -> Sources<Gh> {
+    pub fn slack_sources(&self) -> ShelfSources<Gh> {
         let told = ToldPages {
             env: Env::current(),
             main: self.daemon.main.clone(),
         };
-        Sources {
+        ShelfSources {
             copies: Mirrors {
                 folder: self.daemon.home.slack_sources(),
                 source: Source::github(None),

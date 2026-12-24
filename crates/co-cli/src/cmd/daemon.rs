@@ -87,7 +87,7 @@ use co_watch::weekly::WeeklyRuns;
 use super::listening::Listening;
 use super::msg::ring::Machine;
 use super::slack::merged::{Merged, RULES, SETTINGS, TellsRules, TellsSettings};
-use super::slack::shelf::{Sources, TellsShelf};
+use super::slack::shelf::{ShelfSources, TellsShelf};
 use hearing::StoreHearing;
 use present::Present;
 use pressing::Tended;
@@ -519,7 +519,7 @@ impl Daemon {
 
     /// The door of the company's application in Slack, bound beside the daemon's socket, where it answers from
     /// `sources`.
-    fn slack_door(&self, sources: Sources<Gh>) -> Result<SlackDoor, Refusal> {
+    fn slack_door(&self, sources: ShelfSources<Gh>) -> Result<SlackDoor, Refusal> {
         let settings = Arc::new(Merged::of(Env::current(), self.main.clone(), SETTINGS));
         let rules = Merged::of(Env::current(), self.main.clone(), RULES);
         let shelf = TellsShelf::of(Arc::clone(&settings), sources, Arc::new(SystemClock));

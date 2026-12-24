@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use co_cli::cmd::slack::merged::{Merged, SETTINGS};
-use co_cli::cmd::slack::shelf::{Sources, TellsShelf, ToldPages};
+use co_cli::cmd::slack::shelf::{ShelfSources, TellsShelf, ToldPages};
 use co_core::daemon::Serves as _;
 use co_core::{At, Env, PrState};
 use co_fixtures::github::{FakeGitHub, Repo as _};
@@ -76,7 +76,7 @@ impl Company {
                 .collect::<Result<BTreeMap<_, _>, Box<dyn Error>>>()?,
             ..FakeGitHub::default()
         };
-        let sources = Sources {
+        let sources = ShelfSources {
             copies: Mirrors {
                 folder: folder.path().join("copies"),
                 source: Source {

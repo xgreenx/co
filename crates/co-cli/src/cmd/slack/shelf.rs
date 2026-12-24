@@ -68,7 +68,7 @@ impl<G: GitHub + Send + Sync> Pages for Versions<G> {
 }
 
 /// Where the shelf is gathered from.
-pub struct Sources<G> {
+pub struct ShelfSources<G> {
     /// The copies of the listed repositories. Nobody signs in to fetch them, so a private one stays out.
     pub copies: Mirrors,
     /// What tells of their pull requests.
@@ -90,7 +90,7 @@ struct Gathered {
     whole: bool,
 }
 
-impl<G: GitHub + Send + Sync> Sources<G> {
+impl<G: GitHub + Send + Sync> ShelfSources<G> {
     /// What `listed` opens. What can't be read stays out.
     fn gather(&self, listed: &[SlackSource]) -> Gathered {
         let (open, live): (Vec<_>, Vec<_>) = listed.iter().partition(|source| source.at == SlackRevision::Main);
@@ -171,7 +171,7 @@ impl<G: GitHub + Send + Sync> Sources<G> {
 /// Tells the application what it answers from.
 pub struct TellsShelf<G> {
     settings: Arc<Merged<SlackSettings>>,
-    sources: Sources<G>,
+    sources: ShelfSources<G>,
     clock: Arc<dyn Clock + Send + Sync>,
     /// Held while it gathers, so two asks at once gather once.
     kept: Mutex<Option<Kept>>,
@@ -189,7 +189,7 @@ impl<G> TellsShelf<G> {
     /// The shelf of the sources that `settings` list.
     pub fn of(
         settings: Arc<Merged<SlackSettings>>,
-        sources: Sources<G>,
+        sources: ShelfSources<G>,
         clock: Arc<dyn Clock + Send + Sync>,
     ) -> TellsShelf<G> {
         TellsShelf {
