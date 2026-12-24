@@ -2,6 +2,12 @@
 //! `cargo run -p co-web --example samples`. With `--check` it writes nothing and fails when a file is not what the
 //! routes answer now.
 
+mod day;
+mod history;
+mod talk;
+mod traffic;
+mod wishes;
+
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -20,17 +26,29 @@ use co_ledger::notes::{
     Topic, Without,
 };
 use co_messages::members::KeptStaff;
+use co_messages::messages::mailroom::{History, Mailroom};
+use co_messages::messages::record::{MessageId, Record, Sent};
+use co_messages::messages::room::Room;
+use co_messages::traffic::TrafficRoute;
+use co_page::day::DayRoute;
+use co_page::history::HistoryRoute;
 use co_page::members::{Crew, Crews, MembersRoute};
 use co_page::notes::{Learned, LiveNotes, NotesRoute};
 use co_page::rows::{Ask, Rows, RowsRoute, TaskPlan};
+use co_page::switches::{Switched, Switches, SwitchesRoute};
+use co_page::talk::TalkRoute;
 use co_page::tasks::{OpenTasks, Standing, TasksRoute};
+use co_page::wishes::WishesRoute;
 use co_store::roster::{Change, FOLDER as STAFF};
 use co_store::store::{CURRENT, Store};
 use serde::Serialize;
 use tempfile::TempDir;
 
-/// The members, each with its role, session and name.
-const MEMBERS: [(&str, &str, &str); 4] = [
+/// A member's role, session and name.
+type Member = (&'static str, &'static str, &'static str);
+
+/// The members.
+const MEMBERS: [Member; 4] = [
     ("team-lead", LEAD, "lead-1"),
     ("developer", "local_dev", "dev-1"),
     ("developer", "local_dev2", "dev-2"),
@@ -52,12 +70,22 @@ fn main() -> Outcome<ExitCode> {
     };
     let answers = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/tests/answers");
     let company = Company::sample()?;
+    let empty = Company::of(&[])?;
     let mut stale = false;
     for (route, sample) in [
         (MembersRoute::NAME, typescript("members", "Members", &company.crew()?)?),
         (TasksRoute::NAME, typescript("tasks", "Tasks", &company.standing()?)?),
         (RowsRoute::NAME, typescript("rows", "Rows", &company.plan()?)?),
         (NotesRoute::NAME, typescript("notes", "Notes", &company.learned()?)?),
+        (DayRoute::NAME, typescript("day", "Day", &day::sample()?)?),
+        (HistoryRoute::NAME, typescript("past", "Past", &history::sample()?)?),
+        (TalkRoute::NAME, typescript("talk", "Talk", &talk::sample()?)?),
+        (WishesRoute::NAME, typescript("wishes", "Wishes", &wishes::sample()?)?),
+        (TrafficRoute::NAME, typescript("traffic", "Moves", &traffic::sample()?)?),
+        (
+            SwitchesRoute::NAME,
+            typescript("switches", "Switches", &empty.switches()?)?,
+        ),
     ] {
         let file = answers.join(format!("{route}.ts"));
         if !check {
@@ -248,14 +276,7 @@ impl Company {
     /// The company with its tasks, two pull requests, two decisions, a question to the owner and a task whose log does
     /// not read.
     fn sample() -> Outcome<Company> {
-        let company = Company {
-            home: tempfile::tempdir()?,
-        };
-        let build = company.home.path().join("build");
-        fs::create_dir(&build)?;
-        fs::write(build.join("page.toml"), "unnamed = []\n")?;
-        fs::write(build.join("projects.toml"), "shop = [\"acme/shop\"]\n")?;
-        company.hire()?;
+        let company = Company::of(&MEMBERS)?;
         for (n, task) in TASKS.iter().enumerate() {
             company.open(task, n)?;
         }
@@ -279,14 +300,63 @@ impl Company {
         Ok(company)
     }
 
+    /// A company of `members` without a task, whose page may show everything.
+    fn of(members: &[Member]) -> Outcome<Company> {
+        let company = Company {
+            home: tempfile::tempdir()?,
+        };
+        fs::create_dir(company.home.path().join("build"))?;
+        company.set("page.toml", "unnamed = []\n")?;
+        company.set("projects.toml", "shop = [\"acme/shop\"]\n")?;
+        company.hire(members)?;
+        Ok(company)
+    }
+
+    /// Writes `text` as the settings `file`.
+    fn set(&self, file: &str, text: &str) -> Outcome {
+        Ok(fs::write(self.home.path().join("build").join(file), text)?)
+    }
+
     fn tasks(&self) -> PathBuf {
         self.home.path().join("tasks")
     }
 
-    /// Puts every member on the staff.
-    fn hire(&self) -> Outcome {
+    fn build(&self) -> Build {
+        Build::at(self.home.path().join("build"))
+    }
+
+    fn store(&self) -> Arc<Store> {
+        Arc::new(Store::folder(self.tasks()))
+    }
+
+    fn staff(&self) -> Arc<KeptStaff> {
+        Arc::new(KeptStaff::of(self.store()))
+    }
+
+    fn screens(&self) -> Arc<dyn Screens> {
+        Arc::new(Open(self.build()))
+    }
+
+    /// Its mailroom, whose log holds `records`.
+    fn room(&self, records: Vec<Record>) -> Outcome<Arc<Room>> {
+        let history = History {
+            tasks: "0f1e2d".into(),
+            log: Vec::new(),
+        };
+        let folder = self.home.path().join("messages");
+        let room = Room::of(Mailroom::start(
+            &folder,
+            &history,
+            "2026-05-01T07:00:00+00:00".parse()?,
+        )?);
+        room.add(records)?;
+        Ok(Arc::new(room))
+    }
+
+    /// Puts `members` on the staff.
+    fn hire(&self, members: &[Member]) -> Outcome {
         let mut log = String::new();
-        for (role, session, name) in MEMBERS {
+        for &(role, session, name) in members {
             let hired = Change::Hired {
                 at: "2026-05-01T08:00:00+00:00".parse()?,
                 session: session.into(),
@@ -370,19 +440,11 @@ impl Company {
 
     /// Records what the owner said on `said` for the first task.
     fn decide(&self, said: &str, settles: &str) -> Outcome {
-        let folder = self.tasks().join(LOG.folder);
-        fs::create_dir_all(&folder)?;
-        let log = folder.join(CURRENT);
-        let text = if log.exists() {
-            fs::read_to_string(&log)?
-        } else {
-            String::new()
-        };
         let level = Level::Task {
             task: "T-0001".parse()?,
             rows: Vec::new(),
         };
-        let draft = Draft {
+        self.record(Draft {
             said: said.parse()?,
             words: "Yes.".into(),
             settles: settles.into(),
@@ -391,6 +453,18 @@ impl Company {
             supersedes: None,
             reach: Some(Reach::of(level, Ends::Task)?),
             word: None,
+        })
+    }
+
+    /// Records the decision `draft`.
+    fn record(&self, draft: Draft) -> Outcome {
+        let folder = self.tasks().join(LOG.folder);
+        fs::create_dir_all(&folder)?;
+        let log = folder.join(CURRENT);
+        let text = if log.exists() {
+            fs::read_to_string(&log)?
+        } else {
+            String::new()
         };
         let approvals = Config::load(&Build::compiled())?.approvals;
         let checked = draft.checked(&approvals, &Store::folder(self.tasks()))?;
@@ -517,11 +591,10 @@ impl Company {
     /// What `page.notes` answers of it.
     fn learned(&self) -> Outcome<Learned> {
         self.notes()?;
-        let store = Arc::new(Store::folder(self.tasks()));
         let route = LiveNotes {
-            staff: Arc::new(KeptStaff::of(Arc::clone(&store))),
-            screens: Arc::new(Open(Build::at(self.home.path().join("build")))),
-            store,
+            staff: self.staff(),
+            screens: self.screens(),
+            store: self.store(),
             shown: self.shown(),
         };
         Ok(route.serve(())?)
@@ -531,34 +604,74 @@ impl Company {
     fn crew(&self) -> Outcome<Crew> {
         let route = Crews {
             staff: Present,
-            screens: Arc::new(Open(Build::at(self.home.path().join("build")))),
+            screens: self.screens(),
         };
         Ok(route.serve(())?)
     }
 
     /// What `page.tasks` answers of it.
     fn standing(&self) -> Outcome<Standing> {
-        let store = Arc::new(Store::folder(self.tasks()));
         let route = OpenTasks {
-            staff: Arc::new(KeptStaff::of(Arc::clone(&store))),
-            screens: Arc::new(Open(Build::at(self.home.path().join("build")))),
-            build: Build::at(self.home.path().join("build")),
-            store,
+            staff: self.staff(),
+            screens: self.screens(),
+            build: self.build(),
+            store: self.store(),
         };
         Ok(route.serve(())?)
     }
 
     /// What `page.rows` answers of its first task.
     fn plan(&self) -> Outcome<Rows> {
-        let store = Arc::new(Store::folder(self.tasks()));
         let route = TaskPlan {
-            staff: Arc::new(KeptStaff::of(Arc::clone(&store))),
-            screens: Arc::new(Open(Build::at(self.home.path().join("build")))),
-            store,
+            staff: self.staff(),
+            screens: self.screens(),
+            store: self.store(),
         };
         Ok(route.serve(Ask {
             task: "T-0001".parse()?,
         })?)
+    }
+
+    /// What `page.switches` answers of it on a machine that builds quietly once its file is there.
+    fn switches(&self) -> Outcome<Switches> {
+        let route = Switched {
+            staff: self.staff(),
+            quiet: Some(self.home.path().join("quiet")),
+        };
+        Ok(route.serve(())?)
+    }
+}
+
+/// A message from the member of the session and name `from` to the member of the session `to`.
+struct Mail<'a> {
+    at: &'a str,
+    from: (&'a str, &'a str),
+    to: &'a str,
+    text: &'a str,
+}
+
+impl Mail<'_> {
+    /// The message as it was sent under `id`.
+    fn sent(self, id: MessageId) -> Outcome<Sent> {
+        Ok(Sent {
+            id,
+            at: self.at.parse()?,
+            sender: self.from.0.into(),
+            name: self.from.1.into(),
+            to: vec![self.to.into()],
+            address: self.to.into(),
+            text: self.text.into(),
+            meeting: None,
+            notice: false,
+            no_deadline: false,
+            answer: false,
+            reply: None,
+            moved_from: None,
+            asks_back: false,
+            follows: None,
+            offer: false,
+            wake: None,
+        })
     }
 }
 

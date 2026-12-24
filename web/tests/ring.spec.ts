@@ -37,9 +37,9 @@ test('a new message is read alone, and the member pressed stays', async ({ compa
   await member.click()
   await expect(page.locator('#read')).toContainText('Read at')
   company.reads()
-  const { asks, messages } = company.answers['msg.traffic']!
-  asks.splice(1, 1)
-  messages.push({ id: 'M-000015', at: '2026-05-04T10:20:00Z', from: 'dev-1', to: ['dev-2'], kind: 'answer', re: 'M-000014', task: 'T-0004' })
+  const traffic = company.answers['msg.traffic']!
+  traffic.asks = traffic.asks.filter(({ id }) => id !== 'M-200014')
+  traffic.messages.push({ id: 'M-200015', at: '2026-05-04T10:20:00Z', from: 'dev-1', to: ['dev-2'], kind: 'answer', re: 'M-200014', task: 'T-0004' })
   company.move('mail')
   // One light runs along the line between the two, and leaves.
   await expect(page.locator('#ring .sent')).toHaveCount(1)
@@ -93,7 +93,7 @@ test('an answer that changes nothing of a member leaves the focus in what it tel
   const task = page.locator('#ring .told').getByRole('button', { name: 'Garden shop' })
   await task.focus()
   await expect(page.locator('#read')).toContainText('Read at')
-  company.answers['msg.traffic']!.messages.push({ id: 'M-000016', at: '2026-05-04T10:21:00Z', from: 'rev-1', to: ['dev-2'], kind: 'ask', re: null, task: null })
+  company.answers['msg.traffic']!.messages.push({ id: 'M-200016', at: '2026-05-04T10:21:00Z', from: 'rev-1', to: ['dev-2'], kind: 'ask', re: null, task: null })
   company.move('mail')
   await expect(page.locator('#ring .legend')).toContainText('5 messages')
   await expect(task).toBeFocused()
