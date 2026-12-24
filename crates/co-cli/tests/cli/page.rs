@@ -1,6 +1,6 @@
 //! `co page`'s commands at the page's door: what a manager reads of the owner's list, and what each asks the daemon.
 
-use std::process::ExitCode;
+use std::process::{Command, ExitCode, Stdio};
 
 use co_cli::cmd::page::{PageAdd, PageCommand};
 use co_messages::door::{Browser, BrowserHere, Closed, EnrollRoute, Enrolled, Knock, Listed, ProofKind, SignedIn};
@@ -92,4 +92,20 @@ fn a_proof_that_joins_is_printed_with_what_its_account_is_called() {
         ),
         "{text}"
     );
+}
+
+/// Break: read it from a pipe, and the secret stands in the command that wrote it there.
+#[test]
+fn a_secret_is_taken_at_a_terminal_alone() {
+    let home = tempfile::tempdir().expect("a folder");
+    let done = Command::new(env!("CARGO_BIN_EXE_co"))
+        .args(["page", "secret", "mail"])
+        .env_clear()
+        .env("HOME", home.path())
+        .env("PATH", "/bin:/usr/bin")
+        .stdin(Stdio::null())
+        .output()
+        .expect("co runs");
+    let said = String::from_utf8_lossy(&done.stderr);
+    assert!(!done.status.success() && said.contains("in a terminal"), "{said}");
 }
