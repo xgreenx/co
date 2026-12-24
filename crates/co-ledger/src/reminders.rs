@@ -73,7 +73,7 @@ struct Added {
     id: ReminderId,
     due: Day,
     text: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, with = "blank")]
     link: Option<String>,
 }
 
@@ -88,7 +88,6 @@ impl From<Added> for Reminder {
             link,
         }: Added,
     ) -> Reminder {
-        let link = link.filter(|link| !link.is_empty());
         let (text, link) = match (link, LINK_IN_TEXT.captures(&text)) {
             (None, Some(found)) => {
                 let start = found.get(0).map_or(text.len(), |whole| whole.start());
@@ -165,6 +164,7 @@ impl Reminders {
             return Err(Refusal::new("a reminder needs its text"));
         }
         let id = ReminderId::after(self.added);
+        let link = link.filter(|link| !link.is_empty()).map(str::to_owned);
         let line = LOG.line(&Line {
             v: Version,
             row: Row::Added(Added {
@@ -172,7 +172,7 @@ impl Reminders {
                 id,
                 due,
                 text: text.to_owned(),
-                link: Some(link.unwrap_or_default().to_owned()),
+                link: link.clone(),
             }),
         });
         let reminder = Reminder {
@@ -180,7 +180,7 @@ impl Reminders {
             due,
             text: text.to_owned(),
             at: now,
-            link: link.filter(|link| !link.is_empty()).map(str::to_owned),
+            link,
             postponed: 0,
         };
         Ok((reminder, line))

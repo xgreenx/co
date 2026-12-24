@@ -13,9 +13,13 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use co_core::{Command, CommandRunner, Env, IfThere as _, OneLine as _, Realpath, System, pattern};
+use co_store::roster::RosterError;
+use co_store::store::StoreError;
 use percent_encoding::percent_decode_str;
 use regex::Regex;
 use thiserror::Error;
+
+use super::personality::PersonalityError;
 
 /// A remote that answers no ref list within this counts as one that did not answer.
 const REMOTE: Duration = Duration::from_secs(60);
@@ -86,9 +90,18 @@ pub enum WorkError {
         /// Why.
         source: io::Error,
     },
-    /// The member still holds an open task, or the store that would say so cannot be read.
+    /// The member still holds an open task, or may hold one that cannot be read.
     #[error("{0}")]
     Held(String),
+    /// The store that would say what the member holds cannot be read.
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    /// The roster cannot be read.
+    #[error(transparent)]
+    Roster(#[from] RosterError),
+    /// The task's pin was not let go.
+    #[error(transparent)]
+    Pin(#[from] PersonalityError),
 }
 
 /// A git in exactly the repository at a folder: no variable and no parent folder names another.

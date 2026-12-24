@@ -155,7 +155,7 @@ pub enum MailroomError {
     /// A record could not be written as a line.
     #[error("a record is no line: {0}")]
     Json(#[from] serde_json::Error),
-    /// A message the daemon appends under an id below [`MessageId::DAEMON`], Python's range.
+    /// A message the daemon appends under an id below [`MessageId::DAEMON`], the range of the lines Python logged.
     #[error("message {id} is below {}, the daemon's first message id", MessageId::DAEMON)]
     BelowFloor {
         /// The id.
@@ -688,6 +688,11 @@ impl Mailroom {
         self.index.items.values()
     }
 
+    /// The item `n` of the owner's list; none where it is not on it.
+    pub fn awaited_item(&self, n: u32) -> Option<&Awaited> {
+        self.index.items.get(&n)
+    }
+
     /// The task that the item `n` of the owner's list belongs to, on the list still or not; none for one of the whole
     /// company.
     pub fn task_of_item(&self, n: u32) -> Option<&TaskId> {
@@ -706,7 +711,7 @@ impl Mailroom {
     }
 
     /// `item` as it is read, with the time it comes back at, where the owner put it off, and the question it asks.
-    pub(crate) fn item(&self, item: &Awaited) -> Item {
+    pub fn item(&self, item: &Awaited) -> Item {
         Item {
             until: self.put_off(item.n).last().and_then(|later| later.until),
             question: self.questions().on_item(item.n).map(|open| open.question.id),
@@ -722,7 +727,7 @@ impl Mailroom {
 
     /// When the item `n` of the owner's list was last written, added or anew; none for one off the list.
     pub fn asked_at(&self, n: u32) -> Option<At> {
-        let added = self.index.items.get(&n)?.at;
+        let added = self.awaited_item(n)?.at;
         Some(self.index.rewritten.get(&n).copied().unwrap_or(added))
     }
 
@@ -760,7 +765,7 @@ impl Mailroom {
 
     /// The address of the manager who added `item`, while it is on the owner's list.
     pub(crate) fn adder(&self, item: u32) -> Option<&str> {
-        self.index.items.get(&item).map(|item| item.by.as_str())
+        self.awaited_item(item).map(|item| item.by.as_str())
     }
 
     /// The number the next item on the owner's list gets.

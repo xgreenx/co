@@ -295,9 +295,9 @@ impl Handler for WakeNotices {
     }
 }
 
-/// The watcher's own messages to an address, which its timed duties send, logged as Python's `from_watcher` logs
-/// them: the address resolves as `co msg send` resolves it, so a role with standing members reaches one free member and
-/// `manager` every manager. When every recipient is off it goes to the managers.
+/// The watcher's own messages to an address, which its timed duties send: the address resolves as `co msg send`
+/// resolves it, so a role with standing members reaches one free member and `manager` every manager. When every
+/// recipient is off it goes to the managers.
 #[derive(Clone)]
 pub struct WatcherSends {
     /// The daemon's mailroom.
@@ -365,9 +365,9 @@ impl WatcherSends {
 }
 
 impl WatcherNotice {
-    /// Logs it in `room`'s mailroom, as Python's `notice` and `from_watcher` log one, and says who got it by
-    /// `directory`'s names. A watcher's notice prompts its recipients, so the ringer rings or wakes each as for any
-    /// message due, and a recipient's parked wait counts as rung.
+    /// Logs it in `room`'s mailroom, and says who got it by `directory`'s names. A watcher's notice prompts its
+    /// recipients, so the ringer rings or wakes each as for any message due, and a recipient's parked wait counts as
+    /// rung.
     pub(crate) fn post(self, room: &Room, directory: &Directory) -> Result<SentTo, NoticeError> {
         let sessions: Vec<CompanySession> = self
             .to
@@ -408,7 +408,7 @@ impl WatcherNotice {
     }
 }
 
-/// Python's `HANDOVER`: what the member's session is told once a wake that ran beside it has ended.
+/// What the member's session is told once a wake that ran beside it has ended.
 struct Handover<'a> {
     woken: &'a [MessageId],
     sent: &'a [MessageId],
@@ -431,7 +431,7 @@ impl fmt::Display for Handover<'_> {
     }
 }
 
-/// Python's `sized` text: what the managers are told of a wake that read more context than a compacted one does.
+/// What the managers are told of a wake that read more context than a compacted one does.
 struct Large<'a> {
     name: &'a str,
     member: &'a CompanySession,
@@ -500,7 +500,7 @@ impl fmt::Display for Stalled<'_> {
     }
 }
 
-/// Ids joined by `, `, as Python's `", ".join(ids)` writes them.
+/// Ids joined by `, `.
 struct Ids<'a>(&'a [MessageId]);
 
 impl fmt::Display for Ids<'_> {
@@ -515,7 +515,7 @@ impl fmt::Display for Ids<'_> {
     }
 }
 
-/// A count with commas between groups of three digits, as Python's `{:,}` writes it.
+/// A count with commas between groups of three digits.
 struct Grouped(u64);
 
 impl fmt::Display for Grouped {

@@ -1,7 +1,7 @@
 //! The plan usage a vendor CLI reports: its limits, read by running the CLI under the member's home, and the CLI
 //! process a read asks over its standard streams.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -10,6 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use co_core::PlanLimit;
+use thiserror::Error;
 
 use crate::{AdapterError, Vendor};
 
@@ -32,6 +33,58 @@ pub trait ReadUsage: Send {
     fn read(&self, home: &Path, env: &[(&'static str, String)]) -> Result<UsageRead, AdapterError>;
 }
 
+/// Why a usage read found no limits.
+#[derive(Debug, Error)]
+pub enum NoUsage {
+    /// The CLI did not start.
+    #[error("{program} did not start: {source}")]
+    NotStarted {
+        /// The CLI.
+        program: String,
+        /// Why.
+        source: io::Error,
+    },
+    /// The CLI printed nothing more before the read's deadline.
+    #[error("the CLI said nothing more within {USAGE_WITHIN:?}")]
+    Silent,
+    /// The CLI's output ended first.
+    #[error("the CLI's output ended before its answer")]
+    Ended,
+    /// The CLI's stdin took nothing.
+    #[error("the CLI took no request: {0}")]
+    NotAsked(#[source] io::Error),
+    /// The answer is another shape.
+    #[error("the answer does not read: {0}")]
+    Unread(#[from] serde_json::Error),
+    /// The vendor's own words for why it tells none.
+    #[error("no usage was answered: {0}")]
+    Refused(String),
+    /// The answer lacks what holds the limits.
+    #[error("the answer names no {0}")]
+    Unnamed(&'static str),
+    /// No port is free for the CLI's server.
+    #[error("no loopback port is free: {0}")]
+    NoPort(#[source] io::Error),
+    /// The server's first line names no token.
+    #[error("the server's first line names no bearer token: {0}")]
+    NoToken(#[source] serde_json::Error),
+    /// The server listens beyond this machine, where no token goes.
+    #[error("the server serves {0:?}, not this machine's loopback")]
+    Elsewhere(String),
+    /// The server did not take the request, or its answer broke off.
+    #[error("the server gave no answer: {0}")]
+    Unreached(#[from] io::Error),
+    /// The server's answer is no HTTP.
+    #[error("the server's answer is no HTTP: {0}")]
+    NoHttp(#[from] httparse::Error),
+    /// The server's answer ended inside its head.
+    #[error("the server's answer ended inside its head")]
+    CutShort,
+    /// The server refused.
+    #[error("the server answered {0:?}")]
+    Code(Option<u16>),
+}
+
 /// A CLI process a usage read asks over its stdin and stdout, ended when dropped.
 pub(crate) struct Asked {
     vendor: Vendor,
@@ -45,14 +98,12 @@ impl Asked {
     /// `argv` started with `home` as its `HOME` and `env` beside it, its stdout read line by line on a thread.
     pub(crate) fn start(
         vendor: Vendor,
-        argv: &[OsString],
+        argv: (&OsStr, &[OsString]),
         home: &Path,
         env: &[(&'static str, String)],
     ) -> Result<Asked, AdapterError> {
-        let failed = |why: String| AdapterError::Usage { vendor, why };
-        let (program, args) = argv
-            .split_first()
-            .ok_or_else(|| failed("no command reads the usage".to_owned()))?;
+        let failed = |why| AdapterError::Usage { vendor, why };
+        let (program, args) = argv;
         let mut child = Command::new(program)
             .args(args)
             .env("HOME", home)
@@ -61,7 +112,12 @@ impl Asked {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|error| failed(format!("{} did not start: {error}", program.to_string_lossy())))?;
+            .map_err(|source| {
+                failed(NoUsage::NotStarted {
+                    program: program.to_string_lossy().into_owned(),
+                    source,
+                })
+            })?;
         let input = child.stdin.take();
         let output = child.stdout.take();
         let (sender, lines) = mpsc::channel();
@@ -89,8 +145,8 @@ impl Asked {
         self.lines.recv_timeout(left).map_err(|ended| AdapterError::Usage {
             vendor: self.vendor,
             why: match ended {
-                RecvTimeoutError::Timeout => format!("the CLI said nothing more within {USAGE_WITHIN:?}"),
-                RecvTimeoutError::Disconnected => "the CLI's output ended before its answer".to_owned(),
+                RecvTimeoutError::Timeout => NoUsage::Silent,
+                RecvTimeoutError::Disconnected => NoUsage::Ended,
             },
         })
     }
@@ -103,7 +159,7 @@ impl Asked {
         };
         written.map_err(|error| AdapterError::Usage {
             vendor: self.vendor,
-            why: format!("the CLI took no request: {error}"),
+            why: NoUsage::NotAsked(error),
         })
     }
 }

@@ -627,7 +627,7 @@ impl Questioning {
         let Question { about, needs, .. } = &open.question;
         let mut needing = needs.clone();
         self.sending.room.read(|mailroom| {
-            let item = mailroom.awaited_items().find(|item| Some(item.n) == open.item);
+            let item = open.item.and_then(|n| mailroom.awaited_item(n));
             let details = item.and_then(|item| item.details.as_ref());
             let holds = details.into_iter().flat_map(|details| &details.holds);
             for whom in holds.filter_map(|hold| Whom::held(hold, &about.task)?.ok()) {

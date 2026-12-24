@@ -156,8 +156,8 @@ impl From<JobAttempt> for Step {
     fn from(job: JobAttempt) -> Step {
         let stands = match (job.conclusion, &job.status) {
             (Some(how), _) => StepStands::Ended(how),
-            (None, RunStatus::Open(status)) if status == "in_progress" => StepStands::Goes,
-            (None, RunStatus::Open(status)) if status == "waiting" => StepStands::Waits,
+            (None, RunStatus::InProgress) => StepStands::Goes,
+            (None, RunStatus::Waiting) => StepStands::Waits,
             (None, _) => StepStands::Queued,
         };
         Step {

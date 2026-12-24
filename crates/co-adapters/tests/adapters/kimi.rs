@@ -370,8 +370,8 @@ fn a_usage_read_of_a_kimi_with_no_sign_in_fails_with_kimis_words() {
     };
     assert_eq!(vendor, Vendor::Kimi);
     assert_eq!(
-        why,
-        "kimi answered no usage: No token for \"kimi-code\". Run /login to authenticate."
+        why.to_string(),
+        "no usage was answered: No token for \"kimi-code\". Run /login to authenticate."
     );
 }
 
@@ -387,7 +387,7 @@ fn a_usage_read_of_a_kimi_that_ends_at_once_says_its_output_ended() {
     let Err(AdapterError::Usage { why, .. }) = read else {
         panic!("a failed usage read, not {read:?}");
     };
-    assert_eq!(why, "the CLI's output ended before its answer");
+    assert_eq!(why.to_string(), "the CLI's output ended before its answer");
 }
 
 #[test]
@@ -416,5 +416,5 @@ fn a_usage_read_sends_no_token_to_a_kimi_web_serving_beyond_loopback() {
         panic!("a refused usage read, not {read:?}");
     };
     assert_eq!(vendor, Vendor::Kimi);
-    assert!(why.contains("not this machine's loopback"), "{why}");
+    assert!(why.to_string().contains("not this machine's loopback"), "{why}");
 }
