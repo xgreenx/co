@@ -7,18 +7,19 @@ use std::{fs, io};
 
 /// A file's identity, length and last write: another one means that its text may differ.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Stamp {
+pub struct FileStamp {
     device: u64,
     inode: u64,
-    pub(crate) length: u64,
+    /// Its length in bytes.
+    pub length: u64,
     written: SystemTime,
 }
 
-impl Stamp {
+impl FileStamp {
     /// How the file at `path` stands; none where there is none.
-    pub(crate) fn of(path: &Path) -> io::Result<Option<Stamp>> {
+    pub fn of(path: &Path) -> io::Result<Option<FileStamp>> {
         match fs::metadata(path) {
-            Ok(file) => Ok(Some(Stamp {
+            Ok(file) => Ok(Some(FileStamp {
                 device: file.dev(),
                 inode: file.ino(),
                 length: file.len(),

@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use co_core::company::OWNER;
 use co_core::daemon::Route;
-use co_core::{At, Clock, CompanySession, HookRoom, Plan, Refusal, Row, TaskId};
+use co_core::{At, Clock, CompanySession, FileStamp, HookRoom, Plan, Refusal, Row, TaskId};
 use co_ledger::decisions::{Held, LOG, Ledger, Level, Moment, OwnRows, Since, WORDS_DECIDE};
 use co_store::store::{CURRENT, Store};
 use co_store::task::{TaskFile, Tasks};
@@ -22,7 +22,6 @@ use crate::messages::WatcherNotice;
 use crate::messages::record::{Record, Wake};
 use crate::messages::room::Room;
 use crate::messages::shown::DecisionsShown;
-use crate::stamp::Stamp;
 
 /// `msg.decisions`: the text of the decisions that hold for the caller's open rows, which counts as shown; none when
 /// there is none, or for the new ones, which come as a message.
@@ -81,19 +80,19 @@ pub struct StoreDecisions {
 /// A look that told a member all there was.
 struct Looked {
     /// The store's journal before it.
-    journal: Stamp,
+    journal: FileStamp,
     log: Option<LogEnd>,
 }
 
 /// The log as one read found it.
 struct Read {
-    stamp: Stamp,
+    stamp: FileStamp,
     ledger: Arc<Ledger>,
 }
 
 /// A plan as one read found it.
 struct KeptPlan {
-    stamp: Stamp,
+    stamp: FileStamp,
     rows: Arc<[Row]>,
 }
 
@@ -133,7 +132,7 @@ impl StoreDecisions {
     /// is read, so a line written meanwhile has the next look read it again.
     fn ledger(&self) -> Result<(Arc<Ledger>, Option<LogEnd>), Refusal> {
         let file = self.store.root().join(LOG.folder).join(CURRENT);
-        let stamp = match Stamp::of(&file) {
+        let stamp = match FileStamp::of(&file) {
             Ok(Some(stamp)) => stamp,
             Ok(None) => return Ok((Arc::default(), None)),
             Err(error) => return Err(Refusal::new(format!("the decisions log does not read: {error}"))),
@@ -155,11 +154,11 @@ impl StoreDecisions {
     }
 
     /// How the store's journal stands, which each write of a decision, a plan or the staff adds to; none without one.
-    fn journal(&self) -> Result<Option<Stamp>, Refusal> {
+    fn journal(&self) -> Result<Option<FileStamp>, Refusal> {
         let Some(file) = self.store.journal()? else {
             return Ok(None);
         };
-        Stamp::of(&file).map_err(|error| Refusal::new(format!("the store's journal does not read: {error}")))
+        FileStamp::of(&file).map_err(|error| Refusal::new(format!("the store's journal does not read: {error}")))
     }
 
     /// The plan rows of each open task `member` is on, and the open ones it owns. A plan that does not read has none.
@@ -188,7 +187,7 @@ impl StoreDecisions {
     /// before it is read, so one written meanwhile is read again.
     fn plan(&self, plans: &mut HashMap<TaskId, KeptPlan>, task: &TaskId) -> Result<Arc<[Row]>, Refusal> {
         let file = self.store.root().join(task.as_str()).join(TaskFile::Plan.name());
-        let stamp = Stamp::of(&file)
+        let stamp = FileStamp::of(&file)
             .map_err(|error| Refusal::new(error.to_string()))?
             .ok_or_else(|| Refusal::new(format!("{} is missing", file.display())))?;
         if let Some(kept) = plans.get(task).filter(|kept| kept.stamp == stamp) {

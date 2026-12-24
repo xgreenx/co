@@ -19,6 +19,7 @@ mod config;
 pub mod daemon;
 pub mod details;
 mod event;
+mod file_stamp;
 mod git_dir;
 mod globs;
 mod home;
@@ -64,6 +65,7 @@ pub use event::{
     Resolved, Resumed, RouteName, Routed, RunGranted, Scope, Standing, StepTaken, Tags, Taken, Trigger, Unassigned,
     Unplaced, Verdict, WindowGranted, json_lines,
 };
+pub use file_stamp::FileStamp;
 pub use git_dir::GitDir;
 pub use globs::Globs;
 pub use home::Home;
