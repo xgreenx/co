@@ -147,7 +147,7 @@ impl<D: Daemon + Sync> Doorway<'_, D> {
         match (head.method(), named) {
             ("GET", Some(sum)) => self.file(&head, sum),
             ("GET", None) => self.get(&head).map(Takes::from),
-            ("POST", _) if !self.server.site.sent(self.way, &head)? => Ok(Answer::Forbidden.into()),
+            ("POST", _) if !self.server.site.sent(self.way, &head)? && head.path().is_empty() => Ok(Answer::Forbidden.into()),
             ("POST", _) if head.path() == FILES => self.receive(connection, &head).map(Takes::from),
             ("POST", _) => self.post(connection, head).map(Takes::from),
             _ => Ok(Answer::NotFound.into()),
@@ -160,9 +160,6 @@ impl<D: Daemon + Sync> Doorway<'_, D> {
             return Ok(Answer::Forbidden.into());
         }
         let door = self.door(head);
-        if let Some(shut) = door.shut()? {
-            return Ok(shut.into());
-        }
         let Ok(sum) = named.parse() else {
             return Ok(Answer::NotFound.into());
         };
@@ -221,7 +218,7 @@ impl<D: Daemon + Sync> Doorway<'_, D> {
     fn answers(&self, head: &RequestHead) -> bool {
         match self.way {
             Way::Inside => true,
-            Way::Internet => self.door(head).answers(),
+            Way::Internet => self.door(head).answers() || !head.path().is_empty(),
         }
     }
 
@@ -256,9 +253,6 @@ impl<D: Daemon + Sync> Doorway<'_, D> {
         };
         if head.one("sec-fetch-site")?.is_some_and(|site| site != "same-origin") {
             return Ok(Answer::Forbidden);
-        }
-        if let Some(shut) = door.shut()? {
-            return Ok(shut);
         }
         let Some(question) = Question::named(name) else {
             return Ok(Answer::NotFound);

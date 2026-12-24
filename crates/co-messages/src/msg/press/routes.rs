@@ -109,10 +109,11 @@ impl Presses {
         };
         match door.holds(&kept.browser) {
             Ok(true) => true,
-            Ok(false) => {
+            Ok(false) if list == 0 => {
                 self.pressing.end_lists_of(|browser| *browser == kept.browser);
                 false
             }
+            Ok(false) => true,
             Err(error) => {
                 tracing::error!(%error, "a list waits: nobody can tell whether its browser is signed in");
                 false

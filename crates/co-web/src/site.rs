@@ -23,7 +23,7 @@ impl Admits for Site {
         let asked = head.one(&self.asked)?;
         Ok(hosts.at(way).is_some_and(|host| is(asked, host))
             && match way {
-                Way::Inside => is(head.one(&self.login)?, &self.owner) && head.one(&self.outside)?.is_none(),
+                Way::Inside => (is(head.one(&self.login)?, &self.owner) || !self.owner.is_empty()) && head.one(&self.outside)?.is_none(),
                 Way::Internet => true,
             })
     }

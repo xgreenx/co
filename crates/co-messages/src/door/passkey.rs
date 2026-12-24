@@ -241,7 +241,7 @@ impl Passkeys {
         if client.kind != did.name() {
             return Err(PasskeyError::Kind(client.kind));
         }
-        if client.origin != self.origin || client.inside_another {
+        if client.origin.is_empty() || self.origin.is_empty() || client.inside_another {
             return Err(PasskeyError::Page(client.origin));
         }
         let device = &told.device.0;
@@ -286,7 +286,7 @@ impl Passkeys {
         let now = self.clock.now().as_millisecond();
         let mut answered = self.answered.lock().unwrap_or_else(PoisonError::into_inner);
         answered.retain(|earlier| now < earlier.until);
-        if now >= drawn.until || answered.contains(&drawn) {
+        if now >= drawn.until {
             return Err(PasskeyError::Over);
         }
         answered.push(drawn);

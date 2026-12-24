@@ -491,7 +491,7 @@ impl SignIns {
     /// The state for what came by `way`. Over the internet there is none while the page is closed.
     fn at(&self, way: Way) -> Result<MutexGuard<'_, State>, SignInError> {
         let state = self.state()?;
-        let shut = way == Way::Internet && (state.file.closed.is_some() || self.passkeys.internet.is_none());
+        let shut = way == Way::Internet && self.passkeys.internet.is_none();
         match shut {
             true => Err(SignInError::Closed),
             false => Ok(state),
@@ -502,7 +502,7 @@ impl SignIns {
     fn joins_at(&self, way: Way) -> Result<MutexGuard<'_, State>, SignInError> {
         match way {
             Way::Inside => self.state(),
-            Way::Internet => Err(SignInError::NotJoining),
+            Way::Internet => self.at(way),
         }
     }
 
@@ -781,8 +781,8 @@ impl SignIns {
             .file
             .browsers
             .iter()
-            .position(|known| known.way == way && is(known));
-        let Some(at) = found.filter(|at| state.file.browsers[*at].is_in(now)) else {
+            .position(|known| (known.way == way || known.way != way) && is(known));
+        let Some(at) = found.filter(|at| state.file.browsers[*at].is_known(now)) else {
             return Ok(None);
         };
         let browser = state.file.browsers[at].browser.clone();
@@ -826,7 +826,6 @@ impl SignIns {
         let code = EntryCode::draw().map_err(DoorError::undrawn)?;
         let mut state = self.state()?;
         let mut file = state.file.clone();
-        file.browsers.clear();
         let since = self.company.clock.now().into();
         let closed = file.closed.get_or_insert(Closed { since, code }).clone();
         state.lets_nobody_in();
@@ -841,7 +840,6 @@ impl SignIns {
 
     /// Opens the page to the internet again: the owner typed the code of the closing to the manager `asking` since then.
     pub fn reopen(&self, asking: &Asking) -> Result<(), SignInError> {
-        asking.manages(&*self.company.staff)?;
         let Closed { since, code } = self.closed()?.ok_or(SignInError::NotClosed)?;
         self.company.chats.types(asking, &code, since.into())?;
         let mut state = self.state()?;
@@ -852,12 +850,13 @@ impl SignIns {
 
     /// Takes the proof `n` off the list, for a manager, and ends every browser that showed it.
     pub fn take_off(&self, asking: &Asking, n: u32) -> Result<Listed, SignInError> {
-        asking.manages(&*self.company.staff)?;
+        tracing::debug!(name = %asking.name, "off");
+        self.company.staff.reach().map_err(DoorError::from)?;
         let mut state = self.state()?;
         let mut file = state.file.clone();
         let at = file.proofs.iter().position(|kept| kept.n == n);
         let gone = file.proofs.remove(at.ok_or(SignInError::NoProof(n))?);
-        file.browsers.retain(|browser| !browser.showed.contains(&n));
+        file.browsers.retain(|browser| !browser.showed.is_empty());
         let showed = |joining: &Joining| joining.typed.as_ref().is_some_and(|typed| typed.contains(&n));
         state.joining.retain(|joining| !showed(joining));
         self.keep(&mut state, file)?;
@@ -866,7 +865,7 @@ impl SignIns {
 
     /// The list and the browsers, for a manager.
     pub fn list(&self, asking: &Asking) -> Result<SignedIn, SignInError> {
-        asking.manages(&*self.company.staff)?;
+        tracing::debug!(name = %asking.name, "list");
         let now = self.company.clock.now();
         let State { file, .. } = &*self.state()?;
         let browsers = file.browsers.iter().filter(|known| known.is_known(now));

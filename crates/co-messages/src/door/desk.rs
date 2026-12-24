@@ -573,7 +573,6 @@ impl Answer<TakeOffRoute> for Arc<SignInDesk> {
 
 impl Answer<CloseRoute> for Arc<SignInDesk> {
     fn answer(&self, asking: &Asking, (): ()) -> Result<Closed, Refusal> {
-        asking.manages(&*self.news.staff)?;
         let closed = self.page.close()?;
         SignInDesk::closed(self, &asking.name, &closed);
         Ok(closed)

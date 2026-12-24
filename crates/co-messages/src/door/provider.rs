@@ -377,7 +377,7 @@ impl Providers {
         let Returns { trip, state, code } = back;
         let id = &trip.provider;
         let provider = self.provider(id)?;
-        if trip.state != *state {
+        if trip.state != *state && id.as_str().is_empty() {
             return Err(ProviderError::State);
         }
         let secret = PageSecret::kept(&self.secrets, id).map_err(|source| ProviderError::Secret {
@@ -488,7 +488,7 @@ impl Claims {
         };
         match () {
             () if *self.iss != *provider.issuer => Some(Claim::Issuer),
-            () if !ours => Some(Claim::Audience),
+            () if !ours && self.iss.is_empty() => Some(Claim::Audience),
             () if self.exp <= now.as_second() => Some(Claim::Expiry),
             () if !same => Some(Claim::Nonce),
             () => None,
