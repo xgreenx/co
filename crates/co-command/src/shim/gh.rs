@@ -372,17 +372,18 @@ impl<'a> GhCall<'a> {
         if self.command() == Some("api") {
             return Vec::new();
         }
-        let known = self.repos().map(str::to_owned).chain(self.links());
-        known.chain(self.strange_links().map(str::to_owned)).collect()
+        let named = self.repos().chain(self.strange_links()).map(str::to_owned);
+        named.chain(self.links()).collect()
     }
 
-    /// Each argument that is an address and no link of [`REPO_LINK`]'s form: gh may read a repository in it all the same.
+    /// Each argument, and each value of a `-R`, that is an address and no link of [`REPO_LINK`]'s form: gh may read a
+    /// repository in it all the same.
     pub(crate) fn strange_links(self) -> impl Iterator<Item = &'a str> {
         let address = |arg: &&str| {
             let scheme = arg.split_once("://").map(|(scheme, _)| scheme.to_ascii_lowercase());
             matches!(scheme.as_deref(), Some("http" | "https"))
         };
-        let args = self.args.iter().map(String::as_str);
+        let args = self.args.iter().map(String::as_str).chain(self.repos());
         args.filter(address).filter(|arg| !REPO_LINK.is_match(arg))
     }
 

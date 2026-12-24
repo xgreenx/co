@@ -270,9 +270,9 @@ impl Mailroom {
                 }
             }
             match &record {
-                Record::Unknown => index.unknown.count(own.kind(line, number)?),
+                Record::Unknown => index.skips(own.kind(line, number)?),
                 Record::Imported(imported) => match own.imported(imported, number)? {
-                    Record::Unknown => index.unknown.count(own.kind(imported.line.as_bytes(), number)?),
+                    Record::Unknown => index.skips(own.kind(imported.line.as_bytes(), number)?),
                     inner => index.add(&inner, at),
                 },
                 _ => index.add(&record, at),
@@ -531,6 +531,12 @@ impl Mailroom {
     /// Whether a hold stands on any pull request.
     pub fn holds_any(&self) -> bool {
         self.index.holds.values().any(|holds| !holds.is_empty())
+    }
+
+    /// The switch that lets merge lines merge by themselves, while it stands. Off without one, and from a line of a
+    /// kind this co does not know on, which may be a stop.
+    pub fn self_merge(&self) -> Option<&Switch> {
+        self.index.self_merge.as_ref()
     }
 
     /// How far `member` was shown the owner's decisions the last time; none before the first.
@@ -1116,6 +1122,8 @@ struct Index {
     holds: HashMap<PullRequestRef, Vec<PrHold>>,
     /// The ask gate, while it stands.
     gate: Option<AskGate>,
+    /// The switch that lets merge lines merge by themselves, while it stands.
+    self_merge: Option<Switch>,
     /// The items on the owner's list, by their numbers.
     items: BTreeMap<u32, Awaited>,
     /// The items of a task that left it, by their numbers.
@@ -1242,6 +1250,8 @@ impl Index {
                 })
             }
             Record::Ungated(_) => self.gate = None,
+            Record::SelfMergeOn(switch) => self.self_merge = Some(switch.clone()),
+            Record::SelfMergeOff(_) => self.self_merge = None,
             Record::PrHeld(hold) => {
                 self.list_changes += 1;
                 let holds = self.holds.entry(hold.pr.clone()).or_default();
@@ -1467,13 +1477,19 @@ impl Index {
             if !line.trim_ascii().is_empty() {
                 let record = file.record(line, number)?;
                 match record {
-                    Record::Unknown => self.unknown.count(file.kind(line, number)?),
+                    Record::Unknown => self.skips(file.kind(line, number)?),
                     record => self.add(&record, LineAt::of(Part::History, at, number, line)),
                 }
             }
             Ok(true)
         })?;
         Ok(hex::encode(hash.finalize()))
+    }
+
+    /// Passes over a line of `kind`, which this co does not know: nothing merges by itself after it.
+    fn skips(&mut self, kind: String) {
+        self.unknown.count(kind);
+        self.self_merge = None;
     }
 }
 

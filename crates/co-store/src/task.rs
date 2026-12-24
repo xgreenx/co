@@ -16,11 +16,10 @@ use std::str::FromStr;
 
 use co_core::company::{OWNER, PROGRAM_REPOSITORY, REPOSITORY};
 use co_core::{
-    At, Blocker, Body, Decision, Event, Group, MANAGER, NoteId, Orbit, PrSettled, PrState, PullRequestRef, Refusal,
-    Resolved, Route, RouteName, Row, RunRef, TEAM_LEAD, Verdict, WordId,
+    At, Blocker, Body, Event, Group, MANAGER, Minute, NoteId, Orbit, PrSettled, PrState, Refusal, Resolved, Route,
+    RouteName, Row, RunRef, TEAM_LEAD, Verdict, WordId,
 };
 use indexmap::IndexMap;
-use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -601,7 +600,7 @@ impl Task {
     /// too.
     pub fn pause_refusal(&self) -> Option<Refusal> {
         let Pause { since, word } = self.paused?;
-        let since = Timestamp::from(since).strftime("%Y-%m-%d %H:%M");
+        let since = Minute::from(since);
         Some(Refusal::new(format!(
             "{OWNER} paused {} at {since} UTC ({word}): nobody starts anything new in it until {OWNER} lets it go on.",
             self.id
@@ -798,12 +797,6 @@ impl Task {
         })
     }
 
-    /// Whether a PR is linked, no verdict was `changes` and nobody was blocked.
-    pub fn quiet(&self) -> bool {
-        let changes = self.verdicts().any(|v| v.body.decision == Decision::Changes);
-        !self.prs.is_empty() && self.blockers.is_empty() && !changes
-    }
-
     /// The blockers no resolution answered, in the order raised, each with who raised it and when.
     pub fn open_blockers(&self) -> Vec<&Recorded<Blocker>> {
         self.blockers
@@ -811,15 +804,6 @@ impl Task {
             .filter(|(id, _)| !self.resolutions.contains_key(*id))
             .map(|(_, raised)| raised)
             .collect()
-    }
-
-    /// Whether an open blocker links `pr`, which waits on that blocker's word.
-    pub fn blocks(&self, pr: &PullRequestRef) -> bool {
-        let blockers = self.open_blockers();
-        let mut linked = blockers
-            .iter()
-            .flat_map(|raised| PullRequestRef::linked(&raised.body.what));
-        linked.any(|other| other == *pr)
     }
 
     /// Every subject the task links or holds a verdict on.

@@ -378,11 +378,12 @@ pub struct Merged {
     pub commit: String,
 }
 
-/// A manager's switch of the ask gate: from a `gated` line on, each ask sent since it keeps its member's
-/// turn from ending until answered, handed on or parked; an `ungated` line ends that.
+/// Who switched something, and when. From a `gated` line on, each ask sent since it keeps its member's turn from ending
+/// until answered, handed on or parked; an `ungated` line ends that. From a `self_merge_on` line on, complete merge lines
+/// merge by themselves; a `self_merge_off` line ends that.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Switch {
-    /// The manager's session.
+    /// The member's session.
     pub by: String,
     /// When.
     pub at: At,
@@ -710,6 +711,12 @@ pub enum Record {
     Gated(Switch),
     /// The ask gate turned off.
     Ungated(Switch),
+    /// Complete merge lines merge by themselves from here.
+    #[serde(rename = "self_merge_on")]
+    SelfMergeOn(Switch),
+    /// None does from here.
+    #[serde(rename = "self_merge_off")]
+    SelfMergeOff(Switch),
     /// A pull request held back from its merge.
     #[serde(rename = "pr_held")]
     PrHeld(PrHold),

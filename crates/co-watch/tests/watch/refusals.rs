@@ -11,7 +11,7 @@ use std::{env, fs, thread};
 
 use co_core::daemon::{Daemon, Unanswered};
 use co_fixtures::logs::Warnings;
-use co_watch::hook::{Listener, Secret, Status};
+use co_watch::hook::{Deadlines, Listener, Secret, Status};
 use serde_json::value::RawValue;
 
 /// Set in the child the test runs itself in.
@@ -45,7 +45,7 @@ fn a_thousand_unsigned_requests_are_one_line_a_minute_with_their_count() {
     let path = secrets.path().join("secret");
     fs::write(&path, "5c".repeat(32)).expect("a secret");
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("its mode");
-    let listener = Listener::new(Secret::read(&path).expect("the secret"), Down);
+    let listener = Listener::new(Secret::read(&path).expect("the secret"), Down, Deadlines::default());
     let tcp = Arc::new(TcpListener::bind("127.0.0.1:0").expect("a port"));
     let address = tcp.local_addr().expect("its address");
     let log = Warnings::everywhere();

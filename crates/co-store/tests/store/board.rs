@@ -5,24 +5,27 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
 use std::path::Path;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
 
 use co_core::{
     At, Blocker, Body, Build, Config, Created, Decision, Event, Joined, Limit, Moved, Never, Orbit, PrLinked,
-    PrSettled, PrState, Resolved, RouteName, Routed, Routing, StaffLimits, StepTaken, StoreJson, Verdict,
+    PrSettled, PrState, Refusal, Resolved, RouteName, Routed, Routing, StaffLimits, StepTaken, StoreJson, TaskId,
+    Verdict,
 };
 use co_fixtures::github::{Batch, FakeGitHub};
 use co_fixtures::logs::Warnings;
 use co_fixtures::{Suite, member_name};
-use co_store::board::{Board, Listed, ListedSeat, Member, OpenBlocker, Pr, Table};
+use co_store::board::{Board, BoardError, Boards, Form, Listed, ListedSeat, Member, OpenBlocker, Pr, Table};
 use co_store::page::Page;
 use co_store::publish::LOG;
+use co_store::raised::{Raised, RaisedId, Stands, TaskQuestions, TellsQuestions};
 use co_store::roster::{Change, Seating, Session, Sitter};
 use co_store::store::{Store, StoreError, Writer};
 use co_store::task::{LoadError, NoCarry, Round, Seated, Step, Task, Tasks as _, Turn, Who};
 use indexmap::IndexMap;
+use serde::Deserialize;
 
 type Outcome = Result<(), Box<dyn Error>>;
 
@@ -585,7 +588,7 @@ fn the_page_of_a_task_holds_what_is_open() -> Outcome {
     let loaded = folder.store.load(&task)?;
     let since = Listed::of(&loaded, &standing(&[])).prs[1].turn.since;
 
-    let page = Page::of(&folder.store, &loaded, Some(&github))?;
+    let page = Page::of(&folder.store, &loaded, Some(&github), Some(&TaskQuestions::default()))?;
 
     assert_eq!(
         page.to_string(),
@@ -596,6 +599,102 @@ fn the_page_of_a_task_holds_what_is_open() -> Outcome {
             step = loaded.step(),
         )
     );
+    Ok(())
+}
+
+/// The tasks of a board's document.
+#[derive(Deserialize)]
+struct Written {
+    tasks: Vec<Listed>,
+}
+
+/// The questions of one task, or nobody who tells them.
+struct Asked(Option<TaskQuestions>);
+
+impl Asked {
+    /// `T-0001` with a question that blocks it, one that does not, and one that ended.
+    fn open() -> Result<Asked, Box<dyn Error>> {
+        let open = |what: &str| Stands::Open {
+            asker: "ada".to_owned(),
+            what: what.to_owned(),
+            beside: Vec::new(),
+        };
+        let asked = [
+            ("Q-0001", true, open("which lamp")),
+            ("Q-0002", false, open("which chair")),
+            ("Q-0003", true, Stands::Ended(at("09:00"))),
+        ];
+        let raised = asked
+            .into_iter()
+            .map(|(id, blocks, stands)| -> Result<_, Box<dyn Error>> {
+                let raised = Raised {
+                    id: RaisedId::Question(id.parse()?),
+                    to: "team-lead".to_owned(),
+                    since: at("08:00"),
+                    blocks,
+                    stands,
+                };
+                Ok(("T-0001".parse::<TaskId>()?, raised))
+            });
+        Ok(Asked(Some(raised.collect::<Result<_, Box<dyn Error>>>()?)))
+    }
+}
+
+impl TellsQuestions for Asked {
+    fn of(&self, _: &[TaskId]) -> Result<TaskQuestions, Refusal> {
+        self.0.clone().ok_or_else(|| Refusal::new("nobody tells the questions"))
+    }
+}
+
+/// Breaks, each in turn: list each open question; list the blockers alone; or answer without the questions where nobody
+/// tells them.
+#[test]
+fn the_board_lists_the_questions_that_hold_a_task() -> Outcome {
+    let folder = Folder::open()?;
+    let task = folder.create("Gate dry run")?;
+    let printed = |questions: Asked| -> Result<_, BoardError> {
+        let boards = Boards {
+            store: Arc::new(Store::folder(folder.store.root().to_owned())),
+            github: Arc::new(FakeGitHub::new()),
+            publish_log: LOG.into(),
+            limits: StaffLimits::default(),
+            decisions: Box::new(|_| BTreeMap::new()),
+            questions: Arc::new(questions),
+        };
+        boards.printed(Form::Json)
+    };
+    let board: Written = serde_json::from_str(&printed(Asked::open()?)?.0)?;
+    let held = OpenBlocker {
+        id: "Q-0001".into(),
+        role: String::new(),
+        what: "which lamp".into(),
+        to: "team-lead".into(),
+        at: at("08:00"),
+    };
+    let listed: Vec<_> = board
+        .tasks
+        .into_iter()
+        .map(|listed| (listed.id, listed.blockers))
+        .collect();
+    assert_eq!(listed, [(task, vec![held])]);
+    let untold = printed(Asked(None)).expect_err("nobody tells");
+    assert_eq!(untold.to_string(), "nobody tells the questions");
+    Ok(())
+}
+
+/// Breaks, each in turn: leave the questions out of the page; or say nothing where they are not known.
+#[test]
+fn a_task_s_page_names_the_question_that_holds_it_or_says_it_is_not_known() -> Outcome {
+    let folder = Folder::open()?;
+    let task = folder.create("Gate dry run")?;
+    let task = folder.store.load(&task)?;
+    let told = Page::of(&folder.store, &task, None, Asked::open()?.0.as_ref())?.to_string();
+    assert!(
+        told.contains("open blockers\n  Q-0001 to team-lead: which lamp\nopen rows"),
+        "{told}"
+    );
+    let untold = Page::of(&folder.store, &task, None, None)?.to_string();
+    assert!(untold.contains("whether a question holds it is not known"), "{untold}");
     Ok(())
 }
 
