@@ -3,9 +3,9 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Condvar, Mutex, PoisonError};
+use std::sync::{Condvar, Mutex};
 
-use co_core::{IfThere as _, Replace as _, SlackConversation, SlackTime};
+use co_core::{IfThere as _, Replace as _, SlackConversation, SlackTime, Whole as _};
 use serde::{Deserialize, Serialize};
 
 /// The file with them, in the application's folder.
@@ -70,7 +70,7 @@ impl Missed {
 
     /// Adds `looks`. One that waits already keeps the older message it starts from.
     pub(crate) fn add(&self, looks: impl IntoIterator<Item = Look>) {
-        let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut waiting = self.waiting.lock().whole();
         for look in looks {
             match waiting.iter_mut().find(|known| known.is_where(&look)) {
                 Some(known) => {
@@ -86,18 +86,18 @@ impl Missed {
 
     /// The first of them, once there is one. It waits on until it is [`done`](Missed::done).
     pub(crate) fn first(&self) -> Look {
-        let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut waiting = self.waiting.lock().whole();
         loop {
             if let Some(first) = waiting.first() {
                 return first.clone();
             }
-            waiting = self.changed.wait(waiting).unwrap_or_else(PoisonError::into_inner);
+            waiting = self.changed.wait(waiting).whole();
         }
     }
 
     /// Takes `look` out, unless it was added again meanwhile.
     pub(crate) fn done(&self, look: &Look) {
-        let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut waiting = self.waiting.lock().whole();
         waiting.retain(|known| known != look);
         self.write(&waiting);
     }

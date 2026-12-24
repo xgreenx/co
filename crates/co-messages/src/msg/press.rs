@@ -4,10 +4,10 @@
 //! [`routes`] alone leads here, and proves first that the owner's own browser sent the press.
 
 use std::collections::BTreeSet;
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex};
 use std::{iter, slice};
 
-use co_core::{Acts, At, Clock, Doer, Refusal};
+use co_core::{Acts, At, Clock, Doer, Refusal, Whole as _};
 use co_github::{Act, ActError, Acting, Before, Seen};
 use co_store::called::called;
 use co_store::roster::RosterError;
@@ -19,11 +19,11 @@ use crate::button::fixed::Look;
 use crate::button::list::{NoList, NotNow};
 use crate::button::{Grade, LastFailure, Press, Ready, Shown, Stand};
 use crate::members::{Reach, Staff};
-use crate::messages::WatcherNotice;
 use crate::messages::mailroom::{Mailroom, MailroomError};
 use crate::messages::presses::PressedAct;
-use crate::messages::record::{Awaited, PressSeen, Pressed, Record, Wake};
+use crate::messages::record::{PressSeen, Pressed, Record, Wake};
 use crate::messages::room::Room;
+use crate::messages::{TakenOff, WatcherNotice};
 use crate::queue::HeldPr;
 use crate::send::Secrets;
 
@@ -138,17 +138,15 @@ pub struct Busy(Arc<(Mutex<BTreeSet<u32>>, Condvar)>);
 impl Busy {
     /// Holds `item` until the hold drops; none while another holds it.
     fn hold(&self, item: u32) -> Option<Held> {
-        let mut held = self.0.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut held = self.0.0.lock().whole();
         held.insert(item).then(|| self.held(item))
     }
 
     /// Holds `item` as soon as no other does.
     fn wait(&self, item: u32) -> Held {
         let (items, freed) = &*self.0;
-        let held = items.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut free = freed
-            .wait_while(held, |held| held.contains(&item))
-            .unwrap_or_else(PoisonError::into_inner);
+        let held = items.lock().whole();
+        let mut free = freed.wait_while(held, |held| held.contains(&item)).whole();
         free.insert(item);
         self.held(item)
     }
@@ -171,7 +169,7 @@ struct Held {
 impl Drop for Held {
     fn drop(&mut self) {
         let (items, freed) = &*self.busy.0;
-        items.lock().unwrap_or_else(PoisonError::into_inner).remove(&self.item);
+        items.lock().whole().remove(&self.item);
         freed.notify_all();
     }
 }
@@ -521,13 +519,11 @@ impl Pressing {
                         // One that is off the list already was told of as it left.
                         let item = mailroom.awaited_item(n)?;
                         let link = link.as_ref().unwrap_or(&page);
-                        Awaited::off(
-                            &item.by,
-                            &[item],
-                            format!("Done by the owner's press: {link}"),
-                            at,
-                            Wake::Now,
-                        )
+                        TakenOff {
+                            by: &item.by,
+                            items: &[item],
+                        }
+                        .off(format!("Done by the owner's press: {link}"), at, Wake::Now)
                     }
                     Seen::NotDone { why } => {
                         let why = press.failure(why);

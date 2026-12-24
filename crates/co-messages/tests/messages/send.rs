@@ -166,10 +166,15 @@ impl Desk {
         Desk::limited(StaffLimits::default())
     }
 
-    /// The desk of a company that has `roles` alone.
+    /// The desk of a company that has `roles` alone, each held by nobody yet.
     fn with_roles(roles: &[&str]) -> Desk {
-        let roles = CompanyRoles::of(roles.iter().map(|role| (*role, false)));
-        Desk::of(StaffLimits::default(), roles)
+        let company = CompanyRoles::of(roles.iter().map(|role| (*role, false)));
+        let desk = Desk::of(StaffLimits::default(), company);
+        let mut reach = desk.staff.0.lock().unwrap_or_else(|e| panic!("{e}"));
+        let directory = Arc::make_mut(&mut reach.directory);
+        directory.roles.clear();
+        drop(reach);
+        desk
     }
 
     /// The desk whose members never take what `limits` lists.
@@ -904,4 +909,27 @@ fn a_message_to_a_role_the_company_lacks_goes_to_its_manager() {
     desk.holds("local_boss", "manager");
     let refused = asked(&desk).map(|sent| sent.sessions());
     assert!(refused.is_err(), "{refused:?}");
+}
+
+/// A message to a reviewer the company lacks goes to a developer other than its sender, who reviews instead, and to the
+/// manager where there is none. Break: let the manager have a missing reviewer's duties, or keep the sender among the
+/// developers.
+#[test]
+fn a_message_to_a_missing_reviewer_goes_to_who_reviews_instead() {
+    for (roles, developers, hears) in [
+        (&["manager", "developer"][..], &["local_dev"][..], "local_dev"),
+        (&["manager", "developer"][..], &[ME, "local_dev"][..], "local_dev"),
+        (&["manager", "developer"][..], &[ME][..], "local_boss"),
+        (&["manager"][..], &[][..], "local_boss"),
+    ] {
+        let desk = Desk::with_roles(roles);
+        desk.holds("local_boss", "manager");
+        for developer in developers {
+            desk.holds(developer, "developer");
+        }
+        let sent = desk
+            .ask("reviewer", "who reads this pull request?")
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(sent.sessions(), [hears], "{roles:?} {developers:?}");
+    }
 }

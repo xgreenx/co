@@ -4,11 +4,11 @@
 use std::fs::File;
 use std::io;
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use co_core::At;
+use co_core::{At, Whole as _};
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{MessageId, Record, Sent};
 use co_messages::messages::room::Room;
@@ -101,7 +101,7 @@ struct HeldSync {
 impl HeldSync {
     fn sync(&self, file: &File) -> io::Result<()> {
         let _ = self.reached.send(());
-        let go = self.go.lock().unwrap_or_else(PoisonError::into_inner);
+        let go = self.go.lock().whole();
         let _ = go.recv();
         drop(go);
         file.sync_data()

@@ -5,11 +5,11 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 
 use co_core::company::OWNER;
 use co_core::daemon::Daemon;
-use co_core::{At, Clock, CompanySession, Home, MemberName, SessionRecord, Sessions};
+use co_core::{At, Clock, CompanySession, Home, MemberName, SessionRecord, Sessions, Whole as _};
 use co_messages::envelope::{Due, MessageId, UnheardAsk};
 use co_messages::messages::Ring;
 use co_session::session::SessionId;
@@ -935,7 +935,7 @@ impl Ringer {
     }
 
     fn kept(&self) -> MutexGuard<'_, Kept> {
-        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
+        self.kept.lock().whole()
     }
 }
 

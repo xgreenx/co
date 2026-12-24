@@ -1,9 +1,9 @@
 //! Clocks a test holds: one that stands, one the test moves.
 
 use std::ops::AddAssign;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 
-use co_core::Clock;
+use co_core::{Clock, Whole as _};
 use jiff::Timestamp;
 
 /// A clock that stands at its moment.
@@ -40,7 +40,7 @@ impl Hands {
     }
 
     fn hold(&self) -> MutexGuard<'_, Timestamp> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.0.lock().whole()
     }
 }
 

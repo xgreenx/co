@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 pub(crate) use named::{Named, named, tasks};
 
-use crate::reader::{Reader, repos};
+use crate::reader::{Links as _, Reader};
 
 /// The states by which a plan says that somebody works on a row, beside `open`.
 const AT_WORK: [&str; 5] = ["working", "in work", "in progress", "review", "in review"];
@@ -92,21 +92,35 @@ impl From<&Plan> for Planned {
     fn from(plan: &Plan) -> Planned {
         Planned {
             rows: plan.rows(),
-            open: unfinished(plan),
+            open: plan.unfinished(),
         }
     }
 }
 
-/// The rows of `plan` with something left to do: one that is done with a note behind it has nothing.
-pub(crate) fn unfinished(plan: &Plan) -> Vec<Row> {
-    let open = plan.open_rows().into_iter();
-    open.filter(|row| !row.half_closed()).collect()
+/// What the page counts of a plan.
+pub(crate) trait Unfinished {
+    /// The rows with something left to do: one that is done with a note behind it has nothing.
+    fn unfinished(&self) -> Vec<Row>;
 }
 
-/// The state of `row` where that says it waits; none for one of [`AT_WORK`].
-pub(crate) fn on_hold(row: &Row) -> Option<&str> {
-    row.on_hold()
-        .filter(|state| !AT_WORK.iter().any(|work| state.trim().eq_ignore_ascii_case(work)))
+impl Unfinished for Plan {
+    fn unfinished(&self) -> Vec<Row> {
+        let open = self.open_rows().into_iter();
+        open.filter(|row| !row.half_closed()).collect()
+    }
+}
+
+/// What the page shows of a row that waits.
+pub(crate) trait Waits {
+    /// The row's state where that says it waits; none for one of [`AT_WORK`].
+    fn waits_as(&self) -> Option<&str>;
+}
+
+impl Waits for Row {
+    fn waits_as(&self) -> Option<&str> {
+        self.on_hold()
+            .filter(|state| !AT_WORK.iter().any(|work| state.trim().eq_ignore_ascii_case(work)))
+    }
 }
 
 /// The id the page gives each of `rows`, those of a plan: the first word of its label, with `~2` behind it for the second
@@ -130,7 +144,7 @@ pub(crate) struct Places(BTreeMap<String, Vec<Repo>>);
 
 impl Places {
     pub(crate) fn of(index: &Index) -> Places {
-        Places(index.tasks().map(|task| (task.id.clone(), repos(task))).collect())
+        Places(index.tasks().map(|task| (task.id.clone(), task.repos())).collect())
     }
 
     /// Those a bare `#7` in a text of `task` may mean: any where its log does not say which.
@@ -156,7 +170,7 @@ impl Reader {
         if row.closed() || row.half_closed() {
             return RowState::Dropped;
         }
-        let waits = on_hold(row).is_some() || !row.first_of(open).is_empty();
+        let waits = row.waits_as().is_some() || !row.first_of(open).is_empty();
         match waits || self.owners(row).is_empty() {
             true => RowState::Waiting,
             false => RowState::Held,

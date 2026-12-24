@@ -36,14 +36,13 @@ use std::mem;
 use std::str::FromStr;
 
 use co_core::company::OWNER;
-use co_core::{Approvals, At, ClosedTasks, DecisionId, OneLine as _, Refusal, Refuses, TaskId, WordId};
+use co_core::{Approvals, At, ClosedTasks, DecisionId, OneLine as _, Refusal, Refuses, TaskId, WordId, blank};
 use co_store::store::StoreError;
 use co_store::task::{Task, Tasks};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::blank;
 use crate::log::{Log, LogError, Version};
 use crate::signature::Signature;
 use crate::text::Words;
@@ -208,6 +207,11 @@ impl Decision {
         }
     }
 
+    /// Whether it was recorded in `task` or holds for it alone.
+    pub fn concerns(&self, task: &TaskId) -> bool {
+        self.task.as_deref() == Some(task.as_str()) || self.reaches_only() == Some(task.as_str())
+    }
+
     /// The task of `closed` whose members alone read it; none for one that anybody may read.
     pub fn kept_by<'c>(&self, closed: &'c ClosedTasks) -> Option<&'c TaskId> {
         closed.named(self.reaches_only()?)
@@ -243,16 +247,13 @@ impl Draft {
             return Err(Refusal::new(format!("say what the decision keeps for {OWNER}, or leave it out")).into());
         }
         let ends = self.reach.as_ref().map(|reach| reach.ends().to_string());
-        clean(
-            approvals,
-            &format!(
-                "{words}\n{settles}\n{}\n{}\n{}\n{}",
-                keeps.as_deref().unwrap_or_default(),
-                self.source,
-                ends.unwrap_or_default(),
-                self.word.as_ref().map_or("", |word| &word.sentence)
-            ),
-        )?;
+        approvals.clean(&format!(
+            "{words}\n{settles}\n{}\n{}\n{}\n{}",
+            keeps.as_deref().unwrap_or_default(),
+            self.source,
+            ends.unwrap_or_default(),
+            self.word.as_ref().map_or("", |word| &word.sentence)
+        ))?;
         if let Some(task) = &self.task
             && !(Task::is_id(task) && tasks.folders()?.contains(task))
         {
@@ -498,10 +499,7 @@ impl Ledger {
                 reach.ends()
             )));
         }
-        clean(
-            approvals,
-            &format!("{}\n{}", reach.ends(), settles.as_deref().unwrap_or_default()),
-        )?;
+        approvals.clean(&format!("{}\n{}", reach.ends(), settles.as_deref().unwrap_or_default()))?;
         Ok(LOG.line(&Line {
             v: Version,
             row: Row::Sorted {
@@ -534,7 +532,7 @@ impl Ledger {
         if why.is_empty() {
             return Err(Refusal::new(format!("say why {id} is over")));
         }
-        clean(approvals, &why)?;
+        approvals.clean(&why)?;
         Ok(LOG.line(&Line {
             v: Version,
             row: Row::Ended {
@@ -604,13 +602,20 @@ impl Ledger {
     }
 }
 
-/// Refused when `text`, of a decision or of what a later row says of it, holds a credential.
-fn clean(approvals: &Approvals, text: &str) -> Result<(), Refusal> {
-    approvals.secret(text).map_or(Ok(()), |leak| {
-        Err(Refusal::new(format!(
-            "the decision holds a credential ({leak}): record its task id, never the value"
-        )))
-    })
+/// What the ledger asks of a text before it writes it down.
+trait Clean {
+    /// Refused when `text`, of a decision or of what a later row says of it, holds a credential.
+    fn clean(&self, text: &str) -> Result<(), Refusal>;
+}
+
+impl Clean for Approvals {
+    fn clean(&self, text: &str) -> Result<(), Refusal> {
+        self.secret(text).map_or(Ok(()), |leak| {
+            Err(Refusal::new(format!(
+                "the decision holds a credential ({leak}): record its task id, never the value"
+            )))
+        })
+    }
 }
 
 /// The first line of the owner's words, trimmed and without the quotes around it: what a source line must hold.

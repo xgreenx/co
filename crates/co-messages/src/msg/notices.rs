@@ -6,10 +6,12 @@
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{At, Clock, CompanyRoles, CompanySession, MANAGER, Refusal, Refuses, StaffLimits, TEAM_LEAD, WATCHER};
+use co_core::{
+    At, Clock, CompanyRoles, CompanySession, MANAGER, Refusal, Refuses, StaffLimits, TEAM_LEAD, WATCHER, Whole as _,
+};
 use co_store::called::called;
 use co_store::publish::{LATE, Stall};
 use co_store::store::{Store, StoreError, Unpublished};
@@ -255,7 +257,7 @@ impl WakeNotices {
     }
 
     fn told(&self) -> MutexGuard<'_, HashSet<(Stall, Timestamp)>> {
-        self.told.lock().unwrap_or_else(PoisonError::into_inner)
+        self.told.lock().whole()
     }
 
     /// The staff now, refused unless it names `member`.

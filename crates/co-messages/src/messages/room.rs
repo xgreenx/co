@@ -4,10 +4,10 @@
 use std::collections::BTreeMap;
 use std::process;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::Instant;
 
-use co_core::{At, Deadline as _, PullRequestRef, Refusal, RunRef, Sha, TaskId};
+use co_core::{At, Deadline as _, PullRequestRef, Refusal, RunRef, Sha, TaskId, Whole as _};
 use co_store::raised::{TaskQuestions, TellsQuestions};
 
 use super::mailroom::{Mailroom, MailroomError, Tail};
@@ -164,7 +164,7 @@ impl Room {
     /// Takes `found` for every pull request that conflicts with its base now. Another answer than the last is
     /// a change.
     pub fn conflicts(&self, found: BTreeMap<PullRequestRef, Mending>) {
-        let mut mending = self.mending.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut mending = self.mending.lock().whole();
         let news = *mending != found;
         *mending = found;
         drop(mending);
@@ -175,7 +175,7 @@ impl Room {
 
     /// Who mends the conflict that `pr` has at `head`; none where none is known.
     pub fn mended_by(&self, pr: &PullRequestRef, head: &Sha) -> Option<String> {
-        let mending = self.mending.lock().unwrap_or_else(PoisonError::into_inner);
+        let mending = self.mending.lock().whole();
         mending
             .get(pr)
             .filter(|mending| mending.head == *head)

@@ -7,6 +7,7 @@ import { day } from './answers/page.day.js'
 import { deploys } from './answers/page.deploys.js'
 import { past } from './answers/page.history.js'
 import { members } from './answers/page.members.js'
+import { titles } from './answers/page.merge_titles.js'
 import { merges } from './answers/page.merges.js'
 import { notes } from './answers/page.notes.js'
 import { roles } from './answers/page.roles.js'
@@ -28,6 +29,7 @@ export const sample = (): Answers =>
     'page.waits': waits,
     'page.members': members,
     'page.merges': merges,
+    'page.merge_titles': titles,
     'page.notes': notes,
     'versions.read': versions,
     'page.roles': roles,

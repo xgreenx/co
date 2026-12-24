@@ -165,7 +165,7 @@ fn a_line_longer_than_a_piece_is_read_whole_and_nothing_past_the_next_piece() {
     assert!(offset > long_end - lengths[1], "the long line was skipped");
     assert!(offset <= long_end + PIECE);
     assert!(offset < fs::metadata(&transcript.0).map_or(0, |meta| meta.len()));
-    assert_eq!(log.every_turn().next().map(|turn| turn.total().input), Some(7));
+    assert_eq!(log.every_turn().next().map(|turn| turn.tokens().input), Some(7));
 }
 
 #[test]

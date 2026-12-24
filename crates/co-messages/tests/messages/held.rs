@@ -3,14 +3,13 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::sync::LazyLock;
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, LazyLock, Mutex};
 use std::thread;
 use std::time::Duration;
 
 use co_core::company::OWNER;
 use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{At, Refusal};
+use co_core::{At, Refusal, Whole as _};
 use co_fixtures::clock::StoppedAt;
 use co_fixtures::member_name;
 use co_fixtures::staff::{held, hired, lifted};
@@ -122,13 +121,13 @@ impl Together {
 
 impl Present for Together {
     fn live(&self, members: &BTreeSet<String>) -> Result<BTreeSet<String>, Refusal> {
-        let mut reached = self.reached.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut reached = self.reached.lock().whole();
         *reached += 1;
         self.met.notify_all();
         let (met, _) = self
             .met
             .wait_timeout_while(reached, Together::WAIT, |reached| *reached < self.asks)
-            .unwrap_or_else(PoisonError::into_inner);
+            .whole();
         drop(met);
         Ok(members.clone())
     }

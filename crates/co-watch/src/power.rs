@@ -1,6 +1,7 @@
 //! The power duty: tells the manager and a team lead that the Mac runs on its battery, as it runs low, and once it has
 //! power again.
 
+use std::error::Error;
 use std::fmt::{self, Display, Formatter};
 use std::io;
 use std::str::FromStr;
@@ -120,7 +121,7 @@ impl Display for Outage {
 /// Where the duty reads the Mac's power.
 pub trait Supply: Send + 'static {
     /// Why it does not read.
-    type Error: std::error::Error;
+    type Error: Error;
 
     /// The power now.
     fn charge(&self) -> Result<Charge, Self::Error>;

@@ -533,10 +533,9 @@ impl Company<'_> {
         })
     }
 
-    /// Opens the task `new`, pinned for life; this session manages it. Only the manager of an open task opens one, since
-    /// its creator manages it and its members' writes reach its repos; an empty store takes its first task from any
-    /// session. The pin is one `checkout` finds on origin's main in the `main` checkout: never a branch head or the
-    /// personality sha, since only main's commits passed review. A title that holds a credential is refused.
+    /// Opens the task `new`, which this session manages. Only the manager of an open task opens one; an empty store takes
+    /// its first from any session. Refuses a title that holds a credential, and a pin that `checkout` does not find on
+    /// origin's main in the `main` checkout, since only main's commits passed review.
     pub fn new_task(&mut self, new: &NewTask<'_>, checkout: &impl GitReads, main: &Path) -> Result<Task, CompanyError> {
         let NewTask { title, repos, pin } = *new;
         self.clean(title)?;
