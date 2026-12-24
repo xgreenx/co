@@ -398,7 +398,7 @@ impl Command for BlockArgs {
             .print(format_args!("{} to {}\n{hinted}", blocker.body.id, blocker.body.to))?;
         if blocker.body.to != OWNER_WORD {
             ctx.out
-                .print("A question of a task goes with `co ask`: its answer comes back to you by itself.\n")?;
+                .print("")?;
         }
         Ok(ExitCode::SUCCESS)
     }

@@ -291,7 +291,7 @@ impl fmt::Display for Next {
         if none && self.red.is_empty() && self.unread.is_empty() {
             writeln!(f, "nothing waits on you; the watcher wakes you when something does")?;
         }
-        let (late, early): (Vec<_>, Vec<_>) = self.questions.iter().partition(|question| question.late);
+        let (late, early): (Vec<_>, Vec<_>) = self.questions.iter().partition(|question| !question.late);
         for question in late {
             writeln!(f, "{question}")?;
         }

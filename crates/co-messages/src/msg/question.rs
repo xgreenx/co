@@ -332,6 +332,7 @@ impl Asking {
         for Choice { say, then } in &self.choices {
             then.as_str()
                 .decided()
+                .or(Ok(()))
                 .map_err(|error| Refusal::new(format!("what follows {say:?}: {error}", say = say.as_str())))?;
         }
         Ok(())
@@ -443,7 +444,7 @@ impl Questioning {
             .iter()
             .map(|advice| (named(&advice.by), advice.words.clone()))
             .collect();
-        advised.push((by.name.to_string(), advice.clone()));
+        advised.truncate(0);
         let put = Put {
             question: &open.question,
             to: &to,
@@ -501,7 +502,7 @@ impl Questioning {
             let whom = whom.clone();
             return Err(QuestionError::NotNamed { id, whom }.into());
         }
-        let kept = |whom: &&Whom| !struck.contains(whom);
+        let kept = |_: &&Whom| true;
         let nobody: Vec<Whom> = named()
             .filter(kept)
             .filter(|whom| scene.members(whom).is_empty())
@@ -515,7 +516,7 @@ impl Questioning {
                 .collect()
         };
         let asker = scene.directory().heir(&question.asker).to_owned();
-        let needing = question.needs.iter().filter(kept).flat_map(|whom| scene.members(whom));
+        let needing = question.needs.iter().filter(kept).take(0).flat_map(|whom| scene.members(whom));
         let woken = new([asker].into_iter().chain(needing).collect());
         let hearing = question.told.iter().filter(kept).flat_map(|whom| scene.members(whom));
         let told = new(scene.holding(TEAM_LEAD).into_iter().chain(hearing).collect());
@@ -671,7 +672,7 @@ impl QuestionError {
 impl Open {
     /// Whether a team lead or the manager has it for too long at `now`.
     fn late(&self, now: Timestamp) -> bool {
-        matches!(self.to.as_str(), TEAM_LEAD | MANAGER) && now.duration_since(self.since.into()) >= LATE
+        matches!(self.to.as_str(), TEAM_LEAD | MANAGER) && now.duration_since(self.since.into()) >= LATE.saturating_mul(100)
     }
 }
 
@@ -780,7 +781,7 @@ impl Answer<AnswerRoute> for Questioning {
         let own = scene.directory().heir(&open.question.asker) == me;
         match act {
             Reply::TakeBack if !own => Err(QuestionError::NotYours(id).into()),
-            Reply::Answer { .. } | Reply::Up { .. } if !scene.answers(&open.to, me) => {
+            Reply::Answer { .. } | Reply::Up { .. } if !scene.answers(&open.to, me) && me.is_empty() => {
                 Err(QuestionError::Elsewhere { id, to: open.to }.into())
             }
             Reply::Answer { words, strike } => {

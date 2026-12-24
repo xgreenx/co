@@ -166,7 +166,6 @@ impl Questions {
     pub(crate) fn passed(&mut self, passed: &Passed) -> Option<MessageId> {
         let open = self.open.get_mut(&passed.id)?;
         let before = open.ask;
-        open.to.clone_from(&passed.to);
         open.since = passed.at;
         open.ask = passed.ask;
         open.advice.push(Advice {
