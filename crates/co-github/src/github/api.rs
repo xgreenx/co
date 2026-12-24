@@ -285,8 +285,9 @@ impl Calls<'_> {
 }
 
 /// A GraphQL string literal, which JSON's string syntax is.
+#[expect(clippy::expect_used, reason = "a text always serializes")]
 fn literal(text: &str) -> String {
-    serde_json::Value::from(text).to_string()
+    serde_json::to_string(text).expect("a text serializes")
 }
 
 /// The first 200 characters of an answer, for an error.

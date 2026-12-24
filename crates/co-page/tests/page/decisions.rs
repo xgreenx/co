@@ -9,7 +9,7 @@ use co_ledger::decisions::{Draft, Ends, LOG, Ledger, Level, Reach, Spoken};
 use co_page::decisions::{Ask, Decisions, DecisionsRoute, EveryDecision, OwnerSaid};
 use co_store::store::{CURRENT, Store};
 
-use crate::day::{Page, at};
+use crate::day::{Page, at, created};
 
 /// The owner's word on the cart, recorded in T-0001.
 pub(crate) fn cart() -> Draft {
@@ -119,7 +119,7 @@ fn every_decision_says_what_replaced_it() {
 #[test]
 fn a_task_has_those_recorded_in_it_and_those_that_hold_for_it() {
     let page = Page::open();
-    page.log("T-0002", 0, "local_manager", crate::day::created());
+    page.log("T-0002", 0, "local_manager", created());
     let elsewhere = |task: &str| {
         Reach::of(
             Level::Task {
