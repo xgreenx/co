@@ -31,7 +31,6 @@ mod page;
 mod roles;
 mod routing;
 mod slack;
-mod wake;
 
 pub use acts::{Acts, ActsError, Doer, Kind, NoDoer, NoProgramFile, ProgramFile};
 use approvals::ApprovalsFile;
@@ -57,7 +56,6 @@ pub use slack::{
     SlackAnswers, SlackChannel, SlackConversation, SlackGrant, SlackIdError, SlackLevel, SlackLimits, SlackPerson,
     SlackPlace, SlackRevision, SlackRight, SlackSettings, SlackSource, SlackStanding, SlackTime, SlackWorkspace,
 };
-pub use wake::WakeServers;
 
 /// One group of roles: an approval from any of them satisfies it.
 pub type Group = Vec<String>;
@@ -86,12 +84,8 @@ const LIMITS: &str = "limits.toml";
 const APPROVALS: &str = "approvals.toml";
 /// The table of who reviews which path.
 const ROUTING: &str = "routing.toml";
-/// The tool servers of a woken member.
-const WAKE: &str = "wake.toml";
 /// What the acts behind the buttons of the owner's page do.
 const BUTTONS: &str = "buttons.toml";
-/// The issues somebody is told of.
-const ISSUES: &str = "issues.toml";
 /// The positions roles.toml's roles take, read with it, so the two never pair across a merge.
 const ORG: &str = "../docs/org.md";
 /// How long git has to name the main checkout.
@@ -289,11 +283,6 @@ impl Build {
         Ok((!task.is_empty()).then_some(task))
     }
 
-    /// The issues somebody is told of, as `issues.toml` lists them.
-    pub fn issue_watch(&self) -> Result<Vec<IssueWatch>, ConfigError> {
-        Ok(self.read::<Issues>(ISSUES)?.watch)
-    }
-
     /// The task whose plan takes a row for each note a program could take the place of, as `notes.toml` names it; none
     /// when empty.
     pub fn notes_task(&self) -> Result<Option<String>, ConfigError> {
@@ -378,11 +367,6 @@ impl Build {
     /// What the members never take, as `limits.toml` lists it.
     pub fn limits(&self) -> Result<StaffLimits, ConfigError> {
         self.read(LIMITS)
-    }
-
-    /// The tool servers a wake hands to claude, as `wake.toml` lists them; none without the file.
-    pub fn wake_servers(&self) -> Result<WakeServers, ConfigError> {
-        Ok(self.read_if_there(WAKE)?.unwrap_or_default())
     }
 
     /// What the acts behind the buttons of the owner's page do, as `buttons.toml` says; without the file, nothing is
@@ -593,42 +577,4 @@ struct Reviews {
     roles: Vec<String>,
     #[serde(default)]
     task: String,
-}
-
-/// A row of `issues.toml`: whom to tell of a repository's open issues with one label that one account opened.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct IssueWatch {
-    /// The repository.
-    pub repo: Repo,
-    /// The issues' label.
-    pub label: String,
-    /// The account that opened them: a label alone, which anyone with triage rights sets, tells nobody.
-    pub creator: String,
-    /// The address told, as `co msg send` takes it.
-    pub to: String,
-    /// The standing task an issue becomes a row of.
-    pub task: String,
-    /// How the issue is handled, the end of the message that tells it.
-    pub brief: String,
-    /// The fields an issue is summed up in, beside what was expected and what happened.
-    #[serde(default, rename = "field")]
-    pub fields: Vec<FieldList>,
-}
-
-/// A field of a report's summary and the values it may have.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct FieldList {
-    /// Its name.
-    pub name: String,
-    /// Its values; "not said" is one more.
-    pub values: Vec<String>,
-}
-
-/// `issues.toml`: its rows.
-#[derive(Deserialize)]
-struct Issues {
-    #[serde(default)]
-    watch: Vec<IssueWatch>,
 }

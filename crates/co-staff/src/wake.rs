@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-use co_core::{Build, Exited, HOST_SESSION, Home, WakeServers};
+use co_core::{Build, Exited, HOST_SESSION, Home};
 use co_session::summon::Summon;
 use co_store::store::Store;
 use co_sys::NewSession;
@@ -23,6 +23,7 @@ use serde::de::IgnoredAny;
 use thiserror::Error;
 
 use crate::profile::Profile;
+use crate::servers::WakeServers;
 
 /// The context a woken claude compacts itself at, claude 2.1.341's least: a resumed history past it would be written to
 /// the cache again on every cold wake.

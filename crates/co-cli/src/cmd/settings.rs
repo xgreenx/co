@@ -16,9 +16,11 @@ use co_memory::config::MemoryToml;
 use co_messages::queue::QueueCheck;
 use co_reader::ReaderToml;
 use co_run::Lanes;
+use co_staff::servers::WakeServers;
 use co_watch::alertwatch::AlertSource;
 use co_watch::checks::Check;
 use co_watch::deploys::DeployRow;
+use co_watch::hook::IssueWatch;
 use co_watch::pace::Budget;
 use co_watch::runwatch::{MainRow, Watched};
 use co_watch::weekly::WeeklyRuns;
@@ -263,7 +265,7 @@ impl Setting {
             Setting::Disk => drop(DiskRules::of(build)?),
             Setting::Docker => drop(build.docker()?),
             Setting::Harness => drop(HarnessToml::of(build)?),
-            Setting::Issues => drop(build.issue_watch()?),
+            Setting::Issues => drop(IssueWatch::all(build)?),
             Setting::Lanes => drop(Lanes::of(build)?),
             Setting::Limits => drop(build.limits()?),
             Setting::Memory => MemoryToml::of(build).map(|_| ())?,
@@ -280,7 +282,7 @@ impl Setting {
             Setting::Runs => drop((Watched::load(&path)?, MainRow::load(&path)?)),
             Setting::Shell => drop(ShellToml::of(build)?),
             Setting::Triggers => drop(Table::of(build)?),
-            Setting::Wake => drop(build.wake_servers()?),
+            Setting::Wake => drop(WakeServers::of(build)?),
         }
         Ok(())
     }

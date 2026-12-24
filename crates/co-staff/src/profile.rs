@@ -7,9 +7,11 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::PathBuf;
 
-use co_core::{Build, Home, RoleSettings, WakeServers};
+use co_core::{Build, Home, RoleSettings};
 use co_store::roster::{Member, Roster, RosterError};
 use co_store::store::Store;
+
+use crate::servers::WakeServers;
 
 /// Built-in tools no card uses: artifacts and designs, schedules and pushes to the owner's devices, notebooks, LSP,
 /// the Skill tool (cards read a skill with cat), plugin and skill searches, and questions or plans for a person a wake

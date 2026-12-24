@@ -107,34 +107,6 @@ fn the_review_task_reads() {
     assert_eq!(task.as_deref(), Some("T-0004"));
 }
 
-/// `issues.toml` names whom the site's bug reports are told to.
-#[test]
-fn the_issue_watch_reads() {
-    let rows = Build::compiled().issue_watch().expect("issues.toml reads");
-    let site: Repo = "acme/site".parse().expect("a repo");
-    let row = rows.iter().find(|row| row.repo == site).expect("the site's row");
-    assert_eq!((row.label.as_str(), row.to.as_str()), ("bug-report", "team-lead"));
-}
-
-/// Claude reads the servers as its `--mcp-config` writes them. A company without the table hands a wake none, and a
-/// header, which a token could stand in, has no place in it. Break: name the helper `headers_helper` in the JSON too.
-#[test]
-fn the_wake_servers_read_as_claude_takes_them() {
-    let folder = tempfile::tempdir().expect("a folder");
-    let build = Build::at(folder.path());
-    assert!(build.wake_servers().expect("no wake.toml").is_empty());
-
-    let servers = Build::compiled().wake_servers().expect("wake.toml reads");
-    assert_eq!(
-        servers.to_string(),
-        r#"{"mcpServers":{"maps":{"type":"http","url":"http://127.0.0.1:7000/mcp","headersHelper":"${HOME}/acme/maps-headers.sh"}}}"#
-    );
-
-    let header = "[server.maps]\nurl = \"http://127.0.0.1:7000/mcp\"\nheaders = { Authorization = \"Bearer t\" }\n";
-    fs::write(folder.path().join("wake.toml"), header).expect("a file");
-    build.wake_servers().expect_err("a header in the file");
-}
-
 /// `notes.toml` names the task whose plan takes the notes a program could take the place of.
 #[test]
 fn the_notes_task_reads() {
