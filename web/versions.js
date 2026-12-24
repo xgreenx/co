@@ -1,6 +1,6 @@
 // The version of each image on testnet and on mainnet, side by side.
 
-import { clock, day, el, linked, moment, style } from './dom.js'
+import { clock, day, el, linked, moment, style, swap } from './dom.js'
 
 /** @import { Image, Parts } from './answers.js' */
 
@@ -68,23 +68,23 @@ export function versions(place) {
     update({ versions }) {
       if (!versions) {
         const words = versions === null ? 'The versions have no answer now.' : 'Reading the versions…'
-        return place.replaceChildren(el('p', 'none quiet', words))
+        return swap(place, el('div', '', el('p', 'none quiet', words)))
       }
       const { report, failed } = versions
       const since = report ? ` These are from ${moment(report.at)}.` : ''
       const late = failed ? [el('p', 'late', `The versions could not be read.${since}`)] : []
-      if (!report) return place.replaceChildren(...late, el('p', 'none quiet', 'No report yet.'))
+      if (!report) return swap(place, el('div', '', ...late, el('p', 'none quiet', 'No report yet.')))
       const head = ['Image', 'Testnet', 'Mainnet'].map((words) => {
         const cell = el('th', 'quiet', words)
         cell.scope = 'col'
         return cell
       })
-      place.replaceChildren(
+      swap(place, el('div', '',
         el('h2', '', sum(report.images)),
         ...late,
         el('table', '', el('thead', '', el('tr', '', ...head)), el('tbody', '', ...report.images.map(row))),
         el('p', 'quiet', `As of ${day(report.at)}, ${clock(new Date(report.at))}. `, ...linked(report.run)),
-      )
+      ))
     },
   }
 }

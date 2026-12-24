@@ -41,14 +41,15 @@ function redraw(place, draw, calm) {
 }
 
 /**
- * Puts what `fresh` holds into `body`; the same words stay as they are. The press button keeps the keyboard when its
- * words change: it takes no held key.
- * @param {HTMLElement} body
- * @param {HTMLElement} fresh an element of the same kind
+ * Puts what `fresh` holds into `body`. The same words stay as they are: a press that began on a button ends on it. The
+ * press button keeps the keyboard when its words change: it takes no held key.
+ * @param {HTMLElement} body whose own class and state count for nothing
+ * @param {HTMLElement} fresh
  * @param {HTMLElement | null} [calm] what gets the keyboard where nothing is like the one that had it
  */
 export function swap(body, fresh, calm = null) {
-  if (fresh.isEqualNode(body)) return
+  const [had, has] = [body.childNodes, fresh.childNodes]
+  if (had.length === has.length && [...has].every((one, i) => one.isEqualNode(had[i]))) return
   redraw(body, () => body.replaceChildren(...fresh.childNodes), (had) => (had.matches('.press') ? body.querySelector('button.press') : null) ?? calm)
 }
 
