@@ -628,7 +628,7 @@ impl Takers for Taken {
 }
 
 /// The daemon answers `co next` as a process with a carry of its own reads it, and compares two commits once: neither a
-/// second `co next` nor a `co queue` after it compares them again. Break: a new carry for each ask.
+/// second `co next` nor a `co queue` after it compares them again. Break: a cache of its own for each ask.
 #[test]
 fn a_second_ask_makes_no_compare() {
     let desk = Desk::open();
@@ -646,8 +646,7 @@ fn a_second_ask_makes_no_compare() {
     github.add(URL, MERGED, &["src/lib.rs"]);
     let github = Arc::new(github);
     let cache = TempDir::new().expect("a folder");
-    let known = Known::new(cache.path());
-    let mut own = Carry::new(&*github, known.clone(), Carry::monotonic());
+    let mut own = Carry::new(&*github, Known::new(cache.path()), Carry::monotonic());
     let alone = desk.next("manager", Some(&*github), &mut own).expect("the moves");
     assert_eq!(
         alone.moves,
@@ -658,7 +657,11 @@ fn a_second_ask_makes_no_compare() {
         let asked = github.asked.lock().expect("the reads");
         asked.iter().filter(|one| matches!(one, Asked::Compare(..))).count()
     };
-    let carry = Arc::new(KeptCarry::new(github.clone(), known, Carry::monotonic()));
+    let carry = Arc::new(KeptCarry::new(
+        github.clone(),
+        Known::new(cache.path()),
+        Carry::monotonic(),
+    ));
     let mut nexts = Nexts {
         store: Arc::clone(desk.folder.shared().reading()),
         merge: desk.config.approvals.merge.clone(),
