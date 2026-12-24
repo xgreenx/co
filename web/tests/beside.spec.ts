@@ -13,9 +13,11 @@ async function enter(page: Page) {
 }
 /** Rests the pointer on the planet and answers where. Its words stand below it, above it or at a side, as there is room. */
 async function planet(page: Page) {
+  // Without motion it stands still between the look and the press, however slow the browser draws.
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   let at = { x: 0, y: 0 }
   await expect(async () => {
-    const { x, y, width, height } = (await title(page).boundingBox({ timeout: 500 }))!
+    const { x, y, width, height } = (await title(page).boundingBox({ timeout: 5_000 }))!
     const middle = { x: x + width / 2, y: y + height / 2 }
     // Where members work on it, its words keep off their ring.
     const ways = [14, 37].flatMap((off) => [{ ...middle, y: y - off }, { ...middle, y: y + height + off }, { ...middle, x: x - off }, { ...middle, x: x + width + off }])
@@ -24,7 +26,7 @@ async function planet(page: Page) {
       if (await page.locator('.space-sky.space-over').count()) return
     }
     throw new Error('no planet beside its words')
-  }).toPass({ timeout: 10_000 })
+  }).toPass({ timeout: 20_000 })
   return at
 }
 
