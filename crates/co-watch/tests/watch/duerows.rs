@@ -1,7 +1,8 @@
 //! The plans' due rows: who hears of one and on which pass, what a closed task's open rows come to, and a pass that is
 //! late, repeated or failed.
 
-use std::fs;
+use std::fs::{self, Permissions};
+use std::os::unix::fs::PermissionsExt as _;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -244,15 +245,14 @@ fn a_plan_that_does_not_read_holds_up_no_other_and_is_told_once_it_reads() {
     let desk = Desk::planned(&[CHECK]);
     let other = desk.tasks.create("Another", &session(MANAGER)).id;
     let plan = desk.store.root().join(&other).join("plan.md");
-    fs::remove_file(&plan).expect("the task's plan");
-    fs::create_dir(&plan).expect("a folder in the plan's place");
+    fs::set_permissions(&plan, Permissions::from_mode(0o000)).expect("nobody may read it");
     assert_eq!(desk.told(EVE), vec![]);
     let rows = all(
         &[DEVELOPER, LEAD],
         "- T-0001, due 2026-12-18, dry-developer, open: A. Check the alert, due 2026-12-18\n",
     );
     assert_eq!(desk.told(NEXT), rows);
-    fs::remove_dir(&plan).expect("the folder goes");
+    fs::set_permissions(&plan, Permissions::from_mode(0o600)).expect("it reads again");
     fs::write(
         &plan,
         "| task | owner | state |\n|---|---|---|\n| B. Look, due 2026-12-18 | dry-manager | open |\n",
