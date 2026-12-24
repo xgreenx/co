@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 use std::slice;
 use std::sync::LazyLock;
 
-use co_core::{At, GitObject, Refusal, Sha, ShortSha as _, pattern};
-use co_github::{GitHubError, PinState};
+use co_core::{At, Refusal, Sha, ShortSha as _, pattern};
+use co_github::{GitHubError, GitObject, PinState};
 use jiff::Timestamp;
 use regex::Regex;
 use serde::Deserialize;
