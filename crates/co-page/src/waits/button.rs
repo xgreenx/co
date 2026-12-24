@@ -96,6 +96,8 @@ pub struct WaitingShown {
     pub facts: Vec<WaitingFact>,
     /// What is good to know before.
     pub notes: Vec<Line>,
+    /// Whether a press takes the owner's passkey where it comes over the internet.
+    pub passkey: bool,
     /// When its last press failed; none where none did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed: Option<At>,
@@ -231,6 +233,7 @@ impl Reader {
             notes,
             // Its parts are among the facts.
             act: _,
+            passkey,
             failed,
         } = &*ready.shown;
         let mut facts = Vec::new();
@@ -261,6 +264,7 @@ impl Reader {
                 words: line(words)?,
                 facts,
                 notes: self.each(notes, repos)?,
+                passkey: *passkey,
                 failed: *failed,
             },
             mark: ready.mark.clone(),

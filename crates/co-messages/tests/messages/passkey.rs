@@ -2,6 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use co_core::Way;
 use co_messages::button::Mark;
 use co_messages::door::{Encoded, Made, Passkey, PasskeyError, PasskeyKey, Passkeys, Purpose, Signed, Told};
 use jiff::SignedDuration;
@@ -43,6 +44,15 @@ impl Phone {
             inside_another: false,
             flags: CHECKED,
         }
+    }
+
+    /// One whose browser is at the page's address for whoever comes by `way`.
+    pub(crate) fn at(way: Way) -> Phone {
+        let page = match way {
+            Way::Inside => PAGE,
+            Way::Internet => AWAY,
+        };
+        Phone { page, ..Phone::new() }
     }
 
     /// One that makes its passkey now.

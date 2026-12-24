@@ -189,6 +189,8 @@ export interface Shown {
   facts: { name: string; text: string }[]
   /** What is good to know before a press, as a red check. */
   notes: string[]
+  /** Whether a press takes the owner's passkey where it comes over the internet. */
+  passkey: boolean
   /** When its last press failed. */
   failed?: string | null
 }

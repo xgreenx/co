@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::answer::Asking;
+use crate::button::Mark;
 use crate::door::{
     Browser, Chats, DoorError, Encoded, EntryCode, Knock, Made, Pass, PassDigest, Passkey, PasskeyError, Passkeys,
     Purpose, Signed, Vouched,
@@ -280,6 +281,9 @@ pub enum SignInError {
     /// The list has no such number.
     #[error("no proof has the number {0}")]
     NoProof(u32),
+    /// What is pressed has no mark.
+    #[error("what is pressed does not write: {0}")]
+    Unwritten(#[from] serde_json::Error),
 }
 
 /// A proof, as the file keeps it.
@@ -671,6 +675,18 @@ impl SignIns {
         let file = state.file.clone();
         let passes = self.admit(&mut state, file, (way, knock), showed)?;
         Ok(Joins::In { passes })
+    }
+
+    /// Refuses `signed` of a browser that came by `way`, unless a passkey of the owner's list signed it for what has the mark
+    /// `mark`.
+    pub fn signs(&self, way: Way, signed: &Signed, mark: Mark) -> Result<(), SignInError> {
+        let state = self.at(way)?;
+        let own = state.file.proofs.iter().find_map(|kept| match &kept.proof {
+            Proof::Passkey(own) if own.number == signed.number => Some(own),
+            Proof::Passkey(_) | Proof::Account(_) => None,
+        });
+        let own = own.ok_or(SignInError::Unlisted)?;
+        Ok(self.passkeys(way)?.show(signed, own, &Purpose::Act { mark })?)
     }
 
     /// Signs the browser of `knock` in, which came by `way`, once it showed proofs of as many kinds as the settings ask

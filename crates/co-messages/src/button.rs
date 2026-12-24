@@ -6,7 +6,7 @@
 
 use std::{fmt, iter};
 
-use co_core::At;
+use co_core::{At, Meaning};
 pub use co_github::{Act, NotAWorkflowFile, WorkflowFile};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -159,6 +159,9 @@ pub struct Shown {
     pub facts: Vec<ShownPart>,
     /// What is good to know before, as a red check: it stops nothing.
     pub notes: Vec<String>,
+    /// Whether a press on it takes the owner's passkey where it comes over the internet.
+    #[serde(default)]
+    pub passkey: bool,
     /// When its last press failed; none where none did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed: Option<At>,
@@ -189,29 +192,35 @@ impl fmt::Display for Mark {
 }
 
 impl Shown {
-    /// `act` in words, with what else GitHub says of it in `more`, and what it does as `says` tells, where somebody wrote
-    /// that down.
-    pub fn of(act: Act, more: Vec<ShownPart>, says: Option<String>, notes: Vec<String>) -> Shown {
+    /// `act` in words, with what else GitHub says of it in `more`, and what it does as `meaning` tells, where somebody wrote
+    /// that down. An act that nobody wrote down takes the passkey.
+    pub fn of(act: Act, more: Vec<ShownPart>, meaning: Option<Meaning>, notes: Vec<String>) -> Shown {
         let mut facts = act.facts();
         facts.extend(more);
-        let says = says.unwrap_or_else(|| "Nobody wrote down what this does.".to_owned());
+        let Meaning { says, passkey } = meaning.unwrap_or_else(|| Meaning {
+            says: "Nobody wrote down what this does.".to_owned(),
+            passkey: true,
+        });
         facts.push(ShownPart::new("What it does", says));
         Shown {
             words: act.words().to_owned(),
             act,
             facts,
             notes,
+            passkey,
             failed: None,
         }
     }
 
-    /// `act` in words before GitHub said anything of it. Its mark is the one it has after.
+    /// `act` in words before GitHub said anything of it. Its mark is the one it has after. What it reaches is not known yet, so
+    /// it takes the passkey.
     pub fn unread(act: Act) -> Shown {
         Shown {
             words: act.words().to_owned(),
             facts: act.facts(),
             act,
             notes: vec!["GitHub has not said yet how it stands. A press asks it first.".to_owned()],
+            passkey: true,
             failed: None,
         }
     }
@@ -226,6 +235,31 @@ impl Shown {
     /// Its mark. What else the owner reads, as a note, changes none.
     pub fn mark(&self) -> Result<Mark, serde_json::Error> {
         Mark::of_button(&self.act, self.failed)
+    }
+}
+
+/// What a press counts for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Grade {
+    /// Every act: it came from the owner's own network, or with the passkey.
+    #[default]
+    Full,
+    /// An act that does not take the passkey.
+    Click,
+}
+
+impl Grade {
+    /// Whether it is enough for what `shown` does.
+    pub(crate) fn is_enough_for(self, shown: &Shown) -> bool {
+        match self {
+            Grade::Full => true,
+            Grade::Click => !shown.passkey,
+        }
+    }
+
+    pub(crate) fn is_full(&self) -> bool {
+        *self == Grade::Full
     }
 }
 
@@ -288,6 +322,16 @@ pub enum Sent {
 }
 
 impl Sent {
+    /// The mark of all that a passkey is asked for once: a button's, or that of all the picks of a list; none where nothing
+    /// is pressed.
+    pub fn mark(&self) -> Result<Option<Mark>, serde_json::Error> {
+        match self {
+            Sent::Press(press) | Sent::GoOn { press, .. } => Ok(Some(press.mark.clone())),
+            Sent::PressList(press) => Mark::of(press).map(Some),
+            Sent::Ask { .. } | Sent::Word(_) | Sent::Skip { .. } | Sent::FreeDisk { .. } | Sent::End { .. } => Ok(None),
+        }
+    }
+
     /// The items it is about.
     pub fn items(&self) -> Vec<u32> {
         match self {

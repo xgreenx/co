@@ -1,11 +1,13 @@
 # What the acts behind the buttons of the owner's page do. An act no entry covers says that nobody wrote it down. An
-# input's value `*` stands for each value.
+# input's value `*` stands for each value. A press over the open internet takes the owner's passkey, unless the entry says
+# `passkey = false`.
 [[act]]
 does = "merge"
 repository = "acme/site"
 branch = "main"
 paths = ["**"]
 says = "The site's next release has this change."
+passkey = false
 
 [[act]]
 does = "merge"
@@ -13,6 +15,7 @@ repository = "acme/deployment"
 branch = "main"
 paths = ["testnet/**"]
 says = "Testnet runs this a few minutes later."
+passkey = false
 
 [[act]]
 does = "merge"
@@ -35,6 +38,7 @@ repository = "acme/site"
 workflow = "tests.yml"
 branch = "main"
 says = "The tests run once more, and nothing else."
+passkey = false
 
 [[act]]
 does = "approve_run"
@@ -43,3 +47,4 @@ workflow = "roll.yml"
 branch = "main"
 environment = "testnet"
 says = "Testnet gets the image."
+passkey = false

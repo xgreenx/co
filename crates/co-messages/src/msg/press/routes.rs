@@ -12,8 +12,8 @@ use thiserror::Error;
 use super::judged::Judges;
 use super::{Begun, NotPressed, Pressing};
 use crate::button::list::{NotNow, PressedList};
-use crate::button::{Mark, Sent, Stand};
-use crate::door::{Browser, Pass, SignInError, SignIns, Through};
+use crate::button::{Grade, Mark, Sent, Stand};
+use crate::door::{Browser, Encoded, Pass, Purpose, SignInError, SignIns, Signed, Through};
 use crate::msg::buttons::KeptButtons;
 use crate::word::{Came, WordMail, Worded};
 
@@ -25,6 +25,9 @@ pub struct FromBrowser {
     pub pass: Pass,
     /// What the owner did.
     pub sent: Sent,
+    /// What his passkey signed for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed: Option<Signed>,
 }
 
 /// What a press became by the time it is answered. No two shapes share a field.
@@ -51,6 +54,17 @@ impl Route for PressRoute {
     const NAME: &'static str = "press.send";
     type Ask = Through<FromBrowser>;
     type Answer = Option<Became>;
+}
+
+/// A browser asks what the owner's passkey signs for `ask.sent`, which it sends after; none where a click is enough: at
+/// home, for what presses no button, and for a pass that no browser holds.
+pub struct ChallengeRoute;
+
+impl Route for ChallengeRoute {
+    const NAME: &'static str = "press.challenge";
+    type Ask = Through<FromBrowser>;
+    type Answer = Option<Encoded>;
+    const WRITES: bool = false;
 }
 
 /// What deletes from the machine's disk.
@@ -120,8 +134,8 @@ impl Presses {
         }
     }
 
-    /// Writes down what `sent` of `browser`, which came by `way`, asks for and starts it.
-    fn take(&self, way: Way, browser: &Browser, sent: &Sent) -> Result<Became, NotPressed> {
+    /// Writes down what `sent` of `browser`, which came by `way`, asks for and starts it. A press counts for `grade`.
+    fn take(&self, (way, grade): (Way, Grade), browser: &Browser, sent: &Sent) -> Result<Became, NotPressed> {
         let (begun, list) = match sent {
             Sent::Ask { word, files } => return Ok(Became::Word(self.words.ask(word, files))),
             Sent::Word(form) => {
@@ -138,13 +152,13 @@ impl Presses {
                 });
             }
             Sent::Press(press) => {
-                let begun = self.pressing.press(press, &browser.name.to_string())?;
+                let begun = self.pressing.press(press, &browser.name.to_string(), grade)?;
                 let stand = begun.stand();
                 self.run(Some(begun), None);
                 return Ok(Became::One(stand));
             }
-            Sent::GoOn { list, press } => (Some(self.pressing.go_on(*list, press, browser)?), *list),
-            Sent::PressList(press) => (None, self.pressing.press_list(press, browser)?),
+            Sent::GoOn { list, press } => (Some(self.pressing.go_on(*list, press, browser, grade)?), *list),
+            Sent::PressList(press) => (None, self.pressing.press_list(press, browser, grade)?),
             Sent::Skip { list, item } => {
                 self.pressing.skip(*list, *item)?;
                 (None, *list)
@@ -157,6 +171,20 @@ impl Presses {
         let kept = self.pressing.list(list);
         self.run(begun, Some(list));
         Ok(Became::List(kept.ok_or(NotNow::Ended)?.list))
+    }
+
+    /// What a press that came by `way` counts for: over the internet for each act once `signed` is the owner's passkey's word
+    /// for exactly what `sent` presses. None where it is somebody else's word, or for something else.
+    fn grade(door: &SignIns, way: Way, sent: &Sent, signed: Option<&Signed>) -> Result<Option<Grade>, SignInError> {
+        match (way, signed, sent.mark()?) {
+            (Way::Inside, _, _) => Ok(Some(Grade::Full)),
+            (Way::Internet, Some(signed), Some(mark)) => match door.signs(way, signed, mark) {
+                Ok(()) => Ok(Some(Grade::Full)),
+                Err(SignInError::Unlisted | SignInError::Passkey(_)) => Ok(None),
+                Err(error) => Err(error),
+            },
+            (Way::Internet, _, _) => Ok(Some(Grade::Click)),
+        }
     }
 
     /// Starts `begun`, then runs list `list`, on a thread of its own.
@@ -183,16 +211,36 @@ impl Serves for Presses {
     type Error = Unanswered;
 
     fn serve(&self, Through { way, ask }: Through<FromBrowser>) -> Result<Option<Became>, Unanswered> {
-        let FromBrowser { pass, sent } = ask;
+        let FromBrowser { pass, sent, signed } = ask;
         let Some(door) = &self.door else { return Ok(None) };
         let Some(browser) = door.press(way, &pass)? else {
             return Ok(None);
         };
-        let became = self.take(way, &browser, &sent).unwrap_or_else(|why| {
+        let grade = Presses::grade(door, way, &sent, signed.as_ref())?.ok_or(NotPressed::Unsigned);
+        let took = grade.and_then(|grade| self.take((way, grade), &browser, &sent));
+        let became = took.unwrap_or_else(|why| {
             self.buttons.refused(&sent.items());
             Became::Word(Worded::Refused(self.pressing.told(&why)))
         });
         let shown = self.judges.now(&self.pressing.room).passes(became);
         shown.map(Some).ok_or(Unanswered::Unshown)
+    }
+}
+
+/// What the owner's passkey signs for a press.
+pub struct Challenges(pub Arc<SignIns>);
+
+/// Any peer of the socket may ask: the pass says whose press it is.
+impl Serves for Challenges {
+    type Route = ChallengeRoute;
+    type Error = SignInError;
+
+    fn serve(&self, Through { way, ask }: Through<FromBrowser>) -> Result<Option<Encoded>, SignInError> {
+        let Challenges(door) = self;
+        let mark = ask.sent.mark()?;
+        match (way, door.press(way, &ask.pass)?, mark) {
+            (Way::Internet, Some(_), Some(mark)) => door.challenge(way, &Purpose::Act { mark }).map(Some),
+            _ => Ok(None),
+        }
     }
 }

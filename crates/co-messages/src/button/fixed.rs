@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use co_core::{Buttons, Doing, Repo, RunRef, Sha};
+use co_core::{Buttons, Doing, Meaning, Repo, RunRef, Sha};
 use co_github::{ActionsRun, FormError, Gh, GitHub as _, GitHubError, Placed, Publication, StartForm, WorkflowRef};
 
 use crate::button::{Act, Shown, ShownPart};
@@ -74,7 +74,7 @@ struct Found {
     /// What more the owner reads.
     more: Vec<ShownPart>,
     /// What it does; none where nobody wrote it down.
-    says: Option<String>,
+    says: Option<Meaning>,
     /// What may keep it from doing that.
     doubts: Vec<String>,
     /// What stops it.
@@ -307,7 +307,7 @@ impl Fixed<'_> {
                 );
                 Ok(Found {
                     more: Vec::new(),
-                    says: Some(says),
+                    says: Some(Meaning { says, passkey: true }),
                     doubts: Vec::new(),
                     stops,
                 })
