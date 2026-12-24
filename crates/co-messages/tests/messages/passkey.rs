@@ -12,6 +12,8 @@ use sha2::{Digest as _, Sha256};
 use crate::door::Hands;
 
 pub(crate) const PAGE: &str = "mac.example:8443";
+/// The same page for whoever comes over the internet.
+pub(crate) const AWAY: &str = "mac.example:10000";
 /// What stands before the point in a public key as a browser hands it over: the algorithm and the curve, in DER.
 const KEY_AHEAD: [u8; 26] = [
     0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce,
@@ -23,7 +25,8 @@ const CHECKED: u8 = 0b101;
 /// A device with one passkey, and what it and its browser say.
 pub(crate) struct Phone {
     key: SigningKey,
-    origin: &'static str,
+    /// The address of the page that asks it.
+    pub(crate) page: &'static str,
     host: &'static str,
     kind: &'static str,
     inside_another: bool,
@@ -34,7 +37,7 @@ impl Phone {
     pub(crate) fn new() -> Phone {
         Phone {
             key: SigningKey::from_slice(&[7; 32]).expect("a key"),
-            origin: "https://mac.example:8443",
+            page: PAGE,
             host: "mac.example",
             kind: "webauthn.get",
             inside_another: false,
@@ -61,12 +64,12 @@ impl Phone {
     fn client(&self, challenge: &Encoded) -> Vec<u8> {
         let Phone {
             kind,
-            origin,
+            page,
             inside_another,
             ..
         } = self;
         format!(
-            r#"{{"type":"{kind}","challenge":"{challenge}","origin":"{origin}","crossOrigin":{inside_another},"more":1}}"#
+            r#"{{"type":"{kind}","challenge":"{challenge}","origin":"https://{page}","crossOrigin":{inside_another},"more":1}}"#
         )
         .into_bytes()
     }
@@ -141,10 +144,9 @@ fn a_passkey_counts_only_from_this_page_and_a_checked_person() {
         change(&mut phone);
         page.signs_in(&phone).expect_err("it does not count")
     };
-    let other = "https://mac.example";
     assert_eq!(
-        refused(|phone| phone.origin = "https://mac.example"),
-        PasskeyError::Page(other.to_owned())
+        refused(|phone| phone.page = AWAY),
+        PasskeyError::Page(format!("https://{AWAY}"))
     );
     assert_eq!(
         refused(|phone| phone.inside_another = true),

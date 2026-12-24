@@ -9,7 +9,7 @@ use std::str::FromStr;
 
 use co_core::{
     Build, Command, CommandRunner, Config, ConfigError, Done, Held, Home, LONGEST_TEXT, Line, PageScreen, Passage,
-    ProviderId, Repo, RunError, Shows, Site, Stored, TaskId,
+    ProviderId, Repo, RunError, Shows, Site, Stored, TaskId, Way,
 };
 use co_fixtures::logs::Warnings;
 
@@ -507,6 +507,19 @@ fn the_page_s_site_says_how_many_proofs_open_it_and_who_vouches() {
     let vouches = &read.providers[&id::<ProviderId>("example")];
     assert_eq!((vouches.shows, vouches.nonce), (Some(Shows::Email), false));
     assert_eq!(sign_in(1, 1, "").expect("a passkey alone").providers.len(), 0);
+    assert_eq!(
+        build
+            .site()
+            .expect("the settings read")
+            .expect("a site")
+            .hosts()
+            .internet,
+        None
+    );
+    sign_in(1, 1, "internet = \"mac.example:10000\"\n").expect("the settings read");
+    let hosts = build.site().expect("the settings read").expect("a site").hosts();
+    assert_eq!(&**hosts.at(Way::Inside).expect("a host"), "mac.example");
+    assert_eq!(&**hosts.at(Way::Internet).expect("a host"), "mac.example:10000");
 
     for (new, known) in [(0, 0), (1, 0), (1, 2), (3, 1)] {
         let refused = sign_in(new, known, &one);
