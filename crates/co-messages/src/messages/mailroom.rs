@@ -692,13 +692,6 @@ impl Mailroom {
         self.awaited_items().filter(move |item| item.link.as_ref() == Some(pr))
     }
 
-    /// The number of the first item on the owner's list whose button merges `pr`.
-    pub fn merge_item(&self, pr: &PullRequestRef) -> Option<u32> {
-        let mut items = self.items_on(pr);
-        let item = items.find(|item| matches!(item.button, Some(Act::Merge { .. })))?;
-        Some(item.n)
-    }
-
     /// The members who read that `pr` merged from the end of their item on the owner's list.
     pub fn merge_told(&self, pr: &PullRequestRef) -> impl Iterator<Item = &str> {
         self.index.merge_told.get(pr).into_iter().flatten().map(String::as_str)

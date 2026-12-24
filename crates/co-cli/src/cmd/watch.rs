@@ -79,7 +79,6 @@ impl Company<'_> {
             github: None,
             files: &KeptFiles::default(),
             conflicts: Some(&ConflictsTold::default()),
-            buttons: &|_| false,
             holds: &|_| Ok(Vec::new()),
         };
         Next::of(&self.session()?.id, &reads, &mut NoCarry, self.queue()?).map_err(|error| refused(error.to_string()))

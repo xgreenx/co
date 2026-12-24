@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use co_core::company::OWNER;
 use co_core::{MANAGER, PrState, PullRequestRef, Refusal, Repo, Sha, WrittenOut};
-use co_github::{GitHub, GitHubError, Head, Landing, Merging, Mirror, Mirrors};
+use co_github::{Act, GitHub, GitHubError, Head, Landing, Merging, Mirror, Mirrors};
 use co_messages::members::{KeptStaff, Staff as _};
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::{Mending, Room};
@@ -164,7 +164,7 @@ pub struct Conflict {
     pub since: Timestamp,
     /// Whether its author has only the notice a draft's author gets.
     pub noticed: bool,
-    /// Whether its author has not heard of it, since a block keeps it back.
+    /// Whether its author is to hear of it once the block that keeps it back has ended, told before the block or not.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub untold: bool,
 }
@@ -443,14 +443,20 @@ impl<G: GitHub> Conflicts<G> {
             }
             due.requests.extend(requests);
         }
-        let button = |pr: &PullRequestRef| self.room.read(|mailroom| mailroom.merge_item(pr));
+        let button = |pr: &PullRequestRef| {
+            self.room.read(|mailroom| {
+                let mut items = mailroom.items_on(pr);
+                let item = items.find(|item| matches!(item.button, Some(Act::Merge { .. })))?;
+                Some(item.n)
+            })
+        };
         let mut tells = Vec::new();
         for (pr, request) in told.0.iter_mut().filter(|(pr, _)| !due.requests.contains(*pr)) {
             let Some(conflict) = &mut request.conflict else {
                 continue;
             };
             let news = conflict.untold || found.contains(pr);
-            conflict.untold = news && owned.get(pr).is_some_and(|owned| owned.blocked) && button(pr).is_none();
+            conflict.untold = owned.get(pr).is_some_and(|owned| owned.blocked) && button(pr).is_none();
             if news && !conflict.untold {
                 tells.push(pr.clone());
             }

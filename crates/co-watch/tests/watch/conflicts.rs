@@ -321,7 +321,8 @@ fn a_draft_s_author_gets_a_notice_and_the_message_once_it_is_ready() {
 }
 
 /// Breaks: tell while the block stands; forget the conflict that nobody heard of; read the blocks again only with the next
-/// look at every request; or tell a conflict that was mended before the block ended.
+/// look at every request; tell a conflict that was mended before the block ended; or leave one
+/// that was told before the block opened as told.
 #[test]
 fn a_conflict_of_a_blocked_request_is_told_once_the_block_has_ended() {
     let mut desk = Desk::open();
@@ -340,10 +341,17 @@ fn a_conflict_of_a_blocked_request_is_told_once_the_block_has_ended() {
     assert_eq!(desk.files(), Some(&[FILE.to_owned()][..]));
     assert_eq!(desk.duty.every(now()), Duration::from_secs(3_600));
     writes(&desk, resolved("B1").into());
-    assert_eq!(desk.look(), [conflict(&format!("{by} merged"))]);
+    let told = [conflict(&format!("{by} merged"))];
+    assert_eq!(desk.look(), told);
     assert_eq!(desk.look(), []);
 
     writes(&desk, blocker("B2", &format!("{URL} waits again.")).into());
+    assert_eq!(desk.look(), []);
+    assert!(desk.told.of(URL).is_some_and(|conflict| conflict.untold));
+    writes(&desk, resolved("B2").into());
+    assert_eq!(desk.look(), told, "it stands after the second wait too");
+
+    writes(&desk, blocker("B3", &format!("{URL} waits once more.")).into());
     desk.put(FILE, "both\ntwo\n");
     desk.pushes();
     assert_eq!(desk.look(), []);
@@ -352,7 +360,7 @@ fn a_conflict_of_a_blocked_request_is_told_once_the_block_has_ended() {
     assert_eq!(desk.look(), []);
     desk.put(FILE, "both again\ntwo\n");
     desk.pushes();
-    writes(&desk, resolved("B2").into());
+    writes(&desk, resolved("B3").into());
     assert_eq!(desk.look(), [], "it is mended");
 }
 

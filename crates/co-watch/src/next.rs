@@ -9,7 +9,6 @@ use co_core::daemon::Route;
 use co_core::{MergeTable, Plan, PrState, PullRequestRef, Refusal, Row, Ruling, TaskId};
 use co_github::{ByPr, Gh, GitHub, KeptCarry};
 use co_messages::answer::{Answer, Asking};
-use co_messages::messages::room::Room;
 use co_messages::msg::taken::{ByMember, TakenBy, Takers};
 use co_messages::question::{Waiting, Waits};
 use co_messages::queue::{HeldPr, HoldsRoute, Item, OpenRoute};
@@ -57,8 +56,6 @@ pub struct Nexts {
     pub taken: Arc<dyn Takers>,
     /// The duties' records, for the conflicts.
     pub records: Records,
-    /// The owner's list, for the buttons.
-    pub room: Arc<Room>,
 }
 
 impl Answer<NextRoute> for Nexts {
@@ -73,7 +70,6 @@ impl Answer<NextRoute> for Nexts {
             github: Some(&*self.github),
             files: &self.files,
             conflicts: conflicts.as_ref().ok(),
-            buttons: &|pr| self.room.read(|mailroom| mailroom.merge_item(pr)).is_some(),
             holds: &|prs| self.holds.answer(asking, prs),
         };
         let next = self
@@ -230,21 +226,19 @@ pub struct Reads<'r> {
     pub files: &'r KeptFiles,
     /// The requests that conflict with their base; none where the record of them did not read.
     pub conflicts: Option<&'r ConflictsTold>,
-    /// Whether an item on the owner's list has a button that merges the PR.
-    pub buttons: &'r dyn Fn(&PullRequestRef) -> bool,
     /// The holds that stand on the PRs asked, or why nobody tells them.
     pub holds: &'r dyn Fn(Vec<PullRequestRef>) -> Result<Vec<HeldPr>, Refusal>,
 }
 
 impl Reads<'_> {
-    /// The requests of `task` that conflict and are `member`'s to mend, or all where it leads the task; none that an open
-    /// block of it links, unless a button of the owner's list merges it.
+    /// The requests of `task` whose conflict the author was told of and that are `member`'s to mend, or all where it leads
+    /// the task.
     fn conflicting(&self, task: &Task, member: &str, roster: &Roster) -> Vec<Conflicting> {
         let leads = task.lead(&roster.fired) == Some(member);
         let conflicts = task
             .unsettled()
-            .filter(|url| url.parse().is_ok_and(|pr| !task.blocks(&pr) || (self.buttons)(&pr)))
-            .filter_map(|url| Some((url, self.conflicts?.of(url)?, task.developer(url, &roster.fired)?)));
+            .filter_map(|url| Some((url, self.conflicts?.of(url)?, task.developer(url, &roster.fired)?)))
+            .filter(|(_, conflict, _)| !conflict.untold);
         conflicts
             .filter(|(.., author)| leads || *author == member)
             .map(|(url, conflict, author)| Conflicting {
