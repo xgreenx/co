@@ -368,7 +368,7 @@ impl Worker {
                 notices: notify,
                 settles,
                 records,
-                untold: on.home.path().join("news.json"),
+                untold: on.home.path().with_file_name("news.json"),
             },
             unlinked,
         };
