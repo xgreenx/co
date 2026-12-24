@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::iter;
 use std::path::{Path, PathBuf};
 
-use co_core::{MANAGER, RoleNames, Sha};
+use co_core::{MANAGER, MemberName, RoleNames, Sha};
 use co_store::roster::{Directory, Roster};
 use co_store::store::Store;
 use co_store::task::Task;
@@ -67,6 +67,22 @@ impl Members<'_> {
         }
     }
 
+    /// The role of whom a sync for `name` serves: the standing member of that name, else the member of `task` whose
+    /// session is `session`; none for anybody else.
+    pub fn synced(
+        &self,
+        name: &str,
+        task: Option<&Task>,
+        session: Option<&str>,
+    ) -> Result<Option<String>, PersonalityError> {
+        if let Some(member) = Roster::of(self.store)?.member(name) {
+            return Ok(Some(member.role.clone()));
+        }
+        Ok(task
+            .zip(session)
+            .and_then(|(task, session)| task.members.get(session).cloned()))
+    }
+
     /// The names a keep line may hold and still be served: each open task's id and its members' names, and each
     /// standing member's name. A pin only others name is dropped.
     pub fn alive(&self) -> Result<BTreeSet<String>, PersonalityError> {
@@ -124,12 +140,12 @@ impl Members<'_> {
         &self,
         root: &Path,
         task: Option<&str>,
-        name: Option<&str>,
+        name: Option<&MemberName>,
         work: &Path,
     ) -> Result<Option<PathBuf>, WorkError> {
         let roster = Roster::of(self.store)?;
         let listing = self.store.tasks()?;
-        let who: BTreeSet<&str> = task.into_iter().chain(name).collect();
+        let who: BTreeSet<&str> = task.into_iter().chain(name.map(MemberName::as_str)).collect();
         for who in who {
             let session = roster.member(who).map(|m| m.session.as_str());
             let others: Vec<&str> = listing

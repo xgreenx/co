@@ -3,7 +3,7 @@
 use clap::Args;
 use co_core::{Refusal, TaskId};
 use co_ledger::Projects;
-use co_ledger::decisions::{self, Held, Ledger, Level, Moment, RowName, WORDS_DECIDE};
+use co_ledger::decisions::{Held, Ledger, Level, Moment, RowName, WORDS_DECIDE};
 use co_store::task::Tasks as _;
 
 use super::Whom;
@@ -26,7 +26,7 @@ pub struct DecisionList {
 impl DecisionList {
     /// The decisions that hold, a line each without the owner's words, then how many more there are and where.
     pub fn run(self, office: &Office<'_>) -> Result<String, Refusal> {
-        let ledger = office.store.read_log(decisions::LOG.folder)?.parse::<Ledger>()?;
+        let ledger = Ledger::of(office.store)?;
         let moment = Moment::at(office.store, office.today());
         let mut lines = Vec::new();
         let (held, unsorted) = match (&self.level, &self.task) {

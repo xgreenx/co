@@ -1,6 +1,13 @@
 //! `co decision add`, `recall`, `needs` and `remind` on a task folder: who may write, what each prints, and what the
 //! ledger logs hold after. Python's `Cli` cases of `test_decisions` and `test_needs`.
 
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+use std::error::Error;
+use std::fs;
+use std::path::PathBuf;
+use std::time::Duration;
+
 use co_cli::cmd::ledger::decision::{
     Added, DecisionAdd, DecisionEnd, DecisionFix, DecisionList, DecisionShow, DecisionSort, ReachFlags, Recorded,
     Replaces,
@@ -26,16 +33,11 @@ use co_ledger::{Day, Signature};
 use co_messages::awaited::{Item, Link, ListRoute};
 use co_messages::envelope::{Envelope, InboxAsk, InboxRoute, Kind, Message, Received, Sender};
 use co_messages::word::{self, ShowRoute, Word};
+use co_store::log::LogRow as _;
 use co_store::store::Writer;
 use co_store::task::{LoadError, NoCarry};
 use serde::{Deserialize, Serialize};
 use serde_json::value::{RawValue, to_raw_value};
-use std::cell::RefCell;
-use std::collections::BTreeSet;
-use std::error::Error;
-use std::fs;
-use std::path::PathBuf;
-use std::time::Duration;
 
 use crate::msg::Scripted;
 
@@ -652,7 +654,7 @@ fn recall_says_where_else_to_look() -> Outcome {
 fn recall_leaves_out_a_task_that_stays_with_its_members() -> Outcome {
     let desk = Desk::open();
     let manager = session("local_manager");
-    while desk.folder.create("Sealed", &manager).id != "T-0008" {}
+    desk.folder.create_up_to("T-0008", "Sealed", &manager);
     let task = desk.folder.root().join("T-0008");
     fs::write(task.join("plan.md"), "- The cellar key hangs behind the clock.\n")?;
     fs::create_dir_all(task.join("threads"))?;
@@ -727,7 +729,7 @@ fn recall_prints_the_decision_of_the_callers_task_first() -> Outcome {
         };
         let draft = draft.checked(&desk.config.approvals, store)?;
         let (_, line) = Ledger::of(store)?.add(draft, NOW.parse()?)?;
-        store.write(|write| write.add_lines(decisions::LOG.folder, &[line], "decision"))?;
+        store.write(|write| write.add_rows(&[line], "decision"))?;
     }
     let first = |key: &str| -> Result<String, Refusal> {
         let recall = RecallArgs {
@@ -904,7 +906,7 @@ fn needs_opens_with_the_owner_s_list() -> Outcome {
 fn needs_tells_a_closed_tasks_blocker_by_its_number_to_who_is_no_member() -> Outcome {
     let desk = Desk::open();
     let manager = session("local_manager");
-    while desk.folder.create("Sealed", &manager).id != "T-0008" {}
+    desk.folder.create_up_to("T-0008", "Sealed", &manager);
     let blocker = Blocker {
         id: "B1".to_owned(),
         role: "manager".to_owned(),
@@ -971,9 +973,7 @@ impl Desk {
         let checked = form.checked(&self.config.approvals)?;
         let (added, first) = Notes::of(self.folder.store())?.add(checked, "developer", None, now)?;
         let id = added.note.id;
-        self.folder
-            .store()
-            .write(|write| write.add_lines(notes::LOG.folder, &[first], "note"))?;
+        self.folder.store().write(|write| write.add_rows(&[first], "note"))?;
         let (_, second) = Notes::of(self.folder.store())?.move_to(
             id,
             Moving {
@@ -987,9 +987,7 @@ impl Desk {
             Signature { by: "reader", at: now },
             &self.config.approvals,
         )?;
-        self.folder
-            .store()
-            .write(|write| write.add_lines(notes::LOG.folder, &[second], "note"))?;
+        self.folder.store().write(|write| write.add_rows(&[second], "note"))?;
         Ok(id)
     }
 
@@ -1048,7 +1046,7 @@ fn a_damaged_notes_log_keeps_no_decision_out() -> Outcome {
     let desk = Desk::open();
     desk.folder
         .store()
-        .write(|write| write.add_lines(notes::LOG.folder, &["{torn".to_owned()], "note"))?;
+        .write(|write| write.add_lines(notes::Line::FOLDER, &["{torn".to_owned()], "note"))?;
     desk.add("manager", decision("w"))?;
     assert_eq!(desk.log("decisions")?.lines().count(), 1);
     Ok(())
@@ -1131,11 +1129,11 @@ fn recall_answers_everybody_from_the_live_notes() -> Outcome {
     ];
     desk.folder.store().write(|write| {
         for (form, live) in forms {
-            let known = write.read_log(notes::LOG.folder)?.parse::<Notes>()?;
+            let known = Notes::of(write)?;
             let (standing, line) = known.add(form.checked(&desk.config.approvals)?, "dev-1", None, now)?;
-            write.add_lines(notes::LOG.folder, &[line], "note")?;
+            write.add_rows(&[line], "note")?;
             if live {
-                let known = write.read_log(notes::LOG.folder)?.parse::<Notes>()?;
+                let known = Notes::of(write)?;
                 let (_, line) = known.move_to(
                     standing.note.id,
                     Moving {
@@ -1152,7 +1150,7 @@ fn recall_answers_everybody_from_the_live_notes() -> Outcome {
                     },
                     &desk.config.approvals,
                 )?;
-                write.add_lines(notes::LOG.folder, &[line], "note")?;
+                write.add_rows(&[line], "note")?;
             }
         }
         Ok::<_, Refusal>(())
@@ -1210,7 +1208,7 @@ fn recall_answers_everybody_from_the_live_notes() -> Outcome {
 fn a_closed_tasks_decisions_stay_with_its_members() -> Outcome {
     let desk = Desk::open();
     let manager = session("local_manager");
-    while desk.folder.create("Sealed", &manager).id != "T-0008" {}
+    desk.folder.create_up_to("T-0008", "Sealed", &manager);
     let task: TaskId = "T-0008".parse()?;
     let settled = |words: &str, settles: &str, reach: ReachFlags| DecisionAdd {
         task: Some(task.clone()),

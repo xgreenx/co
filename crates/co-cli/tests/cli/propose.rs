@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::fs;
+use std::io;
 use std::path::PathBuf;
 use std::thread;
 use std::time::Duration;
@@ -20,9 +21,12 @@ use co_core::{Build, ClosedTasks, Config, Refusal, RoleNames};
 use co_fixtures::github::{FakeGitHub, opened};
 use co_fixtures::tasks::TaskFolder;
 use co_github::Note;
+use co_ledger::Signature;
+use co_ledger::decisions::Decision;
 use co_ledger::decisions::{Ledger, Unit};
 use co_ledger::notes::{Needed, Notes, Place, Shown, Source, State, Without};
 use co_reader::Screen;
+use co_store::log::LogRow as _;
 use serde_json::value::RawValue;
 use tempfile::TempDir;
 
@@ -38,14 +42,6 @@ const GOOD: &str = include_str!("propose/good.txt");
 /// What the member reads once its first note is kept.
 const KEPT: &str = "kept N-0001\nlearned in ada/company, by a call of yours that names it\n\
                     Run `co memory read N-0001` in the background: it tells you what its reader says.\n";
-/// A decision that holds, one that is over and one that a closed task keeps, all about workflow files, and one about
-/// something else.
-const DECISIONS: &str = r#"{"v": 1, "kind": "added", "id": "P-0001", "at": "2026-12-20T10:00:00+00:00", "said": "2026-12-20", "words": "the manager pushes each workflow file", "settles": "who pushes a workflow file", "task": "", "source": "chat:1", "supersedes": ""}
-{"v": 1, "kind": "added", "id": "P-0002", "at": "2026-12-21T10:00:00+00:00", "said": "2026-12-21", "words": "push that workflow file yourself", "settles": "the push of a workflow file", "task": "", "source": "chat:2", "supersedes": ""}
-{"v": 1, "kind": "added", "id": "P-0003", "at": "2026-12-21T11:00:00+00:00", "said": "2026-12-21", "words": "tea at four", "settles": "when we drink tea", "task": "", "source": "chat:3", "supersedes": ""}
-{"v": 1, "kind": "ended", "id": "P-0002", "why": "it was pushed", "by": "dev-3", "at": "2026-12-21T12:00:00+00:00"}
-{"v": 1, "kind": "added", "id": "P-0004", "at": "2026-12-21T13:00:00+00:00", "said": "2026-12-21", "words": "no workflow file for the cellar", "settles": "the cellar has no workflow file", "task": "T-0008", "source": "chat:4", "supersedes": ""}
-"#;
 /// The moment each call runs at.
 const NOW: &str = "2026-12-22T15:00:00+00:00";
 
@@ -100,7 +96,7 @@ impl Member {
                 transcript: projects.join(format!("-w/{ID}.jsonl")),
             },
             sources: Sources {
-                decisions: DECISIONS.parse::<Ledger>().expect("a ledger"),
+                decisions: self.decisions(),
                 rulings: Unit::of_decisions_md("- **D-001 Workflows go apart** The manager pushes them.\n"),
                 daemon: &NoMail,
                 github: &self.github,
@@ -110,7 +106,7 @@ impl Member {
             told: self.told.clone(),
         };
         let transcripts = Transcripts {
-            projects: projects.clone(),
+            projects,
             members: BTreeSet::from([ID.to_owned()]),
         };
         let desk = Desk {
@@ -130,6 +126,53 @@ impl Member {
         };
         let proposal = Proposal { body, task: None, save };
         proposal.run(&desk, &checks)
+    }
+
+    /// A decision that holds, one that is over and one that a closed task keeps, all about workflow files, and one
+    /// about something else.
+    fn decisions(&self) -> Ledger {
+        let said = [
+            (
+                "the manager pushes each workflow file",
+                "who pushes a workflow file",
+                None,
+            ),
+            ("push that workflow file yourself", "the push of a workflow file", None),
+            ("tea at four", "when we drink tea", None),
+            (
+                "no workflow file for the cellar",
+                "the cellar has no workflow file",
+                Some("T-0008"),
+            ),
+        ];
+        let added = said.iter().zip(1..).map(|((words, settles, task), n)| {
+            let decision = Decision {
+                id: format!("P-{n:04}").parse().expect("an id"),
+                at: "2026-12-20T10:00:00+00:00".parse().expect("a moment"),
+                said: "2026-12-20".parse().expect("a day"),
+                words: (*words).to_owned(),
+                settles: (*settles).to_owned(),
+                task: task.map(str::to_owned),
+                source: format!("chat:{n}").parse().expect("a source"),
+                supersedes: None,
+                reach: None,
+                keeps: None,
+                word: None,
+                asked: None,
+            };
+            decision.log_line().line().expect("a line") + "\n"
+        });
+        let log: String = added.collect();
+        let ledger: Ledger = log.parse().expect("a ledger");
+        let signature = Signature {
+            by: "dev-3",
+            at: "2026-12-21T12:00:00+00:00".parse().expect("a moment"),
+        };
+        let over = "P-0002".parse().expect("an id");
+        let ended = ledger.end(over, "it was pushed", signature, &self.config.approvals);
+        (log + &ended.expect("an end").line().expect("a line"))
+            .parse()
+            .expect("a ledger")
     }
 
     fn notes(&self) -> Result<Notes, Box<dyn Error>> {
@@ -420,7 +463,7 @@ fn a_note_is_held_against_what_members_read_already() -> Outcome {
 #[test]
 fn members_read_their_prompts_the_rules_and_the_live_triggers() -> Outcome {
     let checkout = tempfile::tempdir()?;
-    let write = |name: &str, text: &str| -> std::io::Result<()> {
+    let write = |name: &str, text: &str| -> io::Result<()> {
         let path = checkout.path().join(name);
         fs::create_dir_all(path.parent().unwrap_or(checkout.path()))?;
         fs::write(path, text)

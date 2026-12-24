@@ -5,16 +5,17 @@ use std::io::{self, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Child, Command};
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use co_core::daemon::{Daemon, Reply, Route, Unanswered};
+use co_core::{At, Clock, CompanySession, Home, SessionRecord, SessionRecords, Sessions, SessionsError};
 use co_fixtures::logs::Warnings;
 use co_fixtures::member_name;
-
-use co_core::{At, Clock, CompanySession, Home, SessionRecord, Sessions};
+use co_fixtures::staff::held;
 use co_messages::envelope::{
     Due, DueAsk, DueSet, HandedOver, HandoverAsk, HandoverRoute, LimitedAsk, LimitedRoute, MessageId, Prompting,
     SentTo, Seq, SizedAsk, SizedRoute, UnheardAsk, UnheardRoute, WaitRoute,
@@ -23,14 +24,16 @@ use co_messages::messages::Ring;
 use co_session::session::SessionId;
 use co_watch::hook::{Reach, Wakeable};
 use co_watch::ring::{
-    Cuts, HELD, HOLD_GRACE, LIVE, Ports, Processes, RETRY, Ran, RingState, Ringer, Staff, Staffed, Tick, UNREAD,
-    WAKE_LIMIT, WAKES_AT_ONCE, Wake, WakeEnd, Waker, Waking,
+    Cuts, HELD, HOLD_GRACE, LIVE, Ports, Processes, RETRY, Ran, RingState, Ringer, Staff, Staffed, Tick, UNLISTED,
+    UNREAD, WAKE_LIMIT, WAKES_AT_ONCE, Wake, WakeEnd, Waker, Waking,
 };
 use co_watch::ringing::Ringing;
 use co_watch::state::StateFile;
 use jiff::{SignedDuration, Timestamp};
 use serde_json::value::{RawValue, to_raw_value};
 use tracing::Level;
+
+use crate::ring::{conversation, member};
 
 mod idle;
 mod notices;
@@ -39,24 +42,13 @@ const PEER: &str = "local_peer";
 const CONVERSATION: &str = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3cc2";
 const NEWER: &str = "0d6b2f1e-9c4a-4e1b-8f3a-2b7c9d1e5a60";
 
-/// A `ring.json` whose `local_peer` last ran in [`CONVERSATION`].
-const RESUMED: &str =
-    r#"{"woken": {}, "resumed": {"local_peer": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3cc2"}, "wakes": {}}"#;
-
-/// A `ring.json` that names no conversation of `local_peer`.
-const NEVER_RESUMED: &str = r#"{"woken": {}, "resumed": {}, "wakes": {}}"#;
-
-/// A `ring.json` of five members, `local_a` to `local_e`, who each last ran in [`CONVERSATION`].
-const FIVE_RESUMED: &str = r#"{"woken": {}, "resumed": {"local_a": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3cc2",
-"local_b": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3cc2", "local_c": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3cc2",
-"local_d": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3cc2", "local_e": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3cc2"}, "wakes": {}}"#;
-
-fn member(session: &str) -> CompanySession {
-    session.parse().unwrap()
-}
-
-fn conversation(id: &str) -> SessionId {
-    id.parse().unwrap()
+/// The state of a ringer in which each of `members` last ran in [`CONVERSATION`].
+fn resumed(members: &[&str]) -> RingState {
+    let last = |id: &&str| (member(id), conversation(CONVERSATION));
+    RingState {
+        resumed: members.iter().map(last).collect(),
+        ..RingState::default()
+    }
 }
 
 fn id(id: &str) -> MessageId {
@@ -158,6 +150,8 @@ impl Staffed for &Roster {
 #[derive(Default)]
 struct Machine {
     records: Mutex<Vec<SessionRecord>>,
+    /// Whether the session records do not read.
+    unlisted: Mutex<bool>,
     running: Mutex<BTreeMap<u32, String>>,
     cut: BTreeSet<String>,
     ended: Mutex<Vec<(u32, bool)>>,
@@ -197,8 +191,12 @@ impl Machine {
 }
 
 impl Processes for Machine {
-    fn records(&self) -> Sessions {
-        Sessions(self.records.lock().unwrap().clone())
+    fn records(&self) -> Result<Sessions, SessionsError> {
+        if *self.unlisted.lock().unwrap() {
+            // No folder, so it does not list.
+            return SessionRecords("/dev/null".into()).all();
+        }
+        Ok(Sessions(self.records.lock().unwrap().clone()))
     }
 
     fn alive(&self, record: &SessionRecord) -> bool {
@@ -414,7 +412,7 @@ impl Bench {
             notices: Arc::new(Notices::default()),
         };
         fs::create_dir_all(bench.home().watcher()).unwrap();
-        bench.starts_from(RESUMED);
+        bench.starts_from(&resumed(&[PEER]));
         bench
     }
 
@@ -438,9 +436,9 @@ impl Bench {
         Home::at(self.home.path())
     }
 
-    /// `ring.json` as `text`.
-    fn starts_from(&self, text: &str) {
-        fs::write(RingState::file(&self.home()), text).unwrap();
+    /// `ring.json` as a ringer in `state` saves it.
+    fn starts_from(&self, state: &RingState) {
+        fs::write(RingState::file(&self.home()), serde_json::to_vec(state).unwrap()).unwrap();
     }
 
     /// `ring.json` as the ringer last saved it.
@@ -644,7 +642,7 @@ fn a_wake_resumes_the_kept_conversation_not_a_dead_record_s() {
 #[test]
 fn a_member_with_no_known_conversation_is_not_woken_and_named_once() {
     let bench = Bench::peer();
-    bench.starts_from(NEVER_RESUMED);
+    bench.starts_from(&RingState::default());
     let ringer = bench.ringer();
     bench.mail.owes("peer", &[("M-200001", false)]);
     let tick = ringer.tick(bench.mail.due().as_deref()).unwrap();
@@ -797,7 +795,7 @@ fn no_more_wakes_run_than_the_limit_and_the_longest_waiting_is_first() {
         ..Roster::default()
     };
     let bench = Bench::new(staff, Machine::default(), Doorbell::default());
-    bench.starts_from(FIVE_RESUMED);
+    bench.starts_from(&resumed(&["local_a", "local_b", "local_c", "local_d", "local_e"]));
     let ringer = bench.ringer();
     for (n, name) in names.iter().enumerate() {
         bench.mail.owes(name, &[(&format!("M-20000{}", 5 - n), false)]);
@@ -982,6 +980,23 @@ fn a_roster_that_does_not_read_wakes_nobody() {
     );
 }
 
+/// With no session records read, whether a member's session runs is unknown, so a tick rings and wakes nobody; the next
+/// one that reads them rings the session. Break: take records that do not read for none, and the member is woken beside
+/// its session.
+#[test]
+fn session_records_that_do_not_read_wake_nobody() {
+    let bench = Bench::peer();
+    let ringer = bench.ringer();
+    bench.machine.runs(7, Some(PEER), CONVERSATION);
+    *bench.machine.unlisted.lock().unwrap() = true;
+    bench.mail.owes("peer", &[("M-200001", false)]);
+    assert_eq!(ringer.tick(bench.mail.due().as_deref()).unwrap(), Tick::default());
+    assert_eq!(bench.ring().wakes, BTreeMap::new(), "nothing claimed");
+    *bench.machine.unlisted.lock().unwrap() = false;
+    let tick = ringer.tick(bench.mail.due().as_deref()).unwrap();
+    assert_eq!((tick.wakes.len(), tick.rung), (0, vec![member(PEER)]));
+}
+
 /// One tick rings, wakes or names stranded every member due, each once, for a message imported into the daemon's log
 /// too. Break: leave one member out of the tick.
 #[test]
@@ -1074,6 +1089,18 @@ fn a_wake_claimed_before_the_roster_stopped_reading_launches_nothing() {
     let tick = ringer.tick(bench.mail.due().as_deref()).unwrap();
     *bench.staff.unread.lock().unwrap() = true;
     assert_eq!(ringer.run(&tick.wakes[0], &|| ()).unwrap(), Ran::Left(UNREAD));
+    assert_eq!(bench.launched(), []);
+}
+
+/// Break: take session records that do not read for none, and the wake starts beside the member's session.
+#[test]
+fn a_wake_claimed_before_the_session_records_stopped_reading_launches_nothing() {
+    let bench = Bench::peer();
+    let ringer = bench.ringer();
+    bench.mail.owes("peer", &[("M-200001", false)]);
+    let tick = ringer.tick(bench.mail.due().as_deref()).unwrap();
+    *bench.machine.unlisted.lock().unwrap() = true;
+    assert_eq!(ringer.run(&tick.wakes[0], &|| ()).unwrap(), Ran::Left(UNLISTED));
     assert_eq!(bench.launched(), []);
 }
 
@@ -1355,7 +1382,7 @@ fn an_earlier_wake_settled_by_a_tick_with_no_answer_is_saved_ended() {
 #[test]
 fn a_member_whose_conversation_is_not_known_is_woken_in_the_conversation_its_live_session_ran() {
     let bench = Bench::peer();
-    bench.starts_from(NEVER_RESUMED);
+    bench.starts_from(&RingState::default());
     let ringer = bench.ringer();
     bench.mail.owes("peer", &[("M-200001", false)]);
     let stranded = [(member_name("peer"), "no conversation of it is known")];
@@ -1434,8 +1461,12 @@ fn a_message_no_longer_due_is_forgotten_as_woken() {
 #[test]
 fn no_file_but_ring_json_names_a_member_s_conversation() {
     let bench = Bench::peer();
-    bench.starts_from(NEVER_RESUMED);
-    fs::write(bench.home().watcher().join("woken.json"), RESUMED).unwrap();
+    bench.starts_from(&RingState::default());
+    fs::write(
+        bench.home().watcher().join("woken.json"),
+        serde_json::to_vec(&resumed(&[PEER])).unwrap(),
+    )
+    .unwrap();
     let ringer = bench.ringer();
     bench.mail.owes("peer", &[("M-200001", false)]);
     let stranded = [(member_name("peer"), "no conversation of it is known")];
@@ -1740,14 +1771,11 @@ fn an_append_wakes_the_loop() {
     let bench = Bench::peer();
     let daemon = Arc::new(Appends::default());
     let mut ringing = bench.ringing(&daemon);
-    let appender = {
-        let daemon = daemon.clone();
-        thread::spawn(move || {
-            daemon.wait_for_asks(1);
-            daemon.append("peer", &["M-200001"]);
-            Instant::now()
-        })
-    };
+    let appender = thread::spawn(move || {
+        daemon.wait_for_asks(1);
+        daemon.append("peer", &["M-200001"]);
+        Instant::now()
+    });
     ringing.turn();
     let heard = Instant::now();
     assert!(heard.duration_since(appender.join().unwrap()) < HEARD_WITHIN);
@@ -1767,7 +1795,7 @@ fn a_staff_log_rename_wakes_the_loop() {
     ringing.turn();
     assert_eq!(bench.launched(), [], "held");
     let saver = {
-        let (daemon, staff, log) = (daemon.clone(), bench.staff.clone(), bench.staff_log());
+        let (staff, log) = (bench.staff.clone(), bench.staff_log());
         thread::spawn(move || {
             daemon.wait_for_asks(2);
             *staff.hold.lock().unwrap() = false;
@@ -1819,7 +1847,7 @@ fn a_staff_log_written_again_is_followed_again() {
     bench.heard(|| fs::write(&log, "").unwrap());
     *bench.staff.hold.lock().unwrap() = true;
     let mut file = fs::OpenOptions::new().append(true).open(&log).unwrap();
-    writeln!(file, "{HELD_LINE}").unwrap();
+    writeln!(file, "{}", *HELD_LINE).unwrap();
     let machine = &bench.machine;
     let ended = machine.ends.until(&machine.ended, |ended| !ended.is_empty()).clone();
     turning.stop(|| bench.staff_saves());
@@ -1845,7 +1873,7 @@ fn a_line_appended_during_the_tick_of_a_new_staff_log_is_heard() {
         move || {
             *staff.meanwhile.lock().unwrap() = Some(Box::new(move || tell.send(()).unwrap()));
             let mut file = fs::OpenOptions::new().append(true).open(log).unwrap();
-            writeln!(file, "{HELD_LINE}").unwrap();
+            writeln!(file, "{}", *HELD_LINE).unwrap();
         }
     };
     *bench.staff.meanwhile.lock().unwrap() = Some(Box::new(append));
@@ -1925,12 +1953,12 @@ fn a_hold_appended_while_a_wake_runs_ends_it() {
     ringing.turn();
     assert_eq!(bench.ring().wakes.len(), 1, "it runs");
     let holder = {
-        let (daemon, staff, log) = (daemon.clone(), bench.staff.clone(), bench.staff_log());
+        let (staff, log) = (bench.staff.clone(), bench.staff_log());
         thread::spawn(move || {
             daemon.wait_for_asks(2);
             *staff.hold.lock().unwrap() = true;
             let mut file = fs::OpenOptions::new().append(true).open(log).unwrap();
-            writeln!(file, "{HELD_LINE}").unwrap();
+            writeln!(file, "{}", *HELD_LINE).unwrap();
             Instant::now()
         })
     };
@@ -1959,7 +1987,7 @@ fn a_hold_right_before_a_wakes_pid_is_saved_ends_it() {
             machine.running.lock().unwrap().insert(4242, "start 4242".into());
             *staff.hold.lock().unwrap() = true;
             let mut file = fs::OpenOptions::new().append(true).open(log).unwrap();
-            file.write_all(format!("{HELD_LINE}\n").as_bytes()).unwrap();
+            file.write_all(format!("{}\n", *HELD_LINE).as_bytes()).unwrap();
             appended.send(()).unwrap();
             saves.recv_timeout(HEARD_WITHIN).unwrap();
         }
@@ -2006,8 +2034,7 @@ fn a_time_that_came_since_the_last_tick_is_due_now() {
 }
 
 /// A hold as `co hold` appends it to the staff log.
-const HELD_LINE: &str =
-    r#"{"v": 1, "kind": "held", "at": "2026-12-18T05:30:00+00:00", "entry": "u-1", "words": "stop all"}"#;
+static HELD_LINE: LazyLock<String> = LazyLock::new(|| held("2026-12-18T05:30:00+00:00", "u-1", "stop all"));
 
 /// The exit of a wake an earlier ringer left settles it.
 #[test]
@@ -2082,12 +2109,13 @@ fn with_no_append_the_loop_keeps_one_ask_of_at_most_a_minute() {
     assert_eq!(after, [Seq(0), Seq(1), Seq(2)], "no ask queued behind the one waiting");
 }
 
-/// Break: count a member as reached by the conversation kept for it alone, and one whose transcript is gone is.
+/// Break: count a member as reached by the conversation kept for it alone, and one whose transcript is gone is; take
+/// session records that do not read for none, and one whose session runs is not.
 #[test]
 fn a_member_is_reached_by_a_running_session_or_a_conversation_a_wake_can_resume() {
     let folder = tempfile::tempdir().expect("a temporary folder");
     let ringer = folder.path().join("ring.json");
-    fs::write(&ringer, RESUMED).expect("the ringer's state");
+    fs::write(&ringer, serde_json::to_vec(&resumed(&[PEER])).unwrap()).expect("the ringer's state");
     let reached = |machine: Machine, member: &str| {
         let wakeable = Wakeable {
             processes: Arc::new(machine),
@@ -2105,6 +2133,9 @@ fn a_member_is_reached_by_a_running_session_or_a_conversation_a_wake_can_resume(
     let running = removed();
     running.runs(7, Some(PEER), NEWER);
     assert!(reached(running, PEER), "its session runs");
+    let unread = removed();
+    *unread.unlisted.lock().unwrap() = true;
+    assert!(reached(unread, PEER), "whether its session runs is not known");
     let ended = removed();
     ended.left(PEER, NEWER);
     assert!(!reached(ended, PEER), "its session ended");

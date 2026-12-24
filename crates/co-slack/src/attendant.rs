@@ -2,11 +2,11 @@
 //! team, or stays silent. Everything it did stands in the record, so that a death in between repeats nothing.
 
 use std::collections::BTreeMap;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard};
 
 use co_core::{
     Approvals, At, Beginning as _, ChatMessage, ChatPerson, ChatRecord, ChatStep, ChatWords, Leaving, Proof,
-    SlackGrant, SlackPerson, SlackPlace, SlackRight, SlackSettings,
+    SlackGrant, SlackPerson, SlackPlace, SlackRight, SlackSettings, Whole as _,
 };
 use co_reader::{Ask, Earlier, Reply};
 use jiff::{SignedDuration, Timestamp};
@@ -94,11 +94,6 @@ enum Read {
     Ready(Utterance),
 }
 
-/// `mutex`'s value. What it guards is whole after each statement, so a panic elsewhere spoils nothing.
-fn held<V>(mutex: &Mutex<V>) -> MutexGuard<'_, V> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 /// The program's own line.
 fn line(text: &'static str) -> Utterance {
     Utterance::Line(Leaving::from(text))
@@ -123,13 +118,13 @@ impl<T: Team, M: Mind> Attendant<T, M> {
 
     /// The record.
     pub fn book(&self) -> MutexGuard<'_, Book> {
-        held(&self.book)
+        self.book.lock().whole()
     }
 
     /// Settles `heard`, which the record holds: it answers, or stays silent, and writes down that it is done.
     pub fn settle(&self, heard: &Heard, now: At) -> Result<(), Unsettled> {
         let message = heard.message();
-        let back = held(&self.back).get(&message).cloned();
+        let back = self.back.lock().whole().get(&message).cloned();
         if let Some(answer) = back {
             return Ok(self.take_back(&message, &answer)?);
         }
@@ -159,7 +154,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         {
             return Ok(Some(post));
         }
-        let read = held(&self.read).get(&message).cloned();
+        let read = self.read.lock().whole().get(&message).cloned();
         let utterance = match read {
             Some(Read::Ready(utterance)) => Some(utterance),
             Some(Read::Sorted(ask)) => self.decide(heard, steps, Some(ask), now)?,
@@ -168,7 +163,10 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         let Some(utterance) = utterance else {
             return Ok(None);
         };
-        held(&self.read).insert(message.clone(), Read::Ready(utterance.clone()));
+        self.read
+            .lock()
+            .whole()
+            .insert(message.clone(), Read::Ready(utterance.clone()));
         let words = utterance.leaving().text().to_owned();
         // Forgotten in the meantime: nothing is said.
         if !self.step(&message, ChatStep::Says { words }, now)? {
@@ -183,7 +181,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
 
     /// Writes down that `message` is done. An answer to a message forgotten while it was on its way is taken back.
     pub(crate) fn done(&self, message: &ChatMessage, answer: Option<ChatMessage>, now: At) -> Result<(), Unsettled> {
-        held(&self.read).remove(message);
+        self.read.lock().whole().remove(message);
         let done = ChatStep::Done { answer: answer.clone() };
         match (self.step(message, done, now)?, answer) {
             (false, Some(answer)) => Ok(self.take_back(message, &answer)?),
@@ -193,9 +191,9 @@ impl<T: Team, M: Mind> Attendant<T, M> {
 
     /// Takes `answer` to the forgotten `message` back. After a failure the next try to settle the message does.
     fn take_back(&self, message: &ChatMessage, answer: &ChatMessage) -> Result<(), SlackCallError> {
-        held(&self.back).insert(message.clone(), answer.clone());
+        self.back.lock().whole().insert(message.clone(), answer.clone());
         self.unsay(answer)?;
-        held(&self.back).remove(message);
+        self.back.lock().whole().remove(message);
         Ok(())
     }
 
@@ -219,7 +217,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
 
     /// Forgets `message`: its answer first, so that a failure leaves something to try again.
     fn forget(&self, message: &ChatMessage) -> Result<(), Unsettled> {
-        held(&self.read).remove(message);
+        self.read.lock().whole().remove(message);
         let steps = self.book().steps(message).to_vec();
         if Self::may_stand(&steps)
             && let Some(heard) = Heard::again(&steps)
@@ -312,7 +310,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
                 }
                 match self.mind.sort(&heard.words, &settings) {
                     Ok(ask) => {
-                        held(&self.read).insert(heard.message(), Read::Sorted(ask));
+                        self.read.lock().whole().insert(heard.message(), Read::Sorted(ask));
                         ask
                     }
                     Err(error) => {
@@ -369,7 +367,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
     /// Whether `person` was not told of a limit within the last hour. From now on they were.
     fn is_news(&self, person: &SlackPerson, now: At) -> bool {
         let now = Timestamp::from(now);
-        let mut told = held(&self.told);
+        let mut told = self.told.lock().whole();
         let is_news = told.get(person).is_none_or(|last| now.duration_since(*last) >= HOUR);
         if is_news {
             told.insert(person.clone(), now);

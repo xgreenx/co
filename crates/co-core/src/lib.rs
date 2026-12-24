@@ -11,6 +11,7 @@
 )]
 
 mod at;
+pub mod blank;
 mod chat;
 mod clock;
 pub mod company;
@@ -50,6 +51,7 @@ mod there;
 mod tool_use;
 mod url_path;
 mod way;
+mod whole;
 mod written;
 
 pub use at::{At, AtError, Minute};
@@ -81,7 +83,7 @@ pub use pr_state::{PrState, PrStateError};
 pub use process::{
     Attendance, Callers, Command, CommandRunner, Done, Env, Exited, FormerName, HOST_SESSION, HoldError,
     LauncherRecord, LauncherRoots, LimitWindow, Own, Owned, Pid, PlanLimit, Presence, Proc, ProcessStart, RunError,
-    SessionRecord, SessionRecords, Sessions, System, Unwound, Waiting, Wakes,
+    SessionRecord, SessionRecords, Sessions, SessionsError, System, Unwound, Waiting, Wakes,
 };
 pub use realpath::Realpath;
 pub use refusal::{Refusal, Refuses};
@@ -90,7 +92,7 @@ pub use regex;
 pub use replace::Replace;
 pub use role::{
     ARCHITECT, CODE_OWNER, CompanyRoles, DEVELOPER, MANAGER, PANEL, PERFORMANCE_ENGINEER, RELEASE_OPERATOR, REVIEWER,
-    RoleNames, SECURITY_AUDITOR, TEAM_LEAD, WATCHER,
+    RoleKey, RoleNames, SECURITY_AUDITOR, TEAM_LEAD, WATCHER,
 };
 pub use row_id::{ChatTaskId, DecisionId, NoteId, QuestionId, ReminderId, RowId, RowIdError, WordId};
 pub use seen::{AsSeen, WrittenOut};
@@ -102,4 +104,5 @@ pub use there::IfThere;
 pub use tool_use::ToolUseId;
 pub use url_path::{UrlPath, UrlWord};
 pub use way::{EachWay, Way};
+pub use whole::Whole;
 pub use written::named;

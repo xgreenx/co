@@ -52,7 +52,7 @@ fn desk() -> Outcome<Desk> {
 #[test]
 fn a_free_row_names_its_taker_who_holds_its_role_in_the_repos_it_names() -> Outcome {
     let desk = desk()?;
-    let (task, row) = desk.co("dev-9").take(&desk.task, "A")?;
+    let (task, row) = desk.co("dev-9").take(desk.id(), "A")?;
     assert_eq!(row.id(), "A");
     assert!(
         desk.file("plan.md")
@@ -71,7 +71,7 @@ fn a_free_row_names_its_taker_who_holds_its_role_in_the_repos_it_names() -> Outc
     });
     assert_eq!(task.events.last().map(|e| &e.body), Some(&taken));
     desk.hire("dev-8", "developer", "claude")?;
-    let again = desk.co("dev-8").take(&desk.task, "A").refused();
+    let again = desk.co("dev-8").take(desk.id(), "A").refused();
     assert!(
         again.starts_with(&format!(
             "row A of {} is not free for a developer: its owner cell reads 'dev-9",
@@ -87,7 +87,7 @@ fn a_free_row_names_its_taker_who_holds_its_role_in_the_repos_it_names() -> Outc
 #[test]
 fn a_row_naming_no_repo_of_a_multi_repo_task_gives_its_taker_all_of_them() -> Outcome {
     let desk = desk()?;
-    let (task, _) = desk.co("dev-9").take(&desk.task, "F")?;
+    let (task, _) = desk.co("dev-9").take(desk.id(), "F")?;
     assert_eq!(task.repos_of(&member("dev-9")), [REPO, SECOND_REPO]);
     assert!(
         desk.file("plan.md")
@@ -105,9 +105,9 @@ fn a_single_repo_task_scopes_any_row_to_its_one_repo() -> Outcome {
         desk.store().root().join(&single).join("plan.md"),
         format!("{PLAN}| L. the log | free (developer) | log.md | open |\n"),
     )?;
-    let (task, _) = desk.co("dev-9").take(&single, "F")?;
+    let (task, _) = desk.co("dev-9").take(&single.parse()?, "F")?;
     assert_eq!(task.repos_of(&member("dev-9")), [REPO]);
-    let (task, _) = desk.co("dev-9").take(&single, "L")?;
+    let (task, _) = desk.co("dev-9").take(&single.parse()?, "L")?;
     let rows = task.events.iter().filter_map(|e| match &e.body {
         Body::Taken(taken) => Some((taken.row.as_str(), taken.repos.clone())),
         _ => None,
@@ -125,14 +125,14 @@ fn a_single_repo_task_scopes_any_row_to_its_one_repo() -> Outcome {
 #[test]
 fn a_take_of_a_taken_row_lists_the_rows_free_for_the_caller() -> Outcome {
     let desk = desk()?;
-    desk.co("dev-9").take(&desk.task, "A")?;
+    desk.co("dev-9").take(desk.id(), "A")?;
     desk.hire("dev-8", "developer", "claude")?;
     let task = &desk.task;
     let taken = format!(
         "row A of {task} is not free for a developer: its owner cell reads 'dev-9 (took; was free (developer))'."
     );
 
-    let refused = desk.co("dev-8").take(task, "A").refused();
+    let refused = desk.co("dev-8").take(&task.parse()?, "A").refused();
     assert_eq!(
         refused,
         format!(
@@ -141,9 +141,9 @@ fn a_take_of_a_taken_row_lists_the_rows_free_for_the_caller() -> Outcome {
     );
 
     for row in ["B", "F"] {
-        desk.co("dev-9").take(task, row)?;
+        desk.co("dev-9").take(&task.parse()?, row)?;
     }
-    let refused = desk.co("dev-8").take(task, "A").refused();
+    let refused = desk.co("dev-8").take(&task.parse()?, "A").refused();
     assert_eq!(refused, format!("{taken}\nNo row of {task} is free for a developer."));
     Ok(())
 }
@@ -154,17 +154,17 @@ fn a_reviewer_takes_a_reviewer_row_as_the_developer_and_no_developer_row() -> Ou
     let desk = desk()?;
     desk.hire("rev-9", "reviewer", "claude")?;
     let reviewer = member("rev-9");
-    let (task, _) = desk.co("rev-9").take(&desk.task, "G")?;
+    let (task, _) = desk.co("rev-9").take(desk.id(), "G")?;
     assert_eq!(
         (task.role_of(&reviewer), task.repos_of(&reviewer)),
         (Some("developer"), vec![REPO])
     );
-    let refused = desk.co("dev-9").take(&desk.task, "G").refused();
+    let refused = desk.co("dev-9").take(desk.id(), "G").refused();
     assert!(
         refused.starts_with(&format!("row G of {} is not free for a developer", desk.task)),
         "{refused}"
     );
-    let refused = desk.co("rev-9").take(&desk.task, "A").refused();
+    let refused = desk.co("rev-9").take(desk.id(), "A").refused();
     assert!(
         refused.starts_with(&format!(
             "row A of {} is not free for a reviewer (reviewers take no developer rows)",
@@ -183,7 +183,7 @@ fn a_code_owner_takes_a_row_of_one_repo_only() -> Outcome {
     desk.hire("own-9", "code-owner", "claude")?;
     let owner = member("own-9");
     assert_eq!(
-        desk.co("own-9").take(&desk.task, "H").refused(),
+        desk.co("own-9").take(desk.id(), "H").refused(),
         format!(
             "a code owner owns one repo; with row H of {task}, own-9 works in {REPO}, {SECOND_REPO}.\nFree for a \
              code-owner in {task}:\n- co take {task} I: I. the index\n- co take {task} J: J. the readme",
@@ -191,14 +191,14 @@ fn a_code_owner_takes_a_row_of_one_repo_only() -> Outcome {
         )
     );
     assert_eq!(desk.file("plan.md"), PLAN, "nothing written");
-    let (task, _) = desk.co("own-9").take(&desk.task, "I")?;
+    let (task, _) = desk.co("own-9").take(desk.id(), "I")?;
     assert_eq!(
         (task.role_of(&owner), task.repos_of(&owner)),
         (Some("code-owner"), vec![SECOND_REPO])
     );
     let taken = desk.file("plan.md");
     assert_eq!(
-        desk.co("own-9").take(&desk.task, "J").refused(),
+        desk.co("own-9").take(desk.id(), "J").refused(),
         format!(
             "a code owner owns one repo; with row J of {task}, own-9 works in {SECOND_REPO}, {REPO}.\nNo row of \
              {task} is free for a code-owner.",
@@ -217,7 +217,7 @@ fn a_peer_bound_to_review_an_author_takes_no_row() -> Outcome {
     let desk = desk()?;
     desk.hire("peer", "developer", "claude")?;
     assert_eq!(
-        desk.co("peer").take(&desk.task, "A").refused(),
+        desk.co("peer").take(desk.id(), "A").refused(),
         format!(
             "dry-peer reviews dry-developer's PRs in {}, and a reviewer of an author records no self-review of its \
              own: ask the manager to assign it without --reviews first.",
@@ -242,7 +242,7 @@ fn a_member_known_by_another_name_takes_under_that_name() -> Outcome {
             reviews: String::new(),
         },
     )?;
-    let (task, _) = desk.co("dev-9").take(&desk.task, "A")?;
+    let (task, _) = desk.co("dev-9").take(desk.id(), "A")?;
     assert!(
         desk.file("plan.md")
             .contains("| A. the gate | bob-dev (took; was free (developer)) | infra: secrets.tf | open |")
@@ -257,13 +257,13 @@ fn a_member_known_by_another_name_takes_under_that_name() -> Outcome {
 fn a_further_row_adds_its_repos_and_a_member_with_every_repo_keeps_them() -> Outcome {
     let desk = desk()?;
     let taker = member("dev-9");
-    let (task, _) = desk.co("dev-9").take(&desk.task, "A")?;
+    let (task, _) = desk.co("dev-9").take(desk.id(), "A")?;
     assert_eq!(task.repos_of(&taker), [SECOND_REPO]);
-    let (task, _) = desk.co("dev-9").take(&desk.task, "B")?;
+    let (task, _) = desk.co("dev-9").take(desk.id(), "B")?;
     assert_eq!(task.repos_of(&taker), [REPO, SECOND_REPO]);
     let desk = self::desk()?;
     desk.hire("developer", "developer", "claude")?;
-    let (task, _) = desk.co("developer").take(&desk.task, "A")?;
+    let (task, _) = desk.co("developer").take(desk.id(), "A")?;
     assert_eq!(task.repos_of(&member("developer")), [REPO, SECOND_REPO]);
     assert!(
         desk.file("plan.md")
@@ -301,7 +301,7 @@ fn a_session_off_the_staff_in_another_harness_another_role_or_a_closed_task_is_r
             format!("architect is architect in {task}; one role per session per task."),
         ),
     ] {
-        assert_eq!(desk.co(key).take(&task, row).refused(), refusal);
+        assert_eq!(desk.co(key).take(&task.parse()?, row).refused(), refusal);
     }
     assert_eq!(desk.file("plan.md"), PLAN, "nothing written");
     assert!(!desk.store().load(&task)?.members.contains_key("local_dev-9"));
@@ -313,7 +313,7 @@ fn a_session_off_the_staff_in_another_harness_another_role_or_a_closed_task_is_r
         },
     )?;
     assert_eq!(
-        desk.co("dev-9").take(&task, "A").refused(),
+        desk.co("dev-9").take(&task.parse()?, "A").refused(),
         format!("{task} is closed.")
     );
     Ok(())
@@ -325,7 +325,7 @@ fn a_session_off_the_staff_in_another_harness_another_role_or_a_closed_task_is_r
 fn a_plan_body_built_before_a_take_is_refused() -> Outcome {
     let desk = desk()?;
     let base = desk.held("plan.md")?;
-    desk.co("dev-9").take(&desk.task, "A")?;
+    desk.co("dev-9").take(desk.id(), "A")?;
     let stale = base.replace("the docs", "the flow docs");
     let refused = desk
         .co("team-lead")
@@ -349,14 +349,14 @@ fn a_bold_or_italic_label_names_the_row_by_its_plain_id() -> Outcome {
     fs::write(desk.path("plan.md"), table)?;
     desk.hire("dev-bold", "developer", "claude")?;
     assert_eq!(
-        desk.co("dev-bold").take(&desk.task, "_F13_:").refused(),
+        desk.co("dev-bold").take(desk.id(), "_F13_:").refused(),
         format!(
             "row F13 of {task} is not free for a developer: its owner cell reads 'dev-4'.\nFree for a developer in \
              {task}:\n- co take {task} F12: **F12. Fees**",
             task = desk.task
         )
     );
-    let (task, row) = desk.co("dev-bold").take(&desk.task, "**F12.")?;
+    let (task, row) = desk.co("dev-bold").take(desk.id(), "**F12.")?;
     assert_eq!(
         (row.id(), task.role_of(&member("dev-bold"))),
         ("F12", Some("developer"))
@@ -391,7 +391,7 @@ fn a_shared_first_word_takes_the_row_its_label_s_words_name() -> Outcome {
     let desk = Desk::open()?;
     fs::write(desk.path("plan.md"), SHARED)?;
     desk.hire("dev-9", "developer", "claude")?;
-    let (_, row) = desk.co("dev-9").take(&desk.task, "alert: the fee route")?;
+    let (_, row) = desk.co("dev-9").take(desk.id(), "alert: the fee route")?;
     assert_eq!(row.label, "**alert: the fee route**");
     assert_eq!(
         desk.file("plan.md"),
@@ -411,7 +411,7 @@ fn a_shared_first_word_alone_refuses_and_lists_the_open_rows_it_names() -> Outco
     fs::write(desk.path("plan.md"), SHARED)?;
     desk.hire("dev-9", "developer", "claude")?;
     assert_eq!(
-        desk.co("dev-9").take(&desk.task, "alert").refused(),
+        desk.co("dev-9").take(desk.id(), "alert").refused(),
         format!(
             "{}'s plan.md has 2 rows named 'alert': name one by more words of its label.\n\
              - **alert: the fee page**\n- **alert: the fee route**",
@@ -429,7 +429,7 @@ fn a_first_word_a_closed_row_shares_takes_the_open_one() -> Outcome {
     let desk = Desk::open()?;
     fs::write(desk.path("plan.md"), SHARED)?;
     desk.hire("dev-9", "developer", "claude")?;
-    let (_, row) = desk.co("dev-9").take(&desk.task, "Report")?;
+    let (_, row) = desk.co("dev-9").take(desk.id(), "Report")?;
     assert_eq!(row.label, "**Report 1: a greeting**");
     Ok(())
 }
@@ -460,7 +460,7 @@ fn committed() -> Outcome<Desk> {
 #[test]
 fn a_take_counts_as_the_plan_co_last_wrote() -> Outcome {
     let desk = committed()?;
-    desk.co("dev-9").take(&desk.task, "A")?;
+    desk.co("dev-9").take(desk.id(), "A")?;
     assert!(
         desk.planned()?
             .contains("| A. ci | dev-9 (took; was free (developer)) |")
@@ -517,7 +517,7 @@ fn a_take_reads_the_plan_as_co_plan_last_wrote_it() -> Outcome {
         ("a duplicated row", format!("{planned}{row_b}"), "A", "rows B"),
     ] {
         fs::write(desk.path("plan.md"), &text)?;
-        let said = desk.co("dev-9").take(&desk.task, row).refused();
+        let said = desk.co("dev-9").take(desk.id(), row).refused();
         let (what, verb) = match refused {
             "the text" => (
                 "the text",
@@ -550,7 +550,7 @@ fn a_paused_task_gives_and_offers_no_row() -> Outcome {
             word: "W-0001".parse()?,
         },
     )?;
-    let refused = desk.co("dev-9").take(&desk.task, "A").refused();
+    let refused = desk.co("dev-9").take(desk.id(), "A").refused();
     assert!(refused.contains("paused") && refused.contains("W-0001"), "{refused}");
     assert_eq!(desk.file("plan.md"), PLAN, "nothing written");
 
@@ -578,6 +578,6 @@ fn a_paused_task_gives_and_offers_no_row() -> Outcome {
             word: "W-0002".parse()?,
         },
     )?;
-    desk.co("dev-9").take(&desk.task, "A")?;
+    desk.co("dev-9").take(desk.id(), "A")?;
     Ok(())
 }

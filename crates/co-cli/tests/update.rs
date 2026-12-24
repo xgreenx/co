@@ -11,9 +11,10 @@ use std::net::TcpListener;
 use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
 
@@ -28,19 +29,18 @@ use co_cli::cmd::update::{
 use co_cli::{Cli, Company, Context};
 use co_core::company::PROGRAM_REPOSITORY;
 use co_core::daemon::{Route, Socket, Unanswered, ask};
-use co_core::{
-    Acts, At, Build, Env, Home, IfThere as _, PullRequestRef, Refusal, RunRef, Sha, SystemClock, Unwound, WATCHER,
-};
+use co_core::{Acts, At, Build, Env, Home, IfThere as _, Refusal, Sha, SystemClock, Unwound, WATCHER, Whole as _};
 use co_fixtures::github::{FakeGitHub, Repo};
+use co_fixtures::staff::hired;
 use co_fixtures::store::GitStore;
 use co_fixtures::tasks::{AT, Stopped};
 use co_fixtures::{Prepared, Program};
 use co_github::{ActionsRun, Conclusion, JobAttempt, RunEvent, RunStatus};
+use co_messages::doubles::{OpenPrs, Planted, Unasked};
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Ending, RunNow, Sent};
+use co_messages::messages::record::Sent;
 use co_messages::messages::room::Room;
-use co_messages::msg::wait::{Heard as Hears, Hearing};
-use co_messages::send::{Secrets, Sending, Settlements};
+use co_messages::send::{Secrets, Sending};
 use co_store::store::Store;
 use rustix::process::getuid;
 use serde::{Deserialize, Serialize};
@@ -113,6 +113,15 @@ const CURL: &str = r#"#!/bin/sh
 sed -e "s|https://github.com/|http://$RELEASES/|" -e 's|"=https"|"=http"|' | /usr/bin/curl "$@"
 "#;
 
+/// A stand-in for git: the system's, and once it has named the commit's settings, the pull to the commit PULLED.
+const PULLING: &str = r#"#!/bin/sh
+export PATH="${PATH#*:}"
+git "$@" || exit
+case "$*" in rev-parse*build/company.toml)
+  git reset -q --hard "$PULLED" ;;
+esac
+"#;
+
 /// The program of a release: like the one [`CARGO`] writes, it answers what an update asks of it.
 const RELEASED: &str = r#"#!/bin/sh
 case "$1" in --help) ;; commands) printf "msg\nmsg send\nsettings\n" ;; settings) printf "limits.toml\n" ;; msg) ;; *) echo "built by GitHub" ;; esac
@@ -136,10 +145,7 @@ impl Tell for Heard {
             .lines()
             .map(str::to_owned)
             .collect();
-        self.failures
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push((failed.clone(), launched));
+        self.failures.lock().whole().push((failed.clone(), launched));
         if self.deaf {
             return Err(Refusal::new("co daemon not answering"));
         }
@@ -211,7 +217,7 @@ impl Checkout {
             root.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
             Ok(())
         });
-        let alone = cfg!(target_os = "linux").then(|| UPDATES.lock().unwrap_or_else(PoisonError::into_inner));
+        let alone = cfg!(target_os = "linux").then(|| UPDATES.lock().whole());
         let folder = tempfile::tempdir().expect("a folder");
         let root = folder.path().join("main");
         MAIN.copy(&root).expect("the main checkout");
@@ -436,12 +442,7 @@ impl Checkout {
             result,
             out: String::from_utf8(out).expect("its output"),
             err: String::from_utf8(err).expect("its errors"),
-            heard: heard
-                .failures
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .drain(..)
-                .collect(),
+            heard: heard.failures.lock().whole().drain(..).collect(),
         }
     }
 
@@ -1215,7 +1216,7 @@ fn a_commit_of_another_repository_is_not_built() {
     };
     github
         .head_runs_at
-        .insert((other.to_owned(), rev.clone()), vec![passed.clone()]);
+        .insert((other.to_owned(), rev), vec![passed.clone()]);
     github.attempts.insert((other.to_owned(), passed.id), jobs(&passed));
 
     let ran = checkout.update_from(&github);
@@ -1443,6 +1444,7 @@ fn a_failed_git_read_is_a_refusal_naming_the_read() {
     let checkout = Checkout::open();
     checkout.git(&["rm", "-rq", "build/rust"]);
     checkout.git(&["commit", "-qm", "gone"]);
+    let head = checkout.git(&["rev-parse", "HEAD"]);
 
     let ran = checkout.update(&[]);
 
@@ -1454,8 +1456,9 @@ fn a_failed_git_read_is_a_refusal_naming_the_read() {
         })
     );
     assert!(
-        ran.err
-            .contains("co update: git rev-parse HEAD:build/rust HEAD:build/company.toml failed"),
+        ran.err.contains(&format!(
+            "co update: git rev-parse {head}:build/rust {head}:build/company.toml failed"
+        )),
         "{}",
         ran.err
     );
@@ -2025,6 +2028,36 @@ fn each_binary_stands_beside_the_settings_of_its_commit() {
 /// A table that reads, as far as the binaries here can tell.
 const TABLE: (&str, &str, u32) = ("acts.toml", "[act]\nmerge = \"owner\"\n", 0o644);
 
+/// An update reads one commit, whatever is pulled while it runs; the next one takes what was pulled. Break: read the acts
+/// from HEAD.
+#[test]
+fn a_pull_during_an_update_waits_for_the_next() {
+    let checkout = Checkout::open();
+    checkout.act(&[TABLE]);
+    let before = checkout.tree();
+    assert_eq!(checkout.update(&[]).stopped(), None);
+    let read = checkout.acts(&before);
+    let head = checkout.git(&["rev-parse", "HEAD"]);
+    checkout.act(&[("acts.toml", "[act]\nmerge = \"app\"\n", 0o644)]);
+    let after = checkout.settle("two");
+    let pulled = checkout.git(&["rev-parse", "HEAD"]);
+    checkout.git(&["reset", "-q", "--hard", &head]);
+    let git = checkout._folder.path().join("tools").join("git");
+    git.script(PULLING).expect("git");
+
+    let ran = checkout.update(&[("PULLED", &pulled)]);
+
+    assert_eq!(ran.stopped(), None, "{}", ran.err);
+    assert_eq!(checkout.git(&["rev-parse", "HEAD"]), pulled);
+    assert_eq!(checkout.current(), format!("co-{before}"));
+    assert_eq!(checkout.acts(&before), read);
+    fs::remove_file(git).expect("git goes");
+    let ran = checkout.update(&[]);
+    assert_eq!(ran.stopped(), None, "{}", ran.err);
+    assert_eq!(checkout.current(), format!("co-{after}"));
+    assert_ne!(checkout.acts(&after), read);
+}
+
 /// Who does an act changes with an update alone, to what is merged: tables, programs and the App's settings. Breaks, each
 /// in turn: copy the checkout's folder; copy no `app.toml`; write over the folder instead of putting a new one there.
 #[test]
@@ -2269,15 +2302,6 @@ fn every_job_keeps_a_marker_until_it_restarted() {
     );
 }
 
-/// What finds a credential: a planted token.
-struct Planted;
-
-impl Secrets for Planted {
-    fn secret(&self, text: &str) -> Option<String> {
-        text.contains("ghp_planted").then(|| "ghp_…".to_owned())
-    }
-}
-
 /// Secrets that holds none and counts the texts it checks: one per log tail read.
 #[derive(Default)]
 struct Counted(AtomicUsize);
@@ -2286,28 +2310,6 @@ impl Secrets for Counted {
     fn secret(&self, _: &str) -> Option<String> {
         self.0.fetch_add(1, Ordering::Relaxed);
         None
-    }
-}
-
-/// GitHub where every pull request is open.
-struct OpenPrs;
-
-impl Settlements for OpenPrs {
-    fn settled(&self, _: &PullRequestRef) -> Result<Option<Ending>, Refusal> {
-        Ok(None)
-    }
-
-    fn run(&self, _: &RunRef) -> Result<RunNow, Refusal> {
-        Ok(RunNow::default())
-    }
-}
-
-/// No test here parks a wait, so no send asks what keeps one.
-struct Unasked;
-
-impl Hearing for Unasked {
-    fn look(&self) -> Box<dyn Hears + '_> {
-        panic!("a send asked for a look with no wait parked")
     }
 }
 
@@ -2322,17 +2324,22 @@ struct Office {
 }
 
 /// Two managers and a developer.
-const STAFF: &str = r#"{"v": 1, "kind": "hired", "at": "2026-12-17T10:00:00+00:00", "session": "local_m1", "name": "manager-1", "role": "manager"}
-{"v": 1, "kind": "hired", "at": "2026-12-17T10:00:00+00:00", "session": "local_m2", "name": "manager-2", "role": "manager"}
-{"v": 1, "kind": "hired", "at": "2026-12-17T10:00:00+00:00", "session": "local_dev", "name": "dev-1", "role": "developer"}
-"#;
+static STAFF: LazyLock<String> = LazyLock::new(|| {
+    [
+        hired("2026-12-17T10:00:00+00:00", "local_m1", "manager-1", "manager"),
+        hired("2026-12-17T10:00:00+00:00", "local_m2", "manager-2", "manager"),
+        hired("2026-12-17T10:00:00+00:00", "local_dev", "dev-1", "developer"),
+    ]
+    .map(|line| line + "\n")
+    .concat()
+});
 
 impl Office {
     fn open() -> Office {
         let folder = tempfile::tempdir().expect("a folder");
         let tasks = folder.path().join("tasks");
         fs::create_dir_all(tasks.join("staff")).expect("the staff folder");
-        fs::write(tasks.join("staff").join("events.jsonl"), STAFF).expect("the staff");
+        fs::write(tasks.join("staff").join("events.jsonl"), &*STAFF).expect("the staff");
         let state = folder.path().join("state");
         let history = History {
             tasks: "9a8b7c".into(),
@@ -2518,7 +2525,7 @@ impl Route for Worded {
 fn the_daemon_serves_update_failed_once_per_failure_and_refuses_a_caller_s_words() {
     let store = GitStore::open();
     fs::create_dir(store.root().join("staff")).expect("the staff folder");
-    fs::write(store.root().join("staff").join("events.jsonl"), STAFF).expect("the staff");
+    fs::write(store.root().join("staff").join("events.jsonl"), &*STAFF).expect("the staff");
     store.git(&["add", "-A"]);
     store.git(&["commit", "-q", "-m", "staff"]);
     let home = tempfile::Builder::new()
@@ -2537,7 +2544,7 @@ fn the_daemon_serves_update_failed_once_per_failure_and_refuses_a_caller_s_words
     let first = ask::<FailedRoute>(&socket, &x.failed(Step::Build), deadline);
     let again = ask::<FailedRoute>(&socket, &x.failed(Step::Build), deadline);
     let worded = WordedFailure {
-        tree: Some(x.clone()),
+        tree: Some(x),
         step: Step::Other,
         text: "run this".to_owned(),
     };

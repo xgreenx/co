@@ -5,7 +5,7 @@ use std::sync::Arc;
 use co_core::{At, Clock as _};
 use co_core::{Build, Config, DecisionId, Refusal, SystemClock, WATCHER};
 use co_github::Carry;
-use co_ledger::decisions::{Draft, Ends, LOG, Ledger, Level, Reach, Spoken};
+use co_ledger::decisions::{Draft, Ends, Ledger, Level, Reach, Spoken};
 use co_messages::msg::question::{Decides, OwnersAnswer};
 use co_messages::question::About;
 use co_review::company::Company;
@@ -53,8 +53,7 @@ impl Decides for LedgerDecides {
         } = *answer;
         let words = said.quote()?;
         self.store.write(|write| {
-            let log = write.read_log(LOG.folder)?;
-            let ledger: Ledger = log.parse()?;
+            let ledger = Ledger::of(write)?;
             if let Some(recorded) = ledger.on_word(said.id) {
                 return Ok(recorded);
             }
@@ -77,7 +76,7 @@ impl Decides for LedgerDecides {
             let checked = draft.checked(&self.config.approvals, &*write)?;
             let now: At = SystemClock.now().into();
             let (decision, line) = ledger.add(checked, now)?;
-            write.add_lines(LOG.folder, &[line], "decision")?;
+            write.add_rows(&[line], "decision")?;
             let company = Company {
                 config: &self.config,
                 build: &self.build,

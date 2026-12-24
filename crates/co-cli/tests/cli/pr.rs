@@ -18,6 +18,7 @@ use co_messages::envelope::{Kind, Outgoing, SendRoute, SentTo};
 use co_messages::messages::record::MergeLine;
 use co_messages::queue::Item;
 use co_review::merge::MergeRequest;
+use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER};
 use co_store::store::StoreError;
 use co_store::task::{Task, Tasks};

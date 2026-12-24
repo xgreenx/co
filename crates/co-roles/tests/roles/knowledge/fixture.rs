@@ -2,13 +2,12 @@
 
 use std::error::Error;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::LazyLock;
 
 use co_core::{Approvals, Build, Config};
 use co_fixtures::github::Repo as _;
-use co_fixtures::knowledge::LIB;
-use co_fixtures::{Prepared, Suite};
+use co_fixtures::knowledge::Shelf;
 use co_roles::knowledge::{
     Check, Checkout, Checkouts, Finding, Gate, Knowledge, Level, Outside, Playbook, PrVerdicts, Sentence, State,
     Verdict,
@@ -19,7 +18,6 @@ pub(crate) type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
 pub(crate) const REPO: &str = "acme/station";
 pub(crate) const OTHER: &str = "acme/gateway";
-pub(crate) const README: &str = "# Station\n\nAll report books open by a red ribbon; numbers are refused with a 400.\n";
 
 pub(crate) const READS: &str =
     "The station follows the weather by reading the dial every READ_INTERVAL and writing notes for new hours.";
@@ -27,31 +25,12 @@ pub(crate) const READS_AGAIN: &str =
     "The station follows the weather by reading the dial each READ_INTERVAL, writing notes for new hours.";
 pub(crate) const LISTENS: &str = "The station follows new dials from a radio broadcast and writes each hour's notes.";
 pub(crate) const PAGES: &str = "Every report book opens by a red ribbon over its middle page, never by number.";
-pub(crate) const GATEWAY_BOOK: &str =
-    "# acme/gateway\n\nServes the gateway.\n\n## Style\n\n- **Quiet:** no logs [LT-15].\n";
 
 /// The credential patterns of the fixture build's `approvals.toml`, which a playbook may not hold.
 pub(crate) static APPROVALS: LazyLock<Approvals> = LazyLock::new(|| {
     let build = Build::at(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/build"));
     Config::load(&build).expect("the fixture build loads").approvals
 });
-
-/// A git repository a test writes and commits in.
-pub(crate) struct Repo<'a>(pub(crate) &'a Path);
-
-impl Repo<'_> {
-    /// git's trimmed standard output; a failing git fails the test.
-    pub(crate) fn git(&self, args: &[&str]) -> Outcome<String> {
-        Ok(self.0.git(args)?.trim().to_owned())
-    }
-
-    /// Everything committed; the new commit.
-    pub(crate) fn commit_all(&self, message: &str) -> Outcome<String> {
-        self.git(&["add", "-A"])?;
-        self.git(&["commit", "-q", "-m", message])?;
-        self.git(&["rev-parse", "HEAD"])
-    }
-}
 
 /// A record file as a writer puts it.
 #[derive(Clone, Serialize)]
@@ -165,45 +144,19 @@ pub(crate) struct Opts<'a> {
 
 /// One test's world: a product repository with one commit and an empty knowledge repository.
 pub(crate) struct World {
-    suite: Suite,
+    pub(crate) shelf: Shelf,
     pub(crate) first: String,
 }
 
 impl World {
     pub(crate) fn new() -> Outcome<World> {
-        static STATION: Prepared = Prepared::new("station", |product| {
-            product.init("main");
-            fs::create_dir(product.join("src"))?;
-            fs::write(product.join("src/lib.rs"), LIB)?;
-            fs::write(product.join("README.md"), README)?;
-            Repo(product).commit_all("init")?;
-            Ok(())
-        });
-        let suite = Suite::open()?;
-        let product = suite.root().join("station");
-        STATION.copy(&product)?;
-        let first = Repo(&product).git(&["rev-parse", "HEAD"])?;
-        suite.root().join("knowledge").init("main");
-        Ok(World { suite, first })
-    }
-
-    /// The suite's folder.
-    pub(crate) fn base(&self) -> &Path {
-        self.suite.root()
-    }
-
-    /// The clone of `acme/station`.
-    pub(crate) fn product(&self) -> PathBuf {
-        self.base().join("station")
-    }
-
-    /// The knowledge repository.
-    pub(crate) fn root(&self) -> PathBuf {
-        self.base().join("knowledge")
+        let shelf = Shelf::open()?;
+        let first = shelf.product().run(&["rev-parse", "HEAD"]);
+        Ok(World { shelf, first })
     }
 
     pub(crate) fn put(&self, rel: &str, body: &Body) -> Outcome {
-        let file = self.root().join(format!("{rel}.json"));
+        let file = self.shelf.root().join(format!("{rel}.json"));
         fs::create_dir_all(file.parent().ok_or("a record has a folder")?)?;
         fs::write(file, serde_json::to_string_pretty(body)?)?;
         Ok(())
@@ -214,30 +167,26 @@ impl World {
         struct Project<'a> {
             repos: [&'a str; 2],
         }
-        fs::create_dir_all(self.root().join("projects/acme"))?;
+        fs::create_dir_all(self.shelf.root().join("projects/acme"))?;
         let project = Project { repos: [REPO, OTHER] };
         fs::write(
-            self.root().join("projects/acme/project.json"),
+            self.shelf.root().join("projects/acme/project.json"),
             serde_json::to_string(&project)?,
         )?;
         Ok(())
     }
 
-    pub(crate) fn page(&self, text: &str, repo: &str) -> Outcome {
-        let file = self.root().join("repos").join(repo).join("playbook.md");
-        fs::create_dir_all(file.parent().ok_or("a playbook has a folder")?)?;
-        fs::write(file, text)?;
-        Ok(())
-    }
-
     pub(crate) fn load(&self) -> Outcome<Knowledge> {
-        Ok(Knowledge::load(&self.root(), &Build::compiled().role_settings()?)?)
+        Ok(Knowledge::load(
+            &self.shelf.root(),
+            &Build::compiled().role_settings()?,
+        )?)
     }
 
     pub(crate) fn checkouts(&self, at: Option<&str>) -> Checkouts {
         let checkout = at.map_or_else(
-            || Checkout::on_disk(self.product()),
-            |at| Checkout::at(self.product(), at),
+            || Checkout::on_disk(self.shelf.product()),
+            |at| Checkout::at(self.shelf.product(), at),
         );
         Checkouts::from([(REPO.to_owned(), checkout)])
     }

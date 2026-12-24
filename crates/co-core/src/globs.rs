@@ -1,5 +1,7 @@
 //! The path globs a review rule of routing.toml names files by.
 
+use std::sync::Arc;
+
 use globset::{GlobBuilder, GlobMatcher};
 use serde::Deserialize;
 
@@ -19,7 +21,8 @@ fn matcher(glob: &str) -> Result<GlobMatcher, globset::Error> {
 pub struct Globs {
     /// The globs as written.
     pub globs: Vec<String>,
-    held: Vec<GlobMatcher>,
+    /// Shared by its copies: each copy of a matcher would keep a search's memory of its own.
+    held: Arc<[GlobMatcher]>,
 }
 
 impl Globs {

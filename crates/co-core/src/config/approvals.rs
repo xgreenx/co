@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::str::FromStr;
+use std::sync::Arc;
 
 use regex::{Captures, Regex};
 use serde::{Deserialize, Serialize};
@@ -112,7 +113,7 @@ struct Refused {
 
 impl Refused {
     /// Its patterns, `table` named in an error; an empty list would let every credential pass.
-    fn patterns(&self, table: &str) -> Result<Vec<Regex>, ConfigError> {
+    fn patterns(&self, table: &str) -> Result<Arc<[Regex]>, ConfigError> {
         if self.refuse.is_empty() {
             return Err(ConfigError::Empty {
                 place: format!("[{table}] refuse"),
@@ -152,9 +153,10 @@ pub struct Approvals {
     pub(crate) gates: BTreeMap<GateName, Gate>,
     /// How each repository merges.
     pub merge: MergeTable,
-    secrets: Vec<Regex>,
+    /// Shared by its copies: each copy of a pattern would keep a search's memory of its own.
+    secrets: Arc<[Regex]>,
     /// The kinds of credential refused in a note alone.
-    note_secrets: Vec<Regex>,
+    note_secrets: Arc<[Regex]>,
     /// The checkout that alone writes the company's task store, none when the file names none. Its `~/` is the user's
     /// home as the user database has it, which no variable moves.
     pub writer: Option<PathBuf>,

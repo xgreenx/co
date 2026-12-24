@@ -521,7 +521,7 @@ impl Look<'_> {
         let all = Ran::all(filled);
         let around = (self.hands_on, self.takers.clone());
         self.hands_on = all.iter().any(opens_named);
-        let through = |ran: &Ran| Search::of(ran, false, false).is_some();
+        let through = |ran: &Ran| Search::of(ran, Beside::default()).is_some();
         let mut takers = all
             .iter()
             .flat_map(started_on_names)
@@ -713,7 +713,11 @@ impl Look<'_> {
 
     /// The closed path below a folder whose files `ran` searches or takes along.
     fn above(&self, ran: &Ran) -> Option<Named> {
-        let mut search = Search::of(ran, self.piped, self.goes_on(ran))?;
+        let beside = Beside {
+            piped: self.piped,
+            goes_on: self.goes_on(ran),
+        };
+        let mut search = Search::of(ran, beside)?;
         let run_in = self.folder.to_string_lossy();
         let folders = mem::take(&mut search.folders);
         folders.into_iter().flat_map(braced).find_map(|spelled| {
@@ -1053,10 +1057,19 @@ impl LeftOut {
     }
 }
 
+/// The commands beside one in its pipe.
+#[derive(Clone, Copy, Default)]
+struct Beside {
+    /// Whether a command before it writes to it.
+    piped: bool,
+    /// Whether another takes what it writes for the names of files.
+    goes_on: bool,
+}
+
 impl<'r> Search<'r> {
-    /// What `ran` searches or takes along; none where it goes through no folder. `piped` says whether a command before
-    /// it writes to it, `goes_on` whether another takes what it writes for the names of files.
-    fn of(ran: &'r Ran, piped: bool, goes_on: bool) -> Option<Search<'r>> {
+    /// What `ran` searches or takes along, `beside` what its pipe has; none where it goes through no folder.
+    fn of(ran: &'r Ran, beside: Beside) -> Option<Search<'r>> {
+        let Beside { piped, goes_on } = beside;
         let args = || ran.args.iter().map(String::as_str);
         let has = |options: &[&str]| args().any(|arg| options.contains(&arg));
         // Whether one of `letters` stands among short options written together.

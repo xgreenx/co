@@ -10,6 +10,7 @@ use co_core::{
     Callers, Command, CommandRunner, Done, LauncherRecord, LauncherRoots, Pid, Proc, ProcessStart, RunError,
     SessionRecords,
 };
+use co_fixtures::logs::Warnings;
 use tempfile::TempDir;
 
 /// When the launcher started, in seconds since the epoch, as the kernel gives it.
@@ -159,9 +160,27 @@ fn a_process_under_no_recorded_launcher_names_no_member() {
         .expect("the record is removed");
     assert_eq!(callers.session(&chain()), None);
     assert_eq!(
-        LauncherRecord::read(&dir.path().join("co-harness").join("ruby-1")),
+        LauncherRecord::read(&dir.path().join("co-harness").join("ruby-1")).expect("no record"),
         LauncherRecord::default()
     );
+}
+
+/// A record cut short is an error for whoever acts on it, and one warning for whoever only looks; a file beside the
+/// launchers' folders is no launcher and no warning. Break: take a record that does not parse for one that names no
+/// process.
+#[test]
+fn a_record_that_does_not_parse_is_an_error_and_a_file_among_the_folders_holds_none() {
+    let folder = TempDir::new().expect("a folder");
+    fs::write(folder.path().join(LauncherRecord::FILE), r#"{"pid": 4242, "sta"#).expect("a record cut short");
+    LauncherRecord::read(folder.path()).expect_err("no whole record");
+    let (record, log) = Warnings::during(|| LauncherRecord::look(folder.path()));
+    assert_eq!(record, LauncherRecord::default());
+    assert!(log.contains("the record does not read"), "{log}");
+
+    let file = folder.path().join("settings.pf");
+    fs::write(&file, "").expect("a file");
+    let (record, log) = Warnings::during(|| LauncherRecord::look(&file));
+    assert_eq!((record, log), (LauncherRecord::default(), String::new()));
 }
 
 /// A record an earlier launcher wrote, its CLI's usage answer kept as text under `usage`, reads with no limits yet.
@@ -174,7 +193,7 @@ fn a_record_holding_an_earlier_launchers_usage_text_reads_with_no_limits() {
     )
     .expect("a record");
 
-    let record = LauncherRecord::read(folder.path());
+    let record = LauncherRecord::read(folder.path()).expect("the record");
 
     let launcher = ProcessStart {
         pid: Pid(LAUNCHER),
@@ -215,5 +234,5 @@ fn a_record_keeps_the_keys_an_earlier_build_reads() {
             launcher_started: launcher.started,
         }
     );
-    assert_eq!(LauncherRecord::read(folder.path()), record);
+    assert_eq!(LauncherRecord::read(folder.path()).expect("the record"), record);
 }

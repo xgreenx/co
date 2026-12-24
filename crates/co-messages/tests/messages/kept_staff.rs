@@ -15,6 +15,7 @@ use co_core::{
     Assigned, Blocker, Body, Build, CompanySession, Created, Event, Learned, LearnedOwed, Resolved, StepTaken,
     Unassigned,
 };
+use co_fixtures::staff::{fired, hired};
 use co_messages::envelope::Asking;
 use co_messages::members::{KeptBlockers, KeptStaff, Staff};
 use co_messages::msg::awaited::Blockers as _;
@@ -145,16 +146,13 @@ impl Logs {
     /// The same, read from the whole store.
     fn whole(&self) -> (Vec<Task>, BTreeSet<String>) {
         let index = Index::of(&self.store).unwrap_or_else(|e| panic!("{e}"));
-        let roster = Roster::of(&self.store).unwrap_or_else(|e| panic!("{e}"));
+        let roster = Roster::of(&*self.store).unwrap_or_else(|e| panic!("{e}"));
         (index.tasks().cloned().collect(), roster.fired)
     }
 
     /// `name` fired from the standing staff.
     fn fire(&self, name: &str) {
-        self.append(
-            "staff",
-            &format!(r#"{{"v": 1, "kind": "fired", "at": "{AT}", "name": "{name}"}}"#),
-        );
+        self.append("staff", &fired(AT, name));
     }
 
     /// `member` made a manager of `task`, as the owner's line by hand makes one.
@@ -217,12 +215,7 @@ impl Logs {
 
     /// `session` hired onto the standing staff as `name`.
     fn hire(&self, session: &str, name: &str) {
-        self.append(
-            "staff",
-            &format!(
-                r#"{{"v": 1, "kind": "hired", "at": "{AT}", "session": "{session}", "name": "{name}", "role": "developer"}}"#
-            ),
-        );
+        self.append("staff", &hired(AT, session, name, "developer"));
     }
 }
 

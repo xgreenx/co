@@ -4,11 +4,11 @@
 use std::io;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Build, Clock, CommandRunner, Home, Refusal};
+use co_core::{At, Build, Clock, CommandRunner, Home, Refusal, Whole as _};
 use co_disk::{Disk, DiskRules, Kind, KindName, Look, Ran, Run, RunLog, Stay, Thing, Users, UsersError};
 use co_docker::{GaveBack, Machine, OwnersMachine};
 use co_messages::button::Mark;
@@ -324,7 +324,7 @@ impl Serves for DiskLooks {
 impl Kept {
     /// The looks, those of a thread that panicked too: each field is set whole.
     fn looks(&self) -> MutexGuard<'_, Looks> {
-        self.looks.lock().unwrap_or_else(PoisonError::into_inner)
+        self.looks.lock().whole()
     }
 
     /// Deletes `chosen` for the press of `pressed`, then takes a look at what is left.
@@ -366,7 +366,7 @@ impl DiskLooker {
     /// Whether the owner stopped all work since the press of `pressed`, his later word than any stop before it; so too
     /// where nobody can tell.
     fn stopped(&self, pressed: At) -> bool {
-        Roster::of(&self.store)
+        Roster::of(&*self.store)
             .inspect_err(|error| tracing::warn!(%error, "co disk: the staff log did not read, so nothing goes"))
             .map_or(true, |roster| roster.hold.is_some_and(|hold| hold.at >= pressed))
     }

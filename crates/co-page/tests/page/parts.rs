@@ -1,17 +1,18 @@
 //! `page.tasks`: a task's pull requests, decisions and blockers, and what it says when a file cannot be read.
 
-use co_fixtures::tasks::commit_id;
 use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt as _;
 
 use co_core::daemon::Serves as _;
 use co_core::{Blocker, Body, Build, Config, Decision, PrState, TaskId, Verdict};
-use co_ledger::decisions::{Draft, Ends, LOG, Ledger, Level, Reach};
+use co_fixtures::tasks::{assigned, commit_id, linked};
+use co_ledger::decisions::{Draft, Ends, Ledger, Level, Line, Reach};
 use co_page::tasks::{Next, OpenTask, Standing};
+use co_store::log::LogRow as _;
 use co_store::raised::{Raised, RaisedId, Stands};
 use co_store::store::CURRENT;
 
-use crate::day::{OPEN, Page, assigned, at, blocker, created, linked, resolved, settled, verdict};
+use crate::day::{OPEN, Page, at, blocker, created, resolved, settled, verdict};
 use crate::tasks::texts;
 
 /// The commit each verdict is on.
@@ -42,7 +43,7 @@ impl Page {
 
     /// A decision recorded in `task`, whose reach nobody has said where `reach` is none.
     fn record(&self, task: Option<&str>, said: &str, settles: &str, reach: Option<Reach>) {
-        let folder = self.home.path().join("tasks").join(LOG.folder);
+        let folder = self.home.path().join("tasks").join(Line::FOLDER);
         fs::create_dir_all(&folder).expect("a folder");
         let log = folder.join(CURRENT);
         let text = fs::read_to_string(&log).unwrap_or_default();
@@ -61,7 +62,7 @@ impl Page {
         let checked = draft.checked(&approvals, &*self.store()).expect("a decision");
         let ledger: Ledger = text.parse().expect("the log");
         let (_, line) = ledger.add(checked, at(0)).expect("a line");
-        fs::write(log, format!("{text}{}\n", line.trim_end())).expect("the log");
+        fs::write(log, format!("{text}{}\n", line.line().expect("a line"))).expect("the log");
     }
 
     fn whole(&self) -> Standing {
@@ -328,7 +329,7 @@ fn tasks_come_without_decisions_when_the_projects_cannot_be_read() {
 #[test]
 fn tasks_come_without_decisions_when_their_log_cannot_be_read() {
     let page = Page::open();
-    let folder = page.home.path().join("tasks").join(LOG.folder);
+    let folder = page.home.path().join("tasks").join(Line::FOLDER);
     fs::create_dir_all(&folder).expect("a folder");
     fs::write(folder.join(CURRENT), "{\"v\": 1, \"kind\": \"\n{}\n").expect("a log");
 

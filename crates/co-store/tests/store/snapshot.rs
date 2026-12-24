@@ -118,7 +118,7 @@ fn a_link_or_a_folder_without_a_log_on_the_branch_is_no_task() -> Outcome {
     git(&branch.root, &["commit", "-q", "-m", "a link"]);
     let snapshot = branch.store.snapshot()?;
     assert_eq!(snapshot.folders()?.into_iter().collect::<Vec<_>>(), [first]);
-    assert!(!snapshot.listed("T-0099/events.jsonl"));
+    assert!(!snapshot.listed("T-0099/events.jsonl")?);
     Ok(())
 }
 

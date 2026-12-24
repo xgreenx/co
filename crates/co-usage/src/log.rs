@@ -1,5 +1,6 @@
 //! One log the tally reads: its kind by where it lies, how far it is read, and what its reads added.
 
+use std::borrow::Cow;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -13,7 +14,7 @@ use crate::mail::MessageNumber;
 use crate::refs::Words;
 use crate::spend::Spend;
 use crate::transcript::{AgentMeta, AgentRead, SessionGrowth, SessionRead};
-use crate::turn::Turn;
+use crate::turn::ClosedTurn;
 use crate::wire::WireRead;
 
 /// How far a log is read, and what its reader keeps for the lines after: a session's last turn and its sends awaiting
@@ -59,7 +60,7 @@ pub enum Cursor {
 #[serde(rename_all = "snake_case")]
 pub enum Entry {
     /// A closed turn.
-    Turn(Turn),
+    Turn(ClosedTurn),
     /// Messages a session's own `co msg send` reported sending.
     Sent(Vec<MessageNumber>),
     /// Messages a session read: those its `co msg read` marked and those carried to it whole.
@@ -236,7 +237,7 @@ pub struct Log {
     /// How far it is read.
     pub cursor: Cursor,
     /// Its closed turns.
-    pub turns: Vec<Turn>,
+    pub turns: Vec<ClosedTurn>,
     /// The messages its own sends reported.
     pub sent: Vec<MessageNumber>,
     /// The messages it read, by its own mark or carried to it.
@@ -287,15 +288,25 @@ impl Log {
         self.read.shrink_to_fit();
         self.spends.shrink_to_fit();
         self.jobs.shrink_to_fit();
+        let open = match &mut self.cursor {
+            Cursor::Session { read, .. } => read.open.as_mut(),
+            Cursor::Wire { read, .. } => read.open.as_mut(),
+            Cursor::Agent { read, .. } => Some(&mut read.turn),
+            Cursor::Spends { .. } | Cursor::Jobs { .. } => None,
+        };
+        if let Some(turn) = open {
+            turn.trim();
+        }
     }
 
-    /// Its turns: the closed, then the open one.
-    pub fn every_turn(&self) -> impl Iterator<Item = &Turn> {
+    /// Its turns: the closed, then the open one as if it closed now.
+    pub fn every_turn(&self) -> impl Iterator<Item = Cow<'_, ClosedTurn>> {
         let open = match &self.cursor {
             Cursor::Session { read, .. } => read.open.as_ref(),
             Cursor::Wire { read, .. } => read.open.as_ref(),
             Cursor::Agent { .. } | Cursor::Spends { .. } | Cursor::Jobs { .. } => None,
         };
-        self.turns.iter().chain(open)
+        let open = open.map(|turn| Cow::Owned(ClosedTurn::from(turn)));
+        self.turns.iter().map(Cow::Borrowed).chain(open)
     }
 }

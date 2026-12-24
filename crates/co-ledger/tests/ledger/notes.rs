@@ -2,12 +2,15 @@
 
 use std::error::Error;
 
-use co_core::{Approvals, At, Build, Config, HookRoom, NoteId, Refusal};
+use co_core::{Approvals, At, HookRoom, NoteId, Refusal};
 use co_ledger::notes::{
-    AnyOf, End, Ending, Event, Form, How, Known, Move, Moving, Needed, NoForm, Notes, On, Place, Program, Shown,
+    AnyOf, End, Ending, Event, Form, How, Known, Line, Move, Moving, Needed, NoForm, Notes, On, Place, Program, Shown,
     Source, Standing, State, Text, TextError, Topic, Touch, Without,
 };
 use co_ledger::{LogError, Signature};
+use co_store::log::LogRow as _;
+
+use crate::decisions::approvals;
 
 /// The move of a note its reader takes as written.
 const LIVE: Move = Move::Live {
@@ -17,13 +20,6 @@ const LIVE: Move = Move::Live {
 };
 
 type Outcome = Result<(), Box<dyn Error>>;
-
-/// This checkout's approvals, whose credential patterns a note is checked for.
-fn approvals() -> Approvals {
-    Config::load(&Build::compiled())
-        .expect("this checkout's build files load")
-        .approvals
-}
 
 fn now() -> At {
     "2026-12-22T14:00:00+00:00".parse().expect("a time")
@@ -119,8 +115,8 @@ impl Log {
     }
 
     /// The note a change returns, its line appended; the log read again holds the same.
-    fn kept(&mut self, (standing, line): (Standing, String)) -> NoteId {
-        self.text.push_str(&format!("{line}\n"));
+    fn kept(&mut self, (standing, line): (Standing, Line)) -> NoteId {
+        self.text.push_str(&format!("{}\n", line.line().expect("a line")));
         let id = standing.note.id;
         assert_eq!(self.notes().note(id).ok(), Some(&standing));
         id
@@ -189,7 +185,7 @@ fn a_live_note_is_needed_for_its_reader_s_topic_before_its_own() -> Outcome {
         found: None,
         text: None,
     };
-    log.move_to(id, to.clone())?;
+    log.move_to(id, to)?;
     assert_eq!(
         (needed(&log, id), log.shown()),
         (Needed::Topic(topic.clone()), vec![id])

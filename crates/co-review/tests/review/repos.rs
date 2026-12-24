@@ -7,7 +7,7 @@ use co_store::task::{Step, Tasks};
 use crate::fixture::{Desk, Outcome, Refused, SECOND_REPO};
 
 /// `names` as the command takes them.
-fn repos(names: &[&str]) -> Vec<String> {
+pub(crate) fn repos(names: &[&str]) -> Vec<String> {
     names.iter().map(|name| (*name).to_owned()).collect()
 }
 

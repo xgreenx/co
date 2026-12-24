@@ -21,7 +21,7 @@ use thiserror::Error;
 
 use super::catalog::Catalog;
 use super::compose::AGENTS;
-use super::personality::{Checkout, EXPORT, PROMPTS, PersonalityError, STAMP, Tree, blob_id, git, objects};
+use super::personality::{Checkout, EXPORT, Git, PROMPTS, PersonalityError, STAMP, Tree, blob_id};
 
 /// `roles.toml` and `docs/org.md` as a commit names them.
 const ROLES: &str = "build/roles.toml";
@@ -137,9 +137,17 @@ impl TaskPin {
         self.commit.short_sha()
     }
 
+    /// git in the pin's repository.
+    fn git(&self) -> Git<'_> {
+        Git {
+            cwd: Some(&self.root),
+            ..Git::default()
+        }
+    }
+
     /// The text of `path` at the pin.
     fn show(&self, path: &str) -> Result<String, PersonalityError> {
-        let out = git(&["show", &format!("{}:{path}", self.commit)], Some(&self.root), None)?;
+        let out = self.git().run(&["show", &format!("{}:{path}", self.commit)], None)?;
         Ok(String::from_utf8_lossy(&out).into_owned())
     }
 
@@ -188,7 +196,11 @@ impl TaskPin {
             .iter()
             .flat_map(|pin| [format!("{}:{AGENTS}", pin.commit), format!("{}:{ROLES}", pin.commit)])
             .collect();
-        let mut objects = objects(&[], Some(root), &names)?.into_iter();
+        let git = Git {
+            cwd: Some(root),
+            ..Git::default()
+        };
+        let mut objects = git.objects(&names)?.into_iter();
         Ok(pins
             .iter()
             .map(|pin| {
@@ -213,9 +225,9 @@ impl TaskPin {
 
     /// Each role prompt committed at the pin, by file name, read in two git processes.
     pub fn roles(&self) -> Result<BTreeMap<String, String>, PersonalityError> {
-        let tree = objects(&[], Some(&self.root), &[format!("{}:{AGENTS}", self.commit)])?;
+        let tree = self.git().objects(&[format!("{}:{AGENTS}", self.commit)])?;
         let ids = self.prompt_ids(tree.into_iter().next().flatten())?;
-        let blobs = objects(&[], Some(&self.root), &ids.values().cloned().collect::<Vec<_>>())?;
+        let blobs = self.git().objects(&ids.values().cloned().collect::<Vec<_>>())?;
         ids.into_iter()
             .zip(blobs)
             .map(|((name, _), blob)| {
@@ -235,7 +247,7 @@ impl TaskPin {
 
     /// The last change of each role prompt on the pin's first-parent history, by file name, read in one git process.
     pub fn changes(&self) -> Result<BTreeMap<String, Change>, PersonalityError> {
-        let out = git(
+        let out = self.git().run(
             &[
                 "log",
                 "--first-parent",
@@ -246,7 +258,6 @@ impl TaskPin {
                 "--",
                 AGENTS,
             ],
-            Some(&self.root),
             None,
         )?;
         let unread = |entry: &str| PersonalityError::Git {
@@ -273,7 +284,7 @@ impl TaskPin {
 
     /// Refuses a brief for a role the pin has no prompt for, before anyone is started.
     pub fn require(&self, keys: &[&str]) -> Result<(), PersonalityError> {
-        let tree = objects(&[], Some(&self.root), &[format!("{}:{AGENTS}", self.commit)])?;
+        let tree = self.git().objects(&[format!("{}:{AGENTS}", self.commit)])?;
         let roles = self.prompt_ids(tree.into_iter().next().flatten())?;
         let missing: Vec<String> = keys
             .iter()
@@ -304,6 +315,17 @@ impl TaskPin {
     /// Whether the prompts folder is a folder: written, stamped or not.
     pub fn written(&self) -> bool {
         fs::symlink_metadata(&self.prompts).is_ok_and(|meta| meta.is_dir())
+    }
+
+    /// That the prompts folder, once written, holds no prompt for the role `key`; none where it does.
+    pub fn lacks(&self, key: &str) -> Option<String> {
+        let card = format!("{key}.md");
+        (self.written() && !self.prompts.join(&card).is_file()).then(|| {
+            format!(
+                "task pin {} has no {AGENTS}/{card}, so this role cannot load there; ask who named the pin for a newer one",
+                self.short()
+            )
+        })
     }
 
     /// Stamps a folder an older co wrote whole with the personality commit the pin names.

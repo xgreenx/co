@@ -116,7 +116,11 @@ impl Lines {
     /// the one of each call, which waits for a later call when it does not fit the room left. A table that does
     /// not read adds nothing, logged.
     pub fn added(&self, build: &Build, conversation: &Conversation, calls: &[&ToolCall], mac: &Mac<'_>) -> Vec<String> {
-        let mut added: Vec<String> = self.owed(conversation).into_iter().collect();
+        let owed = self.owed(conversation).unwrap_or_else(|error| {
+            tracing::warn!(%error, "co hook: the line the last reply owes was not taken");
+            None
+        });
+        let mut added: Vec<String> = owed.into_iter().collect();
         if calls.is_empty() {
             return added;
         }
@@ -165,9 +169,13 @@ impl Lines {
         self.take(conversation, table.said_of(text), &mut room)
     }
 
-    /// The rules of `build` for the role of `conversation`'s member; none, logged, when the table does not read.
+    /// The rules of `build` for the role of `conversation`'s member, those for any role where it does not read; none when
+    /// the table does not. Either is logged.
     fn table(&self, build: &Build, conversation: &Conversation) -> Option<Table> {
-        let role = self.role(conversation);
+        let role = self.role(conversation).unwrap_or_else(|error| {
+            tracing::warn!(%error, "co hook: the member's role did not read");
+            None
+        });
         Table::of(build)
             .inspect_err(|error| tracing::warn!(%error, "co hook: the trigger rules did not read"))
             .ok()
@@ -289,14 +297,15 @@ impl Lines {
     }
 
     /// The role of `conversation`'s member; none for a session off the staff.
-    fn role(&self, conversation: &Conversation) -> Option<String> {
-        fs::read_to_string(self.folder(conversation).join(ROLE)).ok()
+    fn role(&self, conversation: &Conversation) -> Result<Option<String>, LinesError> {
+        let path = self.folder(conversation).join(ROLE);
+        fs::read_to_string(&path).if_there().map_err(LinesError::at(&path))
     }
 
     /// Keeps the line `reply`, the last words of a turn, owes `conversation`, a manager's, whose replies the owner
     /// reads.
     pub fn replied(&self, table: &Table, conversation: &Conversation, reply: &str) -> Result<(), LinesError> {
-        if self.role(conversation).as_deref() != Some(MANAGER) {
+        if self.role(conversation)?.as_deref() != Some(MANAGER) {
             return Ok(());
         }
         match table.owed_on(reply) {
@@ -306,11 +315,13 @@ impl Lines {
     }
 
     /// The line the last reply owes `conversation`, taken once.
-    pub fn owed(&self, conversation: &Conversation) -> Option<String> {
+    pub fn owed(&self, conversation: &Conversation) -> Result<Option<String>, LinesError> {
         let owed = self.folder(conversation).join(OWED);
-        let line = fs::read_to_string(&owed).ok()?;
-        fs::remove_file(&owed).ok()?;
-        Some(line)
+        let line = fs::read_to_string(&owed).if_there().map_err(LinesError::at(&owed))?;
+        if line.is_some() {
+            fs::remove_file(&owed).map_err(LinesError::at(&owed))?;
+        }
+        Ok(line)
     }
 
     /// Marks that `conversation` was told `what`: false when it was told before.

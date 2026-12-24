@@ -24,8 +24,8 @@ pub use decisions::Decided;
 pub use prs::{Next, OpenPr};
 
 use crate::decisions::Places;
-use crate::plans::{RowState, ids, on_hold, unfinished};
-use crate::reader::{Reader, repos};
+use crate::plans::{RowState, Unfinished as _, Waits as _, ids};
+use crate::reader::{Links as _, Reader};
 
 /// What the goal's item in an `intake.md` starts with; the item runs over the lines after it to the next item or heading.
 const GOAL: &str = "- **Goal**:";
@@ -224,7 +224,7 @@ struct Head {
 
 impl Head {
     fn of(task: &Task, questions: &TaskQuestions, reader: &Reader) -> Option<Head> {
-        let repos = repos(task);
+        let repos = task.repos();
         Some(Head {
             id: task.id.parse().ok()?,
             title: task.title.clone(),
@@ -265,7 +265,7 @@ impl Reader {
         let mut open = Vec::new();
         let mut filled = Filled { done: 0, all: 0 };
         let rows = plan.rows();
-        let waiting = unfinished(plan);
+        let waiting = plan.unfinished();
         for (row, id) in rows.iter().zip(ids(&rows)) {
             let names = self.screen.names([head.id.as_str(), &row.line], &head.repos);
             if names {
@@ -290,7 +290,7 @@ impl Reader {
             says: label.and_then(|label| self.line(&label.says?, repos)),
             owners: self.owners(row),
             free_for: row.free_for().and_then(|role| self.line(role, repos)),
-            on_hold: on_hold(row).and_then(|state| self.line(&unmarked(state), repos)),
+            on_hold: row.waits_as().and_then(|state| self.line(&unmarked(state), repos)),
         }
     }
 }

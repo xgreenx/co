@@ -300,7 +300,7 @@ async function choose(name) {
   shape.close()
   try {
     if (name === 'space' && !next) throw new Error('the space did not load')
-    shape = next ? next.space(byId('shape'), open, { bar: byId('rest'), over: head, beside: [needs] }, stand) : map(byId('shape'), open, [needs])
+    shape = next ? next.space(byId('shape'), open, { bar: byId('rest'), over: head, beside: [needs], put }, stand) : map(byId('shape'), open, [needs])
   } catch {
     return flat()
   }
@@ -312,6 +312,9 @@ async function choose(name) {
   void drawCard()
   if (running) void takeDay(running.signal).catch(() => {})
 }
+
+/** Puts a member on a task, as the form of the task's card does. @type {import('./space/carry.js').Put} */
+const put = (member, task) => says.reach((form) => form.put(task, member))
 
 /** Where 3D fails, the flat map stands in. */
 function flat() {
@@ -660,7 +663,10 @@ function readOpened(opens = false) {
   tell()
   if (view === 'versions') readBeside('versions', 'versions.read')
   if (view === 'notes') readBeside('notes', 'page.notes')
-  if (view === 'merges') readBeside('merges', 'page.merges')
+  if (view === 'merges') {
+    readBeside('merges', 'page.merges')
+    takeTitles()
+  }
   if (view === 'wishes') readBeside('wishes', 'page.wishes')
   if (view === 'disk' && (opens || !parts.disk || told?.disk !== diskAsked)) readBeside('disk', 'disk.look')
   if (view === 'roles' && (opens || !parts.roles || told?.staff !== staffAsked)) readBeside('roles', 'page.roles')
@@ -711,6 +717,17 @@ function readBeside(part, route, fields) {
       // What a mark told of while the answer was on its way may not be in it.
       if (told !== then) readOpened()
     })
+}
+
+/** The last ask for the titles of the requests that merge. @type {AbortController | undefined} */
+let titling
+
+/** Reads those titles in an ask of their own, so that the list never waits for GitHub. A new ask ends the one before. */
+function takeTitles() {
+  if (!running) return
+  titling?.abort()
+  titling = new AbortController()
+  take('titles', 'page.merge_titles', AbortSignal.any([titling.signal, running.signal])).catch(() => {})
 }
 
 /** When the tasks were last read for a change, and whether they changed since. */
@@ -833,6 +850,7 @@ async function live(signal) {
         reads.clear()
         lost.clear()
         asked?.stop.abort()
+        titling?.abort()
         missing?.abort()
         missing = undefined
         asking?.abort()

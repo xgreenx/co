@@ -4,12 +4,13 @@
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use co_core::company::OWNER;
 use co_core::daemon::Route;
-use co_core::{At, Clock, CompanySession, FileStamp, HookRoom, Refusal, TaskId};
-use co_ledger::decisions::{Held, LOG, Ledger, Level, Moment, OwnRows, Since, WORDS_DECIDE};
+use co_core::{At, Clock, CompanySession, FileStamp, HookRoom, Refusal, TaskId, Whole as _};
+use co_ledger::decisions::{Held, Ledger, Level, Line, Moment, OwnRows, Since, WORDS_DECIDE};
+use co_store::log::LogRow as _;
 use co_store::store::{CURRENT, Store};
 use co_store::task::{TaskFile, Tasks};
 use co_store::{Plan, Row};
@@ -132,7 +133,7 @@ impl StoreDecisions {
     /// The decisions as the log holds them now, and where it ends; empty without a log. The file is stamped before it
     /// is read, so a line written meanwhile has the next look read it again.
     fn ledger(&self) -> Result<(Arc<Ledger>, Option<LogEnd>), Refusal> {
-        let file = self.store.root().join(LOG.folder).join(CURRENT);
+        let file = self.store.root().join(Line::FOLDER).join(CURRENT);
         let stamp = match FileStamp::of(&file) {
             Ok(Some(stamp)) => stamp,
             Ok(None) => return Ok((Arc::default(), None)),
@@ -142,7 +143,7 @@ impl StoreDecisions {
             file,
             end: stamp.length,
         });
-        let mut read = self.read.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut read = self.read.lock().whole();
         if let Some(read) = read.as_ref().filter(|read| read.stamp == stamp) {
             return Ok((Arc::clone(&read.ledger), end));
         }
@@ -170,7 +171,7 @@ impl StoreDecisions {
                 .filter_map(|task| Some((task.id.parse().ok()?, task.names.get(member.as_str())?.clone())));
             named.collect()
         })?;
-        let mut kept = self.plans.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut kept = self.plans.lock().whole();
         let (mut own, mut plans) = (OwnRows::default(), Vec::new());
         for (task, name) in named {
             match self.plan(&mut kept, &task) {
@@ -267,7 +268,7 @@ impl Decisions for StoreDecisions {
     /// last look, as at most commands it runs, nothing else is read. A store without a journal is read each time.
     fn tell(&self, member: &CompanySession) -> Result<Option<LogEnd>, Refusal> {
         let journal = self.journal()?;
-        let looked = self.looked.lock().unwrap_or_else(PoisonError::into_inner);
+        let looked = self.looked.lock().whole();
         if let Some(looked) = looked.get(member).filter(|last| Some(last.journal) == journal) {
             return Ok(looked.log.clone());
         }
@@ -290,10 +291,7 @@ impl Decisions for StoreDecisions {
                 journal,
                 log: look.log.clone(),
             };
-            self.looked
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .insert(member.clone(), looked);
+            self.looked.lock().whole().insert(member.clone(), looked);
         }
         Ok(look.log)
     }

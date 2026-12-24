@@ -14,8 +14,8 @@ use std::time::SystemTime;
 use clap::Args;
 use co_core::daemon::{Socket, StoreId, StoreKind};
 use co_core::{
-    Build, Clock, CompanySession, Config, Home, MANAGER, Pid, Refusal, SessionRecord, SessionRecords, Sessions,
-    StaffLimits, System, SystemClock, Wakes,
+    Build, Clock, CompanySession, Config, Home, IfThere as _, MANAGER, Pid, Refusal, SessionRecord, SessionRecords,
+    Sessions, SessionsError, StaffLimits, System, SystemClock, Wakes,
 };
 use co_messages::members::{KeptStaff, Members};
 use co_session::conversation::Reads;
@@ -29,7 +29,6 @@ use co_store::store::{CURRENT, Store};
 use co_sys::FileLock;
 use co_watch::ring::{Cuts, Ports, Processes, RingState, Ringer, Staff, Staffed};
 use co_watch::ringing::Ringing;
-use co_watch::state::StateError;
 use rustix::process::{Pid as RawPid, Signal, kill_process_group};
 use serde::Deserialize;
 
@@ -151,7 +150,7 @@ impl Staff for Company {
             Ok(Members { directory, roster }) => (Some(directory), Some(roster)),
             Err(error) => {
                 tracing::warn!(%error, "co_cli::cmd::msg::ring: the tasks did not read; no member is found");
-                let roster = Roster::of(&self.store)
+                let roster = Roster::of(&*self.store)
                     .inspect_err(|error| tracing::warn!(%error, "co_cli::cmd::msg::ring: the roster did not read"))
                     .ok();
                 (None, roster.map(Arc::new))
@@ -265,15 +264,20 @@ impl Machine {
 
     /// The transcript files of `conversation`, one per project folder it is in.
     fn transcripts(&self, conversation: &SessionId) -> Vec<PathBuf> {
-        let Ok(projects) = fs::read_dir(self.home.claude_projects()) else {
-            return Vec::new();
-        };
+        let folder = self.home.claude_projects();
         let name = conversation.file_name();
-        projects
-            .filter_map(Result::ok)
-            .map(|project| project.path().join(&name))
-            .filter(|path| path.is_file())
-            .collect()
+        let listed = fs::read_dir(&folder).if_there().and_then(|projects| {
+            let projects = projects.into_iter().flatten();
+            projects
+                .map(|project| Ok(project?.path().join(&name)))
+                .collect::<io::Result<Vec<PathBuf>>>()
+        });
+        let mut paths = listed.unwrap_or_else(|error| {
+            tracing::warn!(path = %folder.display(), %error, "co_cli::cmd::msg::ring: the transcripts did not list");
+            Vec::new()
+        });
+        paths.retain(|path| path.is_file());
+        paths
     }
 
     /// The first `cwd` the transcript at `path` records.
@@ -300,9 +304,9 @@ impl Machine {
 
     /// The cuts of `directory`'s staff on the machine `home` runs on: counted over
     /// the standing members and the managers, each judged in its current conversation, with `roster`'s lifts.
-    pub fn staff(home: &Home, directory: &Directory, roster: &Roster) -> Result<cuts::Staff, StateError> {
+    pub fn staff(home: &Home, directory: &Directory, roster: &Roster) -> Result<cuts::Staff, Refusal> {
         let state = RingState::read(&RingState::file(home))?;
-        let records = SessionRecords(home.claude_sessions()).all();
+        let records = SessionRecords(home.claude_sessions()).all()?;
         let mut counted: BTreeSet<String> = directory.staff.clone();
         counted.extend(directory.roles.get(MANAGER).into_iter().flatten().cloned());
         let sessions = counted
@@ -346,7 +350,7 @@ impl Cuts for Unjudged {
 }
 
 impl Processes for Machine {
-    fn records(&self) -> Sessions {
+    fn records(&self) -> Result<Sessions, SessionsError> {
         SessionRecords(self.home.claude_sessions()).all()
     }
 

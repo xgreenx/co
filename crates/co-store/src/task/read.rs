@@ -87,8 +87,8 @@ pub trait Tasks {
     fn folders(&self) -> Result<BTreeSet<String>, StoreError>;
 
     /// Whether the tasks hold a file spelt `path`.
-    fn listed(&self, path: &str) -> bool {
-        matches!(self.read(path), Ok(Some(_)))
+    fn listed(&self, path: &str) -> Result<bool, StoreError> {
+        Ok(self.read(path)?.is_some())
     }
 
     /// The text of `file` in a task's folder, empty when it is missing.

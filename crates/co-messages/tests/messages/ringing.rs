@@ -8,10 +8,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{At, Clock, Refusal, SystemClock};
+use co_core::{At, Clock, SystemClock};
 use co_fixtures::member_name;
-use co_messages::envelope::{Due, DueAsk, DueRoute, DueSet, MessageId, Prompting, Seq};
-use co_messages::members::{Reach, Staff};
+use co_messages::envelope::{Due, DueAsk, DueRoute, DueSet, Prompting, Seq};
+use co_messages::members::Reach;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Record, Sent};
 use co_messages::messages::room::Room;
@@ -20,6 +20,9 @@ use co_store::roster::Directory;
 use jiff::Timestamp;
 use serde_json::value::{RawValue, to_raw_value};
 use tempfile::TempDir;
+
+use crate::messages::numbered as id;
+use crate::resolve::Fixed;
 
 const ME: &str = "local_me";
 const LEAD: &str = "local_lead";
@@ -58,14 +61,6 @@ fn directory() -> Directory {
     }
 }
 
-struct Fixed(Reach);
-
-impl Staff for Fixed {
-    fn reach(&self) -> Result<Reach, Refusal> {
-        Ok(self.0.clone())
-    }
-}
-
 /// The system's clock, which says when an ask first reads it.
 struct Told(Mutex<Option<Sender<()>>>);
 
@@ -80,10 +75,6 @@ impl Clock for Told {
 
 fn at() -> At {
     "2026-12-17T20:00:00+00:00".parse().unwrap_or_else(|e| panic!("{e}"))
-}
-
-fn id(n: u32) -> MessageId {
-    format!("M-{n:04}").parse().unwrap_or_else(|e| panic!("{e}"))
 }
 
 fn sent(n: u32, sender: &str, to: &str) -> Sent {

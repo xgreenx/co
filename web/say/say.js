@@ -16,19 +16,25 @@ export function forms(ask, say) {
   let made
   let opening = false
 
+  /** Hands over the forms once they are there; false where they did not load. @param {(form: ReturnType<typeof fields>) => void} press */
+  async function reach(press) {
+    // The click acts, so the second of two quick ones must not act once more.
+    if (opening) return true
+    opening = true
+    made ??= import('./fields.js').then(({ fields }) => fields(send))
+    const all = await made.catch(() => null)
+    opening = false
+    if (all) press(all)
+    return !!all
+  }
+
   /** @param {string} words @param {(form: ReturnType<typeof fields>) => void} press */
   function button(words, press) {
     const it = el('button', 'button', words)
     it.type = 'button'
     it.addEventListener('keydown', once)
     it.addEventListener('click', async ({ detail }) => {
-      // The click acts, so the second of two quick ones must not act once more.
-      if (detail > 1 || opening) return
-      opening = true
-      made ??= import('./fields.js').then(({ fields }) => fields(send))
-      const all = await made.catch(() => null)
-      opening = false
-      if (all) return press(all)
+      if (detail > 1 || (await reach(press))) return
       // A browser keeps a file that failed as failed until the page is loaded again.
       const again = el('button', 'button', 'The form did not load. Load the page again')
       again.type = 'button'
@@ -55,6 +61,7 @@ export function forms(ask, say) {
     /** Sends a word that has no form. */
     send,
     button,
+    reach,
     turn,
     /** The forms about the whole company. */
     company: [create, stop, stopped, goOn],

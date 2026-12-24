@@ -11,14 +11,14 @@ use super::msg::ANSWER;
 use super::note::NoteCommand;
 use clap::{Args, Subcommand};
 use co_core::company::{BOARD_ACCOUNTS, OWNER};
-use co_core::daemon::{self, Daemon, ask};
+use co_core::daemon::{Daemon, ask};
 use co_core::{
-    At, Build, ClosedTasks, Config, Home, IfThere as _, MANAGER, Refusal, ReminderId, Repo, Ruling, StoreJson,
+    At, Build, ClosedTasks, Config, Home, IfThere as _, MANAGER, Refusal, ReminderId, Repo, Ruling, StoreJson, TaskId,
 };
 use co_github::GitHub;
 use co_ledger::decisions::{Asker, Ledger, Moment, Recall, Unit};
 use co_ledger::needs::{Needs, Reads};
-use co_ledger::reminders::{self, Reminders};
+use co_ledger::reminders::Reminders;
 use co_ledger::{Day, Guide, Projects};
 use co_messages::awaited::{Item, ListRoute};
 use co_messages::envelope::{InboxAsk, InboxRoute, Received};
@@ -305,13 +305,16 @@ impl Office<'_> {
     /// meetings, the company's own texts, then with `mail` the messages, the store's own and then each of `mail` it does
     /// not hold, and each task's review threads. A task whose texts stay with its members gives none to any other caller.
     fn units(&self, staffed: &Staffed, mail: Option<&[Received]>) -> Result<Vec<Unit>, Refusal> {
-        let shown = |id: &String| id.starts_with("T-") && staffed.shows(id, self.session);
-        let tasks: Vec<String> = self.store.folders()?.into_iter().filter(shown).collect();
+        let folders = self.store.folders()?.into_iter();
+        let tasks: Vec<TaskId> = folders
+            .filter_map(|folder| folder.parse().ok())
+            .filter(|id: &TaskId| staffed.shows(id.as_str(), self.session))
+            .collect();
         let mut titles = BTreeMap::new();
         for task in &tasks {
             titles.insert(
                 task.clone(),
-                Unit::title(task, &self.store.text(task, TaskFile::Status)?),
+                Unit::title(task.as_str(), &self.store.text(task.as_str(), TaskFile::Status)?),
             );
         }
         let mut units = match self.decisions_md.is_file() {
@@ -326,7 +329,12 @@ impl Office<'_> {
             .flat_map(|names| tasks.iter().map(move |task| (names, task)))
         {
             for &file in names {
-                units.extend(Unit::of_file(task, &titles[task], file, &self.store.text(task, file)?));
+                units.extend(Unit::of_file(
+                    task,
+                    &titles[task],
+                    file,
+                    &self.store.text(task.as_str(), file)?,
+                ));
             }
         }
         units.extend(Guide::all(self.build)?.iter().flat_map(Unit::of_guide));
@@ -344,7 +352,7 @@ impl Office<'_> {
                     .filter(|unit| !held.contains(&unit.file)),
             );
             for task in &tasks {
-                let folder = self.store.root().join(task).join("threads");
+                let folder = self.store.root().join(task.as_str()).join("threads");
                 let entries = fs::read_dir(&folder)
                     .if_there()
                     .map_err(|e| Refusal::new(format!("{}: {e}", folder.display())))?;
@@ -387,7 +395,7 @@ impl RecallArgs {
         let every = InboxAsk { all: true, after: None };
         let mail = self
             .all
-            .then(|| daemon::ask::<InboxRoute>(daemon, &every, ANSWER))
+            .then(|| ask::<InboxRoute>(daemon, &every, ANSWER))
             .transpose()?;
         let staffed = Staffed::of(office.store, office.build)?;
         let units = office.units(&staffed, mail.as_deref())?;
@@ -458,7 +466,7 @@ impl RemindCommand {
     pub fn run(self, office: &Office<'_>) -> Result<String, Refusal> {
         office.store.write(|write| {
             office.managers(&format!("reminders for {OWNER} belong"))?;
-            let open = write.read_log(reminders::LOG.folder)?.parse::<Reminders>()?;
+            let open = Reminders::of(write)?;
             let (said, line, kind) = match self {
                 RemindCommand::Add(add) => {
                     let (r, line) = open.add(add.due, &add.text, add.link.as_deref(), office.now)?;
@@ -477,7 +485,7 @@ impl RemindCommand {
                     (format!("{} done\n", r.id), line, "reminder done")
                 }
             };
-            write.add_lines(reminders::LOG.folder, &[line], kind)?;
+            write.add_rows(&[line], kind)?;
             Ok(said)
         })
     }

@@ -5,10 +5,10 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Condvar, Mutex, PoisonError};
+use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
-use co_core::{Doer, PrState, PullRequestRef, Repo as RepoName, RunRef, Sha};
+use co_core::{Doer, PrState, PullRequestRef, Repo as RepoName, RunRef, Sha, Whole as _};
 use co_github::github::Result;
 use co_github::{
     Act, ActError, Acting, ActionsRun, Activity, Annotation, Base, Before, ByPr, COMPARE_FILES, Ci, Compare, FileDiff,
@@ -229,13 +229,13 @@ impl Together {
 
     /// Waits until `count` reads arrived; false when [`TOGETHER`] passed first.
     fn arrive(&self) -> bool {
-        let mut arrived = self.arrived.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut arrived = self.arrived.lock().whole();
         *arrived += 1;
         self.all_in.notify_all();
         let (arrived, waited) = self
             .all_in
             .wait_timeout_while(arrived, TOGETHER, |arrived| *arrived < self.count)
-            .unwrap_or_else(PoisonError::into_inner);
+            .whole();
         drop(arrived);
         !waited.timed_out()
     }
@@ -289,6 +289,13 @@ pub trait Repo {
         self.git(args).unwrap_or_else(|e| panic!("{e}")).trim().to_owned()
     }
 
+    /// Commits every file here with `message`; the new commit.
+    fn commit_all(&self, message: &str) -> String {
+        self.run(&["add", "-A"]);
+        self.run(&["commit", "-q", "-m", message]);
+        self.run(&["rev-parse", "HEAD"])
+    }
+
     /// Makes this folder, files it holds included, a repository on `branch` with no commit, as `git init` does; its
     /// `.git` is a copy of one prepared repository's.
     fn init(&self, branch: &str);
@@ -340,6 +347,22 @@ impl Repo for Path {
 }
 
 impl FakeGitHub {
+    /// It, whose first read of the PRs' states answers as every later one.
+    pub fn answering_at_start(self) -> FakeGitHub {
+        FakeGitHub {
+            settled_first: Mutex::default(),
+            ..self
+        }
+    }
+
+    /// It, whose first read of the PRs' states fails.
+    pub fn silent_at_start(self) -> FakeGitHub {
+        FakeGitHub {
+            failing_once: Mutex::new([Batch::Settlements].into()),
+            ..self.answering_at_start()
+        }
+    }
+
     /// A fake that holds nothing yet.
     pub fn new() -> Self {
         Self::default()
@@ -372,17 +395,12 @@ impl FakeGitHub {
 
     /// The number of reads recorded.
     pub fn reads(&self) -> usize {
-        self.asked.lock().unwrap_or_else(|p| p.into_inner()).len()
+        self.asked.lock().whole().len()
     }
 
     /// How often `asked` was read.
     pub fn count(&self, asked: &Asked) -> usize {
-        self.asked
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .iter()
-            .filter(|a| *a == asked)
-            .count()
+        self.asked.lock().whole().iter().filter(|a| *a == asked).count()
     }
 
     /// Holds `read` until each [`Together`] naming it has its count in flight; an error when one waited in vain.
@@ -400,7 +418,7 @@ impl FakeGitHub {
 
     /// Records a read; the local repository, when there is one, once `fail_after` reads answered fails it.
     fn read(&self, asked: Asked) -> Result<Option<&Path>> {
-        let mut log = self.asked.lock().unwrap_or_else(|p| p.into_inner());
+        let mut log = self.asked.lock().whole();
         log.push(asked);
         if self.fail_after.is_some_and(|n| log.len() > n) {
             return Err(GitHubError::Failed {
@@ -504,13 +522,13 @@ impl FakeGitHub {
 
     /// Comments `note` on the conversation of the PR at `url`.
     pub fn say(&self, url: &str, note: Note) {
-        let mut conversations = self.conversations.lock().unwrap_or_else(|p| p.into_inner());
+        let mut conversations = self.conversations.lock().whole();
         conversations.entry(url.to_owned()).or_default().push(note);
     }
 
     /// The PRs `batch` last asked about, lowercase; empty if it never ran.
     pub fn batched(&self, batch: Batch) -> Vec<String> {
-        let batched = self.batched.lock().unwrap_or_else(|p| p.into_inner());
+        let batched = self.batched.lock().whole();
         batched.get(&batch).cloned().unwrap_or_default()
     }
 
@@ -520,7 +538,7 @@ impl FakeGitHub {
         let found = known.filter(|(pr, _)| prs.contains(pr));
         let found = found.map(|(pr, value)| (pr, value.clone())).collect();
         let asked = prs.iter().map(ToString::to_string).collect();
-        let mut batched = self.batched.lock().unwrap_or_else(|p| p.into_inner());
+        let mut batched = self.batched.lock().whole();
         batched.insert(batch, asked);
         drop(batched);
         self.fails(batch)?;
@@ -529,11 +547,7 @@ impl FakeGitHub {
 
     /// Fails where `batch` is to fail, always or this once.
     fn fails(&self, batch: Batch) -> Result<()> {
-        let once = self
-            .failing_once
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .remove(&batch);
+        let once = self.failing_once.lock().whole().remove(&batch);
         if once || self.failing.contains(&batch) {
             return Err(GitHubError::Failed {
                 command: format!("gh api graphql ({batch:?})"),
@@ -585,7 +599,7 @@ impl Acting for FakeGitHub {
         if let Act::Merge { pr, head, how, .. } = act {
             self.merged
                 .lock()
-                .unwrap_or_else(PoisonError::into_inner)
+                .whole()
                 .push((pr.to_string(), head.to_string(), *how));
         }
         self.seen(act, before, None)
@@ -627,12 +641,12 @@ impl GitHub for FakeGitHub {
     }
 
     fn checks(&self, prs: &[PullRequestRef]) -> Result<ByPr<Ci>> {
-        let first = self.ci_first.lock().unwrap_or_else(PoisonError::into_inner).take();
+        let first = self.ci_first.lock().whole().take();
         self.by_pr(Batch::Checks, first.as_ref().unwrap_or(&self.ci), prs)
     }
 
     fn merge_states(&self, prs: &[PullRequestRef]) -> Result<ByPr<MergeState>> {
-        let mut firsts = self.merge_states_first.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut firsts = self.merge_states_first.lock().whole();
         let first = firsts.pop_front();
         drop(firsts);
         self.by_pr(Batch::MergeStates, first.as_ref().unwrap_or(&self.merge_state), prs)
@@ -682,15 +696,11 @@ impl GitHub for FakeGitHub {
     }
 
     fn settlements(&self, prs: &[PullRequestRef]) -> Result<ByPr<Settlement>> {
-        let meanwhile = self
-            .while_settling
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
+        let meanwhile = self.while_settling.lock().whole().take();
         if let Some(meanwhile) = meanwhile {
             meanwhile();
         }
-        let first = self.settled_first.lock().unwrap_or_else(PoisonError::into_inner).take();
+        let first = self.settled_first.lock().whole().take();
         self.by_pr(Batch::Settlements, first.as_ref().unwrap_or(&self.settled), prs)
     }
 
@@ -844,7 +854,7 @@ impl GitHub for FakeGitHub {
 
     fn conversation(&self, pr: &PullRequestRef) -> Result<Vec<Note>> {
         self.conversation_reads.fetch_add(1, Ordering::Relaxed);
-        let conversations = self.conversations.lock().unwrap_or_else(|p| p.into_inner());
+        let conversations = self.conversations.lock().whole();
         Ok(conversations.get(&pr.to_string()).cloned().unwrap_or_default())
     }
 
@@ -870,7 +880,7 @@ impl GitHub for FakeGitHub {
     }
 
     fn run_stand(&self, run: &RunRef) -> Result<RunStand> {
-        let first = self.run_first.lock().unwrap_or_else(PoisonError::into_inner).take();
+        let first = self.run_first.lock().whole().take();
         first
             .or_else(|| self.run_stands.get(&run.to_string()).cloned())
             .ok_or_else(|| Self::none(format!("no {run}")))
@@ -896,12 +906,12 @@ impl GitHub for FakeGitHub {
 
     fn runs(&self, repo: &RepoName, workflow: &str, event: &str, branch: Option<&str>) -> Result<Vec<WorkflowRun>> {
         let asked = [repo.to_string().as_str(), workflow, event, branch.unwrap_or_default()].map(str::to_owned);
-        let runs = self.workflow_runs.lock().unwrap_or_else(|p| p.into_inner());
+        let runs = self.workflow_runs.lock().whole();
         Ok(runs.get(&asked).cloned().unwrap_or_default())
     }
 
     fn workflow_run(&self, run: &RunRef, workflow: &str) -> Result<WorkflowRun> {
-        let kept = self.followed_runs.lock().unwrap_or_else(PoisonError::into_inner);
+        let kept = self.followed_runs.lock().whole();
         let found = kept.get(&run.to_string()).filter(|kept| kept.workflow == workflow);
         found.cloned().ok_or_else(|| Self::none(format!("no {run}")))
     }
@@ -936,7 +946,7 @@ impl GitHub for FakeGitHub {
     }
 
     fn issues(&self, repo: &RepoName, label: &str, creator: &str) -> Result<Vec<Issue>> {
-        let first = self.issues_first.lock().unwrap_or_else(PoisonError::into_inner).take();
+        let first = self.issues_first.lock().whole().take();
         let key = (repo.to_string(), label.to_owned(), creator.to_owned());
         Ok(first.unwrap_or_else(|| self.issues_of.get(&key).cloned().unwrap_or_default()))
     }
@@ -1056,6 +1066,17 @@ impl ScriptedGh {
             .ok()
             .and_then(|c| c.trim().parse().ok())
             .unwrap_or(0)
+    }
+
+    /// The query of call `n`, counted from 0: its last argument.
+    pub fn query(&self, n: usize) -> String {
+        self.calls()[n].last().cloned().expect("the query")
+    }
+
+    /// How many calls write.
+    pub fn writes(&self) -> usize {
+        let writes = |call: &Vec<String>| call.iter().any(|arg| arg == "-X");
+        self.calls().iter().filter(|call| writes(call)).count()
     }
 
     /// The arguments of each call, in order.

@@ -214,7 +214,7 @@ impl Needs {
             stale,
             answer: items(answer),
             approved,
-            message_bytes: reads.store.message_bytes(),
+            message_bytes: reads.store.message_bytes()?,
         })
     }
 

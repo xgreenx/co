@@ -10,7 +10,8 @@ use std::time::Duration;
 
 use co_core::company::OWNER;
 use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{At, Clock, Refusal, TaskId};
+use co_core::{At, Refusal, TaskId};
+use co_fixtures::clock::StoppedAt;
 use co_fixtures::member_name;
 use co_messages::answer::{Answer, Asking, Identify, Served};
 use co_messages::envelope::{InboxAsk, InboxRoute, Kind, MessageId, ReadRoute, Received, Sender, ShowRoute};
@@ -23,11 +24,12 @@ use co_messages::msg::delivered::Deliveries;
 use co_messages::msg::reads::Reading;
 use co_messages::queue::{Item, OpenRoute, Owing};
 use co_store::roster::Directory;
-use jiff::Timestamp;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::value::to_raw_value;
 use tempfile::TempDir;
+
+use crate::messages::numbered as id;
 
 const ME: &str = "local_me";
 const LEAD: &str = "local_lead";
@@ -96,7 +98,7 @@ impl Owing for Owes {
 }
 
 /// Every caller runs as `me`.
-struct Me;
+pub(crate) struct Me;
 
 impl Identify for Me {
     fn asking(&self, _: &Caller) -> Result<Asking, Refusal> {
@@ -108,20 +110,8 @@ impl Identify for Me {
     }
 }
 
-struct Stopped(Timestamp);
-
-impl Clock for Stopped {
-    fn now(&self) -> Timestamp {
-        self.0
-    }
-}
-
 fn at() -> At {
     "2026-12-17T20:00:00+00:00".parse().unwrap_or_else(|e| panic!("{e}"))
-}
-
-fn id(n: u32) -> MessageId {
-    format!("M-{n:04}").parse().unwrap_or_else(|e| panic!("{e}"))
 }
 
 fn sent(n: u32, sender: &str, to: &[&str], text: &str) -> Sent {
@@ -184,7 +174,7 @@ impl Desk {
                 folder.path().join(Deliveries::FILE),
                 folder.path().join("projects"),
             )),
-            clock: Arc::new(Stopped(at().into())),
+            clock: Arc::new(StoppedAt(at().into())),
         };
         Desk {
             _folder: folder,

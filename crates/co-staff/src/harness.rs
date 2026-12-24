@@ -16,9 +16,9 @@ impl Launchers {
 
     /// The member's state as `co staff list` gives it: down unless its launcher runs as the record names it; working
     /// while the CLI it started for a summon runs that turn; idle between summons. A record that does not read is no
-    /// launcher.
+    /// launcher, with a warning.
     pub fn state(&self, name: &str) -> Presence {
-        let record = LauncherRecord::read(&self.0.join(name));
+        let record = LauncherRecord::look(&self.0.join(name));
         match (record.launcher_runs(), record.busy && record.harness_runs()) {
             (true, true) => Presence::Working,
             (true, false) => Presence::Idle,

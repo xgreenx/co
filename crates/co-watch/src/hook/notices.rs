@@ -34,7 +34,7 @@ use co_core::company::OWNER_LOGIN;
 use co_core::daemon::Serves;
 use co_core::{
     At, Clock, CompanyRoles, Home, MANAGER, MainRow, MergeTable, PrState, PullRequestRef, Refusal, Repo, Ruling,
-    RunRef, Sha, ShortSha as _, StaffLimits, TEAM_LEAD,
+    RunRef, Sha, ShortSha as _, StaffLimits, TEAM_LEAD, Whole as _,
 };
 use co_github::{Activity, Carry, Ci, GitHub, GitHubError, Known, Login, Outcome, ReviewState, RunStand, Settlement};
 use co_messages::members::KeptStaff;
@@ -57,7 +57,7 @@ use std::num::NonZeroUsize;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::slice;
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -543,7 +543,7 @@ struct Waiting {
 impl Waiting {
     /// Queues `news` unless it waits already.
     fn add(&self, news: Item) -> Result<(), Full> {
-        let mut waiting = self.news.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut waiting = self.news.lock().whole();
         if waiting.iter().any(|held| held.same(&news)) {
             return Ok(());
         }
@@ -558,13 +558,13 @@ impl Waiting {
     /// The oldest news, once some waits; none when `rests` passes first.
     fn next(&self, rests: Option<Duration>) -> Option<Item> {
         let until = rests.map(|rests| Instant::now() + rests);
-        let mut waiting = self.news.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut waiting = self.news.lock().whole();
         loop {
             if let Some(news) = waiting.pop_front() {
                 return Some(news);
             }
             let Some(until) = until else {
-                waiting = self.came.wait(waiting).unwrap_or_else(PoisonError::into_inner);
+                waiting = self.came.wait(waiting).whole();
                 continue;
             };
             let left = until.saturating_duration_since(Instant::now());
@@ -572,7 +572,7 @@ impl Waiting {
                 return None;
             }
             let woken = self.came.wait_timeout(waiting, left);
-            (waiting, _) = woken.unwrap_or_else(PoisonError::into_inner);
+            (waiting, _) = woken.whole();
         }
     }
 }
@@ -885,7 +885,7 @@ impl<G: GitHub> Teller<G> {
         if self.told.contains(&key) {
             return Ok(());
         }
-        self.log.once(&linked.to, &told.text(&linked.task, url), told.wake())?;
+        self.log.once(&linked.to, &told.text(linked, url), told.wake())?;
         tracing::info!(%url, told = ?key.what, "co watch.github: told");
         self.told.put(key, ());
         Ok(())
@@ -1565,9 +1565,10 @@ impl Told {
         }
     }
 
-    /// The notice on `url` of `task`: a comment's names its author and links it, without the text it quotes; CI's
-    /// names the head and the failing checks.
-    fn text(&self, task: &str, url: &str) -> String {
+    /// The notice on `url` to the member `linked` names: a comment's names its author and links it, without the text it
+    /// quotes; CI's names the head and the failing checks.
+    fn text(&self, linked: &Linked, url: &str) -> String {
+        let task = &linked.task;
         match self {
             Told::OwnerMerged { by, at } => {
                 let at = at.map(|at| format!(" at {at}")).unwrap_or_default();

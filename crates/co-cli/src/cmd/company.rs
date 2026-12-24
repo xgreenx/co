@@ -16,8 +16,8 @@ use clap::{Args, Subcommand};
 use co_core::company::OWNER;
 use co_core::daemon::ask;
 use co_core::{
-    Acts, At, Body, CompanySession, Config, Decision, DecisionId, MANAGER, PullRequestRef, Refusal, Routing, Sha,
-    ShortSha, Subject, TEAM_LEAD, TaskId, Verdict,
+    Acts, At, Body, CompanySession, Config, Decision, DecisionId, MANAGER, PullRequestRef, Refusal, RoleKey, Routing,
+    Sha, ShortSha, Subject, TEAM_LEAD, TaskId, Verdict,
 };
 use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known};
 use co_ledger::decisions::Ledger;
@@ -222,7 +222,7 @@ impl Command for ForwardArgs {
                 reviews,
             } => {
                 let assignment = Assignment {
-                    task_id: id.as_str(),
+                    task_id: &id,
                     role: &role,
                     member: &session,
                     name: &name,
@@ -230,14 +230,14 @@ impl Command for ForwardArgs {
                     reviews: reviews.as_deref(),
                 };
                 let task = co.assign(&assignment)?;
-                Post { place, out }.joined(&co, &task, &session, &name);
+                Post { place, out }.joined(&co, &task, &assignment);
             }
             ForwardArgs::Take { id, row } => {
                 if let Some(stands) = ask::<StandsRoute>(place.daemon()?, &(), ANSWER)? {
                     return Err(Refusal::new(format!("a stopped member takes no row: {stands}")));
                 }
-                let roster = Roster::of(store)?;
-                let (task, row) = co.take(id.as_str(), &row.join(" "))?;
+                let roster = Roster::of(&**store)?;
+                let (task, row) = co.take(&id, &row.join(" "))?;
                 let questions = Question::open(store, &[&task])?;
                 let taker = task.member_of(&co.session).unwrap_or(&co.session.id);
                 out.print(BeforeCode {
@@ -268,7 +268,7 @@ impl Command for ForwardArgs {
                 let gone = named
                     .map_or(member.as_str(), |(session, _)| session.as_str())
                     .to_owned();
-                let (said, planned) = co.unassign(id.as_str(), &member)?;
+                let (said, planned) = co.unassign(&id, &member)?;
                 out.print(format_args!("{said}\n"))?;
                 Post { place, out }.offer_freed(&co, id.as_str(), &planned, Some(&gone));
             }
@@ -289,7 +289,7 @@ impl Command for ForwardArgs {
             } => {
                 let (text, base) = (body_file.read()?, base_file.read()?);
                 let rewrite = Rewrite {
-                    task_id: id.as_str(),
+                    task_id: &id,
                     file,
                     text: &text,
                     base: Some(&base),
@@ -313,13 +313,13 @@ impl Command for ForwardArgs {
                 out.print(dated.iter().map(|line| format!("{id}: {line}\n")).collect::<String>())?;
                 if file == HandFile::Plan && !diff.is_empty() {
                     let task = store.load(id.as_str())?;
-                    let roster = Roster::of(store)?;
+                    let roster = Roster::of(&**store)?;
                     let undone = planned.undone(&task, &roster);
                     out.print(undone.iter().map(|line| format!("{id}: {line}\n")).collect::<String>())?;
                     let mut post = Post { place, out };
-                    post.brief_changed(&co, id.as_str(), &planned)?;
+                    post.brief_changed(&co, &id, &planned)?;
                     post.offer_freed(&co, id.as_str(), &planned, None);
-                    let ended = post.rows_ended(&mut co, id.as_str(), &planned);
+                    let ended = post.rows_ended(&mut co, &id, &planned);
                     Post::landed(ended, format!("the messages that rows of {id} are done"));
                     if co.config.routing.ask_waits {
                         out.print(
@@ -360,7 +360,7 @@ impl Command for ResolveArgs {
     fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
         let place = &ctx.company;
         let mut co = place.acting(place.store(&checked)?)?;
-        co.resolve(self.id.as_str(), &self.blocker, &self.decision)?;
+        co.resolve(&self.id, &self.blocker, &self.decision)?;
         Ok(ExitCode::SUCCESS)
     }
 }
@@ -1017,7 +1017,7 @@ impl PrArgs {
                     post.routed(task, &url, linker)?;
                 }
                 let author = co.session.id.clone();
-                post.last_row(co, id.as_str(), &author, &[]);
+                post.last_row(co, &id, &author, &[]);
                 if let Linking::Corrects(before) = linking {
                     let name = |member: &str| task.names.get(member).cloned().unwrap_or_else(|| member.to_owned());
                     let (was, author) = (name(&before), name(task.member_id(&co.session.id)));
@@ -1201,10 +1201,11 @@ impl crate::Company<'_> {
         let Some(id) = co.build.notes_task()? else {
             return Ok(());
         };
-        let planned = co.note_tasks(&id)?;
+        let id: TaskId = id.parse().map_err(Refusal::from)?;
+        let planned = co.note_tasks(id.as_str())?;
         out.print(planned.diff())?;
         let mut post = Post { place: self, out };
-        post.brief_changed(&co, id.as_str(), &planned)?;
+        post.brief_changed(&co, &id, &planned)?;
         post.offer_freed(&co, id.as_str(), &planned, None);
         Ok(())
     }
@@ -1274,11 +1275,14 @@ impl Post<'_, '_> {
         Ok(())
     }
 
-    /// Briefs `member`, who joined `task` under `name`, with an ask, and tells each other team lead of the task in a
+    /// Briefs the member who joined `task` by `assignment` with an ask, and tells each other team lead of the task in a
     /// notice. The assignment has landed, so a message that fails is only said.
-    fn joined(&mut self, co: &Company<'_>, task: &Task, member: &str, name: &str) {
+    fn joined(&mut self, co: &Company<'_>, task: &Task, assignment: &Assignment<'_>) {
+        let Assignment {
+            task_id, member, name, ..
+        } = *assignment;
         let briefed = co
-            .brief(&task.id, member, None)
+            .brief(task_id, member, None)
             .map_err(Refusal::from)
             .and_then(|text| self.tell(member, text, Kind::Ask));
         Post::landed(briefed, format!("the brief to {member} on {}", task.id));
@@ -1326,7 +1330,7 @@ impl Post<'_, '_> {
     /// Tells the team leads of `id`, else its managers, that `member` has no row left to start, once for its rows: in
     /// a notice, or in a line of this command's output for a lead who writes. The write before it has landed, so a
     /// failure is only said.
-    fn last_row(&mut self, co: &mut Company<'_>, id: &str, member: &str, ended: &[String]) {
+    fn last_row(&mut self, co: &mut Company<'_>, id: &TaskId, member: &str, ended: &[String]) {
         let told = self.tell_last_row(co, id, member, ended);
         Post::landed(
             told,
@@ -1334,8 +1338,14 @@ impl Post<'_, '_> {
         );
     }
 
-    fn tell_last_row(&mut self, co: &mut Company<'_>, id: &str, member: &str, ended: &[String]) -> Result<(), Refusal> {
-        let task = co.store.load(id)?;
+    fn tell_last_row(
+        &mut self,
+        co: &mut Company<'_>,
+        id: &TaskId,
+        member: &str,
+        ended: &[String],
+    ) -> Result<(), Refusal> {
+        let task = co.store.load(id.as_str())?;
         let writer = task.member_of(&co.session).unwrap_or(&co.session.id).to_owned();
         let leads = matches!(task.members.get(&writer).map(String::as_str), Some(TEAM_LEAD | MANAGER));
         if leads && writer == member {
@@ -1400,8 +1410,8 @@ impl Post<'_, '_> {
 
     /// Tells each member of the task `id` but the writer that a row the `plan.md` write added or changed names, with
     /// those rows: its brief, an ask, when a row is new to it, else a notice. A brief that fails is only said.
-    fn brief_changed(&mut self, co: &Company<'_>, id: &str, planned: &Planned) -> Result<(), Refusal> {
-        let task = co.store.load(id)?;
+    fn brief_changed(&mut self, co: &Company<'_>, id: &TaskId, planned: &Planned) -> Result<(), Refusal> {
+        let task = co.store.load(id.as_str())?;
         for changed in planned.changed(&task, task.member_of(&co.session)) {
             let sent = match changed.new {
                 true => co
@@ -1417,8 +1427,8 @@ impl Post<'_, '_> {
 
     /// Asks each owner of a row the write closed as done for a note and its clean-up, and names the rows free for it:
     /// in a notice, or in a line of this command's output for the writer. The leads of one left without a row hear it.
-    fn rows_ended(&mut self, co: &mut Company<'_>, id: &str, planned: &Planned) -> Result<(), Refusal> {
-        let task = co.store.load(id)?;
+    fn rows_ended(&mut self, co: &mut Company<'_>, id: &TaskId, planned: &Planned) -> Result<(), Refusal> {
+        let task = co.store.load(id.as_str())?;
         let roster = Roster::of(co.store)?;
         let limits = co.build.limits()?;
         for ended in planned.ended(&task, &roster, &limits) {
@@ -1561,7 +1571,7 @@ struct Recorded<'a>(&'a Verdict);
 impl fmt::Display for Recorded<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let verdict = self.0;
-        write!(f, "recorded: {}", called(&verdict.role))?;
+        write!(f, "recorded: {}", called(verdict.role.as_str()))?;
         if !verdict.name.is_empty() {
             write!(f, " ({})", verdict.name)?;
         }
@@ -1669,7 +1679,7 @@ impl Written<'_> {
             .iter()
             .map(|(member, role)| {
                 let given = ballots.get(&(*member, *role)).map_or("", |v| v.name.as_str());
-                self.reviewer(member, role, given)
+                self.reviewer(member, &RoleKey::from(*role), given)
             })
             .collect();
         let text = format!(
@@ -1685,14 +1695,14 @@ impl Written<'_> {
 
     /// A reviewer as a message names one: its position, and the name its verdict was `signed` with, else the task's
     /// name for `member`.
-    fn reviewer(&self, member: &str, role: &str, signed: &str) -> String {
+    fn reviewer(&self, member: &str, role: &RoleKey, signed: &str) -> String {
         let name = Some(signed)
             .filter(|name| !name.is_empty())
             .or_else(|| self.task.names.get(member).map(String::as_str))
             .filter(|name| !name.is_empty());
         match name {
-            Some(name) => format!("{} ({name})", called(role)),
-            None => called(role).to_string(),
+            Some(name) => format!("{} ({name})", called(role.as_str())),
+            None => called(role.as_str()).to_string(),
         }
     }
 

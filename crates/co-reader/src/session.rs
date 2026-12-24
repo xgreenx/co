@@ -20,6 +20,8 @@ use crate::screen::Screen;
 
 /// The session's whole system prompt, the owner's name written `{owner}`.
 const PROMPT: &str = include_str!("prompt.md");
+/// The most characters of a text of a writer's that a session is given.
+const GIVEN: usize = 8_000;
 /// The tool server's name, and the rule that lets the session call each of its tools.
 const SERVER: &str = "look";
 pub(crate) const TOOLS: &str = "mcp__look";
@@ -452,4 +454,9 @@ impl Reader<'_> {
     fn session(&self) -> Env {
         bare(&self.env)
     }
+}
+
+/// As much of a writer's `text` as a session is given.
+pub(crate) fn cut(text: &str) -> String {
+    text.chars().take(GIVEN).collect()
 }

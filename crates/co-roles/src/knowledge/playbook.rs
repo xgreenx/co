@@ -227,6 +227,7 @@ impl Playbook {
     }
 
     /// Every line that breaks the shape, in the order found.
+    #[cfg(feature = "test-helpers")]
     pub fn problems(&self) -> &[Problem] {
         &self.problems
     }

@@ -137,31 +137,63 @@ impl PersonalityError {
     }
 }
 
-/// git's standard output with `args`, in `cwd`, fed `input`; git never waits for a credential, passphrase or host-key
-/// answer nobody is there to give.
-pub(crate) fn git(args: &[&str], cwd: Option<&Path>, input: Option<&[u8]>) -> Result<Vec<u8>, PersonalityError> {
-    let mut env = Env::current().real().for_repo();
-    env.0.insert(OsString::from("GIT_TERMINAL_PROMPT"), OsString::from("0"));
-    env.0
-        .entry(OsString::from("GIT_SSH_COMMAND"))
-        .or_insert_with(|| OsString::from("ssh -o BatchMode=yes"));
-    let argv = std::iter::once("git").chain(args.iter().copied()).map(str::to_owned);
-    let mut command = Command::new(argv, DEADLINE).env(env);
-    if let Some(cwd) = cwd {
-        command = command.cwd(cwd);
+/// How git runs on one repository.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Git<'a> {
+    /// What stands before each command.
+    pub(crate) options: &'a [&'a str],
+    /// The folder it runs in; none for this process's own.
+    pub(crate) cwd: Option<&'a Path>,
+}
+
+impl Git<'_> {
+    /// git's standard output with `args`, fed `input`; git never waits for a credential, passphrase or host-key
+    /// answer nobody is there to give.
+    pub(crate) fn run(&self, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, PersonalityError> {
+        let args = [self.options, args].concat();
+        let mut env = Env::current().real().for_repo();
+        env.0.insert(OsString::from("GIT_TERMINAL_PROMPT"), OsString::from("0"));
+        env.0
+            .entry(OsString::from("GIT_SSH_COMMAND"))
+            .or_insert_with(|| OsString::from("ssh -o BatchMode=yes"));
+        let argv = std::iter::once("git").chain(args.iter().copied()).map(str::to_owned);
+        let mut command = Command::new(argv, DEADLINE).env(env);
+        if let Some(cwd) = self.cwd {
+            command = command.cwd(cwd);
+        }
+        if let Some(input) = input {
+            command = command.input(input);
+        }
+        let failed = |why: String| PersonalityError::Git {
+            command: args.join(" "),
+            why,
+        };
+        match System::default().run(&command) {
+            Ok(done) if done.succeeded() => Ok(done.stdout),
+            Ok(done) => Err(failed(done.said())),
+            Err(RunError::Timeout { .. }) => Err(failed(format!("no answer in {} s", DEADLINE.as_secs()))),
+            Err(e) => Err(failed(e.to_string())),
+        }
     }
-    if let Some(input) = input {
-        command = command.input(input);
-    }
-    let failed = |why: String| PersonalityError::Git {
-        command: args.join(" "),
-        why,
-    };
-    match System::default().run(&command) {
-        Ok(done) if done.succeeded() => Ok(done.stdout),
-        Ok(done) => Err(failed(done.said())),
-        Err(RunError::Timeout { .. }) => Err(failed(format!("no answer in {} s", DEADLINE.as_secs()))),
-        Err(e) => Err(failed(e.to_string())),
+
+    /// The object each of `names` names (`<rev>:<path>` or an id), in order, read in one `git cat-file --batch` run;
+    /// none for a name git has no object for.
+    pub(crate) fn objects(&self, names: &[String]) -> Result<Vec<Option<GitObject>>, PersonalityError> {
+        if names.is_empty() {
+            return Ok(Vec::new());
+        }
+        let input: String = names.iter().map(|name| format!("{name}\n")).collect();
+        let out = self.run(&["cat-file", "--batch"], Some(input.as_bytes()))?;
+        let mut answers = GitObjects::of(&out);
+        names
+            .iter()
+            .map(|name| {
+                answers.read().map_err(|why| PersonalityError::Git {
+                    command: "cat-file --batch".to_owned(),
+                    why: format!("{name}: {why}"),
+                })
+            })
+            .collect()
     }
 }
 
@@ -208,31 +240,6 @@ pub(crate) fn blob_id(data: &[u8]) -> String {
     hex::encode(hash.finalize())
 }
 
-/// The object each of `names` names (`<rev>:<path>` or an id), in order, read in one `git cat-file --batch` run with
-/// `args` before `cat-file`; none for a name git has no object for.
-pub(crate) fn objects(
-    args: &[&str],
-    cwd: Option<&Path>,
-    names: &[String],
-) -> Result<Vec<Option<GitObject>>, PersonalityError> {
-    if names.is_empty() {
-        return Ok(Vec::new());
-    }
-    let input: String = names.iter().map(|name| format!("{name}\n")).collect();
-    let argv: Vec<&str> = args.iter().copied().chain(["cat-file", "--batch"]).collect();
-    let out = git(&argv, cwd, Some(input.as_bytes()))?;
-    let mut answers = GitObjects::of(&out);
-    names
-        .iter()
-        .map(|name| {
-            answers.read().map_err(|why| PersonalityError::Git {
-                command: "cat-file --batch".to_owned(),
-                why: format!("{name}: {why}"),
-            })
-        })
-        .collect()
-}
-
 /// A company checkout: where its exports, keep list and the machine's personality cache are.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Checkout(pub PathBuf);
@@ -240,7 +247,12 @@ pub struct Checkout(pub PathBuf);
 impl Checkout {
     /// git's standard output with `args`, run in this checkout, as text.
     fn git(&self, args: &[&str]) -> Result<String, PersonalityError> {
-        git(args, Some(&self.0), None).map(|out| String::from_utf8_lossy(&out).into_owned())
+        let git = Git {
+            cwd: Some(&self.0),
+            ..Git::default()
+        };
+        git.run(args, None)
+            .map(|out| String::from_utf8_lossy(&out).into_owned())
     }
 
     /// `personality/` as a real folder: a link there would let pruning and exports delete or write through it.
@@ -531,8 +543,11 @@ impl Personality {
 
     fn cache_git(&self, args: &[&str]) -> Result<Vec<u8>, PersonalityError> {
         let dir = format!("--git-dir={}", self.cache()?.display());
-        let all: Vec<&str> = std::iter::once(dir.as_str()).chain(args.iter().copied()).collect();
-        git(&all, None, None)
+        let git = Git {
+            options: &[&dir],
+            ..Git::default()
+        };
+        git.run(args, None)
     }
 
     /// The export's copy of `path`, when the export is stamped with the pin and its working set holds the path.
@@ -545,8 +560,10 @@ impl Personality {
 
     /// Whether the commit holds `path`.
     pub fn has(&self, path: &str) -> Result<bool, PersonalityError> {
-        if let Some(file) = self.exported_file(path)? {
-            return Ok(fs::symlink_metadata(file).is_ok_and(|meta| meta.is_file()));
+        if let Some(file) = self.exported_file(path)?
+            && fs::symlink_metadata(file).is_ok_and(|meta| meta.is_file())
+        {
+            return Ok(true);
         }
         if self.paths.get().is_none() {
             let out = self.cache_git(&["ls-tree", "-r", "-z", "--name-only", self.pin.commit.as_str()])?;
@@ -720,7 +737,7 @@ impl Personality {
     fn fetch_locked(&self) -> Result<bool, PersonalityError> {
         if !self.cache()?.exists() {
             let cache = self.cache()?.to_string_lossy();
-            git(&["init", "--quiet", "--bare", &cache], None, None)?;
+            Git::default().run(&["init", "--quiet", "--bare", &cache], None)?;
         }
         if self.has_commit() {
             return Ok(false);
@@ -794,7 +811,11 @@ impl Personality {
         }
         let ids: Vec<String> = tree.values().map(|(_, id)| id.clone()).collect();
         let dir = format!("--git-dir={}", self.cache()?.display());
-        let objects = objects(&[&dir], None, &ids)?;
+        let git = Git {
+            options: &[&dir],
+            ..Git::default()
+        };
+        let objects = git.objects(&ids)?;
         for ((path, (mode, id)), object) in tree.iter().zip(objects) {
             let Some(GitObject { data, .. }) = object.filter(|o| o.kind == "blob" && o.id == *id) else {
                 return Err(PersonalityError::Git {

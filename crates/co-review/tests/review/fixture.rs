@@ -1,7 +1,7 @@
 //! co-fixtures' staffed task, or a task on a `tasks` branch, the build's config, and the company each member acts
 //! through; and git in a folder of the test's.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
@@ -20,6 +20,7 @@ use co_messages::queue::HeldPr;
 use co_review::company::{Company, CompanyError};
 use co_review::holds::Holds;
 use co_review::plan::{HandFile, Rewrite};
+use co_store::log::LogRow as _;
 use co_store::raised::{Raised, RaisedId, Stands, TaskQuestions, TellsQuestions};
 use co_store::roster::{Change, FOLDER, Session};
 use co_store::store::{Store, StoreError, Writer, Writers};
@@ -147,6 +148,8 @@ pub(crate) struct Desk {
     later: Option<Store>,
     /// The task's id.
     pub(crate) task: String,
+    /// The same id once a test asked for it by [`Desk::id`]; a desk without a task has none.
+    id: OnceCell<TaskId>,
 }
 
 /// A fake GitHub token, built here so no credential-shaped literal sits in the source.
@@ -193,7 +196,13 @@ impl Desk {
             questions: AskedOf(RefCell::new(Some(Vec::new()))),
             later: None,
             task,
+            id: OnceCell::new(),
         })
+    }
+
+    /// The task's id, as the company's functions take it.
+    pub(crate) fn id(&self) -> &TaskId {
+        self.id.get_or_init(|| self.task.parse().expect("a task's id"))
     }
 
     /// The same desk an hour later, at [`LATER`]: what it writes and reads from now on.
@@ -377,7 +386,7 @@ impl Desk {
     /// A rewrite of this task's `file` to `text`, built from `base`.
     pub(crate) fn rewrite<'a>(&'a self, file: HandFile, text: &'a str, base: Option<&'a str>) -> Rewrite<'a> {
         Rewrite {
-            task_id: &self.task,
+            task_id: self.id(),
             file,
             text,
             base,
@@ -493,30 +502,13 @@ impl<T> Refused for Result<T, CompanyError> {
 
 /// git and files in a folder of the test's.
 pub(crate) trait Tree {
-    /// [`co_fixtures::github::Repo::git`]'s output, trimmed.
-    fn git(&self, args: &[&str]) -> Outcome<String>;
-
     /// Writes `name` with `text`.
     fn put(&self, name: &str, text: &str) -> Outcome;
-
-    /// Commits every file here with `message`; the new commit's sha.
-    fn commit(&self, message: &str) -> Outcome<String>;
 }
 
 impl Tree for Path {
-    fn git(&self, args: &[&str]) -> Outcome<String> {
-        use co_fixtures::github::Repo;
-        Ok(Repo::git(self, args)?.trim().to_owned())
-    }
-
     fn put(&self, name: &str, text: &str) -> Outcome {
         fs::write(self.join(name), text)?;
         Ok(())
-    }
-
-    fn commit(&self, message: &str) -> Outcome<String> {
-        self.git(&["add", "-A"])?;
-        self.git(&["commit", "-qm", message])?;
-        self.git(&["rev-parse", "HEAD"])
     }
 }

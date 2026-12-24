@@ -674,23 +674,25 @@ fn the_managers_changes_at_the_head_hold_the_merge_and_any_others_stop_it_until_
     Ok(())
 }
 
-/// PR 9's stops at [`HEAD`] for a merger that read what it had to, the files it changes being `files`.
-fn stops(desk: &Desk, carry: Option<MainMerge>, files: &[&str]) -> Outcome<Vec<String>> {
-    let mut github = github();
-    let files = files.iter().map(|path| (*path).to_owned()).collect();
-    github.files.insert(URL.to_owned(), files);
-    let request = MergeRequest {
-        pr: URL.parse()?,
-        sha: HEAD.parse()?,
-        joint: false,
-        unnamed: None,
-        read: Some(LATER.parse()?),
-    };
-    let mut co = desk.co("manager");
-    co.carry = Box::new(carry);
-    let state = co.state(&github, &request.pr)?;
-    let stops = co.stops(&github, &request, &state)?;
-    Ok(stops.into_iter().map(|stop| stop.why).collect())
+impl Desk {
+    /// PR 9's stops at [`HEAD`] for a merger that read what it had to, the files it changes being `files`.
+    fn stops(&self, carry: Option<MainMerge>, files: &[&str]) -> Outcome<Vec<String>> {
+        let mut github = github();
+        let files = files.iter().map(|path| (*path).to_owned()).collect();
+        github.files.insert(URL.to_owned(), files);
+        let request = MergeRequest {
+            pr: URL.parse()?,
+            sha: HEAD.parse()?,
+            joint: false,
+            unnamed: None,
+            read: Some(LATER.parse()?),
+        };
+        let mut co = self.co("manager");
+        co.carry = Box::new(carry);
+        let state = co.state(&github, &request.pr)?;
+        let stops = co.stops(&github, &request, &state)?;
+        Ok(stops.into_iter().map(|stop| stop.why).collect())
+    }
 }
 
 /// The carry of a merge of main: [`HEAD`] of PR 9 carries [`OLD`]. `on_base`: its base holds the one that each verdict was
@@ -762,16 +764,16 @@ fn a_review_the_change_needs_is_a_stop_until_it_approves() -> Outcome {
     let desk = Desk::open()?;
     let needs = ["developer", "team-lead", "security-auditor"];
     let none = format!("{URL} has no approve that counts at its head.");
-    assert_eq!(stops(&desk, None, &["docs/flow.md"])?, [none]);
+    assert_eq!(desk.stops(None, &["docs/flow.md"])?, [none]);
     for (key, role, left) in [
         ("peer", "developer", "security-auditor, team-lead"),
         ("team-lead", "team-lead", "security-auditor"),
     ] {
         desk.write_as(key, approve(URL, role, &needs))?;
-        assert_eq!(stops(&desk, None, &["docs/flow.md"])?, lacks(left));
+        assert_eq!(desk.stops(None, &["docs/flow.md"])?, lacks(left));
     }
     desk.write_as("security-auditor", approve(URL, "security-auditor", &needs))?;
-    assert_eq!(stops(&desk, None, &["docs/flow.md"])?, [""; 0]);
+    assert_eq!(desk.stops(None, &["docs/flow.md"])?, [""; 0]);
     Ok(())
 }
 
@@ -812,9 +814,9 @@ fn approves_a_merge_of_main_carries_count_with_the_checks_they_say() -> Outcome 
         };
         desk.write_as(key, approve)?;
     }
-    assert_eq!(stops(&desk, None, &["docs/flow.md"])?.len(), 1);
+    assert_eq!(desk.stops(None, &["docs/flow.md"])?.len(), 1);
     assert_eq!(
-        stops(&desk, Some(MainMerge { on_base: true }), &["docs/flow.md"])?,
+        desk.stops(Some(MainMerge { on_base: true }), &["docs/flow.md"])?,
         [""; 0]
     );
     let mut co = desk.co("manager");
@@ -840,17 +842,17 @@ fn the_authors_approve_stands_for_the_reviews_every_pr_needs_where_the_table_nam
         let desk = Desk::open()?.on_own_checks(tasks)?;
         desk.write_as(key, approve(URL, "developer", &every))?;
         let expected: Vec<String> = left.into_iter().flat_map(lacks).collect();
-        assert_eq!(stops(&desk, None, &docs)?, expected, "{key}");
+        assert_eq!(desk.stops(None, &docs)?, expected, "{key}");
     }
     let workflow = [".github/workflows/ci.yaml"];
     let needs = ["developer", "team-lead", "security-auditor"];
     let mut desk = Desk::open()?.on_own_checks(vec![&task])?;
     desk.write_as("developer", approve(URL, "developer", &needs))?;
-    assert_eq!(stops(&desk, None, &workflow)?, lacks("security-auditor"));
+    assert_eq!(desk.stops(None, &workflow)?, lacks("security-auditor"));
     for roles in [&["architect", "team-lead"][..], &["team-lead"]] {
         desk = desk.with_workflows_of(roles);
         assert_eq!(
-            stops(&desk, None, &workflow)?,
+            desk.stops(None, &workflow)?,
             lacks("team-lead, security-auditor"),
             "{roles:?}"
         );
@@ -863,7 +865,7 @@ fn the_authors_approve_stands_for_the_reviews_every_pr_needs_where_the_table_nam
         groups: vec![vec!["architect".to_owned(), "team-lead".to_owned()]],
     };
     desk.write_as("team-lead", tagged)?;
-    assert_eq!(stops(&desk, None, &docs)?, lacks("team-lead"));
+    assert_eq!(desk.stops(None, &docs)?, lacks("team-lead"));
     Ok(())
 }
 
@@ -879,15 +881,15 @@ fn the_authors_approve_stands_for_no_review_once_its_task_closed_or_another_link
     let docs = ["docs/flow.md"];
     let closed = desk()?;
     closed.write_as("manager", step(Step::Done, "stopped: dry run"))?;
-    assert_eq!(stops(&closed, None, &docs)?, lacks("developer, team-lead"));
+    assert_eq!(closed.stops(None, &docs)?, lacks("developer, team-lead"));
     let shared = desk()?;
-    assert_eq!(stops(&shared, None, &docs)?, [""; 0]);
+    assert_eq!(shared.stops(None, &docs)?, [""; 0]);
     let linked = PrLinked {
         url: pull(URL),
         author: String::new(),
     };
     shared.write_to(&shared.open_task("Another")?, "developer", linked)?;
-    assert_eq!(stops(&shared, None, &docs)?, lacks("developer, team-lead"));
+    assert_eq!(shared.stops(None, &docs)?, lacks("developer, team-lead"));
     Ok(())
 }
 
@@ -906,10 +908,10 @@ fn a_repo_the_owner_merges_and_a_pr_no_task_links_are_refused() -> Outcome {
         let ci = github.ci.remove(URL).ok_or("PR 9's checks")?;
         let merge = github.merge_state.remove(URL).ok_or("PR 9's merge state")?;
         let activity = github.activities.remove(URL).ok_or("PR 9's activity")?;
-        github.ci.insert(url.to_owned(), ci);
-        github.merge_state.insert(url.to_owned(), merge);
-        github.activities.insert(url.to_owned(), activity);
-        github.files.insert(url.to_owned(), vec!["alerts/a.yaml".to_owned()]);
+        github.ci.insert(url.clone(), ci);
+        github.merge_state.insert(url.clone(), merge);
+        github.activities.insert(url.clone(), activity);
+        github.files.insert(url.clone(), vec!["alerts/a.yaml".to_owned()]);
         let pr: PullRequestRef = url.parse()?;
         let mut co = desk.co("manager");
         let state = co.state(&github, &pr)?;

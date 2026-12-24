@@ -58,7 +58,7 @@ impl Duty for SlowBuilds {
     /// Writes the file while the log's last word is slow, and removes one that is no newer than a last word of full speed:
     /// a file somebody writes by hand after that stays theirs.
     fn pass(&mut self, _: &mut (), _: Timestamp) -> Result<Vec<Tell>, SlowBuildsError> {
-        let roster = Roster::of(&self.store)?;
+        let roster = Roster::of(&*self.store)?;
         if let Some(last) = roster.quiet.last() {
             let kept = match last.on {
                 true => self.write(last.at.into()),

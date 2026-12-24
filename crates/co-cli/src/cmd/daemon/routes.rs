@@ -5,7 +5,7 @@ use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
 
 use co_core::daemon::Handler;
-use co_core::{Build, Clock, LauncherRoots, Refusal, SessionRecords, StaffLimits, System, SystemClock};
+use co_core::{Build, Clock, LauncherRoots, PullRequestRef, Refusal, SessionRecords, StaffLimits, System, SystemClock};
 use co_disk::RunLog;
 use co_docker::OwnersMachine;
 use co_github::{Carry, Gh, KeptCarry, Known};
@@ -54,7 +54,7 @@ use co_page::follow::Follows;
 use co_page::history::TaskHistory;
 use co_page::look::Looks;
 use co_page::members::Crews;
-use co_page::merges::RequestMerges;
+use co_page::merges::{ListedTitles, RequestMerges, Titles};
 use co_page::notes::LiveNotes;
 use co_page::roles::RoleSetups;
 use co_page::rows::TaskPlan;
@@ -65,8 +65,8 @@ use co_page::tasks::OpenTasks;
 use co_page::waits::OwnerWaits;
 use co_page::wishes::WishList;
 use co_review::company::CompanyError;
-use co_review::decided::holding_counts;
-use co_shown::{PageFile, Site};
+use co_review::decided::Holdings as _;
+use co_shown::{Line, PageFile, Site};
 use co_store::board::Boards;
 use co_store::publish::LOG;
 use co_store::queue::Queues;
@@ -94,6 +94,15 @@ use super::managers::Managers;
 use super::now::Now;
 use super::pressing::{PressNews, Takes, Tended};
 use super::{BUILD, Daemon};
+
+/// The titles that the board's kept requests hold.
+struct OwnTitles(Arc<Prs<Gh>>);
+
+impl Titles for OwnTitles {
+    fn titles(&self, prs: &[PullRequestRef]) -> Result<BTreeMap<PullRequestRef, Line>, Refusal> {
+        self.0.own_titles(prs)
+    }
+}
 
 /// Handlers of the server's routes.
 type Handlers = Vec<Arc<dyn Handler>>;
@@ -502,7 +511,7 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<EndedRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<MergeLinesRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<LastMergeLinesRoute, _>::of(reading.clone(), identify.clone())),
-            Arc::new(Served::<OpenRoute, _>::of(reading.clone(), identify.clone())),
+            Arc::new(Served::<OpenRoute, _>::of(reading, identify.clone())),
             Arc::new(Served::<question::AskRoute, _>::of(
                 questioning.clone(),
                 identify.clone(),
@@ -531,7 +540,7 @@ impl<'d> Routes<'d> {
     }
 
     /// The handlers of GitHub's events, which tell `arrived`, `presses` and `buttons` of each, of the PRs they change,
-    /// of a wake's end, and of the pinned versions.
+    /// of a wake's end, of the pinned versions, and of the titles of the requests the page lists.
     fn events(
         &self,
         arrived: SyncSender<()>,
@@ -575,7 +584,31 @@ impl<'d> Routes<'d> {
         ];
         hears.extend(buttons.map(|buttons| buttons as Arc<dyn Hears>));
         let arrivals = Arrivals { route, hears, arrived };
-        Ok(vec![Arc::new(arrivals), prs, versions, Arc::new(wakes)])
+        let titles = ListedTitles {
+            merges: Arc::new(self.merges()),
+            titles: Arc::new(OwnTitles(prs.clone())),
+        };
+        Ok(vec![
+            Arc::new(arrivals),
+            prs,
+            versions,
+            Arc::new(wakes),
+            Arc::new(titles),
+        ])
+    }
+
+    /// The list of the requests on hold and of those that merged by themselves.
+    fn merges(&self) -> RequestMerges {
+        RequestMerges {
+            room: self.room.clone(),
+            staff: self.staff.clone(),
+            alone: Arc::new(MainSettings {
+                main: self.daemon.main.clone(),
+                config: self.daemon.config.clone(),
+            }),
+            screens: self.screens.clone(),
+            clock: self.clock.clone(),
+        }
     }
 
     /// The handlers of the company's views: the board, the queue, the staff list and the owner's page, which says where
@@ -599,7 +632,7 @@ impl<'d> Routes<'d> {
             questions: self.room.clone(),
             decisions: Box::new(move |store| {
                 let counts = Projects::of(&build).map_err(CompanyError::from);
-                let counts = counts.and_then(|projects| holding_counts(store, &projects));
+                let counts = counts.and_then(|projects| store.holding_counts(&projects));
                 counts.unwrap_or_else(|error| {
                     tracing::warn!(%error, "co daemon: the board shows no count of decisions");
                     BTreeMap::new()
@@ -684,16 +717,6 @@ impl<'d> Routes<'d> {
             staff: self.staff.clone(),
             screens: self.screens.clone(),
         };
-        let merges = RequestMerges {
-            room: self.room.clone(),
-            staff: self.staff.clone(),
-            alone: Arc::new(MainSettings {
-                main: self.daemon.main.clone(),
-                config: self.daemon.config.clone(),
-            }),
-            screens: self.screens.clone(),
-            clock: self.clock.clone(),
-        };
         let follows = Follows::of(self.room.clone(), self.clock.now().into());
         let crews = Crews {
             staff: self.daemon.standings(&self.room, StaffLimits::clone(&self.limits)),
@@ -709,7 +732,7 @@ impl<'d> Routes<'d> {
             Arc::new(deploys),
             Arc::new(steps),
             Arc::new(wishes),
-            Arc::new(merges),
+            Arc::new(self.merges()),
             Arc::new(queues),
             Arc::new(standings),
             Arc::new(rows),

@@ -13,6 +13,7 @@ use co_cli::cmd::hook::repaired::Repaired;
 use co_cli::cmd::hook::write::{LINE, WriteHook};
 use co_cli::{Company, Context};
 use co_core::{Build, Env, Home, SystemClock};
+use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER};
 use serde::Deserialize;
 use tempfile::TempDir;

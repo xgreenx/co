@@ -3,12 +3,29 @@
 use std::sync::Arc;
 
 use co_core::daemon::Serves;
-use co_core::{Attendance, Limit, Presence, SessionRecords, StaffLimits, StaffList, StaffRoute, StaffRow, Wakes};
+use co_core::{
+    Attendance, Limit, Presence, Refuses, SessionRecords, SessionsError, StaffLimits, StaffList, StaffRoute, StaffRow,
+    Wakes,
+};
 use co_messages::messages::room::Room;
 use co_store::roster::{CLAUDE, Member, Roster, RosterError};
 use co_store::store::Store;
+use thiserror::Error;
 
 use crate::harness::Launchers;
+
+/// Why the staff list cannot be told.
+#[derive(Debug, Error)]
+pub enum StandingsError {
+    /// The roster does not read.
+    #[error(transparent)]
+    Roster(#[from] RosterError),
+    /// Claude Code's session records do not read, so a member that works would show as down.
+    #[error(transparent)]
+    Sessions(#[from] SessionsError),
+}
+
+impl Refuses for StandingsError {}
 
 /// The staff list the daemon answers: the standing members from the store's roster, each one's unread count from the
 /// mailroom, and its state by its live Claude Code sessions and the watcher's wakes, or by its launcher in another
@@ -30,9 +47,9 @@ pub struct Standings {
 
 impl Standings {
     /// The list now: by role, then name.
-    pub fn list(&self) -> Result<StaffList, RosterError> {
-        let roster = Roster::of(&self.store)?;
-        let sessions = self.records.all();
+    pub fn list(&self) -> Result<StaffList, StandingsError> {
+        let roster = Roster::of(&*self.store)?;
+        let sessions = self.records.all()?;
         let mut members: Vec<&Member> = roster.members().iter().collect();
         members.sort_by(|a, b| (&a.role, &a.name).cmp(&(&b.role, &b.name)));
         let unread: Vec<usize> = self.room.read(|mailroom| {
@@ -77,9 +94,9 @@ impl Standings {
 
 impl Serves for Standings {
     type Route = StaffRoute;
-    type Error = RosterError;
+    type Error = StandingsError;
 
-    fn serve(&self, (): ()) -> Result<StaffList, RosterError> {
+    fn serve(&self, (): ()) -> Result<StaffList, StandingsError> {
         self.list()
     }
 }

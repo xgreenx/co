@@ -103,10 +103,15 @@ export function fields(send) {
     open({ title: `Somebody for ${called(task)}`, fields: [label], make: () => ({ says: 'assign', member: field.value, task: task.id }) })
   }
 
+  /** Puts a member on a task at once. @param {Task} task @param {string} member */
+  function put(task, member) {
+    open({ title: `${nameOf(member)} for ${called(task)}`, make: () => ({ says: 'assign', member, task: task.id }) })
+  }
+
   function task() {
     const own = text('task', 'What it is about')
     open({ title: 'A new task', fields: [own.place], files: own.files, tools: own.tools, make: () => (own.ready() ? { says: 'task', text: own.text() } : null), said: own.clear })
   }
 
-  return { open, answer, later, line, assign, task }
+  return { open, answer, later, line, assign, put, task }
 }

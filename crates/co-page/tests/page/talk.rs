@@ -4,24 +4,21 @@ use std::sync::{Arc, Mutex};
 
 use co_core::company::OWNER;
 use co_core::daemon::Serves as _;
-use co_core::{
-    Build, Config, DecisionId, MemberName, PullRequestRef, Refusal, RunRef, StaffLimits, SystemClock, TaskId, Way,
-    WordId,
-};
+use co_core::{Build, Config, DecisionId, MemberName, Refusal, StaffLimits, SystemClock, TaskId, Way, WordId};
+use co_fixtures::tasks::assigned;
 use co_ledger::decisions::{Draft, Spoken};
 use co_messages::awaited::Item;
+use co_messages::doubles::{OpenPrs, Unasked};
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Awaited, AwaitedDone, Ending, MessageId, Parked, Record, RunNow, Sent, Until};
+use co_messages::messages::record::{Awaited, AwaitedDone, Ending, MessageId, Parked, Record, Sent, Until};
 use co_messages::messages::room::{Part, Room};
 use co_messages::msg::question::{Decides, Deciding, OwnersAnswer, Questioning};
-use co_messages::msg::wait::{Heard, Hearing};
-
-use co_messages::send::{Sending, Settlements};
+use co_messages::send::Sending;
 use co_messages::word::{Came, Company, Form, PauseNotices, Word, WordMail, Worded, Words};
 use co_page::talk::{Ask, Entry, Settled, Talk, TalkRoute, TaskTalk, What, WordReader};
 use co_store::store::Store;
 
-use crate::day::{Page, assigned, at};
+use crate::day::{Page, at};
 use crate::decisions::cart;
 use crate::waits::{details, item};
 
@@ -61,28 +58,6 @@ impl Company for Everybody {
 
     fn lead(&self, _: &TaskId) -> Result<Option<String>, Refusal> {
         Ok(None)
-    }
-}
-
-/// GitHub where every pull request is open.
-struct OpenPrs;
-
-impl Settlements for OpenPrs {
-    fn settled(&self, _: &PullRequestRef) -> Result<Option<Ending>, Refusal> {
-        Ok(None)
-    }
-
-    fn run(&self, _: &RunRef) -> Result<RunNow, Refusal> {
-        Ok(RunNow::default())
-    }
-}
-
-/// No test here parks a wait, so no send asks what keeps one.
-struct Unasked;
-
-impl Hearing for Unasked {
-    fn look(&self) -> Box<dyn Heard + '_> {
-        panic!("a send asked for a look with no wait parked")
     }
 }
 
@@ -134,7 +109,7 @@ impl Said {
             sending: Sending {
                 room: Arc::clone(&room),
                 staff: page.days.staff.clone(),
-                secrets: Arc::new(approvals.clone()),
+                secrets: Arc::new(approvals),
                 settlements: Arc::new(OpenPrs),
                 hearing: Arc::new(Unasked),
                 clock: Arc::new(SystemClock),
@@ -276,11 +251,11 @@ fn texts(talk: &Talk) -> Vec<&str> {
     talk.entries.iter().map(|entry| heard(entry).0).collect()
 }
 
-fn reader(member: &str, asked: bool, read: bool) -> WordReader {
+fn asked(member: &str) -> WordReader {
     WordReader {
         member: Some(member.parse().expect("a name")),
-        asked,
-        read,
+        asked: true,
+        read: false,
         until: None,
     }
 }
@@ -484,11 +459,20 @@ fn a_word_shows_who_got_it_who_read_it_and_what_came_back() {
     said.mail.deliver().expect("it goes");
     let manager = word().2.pop().expect("the manager's copy");
     assert!(!manager.asked && !manager.read, "{manager:?}");
-    assert_eq!(word().2, [reader("dev-1", true, false), manager.clone()]);
+    assert_eq!(word().2, [asked("dev-1"), manager.clone()]);
 
     let item = said.unread()[0];
     said.mail.room.mark_read(DEV, &[item], at(30)).expect("a read");
-    assert_eq!(word().2, [reader("dev-1", true, true), manager]);
+    assert_eq!(
+        word().2,
+        [
+            WordReader {
+                read: true,
+                ..asked("dev-1")
+            },
+            manager
+        ]
+    );
 
     let until = |until: Until| {
         let parked = Parked {
@@ -531,7 +515,7 @@ fn an_ask_that_was_passed_on_shows_who_holds_it_now() {
     let What::Word { readers, .. } = &talk.entries[0].what else {
         panic!("a word in {talk:?}")
     };
-    assert_eq!(readers[0], reader("rev-2", true, false));
+    assert_eq!(readers[0], asked("rev-2"));
 }
 
 /// Break: drop an answer the page may not show, and the owner waits for one that came, or show one to a held word.

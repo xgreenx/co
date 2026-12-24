@@ -1,7 +1,9 @@
 //! What a part of a test logs through `tracing`.
 
 use std::io;
-use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex};
+
+use co_core::Whole as _;
 
 use tracing::subscriber::NoSubscriber;
 use tracing::{Dispatch, Level};
@@ -18,10 +20,7 @@ pub struct Warnings(Arc<Mutex<Vec<u8>>>);
 
 impl io::Write for Warnings {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .extend_from_slice(data);
+        self.0.lock().whole().extend_from_slice(data);
         Ok(data.len())
     }
 
@@ -45,7 +44,7 @@ impl Warnings {
 
     /// What was logged so far.
     pub fn text(&self) -> String {
-        String::from_utf8_lossy(&self.0.lock().unwrap_or_else(PoisonError::into_inner)).into_owned()
+        String::from_utf8_lossy(&self.0.lock().whole()).into_owned()
     }
 
     /// What `work` returned, and the warnings it logged.

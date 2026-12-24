@@ -17,9 +17,12 @@ use co_core::{Build, Clock, Command, CommandRunner, Config, Done, RunError, Syst
 use co_fixtures::logs::Warnings;
 use co_fixtures::store::{Clones, GitStore, command, git};
 use co_fixtures::{Program, Suite};
+use co_store::log::LogRow;
 use co_store::roster::Roster;
 use co_store::store::{CURRENT, HELD, MESSAGES, ROTATE_AT, Store, StoreError, Writers};
 use co_store::task::{TaskFile, Tasks};
+use serde::ser::Error as _;
+use serde::{Serialize, Serializer};
 use tracing::Level;
 
 const TASK: &str = "T-0001";
@@ -644,18 +647,14 @@ fn edits_at_every_try_stop_the_write() {
         error.to_string().contains("edited outside co at each of 3 tries"),
         "{error}"
     );
-    assert_eq!(
-        (tries.load(Ordering::SeqCst), fixture.head()),
-        (3, fixture.base.clone())
-    );
+    assert_eq!((tries.load(Ordering::SeqCst), fixture.head()), (3, fixture.base));
 }
 
 #[test]
 fn a_hand_edit_made_meanwhile_waits_for_the_next_write() {
     let fixture = GitStore::opened();
     let intake = fixture.root().join("T-0001/intake.md");
-    let edited = intake.clone();
-    fixture.during("add", 0, move || fs::write(&edited, "# mine\n").expect("an edit"));
+    fixture.during("add", 0, move || fs::write(&intake, "# mine\n").expect("an edit"));
     assert_ne!(fixture.committed("T-0001/intake.md"), "# mine\n");
     fixture.next_write();
     assert_eq!(fixture.committed("T-0001/intake.md"), "# mine\n");
@@ -848,12 +847,11 @@ fn an_edit_that_becomes_a_task_before_it_is_staged_is_not_committed() {
     let edit = fixture.root().join("T-0777");
     fs::write(&edit, "x").expect("an edit");
     let left = AtomicBool::new(true);
-    let made = edit.clone();
     let store = fixture.store_with(Watched::new(move |call| {
         if call.sub == "add" && left.swap(false, Ordering::SeqCst) {
-            fs::remove_file(&made).expect("the edit goes");
-            fs::create_dir(&made).expect("a folder in its place");
-            fs::write(made.join(CURRENT), format!("{FORGED}\n")).expect("a forged log");
+            fs::remove_file(&edit).expect("the edit goes");
+            fs::create_dir(&edit).expect("a folder in its place");
+            fs::write(edit.join(CURRENT), format!("{FORGED}\n")).expect("a forged log");
         }
         call.run()
     }));
@@ -1999,6 +1997,40 @@ fn a_log_whose_lines_refuse_writes_nothing() {
         fs::read_to_string(fixture.root().join("reminders/events.jsonl")).expect("the log"),
         "first\n"
     );
+}
+
+/// A row that is no line, as one with a field that does not serialize.
+#[derive(Serialize)]
+struct Torn {
+    #[serde(serialize_with = "Torn::fail")]
+    field: (),
+}
+
+impl Torn {
+    fn fail<S: Serializer>((): &(), _: S) -> Result<S::Ok, S::Error> {
+        Err(S::Error::custom("no text"))
+    }
+}
+
+impl LogRow for Torn {
+    const FOLDER: &'static str = "reminders";
+}
+
+/// Break: drop the row that is no line, and write the others.
+#[test]
+fn a_row_that_is_no_line_writes_nothing_of_its_write() {
+    let fixture = GitStore::opened();
+    let head = fixture.head();
+    let refused = fixture.store().write(|write| {
+        write.add_lines("notes", &["{}".to_owned()], "note")?;
+        write.add_rows(&[Torn { field: () }], "reminder")
+    });
+    let folder = refused.map_err(|error| match error {
+        StoreError::Unwritten { folder, .. } => folder.to_owned(),
+        other => other.to_string(),
+    });
+    assert_eq!(folder, Err("reminders".to_owned()));
+    assert_eq!((fixture.head(), fixture.status()), (head, String::new()));
 }
 
 /// Two writers that start a new clone's store at once: the second waits for the first's work tree and writes into it.

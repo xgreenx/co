@@ -10,6 +10,7 @@ use co_core::{At, Build, CompanyRoles, Env, Home, PANEL, Refusal, WATCHER};
 use co_fixtures::Suite;
 use co_fixtures::store::GitStore;
 use co_session::prompt::Prompted;
+use co_store::log::LogRow as _;
 use co_store::roster::{
     CLAUDE, Change, FOLDER, Hire, Hold, Member, Proof, Roster, RosterError, Session, SessionError, Stops,
 };
@@ -25,13 +26,13 @@ const PAUSES: [&str; 2] = [
 /// One line of each kind as the staff log holds it: a member's change in ASCII, the owner's words as said.
 const WRITTEN: [&str; 10] = [
     r#"{"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "local_a1", "name": "dev-9", "role": "developer"}"#,
-    r#"{"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "local_moss-9", "name": "moss-9", "role": "developer", "harness": "codex"}"#,
+    r#"{"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "local_moss-9", "name": "zo\u00eb-9", "role": "developer", "harness": "codex"}"#,
     r#"{"v": 1, "kind": "persona", "at": "2026-12-17T10:33:00+00:00", "name": "dev-9", "by": "manager", "reason": "hired", "text": "You test first, caf\u00e9 \u2028 \u2713."}"#,
     r#"{"v": 1, "kind": "held", "at": "2026-12-17T10:40:01.482113+00:00", "entry": "u-1", "words": "stop all, café ✓"}"#,
     r#"{"v": 1, "kind": "lifted", "at": "2026-12-17T11:00:00.000001+00:00", "entry": "u-2", "words": "go on"}"#,
     r#"{"v": 1, "kind": "lifted", "at": "2026-12-17T10:33:00+00:00", "entry": "u-3", "words": "dev-9 go on", "said": "2026-12-17T11:05:00.250000+00:00", "members": ["local_a1"]}"#,
     r#"{"v": 1, "kind": "revoked", "at": "2026-12-17T09:33:20.500000+00:00", "entry": "u-4", "words": "revoke that ✓"}"#,
-    r#"{"v": 1, "kind": "fired", "at": "2026-12-17T10:33:00+00:00", "name": "dev-9"}"#,
+    r#"{"v": 1, "kind": "fired", "at": "2026-12-17T10:33:00+00:00", "name": "zo\u00eb-9"}"#,
     r#"{"v": 1, "kind": "quiet", "at": "2026-12-17T10:33:00+00:00", "on": true, "by": "manager"}"#,
     r#"{"v": 1, "kind": "quiet", "at": "2026-12-17T10:33:00+00:00", "on": false, "by": "owner", "word": "W-0001"}"#,
 ];
@@ -721,7 +722,7 @@ fn a_lift_on_words_typed_after_the_hold_clears_it() {
         .roster()
         .lift_stops(&spoken("go on", &said), &stopped, moment("2026-12-17T11:00:00Z"))
         .expect("a stop lift");
-    let roster = [hold.clone(), stop_lift].roster();
+    let roster = [hold, stop_lift].roster();
     assert!(roster.hold.is_some());
     let again = roster.lift(&spoken("go on", &said), moment("2026-12-17T11:01:00Z"));
     assert_eq!(

@@ -9,10 +9,10 @@ use std::fs;
 use std::io;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use co_core::{Home, NotASha, PullRequestRef, Refuses, Replace as _, Repo, Sha, Verdict};
+use co_core::{Home, NotASha, PullRequestRef, Refuses, Replace as _, Repo, Sha, Verdict, Whole as _};
 use lru::LruCache;
 use thiserror::Error;
 
@@ -42,7 +42,7 @@ trait Entered<T> {
 
 impl<T> Entered<T> for Mutex<T> {
     fn enter(&self) -> MutexGuard<'_, T> {
-        self.lock().unwrap_or_else(PoisonError::into_inner)
+        self.lock().whole()
     }
 }
 

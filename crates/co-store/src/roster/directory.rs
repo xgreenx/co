@@ -6,11 +6,12 @@ use std::time::Duration;
 
 use co_core::{
     ClosedTasks, CompanySession, MANAGER, MemberName, Refusal, Refuses, RoleNames, SessionRecord, SessionRecords,
+    SessionsError,
 };
 use indexmap::IndexMap;
 use thiserror::Error;
 
-use super::{Left, Roster, RosterError, Session};
+use super::{Hire, Left, Roster, RosterError, Session};
 use crate::store::{Store, StoreError};
 use crate::task::{Task, Tasks};
 
@@ -99,15 +100,15 @@ impl Directory {
     }
 
     /// The Claude conversations of every session that is or was a member, as `records` and the tasks name them.
-    pub fn conversations(&self, records: &SessionRecords) -> BTreeSet<String> {
+    pub fn conversations(&self, records: &SessionRecords) -> Result<BTreeSet<String>, SessionsError> {
         let ours: Vec<&String> = self.names.keys().chain(self.former.keys()).collect();
-        let sessions = records.all().0;
+        let sessions = records.all()?.0;
         let ran = sessions
             .iter()
             .filter(|record| ours.iter().any(|member| record.runs_for(member)))
             .flat_map(SessionRecord::conversations)
             .map(str::to_owned);
-        ran.chain(self.aliases.keys().cloned()).collect()
+        Ok(ran.chain(self.aliases.keys().cloned()).collect())
     }
 
     /// The store's members: its readable tasks' and its roster's.
@@ -174,13 +175,13 @@ impl Directory {
         staff.find(|member| self.names.get(*member).is_some_and(|held| held == name))
     }
 
-    /// The session, other than `session`, that has `name` in an open task and no place on the staff: a hire under the
-    /// name would take its messages.
-    pub fn loses(&self, name: &str, session: &str) -> Option<&str> {
+    /// The session, other than the one `hire` names, that has its name in an open task and no place on the staff: the
+    /// hire would take its messages.
+    pub fn loses(&self, hire: &Hire<'_>) -> Option<&str> {
         let at_work = |member: &String| self.roles.values().any(|members| members.contains(member));
         self.names
             .iter()
-            .filter(|(member, held)| *held == name && *member != session)
+            .filter(|(member, held)| *held == hire.name && *member != hire.session)
             .map(|(member, _)| member)
             .find(|member| !self.staff.contains(*member) && at_work(member))
             .map(String::as_str)
@@ -273,15 +274,10 @@ impl Directory {
     pub fn quiet(&self, member: &str) -> Duration {
         QUIET
             .iter()
-            .filter(|(role, _)| self.holds(role, member))
+            .filter(|(role, _)| self.held_by(member).any(|held| held == *role))
             .map(|(_, quiet)| *quiet)
             .max()
             .unwrap_or_default()
-    }
-
-    /// Whether `member` holds `role` in an open task, or as a standing member.
-    pub fn holds(&self, role: &str, member: &str) -> bool {
-        self.roles.get(role).is_some_and(|members| members.contains(member))
     }
 
     /// The roles `member` holds in an open task, or as a standing member.

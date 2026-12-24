@@ -13,7 +13,7 @@ use co_core::{
 };
 use co_github::{GitHubError, GitReads, PinState};
 use co_ledger::LogError;
-use co_ledger::decisions::{LOG, Ledger, Moment};
+use co_ledger::decisions::{Ledger, Moment};
 use co_messages::button::fixed::FixedError;
 use co_store::called::called;
 use co_store::raised::TellsQuestions;
@@ -131,7 +131,7 @@ impl FromStr for Pin {
 #[derive(Clone, Copy, Debug)]
 pub struct Assignment<'a> {
     /// The task's id.
-    pub task_id: &'a str,
+    pub task_id: &'a TaskId,
     /// The role.
     pub role: &'a str,
     /// The session's id.
@@ -279,7 +279,7 @@ impl Company<'_> {
     /// moved, so no write reverts them.
     pub fn plan(&self, rewrite: &Rewrite<'_>) -> Result<Planned, CompanyError> {
         self.store.write(|write| {
-            let task = write.load(rewrite.task_id)?;
+            let task = write.load(rewrite.task_id.as_str())?;
             self.member(&task, rewrite.file.writers())?;
             self.clean(rewrite.text)?;
             if let Some(refusal) = rewrite.refusal() {
@@ -294,7 +294,7 @@ impl Company<'_> {
                 None => rewrite.over(held).map(|text| rewrite.keyed(text, &names)),
             };
             let (before, after) = write.replace(
-                rewrite.task_id,
+                rewrite.task_id.as_str(),
                 file,
                 |held| over(held).map_err(CompanyError::from),
                 file.name(),
@@ -303,7 +303,7 @@ impl Company<'_> {
                 let member = task.member_of(&self.session).and_then(|member| task.names.get(member));
                 let by = member.map_or(self.session.id.as_str(), String::as_str);
                 self.end_built(write, rewrite.task_id, by, (&before, &after))?;
-                self.print_decisions(write, rewrite.task_id)?;
+                self.print_decisions(write, rewrite.task_id.as_str())?;
             }
             Ok(Planned {
                 file: rewrite.file,
@@ -418,7 +418,7 @@ impl Company<'_> {
                 id: old.to_owned(),
                 claude: None,
             };
-            let conversations = records.conversations_of(old);
+            let conversations = records.conversations_of(old).map_err(Refusal::from)?;
             let mut lines = Vec::new();
             for task in tasks {
                 for claude in conversations
@@ -464,7 +464,7 @@ impl Company<'_> {
     /// its id or, where rows share it, by more of its label's first words, with or without the marks a label carries:
     /// the cell then names it, under the name the task knows it by, and it holds the row's review position on the task
     /// in the repos the row works in. The first take wins.
-    pub fn take(&mut self, task_id: &str, named: &str) -> Result<(Task, Row), CompanyError> {
+    pub fn take(&mut self, task_id: &TaskId, named: &str) -> Result<(Task, Row), CompanyError> {
         let words: Vec<&str> = named.split_whitespace().collect();
         let wanted = words.iter().map(|w| Row::id_of(w)).collect::<Vec<_>>().join(" ");
         let roster = self.staff()?;
@@ -493,12 +493,12 @@ impl Company<'_> {
         let limits = self.build.limits()?;
         let store = self.store;
         store.write(|write| {
-            let task = write.load(task_id)?;
+            let task = write.load(task_id.as_str())?;
             let session = self.known(&task, &roster);
             let member = task.member_of(&session).unwrap_or(&session.id).to_owned();
             let name = task.names.get(&member).unwrap_or(&standing.name).clone();
             let plan = TaskFile::Plan;
-            let last = LastPlanned::of(store, task_id)?;
+            let last = LastPlanned::of(store, task_id.as_str())?;
             let claim = |text: &str| {
                 let plan = Plan::from(text);
                 let [row] = rows_named(&plan).try_into().map_err(count)?;
@@ -516,7 +516,7 @@ impl Company<'_> {
                 Ok(plan.with_owners(&HashMap::from([(row.line.clone(), row.taken_by(&name))])))
             };
             let (_, after) = write.replace(
-                task_id,
+                task_id.as_str(),
                 plan,
                 |text| claim(text).map_err(CompanyError::from),
                 plan.name(),
@@ -529,14 +529,13 @@ impl Company<'_> {
                 row: row.id().to_owned(),
                 repos: row.repos_in(&task.repos),
             };
-            Ok((self.append(write, task_id, taken.into(), None)?, row))
+            Ok((self.append(write, task_id.as_str(), taken.into(), None)?, row))
         })
     }
 
-    /// Opens the task `new`, pinned for life; this session manages it. Only the manager of an open task opens one, since
-    /// its creator manages it and its members' writes reach its repos; an empty store takes its first task from any
-    /// session. The pin is one `checkout` finds on origin's main in the `main` checkout: never a branch head or the
-    /// personality sha, since only main's commits passed review. A title that holds a credential is refused.
+    /// Opens the task `new`, which this session manages. Only the manager of an open task opens one; an empty store takes
+    /// its first from any session. Refuses a title that holds a credential, and a pin that `checkout` does not find on
+    /// origin's main in the `main` checkout, since only main's commits passed review.
     pub fn new_task(&mut self, new: &NewTask<'_>, checkout: &impl GitReads, main: &Path) -> Result<Task, CompanyError> {
         let NewTask { title, repos, pin } = *new;
         self.clean(title)?;
@@ -601,7 +600,7 @@ impl Company<'_> {
         let role = names.key(role).unwrap_or(role);
         let store = self.store;
         store.write(|write| {
-            let task = write.load(task_id)?;
+            let task = write.load(task_id.as_str())?;
             self.member(&task, &[MANAGER])?;
             if let Some(refusal) = task.pause_refusal() {
                 // A developer without `reviews` comes to write, whatever groups hold its role.
@@ -655,7 +654,7 @@ impl Company<'_> {
                 repo,
                 reviews: bound,
             };
-            self.append(write, task_id, assigned.into(), None)
+            self.append(write, task_id.as_str(), assigned.into(), None)
         })
     }
 
@@ -777,7 +776,7 @@ impl Company<'_> {
                 return Err(Refusal::new(format!("{task_id} is closed; it merges nothing more")).into());
             }
             if let Merges::Company(id) = to {
-                let ledger = write.read_log(LOG.folder)?.parse::<Ledger>()?;
+                let ledger = Ledger::of(write)?;
                 let now = store.now();
                 let today = now.to_zoned(TimeZone::UTC).date();
                 let decision = ledger.whole_task(id, task_id, &Moment::at(&*write, today))?;
@@ -909,10 +908,10 @@ impl Company<'_> {
     /// task's repos, and its role's messages stop ringing it; its verdicts, threads and PRs stay its
     /// own. The free cells of the open rows it took come back in the same write. Returns what it did and the
     /// `plan.md` write that gave its rows back.
-    pub fn unassign(&mut self, task_id: &str, named: &str) -> Result<(String, Planned), CompanyError> {
+    pub fn unassign(&mut self, task_id: &TaskId, named: &str) -> Result<(String, Planned), CompanyError> {
         let store = self.store;
         store.write(|write| {
-            let task = write.load(task_id)?;
+            let task = write.load(task_id.as_str())?;
             self.member(&task, &[MANAGER])?;
             if !task.open() {
                 return Err(Refusal::new(format!("{task_id} is closed; its members stay as they were.")).into());
@@ -946,7 +945,7 @@ impl Company<'_> {
                 ))
                 .into());
             }
-            let last = LastPlanned::of(store, task_id)?;
+            let last = LastPlanned::of(store, task_id.as_str())?;
             let restore = |text: &str| {
                 let plan = Plan::from(text);
                 let owners: HashMap<String, String> = plan
@@ -961,7 +960,7 @@ impl Company<'_> {
             };
             let file = HandFile::Plan;
             let (before, after) = write.replace(
-                task_id,
+                task_id.as_str(),
                 file.file(),
                 |text| restore(text).map_err(CompanyError::from),
                 file.name(),
@@ -994,7 +993,7 @@ impl Company<'_> {
             }
             self.append(
                 write,
-                task_id,
+                task_id.as_str(),
                 Unassigned {
                     member: session.clone(),
                 }

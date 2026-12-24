@@ -12,7 +12,6 @@ use co_session::conversation::Reads;
 use co_session::cuts::Verdict;
 use co_store::roster::{Directory, DirectoryError, Roster, RosterError, Session};
 use co_store::store::Store;
-use co_watch::state::StateError;
 use thiserror::Error;
 
 use crate::cmd::msg::Print;
@@ -58,9 +57,9 @@ enum Unread {
     /// The tasks or the staff log.
     #[error(transparent)]
     Directory(#[from] DirectoryError),
-    /// The ringer's `ring.json`.
+    /// The members' conversations: the ringer's `ring.json` or the session records.
     #[error(transparent)]
-    State(#[from] StateError),
+    Conversations(#[from] Refusal),
 }
 
 /// What `co cut` tells the session that runs it.

@@ -3,7 +3,9 @@
 use std::error::Error;
 
 use co_core::{At, Refusal, ReminderId};
+use co_ledger::reminders::Line;
 use co_ledger::{Day, LogError, Reminder, Reminders};
+use co_store::log::LogRow as _;
 
 type Outcome = Result<(), Box<dyn Error>>;
 
@@ -20,24 +22,24 @@ impl Log {
     }
 
     /// The reminder a change returns, its line appended to the log.
-    fn kept(&mut self, (reminder, line): (Reminder, String)) -> Reminder {
-        self.0.push_str(&format!("{line}\n"));
-        reminder
+    fn kept(&mut self, (reminder, line): (Reminder, Line)) -> Result<Reminder, Box<dyn Error>> {
+        self.0.push_str(&format!("{}\n", line.line()?));
+        Ok(reminder)
     }
 
     fn remind(&mut self, due: &str, text: &str, link: &str) -> Result<Reminder, Box<dyn Error>> {
         let added = self.reminders()?.add(due.parse()?, text, Some(link), now()?)?;
-        Ok(self.kept(added))
+        self.kept(added)
     }
 
     fn postpone(&mut self, id: ReminderId, due: &str) -> Result<Reminder, Box<dyn Error>> {
         let moved = self.reminders()?.postpone(id, due.parse()?, now()?)?;
-        Ok(self.kept(moved))
+        self.kept(moved)
     }
 
     fn done(&mut self, id: ReminderId) -> Result<Reminder, Box<dyn Error>> {
         let closed = self.reminders()?.close(id, now()?)?;
-        Ok(self.kept(closed))
+        self.kept(closed)
     }
 }
 

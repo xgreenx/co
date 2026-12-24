@@ -14,12 +14,13 @@ use std::slice;
 
 use co_cli::main_head::MainHead;
 use co_core::company::CHECKOUT;
-use co_core::{AskedMethod, At, Build, Changed, Config, Env, Ruling};
+use co_core::{AskedMethod, Assigned, At, Build, Changed, Config, Env, Ruling};
 use co_fixtures::github::Repo;
 use co_fixtures::roles::{ORG, REVIEWER, ROLES, THINKING};
 use co_fixtures::tasks::{TaskFolder, commit_id, session};
 use co_fixtures::{Prepared, Program};
 use co_roles::roles::{Catalog, Checkout, Compose, EXPORT, PROMPTS, Personality};
+use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER};
 use tempfile::TempDir;
 
@@ -172,11 +173,16 @@ impl World {
 
     /// The developer `name`, hired with the session `local_<key>`.
     fn hire(&self, name: &str, key: &str) -> Outcome {
+        self.hire_as("developer", name, key)
+    }
+
+    /// The `role` `name`, hired with the session `local_<key>`.
+    fn hire_as(&self, role: &str, name: &str, key: &str) -> Outcome {
         let hired = Change::Hired {
             at: "2026-12-18T10:00:00+00:00".parse::<At>()?,
             session: format!("local_{key}"),
             name: name.to_owned(),
-            role: "developer".to_owned(),
+            role: role.to_owned(),
             harness: "claude".to_owned(),
         };
         let line = hired.line()?;
@@ -335,6 +341,34 @@ fn a_pin_without_role_prompts_is_named_and_never_as_served() -> Outcome {
     assert!(synced.stdout.contains(&lacks), "{synced}");
     assert!(!synced.stdout.contains("holds the prompts"), "{synced}");
     assert!(!world.prompts(&bare).exists(), "{synced}");
+    Ok(())
+}
+
+/// A member whose role has no prompt at the pin is told so at each sync, by its name and by its task. Breaks, each in
+/// turn: look only at the first sync; look the role up by the name alone.
+#[test]
+fn a_sync_fails_when_the_pin_lacks_the_member_s_card() -> Outcome {
+    let world = World::open()?;
+    world.hire("dev-1", "dev1")?;
+    world.hire_as("architect", "arch-1", "arch1")?;
+    let lacks = format!("task pin {} has no .claude/agents/architect.md", &world.pin[..7]);
+    let assigned = Assigned {
+        role: "architect".to_owned(),
+        member: "local_dev".to_owned(),
+        name: "a-helper".to_owned(),
+        repo: None,
+        reviews: String::new(),
+    };
+    world
+        .tasks
+        .append(&world.task, &session("local_m"), assigned.into(), None)?;
+    for name in ["arch-1", "arch-1", &world.task] {
+        let synced = world.sync_as(&world.pin, name)?;
+        assert_eq!(synced.code, Some(1), "{synced}");
+        assert!(synced.stdout.contains(&lacks), "{synced}");
+    }
+    let synced = world.sync_as(&world.pin, "dev-1")?;
+    assert_eq!(synced.code, Some(0), "{synced}");
     Ok(())
 }
 

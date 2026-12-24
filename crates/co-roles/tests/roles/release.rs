@@ -5,7 +5,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
 
-use co_core::{RoleNames, Sha};
+use co_core::{MemberName, RoleNames, Sha};
 use co_fixtures::github::Repo;
 use co_fixtures::tasks::{commit_id, session, step};
 use co_roles::roles::{Members, WorkError};
@@ -57,7 +57,8 @@ impl Held {
             catalog: &catalog,
             called: RoleNames::default(),
         };
-        members.release(&self.company.root, task, name, &self.work())
+        let name = name.map(|name| name.parse::<MemberName>().expect("a member's name"));
+        members.release(&self.company.root, task, name.as_ref(), &self.work())
     }
 
     /// Why the release is refused.

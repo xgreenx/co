@@ -147,7 +147,7 @@ impl Bench {
 
 /// Sends each line the server logs to the test.
 #[derive(Clone)]
-struct Logged(Arc<Mutex<Sender<String>>>);
+pub(crate) struct Logged(pub(crate) Arc<Mutex<Sender<String>>>);
 
 impl Write for Logged {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {

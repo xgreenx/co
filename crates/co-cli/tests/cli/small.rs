@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::ffi::OsString;
-use std::fs;
-use std::os::unix::fs::symlink;
+use std::fs::{self, Permissions};
+use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::slice;
@@ -23,6 +23,7 @@ use co_review::link::{Link, LinkedFrom};
 use co_review::live::Live;
 use co_review::merge::{MergeRequest, Merging};
 use co_review::verdict::Judgment;
+use co_store::log::LogRow as _;
 use co_store::raised::{TaskQuestions, TellsQuestions};
 use co_store::roster::{Change, FOLDER};
 use co_store::store::{Store, StoreError};
@@ -114,9 +115,8 @@ impl Small {
         root.run(&["rev-parse", "HEAD"])
     }
 
-    /// What `bin/co <args>` prints for the manager; a refusal fails the test with its words.
     /// Has its program read folders of acts, as `co update` does: nothing goes to a folder without a table, and a doer
-    /// that is none is named.
+    /// that is none is named, as is a program that can't run there. Break: ask no program whether it is ready.
     fn reads_acts(&self) -> Outcome {
         let acts = self.root().join("build/acts");
         let folder = acts.to_str().ok_or("no text")?;
@@ -127,9 +127,31 @@ impl Small {
             let refused = self.co(args).expect_err("a bad doer").to_string();
             assert!(refused.contains("[press] merge"), "{refused}");
         }
+        fs::write(acts.join("acts.toml"), "[press]\nmerge = \"program:land\"\n")?;
+        let run = ["settings", "acts", folder];
+        let program = acts.join("land");
+        fs::set_permissions(&acts, Permissions::from_mode(0o755))?;
+        for (mode, lacks) in [
+            (None, "No such file"),
+            (Some(0o644), "not marked as a program"),
+            (Some(0o755), ""),
+        ] {
+            if let Some(mode) = mode {
+                fs::write(&program, "#!/bin/sh\n")?;
+                fs::set_permissions(&program, Permissions::from_mode(mode))?;
+            }
+            match self.co(&run) {
+                Ok(_) => assert_eq!(lacks, "", "{mode:?}"),
+                Err(refused) => assert!(
+                    !lacks.is_empty() && refused.to_string().contains(lacks),
+                    "{mode:?}: {refused}"
+                ),
+            }
+        }
         Ok(fs::remove_dir_all(&acts)?)
     }
 
+    /// What `bin/co <args>` prints for the manager; a refusal fails the test with its words.
     fn co(&self, args: &[&str]) -> Outcome<String> {
         let path = std::env::var_os("PATH").unwrap_or_default();
         let env: BTreeMap<&str, OsString> = BTreeMap::from([
@@ -308,7 +330,7 @@ fn a_copy_of_the_small_company_takes_a_request_to_its_merge() -> Outcome {
     office.hire("dev-1", "developer")?;
     office.hire("rev-1", "reviewer")?;
     office.member("manager").assign(&Assignment {
-        task_id: task,
+        task_id: &task.parse()?,
         role: "developer",
         member: "local_dev-1",
         name: "dev-1",

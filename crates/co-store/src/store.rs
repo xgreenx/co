@@ -22,12 +22,13 @@ use std::io::{self, Write as _};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::str::Utf8Error;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard};
 use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
 use co_core::{
-    Approvals, Clock, CommandRunner, Done, Env, Fold as _, GitDir, IfThere as _, Refuses, RunError, System, SystemClock,
+    Approvals, Clock, CommandRunner, Done, Env, Fold as _, GitDir, IfThere as _, Refuses, RunError, System,
+    SystemClock, Whole as _,
 };
 use co_sys::FileLock;
 use jiff::Timestamp;
@@ -98,6 +99,14 @@ const TRIES: usize = 3;
 /// Why the store refused or failed a read or a write.
 #[derive(Debug, Error)]
 pub enum StoreError {
+    /// A row is no line of its log.
+    #[error("a row of {folder} is no line of its log, so nothing was written: {source}")]
+    Unwritten {
+        /// The log's folder.
+        folder: &'static str,
+        /// Why.
+        source: serde_json::Error,
+    },
     /// A hand file changed between the read a write decided from and its write.
     #[error("{} was edited while this write decided from it; nothing was written: run the command again", path.display())]
     EditedWhileDeciding {
@@ -592,17 +601,25 @@ impl Store {
     }
 
     /// The size of the whole message log, which every command that needs a message reads.
-    pub fn message_bytes(&self) -> u64 {
-        let Ok(entries) = fs::read_dir(self.root.join(MESSAGES)) else {
-            return 0;
+    pub fn message_bytes(&self) -> Result<u64, StoreError> {
+        let folder = self.root.join(MESSAGES);
+        let unread = |source| StoreError::Io {
+            path: folder.clone(),
+            source,
         };
-        entries
-            .flatten()
-            .filter(|entry| entry.file_name().as_encoded_bytes().ends_with(b".jsonl"))
-            .filter_map(|entry| fs::metadata(entry.path()).ok())
-            .filter(fs::Metadata::is_file)
-            .map(|info| info.len())
-            .sum()
+        let Some(entries) = fs::read_dir(&folder).if_there().map_err(unread)? else {
+            return Ok(0);
+        };
+        let mut bytes = 0;
+        for entry in entries {
+            let entry = entry.map_err(unread)?;
+            if !entry.file_name().as_encoded_bytes().ends_with(b".jsonl") {
+                continue;
+            }
+            let info = fs::metadata(entry.path()).if_there().map_err(unread)?;
+            bytes += info.filter(fs::Metadata::is_file).map_or(0, |info| info.len());
+        }
+        Ok(bytes)
     }
 
     /// Holds the store lock over one write: what `decide` adds through its [`Write`], and whatever it decides from,
@@ -631,6 +648,7 @@ impl Store {
 
     /// `write` of the lines `lines` makes from `folder`'s log as it stands under the store lock; a refusal from
     /// `lines` writes nothing.
+    #[cfg(feature = "test-helpers")]
     pub fn log<E: From<StoreError>>(
         &self,
         folder: &str,
@@ -1147,7 +1165,7 @@ impl Store {
 
     /// Each thread's write in progress; a thread that panicked mid-write left no write to keep.
     fn writing(&self) -> MutexGuard<'_, HashMap<ThreadId, Option<File>>> {
-        self.writing.lock().unwrap_or_else(PoisonError::into_inner)
+        self.writing.lock().whole()
     }
 
     /// git in `cwd`.

@@ -19,17 +19,17 @@ use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use co_core::daemon::{Route as _, Serves};
 use co_core::{
     Assigned, At, AtError, Blocker, Body, Build, Clock, Config, Created, Decision, Event, Moved, NoteId, Orbit,
-    PrLinked, Presence, Refusal, StaffList, StaffRoute, StaffRow, StepTaken, TaskId, Verdict,
+    PrLinked, Presence, Refusal, StaffList, StaffRoute, StaffRow, StepTaken, TaskId, Verdict, Whole as _,
 };
 use co_ledger::Signature;
-use co_ledger::decisions::{Draft, Ends, LOG, Ledger, Level, Reach};
+use co_ledger::decisions::{Draft, Ends, Ledger, Level, Line, Reach};
 use co_ledger::notes::{
-    AnyOf, Event as Trigger, Form, LOG as NOTES, Move, Moving, Needed, Notes, On, Program, Showing, Shown, Source,
+    AnyOf, Event as Trigger, Form, Line as NoteLine, Move, Moving, Needed, Notes, On, Program, Showing, Shown, Source,
     Topic, Without,
 };
 use co_messages::members::KeptStaff;
@@ -42,7 +42,7 @@ use co_page::deploys::DeploysRoute;
 use co_page::disk::DiskRoute;
 use co_page::history::HistoryRoute;
 use co_page::members::{Crew, Crews, MembersRoute};
-use co_page::merges::MergesRoute;
+use co_page::merges::{MergeTitlesRoute, MergesRoute};
 use co_page::notes::{Learned, LiveNotes, NotesRoute};
 use co_page::roles::RolesRoute;
 use co_page::rows::{Ask, Rows, RowsRoute, TaskPlan};
@@ -52,6 +52,7 @@ use co_page::tasks::{OpenTasks, Standing, TasksRoute};
 use co_page::waits::WaitsRoute;
 use co_page::wishes::WishesRoute;
 use co_shown::{PageList, PageScreen, Screens, Stored};
+use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER as STAFF};
 use co_store::store::{CURRENT, Store};
 use co_watch::versions::VersionsRoute;
@@ -92,6 +93,10 @@ fn main() -> Outcome<ExitCode> {
         (TasksRoute::NAME, typescript("tasks", "Tasks", &company.standing()?)?),
         (RowsRoute::NAME, typescript("rows", "Rows", &company.plan()?)?),
         (MergesRoute::NAME, typescript("merges", "Merges", &merges::sample()?)?),
+        (
+            MergeTitlesRoute::NAME,
+            typescript("titles", "MergeTitles", &merges::titles()?)?,
+        ),
         (NotesRoute::NAME, typescript("notes", "Notes", &company.learned()?)?),
         (DayRoute::NAME, typescript("day", "Day", &day::sample()?)?),
         (HistoryRoute::NAME, typescript("past", "Past", &history::sample()?)?),
@@ -163,14 +168,14 @@ impl Hand {
     }
 
     fn set(&self, at: &str) -> Outcome {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = at.parse()?;
+        *self.0.lock().whole() = at.parse()?;
         Ok(())
     }
 }
 
 impl Clock for Hand {
     fn now(&self) -> Timestamp {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        *self.0.lock().whole()
     }
 }
 
@@ -510,7 +515,7 @@ impl Company {
 
     /// Records the decision `draft`.
     fn record(&self, draft: Draft) -> Outcome {
-        let folder = self.tasks().join(LOG.folder);
+        let folder = self.tasks().join(Line::FOLDER);
         fs::create_dir_all(&folder)?;
         let log = folder.join(CURRENT);
         let text = if log.exists() {
@@ -523,7 +528,7 @@ impl Company {
         let (_, line) = text
             .parse::<Ledger>()?
             .add(checked, "2026-05-04T09:00:00+00:00".parse()?)?;
-        Ok(fs::write(log, format!("{text}{}\n", line.trim_end()))?)
+        Ok(fs::write(log, format!("{text}{}\n", line.line()?))?)
     }
 
     /// `body` at the end of the log of `task`, by `session`.
@@ -547,7 +552,7 @@ impl Company {
 
     /// Adds the note `form`, written at `at`; its reader lets it in when `live`, found by `found` too.
     fn learn(&self, at: &str, form: Form, live: bool, found: Option<Topic>) -> Outcome<NoteId> {
-        let folder = self.tasks().join(NOTES.folder);
+        let folder = self.tasks().join(NoteLine::FOLDER);
         fs::create_dir_all(&folder)?;
         let log = folder.join(CURRENT);
         let mut text = if log.exists() {
@@ -560,7 +565,7 @@ impl Company {
         let (standing, line) = text
             .parse::<Notes>()?
             .add(form.checked(&approvals)?, "dev-1", None, written)?;
-        text = format!("{text}{}\n", line.trim_end());
+        text = format!("{text}{}\n", line.line()?);
         if live {
             let moving = Moving {
                 to: Move::Live {
@@ -576,7 +581,7 @@ impl Company {
             };
             let notes = text.parse::<Notes>()?;
             let (_, line) = notes.move_to(standing.note.id, moving, signature, &approvals)?;
-            text = format!("{text}{}\n", line.trim_end());
+            text = format!("{text}{}\n", line.line()?);
         }
         fs::write(log, text)?;
         Ok(standing.note.id)

@@ -4,6 +4,7 @@
 //! A child these tests start is this test binary again, running one of the ignored entry points below by name.
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::fd::{AsFd, AsRawFd};
@@ -22,13 +23,13 @@ use rustix::process::{Pid as RawPid, Signal, WaitId, WaitIdOptions, waitid};
 const ARGUMENT: &str = "CO_CORE_TEST_ARGUMENT";
 
 /// A child running the ignored test `entry` with `argument`, its standard output read up to `ready:`.
-struct Helper {
-    child: Child,
+pub(crate) struct Helper {
+    pub(crate) child: Child,
     out: BufReader<ChildStdout>,
 }
 
 impl Helper {
-    fn start(entry: &str, argument: &str) -> Helper {
+    pub(crate) fn start(entry: &str, argument: impl AsRef<OsStr>) -> Helper {
         let mut child = Spawn::new(std::env::current_exe().expect("this test binary"))
             .args(["--ignored", "--exact", "--nocapture", "--test-threads=1", entry])
             .env(ARGUMENT, argument)
@@ -41,7 +42,7 @@ impl Helper {
     }
 
     /// What follows `ready:` in the child's output; the test harness writes the test's name before it on its line.
-    fn ready(&mut self) -> String {
+    pub(crate) fn ready(&mut self) -> String {
         let mut line = String::new();
         loop {
             line.clear();
@@ -79,7 +80,7 @@ impl Drop for Helper {
     }
 }
 
-fn argument() -> String {
+pub(crate) fn argument() -> String {
     std::env::var(ARGUMENT).expect("started by a test of this file")
 }
 
@@ -90,7 +91,7 @@ fn argument() -> String {
 fn held_child() {
     let own = Own::new(argument());
     let held = own.hold().expect("the record is written");
-    writeln!(std::io::stdout(), "ready:").expect("the parent reads");
+    writeln!(io::stdout(), "ready:").expect("the parent reads");
     io::copy(&mut io::stdin(), &mut io::sink()).expect("its input reads");
     drop(held);
 }
@@ -106,12 +107,12 @@ fn locking_child() {
     let script = "{ echo started > \"$1\"; read line; } < \"$2\"";
     let argv = ["sh", "-c", script, "sh", &started, &end].map(String::from);
     let command = Command::new(argv, Duration::from_secs(30)).hold(lock.as_fd());
-    writeln!(std::io::stdout(), "ready:").expect("the parent reads");
+    writeln!(io::stdout(), "ready:").expect("the parent reads");
     System::default().run(&command).expect("it runs");
 }
 
 fn held(path: &Path) -> Helper {
-    let mut child = Helper::start("process::held_child", &path.display().to_string());
+    let mut child = Helper::start("process::held_child", path.display().to_string());
     child.ready();
     child
 }
@@ -233,6 +234,21 @@ fn a_pid_the_kernel_gave_to_a_later_process_is_never_signalled() {
     assert!(!stale.exists(), "the stale record goes");
 }
 
+/// A record that does not read stays, and neither a stop nor a second hold takes it for none: the process it named runs
+/// on. Break: read a damaged record as none.
+#[test]
+fn a_damaged_record_is_an_error_and_stays() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let path = dir.path().join("w.json");
+    let mut first = held(&path);
+    std::fs::write(&path, "{\"pid\":").expect("the record is damaged");
+    let refused = Own::new(&path).stop().expect_err("it names nobody").to_string();
+    assert!(refused.contains(&path.display().to_string()), "{refused}");
+    assert!(matches!(Own::new(&path).hold(), Err(HoldError::Io(_))));
+    assert!(first.runs(), "nobody ended it");
+    assert!(path.exists(), "the record stays");
+}
+
 /// A held record's file goes when the hold is dropped. Break: no `Drop`.
 #[test]
 fn hold_removes_its_record_when_the_block_ends() {
@@ -306,7 +322,7 @@ fn a_held_lock_outlives_its_killed_taker_until_the_command_ends() {
         .write(true)
         .open(end)
         .expect("the end's pipe");
-    let mut taker = Helper::start("process::locking_child", &path.display().to_string());
+    let mut taker = Helper::start("process::locking_child", path.display().to_string());
     taker.ready();
     let heard = within(Duration::from_secs(10), move || {
         std::fs::read_to_string(started).expect("the pipe reads")

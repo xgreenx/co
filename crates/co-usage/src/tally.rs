@@ -11,11 +11,11 @@ use std::mem;
 use std::path::{Path, PathBuf};
 #[cfg(feature = "test-helpers")]
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard};
 
 use co_core::company::USAGE_HISTORY_TASK;
 use co_core::daemon::Serves;
-use co_core::{Build, Home, SessionRecords, Sessions};
+use co_core::{Build, Home, SessionRecords, Sessions, Whole as _};
 use co_store::store::Store;
 use co_store::task::TaskFile;
 use jiff::Timestamp;
@@ -107,8 +107,10 @@ pub(crate) struct Inner {
     seen: BTreeMap<String, BTreeSet<String>>,
     /// The logs the first pass has not read to their end.
     pending: BTreeSet<PathBuf>,
-    /// The folders and files the last listing could not read.
+    /// The logs' folders and files the last listing could not read.
     unlisted: usize,
+    /// Whether the message log did not read at the last look.
+    mail_unread: bool,
     /// The last answer that had read every log, kept, whose totals answer while the first pass reads every log again
     /// after another build's reads went.
     answered: Option<Document>,
@@ -158,7 +160,7 @@ impl Tally {
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
-        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+        self.inner.lock().whole()
     }
 
     /// The bytes its read buffer holds: none between answers once the first pass ended.
@@ -169,7 +171,7 @@ impl Tally {
 
     /// The read buffer. Taken after the state's lock when both are held, never before it.
     fn reader(&self) -> MutexGuard<'_, Reader> {
-        self.reader.lock().unwrap_or_else(PoisonError::into_inner)
+        self.reader.lock().whole()
     }
 
     /// Reads every log to its end the first time, a piece at a time, each piece kept as it is read: answers meanwhile
@@ -244,11 +246,15 @@ impl Tally {
         for path in self.look(inner) {
             self.read_whole(inner, &path);
         }
-        let mut reader = self.reader();
-        let grew = inner.mail.grow(&self.places.messages, &mut reader);
-        reader.release();
-        drop(reader);
-        self.count(usize::from(grew));
+        self.read_mail(inner);
+        self.reader().release();
+    }
+
+    /// Reads on the message log; a folder of it that does not list counts among the places not read.
+    fn read_mail(&self, inner: &mut Inner) {
+        let grew = inner.mail.grow(&self.places.messages, &mut self.reader());
+        inner.mail_unread = grew.is_err();
+        self.count(usize::from(grew.unwrap_or_default()));
     }
 
     /// Loads the kept reads and lists the logs, once: what grew since is left for the first pass.
@@ -274,8 +280,7 @@ impl Tally {
         inner.seen = self.kept.seen();
         let todo = self.look(inner);
         inner.pending = todo.into_iter().collect();
-        let grew = inner.mail.grow(&self.places.messages, &mut self.reader());
-        self.count(usize::from(grew));
+        self.read_mail(inner);
         inner.phase = Phase::Reading;
     }
 

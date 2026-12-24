@@ -42,7 +42,12 @@ main:has(> .space:not([hidden])) { display: grid; grid-template-rows: minmax(0, 
 .space-sky { position: absolute; inset: 0; overflow: hidden; outline: none; touch-action: none; user-select: none; -webkit-user-select: none; }
 .space-sky canvas { position: absolute; inset: 0; }
 .space-over { cursor: pointer; }
+.space-take { cursor: grab; }
 .space-held { cursor: grabbing; }
+/* A member in the hand: what letting go does, and the task it is held over. */
+.space-carry { position: absolute; z-index: 2; top: 0; left: 0; width: max-content; max-width: min(20rem, 90%); padding: 0.35rem 0.8rem; border-radius: 1rem; background: rgb(5 7 12); box-shadow: 0 0 0 1px #6f93b3; color: var(--ink); font-size: 0.9375rem; text-align: center; pointer-events: none; }
+.space-covered { opacity: 0; }
+.space-aim { position: absolute; top: 0; left: 0; border: 2px solid #8fe3c8; border-radius: 50%; box-shadow: 0 0 1rem #8fe3c8, inset 0 0 1rem rgb(143 227 200 / 0.4); pointer-events: none; }
 
 /* Words stand over clouds as bright as day: on this ground the red ones keep 4.5 to 1. */
 .space-titles, .space-arrows { --ground: rgb(5 7 12 / 0.76); }

@@ -7,18 +7,19 @@ use std::time::Duration;
 
 use co_core::company::APP_LOGIN;
 use co_core::details::{Choice, Details, His};
-use co_core::{Build, Decision, MANAGER, MergesWithoutOwner, PrState, PullRequestRef, Refusal, RunRef};
+use co_core::{Build, Decision, MANAGER, MergesWithoutOwner, PrState, PullRequestRef, Refusal};
+use co_fixtures::clock::StoppedAt;
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::tasks::{HEAD, TaskFolder, URL, commit_id, session, verdict_of};
 use co_github::{Act, Before, Head, Login, MergeMethod, Seen};
+use co_messages::doubles::{NoSecret, OpenPrs, Unasked};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::{
-    Awaited, AwaitedDone, ByItself, Ending, MergeLine, PrHold, PrUnhold, PressSeen, Pressed, Record, RunNow, Sent, Wake,
+    Awaited, AwaitedDone, ByItself, Ending, MergeLine, PrHold, PrUnhold, PressSeen, Pressed, Record, Sent, Wake,
 };
 use co_messages::messages::room::{Part, Room};
 use co_messages::msg::merge::{Offer, Whose};
-use co_messages::msg::wait::{Heard, Hearing};
-use co_messages::send::{Secrets, Sending, Settlements};
+use co_messages::send::Sending;
 use co_watch::duty::Duty as _;
 use co_watch::event::GitHubEvent;
 use co_watch::hook::Kind;
@@ -32,44 +33,6 @@ const NOW: &str = "2026-12-20T10:00:00Z";
 const LATER: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const AUTHOR: &str = "local_developer";
 const TASK: &str = "T-0001";
-
-struct NoSecret;
-
-impl Secrets for NoSecret {
-    fn secret(&self, _: &str) -> Option<String> {
-        None
-    }
-}
-
-/// GitHub where every pull request is open.
-struct OpenPrs;
-
-impl Settlements for OpenPrs {
-    fn settled(&self, _: &PullRequestRef) -> Result<Option<Ending>, Refusal> {
-        Ok(None)
-    }
-
-    fn run(&self, _: &RunRef) -> Result<RunNow, Refusal> {
-        Ok(RunNow::default())
-    }
-}
-
-/// Nothing here asks whether a member hears.
-struct Unasked;
-
-impl Hearing for Unasked {
-    fn look(&self) -> Box<dyn Heard + '_> {
-        panic!("a merge on the owner's list wakes nobody")
-    }
-}
-
-struct At(Timestamp);
-
-impl co_core::Clock for At {
-    fn now(&self) -> Timestamp {
-        self.0
-    }
-}
 
 /// Says of each line what the test set, and counts how often it was asked.
 #[derive(Clone)]
@@ -158,7 +121,7 @@ impl Desk {
             secrets: Arc::new(NoSecret),
             settlements: Arc::new(OpenPrs),
             hearing: Arc::new(Unasked),
-            clock: Arc::new(At(now)),
+            clock: Arc::new(StoppedAt(now)),
             limits: Arc::default(),
             roles: Arc::new(Build::compiled().roles().expect("the roles")),
         };

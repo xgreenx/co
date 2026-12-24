@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use co_cli::cmd::hook::write::WriteHook;
 use co_cli::{Company, Context};
 use co_core::{Build, Env, SystemClock};
+use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER};
 use serde::Deserialize;
 use tempfile::TempDir;

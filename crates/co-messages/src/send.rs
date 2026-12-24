@@ -10,6 +10,7 @@ use co_core::{
 };
 use co_github::Seen;
 use co_store::called::called;
+use co_store::roster::Directory;
 
 use crate::answer::{Answer, Asking};
 use crate::envelope::{Kind, MergeAsk, Outgoing, Recipient, SendRoute, SentTo};
@@ -130,6 +131,20 @@ pub(crate) struct Logged {
 }
 
 impl Sending {
+    /// The role that has the duties of `role`, one of co's own the company lacks, and its members but `sender`, who
+    /// asks for another's work. The manager where that leaves nobody; none where the manager asks.
+    fn stand_in<'r>(&self, directory: &Directory, sender: &str, role: &'r str) -> Option<(&'r str, Vec<String>)> {
+        let holder = self.roles.holder(role);
+        if holder == role {
+            return None;
+        }
+        [holder, MANAGER].into_iter().find_map(|holder| {
+            let mut members = directory.resolve(holder).ok()?;
+            members.retain(|member| member != sender);
+            (!members.is_empty()).then_some((holder, members))
+        })
+    }
+
     /// Logs `ask` from the asking member, resolving `resolves` for it. That ask is read under the mailroom's lock, so
     /// two resolutions of one ask never both land. An answer that resolves none is the same answer sent again, or goes
     /// out as a message of its own.
@@ -154,10 +169,9 @@ impl Sending {
                 let directory = &reach.directory;
                 let (address, to) = match directory.resolve(&ask.address) {
                     Ok(to) => (ask.address.as_str(), to),
-                    Err(refused) => match self.roles.holder(&ask.address) {
-                        holder if holder == ask.address => return Err(refused),
-                        holder => (holder, directory.resolve(holder)?),
-                    },
+                    Err(refused) => self
+                        .stand_in(directory, asking.member.as_str(), &ask.address)
+                        .ok_or(refused)?,
                 };
                 (directory.address(address).to_owned(), to)
             }

@@ -10,11 +10,11 @@ use std::io;
 use std::mem;
 use std::ops::Not;
 use std::sync::mpsc::{self, Receiver, SyncSender};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{MANAGER, PrState, PullRequestRef, Refusal, Refuses, Repo, Sha, WrittenOut};
+use co_core::{MANAGER, PrState, PullRequestRef, Refusal, Refuses, Repo, Sha, Whole as _, WrittenOut};
 use co_github::{Act, GitHub, GitHubError, Head, Landed, Merging, Mirror, Mirrors};
 use co_messages::members::{KeptStaff, Staff as _};
 use co_messages::messages::record::Wake;
@@ -103,13 +103,9 @@ impl ConflictNews {
     }
 }
 
-fn locked(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
-    shared.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 impl Hears for ConflictNews {
     fn hear(&self, event: &GitHubEvent) {
-        let mut shared = locked(&self.shared);
+        let mut shared = self.shared.lock().whole();
         match (event.kind, event.number, &event.branch) {
             (Kind::Push, _, Some(branch)) => {
                 let base = (event.repo.clone(), branch.clone());
@@ -443,7 +439,7 @@ impl<G: GitHub> Conflicts<G> {
             .filter(|pr| whole || due.requests.contains(*pr) || !told.0.contains_key(*pr) && !self.aside.contains(*pr));
         let asked: Vec<PullRequestRef> = asked.cloned().collect();
         self.read(asked.clone(), told)?;
-        locked(&self.heard.shared).watched = told
+        self.heard.shared.lock().whole().watched = told
             .0
             .iter()
             .map(|(pr, one)| (pr.repo.clone(), one.base.clone()))
@@ -625,12 +621,12 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Conflicts<G> {
     }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
-        let bell = self.heard.bell.lock().unwrap_or_else(PoisonError::into_inner).take();
+        let bell = self.heard.bell.lock().whole().take();
         Ok(bell.map(|bell| Box::new(bell) as Box<dyn News>))
     }
 
     fn pass(&mut self, told: &mut ConflictsTold, now: Timestamp) -> Result<Vec<Tell>, ConflictsError> {
-        let mut due = mem::take(&mut locked(&self.heard.shared).due);
+        let mut due = mem::take(&mut self.heard.shared.lock().whole().due);
         let last = self
             .left
             .take()
@@ -647,7 +643,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Conflicts<G> {
                 wait: AGAIN,
             }),
         };
-        locked(&self.heard.shared).due.add(due);
+        self.heard.shared.lock().whole().due.add(due);
         if done.is_ok() {
             self.left = Some((told.clone(), whole.unwrap_or(now)));
         }

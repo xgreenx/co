@@ -1,6 +1,6 @@
 //! `co resolve`: the answer that closes a blocker of a task's own log.
 
-use co_core::{MANAGER, QuestionId, Refusal, Resolved};
+use co_core::{MANAGER, QuestionId, Refusal, Resolved, TaskId};
 use co_store::called::called;
 use co_store::task::{Task, Tasks};
 
@@ -9,7 +9,7 @@ use crate::company::{Company, CompanyError};
 impl Company<'_> {
     /// Records `decision` as the answer to `task_id`'s open blocker `id`; the role it is addressed to answers it, or
     /// the manager.
-    pub fn resolve(&mut self, task_id: &str, id: &str, decision: &str) -> Result<Task, CompanyError> {
+    pub fn resolve(&mut self, task_id: &TaskId, id: &str, decision: &str) -> Result<Task, CompanyError> {
         if let Ok(question) = id.parse::<QuestionId>() {
             return Err(Refusal::new(format!(
                 "{question} is a question: `co answer {question} \"<answer>\"` ends it."
@@ -18,7 +18,7 @@ impl Company<'_> {
         }
         let store = self.store;
         store.write(|write| {
-            let task = write.load(task_id)?;
+            let task = write.load(task_id.as_str())?;
             let role = self.member(&task, &[])?.to_owned();
             self.clean(decision)?;
             let open = task.blockers.get(id).filter(|_| !task.resolutions.contains_key(id));
@@ -38,7 +38,7 @@ impl Company<'_> {
                 blocker: id.to_owned(),
                 decision: decision.to_owned(),
             };
-            self.append(write, task_id, resolved.into(), None)
+            self.append(write, task_id.as_str(), resolved.into(), None)
         })
     }
 }
