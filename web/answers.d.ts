@@ -129,8 +129,6 @@ export interface Item {
 
 /** Where a button stands. */
 export type Stand =
-  /** GitHub has not said yet, or not for long. */
-  | { is: 'unread' }
   | ({ is: 'ready' } & Ready)
   /** Pressed in a list, where it waits for its turn. */
   | { is: 'listed'; list: number }
