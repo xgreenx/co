@@ -752,7 +752,7 @@ fn only_the_queues_asks_and_owed_answers_print() {
 }
 
 /// Breaks: show them to the author alone, or to every member of the task; or take a record that does not read for one
-/// without a conflict.
+/// without a conflict; or list one its author has not heard of.
 #[test]
 fn a_conflict_waits_on_the_author_and_on_the_team_lead() {
     let conflict = Conflict {
@@ -761,24 +761,31 @@ fn a_conflict_waits_on_the_author_and_on_the_team_lead() {
         cause: None,
         since: "2026-12-17T10:00:00Z".parse().expect("a moment"),
         noticed: false,
+        untold: false,
     };
-    let request = Request {
-        base: "main".to_owned(),
-        head: HEAD.parse().expect("a commit"),
-        draft: false,
-        clean: None,
-        conflict: Some(conflict),
+    let told = |untold| {
+        let request = Request {
+            base: "main".to_owned(),
+            head: HEAD.parse().expect("a commit"),
+            draft: false,
+            clean: None,
+            conflict: Some(Conflict {
+                untold,
+                ..conflict.clone()
+            }),
+        };
+        Some(ConflictsTold([(URL.parse().expect("a link"), request)].into()))
     };
     let mut desk = Desk {
-        conflicts: Some(ConflictsTold([(URL.parse().expect("a link"), request)].into())),
+        conflicts: told(false),
         ..Desk::open()
     };
-    let shown = |key: &str| {
+    let shown = |desk: &Desk, key: &str| {
         let next = desk.next(key, None, &mut NoCarry).expect("the moves");
         assert!(!next.conflicts_unread);
         next.conflicts
     };
-    let lines: Vec<String> = shown("developer").iter().map(ToString::to_string).collect();
+    let lines: Vec<String> = shown(&desk, "developer").iter().map(ToString::to_string).collect();
     assert_eq!(
         lines,
         [format!(
@@ -786,8 +793,13 @@ fn a_conflict_waits_on_the_author_and_on_the_team_lead() {
             desk.task
         )]
     );
-    assert_eq!(shown("team-lead"), shown("developer"));
-    assert_eq!(shown("security-auditor"), []);
+    assert_eq!(shown(&desk, "team-lead"), shown(&desk, "developer"));
+    assert_eq!(shown(&desk, "security-auditor"), []);
+    desk.conflicts = told(true);
+    assert_eq!(
+        (shown(&desk, "developer"), shown(&desk, "team-lead")),
+        (Vec::new(), Vec::new())
+    );
     desk.conflicts = None;
     let unread = desk.next("developer", None, &mut NoCarry).expect("the moves");
     assert_eq!((unread.conflicts.len(), unread.conflicts_unread), (0, true));

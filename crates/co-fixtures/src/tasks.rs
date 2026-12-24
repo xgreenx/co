@@ -6,7 +6,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use co_core::{
-    Assigned, Body, Build, Clock, Config, Decision, PrLinked, RouteName, Routed, Routing, StepTaken, Verdict,
+    Assigned, Blocker, Body, Build, Clock, Config, Decision, PrLinked, Resolved, RouteName, Routed, Routing, StepTaken,
+    Verdict,
 };
 use co_store::roster::Session;
 use co_store::store::{Store, Writer};
@@ -214,6 +215,27 @@ pub fn step(step: Step, note: &str) -> Body {
         note: note.into(),
     }
     .into()
+}
+
+/// The team lead's blocker `id` to the manager.
+pub fn blocker(id: &str, what: &str) -> Blocker {
+    Blocker {
+        id: id.into(),
+        role: "team-lead".into(),
+        what: what.into(),
+        to: "manager".into(),
+        options: Vec::new(),
+        recommend: String::new(),
+        details: None,
+    }
+}
+
+/// The decision that ends blocker `id`.
+pub fn resolved(id: &str) -> Resolved {
+    Resolved {
+        blocker: id.into(),
+        decision: "Answered.".into(),
+    }
 }
 
 /// `role`'s `decision` on [`URL`] at [`HEAD`], read on [`BASE_TIP`].
