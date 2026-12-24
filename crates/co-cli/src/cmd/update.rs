@@ -8,7 +8,7 @@ use std::convert::Infallible;
 use std::env;
 use std::ffi::OsString;
 use std::fmt;
-use std::fs::{self, OpenOptions, TryLockError};
+use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::fs::symlink;
 use std::os::unix::process::CommandExt;
@@ -21,12 +21,13 @@ use cargo_metadata::Message;
 use clap::{Args, CommandFactory};
 use co_core::company::{LAUNCHD_PREFIX, Settings, SettingsError};
 use co_core::daemon::{Route, Socket, StoreId, StoreKind, ask};
-use co_core::{Command, CommandRunner, Done, Env, Refusal, Replace, RunError, System};
+use co_core::{Command, CommandRunner, Done, Env, Hex as _, Refusal, Replace, RunError, System};
 use co_github::github::checkout::ORIGIN_MAIN;
 use co_github::{Ancestry, GitHub, Holds};
 use co_messages::queue::QueueCheck;
 use co_store::store::Store;
-use co_sys::{Bytes, FreeSpace as _};
+use co_sys::{Bytes, FileLock, FreeSpace as _};
+use rustix::process::getuid;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
@@ -102,11 +103,7 @@ impl CliCommand for UpdateArgs {
     /// Updates the binary of the main checkout of the context's build folder, telling the managers through that
     /// checkout's daemon what stops it.
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
-        let main = ctx
-            .company
-            .build()
-            .main_checkout(&System::default())
-            .map_err(|e| Refusal::new(format!("co update: no main checkout: {e}")))?;
+        let main = ctx.company.main_checkout()?;
         let tell = CompanyDaemon {
             tasks: Store::company_folder(&main),
         };
@@ -211,38 +208,9 @@ impl Tree {
     }
 }
 
-impl FromStr for Tree {
-    type Err = Refusal;
-
-    fn from_str(id: &str) -> Result<Tree, Refusal> {
-        let hex = id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-        if hex && (40..=64).contains(&id.len()) {
-            Ok(Tree(id.to_owned()))
-        } else {
-            Err(Refusal::new(format!("{id:?} names no build")))
-        }
-    }
-}
-
-impl TryFrom<String> for Tree {
-    type Error = Refusal;
-
-    fn try_from(id: String) -> Result<Tree, Refusal> {
-        id.parse()
-    }
-}
-
-impl From<Tree> for String {
-    fn from(tree: Tree) -> String {
-        tree.0
-    }
-}
-
-impl fmt::Display for Tree {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
+co_core::checked_text!(Tree, |id| (40..=64).contains(&id.len()) && id.is_hex(), Refusal, |id| {
+    Refusal::new(format!("{id:?} names no build"))
+});
 
 /// A file of `bin` an update writes: a binary, its settings, or the staging copy a killed update leaves.
 enum Built {
@@ -318,7 +286,7 @@ impl Job {
 
     /// This user's GUI domain, where launchd loads the job.
     fn domain() -> String {
-        format!("gui/{}", rustix::process::getuid().as_raw())
+        format!("gui/{}", getuid().as_raw())
     }
 
     /// The job in this user's GUI domain, as `launchctl` names it.
@@ -541,20 +509,13 @@ impl Update<'_> {
         let bin = self.checkout.join("bin");
         let path = bin.join(LOCK);
         let unlocked = |e: io::Error| Stop::new(None, Step::Other, format!("{}: {e}", path.display()));
-        let lock = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&path)
-            .map_err(unlocked)?;
-        match lock.try_lock() {
-            Ok(()) => {}
-            Err(TryLockError::WouldBlock) => {
+        let lock = match FileLock::try_open(&path).map_err(unlocked)? {
+            Some(lock) => lock,
+            None => {
                 writeln!(out, "co update: waiting for the update that runs").ok();
-                lock.lock().map_err(unlocked)?;
+                FileLock::open(&path).map_err(unlocked)?
             }
-            Err(TryLockError::Error(e)) => return Err(unlocked(e)),
-        }
+        };
         let mut sources = self.sources()?;
         let mut tree = sources.tree.clone();
         let mut binary = bin.join(tree.binary());

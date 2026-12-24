@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use co_core::{At, Clock as _, GitDir, Home, HookRoom, Repo, SystemClock, ToolUseId};
-use co_ledger::notes::{LOG, Needed, Note, Notes, Showing, Standing};
+use co_ledger::notes::{LOG, Needed, Note, Notes, Showing, Showings, Standing};
 use co_store::roster::Roster;
 
 use crate::Company;
@@ -164,7 +164,7 @@ impl Showable<'_> {
             conversation: self.conversation.as_str().to_owned(),
             call: self.call.cloned(),
         };
-        let path = self.home.notes_shown();
+        let path = Showings::log(self.home);
         if let Err(error) = Kept(&path).append(&showing) {
             tracing::warn!(%error, path = %path.display(), note = %note.id, "co hook: a note shown was not written down");
         }

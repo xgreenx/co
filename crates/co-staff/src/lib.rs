@@ -17,6 +17,7 @@ pub mod card;
 pub mod doorbell;
 pub mod harness;
 pub mod profile;
+pub mod servers;
 pub mod staff;
 pub mod wake;
 pub mod wakes;

@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 use std::fmt::Display;
-use std::fs::{self, File, TryLockError};
+use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read as _, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -22,9 +22,11 @@ use co_session::conversation::Reads;
 use co_session::cuts;
 use co_session::session::SessionId;
 use co_staff::doorbell::Doorbell;
+use co_staff::servers::WakeServers;
 use co_staff::wake::{Resume, WAKE_DEADLINE};
 use co_store::roster::{self, Directory, Roster};
 use co_store::store::{CURRENT, Store};
+use co_sys::FileLock;
 use co_watch::ring::{Cuts, Ports, Processes, RingState, Ringer, Staff, Staffed};
 use co_watch::ringing::Ringing;
 use co_watch::state::StateError;
@@ -63,7 +65,7 @@ impl Ring {
         // One ringer runs per home: the lock is held until the process ends.
         let lock = Ring::lock(&home)?;
         let clock = Arc::new(SystemClock);
-        let servers = build.wake_servers().map_err(|e| refused(&e))?;
+        let servers = WakeServers::of(build).map_err(|e| refused(&e))?;
         let resume = Resume {
             co: home.co().display().to_string(),
             model: WAKE_MODEL.to_owned(),
@@ -108,23 +110,17 @@ impl Ring {
         }
         crate::Company::serves_one()?;
         let config = Config::load(build).map_err(|e| Refusal::new(format!("co msg ring: {e}")))?;
-        let main = build
-            .main_checkout(&System::default())
-            .map_err(|e| Refusal::new(format!("co msg ring: no main checkout: {e}")))?;
+        let main = crate::Company::main_checkout_of(build)?;
         Ok(Store::company(&main, &config.approvals, System::default()))
     }
 
-    /// `home`'s ring lock, held while the returned file is open.
-    fn lock(home: &Home) -> Result<File, Refusal> {
+    /// `home`'s ring lock, held until the returned lock goes.
+    fn lock(home: &Home) -> Result<FileLock, Refusal> {
         let path = home.watcher().join(LOCK);
         let refused = |e: &dyn Display| Refusal::new(format!("co msg ring: {}: {e}", path.display()));
         fs::create_dir_all(home.watcher()).map_err(|e| refused(&e))?;
-        let lock = File::create(&path).map_err(|e| refused(&e))?;
-        match lock.try_lock() {
-            Ok(()) => Ok(lock),
-            Err(TryLockError::WouldBlock) => Err(refused(&"another `co msg ring` holds it")),
-            Err(TryLockError::Error(e)) => Err(refused(&e)),
-        }
+        let lock = FileLock::try_open(&path).map_err(|e| refused(&e))?;
+        lock.ok_or_else(|| refused(&"another `co msg ring` holds it"))
     }
 }
 
@@ -267,14 +263,9 @@ impl Machine {
         }
     }
 
-    /// Claude Code's projects folder under `home`, which holds each conversation's transcript.
-    fn projects(home: &Home) -> PathBuf {
-        home.claude_projects()
-    }
-
     /// The transcript files of `conversation`, one per project folder it is in.
     fn transcripts(&self, conversation: &SessionId) -> Vec<PathBuf> {
-        let Ok(projects) = fs::read_dir(Self::projects(&self.home)) else {
+        let Ok(projects) = fs::read_dir(self.home.claude_projects()) else {
             return Vec::new();
         };
         let name = conversation.file_name();
@@ -319,7 +310,7 @@ impl Machine {
             .filter_map(|member| Some((member.clone(), state.current(&records, directory, member)?)))
             .collect();
         Ok(cuts::Staff {
-            projects: Self::projects(home),
+            projects: home.claude_projects(),
             sessions,
             counted,
             lifted: roster

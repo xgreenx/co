@@ -66,7 +66,9 @@ use co_watch::drillwatch::DrillWatch;
 use co_watch::duerows::DueRows;
 use co_watch::duty::{Duties, Records, Running};
 use co_watch::headchecks::HeadChecks;
-use co_watch::hook::{GitHubPorts, Ledgers, Notices, Reports, Reviews, RoomNotices, TaskSettles, Unlinked, Wakeable};
+use co_watch::hook::{
+    GitHubPorts, IssueWatch, Ledgers, Notices, Reports, Reviews, RoomNotices, TaskSettles, Unlinked, Wakeable,
+};
 use co_watch::moves::{Moves, Sources};
 use co_watch::notesources::NoteSources;
 use co_watch::pace::{Budget, Pace};
@@ -377,9 +379,7 @@ impl Daemon {
             .home()
             .map_err(|e| Refusal::new(format!("co daemon: no home: {e}")))?;
         let config = Config::load(build).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
-        let main = build
-            .main_checkout(&System::default())
-            .map_err(|e| Refusal::new(format!("co daemon: no main checkout: {e}")))?;
+        let main = crate::Company::main_checkout_of(build)?;
         let store = match tasks {
             Some(tasks) => Store::branch(tasks, Writers::Any, System::default()),
             None => Store::company(&main, &config.approvals, System::default()),
@@ -609,9 +609,7 @@ impl Daemon {
         if !self.company {
             return Ok(None);
         }
-        let rows = self
-            .build
-            .issue_watch()
+        let rows = IssueWatch::all(&self.build)
             .inspect_err(|error| tracing::error!(%error, "co daemon: no watched issue is told"));
         let Ok(rows) = rows else {
             return Ok(None);
@@ -925,10 +923,8 @@ impl Daemon {
 
     /// GitHub through the main checkout's real `gh`, past the shims, read as the App where it is installed.
     fn github(&self) -> Arc<Gh> {
-        let real = Env::current().real();
-        let tool = |name: &str| real.which_real(name, &self.main).unwrap_or_else(|| PathBuf::from(name));
-        let build = Build::at(self.main.join(BUILD));
-        Arc::new(Gh::new(tool("gh")).reading_with(AppReads(build)))
+        let gh = Env::current().real_tool("gh", &self.main);
+        Arc::new(Gh::new(gh).reading_with(AppReads(Build::at(self.main.join(BUILD)))))
     }
 
     /// The tasks branch's commit the store's work tree is at. A store that is not the top of its own work tree, such

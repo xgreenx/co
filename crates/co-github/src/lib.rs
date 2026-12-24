@@ -31,7 +31,7 @@ pub use github::checkout::{Git, GitReads};
 pub use github::error::GitHubError;
 pub use github::gate::{Gate, NO_MACHINE, Tested};
 pub use github::gh::{Gh, PR_FILES};
-pub use github::login::{FirstLine, Login};
+pub use github::login::Login;
 pub use github::merging::Merging;
 pub use github::mirror::{Landing, Mirror, Mirrors, Source};
 pub use github::pull_request::{
@@ -41,4 +41,5 @@ pub use github::pull_request::{
 };
 pub use github::reader::ReadTokens;
 pub use github::state::{MergeStatus, ReviewDecision, ReviewState, RollupState};
+pub use github::touched::{Committed, Touched};
 pub use github::{ByPr, GitHub};

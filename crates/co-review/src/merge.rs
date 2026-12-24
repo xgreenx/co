@@ -22,7 +22,7 @@ use crate::holds::Held;
 use crate::state::{LastVerdict, Quoted, Standing, State};
 
 /// What keeps a request from merging inside a joint one.
-enum PartStop {
+pub(crate) enum PartStop {
     /// A member holds it.
     Held(HeldPr),
     /// A task that links it asks the owner about each merge.
@@ -449,7 +449,11 @@ impl Company<'_> {
 
     /// What stops the requests that `request` joins: those of its repository that its description links and of which its
     /// head holds a commit, the newest or not, but for a merged one. None unless it is a joint request.
-    fn stopped_parts(&self, github: &impl GitHub, request: &MergeRequest) -> Result<Vec<PartStop>, CompanyError> {
+    pub(crate) fn stopped_parts(
+        &self,
+        github: &impl GitHub,
+        request: &MergeRequest,
+    ) -> Result<Vec<PartStop>, CompanyError> {
         let MergeRequest { pr, sha, joint, .. } = request;
         if !joint {
             return Ok(Vec::new());
@@ -640,7 +644,12 @@ impl Company<'_> {
 
     /// Refused where the merge table leaves `request`'s PR to the owner: for a file it changes, unless `state` holds the
     /// check an approve at the head lifts that with, or because GitHub lists only some of them.
-    fn company_merges(&self, github: &impl GitHub, request: &MergeRequest, state: &State) -> Result<(), CompanyError> {
+    pub(crate) fn company_merges(
+        &self,
+        github: &impl GitHub,
+        request: &MergeRequest,
+        state: &State,
+    ) -> Result<(), CompanyError> {
         let MergeRequest { pr, .. } = request;
         let judge = Judge {
             table: &self.config.approvals.merge,

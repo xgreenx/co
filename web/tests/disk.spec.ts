@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test'
-import type { DiskRun } from '../answers.js'
+import type { DiskRun, DockerMachine } from '../answers.js'
+import { sample } from './answers.js'
 import { type Company, expect, test } from './open.js'
 
 const view = (page: Page) => page.getByRole('region', { name: 'Disk' })
@@ -29,7 +30,7 @@ test('one press deletes, and only the kinds that are ticked', async ({ company, 
     return { freeing: run.began }
   }
   await company.open('/#disk')
-  await view(page).getByRole('checkbox', { name: 'Caches' }).uncheck()
+  await view(page).getByRole('checkbox', { name: 'Downloaded packages' }).uncheck()
   await view(page).getByRole('checkbox', { name: 'Installed packages' }).uncheck()
   await expect(view(page)).toContainText('One press deletes build folders (2).')
   await button(page, 'Free 52 GB').dblclick()
@@ -39,7 +40,7 @@ test('one press deletes, and only the kinds that are ticked', async ({ company, 
   company.move('disk')
   await expect(view(page)).toContainText('Done, ')
   await page.screenshot({ path: info.outputPath('disk-runs.png') })
-  expect(company.sent).toEqual([{ send: 'free_disk', marks: ['builds-1'] }])
+  expect(company.sent).toEqual([{ send: 'free_disk', marks: [sample()['disk.look']!.kinds[0]!.mark] }])
 })
 
 test('a run that ended says what went, what stayed and how much is free', async ({ company, page }) => {
@@ -64,7 +65,7 @@ test('a run that was cut off or came to nothing says so, and the next can begin'
   look(company).run = { ...run, went: [{ kind: 'caches', things: 1, bytes: 4_300_000_000 }, { kind: 'packages', things: 1, bytes: 12_400_000_000 }] }
   await company.open('/#disk')
   await expect(view(page)).toContainText('Cut off, begun ')
-  await expect(view(page)).toContainText('Gone: Caches, 4.3 GB; Installed packages, up to 12 GB.')
+  await expect(view(page)).toContainText('Gone: Downloaded packages, 4.3 GB; Installed packages, up to 12 GB.')
   await expect(button(page, /^Free up to 69 GB/)).toBeEnabled()
   Object.assign(look(company), { run: null, run_failed: 'the list of open files gave no answer' })
   company.move('disk')
@@ -143,4 +144,53 @@ test('the disk is measured when its view opens and when it is asked again', asyn
   delete company.answers['disk.look']
   await button(page, 'Look again').click()
   await expect(view(page)).toContainText('The disk has no answer now.')
+})
+
+const machine: DockerMachine = { power: 'off', on_since: null, holds: [], off_at: null, refused: null, cores: 4, memory_gib: 8, minutes: 30 }
+
+test('the machine of Docker says who holds it, and the owner holds it too', async ({ company, page }, info) => {
+  look(company).docker = machine
+  await company.open('/#disk')
+  await expect(view(page).getByRole('heading', { name: 'Docker is off' })).toBeVisible()
+  await expect(view(page)).toContainText('4 cores and 8 GB of memory')
+  await expect(button(page, 'I need it no more')).toHaveCount(0)
+
+  company.press = () => {
+    look(company).docker = { ...machine, power: 'starting', holds: [{ by: null, because: null, until: '2026-05-04T10:30:00Z' }] }
+    return { docker: 'hold' }
+  }
+  await button(page, 'Start it for 30 minutes').dblclick()
+  await expect(view(page).getByRole('heading', { name: 'Docker starts' })).toBeVisible()
+  await expect(button(page, 'Hold it 30 minutes from now')).toBeDisabled()
+
+  const holds = [...look(company).docker!.holds, { by: { name: 'ada', task: 'T-0001' }, because: 'the tests', until: '2026-05-04T10:20:00Z' }, { by: { name: 'joe', task: null }, because: null, until: '2026-05-04T10:25:00Z' }]
+  look(company).docker = { ...machine, power: 'on', on_since: '2026-05-04T10:00:00Z', holds }
+  company.move('disk')
+  await expect(view(page).getByRole('listitem').filter({ hasText: 'ada for T-0001, until ' })).toContainText(': the tests')
+  await expect(view(page).getByRole('listitem').filter({ hasText: 'joe, until ' })).toBeVisible()
+  await expect(view(page).getByRole('listitem').filter({ hasText: 'You, until ' })).toBeVisible()
+  await page.screenshot({ path: info.outputPath('docker.png'), fullPage: true })
+
+  company.press = () => ({ refused: 'its keeper has ended' })
+  await button(page, 'I need it no more').click()
+  await expect(view(page)).toContainText('Nothing changed: its keeper has ended')
+  expect(company.sent).toEqual([{ send: 'docker', wish: 'hold' }, { send: 'docker', wish: 'done' }])
+})
+
+test('a start that failed and a machine that nobody holds are told', async ({ company, page }) => {
+  look(company).docker = { ...machine, refused: 'Docker does not answer' }
+  await company.open('/#disk')
+  await expect(view(page)).toContainText('Your last wish came to nothing: Docker does not answer')
+  look(company).docker = { ...machine, power: 'on', off_at: '2026-05-04T10:35:00Z' }
+  company.move('disk')
+  await expect(view(page)).toContainText('Nobody holds it: it goes off at ')
+  await expect(button(page, 'Hold it for 30 minutes')).toBeEnabled()
+
+  company.press = () => undefined
+  await button(page, 'Hold it for 30 minutes').click()
+  await expect(view(page)).toContainText('No answer came.')
+  look(company).docker = { ...machine, power: 'on', holds: [{ by: null, because: null, until: '2026-05-04T10:30:00Z' }] }
+  company.move('disk')
+  await expect(view(page).getByRole('listitem').filter({ hasText: 'You, until ' })).toBeVisible()
+  await expect(view(page)).not.toContainText('No answer came.')
 })

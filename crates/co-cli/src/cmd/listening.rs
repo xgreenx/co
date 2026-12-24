@@ -1,13 +1,14 @@
 //! The Unix socket a server of the store takes its calls on.
 
-use std::fs::{self, DirBuilder};
+use std::fs;
 use std::io;
-use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::process;
 
 use co_core::Refusal;
+use co_sys::OwnFolder as _;
 
 /// What everybody but this user may do in a folder, among its mode's bits.
 const OTHERS: u32 = 0o077;
@@ -29,11 +30,7 @@ impl Listening {
     pub fn bind(&self) -> Result<UnixListener, Refusal> {
         let socket = &self.socket;
         if let Some(folder) = socket.parent() {
-            DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(folder)
-                .map_err(|e| self.refused(&e))?;
+            folder.make_own().map_err(|e| self.refused(&e))?;
         }
         if UnixStream::connect(socket).is_ok() {
             return Err(Refusal::new(format!(

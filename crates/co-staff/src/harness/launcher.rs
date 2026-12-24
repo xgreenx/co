@@ -6,9 +6,8 @@
 //! thread that runs [`Launcher::run`], so the launcher's state has one writer.
 
 use std::collections::{BTreeSet, VecDeque};
-use std::fs::{self, DirBuilder};
+use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
@@ -23,7 +22,7 @@ use co_core::daemon::Unanswered;
 use co_core::{CompanySession, LauncherRecord, MemberName, Pid, ProcessStart};
 use co_messages::envelope::MessageId;
 use co_session::summon::Summon;
-use co_sys::{FileLock, NewSession};
+use co_sys::{FileLock, NewSession, OwnFolder as _};
 use jiff::Timestamp;
 use rustix::io::Errno;
 use rustix::process::{Pid as RawPid, Signal, kill_process_group};
@@ -288,11 +287,7 @@ impl<'m> Launch<'m> {
 
     /// Makes the launcher's folder and takes the member's lock in it.
     fn lock(&self) -> Result<FileLock, LaunchError> {
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&self.folder)
-            .map_err(LaunchError::io(&self.folder))?;
+        self.folder.make_own().map_err(LaunchError::io(&self.folder))?;
         let path = self.folder.join(LOCK);
         let lock = FileLock::try_open(&path).map_err(LaunchError::io(&path))?;
         lock.ok_or(LaunchError::Held(path))

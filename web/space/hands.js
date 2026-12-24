@@ -298,6 +298,8 @@ export function hands(sky, V, does, close, signal) {
       // While Cmd is down, a Mac tells of no key that is let go.
       if (event.key === 'Meta') letGo()
       if (event.metaKey || event.ctrlKey || event.altKey || !sky.clientWidth) return
+      // Escape closes an open panel first. In Safari a press there leaves the focus with the page.
+      if (event.key === 'Escape' && document.querySelector(':popover-open')) return
       // The keys are the space's while nothing else on the page has them.
       const { target } = event
       if (target !== document.body && !(target instanceof Node && sky.parentElement?.contains(target))) return

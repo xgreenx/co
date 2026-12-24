@@ -65,19 +65,7 @@ impl fmt::Display for Kind {
     }
 }
 
-impl TryFrom<String> for Kind {
-    type Error = Unwatched;
-
-    fn try_from(name: String) -> Result<Kind, Unwatched> {
-        name.parse()
-    }
-}
-
-impl From<Kind> for String {
-    fn from(kind: Kind) -> String {
-        kind.to_string()
-    }
-}
+co_core::as_text!(Kind);
 
 /// The longest delivery id kept; GitHub's are 36-character GUIDs.
 const DELIVERY_MAX: usize = 64;
@@ -111,16 +99,4 @@ impl fmt::Display for Delivery {
     }
 }
 
-impl TryFrom<String> for Delivery {
-    type Error = NotADelivery;
-
-    fn try_from(id: String) -> Result<Delivery, NotADelivery> {
-        id.parse()
-    }
-}
-
-impl From<Delivery> for String {
-    fn from(delivery: Delivery) -> String {
-        delivery.0
-    }
-}
+co_core::as_text!(Delivery);

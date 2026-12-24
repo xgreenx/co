@@ -2,6 +2,8 @@
 //! tests, and a run taken out. Each command says over a named pipe that it started and goes on when a second one says
 //! so, so no test waits for a time.
 
+mod lanes;
+
 use std::fs::{self, File};
 use std::io::{self, BufRead as _, BufReader, Write as _};
 use std::num::NonZeroUsize;
@@ -11,9 +13,9 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::Duration;
 
-use co_core::{At, Clock as _, Lane, Refusal, SystemClock};
+use co_core::{At, Clock as _, Refusal, SystemClock};
 use co_fixtures::Program as _;
-use co_run::{End, Entry, Files, GRACE, Out, Runs, State, Stop, Turn, What};
+use co_run::{End, Entry, Files, GRACE, Lane, Out, Runs, State, Stop, Turn, What};
 use jiff::{SignedDuration, Timestamp};
 use nix::sys::signal::{Signal, kill};
 use nix::sys::stat::Mode;

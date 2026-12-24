@@ -5,10 +5,11 @@ use std::fmt;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
+use co_core::{Build, ConfigError, Refusal, Repo};
 use serde::{Deserialize, Serialize};
 
-use crate::refusal::Refusal;
-use crate::subject::Repo;
+/// The file's name in the build folder.
+const FILE: &str = "lanes.toml";
 
 /// What the queue may start, which reasons go ahead of the others, and how each repository's runs start.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -261,6 +262,11 @@ impl NamedTests {
 }
 
 impl Lanes {
+    /// The settings in `build`.
+    pub fn of(build: &Build) -> Result<Lanes, ConfigError> {
+        build.read(FILE)
+    }
+
     fn one() -> NonZeroUsize {
         NonZeroUsize::MIN
     }

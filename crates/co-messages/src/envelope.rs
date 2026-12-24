@@ -10,7 +10,8 @@ use std::time::Duration;
 
 use co_core::daemon::Route;
 use co_core::{
-    At, CompanySession, HookRoom, MemberName, PANEL, PassedOver, PullRequestRef, QuestionId, RunRef, WATCHER, WordId,
+    At, ChatTaskId, CompanySession, HookRoom, MemberName, PANEL, PassedOver, PullRequestRef, QuestionId, RunRef,
+    WATCHER, WordId,
 };
 use co_session::session::SessionId;
 use co_store::publish::Stall;
@@ -24,7 +25,7 @@ use crate::msg::decisions::LogEnd;
 use crate::msg::shown::Shown;
 
 /// Who sends a message. On the wire it is the log's text: the member's session, `co-watch`, [`PANEL`] or the number of
-/// the owner's word.
+/// the owner's word or of a chat's task.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub enum Sender {
@@ -36,9 +37,12 @@ pub enum Sender {
     Panel,
     /// The owner, with this word from the page.
     Owner(WordId),
+    /// Somebody in a chat, with this task.
+    Chat(ChatTaskId),
 }
 
-/// A text that is no sender: neither a member's session, the watcher's name, the panel's nor a word's number.
+/// A text that is no sender: neither a member's session, the watcher's name, the panel's nor the number of a word or a
+/// chat's task.
 #[derive(Debug, Error)]
 #[error("{0:?} is no sender: a member's session such as local_0123, {WATCHER} or {PANEL}")]
 pub struct SenderError(String);
@@ -53,19 +57,14 @@ impl FromStr for Sender {
             text => text
                 .parse()
                 .map(Sender::Owner)
+                .or_else(|_| text.parse().map(Sender::Chat))
                 .or_else(|_| text.parse().map(Sender::Member))
                 .map_err(|_| SenderError(text.to_owned())),
         }
     }
 }
 
-impl TryFrom<String> for Sender {
-    type Error = SenderError;
-
-    fn try_from(text: String) -> Result<Self, Self::Error> {
-        text.parse()
-    }
-}
+co_core::as_text!(Sender);
 
 impl fmt::Display for Sender {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -74,13 +73,8 @@ impl fmt::Display for Sender {
             Sender::Watcher => f.write_str(WATCHER),
             Sender::Panel => f.write_str(&PANEL),
             Sender::Owner(word) => word.fmt(f),
+            Sender::Chat(task) => task.fmt(f),
         }
-    }
-}
-
-impl From<Sender> for String {
-    fn from(sender: Sender) -> String {
-        sender.to_string()
     }
 }
 

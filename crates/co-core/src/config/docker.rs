@@ -1,5 +1,6 @@
 //! `docker.toml`: the virtual machine Docker runs in, what it may take of the computer and for how long.
 
+use std::fmt;
 use std::num::NonZeroU32;
 use std::path::{Component, Path, PathBuf};
 
@@ -34,6 +35,16 @@ pub struct Mount {
     /// Whether a container may write to it.
     #[serde(default)]
     pub writable: bool,
+}
+
+impl fmt::Display for Mount {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "~/{}", self.path.as_path().display())?;
+        match self.writable {
+            true => Ok(()),
+            false => f.write_str(" (read only)"),
+        }
+    }
 }
 
 /// A folder below the account's home, never the home itself.

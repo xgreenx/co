@@ -2,9 +2,9 @@
 //! each change written down.
 
 use std::collections::BTreeMap;
-use std::io;
+use std::path::PathBuf;
 
-use co_core::{At, Build, Clock as _, ConfigError, Refusal, SystemClock, ToolUseId};
+use co_core::{At, Build, Clock as _, ConfigError, Home, Refusal, SystemClock, ToolUseId};
 use serde::{Deserialize, Serialize};
 
 use crate::Company;
@@ -39,16 +39,7 @@ pub struct ShellToml {
 impl ShellToml {
     /// The table in `build`, read live, so a change holds from the next command on.
     pub fn of(build: &Build) -> Result<ShellToml, ConfigError> {
-        let text = match build.text(FILE) {
-            Err(ConfigError::Read { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
-                return Ok(ShellToml::default());
-            }
-            read => read?,
-        };
-        toml::from_str(&text).map_err(|source| ConfigError::Toml {
-            name: FILE.to_owned(),
-            source: Box::new(source),
-        })
+        Ok(build.read_if_there(FILE)?.unwrap_or_default())
     }
 }
 
@@ -62,7 +53,7 @@ pub(crate) struct Call<'c> {
     pub(crate) id: Option<&'c ToolUseId>,
 }
 
-/// One line put right, as the log at [`co_core::Home::lines_repaired`] holds it.
+/// One line put right, as the log at [`Repaired::log`] holds it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Repaired {
     /// When.
@@ -82,6 +73,11 @@ pub struct Repaired {
 }
 
 impl Repaired {
+    /// Where each line put right is written down under `home`, one JSON line each.
+    pub fn log(home: &Home) -> PathBuf {
+        home.path().join(".local/state/co/lines-repaired.jsonl")
+    }
+
     /// `call`'s line put right and written down, with what the member reads of it; none when zsh reads it as it is
     /// meant, or the settings name no such member.
     pub(crate) fn of(company: &Company<'_>, call: &Call<'_>) -> Result<Option<(Repaired, String)>, Refusal> {
@@ -107,7 +103,7 @@ impl Repaired {
             written: call.line.to_owned(),
             ran: misread.put_right(call.line),
         };
-        let path = company.home()?.lines_repaired();
+        let path = Repaired::log(company.home()?);
         Kept(&path)
             .append(&repaired)
             .map_err(|e| Refusal::new(format!("{}: {e}", path.display())))?;

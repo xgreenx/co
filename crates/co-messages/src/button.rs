@@ -6,7 +6,8 @@
 
 use std::{fmt, iter};
 
-use co_core::{At, Meaning};
+use co_core::At;
+use co_docker::Wish;
 pub use co_github::{Act, NotAWorkflowFile, WorkflowFile};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -18,6 +19,9 @@ use crate::word::{Form, Word};
 
 pub mod fixed;
 pub mod list;
+mod meaning;
+
+pub use meaning::{Buttons, Doing, Meaning};
 
 /// One line of what the owner reads: what it is, and its text as it stands.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -314,6 +318,11 @@ pub enum Sent {
         /// The mark of each kind, as it was read.
         marks: Vec<Mark>,
     },
+    /// Hold the machine that Docker runs in, or let it go.
+    Docker {
+        /// Which of the two.
+        wish: Wish,
+    },
     /// Start no more of a list. What runs now runs to its end.
     End {
         /// The list's number.
@@ -328,7 +337,12 @@ impl Sent {
         match self {
             Sent::Press(press) | Sent::GoOn { press, .. } => Ok(Some(press.mark.clone())),
             Sent::PressList(press) => Mark::of(press).map(Some),
-            Sent::Ask { .. } | Sent::Word(_) | Sent::Skip { .. } | Sent::FreeDisk { .. } | Sent::End { .. } => Ok(None),
+            Sent::Ask { .. }
+            | Sent::Word(_)
+            | Sent::Skip { .. }
+            | Sent::FreeDisk { .. }
+            | Sent::Docker { .. }
+            | Sent::End { .. } => Ok(None),
         }
     }
 
@@ -338,7 +352,9 @@ impl Sent {
             Sent::Press(press) | Sent::GoOn { press, .. } => vec![press.item],
             Sent::PressList(press) => press.items.iter().map(|pick| pick.item).collect(),
             Sent::Skip { item, .. } => vec![*item],
-            Sent::Ask { .. } | Sent::Word(_) | Sent::FreeDisk { .. } | Sent::End { .. } => Vec::new(),
+            Sent::Ask { .. } | Sent::Word(_) | Sent::FreeDisk { .. } | Sent::Docker { .. } | Sent::End { .. } => {
+                Vec::new()
+            }
         }
     }
 }

@@ -1,6 +1,6 @@
 //! A prompt cut at its headings, as the page shows it.
 
-use co_core::{Line, PageScreen, Passage, Repo};
+use co_core::{Headed as _, Line, PageScreen, Passage, Repo};
 use serde::{Deserialize, Serialize};
 
 /// One heading of a prompt with the text below it, up to the next heading of any level.
@@ -72,8 +72,8 @@ fn fence(line: &str) -> Option<&str> {
 }
 
 impl PromptPart {
-    /// The parts of `prompt`, each judged whole with its heading and those above it. One that names what the page never
-    /// shows, or holds a credential, keeps its place alone.
+    /// The parts of `prompt` past its file's head, each judged whole with its heading and those above it. One that names
+    /// what the page never shows, or holds a credential, keeps its place alone.
     pub(crate) fn all(prompt: &str, screen: &PageScreen, repos: &[Repo]) -> Vec<PromptPart> {
         let mut above: Vec<(usize, &str)> = Vec::new();
         let part = |Written { depth, title, text }| {
@@ -90,7 +90,7 @@ impl PromptPart {
                 text,
             }
         };
-        Written::all(prompt).into_iter().map(part).collect()
+        Written::all(prompt.past_head()).into_iter().map(part).collect()
     }
 
     /// This part, held back.

@@ -8,8 +8,8 @@ use std::slice;
 
 use co_core::company::{OWNER_NAME_WORD, OWNER_WORD};
 use co_core::{
-    Account, AskedMethod, Build, Changed, Config, Critical, GateName, Group, Groups, MergeTable, ProjectName, PushRef,
-    Repo, RouteName, Ruling, System,
+    Account, AskedMethod, Build, ByHand, Changed, Config, Critical, GateName, Group, Groups, MergeTable, PushRef, Repo,
+    RouteName, Ruling, System,
 };
 use tempfile::TempDir;
 
@@ -107,106 +107,11 @@ fn the_review_task_reads() {
     assert_eq!(task.as_deref(), Some("T-0004"));
 }
 
-/// `issues.toml` names whom the site's bug reports are told to.
-#[test]
-fn the_issue_watch_reads() {
-    let rows = Build::compiled().issue_watch().expect("issues.toml reads");
-    let site: Repo = "acme/site".parse().expect("a repo");
-    let row = rows.iter().find(|row| row.repo == site).expect("the site's row");
-    assert_eq!((row.label.as_str(), row.to.as_str()), ("bug-report", "team-lead"));
-}
-
-/// Claude reads the servers as its `--mcp-config` writes them. A company without the table hands a wake none, and a
-/// header, which a token could stand in, has no place in it. Break: name the helper `headers_helper` in the JSON too.
-#[test]
-fn the_wake_servers_read_as_claude_takes_them() {
-    let folder = tempfile::tempdir().expect("a folder");
-    let build = Build::at(folder.path());
-    assert!(build.wake_servers().expect("no wake.toml").is_empty());
-
-    let servers = Build::compiled().wake_servers().expect("wake.toml reads");
-    assert_eq!(
-        servers.to_string(),
-        r#"{"mcpServers":{"maps":{"type":"http","url":"http://127.0.0.1:7000/mcp","headersHelper":"${HOME}/acme/maps-headers.sh"}}}"#
-    );
-
-    let header = "[server.maps]\nurl = \"http://127.0.0.1:7000/mcp\"\nheaders = { Authorization = \"Bearer t\" }\n";
-    fs::write(folder.path().join("wake.toml"), header).expect("a file");
-    build.wake_servers().expect_err("a header in the file");
-}
-
-/// `recall.toml` lists a folder, whose Markdown files read by name, and a file; one that is not there takes only itself
-/// from the search, and a company without the table has no guides. Break: read the folder's other files, or refuse.
-#[test]
-fn the_guides_read_a_folder_and_a_file() {
-    let company = tempfile::tempdir().expect("a folder");
-    let at = |path: &str| company.path().join(path);
-    for folder in ["build", "docs"] {
-        fs::create_dir(at(folder)).expect("a folder");
-    }
-    let build = Build::at(at("build"));
-    assert_eq!(build.guides().expect("no recall.toml"), []);
-    for (file, text) in [
-        ("docs/shop.md", "# Shop\n"),
-        ("docs/bikes.md", "# Bikes\n"),
-        ("docs/price.csv", "1,2\n"),
-        ("KEYS.md", "# Keys\n"),
-        ("build/recall.toml", "guides = [\"docs\", \"GONE.md\", \"KEYS.md\"]\n"),
-    ] {
-        fs::write(at(file), text).expect("a file");
-    }
-    let guides = build.guides().expect("recall.toml reads");
-    let files: Vec<(&str, &str)> = guides
-        .iter()
-        .map(|one| (one.file.as_str(), one.text.as_str()))
-        .collect();
-    assert_eq!(
-        files,
-        [
-            ("docs/bikes.md", "# Bikes\n"),
-            ("docs/shop.md", "# Shop\n"),
-            ("KEYS.md", "# Keys\n")
-        ]
-    );
-}
-
-/// A folder has one name however `recall.toml` spells it. Break: join the spelling as it stands.
-#[test]
-fn a_guide_is_named_by_its_plain_path() {
-    let company = tempfile::tempdir().expect("a folder");
-    let at = |path: &str| company.path().join(path);
-    for folder in ["build", "docs"] {
-        fs::create_dir(at(folder)).expect("a folder");
-    }
-    fs::write(at("docs/keys.md"), "# Keys\n").expect("a file");
-    for spelt in ["docs", "docs/", "./docs", "docs//keys.md", "./docs/./keys.md"] {
-        fs::write(at("build/recall.toml"), format!("guides = [\"{spelt}\"]\n")).expect("a file");
-        let guides = Build::at(at("build")).guides().expect("recall.toml reads");
-        let files: Vec<&str> = guides.iter().map(|one| one.file.as_str()).collect();
-        assert_eq!(files, ["docs/keys.md"], "{spelt}");
-    }
-}
-
 /// `notes.toml` names the task whose plan takes the notes a program could take the place of.
 #[test]
 fn the_notes_task_reads() {
     let task = Build::compiled().notes_task().expect("notes.toml reads");
     assert_eq!(task.as_deref(), Some("T-0007"));
-}
-
-/// Break: match a glob against the repository's name as GitHub spells it, or give a repository its first project alone.
-#[test]
-fn a_repository_is_part_of_each_project_that_names_it() {
-    let projects = build().projects().expect("projects.toml reads");
-    let of = |repo: &str| -> Vec<String> {
-        let repo = repo.parse().expect("a repository");
-        projects.of_repo(&repo).map(ToString::to_string).collect()
-    };
-    assert_eq!(of("acme-labs/core-contracts"), ["core"]);
-    assert_eq!(of("Acme-Labs/Indexer"), ["core", "site"]);
-    assert_eq!(of("acme/infra"), Vec::<String>::new());
-    assert!("acme.site".parse::<ProjectName>().is_ok());
-    assert!("Core".parse::<ProjectName>().is_err());
 }
 
 /// Every gate loads, and a repo with no row of its own merges as the `*` row says.
@@ -687,5 +592,74 @@ fn a_missing_or_empty_list_of_credentials_is_refused() {
         fs::write(folder.path().join("approvals.toml"), format!("{before}{list}{rest}")).expect("the approvals");
         let refused = Config::load(&Build::at(folder.path())).expect_err(list).to_string();
         assert!(refused.contains("notes"), "{refused}");
+    }
+}
+
+/// Break: leave out the tags, the old name of a renamed file or the paths, and a change a person merges goes in by itself.
+#[test]
+fn a_change_merges_by_itself_only_where_the_table_leaves_it_to_nobody() {
+    let sample = build();
+    let loaded = Config::load(&sample).expect("the fixture loads");
+    let text = |file: &str| sample.text(file).expect("the file reads");
+    let (approvals, routing) = (text("approvals.toml"), text("routing.toml"));
+    let with = |table: &str| loaded.with_merge_gate(&format!("{approvals}\n{table}"), &routing);
+    let table =
+        "[gate.merge.self]\nrepos = [\"acme/app\"]\nby_hand = [\"gate\"]\nby_hand_paths = [\"**/Cargo.lock\"]\n";
+    let (app, site): (Repo, Repo) = (
+        "acme/app".parse().expect("a repo"),
+        "acme/site".parse().expect("a repo"),
+    );
+    let by_hand = |config: &Config, repo: &Repo, files: &[(&str, Option<&str>)], tags: &[&str]| {
+        let files: Vec<Changed<'_>> = files
+            .iter()
+            .map(|&(path, previous)| Changed {
+                path,
+                previous,
+                lines: None,
+            })
+            .collect();
+        config.approvals.merge.by_hand(repo, &files, tags.iter().copied())
+    };
+    let readme = [("README.md", None)];
+
+    let config = with(table).expect("the table loads");
+    assert_eq!(by_hand(&config, &app, &readme, &["design"]), None);
+    assert_eq!(by_hand(&config, &app, &[], &[]), Some(ByHand::Unlisted));
+    assert_eq!(by_hand(&config, &site, &readme, &[]), Some(ByHand::Repo(site)));
+    assert_eq!(
+        by_hand(&config, &app, &readme, &["gate"]),
+        Some(ByHand::Tagged("gate".to_owned()))
+    );
+    let gate = Some(ByHand::Importance {
+        path: "src/login.rs".to_owned(),
+        importance: "gate".to_owned(),
+    });
+    assert_eq!(
+        by_hand(&config, &app, &[("README.md", None), ("src/login.rs", None)], &[]),
+        gate
+    );
+    assert_eq!(
+        by_hand(&config, &app, &[("src/other.rs", Some("src/login.rs"))], &[]),
+        gate
+    );
+    for lock in ["Cargo.lock", "web/Cargo.lock"] {
+        assert_eq!(
+            by_hand(&config, &app, &[(lock, None)], &[]),
+            Some(ByHand::Path(lock.to_owned()))
+        );
+    }
+
+    assert_eq!(by_hand(&loaded, &app, &readme, &[]), Some(ByHand::Repo(app)));
+    for (wrong, why) in [
+        (table.replace("by_hand = [\"gate\"]\n", ""), "missing field `by_hand`"),
+        (
+            table.replace("by_hand_paths = [\"**/Cargo.lock\"]\n", ""),
+            "missing field `by_hand_paths`",
+        ),
+        (table.replace("\"gate\"", "\"gates\""), "gates"),
+        (format!("{table}by_hands = []\n"), "unknown field"),
+    ] {
+        let refused = with(&wrong).expect_err(why).to_string();
+        assert!(refused.contains(why), "{refused}");
     }
 }
