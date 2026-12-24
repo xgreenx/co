@@ -3,26 +3,16 @@
 use std::sync::{Arc, Mutex};
 
 use co_core::daemon::Serves as _;
-use co_core::{At, Clock};
+use co_core::{At, Clock as _};
 use co_messages::messages::record::{Read, Record, Sent, Switch};
 use co_messages::msg::traffic::Carried;
 use co_messages::traffic::{Moves, Start, TrafficRoute};
-use jiff::Timestamp;
 
-use crate::{Company, LEAD, MEMBERS, Mail, Outcome};
+use crate::{Company, Hand, LEAD, MEMBERS, Mail, Outcome};
 
 const DEV: (&str, &str) = ("local_dev", "dev-1");
 const DEV2: (&str, &str) = ("local_dev2", "dev-2");
 const REV: (&str, &str) = ("local_rev", "rev-1");
-
-/// The moment of the answer.
-struct Noon(Timestamp);
-
-impl Clock for Noon {
-    fn now(&self) -> Timestamp {
-        self.0
-    }
-}
 
 /// An ask from before the gate, then a review asked for, a question that was read, and two messages that ask nothing.
 pub(crate) fn sample() -> Outcome<Moves> {
@@ -63,7 +53,7 @@ pub(crate) fn sample() -> Outcome<Moves> {
         Record::Sent(question),
         Record::Read(read),
     ])?;
-    let now = Noon("2026-05-04T10:20:00Z".parse()?);
+    let now = Hand::at("2026-05-04T10:20:00Z")?;
     let since = At::from(now.now()) - TrafficRoute::WINDOW;
     let staff = company.staff();
     let route = Carried {

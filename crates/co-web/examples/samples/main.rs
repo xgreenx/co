@@ -12,12 +12,13 @@ use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use co_core::daemon::{Route as _, Serves};
 use co_core::{
-    Assigned, At, AtError, Blocker, Body, Build, Config, Created, Decision, Event, Moved, NoteId, Orbit, PageScreen,
-    PrLinked, Presence, Refusal, Screens, StaffList, StaffRoute, StaffRow, StepTaken, Stored, TaskId, Verdict,
+    Assigned, At, AtError, Blocker, Body, Build, Clock, Config, Created, Decision, Event, Moved, NoteId, Orbit,
+    PageScreen, PrLinked, Presence, Refusal, Screens, StaffList, StaffRoute, StaffRow, StepTaken, Stored, TaskId,
+    Verdict,
 };
 use co_ledger::Signature;
 use co_ledger::decisions::{Draft, Ends, LOG, Ledger, Level, Reach};
@@ -41,6 +42,7 @@ use co_page::tasks::{OpenTasks, Standing, TasksRoute};
 use co_page::wishes::WishesRoute;
 use co_store::roster::{Change, FOLDER as STAFF};
 use co_store::store::{CURRENT, Store};
+use jiff::Timestamp;
 use serde::Serialize;
 use tempfile::TempDir;
 
@@ -121,6 +123,26 @@ impl Screens for Open {
             .approvals;
         let stored = std::collections::BTreeMap::<TaskId, Stored>::new();
         Ok(Arc::new(self.0.unnamed()?.screen(&stored, approvals)?))
+    }
+}
+
+/// A clock set by hand.
+struct Hand(Mutex<Timestamp>);
+
+impl Hand {
+    fn at(moment: &str) -> Outcome<Hand> {
+        Ok(Hand(Mutex::new(moment.parse()?)))
+    }
+
+    fn set(&self, at: &str) -> Outcome {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = at.parse()?;
+        Ok(())
+    }
+}
+
+impl Clock for Hand {
+    fn now(&self) -> Timestamp {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

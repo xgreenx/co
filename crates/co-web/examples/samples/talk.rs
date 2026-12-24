@@ -1,39 +1,27 @@
 //! `page.talk`: what was said about a task.
 
 use std::fs;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use co_core::company::OWNER;
 use co_core::daemon::Serves as _;
-use co_core::{Clock, Config, MemberName, Refusal, StaffLimits, TaskId, Way, WordId};
+use co_core::{
+    Clock as _, Config, DecisionId, MemberName, PullRequestRef, Refusal, RunRef, StaffLimits, TaskId, Way, WordId,
+};
 use co_ledger::decisions::Draft;
 use co_messages::awaited::Item;
 use co_messages::messages::mailroom::Mailroom;
-use co_messages::messages::record::{Read, Record, Sent};
+use co_messages::messages::record::{Ending, Read, Record, RunNow, Sent};
+use co_messages::msg::question::{Decides, Deciding, OwnersAnswer, Questioning};
+use co_messages::msg::wait::{Heard, Hearing};
+use co_messages::send::{Sending, Settlements};
 use co_messages::word::{Came, Form, PauseNotices, Word, WordMail, Worded, Words};
 use co_page::talk::{Ask, Talk, TaskTalk};
-use jiff::Timestamp;
 
-use crate::{Build, Company, LEAD, Mail, Member, Outcome, TASKS};
+use crate::{Build, Company, Hand, LEAD, Mail, Member, Outcome, TASKS};
 
 const MANAGER: &str = "local_manager";
 const MEMBERS: [Member; 2] = [("manager", MANAGER, "manager"), ("team-lead", LEAD, "lead-1")];
-
-/// A clock set by hand.
-struct Hand(Mutex<Timestamp>);
-
-impl Hand {
-    fn set(&self, at: &str) -> Outcome {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = at.parse()?;
-        Ok(())
-    }
-}
-
-impl Clock for Hand {
-    fn now(&self) -> Timestamp {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
 
 /// Every task of the company is open and led by its one team lead.
 struct Led;
@@ -64,6 +52,31 @@ impl co_messages::word::Company for Led {
     }
 }
 
+/// What a question of a task would need: nobody asks one here.
+struct Unasked;
+
+impl Settlements for Unasked {
+    fn settled(&self, _: &PullRequestRef) -> Result<Option<Ending>, Refusal> {
+        Ok(None)
+    }
+
+    fn run(&self, _: &RunRef) -> Result<RunNow, Refusal> {
+        Ok(RunNow::default())
+    }
+}
+
+impl Hearing for Unasked {
+    fn look(&self) -> Box<dyn Heard + '_> {
+        unreachable!("nobody waits for an answer")
+    }
+}
+
+impl Decides for Unasked {
+    fn decide(&self, _: &OwnersAnswer<'_>) -> Result<DecisionId, Refusal> {
+        Err(Refusal::new("nobody asked a question"))
+    }
+}
+
 /// The owner's words of one browser, and the clock they are written down by.
 struct Desk {
     mail: WordMail,
@@ -73,19 +86,34 @@ struct Desk {
 impl Desk {
     fn of(company: &Company) -> Outcome<Desk> {
         let Config { approvals, routing, .. } = Config::load(&Build::compiled())?;
-        let clock = Arc::new(Hand(Mutex::new(Timestamp::UNIX_EPOCH)));
+        let clock = Arc::new(Hand::at("2026-05-04T08:00:00Z")?);
         let room = company.room(Vec::new())?;
         let words = Words::open(
             &company.home.path().join("words"),
             Arc::new(Led),
-            approvals,
+            approvals.clone(),
             clock.clone(),
         );
+        let limits = Arc::new(StaffLimits::default());
+        let questions = Questioning {
+            sending: Sending {
+                room: Arc::clone(&room),
+                staff: company.staff(),
+                secrets: Arc::new(approvals),
+                settlements: Arc::new(Unasked),
+                hearing: Arc::new(Unasked),
+                clock: clock.clone(),
+                limits: Arc::clone(&limits),
+            },
+            store: company.store(),
+            routing: routing.clone(),
+            deciding: Arc::new(Deciding::by(Arc::new(Unasked))),
+        };
         let mail = WordMail {
             words: Arc::new(words),
             room: Arc::clone(&room),
             staff: company.staff(),
-            limits: Arc::new(StaffLimits::default()),
+            limits,
             pause: PauseNotices {
                 room,
                 staff: company.staff(),
@@ -93,6 +121,7 @@ impl Desk {
                 clock: clock.clone(),
                 turn: Mutex::default(),
             },
+            questions,
             routing,
             clock: clock.clone(),
         };
