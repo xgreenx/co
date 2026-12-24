@@ -1548,6 +1548,7 @@ fn only_the_files_the_services_read_once_restart_them() {
             "projects.toml",
             "recall.toml",
             "shell.toml",
+            "slack.toml",
             "triggers.toml"
         ]
     );

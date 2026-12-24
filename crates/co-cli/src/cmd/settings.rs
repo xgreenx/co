@@ -9,7 +9,7 @@ use std::process::ExitCode;
 use clap::Args;
 use co_adapters::config::HarnessToml;
 use co_command::ghapp::AppConfig;
-use co_core::{Build, Config, MainRow, Refusal};
+use co_core::{Build, Config, MainRow, Refusal, SlackSettings};
 use co_disk::DiskRules;
 use co_docker::DockerRules;
 use co_ledger::{Guide, Projects};
@@ -124,6 +124,8 @@ pub enum Setting {
     Runs,
     /// The members whose Bash lines are put right where zsh would misread them.
     Shell,
+    /// Who may ask and give tasks through the application in Slack, and what an answer may draw on and cost.
+    Slack,
     /// The hints a session gets at a certain command or output.
     Triggers,
     /// The tool servers of a woken member.
@@ -132,7 +134,7 @@ pub enum Setting {
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 26] = [
+    pub const ALL: [Setting; 27] = [
         Setting::Alerts,
         Setting::App,
         Setting::Approvals,
@@ -157,6 +159,7 @@ impl Setting {
         Setting::Routing,
         Setting::Runs,
         Setting::Shell,
+        Setting::Slack,
         Setting::Triggers,
         Setting::Wake,
     ];
@@ -188,6 +191,7 @@ impl Setting {
             Setting::Routing => "routing.toml",
             Setting::Runs => "runs.toml",
             Setting::Shell => "shell.toml",
+            Setting::Slack => "slack.toml",
             Setting::Triggers => "triggers.toml",
             Setting::Wake => "wake.toml",
         }
@@ -207,6 +211,7 @@ impl Setting {
                 | Setting::Projects
                 | Setting::Recall
                 | Setting::Shell
+                | Setting::Slack
                 | Setting::Triggers
         )
     }
@@ -279,6 +284,7 @@ impl Setting {
             Setting::Roles => drop(WeeklyRuns::schedules(build)?),
             Setting::Runs => drop((Watched::all(build)?, MainRow::all(build)?)),
             Setting::Shell => drop(ShellToml::of(build)?),
+            Setting::Slack => drop(build.read::<SlackSettings>(self.file())?),
             Setting::Triggers => drop(Table::of(build)?),
             Setting::Wake => drop(WakeServers::of(build)?),
         }
