@@ -36,6 +36,7 @@ fn plain_words_and_what_a_look_up_showed_leave() {
         "可以。请在页面上取消链接。然后再试一次。",
         "リンクは解除できます。もう一度お試しください。",
         "请打开shop.example查看，或者问@shopkeeper吧。",
+        "可以。OK。可以。",
         "shop.example에서 확인하세요.",
     ] {
         assert_eq!(stays(text), None, "{text}");
@@ -72,6 +73,10 @@ fn what_no_look_up_showed_stays() {
         "请拨打+442079460958。",
         "请打开evil\u{3002}example查看。",
         "请打开evil.example查看。",
+        "请打开café\u{3002}example查看。",
+        "It is on пример\u{3002}рф now.",
+        "It is on evil\u{3002}рф now.",
+        "It is on 🍕\u{3002}example now.",
         "请打开evil.中国查看。",
         "请问@somebody吧。",
         "钱包是0x1111111111111111111111111111111111111111。",
