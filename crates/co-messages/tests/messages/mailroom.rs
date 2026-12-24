@@ -543,7 +543,7 @@ fn the_watcher_s_texts_since_a_moment_name_who_heard_each() {
     *other = other.replacen("local_e", "local_f", 1);
     log.write(&kept);
     let told = room
-        .watcher_lines(at() + Duration::from_secs(60))
+        .read(|mailroom| mailroom.watcher_lines(at() + Duration::from_secs(60)))
         .heard()
         .expect("a read of the watcher's lines alone");
     let heard = |to: &[&str]| to.iter().map(|to| (*to).to_owned()).collect::<HashSet<String>>();
