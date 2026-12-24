@@ -193,16 +193,13 @@ impl Serves for TaskTalk {
             repos,
             task: task.as_ref(),
         };
-        let (part, next) = Place::part(all, before.as_ref(), TalkRoute::MOST);
-        let of = part.len();
-        let mut entries = Vec::with_capacity(of);
-        for (place, piece) in part {
-            entries.extend(self.entry(place, &piece, &judge)?);
-        }
+        let part = Place::part(all, before.as_ref(), TalkRoute::MOST, |place, piece| {
+            self.entry(place.clone(), &piece, &judge)
+        })?;
         Ok(Talk {
-            hidden: of - entries.len(),
-            entries,
-            next,
+            entries: part.entries,
+            next: part.next,
+            hidden: part.hidden,
         })
     }
 }

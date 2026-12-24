@@ -59,7 +59,7 @@ pub struct Done {
     pub place: Place,
     /// Its day, in UTC.
     pub day: Day,
-    /// Its moment; none where only the day was written down.
+    /// Its moment, for a merge the one its log wrote it down at; none where only the day was written down.
     pub at: Option<At>,
     /// What was done, its kind and fields beside the ones above.
     #[serde(flatten)]
@@ -143,27 +143,24 @@ impl Serves for TaskHistory {
             });
         let all: BTreeMap<Place, Piece<'_>> = merged.chain(decided).collect();
 
-        let (part, next) = Place::part(all, before.as_ref(), HistoryRoute::MOST);
-        let of = part.len();
-        let judged = part.into_iter().filter_map(|(place, piece)| {
-            let (at, what) = reader.done(&piece, &places, repos)?;
-            Some(Done {
+        let part = Place::part(all, before.as_ref(), HistoryRoute::MOST, |place, piece| {
+            let done = reader.done(&piece, &places, repos);
+            Ok(done.map(|(at, what)| Done {
+                place: place.clone(),
                 day: place.day(),
-                place,
                 at,
                 what,
-            })
-        });
-        let entries: Vec<Done> = judged.collect();
+            }))
+        })?;
         Ok(Past {
-            hidden: of - entries.len(),
-            entries,
-            next,
+            entries: part.entries,
+            next: part.next,
+            hidden: part.hidden,
         })
     }
 }
 
-/// Each pull request that `task` links and that merged, with when it did.
+/// Each pull request that `task` links and that merged, with when its log wrote that down.
 fn merges(task: &Task) -> Vec<(PullRequestRef, At)> {
     let settled = task.settled.values();
     let merged = settled.filter(|settled| settled.body.state == PrState::Merged);

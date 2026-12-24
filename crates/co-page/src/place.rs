@@ -2,9 +2,10 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::mem;
 use std::str::FromStr;
 
-use co_core::{At, DecisionId, PullRequestRef, WordId};
+use co_core::{At, DecisionId, PullRequestRef, Refusal, WordId};
 use co_ledger::Day;
 use co_messages::messages::record::MessageId;
 use jiff::Timestamp;
@@ -37,6 +38,16 @@ pub(crate) enum Number {
     PullRequest(PullRequestRef),
 }
 
+/// A part of a talk or history, cut by [`Place::part`].
+pub(crate) struct Part<E> {
+    /// What it shows, the newest first.
+    pub(crate) entries: Vec<E>,
+    /// The `before` of the part that goes on below it; none where nothing more is shown.
+    pub(crate) next: Option<Place>,
+    /// How many entries it passed over.
+    pub(crate) hidden: usize,
+}
+
 /// A text that is no place.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 #[error("{0:?} is no place of an entry: 2026-12-17T09:30:00/W-0001")]
@@ -58,17 +69,37 @@ impl Place {
         self.at.date().into()
     }
 
-    /// The newest `most` of `all` below `before`, the newest first, and the `before` of the part that goes on there.
-    pub(crate) fn part<T>(
+    /// The newest `most` of `all` below `before` that `show` shows, the newest first. The part ends at an entry it
+    /// shows: `next` never names a hidden one, and each hidden one counts in one part alone.
+    pub(crate) fn part<T, E>(
         all: BTreeMap<Place, T>,
         before: Option<&Place>,
         most: usize,
-    ) -> (Vec<(Place, T)>, Option<Place>) {
+        mut show: impl FnMut(&Place, T) -> Result<Option<E>, Refusal>,
+    ) -> Result<Part<E>, Refusal> {
         let below = |place: &Place| before.is_none_or(|before| place < before);
-        let mut rest = all.into_iter().rev().filter(|(place, _)| below(place));
-        let part: Vec<(Place, T)> = rest.by_ref().take(most).collect();
-        let next = rest.next().and(part.last()).map(|(place, _)| place.clone());
-        (part, next)
+        let mut part = Part {
+            entries: Vec::new(),
+            next: None,
+            hidden: 0,
+        };
+        let (mut last, mut passed) = (None, 0);
+        for (place, piece) in all.into_iter().rev().filter(|(place, _)| below(place)) {
+            match show(&place, piece)? {
+                None => passed += 1,
+                Some(_) if part.entries.len() == most => {
+                    part.next = last;
+                    return Ok(part);
+                }
+                Some(entry) => {
+                    part.entries.push(entry);
+                    part.hidden += mem::take(&mut passed);
+                    last = Some(place);
+                }
+            }
+        }
+        part.hidden += passed;
+        Ok(part)
     }
 }
 

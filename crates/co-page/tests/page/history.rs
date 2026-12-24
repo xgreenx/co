@@ -132,6 +132,38 @@ fn a_long_history_comes_in_parts() {
     assert_eq!((told(&rest), rest.next), (vec![pull(100)], None));
 }
 
+/// Break: end a part at its last entry, shown or not, and `next` names a request the page never shows.
+#[test]
+fn no_part_ends_at_what_the_page_never_shows() {
+    let page = Page::open();
+    let held = "https://github.com/acme/shop/pull/70";
+    page.merges("T-0001", 1, &pull(1));
+    page.merges("T-0001", 2, held);
+    for number in 1..HistoryRoute::MOST {
+        page.merges("T-0001", 3, &pull(100 + number));
+    }
+    page.merges("T-0001", 1, &pull(2));
+
+    let first = page.past("T-0001");
+    let mut seen = told(&first);
+    let mut hidden = first.hidden;
+    let mut next = first.next;
+    while let Some(place) = next {
+        assert!(!place.to_string().contains(held), "{place}");
+        let ask = Ask {
+            task: "T-0001".parse().expect("a task"),
+            before: Some(place),
+        };
+        let part = page.history(ask).expect("a history");
+        seen.extend(told(&part));
+        hidden += part.hidden;
+        next = part.next;
+    }
+    let shown = (1..HistoryRoute::MOST).rev().map(|number| pull(100 + number));
+    assert_eq!(seen, shown.chain([pull(2), pull(1)]).collect::<Vec<_>>());
+    assert_eq!(hidden, 1);
+}
+
 /// Break: show a decision whose replacement is held as one that holds, or drop what is held without a count.
 #[test]
 fn what_the_page_never_shows_is_counted_alone() {
