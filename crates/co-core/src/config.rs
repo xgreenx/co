@@ -23,7 +23,6 @@ use crate::subject::Repo;
 mod acts;
 mod approvals;
 mod buttons;
-mod disk;
 mod docker;
 mod guides;
 mod limits;
@@ -40,7 +39,6 @@ pub use acts::{Acts, ActsError, Doer, Kind, NoDoer, NoProgramFile, ProgramFile};
 use approvals::ApprovalsFile;
 pub use approvals::{Approvals, Gate, GateName};
 pub use buttons::{Buttons, Doing, Meaning};
-pub use disk::{Cache, DiskRules};
 pub use docker::{DockerRules, Mount, MountError, MountPath};
 pub use guides::Guide;
 use guides::RecallFile;
@@ -84,8 +82,6 @@ const REVIEWS: &str = "reviews.toml";
 const NOTES: &str = "notes.toml";
 /// What the owner's page never shows, and its look.
 const PAGE: &str = "page.toml";
-/// What may go from the machine's disk.
-const DISK: &str = "disk.toml";
 /// The virtual machine Docker runs in.
 const DOCKER: &str = "docker.toml";
 /// The repositories that make each project.
@@ -385,17 +381,6 @@ impl Build {
     pub fn guides(&self) -> Result<Vec<Guide>, ConfigError> {
         let listed: RecallFile = self.read_if_there(RECALL)?.unwrap_or_default();
         Ok(listed.read(&self.checkout()))
-    }
-
-    /// What may go from the machine's disk, as `disk.toml` lists it.
-    pub fn disk(&self) -> Result<DiskRules, ConfigError> {
-        self.read(DISK)
-    }
-
-    /// What may go from the machine's disk, as origin's main last held `disk.toml`: a line of the working tree alone
-    /// lets nothing go.
-    pub fn disk_on_main(&self, runner: &dyn CommandRunner) -> Result<DiskRules, Refusal> {
-        self.read_on_main(DISK, runner)
     }
 
     /// The virtual machine Docker runs in, as `docker.toml` describes it; none without the file, and then co neither

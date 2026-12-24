@@ -10,6 +10,7 @@ use clap::Args;
 use co_adapters::config::HarnessToml;
 use co_command::ghapp::AppConfig;
 use co_core::{Build, Config, Refusal, System};
+use co_disk::DiskRules;
 use co_memory::config::MemoryToml;
 use co_messages::queue::QueueCheck;
 use co_reader::ReaderToml;
@@ -258,7 +259,7 @@ impl Setting {
             Setting::Buttons => drop(build.buttons()?),
             Setting::Checks => drop(Check::load(&path)?),
             Setting::Deploys => drop(DeployRow::load(&path)?),
-            Setting::Disk => drop(build.disk()?),
+            Setting::Disk => drop(DiskRules::of(build)?),
             Setting::Docker => drop(build.docker()?),
             Setting::Harness => drop(HarnessToml::of(build)?),
             Setting::Issues => drop(build.issue_watch()?),
