@@ -138,6 +138,34 @@ test('what may be shown has changed: the talk goes with the rest', async ({ comp
   await expect(page.locator('#card .log li:is(.yours, .theirs)')).toHaveCount(0)
 })
 
+/** Break: leave the card that stands while the tasks are read anew. */
+test('what may be shown has changed: no sentence stays while the answers are on their way', async ({ company, page }) => {
+  await opened(company, page)
+  await expect(page.locator('#card .log li:is(.yours, .theirs)')).toHaveCount(5)
+  company.held['page.tasks'] = company.held['page.talk'] = new Promise(() => {})
+  company.move('unnamed')
+  await expect(page.locator('#card')).toContainText('Reading the task…')
+  await expect(page.locator('#card li')).toHaveCount(0)
+  await expect(page.locator('#card')).not.toContainText('Garden shop')
+})
+
+/** Break: leave the card that stands while the tasks are read anew. */
+test('what may be shown has changed: an earlier sentence goes too', async ({ company, page: tab }) => {
+  company.answers['page.talk'] = page(90, 41, 'p41')
+  await opened(company, tab)
+  const log = tab.locator('#card .log')
+  await expect(log.getByText('Sentence 90')).toBeVisible()
+  company.answers['page.talk'] = page(40, 1)
+  await log.getByRole('button', { name: 'Earlier' }).click()
+  await expect(log.getByText('Sentence 5', { exact: true })).toHaveCount(1)
+  company.answers['page.talk'] = page(90, 41)
+  company.move('unnamed')
+  await expect(log.getByText('Sentence 5', { exact: true })).toHaveCount(0)
+  await tab.getByRole('button', { name: /^Chat/ }).click()
+  await expect(log.getByText('Sentence 90')).toBeVisible()
+  await expect(log.getByText('Sentence 5', { exact: true })).toHaveCount(0)
+})
+
 test.describe('nine hours ahead', () => {
   test.use({ timezoneId: 'Asia/Tokyo' })
 

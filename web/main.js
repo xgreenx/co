@@ -416,9 +416,15 @@ async function drawCard() {
   const comes = parts.tasks === undefined && /^#task\/T-/.test(location.hash)
   if (comes) {
     void import('./card.js').catch(() => null)
-    if (!dialog.open) {
+    // A card that stands here shows what may no longer be shown.
+    if (shown || rests || !dialog.open) {
+      shown?.clear()
+      rests?.clear()
+      shown = rests = undefined
+      stood = ''
+      stay()
       stage.replaceChildren(el('p', 'none quiet', 'Reading the task…'))
-      dialog.showModal()
+      showCard()
     }
     return
   }
