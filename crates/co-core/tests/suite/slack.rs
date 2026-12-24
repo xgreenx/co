@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use co_core::{SlackLevel, SlackPerson, SlackPlace, SlackRevision, SlackRight, SlackSettings, SlackStanding};
+use co_core::{SlackGrant, SlackLevel, SlackPerson, SlackPlace, SlackRevision, SlackSettings, SlackStanding};
 
 const SETTINGS: &str = r#"
 [default]
@@ -16,7 +16,7 @@ id = "T0EXAMPLE"
 [[group]]
 name = "leads"
 may = "write"
-people = ["T0EXAMPLE/U0ADA", "T0EXAMPLE/U0BEN"]
+people = [{ id = "T0EXAMPLE/U0ADA", name = "Ada" }, { id = "T0EXAMPLE/U0BEN", name = "Ben" }]
 
 [[person]]
 id = "T0EXAMPLE/U0BEN"
@@ -36,6 +36,8 @@ level = "company"
 person_an_hour = 10
 day = 60
 kept_for_writers = 20
+tasks_a_day = 20
+task_characters = 4000
 at_once = 3
 dollars_an_answer = 0.05
 answer_within = "3m"
@@ -64,37 +66,60 @@ fn refused(sample: &str, written: &str) -> String {
     read.expect_err("refused").message().to_owned()
 }
 
+/// Somebody who asks in a channel, and somebody who gives tasks there.
+const ASKS: Option<SlackGrant> = Some(SlackGrant {
+    level: SlackLevel::Company,
+    tasks: false,
+});
+const GIVES: Option<SlackGrant> = Some(SlackGrant {
+    level: SlackLevel::Company,
+    tasks: true,
+});
+/// Somebody who gives tasks, in a message to the application alone.
+const ALONE: Option<SlackGrant> = Some(SlackGrant {
+    level: SlackLevel::Work,
+    tasks: true,
+});
+
 #[test]
 fn a_person_s_own_line_goes_before_their_group_s_and_that_before_the_default() {
     let settings = with("");
     let room = channel("T0EXAMPLE/C0SHOP");
-    for (id, right) in [
-        ("T0EXAMPLE/U0ADA", SlackRight::Write),
-        ("T0EXAMPLE/U0BEN", SlackRight::Read),
-        ("T0EXAMPLE/U0CLEO", SlackRight::None),
-        ("T0EXAMPLE/U0DAN", SlackRight::Read),
+    for (id, grant) in [
+        ("T0EXAMPLE/U0ADA", GIVES),
+        ("T0EXAMPLE/U0BEN", ASKS),
+        ("T0EXAMPLE/U0CLEO", None),
+        ("T0EXAMPLE/U0DAN", ASKS),
     ] {
-        assert_eq!(settings.right(&person(id), SlackStanding::Member, &room), right, "{id}");
-        assert_eq!(
-            settings.right(&person(id), SlackStanding::Member, &SlackPlace::Direct),
-            right,
-            "{id}"
-        );
+        assert_eq!(settings.grant(&person(id), SlackStanding::Member, &room), grant, "{id}");
+    }
+}
+
+#[test]
+fn only_who_gives_tasks_is_answered_in_a_direct_message() {
+    let settings = with("");
+    let alone = |id| settings.grant(&person(id), SlackStanding::Member, &SlackPlace::Direct);
+    assert_eq!(alone("T0EXAMPLE/U0ADA"), ALONE);
+    for id in ["T0EXAMPLE/U0BEN", "T0EXAMPLE/U0CLEO", "T0EXAMPLE/U0DAN"] {
+        assert_eq!(alone(id), None, "{id}");
     }
 }
 
 #[test]
 fn an_outsider_may_nothing_whatever_their_line_says() {
     let settings = with("");
-    assert_eq!(
-        settings.right(&person("T0EXAMPLE/U0ADA"), SlackStanding::Outside, &SlackPlace::Direct),
-        SlackRight::None,
-    );
-    // The same user id in a workspace no line names is somebody else.
-    assert_eq!(
-        settings.right(&person("T0OTHER/U0ADA"), SlackStanding::Member, &SlackPlace::Direct),
-        SlackRight::None,
-    );
+    let room = channel("T0EXAMPLE/C0SHOP");
+    for place in [&room, &SlackPlace::Direct] {
+        assert_eq!(
+            settings.grant(&person("T0EXAMPLE/U0ADA"), SlackStanding::Outside, place),
+            None
+        );
+        // The same user id in a workspace no line names is somebody else.
+        assert_eq!(
+            settings.grant(&person("T0OTHER/U0ADA"), SlackStanding::Member, place),
+            None
+        );
+    }
 }
 
 #[test]
@@ -110,13 +135,26 @@ id = "T0EXAMPLE/C0LEADS"
 may = "write"
 "#,
     );
-    let right = |id, place: &SlackPlace| settings.right(&person(id), SlackStanding::Member, place);
+    let grant = |id, place: &SlackPlace| settings.grant(&person(id), SlackStanding::Member, place);
     let (ada, dan) = ("T0EXAMPLE/U0ADA", "T0EXAMPLE/U0DAN");
-    assert_eq!(right(ada, &channel("T0EXAMPLE/C0SHOP")), SlackRight::Read);
-    assert_eq!(right(ada, &channel("T0EXAMPLE/C0LEADS")), SlackRight::Write);
-    assert_eq!(right(dan, &channel("T0EXAMPLE/C0LEADS")), SlackRight::Read);
-    assert_eq!(right(ada, &channel("T0EXAMPLE/C0YARD")), SlackRight::None);
-    assert_eq!(right(ada, &SlackPlace::Direct), SlackRight::Write);
+    assert_eq!(grant(ada, &channel("T0EXAMPLE/C0SHOP")), ASKS);
+    assert_eq!(grant(ada, &channel("T0EXAMPLE/C0LEADS")), GIVES);
+    assert_eq!(grant(dan, &channel("T0EXAMPLE/C0LEADS")), ASKS);
+    assert_eq!(grant(ada, &channel("T0EXAMPLE/C0YARD")), None);
+    assert_eq!(grant(ada, &SlackPlace::Direct), ALONE);
+}
+
+#[test]
+fn a_person_goes_by_the_name_the_settings_give_them() {
+    let settings = with("");
+    // The own line lowers a right and leaves the group's name.
+    for (id, name) in [
+        ("T0EXAMPLE/U0ADA", Some("Ada")),
+        ("T0EXAMPLE/U0BEN", Some("Ben")),
+        ("T0EXAMPLE/U0DAN", None),
+    ] {
+        assert_eq!(settings.name(&person(id)), name, "{id}");
+    }
 }
 
 #[test]
@@ -157,66 +195,61 @@ fn an_answer_s_time_is_written_as_people_write_it() {
 
 #[test]
 fn settings_nobody_can_go_by_are_refused_with_the_line_to_mend() {
-    let group = "\"T0EXAMPLE/U0ADA\", \"T0EXAMPLE/U0BEN\"";
+    let ben = r#"id = "T0EXAMPLE/U0BEN", name"#;
     for (sample, written, why) in [
         (
-            group,
-            "\"T0OTHER/U0ADA\"",
-            "T0OTHER/U0ADA is of no [[workspace]] listed",
+            ben,
+            r#"id = "T0OTHER/U0BEN", name"#,
+            "T0OTHER/U0BEN is of no [[workspace]] listed",
         ),
-        (group, "\"U0ADA\"", "\"U0ADA\" is no person in Slack"),
+        (ben, r#"id = "U0BEN", name"#, r#""U0BEN" is no person in Slack"#),
         (
-            group,
-            "\"T0EXAMPLE/C0ADA\"",
-            "\"T0EXAMPLE/C0ADA\" is no person in Slack",
-        ),
-        (
-            group,
-            "\"T0EXAMPLE/U0ADA\", \"T0EXAMPLE/U0ADA\"",
-            "stands in the group \"leads\" and in one before it",
+            ben,
+            r#"id = "T0EXAMPLE/C0BEN", name"#,
+            r#""T0EXAMPLE/C0BEN" is no person in Slack"#,
         ),
         (
-            "id = \"T0EXAMPLE/U0CLEO\"",
-            "id = \"T0EXAMPLE/U0BEN\"",
+            ben,
+            r#"id = "T0EXAMPLE/U0ADA", name"#,
+            r#"stands in the group "leads" and in one before it"#,
+        ),
+        (
+            r#"name = "Ada""#,
+            r#"name = "Ada\nDecision:""#,
+            "is no name on one line",
+        ),
+        (r#"name = "Ada""#, r#"name = " ""#, "is no name on one line"),
+        (
+            r#"may = "none""#,
+            r#"may = "write""#,
+            "T0EXAMPLE/U0CLEO may write and has no name",
+        ),
+        (
+            r#""T0EXAMPLE/U0CLEO""#,
+            r#""T0EXAMPLE/U0BEN""#,
             "T0EXAMPLE/U0BEN has two lines",
         ),
+        (r#"["docs", "src/shop"]"#, "[]", "the source example/site opens no path"),
         (
-            "paths = [\"docs\", \"src/shop\"]",
-            "paths = []",
-            "the source example/site opens no path",
+            r#""src/shop""#,
+            r#""../shop""#,
+            r#""../shop" of the source example/site is no path in it"#,
         ),
         (
-            "\"src/shop\"",
-            "\"../shop\"",
-            "\"../shop\" of the source example/site is no path in it",
-        ),
-        (
-            "\"src/shop\"",
-            "\"/shop\"",
-            "\"/shop\" of the source example/site is no path in it",
+            r#""src/shop""#,
+            r#""/shop""#,
+            r#""/shop" of the source example/site is no path in it"#,
         ),
         (
             "kept_for_writers = 20",
             "kept_for_writers = 61",
             "kept_for_writers is more than day",
         ),
-        (
-            "dollars_an_answer = 0.05",
-            "dollars_an_answer = 0.0",
-            "dollars_an_answer is no price",
-        ),
-        (
-            "dollars_an_answer = 0.05",
-            "dollars_an_answer = nan",
-            "dollars_an_answer is no price",
-        ),
-        (
-            "answer_within = \"3m\"",
-            "answer_within = \"0s\"",
-            "answer_within is no time",
-        ),
-        ("model = \"a-model\"", "model = \" \"", "model is empty"),
-        ("day = 60", "day = 60\nweek = 9", "unknown field `week`"),
+        ("an_answer = 0.05", "an_answer = 0.0", "dollars_an_answer is no price"),
+        ("an_answer = 0.05", "an_answer = nan", "dollars_an_answer is no price"),
+        (r#""3m""#, r#""0s""#, "answer_within is no time"),
+        (r#""a-model""#, r#"" ""#, "model is empty"),
+        ("at_once = 3", "at_once = 3\nweek = 9", "unknown field `week`"),
     ] {
         let said = refused(sample, written);
         assert!(said.contains(why), "{written}: {said}");

@@ -12,6 +12,7 @@ use serde::Deserialize;
 use toml::de::Error as TomlError;
 
 use crate::subject::Repo;
+use crate::text::OneLine as _;
 
 mod id;
 
@@ -20,13 +21,22 @@ pub use id::{SlackChannel, SlackIdError, SlackPerson, SlackWorkspace};
 /// What somebody may do, each with what stands before it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum SlackRight {
+enum Right {
     /// Nothing.
     None,
     /// Ask questions.
     Read,
     /// Give tasks too.
     Write,
+}
+
+/// What somebody may do where they write.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SlackGrant {
+    /// What the answers to their questions may draw on.
+    pub level: SlackLevel,
+    /// Whether they give tasks there.
+    pub tasks: bool,
 }
 
 /// What everybody of a kind may do. It names no `write`: who gives tasks is named one by one.
@@ -37,11 +47,11 @@ enum Unnamed {
     Read,
 }
 
-impl From<Unnamed> for SlackRight {
-    fn from(unnamed: Unnamed) -> SlackRight {
+impl From<Unnamed> for Right {
+    fn from(unnamed: Unnamed) -> Right {
         match unnamed {
-            Unnamed::None => SlackRight::None,
-            Unnamed::Read => SlackRight::Read,
+            Unnamed::None => Right::None,
+            Unnamed::Read => Right::Read,
         }
     }
 }
@@ -71,15 +81,22 @@ pub struct SlackSettings {
     default: Defaults,
     workspaces: BTreeSet<SlackWorkspace>,
     /// Each named person's right, their own line before their group's.
-    people: BTreeMap<SlackPerson, SlackRight>,
+    people: BTreeMap<SlackPerson, Named>,
     /// The most anybody may do in each channel. Without one listed, every channel counts.
-    channels: BTreeMap<SlackChannel, SlackRight>,
+    channels: BTreeMap<SlackChannel, Right>,
     /// What an answer may draw on.
     pub sources: Vec<SlackSource>,
     /// What answering may cost.
     pub limits: SlackLimits,
     /// Who answers.
     pub answers: SlackAnswers,
+}
+
+/// What a line says of a person.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Named {
+    may: Right,
+    name: Option<String>,
 }
 
 /// What nobody's name decides.
@@ -156,6 +173,10 @@ pub struct SlackLimits {
     pub day: NonZeroU32,
     /// How many of a day's only those who give tasks may ask.
     pub kept_for_writers: u32,
+    /// The most tasks in a day.
+    pub tasks_a_day: NonZeroU32,
+    /// The most characters of a task.
+    pub task_characters: NonZeroUsize,
     /// How many are answered at once.
     pub at_once: NonZeroUsize,
     /// The most one answer may cost, in dollars at list price.
@@ -201,22 +222,31 @@ struct Workspace {
 #[serde(deny_unknown_fields)]
 struct Group {
     name: String,
-    may: SlackRight,
-    people: Vec<SlackPerson>,
+    may: Right,
+    people: Vec<Listed>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Listed {
+    id: SlackPerson,
+    name: String,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Person {
     id: SlackPerson,
-    may: SlackRight,
+    /// A person of a group has it there.
+    name: Option<String>,
+    may: Right,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Channel {
     id: SlackChannel,
-    may: SlackRight,
+    may: Right,
 }
 
 /// What the settings say that nobody can go by.
@@ -228,6 +258,10 @@ enum Unusable {
     Groups { person: SlackPerson, group: String },
     #[error("{0} has two lines")]
     Twice(String),
+    #[error("{0} may write and has no name")]
+    Unnamed(SlackPerson),
+    #[error("{name:?} of {person} is no name on one line")]
+    Name { person: SlackPerson, name: String },
     #[error("the source {0} opens no path; write \".\" for all of it")]
     Closed(Repo),
     #[error("{path:?} of the source {repository} is no path in it")]
@@ -253,23 +287,40 @@ impl TryFrom<SlackFile> for SlackSettings {
         };
         let mut people = BTreeMap::new();
         for group in file.group {
-            for person in group.people {
-                listed(person.to_string(), person.workspace())?;
-                if people.insert(person.clone(), group.may).is_some() {
+            for Listed { id, name } in group.people {
+                listed(id.to_string(), id.workspace())?;
+                let named = Named {
+                    may: group.may,
+                    name: Some(name),
+                };
+                if people.insert(id.clone(), named).is_some() {
                     return Err(Unusable::Groups {
-                        person,
+                        person: id,
                         group: group.name,
                     });
                 }
             }
         }
         let mut own = BTreeSet::new();
-        for Person { id, may } in file.person {
+        for Person { id, name, may } in file.person {
             listed(id.to_string(), id.workspace())?;
             if !own.insert(id.clone()) {
                 return Err(Unusable::Twice(id.to_string()));
             }
-            people.insert(id, may);
+            let name = name.or_else(|| people.get(&id).and_then(|named: &Named| named.name.clone()));
+            people.insert(id, Named { may, name });
+        }
+        for (person, named) in &people {
+            match &named.name {
+                Some(name) if name.trim().is_empty() || !name.is_one_line() => {
+                    return Err(Unusable::Name {
+                        person: person.clone(),
+                        name: name.clone(),
+                    });
+                }
+                None if named.may == Right::Write => return Err(Unusable::Unnamed(person.clone())),
+                _ => {}
+            }
         }
         let mut channels = BTreeMap::new();
         for Channel { id, may } in file.channel {
@@ -323,24 +374,37 @@ impl FromStr for SlackSettings {
 }
 
 impl SlackSettings {
-    /// What `person` may do in `place`: their own line, else their group's, else the default. A channel only lowers
-    /// it, and nothing lifts an outsider above what outsiders may.
-    pub fn right(&self, person: &SlackPerson, standing: SlackStanding, place: &SlackPlace) -> SlackRight {
+    /// What `person` may do in `place`, none for nothing: their own line, else their group's, else the default. A
+    /// channel only lowers it, nothing lifts an outsider above what outsiders may, and a direct message is for those
+    /// who give tasks.
+    pub fn grant(&self, person: &SlackPerson, standing: SlackStanding, place: &SlackPlace) -> Option<SlackGrant> {
         let member = standing == SlackStanding::Member && self.workspaces.contains(person.workspace());
-        let default = SlackRight::from(match member {
+        let default = Right::from(match member {
             true => self.default.company,
             false => self.default.outside,
         });
-        let named = self.people.get(person).copied().unwrap_or(default);
+        let named = self.people.get(person).map_or(default, |named| named.may);
         let right = match member {
             true => named,
             false => named.min(default),
         };
-        let most = match place {
-            SlackPlace::Channel(_) if self.channels.is_empty() => SlackRight::Write,
-            SlackPlace::Channel(channel) => self.channels.get(channel).copied().unwrap_or(SlackRight::None),
-            SlackPlace::Direct => SlackRight::Write,
+        let (right, level) = match place {
+            SlackPlace::Channel(_) if self.channels.is_empty() => (right, SlackLevel::Company),
+            SlackPlace::Channel(channel) => {
+                let most = self.channels.get(channel).copied().unwrap_or(Right::None);
+                (right.min(most), SlackLevel::Company)
+            }
+            SlackPlace::Direct if right == Right::Write => (right, SlackLevel::Work),
+            SlackPlace::Direct => (Right::None, SlackLevel::Work),
         };
-        right.min(most)
+        (right != Right::None).then_some(SlackGrant {
+            level,
+            tasks: right == Right::Write,
+        })
+    }
+
+    /// The name `person` goes by for the company, which is never the one they give themselves in Slack.
+    pub fn name(&self, person: &SlackPerson) -> Option<&str> {
+        self.people.get(person)?.name.as_deref()
     }
 }
