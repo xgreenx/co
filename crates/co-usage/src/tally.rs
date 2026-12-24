@@ -26,6 +26,7 @@ use crate::lines::Reader;
 use crate::live::Meta;
 use crate::log::{Cursor, Entry, Grown, Kind, Log, PIECE};
 use crate::mail::Mail;
+use crate::refs::Words;
 use listing::Listing;
 
 /// Where the tally reads and keeps.
@@ -99,6 +100,8 @@ pub(crate) struct Inner {
     /// The subagents' meta files, by their session's name.
     metas: HashMap<String, Vec<Meta>>,
     mail: Mail,
+    /// The refs the logs' turns name.
+    words: Words,
     /// Each app id's Claude ids as process records showed them, kept for good.
     seen: BTreeMap<String, BTreeSet<String>>,
     /// The logs the first pass has not read to their end.
@@ -174,9 +177,10 @@ impl Tally {
                 };
                 let grown = self.grow(&path, &cursor);
                 let done = grown.done;
-                let mut inner = self.lock();
+                let mut locked = self.lock();
+                let inner = &mut *locked;
                 if let Some(held) = inner.logs.get_mut(&path) {
-                    self.apply(&path, held, grown);
+                    self.apply(&path, held, grown, &mut inner.words);
                 }
                 if done {
                     inner.pending.remove(&path);
@@ -241,7 +245,7 @@ impl Tally {
         if inner.phase != Phase::Unloaded {
             return;
         }
-        match self.kept.load() {
+        match self.kept.load(&mut inner.words) {
             Loaded::Reads(reads) => {
                 for (path, kept) in reads {
                     inner.logs.insert(
@@ -330,7 +334,7 @@ impl Tally {
             };
             let grown = self.grow(path, &held.log.cursor);
             let done = grown.done;
-            self.apply(path, held, grown);
+            self.apply(path, held, grown, &mut inner.words);
             if done {
                 return;
             }
@@ -338,9 +342,9 @@ impl Tally {
     }
 
     /// Takes a piece's read and keeps it.
-    fn apply(&self, path: &Path, held: &mut Held, grown: Grown) {
+    fn apply(&self, path: &Path, held: &mut Held, grown: Grown, words: &mut Words) {
         held.log.cursor = grown.cursor;
-        held.log.add(&grown.entries);
+        held.log.add(&grown.entries, words);
         held.unsaved.extend(grown.entries);
         match self.kept.save(path, &held.log, held.entries, &held.unsaved) {
             Ok(entries) => {

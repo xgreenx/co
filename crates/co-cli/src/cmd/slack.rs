@@ -78,7 +78,7 @@ impl Command for SlackArgs {
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
         match (self.act, self.door) {
             (Some(SlackCommand::Look(look)), _) => look.run(ctx),
-            (Some(SlackCommand::Key), _) => SlackKeys::typed(ctx)?.keep(ctx),
+            (Some(SlackCommand::Key), _) => SlackKeys::renew(ctx),
             (Some(SlackCommand::Say(say)), _) => say.run(ctx),
             (Some(SlackCommand::Drops(drops)), _) => drops.run(ctx),
             (Some(SlackCommand::Forgets(forgets)), _) => forgets.run(ctx),

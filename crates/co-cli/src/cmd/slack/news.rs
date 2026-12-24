@@ -52,12 +52,8 @@ impl Happened {
                 },
                 _ => return None,
             };
-            let of_request = matches!(
-                kind,
-                TaskNewsKind::RequestOpened { .. } | TaskNewsKind::RequestMerged { .. }
-            );
             // A request linked anew is no news, nor one that GitHub tells of twice.
-            if of_request && (task.telling == Some(Telling::KeptBack) || told.contains(&kind)) {
+            if kind.waits_for_release() && (task.telling == Some(Telling::KeptBack) || told.contains(&kind)) {
                 return None;
             }
             told.push(kind.clone());

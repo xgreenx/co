@@ -1,6 +1,6 @@
 [package]
 name = "co-sys"
-description = "The operating system calls no safe crate offers, each behind a safe function, the free space of a disk and the lock of a file."
+description = "The operating system calls no safe crate offers, each behind a safe function, the free space of a disk, the lock of a file and a folder of the user's own."
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -31,6 +31,7 @@ unused_dependencies = "warn"
 unsafe_op_in_unsafe_fn = "forbid"
 
 [lints.clippy]
+absolute_paths = "deny"
 allow_attributes = "deny"
 allow_attributes_without_reason = "deny"
 dbg_macro = "deny"

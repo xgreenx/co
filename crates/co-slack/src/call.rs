@@ -79,34 +79,50 @@ impl Token {
     }
 }
 
+/// One of the application's two tokens, on its way into its file.
+#[derive(Clone, Debug)]
+pub struct SlackToken {
+    file: &'static str,
+    token: Token,
+}
+
+impl SlackToken {
+    /// The token `text` is that opens the connection.
+    pub fn app(text: &str) -> Result<SlackToken, SlackCallError> {
+        Ok(SlackToken {
+            file: APP_TOKEN,
+            token: Token::of(text, APP_TOKEN, APP)?,
+        })
+    }
+
+    /// The token `text` is that reads and posts.
+    pub fn bot(text: &str) -> Result<SlackToken, SlackCallError> {
+        Ok(SlackToken {
+            file: BOT_TOKEN,
+            token: Token::of(text, BOT_TOKEN, BOT)?,
+        })
+    }
+
+    /// Writes it into `folder`, in a file that this account alone reads.
+    pub fn keep(&self, folder: &Path) -> io::Result<()> {
+        folder.join(self.file).replace_with(self.token.0.as_bytes())
+    }
+}
+
 /// The application's two tokens.
 #[derive(Clone, Debug)]
-pub struct SlackTokens {
+struct SlackTokens {
     app: Token,
     bot: Token,
 }
 
 impl SlackTokens {
-    /// The tokens that `app`, which opens the connection, and `bot`, which reads and posts, are.
-    pub fn of(app: &str, bot: &str) -> Result<SlackTokens, SlackCallError> {
-        Ok(SlackTokens {
-            app: Token::of(app, APP_TOKEN, APP)?,
-            bot: Token::of(bot, BOT_TOKEN, BOT)?,
-        })
-    }
-
     /// The tokens in `folder`.
     fn read(folder: &Path) -> Result<SlackTokens, SlackCallError> {
         Ok(SlackTokens {
             app: Token::read(folder, APP_TOKEN, APP)?,
             bot: Token::read(folder, BOT_TOKEN, BOT)?,
         })
-    }
-
-    /// Writes them into `folder`, each in a file that this account alone reads.
-    pub fn keep(&self, folder: &Path) -> io::Result<()> {
-        folder.join(APP_TOKEN).replace_with(self.app.0.as_bytes())?;
-        folder.join(BOT_TOKEN).replace_with(self.bot.0.as_bytes())
     }
 }
 

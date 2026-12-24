@@ -28,7 +28,7 @@ export const roles: Roles = {
         {
           "depth": 0,
           "title": null,
-          "text": "---\nname: developer\n---\nYou build the shop."
+          "text": "You build the shop."
         },
         {
           "depth": 1,
@@ -83,11 +83,6 @@ export const roles: Roles = {
       "skills": [],
       "opens": [],
       "prompt": [
-        {
-          "depth": 0,
-          "title": null,
-          "text": "---\nname: reviewer\n---"
-        },
         {
           "depth": 1,
           "title": "What you look for",

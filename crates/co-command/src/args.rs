@@ -1,5 +1,14 @@
 //! gh's arguments as gh reads them: the `-R` it names, and whether a `gh api` call writes.
 
+use std::sync::LazyLock;
+
+use co_core::pattern;
+use regex::Regex;
+
+/// The REST route that merges a pull request, whole.
+static MERGE_ROUTE: LazyLock<Regex> =
+    pattern!(r"^(?:https://api\.github\.com)?/?repos/([\w.-]+/[\w.-]+)/pulls/\d+/merge/?$");
+
 /// `gh api`'s options that take a value.
 pub(crate) const API_VALUED: [&str; 17] = [
     "-X",
@@ -72,10 +81,25 @@ impl ApiArgs<'_> {
         None
     }
 
+    /// The repository of the pull request the call merges, in lower case; None for every other call.
+    pub fn merges_in(self) -> Option<String> {
+        if self.method().as_deref() != Some("PUT") {
+            return None;
+        }
+        MERGE_ROUTE
+            .captures(&self.route()?)
+            .map(|found| found[1].to_lowercase())
+    }
+
     /// Whether the call writes: gh sends POST when fields or input are given without a method, and a route sent
     /// with any method but GET writes.
     pub fn writes(self) -> bool {
-        let mut route = false;
+        let method = self.method();
+        self.route().is_some() && method.is_some_and(|method| method != "GET")
+    }
+
+    /// The method the call names, in upper case, else POST where it sends fields or input; None where gh sends GET.
+    fn method(self) -> Option<String> {
         let mut method: Option<String> = None;
         let mut sends = false;
         let mut it = self.0.iter();
@@ -95,12 +119,10 @@ impl ApiArgs<'_> {
                     "-f" | "--raw-field" | "-F" | "--field" | "--input" => sends = true,
                     _ => {}
                 }
-            } else if !a.starts_with('-') {
-                route = true;
             }
         }
         let method = method.filter(|m| !m.is_empty());
-        route && method.map_or(sends, |method| method != "GET")
+        method.or_else(|| sends.then(|| "POST".to_owned()))
     }
 }
 

@@ -62,6 +62,8 @@ pub enum Handover {
     Over,
     /// Whoever wrote them may give no task there.
     NoRight,
+    /// They hold a credential, so none of them is kept.
+    Credential,
     /// They are too long for a task.
     TooLong {
         /// The most characters of one.
@@ -159,6 +161,17 @@ pub enum TaskNewsKind {
         /// Their words, which no check has read yet.
         words: String,
     },
+}
+
+impl TaskNewsKind {
+    /// Whether the thread of a task kept back hears it only once the task is released. That the task is open or over it
+    /// hears all the same.
+    pub fn waits_for_release(&self) -> bool {
+        match self {
+            TaskNewsKind::RequestOpened { .. } | TaskNewsKind::RequestMerged { .. } | TaskNewsKind::Says { .. } => true,
+            TaskNewsKind::Opened { .. } | TaskNewsKind::Done | TaskNewsKind::Dropped => false,
+        }
+    }
 }
 
 /// Why the team did not answer. Whatever was asked is asked again.

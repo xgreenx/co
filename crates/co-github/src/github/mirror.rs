@@ -2,13 +2,13 @@
 //! requests' heads it was last asked for, and reads no setting but its own.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, DirBuilder};
+use std::fs;
 use std::io;
-use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use co_core::{Command, PullRequestRef, Repo, Sha};
+use co_sys::OwnFolder as _;
 
 use crate::github::Result;
 use crate::github::error::GitHubError;
@@ -248,11 +248,7 @@ impl Mirror<'_> {
             }
             fs::remove_dir_all(&self.path).map_err(|error| self.unmade(&error))?;
         }
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&self.path)
-            .map_err(|error| self.unmade(&error))?;
+        self.path.make_own().map_err(|error| self.unmade(&error))?;
         self.git(&["init", "--quiet", "--bare", "--template=", "."])?;
         fs::create_dir_all(&info)
             .and_then(|()| fs::write(&attributes, Merging::ATTRIBUTES))

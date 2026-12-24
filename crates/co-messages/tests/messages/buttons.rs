@@ -287,6 +287,7 @@ fn a_refused_press_has_its_button_read_again_soon() {
         words: Post::new().mail,
         judges: Arc::new(Screened::sample()).judges(),
         disk: Arc::new(Disk),
+        docker: None,
     };
     list.after(Duration::ZERO);
     let Stand::Ready(ready) = list.stand(1) else {

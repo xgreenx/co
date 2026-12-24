@@ -5,10 +5,12 @@ use std::time::Instant;
 
 use co_cli::cmd::slack::members::{ChatTaskName, DropRoute, ForgetRoute, Members, Said, SayRoute};
 use co_cli::cmd::slack::tasks::ChatTasks;
-use co_core::{Build, Config, KeptBack, SlackLink};
+use co_core::{ChatTaskId, KeptBack, PrLinked, Released, SlackLink};
+use co_fixtures::tasks::{URL, step};
 use co_messages::answer::Answer;
 use co_messages::envelope::Asking;
-use co_slack::{Handover, NewsKind, TaskNews, TaskNewsKind};
+use co_slack::{Handover, News, NewsId, NewsKind, TaskNews, TaskNewsKind};
+use co_store::task::Step;
 
 use crate::chat_tasks::{ADA, LEAD, MANAGER, Office, Outcome, message, words};
 
@@ -35,7 +37,6 @@ impl Desk {
         office.tasks.hand(&words(ADA, 1, 1, "Paint the door"))?;
         let members = Members {
             tasks: Arc::clone(&office.tasks),
-            approvals: Arc::new(Config::load(&Build::compiled())?.approvals),
         };
         Ok(Desk { office, members })
     }
@@ -61,8 +62,12 @@ impl Desk {
 
     /// What the application hears that is there already.
     fn hears(&self) -> Outcome<Vec<NewsKind>> {
-        let news = self.tasks().news(None, Instant::now())?;
-        Ok(news.into_iter().map(|news| news.what).collect())
+        Ok(self.fetches(None)?.into_iter().map(|news| news.what).collect())
+    }
+
+    /// The news after `after` that is there already.
+    fn fetches(&self, after: Option<NewsId>) -> Outcome<Vec<News>> {
+        Ok(self.tasks().news(after, Instant::now())?)
     }
 
     /// The words said in the thread of the first message.
@@ -121,6 +126,34 @@ fn words_that_may_not_leave_are_refused_to_whoever_says_them() -> Outcome {
     Ok(())
 }
 
+/// Break: look at the keep-back as the words are said and not as they are fetched, or let them keep their number.
+#[test]
+fn what_waits_for_the_application_ends_with_a_keep_back_until_the_release() -> Outcome {
+    let desk = Desk::open()?;
+    let id = desk.office.opens(&message(1))?.to_string();
+    let last = |news: &[News]| news.last().map(|news| news.id);
+    let opened = last(&desk.fetches(None)?);
+    assert_eq!(desk.says(MANAGER, &id, "Which door?")?, None);
+    let linked = PrLinked {
+        url: URL.to_owned(),
+        author: String::new(),
+    };
+    desk.office.writes(&id, linked)?;
+    // The daemon numbers the request here, and the application never gets the answer.
+    assert_eq!(desk.fetches(opened)?.len(), 2);
+    desk.office.writes(&id, KeptBack::default())?;
+    assert_eq!(desk.fetches(opened)?, []);
+
+    desk.office.writes(&id, step(Step::Done, "painted"))?;
+    let done = desk.fetches(opened)?;
+    assert_eq!(done.len(), 1, "{done:?}");
+    desk.office.writes(&id, Released {})?;
+    let released = desk.fetches(last(&done))?;
+    assert_eq!(released.len(), 2, "{released:?}");
+    assert_eq!(desk.fetches(last(&released))?, []);
+    Ok(())
+}
+
 /// Break: let the task open after it was dropped, or drop one that is open.
 #[test]
 fn a_task_the_manager_drops_ends_and_its_thread_hears_it() -> Outcome {
@@ -167,7 +200,12 @@ fn a_forgotten_message_leaves_no_words_and_the_application_hears_of_it() -> Outc
         refused.err().map(|refused| refused.to_string()).as_deref(),
         Some("only the manager has a message forgotten.")
     );
-    Answer::<ForgetRoute>::answer(&desk.members, &member(MANAGER)?, link)?;
+    let quoted = Answer::<ForgetRoute>::answer(&desk.members, &member(MANAGER)?, link)?;
+    assert_eq!(
+        quoted,
+        ["S-0001".parse::<ChatTaskId>()?],
+        "the message to the manager quotes it"
+    );
     assert_eq!(desk.hears()?, [NewsKind::Forget { message: message(1) }]);
     let handed = desk.tasks().file.read()?;
     assert_eq!(handed.given().first().map(|given| given.words.clone()), Some(None));

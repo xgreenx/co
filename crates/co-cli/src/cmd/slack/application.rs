@@ -5,8 +5,8 @@ use std::convert::Infallible;
 use std::env;
 use std::ffi::OsStr;
 use std::fmt::Display;
-use std::fs::DirBuilder;
-use std::os::unix::fs::DirBuilderExt as _;
+use std::fs;
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -14,6 +14,7 @@ use co_core::daemon::Socket;
 use co_core::{Approvals, At, CommandRunner, Env, Refusal, SlackSettings, System};
 use co_reader::{Answerer, ApiKey, Ask, AskError, Asking, Replied, ReplyError};
 use co_slack::{Attendant, Book, ChatQuestion, Door, Mind, Patience, Slack, SlackHost};
+use co_sys::OwnFolder as _;
 use jiff::Timestamp;
 
 use crate::Context;
@@ -66,6 +67,15 @@ impl Answers {
         }
     }
 
+    /// Empties the sessions' home, where one that was cut off leaves what it was given to read.
+    pub fn clear_home(&self) -> io::Result<()> {
+        match fs::remove_dir_all(&self.home) {
+            Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+        self.home.make_own()
+    }
+
     /// The command line that serves the look-ups of an answer.
     fn server(&self) -> Vec<String> {
         let (co, git) = (self.co.display().to_string(), self.git.display().to_string());
@@ -108,19 +118,13 @@ impl Application {
             path.filter(|path| path.is_absolute())
                 .ok_or_else(|| refused(&format_args!("{name} names no program by its whole path")))
         };
-        let home = folder.join(SESSIONS);
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&home)
-            .map_err(|error| refused(&format_args!("{}: {error}", home.display())))?;
         let answers = Answers {
             runner: Arc::new(System::default()),
             claude: program(CLAUDE)?,
             git: program(GIT)?,
             co: env::current_exe().map_err(|error| refused(&error))?,
             key: ApiKey::read(&folder).map_err(|error| refused(&format_args!("the API key: {error}")))?,
-            home,
+            home: folder.join(SESSIONS),
             env: env.clone(),
             approvals: ctx.company.config()?.approvals.clone(),
         };
@@ -141,6 +145,10 @@ impl Application {
         let team = Door::at(Socket::at(door).map_err(|error| refused(&error))?);
         let slack = Slack::open(SlackHost::Slack, &folder, Path::new(CURL)).map_err(|error| refused(&error))?;
         let book = Book::open(&folder, At::from(Timestamp::now())).map_err(|error| refused(&error))?;
+        // The record is this process's alone from here, so no other application's session reads there.
+        answers
+            .clear_home()
+            .map_err(|error| refused(&format_args!("{}: {error}", answers.home.display())))?;
         let attendant = Attendant::new(slack, book, team, answers, approvals).map_err(|error| refused(&error))?;
         tracing::info!("co slack: up");
         Arc::new(attendant)
