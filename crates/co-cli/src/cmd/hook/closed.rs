@@ -47,6 +47,8 @@ const VALUED: [&str; 12] = [
     "--replace",
     "--type",
 ];
+/// What makes a word of the shell stand for the names of files.
+const WILDCARDS: [char; 3] = ['*', '?', '['];
 /// The options that name the folder a program works in.
 const FOLDERS: [&str; 3] = ["--cd", "--directory", "-C"];
 /// What `git log` and its like search the changes for.
@@ -183,6 +185,39 @@ impl Rule {
             whole,
         }))
     }
+
+    /// What is left of the closed path below `path`, whose wildcards stand for each name they can: nothing where `path`
+    /// is the closed one or lies in it. None where it leads elsewhere.
+    fn below(&self, path: &str) -> Option<&str> {
+        let mut rest = self.stem.trim_start_matches('/');
+        for part in path.split('/').filter(|part| !part.is_empty()) {
+            if rest.is_empty() {
+                break;
+            }
+            if part == "**" {
+                return (!is_hidden(rest)).then_some("");
+            }
+            let (name, after) = rest.split_once('/').unwrap_or((rest, ""));
+            if !stands_for(part, name) {
+                return None;
+            }
+            rest = after;
+        }
+        Some(rest)
+    }
+}
+
+/// Whether a part of `path` is hidden.
+fn is_hidden(path: &str) -> bool {
+    path.split('/').any(|part| part.starts_with('.'))
+}
+
+/// Whether `part` of a path is `name`, or has a wildcard that the shell can fill in to it: none stands for the dot of a
+/// hidden name.
+fn stands_for(part: &str, name: &str) -> bool {
+    let fills = || !name.starts_with('.') || part.starts_with('.');
+    let holds = || Globs::try_from(vec![part.to_owned()]).is_ok_and(|globs| globs.holds(name));
+    part == name || part.contains(WILDCARDS) && fills() && holds()
 }
 
 /// A look through one line.
@@ -349,21 +384,21 @@ impl Look<'_> {
             .or_else(|| Some(joined()?.1))?;
         let folder = at(self.home, &self.folder, start(folder));
         let started = mem::replace(&mut self.folder, folder);
-        let named = self.args(ran);
+        let named = self.args(ran).or_else(|| self.above(ran));
         self.folder = started;
         named
     }
 
-    /// The closed path below a folder whose files `ran` searches.
+    /// The closed path below a folder whose files `ran` searches or takes along.
     fn above(&self, ran: &Ran) -> Option<Named> {
         let Search { folders, hidden } = Search::of(ran, self.piped)?;
         folders.into_iter().find_map(|folder| {
             let folder = at(self.home, &self.folder, start(folder));
-            let folder = format!("{}/", folder.to_string_lossy().to_lowercase().trim_end_matches('/'));
+            let folder = folder.to_string_lossy().to_lowercase();
             let mut rules = self.closed.0.iter().filter(|rule| rule.reads && rule.whole);
             let rule = rules.find(|rule| {
-                let below = rule.stem.strip_prefix(&folder);
-                below.is_some_and(|below| hidden || !below.split('/').any(|part| part.starts_with('.')))
+                let below = rule.below(&folder);
+                below.is_some_and(|below| !below.is_empty() && (hidden || !is_hidden(below)))
             })?;
             Some(Named {
                 path: rule.stem.clone(),
@@ -379,7 +414,7 @@ impl Look<'_> {
         let program = ran.program.as_str();
         if PRINTERS.contains(&program) && ran.then != Then::Pipe && self.depth == 1 {
             // A wildcard prints the names of files.
-            return args.filter(|arg| arg.contains(['*', '?', '['])).collect();
+            return args.filter(|arg| arg.contains(WILDCARDS)).collect();
         }
         if let Some((_, valued)) = SEARCHERS.iter().find(|(name, _)| *name == program) {
             return searched(args, valued);
@@ -428,7 +463,11 @@ impl Look<'_> {
         let whole = at(self.home, &self.folder, path);
         let whole = whole.to_string_lossy().to_lowercase();
         let mut rules = self.closed.0.iter().filter(|rule| rule.reads || changes);
-        let rule = rules.find(|rule| whole.starts_with(&rule.stem) && rule.paths.holds(&whole))?;
+        let wild = whole.contains(WILDCARDS);
+        let rule = rules.find(|rule| {
+            let closed = whole.starts_with(&rule.stem) && rule.paths.holds(&whole);
+            closed || wild && rule.whole && rule.below(&whole) == Some("")
+        })?;
         Some(Named {
             path: path.to_owned(),
             rule: rule.spelled.clone(),
@@ -441,7 +480,7 @@ fn start(path: &str) -> &str {
     &path[..path.floor_char_boundary(LONGEST)]
 }
 
-/// A search through all files of its folders.
+/// A search through all files of its folders, or a copy of them.
 struct Search<'r> {
     folders: Vec<&'r str>,
     /// Whether it goes into hidden folders too.
@@ -449,8 +488,8 @@ struct Search<'r> {
 }
 
 impl<'r> Search<'r> {
-    /// What `ran` searches; none where it goes through no folder, or leaves some out by name. `piped` says whether a
-    /// command before it writes to it.
+    /// What `ran` searches or takes along; none where it goes through no folder, or leaves some out by name. `piped`
+    /// says whether a command before it writes to it.
     fn of(ran: &'r Ran, piped: bool) -> Option<Search<'r>> {
         let args = || ran.args.iter().map(String::as_str);
         let has = |options: &[&str]| args().any(|arg| options.contains(&arg));
@@ -488,12 +527,46 @@ impl<'r> Search<'r> {
                 }
                 (args().take_while(|arg| !arg.starts_with('-')).collect(), true)
             }
-            _ => return None,
+            _ => (Search::taken(ran, &has, &short)?, true),
         };
         if folders.is_empty() {
             folders.push(".");
         }
         Some(Search { folders, hidden })
+    }
+
+    /// The files and folders that `ran` copies, moves, links or packs, each with all that is in it; none where it does
+    /// none of these, or leaves some out by name. `has` and `short` say which options it has.
+    fn taken(ran: &'r Ran, has: &dyn Fn(&[&str]) -> bool, short: &dyn Fn(&[char]) -> bool) -> Option<Vec<&'r str>> {
+        if ran.args.iter().any(|arg| arg.starts_with("--exclude")) {
+            return None;
+        }
+        let mut before = "";
+        let bare = ran.args.iter().map(String::as_str).filter(|arg| {
+            let valued = FOLDERS.contains(&mem::replace(&mut before, arg));
+            !valued && !arg.starts_with('-')
+        });
+        let mut bare = bare.collect::<Vec<_>>();
+        match ran.program.as_str() {
+            "cp" | "rsync" | "scp" if !has(&["--archive", "--recursive"]) && !short(&['a', 'r', 'R']) => return None,
+            "cp" | "ditto" | "ln" | "mv" | "rsync" | "scp" => {
+                // The last one is where they go; `ln` alone may name none.
+                if bare.len() > 1 {
+                    bare.pop();
+                }
+            }
+            "tar" | "bsdtar" | "gtar" => {
+                // Its first letters may stand without a dash, as in `tar czf`.
+                let letters = ran.args.first().filter(|first| !first.starts_with('-'));
+                let packs = letters.is_some_and(|letters| letters.contains('c'));
+                if !packs && !has(&["--create"]) && !short(&['c']) {
+                    return None;
+                }
+            }
+            "zip" if short(&['r']) && !short(&['x']) => {}
+            _ => return None,
+        }
+        (!bare.is_empty()).then_some(bare)
     }
 }
 
