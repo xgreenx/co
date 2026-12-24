@@ -218,7 +218,7 @@ export function talk(send) {
     const { scrollTop, scrollHeight, clientHeight } = log
     // A log that shrank under him was already cut to its new end. Where he scrolled further down since, he was near the old one.
     const cut = scrollHeight < tall && scrollHeight - clientHeight - scrollTop < 1
-    const from = !cut ? scrollTop : scrollTop < stood ? stood : tall - clientHeight
+    const from = !cut ? scrollTop : scrollTop <= stood ? stood : tall - clientHeight
     const seen = tops.filter(([, begins, ends]) => begins < from + clientHeight && ends > from)
     // What he pressed, then a line that begins in sight, then one that is cut.
     for (const [key, was] of [...(hand ? [hand] : []), ...seen.filter(([, begins]) => begins >= from), ...seen]) {

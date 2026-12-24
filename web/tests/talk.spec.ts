@@ -397,6 +397,38 @@ test('the reader keeps his place while the question above grows and sentences co
   await expect(place.getByRole('button', { name: /new below/ })).toBeHidden()
 })
 
+/** Break: in `keep` and in `draw`, go by the scroll that the browser reported last. */
+test('a scroll that the browser has not reported yet counts already', async ({ company, page: tab }) => {
+  const { log, top, grows, says, place } = await long(company, tab)
+  const asked = place.locator('.asked').first()
+  const words = 'Many lines. '.repeat(60)
+  grows(words)
+  await expect(asked).toContainText(words.trim())
+  // To the end, and the question is short again in the same step.
+  const before = await log.evaluate((one) => {
+    const last = one.querySelector(':scope > ul:last-of-type > li:last-child')!
+    one.scrollTop = one.scrollHeight
+    const { top } = last.getBoundingClientRect()
+    for (const long of one.querySelectorAll('.asked *')) if (!long.children.length && long.textContent!.startsWith('Many')) long.textContent = 'Short'
+    return Math.round(top)
+  })
+  await expect(asked).not.toContainText('Many')
+  await tab.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+  expect(Math.abs((await top('Sentence 60')) - before)).toBeLessThan(40)
+  // From the end up to a sentence, in the step that draws the next one.
+  await tab.evaluate(() => {
+    const { json } = Response.prototype
+    Response.prototype.json = async function () {
+      const answer = await json.call(this)
+      if (this.url.includes('page.talk')) [...document.querySelectorAll('.log p')].find((one) => one.textContent === 'Sentence 45')!.scrollIntoView({ block: 'center' })
+      return answer
+    }
+  })
+  says(61)
+  await expect(place.getByRole('button', { name: '1 new below' })).toBeVisible()
+  await expect(log.getByText('Sentence 45', { exact: true })).toBeInViewport()
+})
+
 /** Break: count as seen only what stood in sight at some moment. */
 test('a jump to the end leaves nothing new below', async ({ company, page: tab }) => {
   const { log, says, place } = await long(company, tab)
