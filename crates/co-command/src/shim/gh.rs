@@ -92,7 +92,7 @@ const DOES: [(&str, Option<&str>, Doing); 6] = [
 
 /// What a gh call that writes does, where the company names who does it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Doing {
+pub(crate) enum Doing {
     /// An act.
     Act(Kind),
     /// A comment.
@@ -345,7 +345,7 @@ impl<'a> GhCall<'a> {
     }
 
     /// What the call does, for a write the company names a doer of: a `gh api` call merges or does none of it.
-    pub(super) fn doing(self) -> Option<Doing> {
+    pub(crate) fn doing(self) -> Option<Doing> {
         if self.merges_in().is_some() {
             return Some(Doing::Act(Kind::Merge));
         }
@@ -355,7 +355,7 @@ impl<'a> GhCall<'a> {
     }
 
     /// The repository of the pull request a `gh api` call merges, which gh takes whatever `GH_REPO` says.
-    pub(super) fn merges_in(self) -> Option<String> {
+    pub(crate) fn merges_in(self) -> Option<String> {
         if self.command() != Some("api") {
             return None;
         }
@@ -363,13 +363,13 @@ impl<'a> GhCall<'a> {
     }
 
     /// Whether the call merges by `gh pr merge`.
-    pub(super) fn merges(self) -> bool {
+    pub(crate) fn merges(self) -> bool {
         self.command() == Some("pr") && self.verb() == Some("merge")
     }
 
     /// Each repository the words of the call may name, beside the one it is taken to write to; one of a `-R` as it
     /// stands there. A `gh api` call names it in its route alone.
-    pub(super) fn may_name(self) -> Vec<String> {
+    pub(crate) fn may_name(self) -> Vec<String> {
         if self.command() == Some("api") {
             return Vec::new();
         }
@@ -418,7 +418,7 @@ impl<'a> GhCall<'a> {
     }
 
     /// The repository a `-R`, `GH_REPO` or a link names, with github.com before it or without.
-    pub(super) fn named(text: &str) -> Option<Repo> {
+    pub(crate) fn named(text: &str) -> Option<Repo> {
         let linked = REPO_LINK.captures(text);
         let text = linked
             .as_ref()
