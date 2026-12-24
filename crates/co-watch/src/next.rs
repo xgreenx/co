@@ -58,14 +58,15 @@ pub struct Nexts {
 impl Answer<NextRoute> for Nexts {
     fn answer(&self, asking: &Asking, (): ()) -> Result<Next, Refusal> {
         let items = self.items.answer(asking, ())?;
-        let conflicts = self.records.told::<Conflicts<Gh>>();
-        let conflicts = conflicts.map_err(|error| Refusal::new(error.to_string()))?;
+        let conflicts = self.records.told::<Conflicts<Gh>>().inspect_err(|error| {
+            tracing::warn!(%error, "co_watch::next::Nexts::answer: the conflicts were not read");
+        });
         let reads = Reads {
             store: &self.store,
             merge: &self.merge,
             github: Some(&*self.github),
             files: &self.files,
-            conflicts: &conflicts,
+            conflicts: conflicts.as_ref().ok(),
             holds: &|prs| self.holds.answer(asking, prs),
         };
         let next = self
@@ -174,6 +175,9 @@ pub struct Next {
     /// The conflicts of its own requests and of those of the tasks it leads.
     #[serde(default)]
     pub conflicts: Vec<Conflicting>,
+    /// Whether nobody could say which requests conflict.
+    #[serde(default)]
+    pub conflicts_unread: bool,
     /// Who has a message of its own and says no more to it, of the last while.
     #[serde(default)]
     pub taken: Vec<TakenBy>,
@@ -213,8 +217,8 @@ pub struct Reads<'r> {
     pub github: Option<&'r dyn GitHub>,
     /// The files read of it before.
     pub files: &'r KeptFiles,
-    /// The requests that conflict with their base.
-    pub conflicts: &'r ConflictsTold,
+    /// The requests that conflict with their base; none where the record of them did not read.
+    pub conflicts: Option<&'r ConflictsTold>,
     /// The holds that stand on the PRs asked, or why nobody tells them.
     pub holds: &'r dyn Fn(Vec<PullRequestRef>) -> Result<Vec<HeldPr>, Refusal>,
 }
@@ -225,7 +229,7 @@ impl Reads<'_> {
         let leads = task.lead(&roster.fired) == Some(member);
         let conflicts = task
             .unsettled()
-            .filter_map(|url| Some((url, self.conflicts.of(url)?, task.developer(url, &roster.fired)?)));
+            .filter_map(|url| Some((url, self.conflicts?.of(url)?, task.developer(url, &roster.fired)?)));
         conflicts
             .filter(|(.., author)| leads || *author == member)
             .map(|(url, conflict, author)| Conflicting {
@@ -264,7 +268,10 @@ impl Next {
         }
         carry.expect(&open.iter().flat_map(|task| task.unsettled()).collect::<Vec<_>>());
         let merging = Merging::read(reads, member, &open, carry);
-        let mut next = Next::default();
+        let mut next = Next {
+            conflicts_unread: reads.conflicts.is_none(),
+            ..Next::default()
+        };
         for item in queue {
             match item {
                 Item::Ask { .. } => next.asks.push(item),
@@ -362,7 +369,8 @@ impl fmt::Display for Next {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let none = self.moves.is_empty() && self.asks.is_empty() && self.learned.is_empty();
         let none = none && self.conflicts.is_empty() && self.held.is_empty();
-        if none && self.red.is_empty() && self.unread.is_empty() {
+        let read = self.unread.is_empty() && !self.conflicts_unread;
+        if none && self.red.is_empty() && read {
             writeln!(f, "nothing waits on you; the watcher wakes you when something does")?;
         }
         for m in &self.moves {
@@ -398,6 +406,9 @@ impl fmt::Display for Next {
         }
         for conflict in &self.conflicts {
             writeln!(f, "conflict: {conflict}")?;
+        }
+        if self.conflicts_unread {
+            writeln!(f, "unread: the conflicts of the open requests")?;
         }
         for unread in &self.unread {
             writeln!(f, "unread: {} {}: {}", unread.task, unread.pr, unread.unknown)?;

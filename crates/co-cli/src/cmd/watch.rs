@@ -78,7 +78,7 @@ impl Company<'_> {
             merge: &self.config()?.approvals.merge,
             github: None,
             files: &KeptFiles::default(),
-            conflicts: &ConflictsTold::default(),
+            conflicts: Some(&ConflictsTold::default()),
             holds: &|_| Ok(Vec::new()),
         };
         Next::of(&self.session()?.id, &reads, &mut NoCarry, self.queue()?).map_err(|error| refused(error.to_string()))

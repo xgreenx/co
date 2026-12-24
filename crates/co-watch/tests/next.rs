@@ -37,7 +37,8 @@ struct Desk {
     folder: TaskFolder,
     task: String,
     config: Config,
-    conflicts: ConflictsTold,
+    /// The duty's record; none where it does not read.
+    conflicts: Option<ConflictsTold>,
     /// What the daemon answers of the holds.
     holds: Result<Vec<HeldPr>, Refusal>,
 }
@@ -51,7 +52,7 @@ impl Desk {
             folder,
             task,
             config,
-            conflicts: ConflictsTold::default(),
+            conflicts: Some(ConflictsTold::default()),
             holds: Ok(Vec::new()),
         }
     }
@@ -92,7 +93,7 @@ impl Desk {
             merge: &self.config.approvals.merge,
             github,
             files: &KeptFiles::default(),
-            conflicts: &self.conflicts,
+            conflicts: self.conflicts.as_ref(),
             holds: &|_| self.holds.clone(),
         };
         Next::of(&format!("local_{key}"), &reads, carry, Vec::new())
@@ -250,6 +251,7 @@ fn every() -> Next {
             taken("M-0011", "dev-9"),
         ],
         conflicts: Vec::new(),
+        conflicts_unread: false,
     }
 }
 
@@ -677,7 +679,7 @@ fn only_the_queues_asks_and_owed_answers_print() {
         merge: &desk.config.approvals.merge,
         github: None,
         files: &KeptFiles::default(),
-        conflicts: &ConflictsTold::default(),
+        conflicts: Some(&ConflictsTold::default()),
         holds: &|_| Ok(Vec::new()),
     };
     let learned = Item::Learned { task: task("T-0073") };
@@ -694,7 +696,8 @@ fn only_the_queues_asks_and_owed_answers_print() {
     );
 }
 
-/// Break: show them to the author alone, or to every member of the task.
+/// Breaks: show them to the author alone, or to every member of the task; or take a record that does not read for one
+/// without a conflict.
 #[test]
 fn a_conflict_waits_on_the_author_and_on_the_team_lead() {
     let conflict = Conflict {
@@ -711,11 +714,15 @@ fn a_conflict_waits_on_the_author_and_on_the_team_lead() {
         clean: None,
         conflict: Some(conflict),
     };
-    let desk = Desk {
-        conflicts: ConflictsTold([(URL.parse().expect("a link"), request)].into()),
+    let mut desk = Desk {
+        conflicts: Some(ConflictsTold([(URL.parse().expect("a link"), request)].into())),
         ..Desk::open()
     };
-    let shown = |key: &str| desk.next(key, None, &mut NoCarry).expect("the moves").conflicts;
+    let shown = |key: &str| {
+        let next = desk.next(key, None, &mut NoCarry).expect("the moves");
+        assert!(!next.conflicts_unread);
+        next.conflicts
+    };
     let lines: Vec<String> = shown("developer").iter().map(ToString::to_string).collect();
     assert_eq!(
         lines,
@@ -726,6 +733,15 @@ fn a_conflict_waits_on_the_author_and_on_the_team_lead() {
     );
     assert_eq!(shown("team-lead"), shown("developer"));
     assert_eq!(shown("security-auditor"), []);
+    desk.conflicts = None;
+    let unread = desk.next("developer", None, &mut NoCarry).expect("the moves");
+    assert_eq!((unread.conflicts.len(), unread.conflicts_unread), (0, true));
+    assert!(
+        unread
+            .to_string()
+            .ends_with("unread: the conflicts of the open requests\n"),
+        "{unread}"
+    );
 }
 
 /// A session on no task and not on the staff has nothing that can wait on it.

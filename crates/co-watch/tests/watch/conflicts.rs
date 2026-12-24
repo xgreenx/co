@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use co_core::company::APP_LOGIN;
 use co_core::{PrLinked, PrState, Repo};
-use co_fixtures::github::{FakeGitHub, Repo as _};
+use co_fixtures::github::{Batch, FakeGitHub, Repo as _};
 use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, session};
 use co_github::{Head, Login, Mirrors, Source};
 use co_messages::members::KeptStaff;
@@ -275,6 +275,33 @@ fn a_request_whose_base_is_deleted_holds_up_no_other() {
     desk.lands("The first line (#11)");
     assert_eq!(desk.look(), [], "the fetch asks for the deleted base");
     assert_eq!(desk.look().len(), 2);
+}
+
+/// Break: count a failed look as none, and the duty turns without a pause; or wait the same each time.
+#[test]
+fn what_does_not_read_is_tried_again_after_a_longer_wait_each_time() {
+    let minutes = |n: u64| Duration::from_secs(60 * n);
+    let mut desk = Desk::open();
+    assert_eq!(desk.duty.every(now()), minutes(360));
+    desk.put(FILE, "the base\ntwo\n");
+    desk.lands("The first line (#11)");
+    let (there, away) = (desk.origin(), desk.origin().with_extension("away"));
+    fs::rename(&there, &away).expect("the origin is away");
+    for wait in [5, 10, 20, 40, 80, 160, 320, 360, 360] {
+        assert_eq!(desk.look(), []);
+        assert_eq!(desk.duty.every(now()), minutes(wait));
+    }
+    fs::rename(&away, &there).expect("the origin is back");
+    assert_eq!(desk.look().len(), 1);
+    assert_eq!(desk.duty.every(now()), minutes(360));
+
+    let github = Arc::get_mut(&mut desk.duty.github).expect("no pass runs");
+    github.failing.insert(Batch::Heads);
+    desk.told = ConflictsTold::default();
+    desk.duty
+        .pass(&mut desk.told, now())
+        .expect_err("GitHub does not answer");
+    assert_eq!(desk.duty.every(now()), minutes(5));
 }
 
 /// Break: take what a pass found for told, whether or not its messages went out.

@@ -17,8 +17,10 @@ use crate::github::process::{Run, Tool};
 
 /// How long one fetch may take, the first of a repository included.
 const DEADLINE: Duration = Duration::from_secs(300);
-/// The size, in KiB, at which a copy is made anew.
-const FULL: u64 = 1024 * 1024;
+/// How much a copy grows, in KiB, before it is made anew.
+const GROWN: u64 = 1024 * 1024;
+/// The file in a copy that holds its size after its first fetch, in KiB.
+const FIRST: &str = "first-size";
 /// Where a pull request's head is kept.
 const HEADS: &str = "refs/requests/";
 /// Where a base is kept.
@@ -136,6 +138,10 @@ impl Mirror<'_> {
         let refs: Vec<String> = wanted.iter().map(|(to, from)| format!("+{from}:{to}")).collect();
         args.extend(refs.iter().map(String::as_str));
         self.git(&args)?;
+        let first = self.path.join(FIRST);
+        if !first.exists() {
+            fs::write(&first, self.size()?.to_string()).map_err(|error| self.unmade(&error))?;
+        }
         Ok(())
     }
 
@@ -198,17 +204,14 @@ impl Mirror<'_> {
         })
     }
 
-    /// Makes the copy where there is none, and anew where it outgrew [`FULL`].
+    /// Makes the copy where there is none, and anew where it grew by [`GROWN`] since its first fetch.
     fn open(&self) -> Result<()> {
         let info = self.path.join("info");
         let attributes = info.join("attributes");
         // Written last, so a copy whose making was cut short is made again.
         if attributes.exists() {
-            let counted = self.git(&["count-objects", "-v"])?;
-            let sizes = counted.lines().filter_map(|line| line.split_once(": "));
-            let sizes = sizes.filter(|(name, _)| ["size", "size-pack", "size-garbage"].contains(name));
-            let size: u64 = sizes.filter_map(|(_, size)| size.parse::<u64>().ok()).sum();
-            if size < FULL {
+            let first = fs::read_to_string(self.path.join(FIRST)).unwrap_or_default();
+            if self.size()? < first.parse().unwrap_or(0) + GROWN {
                 return Ok(());
             }
             fs::remove_dir_all(&self.path).map_err(|error| self.unmade(&error))?;
@@ -222,6 +225,14 @@ impl Mirror<'_> {
         fs::create_dir_all(&info)
             .and_then(|()| fs::write(&attributes, Merging::ATTRIBUTES))
             .map_err(|error| self.unmade(&error))
+    }
+
+    /// How much its objects take, in KiB.
+    fn size(&self) -> Result<u64> {
+        let counted = self.git(&["count-objects", "-v"])?;
+        let sizes = counted.lines().filter_map(|line| line.split_once(": "));
+        let sizes = sizes.filter(|(name, _)| ["size", "size-pack", "size-garbage"].contains(name));
+        Ok(sizes.filter_map(|(_, size)| size.parse::<u64>().ok()).sum())
     }
 
     fn unmade(&self, error: &io::Error) -> GitHubError {

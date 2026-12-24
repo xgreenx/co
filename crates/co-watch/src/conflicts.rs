@@ -26,7 +26,7 @@ use crate::prs::Hears;
 
 /// How long after a look at every request the next one is due, for an event that was lost.
 const WHOLE: SignedDuration = SignedDuration::from_hours(6);
-/// How long after a repository did not read it is tried again.
+/// How long after a repository did not read it is tried again; twice as long each time the same ones still do not.
 const AGAIN: Duration = Duration::from_secs(300);
 /// The most files a message names.
 const NAMED: usize = 10;
@@ -270,6 +270,8 @@ pub struct Conflicts<G> {
     /// What the last pass left, and when a pass last looked at every request; none before the first. A record that
     /// is not the one it left means its messages did not go out.
     left: Option<(ConflictsTold, Timestamp)>,
+    /// What the last pass could not look at, and how long until it is tried again; none where all read.
+    again: Option<(Due, Duration)>,
     /// The requests GitHub says are not ours to follow, not asked about again before something happens to them.
     aside: BTreeSet<PullRequestRef>,
 }
@@ -283,6 +285,7 @@ impl<G: GitHub> Conflicts<G> {
             mirrors,
             heard,
             left: None,
+            again: None,
             aside: BTreeSet::new(),
         }
     }
@@ -479,6 +482,11 @@ impl Request {
     }
 }
 
+/// How long to wait after `wait` brought nothing new.
+fn longer(wait: Duration) -> Duration {
+    (wait * 2).min(Duration::try_from(WHOLE).unwrap_or(AGAIN))
+}
+
 impl<G: GitHub + Send + Sync + 'static> Duty for Conflicts<G> {
     const NAME: &'static str = "conflicts";
 
@@ -486,11 +494,12 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Conflicts<G> {
     type Error = ConflictsError;
 
     fn every(&self, now: Timestamp) -> Duration {
-        if !locked(&self.heard.shared).due.is_empty() {
-            return AGAIN;
-        }
-        let whole = self.left.as_ref().map_or(now, |(_, whole)| *whole + WHOLE);
-        Duration::try_from(whole.duration_since(now)).unwrap_or(Duration::ZERO)
+        let again = self.again.as_ref().map(|(_, wait)| *wait);
+        let whole = self.left.as_ref().map(|(_, whole)| *whole + WHOLE);
+        // Overdue only where no pass could run, which is no reason to turn without a pause.
+        let whole =
+            whole.map(|whole| Duration::try_from(whole.duration_since(now)).map_or(AGAIN, |left| left.max(AGAIN)));
+        again.into_iter().chain(whole).min().unwrap_or(AGAIN)
     }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
@@ -507,6 +516,11 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Conflicts<G> {
             .map(|(_, whole)| whole);
         let whole = last.filter(|last| now.duration_since(*last) < WHOLE);
         let done = self.round(&mut due, whole.is_none(), told, now);
+        self.again = match self.again.take() {
+            _ if done.is_ok() && due.is_empty() => None,
+            Some((before, wait)) if before == due => Some((before, longer(wait))),
+            _ => Some((due.clone(), AGAIN)),
+        };
         locked(&self.heard.shared).due.add(due);
         if done.is_ok() {
             self.left = Some((told.clone(), whole.unwrap_or(now)));
