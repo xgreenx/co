@@ -28,7 +28,7 @@ fragment Checks on PullRequest {
                 conclusion
                 startedAt
                 completedAt
-                checkSuite { id app { slug } workflowRun { event workflow { id } } }
+                checkSuite { id createdAt app { slug } workflowRun { event workflow { id } } }
               }
               ... on StatusContext { context state createdAt }
             }

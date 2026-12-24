@@ -435,6 +435,7 @@ impl Rollup {
 #[serde(rename_all = "camelCase")]
 struct Suite {
     id: String,
+    created_at: Option<Stamp>,
     app: Option<SuiteApp>,
     workflow_run: Option<SuiteRun>,
 }
@@ -532,9 +533,11 @@ impl Context {
         }
     }
 
-    /// Its place among the runs it is told apart from, the newest last: one that waits to start is newer than each that
-    /// started, and of two from one second the one that has not passed counts.
-    fn age(&self) -> (bool, Option<At>, bool) {
+    /// Its place among the runs it is told apart from, the newest last: by when its suite was made, since a late job of an
+    /// older suite may start after the first ones of a newer. In one suite a run that waits to start is newer than each
+    /// that started, and of two from one second the one that has not passed counts.
+    fn age(&self) -> (Option<At>, bool, Option<At>, bool) {
+        let made = self.suite().and_then(|suite| suite.created_at);
         let began = match self {
             Self::CheckRun {
                 started_at,
@@ -543,7 +546,8 @@ impl Context {
             } => started_at.or(*completed_at),
             Self::StatusContext { created_at, .. } => *created_at,
         };
-        (began.is_none(), began.map(|stamp| stamp.0), !self.passed())
+        let [made, began] = [made, began].map(|stamp| stamp.map(|stamp| stamp.0));
+        (made, began.is_none(), began, !self.passed())
     }
 
     /// When it ended, passed or failed.
