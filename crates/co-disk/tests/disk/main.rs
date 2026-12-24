@@ -268,8 +268,8 @@ fn a_named_folder_without_cargos_marks_stays() {
     assert_eq!(builds.stays[0].why, "it is no build folder of cargo's");
 }
 
-/// Breaks: go by the folder's name alone, by a lockfile that git does not hold as it stands, or by who uses the packages
-/// and not the clone.
+/// Breaks: go by the folder's name alone, by a lockfile that git does not hold as it stands, by who uses the packages and
+/// not the clone; or count a folder once for each of its lockfiles.
 #[test]
 fn packages_go_only_where_a_committed_lockfile_installs_them_again() {
     let home = Home::new();
@@ -290,7 +290,13 @@ fn packages_go_only_where_a_committed_lockfile_installs_them_again() {
     home.git(&["add", "web/package-lock.json", ".gitignore"]);
     stays("no committed lockfile installs the same again");
     home.commit();
+    // git lists the inner lockfile between the two of `web`.
+    home.write("work/ada/engine/web/bun.lock", "{}");
+    home.write("work/ada/engine/web/inner/yarn.lock", "");
+    home.git(&["add", "web/bun.lock", "web/inner/yarn.lock"]);
+    home.commit();
     let packages = home.kind(KindName::Packages);
+    assert_eq!(packages.goes.len(), 1);
     assert_eq!(packages.goes[0].name, "work/ada/engine/web/node_modules");
     assert!(packages.goes[0].bytes >= 5000);
 
