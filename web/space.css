@@ -26,6 +26,10 @@ body:has(.space:not([hidden])).stopped #say > .quiet { color: var(--you); font-w
   body:has(.space:not([hidden])) .rest { position: fixed; inset: auto auto 0.9rem 0.9rem; display: flex; flex-wrap: wrap; align-items: center; gap: 0.55rem; width: max-content; max-width: calc(100% - 1.8rem); margin: 0; padding: 0.25rem 1.1rem 0.25rem 0.25rem; border: 0; overflow: visible; }
   body:has(.space:not([hidden])) .rest > .button { order: 0; }
   body:has(.space:not([hidden])):has(.playback) .rest { bottom: 6rem; }
+  /* What the card leaves is theirs, and it is too little for words. */
+  :root[data-card] body .rest > .quiet { display: none; }
+  :root[data-card] body .rest { max-width: calc(100% - var(--card-share) - 1.8rem); }
+  :root[data-card=left] body .rest { left: calc(var(--card-share) + 0.9rem); }
 }
 main:has(> .space:not([hidden])) { display: grid; grid-template-rows: minmax(0, 1fr); flex: 1; padding: 0; }
 .space { position: relative; min-height: 26rem; overflow: hidden; background: #05070c; color: var(--ink); color-scheme: dark; }
@@ -36,7 +40,8 @@ main:has(> .space:not([hidden])) { display: grid; grid-template-rows: minmax(0, 
 .space-held { cursor: grabbing; }
 
 /* Words stand over clouds as bright as day: on this ground the red ones keep 4.5 to 1. */
-.space-titles { --ground: rgb(5 7 12 / 0.76); position: absolute; inset: 0; pointer-events: none; isolation: isolate; }
+.space-titles, .space-arrows { --ground: rgb(5 7 12 / 0.76); }
+.space-titles { position: absolute; inset: 0; pointer-events: none; isolation: isolate; }
 .space-title { position: absolute; top: 0; left: 0; display: grid; width: max-content; max-width: 14rem; padding: 0.2rem 0.4rem; border: 0; border-radius: 0.6rem; background: var(--ground); box-shadow: 0 0 0.4rem var(--ground); color: var(--ink); font: inherit; line-height: 1.2; letter-spacing: 0.03em; text-align: center; text-decoration: none; text-shadow: 0 0 0.35rem #05070c, 0 0 0.1rem #05070c; cursor: pointer; pointer-events: auto; }
 .space-title strong { font-size: 1rem; font-weight: 500; }
 .space-title span { color: #b4c0cd; font-size: 0.875rem; font-variant-numeric: tabular-nums; }
@@ -51,7 +56,9 @@ main:has(> .space:not([hidden])) { display: grid; grid-template-rows: minmax(0, 
 .space-sign svg { display: block; }
 .space-unseen { opacity: 0; pointer-events: none; }
 
-.space-arrow { position: absolute; top: 0; left: 0; display: flex; align-items: center; gap: 0.45rem; height: 2.75rem; padding: 0 0.8rem; border: 0; border-radius: 0.6rem; background: linear-gradient(var(--ground), var(--ground)) center / 100% 1.7rem no-repeat; color: #b4c0cd; font: inherit; font-size: 0.875rem; font-weight: 500; white-space: nowrap; text-shadow: 0 0 0.35rem #05070c; cursor: pointer; }
+/* The arrows stand in what a card leaves of the space. */
+.space-arrows { position: absolute; inset: 0; pointer-events: none; }
+.space-arrow { position: absolute; top: 0; left: 0; display: flex; align-items: center; gap: 0.45rem; height: 2.75rem; padding: 0 0.8rem; border: 0; border-radius: 0.6rem; background: linear-gradient(var(--ground), var(--ground)) center / 100% 1.7rem no-repeat; color: #b4c0cd; font: inherit; font-size: 0.875rem; font-weight: 500; white-space: nowrap; text-shadow: 0 0 0.35rem #05070c; cursor: pointer; pointer-events: auto; }
 .space-arrow span { max-width: 14rem; overflow: hidden; text-overflow: ellipsis; }
 .space-arrow:hover { color: #fff; }
 .space-arrow.space-asks { color: #ff7585; font-weight: 700; }

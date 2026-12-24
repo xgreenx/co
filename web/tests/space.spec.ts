@@ -60,12 +60,16 @@ test('the head lies over the space, its buttons in one bar at the bottom left', 
 /** So far over its words is the middle of a planet with members at work, px: the words keep off their ring. */
 const OVER = 37
 
-test('a press flies to a planet, a second one opens its task', async ({ company, page }, info) => {
+/** Break: open the card alone, and the space behind it stays far. */
+test('a press opens the task of a planet and flies there', async ({ company, page }, info) => {
   await company.open()
   await enter(page)
   const words = await middle(page, '.space-title[data-task="T-0001"]')
   const box = (await title(page, 'T-0001').boundingBox())!
   await page.mouse.click(words.x, box.y - OVER)
+  await expect(page.getByRole('dialog', { name: 'Garden shop' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toBeHidden()
   // Close by, its name stays; the others and the sun lie outside, each with its arrow.
   const arrows = page.locator('.space-arrow:visible')
   await expect(arrows).toHaveCount(5)
@@ -82,14 +86,6 @@ test('a press flies to a planet, a second one opens its task', async ({ company,
     }))
     .toBe(0)
   await needs.evaluate((button) => button.removeAttribute('style'))
-  await expect(page.getByRole('dialog')).toBeHidden()
-  const sky = await middle(page, '.space-sky')
-  await expect
-    .poll(async () => {
-      await page.mouse.click(sky.x, sky.y)
-      return page.getByRole('dialog', { name: 'Garden shop' }).isVisible()
-    })
-    .toBe(true)
   await page.screenshot({ path: info.outputPath('near.png') })
 })
 
@@ -302,7 +298,7 @@ test('a name stands below the lowest part of its member', async ({ company, page
   const below = await page.evaluate(async () => {
     const names = '/space/names.js'
     const { names: named }: typeof import('../space/names.js') = await import(names)
-    const V = { eye: { near: 0.1 }, size: { w: 900, h: 900 }, seen: () => ({ x: 450, y: 450, deep: 50, unit: 20 }) }
+    const V = { eye: { near: 0.1 }, size: { w: 900, h: 900 }, room: { left: 0, right: 0 }, seen: () => ({ x: 450, y: 450, deep: 50, unit: 20 }) }
     const at = { x: 0, y: 0, z: 0 }
     const [title] = named(document.body)([{ name: 'dev-1', at, reach: 3 }], V as never)
     return title!.spots.find(({ up }) => up === 0)!.y

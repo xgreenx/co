@@ -170,3 +170,80 @@ test('the keyboard keeps its place when a sentence comes in', async ({ company, 
   await expect(lines).toHaveCount(11)
   await expect(earlier).toBeFocused()
 })
+
+const about = (company: Company) => company.sent.flatMap((sent) => (sent.send === 'word' ? [sent] : []))
+
+/** The talk of a task in a company that writes each word down, with the field below it. */
+async function writing(company: Company, page: Page) {
+  company.press = (sent) => {
+    if (sent.send === 'ask') return { ask: { sentence: 'About Garden shop: a line', mark: 'c4' } }
+    if (sent.send === 'word') return { said: { id: 'W-0009', sentence: 'About Garden shop: a line', undoable: false } }
+  }
+  const talk = await opened(company, page)
+  return { talk, text: talk.getByRole('textbox', { name: 'Write here' }), send: talk.getByRole('button', { name: 'Send', exact: true }) }
+}
+
+test('what is typed below the talk goes out about its task, and the talk is read anew', async ({ company, page }, info) => {
+  const { talk, text, send } = await writing(company, page)
+  await expect(talk.locator('.log li').last()).toContainText('Print the day')
+  await expect(send).toBeDisabled()
+  await text.fill('The button is off')
+  const picker = page.waitForEvent('filechooser')
+  await talk.getByRole('button', { name: 'Add files' }).click()
+  await (await picker).setFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('a line') })
+  await expect(talk.locator('.field li')).toContainText('6 bytes')
+  await page.screenshot({ path: info.outputPath('write.png') })
+  const said = company.answers['page.talk']
+  if (!said) throw new Error('no talk')
+  said.entries.unshift({ place: 'g', day: '2026-05-04', at: '2026-05-04T10:00:00Z', kind: 'word', id: 'W-0009', text: 'The button is off', task: 'T-0001', readers: [], settled: [] })
+  await send.click()
+  await expect(talk.locator('.log li').last()).toContainText('The button is off')
+  await expect(text).toHaveValue('')
+  await expect(talk.locator('.field li')).toHaveCount(0)
+  expect(about(company)).toMatchObject([{ word: { says: 'about', task: 'T-0001', text: 'The button is off' }, files: [{ sum: 's1', name: 'notes.txt' }], mark: 'c4' }])
+  expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false)
+})
+
+test('a line without an answer goes again as the same one, and a refused one stays', async ({ company, page }) => {
+  const { talk, text, send } = await writing(company, page)
+  const written = company.press
+  company.press = (sent) => (sent.send === 'ask' ? { refused: 'That holds a credential.' } : undefined)
+  await text.fill('A line')
+  await send.click()
+  await expect(talk).toContainText('That holds a credential.')
+  await expect(text).toHaveValue('A line')
+  await expect(text).toBeFocused()
+  company.press = (sent) => (sent.send === 'ask' ? written(sent) : undefined)
+  await send.click()
+  await expect(talk).toContainText('Sent again, it still counts once.')
+  await expect(text).toBeDisabled()
+  company.press = written
+  await talk.getByRole('button', { name: 'Send it again' }).click()
+  await expect(text).toHaveValue('')
+  const [first, second] = about(company)
+  expect(second).toEqual(first)
+})
+
+test('a line that was not sent waits in its own talk', async ({ company, page }) => {
+  const { talk, text } = await writing(company, page)
+  await text.fill('Half a line')
+  await page.evaluate(() => (location.hash = '#task/T-0002'))
+  await page.getByRole('button', { name: /^Chat/ }).click()
+  await expect(text).toHaveValue('')
+  await page.evaluate(() => (location.hash = '#task/T-0001'))
+  await page.getByRole('button', { name: /^Chat/ }).click()
+  await expect(text).toHaveValue('Half a line')
+  await expect(talk.getByRole('textbox')).toHaveCount(1)
+})
+
+test('the Enter key sends at a computer and makes a new line on a phone', async ({ company, page, isMobile }) => {
+  const { text } = await writing(company, page)
+  await text.fill('One')
+  await text.press('Shift+Enter')
+  await text.pressSequentially('two')
+  expect(company.sent).toEqual([])
+  await text.press('Enter')
+  if (isMobile) return expect(text).toHaveValue('One\ntwo\n')
+  await expect(text).toHaveValue('')
+  expect(about(company)).toMatchObject([{ word: { text: 'One\ntwo' } }])
+})

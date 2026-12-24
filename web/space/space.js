@@ -1,7 +1,7 @@
 // The tasks as planets in a wide space round what waits on the owner: far away small lights, close by each with its
 // inside moving. A picture is drawn only while something moves.
 
-import { called, el } from '../dom.js'
+import { called, el, style } from '../dom.js'
 import { turnTo, within } from '../map/camera.js'
 import { places } from '../map/places.js'
 import { awake, spoken } from '../map/planet.js'
@@ -21,6 +21,9 @@ import { titles } from './titles.js'
 import { touch } from './touch.js'
 import { view } from './view.js'
 
+// The style comes with the script.
+await style('space.css')
+
 /** @import { Object3D } from 'three' */
 /** @import { Parts, Shape, Task } from '../answers.js' */
 /** @import { Places } from '../map/places.js' */
@@ -28,12 +31,6 @@ import { view } from './view.js'
 /** @import { Look, Planet } from './look.js' */
 /** @import { Named } from './names.js' */
 /** @import { Title } from './titles.js' */
-
-// The style comes with the script. It is no sheet by a link: one that comes late makes Safari scroll to the view that the
-// address names, whenever the page grows.
-const style = await fetch('/space.css')
-if (!style.ok) throw new Error(`the style of the space did not load: ${style.status}`)
-document.adoptedStyleSheets.push(await new CSSStyleSheet().replace(await style.text()))
 
 /**
  * @typedef {Thing & {
@@ -70,7 +67,7 @@ const SLOW_PICTURE_MS = 20
 /**
  * It throws where the browser has no 3D.
  * @param {HTMLElement} place
- * @param {(task: string) => void} open
+ * @param {(task: string, page?: 'needs') => void} open
  * @param {{ bar: HTMLElement, over: HTMLElement[], beside?: HTMLElement[] }} head the bar its button stands in, what lies over
  *   it at its top and its foot, and what stands in it anywhere: words and arrows keep clear of both
  * @param {(canvas: HTMLCanvasElement) => void} lost the browser took its 3D away; the canvas hears when it is back
@@ -139,6 +136,8 @@ export function space(place, open, { bar, over, beside = [] }, lost, look = plai
   let behind = 0
   let ready = false
   let begun = false
+  /** The task whose card is open. @type {string | undefined} */
+  let carded
   let sharp = SHARPEST
   let blunt = false
   /** @type {number[]} */
@@ -146,7 +145,7 @@ export function space(place, open, { bar, over, beside = [] }, lost, look = plai
 
   /** @param {Thing} thing */
   const close = ({ radius }) =>
-    V.from(radius, radius === SUN ? V.size.h * 0.2 : Math.min(V.size.h * 0.29, V.size.w * 0.29, 420))
+    V.from(radius, radius === SUN ? V.size.h * 0.2 : Math.min(V.size.h * 0.29, V.wide() * 0.29, 420))
   /** @param {Thing} thing @param {number} [far] */
   function fly(thing, far = close(thing)) {
     V.fly(thing.at, { far, still: still.matches })
@@ -166,9 +165,12 @@ export function space(place, open, { bar, over, beside = [] }, lost, look = plai
   /** Whether a thing stands in the last picture with room for its words. @param {Thing} thing */
   function stands({ x, y, seen }) {
     const { top, foot } = edges()
-    return seen && x > STEP_OUT && y > top + STEP_OUT && x < V.size.w - STEP_OUT && y < V.size.h - foot - STEP_OUT
+    const { left, right } = V.room
+    return seen && x > left + STEP_OUT && y > top + STEP_OUT && x < V.size.w - right - STEP_OUT && y < V.size.h - foot - STEP_OUT
   }
-  const near = () => order.find((one) => one.px > NEAR && Math.hypot(one.x - V.size.w / 2, one.y - V.size.h / 2) < one.px)
+  /** How far it stands from the middle, px. @param {Thing} one */
+  const away = (one) => Math.hypot(one.x - V.middle().x, one.y - V.middle().y)
+  const near = () => order.find((one) => one.px > NEAR && away(one) < one.px)
 
   const hand = hands(
     sky,
@@ -177,7 +179,7 @@ export function space(place, open, { bar, over, beside = [] }, lost, look = plai
       things: () => [sun, ...order],
       press(thing) {
         if (thing === sun && thing.px > NEAR) location.hash = '#waits'
-        else if ('task' in thing && thing.px > NEAR) open(/** @type {Body} */ (thing).id)
+        else if ('task' in thing) open(/** @type {Body} */ (thing).id)
         else fly(thing)
       },
       fly,
@@ -224,8 +226,6 @@ export function space(place, open, { bar, over, beside = [] }, lost, look = plai
 
   /** What he is close to, he travels with. */
   function join() {
-    /** @param {Body} one */
-    const away = (one) => Math.hypot(one.x - V.size.w / 2, one.y - V.size.h / 2)
     company = order.filter((one) => one.seen && one.px > COMPANY).sort((a, b) => away(a) - away(b))[0]
     V.follow(company?.at ?? null)
   }
@@ -370,7 +370,10 @@ export function space(place, open, { bar, over, beside = [] }, lost, look = plai
       .sort((a, b) => Number(!!b.one.asks) - Number(!!a.one.asks) || Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y))
       .map(({ one, x, y }) => ({ words: one.asks ? `${called(one.task)} · ${one.asks}` : called(one.task), asks: !!one.asks, x, y, go: () => fly(one) }))
     if (!inside(sun)) out.unshift({ words: `${count.textContent} ${words.textContent}`.trim() || 'Sun', asks: asksAll > 0, ...way(sun), go: () => fly(sun) })
-    outside.draw(out, { ...V.size, ...edges(head) }, [...covered, ...written])
+    // The arrows stand in what the card leaves.
+    const { left } = V.room
+    const taken = [...covered, ...written].map((one) => ({ ...one, x: one.x - left, right: one.right - left }))
+    outside.draw(out, { w: V.wide(), h, ...edges(head) }, taken)
     return fastest
   }
 
@@ -388,7 +391,7 @@ export function space(place, open, { bar, over, beside = [] }, lost, look = plai
     const title = el('button', 'space-title')
     title.type = 'button'
     title.dataset.task = task.id
-    title.addEventListener('click', () => open(task.id))
+    title.addEventListener('click', ({ target }) => open(task.id, target instanceof Element && target.closest('em') ? 'needs' : undefined))
     layer.append(title)
     const line = ring(PLANET)
     scene.add(planet.group, line.mesh)
@@ -464,6 +467,8 @@ export function space(place, open, { bar, over, beside = [] }, lost, look = plai
   function begin() {
     begun = true
     whole(true)
+    const one = order.find(({ id }) => id === carded)
+    if (one) fly(one)
   }
 
   /** Paints and compiles what is new before it is drawn. */
@@ -571,6 +576,18 @@ export function space(place, open, { bar, over, beside = [] }, lost, look = plai
       crew.live(life, travels() && performance.now() - touched < GONE_MS)
       // Else the next picture comes by itself, or none is wanted.
       if (still.matches) ask()
+    },
+    cover(covers, held) {
+      if (held) V.stop()
+      V.cover(covers, held)
+      Object.assign(outside.layer.style, { left: `${covers.left}px`, right: `${covers.right}px` })
+      limits()
+      moved()
+    },
+    card(id) {
+      carded = id
+      const one = begun && order.find((one) => one.id === id)
+      if (one) fly(one)
     },
     tell(beat) {
       const first = told === undefined

@@ -35,6 +35,11 @@ export function view() {
   const eye = new PerspectiveCamera(ANGLE, 1, 1, 40_000)
   const at = { x: 0, y: 0, z: 0, far: 2000, ...USUAL }
   const size = { w: 1, h: 1 }
+  /** What a card covers at the left and at the right, px: the middle and the width of the view are those of the rest. */
+  const room = { left: 0, right: 0 }
+  const middle = () => (room.left + size.w - room.right) / 2
+  const wide = () => size.w - room.left - room.right
+  const lens = () => eye.setViewOffset(size.w, size.h, size.w / 2 - middle(), 0, size.w, size.h)
   const limit = { outer: 1000, far: 8000 }
   const ray = new Raycaster()
   const ground = new Plane(new Vector3(0, 1, 0), 0)
@@ -131,6 +136,9 @@ export function view() {
     eye,
     at,
     size,
+    room,
+    middle: () => ({ x: middle(), y: size.h / 2 }),
+    wide,
     limit,
     aim,
     under,
@@ -149,15 +157,25 @@ export function view() {
     resize(w, h) {
       size.w = w
       size.h = h
-      eye.aspect = w / h
-      eye.updateProjectionMatrix()
+      lens()
       place()
+    },
+    /**
+     * A card covers another part.
+     * @param {{ left: number, right: number }} covers
+     * @param {boolean} held whether what he sees stays where it is, instead of going with the middle
+     */
+    cover({ left, right }, held) {
+      const before = middle()
+      Object.assign(room, { left, right })
+      if (held) this.pull(before - middle(), 0)
+      lens()
     },
     /** Where a point of the space is on the screen, how deep, and how many px a unit has there. @param {{ x: number, y: number, z: number }} spot */
     seen(spot) {
       v.set(spot.x, spot.y, spot.z).applyMatrix4(eye.matrixWorldInverse)
       const unit = size.h / 2 / HALF / Math.abs(v.z)
-      return { x: size.w / 2 + v.x * unit, y: size.h / 2 - v.y * unit, deep: -v.z, unit }
+      return { x: middle() + v.x * unit, y: size.h / 2 - v.y * unit, deep: -v.z, unit }
     },
     /** From how far a ball of that radius has that many px. @param {number} radius @param {number} px */
     from: (radius, px) => (radius * size.h) / 2 / HALF / px,
@@ -169,7 +187,7 @@ export function view() {
     whole(radius, { top, foot }) {
       const steep = Math.sin(USUAL.slant)
       const share = Math.max((size.h - top - foot) / size.h, LEAST)
-      const far = radius * (Math.max(size.h / size.w, (steep * 1.06) / share) / HALF + 0.35)
+      const far = radius * (Math.max(size.h / wide(), (steep * 1.06) / share) / HALF + 0.35)
       return { far, z: radius * 0.1 - ((top - foot) * far * HALF) / size.h / steep }
     },
     /** He travels with this from now on; nothing jumps. @param {Spot | null} to its place, which its owner keeps up to date */

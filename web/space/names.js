@@ -22,7 +22,7 @@ export function names(layer) {
     const titles = fliers.flatMap(({ name, at, reach }) => {
       const { x, y, deep, unit } = V.seen(at)
       const px = MEMBER * unit
-      if (deep < V.eye.near || px < NAMED || x < 0 || x > V.size.w || y < 0 || y > V.size.h) return []
+      if (deep < V.eye.near || px < NAMED || x < V.room.left || x > V.size.w - V.room.right || y < 0 || y > V.size.h) return []
       const element = words.get(name) ?? el('span', 'space-name', name)
       if (!words.has(name)) layer.append(element)
       words.set(name, element)

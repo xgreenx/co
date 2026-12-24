@@ -1,4 +1,4 @@
-//! Writes the list of the page's files from the folder `web`: each style and script in it, and `index.html` as `/`.
+//! Writes the list of the page's files from the folder `web`: each style, script and picture in it, and `index.html` as `/`.
 
 use std::env;
 use std::ffi::OsStr;
@@ -40,7 +40,7 @@ fn main() -> io::Result<()> {
             let path = served(&web, file)?;
             writeln!(
                 list,
-                "File {{ path: {path:?}, kind: Kind::{kind}, text: include_str!({file:?}) }},"
+                "File {{ path: {path:?}, kind: Kind::{kind}, body: include_bytes!({file:?}) }},"
             )
             .map_err(io::Error::other)?;
         }
@@ -56,6 +56,7 @@ fn kind(file: &Path) -> io::Result<Option<&'static str>> {
         Some("html") => Ok(Some("Html")),
         Some("css") => Ok(Some("Css")),
         Some("js") => Ok(Some("Js")),
+        Some("webp") => Ok(Some("Webp")),
         Some("ts" | "json") => Ok(None),
         _ => Err(io::Error::other(format!(
             "{}: the page's server knows no kind for this ending",
