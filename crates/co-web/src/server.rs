@@ -15,7 +15,7 @@ use co_watch::request::{Bodies, Connection, RequestError, RequestHead};
 use co_watch::slots::Slots;
 
 use crate::answer::{Answer, file_head};
-use crate::door::{Door, PAGE};
+use crate::door::{Door, PAGE, STEPS};
 use crate::files::File as PageFile;
 use crate::question::{NoAnswer, Question, Shared};
 use crate::site::Admits as _;
@@ -24,8 +24,9 @@ use crate::site::Admits as _;
 pub const CONNECTIONS: usize = 16;
 /// The largest head read: the request line and every header.
 const HEAD_MAX: usize = 8 * 1024;
-/// The largest body read on the way to the door, where any browser may knock.
-const BODY_MAX: usize = 1024;
+/// The largest body read at the door, which answers any browser: a passkey's longest number, what its browser says of it
+/// and a signature.
+const BODY_MAX: usize = 4 * 1024;
 /// The largest press read: the owner's longest text, whose letters take up to 4 bytes each, the sum and name of each file
 /// with it, and the fields around them.
 const PRESS_MAX: usize = 4 * LONGEST + MOST * 1024 + BODY_MAX;
@@ -223,6 +224,7 @@ impl<D: Daemon + Sync> Server<D> {
                     Ok(false) => PAGE,
                     Err(reason) => return Ok(Answer::Without(reason)),
                 },
+                path if path.starts_with(STEPS) => PAGE,
                 path => path,
             };
             return Ok(PageFile::at(path).map_or(Answer::NotFound, Answer::File));
@@ -240,7 +242,7 @@ impl<D: Daemon + Sync> Server<D> {
         let names_gzip = |takes: &str| takes.split(',').any(|one| one.trim() == "gzip");
         let gzip = question.packs() && head.one("accept-encoding")?.is_some_and(names_gzip);
         let answer = question.ask(query, &self.daemon, &self.shared);
-        // A wait for a change is long enough for the browser to be taken out meanwhile.
+        // A wait for a change is long enough for the browser's sign-in to end meanwhile.
         if matches!(question, Question::Follow)
             && let Some(shut) = door.shut()?
         {
@@ -267,9 +269,10 @@ impl<D: Daemon + Sync> Server<D> {
             head: &head,
             daemon: &self.daemon,
         };
+        if let Some(step) = head.path().strip_prefix(STEPS) {
+            return door.step(step, &body);
+        }
         match head.path() {
-            "/door/knock" => door.knock(),
-            "/door/enter" => Ok(door.enter(&body)),
             "/press" => {
                 let answer = door.press(&body);
                 // Without an answer of the daemon too: it may have written it all the same.

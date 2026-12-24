@@ -16,7 +16,7 @@ use super::{AskRoute, Asked, FileRoom, FileRoomRoute, Form, Said, ShowRoute, Wor
 use crate::answer::{Answer, Asking};
 use crate::awaited::{Item, NotListed};
 use crate::button::Mark;
-use crate::door::{Door, Pass};
+use crate::door::{Pass, SignIns};
 use crate::files::{Attached, FileName, Files, MOST as MOST_FILES, Picked, Stored};
 
 /// The most characters the owner types into one form.
@@ -414,8 +414,8 @@ impl Answer<ShowRoute> for Arc<Words> {
 
 /// Says who may send a file, for any peer of the socket: it gives nothing away for a pass that no browser holds.
 pub struct FileRooms {
-    /// Whose passes count.
-    pub door: Arc<Door>,
+    /// Whose passes count; nobody's where the settings give the page no sign-in.
+    pub door: Option<Arc<SignIns>>,
     /// The words that name the files.
     pub words: Arc<Words>,
 }
@@ -425,7 +425,10 @@ impl Serves for FileRooms {
     type Error = Refusal;
 
     fn serve(&self, pass: Pass) -> Result<FileRoom, Refusal> {
-        if self.door.press(&pass)?.is_none() {
+        let Some(door) = &self.door else {
+            return Ok(FileRoom::Stranger);
+        };
+        if door.press(&pass)?.is_none() {
             return Ok(FileRoom::Stranger);
         }
         let room = self.words.room().map_err(|e| Refusal::new(e.to_string()))?;

@@ -7,7 +7,7 @@ use co_core::daemon::Serves as _;
 use co_page::plans::RowState;
 use co_page::rows::{Ask, PlanRow, Rows, TaskPlan};
 
-use crate::day::{Page, created};
+use crate::day::{Page, at, created, taken};
 use crate::tasks::{plan, texts};
 
 /// A plan of `rows`, each `task | owner | runs in parallel with | state`.
@@ -69,6 +69,27 @@ fn each_row_says_how_far_it_is_and_which_come_first() {
     assert_eq!(told, ["", "", "", "Core and Till", "the paint dries", ""]);
     let owners: Vec<usize> = rows.iter().map(|row| row.owners.len()).collect();
     assert_eq!(owners, [1, 1, 1, 0, 1, 1]);
+}
+
+/// Break: give the last take of a row whatever its owner cell says, or the first take of two.
+#[test]
+fn a_row_says_since_when_its_taker_holds_it() {
+    let page = Page::open();
+    page.hire("local_dev", "dev-1");
+    page.log("T-0001", 1, "local_dev", taken("Cart"));
+    page.log("T-0001", 2, "local_dev", taken("Till"));
+    page.log("T-0001", 3, "local_dev", taken("Cart"));
+    let rows = [
+        "**Cart** and more | dev-1 (took; was free (developer)) | any | open",
+        "Till | dev-1 | any | open",
+        "Sign | dev-1 (took; was free (developer)) | any | open",
+    ];
+    page.write("T-0001", "plan.md", &ordered(&rows));
+
+    let rows = page.rows("T-0001").expect("the rows");
+
+    let since: Vec<_> = rows.iter().map(|row| row.taken).collect();
+    assert_eq!(since, [Some(at(3)), None, None]);
 }
 
 /// Break: read a row of another task beside this one as one it waits for, or show one the list holds.

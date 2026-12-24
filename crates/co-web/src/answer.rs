@@ -5,7 +5,6 @@ use std::sync::Arc;
 use co_messages::files::Stored;
 use serde::Serialize;
 
-use crate::door::AtDoor;
 use crate::files::File;
 use crate::question::{NoAnswer, json};
 use crate::text::Text;
@@ -33,23 +32,23 @@ pub(crate) enum Answer {
     File(&'static File),
     /// 200: the daemon's answer, as JSON, in gzip where the browser takes it so.
     Json { text: Arc<Text>, gzip: bool },
-    /// 200: where a browser at the door stands, as JSON, and the cookie it looks with from now on.
-    AtDoor { json: String, cookie: Option<String> },
+    /// 200: a step at the door, as JSON, and the cookies it sets.
+    AtDoor { json: String, cookies: Vec<String> },
     /// 400 where the question does not fit its route, 502 where the daemon has no answer, 503 where too many wait, 507
     /// where no file has room; each with its reason.
     Without(NoAnswer),
     /// 400: a request that was not read whole, or carries a body.
     BadRequest,
-    /// 403: a request that is not the owner's, from a browser that is not let in, or from another site's page.
+    /// 403: a request that is not the owner's, from a browser that is not signed in, or from another site's page.
     Forbidden,
     /// 404: a path or a method that nothing here has.
     NotFound,
 }
 
 impl Answer {
-    /// Where a browser at the door stands, with the cookie it looks with from now on.
-    pub(crate) fn at_door(at: &AtDoor, cookie: Option<String>) -> Answer {
-        json(at).map_or_else(Answer::Without, |json| Answer::AtDoor { json, cookie })
+    /// The answer to a step at the door, with the cookies it sets.
+    pub(crate) fn at_door(step: &impl Serialize, cookies: Vec<String>) -> Answer {
+        json(step).map_or_else(Answer::Without, |json| Answer::AtDoor { json, cookies })
     }
 
     /// What became of what the owner sent, never packed.
@@ -74,8 +73,8 @@ impl Answer {
                     packed.unwrap_or(text.json().as_bytes()).to_vec(),
                 )
             }
-            Answer::AtDoor { json, cookie: set } => {
-                more.extend(set.map(|set| format!("Set-Cookie: {set}\r\n")));
+            Answer::AtDoor { json, cookies } => {
+                more.extend(cookies.iter().map(|set| format!("Set-Cookie: {set}\r\n")));
                 ("200 OK", "application/json", json.into_bytes())
             }
             Answer::Without(reason @ NoAnswer::Unfit) => {
