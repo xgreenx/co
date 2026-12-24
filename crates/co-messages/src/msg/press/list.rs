@@ -17,6 +17,7 @@ use crate::messages::lists::{KeptList, ListLine};
 use crate::messages::mailroom::Mailroom;
 use crate::messages::presses::PressedAct;
 use crate::messages::record::Record;
+use crate::queue::HeldPr;
 
 /// A list before and after one of its steps. The step is written only while the log still holds the list as it was
 /// before.
@@ -240,7 +241,9 @@ impl Pressing {
                     Err(why) => Self::stopped(&why),
                 }
             }
-            (_, now @ (Stand::Stopped { .. } | Stand::Failed { .. })) => self.done_by_another(&from, n).unwrap_or(now),
+            (_, now @ (Stand::Stopped { .. } | Stand::Held { .. } | Stand::Failed { .. })) => {
+                self.done_by_another(&from, n).unwrap_or(now)
+            }
             (_, now) => now,
         };
         let now = match self.secrets.secret(&serde_json::to_string(&now)?) {
@@ -318,6 +321,7 @@ impl Pressing {
         {
             Stand::Ready(ready) | Stand::Failed { next: Some(ready), .. } => Ok(ready),
             Stand::Stopped { why } => Err(NotPressed::Stopped(n, why.join(" "))),
+            Stand::Held { by, .. } => Err(NotPressed::OnHold(n, HeldPr::closes(&by))),
             Stand::Failed { why, next: None, .. } => Err(NotPressed::Stopped(n, why)),
             Stand::Listed { .. } => Err(NotPressed::InList(n)),
             Stand::Pressed { .. } | Stand::Done { .. } | Stand::Unanswered { .. } => Err(NotPressed::Already(n)),

@@ -17,6 +17,7 @@ use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Awaited, AwaitedDone, AwaitedEdited, Ending, PrHold, PrUnhold, PressSeen, Record};
 use co_messages::messages::room::Room;
 use co_messages::msg::press::{Busy, Looks, NotPressed, Pressing};
+use co_messages::queue::HeldPr;
 use co_messages::send::Secrets;
 use co_store::roster::Directory;
 use co_store::store::Store;
@@ -415,7 +416,7 @@ fn a_held_merge_says_who_holds_it_and_takes_no_press() {
     page.is_held();
     let line = format!("On hold: lead-1 holds {PR} since 2026-05-04T12:00:00+00:00: The index is missing.");
     assert!(
-        matches!(page.stand(), Stand::Stopped { why } if why == [line.as_str()]),
+        matches!(page.stand(), Stand::Held { by, why } if HeldPr::closes(&by) == [line.as_str()] && why.is_empty()),
         "{:?}",
         page.stand()
     );
