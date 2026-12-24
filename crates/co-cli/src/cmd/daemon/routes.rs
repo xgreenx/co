@@ -58,6 +58,7 @@ use co_page::merges::{ListedTitles, RequestMerges, Titles};
 use co_page::notes::LiveNotes;
 use co_page::roles::RoleSetups;
 use co_page::rows::TaskPlan;
+use co_page::runs::{KnownChecks, RecentRuns, ToldChecks};
 use co_page::steps::TaskSteps;
 use co_page::switches::Switched;
 use co_page::talk::TaskTalk;
@@ -66,6 +67,7 @@ use co_page::waits::OwnerWaits;
 use co_page::wishes::WishList;
 use co_review::company::CompanyError;
 use co_review::decided::Holdings as _;
+use co_run::Runs;
 use co_shown::{Line, PageFile, Site};
 use co_store::board::Boards;
 use co_store::publish::LOG;
@@ -101,6 +103,21 @@ struct OwnTitles(Arc<Prs<Gh>>);
 impl Titles for OwnTitles {
     fn titles(&self, prs: &[PullRequestRef]) -> Result<BTreeMap<PullRequestRef, Line>, Refusal> {
         self.0.own_titles(prs)
+    }
+}
+
+/// The checks that the daemon's own reads of GitHub last told of.
+struct LastChecks(Arc<HeadChecks<Gh>>);
+
+impl KnownChecks for LastChecks {
+    fn told(&self) -> Vec<ToldChecks> {
+        let told = self.0.told().into_iter();
+        told.map(|(pr, ci, read)| ToldChecks {
+            pr,
+            ci,
+            read: read.into(),
+        })
+        .collect()
     }
 }
 
@@ -555,11 +572,18 @@ impl<'d> Routes<'d> {
             .notices(&self.room, staff.clone(), checks.clone(), self.clock.clone())?;
         let prs = Arc::new(Prs::of(
             staff.clone(),
-            checks,
+            checks.clone(),
             self.screens.clone(),
             self.clock.clone(),
             self.room.clone(),
         ));
+        let runs = RecentRuns::of(
+            Arc::new(LastChecks(checks)),
+            Arc::new(Runs::home(home).map_err(Refusal::of)?),
+            staff.clone(),
+            self.screens.clone(),
+            self.clock.clone(),
+        );
         let versions = Arc::new(Versions::of(
             Build::at(self.daemon.main.join(BUILD)),
             self.github.clone(),
@@ -594,6 +618,7 @@ impl<'d> Routes<'d> {
             versions,
             Arc::new(wakes),
             Arc::new(titles),
+            Arc::new(runs),
         ])
     }
 

@@ -917,7 +917,8 @@ const CANCELLED: &str = include_str!("../checks/cancelled-try.json");
 /// A cancelled check is told from a failed one, one that runs from both, and the rules' checks are named whether they
 /// run or not. One that started after the last failure is owed since its start. Break: drop `baseRef` from
 /// checks.graphql; count a check that also failed as cancelled; take the time of the failed ones alone; or drop `status`
-/// from the query, and a check that waits seems to run.
+/// from the query, and a check that waits seems to run; or count a completed status alone as no end, and one that GitHub
+/// gave up seems to run.
 #[test]
 fn a_heads_checks_tell_the_cancelled_the_running_and_the_required() {
     let pr = reference("https://github.com/acme/site/pull/31");
@@ -939,7 +940,16 @@ fn a_heads_checks_tell_the_cancelled_the_running_and_the_required() {
     );
     assert_eq!(stands("docs"), Some(CheckStands::Runs(at("2026-12-02T07:33:10+00:00"))));
     let (started, ended) = (at("2026-12-02T07:30:05+00:00"), at("2026-12-02T07:32:40+00:00"));
-    assert_eq!(stands("lints"), Some(CheckStands::Ended { started, ended }));
+    let over = |outcome, started, ended| {
+        Some(CheckStands::Ended {
+            outcome,
+            started,
+            ended,
+        })
+    };
+    assert_eq!(stands("lints"), over(Some(Outcome::Failed), started, ended));
+    let (started, ended) = (at("2026-12-01T07:31:20+00:00"), at("2026-12-02T07:31:20+00:00"));
+    assert_eq!(stands("nightly"), over(None, started, ended));
     assert_eq!(ci.last_owed, at("2026-12-02T07:33:10+00:00"));
     assert_eq!(ci.required, ["ci", "sign-off"]);
     let query = script.calls()[0].last().cloned().expect("the query");

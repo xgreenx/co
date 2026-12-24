@@ -103,6 +103,23 @@ fn a_run_of_ci_is_read_at_its_start_at_the_first_red_and_at_its_end() {
     }
 }
 
+/// What GitHub last told stays known with the time it was asked, also once an event moved it, and telling it asks
+/// nobody. Break: let go of an answer when an event moves its PR, and nothing is told.
+#[test]
+fn the_last_answer_is_told_without_a_read() {
+    let asked = Asked::of(&[Answer::ok(RUNNING)]);
+    assert!(asked.checks.told().is_empty());
+    asked.running();
+    asked.hears(Kind::CheckRun, false);
+    let told = asked.checks.told();
+    let [(pr, ci, at)] = told.as_slice() else {
+        panic!("one PR is told: {told:?}")
+    };
+    assert_eq!((pr.to_string().as_str(), *at), (PR, Timestamp::UNIX_EPOCH));
+    assert_eq!(ci.running, ["tests", "lints"]);
+    assert_eq!(asked.reads(), 1);
+}
+
 /// A read that failed is no answer: the next who asks has GitHub read. Break: keep the PR as read.
 #[test]
 fn a_failed_read_is_asked_again() {

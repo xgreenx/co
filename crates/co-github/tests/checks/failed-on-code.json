@@ -5,6 +5,7 @@
                 "url": "https://github.com/acme/site/pull/23",
                 "headRefName": "bo/search-page",
                 "baseRefName": "main",
+                "title": "Keep a deal",
                 "isCrossRepository": false,
                 "author": {
                     "login": "acme-agent",

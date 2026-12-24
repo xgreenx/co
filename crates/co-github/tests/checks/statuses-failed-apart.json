@@ -5,6 +5,7 @@
                 "url": "https://github.com/acme-labs/engine/pull/35",
                 "headRefName": "drop-old-config",
                 "baseRefName": "master",
+                "title": "Keep a deal",
                 "isCrossRepository": true,
                 "author": {
                     "login": "cy",

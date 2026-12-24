@@ -184,7 +184,7 @@ fn checks_are_read_on_the_login_gh_holds() {
 /// Break: take a refused part for an empty one, and a head whose checks GitHub refuses reads as one without any.
 #[test]
 fn a_pr_a_part_of_which_github_refuses_is_not_read() {
-    let pr = r#"{"pullRequest": {"headRefName": "b", "baseRefName": "main", "baseRef": null, "isCrossRepository": false,
+    let pr = r#"{"pullRequest": {"title": "Keep a deal", "headRefName": "b", "baseRefName": "main", "baseRef": null, "isCrossRepository": false,
         "author": null, "isDraft": false, "head": {"nodes": [{"commit": {"oid": "cccccccccccccccccccccccccccccccccccccccc", "statusCheckRollup": null}}]}}}"#;
     let answer = |errors: &str| Answer {
         code: 1,

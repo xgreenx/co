@@ -8,6 +8,7 @@ mod disk;
 mod history;
 mod merges;
 mod roles;
+mod runs;
 mod talk;
 mod traffic;
 mod versions;
@@ -47,6 +48,7 @@ use co_page::merges::{MergeTitlesRoute, MergesRoute};
 use co_page::notes::{Learned, LiveNotes, NotesRoute};
 use co_page::roles::RolesRoute;
 use co_page::rows::{Ask, Rows, RowsRoute, TaskPlan};
+use co_page::runs::RunsRoute;
 use co_page::switches::{Switched, Switches, SwitchesRoute};
 use co_page::talk::TalkRoute;
 use co_page::tasks::{OpenTasks, Standing, TasksRoute};
@@ -98,6 +100,7 @@ fn main() -> Outcome<ExitCode> {
             MergeTitlesRoute::NAME,
             typescript("titles", "MergeTitles", &merges::titles()?)?,
         ),
+        (RunsRoute::NAME, typescript("runs", "TestRuns", &runs::sample()?)?),
         (NotesRoute::NAME, typescript("notes", "Notes", &company.learned()?)?),
         (DayRoute::NAME, typescript("day", "Day", &day::sample()?)?),
         (HistoryRoute::NAME, typescript("past", "Past", &history::sample()?)?),
