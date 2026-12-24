@@ -32,7 +32,7 @@ use co_core::{
     At, Build, Clock, Command, CommandRunner, Config, Env, Home, PrState, QuestionId, Refusal, SessionRecords,
     StaffLimits, System, SystemClock, TaskId, Unwound, WATCHER, Wakes,
 };
-use co_github::{Carry, Gh, Known, Mirrors, SignIn, Source};
+use co_github::{Carry, FetchLogin, Gh, Known, Mirrors, Source};
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::{History, Mailroom, Writer};
 use co_messages::messages::room::Room;
@@ -996,14 +996,14 @@ impl Daemon {
 
     /// The copies of the repositories in which git tries merges, signed in as the App where it is installed.
     pub fn mirrors(&self) -> Mirrors {
-        let sign_in = if AppConfig::named(&self.build) {
-            SignIn::Helper(GitValue::AppHelper.to_string())
+        let login = if AppConfig::named(&self.build) {
+            FetchLogin::Helper(GitValue::AppHelper.to_string())
         } else {
-            SignIn::Home
+            FetchLogin::Home
         };
         Mirrors {
             folder: self.home.state_dir(&self.id).join(MIRRORS),
-            source: Source::github(sign_in),
+            source: Source::github(login),
         }
     }
 
