@@ -43,9 +43,17 @@ struct Desk {
     approvals: Approvals,
 }
 
+/// The server's answer to a tool call.
 #[derive(Deserialize)]
-struct Response {
+pub(crate) struct Response {
     result: Outcome,
+}
+
+impl Response {
+    /// Its text, and whether it is an error.
+    pub(crate) fn said(mut self) -> (String, bool) {
+        (self.result.content.remove(0).text, self.result.is_error)
+    }
 }
 
 #[derive(Deserialize)]
@@ -164,8 +172,7 @@ impl Desk {
         let out = self.serve(&format!(
             r#"{{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {call}}}"#
         ));
-        let mut answered: Response = serde_json::from_slice(&out).expect("one line");
-        (answered.result.content.remove(0).text, answered.result.is_error)
+        serde_json::from_slice::<Response>(&out).expect("one line").said()
     }
 
     fn answer(&self, call: &str) -> String {
