@@ -11,7 +11,7 @@ use std::time::Duration;
 use co_core::{Command, CommandRunner, Env, FieldList, RunError, pattern};
 use co_usage::{Headless, HeadlessEnd};
 use regex::Regex;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use thiserror::Error;
 
 use crate::session::{Bounds, bare, input};
