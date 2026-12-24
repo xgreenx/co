@@ -15,12 +15,11 @@ use jiff::{Timestamp, ToSpan as _};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::day::DAY;
 use crate::duty::{Duty, Tell};
 
 /// The hour of the day by which the night's line stands: the drill starts at 04:00 and ends within minutes.
 const BY: i8 = 5;
-/// How long until the next pass if the calendar cannot say when the next day's hour is.
-const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The drill duty: `build/drill/drill.sh` appends one line a night to its history, each of which brings a pass, and
 /// one more pass a day looks for the day's line.

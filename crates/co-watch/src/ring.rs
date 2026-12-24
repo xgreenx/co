@@ -885,9 +885,7 @@ impl Ringer {
 
     /// `member`'s live session between turns; none while one of its live processes runs a turn, or none lives.
     fn idle(&self, records: &Sessions, member: &CompanySession, resumed: Option<&SessionId>) -> Option<Idle> {
-        let resumed = resumed.map(SessionId::to_string);
-        let (mine, _) = records.of(member.as_str(), resumed.as_deref(), None);
-        let live: Vec<&SessionRecord> = mine.into_iter().filter(|record| self.processes.alive(record)).collect();
+        let live = self.living(records, member, resumed);
         if live.is_empty() || live.iter().any(|record| record.busy()) {
             return None;
         }
@@ -911,12 +909,23 @@ impl Ringer {
             .any(|conversation| self.processes.limited(conversation))
     }
 
-    /// Whether a live process runs `member`'s session: under its own id, or in `resumed`, the conversation the ringer
-    /// keeps as its last.
+    /// Whether a live process runs `member`'s session.
     fn live(&self, records: &Sessions, member: &CompanySession, resumed: Option<&SessionId>) -> bool {
+        !self.living(records, member, resumed).is_empty()
+    }
+
+    /// The live processes that run `member`'s session: under its own id, or in `resumed`, the conversation the ringer
+    /// keeps as its last.
+    fn living<'r>(
+        &self,
+        records: &'r Sessions,
+        member: &CompanySession,
+        resumed: Option<&SessionId>,
+    ) -> Vec<&'r SessionRecord> {
         let resumed = resumed.map(SessionId::to_string);
-        let (mine, _) = records.of(member.as_str(), resumed.as_deref(), None);
-        mine.iter().any(|record| self.processes.alive(record))
+        let (mut mine, _) = records.of(member.as_str(), resumed.as_deref(), None);
+        mine.retain(|record| self.processes.alive(record));
+        mine
     }
 
     /// Notes that a member's turn ended normally since the last tick: the next

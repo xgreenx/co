@@ -131,36 +131,40 @@ impl<S: Stream> Connection<S> {
             return Err(RequestError::Trailing);
         }
         reserved.hold(rest.capacity())?;
-        let mut chunk = [0; CHUNK];
-        while rest.len() < length {
-            let want = CHUNK.min(length - rest.len());
-            let read = self.read(&mut chunk[..want])?;
-            if read == 0 {
-                return Err(RequestError::Read(io::Error::from(io::ErrorKind::UnexpectedEof)));
-            }
-            let needed = rest.len() + read;
+        self.parts(length - rest.len(), |part| {
+            let needed = rest.len() + part.len();
             if needed > rest.capacity() {
                 let grown = needed.max(rest.capacity() * 2).min(length);
                 reserved.hold(grown)?;
                 rest.reserve_exact(grown - rest.len());
             }
-            rest.extend_from_slice(&chunk[..read]);
-        }
+            rest.extend_from_slice(part);
+            Ok(())
+        })?;
         Ok(rest)
     }
 
     /// Hands `into` the body as it arrives: `rest`, the bytes read past the head, then the remainder up to `length`. None
     /// of it is held.
     pub fn body_into(&mut self, rest: &[u8], length: usize, into: &mut impl Write) -> Result<(), RequestError> {
-        let mut left = length.checked_sub(rest.len()).ok_or(RequestError::Trailing)?;
+        let left = length.checked_sub(rest.len()).ok_or(RequestError::Trailing)?;
         into.write_all(rest).map_err(RequestError::Kept)?;
-        let mut chunk = vec![0; CHUNK];
+        self.parts(left, |part| into.write_all(part).map_err(RequestError::Kept))
+    }
+
+    /// Hands `into` the next `left` bytes, each part as it arrives.
+    fn parts(
+        &mut self,
+        mut left: usize,
+        mut into: impl FnMut(&[u8]) -> Result<(), RequestError>,
+    ) -> Result<(), RequestError> {
+        let mut chunk = [0; CHUNK];
         while left > 0 {
             let read = self.read(&mut chunk[..CHUNK.min(left)])?;
             if read == 0 {
                 return Err(RequestError::Read(io::Error::from(io::ErrorKind::UnexpectedEof)));
             }
-            into.write_all(&chunk[..read]).map_err(RequestError::Kept)?;
+            into(&chunk[..read])?;
             left -= read;
         }
         Ok(())
