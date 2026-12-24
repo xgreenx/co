@@ -812,25 +812,38 @@ test('the bar with the look in it stays one row, with wider letters too', async 
   }
 })
 
-// Break: keep the bar in one row in space.css while all work stands still, too.
-test('while all work stands still, every button of the bar is inside the window', async ({ company, page }) => {
-  company.answers['page.switches'] = { stopped: '2026-05-04T09:50:00Z', quiet: null }
-  await company.open()
-  await enter(page)
-  await expect(page.locator('#say').getByRole('button', { name: 'Let all work go on' })).toBeVisible()
-  await page.evaluate(() => {
-    const wider = new CSSStyleSheet()
-    wider.replaceSync('body, button { letter-spacing: 0.12em !important }')
-    document.adoptedStyleSheets = [wider]
-  })
-  for (const width of [1280, 900, 768, 620]) {
-    await page.setViewportSize({ width, height: 600 })
-    for (const button of await page.locator('#rest button:visible').all()) {
-      const box = (await button.boundingBox())!
-      expect(box.x + box.width).toBeLessThanOrEqual(width)
+// Breaks, each in turn, in space.css: keep the bar in one row while all work stands still, too; or give its parts
+// `flex: none` in every state, and what stands in one of them takes no second row.
+for (const [state, stopped] of [['goes on', null], ['stands still', '2026-05-04T09:50:00Z']] as const)
+  test(`while all work ${state}, every button of the bar can be pressed`, async ({ company, page }) => {
+    company.answers['page.switches'] = { stopped, quiet: null }
+    await page.addInitScript(() => localStorage.setItem('beside', JSON.stringify({ side: 'right', share: 0.7 })))
+    await company.open()
+    await enter(page)
+    await expect(page.locator('#say').getByRole('button', { name: stopped ? 'Let all work go on' : 'Stop all work' })).toBeVisible()
+    const whole = async (width: number, room: number) => {
+      for (const letters of ['0', '0.12em', '0.2em']) {
+        await page.evaluate((letters) => {
+          const wider = new CSSStyleSheet()
+          wider.replaceSync(`body, button { letter-spacing: ${letters} !important }`)
+          document.adoptedStyleSheets = [wider]
+        }, letters)
+        for (const button of await page.locator('#rest button:visible').all()) {
+          const box = (await button.boundingBox())!
+          expect(box.x + box.width, `${await button.textContent()} at ${width} px, ${letters}`).toBeLessThanOrEqual(room)
+        }
+      }
     }
-  }
-})
+    for (const width of [1280, 900, 768, 620]) {
+      await page.setViewportSize({ width, height: 600 })
+      await whole(width, width)
+    }
+    // Beside a card at its widest, the bar has what the card leaves.
+    await page.setViewportSize({ width: 960, height: 600 })
+    await title(page, 'T-0002').click()
+    await expect(page.locator('dialog.card')).toBeVisible()
+    await whole(960, 288)
+  })
 
 // Break: leave out the listener for a click on `opener` in chooser.js: the menu stays over the space.
 test('in a narrow window the look leaves two thirds of the space to see', async ({ company, page }, info) => {

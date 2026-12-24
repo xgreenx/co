@@ -31,13 +31,13 @@ body:has(.space:not([hidden])).stopped #say > .quiet { color: var(--you); font-w
   :root[data-card] body .rest { max-width: calc(100% - var(--card-share) - 1.8rem); }
   :root[data-card=left] body .rest { left: calc(var(--card-share) + 0.9rem); }
 }
-/* With wider letters its notes are cut, the time first, before the bar takes a second row of the space. */
+/* With wider letters its notes are cut, the time first, before the bar takes a second row of the space. Beside a card, and
+   while all work stands still, it holds more than one row has room for: there it wraps, and so does each part of it. */
 @media (min-width: 48rem) {
-  body:has(.space:not([hidden])) .rest > * { flex: none; }
-  /* While all work stands still, the bar says so as well, and its buttons need the second row. */
   :root:not([data-card]) body:not(.stopped):has(.space:not([hidden])) .rest { flex-wrap: nowrap; }
-  body:has(.space:not([hidden])) .rest > .quiet { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  body:has(.space:not([hidden])) .rest > #read { flex-shrink: 999; }
+  :root:not([data-card]) body:not(.stopped):has(.space:not([hidden])) .rest > * { flex: none; }
+  :root:not([data-card]) body:not(.stopped):has(.space:not([hidden])) .rest > .quiet { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  :root:not([data-card]) body:not(.stopped):has(.space:not([hidden])) .rest > #read { flex-shrink: 999; }
 }
 main:has(> .space:not([hidden])) { display: grid; grid-template-rows: minmax(0, 1fr); flex: 1; padding: 0; }
 .space { position: relative; min-height: 26rem; overflow: hidden; background: #05070c; color: var(--ink); color-scheme: dark; }
