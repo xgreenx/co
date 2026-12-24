@@ -729,9 +729,10 @@ impl<'r> Search<'r> {
                 (named(valued), true)
             }
             ("find", None) => {
-                // What it prints is taken for files only where it asks for no name and for no folders.
-                let folders = || args().zip(args().skip(1)).any(|test| test == ("-type", "d"));
-                let limited = || folders() || !Search::found(ran).0.is_empty();
+                // What it prints is taken for files only where it asks for no name, and for files among the rest.
+                let mut tests = args().zip(args().skip(1));
+                let mut other = || tests.any(|(test, kind)| test == "-type" && !kind.contains('f'));
+                let mut limited = || other() || !Search::found(ran).0.is_empty();
                 if !has(&RUNNERS) && (!goes_on || limited()) {
                     return None;
                 }
@@ -869,7 +870,11 @@ impl<'r> Search<'r> {
             }
         }
         names.append(&mut tested);
-        names.retain(|(test, _)| NAMES.contains(test));
+        // A path keeps to its last name where nothing before the end of that can stand for a `/`.
+        names.retain(|(test, pattern)| {
+            let last = pattern.rsplit('/').next().unwrap_or_default();
+            NAMES.contains(test) || !last.trim_start_matches('*').contains(['*', '?', '[']) && !last.ends_with('*')
+        });
         (
             names.into_iter().flat_map(|(_, name)| Search::last(name)).collect(),
             left,

@@ -324,6 +324,8 @@ fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
         // What `find` prints goes on to a command that opens it.
         "find /open -type f | xargs cat",
         "find /open -not -name '*.png' | xargs cat",
+        "f=$(find /open -type f | head -1); cat $f",
+        "find /open -path '*/o*' | xargs cat",
         "find /open -type f | while read a; do cat $a; done",
         "cat $(find /open -type f)",
         "find /open -type f -ok cat {} \\;",
@@ -436,6 +438,9 @@ fn text_for_a_reader_and_a_path_beside_a_closed_one_run() -> Outcome {
         "find /open -type f | head",
         "find /open -type d | xargs cat",
         "find /open -name a.md | xargs cat",
+        "f=$(find /open -name a.md | head -1); cat $f",
+        "cat $(find /open -path '*notes/a.md')",
+        "find /open -type l | while read a; do readlink $a; done",
         "find /open -type f | xargs -n 1 basename",
         "cd /open; grep -r --exclude-dir=safe key .",
         "cd /; tar czf a.tgz --exclude=open/safe open",
