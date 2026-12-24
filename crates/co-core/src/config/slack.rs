@@ -375,8 +375,8 @@ impl FromStr for SlackSettings {
 
 impl SlackSettings {
     /// What `person` may do in `place`, none for nothing: their own line, else their group's, else the default. A
-    /// channel only lowers it, nothing lifts an outsider above what outsiders may, and a direct message is for those
-    /// who give tasks.
+    /// channel only lowers it, one of a workspace that is not listed gives nothing, nothing lifts an outsider above
+    /// what outsiders may, and a direct message is for those who give tasks.
     pub fn grant(&self, person: &SlackPerson, standing: SlackStanding, place: &SlackPlace) -> Option<SlackGrant> {
         let member = standing == SlackStanding::Member && self.workspaces.contains(person.workspace());
         let default = Right::from(match member {
@@ -389,6 +389,7 @@ impl SlackSettings {
             false => named.min(default),
         };
         let (right, level) = match place {
+            SlackPlace::Channel(channel) if !self.workspaces.contains(channel.workspace()) => return None,
             SlackPlace::Channel(_) if self.channels.is_empty() => (right, SlackLevel::Company),
             SlackPlace::Channel(channel) => {
                 let most = self.channels.get(channel).copied().unwrap_or(Right::None);

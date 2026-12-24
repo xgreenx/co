@@ -147,6 +147,16 @@ may = "write"
 }
 
 #[test]
+fn a_channel_of_a_workspace_that_is_not_listed_gives_nothing() {
+    let listed = "[[channel]]\nid = \"T0EXAMPLE/C0ROOM\"\nmay = \"write\"\n";
+    for settings in [with(""), with(listed)] {
+        let grant = |place| settings.grant(&person("T0EXAMPLE/U0ADA"), SlackStanding::Member, &channel(place));
+        assert_eq!(grant("T0EXAMPLE/C0ROOM").map(|grant| grant.tasks), Some(true));
+        assert_eq!(grant("T0OTHER/C0ROOM"), None);
+    }
+}
+
+#[test]
 fn a_person_goes_by_the_name_the_settings_give_them() {
     let settings = with("");
     // The own line lowers a right and leaves the group's name.
