@@ -84,6 +84,20 @@ for (const still of [false, true])
     await expect(parts(page)).toHaveCount(0)
   })
 
+// Break: let `AIR` be 0.
+test('the names of the parts keep apart, and the ground of one dims no other', async ({ company, page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  large(company)
+  company.answers['page.rows']!.rows = Array.from({ length: 90 }, (_, i) => row(`Piece ${i}`, 'waiting'))
+  await company.open()
+  await enter(page)
+  await name(page, 'Garden shop').click()
+  await expect.poll(() => page.locator('.space-title:not(.space-unseen):not([hidden])').count()).toBeGreaterThan(10)
+  const boxes = await page.locator('.space-title:not(.space-unseen):not([hidden])').evaluateAll((all) => all.map((one) => one.getBoundingClientRect().toJSON() as DOMRect))
+  const apart = boxes.flatMap((a, i) => boxes.slice(i + 1).map((b) => Math.max(a.left - b.right, b.left - a.right, a.top - b.bottom, b.top - a.bottom)))
+  expect(Math.min(...apart)).toBeGreaterThan(5)
+})
+
 // Break: let the arrow `fly(sun)` from inside too: it ends close to the sun, and the tasks lie outside.
 test('the arrow at the edge leads out of a task to the whole space', async ({ company, page }) => {
   large(company)

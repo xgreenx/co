@@ -31,9 +31,10 @@ export function titles(unseen = 'space-unseen') {
   /**
    * @param {Title[]} all
    * @param {Box[]} covered what lies over the space
+   * @param {number} [air] between two words, in pixels
    * @returns {Box[]} where words stand
    */
-  return function place(all, covered) {
+  return function place(all, covered, air = 0) {
     /** @type {Box[]} */
     const taken = []
     const sizes = all.map(({ element }) => measured(element))
@@ -45,7 +46,7 @@ export function titles(unseen = 'space-unseen') {
         return { x: left, y: top, right: left + one.w, bottom: top + one.h }
       })
       /** @param {Box | undefined} box */
-      const fits = (box) => !!box && free(box, taken) && free(box, covered) && discs.every((disc) => outside(box, disc))
+      const fits = (box) => !!box && free(wide(box, air), taken) && free(box, covered) && discs.every((disc) => outside(box, disc))
       // It keeps its side while that stays free, so words do not jump about.
       const before = one.side ?? 0
       const first = always ? 0 : -1
@@ -68,6 +69,9 @@ export function titles(unseen = 'space-unseen') {
     return taken
   }
 }
+
+/** @param {Box} box @param {number} by @returns {Box} */
+const wide = ({ x, y, right, bottom }, by) => ({ x: x - by, y: y - by, right: right + by, bottom: bottom + by })
 
 /** @param {Box} box @param {Box[]} others */
 export const free = (box, others) =>

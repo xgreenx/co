@@ -70,6 +70,8 @@ const IN_MS = 900
 /** The words of a star clear this many of its radii, for its parts, and he leaves a task once he is this many times as far away as its whole takes. */
 const ROUND_STAR = 2.7
 const LEAVES = 1.7
+/** Between the words of two parts, in pixels: the dark ground of one would dim the letters of the next. */
+const AIR = 6
 
 /**
  * It throws where the browser has no 3D.
@@ -389,6 +391,9 @@ export function space(place, open, { bar, over, beside = [] }, lost, look = plai
     /** The tasks far away, while the words are the parts'. */
     const gone = task.speaks() ? order.filter((one) => one !== task.in()) : []
     const byDepth = (task.speaks() ? here() : order).toSorted((a, b) => a.deep - b.deep)
+    const star = task.speaks() && task.in()
+    /** Inside a task the outer parts give way. */
+    const first = star ? here().toSorted((a, b) => Math.round(a.at.distanceTo(star.at)) - Math.round(b.at.distanceTo(star.at))) : byDepth
     /** @param {Body} one @returns {Title} */
     const title = (one) => {
       // Outside the ring of those who work on it.
@@ -423,12 +428,12 @@ export function space(place, open, { bar, over, beside = [] }, lost, look = plai
     const shown = [
       ...spots(byDepth, inside, { right: w - V.room.right, top }),
       { element: sunTitle, spots: inside(sun) ? sunSpots : [], discs, always: true },
-      ...byDepth.toSorted((a, b) => rank(b) - rank(a)).map(title),
+      ...first.toSorted((a, b) => rank(b) - rank(a)).map(title),
       ...named(fliers, V),
       ...gone.flatMap(({ title, mark }) => [title, mark].map((element) => ({ element, spots: [] }))),
     ]
     const covered = [...head, ...covers(beside)]
-    const written = setTitles(shown, covered)
+    const written = setTitles(shown, covered, star ? AIR : 0)
     const fastest = signed(fliers, V)
 
     const turn = { cos: Math.cos(V.at.turn), sin: Math.sin(V.at.turn), slant: Math.sin(V.at.slant), flat: Math.cos(V.at.slant) }
