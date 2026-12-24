@@ -31,6 +31,7 @@ fn printed_by(way: Way, sentence: &str, word: Option<Word>) -> String {
         way,
         sentence: sentence.to_owned(),
         word,
+        files: Vec::new(),
     };
     let daemon = Scripted::new().then(&said);
     let mut out = Vec::new();

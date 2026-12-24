@@ -1,11 +1,12 @@
-//! `co disk`: what could go from the machine's disk, because it can be built or fetched again.
+//! `co disk`: what could go from the machine's disk, because it can be built or fetched again, and the space that Docker
+//! gives back.
 
 use std::fmt;
 use std::process::ExitCode;
 
 use clap::Args;
 use co_core::{Clock as _, Refusal, System, SystemClock};
-use co_disk::{Disk, Kind, KindName, Look, Users};
+use co_disk::{Disk, DockerDisk, Kind, KindName, Look, Users};
 use co_messages::queue::QueueCheck;
 
 use crate::{Checked, Command, Context};
@@ -26,9 +27,32 @@ pub struct DiskArgs {
     /// Name what stays too, each with the reason.
     #[arg(long)]
     stays: bool,
+    /// Give the machine the space that Docker no longer uses, and print how much that was.
+    #[arg(long, conflicts_with = "stays")]
+    give_back: bool,
 }
 
 impl DiskArgs {
+    /// What Docker gave back, once it did.
+    fn given() -> Result<String, Refusal> {
+        let given = DockerDisk(&System::default()).give_back();
+        let bytes = given.map_err(|error| Refusal::new(format!("co disk: {error}")))?;
+        Ok(format!("Docker gave {} back.\n", Gigabytes(bytes)))
+    }
+
+    fn looked(&self, ctx: &Context<'_>) -> Result<String, Refusal> {
+        let rules = ctx.company.build().disk()?;
+        let disk = Disk {
+            rules: &rules,
+            home: ctx.company.home()?.path(),
+            runner: &System::default(),
+        };
+        let look = disk
+            .look(SystemClock.now().into(), &Users::now(&System::default()))
+            .map_err(|error| Refusal::new(format!("co disk: {error}")))?;
+        Ok(self.printed(&look))
+    }
+
     fn printed(&self, look: &Look) -> String {
         let mut text = format!("{} are free. Nothing is deleted here.\n", Gigabytes(look.free));
         for kind in &look.kinds {
@@ -64,16 +88,10 @@ impl Command for DiskArgs {
     }
 
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
-        let rules = ctx.company.build().disk()?;
-        let disk = Disk {
-            rules: &rules,
-            home: ctx.company.home()?.path(),
-            runner: &System::default(),
+        let text = match self.give_back {
+            true => DiskArgs::given()?,
+            false => self.looked(ctx)?,
         };
-        let look = disk
-            .look(SystemClock.now().into(), &Users::now(&System::default()))
-            .map_err(|error| Refusal::new(format!("co disk: {error}")))?;
-        let text = self.printed(&look);
         ctx.out
             .write_all(text.as_bytes())
             .map_err(|error| Refusal::new(format!("co disk: {error}")))?;

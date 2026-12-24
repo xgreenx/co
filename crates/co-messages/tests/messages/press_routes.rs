@@ -4,21 +4,22 @@ use std::fs;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use co_core::Way;
 use co_core::daemon::Serves as _;
-use co_messages::button::{Sent, Stand};
+use co_core::{At, Refusal, Way};
+use co_fixtures::tasks::AT;
+use co_messages::button::{Mark, Sent, Stand};
 use co_messages::door::{Let, Pass, Through};
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::msg::buttons::KeptButtons;
-use co_messages::msg::press::routes::{Became, FromBrowser, Presses};
-use co_messages::word::{Asked, Form, Word, Worded};
+use co_messages::msg::press::routes::{Became, FreesDisk, FromBrowser, Presses};
+use co_messages::word::{Asked, FileRoom, FileRooms, Form, Word, Worded};
 use co_store::roster::{FOLDER as STAFF, Roster};
 use co_store::store::CURRENT;
 use jiff::SignedDuration;
 
 use crate::press_list::{Page, done, pages, runs};
 use crate::signed_in::Desk;
-use crate::word::{Press as _, inside};
+use crate::word::Press as _;
 use crate::word_mail::{Post, line, pause};
 
 /// How long a list has to end.
@@ -29,6 +30,24 @@ struct Office {
     page: Page,
     desk: Desk,
     post: Post,
+}
+
+/// A disk that frees for one mark alone.
+pub(crate) struct Disk;
+
+impl Disk {
+    fn mark() -> Mark {
+        Mark::of(&"read").expect("a mark")
+    }
+}
+
+impl FreesDisk for Disk {
+    fn free(&self, marks: &[Mark]) -> Result<At, Refusal> {
+        match marks == [Disk::mark()] {
+            true => Ok(AT.parse().expect("a moment")),
+            false => Err(Refusal::new("an older look")),
+        }
+    }
 }
 
 impl Office {
@@ -46,6 +65,7 @@ impl Office {
             pressing: self.page.pressing.clone(),
             buttons: Arc::new(KeptButtons::of(self.page.pressing.clone())),
             words: Arc::clone(&self.post.mail),
+            disk: Arc::new(Disk),
         }
     }
 
@@ -153,6 +173,7 @@ fn form(asked: &Asked, n: u8, word: Word) -> Sent {
     Sent::Word(Form {
         form: format!("{n:032x}").parse().expect("a form's number"),
         word,
+        files: Vec::new(),
         mark: asked.mark.clone(),
     })
 }
@@ -163,7 +184,10 @@ fn a_word_goes_out_from_the_pass_for_presses_alone() {
     let office = Office::new();
     let Let { look, press, .. } = office.desk.inside("Safari");
     let word = line("me", "is the oven off?");
-    let ask = Sent::Ask { word: word.clone() };
+    let ask = Sent::Ask {
+        word: word.clone(),
+        files: Vec::new(),
+    };
     assert_eq!(office.takes(&look, ask.clone()), None);
     let Some(Became::Word(Worded::Ask(asked))) = office.takes(&press, ask) else {
         panic!("no sentence")
@@ -194,11 +218,7 @@ fn a_word_that_did_not_go_out_goes_with_the_next_look() {
     let office = Office::new();
     let word = line("me", "is the oven off?");
     let words = &office.post.mail.words;
-    let asked = words.ask(word.clone()).expect("a sentence");
-    let number = "1".repeat(32).parse().expect("a form's number");
-    let said = words
-        .say(inside("Safari"), number, &asked.mark, word)
-        .expect("it is written");
+    let said = words.press("Safari", 1, word).expect("it is written");
     assert_eq!(office.post.messages(said.id), []);
     for _ in 0..2 {
         office.presses().tend();
@@ -213,7 +233,7 @@ fn a_stop_from_the_page_stands_in_the_staff_log_before_the_page_says_so() {
     let press = office.desk.inside("Safari").press;
     let words = &office.post.mail.words;
     let pressed = |number, word: Word| {
-        let asked = words.ask(word.clone()).expect("a sentence");
+        let asked = words.ask(word.clone(), &[]).expect("a sentence");
         office.takes(&press, form(&asked, number, word))
     };
     let log = office.post.tasks.root().join(STAFF).join(CURRENT);
@@ -245,7 +265,7 @@ fn a_stop_from_the_page_stands_in_the_staff_log_before_the_page_says_so() {
 fn a_pause_stands_in_the_task_before_the_page_says_so() {
     let office = Office::new();
     let press = office.desk.inside("Safari").press;
-    let asked = office.post.mail.words.ask(pause()).expect("a sentence");
+    let asked = office.post.mail.words.ask(pause(), &[]).expect("a sentence");
     let said = office.takes(&press, form(&asked, 1, pause()));
     let Some(Became::Word(Worded::Said { id, undoable: true, .. })) = said else {
         panic!("not said: {said:?}")
@@ -284,7 +304,7 @@ fn a_word_that_changes_nothing_is_refused_and_the_managers_hear_why() {
 
     let press = office.desk.inside("Safari").press;
     let undo = Word::Undo { word: first.id };
-    let asked = words.ask(undo.clone()).expect("a sentence");
+    let asked = words.ask(undo.clone(), &[]).expect("a sentence");
     let became = office.takes(&press, form(&asked, 3, undo));
     let Some(Became::Word(Worded::Refused(why))) = became else {
         panic!("not refused: {became:?}")
@@ -322,9 +342,32 @@ fn a_refused_word_says_why_and_repeats_nothing_typed() {
     let office = Office::new();
     let press = office.desk.inside("Safari").press;
     let word = line("me", &"a".repeat(4_001));
-    let became = office.takes(&press, Sent::Ask { word });
+    let became = office.takes(
+        &press,
+        Sent::Ask {
+            word,
+            files: Vec::new(),
+        },
+    );
     let why = "a text of 4001 characters: at most 4000 fit".to_owned();
     assert_eq!(became, Some(Became::Word(Worded::Refused(why))));
+}
+
+/// Breaks: begin for a pass that no browser holds; or keep the reason for a refusal from the page.
+#[test]
+fn the_disk_is_freed_for_the_owner_s_browser_alone_and_a_refusal_says_why() {
+    let office = Office::new();
+    let Let { look, press, .. } = office.desk.inside("Safari");
+    let free = |mark: Mark| Sent::FreeDisk { marks: vec![mark] };
+    let freeing = AT.parse().expect("a moment");
+    assert_eq!(
+        office.takes(&press, free(Disk::mark())),
+        Some(Became::Freeing { freeing })
+    );
+    let why = Became::Word(Worded::Refused("an older look".to_owned()));
+    let older = Mark::of(&"before").expect("a mark");
+    assert_eq!(office.takes(&press, free(older)), Some(why));
+    assert_eq!(office.takes(&look, free(Disk::mark())), None);
 }
 
 /// Break: rename a field or a kind, and a page that stands open says nothing any more.
@@ -335,6 +378,7 @@ fn a_word_and_its_answers_have_the_page_s_shape() {
     let word = r#"{"says":"line","to":"me","text":"hello"}"#;
     for sent in [
         format!(r#"{{"send":"ask","word":{word}}}"#),
+        format!(r#"{{"send":"free_disk","marks":["{mark}"]}}"#),
         format!(r#"{{"send":"word","form":"{number}","word":{word},"mark":"{mark}"}}"#),
     ] {
         let read: Sent = serde_json::from_str(&sent).expect("a word");
@@ -349,4 +393,30 @@ fn a_word_and_its_answers_have_the_page_s_shape() {
         assert!(matches!(read, Became::Word(_)), "{read:?}");
         assert_eq!(serde_json::to_string(&read).expect("its line"), became);
     }
+}
+
+/// Breaks: judge the pass that looks, and whoever reads the cookie fills the disk; take a pass at the other door than its
+/// own; or let a browser send whose sign-in ended.
+#[test]
+fn only_the_pass_for_presses_sends_files() {
+    let office = Office::new();
+    let Let { look, press, .. } = office.desk.inside("Safari");
+    let rooms = FileRooms {
+        door: Some(Arc::clone(&office.desk.page)),
+        words: Arc::clone(&office.post.mail.words),
+    };
+    let asks = |rooms: &FileRooms, way: Way, pass: &Pass| {
+        let ask = pass.clone();
+        rooms.serve(Through { way, ask }).expect("an answer")
+    };
+    let made_up = "a".repeat(64).try_into().expect("a pass");
+    for (way, pass) in [(Way::Inside, &look), (Way::Inside, &made_up), (Way::Internet, &press)] {
+        assert_eq!(asks(&rooms, way, pass), FileRoom::Stranger);
+    }
+    assert_eq!(asks(&rooms, Way::Inside, &press), FileRoom::Free);
+    office.desk.wind(SignedDuration::from_hours(25));
+    assert_eq!(asks(&rooms, Way::Inside, &press), FileRoom::Stranger);
+    let nowhere = FileRooms { door: None, ..rooms };
+    let pass = office.desk.inside("Safari").press;
+    assert_eq!(asks(&nowhere, Way::Inside, &pass), FileRoom::Stranger);
 }

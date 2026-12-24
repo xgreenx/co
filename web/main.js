@@ -1,6 +1,6 @@
 // The page: it holds the answers, reads again what changed, and shows what the address names.
 
-import { called, clock, el } from './dom.js'
+import { SETTLES, called, clock, el } from './dom.js'
 import { map } from './map/map.js'
 import { opens, REST, stops, walk } from './needs.js'
 import { buttons } from './press.js'
@@ -40,7 +40,7 @@ const dialog = /** @type {HTMLDialogElement} */ (byId('card'))
 /** The button at the edge, with how many things wait. */
 const needs = byId('needs')
 let shape = map(byId('shape'), open)
-/** Reads anew what waits. An old list would say that a press did not start, so without an answer none stays. */
+/** Reads anew what waits. An old list shows no press, so without an answer none stays. */
 const look = () =>
   take('waits', 'page.waits', AbortSignal.timeout(LOOK_MS)).catch(() => {
     old = began
@@ -274,7 +274,7 @@ function settle(mine) {
     stage.inert = false
     // The button that had the focus went with its card.
     if (dialog.open && !dialog.contains(document.activeElement?.closest('button, a, summary, input, textarea') ?? null)) stage.querySelector('h2')?.focus({ preventScroll: true })
-  }, made?.SETTLES)
+  }, SETTLES)
 }
 
 /** Says over the view that nothing waits, for a moment or until a touch. */

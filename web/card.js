@@ -1,7 +1,7 @@
 // The card of a task: one screen of tiles, each of which opens over the whole card and goes back. The tile that waits on
 // the owner acts in place. Its layout follows its own size, so it stands in any place.
 
-import { called, day, el, ending, linked, moment, prLink, swap } from './dom.js'
+import { SETTLES, called, day, el, ending, linked, moment, prLink, swap } from './dom.js'
 import { loose, opens } from './needs.js'
 import { plan, said } from './source.js'
 import { svg } from './svg.js'
@@ -43,8 +43,6 @@ const STATES = {
 const SHOWN = 6
 /** How long an answered question shows what became of it before the next one comes, ms. */
 export const STAYS = 1_600
-/** How long the next one takes no press, which was meant for the one before it, ms. */
-export const SETTLES = 500
 
 const ICONS = {
   back: 'M15 5l-7 7 7 7',

@@ -16,6 +16,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
 use crate::messages::lists::ListLine;
+use crate::messages::shown::DecisionsShown;
 use crate::messages::taken::Taken;
 
 /// The format version each line carries as `v`.
@@ -350,6 +351,10 @@ pub struct MergeLine {
     /// Whether it is a joint request, which merges by a merge commit whatever the repository's method.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub joint: bool,
+    /// The test runs `build/approvals.toml` asks for the files it changes that its author's words leave out; none where
+    /// the table asks none of the repository, or GitHub did not list the files, or in a line that does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unnamed: Option<Vec<String>>,
 }
 
 /// How a pull request merged, as GitHub reads it: the head it merged and the commit the merge made on its base.
@@ -742,6 +747,9 @@ pub enum Record {
     /// A step of a pressed list.
     #[serde(rename = "pressed_list")]
     PressedList(ListLine),
+    /// How far a member was shown the owner's decisions.
+    #[serde(rename = "decisions_shown")]
+    DecisionsShown(DecisionsShown),
     /// A message a member has and says no more to.
     Taken(Taken),
     /// Where the daemon's log starts.

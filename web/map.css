@@ -25,7 +25,7 @@ main:has(> .map:not([hidden])) { display: grid; flex: 1; padding: 0; }
 .map-orbit { fill: none; stroke: var(--lane); stroke-width: 190; }
 .map-orbit.map-unplaced { stroke: var(--rim); stroke-width: 2; stroke-dasharray: 3 9; }
 .map-names { position: absolute; inset: 0; pointer-events: none; }
-.map-name { position: absolute; top: 0; left: 0; padding: 0.2rem 0.7rem; border-radius: 1rem; background: var(--ground); font-size: 1rem; font-weight: 600; white-space: nowrap; }
+.map-name { position: absolute; z-index: 1; top: 0; left: 0; padding: 0.2rem 0.7rem; border-radius: 1rem; background: var(--ground); font-size: 1rem; font-weight: 600; white-space: nowrap; }
 
 .map-planet, .map-sun { position: absolute; top: 0; left: 0; display: grid; place-content: center; width: var(--size); height: var(--size); padding: 0; border: 0; border-radius: 50%; background: none; color: var(--ink); font: inherit; text-align: center; text-decoration: none; transform: translate(calc(var(--x, 0px) - 50%), calc(var(--y, 0px) - 50%)); cursor: pointer; }
 .map-planet { z-index: 1; transition: transform 1.6s ease-in-out; }
