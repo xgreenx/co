@@ -44,9 +44,8 @@ impl<G: GitHub> OwnChecks<'_, G> {
     /// The groups `pr` of `task` needs whatever it changes, without those a path of it or a tag asks for. None where
     /// GitHub's list of its files may be cut short.
     fn whatever_it_changes(&self, pr: &PullRequestRef, task: &Task) -> Result<Option<Vec<&Group>>, GitHubError> {
-        let files = match self.github.pr_files(pr) {
-            Err(GitHubError::Capped { .. }) => return Ok(None),
-            read => read?,
+        let Some(files) = self.github.whole_files(pr)? else {
+            return Ok(None);
         };
         let paths = files
             .into_iter()

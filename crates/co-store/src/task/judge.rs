@@ -88,15 +88,7 @@ impl<G: GitHub + ?Sized> Judge<'_, G> {
     /// Whose merge `pr` is, when `said` holds the checks that count at its head. A list of files GitHub may have cut
     /// short leaves it to the owner.
     pub fn ruling(&self, pr: &PullRequestRef, said: &Said) -> Result<Ruling, GitHubError> {
-        Ok(self.over(pr, said, self.listed(pr)?.as_deref()))
-    }
-
-    /// The files `pr` changes; none where GitHub may have cut their list short.
-    fn listed(&self, pr: &PullRequestRef) -> Result<Option<Vec<FileDiff>>, GitHubError> {
-        match self.github.pr_files(pr) {
-            Err(GitHubError::Capped { .. }) => Ok(None),
-            read => read.map(Some),
-        }
+        Ok(self.over(pr, said, self.github.whole_files(pr)?.as_deref()))
     }
 
     /// Whose merge a change of `files` is.

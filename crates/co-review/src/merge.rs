@@ -10,8 +10,8 @@ use co_core::{
     Acts, AskedMethod, At, Critical, Decision, GateName, MANAGER, PrState, PullRequestRef, Refusal, Ruling, Sha,
 };
 use co_github::{
-    Act, Acting, AskAgain, FileDiff, GitHub, GitHubError, GitHubReview, MergeMethod, MergeState, MergeStatus, Note,
-    RollupState, Seen,
+    Act, Acting, AskAgain, FileDiff, GitHub, GitHubReview, MergeMethod, MergeState, MergeStatus, Note, RollupState,
+    Seen,
 };
 use co_ledger::needs::Blocked;
 use co_messages::queue::HeldPr;
@@ -613,10 +613,9 @@ impl Company<'_> {
         let runs = match unnamed {
             Some(runs) => runs.clone(),
             None if !table.asks_runs(&pr.repo) => Vec::new(),
-            None => match github.pr_files(pr) {
-                Err(GitHubError::Capped { .. }) => Vec::new(),
-                read => {
-                    let files = read?;
+            None => match github.whole_files(pr)? {
+                None => Vec::new(),
+                Some(files) => {
                     let paths: Vec<&str> = files.iter().flat_map(FileDiff::paths).collect();
                     table.unnamed_runs(&pr.repo, &paths, "")
                 }

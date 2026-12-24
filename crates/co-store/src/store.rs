@@ -16,7 +16,6 @@ mod write;
 use std::cell::Cell;
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap};
-use std::ffi::OsStr;
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write as _};
@@ -540,11 +539,7 @@ impl Store {
                 older.push(name);
             }
         }
-        older.sort_by(|a, b| {
-            Number::of(OsStr::new(a))
-                .cmp(&Number::of(OsStr::new(b)))
-                .then_with(|| a.cmp(b))
-        });
+        older.sort_by(|a, b| Number::oldest_first(a.as_ref(), b.as_ref()));
         let objects: Vec<String> = older
             .into_iter()
             .chain(current)
@@ -1032,7 +1027,7 @@ impl Store {
     }
 
     /// The main checkout's git folder, shared by its work trees.
-    fn common_dir(&self) -> Result<PathBuf, StoreError> {
+    pub(crate) fn common_dir(&self) -> Result<PathBuf, StoreError> {
         let common = self
             .git_in(&self.checkout())
             .run(&["rev-parse", "--path-format=absolute", "--git-common-dir"], None)?;
