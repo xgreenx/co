@@ -439,17 +439,6 @@ impl Task {
             .collect()
     }
 
-    /// A PR's thread after the member's own latest entry; all of it while the member has none.
-    pub fn unread(&self, url: &str, member: &str) -> Vec<Entry<'_>> {
-        let mut thread = self.thread(url);
-        let own = thread
-            .iter()
-            .rposition(|entry| self.member_id(&entry.event.session) == member)
-            .map_or(0, |at| at + 1);
-        thread.drain(..own);
-        thread
-    }
-
     /// The line an entry of a PR's thread starts with: when, who, at which commit, and a verdict's decision.
     pub fn heading(&self, entry: &Entry<'_>) -> String {
         let session = &entry.event.session;
@@ -1077,21 +1066,5 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             });
         }
         Ok(seats)
-    }
-
-    /// Whether `co wait` wakes a member on a PR: its turn names the member, and either the member has written nothing
-    /// there or, after its own latest entry, a member the turn does not name wrote. Members one turn names together
-    /// never wake each other, so two objectors or two waiting reviewers cannot loop.
-    pub fn wakes(&mut self, url: &str, member: &str) -> Result<bool, C::Error> {
-        let task = self.task;
-        let Some(turn) = self.turn(url)? else {
-            return Ok(false);
-        };
-        if !turn.notify.iter().any(|m| m == member) {
-            return Ok(false);
-        }
-        let after = task.unread(url, member);
-        let named = |entry: &Entry<'_>| turn.notify.iter().any(|m| m == task.member_id(&entry.event.session));
-        Ok(after.len() == task.thread(url).len() || after.iter().any(|entry| !named(entry)))
     }
 }
