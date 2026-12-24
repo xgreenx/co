@@ -14,9 +14,7 @@ use co_messages::queue::{
 };
 use co_review::by_itself::{Found, MergeLines};
 use co_review::company::Company;
-use jiff::Timestamp;
 use jiff::civil::Date;
-use jiff::tz::TimeZone;
 
 use crate::cmd::msg::{ANSWER, Print};
 use crate::main_head::MainHead;
@@ -125,9 +123,8 @@ impl fmt::Display for Listed {
         if self.0.is_empty() {
             return writeln!(f, "nothing merged by itself");
         }
-        let day = |merge: &StartedMerge| Timestamp::from(merge.start.at).to_zoned(TimeZone::UTC).date();
-        for merges in self.0.chunk_by(|a, b| day(a) == day(b)) {
-            writeln!(f, "{}", day(&merges[0]))?;
+        for merges in self.0.chunk_by(|a, b| a.day() == b.day()) {
+            writeln!(f, "{}", merges[0].day())?;
             for merge in merges {
                 writeln!(f, "- {merge}")?;
             }

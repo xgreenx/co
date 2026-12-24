@@ -5,10 +5,12 @@ use std::sync::Arc;
 use co_core::company::OWNER_WORD;
 use co_core::daemon::Serves as _;
 use co_core::{PrState, PullRequestRef, Refusal, Repo, WATCHER};
-use co_messages::messages::record::{PrHold, Record, SelfMergeOff, Switch};
+use co_fixtures::tasks::{AT, HEAD, Stopped};
+use co_github::{Act, Before, MergeMethod, Seen};
+use co_messages::messages::record::{Merged, PrHold, Record, SelfMergeEnded, SelfMergeOff, SelfMergeStarted, Switch};
 use co_messages::queue::SelfMergeSwitch;
 use co_page::link::PrLink;
-use co_page::merges::{By, HeldRequest, Merges, MergesAlone, RequestMerges, Switched};
+use co_page::merges::{By, Ended, HeldRequest, MergedRequest, Merges, MergesAlone, RequestMerges, Switched};
 
 use crate::day::{HIDDEN, OPEN, Page, at, settled};
 
@@ -30,6 +32,7 @@ impl Page {
             staff: Arc::clone(&self.days.staff),
             alone: Arc::new(alone),
             screens: Arc::clone(&self.days.screens),
+            clock: Arc::new(Stopped),
         };
         route.serve(()).expect("an answer")
     }
@@ -113,4 +116,123 @@ fn a_hold_names_its_request_unless_the_page_never_shows_it() {
     let reason = reason.as_ref().map(ToString::to_string);
     assert_eq!(reason.as_deref(), Some("The menu is missing."));
     assert_eq!(hidden, 1);
+}
+
+/// The merge that the daemon starts of the request at `url` at `moment`, and its end as `seen`.
+fn alone(url: &str, moment: &str, seen: Seen) -> [Record; 2] {
+    let pr: PullRequestRef = url.parse().expect("a link");
+    let at = moment.parse().expect("a moment");
+    let start = SelfMergeStarted {
+        line: "M-0001".parse().expect("a message"),
+        at,
+        act: Act::Merge {
+            pr: pr.clone(),
+            head: HEAD.parse().expect("a commit"),
+            base: "main".to_owned(),
+            how: MergeMethod::Squash,
+            approves: false,
+        },
+        approved: vec!["ann".to_owned()],
+        before: Before {
+            at,
+            by: None,
+            program: false,
+            newest: None,
+            approvals: Vec::new(),
+            base: None,
+            draft: false,
+        },
+    };
+    [
+        Record::SelfMergeStarted(start),
+        Record::SelfMergeEnded(SelfMergeEnded { pr, at, seen }),
+    ]
+}
+
+/// Breaks: list the merges of every day; the oldest first; name a request that the page never shows, or drop it from the
+/// count; or take a merge that GitHub refused for one that is done.
+#[test]
+fn what_merged_by_itself_lately_says_how_it_ended() {
+    let commit = "c".repeat(40);
+    let done = || Seen::Done {
+        link: None,
+        by: Some("a-merger".to_owned()),
+    };
+    let refused = Seen::NotDone {
+        why: "GitHub refused it".to_owned(),
+    };
+    let merged = Record::Merged(Merged {
+        pr: OPEN.parse().expect("a link"),
+        at: AT.parse().expect("a moment"),
+        head: HEAD.to_owned(),
+        commit: commit.clone(),
+    });
+    let mut records = Vec::new();
+    records.extend(alone(OPEN, "2026-12-09T23:59:59+00:00", done()));
+    records.extend(alone(OPEN, "2026-12-10T00:00:00+00:00", refused));
+    records.extend(alone(HIDDEN, "2026-12-16T10:00:00+00:00", done()));
+    records.extend(alone(OPEN, AT, done()));
+    records.push(merged);
+    let answer = Page::open().alone_says(records, Alone(None));
+    let [last, first] = &answer.merged[..] else {
+        panic!("two are shown: {:?}", answer.merged);
+    };
+    assert_eq!(answer.merged_hidden, 1);
+    let MergedRequest {
+        at,
+        end,
+        commit: made,
+        approved,
+        ..
+    } = last;
+    assert_eq!(*at, AT.parse().expect("a moment"));
+    assert!(
+        matches!(end, Ended::Merged(Some(by)) if by.to_string() == "a-merger"),
+        "{end:?}"
+    );
+    assert_eq!(made.as_ref().map(ToString::to_string), Some(commit));
+    assert_eq!(approved.iter().map(ToString::to_string).collect::<Vec<_>>(), ["ann"]);
+    assert!(
+        matches!(&first.end, Ended::NotMerged(Some(why)) if why.to_string() == "GitHub refused it"),
+        "{first:?}"
+    );
+    assert_eq!(first.commit, None);
+}
+
+/// Breaks: list every merge of a busy week; or leave out an old one that did not merge.
+#[test]
+fn a_long_list_keeps_each_that_did_not_merge() {
+    let refused = Seen::NotDone {
+        why: "GitHub refused it".to_owned(),
+    };
+    let done = || Seen::Done { link: None, by: None };
+    let mut records = Vec::from(alone(OPEN, "2026-12-11T10:00:00+00:00", refused));
+    records.extend((0..23).flat_map(|_| alone(OPEN, AT, done())));
+    let answer = Page::open().alone_says(records, Alone(None));
+    assert_eq!((answer.merged.len(), answer.merged_more), (21, 3));
+    let last = answer.merged.last().expect("a merge");
+    assert!(matches!(last.end, Ended::NotMerged(_)), "{last:?}");
+}
+
+/// Break: say that nobody can tell of a merge whose commit came later.
+#[test]
+fn a_merge_whose_commit_came_late_is_merged() {
+    let untold = Seen::Unknown {
+        why: "GitHub did not answer".to_owned(),
+        until: None,
+    };
+    let mut records = Vec::from(alone(OPEN, AT, untold));
+    let end = |records: &[Record]| {
+        Page::open().alone_says(records.to_vec(), Alone(None)).merged[0]
+            .end
+            .clone()
+    };
+    assert!(matches!(end(&records), Ended::Untold(Some(_))));
+    records.push(Record::Merged(Merged {
+        pr: OPEN.parse().expect("a link"),
+        at: AT.parse().expect("a moment"),
+        head: HEAD.to_owned(),
+        commit: "c".repeat(40),
+    }));
+    assert_eq!(end(&records), Ended::Merged(None));
 }

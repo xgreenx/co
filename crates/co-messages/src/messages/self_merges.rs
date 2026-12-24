@@ -4,6 +4,9 @@ use std::fmt;
 
 use co_core::{PullRequestRef, Repo, Sha};
 use co_github::{Act, Seen};
+use jiff::Timestamp;
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 
 use crate::messages::record::{Merged, SelfMergeEnded, SelfMergeStarted};
@@ -19,6 +22,30 @@ pub struct StartedMerge {
     pub commit: Option<String>,
 }
 
+impl StartedMerge {
+    /// The UTC day it started.
+    pub fn day(&self) -> Date {
+        Timestamp::from(self.start.at).to_zoned(TimeZone::UTC).date()
+    }
+
+    /// Whether it merged: GitHub showed it done, or its commit came after an end that nobody could tell.
+    pub fn is_merged(&self) -> bool {
+        match self.ended.as_ref().map(|ended| &ended.seen) {
+            Some(Seen::Done { .. }) => true,
+            Some(Seen::NotDone { .. }) => false,
+            Some(Seen::Unknown { .. } | Seen::Runs { .. }) | None => self.commit.is_some(),
+        }
+    }
+
+    /// Whose login GitHub showed for it.
+    pub fn by(&self) -> Option<&str> {
+        match &self.ended.as_ref()?.seen {
+            Seen::Done { by, .. } => by.as_deref(),
+            _ => None,
+        }
+    }
+}
+
 impl fmt::Display for StartedMerge {
     /// The pull request, its head, how it ended, the commit it made, whose account GitHub shows and whose approves
     /// counted.
@@ -28,18 +55,18 @@ impl fmt::Display for StartedMerge {
             write!(f, "{pr} at {}: ", start.act.head())?;
         }
         match ended.as_ref().map(|ended| &ended.seen) {
-            Some(Seen::Done { by, .. }) => {
+            _ if self.is_merged() => {
                 f.write_str("merged")?;
                 if let Some(commit) = commit {
                     write!(f, " as {commit}")?;
                 }
-                if let Some(by) = by {
+                if let Some(by) = self.by() {
                     write!(f, " by {by}")?;
                 }
             }
             Some(Seen::NotDone { why }) => write!(f, "not merged ({})", why.trim_end())?,
             Some(Seen::Unknown { why, .. }) => write!(f, "nobody can tell ({})", why.trim_end())?,
-            Some(Seen::Runs { .. }) | None => f.write_str("started, its end is not known yet")?,
+            Some(Seen::Done { .. } | Seen::Runs { .. }) | None => f.write_str("started, its end is not known yet")?,
         }
         write!(f, "; approved by {}", start.approved.join(", "))
     }
@@ -74,8 +101,9 @@ impl SelfMerges {
         }
     }
 
-    pub(crate) fn iter(&self) -> impl Iterator<Item = &StartedMerge> {
-        self.0.iter()
+    /// Those started on the UTC day `day` or later.
+    pub(crate) fn since(&self, day: Date) -> impl DoubleEndedIterator<Item = &StartedMerge> {
+        self.0.iter().filter(move |merge| merge.day() >= day)
     }
 
     pub(crate) fn open(&self) -> impl Iterator<Item = &StartedMerge> {

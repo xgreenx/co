@@ -19,6 +19,7 @@ use co_core::{At, PullRequestRef, QuestionId, Refuses, Repo, RunRef, Sha, TaskId
 use co_github::Act;
 use co_store::store::CURRENT;
 use co_sys::{FileLock, OwnFolder as _};
+use jiff::civil::Date;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
@@ -555,9 +556,9 @@ impl Mailroom {
         &self.index.stops
     }
 
-    /// The merges the daemon started by itself, in that order.
-    pub fn self_merges(&self) -> impl Iterator<Item = &StartedMerge> {
-        self.index.self_merges.iter()
+    /// The merges the daemon started by itself from the UTC day `since` on, in that order.
+    pub fn self_merges_since(&self, since: Date) -> impl DoubleEndedIterator<Item = &StartedMerge> {
+        self.index.self_merges.since(since)
     }
 
     /// The merges the daemon started by itself whose end nobody knows yet.

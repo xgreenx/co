@@ -6,12 +6,14 @@ use std::sync::Arc;
 
 use co_core::company::OWNER_WORD;
 use co_core::daemon::{Route, Serves};
-use co_core::{At, MemberName, PrState, PullRequestRef, Refusal, Repo, WATCHER};
+use co_core::{At, Clock, MemberName, PrState, PullRequestRef, Refusal, Repo, Sha, WATCHER};
+use co_github::Seen;
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::PrHold;
 use co_messages::messages::room::Room;
+use co_messages::messages::self_merges::StartedMerge;
 use co_messages::messages::stops::SelfMergeSwitched;
-use co_messages::queue::SelfMergeSwitch;
+use co_messages::queue::{SelfMergeSwitch, SelfMergesRoute};
 use co_shown::{Line, Screens};
 use serde::{Deserialize, Serialize};
 
@@ -40,6 +42,15 @@ pub struct Merges {
     pub holds: Vec<HeldRequest>,
     /// How many more there are, whose requests the page never shows.
     pub hidden: usize,
+    /// What the daemon merged by itself in the last `merged_days`, the newest first: the last ones, and each whose merge
+    /// did not end so.
+    pub merged: Vec<MergedRequest>,
+    /// How many days back that goes.
+    pub merged_days: i64,
+    /// How many older ones merged that `merged` leaves out.
+    pub merged_more: usize,
+    /// How many more there are, whose requests the page never shows.
+    pub merged_hidden: usize,
 }
 
 /// A switch of merging by itself.
@@ -78,6 +89,40 @@ pub struct HeldRequest {
     pub reason: Option<Line>,
 }
 
+/// A request whose merge the daemon started by itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergedRequest {
+    /// It.
+    pub pr: PrLink,
+    /// When the merge ended, or started where its end is not known.
+    pub at: At,
+    /// How it ended.
+    pub end: Ended,
+    /// The commit it made on its base; none until its merge is read.
+    pub commit: Option<Sha>,
+    /// Whose approves counted, by name.
+    pub approved: Vec<Line>,
+}
+
+/// How a merge that the daemon started ended.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Ended {
+    /// It merged, on the account of this login; none where GitHub names none.
+    Merged(Option<Line>),
+    /// It did not merge, for this reason; none where the page may not show it.
+    NotMerged(Option<Line>),
+    /// Nobody can tell, for this reason; none where the page may not show it.
+    Untold(Option<Line>),
+    /// Its end is not known yet.
+    Started,
+}
+
+impl MergedRequest {
+    /// How many that merged are listed: one that did not would get lost among more.
+    const LISTED: usize = 20;
+}
+
 /// Which repositories merge complete requests by themselves.
 pub trait MergesAlone: Send + Sync {
     /// They, as the settings that decide a merge name them now.
@@ -94,6 +139,8 @@ pub struct RequestMerges {
     pub alone: Arc<dyn MergesAlone>,
     /// The judge of what the page never shows.
     pub screens: Arc<dyn Screens>,
+    /// The clock that says which merges are of the last days.
+    pub clock: Arc<dyn Clock + Send + Sync>,
 }
 
 impl Serves for RequestMerges {
@@ -102,9 +149,11 @@ impl Serves for RequestMerges {
 
     fn serve(&self, (): ()) -> Result<Merges, Refusal> {
         let reader = Reader::of(&self.staff, &*self.screens)?;
-        let (switched, holds) = self.room.read(|mailroom| {
+        let since = SelfMergesRoute::first_day(self.clock.now());
+        let (switched, holds, started) = self.room.read(|mailroom| {
             let holds: Vec<PrHold> = mailroom.holds_by_age().into_iter().cloned().collect();
-            (mailroom.last_self_merge().cloned(), holds)
+            let started: Vec<StartedMerge> = mailroom.self_merges_since(since).rev().cloned().collect();
+            (mailroom.last_self_merge().cloned(), holds, started)
         });
         // A hold outlives the merge or the close of its request in the log.
         let settled: HashSet<PullRequestRef> = self.staff.read(|index, _| {
@@ -117,6 +166,15 @@ impl Serves for RequestMerges {
         let open: Vec<PrHold> = holds.into_iter().filter(|hold| !settled.contains(&hold.pr)).collect();
         let all = open.len();
         let holds: Vec<HeldRequest> = open.into_iter().filter_map(|hold| reader.held(hold)).collect();
+        let tried = started.len();
+        let mut merged: Vec<MergedRequest> = started.iter().filter_map(|merge| reader.merged(merge)).collect();
+        let merged_hidden = tried - merged.len();
+        let mut done = 0;
+        merged.retain(|merge| {
+            let is_done = matches!(merge.end, Ended::Merged(_));
+            done += usize::from(is_done);
+            !is_done || done <= MergedRequest::LISTED
+        });
         let repos = self.alone.repos().inspect_err(|error| {
             tracing::warn!(%error, "page.merges: which repositories merge by themselves does not read");
         });
@@ -126,6 +184,10 @@ impl Serves for RequestMerges {
             repos: repos.ok().map(|repos| repos.into_iter().filter_map(named).collect()),
             hidden: all - holds.len(),
             holds,
+            merged_hidden,
+            merged_more: done.saturating_sub(MergedRequest::LISTED),
+            merged,
+            merged_days: SelfMergesRoute::DAYS,
         })
     }
 }
@@ -146,6 +208,27 @@ impl Reader {
             by: self.member(&by),
             since: at,
             reason: self.line(&reason, repos),
+            pr: pr.into(),
+        })
+    }
+
+    /// `merge` as the page shows it; none where it never shows the request.
+    fn merged(&self, merge: &StartedMerge) -> Option<MergedRequest> {
+        let StartedMerge { start, ended, commit } = merge;
+        let pr = start.pr().filter(|pr| self.may_link(pr))?.clone();
+        let repos = slice::from_ref(&pr.repo);
+        let at = ended.as_ref().map_or(start.at, |ended| ended.at);
+        let end = match ended.as_ref().map(|ended| &ended.seen) {
+            _ if merge.is_merged() => Ended::Merged(merge.by().and_then(|by| self.line(by, repos))),
+            Some(Seen::NotDone { why }) => Ended::NotMerged(self.line(why, repos)),
+            Some(Seen::Unknown { why, .. }) => Ended::Untold(self.line(why, repos)),
+            Some(Seen::Done { .. } | Seen::Runs { .. }) | None => Ended::Started,
+        };
+        Some(MergedRequest {
+            at,
+            end,
+            commit: commit.as_ref().and_then(|commit| commit.parse().ok()),
+            approved: start.approved.iter().filter_map(|by| self.line(by, repos)).collect(),
             pr: pr.into(),
         })
     }

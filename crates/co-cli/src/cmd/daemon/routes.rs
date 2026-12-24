@@ -692,6 +692,7 @@ impl<'d> Routes<'d> {
                 config: self.daemon.config.clone(),
             }),
             screens: self.screens.clone(),
+            clock: self.clock.clone(),
         };
         let follows = Follows::of(self.room.clone(), self.clock.now().into());
         let crews = Crews {
