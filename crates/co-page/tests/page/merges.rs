@@ -198,3 +198,41 @@ fn what_merged_by_itself_lately_says_how_it_ended() {
     );
     assert_eq!(first.commit, None);
 }
+
+/// Breaks: list every merge of a busy week; or leave out an old one that did not merge.
+#[test]
+fn a_long_list_keeps_each_that_did_not_merge() {
+    let refused = Seen::NotDone {
+        why: "GitHub refused it".to_owned(),
+    };
+    let done = || Seen::Done { link: None, by: None };
+    let mut records = Vec::from(alone(OPEN, "2026-12-11T10:00:00+00:00", refused));
+    records.extend((0..23).flat_map(|_| alone(OPEN, AT, done())));
+    let answer = Page::open().alone_says(records, Alone(None));
+    assert_eq!((answer.merged.len(), answer.merged_more), (21, 3));
+    let last = answer.merged.last().expect("a merge");
+    assert!(matches!(last.end, Ended::NotMerged(_)), "{last:?}");
+}
+
+/// Break: say that nobody can tell of a merge whose commit came later.
+#[test]
+fn a_merge_whose_commit_came_late_is_merged() {
+    let untold = Seen::Unknown {
+        why: "GitHub did not answer".to_owned(),
+        until: None,
+    };
+    let mut records = Vec::from(alone(OPEN, AT, untold));
+    let end = |records: &[Record]| {
+        Page::open().alone_says(records.to_vec(), Alone(None)).merged[0]
+            .end
+            .clone()
+    };
+    assert!(matches!(end(&records), Ended::Untold(Some(_))));
+    records.push(Record::Merged(Merged {
+        pr: OPEN.parse().expect("a link"),
+        at: AT.parse().expect("a moment"),
+        head: HEAD.to_owned(),
+        commit: "c".repeat(40),
+    }));
+    assert_eq!(end(&records), Ended::Merged(None));
+}

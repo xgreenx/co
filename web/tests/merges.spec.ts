@@ -32,6 +32,16 @@ test('it says how merging by itself stands and what is on hold', async ({ compan
   await page.screenshot({ path: info.outputPath('merges.png'), fullPage: true })
 })
 
+// Break: keep a gap only below a text or a list, and two headings stick together.
+test('the list of merges stands apart, and counts what it leaves out', async ({ company, page }) => {
+  says(company, { holds: [], merged_more: 3 })
+  await company.open('/#merges')
+  await expect(view(page)).toContainText('3 more merged; ask in the chat.')
+  const above = await view(page).getByRole('heading', { name: 'Nothing is on hold' }).boundingBox()
+  const below = await view(page).getByRole('heading', { name: 'Merges by itself, last 7 days' }).boundingBox()
+  expect(below!.y - above!.y - above!.height).toBeGreaterThan(20)
+})
+
 // Break: head an empty list.
 test('where nothing merged by itself it says nothing of it', async ({ company, page }) => {
   says(company, { merged: [] })

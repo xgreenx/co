@@ -113,7 +113,7 @@ export function merges(place, press, expect) {
   function drawn() {
     if (now === undefined) return [el('p', 'none quiet', 'Reading the merges…')]
     if (now === null) return [el('p', 'none quiet', 'The merges have no answer now.')]
-    const { holds, hidden, merged, merged_days, merged_hidden: unseen } = now
+    const { holds, hidden, merged, merged_days, merged_more: more, merged_hidden: unseen } = now
     const all = holds.length + hidden
     return [
       ...head(now),
@@ -124,6 +124,7 @@ export function merges(place, press, expect) {
       ...(hidden ? [el('p', 'quiet', `${hidden} of them kept off this page; ask in the chat.`)] : []),
       ...(merged.length || unseen ? [el('h2', '', `Merges by itself, last ${merged_days} days`)] : []),
       ...(merged.length ? [el('ul', '', ...merged.map(outcome))] : []),
+      ...(more ? [el('p', 'quiet', `${more} more merged; ask in the chat.`)] : []),
       ...(unseen ? [el('p', 'quiet', `${unseen} more kept off this page; ask in the chat.`)] : []),
     ]
   }

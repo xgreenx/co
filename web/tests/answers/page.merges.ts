@@ -71,5 +71,6 @@ export const merges: Merges = {
     }
   ],
   "merged_days": 7,
+  "merged_more": 0,
   "merged_hidden": 0
 }

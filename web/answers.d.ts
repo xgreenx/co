@@ -399,9 +399,11 @@ export interface Merges {
   holds: HeldRequest[]
   /** How many more there are, whose requests stay off the page. */
   hidden: number
-  /** What `co` merged by itself in the last `merged_days`, the newest first. */
+  /** What `co` merged by itself in the last `merged_days`, the newest first: the last ones, and each that did not merge. */
   merged: MergedRequest[]
   merged_days: number
+  /** How many older ones merged that `merged` leaves out. */
+  merged_more: number
   /** How many more there are, whose requests stay off the page. */
   merged_hidden: number
 }

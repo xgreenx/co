@@ -191,7 +191,7 @@ fn it_turns_off_where_the_staff_has_no_manager() {
     );
 }
 
-/// Breaks: take the commit of a merge at another head; leave out one that did not end; or read the whole log each time.
+/// Breaks: take the commit of a merge at another head, or say that nobody can tell once it is there; leave out one that did not end; or read the whole log each time.
 #[test]
 fn the_list_tells_how_each_merge_of_the_last_days_ended() {
     let desk = Desk::new();
@@ -212,6 +212,10 @@ fn the_list_tells_how_each_merge_of_the_last_days_ended() {
     let why = "GitHub refused it".to_owned();
     desk.ends(3, Seen::NotDone { why });
     desk.starts(4);
+    desk.starts(5);
+    let why = "GitHub did not answer".to_owned();
+    desk.ends(5, Seen::Unknown { why, until: None });
+    desk.sees_merged(5, HEAD);
 
     let line = |number: u64, end: &str| {
         let pr = pull(number);
@@ -221,9 +225,10 @@ fn the_list_tells_how_each_merge_of_the_last_days_ended() {
         line(2, &format!("merged as {COMMIT} by a-merger")),
         line(3, "not merged (GitHub refused it)"),
         line(4, "started, its end is not known yet"),
+        line(5, &format!("merged as {COMMIT}")),
     ];
     assert_eq!(desk.list(None), lately);
     assert_eq!(desk.list(Some(day(&desk))), lately);
     let all = desk.list(Some(first));
-    assert_eq!((all.len(), &all[0]), (4, &line(1, "merged by a-merger")));
+    assert_eq!((all.len(), &all[0]), (5, &line(1, "merged by a-merger")));
 }

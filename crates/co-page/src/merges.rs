@@ -42,10 +42,13 @@ pub struct Merges {
     pub holds: Vec<HeldRequest>,
     /// How many more there are, whose requests the page never shows.
     pub hidden: usize,
-    /// What the daemon merged by itself in the last `merged_days`, the newest first.
+    /// What the daemon merged by itself in the last `merged_days`, the newest first: the last ones, and each whose merge
+    /// did not end so.
     pub merged: Vec<MergedRequest>,
     /// How many days back that goes.
     pub merged_days: i64,
+    /// How many older ones merged that `merged` leaves out.
+    pub merged_more: usize,
     /// How many more there are, whose requests the page never shows.
     pub merged_hidden: usize,
 }
@@ -115,6 +118,11 @@ pub enum Ended {
     Started,
 }
 
+impl MergedRequest {
+    /// How many that merged are listed: one that did not would get lost among more.
+    const LISTED: usize = 20;
+}
+
 /// Which repositories merge complete requests by themselves.
 pub trait MergesAlone: Send + Sync {
     /// They, as the settings that decide a merge name them now.
@@ -159,7 +167,14 @@ impl Serves for RequestMerges {
         let all = open.len();
         let holds: Vec<HeldRequest> = open.into_iter().filter_map(|hold| reader.held(hold)).collect();
         let tried = started.len();
-        let merged: Vec<MergedRequest> = started.into_iter().filter_map(|merge| reader.merged(merge)).collect();
+        let mut merged: Vec<MergedRequest> = started.into_iter().filter_map(|merge| reader.merged(merge)).collect();
+        let merged_hidden = tried - merged.len();
+        let mut done = 0;
+        merged.retain(|merge| {
+            let is_done = matches!(merge.end, Ended::Merged(_));
+            done += usize::from(is_done);
+            !is_done || done <= MergedRequest::LISTED
+        });
         let repos = self.alone.repos().inspect_err(|error| {
             tracing::warn!(%error, "page.merges: which repositories merge by themselves does not read");
         });
@@ -169,7 +184,8 @@ impl Serves for RequestMerges {
             repos: repos.ok().map(|repos| repos.into_iter().filter_map(named).collect()),
             hidden: all - holds.len(),
             holds,
-            merged_hidden: tried - merged.len(),
+            merged_hidden,
+            merged_more: done.saturating_sub(MergedRequest::LISTED),
             merged,
             merged_days: SelfMergesRoute::DAYS,
         })
@@ -197,20 +213,21 @@ impl Reader {
     }
 
     /// `merge` as the page shows it; none where it never shows the request.
-    fn merged(&self, StartedMerge { start, ended, commit }: StartedMerge) -> Option<MergedRequest> {
+    fn merged(&self, merge: StartedMerge) -> Option<MergedRequest> {
+        let StartedMerge { start, ended, commit } = &merge;
         let pr = start.pr().filter(|pr| self.may_link(pr))?.clone();
         let repos = slice::from_ref(&pr.repo);
         let at = ended.as_ref().map_or(start.at, |ended| ended.at);
-        let end = match ended.map(|ended| ended.seen) {
-            Some(Seen::Done { by, .. }) => Ended::Merged(by.and_then(|by| self.line(&by, repos))),
-            Some(Seen::NotDone { why }) => Ended::NotMerged(self.line(&why, repos)),
-            Some(Seen::Unknown { why, .. }) => Ended::Untold(self.line(&why, repos)),
-            Some(Seen::Runs { .. }) | None => Ended::Started,
+        let end = match ended.as_ref().map(|ended| &ended.seen) {
+            _ if merge.is_merged() => Ended::Merged(merge.by().and_then(|by| self.line(by, repos))),
+            Some(Seen::NotDone { why }) => Ended::NotMerged(self.line(why, repos)),
+            Some(Seen::Unknown { why, .. }) => Ended::Untold(self.line(why, repos)),
+            Some(Seen::Done { .. } | Seen::Runs { .. }) | None => Ended::Started,
         };
         Some(MergedRequest {
             at,
             end,
-            commit: commit.and_then(|commit| commit.parse().ok()),
+            commit: commit.as_ref().and_then(|commit| commit.parse().ok()),
             approved: start.approved.iter().filter_map(|by| self.line(by, repos)).collect(),
             pr: pr.into(),
         })
