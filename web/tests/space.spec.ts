@@ -812,6 +812,18 @@ test('the bar with the look in it stays one row, with wider letters too', async 
   }
 })
 
+// Break: keep the bar in one row in space.css while all work stands still, too.
+test('while all work stands still, the button that ends it is inside a narrow window', async ({ company, page }) => {
+  company.answers['page.switches'] = { stopped: '2026-05-04T09:50:00Z', quiet: null }
+  await page.setViewportSize({ width: 768, height: 600 })
+  await company.open()
+  await enter(page)
+  const go = page.locator('#say').getByRole('button', { name: 'Let all work go on' })
+  await expect(go).toBeVisible()
+  const { x, width } = (await go.boundingBox())!
+  expect(x + width).toBeLessThanOrEqual(768)
+})
+
 // Break: leave out the listener for a click on `opener` in chooser.js: the menu stays over the space.
 test('in a narrow window the look leaves two thirds of the space to see', async ({ company, page }, info) => {
   await page.setViewportSize({ width: 390, height: 700 })
