@@ -411,7 +411,8 @@ test('the pieces say that more comes, and none moves when it is there', async ({
   await expect(note).toBeVisible()
   const lines = card.locator('.rows .pieces li')
   const places = () => lines.evaluateAll((all) => all.map((one) => Math.round(one.getBoundingClientRect().top)))
-  await expect.poll(async () => { const one = await places(); await page.waitForTimeout(100); return `${one}` === `${await places()}` }).toBe(true)
+  // While the page grows into its place, all in it is measured smaller.
+  await card.locator('.page').evaluate((one) => Promise.all(one.getAnimations().map((each) => each.finished)))
   const before = await places()
   come()
   await expect(lines.first().locator('details')).toBeVisible()

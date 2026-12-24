@@ -9,7 +9,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 use co_core::{DecisionId, Plan, ProjectName, Projects, Refusal, Repo, Row, TaskId};
-use co_store::task::{LoadError, Task, TaskFile, Tasks};
+use co_store::task::{LoadError, TaskFile, Tasks};
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -347,16 +347,6 @@ impl<'t, T: Tasks + ?Sized> Moment<'t, T> {
             today,
             read: RefCell::default(),
         }
-    }
-
-    /// The moment with `task` and `plan` as a write under way leaves them, in place of what the tasks hold.
-    pub fn with(self, task: &Task, plan: &Plan) -> Moment<'t, T> {
-        let state = State {
-            open: task.open(),
-            rows: plan.rows().into(),
-        };
-        self.read.borrow_mut().insert(task.id.clone(), Some(Rc::new(state)));
-        self
     }
 
     /// The moment with `task` open and its plan's `rows` as its caller keeps them, read from no file.

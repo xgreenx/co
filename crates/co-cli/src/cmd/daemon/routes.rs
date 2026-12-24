@@ -12,8 +12,7 @@ use co_messages::answer::{Identify, Served};
 use co_messages::awaited;
 use co_messages::door::{Company as SignInCompany, DoorNews, Passkeys, Providers, SignInDesk, SignIns, Turns};
 use co_messages::envelope::{
-    EndedRoute, HeldRoute, InboxRoute, PostRoute, PromptRoute, ReadRoute, SendRoute, ShowRoute, StandsRoute,
-    UnreadRoute, WaitRoute, WhoamiRoute,
+    EndedRoute, HeldRoute, InboxRoute, PostRoute, PromptRoute, ReadRoute, SendRoute, ShowRoute, StandsRoute, WaitRoute,
 };
 use co_messages::members::{KeptBlockers, KeptStaff, Walk};
 use co_messages::messages::room::Room;
@@ -35,7 +34,6 @@ use co_messages::msg::stands::Standing;
 use co_messages::msg::taken::TakenRoute;
 use co_messages::msg::traffic::Carried;
 use co_messages::msg::wait::Wait;
-use co_messages::msg::whoami::Whoami;
 use co_messages::question;
 use co_messages::queue::{GateRoute, HoldRoute, HoldsRoute, MergeLinesRoute, OpenRoute, ResolveRoute, UnholdRoute};
 use co_messages::send::Sending;
@@ -438,7 +436,6 @@ impl<'d> Routes<'d> {
         let mut handlers: Handlers = vec![
             Arc::new(Managers::of(&sending, home, &state)),
             Arc::new(ringing),
-            Arc::new(Served::<WhoamiRoute, _>::of(Whoami, identify.clone())),
             Arc::new(Served::<WaitRoute, _>::of(wait, identify.clone())),
             Arc::new(Served::<PromptRoute, _>::of(prompting.clone(), identify.clone())),
             Arc::new(Served::<PostRoute, _>::of(prompting, identify.clone())),
@@ -462,12 +459,10 @@ impl<'d> Routes<'d> {
             )),
             Arc::new(Served::<awaited::FollowRoute, _>::of(following, identify.clone())),
             Arc::new(carried),
-            Arc::new(Served::<word::AskRoute, _>::of(self.words.clone(), identify.clone())),
             Arc::new(Served::<word::ShowRoute, _>::of(self.words.clone(), identify.clone())),
             Arc::new(Served::<InboxRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<ShowRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<ReadRoute, _>::of(reading.clone(), identify.clone())),
-            Arc::new(Served::<UnreadRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<EndedRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<MergeLinesRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<OpenRoute, _>::of(reading.clone(), identify.clone())),

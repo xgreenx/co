@@ -304,15 +304,6 @@ pub struct Arrived {
     pub unread: u32,
 }
 
-/// One member's unread count.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Unread {
-    /// The member.
-    pub name: MemberName,
-    /// Its unread messages.
-    pub count: u32,
-}
-
 /// One member's messages a ring is due for, by id alone.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Due {
@@ -364,16 +355,6 @@ pub struct InboxAsk {
     pub all: bool,
     /// Only messages numbered above this one, so a caller that saw up to it reads only what came after.
     pub after: Option<MessageId>,
-}
-
-/// `msg.whoami`: the member the daemon takes the caller for, and the session it asks in.
-pub struct WhoamiRoute;
-
-impl Route for WhoamiRoute {
-    const NAME: &'static str = "msg.whoami";
-    type Ask = ();
-    type Answer = Asking;
-    const WRITES: bool = false;
 }
 
 /// The member a request comes from, and the session it asks in.
@@ -504,16 +485,6 @@ pub struct Posted {
     /// The decisions log and how much of it the answer read; none while there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decisions: Option<LogEnd>,
-}
-
-/// `msg.unread`: the named members' unread counts.
-pub struct UnreadRoute;
-
-impl Route for UnreadRoute {
-    const NAME: &'static str = "msg.unread";
-    type Ask = Vec<MemberName>;
-    type Answer = Vec<Unread>;
-    const WRITES: bool = false;
 }
 
 /// How many records the daemon's mailroom has appended: it rises on every append, a read mark and a delivery too, so

@@ -461,15 +461,6 @@ fn a_task_member_never_on_the_staff_stays_one_beside_a_namesake() {
     assert_eq!(directory.resolve("developer").expect("a role"), [DEV, "local_new"]);
 }
 
-/// A member reassigned keeps its place and takes its new role.
-#[test]
-fn a_tasks_managers_are_its_members_holding_the_role_in_the_order_assigned() {
-    let second = (MGR, Hand::of("", "local_m2", "manager").assigned());
-    assert_eq!(task("T-0001", [second.clone()]).managers(), [MGR, "local_m2"]);
-    let first_now_developer = (MGR, Hand::of("", MGR, "developer").assigned());
-    assert_eq!(task("T-0001", [second, first_now_developer]).managers(), ["local_m2"]);
-}
-
 #[test]
 fn an_address_that_is_a_member_id_or_a_session_name_is_no_role() {
     let directory = Directory {
