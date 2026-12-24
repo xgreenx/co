@@ -90,7 +90,7 @@ pub use regex;
 pub use replace::Replace;
 pub use role::{
     ARCHITECT, CODE_OWNER, CompanyRoles, DEVELOPER, MANAGER, PANEL, PERFORMANCE_ENGINEER, RELEASE_OPERATOR, REVIEWER,
-    RoleNames, SECURITY_AUDITOR, TEAM_LEAD, WATCHER,
+    RoleKey, RoleNames, SECURITY_AUDITOR, TEAM_LEAD, WATCHER,
 };
 pub use row_id::{ChatTaskId, DecisionId, NoteId, QuestionId, ReminderId, RowId, RowIdError, WordId};
 pub use seen::{AsSeen, WrittenOut};

@@ -19,6 +19,7 @@ use crate::details::Details;
 use crate::named;
 use crate::orbit::Orbit;
 use crate::pr_state::PrState;
+use crate::role::RoleKey;
 use crate::row_id::{DecisionId, NoteId, WordId};
 use crate::sha::Sha;
 use crate::subject::{PullRequestRef, RunRef, Subject};
@@ -441,7 +442,7 @@ pub struct Message {
     /// The head it was written at.
     pub sha: Sha,
     /// The writer's role.
-    pub role: String,
+    pub role: RoleKey,
     /// The review groups the head needed.
     #[serde(default)]
     pub required: Vec<Group>,
@@ -458,7 +459,7 @@ pub struct Verdict {
     /// The head it judged; none for the route.
     pub sha: Option<Sha>,
     /// The reviewer's role.
-    pub role: String,
+    pub role: RoleKey,
     /// The decision.
     pub decision: Decision,
     /// The checks it claims.

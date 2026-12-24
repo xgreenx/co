@@ -6,7 +6,7 @@ use std::fmt;
 use std::path::Path;
 
 use co_core::{
-    At, CompanyRoles, CompanySession, DEVELOPER, Decision, MANAGER, PullRequestRef, PushRef, Refusal, Refuses,
+    At, CompanyRoles, CompanySession, DEVELOPER, Decision, MANAGER, PullRequestRef, PushRef, Refusal, Refuses, RoleKey,
     SECURITY_AUDITOR, Scope, Sha, Subject, System, TEAM_LEAD, Tags, TaskId, Verdict,
 };
 use co_store::Plan;
@@ -151,7 +151,7 @@ impl Word {
 /// The task, position and name a record on one of a task's PRs or pushes is written as.
 struct Writer {
     task: Task,
-    role: String,
+    role: RoleKey,
     name: String,
 }
 
@@ -163,7 +163,7 @@ pub struct Reviewer {
     /// The session's member id in it.
     pub member: String,
     /// Its own position, or the manager's subagent's.
-    pub role: String,
+    pub role: RoleKey,
 }
 
 /// A typed read of a PR since the head of its reviewer's own last typed verdict there.
@@ -174,7 +174,7 @@ pub struct Since<'a> {
     /// The reviewer.
     pub member: &'a str,
     /// Its position.
-    pub role: &'a str,
+    pub role: &'a RoleKey,
     /// The PR's head now.
     pub head: &'a Sha,
     /// The base branch's tip, as GitHub read it with the head.
@@ -185,10 +185,10 @@ pub struct Since<'a> {
 #[derive(Debug, Error)]
 pub enum Unmeasured {
     /// It has no typed verdict on the PR to read on from.
-    #[error("you have no typed {} verdict on {url}: read the whole change", called(.role))]
+    #[error("you have no typed {} verdict on {url}: read the whole change", called(.role.as_str()))]
     NoVerdict {
         /// Its position.
-        role: String,
+        role: RoleKey,
         /// The PR.
         url: String,
     },
@@ -227,7 +227,7 @@ impl Since<'_> {
         let last = mine.into_iter().rev().find(|v| v.read.is_some());
         let Some((last, since)) = last.and_then(|last| Some((last, last.sha.clone()?))) else {
             return Err(Unmeasured::NoVerdict {
-                role: self.role.to_owned(),
+                role: self.role.clone(),
                 url: self.pr.to_string(),
             });
         };
@@ -376,7 +376,7 @@ impl Company<'_> {
             Subject::Release(_) | Subject::Route => {
                 let task = write.load(task_id)?;
                 let role = self.member(&task, &[])?;
-                let role = self.position(role, asked.on_behalf, asked.name)?.to_owned();
+                let role = RoleKey::from(self.position(role, asked.on_behalf, asked.name)?);
                 Writer {
                     task,
                     role,
@@ -416,7 +416,8 @@ impl Company<'_> {
             Subject::Push(push) => {
                 push.refusal(&System::default())?;
                 if task.requester(subject).is_none()
-                    && (asked.decision != Some(Decision::Approve) || !self.authors(&*write, &task, push, &role)?)
+                    && (asked.decision != Some(Decision::Approve)
+                        || !self.authors(&*write, &task, push, role.as_str())?)
                 {
                     return Err(Refusal::new(format!(
                         "The first verdict on {subject} is its author's self-review, before any review: an approve by the \
@@ -428,10 +429,10 @@ impl Company<'_> {
                     .into());
                 }
             }
-            Subject::Route if task.route.as_ref().is_none_or(|route| !route.agree.contains(&role)) => {
+            Subject::Route if task.route.as_ref().is_none_or(|route| !role.is_in(&route.agree)) => {
                 return Err(Refusal::new(format!(
                     "the route of {task_id} asks no agreement from {}.",
-                    called(&role)
+                    called(role.as_str())
                 ))
                 .into());
             }
@@ -451,7 +452,7 @@ impl Company<'_> {
         };
         let member = task.member_id(&self.session.id).to_owned();
         let mut seated = match pr {
-            Some(on_pr) => self.seated(&task, on_pr.url, &role)?,
+            Some(on_pr) => self.seated(&task, on_pr.url, role.as_str())?,
             None => false,
         };
         // A seat's `changes` the team lead decided over: its plain approve agrees with that decision.
@@ -475,7 +476,7 @@ impl Company<'_> {
                 return Err(Refusal::new(format!(
                     "the {role} review is typed fields: write them to a file and record `co verdict {task_id} {subject} \
                      --sha {sha} --findings <file.json>` (`co pr diff {subject}` prints the change)",
-                    role = called(&role)
+                    role = called(role.as_str())
                 ))
                 .into());
             };
@@ -490,7 +491,7 @@ impl Company<'_> {
                 if role == SECURITY_AUDITOR {
                     return Err(Refusal::new(format!(
                         "{id} leaves a finding of the {} open: it is fixed, or carried on",
-                        called(&role)
+                        called(role.as_str())
                     ))
                     .into());
                 }
@@ -654,14 +655,14 @@ impl Company<'_> {
                     .into());
                 }
                 return Ok(Writer {
-                    role: CompanyRoles::position_of(&staff.role).to_owned(),
+                    role: RoleKey::from(CompanyRoles::position_of(&staff.role)),
                     name: staff.name.clone(),
                     task,
                 });
             }
         }
         let role = self.member_in(&task, &roster, &[])?;
-        let role = self.position(role, on_behalf, name)?.to_owned();
+        let role = RoleKey::from(self.position(role, on_behalf, name)?);
         Ok(Writer {
             task,
             role,

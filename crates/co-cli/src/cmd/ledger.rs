@@ -13,7 +13,7 @@ use clap::{Args, Subcommand};
 use co_core::company::{BOARD_ACCOUNTS, OWNER};
 use co_core::daemon::{self, Daemon, ask};
 use co_core::{
-    At, Build, ClosedTasks, Config, Home, IfThere as _, MANAGER, Refusal, ReminderId, Repo, Ruling, StoreJson,
+    At, Build, ClosedTasks, Config, Home, IfThere as _, MANAGER, Refusal, ReminderId, Repo, Ruling, StoreJson, TaskId,
 };
 use co_github::GitHub;
 use co_ledger::decisions::{Asker, Ledger, Moment, Recall, Unit};
@@ -305,13 +305,16 @@ impl Office<'_> {
     /// meetings, the company's own texts, then with `mail` the messages, the store's own and then each of `mail` it does
     /// not hold, and each task's review threads. A task whose texts stay with its members gives none to any other caller.
     fn units(&self, staffed: &Staffed, mail: Option<&[Received]>) -> Result<Vec<Unit>, Refusal> {
-        let shown = |id: &String| id.starts_with("T-") && staffed.shows(id, self.session);
-        let tasks: Vec<String> = self.store.folders()?.into_iter().filter(shown).collect();
+        let folders = self.store.folders()?.into_iter();
+        let tasks: Vec<TaskId> = folders
+            .filter_map(|folder| folder.parse().ok())
+            .filter(|id: &TaskId| staffed.shows(id.as_str(), self.session))
+            .collect();
         let mut titles = BTreeMap::new();
         for task in &tasks {
             titles.insert(
                 task.clone(),
-                Unit::title(task, &self.store.text(task, TaskFile::Status)?),
+                Unit::title(task.as_str(), &self.store.text(task.as_str(), TaskFile::Status)?),
             );
         }
         let mut units = match self.decisions_md.is_file() {
@@ -326,7 +329,12 @@ impl Office<'_> {
             .flat_map(|names| tasks.iter().map(move |task| (names, task)))
         {
             for &file in names {
-                units.extend(Unit::of_file(task, &titles[task], file, &self.store.text(task, file)?));
+                units.extend(Unit::of_file(
+                    task,
+                    &titles[task],
+                    file,
+                    &self.store.text(task.as_str(), file)?,
+                ));
             }
         }
         units.extend(Guide::all(self.build)?.iter().flat_map(Unit::of_guide));
@@ -344,7 +352,7 @@ impl Office<'_> {
                     .filter(|unit| !held.contains(&unit.file)),
             );
             for task in &tasks {
-                let folder = self.store.root().join(task).join("threads");
+                let folder = self.store.root().join(task.as_str()).join("threads");
                 let entries = fs::read_dir(&folder)
                     .if_there()
                     .map_err(|e| Refusal::new(format!("{}: {e}", folder.display())))?;

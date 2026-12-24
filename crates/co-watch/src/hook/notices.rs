@@ -885,7 +885,7 @@ impl<G: GitHub> Teller<G> {
         if self.told.contains(&key) {
             return Ok(());
         }
-        self.log.once(&linked.to, &told.text(&linked.task, url), told.wake())?;
+        self.log.once(&linked.to, &told.text(linked, url), told.wake())?;
         tracing::info!(%url, told = ?key.what, "co watch.github: told");
         self.told.put(key, ());
         Ok(())
@@ -1565,9 +1565,10 @@ impl Told {
         }
     }
 
-    /// The notice on `url` of `task`: a comment's names its author and links it, without the text it quotes; CI's
-    /// names the head and the failing checks.
-    fn text(&self, task: &str, url: &str) -> String {
+    /// The notice on `url` to the member `linked` names: a comment's names its author and links it, without the text it
+    /// quotes; CI's names the head and the failing checks.
+    fn text(&self, linked: &Linked, url: &str) -> String {
+        let task = &linked.task;
         match self {
             Told::OwnerMerged { by, at } => {
                 let at = at.map(|at| format!(" at {at}")).unwrap_or_default();

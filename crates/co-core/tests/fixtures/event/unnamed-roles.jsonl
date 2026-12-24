@@ -1,0 +1,2 @@
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"verdict","session":"local_s","subject":"https://github.com/acme/site/pull/7","sha":"abc0000000000000000000000000000000000000","role":"glass-blower","decision":"approve","checks":[],"note":"","required":[],"name":""}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"verdict","session":"local_s","subject":"https://github.com/acme/site/pull/7","sha":"abc0000000000000000000000000000000000000","role":"","decision":"approve","checks":[],"note":"","required":[],"name":""}
