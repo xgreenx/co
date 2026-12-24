@@ -15,6 +15,7 @@ test = false
 
 [dependencies]
 co-core.workspace = true
+co-shlex.workspace = true
 # co-store: the ask's tasks are the board's own listed tasks.
 co-store.workspace = true
 co-sys.workspace = true

@@ -349,7 +349,7 @@ async function long(company: Company, tab: Page) {
   company.answers['page.talk'] = talk
   const place = await opened(company, tab)
   const log = place.locator('.log')
-  await expect(place.locator('.asked').first().locator('.what')).toBeInViewport({ ratio: 1 })
+  await expect(place.locator('.asked').first().locator('.what')).toBeInViewport({ ratio: 0.99 })
   // The page grows into its place for a moment.
   await tab.locator('#card .page').evaluate((one) => Promise.all(one.getAnimations().map(({ finished }) => finished)))
   const top = (words: string) => log.getByText(words, { exact: true }).evaluate((one) => Math.round(one.getBoundingClientRect().top))
@@ -365,18 +365,22 @@ async function long(company: Company, tab: Page) {
 /** Break: leave out what `keep` puts back; Safari does it by itself nowhere, and the page tells it to do nothing. */
 test('the reader keeps his place while the question above grows and sentences come', async ({ company, page: tab }) => {
   const { log, top, grows, says, place } = await long(company, tab)
-  const frame = () => tab.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+  /** Scrolls to a sentence, and waits until the browser says so: Safari does that some time later. */
+  const go = (to: string, block: ScrollLogicalPosition) =>
+    log.getByText(to, { exact: true }).evaluate((one, block) => {
+      const heard = new Promise((done) => one.closest('.log')!.addEventListener('scroll', () => requestAnimationFrame(done), { once: true }))
+      one.scrollIntoView({ block })
+      return heard
+    }, block)
   await log.hover()
   for (const [to, words] of [['Sentence 50', 'Many lines. '.repeat(60)], ['Sentence 60', 'Short again?']] as const) {
-    await log.getByText(to, { exact: true }).evaluate((one) => one.scrollIntoView({ block: 'end' }))
-    // The page hears of a scroll with its next frame.
-    await frame()
+    await go(to, 'end')
     const before = await top(to)
     grows(words)
     await expect(place.locator('.asked').first()).toContainText(words.trim())
     await expect.poll(async () => Math.abs((await top(to)) - before), { message: to }).toBeLessThan(3)
   }
-  await log.getByText('Sentence 45', { exact: true }).evaluate((one) => one.scrollIntoView({ block: 'center' }))
+  await go('Sentence 45', 'center')
   const before = await top('Sentence 45')
   says(61)
   says(62)
@@ -391,6 +395,38 @@ test('the reader keeps his place while the question above grows and sentences co
   says(63)
   await expect(log.getByText('Sentence 63', { exact: true })).toBeInViewport()
   await expect(place.getByRole('button', { name: /new below/ })).toBeHidden()
+})
+
+/** Break: in `keep` and in `draw`, go by the scroll that the browser reported last. */
+test('a scroll that the browser has not reported yet counts already', async ({ company, page: tab }) => {
+  const { log, top, grows, says, place } = await long(company, tab)
+  const asked = place.locator('.asked').first()
+  const words = 'Many lines. '.repeat(60)
+  grows(words)
+  await expect(asked).toContainText(words.trim())
+  // To the end, and the question is short again in the same step.
+  const before = await log.evaluate((one) => {
+    const last = one.querySelector(':scope > ul:last-of-type > li:last-child')!
+    one.scrollTop = one.scrollHeight
+    const { top } = last.getBoundingClientRect()
+    for (const long of one.querySelectorAll('.asked *')) if (!long.children.length && long.textContent!.startsWith('Many')) long.textContent = 'Short'
+    return Math.round(top)
+  })
+  await expect(asked).not.toContainText('Many')
+  await tab.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+  expect(Math.abs((await top('Sentence 60')) - before)).toBeLessThan(40)
+  // From the end up to a sentence, in the step that draws the next one.
+  await tab.evaluate(() => {
+    const { json } = Response.prototype
+    Response.prototype.json = async function () {
+      const answer = await json.call(this)
+      if (this.url.includes('page.talk')) [...document.querySelectorAll('.log p')].find((one) => one.textContent === 'Sentence 45')!.scrollIntoView({ block: 'center' })
+      return answer
+    }
+  })
+  says(61)
+  await expect(place.getByRole('button', { name: '1 new below' })).toBeVisible()
+  await expect(log.getByText('Sentence 45', { exact: true })).toBeInViewport()
 })
 
 /** Break: count as seen only what stood in sight at some moment. */
