@@ -3,9 +3,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::fs;
-use std::io;
-use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 use std::time::Instant;
@@ -24,6 +21,7 @@ use crate::awaited::{BlockerRef, OwnersBlocker};
 use crate::msg::awaited::Blockers;
 use crate::msg::traffic::Works;
 use crate::queue::Owing;
+use crate::stamp::Stamp;
 
 /// Who a message can reach at one instant: the members the tasks and the roster name.
 #[derive(Clone, Debug, Default)]
@@ -77,34 +75,9 @@ struct Kept {
     index: Index,
     /// Where the last refresh stood in the store's journal; none before the first.
     place: Option<JournalPlace>,
-    roster: Option<(Option<Seen>, Arc<Roster>)>,
+    roster: Option<(Option<Stamp>, Arc<Roster>)>,
     /// The members the index and the roster name; none once either changed.
     directory: Option<Arc<Directory>>,
-}
-
-/// A file as one look at it found it: a write appends to it, or puts another file in its place.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Seen {
-    device: u64,
-    inode: u64,
-    length: u64,
-    modified: (i64, i64),
-}
-
-impl Seen {
-    /// The file at `path`; none where there is none.
-    fn of(path: &Path) -> io::Result<Option<Seen>> {
-        match fs::metadata(path) {
-            Ok(file) => Ok(Some(Seen {
-                device: file.dev(),
-                inode: file.ino(),
-                length: file.len(),
-                modified: (file.mtime(), file.mtime_nsec()),
-            })),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e),
-        }
-    }
 }
 
 impl KeptStaff {
@@ -239,7 +212,7 @@ impl Kept {
     /// The roster of `store`, read again when its file changed since the last look.
     fn roster(&mut self, store: &Store) -> Result<Arc<Roster>, Refusal> {
         let file = store.root().join(ROSTER).join(CURRENT);
-        let now = Seen::of(&file).map_err(|e| Reach::unread(format!("{}: {e}", file.display())))?;
+        let now = Stamp::of(&file).map_err(|e| Reach::unread(format!("{}: {e}", file.display())))?;
         match self.roster.as_ref() {
             Some((at, read)) if *at == now => Ok(Arc::clone(read)),
             _ => {

@@ -24,6 +24,7 @@ pub mod question;
 pub mod queue;
 pub mod send;
 pub mod server;
+mod stamp;
 pub mod traffic;
 pub mod underway;
 pub mod word;

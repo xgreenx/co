@@ -2,12 +2,9 @@
 //! notice of the watcher's, and a line of the message log keeps how far it was told.
 
 use std::collections::{BTreeSet, HashMap};
-use std::io::{self, ErrorKind};
-use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
+use std::fmt;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::SystemTime;
-use std::{fmt, fs};
 
 use co_core::company::OWNER;
 use co_core::daemon::Route;
@@ -25,6 +22,7 @@ use crate::messages::WatcherNotice;
 use crate::messages::record::{Record, Wake};
 use crate::messages::room::Room;
 use crate::messages::shown::DecisionsShown;
+use crate::stamp::Stamp;
 
 /// `msg.decisions`: the text of the decisions that hold for the caller's open rows, which counts as shown; none when
 /// there is none, or for the new ones, which come as a message.
@@ -99,28 +97,6 @@ struct KeptPlan {
     rows: Arc<[Row]>,
 }
 
-/// A file's identity, length and last write: another one means that its text may differ.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Stamp {
-    device: u64,
-    inode: u64,
-    length: u64,
-    written: SystemTime,
-}
-
-impl Stamp {
-    /// How the file at `path` stands.
-    fn of(path: &Path) -> io::Result<Stamp> {
-        let meta = fs::metadata(path)?;
-        Ok(Stamp {
-            device: meta.dev(),
-            inode: meta.ino(),
-            length: meta.len(),
-            written: meta.modified()?,
-        })
-    }
-}
-
 /// The plan rows of each open task a member is on.
 type Plans = Vec<(TaskId, Arc<[Row]>)>;
 
@@ -158,8 +134,8 @@ impl StoreDecisions {
     fn ledger(&self) -> Result<(Arc<Ledger>, Option<LogEnd>), Refusal> {
         let file = self.store.root().join(LOG.folder).join(CURRENT);
         let stamp = match Stamp::of(&file) {
-            Ok(stamp) => stamp,
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok((Arc::default(), None)),
+            Ok(Some(stamp)) => stamp,
+            Ok(None) => return Ok((Arc::default(), None)),
             Err(error) => return Err(Refusal::new(format!("the decisions log does not read: {error}"))),
         };
         let end = Some(LogEnd {
@@ -183,11 +159,7 @@ impl StoreDecisions {
         let Some(file) = self.store.journal()? else {
             return Ok(None);
         };
-        match Stamp::of(&file) {
-            Ok(stamp) => Ok(Some(stamp)),
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(Refusal::new(format!("the store's journal does not read: {error}"))),
-        }
+        Stamp::of(&file).map_err(|error| Refusal::new(format!("the store's journal does not read: {error}")))
     }
 
     /// The plan rows of each open task `member` is on, and the open ones it owns. A plan that does not read has none.
@@ -216,7 +188,9 @@ impl StoreDecisions {
     /// before it is read, so one written meanwhile is read again.
     fn plan(&self, plans: &mut HashMap<TaskId, KeptPlan>, task: &TaskId) -> Result<Arc<[Row]>, Refusal> {
         let file = self.store.root().join(task.as_str()).join(TaskFile::Plan.name());
-        let stamp = Stamp::of(&file).map_err(|error| Refusal::new(error.to_string()))?;
+        let stamp = Stamp::of(&file)
+            .map_err(|error| Refusal::new(error.to_string()))?
+            .ok_or_else(|| Refusal::new(format!("{} is missing", file.display())))?;
         if let Some(kept) = plans.get(task).filter(|kept| kept.stamp == stamp) {
             return Ok(Arc::clone(&kept.rows));
         }
