@@ -4,10 +4,10 @@
 use std::collections::BTreeMap;
 use std::process;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Instant;
 
-use co_core::{At, PullRequestRef, RunRef};
+use co_core::{At, PullRequestRef, RunRef, Sha};
 
 use super::mailroom::{Mailroom, MailroomError, Tail};
 use super::record::{Ending, Merge, MessageId, Record, RunNow};
@@ -27,6 +27,17 @@ pub struct Room {
     moves: Moves,
     /// Whether the changes outside the mailroom are heard no more, so the counts in `moves` stand still.
     deaf: AtomicBool,
+    /// The pull requests that conflict with their base.
+    mending: Mutex<BTreeMap<PullRequestRef, Mending>>,
+}
+
+/// Who mends a pull request's conflict with its base.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mending {
+    /// The head that conflicts. At another one nobody has tried it yet.
+    pub head: Sha,
+    /// The member's name.
+    pub by: String,
 }
 
 /// A part of the company's state that changes outside the mailroom.
@@ -40,6 +51,8 @@ pub enum Part {
     Prs,
     /// Where the buttons of the owner's list stand.
     Buttons,
+    /// Which pull requests conflict with their base, and who mends them.
+    Conflicts,
     /// The owner's answers to the items of the list.
     Answers,
     /// What the owner's page never shows.
@@ -59,6 +72,7 @@ struct Moves {
     staff: AtomicU64,
     prs: AtomicU64,
     buttons: AtomicU64,
+    conflicts: AtomicU64,
     answers: AtomicU64,
     unnamed: AtomicU64,
     quiet: AtomicU64,
@@ -73,6 +87,7 @@ impl Moves {
             Part::Staff => &self.staff,
             Part::Prs => &self.prs,
             Part::Buttons => &self.buttons,
+            Part::Conflicts => &self.conflicts,
             Part::Answers => &self.answers,
             Part::Unnamed => &self.unnamed,
             Part::Quiet => &self.quiet,
@@ -102,6 +117,7 @@ impl Room {
             served: AtomicU64::new(0),
             moves: Moves::default(),
             deaf: AtomicBool::new(false),
+            mending: Mutex::default(),
         }
     }
 
@@ -136,6 +152,27 @@ impl Room {
     /// How many changes of `part` [`Room::moved`] counted.
     pub fn moves(&self, part: Part) -> u64 {
         self.moves.of(part).load(Ordering::SeqCst)
+    }
+
+    /// Takes `found` for every pull request that conflicts with its base now. Another answer than the last is
+    /// a change.
+    pub fn conflicts(&self, found: BTreeMap<PullRequestRef, Mending>) {
+        let mut mending = self.mending.lock().unwrap_or_else(PoisonError::into_inner);
+        let news = *mending != found;
+        *mending = found;
+        drop(mending);
+        if news {
+            self.moved(Part::Conflicts);
+        }
+    }
+
+    /// Who mends the conflict that `pr` has at `head`; none where none is known.
+    pub fn mended_by(&self, pr: &PullRequestRef, head: &Sha) -> Option<String> {
+        let mending = self.mending.lock().unwrap_or_else(PoisonError::into_inner);
+        mending
+            .get(pr)
+            .filter(|mending| mending.head == *head)
+            .map(|mending| mending.by.clone())
     }
 
     /// Records that no change outside the mailroom is counted from now on, and wakes every waiter to look again.

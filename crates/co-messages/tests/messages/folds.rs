@@ -360,7 +360,10 @@ impl Queues {
                 | Record::RunEnded(_)
                 | Record::Taken(_)
                 | Record::PrHeld(_)
-                | Record::PrUnheld(_) => {}
+                | Record::PrUnheld(_)
+                | Record::QuestionAsked(_)
+                | Record::QuestionPassed(_)
+                | Record::QuestionEnded(_) => {}
             }
         }
         queues

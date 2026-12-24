@@ -1,6 +1,7 @@
 //! `take`, `unassign`, `handover`, `plan`, `route`, `step`, `verdict`, `pr`, `block` and `resolve`: task
 //! actions on a task's members, plan rows, route, steps, verdicts, PRs and blockers.
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::convert::Infallible;
 use std::fmt;
@@ -12,20 +13,21 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 use clap::{Args, Subcommand};
-use co_core::company::OWNER;
+use co_core::company::{OWNER, OWNER_WORD};
 use co_core::daemon::ask;
 use co_core::details::Draft;
 use co_core::{
-    At, Body, CompanySession, Config, Decision, DecisionId, MANAGER, PullRequestRef, Refusal, Routing, Row,
+    At, Body, CompanySession, Config, Decision, DecisionId, MANAGER, PullRequestRef, QuestionId, Refusal, Routing, Row,
     SessionRecords, Sha, Subject, System, TEAM_LEAD, TaskId, Verdict,
 };
 use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known, Merger};
 use co_ledger::decisions::Ledger;
 use co_ledger::needs::Question;
-use co_messages::envelope::{Kind, MessageId, Outgoing, SendRoute, Sender, SentTo, ShowRoute, StandsRoute};
+use co_messages::envelope::{Kind, MessageId, Outgoing, Received, SendRoute, Sender, SentTo, ShowRoute, StandsRoute};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::MergeLine;
 use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute};
+use co_messages::question;
 use co_messages::queue::{
     HeldPr, HoldPr, HoldRoute, HoldsRoute, Item, MergeLinesRoute, QueueCheck, Resolve, ResolveRoute, ReviewAsk, Stop,
     UnholdRoute,
@@ -40,11 +42,13 @@ use co_review::link::{Link, LinkedFrom, Linking};
 use co_review::live::Live;
 use co_review::merge::{Attempt, MergeRequest, Merged};
 use co_review::plan::{Freed, HandFile, Planned, Rewrite};
+use co_review::questions::Questions;
 use co_review::verdict::{Judgment, Word};
 use co_staff::card::RECENT_ASK;
 use co_store::roster::{Directory, Member, Roster};
 use co_store::store::Store;
 use co_store::task::{Carries, CarryError, Entry, Step, Task, Tasks};
+use co_watch::conflicts::given::{GivenRoute, Landed};
 use co_watch::event::{GitHubEvent, GitHubRoute};
 use co_watch::ring::Processes;
 use jiff::tz::TimeZone;
@@ -403,6 +407,10 @@ impl Command for BlockArgs {
         let hinted = Hinted(blocker.body.details.as_ref());
         ctx.out
             .print(format_args!("{} to {}\n{hinted}", blocker.body.id, blocker.body.to))?;
+        if blocker.body.to != OWNER_WORD {
+            ctx.out
+                .print("A question of a task goes with `co ask`: its answer comes back to you by itself.\n")?;
+        }
         Ok(ExitCode::SUCCESS)
     }
 }
@@ -633,7 +641,7 @@ impl VerdictArgs {
             let named = id
                 .parse::<MessageId>()
                 .map_err(|e| Refusal::new(format!("--findings: decided: {e}")))?;
-            let message = ask::<ShowRoute>(place.daemon()?, &named, ANSWER)?.message;
+            let Received { at, message, .. } = ask::<ShowRoute>(place.daemon()?, &named, ANSWER)?;
             let Sender::Member(from) = message.envelope.sender else {
                 return Err(Refusal::new(format!(
                     "{id} is from no member: name the team lead's message"
@@ -642,6 +650,8 @@ impl VerdictArgs {
             words.push(Word {
                 id: id.to_owned(),
                 from,
+                at,
+                text: message.text,
             });
         }
         let subject = self.subject.to_string();
@@ -674,6 +684,12 @@ impl VerdictArgs {
             .last()
             .ok_or_else(|| Refusal::new(format!("{} holds no verdict", task.id)))?;
         out.print(Recorded(&recorded.body))?;
+        let times = task.verdict_times(&subject, task.member_id(&recorded.session), &recorded.body.role);
+        if let [.., found, _] = times.as_slice() {
+            for word in &words {
+                out.print(format_args!("left open by {}\n", word.said(&task, &subject, *found)))?;
+            }
+        }
         if !task.prs.contains_key(&subject) {
             return Ok(());
         }
@@ -880,17 +896,36 @@ impl MergeArgs {
             false => ask::<MergeLinesRoute>(post.place.daemon()?, &self.re, ANSWER)?,
         };
         let (requests, mut refused) = self.requests(&lines);
-        for Attempt { request, state, merged } in co.merge(github, &requests, AskAgain::default()) {
+        let Post { place, out } = post;
+        let out = RefCell::new(out);
+        // What it says stops no merge, nor does a line that can't be written.
+        let before = |request: &MergeRequest, how| {
+            let landed = Landed {
+                pr: request.pr.clone(),
+                head: request.sha.clone(),
+                how,
+            };
+            let given = place
+                .daemon()
+                .and_then(|daemon| Ok(ask::<GivenRoute>(daemon, &landed, ANSWER)?));
+            let said = given.map_or_else(
+                |why| format!("which open requests this merge gives a conflict is not known: {why}\n"),
+                |given| given.to_string(),
+            );
+            let _ = out.borrow_mut().print(said);
+        };
+        for Attempt { request, state, merged } in co.merge(github, &requests, AskAgain::default(), before) {
+            let mut out = out.borrow_mut();
             if let Some(state) = state {
-                post.out.print(state)?;
+                out.print(state)?;
             }
             let MergeRequest { pr, sha, .. } = request;
             match merged {
                 Ok(Merged { method, unnamed }) => {
                     for line in unnamed {
-                        post.out.print(format_args!("{line}\n"))?;
+                        out.print(format_args!("{line}\n"))?;
                     }
-                    post.out.print(format_args!("merged {pr} at {sha} by {method}\n"))?;
+                    out.print(format_args!("merged {pr} at {sha} by {method}\n"))?;
                 }
                 Err(why) => {
                     refused.push(why);
@@ -898,8 +933,8 @@ impl MergeArgs {
                 }
             }
             let news = GitHubEvent::merged(pr, sha);
-            if let Err(e) = ask::<GitHubRoute>(post.place.daemon()?, &news, ANSWER) {
-                post.out.print(format_args!(
+            if let Err(e) = ask::<GitHubRoute>(place.daemon()?, &news, ANSWER) {
+                out.print(format_args!(
                     "its merge line is answered once GitHub reports the merge: {e}\n"
                 ))?;
             }
@@ -1093,13 +1128,20 @@ impl fmt::Display for Tagged<'_> {
     }
 }
 
-/// The holds as the daemon tells them.
-struct DaemonHolds<'c, 'a>(&'c crate::Company<'a>);
+/// The holds and the open questions as the daemon tells them.
+struct Told<'c, 'a>(&'c crate::Company<'a>);
 
-impl Holds for DaemonHolds<'_, '_> {
+impl Holds for Told<'_, '_> {
     fn on(&self, pr: &PullRequestRef) -> Result<Vec<HeldPr>, Refusal> {
         let asked = ask::<HoldsRoute>(self.0.daemon()?, &vec![pr.clone()], ANSWER);
         asked.map_err(|e| Refusal::new(format!("cannot tell whether {pr} is held: {e}")))
+    }
+}
+
+impl Questions for Told<'_, '_> {
+    fn open(&self, task: &TaskId) -> Result<Vec<QuestionId>, Refusal> {
+        let asked = ask::<question::OpenRoute>(self.0.daemon()?, task, ANSWER);
+        asked.map_err(|e| Refusal::new(format!("cannot tell whether {task} has an open question: {e}")))
     }
 }
 
@@ -1114,7 +1156,8 @@ impl crate::Company<'_> {
             store,
             session: self.session()?.clone(),
             carry: Box::new(None::<Carry<'_>>),
-            holds: Box::new(DaemonHolds(self)),
+            holds: Box::new(Told(self)),
+            questions: Box::new(Told(self)),
         })
     }
 

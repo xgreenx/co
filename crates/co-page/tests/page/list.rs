@@ -1,7 +1,7 @@
 //! `page.waits`: what it says of buttons that were pressed at once.
 
 use co_messages::button::list::{ListItem, ListStand, PressedList};
-use co_messages::button::{Mark, Stand};
+use co_messages::button::{Grade, Mark, Stand};
 use co_messages::door::Browser;
 use co_messages::messages::lists::{KeptList, ListLine};
 use co_messages::messages::record::{Awaited, Record};
@@ -45,6 +45,7 @@ fn stopped(why: &str) -> Vec<Record> {
             name: "the laptop".parse().expect("a name"),
             since: at(0),
         },
+        grade: Grade::Full,
         went_on: None,
         by: vec!["local_manager".to_owned()],
         acts: vec![act; 3],

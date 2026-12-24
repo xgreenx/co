@@ -15,7 +15,7 @@ import { answer, listed, missing, whole } from './waiting.js'
  */
 export function waits(view, acts, above, says) {
   const place = el('div', '')
-  /** @type {Map<string, { item: HTMLDetailsElement, what: HTMLElement, task: HTMLElement, body: HTMLElement }>} */
+  /** @type {Map<string, { item: HTMLDetailsElement, what: HTMLElement, task: HTMLElement, body: HTMLElement, n: number | undefined }>} */
   const drawn = new Map()
   const note = el('p', 'none quiet')
   place.append(note)
@@ -36,7 +36,10 @@ export function waits(view, acts, above, says) {
     // The browser closes the one that was open.
     item.name = 'waits'
     item.id = `waits-${key}`
-    const made = { item, what, task, body }
+    const made = { item, what, task, body, n: /** @type {number | undefined} */ (undefined) }
+    item.addEventListener('toggle', () => {
+      if (item.open && made.n !== undefined) acts.opened(made.n)
+    })
     drawn.set(key, made)
     return made
   }
@@ -63,7 +66,9 @@ export function waits(view, acts, above, says) {
         }
       }
       all.forEach((wait, i) => {
-        const { item, what, task, body } = drawn.get(wait.key) ?? make(wait.key)
+        const made = drawn.get(wait.key) ?? make(wait.key)
+        const { item, what, task, body } = made
+        made.n = wait.n
         what.textContent = wait.what
         const its = parts.tasks?.tasks.find((one) => one.id === wait.task)
         task.textContent = [...(its ? [called(its)] : []), ...(wait.answered ? ['answered'] : [])].join(' · ')

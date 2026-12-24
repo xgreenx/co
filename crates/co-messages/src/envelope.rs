@@ -9,7 +9,9 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use co_core::daemon::Route;
-use co_core::{At, CompanySession, HookRoom, MemberName, PANEL, PassedOver, PullRequestRef, RunRef, WATCHER, WordId};
+use co_core::{
+    At, CompanySession, HookRoom, MemberName, PANEL, PassedOver, PullRequestRef, QuestionId, RunRef, WATCHER, WordId,
+};
 use co_session::session::SessionId;
 use co_store::publish::Stall;
 use jiff::Timestamp;
@@ -286,6 +288,9 @@ pub struct SentTo {
     /// The members of the role it was sent to whose limits kept it from them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub passed_over: Vec<PassedOver>,
+    /// The open question whose ask it answers. A message ends no question, so it stays open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<QuestionId>,
 }
 
 /// What `co msg wait` answers once messages are due: ids, senders and a count, never a body.

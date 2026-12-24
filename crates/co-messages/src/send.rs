@@ -245,6 +245,7 @@ impl Sending {
                 to,
                 unopened,
                 passed_over,
+                question: None,
             },
         })
     }
@@ -286,7 +287,7 @@ impl Reach {
     /// Each recipient's session id, or a refusal naming the first that has none, such as a task row's member written
     /// by name before members had ids: the daemon's inboxes are keyed by session, so it could never be read. The owner,
     /// whom an answer goes to by the word it answers, has none.
-    fn sessions(to: &[String]) -> Result<Vec<CompanySession>, Refusal> {
+    pub(crate) fn sessions(to: &[String]) -> Result<Vec<CompanySession>, Refusal> {
         to.iter()
             .filter(|member| member.parse::<WordId>().is_err())
             .map(|member| {

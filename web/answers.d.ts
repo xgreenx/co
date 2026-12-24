@@ -166,6 +166,8 @@ export type Stand =
       /** How its last press failed. */
       failed?: { at: string; why: string; link: string | null }
     }
+  /** What it merges conflicts with its base, `by` mends that, and `why` is what else is known to stop it. */
+  | { is: 'conflict'; by: string; why: string[]; failed?: { at: string; why: string; link: string | null } }
   | { is: 'pressed'; at: string; link: string | null }
   | { is: 'done'; at: string; link: string }
   | { is: 'failed'; at: string; why: string; link: string | null; next: Ready | null }
@@ -187,6 +189,8 @@ export interface Shown {
   facts: { name: string; text: string }[]
   /** What is good to know before a press, as a red check. */
   notes: string[]
+  /** Whether a press takes the owner's passkey where it comes over the internet. */
+  passkey: boolean
   /** When its last press failed. */
   failed?: string | null
 }
@@ -194,6 +198,10 @@ export interface Shown {
 /** What the page sends; each names the item it is about. */
 export type Sent =
   | ({ send: 'press' } & Press)
+  | ListSent
+  | ({ send: 'free_disk' } & FreeDisk)
+
+export type ListSent =
   /** Several at once, in this order, each at the mark of what was read. */
   | { send: 'press_list'; items: { item: number; mark: string }[] }
   /** Run the item a list stopped at, as it was read now, then the rest. */
@@ -211,6 +219,8 @@ export type Word =
   | { says: 'answer'; item: number; mark: string; text: string }
   | { says: 'task'; text: string }
   | { says: 'line'; to: string; text: string }
+  /** Something about a task: its team lead gets it, and the manager a copy. */
+  | { says: 'about'; task: string; text: string }
   | { says: 'staff'; role: string; more: boolean }
   | { says: 'assign'; member: string; task: string }
   | { says: 'orbit'; task: string; to: Orbit }
@@ -225,6 +235,11 @@ export type Word =
   | { says: 'quiet'; on: boolean }
   /** Sets back what stood there before the named word. */
   | { says: 'undo'; word: string }
+
+/** A file that went with a word. */
+export interface Attached extends Stored {
+  name: string
+}
 
 /** A file for a word, stored before: at most 10 go with one text, and a text may be empty beside them. */
 export interface Picked {
@@ -527,6 +542,8 @@ export interface Marks {
   prs: number
   unnamed: number
   quiet: number
+  /** A look at the disk is ready, or a run that deletes began, got on or ended. */
+  disk: number
   deploys: number
 }
 
@@ -542,6 +559,7 @@ export interface Routes {
   'page.roles': Roles
   'page.rows': Rows
   'page.talk': Talk
+  'page.history': Past
   'page.switches': Switches
   'page.wishes': Wishes
   'page.look': PageLook
@@ -549,6 +567,7 @@ export interface Routes {
   'msg.traffic': Moves
   'page.day': Day
   'page.follow': Marks
+  'disk.look': DiskLook
   'page.deploys': Deploys
 }
 
@@ -566,7 +585,65 @@ export interface Parts {
   notes?: Notes | null
   roles?: Roles | null
   wishes?: Wishes | null
+  disk?: DiskLook | null
   look?: PageLook | null
+}
+
+/** The kinds to delete, each with the mark of the names that were read. */
+export interface FreeDisk {
+  marks: string[]
+}
+
+/** A run that began, or that went on already. */
+export interface Freeing {
+  freeing: string
+}
+
+/** `disk.look`: what a press would delete, and what the last one did. */
+export interface DiskLook {
+  /** When the disk was last measured; before the first time nothing else is known. */
+  looked_at: string | null
+  /** A new look is on its way: it counts many files, which takes minutes. */
+  looking: boolean
+  /** Why the newest look came to nothing; the last good one stands beside it. */
+  failed: string | null
+  /** The free bytes of the machine's disk. */
+  free: number
+  kinds: DiskKind[]
+  /** Docker gave no answer: nobody knows what its containers use, so every folder stays. */
+  docker_off: boolean
+  /** Since when a run goes on. Missing, like the two below, from a daemon that deletes nothing yet. */
+  freeing?: string | null
+  /** The last run; one without an end while none goes on was cut off. */
+  run?: DiskRun | null
+  /** Why the last run came to nothing. */
+  run_failed?: string | null
+}
+
+export interface DiskKind {
+  kind: string
+  name: string
+  /** Whether it stands chosen before the owner has said anything. */
+  ticked: boolean
+  /** The mark of the names in `goes`. */
+  mark: string
+  bytes: number
+  /** Whether less than `bytes` may come back, as files that several share go only with the last of them. */
+  up_to?: boolean
+  things: number
+  goes: { name: string; bytes: number }[]
+  stays: { name: string; why: string }[]
+}
+
+export interface DiskRun {
+  began: string
+  ended: string | null
+  free_before: number
+  free_after: number | null
+  went: { kind: string; things: number; bytes: number }[]
+  stays: { kind: string; name: string; why: string }[]
+  /** What Docker gave back to the machine, or why nothing; none where the run ended before that. */
+  docker?: { bytes: number } | { nothing: string } | null
 }
 
 /** `page.wishes`: what the owner wished for, in the list's order. */
@@ -604,6 +681,29 @@ export interface PageLook {
   sigils: Record<string, string>
 }
 
+/** `page.history`: what was done in a task, the newest first. */
+export interface Past {
+  entries: Done[]
+  /** The place to ask on from; none at the first entry. */
+  next: string | null
+  /** How many of these the page may not show. */
+  hidden: number
+}
+
+/** One thing done; `at` is none where only the day was written down. A null text is not shown to this reader. */
+export type Done = { place: string; day: string; at: string | null } & (
+  /** `pr` is its address. */
+  | { kind: 'merged'; pr: string }
+  | { kind: 'decided'; id: string; text: string | null; replaced_by: string | null }
+  | { kind: 'asked'; n: number; text: string | null; ended: Outcome }
+)
+
+/** How what was asked of the owner ended. */
+export type Outcome =
+  | { how: 'merged' | 'closed' | 'approved' | 'rejected' | 'removed' | 'started' | 'published' }
+  /** In GitHub's word. */
+  | { how: 'ran'; conclusion: string | null }
+
 /** `page.talk`: what was said about a task, the newest first. */
 export interface Talk {
   entries: Said[]
@@ -616,7 +716,7 @@ export interface Talk {
 /** One thing said. `place` is its key in the order; `at` is none where only the day was written down. */
 export type Said = { place: string; day: string; at: string | null } & (
   /** A sentence or a press of the owner's on the page. */
-  | { kind: 'word'; id: string; text: string; task: string | null; readers: WordReader[]; settled: Settled[] }
+  | { kind: 'word'; id: string; text: string; files?: Attached[]; task: string | null; readers: WordReader[]; settled: Settled[] }
   /** What the owner said elsewhere. */
   | { kind: 'said'; text: string; settled: Settled[] }
   /** An answer to a word. */
@@ -701,6 +801,13 @@ export interface Shape {
   update(parts: Parts): void
   /** Where it shows the members, each new answer on what they do. */
   live?(life: Life): void
+  /**
+   * Where a card may stand beside it: what the card covers at each side, px. Held, what is seen stays where it is;
+   * else it goes with the middle of the rest.
+   */
+  cover?(covers: { left: number; right: number }, held: boolean): void
+  /** The card of a task came, or without one, went. */
+  card?(task?: string): void
   /** Shows what one task did in a playback; without a beat, that none is told. */
   tell?(beat?: { task: string; acts: Act[] }): void
   close(): void
@@ -733,3 +840,4 @@ export type AtDoor =
   /** What goes with each press; cookies that no script reads go with the rest. */
   | { is: 'in'; press: string }
   | { is: 'gone' }
+  | { is: 'out' }

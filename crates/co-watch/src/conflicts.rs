@@ -10,10 +10,12 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use co_core::company::OWNER;
 use co_core::{MANAGER, PrState, PullRequestRef, Refusal, Repo, Sha, WrittenOut};
-use co_github::{GitHub, GitHubError, Head, Landing, Merging, Mirror, Mirrors};
-use co_messages::members::KeptStaff;
+use co_github::{Act, GitHub, GitHubError, Head, Landing, Merging, Mirror, Mirrors};
+use co_messages::members::{KeptStaff, Staff as _};
 use co_messages::messages::record::Wake;
+use co_messages::messages::room::{Mending, Room};
 use co_store::index::Index;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -23,6 +25,8 @@ use crate::duty::{Duty, News, Tell};
 use crate::event::GitHubEvent;
 use crate::hook::Kind;
 use crate::prs::Hears;
+
+pub mod given;
 
 /// How long after a look at every request the next one is due, for an event that was lost.
 const WHOLE: SignedDuration = SignedDuration::from_hours(6);
@@ -195,6 +199,8 @@ struct Told<'r> {
     base: &'r str,
     draft: bool,
     conflict: &'r Conflict,
+    /// The item of the owner's list whose button merges it.
+    item: Option<u32>,
 }
 
 impl fmt::Display for Told<'_> {
@@ -218,6 +224,13 @@ impl fmt::Display for Told<'_> {
         }
         if self.draft {
             write!(f, "\nGitHub runs no `pull_request` check on it until then.")?;
+        }
+        if let Some(n) = self.item {
+            write!(
+                f,
+                "\nItem {n} of {OWNER}'s list merges one head alone. Once the approvals stand at your new one, ask the \
+                 manager to put it there anew."
+            )?;
         }
         Ok(())
     }
@@ -268,6 +281,8 @@ pub struct Conflicts<G> {
     staff: Arc<KeptStaff>,
     mirrors: Mirrors,
     heard: ConflictsHeard,
+    /// What hears of each conflict there is, for the buttons.
+    room: Arc<Room>,
     /// What the last pass left, and when a pass last looked at every request; none before the first. A record that
     /// is not the one it left means its messages did not go out.
     left: Option<(ConflictsTold, Timestamp)>,
@@ -278,13 +293,21 @@ pub struct Conflicts<G> {
 }
 
 impl<G: GitHub> Conflicts<G> {
-    /// The duty over the requests `staff`'s tasks link, tried in `mirrors`, with what `heard` holds.
-    pub fn of(github: Arc<G>, staff: Arc<KeptStaff>, mirrors: Mirrors, heard: ConflictsHeard) -> Conflicts<G> {
+    /// The duty over the requests `staff`'s tasks link, tried in `mirrors`, with what `heard` holds; `room` hears of the
+    /// conflicts.
+    pub fn of(
+        github: Arc<G>,
+        staff: Arc<KeptStaff>,
+        mirrors: Mirrors,
+        heard: ConflictsHeard,
+        room: Arc<Room>,
+    ) -> Conflicts<G> {
         Conflicts {
             github,
             staff,
             mirrors,
             heard,
+            room,
             left: None,
             again: None,
             aside: BTreeSet::new(),
@@ -366,6 +389,7 @@ impl<G: GitHub> Conflicts<G> {
         now: Timestamp,
     ) -> Result<Vec<Tell>, ConflictsError> {
         let owned = self.staff.read(|index, roster| Owned::all(index, &roster.fired))?;
+        let directory = self.staff.reach()?.directory;
         told.0.retain(|pr, _| owned.contains_key(pr));
         if whole {
             self.aside.clear();
@@ -401,6 +425,17 @@ impl<G: GitHub> Conflicts<G> {
             }
             due.requests.extend(requests);
         }
+        // The conflict of one that was not tried may be another head's.
+        let tried = told.0.iter().filter(|(pr, _)| !due.requests.contains(*pr));
+        let mended = tried.filter_map(|(pr, request)| {
+            request.conflict.as_ref()?;
+            let mending = Mending {
+                head: request.head.clone(),
+                by: directory.label(&owned.get(pr)?.to).to_owned(),
+            };
+            Some((pr.clone(), mending))
+        });
+        self.room.conflicts(mended.collect());
         let tell = |pr: PullRequestRef| {
             let (owned, request) = (owned.get(&pr)?, told.0.get(&pr)?);
             let text = Told {
@@ -409,6 +444,11 @@ impl<G: GitHub> Conflicts<G> {
                 base: &request.base,
                 draft: request.draft,
                 conflict: request.conflict.as_ref()?,
+                item: self.room.read(|mailroom| {
+                    let mut items = mailroom.items_on(&pr);
+                    let item = items.find(|item| matches!(item.button, Some(Act::Merge { .. })))?;
+                    Some(item.n)
+                }),
             }
             .to_string();
             Some(match request.draft {

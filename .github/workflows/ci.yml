@@ -8,9 +8,10 @@ on:
   workflow_dispatch:
 
 concurrency:
-  # A newer push of a pull request stops the run before it; each run on main ends.
-  group: ci-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
+  # A newer push of a pull request stops the run before it. On main one run goes on and the newest push waits; GitHub
+  # drops the runs between them. A run started by hand stands alone.
+  group: ci-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -128,50 +129,29 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # A pull request's merge and its two parents.
-          fetch-depth: 2
-
-      - name: Look for a change outside the Rust code and the README
-        # The page and its tests read `web/` alone: with a pull request of these paths only, the job ends here. It
-        # decides itself, since a job before it would put one more wait for a machine into every run.
-        id: page
-        if: github.event_name == 'pull_request'
-        working-directory: .
-        run: |
-          git rev-parse --verify 'HEAD^2'
-          code=0
-          git diff --quiet --no-renames 'HEAD^1' HEAD -- . ':!crates/' ':!Cargo.toml' ':!Cargo.lock' ':!clippy.toml' \
-            ':!rustfmt.toml' ':!rust-toolchain.toml' ':!README.md' || code=$?
-          case $code in
-            0) echo "untouched=yes" >> "$GITHUB_OUTPUT" ;;
-            1) echo "The page's job runs whole." ;;
-            *) exit "$code" ;;
-          esac
 
       - name: Install the tools
-        if: steps.page.outputs.untouched != 'yes'
         run: npm ci --ignore-scripts
 
       - name: Check the types
-        if: steps.page.outputs.untouched != 'yes'
         run: npm run check
 
       - name: Pack three.js from its locked package again, and compare
-        if: steps.page.outputs.untouched != 'yes'
         run: |
           npm run three
           git diff --exit-code three/three.js
 
+      # The browsers' tests take longer than all the rest: they run on main and in a run started by hand.
       - name: Install Chromium and WebKit
-        if: steps.page.outputs.untouched != 'yes'
+        if: github.event_name != 'pull_request'
         run: npx playwright install --with-deps chromium webkit
 
       - name: Test in each browser
-        if: steps.page.outputs.untouched != 'yes'
+        if: github.event_name != 'pull_request'
         run: npm test
 
       - name: Keep the pictures
-        if: always()
+        if: always() && github.event_name != 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: page

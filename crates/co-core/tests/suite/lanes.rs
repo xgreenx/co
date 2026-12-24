@@ -56,6 +56,17 @@ fn a_run_goes_ahead_for_a_listed_reason_alone() {
 }
 
 #[test]
+fn one_run_of_the_main_lane_goes_at_once_unless_the_settings_name_more() {
+    assert_eq!(lanes().main().get(), 1);
+    let folder = TempDir::new().expect("a folder");
+    let file = folder.path().join("lanes.toml");
+    fs::write(&file, format!("main = 2\n{SETTINGS}")).expect("the settings");
+    assert_eq!(Build::at(folder.path()).lanes().expect("they read").main().get(), 2);
+    fs::write(&file, format!("main = 0\n{SETTINGS}")).expect("the settings");
+    assert!(Build::at(folder.path()).lanes().is_err());
+}
+
+#[test]
 fn a_repository_s_runs_start_through_its_script() {
     let lanes = lanes();
     let script = |repo: &str| lanes.script(&repo.parse().expect("a repository")).cloned();

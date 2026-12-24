@@ -185,8 +185,8 @@ impl Setting {
         }
     }
 
-    /// Whether `co daemon` or `co msg ring` reads it at its start and never again, so a change of it takes a restart. The
-    /// others are read at each use.
+    /// Whether `co daemon`, `co msg ring` or `co page` reads a part of it at its start and never again, so a change of it takes
+    /// a restart. The others are read at each use.
     pub fn at_start(self) -> bool {
         !matches!(
             self,
@@ -196,7 +196,6 @@ impl Setting {
                 | Setting::Lanes
                 | Setting::Memory
                 | Setting::Notes
-                | Setting::Page
                 | Setting::Projects
                 | Setting::Recall
                 | Setting::Shell
