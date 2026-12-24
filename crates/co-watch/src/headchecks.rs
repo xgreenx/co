@@ -8,6 +8,7 @@ use crate::hook::Kind;
 use crate::prs::Hears;
 use co_core::{PullRequestRef, Sha, Whole as _};
 use co_github::{ByPr, Ci, GitHub, GitHubError, RollupState};
+use co_messages::messages::room::{Part, Room};
 use jiff::Timestamp;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -19,6 +20,7 @@ pub const PERIOD: Duration = Duration::from_secs(5 * 60);
 /// The checks of each PR asked about, and the GitHub they are read from.
 pub struct HeadChecks<G> {
     github: Arc<G>,
+    room: Arc<Room>,
     kept: Mutex<HashMap<PullRequestRef, Kept>>,
     /// Held over a read of GitHub, so two who ask at once read it once.
     reading: Mutex<()>,
@@ -79,10 +81,11 @@ impl Kept {
 }
 
 impl<G> HeadChecks<G> {
-    /// The checks as `github` tells them.
-    pub fn of(github: Arc<G>) -> HeadChecks<G> {
+    /// The checks as `github` tells them; `room` is told of each read that brought some.
+    pub fn of(github: Arc<G>, room: Arc<Room>) -> HeadChecks<G> {
         HeadChecks {
             github,
+            room,
             kept: Mutex::default(),
             reading: Mutex::default(),
         }
@@ -93,11 +96,12 @@ impl<G> HeadChecks<G> {
         Arc::clone(&self.github)
     }
 
-    /// What GitHub last told of each PR, and when it was asked, whether that still stands or not. GitHub is not asked.
-    pub fn told(&self) -> Vec<(PullRequestRef, Ci, Timestamp)> {
+    /// What GitHub last told of each PR it was asked about after `since`, and when that was, whether it still stands or
+    /// not. GitHub is not asked.
+    pub fn told(&self, since: Timestamp) -> Vec<(PullRequestRef, Ci, Timestamp)> {
         let kept = self.kept.lock().whole();
         let told = kept.iter().filter_map(|(pr, one)| {
-            let (ci, at) = one.told.as_ref()?;
+            let (ci, at) = one.told.as_ref().filter(|(_, at)| *at >= since)?;
             Some((pr.clone(), ci.as_ref().clone(), *at))
         });
         told.collect()
@@ -146,9 +150,14 @@ impl<G: GitHub> HeadChecks<G> {
         if !due.is_empty() {
             let read = self.github.checks(&due);
             self.keep(&due, read.as_ref().ok(), now);
-            found.extend(read?);
+            drop(reading);
+            let read = read?;
+            // A PR GitHub tells nothing of is read at each ask: a mark for it would have the page ask on and on.
+            if !read.is_empty() {
+                self.room.moved(Part::Runs);
+            }
+            found.extend(read);
         }
-        drop(reading);
         Ok(found)
     }
 

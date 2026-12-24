@@ -57,4 +57,5 @@ export const marks: Marks = {
   unnamed: 1,
   quiet: 1,
   deploys: 1,
+  runs: 1,
 }

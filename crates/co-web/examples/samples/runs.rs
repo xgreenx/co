@@ -40,7 +40,7 @@ impl Told {
 }
 
 impl KnownChecks for Told {
-    fn told(&self) -> Vec<ToldChecks> {
+    fn told(&self, _: At) -> Vec<ToldChecks> {
         let requests = self.0.iter().filter_map(|(path, title, read, checks)| {
             let mut ci = ci_at("3".repeat(40), None, "seeds", "main");
             ci.title = (*title).into();
@@ -192,7 +192,7 @@ pub(crate) fn sample() -> Outcome<TestRuns> {
     queue.add(dev("npm test basket"), "10:12", None, None)?.front = Some("The shop is down without it.".into());
     let route = RecentRuns::of(
         Arc::new(told),
-        Arc::new(queue),
+        Some(Arc::new(queue)),
         company.staff(),
         company.screens(),
         Arc::new(Hand::at(NOW)?),

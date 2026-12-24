@@ -5,7 +5,9 @@ use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
 
 use co_core::daemon::Handler;
-use co_core::{Build, Clock, LauncherRoots, PullRequestRef, Refusal, SessionRecords, StaffLimits, System, SystemClock};
+use co_core::{
+    At, Build, Clock, LauncherRoots, PullRequestRef, Refusal, SessionRecords, StaffLimits, System, SystemClock,
+};
 use co_disk::RunLog;
 use co_docker::OwnersMachine;
 use co_github::{Carry, Gh, KeptCarry, Known};
@@ -58,7 +60,7 @@ use co_page::merges::{ListedTitles, RequestMerges, Titles};
 use co_page::notes::LiveNotes;
 use co_page::roles::RoleSetups;
 use co_page::rows::TaskPlan;
-use co_page::runs::{KnownChecks, RecentRuns, ToldChecks};
+use co_page::runs::{KnownChecks, RecentRuns, RunQueue, ToldChecks};
 use co_page::steps::TaskSteps;
 use co_page::switches::Switched;
 use co_page::talk::TaskTalk;
@@ -110,8 +112,8 @@ impl Titles for OwnTitles {
 struct LastChecks(Arc<HeadChecks<Gh>>);
 
 impl KnownChecks for LastChecks {
-    fn told(&self) -> Vec<ToldChecks> {
-        let told = self.0.told().into_iter();
+    fn told(&self, since: At) -> Vec<ToldChecks> {
+        let told = self.0.told(since.into()).into_iter();
         told.map(|(pr, ci, read)| ToldChecks {
             pr,
             ci,
@@ -566,7 +568,7 @@ impl<'d> Routes<'d> {
     ) -> Result<Handlers, Refusal> {
         let Daemon { home, store, id, .. } = self.daemon;
         let staff = self.staff.clone();
-        let checks = Arc::new(HeadChecks::of(self.github.clone()));
+        let checks = Arc::new(HeadChecks::of(self.github.clone(), self.room.clone()));
         let route = self
             .daemon
             .notices(&self.room, staff.clone(), checks.clone(), self.clock.clone())?;
@@ -577,9 +579,12 @@ impl<'d> Routes<'d> {
             self.clock.clone(),
             self.room.clone(),
         ));
+        let queue = Runs::home(home)
+            .inspect_err(|error| tracing::error!(%error, "co daemon: the page shows no run of this machine"))
+            .ok();
         let runs = RecentRuns::of(
             Arc::new(LastChecks(checks)),
-            Arc::new(Runs::home(home).map_err(Refusal::of)?),
+            queue.map(|queue| Arc::new(queue) as Arc<dyn RunQueue>),
             staff.clone(),
             self.screens.clone(),
             self.clock.clone(),

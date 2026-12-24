@@ -664,6 +664,8 @@ export interface Marks {
   /** A look at the disk is ready, or a run that deletes began, got on or ended. */
   disk: number
   deploys: number
+  /** A run of this machine came, began or ended, or GitHub told of new checks. */
+  runs: number
 }
 
 /**

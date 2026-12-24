@@ -11,8 +11,8 @@ import { sigil } from './sigils.js'
 const MINUTE = 60_000
 /** The least that the line of time shows. */
 const SHOWN_MS = 30 * MINUTE
-/** How often it asks again, and the bars grow, while somebody looks. */
-const AGAIN_MS = 20_000
+/** How often the bars grow while somebody looks. */
+const GROW_MS = 20_000
 /** A read of GitHub that is no older counts as now. */
 const FRESH_MS = MINUTE
 /** How many of those that ended stand open. */
@@ -141,9 +141,8 @@ function through(request) {
 /**
  * @param {HTMLElement} place
  * @param {(task: string) => void} open
- * @param {() => void} again asks for a newer answer
  */
-export function runs(place, open, again) {
+export function runs(place, open) {
   const body = el('div', '')
   place.append(body)
   /** @type {Parts} */
@@ -267,10 +266,7 @@ export function runs(place, open, again) {
     clearTimeout(next)
     if (place.hidden || document.hidden) return
     swap(body, el('div', '', ...says()))
-    next = setTimeout(() => {
-      again()
-      draw()
-    }, AGAIN_MS)
+    next = setTimeout(draw, GROW_MS)
   }
   document.addEventListener('visibilitychange', draw)
 

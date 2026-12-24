@@ -191,7 +191,7 @@ const LATER = {
   },
   wishes: async (place) => (await import('./wishes.js')).wishes(place),
   merges: async (place) => (await styled(import('./merges.js'), 'merges.css')).merges(place, switchSelf, expectMerges),
-  runs: async (place) => (await styled(import('./runs.js'), 'runs.css')).runs(place, open, () => view === 'runs' && readBeside('runs', 'page.runs')),
+  runs: async (place) => (await styled(import('./runs.js'), 'runs.css')).runs(place, open),
   disk: async (place) => (await import('./disk.js')).disk(place, measure, free, wishMachine),
 }
 /** Those of them that were opened, `null` until their files are there. @type {Map<string, View | null>} */

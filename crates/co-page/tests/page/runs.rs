@@ -41,8 +41,9 @@ fn told(url: &str, minutes: i64, checks: &[(&str, CheckStands)]) -> ToldChecks {
 struct Github(Mutex<Vec<ToldChecks>>);
 
 impl KnownChecks for Github {
-    fn told(&self) -> Vec<ToldChecks> {
-        self.0.lock().expect("the checks").drain(..).collect()
+    fn told(&self, since: At) -> Vec<ToldChecks> {
+        let mut told = self.0.lock().expect("the checks");
+        told.drain(..).filter(|one| one.read >= since).collect()
     }
 }
 
@@ -108,7 +109,7 @@ impl Page {
         });
         let route = RecentRuns::of(
             Arc::new(Github(Mutex::new(told))),
-            queue.clone(),
+            Some(queue.clone()),
             Arc::clone(&self.days.staff),
             Arc::clone(&self.days.screens),
             Arc::new(Stopped),

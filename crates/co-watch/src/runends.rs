@@ -8,6 +8,7 @@ use std::time::Duration;
 use co_core::Refusal;
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
+use co_messages::messages::room::{Part, Room};
 use co_run::{End, Runs, Seen, State};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -23,6 +24,8 @@ pub struct RunEnds {
     pub runs: Runs,
     /// The staff, whose members are told.
     pub staff: Arc<KeptStaff>,
+    /// Told at each pass, which comes when the queue's folder changed.
+    pub room: Arc<Room>,
 }
 
 /// What the run ends duty keeps between passes.
@@ -75,6 +78,7 @@ impl Duty for RunEnds {
     }
 
     fn pass(&mut self, told: &mut RunEndsTold, _: Timestamp) -> Result<Vec<Tell>, Refusal> {
+        self.room.moved(Part::Runs);
         // A run that was over at the last pass is over for good.
         let news = |id| told.open.contains(&id) || told.last.is_none_or(|last| id > last);
         let (open, over): (Vec<_>, Vec<_>) = self.runs.only(news)?.into_iter().partition(|seen| seen.state.open());

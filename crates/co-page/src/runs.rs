@@ -163,8 +163,8 @@ pub struct ToldChecks {
 
 /// The checks of requests as they are known without asking GitHub.
 pub trait KnownChecks: Send + Sync {
-    /// Those of each request.
-    fn told(&self) -> Vec<ToldChecks>;
+    /// Those of each request that GitHub was asked about after `since`.
+    fn told(&self, since: At) -> Vec<ToldChecks>;
 }
 
 /// The queue of this machine's runs.
@@ -197,8 +197,8 @@ struct Linked {
 pub struct RecentRuns {
     /// The checks on GitHub.
     checks: Arc<dyn KnownChecks>,
-    /// The runs here.
-    queue: Arc<dyn RunQueue>,
+    /// The runs here; none where the queue did not open.
+    queue: Option<Arc<dyn RunQueue>>,
     /// The members, and which requests have settled.
     staff: Arc<KeptStaff>,
     /// The judge of what the page never shows.
@@ -221,7 +221,7 @@ impl RecentRuns {
     /// The answer over `checks` and `queue`, for the members of `staff`, as `screens` judges it.
     pub fn of(
         checks: Arc<dyn KnownChecks>,
-        queue: Arc<dyn RunQueue>,
+        queue: Option<Arc<dyn RunQueue>>,
         staff: Arc<KeptStaff>,
         screens: Arc<dyn Screens>,
         clock: Arc<dyn Clock + Send + Sync>,
@@ -237,9 +237,9 @@ impl RecentRuns {
     }
 
     /// Each run that waits, runs or ended after `since`, by number, with its end.
-    fn queued(&self, since: At) -> Result<Vec<(Entry, Option<RunEnd>)>, Refusal> {
+    fn queued(&self, queue: &dyn RunQueue, since: At) -> Result<Vec<(Entry, Option<RunEnd>)>, Refusal> {
         let mut over = self.over.lock().whole();
-        let seen = self.queue.runs(&|id| !over.ids.contains(&id))?;
+        let seen = queue.runs(&|id| !over.ids.contains(&id))?;
         let mut open = Vec::new();
         for (entry, state) in seen {
             if state.open() {
@@ -276,16 +276,17 @@ impl Serves for RecentRuns {
     fn serve(&self, (): ()) -> Result<TestRuns, Refusal> {
         let reader = Reader::of(&self.staff, &*self.screens)?;
         let since = TestRuns::since(self.clock.now());
-        let queued = self.queued(since).inspect_err(|error| {
-            tracing::warn!(%error, "page.runs: the queue does not read");
+        let queued = self.queue.as_deref().and_then(|queue| {
+            self.queued(queue, since)
+                .inspect_err(|error| tracing::warn!(%error, "page.runs: the queue does not read"))
+                .ok()
         });
-        let queued = queued.ok();
         let asked: BTreeSet<&TaskId> = queued
             .iter()
             .flatten()
             .filter_map(|(entry, _)| entry.what.task.as_ref())
             .collect();
-        let told = self.checks.told();
+        let told = self.checks.told(since);
         let known: HashSet<&PullRequestRef> = told.iter().map(|told| &told.pr).collect();
         let (settled, titles, mut links) = self.staff.read(|index, _| {
             let settled = index.tasks().flat_map(|task| &task.settled);
@@ -312,7 +313,7 @@ impl Serves for RecentRuns {
         drop(known);
         let mut requests: Vec<TestedRequest> = told
             .into_iter()
-            .filter(|told| told.read >= since && !settled.contains(&told.pr))
+            .filter(|told| !settled.contains(&told.pr))
             .filter_map(|told| {
                 let linked = links.remove(&told.pr);
                 reader.tested(told, linked)

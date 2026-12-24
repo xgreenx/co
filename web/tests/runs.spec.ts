@@ -6,7 +6,7 @@ test.use({ timezoneId: 'UTC' })
 
 const view = (page: Page) => page.getByRole('region', { name: 'Test runs' })
 /** The line that names `text`. */
-const line = (page: Page, text: string) => view(page).getByRole('listitem').filter({ hasText: text })
+const line = (page: Page, text: string | RegExp) => view(page).getByRole('listitem').filter({ hasText: text })
 /** Has the company answer `change` in place of what the sample says. */
 const says = (company: Company, change: Partial<TestRuns>) => Object.assign(company.answers['page.runs']!, change)
 
@@ -54,14 +54,19 @@ test('a run for a hidden task says only that it goes, and the button covers no t
   }
 })
 
-// Breaks: forget that the older ends are open when a new answer comes; or ask once alone.
-test('it asks again while somebody looks, and keeps the older ends open', async ({ company, page }) => {
+// Breaks: forget that the older ends are open when a new answer comes; ask once alone, or on a timer; or let the times
+// stand.
+test('it is told of a change, keeps the older ends open, and its times go on', async ({ company, page }) => {
   await company.open('/#runs')
   await view(page).getByText('Earlier').click()
   const older = line(page, 'GitHub had the answer, 08:58')
   await expect(older).toBeVisible()
   says(company, { requests: [] })
-  await page.clock.runFor(20_000)
+  await page.clock.runFor(60_000)
+  await expect(line(page, 'dev-1').first()).toBeVisible()
+  await expect(line(page, /runs 16 min/)).toHaveCount(1)
+  await expect(view(page).getByRole('heading').first()).toHaveText('2 test runs are going, 2 wait')
+  company.move('runs')
   await expect(view(page).getByRole('heading').first()).toHaveText('1 test run is going, 2 wait')
   await expect(older).toBeVisible()
 })
