@@ -206,6 +206,10 @@ impl Company<'_> {
         let (hosts, sockets) = (site.hosts(), self.page_sockets()?);
         let program = env::current_exe().and_then(fs::canonicalize).map_err(|e| refused(&e))?;
         let page = WebPage::of_program(&program).map_err(|e| refused(&e))?;
+        if page.is_none() {
+            let beside = WebPage::beside(&program);
+            tracing::warn!(beside = %beside.display(), "co page: no page stands there, so a browser gets answers alone");
+        }
         let mut doors = Vec::new();
         for way in [Way::Inside, Way::Internet] {
             let Some((host, socket)) = hosts.at(way).zip(sockets.at(way)) else {

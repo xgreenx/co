@@ -959,7 +959,6 @@ dependencies = [
  "flate2",
  "jiff",
  "percent-encoding",
- "regex",
  "serde",
  "serde_json",
  "tempfile",

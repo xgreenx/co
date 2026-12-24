@@ -1,6 +1,5 @@
 //! The files a browser loads, and which of them it gets before it is signed in.
 
-use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsString;
 use std::fs;
@@ -52,7 +51,7 @@ pub(crate) struct File {
     /// What it is.
     pub(crate) kind: Kind,
     /// Its bytes.
-    pub(crate) body: Cow<'static, [u8]>,
+    pub(crate) body: Vec<u8>,
 }
 
 /// `page.json`: which files of a page are what.
@@ -118,34 +117,14 @@ pub struct WebPage {
     open: HashSet<String>,
 }
 
-/// The files compiled in: `build.rs` writes the list from the folder `web`.
-const BUILT_IN: &[(&str, Kind, &[u8])] = include!(concat!(env!("OUT_DIR"), "/files.rs"));
-
 impl WebPage {
-    /// The page compiled in.
-    pub fn built_in() -> Result<WebPage, WebPageError> {
-        let files = BUILT_IN.iter().map(|&(path, kind, body)| {
-            let body = Cow::Borrowed(body);
-            (path.to_owned(), File { kind, body })
-        });
-        let list = List {
-            version: VERSION,
-            owner: "index.html".to_owned(),
-            stranger: "door.html".to_owned(),
-            open: ["door.js", "passkey.js", "door.css", "look.css", "dom.js"]
-                .map(str::to_owned)
-                .to_vec(),
-        };
-        WebPage::of(files.collect(), list)
-    }
-
-    /// The page that the installed `program` serves: the one beside it, else the one compiled in.
-    pub fn of_program(program: &Path) -> Result<WebPage, WebPageError> {
+    /// The page that the installed `program` serves: the one beside it; none where nothing stands there.
+    pub fn of_program(program: &Path) -> Result<Option<WebPage>, WebPageError> {
         let folder = WebPage::beside(program);
-        // The link itself counts, not what it leads to: a page that is gone is a refusal, and no other page.
+        // The link itself counts, not what it leads to: a page that is gone is a refusal.
         match fs::symlink_metadata(&folder).if_there() {
-            Ok(None) => WebPage::built_in(),
-            Ok(Some(_)) => WebPage::read(&folder),
+            Ok(None) => Ok(None),
+            Ok(Some(_)) => WebPage::read(&folder).map(Some),
             Err(error) => Err(WebPageError::Unread { path: folder, error }),
         }
     }
@@ -187,7 +166,7 @@ impl WebPage {
                     if size > LARGEST {
                         return Err(WebPageError::Large);
                     }
-                    let body = Cow::Owned(fs::read(&path).map_err(unread(&path))?);
+                    let body = fs::read(&path).map_err(unread(&path))?;
                     files.insert(served, File { kind, body });
                 }
             }

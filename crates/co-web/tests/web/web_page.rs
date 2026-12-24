@@ -2,13 +2,14 @@
 
 use std::fs;
 use std::os::unix::fs::symlink;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use co_core::Way;
+use co_core::daemon::Reply;
 use co_web::{WebPage, WebPageError};
 use tempfile::TempDir;
 
-use super::{Company, Page};
+use super::{Company, OWNER, Page, SAFARI, StartRoute, begun, cookie};
 
 /// The list of the small page.
 const LIST: &str = r#"{"version": 1, "owner": "start.html", "stranger": "hello.html", "open": ["hello.js"]}"#;
@@ -24,10 +25,10 @@ const FILES: [(&str, &str); 7] = [
 ];
 
 /// A folder that holds the small page.
-struct Laid(TempDir);
+pub(crate) struct Laid(TempDir);
 
 impl Laid {
-    fn small() -> Laid {
+    pub(crate) fn small() -> Laid {
         let laid = Laid(tempfile::tempdir().expect("a folder"));
         for (path, text) in FILES {
             laid.put(path, text);
@@ -35,24 +36,24 @@ impl Laid {
         laid
     }
 
-    fn put(&self, path: &str, text: &str) {
+    fn put(&self, path: &str, bytes: impl AsRef<[u8]>) {
         let path = self.0.path().join(path);
         fs::create_dir_all(path.parent().expect("a folder")).expect("the folder");
-        fs::write(path, text).expect("the file");
+        fs::write(path, bytes).expect("the file");
     }
 
-    fn read(&self) -> Result<WebPage, WebPageError> {
+    pub(crate) fn read(&self) -> Result<WebPage, WebPageError> {
         WebPage::read(self.0.path())
     }
 }
 
-/// Break: serve the page compiled in, whatever was laid.
+/// Break: name the documents and the open files in the program, whatever the list says.
 #[test]
 fn a_laid_page_is_served_as_its_list_says() {
     let laid = Laid::small().read().expect("a page");
     let company = Company::default();
     let door = company.door.clone();
-    let page = Page::laid(Way::Inside, laid, company);
+    let page = Page::laid(Way::Inside, Some(laid), company);
     let inside = |path: &str| page.get(path).body;
     for (path, text) in [
         ("/", "the owner's"),
@@ -124,20 +125,71 @@ fn a_folder_with_anything_wrong_in_it_is_no_page() {
     }
 }
 
-/// Break: ask whether what the link leads to is there, and a page that is gone is served as another one.
+/// Break: hand a picture out as text, and no browser draws it.
 #[test]
-fn a_program_serves_the_page_beside_it_and_the_one_compiled_in_where_none_stands() {
+fn each_file_is_served_whole_and_as_what_it_is() {
+    let laid = Laid::small();
+    let picture = b"RIFF\x04\0\0\0WEBP\xff\xfe";
+    laid.put("sea.webp", picture);
+    let page = Page::laid(Way::Inside, Some(laid.read().expect("a page")), Company::default());
+    for (path, kind, body) in [
+        ("/", "text/html; charset=utf-8", &b"the owner's"[..]),
+        ("/deep/er/look.css", "text/css; charset=utf-8", b"far down"),
+        ("/main.js", "text/javascript; charset=utf-8", b"shut"),
+        ("/sea.webp", "image/webp", picture),
+    ] {
+        let answer = page.bytes(&format!("GET {path} HTTP/1.1\r\n{OWNER}{}\r\n", cookie()));
+        let end = answer.windows(4).position(|four| four == b"\r\n\r\n").expect("a head") + 4;
+        let (head, sent) = answer.split_at(end);
+        let head = String::from_utf8(head.to_vec()).expect("a head is text");
+        assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "{path}: {head}");
+        assert!(head.contains(&format!("Content-Type: {kind}\r\n")), "{path}: {head}");
+        assert!(
+            head.contains(&format!("Content-Length: {}\r\n", body.len())),
+            "{path}: {head}"
+        );
+        assert_eq!(sent, body, "{path}");
+    }
+}
+
+/// Breaks, each in turn: answer the door for a path that names nothing, and a browser shows an empty document as the
+/// page; or refuse the routes too, and a company without a page has no answers.
+#[test]
+fn without_a_page_the_routes_and_the_sign_in_answer_alone() {
+    let company = Company::default().replies::<StartRoute>(&Reply::Answer(begun()));
+    let door = company.door.clone();
+    let page = Page::laid(Way::Inside, None, company);
+    let nothing = |state: &str| {
+        for path in ["/", "/hello.js", "/start.html", "/none", "/door/new"] {
+            let answer = page.get(path);
+            let got = (answer.status.as_str(), answer.body.as_str());
+            assert_eq!(got, ("HTTP/1.1 404 Not Found", ""), "{state}: {path}");
+        }
+    };
+    nothing("signed in");
+    assert_eq!(page.get("/answers/page.look").status, "HTTP/1.1 200 OK");
+    door.shut();
+    nothing("a stranger");
+    assert_eq!(page.get("/answers/page.look").status, "HTTP/1.1 403 Forbidden");
+    assert_eq!(
+        page.post("/door/start", SAFARI, r#""sign_in""#).status,
+        "HTTP/1.1 200 OK"
+    );
+}
+
+/// Break: ask whether what the link leads to is there, and a page that is gone counts as none.
+#[test]
+fn a_program_serves_the_page_beside_it_and_none_where_nothing_stands() {
     let folder = tempfile::tempdir().expect("a folder");
     let program = folder.path().join("co-1");
-    let served =
-        |program: &Path| WebPage::of_program(program).map(|page| Page::laid(Way::Inside, page, Company::default()));
-    let built_in = served(&program).expect("the page compiled in");
-    assert!(built_in.get("/").body.starts_with("<!doctype html>"));
+    assert!(WebPage::of_program(&program).expect("no page").is_none());
     let laid = Laid::small();
     let beside: PathBuf = WebPage::beside(&program);
     assert_eq!(beside, folder.path().join("co-1.web"));
     symlink(laid.0.path(), &beside).expect("a link");
-    assert_eq!(served(&program).expect("the laid page").get("/").body, "the owner's");
+    let read = WebPage::of_program(&program).expect("the laid page");
+    let page = Page::laid(Way::Inside, read, Company::default());
+    assert_eq!(page.get("/").body, "the owner's");
     drop(laid);
     assert!(matches!(
         WebPage::of_program(&program),
