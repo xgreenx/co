@@ -1,7 +1,7 @@
 import type { Locator, Page } from '@playwright/test'
 import type { Said, Talk } from '../answers.js'
 import { joined } from '../talk.js'
-import { type Company, expect, test } from './open.js'
+import { type Company, expect, stopAt, test } from './open.js'
 
 const said = (n: number): Said => ({ place: `p${n}`, day: '2026-05-01', at: null, kind: 'said', text: `Sentence ${n}`, settled: [] })
 /** The sentences from the newest number down to the oldest. */
@@ -111,7 +111,7 @@ test('a talk without an answer says so and is read again', async ({ company, pag
   await opened(company, page)
   await expect(page.locator('#card')).toContainText('The talk has no answer now.')
   // Else the page reads it again by itself, and the button is gone before the press.
-  await page.clock.pauseAt('2026-05-04T12:01:00Z')
+  await stopAt(page, '2026-05-04T12:01:00Z', 'page.talk')
   await expect(page.locator('#card')).toContainText('The talk has no answer now.')
   company.answers['page.talk'] = talk
   await page.getByRole('button', { name: 'Read again' }).click()
