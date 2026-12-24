@@ -107,6 +107,23 @@ fn a_row_waits_for_none_that_is_done_with_a_note() {
     assert_eq!(holds, [None; 4]);
 }
 
+/// Breaks: take the name past the screen; or take the text past it.
+#[test]
+fn a_row_whose_words_hold_a_secret_shows_none_of_them() {
+    let page = Page::open();
+    let secret = format!("npm_{}", "a1B2c3D4e5F6".repeat(3));
+    let rows = [
+        format!("R1 **The cart reads {secret}.** It keeps its goods. | free (developer) | any | open"),
+        format!("R2 **The till counts them.** It reads {secret}. | free (developer) | any | open"),
+    ];
+    page.write("T-0001", "plan.md", &ordered(&rows.each_ref().map(String::as_str)));
+
+    let rows = page.rows("T-0001").expect("the rows");
+
+    assert_eq!(texts(rows.iter().map(|row| &row.label)), ["-", "The till counts them"]);
+    assert!(rows.iter().all(|row| row.text.is_none()));
+}
+
 /// Break: give the last take of a row whatever its owner cell says, or the first take of two.
 #[test]
 fn a_row_says_since_when_its_taker_holds_it() {
