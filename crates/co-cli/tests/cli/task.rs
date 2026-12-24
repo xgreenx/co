@@ -152,12 +152,12 @@ fn a_member_has_the_owner_asked_about_each_merge() {
 
     let bare = merges("manager", &["on"]);
     assert_eq!(bare.code, Some(2), "{}", bare.err);
-    let both = merges("manager", &["off", "--by", "P-1"]);
+    let both = merges("manager", &["off", "--by", "P-0001"]);
     assert_eq!(
         (both.code, both.err.as_str()),
         (Some(1), "co: --by goes with on alone\n")
     );
-    let unknown = merges("manager", &["on", "--by", "P-1"]);
+    let unknown = merges("manager", &["on", "--by", "P-0001"]);
     assert!(unknown.err.contains("is no decision of the ledger"), "{}", unknown.err);
     let task = case.folder.store().load(&case.staffed).expect("the task");
     assert_eq!(task.without_owner, Some(false));
