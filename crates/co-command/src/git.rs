@@ -46,8 +46,8 @@ impl fmt::Display for GitValue {
 }
 
 /// git's config for the clones of the repositories strangers read: each includes the file that holds the address its
-/// commits carry and its hooks. A clone is known by its remote, in every spelling GitHub takes: any case, and slashes at
-/// the end.
+/// commits carry and its hooks. A clone is known by its remote, in every spelling GitHub takes: any case, and more slashes
+/// than one.
 #[derive(Clone, Copy, Debug)]
 pub struct PublicClones;
 
@@ -68,9 +68,10 @@ impl fmt::Display for PublicClones {
         writeln!(f, "# Written by `co hook clones` from `public` in company.toml.")?;
         for repo in PUBLIC_REPOSITORIES.iter() {
             writeln!(f, "# {repo}")?;
+            let slashes = repo.as_str().replace('/', "/**/");
             for before in ["**/", "*:"] {
                 for after in ["", "/**", ".git", ".git/**"] {
-                    let name = PublicClones::in_any_case(&format!("{repo}{after}"));
+                    let name = PublicClones::in_any_case(&format!("{slashes}{after}"));
                     writeln!(f, "[includeIf \"hasconfig:remote.*.url:{before}{name}\"]")?;
                     writeln!(f, "\tpath = ~/{CHECKOUT}/build/git-hooks/program/config")?;
                 }
