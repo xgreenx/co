@@ -115,6 +115,8 @@ impl Shim<'_> {
             Some(repo) => repo,
             None => self.folder_repo()?,
         };
+        // By its plain name, which the App's token is asked by.
+        let repo = GhCall::named(&repo).map_or(repo, String::from);
         Ok(Login::Write(Write {
             account: self.account(call, &repo)?,
             extension,
