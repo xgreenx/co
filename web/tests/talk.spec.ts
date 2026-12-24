@@ -475,6 +475,7 @@ test('under each message stands who has it, with a moving sign while a member is
   await expect(under(4)).toContainText(/lead-1 is on it since \d\d:09/)
   await expect(under(4).locator('.dots')).toBeVisible()
   await expect(place.locator('.dots')).toHaveCount(1)
+  await under(4).scrollIntoViewIfNeeded()
   await tab.screenshot({ path: info.outputPath('stands.png') })
   company.answers['page.talk'] = talk({ is: 'taken', ...by, since: '2026-05-04T11:09:00Z' })
   company.move('staff')
