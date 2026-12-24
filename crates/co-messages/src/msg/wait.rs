@@ -97,9 +97,6 @@ impl Wait {
     /// a wake keeps the member. A notice that rides never ends a wait alone, and rides with one that does: while no
     /// message that prompts is unread, nothing of the company is read.
     fn look(&self, asking: &Asking, unread: Vec<Sent>, now: Timestamp, all: bool) -> Look {
-        if !unread.iter().any(Sent::prompts) {
-            return Look::Until(None);
-        }
         let member = &asking.member;
         let company = self.hearing.look();
         let heard: Vec<Sent> = unread.into_iter().filter(|sent| company.heard(sent)).collect();
