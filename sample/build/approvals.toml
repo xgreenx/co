@@ -1,7 +1,6 @@
 # Who merges, and what no stored text may hold.
 clones = "~/your-company-work"
 roles = ["manager", "developer"]
-peer_review = "reviewer"
 
 [store]
 writer = "~/your-company"

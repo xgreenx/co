@@ -261,7 +261,7 @@ fn github() -> Outcome<FakeGitHub> {
     Ok(github)
 }
 
-/// Breaks, each in turn, in `sample`: name another role as `peer_review` in `approvals.toml`, and the reviewer's approve does not count;
+/// Breaks, each in turn, in `sample`: empty `always` in `routing.toml`, and no review is missing;
 /// take `agents/reviewer.md` away, and no prompt is written.
 #[test]
 fn a_copy_of_the_small_company_takes_a_request_to_its_merge() -> Outcome {
