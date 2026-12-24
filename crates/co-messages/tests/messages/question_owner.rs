@@ -435,7 +435,7 @@ fn a_choice_replaces_only_a_decision_in_force_that_reaches_no_further_than_its_q
     let plan =
         "| task | owner | state |\n|---|---|---|\n| Menu the menu | dev-1 | open |\n| Till the till | dev-1 | open |\n";
     std::fs::write(folder.root().join(task.to_string()).join("plan.md"), plan).expect("a plan");
-    let another = folder.create("Another", &co_fixtures::tasks::session(MANAGER));
+    let another = folder.create("Another", &session(MANAGER));
     let another: TaskId = another.id.parse().expect("a task");
     let ask = |about: &str, taken: Level, ends: Ends| {
         let older = office.took(task, taken, ends, SignedDuration::from_hours(1));
