@@ -876,6 +876,7 @@ test('in a narrow window the look leaves two thirds of the space to see', async 
   await company.open()
   await page.locator('#more').click()
   await page.getByRole('button', { name: 'In 3D' }).click()
+  await page.locator('#more').click()
   await page.getByRole('button', { name: 'Look', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Whole space' })).toBeHidden()
   for (const name of ['Emerald', 'Jade', 'Change by itself']) await expect(page.getByRole('button', { name })).toBeInViewport({ ratio: 1 })
@@ -1090,21 +1091,23 @@ test('a member pulled onto a task is put on it, and let go elsewhere it is not',
   expect(words).toEqual([{ says: 'assign', member: expect.any(String), task: 'T-0004' }])
 })
 
-// Break: count an open menu in `edges` of space.js: the sun stands under the menu.
-for (const [press, how] of [['In 3D', 'the space opens'], ['Whole space', 'the whole space comes back']]) {
-  test(`on a phone ${how} in the middle, though the menu it was asked from lies over it`, async ({ company, page }) => {
-    await page.setViewportSize({ width: 390, height: 760 })
-    await company.open()
-    await company.unfold()
-    await page.getByRole('button', { name: 'In 3D' }).click()
-    const words = page.locator('.space-sun:not(.space-unseen)')
-    const high = async () => (await words.boundingBox())?.y ?? 0
-    // The menu is still open while the space is set.
-    await expect.poll(high, { message: 'the words at the sun, from the top' }).toBeGreaterThan(250)
-    if (press === 'Whole space') await page.getByRole('button', { name: press }).click()
-    await expect(page.locator('#rest')).toBeVisible()
-    await page.keyboard.press('Escape')
-    await expect(page.locator('#rest')).toBeHidden()
-    expect(await high()).toBeLessThan(480)
-  })
-}
+// Breaks: leave the menu open over the space it opened; or count an open menu in `edges` of space.js: the sun stands
+// under the menu.
+test('on a phone the space opens in the middle and closes the menu, and the whole space comes back there', async ({ company, page }) => {
+  await page.setViewportSize({ width: 390, height: 760 })
+  await company.open()
+  await company.unfold()
+  await page.getByRole('button', { name: 'In 3D' }).click()
+  await expect(page.locator('#rest')).toBeHidden()
+  const words = page.locator('.space-sun:not(.space-unseen)')
+  const high = async () => (await words.boundingBox())?.y ?? 0
+  await expect.poll(high, { message: 'the words at the sun, from the top' }).toBeGreaterThan(250)
+  expect(await high()).toBeLessThan(480)
+  await company.unfold()
+  await page.getByRole('button', { name: 'Whole space' }).click()
+  await expect(page.locator('#rest')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('#rest')).toBeHidden()
+  await expect.poll(high).toBeGreaterThan(250)
+  expect(await high()).toBeLessThan(480)
+})
