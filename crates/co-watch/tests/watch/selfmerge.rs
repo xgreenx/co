@@ -153,6 +153,7 @@ fn line(id: &str, url: &str, head: &str, by_itself: bool) -> MergeLine {
         joint: false,
         unnamed: None,
         by_itself: by_itself.then(|| ByItself { after: Vec::new() }),
+        what: None,
     }
 }
 
@@ -361,6 +362,7 @@ impl Desk {
             going,
             change: None,
             branch: None,
+            workflow: None,
         });
     }
 

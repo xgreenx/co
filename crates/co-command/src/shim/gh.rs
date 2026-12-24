@@ -10,7 +10,7 @@ use super::verbs::{GH_COMMANDS, verbs};
 use super::{Shim, ShimEnv, ShimError};
 use crate::args::{ApiArgs, GhArgs};
 use crate::python::Pattern;
-use co_core::shlex::{LexError, Lexer};
+use co_shlex::{LexError, Lexer};
 
 /// gh commands that only read, by command and subcommand (None: every subcommand). Every other gh command writes,
 /// and a member's write runs with the App's token (build/app.md).

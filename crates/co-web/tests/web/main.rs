@@ -50,6 +50,7 @@ use regex::Regex;
 use serde_json::value::RawValue;
 use tempfile::TempDir;
 
+mod sample;
 mod web_page;
 
 /// The door of a daemon where one browser is signed in, and that keeps each look of it.

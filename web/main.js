@@ -290,8 +290,8 @@ const depth = byId('depth')
 const CHOICE = 'shape'
 /** The canvas whose 3D the browser took away. @type {HTMLCanvasElement | undefined} */
 let taken
-/** The parts of the head, which lie over the space. */
-const head = /** @type {HTMLElement[]} */ ([...(document.querySelector('header')?.children ?? [])])
+/** The parts of the head, which lie over the space. The button of what waits stands at the window's side there. */
+const head = /** @type {HTMLElement[]} */ ([...(document.querySelector('header')?.children ?? [])].filter((one) => one !== needs))
 /** Whether this browser draws in 3D. */
 const deep = !!document.createElement('canvas').getContext('webgl2')
 
@@ -337,6 +337,7 @@ depth.textContent = 'In 3D'
 depth.addEventListener('click', () => {
   const name = depth.textContent === 'In 3D' ? 'space' : 'map'
   localStorage.setItem(CHOICE, name)
+  panel.hidePopover()
   void choose(name)
 })
 
@@ -921,6 +922,7 @@ async function live(signal) {
       }
       readOpened()
       if (marks?.store !== next.store || marks?.mail !== next.mail) shown?.again()
+      if (marks?.staff !== next.staff) shown?.turned()
       if (marks?.deploys !== next.deploys) shown?.deployed()
       // A list of what waits that did not come is asked for again by `awaitNext`.
       for (const one of now) keep(one[0], stirs(one), (own) => (one[0] === 'waits' ? take(one[0], one[1], own) : sure(take(one[0], one[1], own))))

@@ -118,6 +118,7 @@ impl Desk {
             routing: tasks.routing().clone(),
             heard,
             underway,
+            tried: Vec::new(),
         };
         let mut desk = Desk {
             tasks,
@@ -187,6 +188,7 @@ fn event(kind: Kind, repo: &str, head: &str) -> GitHubEvent {
         going: true,
         change: None,
         branch: None,
+        workflow: None,
     }
 }
 
@@ -274,6 +276,28 @@ fn what_ended_before_the_first_look_is_not_told() {
     assert_eq!(desk.told(FIRST), []);
 }
 
+/// Break: only log a workflow whose runs don't read, and a renamed file ends the following of its deployments unheard.
+#[test]
+fn a_workflow_whose_runs_do_not_read_is_tried_and_failed() {
+    let mut desk = Desk::with_rows(&[]);
+    let failed = |desk: &Desk| {
+        let tried = desk.duty.tried().iter();
+        tried
+            .map(|one| (one.what.clone(), one.failed.is_some()))
+            .collect::<Vec<_>>()
+    };
+    let both =
+        |ends| ["push", "workflow_dispatch"].map(|on| (format!("the {on} deployments of The site in {REPO}"), ends));
+    assert_eq!(failed(&desk), both(false));
+    desk.github
+        .gone_workflows
+        .lock()
+        .expect("them")
+        .insert("deploy.yml".to_owned());
+    desk.look();
+    assert_eq!(failed(&desk), both(true));
+}
+
 /// Break: keep one record for a workflow, whatever started its runs, and the old ones of another event are told as new.
 #[test]
 fn an_event_a_followed_row_gains_brings_no_old_run() {
@@ -327,14 +351,23 @@ fn a_merged_pull_request_s_run_is_told_in_each_open_task_that_links_it() {
     assert_eq!(desk.told(SECOND).len(), 1);
 }
 
-/// Break: ring for another repository's run.
+/// An event that names no workflow may be of a followed one. Break: ring for another repository's run, or for each
+/// run of a followed repository.
 #[test]
-fn a_run_of_a_followed_repository_alone_brings_a_look() {
+fn a_run_of_a_followed_workflow_alone_brings_a_look() {
     let desk = Desk::with_rows(&[]);
     let mut news = desk.duty.news().expect("the news").expect("a bell");
-    desk.news.hear(&event(Kind::WorkflowRun, REPO, "a"));
-    news.wait().expect("a ring");
-    desk.news.hear(&event(Kind::WorkflowRun, "acme/other", "a"));
+    let run_of = |repo, workflow: &str| GitHubEvent {
+        workflow: Some(workflow.to_owned()),
+        ..event(Kind::WorkflowRun, repo, "a")
+    };
+    let followed = desk.duty.rows[0].workflow.clone();
+    for ours in [run_of(REPO, &followed), event(Kind::WorkflowRun, REPO, "a")] {
+        desk.news.hear(&ours);
+        news.wait().expect("a ring");
+    }
+    desk.news.hear(&run_of(REPO, "check.yml"));
+    desk.news.hear(&run_of("acme/other", &followed));
     drop(desk);
     assert!(news.wait().is_err(), "nothing rang");
 }

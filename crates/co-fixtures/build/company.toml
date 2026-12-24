@@ -6,6 +6,7 @@ sample = true
 repository = "ada/company"
 # The repository that holds co's own code, which `co update` builds.
 program = "ada/co"
+public = ["ada/co", "ada/co-page"]
 
 [owner]
 # What co prints; in lower case, the word older rows hold for `owner`.

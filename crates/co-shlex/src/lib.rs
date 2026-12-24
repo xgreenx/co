@@ -1,6 +1,16 @@
 //! Shell words: a text split at whitespace, its quotes and escapes read as a POSIX shell reads them, with nothing
 //! expanded.
 
+#![deny(dead_code)]
+#![deny(missing_docs)]
+#![deny(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::print_stderr,
+    clippy::print_stdout,
+    clippy::unwrap_used
+)]
+
 use std::iter::FusedIterator;
 use std::str::Chars;
 

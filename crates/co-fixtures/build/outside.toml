@@ -1,0 +1,28 @@
+# The questions about calls to other services: `co pr link` asks the author, one reviewer judges the answers.
+# `off` asks nothing, `told` prints the questions, `held` also refuses an approve without the answers.
+mode = "off"
+author = "This change calls another service. Answer each question for each call."
+reviewer = "Open the line each answer names, and judge the answer."
+skip = ['(^|/)tests/']
+
+[question]
+silent = "What does the program do when the other side never answers?"
+
+[kind.site-read]
+what = "a page read from a site"
+asks = ["silent"]
+
+[example]
+call = "a page read from a site"
+question = "silent"
+good = "shown: src/read.rs:12, the client ends the read after its limit."
+bad = "cannot: the site always answers."
+why = "It names no line that ends the read."
+
+[language.rust]
+files = [".rs"]
+comment = '^\s*//'
+
+[[language.rust.call]]
+kind = "site-read"
+find = ['http\.get\(']

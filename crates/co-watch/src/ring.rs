@@ -4,6 +4,7 @@
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
+use std::ops::Not;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 
@@ -242,6 +243,57 @@ pub struct Rung {
     /// How far the ringer went for messages it did not read.
     #[serde(default)]
     pub step: Step,
+    /// Whether nothing listened for the last ring, so the next tick rings it again.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub missed: bool,
+    /// Those of the messages whose senders were told already, while others wait for that.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub told: Vec<MessageId>,
+}
+
+impl Rung {
+    /// A first ring for `ids` at `now`, which `heard` says whether anything listened for.
+    fn first(ids: Vec<MessageId>, now: At, heard: bool) -> Rung {
+        Rung {
+            ids,
+            at: Some(now),
+            step: Step::Rung,
+            missed: !heard,
+            told: Vec::new(),
+        }
+    }
+
+    /// Notes at `now` that the senders of `ids` were told. Messages it was rung for since the word was asked for wait
+    /// for the next one.
+    pub(crate) fn told_of(&mut self, ids: &[MessageId], now: At) {
+        self.told.extend(ids);
+        if self.ids.iter().all(|id| self.told.contains(id)) {
+            (self.step, self.told) = (Step::Told, Vec::new());
+        } else {
+            self.at = Some(now);
+        }
+    }
+
+    /// The ring for `ids`, all that is due, at `now`. The steps go on while its member read none of the messages of the
+    /// ring before, so a member that is written to often is found deaf as soon as any other. After its senders were
+    /// told, the messages that came since have a word of their own.
+    fn more(self, ids: Vec<MessageId>, now: At, heard: bool) -> Rung {
+        if !self.ids.iter().all(|id| ids.contains(id)) {
+            return Rung::first(ids, now, heard);
+        }
+        let (at, step, told) = match self.step {
+            Step::Told if self.ids.len() < ids.len() => (Some(now), Step::Again, self.ids),
+            step if self.missed && heard => (Some(now), step, self.told),
+            step => (self.at, step, self.told),
+        };
+        Rung {
+            ids,
+            at,
+            step,
+            missed: !heard,
+            told,
+        }
+    }
 }
 
 /// How far the ringer went for a live session that sits idle on messages it was rung for: one step each [`IDLE_LIMIT`].
@@ -594,14 +646,16 @@ impl Ringer {
     ) -> Option<UnheardAsk> {
         let now = self.clock.now();
         let rung = kept.state.rung.get_mut(member)?;
-        let waiting: Vec<MessageId> = ids.iter().filter(|id| rung.ids.contains(id)).copied().collect();
+        let untold = |id: &&MessageId| rung.ids.contains(id) && !rung.told.contains(id);
+        let waiting: Vec<MessageId> = ids.iter().filter(untold).copied().collect();
         if waiting.is_empty() || now.duration_since(Timestamp::from(rung.at?)) < IDLE_LIMIT {
             return None;
         }
         match rung.step {
             Step::Rung => {
-                if self.doorbell.ring(member) {
-                    (rung.at, rung.step) = (Some(At::from(now)), Step::Again);
+                (rung.at, rung.step) = (Some(At::from(now)), Step::Again);
+                rung.missed = !self.doorbell.ring(member);
+                if !rung.missed {
                     tick.rung.push(member.clone());
                     tracing::info!(
                         member = member.as_str(),
@@ -647,16 +701,15 @@ impl Ringer {
 
     /// Runs a wake [`Ringer::tick`] claimed, to its end, and records how it ended. Right before the launch it reads
     /// again whether the member's session came up and whether the owner's hold stands, and launches nothing if so. A
-    /// failed wake forgets its messages, which wake the member again after [`RETRY`], a cut one at once. A wake that
-    /// launched is handed over to its member's session that runs now, if one does, however it ended; one that answered
-    /// tells the managers of a context past `COMPACT_WINDOW`. `saved` is called once the launched claude's pid is saved:
-    /// a tick from then on finds it, so one must follow for a hold that came before.
+    /// failed wake forgets its messages, which wake the member again after [`RETRY`]; a cut one, or one that launched
+    /// nothing, at once, unless its session runs and is rung for them. A wake that launched is handed over to its
+    /// member's session that runs now, if one does, however it ended; one that answered tells the managers of a
+    /// context past `COMPACT_WINDOW`. `saved` is called once the launched claude's pid is saved: a tick from then on
+    /// finds it, so one must follow for a hold that came before.
     pub fn run(&self, wake: &Wake, saved: &dyn Fn()) -> Result<Ran, StateError> {
         if let Some(why) = self.left(wake) {
             let mut kept = self.kept();
-            if why != LIVE {
-                kept.forget(wake);
-            }
+            kept.forget(wake);
             kept.release(&wake.member);
             kept.save()?;
             return Ok(Ran::Left(why));
@@ -865,21 +918,15 @@ impl Ringer {
         Ok(())
     }
 
-    /// Rings the call's member for its messages unless it already heard every one of them.
+    /// Rings the call's member for its messages unless it already heard every one of them. A ring that nothing listened
+    /// for is written down too, and made again at each tick.
     fn ring(&self, kept: &mut Kept, tick: &mut Tick, call: Call<'_>) {
         let Call { member, ids, again } = call;
         if ids.is_empty() {
             return;
         }
-        let heard: BTreeSet<&MessageId> = kept
-            .state
-            .rung
-            .get(member)
-            .filter(|_| !again)
-            .into_iter()
-            .flat_map(|rung| &rung.ids)
-            .collect();
-        if ids.iter().all(|id| heard.contains(id)) {
+        let last = kept.state.rung.get(member).filter(|_| !again);
+        if last.is_some_and(|rung| !rung.missed && ids.iter().all(|id| rung.ids.contains(id))) {
             return;
         }
         if again {
@@ -888,13 +935,14 @@ impl Ringer {
                 "co_watch::ring: rung again: its last turn ended on the plan's limit, and the plan answers now"
             );
         }
-        if self.doorbell.ring(member) {
-            let rung = Rung {
-                ids,
-                at: Some(At::from(self.clock.now())),
-                step: Step::Rung,
-            };
-            kept.state.rung.insert(member.clone(), rung);
+        let heard = self.doorbell.ring(member);
+        let now = At::from(self.clock.now());
+        let rung = match kept.state.rung.remove(member).filter(|_| !again) {
+            Some(last) => last.more(ids, now, heard),
+            None => Rung::first(ids, now, heard),
+        };
+        kept.state.rung.insert(member.clone(), rung);
+        if heard {
             tick.rung.push(member.clone());
         }
     }

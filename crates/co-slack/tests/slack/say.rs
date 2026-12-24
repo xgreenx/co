@@ -46,7 +46,7 @@ fn spot() -> Spot {
     }
 }
 
-fn posted(conversation: &str) -> ChatMessage {
+pub(crate) fn posted(conversation: &str) -> ChatMessage {
     ChatMessage::Slack {
         conversation: conversation.parse().expect("a conversation"),
         time: "1760000005.000100".parse().expect("a time"),

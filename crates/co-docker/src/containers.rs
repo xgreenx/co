@@ -1,4 +1,4 @@
-//! Docker as the machine serves it: the containers that run, and their end.
+//! Docker as the machine serves it: the containers that run and their end, and the kernel below them.
 
 use std::time::Duration;
 
@@ -97,6 +97,12 @@ impl Docker<'_> {
         let printed = self.of_each(["ps", "--quiet", "--no-trunc"], &[], LOOK)?.stdout;
         let printed = String::from_utf8_lossy(&printed);
         Ok(printed.split_whitespace().map(str::to_owned).collect())
+    }
+
+    /// The release of the kernel it runs on.
+    pub fn kernel(&self) -> Result<String, RunError> {
+        let printed = self.call(["info", "--format", "{{.KernelVersion}}"], LOOK)?.stdout;
+        Ok(String::from_utf8_lossy(&printed).trim().to_owned())
     }
 
     /// The containers of `ids`. It fails as a whole where one of them is gone.

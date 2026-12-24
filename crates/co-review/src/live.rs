@@ -72,7 +72,7 @@ impl Live {
     }
 
     /// The PR at its head, for a record at `sha`; none when that is another commit.
-    fn at(&self, sha: &Sha) -> Option<&AtHead> {
+    pub(crate) fn at(&self, sha: &Sha) -> Option<&AtHead> {
         match &self.read {
             Read::Head(head) if self.head == *sha => Some(head),
             Read::Head(_) | Read::Commits(_) => None,

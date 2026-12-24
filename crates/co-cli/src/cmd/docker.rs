@@ -127,11 +127,14 @@ impl fmt::Display for Seen<'_> {
 }
 
 /// How the machine stands, printed.
-struct Shown(Stands);
+struct Shown {
+    stands: Stands,
+    now: Timestamp,
+}
 
 impl fmt::Display for Shown {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Shown(stands) = self;
+        let Shown { stands, now } = self;
         let power = match stands.power {
             Power::Unknown => "does not say whether it runs",
             Power::Off => "is off",
@@ -171,14 +174,20 @@ impl fmt::Display for Shown {
         if let Some(off) = stands.off_at {
             writeln!(f, "Nobody holds it: it goes off at {}.", Moment(off))?;
         }
+        if let Some(old) = stands.kernel.as_ref().and_then(|kernel| kernel.old(*now)) {
+            writeln!(f, "{old}")?;
+        }
         Ok(())
     }
 }
 
 impl DockerArgs {
-    fn answer(self, daemon: &dyn Daemon) -> Result<String, Refusal> {
+    fn answer(self, daemon: &dyn Daemon, now: Timestamp) -> Result<String, Refusal> {
         Ok(match self.act {
-            None => Shown(ask::<LookRoute>(daemon, &(), LOOK)?).to_string(),
+            None => {
+                let stands = ask::<LookRoute>(daemon, &(), LOOK)?;
+                Shown { stands, now }.to_string()
+            }
             Some(DockerAct::Hold(HoldArgs { task, because, span })) => {
                 let asked = AskHold {
                     task: task.clone(),
@@ -213,7 +222,7 @@ impl Command for DockerArgs {
                 "no `docker.toml` describes a machine, so co neither starts nor stops one",
             ));
         }
-        let text = self.answer(ctx.company.daemon()?)?;
+        let text = self.answer(ctx.company.daemon()?, ctx.company.now())?;
         ctx.out.print(text)?;
         Ok(ExitCode::SUCCESS)
     }

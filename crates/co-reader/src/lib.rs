@@ -35,5 +35,5 @@ pub use reply::{Asking, Earlier, Replied, Reply, ReplyError};
 pub use report::{FieldList, NOT_SAID, ReportError, ReportReader, Summary, Told};
 pub use screen::Screen;
 pub use server::{Looks, Server};
-pub use session::{ApiKey, Asked, NoApiKey, Opened, ReadError, Reader};
+pub use session::{API_KEY, ApiKey, Asked, NoApiKey, Opened, ReadError, Reader};
 pub use sources::{Files, Page, Request, Shelf, ShelfLooks};

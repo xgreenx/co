@@ -14,6 +14,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::at::{At, AtError};
 use crate::blank;
+use crate::chat::{ChatMessage, ChatPerson};
 use crate::company::read_role_or_owner;
 use crate::conclusion::Conclusion;
 use crate::config::Group;
@@ -272,6 +273,17 @@ pub struct KeptBack {
     /// The security auditor who says so, by name; none where the task's manager or its team lead does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auditor: Option<String>,
+}
+
+/// The task was given in a chat.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Chatted {
+    /// The message that gave it.
+    pub message: ChatMessage,
+    /// The first message of its thread.
+    pub thread: ChatMessage,
+    /// Who gave it.
+    pub from: ChatPerson,
 }
 
 /// A Claude session joined the task.
@@ -932,6 +944,7 @@ bodies! {
     MergesWithoutOwner => "merges-without-owner",
     Released => "released",
     KeptBack => "kept-back",
+    Chatted => "chatted",
 }
 
 /// One line of a task's log: when, by which session, and what.
