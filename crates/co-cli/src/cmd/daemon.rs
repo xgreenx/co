@@ -428,7 +428,7 @@ impl Daemon {
         let (arriving, arrived) = mpsc::sync_channel(1);
         let (missing, missed) = mpsc::sync_channel(1);
         let screens = self.screens(Arc::clone(&kept), Arc::clone(&room));
-        let deploys = self.deploys();
+        let deploys = self.parts.deploys.clone();
         let underway = Arc::new(Underway::of(Arc::clone(&room)));
         let (news, runs) = RunNews::of(&deploys, Arc::clone(&underway));
         let (conflicts, conflicts_heard) = ConflictNews::of();
@@ -727,7 +727,7 @@ impl Daemon {
 
     /// The watcher's timed duties over `room`, each on its thread, for the company's daemon alone: a test's copy of a
     /// store must reach no cluster. A message waits for the room's log to open. A duty whose settings do not read does
-    /// not start, and the log says why. The safeguard stops, the due rows, the weekly runs and the approved PRs read
+    /// not start: the log says why, and a team lead hears of it. The safeguard stops, the due rows, the weekly runs and the approved PRs read
     /// the members and their plans through what the routes hold too, `shared`.
     fn duties(&self, room: &Arc<Room>, shared: Shared) -> Result<Option<Running>, Refusal> {
         if !self.company {
@@ -763,6 +763,7 @@ impl Daemon {
             let alerts = SiteAlerts {
                 source: Arc::clone(&source),
                 kube: kube.clone(),
+                tried: Vec::new(),
             };
             running.start(&duties, alerts).map_err(started)?;
             running.start(&duties, DailyLine { source, kube }).map_err(started)?;
@@ -772,9 +773,10 @@ impl Daemon {
                 .start(&duties, Runs::new(self.parts.runs.clone(), self.github()))
                 .map_err(started)?;
         }
-        match WeeklyRuns::of(&build, Arc::clone(&kept)) {
-            Ok(weekly) => running.start(&duties, weekly).map_err(started)?,
-            Err(error) => tracing::error!(%error, "co daemon: the weekly runs are not told"),
+        let mut starts = self.parts.starts.clone();
+        let weekly = WeeklyRuns::of(&build, Arc::clone(&kept)).map(Some);
+        if let Some(weekly) = starts.part("the weekly runs are not told", weekly) {
+            running.start(&duties, weekly).map_err(started)?;
         }
         if !self.parts.checks.is_empty() {
             let checks = Checks::new(
@@ -883,20 +885,20 @@ impl Daemon {
                 },
             )
             .map_err(started)?;
-        match Queue::home(&self.home) {
-            Ok(runs) => {
-                let staff = Arc::clone(&kept);
-                let room = Arc::clone(room);
-                running.start(&duties, RunEnds { runs, staff, room }).map_err(started)?;
-            }
-            Err(error) => tracing::error!(%error, "co daemon: no member is told how its run ended"),
+        let runs = Queue::home(&self.home).map(Some);
+        if let Some(runs) = starts.part("no member is told how its run ended", runs) {
+            let staff = Arc::clone(&kept);
+            let room = Arc::clone(room);
+            running.start(&duties, RunEnds { runs, staff, room }).map_err(started)?;
         }
+        running.start(&duties, starts).map_err(started)?;
         running
             .start(
                 &duties,
                 DueRows {
                     staff: kept,
                     store: Arc::clone(store.reading()),
+                    tried: Vec::new(),
                 },
             )
             .map_err(started)?;
@@ -922,18 +924,6 @@ impl Daemon {
             running.start(&duties, Power { supply }).map_err(started)?;
         }
         Ok(Some(running))
-    }
-
-    /// The workflows whose runs deploy something, for the company's daemon alone; none, with the reason logged, where
-    /// the file does not read.
-    fn deploys(&self) -> Vec<DeployRow> {
-        if !self.company {
-            return Vec::new();
-        }
-        DeployRow::all(&Build::at(self.main.join(BUILD))).unwrap_or_else(|error| {
-            tracing::error!(%error, "co daemon: the deployments are not followed");
-            Vec::new()
-        })
     }
 
     /// The copies of the repositories in which git tries merges, signed in as the App where it is installed.

@@ -123,6 +123,8 @@ struct Vector {
 struct Clusters {
     firing: Arc<Mutex<BTreeMap<String, Vec<RawAlert>>>>,
     broken: Arc<Mutex<bool>>,
+    /// The contexts that don't answer.
+    down: Arc<Mutex<Vec<String>>>,
 }
 
 impl Clusters {
@@ -134,6 +136,9 @@ impl Clusters {
 impl Kube for Clusters {
     fn get(&self, context: &str, path: &str) -> Result<String, ClusterError> {
         assert!(!*self.broken.lock().unwrap(), "a broken read");
+        if self.down.lock().unwrap().iter().any(|down| down == context) {
+            return Err(ClusterError::new(format!("{context}: no route to host")));
+        }
         if path.contains("/api/v2/alerts") {
             let firing = self.firing.lock().unwrap().get(context).cloned().unwrap_or_default();
             return Ok(serde_json::to_string(&firing).unwrap());
@@ -272,6 +277,7 @@ impl Desk {
         SiteAlerts {
             source: Arc::clone(&self.source),
             kube: self.clusters.clone(),
+            tried: Vec::new(),
         }
     }
 
@@ -452,6 +458,64 @@ fn turns_that_fail_twice_keep_every_post() {
     script.tells[2].0 = "manager";
     assert_eq!(desk.texts(desk.duties.turn(&mut script)), vec!["last"]);
     assert_eq!(desk.messages(), 3, "first, news and last, each once");
+}
+
+/// A cluster that doesn't answer is told to the alerts' address after an hour, while the other's alerts go on; and once
+/// when it answers. Break: keep no word of what a pass tried, and nobody hears.
+#[test]
+fn a_cluster_that_does_not_read_for_an_hour_is_told_once_and_once_when_it_reads() {
+    let desk = Desk::new();
+    let texts = |from: u64| {
+        let told = (from + 1)..=desk.started + desk.messages();
+        told.map(|seq| desk.room.logged(MessageId::from(seq)).text)
+            .collect::<Vec<_>>()
+    };
+    desk.clusters.down.lock().unwrap().push("acme-mainnet".into());
+    desk.alerts_turn();
+    desk.at("2026-12-06T08:04:00Z");
+    desk.alerts_turn();
+    assert_eq!(desk.messages(), 0);
+    desk.at("2026-12-06T08:05:00Z");
+    desk.alerts_turn();
+    desk.alerts_turn();
+    let failing = texts(desk.started);
+    assert_eq!(failing.len(), 1, "{failing:?}");
+    assert!(
+        failing[0].contains("- the alerts of mainnet, since 2026-12-06 07:05 UTC.") && !failing[0].contains("testnet"),
+        "{failing:?}"
+    );
+    desk.clusters.down.lock().unwrap().clear();
+    desk.alerts_turn();
+    let works = texts(desk.started + 1);
+    assert_eq!(works.len(), 1, "{works:?}");
+    assert!(
+        works[0].starts_with("**Works again:**\n- the alerts of mainnet,"),
+        "{works:?}"
+    );
+}
+
+/// A duty whose every turn fails, a panic too, is told to a team lead after an hour. Break: say nothing of a failed
+/// turn but in the log.
+#[test]
+fn a_duty_that_fails_for_an_hour_is_told_to_a_team_lead_once() {
+    let desk = Desk::new();
+    *desk.clusters.broken.lock().unwrap() = true;
+    assert_eq!(desk.alerts_turn(), Passed::Failed);
+    desk.at("2026-12-06T08:05:00Z");
+    assert_eq!(desk.alerts_turn(), Passed::Failed);
+    assert_eq!(desk.alerts_turn(), Passed::Failed);
+    assert_eq!(desk.messages(), 1);
+    let told = desk.room.logged(MessageId::from(desk.started + 1));
+    assert_eq!(told.to, [LEAD]);
+    assert!(
+        told.text
+            .contains("- the daemon's duty `alerts`, since 2026-12-06 07:05 UTC."),
+        "{}",
+        told.text
+    );
+    *desk.clusters.broken.lock().unwrap() = false;
+    assert_eq!(desk.alerts_turn(), Passed::Told(Vec::new()));
+    assert_eq!(desk.messages(), 2, "it works again");
 }
 
 /// Under the owner's hold no turn runs; the first turn after the lift tells what came meanwhile.
