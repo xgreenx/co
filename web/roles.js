@@ -1,6 +1,7 @@
 // How each role is set up: the list of roles, and one of them in full.
 
 import { el, moment, prLink, style } from './dom.js'
+import { nameOf } from './named.js'
 
 /** @import { Parts, PromptPart, RoleReview, RoleSetup } from './answers.js' */
 /** @import { ways } from './say/ways.js' */
@@ -10,7 +11,7 @@ await style('roles.css')
 
 /** @param {RoleReview} review */
 function asks({ asked, any_of, paths }) {
-  const who = any_of.length > 1 ? `, by any of ${any_of.join(', ')}` : ''
+  const who = any_of.length > 1 ? `, by any of ${any_of.map(nameOf).join(', ')}` : ''
   const where = paths.map(({ repo, globs }) => `${repo}: ${globs.join(', ')}`)
   return el('li', '', `${asked}${who}`, ...where.map((line) => el('small', 'quiet', line)))
 }
@@ -30,7 +31,7 @@ function whole(role, says) {
   const fact = (name, ...children) => [el('dt', '', name), el('dd', '', ...children)]
   /** @param {string[]} texts */
   const names = (texts) => texts.join(', ') || 'none'
-  const held = members.map(({ name, current }) => (current === false ? `${name}, runs an earlier prompt` : name))
+  const held = members.map(({ name, current }) => (current === false ? `${nameOf(name)}, runs an earlier prompt` : nameOf(name)))
   return [
     el('h2', '', title),
     ...(description ? [el('p', '', description)] : []),

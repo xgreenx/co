@@ -1,6 +1,7 @@
 // What waits on the owner: his list and the blockers to him, as one list.
 
 import { called, day, el, ending, linked, moment } from './dom.js'
+import { nameOf } from './named.js'
 
 /** @import { Details, Ended, Hold, Item, Owned, Parts, Stand, Task, Waits } from './answers.js' */
 
@@ -39,7 +40,7 @@ export function missing(waits) {
  * @param {Task[]} tasks
  */
 function held(hold, tasks) {
-  if ('member' in hold) return hold.member
+  if ('member' in hold) return nameOf(hold.member)
   if ('wait' in hold) return `another question here, number ${hold.wait}`
   const task = tasks.find((one) => one.id === hold.row.task)
   return task ? called(task) : hold.row.task
@@ -76,7 +77,7 @@ export function owned(his) {
  */
 export function whole({ by: asker, recommend, link, since, details }, { tasks }, ends = link ? ending(link) : []) {
   const advice = recommend === null ? 'Nobody advises an answer' : `We advise: ${recommend}`
-  const asked = `Asked ${asker ? `by ${asker} ` : ''}on ${day(since)}`
+  const asked = `Asked ${asker ? `by ${nameOf(asker)} ` : ''}on ${day(since)}`
   if (!details) {
     return [part(advice), ...ends, el('p', 'quiet', `${asked}, without more details.`)]
   }

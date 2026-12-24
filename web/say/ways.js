@@ -1,6 +1,7 @@
 // The forms at what waits, at a role and at a task, each beside what it is about.
 
 import { called, el } from '../dom.js'
+import { nameOf } from '../named.js'
 import { ended } from '../waiting.js'
 
 /** @import { Orbit, Parts, RoleSetup, Task, Word } from '../answers.js' */
@@ -101,7 +102,7 @@ export function ways({ send, button, turn }, draw) {
     /** The forms at a role. @param {RoleSetup} role */
     role({ id, title, members }) {
       /** @param {boolean} more @returns {Parameters<typeof button>[1]} */
-      const staff = (more) => ({ open }) => open({ title, note: 'The manager does it.', make: () => ({ says: 'staff', role: id, more }) })
+      const staff = (more) => ({ open }) => open({ title, note: `The ${nameOf('manager')} does it.`, make: () => ({ says: 'staff', role: id, more }) })
       return el('div', 'buttons says', button('One more', staff(true)), ...(members.length ? [button('One fewer', staff(false))] : []))
     },
     /** The forms at a task. @param {Task} task @param {Parts} parts */

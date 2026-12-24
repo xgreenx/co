@@ -1,6 +1,7 @@
 // The machine that Docker runs in: whether it is on, who holds it until when, and the owner's own hold of it.
 
 import { el, moment } from './dom.js'
+import { nameOf } from './named.js'
 
 /** @import { DockerAsked, DockerHold, DockerMachine, DockerWish, Refused } from './answers.js' */
 
@@ -12,7 +13,7 @@ function head({ power, on_since }) {
 
 /** @param {DockerHold} hold */
 const holder = ({ by, because, until }) =>
-  el('li', '', el('strong', '', by ? (by.name ?? 'A member') : 'You'), `${by?.task ? ` for ${by.task}` : ''}, until ${moment(until)}${because ? `: ${because}` : ''}`)
+  el('li', '', el('strong', '', by ? (by.name ? nameOf(by.name) : 'A member') : 'You'), `${by?.task ? ` for ${by.task}` : ''}, until ${moment(until)}${because ? `: ${because}` : ''}`)
 
 /** What a wish of the owner changes: the end of their own hold, or why the last wish came to nothing. @param {DockerMachine} machine */
 const own = ({ holds, refused }) => JSON.stringify([holds.find(({ by }) => !by)?.until, refused])

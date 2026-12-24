@@ -2,6 +2,7 @@
 
 import { clock, day, el, linked, term } from './dom.js'
 import { attached } from './files.js'
+import { nameOf } from './named.js'
 import { field } from './say/field.js'
 import { svg } from './svg.js'
 
@@ -21,7 +22,7 @@ const outcome = (settled) =>
 /** Whether those who were asked have read a sentence. @param {WordReader[]} readers */
 function reading(readers) {
   const asked = readers.filter((reader) => reader.asked)
-  const names = (/** @type {WordReader[]} */ some) => some.map(({ member }) => member ?? 'a member').join(', ')
+  const names = (/** @type {WordReader[]} */ some) => some.map(({ member }) => (member ? nameOf(member) : 'a member')).join(', ')
   const read = asked.filter((reader) => reader.read)
   const until = asked.find((reader) => reader.until)?.until
   if (read.length) return `Read by ${names(read)}${until ? `, waits ${term(until)}` : ''}`
@@ -34,7 +35,7 @@ function line(entry) {
   /** @param {...string} words */
   const foot = (...words) => el('small', 'quiet', [...words, time].filter(Boolean).join(' · '))
   if (entry.kind === 'answer') {
-    return el('li', 'theirs', el('p', '', ...(entry.text === null ? ['An answer that is not shown here'] : linked(entry.text))), foot(entry.by ?? 'A member'))
+    return el('li', 'theirs', el('p', '', ...(entry.text === null ? ['An answer that is not shown here'] : linked(entry.text))), foot(entry.by ? nameOf(entry.by) : 'A member'))
   }
   const words = entry.kind === 'word' ? foot(reading(entry.readers)) : foot()
   return el('li', 'yours', el('p', '', ...linked(entry.text)), ...attached((entry.kind === 'word' && entry.files) || []), words, ...outcome(entry.settled))

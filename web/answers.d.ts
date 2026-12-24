@@ -790,6 +790,8 @@ export interface PageLook {
   creatures: Record<string, string>
   /** The emblem that stands for a role where its members are small, by role: a name in `sigils.js`. */
   sigils: Record<string, string>
+  /** What a role is called, by role; none where that is the role's own word. */
+  names: Record<string, string>
 }
 
 /** `page.history`: what was done in a task, the newest first. */
