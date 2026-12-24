@@ -376,7 +376,7 @@ impl fmt::Display for Listed<'_> {
         write!(f, ": {}", what.command.join(" "))?;
         if !matches!(
             self.seen.state,
-            State::Waiting | State::Running | State::Ended(End::Passed)
+            State::Waiting | State::AtLock | State::Running | State::Ended(End::Passed)
         ) {
             write!(f, "; its output: {}", self.log.display())?;
         }

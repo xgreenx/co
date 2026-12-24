@@ -234,6 +234,8 @@ struct Read {
     held: Mutex<LruCache<(Repo, String, Sha), ()>>,
     /// Each commit a branch or a head lacked, by repository and its last commit then: a commit's history never changes.
     lacked: Mutex<LruCache<(Repo, String, Sha), ()>>,
+    /// Each PR and commit whose answer the log was told of, by who told it: a look asks again for each verdict.
+    told: Mutex<LruCache<(&'static str, String, String), ()>>,
 }
 
 /// GitHub's answer about two commits, which stays as it is.
@@ -261,6 +263,7 @@ impl Default for Read {
             below: Mutex::new(LruCache::new(KEPT_COMPARES)),
             held: Mutex::new(LruCache::new(KEPT_COMPARES)),
             lacked: Mutex::new(LruCache::new(KEPT_COMPARES)),
+            told: Mutex::new(LruCache::new(KEPT_COMPARES)),
         }
     }
 }
@@ -416,6 +419,12 @@ impl<'a> Carry<'a> {
         error
     }
 
+    /// Whether `teller` tells the log of the PR at `url` at `sha` for the first time.
+    fn first(&self, teller: &'static str, url: &str, sha: &str) -> bool {
+        let told = (teller, url.to_owned(), sha.to_owned());
+        self.read.told.enter().put(told, ()).is_none()
+    }
+
     fn chain(&mut self, url: &str, sha: &str) -> Result<Vec<String>> {
         let (Ok(pr), Ok(tip)) = (url.parse::<PullRequestRef>(), sha.parse::<Sha>()) else {
             return Ok(Vec::new());
@@ -429,13 +438,15 @@ impl<'a> Carry<'a> {
                 Ok(Some(earlier)) if earlier == tip || heads.contains(&earlier) => return Ok(Vec::new()),
                 Ok(Some(earlier)) => heads.push(earlier),
                 Err(error) if error.answered() => {
-                    tracing::warn!(
-                        pr = url,
-                        sha,
-                        %error,
-                        "co_github::Carry::chain: GitHub's answer shows no merge, so no earlier head's verdict counts at \
-                         this commit"
-                    );
+                    if self.first("chain", url, sha) {
+                        tracing::warn!(
+                            pr = url,
+                            sha,
+                            %error,
+                            "co_github::Carry::chain: GitHub's answer shows no merge, so no earlier head's verdict counts at \
+                             this commit"
+                        );
+                    }
                     return Ok(Vec::new());
                 }
                 Err(error) => return Err(error),
@@ -479,13 +490,15 @@ impl<'a> Carry<'a> {
             match held(carry) {
                 Ok(held) => Ok(held),
                 Err(error) if error.answered() => {
-                    tracing::warn!(
-                        pr = url,
-                        given,
-                        %error,
-                        "co_github::Carry::shown: GitHub does not show that the base holds the one a verdict was \
-                         given on, so the verdict does not count"
-                    );
+                    if carry.first("shown", url, given) {
+                        tracing::warn!(
+                            pr = url,
+                            given,
+                            %error,
+                            "co_github::Carry::shown: GitHub does not show that the base holds the one a verdict was \
+                             given on, so the verdict does not count"
+                        );
+                    }
                     Ok(false)
                 }
                 Err(error) => Err(carry.fail(url, given, error)),
@@ -554,14 +567,16 @@ impl<'a> Carry<'a> {
             match kept {
                 Ok(same) => Ok(same),
                 Err(error) if error.answered() => {
-                    tracing::warn!(
-                        pr = url,
-                        sha,
-                        given = verdict.sha.as_deref(),
-                        %error,
-                        "co_github::Carry::kept: GitHub's answer does not show the PR's lines, so the verdict given at \
-                         another commit does not count at this one"
-                    );
+                    if carry.first("kept", url, sha) {
+                        tracing::warn!(
+                            pr = url,
+                            sha,
+                            given = verdict.sha.as_deref(),
+                            %error,
+                            "co_github::Carry::kept: GitHub's answer does not show the PR's lines, so the verdict given at \
+                             another commit does not count at this one"
+                        );
+                    }
                     Ok(false)
                 }
                 Err(error) => Err(carry.fail(url, sha, error)),

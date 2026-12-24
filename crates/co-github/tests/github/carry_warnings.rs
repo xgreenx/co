@@ -56,6 +56,29 @@ fn a_pr_github_has_no_compare_of_counts_the_verdict_for_nothing_and_warns() {
     );
 }
 
+/// A PR's answer goes to the log once at a commit, whichever verdict asks, and again at the next one. Break: `first`
+/// answering yes each time.
+#[test]
+fn an_answer_that_shows_no_lines_is_told_once_at_each_commit() {
+    let cache = TempDir::new().expect("a folder");
+    let github = held();
+    let verdict = |given: &str| Verdict {
+        sha: Some(given.repeat(40)),
+        base_sha: Some("c".repeat(40)),
+        ..verdict_of("reviewer", Decision::Approve)
+    };
+    let mut carry = Carry::new(&github, Known::new(cache.path()), Carry::monotonic());
+    let next = "d".repeat(40);
+    let (_, said) = Warnings::during(|| {
+        for (head, given) in [(HEAD, "a"), (HEAD, "b"), (HEAD, "a"), (next.as_str(), "a")] {
+            assert!(!carry.kept(URL, head, &verdict(given)).expect("an answer"));
+        }
+    });
+    let told: Vec<&str> = said.lines().filter(|line| line.contains("Carry::kept")).collect();
+    assert_eq!(told.len(), 2, "{said}");
+    assert!(told[0].contains(HEAD) && told[1].contains(&next), "{said}");
+}
+
 /// A `gh` that hangs told nothing of the PR, so whether the verdict counts is an error, not a no. Break: `answered`
 /// taking a call that ran out of time for GitHub's answer.
 #[test]

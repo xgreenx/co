@@ -522,6 +522,33 @@ fn a_script_gets_the_files_as_they_were_when_the_run_was_added() {
     assert!(output.contains("as added\ncargo test two words at 1\n"), "{output}");
 }
 
+/// Break: name every run whose turn has come running.
+#[test]
+fn a_run_whose_script_waits_for_its_own_lock_is_not_called_running() {
+    let machine = Machine::new();
+    let script = machine.path("script");
+    let talk = |name: &str| {
+        let (up, go) = (machine.pipe(&format!("{name}.up")), machine.pipe(&format!("{name}.go")));
+        format!("echo up > '{}'; read word < '{}'", up.display(), go.display())
+    };
+    let (locked, free) = (talk("locked"), talk("free"));
+    script
+        .script(&format!(
+            "#!/bin/sh\n: > \"$CO_RUN_WAITS\"\n{locked}\nrm \"$CO_RUN_WAITS\"\n{free}\n"
+        ))
+        .expect("a script");
+    let run = machine.add_with(machine.what(&["cargo", "test"]), &[(SCRIPT, &script)]);
+    machine.started("locked");
+    let waits = machine.state(run);
+    assert_eq!(waits.to_string(), "waiting at its lane's lock");
+    assert!(waits.open());
+    machine.go("locked");
+    machine.started("free");
+    assert_eq!(machine.state(run), State::Running);
+    machine.go("free");
+    assert_eq!(machine.ended(run), State::Ended(End::Passed));
+}
+
 #[test]
 fn a_run_in_its_clone_does_not_start_on_other_files_than_were_added() {
     let machine = Machine::new();

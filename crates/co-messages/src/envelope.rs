@@ -6,6 +6,7 @@ use std::fmt;
 use std::ops::Not;
 use std::path::PathBuf;
 use std::str::FromStr;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use co_core::daemon::Route;
@@ -148,10 +149,13 @@ pub struct Received {
     pub moved_from: Option<String>,
 }
 
+/// The messages whose recipient by no session the log was told of: each read of one meets it again.
+static NAMED: Mutex<BTreeSet<MessageId>> = Mutex::new(BTreeSet::new());
+
 impl Received {
     /// `sent` as a session receives it, each recipient labelled by `label`; the owner, whom an answer goes to, is none.
     /// A recipient the log names by no session, an old task row keyed by a name, is left out of `to` and the labels,
-    /// with a warning naming it.
+    /// with a warning naming it, one for each message in a process.
     pub fn of(sent: &Sent, label: impl Fn(&str) -> String) -> Result<Received, SenderError> {
         let sender: Sender = sent.sender.parse()?;
         let (to, labels) = sent
@@ -161,12 +165,15 @@ impl Received {
             .filter_map(|member| match member.parse::<CompanySession>() {
                 Ok(session) => Some((session, label(member))),
                 Err(e) => {
-                    tracing::warn!(
-                        id = %sent.id,
-                        member,
-                        error = %e,
-                        "co daemon: a message names a recipient by no session"
-                    );
+                    let mut named = NAMED.lock().unwrap_or_else(PoisonError::into_inner);
+                    if named.insert(sent.id) {
+                        tracing::warn!(
+                            id = %sent.id,
+                            member,
+                            error = %e,
+                            "co daemon: a message names a recipient by no session"
+                        );
+                    }
                     None
                 }
             })
