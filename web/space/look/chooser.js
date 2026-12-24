@@ -45,7 +45,7 @@ export function chooser(bar, changed) {
     next = seconds + EVERY
     if (!what.sky && !what.sun) return
     pass = { to: passes(now), start: seconds, takes }
-    // One by itself is no touch of his: it goes with the pictures there are, and the space comes to rest.
+    // One by itself is no touch of the owner's: it goes with the pictures there are, and the space comes to rest.
     if (takes === QUICK) changed()
   }
   const surprise = (takes = QUICK) => choose({ sky: other(SKIES, now.sky), sun: other(SUNS, now.sun) }, takes)
