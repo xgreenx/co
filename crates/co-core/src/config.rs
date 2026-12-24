@@ -17,7 +17,7 @@ use crate::home::Home;
 use crate::process::{Command, CommandRunner, Done, Env, RunError};
 use crate::realpath::Realpath;
 use crate::refusal::Refusal;
-use crate::role::MANAGER;
+use crate::role::{MANAGER, RoleNames};
 use crate::sha::ORIGIN_MAIN;
 use crate::subject::Repo;
 
@@ -306,6 +306,11 @@ impl Build {
         let mut roles: BTreeSet<String> = self.read::<Roles>(ROLES)?.role.into_keys().collect();
         roles.remove(MANAGER);
         Ok(roles)
+    }
+
+    /// What the company calls its roles.
+    pub fn role_names(&self) -> Result<RoleNames, ConfigError> {
+        Ok(self.read::<Roles>(ROLES)?.names)
     }
 
     /// When each role's weekly run falls due, by role, as `roles.toml` writes it (`tuesday 06:45`, UTC); a role that

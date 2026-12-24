@@ -9,7 +9,7 @@ use std::slice;
 use co_core::company::{OWNER_NAME_WORD, OWNER_WORD};
 use co_core::{
     Account, AskedMethod, Build, ByHand, Changed, Config, Critical, GateName, Group, Groups, MergeTable, PushRef, Repo,
-    RouteName, Ruling, System,
+    RouteName, Ruling, System, WATCHER,
 };
 use tempfile::TempDir;
 
@@ -382,6 +382,49 @@ fn a_push_is_judged_only_for_a_branch_git_accepts() {
 fn a_standing_member_holds_any_role_but_the_manager_s() {
     let roles = build().staff_roles().expect("roles.toml reads");
     assert_eq!(roles, BTreeSet::from(["auditor", "developer"].map(String::from)));
+}
+
+/// A role goes by its key and by what the company calls it. Break: leave the key out of `key`, and a store's older words
+/// name nobody.
+#[test]
+fn a_role_goes_by_its_key_and_by_what_it_is_called() {
+    let folder = Rewritten::new();
+    let calls = |called: &str| {
+        let card = "card = \"developer\"\n";
+        folder.rewrite("roles.toml", card, &format!("{card}called = {called:?}\n"));
+        let names = folder.build().role_names();
+        folder.rewrite("roles.toml", &format!("called = {called:?}\n"), "");
+        names
+    };
+    let names = calls("captain").expect("roles.toml reads");
+    assert_eq!(
+        ["captain", "developer"].map(|name| names.key(name)),
+        [Some("developer"); 2]
+    );
+    assert_eq!(names.key("cook"), None);
+    assert_eq!(
+        ["developer", "auditor"].map(|key| names.called(key)),
+        ["captain", "auditor"]
+    );
+    assert_eq!(
+        calls("developer").expect("its own key").called("developer"),
+        "developer"
+    );
+
+    for (called, why) in [
+        ("The Captain", "write lowercase letters, digits and dashes"),
+        ("", "write lowercase letters, digits and dashes"),
+        ("auditor", "which names role.auditor too"),
+        ("reviewer", "a name co keeps for itself"),
+        (OWNER_WORD, "a name co keeps for itself"),
+        (WATCHER, "a name co keeps for itself"),
+    ] {
+        let refused = calls(called).expect_err(called).to_string();
+        assert!(refused.contains("role.developer") && refused.contains(why), "{refused}");
+    }
+    folder.rewrite("roles.toml", "card = \"project-manager\"", "called = \"captain\"");
+    let refused = calls("captain").expect_err("two captains").to_string();
+    assert!(refused.contains("too: give it another"), "{refused}");
 }
 
 /// Only a role that names `every` has a weekly run, with its text as written; the rest are not listed.
