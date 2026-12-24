@@ -128,7 +128,7 @@ impl KeptFiles {
         if let Some(listed) = kept.get(pr).filter(|listed| listed.head.as_deref() == head) {
             return Ok(judge.over(pr, said, listed.files.as_deref()));
         }
-        let files = judge.listed(pr)?;
+        let files = judge.github.whole_files(pr)?;
         let ruling = judge.over(pr, said, files.as_deref());
         let head = head.map(str::to_owned);
         kept.insert(pr.clone(), Listed { head, at: now, files });

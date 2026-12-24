@@ -8,7 +8,6 @@ use thiserror::Error;
 
 /// The variable Claude Code gives its commands: the conversation's id.
 const CLAUDE: &str = "CLAUDE_CODE_SESSION_ID";
-/// The prefix of a desktop session's id.
 
 /// The session running co: the desktop app's `local_…` id when there is one, else Claude's session id, and that
 /// conversation's id when known.
