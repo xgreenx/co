@@ -17,7 +17,6 @@ use jiff::civil::Date;
 use similar::{ChangeTag, TextDiff};
 
 use crate::company::{Company, CompanyError};
-use crate::last_row::Wait;
 use crate::take::{Taker, Takes};
 
 /// The rows a `plan.md` write added or changed that name one member of its task.
@@ -54,8 +53,6 @@ pub struct Ended {
     pub member: String,
     /// The rows, by their ids.
     pub rows: Vec<String>,
-    /// The free rows of the plan it can take now, by their ids.
-    pub free: Vec<String>,
 }
 
 impl fmt::Display for Ended {
@@ -68,11 +65,7 @@ impl fmt::Display for Ended {
             f,
             "{are} {rows} done. Did you learn what the next one needs? `co memory propose`; nothing is a good answer. \
              Clean up: remove its worktrees, `cargo clean` each clone and each `--target-dir`."
-        )?;
-        match self.free.is_empty() {
-            true => Ok(()),
-            false => write!(f, " Free for you: {}.", self.free.join(", ")),
-        }
+        )
     }
 }
 
@@ -96,21 +89,6 @@ impl Freed {
             limits,
         };
         task.take_refusal(&taker, row).is_none()
-    }
-
-    /// The free ones of `rows`, the unfinished rows of `task`'s plan, that `co take` gives `member` and that wait for
-    /// nothing.
-    pub(crate) fn fitting<'r>(member: &Member, rows: &'r [Row], task: &Task, limits: &StaffLimits) -> Vec<&'r Row> {
-        let free = rows.iter().filter(|row| row.free_for().is_some());
-        free.filter(|row| Wait::of(row, rows).is_none() && Freed::to(member, row, task, limits))
-            .collect()
-    }
-
-    /// Whether `line` cites the decision `id`: its id with no digit after it, as `P-\d{4,}` finds an id in a row.
-    fn cites(line: &str, id: DecisionId) -> bool {
-        let id = id.to_string();
-        line.match_indices(&id)
-            .any(|(at, _)| !line[at + id.len()..].starts_with(|c: char| c.is_ascii_digit()))
     }
 }
 
@@ -561,11 +539,7 @@ impl Planned {
                     .filter_map(|member| limits.over(&member.name, Work::Row(&works)))
                     .collect();
                 Some(Freed {
-                    asks: asked
-                        .iter()
-                        .copied()
-                        .filter(|id| Freed::cites(&row.line, *id))
-                        .collect(),
+                    asks: asked.iter().copied().filter(|id| row.cites(*id)).collect(),
                     row,
                     free_for,
                     takers,
@@ -577,15 +551,14 @@ impl Planned {
         freed
     }
 
-    /// Each member of `roster` that owns a row of `task` the write ended as done, with the free rows it can take now.
-    pub fn ended(&self, task: &Task, roster: &Roster, limits: &StaffLimits) -> Vec<Ended> {
+    /// Each member of `roster` that owns a row of `task` the write ended as done, with those rows.
+    pub fn ended(&self, roster: &Roster) -> Vec<Ended> {
         if self.file != HandFile::Plan {
             return Vec::new();
         }
         let after = Plan::from(self.after.as_str());
         let closed = after.ended_since(&Plan::from(self.before.as_str()));
         let ids = |rows: Vec<&Row>| rows.iter().map(|row| row.id().to_owned()).collect::<Vec<_>>();
-        let unfinished = after.unfinished();
         roster
             .members()
             .iter()
@@ -594,7 +567,6 @@ impl Planned {
                 (!rows.is_empty()).then(|| Ended {
                     member: member.session.clone(),
                     rows,
-                    free: ids(Freed::fitting(member, &unfinished, task, limits)),
                 })
             })
             .collect()

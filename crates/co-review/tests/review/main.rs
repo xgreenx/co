@@ -13,6 +13,7 @@ mod decided;
 mod fence;
 mod findings;
 mod fixture;
+mod free;
 mod handover;
 mod last_row;
 mod learned;
