@@ -393,6 +393,16 @@ test('the reader keeps his place while the question above grows and sentences co
   await expect(place.getByRole('button', { name: /new below/ })).toBeHidden()
 })
 
+/** Break: count as seen only what stood in sight at some moment. */
+test('a jump to the end leaves nothing new below', async ({ company, page: tab }) => {
+  const { log, says, place } = await long(company, tab)
+  for (let n = 61; n <= 80; n++) says(n)
+  await expect(place.getByRole('button', { name: '20 new below' })).toBeVisible()
+  await log.evaluate((one) => (one.scrollTop = one.scrollHeight))
+  await expect(log.getByText('Sentence 80', { exact: true })).toBeInViewport()
+  await expect(place.getByRole('button', { name: /new below/ })).toBeHidden()
+})
+
 /** Break: draw the whole log anew for each sentence: a scroll that goes on is cut off. */
 test('a sentence that comes takes no line out of the page', async ({ company, page: tab }) => {
   const { log, says } = await long(company, tab)

@@ -199,7 +199,8 @@ export function talk(send) {
     const [from, to] = [log.scrollTop, log.scrollTop + log.clientHeight]
     if (from !== stood) hand = undefined
     stood = from
-    for (const [key, begins, ends] of tops) if (begins < to && ends > from) unseen.delete(key)
+    // What a jump went past is not below any more.
+    for (const [key, begins] of tops) if (begins < to) unseen.delete(key)
     down = log.scrollHeight - to < 40
     sign.hidden = !unseen.size
     sign.textContent = `${unseen.size} new below`
