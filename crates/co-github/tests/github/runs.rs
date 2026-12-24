@@ -22,6 +22,22 @@ fn run(id: &str, attempt: &str) -> String {
     )
 }
 
+/// Break: ask for the workflow's list, or leave out when GitHub changed the run last.
+#[test]
+fn a_run_reads_alone_by_its_link() {
+    let answer = run("5", "2").replace(
+        r#""updated_at": "2026-12-18T10:00:00Z""#,
+        r#""updated_at": "2026-12-18T10:07:00Z""#,
+    );
+    let script = ScriptedGh::new(&[Answer::ok(answer)]);
+    let link = "https://github.com/o/r/actions/runs/5".parse().expect("a run");
+    let run = script.gh().workflow_run(&link, "ci.yml").expect("the run");
+    let seen = (run.id, run.attempt, run.workflow.as_str(), run.conclusion);
+    assert_eq!(seen, (5, 2, "ci.yml", Some(Conclusion::Success)));
+    assert_eq!(run.changed.to_string(), "2026-12-18T10:07:00+00:00");
+    assert!(script.calls()[0].contains(&"repos/o/r/actions/runs/5".to_owned()));
+}
+
 /// `Gh::run_stand` tells whether a run waits for a person, who answered, and how it ended.
 mod run_stand {
     use super::*;
@@ -167,10 +183,10 @@ mod jobs {
     }
 
     #[test]
-    fn an_attempt_says_whether_it_had_a_machine_and_how_it_ended() {
+    fn an_attempt_says_whether_it_had_a_machine_how_it_ended_and_when() {
         let script = ScriptedGh::new(&[Answer::ok(
             r#"{"jobs": [
-                {"id": 11, "name": "Tests on macOS", "status": "completed", "conclusion": "failure", "run_attempt": 1, "runner_id": 1000006300},
+                {"id": 11, "name": "Tests on macOS", "status": "completed", "conclusion": "failure", "run_attempt": 1, "runner_id": 1000006300, "started_at": "2026-12-20T09:51:00Z", "completed_at": "2026-12-20T09:58:00Z"},
                 {"id": 12, "name": "Tests on macOS", "status": "completed", "conclusion": "cancelled", "run_attempt": 2, "runner_id": 0},
                 {"id": 13, "name": "Tests on macOS", "status": "queued", "conclusion": null, "run_attempt": 3, "runner_id": null}
             ]}"#,
@@ -181,7 +197,13 @@ mod jobs {
             name: "Tests on macOS".into(),
             attempt,
             machine,
+            status: match attempt {
+                3 => RunStatus::Open("queued".into()),
+                _ => RunStatus::Completed,
+            },
             conclusion,
+            started: (attempt == 1).then(|| "2026-12-20T09:51:00+00:00".parse().expect("a time")),
+            ended: (attempt == 1).then(|| "2026-12-20T09:58:00+00:00".parse().expect("a time")),
         };
         assert_eq!(
             attempts,

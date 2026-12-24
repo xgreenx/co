@@ -94,8 +94,14 @@ pub struct JobAttempt {
     pub attempt: u64,
     /// Whether GitHub gave it a machine. One that waited too long for it ends as cancelled without any.
     pub machine: bool,
+    /// How far it got.
+    pub status: RunStatus,
     /// Its conclusion once it ended.
     pub conclusion: Option<Conclusion>,
+    /// When it started; for one that waits, when it was queued.
+    pub started: Option<At>,
+    /// When it ended.
+    pub ended: Option<At>,
 }
 
 /// One run of a workflow file as its runs list gives it.

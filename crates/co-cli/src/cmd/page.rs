@@ -17,19 +17,33 @@ use co_messages::door::{
 use co_messages::queue::QueueCheck;
 use co_web::Server;
 
+use secret::PageSecretAt;
+
 use super::listening::Listening;
 use super::msg::{ANSWER, Print as _};
 use crate::{Checked, Command, Company, Context};
+
+pub mod secret;
 
 /// `co page`.
 #[derive(Debug, Args)]
 pub struct PageArgs {
     /// What a manager does at its door; without one, it serves the page.
     #[command(subcommand)]
-    act: Option<PageCommand>,
+    act: Option<PageAct>,
 }
 
-/// `co page`'s subcommands.
+/// What stands beside the server.
+#[derive(Debug, Subcommand)]
+pub enum PageAct {
+    /// What a manager asks the daemon.
+    #[command(flatten)]
+    Door(PageCommand),
+    /// Take the page's secret at a provider from the owner, who types it in a terminal; nothing shows it.
+    Secret(PageSecretAt),
+}
+
+/// `co page`'s subcommands at the page's door.
 #[derive(Debug, Subcommand)]
 pub enum PageCommand {
     /// Print the owner's proofs and the browsers that signed in with them.
@@ -64,7 +78,7 @@ impl Command for PageArgs {
     /// The server waits on no one's queue: launchd starts it.
     fn queue(&self) -> QueueCheck {
         match self.act {
-            None | Some(PageCommand::List) => QueueCheck::Read,
+            None | Some(PageAct::Door(PageCommand::List) | PageAct::Secret(_)) => QueueCheck::Read,
             Some(_) => QueueCheck::Resolve,
         }
     }
@@ -72,7 +86,8 @@ impl Command for PageArgs {
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
         match self.act {
             None => ctx.company.page(),
-            Some(act) => act.answer(ctx.company.daemon()?, ctx.out),
+            Some(PageAct::Secret(at)) => at.keep(ctx.company.home()?, ctx.out),
+            Some(PageAct::Door(act)) => act.answer(ctx.company.daemon()?, ctx.out),
         }
     }
 }

@@ -9,11 +9,11 @@ use co_core::details::Details;
 use co_core::{Clock, Way};
 use co_messages::awaited::Item;
 use co_messages::button::list::{ListPress, Pick};
-use co_messages::button::{Act, Press, Ready, Sent, Stand};
+use co_messages::button::{Act, Mark, Press, Ready, Sent, Shown, Stand};
 use co_messages::door::{Browser, Through};
 use co_messages::messages::record::{Awaited, AwaitedEdited, Record};
 use co_messages::messages::room::Part;
-use co_messages::msg::buttons::{KeptButtons, LastStand};
+use co_messages::msg::buttons::KeptButtons;
 use co_messages::msg::press::Pressing;
 use co_messages::msg::press::routes::{Became, FromBrowser, Presses};
 use co_messages::word::Worded;
@@ -78,12 +78,31 @@ impl List {
     }
 
     /// Where the button of item `n` stands.
-    fn stand(&self, n: u32) -> LastStand {
-        self.buttons.stand(&self.item(n)).expect("it has a button")
+    fn stand(&self, n: u32) -> Stand {
+        self.buttons.stand(&self.item(n)).expect("it has a button").stand
     }
 
+    /// What a press on item `n` does now.
+    fn ready(&self, n: u32) -> Option<Ready> {
+        match self.stand(n) {
+            Stand::Ready(ready) => Some(ready),
+            _ => None,
+        }
+    }
+
+    fn mark(&self, n: u32) -> Mark {
+        self.ready(n).expect("it can be pressed").mark
+    }
+
+    /// Whether item `n` can be pressed, and GitHub said so.
     fn is_ready(&self, n: u32) -> bool {
-        matches!(self.stand(n), LastStand::Read(Stand::Ready(_)))
+        self.ready(n).is_some() && !self.is_unread(n)
+    }
+
+    /// Whether item `n` can be pressed before GitHub said anything of it.
+    fn is_unread(&self, n: u32) -> bool {
+        let unread = self.item(n).button.map(Shown::unread);
+        self.ready(n).map(|ready| *ready.shown) == unread
     }
 
     /// What stops the merge from now on.
@@ -120,13 +139,15 @@ impl List {
 }
 
 /// Break: read GitHub in `stand`, or count every read as a move, and each open page costs GitHub's limit or reads the
-/// list again for nothing.
+/// list again for nothing; give the button another mark before the read, and a press from then is refused.
 #[test]
 fn the_list_is_shown_from_the_last_read_and_only_another_stand_moves_it() {
     let list = List::open();
-    assert_eq!(list.stand(1), LastStand::Unread);
+    assert!(list.is_unread(1));
+    let unread = list.mark(1);
     list.after(Duration::ZERO);
     assert!(list.is_ready(1) && list.is_ready(1));
+    assert_eq!(list.mark(1), unread, "a press from before the read counts");
     assert_eq!((list.looked(), list.moves()), (1, 1));
 
     list.after(KeptButtons::PERIOD - Duration::from_secs(1));
@@ -136,7 +157,7 @@ fn the_list_is_shown_from_the_last_read_and_only_another_stand_moves_it() {
     list.stops("A check is red.");
     list.after(KeptButtons::PERIOD);
     let why = vec!["A check is red.".to_owned()];
-    assert_eq!(list.stand(1), LastStand::Read(Stand::Stopped { why }));
+    assert_eq!(list.stand(1), Stand::Stopped { why });
     assert_eq!((list.looked(), list.moves()), (3, 2));
 }
 
@@ -147,7 +168,7 @@ fn an_item_that_waits_in_a_pressed_list_says_so_at_once() {
     list.after(Duration::ZERO);
     assert!(list.is_ready(1));
     let pressing = &list.page.pressing;
-    let LastStand::Read(Stand::Ready(Ready { mark, .. })) = list.stand(1) else {
+    let Stand::Ready(Ready { mark, .. }) = list.stand(1) else {
         panic!("it can be pressed");
     };
     let press = ListPress {
@@ -159,7 +180,7 @@ fn an_item_that_waits_in_a_pressed_list_says_so_at_once() {
     };
     let looked = list.looked();
     pressing.press_list(&press, &laptop).expect("a press");
-    assert_eq!(list.stand(1), LastStand::Read(Stand::Listed { list: 1 }));
+    assert_eq!(list.stand(1), Stand::Listed { list: 1 });
     list.after(KeptButtons::PERIOD);
     assert_eq!(
         list.looked(),
@@ -201,7 +222,7 @@ fn an_edited_item_loses_its_stand_and_is_read_alone() {
     };
     let room = &list.page.pressing.room;
     room.add(vec![Record::AwaitedEdited(edited)]).expect("the edit");
-    assert_eq!(list.stand(1), LastStand::Unread);
+    assert!(list.is_unread(1));
     assert!(list.is_ready(2));
     list.after(Duration::ZERO);
     assert!(list.is_ready(1));
@@ -216,10 +237,7 @@ fn a_press_shows_at_once_and_asks_github_nothing() {
     list.page.press();
     let looked = list.looked();
     let stand = list.stand(1);
-    assert!(
-        matches!(stand, LastStand::Read(Stand::Pressed { link: Some(_), .. })),
-        "{stand:?}"
-    );
+    assert!(matches!(stand, Stand::Pressed { link: Some(_), .. }), "{stand:?}");
     list.after(KeptButtons::PERIOD);
     assert_eq!(list.looked(), looked);
 }
@@ -266,7 +284,7 @@ fn a_refused_press_has_its_button_read_again_soon() {
         words: Post::new().mail,
     };
     list.after(Duration::ZERO);
-    let LastStand::Read(Stand::Ready(ready)) = list.stand(1) else {
+    let Stand::Ready(ready) = list.stand(1) else {
         panic!("it can be pressed");
     };
     list.stops("A check is red.");
@@ -286,7 +304,7 @@ fn a_refused_press_has_its_button_read_again_soon() {
     assert!(list.is_ready(1));
     list.after(KeptButtons::GAP);
     let why = vec!["A check is red.".to_owned()];
-    assert_eq!(list.stand(1), LastStand::Read(Stand::Stopped { why }));
+    assert_eq!(list.stand(1), Stand::Stopped { why });
 }
 
 /// Break: put the next read a whole period after this one whatever came meanwhile, and what the event told of waits for
@@ -327,7 +345,7 @@ fn a_stand_outlives_a_lost_answer_but_not_a_long_silence() {
     assert!(list.is_ready(1));
     assert_eq!(list.moves(), 1);
     list.after(KeptButtons::STALE - KeptButtons::PERIOD);
-    assert_eq!(list.stand(1), LastStand::Unread);
+    assert!(list.is_unread(1));
     assert_eq!(list.moves(), 2);
 
     list.silent(false);
@@ -366,15 +384,18 @@ fn a_hold_closes_its_button_at_once_and_its_end_opens_it() {
     let before = changes();
     room.add(vec![hold(PR)]).expect("the hold");
     assert!(changes() > before);
-    assert_eq!(list.stand(1), LastStand::Unread);
-    list.after(Duration::ZERO);
-    let LastStand::Read(Stand::Stopped { why }) = list.stand(1) else {
-        panic!("a member holds it");
+    let held = |list: &List| {
+        let Stand::Stopped { why } = list.stand(1) else {
+            panic!("a member holds it");
+        };
+        assert!(
+            why[0].contains("lead-1") && why[0].contains("The index is missing."),
+            "{why:?}"
+        );
     };
-    assert!(
-        why[0].contains("lead-1") && why[0].contains("The index is missing."),
-        "{why:?}"
-    );
+    held(&list);
+    list.after(Duration::ZERO);
+    held(&list);
 
     let before = changes();
     room.add(vec![lifted(PR)]).expect("the end of the hold");

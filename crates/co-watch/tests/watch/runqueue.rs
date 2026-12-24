@@ -63,7 +63,10 @@ impl Case {
                 name: (*name).to_owned(),
                 attempt: *attempt,
                 machine: true,
+                status: RunStatus::Completed,
                 conclusion: conclusion.clone(),
+                started: None,
+                ended: None,
             });
         self.github.attempts.insert((REPO.to_owned(), id), jobs.collect());
     }
