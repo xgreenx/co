@@ -108,18 +108,6 @@ fn a_text_that_is_no_subject_is_refused_with_each_form() {
 fn only_an_address_on_github_names_a_remotes_repository() {
     let company: Repo = "ada/company".parse().expect("a repo");
     for url in [
-        "https://github.com/Ada/Company.git",
-        "https://someone@github.com/ada/company/",
-        "http://github.com/ada/company",
-        "git://github.com/ada/company.git",
-        "ssh://git@github.com/ada/company.git",
-        "ssh://git@github.com:22/ada/company",
-        "git@github.com:ada/company.git",
-        "github.com:ada/company\n",
-    ] {
-        assert_eq!(Repo::of_remote(url).as_ref(), Some(&company), "{url}");
-    }
-    for url in [
         "https://notgithub.com/ada/company.git",
         "https://git.example/github.com/ada/company.git",
         "https://git.example?@github.com/ada/company.git",
@@ -130,5 +118,17 @@ fn only_an_address_on_github_names_a_remotes_repository() {
         "https://github.com/ada/..",
     ] {
         assert_eq!(Repo::of_remote(url), None, "{url}");
+    }
+    for url in [
+        "https://github.com/Ada/Company.git",
+        "https://someone@github.com/ada/company/",
+        "http://github.com/ada/company",
+        "git://github.com/ada/company.git",
+        "ssh://git@github.com/ada/company.git",
+        "ssh://git@github.com:22/ada/company",
+        "git@github.com:ada/company.git",
+        "github.com:ada/company\n",
+    ] {
+        assert_eq!(Repo::of_remote(url).as_ref(), Some(&company), "{url}");
     }
 }
