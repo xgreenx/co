@@ -8,12 +8,13 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Build, Clock, CommandRunner, Line, PageScreen, Refusal, Screens};
+use co_core::{At, Build, Clock, CommandRunner, Refusal};
 use co_disk::{Disk, DiskRules, Kind, KindName, Look, Ran, Run, RunLog, Stay, Thing, Users, UsersError};
 use co_docker::{GaveBack, OwnersMachine};
 use co_messages::button::Mark;
 use co_messages::messages::room::{Part, Room};
 use co_messages::msg::press::routes::FreesDisk;
+use co_shown::{Line, PageScreen, Screens};
 use co_store::roster::Roster;
 use co_store::store::Store;
 use co_sys::FreeSpace as _;

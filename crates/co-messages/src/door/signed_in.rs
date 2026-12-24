@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::{fmt, fs, io};
 
-use co_core::{At, Clock, EachWay, Identity, Line, ProviderId, Refusal, Replace as _, SignIn, Way};
+use co_core::{At, Clock, EachWay, ProviderId, Refusal, Replace as _, Way};
+use co_shown::{Identity, Line, SignIn};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;

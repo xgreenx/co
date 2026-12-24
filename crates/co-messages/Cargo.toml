@@ -20,6 +20,7 @@ co-github.workspace = true
 co-ledger.workspace = true
 # co-session: whether a delivered message reached its conversation's transcript.
 co-session.workspace = true
+co-shown.workspace = true
 # co-sys: a caller's pid version now, which the walk checks against its audit token's;
 # the space the disk has left for the owner's files.
 co-sys.workspace = true

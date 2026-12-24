@@ -18,7 +18,7 @@ pub(crate) struct Landing<'a> {
 impl<'a> Landing<'a> {
     /// How long a step waits for the model's line. A call alone in its answer has it 0.1 s after its start; one of
     /// several has it once the whole answer is written.
-    const DEADLINE: Duration = Duration::from_secs(5);
+    pub(crate) const DEADLINE: Duration = Duration::from_secs(5);
 
     /// The landing `open` waits on; none when `open` is empty or holds an item the model's line would not clear.
     pub(crate) fn of(open: &'a [Item]) -> Option<Landing<'a>> {
@@ -33,10 +33,14 @@ impl<'a> Landing<'a> {
     }
 
     /// The caller's open items as `look` names them, looked at again at each write to the transcript until they wait on
-    /// no landing or the deadline passes. The first look follows the subscription, so
+    /// no landing or `deadline` passes. The first look follows the subscription, so
     /// no line between the two is missed.
-    pub(crate) fn wait(&self, look: impl Fn() -> Result<Vec<Item>, Refusal>) -> Result<Vec<Item>, Refusal> {
-        let until = Instant::now() + Self::DEADLINE;
+    pub(crate) fn wait(
+        &self,
+        deadline: Duration,
+        look: impl Fn() -> Result<Vec<Item>, Refusal>,
+    ) -> Result<Vec<Item>, Refusal> {
+        let until = Instant::now() + deadline;
         let (inputs, heard) = mpsc::channel();
         let followed =
             Kernel::start(inputs)

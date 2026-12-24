@@ -2,10 +2,10 @@
 
 use std::sync::Arc;
 
-use co_core::Line;
 use co_core::daemon::Serves as _;
 use co_page::plans::RowState;
 use co_page::rows::{Ask, PlanRow, Rows, TaskPlan};
+use co_shown::Line;
 
 use crate::day::{Page, at, created, taken};
 use crate::tasks::{plan, texts};

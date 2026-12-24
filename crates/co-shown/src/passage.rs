@@ -1,10 +1,10 @@
 //! A longer text of the company's records as the owner's page shows it, with its lines.
 
+use co_core::{AsSeen, Repo};
 use serde::{Deserialize, Serialize};
 
-use crate::config::PageScreen;
-use crate::line::{Held, shown};
-use crate::subject::Repo;
+use crate::line::Held;
+use crate::page::PageScreen;
 
 /// A text the page may show whole, its line breaks and indents kept, with no mark in it that turns or hides text.
 /// [`Passage::of`] alone judges a text; over the socket a passage keeps its shape, and is not judged again. Markup
@@ -32,7 +32,7 @@ impl Passage {
         if let Some(held) = screen.held(text, repos) {
             return Err(held);
         }
-        Ok(Passage(shown(text)))
+        Ok(Passage(text.shown()))
     }
 
     /// The text.
@@ -45,7 +45,7 @@ impl TryFrom<Received> for Passage {
     type Error = PassageError;
 
     fn try_from(Received(text): Received) -> Result<Passage, PassageError> {
-        (shown(&text) == text).then_some(Passage(text)).ok_or(PassageError)
+        (text.shown() == text).then_some(Passage(text)).ok_or(PassageError)
     }
 }
 
