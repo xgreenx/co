@@ -1,0 +1,6 @@
+/* What happened, played back on the map: the map keeps the room above it. */
+.playback { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; gap: 1rem; padding: 0.7rem 1.2rem max(0.7rem, env(safe-area-inset-bottom)); background: var(--ground-lit); }
+.playback .beat { display: grid; flex: 1; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.playback strong { font-size: var(--t-ask); }
+.playback i { position: absolute; top: 0; left: 0; height: 3px; background: currentColor; transition: width 0.4s; }
+.map-telling :is([data-task], .map-sun):not([data-told]) { opacity: 0.4; }
