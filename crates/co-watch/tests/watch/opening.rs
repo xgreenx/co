@@ -7,7 +7,7 @@ use std::time::Duration;
 use co_core::{Build, Config};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::tasks::TaskFolder;
-use co_github::{Known, Mirrors, Source};
+use co_github::{FetchLogin, Known, Mirrors, Source};
 use co_messages::members::KeptStaff;
 use co_messages::messages::room::Room;
 use co_watch::approved::Approved;
@@ -86,7 +86,7 @@ fn the_staff_answers_while_the_conflicts_wait_for_the_log() {
         source: Source {
             address: format!("file://{}/", start.tasks.root().display()),
             protocol: "file",
-            helper: None,
+            login: FetchLogin::Nobody,
         },
     };
     let (staff, room) = (Arc::clone(&start.staff), Arc::clone(&start.room));
