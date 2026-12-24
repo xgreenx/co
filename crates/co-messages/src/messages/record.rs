@@ -338,6 +338,13 @@ pub struct MergeLine {
     pub by_itself: Option<ByItself>,
 }
 
+impl MergeLine {
+    /// The pull requests that merge before its own.
+    pub fn first(&self) -> impl Iterator<Item = &PullRequestRef> {
+        self.by_itself.iter().flat_map(|word| &word.after)
+    }
+}
+
 /// The author's word on a merge line that nothing else has to happen before its merge, but for the merges it names.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ByItself {

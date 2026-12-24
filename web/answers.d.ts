@@ -338,7 +338,7 @@ export interface Details {
 }
 
 /** What makes a question the owner's to decide; `earlier` is a decision that the page may not name. */
-export type Owned = 'earlier' | { topic: string } | { decision: { id: string; keeps: string } }
+export type Owned = 'earlier' | { act: string } | { topic: string } | { decision: { id: string; keeps: string } }
 
 export type Hold = { member: string } | { row: { task: string; row: string } } | { wait: number }
 

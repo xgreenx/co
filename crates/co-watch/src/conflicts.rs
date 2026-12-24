@@ -33,7 +33,7 @@ use crate::prs::Hears;
 pub mod given;
 
 /// How long after a look at every request the next one is due, for an event that was lost.
-const WHOLE: SignedDuration = SignedDuration::from_hours(6);
+pub(crate) const WHOLE: SignedDuration = SignedDuration::from_hours(6);
 /// How long after a repository did not read it is tried again; twice as long each time that ran out and the same ones
 /// still do not.
 const AGAIN: Duration = Duration::from_secs(300);
