@@ -639,6 +639,15 @@ fn a_folder_that_holds_a_closed_path_goes_to_no_command_that_goes_through_it() -
         "timeout -k 1 5s env A=b grep -r x ~/team",
         "sudo -u me tar czf /tmp/a.tgz ~/team",
         "caffeinate -i rg --hidden x ~/team",
+        "find ~ -name .vault | xargs command grep -r x",
+        "find ~ -name .vault | parallel 'grep -r x {}'",
+        "noglob grep -r x ~/team",
+        "script -q /dev/null grep -r x ~/team",
+        "flock -w 5 /tmp/lock grep -r x ~/team",
+        "env -u NAME grep -r x ~/team",
+        "watch 'grep -r x ~/team'",
+        "watch -n 5 'rg --hidden --color=never x ~/team'",
+        "grep -r x $(find ~ -name .vault | sort)",
     ] {
         assert!(desk.refuses(line)?, "runs: {line}");
     }
@@ -661,6 +670,12 @@ fn a_folder_that_holds_a_closed_path_goes_to_no_command_that_goes_through_it() -
         "find ~/notes -type d | xargs grep -r x",
         "grep -r x $(find ~ -type d -name src)",
         "find ~ -name deep | while read a; do echo $a; done",
+        "script -q /dev/null grep -r x ~/notes",
+        "env -u NAME grep -r x ~/notes",
+        "watch 'grep -r x ~/notes'",
+        "watch 'ls ~/team'",
+        "n=$(find ~ -type d | wc -l); grep -r x notes",
+        "find ~ -type d | wc -l; ls notes | xargs grep -r x",
     ] {
         assert!(!desk.refuses(line)?, "refused: {line}");
     }

@@ -147,6 +147,7 @@ impl Ran {
     fn of(words: &[String], then: Then) -> Option<Ran> {
         let (into, from) = (Ran::redirected(words, '>'), Ran::redirected(words, '<'));
         let mut run_by_another = false;
+        let mut unsets = false;
         let mut opens = false;
         let mut set = Vec::new();
         let mut words = words.iter().skip_while(|word| {
@@ -156,6 +157,10 @@ impl Ran {
             if word.starts_with(OPENERS) {
                 // A sign alone stands before its file.
                 opens = word.ends_with(OPENERS);
+                return true;
+            }
+            if mem::replace(&mut unsets, run_by_another && word.as_str() == "-u") {
+                // `env -u` takes the name after it.
                 return true;
             }
             let sets = SET.is_match(word);

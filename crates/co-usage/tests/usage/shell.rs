@@ -21,7 +21,7 @@ fn a_line_reads_as_the_commands_it_runs() {
         ["cat <<-EOF > x", "ls", "pwd"]
     );
     assert_eq!(
-        ran("nice -n 15 cargo test 2>&1 \\\n  --quiet; env -i A=1 ls -a"),
+        ran("nice -n 15 cargo test 2>&1 \\\n  --quiet; env -i -u B A=1 ls -a"),
         ["cargo test --quiet", "ls -a"]
     );
 }
