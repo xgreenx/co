@@ -87,6 +87,7 @@ tungstenite = { version = "0.30.0", features = ["rustls-tls-native-roots"] }
 unicode-normalization = "0.1.26"
 yaml-rust2 = { version = "0.13.2", default-features = false }
 
+# Says nothing of a dependency that another one of the crate brings in as well, nor of a test's.
 [workspace.lints.cargo]
 unused_dependencies = "warn"
 
