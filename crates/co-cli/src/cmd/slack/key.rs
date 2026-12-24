@@ -32,7 +32,7 @@ impl SlackKeys {
     pub(super) fn renew(ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
         let folder = ctx.company.home()?.slack_dir();
         ctx.out.print("An empty line keeps the secret that is there.\n")?;
-        let keys = SlackKeys::asked(&folder, |what| typed(&what, ctx.out).map_err(|error| refused(&error)))?;
+        let keys = SlackKeys::asked(&folder, |what| typed(&what, ctx.out))?;
         keys.write(&folder)
             .map_err(|error| refused(&format_args!("{}: {error}", folder.display())))?;
         ctx.out
