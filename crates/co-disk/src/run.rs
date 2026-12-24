@@ -51,7 +51,11 @@ impl Run<'_> {
             if (self.stopped)() {
                 break;
             }
-            if let Some(why) = self.take(kind, name).unwrap_or_else(|error| Some(error.to_string())) {
+            let taken = match kind {
+                KindName::Builds | KindName::Caches | KindName::Packages => self.take(kind, name),
+                KindName::Images => self.take_image(name),
+            };
+            if let Some(why) = taken.unwrap_or_else(|error| Some(error.to_string())) {
                 let name = name.clone();
                 self.log.add(&Record::Stays {
                     kind,
@@ -109,6 +113,30 @@ impl Run<'_> {
         // What waits for the locks goes on in the folder while the rest is deleted beside it.
         drop(held);
         self.delete(&take).map(|()| None)
+    }
+
+    /// Removes the image `name`, or says why it stays. Its registry confirms it first, and Docker itself refuses where a
+    /// container came to it since.
+    fn take_image(&self, name: &str) -> io::Result<Option<String>> {
+        let images = self.disk.images();
+        let Some(image) = images.find(name)? else {
+            return Ok(None);
+        };
+        if let Some(why) = images.keeps(&image, &(self.users)()) {
+            return Ok(Some(why));
+        }
+        if !images.is_held(&image) {
+            return Ok(Some("its registry does not confirm that it holds it".to_owned()));
+        }
+        self.log.add(&Record::Removes {
+            image: image.name.clone(),
+        })?;
+        images.remove(&image).map_err(io::Error::other)?;
+        self.log.add(&Record::Removed {
+            image: image.name,
+            bytes: image.size,
+        })?;
+        Ok(None)
     }
 
     /// An empty folder in `folder` for `paths`, as the log names it.

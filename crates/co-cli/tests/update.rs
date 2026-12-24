@@ -1439,6 +1439,38 @@ fn a_misspelt_key_of_the_queue_is_told_with_its_file() {
     assert!(why.contains("lanes.toml") && why.contains("programms"), "{why}");
 }
 
+/// Breaks, each in turn: read past a key of `routing.toml` that nobody knows, or leave a switch out of the table of
+/// switches, and a guard is off without a word.
+#[test]
+fn a_slip_in_a_switch_is_told() {
+    let sample = Sample::copied();
+    let build = Build::at(sample.0.path());
+    let unsaid = |setting: Setting| setting.unsaid(&build).expect("the file reads");
+    let slips = [
+        (Setting::Routing, "ask_waits = false", "ask_wait = true", "ask_waits"),
+        (Setting::Shell, "closed = false", "close = true", "closed"),
+    ];
+    for (setting, line, slip, switch) in slips {
+        assert_eq!(unsaid(setting), Vec::<&str>::new(), "{setting}");
+        let file = sample.0.path().join(setting.file());
+        let said = fs::read_to_string(&file).expect("the file");
+        assert!(said.contains(line), "{setting}");
+
+        fs::write(&file, said.replacen(line, "", 1)).expect("the file");
+        assert!(sample.reads(setting), "{setting} may leave it out");
+        assert_eq!(unsaid(setting), [switch]);
+
+        fs::write(&file, said.replacen(line, slip, 1)).expect("the file");
+        let why = setting.read(&build).expect_err("a slip").to_string();
+        let key = slip.split(' ').next().expect("a key");
+        assert!(why.contains(&format!("unknown field `{key}`")), "{why}");
+    }
+    let routing = sample.0.path().join(Setting::Routing.file());
+    let said = fs::read_to_string(Build::compiled().path().join(Setting::Routing.file())).expect("the file");
+    fs::write(&routing, said.replacen("discovery = true", "discover = true", 1)).expect("the file");
+    assert!(!sample.reads(Setting::Routing), "a question's slip");
+}
+
 /// Break: leave a file out of [`Setting::ALL`], and its mistake is found by the command that reads it. The program
 /// reads `company.toml` at each start, before any command.
 #[test]

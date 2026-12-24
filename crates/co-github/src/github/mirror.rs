@@ -14,6 +14,7 @@ use crate::github::Result;
 use crate::github::error::GitHubError;
 use crate::github::merging::Merging;
 use crate::github::process::{Run, Tool};
+use crate::github::pull_request::MergeMethod;
 
 /// How long one fetch may take, the first of a repository included.
 const DEADLINE: Duration = Duration::from_secs(300);
@@ -57,7 +58,7 @@ impl Source {
             "fetch.fsckObjects=true",
             "gc.autoDetach=false",
             "maintenance.autoDetach=false",
-            // Nothing else reads here, so what no ref holds goes at once.
+            // What no ref holds goes at once: a merge tried meanwhile fails, and nobody keeps one.
             "gc.pruneExpire=now",
             "credential.helper=",
             "credential.useHttpPath=true",
@@ -158,6 +159,26 @@ impl Mirror<'_> {
     /// What merging `head` into `base` gives.
     pub fn merge(&self, base: &Sha, head: &Sha) -> Result<Merging> {
         Merging::of(&self.path, base.as_str(), head.as_str())
+    }
+
+    /// The commit that `head` merged into `base` by `method` would give, which no ref holds; none where the two conflict.
+    pub fn merged(&self, base: &Sha, head: &Sha, method: MergeMethod) -> Result<Option<Sha>> {
+        let Merging::Clean(tree) = self.merge(base, head)? else {
+            return Ok(None);
+        };
+        let mut args = vec![
+            "-c",
+            "user.name=co",
+            "-c",
+            "user.email=co@localhost",
+            "commit-tree",
+            &tree,
+        ];
+        args.extend(["-m", "A merge that is tried", "-p", base.as_str()]);
+        if method == MergeMethod::Merge {
+            args.extend(["-p", head.as_str()]);
+        }
+        self.sha(self.git(&args)?.trim()).map(Some)
     }
 
     /// Where `head` left `base`; none where the two share no commit.

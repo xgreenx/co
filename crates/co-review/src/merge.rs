@@ -1,6 +1,9 @@
 //! `co pr merge`: a PR merged at the head its merger names, once what a merge can miss is read: an open point of a
 //! person, a failed check, a hold, a head that moved.
 
+use std::collections::BTreeSet;
+use std::slice;
+
 use co_core::company::OWNER;
 use co_core::{AskedMethod, At, Decision, GateName, MANAGER, PrState, PullRequestRef, Refusal, Ruling, Sha};
 use co_github::{
@@ -8,6 +11,7 @@ use co_github::{
     RollupState,
 };
 use co_ledger::needs::Blocked;
+use co_messages::queue::HeldPr;
 use co_store::task::{Judge, Tasks};
 
 use crate::company::{Company, CompanyError};
@@ -265,12 +269,14 @@ impl Company<'_> {
     /// Merges each of `requests` on its own as the answer is iterated, in their order: one refused stops no other. Every
     /// PR is read before the first merges, so no merge leaves GitHub still working out whether the next one does. While
     /// GitHub works it out for one of them it is asked `again`, and after that wait every PR is read anew. What the
-    /// company's store holds against one is read again right before it merges.
+    /// company's store holds against one is read again right before it merges. `before` hears of each that can
+    /// merge, and how, ahead of that last look.
     pub fn merge<'r>(
         &mut self,
         github: &(impl GitHub + Merger),
         requests: &'r [MergeRequest],
         again: AskAgain,
+        before: impl Fn(&MergeRequest, MergeMethod),
     ) -> impl Iterator<Item = Attempt<'r>> {
         let mut looked = self.look(github, requests);
         let unsettled: Vec<PullRequestRef> = looked
@@ -285,18 +291,20 @@ impl Company<'_> {
             });
             looked = self.look(github, requests);
         }
-        looked.into_iter().map(|looked| {
+        looked.into_iter().map(move |looked| {
             let Looked {
                 request,
                 state,
                 mergeable,
             } = looked;
             let merged = mergeable.map_err(Refusal::from).and_then(|mergeable| {
-                self.unstopped(request)?;
                 let merged = Merged {
                     method: mergeable.method(),
                     unnamed: mergeable.unnamed.clone(),
                 };
+                // It may take seconds, in which a stop can come.
+                before(request, merged.method);
+                self.unstopped(github, request)?;
                 mergeable.merge(github).map(|()| merged)
             });
             Attempt { request, state, merged }
@@ -321,12 +329,13 @@ impl Company<'_> {
     }
 
     /// Refused when the store holds what stops `request` by now, though it held nothing when its PR was read.
-    fn unstopped(&self, request: &MergeRequest) -> Result<(), CompanyError> {
+    fn unstopped(&self, github: &impl GitHub, request: &MergeRequest) -> Result<(), CompanyError> {
         let MergeRequest { pr, sha, .. } = request;
         let look = request.look(At::from(self.store.now()));
         self.may_merge(pr)?;
-        if let Some(hold) = self.holds.on(pr)?.first() {
-            return Err(Refusal::new(format!("Held while the merges ran: {}", Held(hold))).into());
+        let mut holds = self.holds.on(pr)?.into_iter().chain(self.held_parts(github, request)?);
+        if let Some(hold) = holds.next() {
+            return Err(Refusal::new(format!("Held while the merges ran: {}", Held(&hold))).into());
         }
         let changes = self.reviews(pr)?.into_iter().flat_map(|(_, verdicts)| verdicts);
         let mut stops = changes.filter(|verdict| {
@@ -341,6 +350,39 @@ impl Company<'_> {
             .into()),
             None => Ok(()),
         }
+    }
+
+    /// The holds on the requests that `request` joins: those of its repository that its description links and of which its
+    /// head holds a commit, the newest or not, but for a merged one. None unless it is a joint request.
+    fn held_parts(&self, github: &impl GitHub, request: &MergeRequest) -> Result<Vec<HeldPr>, CompanyError> {
+        let MergeRequest { pr, sha, joint, .. } = request;
+        if !joint {
+            return Ok(Vec::new());
+        }
+        let text = github.issue_text(pr)?.body.unwrap_or_default();
+        let linked: BTreeSet<PullRequestRef> = PullRequestRef::linked(&text)
+            .filter(|part| part.repo == pr.repo && part != pr)
+            .collect();
+        let mut parts = Vec::new();
+        for part in linked {
+            let holds = self.holds.on(&part)?;
+            if holds.is_empty() {
+                continue;
+            }
+            let unread = || Refusal::new(format!("GitHub shows no {part}, which {pr} links and a member holds."));
+            let head = github.heads(slice::from_ref(&part))?.remove(&part).ok_or_else(unread)?;
+            if head.state == PrState::Merged {
+                continue;
+            }
+            // A head that holds any commit of a request holds its oldest.
+            let oldest = github.pr_commits(&part)?.into_iter().next();
+            if let Some(oldest) = oldest
+                && github.contains(&part.repo, &oldest, sha.as_str())?
+            {
+                parts.extend(holds);
+            }
+        }
+        Ok(parts)
     }
 
     /// Whether this session may merge `request`'s PR now, from `state` and what `github` tells of its reviews and its
@@ -377,10 +419,11 @@ impl Company<'_> {
 
     /// All that keeps `request`'s PR from merging, whoever merges it, from `state` and what `github` tells of its
     /// reviews. It is not open or at another head than `state`'s, and then nothing else is told; it is a draft,
-    /// stacked, held by a member, or goes into a branch that is not the repo's default; GitHub blocks it; a person's
-    /// changes request or the manager's changes at its head stand; a review group its change needs has not approved
-    /// it; no merge line names a test run the repo asks for its files. To be read, and left out where it is older than
-    /// the moment `request` names: open points, a reviewer's standing changes, and checks that failed or still run.
+    /// stacked, held by a member or joins a request that is, or goes into a branch that is not the repo's default;
+    /// GitHub blocks it; a person's changes request or the manager's changes at its head stand; a review group its
+    /// change needs has not approved it; no merge line names a test run the repo asks for its files. To be read, and
+    /// left out where it is older than the moment `request` names: open points, a reviewer's standing changes, and
+    /// checks that failed or still run.
     pub fn stops(
         &self,
         github: &impl GitHub,
@@ -408,6 +451,11 @@ impl Company<'_> {
         }
         let holds = state.holds.iter().flatten();
         stops.extend(holds.map(|hold| Stop::new(StopKind::Held, Held(hold).to_string())));
+        let parts = self.held_parts(github, request)?;
+        stops.extend(parts.iter().map(|hold| {
+            let why = format!("{pr} joins a held request: {}", Held(hold));
+            Stop::new(StopKind::Held, why)
+        }));
         if state.held() {
             let why = format!("the manager holds {pr}: their changes stand at its head.");
             stops.push(Stop::company(why));

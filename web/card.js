@@ -1,12 +1,12 @@
 // The card of a task: one screen of tiles, each of which opens over the whole card and goes back. The tile that waits on
 // the owner acts in place. Its layout follows its own size, so it stands in any place.
 
-import { called, day, el, ending, linked, moment, prLink, swap } from './dom.js'
-import { settled } from './press.js'
+import { SETTLES, called, day, el, ending, linked, moment, prLink, swap } from './dom.js'
+import { loose, opens } from './needs.js'
 import { plan, said } from './source.js'
 import { svg } from './svg.js'
 import { talk } from './talk.js'
-import { answer, listed, whole } from './waiting.js'
+import { answer, listed, missing, whole } from './waiting.js'
 
 /** @import { Member, Parts, Row, Task } from './answers.js' */
 /** @import { buttons } from './press.js' */
@@ -42,9 +42,7 @@ const STATES = {
 /** So many lines a tile holds at most; a small one shows fewer. */
 const SHOWN = 6
 /** How long an answered question shows what became of it before the next one comes, ms. */
-const STAYS = 1_600
-/** How long the next one takes no press, which was meant for the one before it, ms. */
-const SETTLES = 500
+export const STAYS = 1_600
 
 const ICONS = {
   back: 'M15 5l-7 7 7 7',
@@ -253,7 +251,7 @@ function urgent(one, acts, says) {
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let next
   /** @param {Wait | undefined} wait */
-  const open = (wait) => !!wait && !says.answered(wait) && !(wait.n !== undefined && settled(acts.stand(wait.n)))
+  const open = (wait) => !!wait && opens(acts, says)(wait)
 
   /** The next open one takes the place, and no press for a moment. */
   function turn() {
@@ -317,6 +315,56 @@ function urgent(one, acts, says) {
   }
 }
 
+/** The questions under each other, each in full. @param {ReturnType<typeof buttons>} acts @param {ReturnType<typeof forms>} says @param {HTMLElement} title gets the focus of a button that is gone */
+function questions(acts, says, title) {
+  const place = el('div', 'asks')
+  /** Each that waits, by its key. @type {Map<string, ReturnType<typeof ask>>} */
+  let all = new Map()
+  return {
+    place,
+    /** @param {Wait[]} own @param {Parts} parts */
+    show(own, parts) {
+      const fresh = new Map(own.map((wait) => [wait.key, all.get(wait.key) ?? ask(acts, says, title)]))
+      for (const [key, one] of all) if (!fresh.has(key)) one.place.remove()
+      all = fresh
+      own.forEach((wait, i) => {
+        const one = /** @type {ReturnType<typeof ask>} */ (all.get(wait.key))
+        one.fill(wait, parts)
+        if (place.children[i] !== one.place) place.insertBefore(one.place, place.children[i] ?? null)
+      })
+    },
+    clear() {
+      all = new Map()
+      place.replaceChildren()
+    },
+  }
+}
+
+/**
+ * The card of what waits without a task: its questions under each other.
+ * @param {HTMLElement} place
+ * @param {ReturnType<typeof buttons>} acts
+ * @param {ReturnType<typeof forms>} says
+ * @param {() => void} close
+ */
+export function rest(place, acts, says, close) {
+  const title = el('h2', '', 'Without a task')
+  title.id = 'card-title'
+  title.tabIndex = -1
+  const all = questions(acts, says, title)
+  const note = el('p', 'quiet')
+  const head = el('div', 'head', title, button('round glass', 'Close', close, icon('close')))
+  place.replaceChildren(el('article', 'deck', el('section', 'page glass needs', head, el('div', 'inside', all.place, note))))
+  return {
+    /** @param {Parts} parts */
+    show(parts) {
+      all.show(listed(parts.waits).filter(loose(parts)), parts)
+      note.textContent = missing(parts.waits).join(' ')
+    },
+    clear: () => place.replaceChildren(),
+  }
+}
+
 /**
  * @param {HTMLElement} place
  * @param {ReturnType<typeof buttons>} acts
@@ -348,12 +396,13 @@ export function card(place, acts, says, close) {
   const home = el('div', 'home', top, ...[status, needs, decisions, pieces, team].map((one) => one.place), unread)
   const first = urgent(needs, acts, says)
 
+  const back = button('round glass', 'Back', shut, icon('back'))
+  const asking = questions(acts, says, back)
   const goal = el('p', 'goal')
   const rules = el('div', 'rules')
   const holds = part('What holds it up', 'holds')
   const turns = el('div', '')
   const prs = part('Pull requests', 'prs')
-  const asking = el('div', 'asks')
   const decided = el('ul', 'decided')
   const rows = part('Open', 'rows')
   const done = finished()
@@ -362,14 +411,13 @@ export function card(place, acts, says, close) {
   /** What each page holds. @type {Record<Name, HTMLElement[]>} */
   const inside = {
     status: [goal, rules, holds.place, prs.place, turns],
-    needs: [asking],
+    needs: [asking.place],
     decisions: [decided],
     parts: [rows.place, done.place],
     team: [people],
     chat: [words.place],
   }
   const name = el('h3', '')
-  const back = button('round glass', 'Back', shut, icon('back'))
   const body = el('div', 'inside')
   const page = el('section', 'page glass', el('div', 'head', back, name), body)
   page.hidden = true
@@ -377,8 +425,6 @@ export function card(place, acts, says, close) {
 
   /** The page that is open. @type {Name | undefined} */
   let at
-  /** Each that waits, by its key. @type {Map<string, ReturnType<typeof ask>>} */
-  let asks = new Map()
   /** @type {string | undefined} */
   let id
 
@@ -416,8 +462,7 @@ export function card(place, acts, says, close) {
     const { waits, members } = parts
     if (task.id !== id) {
       id = task.id
-      asks = new Map()
-      asking.replaceChildren()
+      asking.clear()
       first.clear()
       shut()
     }
@@ -452,14 +497,7 @@ export function card(place, acts, says, close) {
     chat.ariaLabel = left ? `Chat, ${left} ${left === 1 ? 'question waits' : 'questions wait'} on you` : 'Chat'
     unread.hidden = waits !== null
     home.classList.toggle('calm', !own.length && waits !== null)
-    const fresh = new Map(own.map((wait) => [wait.key, asks.get(wait.key) ?? ask(acts, says, back)]))
-    for (const [key, one] of asks) if (!fresh.has(key)) one.place.remove()
-    asks = fresh
-    own.forEach((wait, i) => {
-      const one = /** @type {ReturnType<typeof ask>} */ (asks.get(wait.key))
-      one.fill(wait, parts)
-      if (asking.children[i] !== one.place) asking.insertBefore(one.place, asking.children[i] ?? null)
-    })
+    asking.show(own, parts)
     // The last question was answered elsewhere while its page was open.
     if (at === 'needs' && !own.length) shut()
 
@@ -489,6 +527,8 @@ export function card(place, acts, says, close) {
     /** Reads what was said since. */
     again: words.again,
     back: shut,
+    /** Whether a page of it is open. */
+    reads: () => !!at,
     /** No text of a task that may no longer be shown stays in the page. */
     clear() {
       first.clear()

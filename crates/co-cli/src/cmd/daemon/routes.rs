@@ -25,6 +25,7 @@ use co_messages::msg::delivered::Deliveries;
 use co_messages::msg::due::Ringing;
 use co_messages::msg::held::HoldNotices;
 use co_messages::msg::notices::WakeNotices;
+use co_messages::msg::press::judged::Judges;
 use co_messages::msg::press::routes::Presses;
 use co_messages::msg::prompt::Prompting;
 use co_messages::msg::question::Questioning;
@@ -51,6 +52,7 @@ use co_page::members::Crews;
 use co_page::notes::LiveNotes;
 use co_page::roles::RoleSetups;
 use co_page::rows::TaskPlan;
+use co_page::steps::TaskSteps;
 use co_page::switches::Switched;
 use co_page::talk::TaskTalk;
 use co_page::tasks::OpenTasks;
@@ -65,6 +67,7 @@ use co_store::queue::Queues;
 use co_store::task::KeptFiles;
 use co_usage::Tally;
 use co_watch::conflicts::ConflictNews;
+use co_watch::conflicts::given::{GivenRoute, Givens};
 use co_watch::deploys::RunNews;
 use co_watch::duty::Records;
 use co_watch::headchecks::HeadChecks;
@@ -209,6 +212,10 @@ impl<'d> Routes<'d> {
         missing: SyncSender<()>,
     ) -> Result<(Server, Option<Tended>), Refusal> {
         let (news, heard) = PressNews::of(Arc::clone(&self.room));
+        let judges = Judges {
+            screens: self.screens.clone(),
+            works: self.staff.clone(),
+        };
         let desk = self.sign_in();
         let door = desk.as_ref().map(SignInDesk::page);
         let disk = self.disk();
@@ -219,6 +226,7 @@ impl<'d> Routes<'d> {
             pressing,
             words: Arc::new(self.word_mail()),
             disk: Arc::new(disk.clone()),
+            judges,
         });
         let buttons = presses.as_ref().map(|presses| Arc::clone(&presses.buttons));
         let mut handlers = self.events(arrived, Arc::new(news), buttons.clone())?;
@@ -387,6 +395,10 @@ impl<'d> Routes<'d> {
             taken: Arc::new(reading.clone()),
             records: Records::of(home, id),
         };
+        let givens = Givens {
+            records: Records::of(home, id),
+            mirrors: self.daemon.mirrors(),
+        };
         let mut handlers: Handlers = vec![
             Arc::new(Managers::of(&sending, home, &state)),
             Arc::new(ringing),
@@ -432,6 +444,7 @@ impl<'d> Routes<'d> {
                 identify.clone(),
             )),
             Arc::new(Served::<question::OpenRoute, _>::of(questioning, identify.clone())),
+            Arc::new(Served::<GivenRoute, _>::of(givens, identify.clone())),
             Arc::new(Served::<NextRoute, _>::of(nexts, identify)),
         ];
         handlers.extend(through);
@@ -576,6 +589,10 @@ impl<'d> Routes<'d> {
             staff: self.staff.clone(),
             screens: self.screens.clone(),
         };
+        let steps = TaskSteps {
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+        };
         let wishes = WishList {
             build: self.daemon.build.clone(),
             store: store.clone(),
@@ -595,6 +612,7 @@ impl<'d> Routes<'d> {
             Arc::new(setups),
             Arc::new(boards),
             Arc::new(deploys),
+            Arc::new(steps),
             Arc::new(wishes),
             Arc::new(queues),
             Arc::new(standings),

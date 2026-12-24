@@ -11,14 +11,14 @@ use co_core::{Acts, Clock, Doer, Refusal, TaskId};
 use co_github::{Act, ActError, Acting, Before, MergeMethod, Seen};
 use co_messages::awaited::Item;
 use co_messages::button::fixed::Look;
-use co_messages::button::{Press, Ready, Shown, Stand};
+use co_messages::button::{LastFailure, Press, Ready, Shown, Stand};
 use co_messages::members::{Reach, Staff};
 use co_messages::messages::ended::EndedBy;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{
     Awaited, AwaitedDone, AwaitedEdited, AwaitedRunDone, Ending, PrHold, PrUnhold, PressSeen, Record, RunEnding,
 };
-use co_messages::messages::room::Room;
+use co_messages::messages::room::{Mending, Room};
 use co_messages::msg::press::{Busy, Looks, NotPressed, Pressing};
 use co_messages::queue::HeldPr;
 use co_messages::send::Secrets;
@@ -424,7 +424,7 @@ fn a_held_merge_says_who_holds_it_and_takes_no_press() {
     page.is_held();
     let line = format!("On hold: lead-1 holds {PR} since 2026-05-04T12:00:00+00:00: The index is missing.");
     assert!(
-        matches!(page.stand(), Stand::Held { by, why } if HeldPr::closes(&by) == [line.as_str()] && why.is_empty()),
+        matches!(page.stand(), Stand::Held { by, why, failed: None } if HeldPr::closes(&by) == [line.as_str()] && why.is_empty()),
         "{:?}",
         page.stand()
     );
@@ -434,6 +434,32 @@ fn a_held_merge_says_who_holds_it_and_takes_no_press() {
     page.pressing.room.add(vec![lifted(PR)]).expect("the lift");
     page.pressing.press(&press, BROWSER).expect("a press").finish();
     assert_eq!(page.started(), [(merge(false), true)]);
+}
+
+/// Break: tell of a hold or a conflict alone, and the owner never learns that his last press failed, when, nor where to look.
+#[test]
+fn a_merge_that_waits_for_a_member_keeps_how_its_last_press_failed() {
+    let page = Page::with(merge(false), vec![not_done("A rule holds it back.")]);
+    page.press();
+    let Stand::Failed { at, why, link, .. } = page.stand() else {
+        panic!("it failed: {:?}", page.stand());
+    };
+    let last = Some(LastFailure { at, why, link });
+    let Act::Merge { pr, head, .. } = merge(false) else {
+        panic!("a merge");
+    };
+    let by = "dev-2".to_owned();
+    page.pressing.room.conflicts([(pr, Mending { head, by })].into());
+    let Stand::Conflict { why, failed, .. } = page.stand() else {
+        panic!("it conflicts: {:?}", page.stand());
+    };
+    assert_eq!((why, failed), (Vec::new(), last.clone()));
+    page.pressing.room.conflicts(BTreeMap::new());
+    page.is_held();
+    let Stand::Held { why: more, failed, .. } = page.stand() else {
+        panic!("it is held: {:?}", page.stand());
+    };
+    assert_eq!((more, failed), (Vec::new(), last));
 }
 
 /// Names that read only while another thread can read the log.

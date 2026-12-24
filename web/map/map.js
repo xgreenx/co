@@ -203,7 +203,7 @@ export function map(place, open) {
       parts = next
       const { tasks, waits } = parts
       const all = waiting(waits).length + (waits?.hidden ?? 0)
-      count.textContent = waits ? `${all}` : ''
+      count.textContent = all ? `${all}` : ''
       const wait = all === 1 ? 'waits on you' : 'wait on you'
       words.textContent = !waits ? '' : all ? wait : 'nothing waits on you'
       none.hidden = !!tasks?.tasks.length

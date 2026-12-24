@@ -146,6 +146,8 @@ export interface Item {
   mark: string
   /** Where its button stands; none for an item that no press ends. */
   stand: Stand | null
+  /** Set while GitHub has yet to tell of the button: it stands as the item has it, without what GitHub adds. */
+  unread?: boolean
   /** What the owner answered to it, null for words the page may not show; none while it is open, as it is again once it is written anew. */
   answered?: { at: string; words: string | null }
 }
@@ -157,7 +159,15 @@ export type Stand =
   | { is: 'listed'; list: number }
   | { is: 'stopped'; why: string[] }
   /** Members hold what it merges, and `why` is what else stops it. A press can be taken once the last hold is lifted. */
-  | { is: 'held'; by: { by: string; since: string; reason: string[] }[]; why: string[] }
+  | {
+      is: 'held'
+      by: { by: string; since: string; reason: string[] }[]
+      why: string[]
+      /** How its last press failed. */
+      failed?: { at: string; why: string; link: string | null }
+    }
+  /** What it merges conflicts with its base, `by` mends that, and `why` is what else is known to stop it. */
+  | { is: 'conflict'; by: string; why: string[]; failed?: { at: string; why: string; link: string | null } }
   | { is: 'pressed'; at: string; link: string | null }
   | { is: 'done'; at: string; link: string }
   | { is: 'failed'; at: string; why: string; link: string | null; next: Ready | null }

@@ -19,6 +19,7 @@ use co_page::members::MembersRoute;
 use co_page::notes::NotesRoute;
 use co_page::roles::RolesRoute;
 use co_page::rows::RowsRoute;
+use co_page::steps::StepsRoute;
 use co_page::switches::SwitchesRoute;
 use co_page::talk::TalkRoute;
 use co_page::tasks::TasksRoute;
@@ -113,6 +114,8 @@ pub(crate) enum Question {
     Look,
     /// The deployments of a task.
     Deploys,
+    /// The steps a task went through.
+    Steps,
     /// What the owner wished for.
     Wishes,
     /// Which parts of the page changed.
@@ -137,6 +140,7 @@ impl Question {
             DecisionsRoute::NAME => Some(Question::Decisions),
             RolesRoute::NAME => Some(Question::Roles),
             DeploysRoute::NAME => Some(Question::Deploys),
+            StepsRoute::NAME => Some(Question::Steps),
             VersionsRoute::NAME => Some(Question::Versions),
             LookRoute::NAME => Some(Question::Look),
             WishesRoute::NAME => Some(Question::Wishes),
@@ -180,6 +184,7 @@ impl Question {
             Question::Decisions => fields.ask().and_then(|ask| answer::<DecisionsRoute>(&ask, daemon)),
             Question::Roles => fields.none().and_then(|ask| answer::<RolesRoute>(&ask, daemon)),
             Question::Deploys => fields.ask().and_then(|ask| answer::<DeploysRoute>(&ask, daemon)),
+            Question::Steps => fields.ask().and_then(|ask| answer::<StepsRoute>(&ask, daemon)),
             Question::Versions => fields.none().and_then(|ask| answer::<VersionsRoute>(&ask, daemon)),
             Question::Look => fields.none().and_then(|ask| answer::<LookRoute>(&ask, daemon)),
             Question::Wishes => fields.none().and_then(|ask| answer::<WishesRoute>(&ask, daemon)),

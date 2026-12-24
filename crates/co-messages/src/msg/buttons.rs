@@ -14,7 +14,7 @@ use crate::button::{Act, Stand};
 use crate::messages::mailroom::Mailroom;
 use crate::messages::presses::PressedAct;
 use crate::messages::record::PrHold;
-use crate::messages::room::Part;
+use crate::messages::room::{Part, Room};
 use crate::msg::press::{NotPressed, Pressing};
 
 /// The buttons of the owner's list, each read from GitHub when it is new, when an event names it, when a press
@@ -26,8 +26,8 @@ pub struct KeptButtons {
     news: AtomicU64,
 }
 
-/// What a stand was read for: another word of the item, another press of it, its turn in a pressed list or another hold
-/// of what it merges, and the stand says nothing any more.
+/// What a stand was read for: another word of the item, another press of it, its turn in a pressed list, another hold
+/// or conflict of what it merges, and the stand says nothing any more.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Subject {
     item: Item,
@@ -36,11 +36,13 @@ struct Subject {
     list: Option<u32>,
     /// The members' holds of the pull request it merges.
     holds: Vec<PrHold>,
+    /// Who mends the conflict of that pull request.
+    conflict: Option<String>,
 }
 
 impl Subject {
-    /// `item` as `mailroom` holds its press; none for one without a button.
-    fn of(mailroom: &Mailroom, item: Item) -> Option<Subject> {
+    /// `item` as `mailroom`, that of `room`, holds its press; none for one without a button.
+    fn of(room: &Room, mailroom: &Mailroom, item: Item) -> Option<Subject> {
         let holds = match item.button.as_ref()? {
             Act::Merge { pr, .. } => mailroom.pr_holds(pr).to_vec(),
             _ => Vec::new(),
@@ -48,6 +50,7 @@ impl Subject {
         let press = mailroom.press(item.n).cloned();
         let list = mailroom.lists().find_map(|kept| kept.list.waiting(item.n));
         Some(Subject {
+            conflict: Pressing::conflict(room, &item),
             item,
             press,
             list,
@@ -127,10 +130,8 @@ impl KeptButtons {
     /// Where the button of `item` stands; none for an item without one. It asks GitHub nothing: until that has told of
     /// the item as it is now, the button stands as its act and the log have it.
     pub fn stand(&self, item: &Item) -> Option<Standing> {
-        let subject = self
-            .pressing
-            .room
-            .read(|mailroom| Subject::of(mailroom, item.clone()))?;
+        let room = &self.pressing.room;
+        let subject = room.read(|mailroom| Subject::of(room, mailroom, item.clone()))?;
         if let Some(stand) = subject.logged() {
             return Some(Standing { stand, told: true });
         }
@@ -184,7 +185,7 @@ impl KeptButtons {
         let room = &self.pressing.room;
         let subjects: Vec<Subject> = room.read(|mailroom| {
             let items = mailroom.awaited_items().map(Item::from);
-            items.filter_map(|item| Subject::of(mailroom, item)).collect()
+            items.filter_map(|item| Subject::of(room, mailroom, item)).collect()
         });
         self.kept()
             .retain(|n, _| subjects.iter().any(|subject| subject.item.n == *n));
@@ -206,7 +207,10 @@ impl KeptButtons {
     /// Reads the buttons as they come due, for as long as the daemon runs.
     pub fn follow(&self) -> Infallible {
         let room = &self.pressing.room;
-        let state = |mailroom: &Mailroom| (mailroom.list_changes(), self.news.load(Ordering::SeqCst));
+        let state = |mailroom: &Mailroom| {
+            let news = self.news.load(Ordering::SeqCst);
+            (mailroom.list_changes(), room.moves(Part::Conflicts), news)
+        };
         loop {
             let read = room.read(state);
             let left = self.read_due().duration_since(self.pressing.clock.now());
@@ -227,7 +231,11 @@ impl KeptButtons {
         match read {
             Ok(Some(stand)) => {
                 let known = one.told.as_ref().is_some_and(|(told, _)| *told == stand);
-                if matches!(stand, Stand::Stopped { .. } | Stand::Held { .. }) && !known {
+                if matches!(
+                    stand,
+                    Stand::Stopped { .. } | Stand::Held { .. } | Stand::Conflict { .. }
+                ) && !known
+                {
                     wait = KeptButtons::AGAIN;
                 }
                 one.told = Some((stand, now));

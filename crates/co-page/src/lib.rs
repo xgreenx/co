@@ -26,6 +26,7 @@ pub mod plans;
 mod reader;
 pub mod roles;
 pub mod rows;
+pub mod steps;
 pub mod switches;
 pub mod talk;
 pub mod tasks;

@@ -515,7 +515,7 @@ impl Daemon {
         });
         let unlinked = Unlinked {
             reviews: self.reviews(),
-            reports: self.reports(room, clock.clone())?,
+            reports: self.reports(room, &staff, clock.clone())?,
             mains: self.mains(),
         };
         let notify = Arc::new(RoomNotices {
@@ -586,7 +586,12 @@ impl Daemon {
 
     /// The issues `issues.toml` has somebody told of, for the company's daemon alone: a test's copy of a store must
     /// tell nobody. None where the file does not read; the log says why.
-    fn reports(&self, room: &Arc<Room>, clock: Arc<SystemClock>) -> Result<Option<Reports>, Refusal> {
+    fn reports(
+        &self,
+        room: &Arc<Room>,
+        staff: &Arc<KeptStaff>,
+        clock: Arc<SystemClock>,
+    ) -> Result<Option<Reports>, Refusal> {
         if !self.company {
             return Ok(None);
         }
@@ -597,7 +602,7 @@ impl Daemon {
         let Ok(rows) = rows else {
             return Ok(None);
         };
-        let sends = Arc::new(self.sends(room, clock.clone())?);
+        let sends = Arc::new(self.sends(room, staff, clock.clone())?);
         let config = ReaderToml::of(&self.build)
             .inspect_err(|error| tracing::error!(%error, "co daemon: no watched issue is told"));
         let Ok(config) = config else {
@@ -618,11 +623,16 @@ impl Daemon {
         }))
     }
 
-    /// The watcher's own messages to an address, logged in `room`.
-    fn sends(&self, room: &Arc<Room>, clock: Arc<SystemClock>) -> Result<WatcherSends, Refusal> {
+    /// The watcher's own messages to an address, logged in `room` and resolved by `staff`, the copy every route reads.
+    fn sends(
+        &self,
+        room: &Arc<Room>,
+        staff: &Arc<KeptStaff>,
+        clock: Arc<SystemClock>,
+    ) -> Result<WatcherSends, Refusal> {
         Ok(WatcherSends {
             room: Arc::clone(room),
-            staff: self.store.clone(),
+            staff: Arc::<KeptStaff>::clone(staff),
             clock,
             limits: Arc::new(self.limits()?),
         })
@@ -705,7 +715,7 @@ impl Daemon {
         let clock = Arc::new(SystemClock);
         let duties = Arc::new(Duties {
             store: self.store.clone(),
-            sends: self.sends(room, clock.clone())?,
+            sends: self.sends(room, &kept, clock.clone())?,
             records: Records::of(&self.home, &self.id),
             clock,
         });
@@ -799,7 +809,7 @@ impl Daemon {
             running.start(&duties, deploys).map_err(started)?;
         }
         let mirrors = self.mirrors();
-        let conflicts = Conflicts::of(self.github(), Arc::clone(&kept), mirrors, conflicts);
+        let conflicts = Conflicts::of(self.github(), Arc::clone(&kept), mirrors, conflicts, Arc::clone(room));
         running.start(&duties, conflicts).map_err(started)?;
         running
             .start(&duties, DueReminders { store: store.clone() })
@@ -853,7 +863,7 @@ impl Daemon {
     }
 
     /// The copies of the repositories in which git tries merges, signed in as the App where it is installed.
-    fn mirrors(&self) -> Mirrors {
+    pub fn mirrors(&self) -> Mirrors {
         let helper = AppConfig::named(&self.build).then(|| GitValue::AppHelper.to_string());
         Mirrors {
             folder: self.home.state_dir(&self.id).join(MIRRORS),
