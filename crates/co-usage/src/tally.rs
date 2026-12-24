@@ -260,7 +260,7 @@ impl Tally {
     pub fn served(&self, ask: &Ask, now: Timestamp) -> Document {
         let mut served = self.served.lock().whole();
         let fresh = |last: &&Served| {
-            last.ask == *ask && (SignedDuration::ZERO..SERVED_FOR).contains(&now.duration_since(last.at))
+            ask.answered_by(&last.ask) && (SignedDuration::ZERO..SERVED_FOR).contains(&now.duration_since(last.at))
         };
         if let Some(last) = served.as_ref().filter(fresh) {
             return last.document.clone();

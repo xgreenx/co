@@ -39,6 +39,21 @@ pub struct Ask {
     pub since: Option<Date>,
 }
 
+impl Ask {
+    /// Whether an answer to `other` answers this ask too: the same tasks, day and standing members by session, name and
+    /// role. A member's state may differ, since an answer's live states may be a minute old; the staff list's other
+    /// fields change with every message and are not read.
+    pub(crate) fn answered_by(&self, other: &Ask) -> bool {
+        self.tasks == other.tasks && self.since == other.since && self.members().eq(other.members())
+    }
+
+    /// Each standing member's session, name and role.
+    fn members(&self) -> impl Iterator<Item = (&str, &str, &str)> {
+        let rows = self.staff.iter().flatten();
+        rows.map(|row| (row.session.as_str(), row.name.as_str(), row.role.as_str()))
+    }
+}
+
 /// Tokens and time in progress per task, tokens tied to no task and `co agent` jobs' per member, USD per UTC day, each
 /// member's live state, the keys merged into another, how many logs are left to read, how many places the last listing
 /// could not read, and when the totals were answered when they are the last full answer kept.

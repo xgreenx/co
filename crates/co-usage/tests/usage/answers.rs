@@ -7,7 +7,9 @@ use std::path::Path;
 use co_usage::{Ask, Document};
 use jiff::{SignedDuration, Timestamp};
 
-use crate::fixture::{Company, Counts, Line, Tool, co, job};
+use co_core::Presence;
+
+use crate::fixture::{Company, Counts, Line, Tool, co, job, opened};
 
 /// A developer's transcript with turns on two tasks and a subagent, and the manager's.
 fn company() -> Company {
@@ -90,6 +92,47 @@ fn an_answer_that_left_a_place_unread_serves_no_second_ask() {
     set(0o755);
     assert_eq!(half.unlisted, 1);
     assert_eq!(tally.served(&co(), Timestamp::UNIX_EPOCH).unlisted, 0);
+}
+
+/// Break: compare the whole staff list, whose counts change with every message.
+#[test]
+fn a_staff_row_whose_state_or_counts_changed_takes_the_last_answer() {
+    let company = company();
+    let tally = company.tally();
+    tally.first_pass();
+    let before = tally.served(&co(), Timestamp::UNIX_EPOCH);
+    let read = tally.opened();
+    let mut busier = co();
+    for row in busier.staff.iter_mut().flatten() {
+        row.state = Presence::Working;
+        row.unread += 3;
+        row.since = Some(opened());
+    }
+
+    company.transcript("cd").append(&[
+        Line::user("Work on T-0001", "13:00"),
+        Line::assistant("d99", 99, vec![], ""),
+    ]);
+    assert_eq!(tally.served(&busier, Timestamp::UNIX_EPOCH), before);
+    assert_eq!(tally.opened(), read);
+}
+
+/// Break: leave the members' roles out of the comparison.
+#[test]
+fn a_member_in_another_role_is_answered_anew() {
+    let company = company();
+    let tally = company.tally();
+    tally.first_pass();
+    tally.served(&co(), Timestamp::UNIX_EPOCH);
+    let mut moved = co();
+    for row in moved.staff.iter_mut().flatten() {
+        row.role = "developer".to_owned();
+    }
+
+    assert_eq!(
+        tally.served(&moved, Timestamp::UNIX_EPOCH),
+        tally.answer(&moved, Timestamp::UNIX_EPOCH)
+    );
 }
 
 /// Break: serve the last answer to any ask.
