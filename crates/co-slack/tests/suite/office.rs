@@ -104,6 +104,9 @@ pub fn slack(replies: &[(&'static str, &[Reply])]) -> MadeUp {
     MadeUp::with(&[&usual[..], replies].concat())
 }
 
+/// Both ends of a wait for news: after which it is asked, and what comes.
+type Asked = (SyncSender<Option<NewsId>>, Receiver<TaskNews>);
+
 /// The team and the model, which do what a test laid down and keep what they were asked.
 pub struct Office {
     pub ask: Ask,
@@ -112,7 +115,7 @@ pub struct Office {
     /// Where a reply waits: it says that it began, and goes on when it is told to.
     pub pause: Mutex<Option<(SyncSender<()>, Receiver<()>)>>,
     /// The news it has: it says after which it is asked, and gives what it is given.
-    pub news: Mutex<Option<(SyncSender<Option<NewsId>>, Receiver<TaskNews>)>>,
+    pub news: Mutex<Option<Asked>>,
     /// How often its sources don't come before they do.
     pub shut: Mutex<u32>,
     did: Mutex<Vec<Did>>,
