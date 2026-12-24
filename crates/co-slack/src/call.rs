@@ -153,6 +153,22 @@ enum Sent<'a> {
     Nothing,
 }
 
+/// Slack's words for a place, a thread or a message that is there no more, or not for the application.
+const GONE: [&str; 5] = [
+    "channel_not_found",
+    "not_in_channel",
+    "is_archived",
+    "thread_not_found",
+    "message_not_found",
+];
+
+impl SlackCallError {
+    /// Whether what the call was about is there no more, so that no further try helps.
+    pub(crate) fn is_gone(&self) -> bool {
+        matches!(self, SlackCallError::Refused { error, .. } if GONE.contains(&error.as_str()))
+    }
+}
+
 impl SlackSelf {
     /// How a text names it.
     pub(crate) fn mention(&self) -> String {

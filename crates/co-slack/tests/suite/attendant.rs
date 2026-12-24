@@ -1,209 +1,16 @@
 //! What a message gets: an answer, a place at the team, one line, or silence; and nothing twice.
 
-use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc::sync_channel;
 use std::thread;
 
-use co_core::{
-    Approvals, At, Build, ChatMessage, ChatPerson, ChatStep, ChatWords, Config, Leaving, SlackPlace, SlackSettings,
-    SlackStanding,
-};
-use co_reader::{Ask, AskError, Replied, Reply as Answer, ReplyError, Shelf};
-use co_slack::{
-    Attendant, Book, Cancelled, ChatAsker, ChatQuestion, ChatTask, Handover, Heard, Mind, NewsId, TaskNews,
-    TaskNewsKind, Team, TeamShut, Unsettled,
-};
-use jiff::Timestamp;
-use serde::Deserialize;
+use co_core::{ChatPerson, ChatStep, ChatWords, SlackPlace, SlackStanding};
+use co_reader::Ask;
+use co_slack::{Attendant, Cancelled, ChatAsker, ChatTask, Handover, Heard, NewsId, TaskNews, TaskNewsKind, Unsettled};
 
 use crate::made_up::{MadeUp, Reply};
-
-const SETTINGS: &str = r#"
-[default]
-company = "read"
-outside = "none"
-channels = "write"
-
-[[workspace]]
-id = "T0EXAMPLE"
-
-[[person]]
-id = "T0EXAMPLE/U0ADA"
-name = "Ada"
-may = "write"
-
-[limits]
-person_an_hour = 2
-day = 5
-kept_for_writers = 2
-tasks_a_day = 20
-task_characters = 4000
-at_once = 3
-dollars_an_answer = 0.05
-answer_within = "3m"
-
-[answers]
-model = "a-model"
-"#;
-
-const OWN: Reply = Reply(
-    200,
-    "",
-    r#"{"ok":true,"team_id":"T0EXAMPLE","user_id":"U0BOT","bot_id":"B0BOT"}"#,
-);
-const SHOP: Reply = Reply(200, "", r#"{"ok":true,"channel":{"id":"C0SHOP"}}"#);
-const DIRECT: Reply = Reply(200, "", r#"{"ok":true,"channel":{"id":"D0ADA","is_im":true}}"#);
-const OURS: Reply = Reply(200, "", r#"{"ok":true,"members":["U0ADA","U0CAT","U0BOT"]}"#);
-const WITH_A_GUEST: Reply = Reply(200, "", r#"{"ok":true,"members":["U0ADA","U0GUS","U0BOT"]}"#);
-const USERS: Reply = Reply(
-    200,
-    "",
-    r#"{"ok":true,"members":[
-        {"id":"U0ADA","team_id":"T0EXAMPLE","is_restricted":false,"is_ultra_restricted":false},
-        {"id":"U0CAT","team_id":"T0EXAMPLE","is_restricted":false,"is_ultra_restricted":false},
-        {"id":"U0GUS","team_id":"T0EXAMPLE","is_restricted":true,"is_ultra_restricted":false},
-        {"id":"U0BOT","team_id":"T0EXAMPLE","is_bot":true}
-    ]}"#,
-);
-const POSTED: Reply = Reply(200, "", r#"{"ok":true,"channel":"C0SHOP","ts":"1760000005.000100"}"#);
-const FAILED: Reply = Reply(500, "", "");
-const DELETED: Reply = Reply(200, "", r#"{"ok":true}"#);
-const MEMBERS: &str = "conversations.members?channel=C0SHOP&limit=200";
-const REPLIES: &str = "conversations.replies?channel=C0SHOP&ts=1760000000%2E000100&limit=200&include_all_metadata=true";
-/// The thread before anything was answered.
-const ASKED: Reply = Reply(
-    200,
-    "",
-    r#"{"ok":true,"messages":[
-        {"type":"message","user":"U0ADA","text":"When is it shut?","ts":"1760000000.000100"}
-    ]}"#,
-);
-/// The thread with the application's answer to its first message.
-const ANSWERED: Reply = Reply(
-    200,
-    "",
-    r#"{"ok":true,"messages":[
-        {"type":"message","user":"U0ADA","text":"When is it shut?","ts":"1760000000.000100"},
-        {"type":"message","user":"U0BOT","bot_id":"B0BOT","text":"At six.","ts":"1760000005.000100",
-         "metadata":{"event_type":"company_answer","event_payload":{"mark":"1760000000.000100"}}}
-    ]}"#,
-);
-
-/// A Slack whose channel only the company reads, but where `replies` say otherwise.
-fn slack(replies: &[(&'static str, &[Reply])]) -> MadeUp {
-    let usual: [(&'static str, &[Reply]); 9] = [
-        ("auth.test", &[OWN]),
-        ("conversations.info?channel=C0SHOP", &[SHOP]),
-        ("conversations.info?channel=D0ADA", &[DIRECT]),
-        (MEMBERS, &[OURS]),
-        ("conversations.members?channel=D0ADA&limit=200", &[OURS]),
-        ("users.list?limit=200", &[USERS]),
-        (REPLIES, &[ASKED]),
-        ("chat.postMessage", &[POSTED]),
-        ("chat.delete", &[DELETED]),
-    ];
-    MadeUp::with(&[&usual[..], replies].concat())
-}
-
-/// The team and the model, which do what a test laid down and keep what they were asked.
-struct Office {
-    ask: Ask,
-    handover: Handover,
-    cancelled: Cancelled,
-    /// Where a reply waits: it says that it began, and goes on when it is told to.
-    pause: Mutex<Option<(SyncSender<()>, Receiver<()>)>>,
-    did: Mutex<Vec<Did>>,
-}
-
-/// What the team or the model was asked.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Did {
-    Sorted,
-    Replied,
-    Handed(ChatTask),
-    Cancelled(ChatMessage, ChatAsker),
-}
-
-impl Office {
-    fn that_reads(ask: Ask) -> Office {
-        Office {
-            ask,
-            handover: Handover::Taken,
-            cancelled: Cancelled::Cancelled,
-            pause: Mutex::default(),
-            did: Mutex::default(),
-        }
-    }
-
-    fn note(&self, did: Did) {
-        self.did.lock().expect("the notes").push(did);
-    }
-
-    fn did(&self) -> Vec<Did> {
-        self.did.lock().expect("the notes").clone()
-    }
-}
-
-impl Team for &Office {
-    fn settings(&self) -> Result<Arc<SlackSettings>, TeamShut> {
-        Ok(Arc::new(SETTINGS.parse().expect("the settings read")))
-    }
-
-    fn shelf(&self) -> Result<Arc<Shelf>, TeamShut> {
-        Ok(Arc::default())
-    }
-
-    fn hand(&self, task: &ChatTask) -> Result<Handover, TeamShut> {
-        self.note(Did::Handed(task.clone()));
-        Ok(self.handover.clone())
-    }
-
-    fn cancel(&self, task: &ChatMessage, by: &ChatAsker) -> Result<Cancelled, TeamShut> {
-        self.note(Did::Cancelled(task.clone(), by.clone()));
-        Ok(self.cancelled)
-    }
-
-    fn news(&self, _: Option<NewsId>) -> Result<Vec<TaskNews>, TeamShut> {
-        Err(TeamShut("no news here".to_owned()))
-    }
-}
-
-impl Mind for &Office {
-    fn sort(&self, _: &str, _: &SlackSettings) -> Result<Ask, AskError> {
-        self.note(Did::Sorted);
-        Ok(self.ask)
-    }
-
-    fn reply(&self, _: &ChatQuestion<'_>) -> Result<Replied, ReplyError> {
-        self.note(Did::Replied);
-        if let Some((began, goes_on)) = self.pause.lock().expect("the pause").take() {
-            began.send(()).expect("the test waits");
-            goes_on.recv().expect("the test goes on");
-        }
-        Ok(Replied {
-            reply: Answer::Told(Leaving::from("At six.")),
-            spent: Default::default(),
-        })
-    }
-}
-
-/// `seconds` after the first message.
-fn at(seconds: i64) -> At {
-    At::from(Timestamp::from_second(1_760_000_000 + seconds).expect("a time"))
-}
-
-/// The message `user` wrote `seconds` after the first one, in a thread of its own.
-fn heard(user: &str, words: &str, seconds: i64) -> Heard {
-    let time = format!("{}.000100", 1_760_000_000 + seconds).parse().expect("a time");
-    Heard {
-        conversation: "T0EXAMPLE/C0SHOP".parse().expect("a channel"),
-        time,
-        thread: time,
-        from: format!("T0EXAMPLE/{user}").parse().expect("a person"),
-        words: words.to_owned(),
-        files: false,
-    }
-}
+use crate::office::{
+    ANSWERED, ASKED, Did, FAILED, MEMBERS, Office, POSTED, Post, REPLIES, WITH_A_GUEST, at, attendant, heard, slack,
+};
 
 fn asker(user: &str) -> ChatAsker {
     ChatAsker {
@@ -215,23 +22,10 @@ fn asker(user: &str) -> ChatAsker {
     }
 }
 
-fn attendant<'o>(slack: &MadeUp, office: &'o Office) -> Attendant<&'o Office, &'o Office> {
-    let approvals: Approvals = Config::load(&Build::compiled()).expect("the build files").approvals;
-    let book = Book::open(slack.folder(), at(0)).expect("a record");
-    Attendant::new(slack.slack(), book, office, office, approvals).expect("an application")
-}
-
 /// Takes `heard` into the record and settles it, `seconds` after the first message.
 fn settle(attendant: &Attendant<&Office, &Office>, heard: &Heard, seconds: i64) -> Result<(), Unsettled> {
     attendant.book().take(heard, at(seconds)).expect("taken");
     attendant.settle(heard, at(seconds))
-}
-
-#[derive(Debug, PartialEq, Eq, Deserialize)]
-struct Post {
-    channel: String,
-    thread_ts: Option<String>,
-    text: String,
 }
 
 /// What was posted since the last look.
@@ -310,6 +104,42 @@ fn a_post_that_fails_costs_no_second_answer() {
     attendant.settle(&question, at(2)).expect("settled");
     assert_eq!(said(&slack), ["At six.", "At six."]);
     assert_eq!(office.did(), [Did::Sorted, Did::Replied]);
+}
+
+/// Break: keep only the finished answer, and each try pays for another reading.
+#[test]
+fn a_team_that_is_away_costs_no_second_reading() {
+    let (slack, office) = (slack(&[]), Office::that_reads(Ask::Question));
+    *office.shut.lock().expect("the count") = 2;
+    let attendant = attendant(&slack, &office);
+    let question = heard("U0ADA", "When is it shut?", 0);
+    for _ in 0..2 {
+        assert!(matches!(settle(&attendant, &question, 1), Err(Unsettled::Team(_))));
+    }
+    attendant.settle(&question, at(2)).expect("settled");
+    assert_eq!(said(&slack), ["At six."]);
+    assert_eq!(office.did(), [Did::Sorted, Did::Replied]);
+}
+
+/// Break: look at who wrote it and who reads along first, which costs the calls that others need.
+#[test]
+fn the_eleventh_message_within_a_minute_costs_no_call() {
+    let (slack, office) = (slack(&[]), Office::that_reads(Ask::Question));
+    let attendant = attendant(&slack, &office);
+    let messages: Vec<Heard> = (0..12).map(|second| heard("U0GUS", "Hey", second)).collect();
+    for message in &messages {
+        attendant.book().take(message, at(60)).expect("taken");
+    }
+    slack.calls();
+    for silent in &messages[10..] {
+        attendant.settle(silent, at(60)).expect("settled");
+    }
+    assert_eq!(slack.calls(), []);
+    attendant.settle(&messages[9], at(60)).expect("settled");
+    assert_ne!(slack.calls(), []);
+    let later = heard("U0GUS", "Hey", 65);
+    settle(&attendant, &later, 65).expect("settled");
+    assert_ne!(slack.calls(), []);
 }
 
 /// A death between a post and the line that says so. Break: post without a look at the thread.
@@ -523,19 +353,22 @@ fn news_of_a_task_stands_in_its_thread_once() {
     assert_eq!(said(&slack), ["It is done."]);
 }
 
+/// Break: count a place that is gone as one that doesn't answer, and later news waits behind it for ever.
 #[test]
-fn news_where_a_guest_reads_along_now_goes_to_whoever_gave_the_task() {
-    let slack = slack(&[(MEMBERS, &[WITH_A_GUEST])]);
-    let office = Office::that_reads(Ask::Question);
-    attendant(&slack, &office)
-        .tell(&news(TaskNewsKind::Done))
-        .expect("told");
-    let post = Post {
-        channel: "U0ADA".to_owned(),
-        thread_ts: None,
-        text: "It is done.".to_owned(),
-    };
-    assert_eq!(posts(&slack), [post]);
+fn news_whose_thread_a_guest_reads_or_nobody_goes_to_whoever_gave_the_task() {
+    const GONE: Reply = Reply(200, "", r#"{"ok":false,"error":"channel_not_found"}"#);
+    for reply in [(MEMBERS, &[WITH_A_GUEST][..]), (REPLIES, &[GONE][..])] {
+        let slack = slack(&[reply]);
+        let office = Office::that_reads(Ask::Question);
+        let told = attendant(&slack, &office).tell(&news(TaskNewsKind::Done));
+        told.expect("told");
+        let post = Post {
+            channel: "U0ADA".to_owned(),
+            thread_ts: None,
+            text: "It is done.".to_owned(),
+        };
+        assert_eq!(posts(&slack), [post]);
+    }
 }
 
 /// Break: post a member's words as they came.

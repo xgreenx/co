@@ -17,6 +17,7 @@ use crate::event::Heard;
 use crate::mind::{ChatQuestion, Mind};
 use crate::room::Room;
 use crate::say::{Spot, Unsaid, Utterance};
+use crate::socket::ConnectionError;
 use crate::team::{Cancelled, ChatAsker, ChatTask, Handover, TaskNews, TaskNewsKind, Team, TeamShut};
 use crate::thread::Speaker;
 
@@ -42,6 +43,10 @@ const CANCELLED: &str = "The task is cancelled.";
 
 const HOUR: SignedDuration = SignedDuration::from_hours(1);
 const DAY: SignedDuration = SignedDuration::from_hours(24);
+/// The most messages of one person that are looked at within [`MINUTE`]. Each costs calls of which Slack allows a few a
+/// minute, and nobody is to use them up for the rest.
+const A_MINUTE: usize = 10;
+const MINUTE: SignedDuration = SignedDuration::from_mins(1);
 /// The most characters of a task's words that the answer repeats.
 const REPEATED: usize = 200;
 
@@ -57,20 +62,32 @@ pub enum Unsettled {
     /// The team did not answer.
     #[error(transparent)]
     Team(#[from] TeamShut),
+    /// There is no connection to Slack.
+    #[error(transparent)]
+    Connection(#[from] ConnectionError),
 }
 
 /// The one who answers.
 pub struct Attendant<T, M> {
-    slack: Slack,
-    own: SlackSelf,
-    team: T,
+    pub(crate) slack: Slack,
+    pub(crate) own: SlackSelf,
+    pub(crate) team: T,
     mind: M,
     approvals: Approvals,
     book: Mutex<Book>,
-    /// What was decided and is not posted yet, so that a post that fails costs no second answer.
-    ready: Mutex<BTreeMap<ChatMessage, Utterance>>,
+    /// What the model made of a message that is not settled yet, so that no failure after it costs a second reading.
+    read: Mutex<BTreeMap<ChatMessage, Read>>,
     /// When somebody was told last that they reached a limit.
     told: Mutex<BTreeMap<SlackPerson, Timestamp>>,
+}
+
+/// What the model made of a message.
+#[derive(Clone)]
+enum Read {
+    /// What it wants.
+    Sorted(Ask),
+    /// What it is told.
+    Ready(Utterance),
 }
 
 /// `mutex`'s value. What it guards is whole after each statement, so a panic elsewhere spoils nothing.
@@ -94,7 +111,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
             mind,
             approvals,
             book: Mutex::new(book),
-            ready: Mutex::default(),
+            read: Mutex::default(),
             told: Mutex::default(),
         })
     }
@@ -111,6 +128,22 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         if steps.last().is_none_or(|last| last.step.is_last()) {
             return Ok(());
         }
+        if self.book().written_by(&heard.from, heard.time, MINUTE) > A_MINUTE {
+            return self.done(&message, None, now);
+        }
+        match self.answered(heard, &steps, now) {
+            Ok(answer) => self.done(&message, answer, now),
+            Err(Unsettled::Slack(error)) if error.is_gone() => {
+                tracing::info!(%error, "slack: a message has no place for its answer");
+                self.done(&message, None, now)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The answer to `heard`, as it stands in its thread now; none where nothing is said.
+    fn answered(&self, heard: &Heard, steps: &[ChatRecord], now: At) -> Result<Option<ChatMessage>, Unsettled> {
+        let message = heard.message();
         let spot = Spot {
             conversation: heard.conversation.clone(),
             thread: heard.thread,
@@ -119,34 +152,33 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         if steps.iter().any(|record| matches!(record.step, ChatStep::Says { .. }))
             && let Some(post) = self.posted(&spot)?
         {
-            return self.done(&message, Some(post), now);
+            return Ok(Some(post));
         }
-        let ready = held(&self.ready).get(&message).cloned();
-        let utterance = match ready {
-            Some(utterance) => Some(utterance),
-            None => self.decide(heard, &steps, now)?,
+        let read = held(&self.read).get(&message).cloned();
+        let utterance = match read {
+            Some(Read::Ready(utterance)) => Some(utterance),
+            Some(Read::Sorted(ask)) => self.decide(heard, steps, Some(ask), now)?,
+            None => self.decide(heard, steps, None, now)?,
         };
         let Some(utterance) = utterance else {
-            return self.done(&message, None, now);
+            return Ok(None);
         };
-        held(&self.ready).insert(message.clone(), utterance.clone());
+        held(&self.read).insert(message.clone(), Read::Ready(utterance.clone()));
         let words = utterance.leaving().text().to_owned();
         // Forgotten in the meantime: nothing is said.
         if !self.step(&message, ChatStep::Says { words }, now)? {
-            held(&self.ready).remove(&message);
-            return Ok(());
+            return Ok(None);
         }
-        let post = match self.slack.say(&spot, &utterance) {
-            Ok(post) => post,
-            Err(Unsaid::Overheard) => self.slack.turn_away(&spot)?,
-            Err(Unsaid::Call(error)) => return Err(error.into()),
-        };
-        held(&self.ready).remove(&message);
-        self.done(&message, Some(post), now)
+        match self.slack.say(&spot, &utterance) {
+            Ok(post) => Ok(Some(post)),
+            Err(Unsaid::Overheard) => Ok(Some(self.slack.turn_away(&spot)?)),
+            Err(Unsaid::Call(error)) => Err(error.into()),
+        }
     }
 
     /// Writes down that `message` is done. An answer to a message forgotten while it was on its way is taken back.
-    fn done(&self, message: &ChatMessage, answer: Option<ChatMessage>, now: At) -> Result<(), Unsettled> {
+    pub(crate) fn done(&self, message: &ChatMessage, answer: Option<ChatMessage>, now: At) -> Result<(), Unsettled> {
+        held(&self.read).remove(message);
         let done = ChatStep::Done { answer: answer.clone() };
         match (self.step(message, done, now)?, answer) {
             (false, Some(ChatMessage::Slack { conversation, time })) => Ok(self.slack.unsay(&conversation, time)?),
@@ -165,17 +197,20 @@ impl<T: Team, M: Mind> Attendant<T, M> {
 
     /// The application's own post at `spot`; none too where the thread is gone.
     fn posted(&self, spot: &Spot) -> Result<Option<ChatMessage>, SlackCallError> {
-        match self
-            .slack
-            .posted((&spot.conversation, spot.thread), &spot.mark, &self.own)
-        {
+        match self.slack.posted(spot, &self.own) {
             Err(SlackCallError::Refused { error, .. }) if error == "thread_not_found" => Ok(None),
             posted => posted,
         }
     }
 
-    /// What to say to `heard`; none for silence.
-    fn decide(&self, heard: &Heard, steps: &[ChatRecord], now: At) -> Result<Option<Utterance>, Unsettled> {
+    /// What to say to `heard`, which the model `sorted` before; none for silence.
+    fn decide(
+        &self,
+        heard: &Heard,
+        steps: &[ChatRecord],
+        sorted: Option<Ask>,
+        now: At,
+    ) -> Result<Option<Utterance>, Unsettled> {
         let room = self.slack.room(&heard.conversation)?;
         if !room.is_closed() && *room.place() != SlackPlace::Direct {
             // Once an hour in one place, else a stranger has it speak as often as they like. `say` finds the place open
@@ -197,19 +232,24 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         }
         let has = |step: &ChatStep| steps.iter().any(|record| record.step == *step);
         if has(&ChatStep::Handed) {
-            return self.hand(heard, &room, now).map(Some);
+            return self.hand(heard, &room, now);
         }
-        let ask = match Ask::plain(&heard.words) {
+        let ask = match sorted.or_else(|| Ask::plain(&heard.words)) {
             Some(ask) => ask,
             None => {
                 if !has(&ChatStep::Asked) {
                     if let Some(limit) = self.limit(&heard.from, grant, &settings, now) {
                         return Ok(self.is_news(&heard.from, now).then(|| line(limit)));
                     }
-                    self.step(&heard.message(), ChatStep::Asked, now)?;
+                    if !self.step(&heard.message(), ChatStep::Asked, now)? {
+                        return Ok(None);
+                    }
                 }
                 match self.mind.sort(&heard.words, &settings) {
-                    Ok(ask) => ask,
+                    Ok(ask) => {
+                        held(&self.read).insert(heard.message(), Read::Sorted(ask));
+                        ask
+                    }
                     Err(error) => {
                         tracing::warn!(%error, "slack: a message is not sorted");
                         return Ok(Some(line(UNREAD)));
@@ -222,7 +262,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         match ask {
             Ask::Task | Ask::Unclear if grant.tasks && (in_task || ask == Ask::Task) => match age > DAY {
                 true => Ok(Some(line(STALE))),
-                false => self.hand(heard, &room, now).map(Some),
+                false => self.hand(heard, &room, now),
             },
             Ask::Unclear if grant.tasks => Ok(Some(line(WHICH))),
             Ask::Task => Ok(Some(line(NO_TASKS))),
@@ -282,30 +322,32 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         }
     }
 
-    /// Hands the words of `heard` to the team, and says what became of them.
-    fn hand(&self, heard: &Heard, room: &Room, now: At) -> Result<Utterance, Unsettled> {
+    /// Hands the words of `heard` to the team, and says what became of them; none where they were forgotten.
+    fn hand(&self, heard: &Heard, room: &Room, now: At) -> Result<Option<Utterance>, Unsettled> {
         let message = heard.message();
-        self.step(&message, ChatStep::Handed, now)?;
+        if !self.step(&message, ChatStep::Handed, now)? {
+            return Ok(None);
+        }
         let handover = self.team.hand(&ChatTask {
             message: message.clone(),
             thread: heard.thread(),
             by: Self::asker(heard, room),
             words: ChatWords::from(heard.words.clone()),
         })?;
-        match handover {
+        Ok(Some(match handover {
             Handover::Taken => {
                 self.step(&message, ChatStep::Tasked, now)?;
-                Ok(self.taken(&heard.words))
+                self.taken(&heard.words)
             }
-            Handover::Added { id } => Ok(self.told(&format!("Passed on to {id}."), Vec::new(), "Passed on.")),
-            Handover::Over => Ok(line(OVER)),
-            Handover::NoRight => Ok(line(NO_TASKS)),
+            Handover::Added { id } => self.told(&format!("Passed on to {id}."), Vec::new(), "Passed on."),
+            Handover::Over => line(OVER),
+            Handover::NoRight => line(NO_TASKS),
             Handover::TooLong { most } => {
                 let text = format!("A task has {most} characters at most. Please send it again, shorter.");
-                Ok(self.told(&text, Vec::new(), "This is too long for a task."))
+                self.told(&text, Vec::new(), "This is too long for a task.")
             }
-            Handover::TooMany => Ok(line(NO_MORE_TASKS)),
-        }
+            Handover::TooMany => line(NO_MORE_TASKS),
+        }))
     }
 
     /// That `words` are a task now, with their beginning where it may leave.
@@ -349,12 +391,13 @@ impl<T: Team, M: Mind> Attendant<T, M> {
                 text: remark.words,
             })
             .collect();
-        let shelf = self.team.shelf()?;
+        let (shelf, rules) = (self.team.shelf()?, self.team.rules()?);
         let replied = self.mind.reply(&ChatQuestion {
             question: &heard.words,
             thread: &thread,
             shelf: &shelf,
             level: grant.level,
+            rules: &rules,
             settings,
         });
         Ok(match replied.map(|replied| replied.reply) {
@@ -369,7 +412,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
     }
 
     /// Says `news` in its task's thread, once however often it comes. Where somebody from outside reads along now, it
-    /// goes to whoever gave the task, alone.
+    /// goes to whoever gave the task, alone; so it does where the place is gone.
     pub fn tell(&self, news: &TaskNews) -> Result<(), Unsettled> {
         let ChatMessage::Slack { conversation, time } = &news.thread;
         let spot = Spot {
@@ -377,15 +420,18 @@ impl<T: Team, M: Mind> Attendant<T, M> {
             thread: *time,
             mark: news.id.to_string(),
         };
-        if self.posted(&spot)?.is_some() {
-            return Ok(());
-        }
         let Some(utterance) = self.news(&news.what) else {
             return Ok(());
         };
         let ChatPerson::Slack { person } = &news.from;
-        let said = match self.slack.say(&spot, &utterance) {
+        let said = match self.posted(&spot) {
+            Ok(Some(post)) => Ok(post),
+            Ok(None) => self.slack.say(&spot, &utterance),
+            Err(error) => Err(error.into()),
+        };
+        let said = match said {
             Err(Unsaid::Overheard) => self.slack.tell(person, &spot.mark, &utterance),
+            Err(Unsaid::Call(error)) if error.is_gone() => self.slack.tell(person, &spot.mark, &utterance),
             said => said,
         };
         match said {

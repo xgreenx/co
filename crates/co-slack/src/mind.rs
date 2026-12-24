@@ -14,6 +14,8 @@ pub struct ChatQuestion<'q> {
     pub shelf: &'q Shelf,
     /// How much of it whoever asks may read.
     pub level: SlackLevel,
+    /// What an answer keeps to besides, in the team's words.
+    pub rules: &'q str,
     /// The model and the limits of an answer.
     pub settings: &'q SlackSettings,
 }

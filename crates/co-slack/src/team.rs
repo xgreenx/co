@@ -137,6 +137,8 @@ pub trait Team: Send + Sync {
     fn settings(&self) -> Result<Arc<SlackSettings>, TeamShut>;
     /// What answers are drawn from now.
     fn shelf(&self) -> Result<Arc<Shelf>, TeamShut>;
+    /// What an answer keeps to now, in the team's words.
+    fn rules(&self) -> Result<Arc<str>, TeamShut>;
     /// Hands somebody's words in.
     fn hand(&self, task: &ChatTask) -> Result<Handover, TeamShut>;
     /// Cancels the task that `task` gave, as `by` wants.

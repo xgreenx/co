@@ -7,7 +7,9 @@ use std::io::{self, ErrorKind, Write as _};
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
-use co_core::{At, ChatMessage, ChatPerson, ChatRecord, ChatRecordError, ChatStep, SlackConversation, SlackTime};
+use co_core::{
+    At, ChatMessage, ChatPerson, ChatRecord, ChatRecordError, ChatStep, SlackConversation, SlackPerson, SlackTime,
+};
 use jiff::{SignedDuration, Timestamp};
 
 use crate::event::Heard;
@@ -195,6 +197,43 @@ impl Book {
     /// What is written of `message`, in its order.
     pub fn steps(&self, message: &ChatMessage) -> &[ChatRecord] {
         self.messages.get(message).map_or(&[], Vec::as_slice)
+    }
+
+    /// Each message that is not done yet, the oldest first.
+    pub(crate) fn waiting(&self) -> Vec<Heard> {
+        self.unfinished().filter_map(Heard::again).collect()
+    }
+
+    /// Each thread in which something was heard since `since`, with the time of the newest message heard there. A
+    /// message outside every thread is the first of its own.
+    pub(crate) fn threads(&self, since: Timestamp) -> BTreeMap<(SlackConversation, SlackTime), SlackTime> {
+        let mut threads = BTreeMap::new();
+        for heard in self.messages.values().filter_map(|steps| Heard::again(steps)) {
+            if Timestamp::from(heard.time) >= since {
+                let newest = threads.entry((heard.conversation, heard.thread)).or_insert(heard.time);
+                *newest = heard.time.max(*newest);
+            }
+        }
+        threads
+    }
+
+    /// Each place in which something was heard, with the time of the newest message heard there.
+    pub(crate) fn places(&self) -> BTreeMap<SlackConversation, SlackTime> {
+        let mut places = BTreeMap::new();
+        for ChatMessage::Slack { conversation, time } in self.messages.keys() {
+            let newest = places.entry(conversation.clone()).or_insert(*time);
+            *newest = (*time).max(*newest);
+        }
+        places
+    }
+
+    /// How many messages `person` wrote within the `span` that ends with `last`, itself among them.
+    pub(crate) fn written_by(&self, person: &SlackPerson, last: SlackTime, span: SignedDuration) -> usize {
+        let since = Timestamp::from(last) - span;
+        let is_theirs =
+            |heard: &Heard| heard.from == *person && heard.time <= last && Timestamp::from(heard.time) > since;
+        let heard = self.messages.values().filter_map(|steps| Heard::again(steps));
+        heard.filter(is_theirs).count()
     }
 
     /// Each message a model has read since `since`, by who wrote it.

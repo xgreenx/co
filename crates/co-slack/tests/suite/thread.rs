@@ -1,7 +1,7 @@
 //! What stands in Slack already: the talk before a question, the application's own post, and what was missed.
 
 use co_core::{ChatMessage, SlackConversation, SlackTime};
-use co_slack::{Heard, Remark, Speaker};
+use co_slack::{Heard, Remark, Speaker, Spot};
 
 use crate::made_up::{MadeUp, Reply, own};
 
@@ -62,8 +62,12 @@ fn a_question_comes_with_the_talk_before_it() {
 fn the_application_finds_its_own_post_by_its_mark() {
     let slack = MadeUp::with(&[(REPLIES, &[THREAD])]);
     let posted = |mark: &str| {
-        let found = slack.slack().posted((&shop(), time(0)), mark, &own());
-        found.expect("the thread")
+        let spot = Spot {
+            conversation: shop(),
+            thread: time(0),
+            mark: mark.to_owned(),
+        };
+        slack.slack().posted(&spot, &own()).expect("the thread")
     };
     let expected = ChatMessage::Slack {
         conversation: shop(),
