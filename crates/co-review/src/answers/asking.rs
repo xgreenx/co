@@ -111,7 +111,7 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// Whether a change is asked anything.
-    pub fn asks(&self) -> Result<bool, CompanyError> {
+    pub fn asks_authors(&self) -> Result<bool, CompanyError> {
         Ok(self.questions_asked()?.is_some())
     }
 
@@ -416,7 +416,7 @@ impl fmt::Display for Lists<'_> {
             }
             match self.waits {
                 Waiting::Unanswered(_) => {
-                    let names: Vec<&str> = open.map(|(question, _)| question.question.as_str()).collect();
+                    let names: Vec<String> = open.map(|(question, _)| question.question.to_string()).collect();
                     writeln!(f, "{number}. {place}: {}", names.join(", "))?;
                 }
                 Waiting::Unjudged(_) => {
@@ -482,7 +482,7 @@ impl fmt::Display for AskedOfAuthor {
         for (number, (place, questions)) in (1..).zip(&self.head.points) {
             let mut names = Vec::new();
             for (question, _) in questions.iter().filter(|(_, standing)| *standing == Standing::Open) {
-                names.push(question.question.as_str());
+                names.push(question.question.to_string());
                 let blank = Blank {
                     set: &question.set,
                     place: number,

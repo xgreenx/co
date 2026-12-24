@@ -16,6 +16,7 @@ use serde::Serialize;
 
 use crate::findings::{DROPPED, Doc, Found};
 use crate::fixture::{Desk, LATER, Outcome};
+use crate::merge;
 
 /// One kind of call with two questions; `MODE` is filled in.
 const SETTINGS: &str = r#"
@@ -132,7 +133,7 @@ struct Case {
 
 impl Case {
     fn open(mode: &str) -> Outcome<Case> {
-        let suite = Suite::open();
+        let suite = Suite::open()?;
         let settings = SETTINGS.replace("MODE", mode);
         let at = suite.root().join("build");
         std::fs::create_dir(&at)?;
@@ -384,6 +385,8 @@ fn an_entry_that_fits_no_question_is_refused_with_why() -> Outcome {
 #[test]
 fn a_merge_waits_for_a_call_nobody_judged() -> Outcome {
     let mut case = Case::open("held")?;
+    case.github = merge::github();
+    case.push(HEAD, ONE);
     case.desk = case.desk.approved(URL)?.later();
     let request = MergeRequest {
         pr: pull(URL),
@@ -396,7 +399,7 @@ fn a_merge_waits_for_a_call_nobody_judged() -> Outcome {
         let mut co = case.desk.co("manager");
         let state = co.state(&case.github, &request.pr)?;
         let stops = co.stops(&case.github, &request, &state)?;
-        Ok(stops.iter().map(ToString::to_string).collect())
+        Ok(stops.into_iter().map(|stop| stop.why).collect())
     };
     let stopped = stops(&case)?;
     assert!(

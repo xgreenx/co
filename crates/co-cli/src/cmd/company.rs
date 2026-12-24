@@ -1022,7 +1022,7 @@ impl PrArgs {
                 if linking == Linking::Again {
                     post.out
                         .print(format_args!("{url} is linked to {id} already, by you.\n"))?;
-                    if answers.is_some() || co.asks()? {
+                    if answers.is_some() || co.asks_authors()? {
                         let sha = github.pull_request(Some(&url.to_string()), None, cwd)?.head_sha;
                         let at = AskedAt {
                             task_id: id.as_str(),

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::fmt;
 
 use co_core::{At, PullRequestRef, Sha, checked_text};
-use co_ledger::log::LogError;
+use co_ledger::LogError;
 use co_store::log::TaskRow;
 use co_store::task::{TaskFile, Tasks};
 use serde::{Deserialize, Serialize};
