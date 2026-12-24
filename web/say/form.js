@@ -20,6 +20,7 @@ const SENDING = 'Sent. Waiting for the answer\u2026'
  * @property {HTMLElement} [tools] what fills the fields, beside the buttons
  * @property {boolean} [waits] it is about something that waits on the owner
  * @property {() => void} [said] runs once it is written down
+ * @property {{ words: string, make: () => Word | null, said: () => void }} [other] another way to send the same fields, which always says what was written down
  * @property {boolean} [brief] closes once it is written down: the place it was opened from says so
  */
 
@@ -42,7 +43,7 @@ export function form(send) {
   return open
 
   /** Opens a form with fields; one without them goes out at once. @param {Form} asked */
-  function open({ title, note, fields = [], make, files = () => [], tools, waits = false, said, brief = false }) {
+  function open({ title, note, fields = [], make, files = () => [], tools, waits = false, said, brief = false, other }) {
     dialog.classList.toggle('calm', !waits)
     const head = el('h2', '', title)
     head.id = 'say-title'
@@ -51,7 +52,10 @@ export function form(send) {
     told.setAttribute('role', 'status')
     const inputs = el('fieldset', '', ...fields)
     inputs.ariaLabel = title
-    const further = button('Send', () => void go(), true)
+    const first = { make, said, brief }
+    const further = button('Send', () => void go(first), true)
+    const aside = other && button(other.words, () => void go({ ...other, brief: false }))
+    const senders = aside ? [aside, further] : [further]
     const close = () => dialog.close()
 
     /** Shows one step. The owner may have closed the form, or opened another, before an answer. @param {...HTMLElement} step */
@@ -68,7 +72,7 @@ export function form(send) {
       const seen = inSight(text)
       typed.hidden = seen.length < 2
       typed.replaceChildren(...(typed.hidden ? [] : seen))
-      further.disabled = !word || long > LONGEST
+      for (const sender of senders) sender.disabled = !word || long > LONGEST
       told.textContent = long > LONGEST ? `${long} characters are too many: ${LONGEST} at most.` : ''
     }
 
@@ -77,7 +81,7 @@ export function form(send) {
       inputs.disabled = false
       check()
       if (why) told.textContent = why
-      show(inputs, typed, told, el('div', tools ? 'buttons line' : 'buttons', ...(tools ? [tools] : []), button('Not now', close), further))
+      show(inputs, typed, told, el('div', tools ? 'buttons line' : 'buttons', ...(tools ? [tools] : []), button('Not now', close), ...senders))
       inputs.querySelector('textarea')?.focus()
     }
 
@@ -89,31 +93,33 @@ export function form(send) {
     }
 
     /** Says why nothing went out. @param {string} why */
-    const stays = (why) => (fields.length ? edit(why) : tell(why, button('Close', close), button('Try again', () => void go(), true)))
+    const stays = (why) => (fields.length ? edit(why) : tell(why, button('Close', close), button('Try again', () => void go(first), true)))
 
-    async function go() {
-      const word = make()
+    /** @param {Pick<Form, 'make' | 'said' | 'brief'>} way */
+    async function go(way) {
+      const word = way.make()
       if (!word) return
-      inputs.disabled = further.disabled = true
+      inputs.disabled = true
+      for (const sender of senders) sender.disabled = true
       if (fields.length) told.textContent = SENDING
       else tell(SENDING)
-      went(await send(word, files()))
+      went(await send(word, files()), way)
     }
 
-    /** @param {Went} answer */
-    function went(answer) {
+    /** @param {Went} answer @param {Pick<Form, 'make' | 'said' | 'brief'>} way */
+    function went(answer, way) {
       if ('again' in answer) {
         const again = button('Send it again', () => {
           tell(SENDING)
-          void answer.again().then(went)
+          void answer.again().then((next) => went(next, way))
         }, true)
         return tell('No answer came. Sent again, it still counts once.', button('Close', close), again)
       }
       if ('refused' in answer) return stays(answer.refused)
       // Another form may stand there by now.
-      if (brief && head.isConnected) dialog.close()
-      said?.()
-      if (brief) return
+      if (way.brief && head.isConnected) dialog.close()
+      way.said?.()
+      if (way.brief) return
       const end = button('Close', close)
       const { id: word, sentence, undoable } = answer.said
       const undo = () => open({ title: 'Take it back', make: () => ({ says: 'undo', word }) })
@@ -126,6 +132,6 @@ export function form(send) {
     dialog.replaceChildren(head)
     if (!dialog.open) dialog.showModal()
     if (fields.length) edit()
-    else void go()
+    else void go(first)
   }
 }
