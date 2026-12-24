@@ -81,12 +81,12 @@ export function row(acts, says, close) {
     cards.classList.add('moves')
     rests()
   }, { passive: true })
-  /** Once the row is still: a card drawn on the way makes the browser snap back, so a step that got lost is taken again. */
+  /** Once the row is still: a card drawn on the way makes the browser snap back, so a step that got lost is taken again, at once: a slow phone would lose the next glide too. */
   function rests() {
     clearTimeout(stills)
     stills = setTimeout(() => {
       cards.classList.remove('moves')
-      if (aim !== front) go(aim)
+      if (aim !== front) go(aim, false)
     }, STILL_MS)
   }
   // Where he takes hold of the row himself, it goes where he moves it.

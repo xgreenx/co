@@ -166,6 +166,21 @@ test('an open form holds the row', async ({ company, page }) => {
   await expect(form).toHaveCount(0)
 })
 
+/** Break: glide again each time a step gets lost. */
+test('a glide that never starts still brings the next card', async ({ company, page }) => {
+  await company.open()
+  await page.evaluate(() => {
+    const goes = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = function (how) {
+      if (typeof how !== 'object' || how.behavior !== 'smooth') goes.call(this, how)
+    }
+  })
+  await edge(page).click()
+  await stands(page, 'Garden shop')
+  await along(page).getByRole('button', { name: 'The next one' }).click()
+  await stands(page, 'Bus times')
+})
+
 /** Break: leave out the last card, or let a button have the focus first. */
 test('the keys go along the row, and close it', async ({ company, page }) => {
   await company.open()
