@@ -30,6 +30,8 @@ serde_json = { workspace = true, features = ["raw_value"] }
 tempfile.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+# unicode-normalization: a wide or ornate letter as the plain one, before a leaving text is judged.
+unicode-normalization.workspace = true
 
 [dev-dependencies]
 co-fixtures = { workspace = true, features = ["test-helpers"] }

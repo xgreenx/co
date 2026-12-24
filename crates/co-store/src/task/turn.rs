@@ -488,13 +488,6 @@ impl Task {
         heads.into_values().collect()
     }
 
-    /// Whether any verdict on a PR, at any head, names a decision that covers it.
-    pub fn claims_cover(&self, pr: &PullRequestRef) -> bool {
-        self.thread(&pr.into())
-            .iter()
-            .any(|entry| entry.verdict().is_some_and(Verdict::claims_cover))
-    }
-
     /// The member whose verdict on the subject came first, which `Company.verdict` admits only as an author's
     /// self-review. A subject without a verdict has none.
     pub fn requester(&self, subject: &Subject) -> Option<&str> {
@@ -1021,14 +1014,6 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             .rev()
             .find(|((m, _), _)| *m == author)
             .map(|(_, v)| v))
-    }
-
-    /// Whether a cover is claimed on a PR and the manager's approve naming it is missing at `sha`: the gate merges a
-    /// covered PR on that approve, though no PR's merge otherwise takes a manager verdict.
-    pub fn cover_waits_on_manager(&mut self, pr: &PullRequestRef, sha: Option<&Sha>) -> Result<bool, C::Error> {
-        let reviews = self.reviews(pr, sha)?;
-        let named = reviews.get(MANAGER).and_then(|mine| mine.covers()).is_some();
-        Ok(self.task.claims_cover(pr) && !named)
     }
 
     /// Who takes a complete PR on: the team lead that judged its latest commit; the task's managers in a company without

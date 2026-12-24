@@ -21,7 +21,7 @@ use co_messages::envelope::{Kind, MergeAsk, Outgoing, SendRoute, SentTo};
 use co_messages::members::{Reach, Staff};
 use co_messages::messages::WatcherNotice;
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{ByItself, Merge, MergeLine, MessageId, Record, Sent, Wake};
+use co_messages::messages::record::{ByItself, Merge, MergeLine, MessageId, Record, Sent, Settling, Wake, What};
 use co_messages::messages::room::Room;
 use co_messages::msg::wait::{Heard, Hearing};
 use co_messages::send::{Secrets, Sending};
@@ -723,8 +723,8 @@ fn a_session_that_left_the_staff_asks_as_no_member_and_is_told_who_has_its_name(
 
 /// A merge line logs the pull request, the head it names and the main commit that head was tested on, waits on that
 /// pull request, and its merge answers it. Break: leave the `MergeLine` record out of the send, and nothing waits on
-/// the pull request; leave its `tested_on`, its `unnamed` or its `by_itself`
-/// out, and the log loses the main the checks ran on, the run nobody named or its author's word.
+/// the pull request; leave its `tested_on`, its `unnamed`, its `by_itself` or its `what`
+/// out, and the log loses the main the checks ran on, the run nobody named, its author's word or what it is good for.
 #[test]
 fn a_merge_line_waits_on_its_pull_request_until_its_merge_answers_it() {
     let desk = Desk::new();
@@ -736,7 +736,7 @@ fn a_merge_line_waits_on_its_pull_request_until_its_merge_answers_it() {
     };
     let merge = |kind| Outgoing {
         address: "dev-a".to_owned(),
-        text: "merge https://github.com/o/r/pull/7 at abc".to_owned(),
+        text: "merge https://github.com/o/r/pull/7 at abc\n- **What:** parcels arrive on Sundays. Reviewed.".to_owned(),
         kind,
         no_deadline: false,
         merge: Some(MergeAsk {
@@ -763,6 +763,7 @@ fn a_merge_line_waits_on_its_pull_request_until_its_merge_answers_it() {
         joint: true,
         unnamed: Some(vec!["cargo test".to_owned()]),
         by_itself: Some(by_itself.clone()),
+        what: What::said("What: parcels arrive on Sundays."),
     };
     assert_eq!(lines, slice::from_ref(&logged));
     assert_eq!(line(), Some(logged));
@@ -776,12 +777,32 @@ fn a_merge_line_waits_on_its_pull_request_until_its_merge_answers_it() {
     };
     assert!(
         desk.room
-            .settle(&pr, at, Some(merged))
+            .settle(&pr, at, Settling::Merged(Some(merged)))
             .unwrap_or_else(|e| panic!("{e}"))
     );
     assert!(!desk.room.read(|mailroom| mailroom.waits_on(&pr)));
     assert!(desk.room.read(|mailroom| mailroom.answered(sent.id)));
     assert_eq!(line(), None, "its pull request merged");
+}
+
+/// Break: take the whole line, and the owner reads the author's notes too; or take a line that only holds the word.
+#[test]
+fn a_merge_line_says_what_the_merge_is_good_for_in_its_first_sentence() {
+    let says = |text: &str| What::said(text).map(|what| what.to_string());
+    for text in [
+        "What: parcels arrive on Sundays. Two reviews.",
+        "Reviewed.\n- **What:** parcels arrive on Sundays.\n- What: later",
+        "**What: parcels arrive on Sundays.**",
+    ] {
+        assert_eq!(says(text).as_deref(), Some("parcels arrive on Sundays."), "{text}");
+    }
+    assert_eq!(
+        says("What: version 0.2.0 is out").as_deref(),
+        Some("version 0.2.0 is out")
+    );
+    for text in ["Reviewed.", "What:", "Reviewed. What: parcels arrive."] {
+        assert_eq!(says(text), None, "{text}");
+    }
 }
 
 /// `name` never takes `never`.

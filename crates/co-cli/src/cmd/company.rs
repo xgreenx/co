@@ -16,8 +16,8 @@ use clap::{Args, Subcommand};
 use co_core::company::OWNER;
 use co_core::daemon::ask;
 use co_core::{
-    Acts, At, Body, CompanySession, Config, Decision, DecisionId, MANAGER, PullRequestRef, Refusal, RoleKey, Routing,
-    Sha, ShortSha, Subject, TEAM_LEAD, TaskId, Verdict,
+    Acts, Body, CompanySession, Config, Decision, DecisionId, MANAGER, PullRequestRef, Refusal, RoleKey, Routing, Sha,
+    ShortSha, Subject, TEAM_LEAD, TaskId, Verdict,
 };
 use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known};
 use co_ledger::decisions::Ledger;
@@ -31,6 +31,7 @@ use co_messages::queue::{
     HeldPr, HoldPr, HoldRoute, HoldsRoute, Item, MergeLinesRoute, QueueCheck, Resolve, ResolveRoute, ReviewAsk, Stop,
     UnholdRoute,
 };
+use co_review::answers::{AskedAt, GivenAnswers, Ring};
 use co_review::change::Checkout;
 use co_review::company::{Assignment, Company};
 use co_review::diff::DiffAsk;
@@ -38,7 +39,7 @@ use co_review::findings::Findings;
 use co_review::holds::Holds;
 use co_review::link::{Link, LinkedFrom, Linking};
 use co_review::live::Live;
-use co_review::merge::{Attempt, MergeRequest, Merged, Merging};
+use co_review::merge::{Attempt, MergeRequest, Merged, Merging, Reading};
 use co_review::plan::{Freed, HandFile, Planned, Rewrite};
 use co_review::verdict::{Judgment, Word};
 use co_staff::card::RECENT_ASK;
@@ -602,7 +603,7 @@ impl VerdictArgs {
             carry: Box::new(carry),
             ..place.acting(store)?
         };
-        let task = co.verdict(&Judgment {
+        let judgment = Judgment {
             task_id: self.id.as_str(),
             subject: &self.subject,
             decision: self.decision,
@@ -615,13 +616,27 @@ impl VerdictArgs {
             live: live.as_ref(),
             typed: typed.as_ref(),
             words: &words,
+            judged: &[],
             clone: self.clone.as_deref(),
+        };
+        let weighed = co.weigh(github, &judgment)?;
+        if let Some(Ring { member, text }) = weighed.rings {
+            let rung = Post { place, out }.tell(&member, text, Kind::Prompt);
+            Post::landed(rung, format!("telling {member}"));
+        }
+        if let Some(refused) = weighed.refused {
+            return Err(refused);
+        }
+        let task = co.verdict(&Judgment {
+            judged: &weighed.judged,
+            ..judgment
         })?;
         let recorded = task
             .verdicts()
             .next_back()
             .ok_or_else(|| Refusal::new(format!("{} holds no verdict", task.id)))?;
         out.print(Recorded(recorded.body))?;
+        out.print(&weighed.said)?;
         let Some(pr) = pr else {
             return Ok(());
         };
@@ -681,10 +696,10 @@ pub enum PrArgs {
     /// the last approval, a reviewer's changes and a failed or running check, until --read names the moment it printed:
     /// what came since stops it again. It stops always at a moved head, a conflict, a person's changes request, a base
     /// that is not the default branch, while that file or build/routing.toml does not read there, or for a change it
-    /// leaves to the owner, while a member holds it or a request that its description links and its head joins, and for
-    /// every PR while the owner's stop of all work stands. It names the reviews the change needs and lacks, and each test
-    /// run build/approvals.toml asks for its files whose words no merge line given holds, and merges. An unread message
-    /// holds it, unless it is a notice.
+    /// leaves to the owner unless --decision names the owner's recorded yes, while a member holds it or a request that
+    /// its description links and its head joins, and for every PR while the owner's stop of all work stands. It names
+    /// the reviews the change needs and lacks, and each test run build/approvals.toml asks for its files whose words no
+    /// merge line given holds, and merges. An unread message holds it, unless it is a notice.
     Merge(MergeArgs),
     /// Link a PR to a task as its author, from the checkout of its branch; on the task that links it already, in the
     /// place of a member who linked it wrongly. An outside author's PR links from a detached checkout at its head too.
@@ -700,6 +715,12 @@ pub enum PrArgs {
         /// The checkout's branch, empty when detached; goes with --head.
         #[arg(long, requires = "head")]
         branch: Option<String>,
+        /// Your answers to the questions the link printed, a JSON file of the list it printed; - reads standard input.
+        #[arg(long)]
+        answers: Option<BodyFile>,
+        /// Print the questions past the limit too.
+        #[arg(long)]
+        all: bool,
     },
     /// Add an importance's review groups to a PR, by what it touches (team lead): security for auth, proofs, keys or
     /// outside input; design for several modules or a public interface; performance for a hot path or a limit table.
@@ -762,10 +783,14 @@ pub struct MergeArgs {
     /// The merge lines, `M-…`, whose PRs merge at the heads they name.
     #[arg(long, num_args = 1.., value_parser = MergeArgs::line)]
     re: Vec<MessageId>,
-    /// You read what an earlier call stopped on: the moment that call printed, for one PR a call. What came since stops
-    /// the merge again.
-    #[arg(long, value_name = "MOMENT")]
-    read: Option<At>,
+    /// You read what an earlier call stopped on: the moment that call printed, with the decision it showed, for one PR a
+    /// call. What came since stops the merge again, and so does another decision.
+    #[arg(long, value_name = "MOMENT[,DECISION]")]
+    read: Option<Reading>,
+    /// The decision that records the owner's yes to a merge that is the owner's, for one PR a call; a manager's alone.
+    /// One that does not link the PR stops the merge until --read, and one for a single act has to link it.
+    #[arg(long)]
+    decision: Option<DecisionId>,
 }
 
 /// A word that names no merge line.
@@ -801,6 +826,7 @@ impl MergeArgs {
             joint,
             re,
             read,
+            decision,
         } = self;
         if !re.is_empty() && (url.is_some() || at.is_some()) {
             return (Vec::new(), vec![Refusal::new(format!("{}.", MergeArgs::EITHER))]);
@@ -819,6 +845,7 @@ impl MergeArgs {
             joint: *joint,
             unnamed: None,
             read: *read,
+            decision: *decision,
         });
         let mut requests: Vec<MergeRequest> = named.into_iter().collect();
         let mut refused = Vec::new();
@@ -842,6 +869,7 @@ impl MergeArgs {
                 joint: line.joint,
                 unnamed: line.unnamed.clone(),
                 read: *read,
+                decision: *decision,
             };
             match requests.iter_mut().find(|same| same.is(&request)) {
                 Some(same) => same.joined(request.unnamed),
@@ -857,6 +885,11 @@ impl MergeArgs {
         if self.read.is_some() && self.re.len() > 1 {
             return Err(Refusal::new(
                 "--read is for what one PR stopped on: name its merge line alone.",
+            ));
+        }
+        if self.decision.is_some() && self.re.len() > 1 {
+            return Err(Refusal::new(
+                "--decision is the owner's yes to one PR: name its merge line alone.",
             ));
         }
         let lines = match self.re.is_empty() {
@@ -897,12 +930,20 @@ impl MergeArgs {
             }
             let MergeRequest { pr, sha, .. } = request;
             match merged {
-                Ok(Merged { method, by, unnamed }) => {
+                Ok(Merged {
+                    method,
+                    by,
+                    unnamed,
+                    yes,
+                }) => {
                     for line in unnamed {
                         out.print(format_args!("{line}\n"))?;
                     }
                     let login = by.map(|login| format!(", as {login}")).unwrap_or_default();
                     out.print(format_args!("merged {pr} at {sha} by {method}{login}\n"))?;
+                    if let Some(yes) = yes {
+                        out.print(format_args!("{yes}\n"))?;
+                    }
                 }
                 Err(why) => {
                     refused.push(why);
@@ -991,12 +1032,34 @@ impl PrArgs {
                 post.out.print(co.state(github.as_ref(), &url)?)?;
             }
             PrArgs::Merge(merge) => merge.act(&mut acting()?, post, github)?,
-            PrArgs::Link { id, url, head, branch } => {
+            PrArgs::Link {
+                id,
+                url,
+                head,
+                branch,
+                answers,
+                all,
+            } => {
+                let answers = answers.as_ref().map(BodyFile::read).transpose()?;
+                let answers: Option<GivenAnswers> = answers
+                    .map(|text| text.parse())
+                    .transpose()
+                    .map_err(|e| Refusal::new(format!("--answers {e}")))?;
                 let co = &mut acting()?;
                 let linking = co.may_link(id.as_str(), &url)?;
                 if linking == Linking::Again {
                     post.out
                         .print(format_args!("{url} is linked to {id} already, by you.\n"))?;
+                    if answers.is_some() || co.asks_authors()? {
+                        let sha = github.pull_request(Some(&url.to_string()), None, cwd)?.head_sha;
+                        let at = AskedAt {
+                            task_id: id.as_str(),
+                            pr: &url,
+                            sha: &sha,
+                        };
+                        let asked = co.ask_author(github.as_ref(), at, answers.as_ref(), all)?;
+                        post.out.print(asked)?;
+                    }
                     return Ok(());
                 }
                 let named = |branch: String| Some(branch).filter(|branch| !branch.is_empty());
@@ -1025,6 +1088,7 @@ impl PrArgs {
                     pr,
                     from,
                 };
+                let sha = linked.pr.head_sha.clone();
                 let linked = co.link(id.as_str(), &linked)?;
                 let task = &linked.task;
                 if linked.routed {
@@ -1050,6 +1114,13 @@ impl PrArgs {
                         format!("the notice to {before}"),
                     );
                 }
+                let at = AskedAt {
+                    task_id: id.as_str(),
+                    pr: &url,
+                    sha: &sha,
+                };
+                let asked = co.ask_author(github.as_ref(), at, answers.as_ref(), all)?;
+                post.out.print(asked)?;
             }
             PrArgs::Hold { url, reason } => {
                 let hold = HoldPr { pr: url, reason };

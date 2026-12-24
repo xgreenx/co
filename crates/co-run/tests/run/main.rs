@@ -216,6 +216,25 @@ impl Machine {
     }
 }
 
+/// A test that fails sends its runs no word any more, and a run outlives who added it.
+impl Drop for Machine {
+    fn drop(&mut self) {
+        if !thread::panicking() {
+            return;
+        }
+        let out = Out {
+            by: "Ada".to_owned(),
+            why: "the test failed".to_owned(),
+            at: SystemClock.now().into(),
+        };
+        for run in self.runs.all().unwrap_or_default() {
+            if run.state.open() {
+                let _ = self.runs.take_out(run.entry.id, &out, GRACE);
+            }
+        }
+    }
+}
+
 #[test]
 fn two_of_a_lane_never_overlap_and_go_in_the_order_added() {
     let machine = Machine::new();

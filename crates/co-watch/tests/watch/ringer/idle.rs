@@ -1,13 +1,17 @@
 //! A live session that sits idle on what should have moved it: messages it was rung for, or a turn its plan's limit ended.
 
+use std::collections::BTreeSet;
+use std::slice::from_ref;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use co_core::At;
 use co_messages::envelope::{LimitedAsk, UnheardAsk};
+use co_messages::messages::record::MessageId;
 use co_watch::ring::{IDLE_LIMIT, Ringer};
 use jiff::Timestamp;
 
-use super::{Bench, CONVERSATION, NEWER, PEER, id, member};
+use super::{Bench, CONVERSATION, Doorbell, NEWER, PEER, id, member};
 
 impl Bench {
     /// `local_peer`'s live session, idle since the bench started.
@@ -16,6 +20,22 @@ impl Bench {
         bench.machine.runs(77, Some(PEER), CONVERSATION);
         bench.idle_since(0);
         bench
+    }
+
+    /// `local_peer`'s live session, idle since the bench started, with nothing that listens for a ring.
+    fn unlistened_peer() -> Bench {
+        let mut bench = Bench::idle_peer();
+        bench.doorbell = Arc::new(Doorbell {
+            deaf: BTreeSet::from([PEER.to_owned()]),
+            ..Doorbell::default()
+        });
+        bench
+    }
+
+    /// What the daemon was asked to tell the senders, in order: the messages of each ask.
+    fn told_of(&self) -> Vec<Vec<MessageId>> {
+        let unheard = self.notices.unheard.lock().unwrap();
+        unheard.iter().map(|ask| ask.ids.clone()).collect()
     }
 
     /// The live session's last record is of `seconds` past the start.
@@ -127,19 +147,77 @@ fn a_session_that_may_still_hear_its_ring_is_left_alone() {
     assert_eq!(bench.rings(), 2, "idle long enough, with a plan that answers");
 }
 
-/// A new message rings it as any does, and starts the steps over for all it has not read.
+/// A live session that nothing listens for takes the same steps as one that slept through its ring. Break: write no
+/// ring down that nothing heard, and its senders never learn that it reads nothing.
 #[test]
-fn a_new_message_starts_the_steps_over() {
+fn a_session_nothing_listens_for_has_its_senders_told_once() {
+    let bench = Bench::unlistened_peer();
+    let ringer = bench.ringer();
+    bench.mail.owes("peer", &[("M-200001", false)]);
+    bench.tick_at(&ringer, 0);
+    bench.tick_at(&ringer, limit());
+    bench.tick_at(&ringer, 2 * limit() - 1);
+    assert_eq!(bench.told_of(), Vec::<Vec<MessageId>>::new());
+    bench.tick_at(&ringer, 2 * limit());
+    bench.tick_at(&ringer, 4 * limit());
+    assert_eq!(bench.told_of(), [[id("M-200001")]]);
+}
+
+/// Break: let a new message start the steps over, and a session that gets one more often than [`IDLE_LIMIT`] is never
+/// told of. The messages that come after the word have one word of their own, together.
+#[test]
+fn a_session_that_reads_nothing_has_its_senders_told_however_often_it_is_written_to() {
+    let bench = Bench::idle_peer();
+    let ringer = bench.ringer();
+    let mail = ["M-200001", "M-200002", "M-200003", "M-200004", "M-200005"].map(|id| (id, false));
+    for (at, unread) in [
+        (0, 1),
+        (limit() - 1, 2),
+        (limit(), 2),
+        (2 * limit() - 1, 3),
+        (2 * limit(), 3),
+    ] {
+        bench.mail.owes("peer", &mail[..unread]);
+        bench.tick_at(&ringer, at);
+    }
+    let first = vec![id("M-200001"), id("M-200002"), id("M-200003")];
+    assert_eq!(bench.told_of(), from_ref(&first));
+    assert_eq!(bench.rings(), 4, "one for each message and a second for the first");
+    for (after, unread) in [(1, 4), (limit(), 5), (limit() + 1, 5), (3 * limit(), 5)] {
+        bench.mail.owes("peer", &mail[..unread]);
+        bench.tick_at(&ringer, 2 * limit() + after);
+    }
+    assert_eq!(bench.told_of(), [first, vec![id("M-200004"), id("M-200005")]]);
+}
+
+/// Break: count every message the session was rung for as told, and one that comes with the word to the others' senders
+/// has none.
+#[test]
+fn a_message_that_comes_as_the_others_senders_are_told_has_its_own_word() {
     let bench = Bench::idle_peer();
     let ringer = bench.ringer();
     bench.mail.owes("peer", &[("M-200001", false)]);
     bench.tick_at(&ringer, 0);
-    bench.mail.owes("peer", &[("M-200001", false), ("M-200002", false)]);
-    bench.tick_at(&ringer, limit() - 1);
     bench.tick_at(&ringer, limit());
-    assert_eq!(bench.rings(), 2, "the new message's own ring");
+    bench.mail.owes("peer", &[("M-200001", false), ("M-200002", false)]);
+    bench.tick_at(&ringer, 2 * limit());
+    bench.tick_at(&ringer, 3 * limit());
+    assert_eq!(bench.told_of(), [[id("M-200001")], [id("M-200002")]]);
+}
+
+/// Break: count on over a read, and a session that reads what it gets is taken for one that does not.
+#[test]
+fn a_read_starts_the_steps_over() {
+    let bench = Bench::idle_peer();
+    let ringer = bench.ringer();
+    bench.mail.owes("peer", &[("M-200001", false), ("M-200002", false)]);
+    bench.tick_at(&ringer, 0);
+    bench.tick_at(&ringer, limit());
+    bench.mail.owes("peer", &[("M-200002", false), ("M-200003", false)]);
     bench.tick_at(&ringer, 2 * limit() - 1);
-    assert_eq!(bench.rings(), 3, "and the second for both");
+    bench.tick_at(&ringer, 2 * limit());
+    assert_eq!(bench.told_of(), Vec::<Vec<MessageId>>::new());
+    assert_eq!(bench.rings(), 3, "the new message's own ring, and no second yet");
 }
 
 /// Senders the daemon could not tell are told at a later tick.

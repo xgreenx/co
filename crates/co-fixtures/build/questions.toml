@@ -1,0 +1,14 @@
+# What `co pr link` asks the author of a change, by what the change touches.
+author = "Answer each question about this change."
+# `small` of a change of fewer than `lines` lines; the rest is named by number.
+asked_at_once = { small = 3, large = 5, lines = 100 }
+
+# A set is asked of a change in one of its `scopes`, or of each change with `any = true`:
+# [[set]]
+# name = "public"
+# scopes = ["public-item"]
+#
+# [[set.question]]
+# name = "caller"
+# text = "Who calls each new item?"
+# card = "cards/developer.md:4"

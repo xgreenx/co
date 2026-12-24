@@ -1,5 +1,6 @@
 //! `page.waits`: what it says of each thing that waits on the owner, and what it counts alone.
 
+use std::fs;
 use std::sync::Arc;
 
 use co_core::company::OWNER_WORD;
@@ -7,7 +8,7 @@ use co_core::daemon::Serves as _;
 use co_core::details::{Details, His};
 use co_core::{Blocker, Build, Clock, Config, Created, DecisionId, Way};
 use co_fixtures::tasks::{assigned, linked, step};
-use co_ledger::decisions::Draft;
+use co_ledger::decisions::{Draft, Ends, Level, Reach};
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Awaited, AwaitedEdited, AwaitedLater, Record};
 use co_messages::messages::room::Room;
@@ -119,6 +120,28 @@ fn asked(id: &str, what: &str) -> Blocker {
 }
 
 impl Page {
+    /// T-0005, which names no repository, and two decisions of it that hold for `acme/shop`: the first says `#71`,
+    /// which the page hides there, and the second `#72`, which it shows. `draft` makes each from its number.
+    fn shop_decisions(&self, draft: impl Fn(&str) -> Draft) -> Vec<DecisionId> {
+        self.log(
+            "T-0005",
+            0,
+            "local_manager",
+            Created {
+                title: "Paint".into(),
+                repos: Vec::new(),
+            }
+            .into(),
+        );
+        let shop = Level::Repository("acme/shop".parse().expect("a repository"));
+        let drafts = ["#71", "#72"].map(|number| Draft {
+            task: Some("T-0005".into()),
+            reach: Reach::of(shop.clone(), Ends::Replaced).ok(),
+            ..draft(number)
+        });
+        self.says(drafts)
+    }
+
     /// What waits on the owner, with `items` on the list.
     fn waits(&self, items: Vec<Awaited>) -> OnOwner {
         let items = items.into_iter().map(Record::from).collect();
@@ -193,6 +216,7 @@ impl Page {
             staff: Arc::clone(&self.days.staff),
             screens: Arc::clone(&self.days.screens),
             clock: Arc::new(Now),
+            build: Build::at(self.home.path().join("build")),
         }
     }
 }
@@ -251,7 +275,8 @@ fn an_answer_that_ends_a_decision_says_what_that_one_settled() {
     }
 }
 
-/// Breaks: hold the item back with the decision, or say what that one settled.
+/// Breaks: hold the item back with the decision, say what that one settled, or leave out the page's check of its
+/// words.
 #[test]
 fn an_answer_that_ends_a_decision_the_page_may_not_show_stays_and_does_not_name_it() {
     let page = Page::open();
@@ -264,7 +289,16 @@ fn an_answer_that_ends_a_decision_the_page_may_not_show_stays_and_does_not_name_
         task: Some("T-0008".into()),
         ..cart()
     };
-    let held = page.says([named("The till of T-0008 is red."), named(&secret), recorded_elsewhere]);
+    let said = Draft {
+        words: "The till of T-0008 is red.".into(),
+        ..cart()
+    };
+    let held = page.says([
+        named("The till of T-0008 is red."),
+        named(&secret),
+        recorded_elsewhere,
+        said,
+    ]);
     let nobodys = "P-0999".parse().expect("a decision");
     let items: Vec<Awaited> = held
         .into_iter()
@@ -277,8 +311,29 @@ fn an_answer_that_ends_a_decision_the_page_may_not_show_stays_and_does_not_name_
     let ends = |item: &WaitingItem| item.details.as_ref().expect("the details").choices[0].ends.clone();
     assert_eq!(
         waits.items.iter().map(ends).collect::<Vec<_>>(),
-        vec![Some(Ended::Earlier); 4]
+        vec![Some(Ended::Earlier); 5]
     );
+}
+
+/// Without the projects no decision can be judged: each reads as an earlier one, and the list stands. Break: refuse
+/// the answer.
+#[test]
+fn the_list_stands_when_the_projects_cannot_be_read() {
+    let page = Page::open();
+    let ids = page.says([cart()]);
+    fs::remove_file(page.home.path().join("build").join("projects.toml")).expect("the projects");
+    let items = ids.into_iter().map(|id| ending(1, id)).chain([item(2, "Pick a name")]);
+    let waits = page.waits(items.collect());
+    let ends: Vec<_> = waits
+        .items
+        .iter()
+        .map(|item| {
+            item.details
+                .as_ref()
+                .and_then(|details| details.choices.first()?.ends.clone())
+        })
+        .collect();
+    assert_eq!(ends, [Some(Ended::Earlier), None]);
 }
 
 /// Breaks: leave out what a decision keeps; or show the words of one that names what the page never shows.
@@ -321,6 +376,57 @@ fn an_item_says_what_makes_it_the_owners_to_decide() {
         (keeps.as_str(), topic.as_str(), act.as_str()),
         ("each new colour", "prices", "merge a contract")
     );
+}
+
+/// Break: judge the decision's lines by the repositories of its task alone.
+#[test]
+fn a_decision_for_a_repository_is_read_by_that_repositorys_requests() {
+    let page = Page::open();
+    let ids = page.shop_decisions(|number| Draft {
+        settles: format!("The cart is as in {number}."),
+        ..cart()
+    });
+    let items = (1..).zip(ids).map(|(n, id)| {
+        let mut ending = ending(n, id);
+        if let Some(details) = ending.details.as_mut() {
+            details.task = Some("T-0005".parse().expect("a task"));
+        }
+        ending
+    });
+    let waits = page.waits(items.collect());
+    let ends: Vec<_> = waits
+        .items
+        .iter()
+        .map(|item| item.details.as_ref().expect("the details").choices[0].ends.clone())
+        .collect();
+    assert_eq!(ends[0], Some(Ended::Earlier), "the page hides what it names");
+    assert!(matches!(ends[1], Some(Ended::Decision { .. })), "{ends:?}");
+}
+
+/// Break: judge what a decision keeps by the repositories of its task alone.
+#[test]
+fn what_a_decision_for_a_repository_keeps_is_read_by_that_repositorys_requests() {
+    let page = Page::open();
+    let ids = page.shop_decisions(|number| Draft {
+        keeps: Some(format!("the till of {number}")),
+        ..cart()
+    });
+    let items = ids.into_iter().zip(1..).map(|(id, n)| Awaited {
+        details: Some(Details {
+            his: Some(His::Decision(id)),
+            task: Some("T-0005".parse().expect("a task")),
+            ..details("Close it again.")
+        }),
+        ..item(n, "Pick a name")
+    });
+    let waits = page.waits(items.collect());
+    let his: Vec<_> = waits
+        .items
+        .iter()
+        .map(|item| item.details.as_ref().expect("the details").his.clone())
+        .collect();
+    assert_eq!(his[0], Some(Owned::Earlier), "the page hides what it keeps");
+    assert!(matches!(his[1], Some(Owned::Decision { .. })), "{his:?}");
 }
 
 /// Break: leave the answer out, or read it from anything else than the log.

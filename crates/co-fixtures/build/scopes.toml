@@ -1,0 +1,9 @@
+# What a change touches, told by the lines it adds or removes.
+skip = ['(^|/)tests/']
+comment = '^\s*//'
+tests = ['^\s*#\[cfg\(test\)\]']
+
+[[scope]]
+name = "public-item"
+files = ['\.rs$']
+added = ['^\s*pub fn (?P<name>\w+)']

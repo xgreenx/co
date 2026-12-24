@@ -62,7 +62,7 @@ fn a_file_without_a_token_of_its_kind_is_refused_and_not_shown() {
         let error = open().expect_err("refused");
         assert_eq!(
             error.to_string(),
-            "the file bot-token holds no token that starts with xoxb-",
+            "bot-token: no token that starts with xoxb-",
             "{text:?}"
         );
     }

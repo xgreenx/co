@@ -4,6 +4,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::slice;
 use std::sync::{Arc, Mutex};
 
 use clap::Parser;
@@ -298,7 +299,7 @@ fn a_first_link_that_routes_a_task_says_so_and_tells_its_team_lead_once() {
          interface, core, security, performance)."
     );
     assert!(ran.out.starts_with(&format!("{told}\n")), "{}", ran.out);
-    assert_eq!(case.inbox("team-lead"), std::slice::from_ref(&told));
+    assert_eq!(case.inbox("team-lead"), slice::from_ref(&told));
     assert_eq!((case.inbox("developer"), case.inbox("manager")), (vec![], vec![]));
     let ran = case.co("developer", &["pr", "link", &task, LATER], &checkout.path());
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
@@ -518,6 +519,7 @@ fn line(id: &str, url: &str, sha: &str, joint: bool) -> MergeLine {
         joint,
         unnamed: None,
         by_itself: None,
+        what: None,
     }
 }
 
@@ -532,6 +534,7 @@ fn each_merge_line_gives_its_link_its_head_and_whether_it_is_joint() {
         joint,
         unnamed: None,
         read: None,
+        decision: None,
     };
     let lines = [
         line("M-0001", URL, &head, false),
@@ -551,6 +554,16 @@ fn each_merge_line_gives_its_link_its_head_and_whether_it_is_joint() {
 
     let args = Merging::of(&[URL, "--at", &head, "--joint"]).expect("a PR without a line");
     assert_eq!(args.requests(&[]).0, [request(URL, true)]);
+
+    let decision = "P-0003".parse().ok();
+    let args = Merging::of(&["--re", "M-0001", "--decision", "P-0003"]).expect("a merge line");
+    let said = MergeRequest {
+        decision,
+        ..request(URL, false)
+    };
+    assert_eq!(args.requests(&lines).0, slice::from_ref(&said));
+    let args = Merging::of(&[URL, "--at", &head, "--decision", "P-0003"]).expect("a PR without a line");
+    assert_eq!(args.requests(&[]).0, [said]);
 }
 
 /// Break: compare what two lines of one merge leave out, and the pull request merges twice.

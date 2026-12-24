@@ -6,11 +6,11 @@ use std::sync::{Arc, Mutex};
 
 use co_core::daemon::Handler;
 use co_core::{
-    At, Build, Clock, LauncherRoots, PullRequestRef, Refusal, SessionRecords, StaffLimits, System, SystemClock,
+    At, Build, Clock, Env, LauncherRoots, PullRequestRef, Refusal, SessionRecords, StaffLimits, System, SystemClock,
 };
 use co_disk::RunLog;
 use co_docker::OwnersMachine;
-use co_github::{Carry, Gh, KeptCarry, Known};
+use co_github::{Carry, FetchLogin, Gh, KeptCarry, Known, Mirrors, Source};
 use co_ledger::Projects;
 use co_ledger::notes::Showings;
 use co_messages::answer::{Identify, Served};
@@ -99,6 +99,9 @@ use super::managers::Managers;
 use super::now::Now;
 use super::pressing::{PressNews, Takes, Tended};
 use super::{BUILD, Daemon};
+use crate::cmd::slack::members::Members;
+use crate::cmd::slack::released::ReleasedTasks;
+use crate::cmd::slack::shelf::{ShelfSources, ToldPages};
 
 /// The titles that the board's kept requests hold.
 struct OwnTitles(Arc<Prs<Gh>>);
@@ -147,6 +150,8 @@ pub struct Routes<'d> {
     words: Arc<Words>,
     /// What the routes hear for the duties and show of theirs.
     followed: Followed,
+    /// The pinned versions.
+    versions: Arc<Versions<Gh>>,
 }
 
 /// What the routes hear for the duties that follow GitHub, and show of theirs.
@@ -190,7 +195,14 @@ impl<'d> Routes<'d> {
             daemon.config.approvals.clone(),
             clock.clone(),
         );
+        let versions = Versions::of(
+            Build::at(daemon.main.join(BUILD)),
+            github.clone(),
+            screens.clone(),
+            clock.clone(),
+        );
         Ok(Routes {
+            versions: Arc::new(versions),
             words: Arc::new(words),
             room,
             staff,
@@ -213,6 +225,49 @@ impl<'d> Routes<'d> {
     /// The judgements of members' stops the handlers ask.
     pub fn hearing(&self) -> Arc<StoreHearing> {
         Arc::clone(&self.hearing)
+    }
+
+    /// The company as it stands, for what somebody names in it.
+    pub fn now(&self) -> Now {
+        Now {
+            room: Arc::clone(&self.room),
+            staff: Arc::clone(&self.staff),
+            limits: Arc::clone(&self.limits),
+            build: self.daemon.build.clone(),
+        }
+    }
+
+    /// What the company's application in Slack answers from.
+    pub fn slack_sources(&self) -> ShelfSources<Gh> {
+        let told = ToldPages {
+            env: Env::current(),
+            main: self.daemon.main.clone(),
+        };
+        ShelfSources {
+            copies: Mirrors {
+                folder: self.daemon.home.slack_sources(),
+                source: Source::github(FetchLogin::Nobody),
+            },
+            github: self.github.clone(),
+            pages: vec![Arc::new(told), self.versions.clone()],
+        }
+    }
+
+    /// The tasks it may tell of to whoever gives tasks.
+    pub fn released(&self) -> ReleasedTasks {
+        ReleasedTasks(self.open_tasks())
+    }
+
+    /// The open tasks, as the owner's page shows them.
+    fn open_tasks(&self) -> OpenTasks {
+        OpenTasks {
+            questions: self.room.clone(),
+            store: Arc::clone(self.daemon.store.reading()),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+            build: self.daemon.build.clone(),
+            written: Written::default(),
+        }
     }
 
     /// Which asks their members have begun, as each tool call's `msg.post` marks them.
@@ -300,6 +355,7 @@ impl<'d> Routes<'d> {
         tally: Arc<Tally>,
         arrived: SyncSender<()>,
         missing: SyncSender<()>,
+        chat: Option<Members>,
     ) -> Result<(Server, Option<Tended>), Refusal> {
         let (news, heard) = PressNews::of(Arc::clone(&self.room));
         let judges = Judges {
@@ -333,6 +389,7 @@ impl<'d> Routes<'d> {
         let mut handlers = self.events(arrived, Arc::new(news), buttons.clone())?;
         handlers.extend(desk.map(|desk| desk.handlers(&self.identify())).unwrap_or_default());
         handlers.extend(challenges);
+        handlers.extend(chat.map(|chat| chat.handlers(&self.identify())).unwrap_or_default());
         handlers.push(Arc::new(Misses(missing)));
         handlers.extend(self.messages(takes.clone()));
         handlers.extend(self.views(buttons));
@@ -591,12 +648,6 @@ impl<'d> Routes<'d> {
             self.screens.clone(),
             self.clock.clone(),
         );
-        let versions = Arc::new(Versions::of(
-            Build::at(self.daemon.main.join(BUILD)),
-            self.github.clone(),
-            self.screens.clone(),
-            self.clock.clone(),
-        ));
         let wakes = WakeNotices {
             room: self.room.clone(),
             staff,
@@ -622,7 +673,7 @@ impl<'d> Routes<'d> {
         Ok(vec![
             Arc::new(arrivals),
             prs,
-            versions,
+            self.versions.clone(),
             Arc::new(wakes),
             Arc::new(titles),
             Arc::new(runs),
@@ -677,14 +728,7 @@ impl<'d> Routes<'d> {
             limits: StaffLimits::clone(&self.limits),
         };
         let standings = self.daemon.standings(&self.room, StaffLimits::clone(&self.limits));
-        let open = OpenTasks {
-            questions: self.room.clone(),
-            store: Arc::clone(store.reading()),
-            staff: self.staff.clone(),
-            screens: self.screens.clone(),
-            build: self.daemon.build.clone(),
-            written: Written::default(),
-        };
+        let open = self.open_tasks();
         let rows = TaskPlan {
             store: Arc::clone(store.reading()),
             staff: self.staff.clone(),
@@ -717,12 +761,14 @@ impl<'d> Routes<'d> {
             staff: self.staff.clone(),
             screens: self.screens.clone(),
             clock: self.clock.clone(),
+            build: self.daemon.build.clone(),
         };
         let talk = TaskTalk {
             store: Arc::clone(store.reading()),
             words: self.words.clone(),
             room: self.room.clone(),
             staff: self.staff.clone(),
+            at_work: self.daemon.standings(&self.room, StaffLimits::clone(&self.limits)),
             screens: self.screens.clone(),
             build: self.daemon.build.clone(),
             clock: self.clock.clone(),

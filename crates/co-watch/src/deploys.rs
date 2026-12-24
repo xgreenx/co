@@ -12,7 +12,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use co_core::{
-    Build, Conclusion, ConfigError, Deployed, MemberName, Refusal, Repo, Routing, RunRef, Sha, WATCHER, Whole as _,
+    Build, Conclusion, ConfigError, Deployed, MemberName, Refusal, Repo, Routing, RunRef, Sha, TEAM_LEAD, WATCHER,
+    Whole as _,
 };
 use co_github::{GitHub, GitHubError, NoCarry, WorkflowRun};
 use co_messages::members::KeptStaff;
@@ -30,6 +31,7 @@ use crate::event::GitHubEvent;
 use crate::hook::Kind;
 use crate::prs::Hears;
 use crate::safeguards::Staffed;
+use crate::tried::{Tried, Tries};
 
 /// The table in the build folder.
 const FILE: &str = "deploys.toml";
@@ -75,6 +77,11 @@ impl DeployRow {
         format!("{}/{} {event}", self.repo, self.workflow)
     }
 
+    /// How a message names the runs it follows, whatever its file is called.
+    fn runs(&self, event: &str) -> String {
+        format!("the {event} deployments of {} in {}", self.name, self.repo)
+    }
+
     /// Its run `id`.
     fn run(&self, id: u64) -> RunRef {
         RunRef {
@@ -87,7 +94,7 @@ impl DeployRow {
 /// What tells the duty of a run between its looks: GitHub's event of one or of a job of one that goes on, and a member's
 /// command that started one.
 pub struct RunNews {
-    repos: BTreeSet<Repo>,
+    workflows: BTreeMap<Repo, BTreeSet<String>>,
     underway: Arc<Underway>,
     started: Arc<Mutex<BTreeMap<RunRef, MemberName>>>,
     bell: SyncSender<()>,
@@ -100,14 +107,21 @@ pub struct Heard {
 }
 
 impl RunNews {
-    /// What hears of the runs of the repositories `rows` name and of the jobs of those `underway`, and what the duty
+    /// What hears of the runs of the workflows `rows` name and of the jobs of those `underway`, and what the duty
     /// takes from it.
     pub fn of(rows: &[DeployRow], underway: Arc<Underway>) -> (RunNews, Heard) {
         let started = Arc::new(Mutex::default());
         // One place: news that waits already covers the next.
         let (bell, rung) = mpsc::sync_channel(1);
+        let mut workflows: BTreeMap<Repo, BTreeSet<String>> = BTreeMap::new();
+        for row in rows {
+            workflows
+                .entry(row.repo.clone())
+                .or_default()
+                .insert(row.workflow.clone());
+        }
         let news = RunNews {
-            repos: rows.iter().map(|row| row.repo.clone()).collect(),
+            workflows,
             underway,
             started: Arc::clone(&started),
             bell,
@@ -123,7 +137,11 @@ impl RunNews {
 impl Hears for RunNews {
     fn hear(&self, event: &GitHubEvent) {
         let ours = match event.kind {
-            Kind::WorkflowRun => self.repos.contains(&event.repo),
+            // One that does not name its workflow may be of ours.
+            Kind::WorkflowRun => self.workflows.get(&event.repo).is_some_and(|ours| {
+                let named = event.workflow.as_ref();
+                named.is_none_or(|workflow| ours.contains(workflow))
+            }),
             // Each job is a check run of its run's commit.
             Kind::CheckRun => event
                 .head
@@ -140,7 +158,10 @@ impl Hears for RunNews {
 
 impl Starts for RunNews {
     fn started(&self, member: &MemberName, runs: &BTreeSet<RunRef>) {
-        let ours: Vec<&RunRef> = runs.iter().filter(|run| self.repos.contains(&run.repo)).collect();
+        let ours: Vec<&RunRef> = runs
+            .iter()
+            .filter(|run| self.workflows.contains_key(&run.repo))
+            .collect();
         if ours.is_empty() {
             return;
         }
@@ -177,6 +198,8 @@ pub struct Deploys<G, S> {
     pub heard: Heard,
     /// Where the page reads those that go on.
     pub underway: Arc<Underway>,
+    /// Each workflow's read at the last pass.
+    pub tried: Vec<Tried>,
 }
 
 /// What the deployments duty keeps between passes.
@@ -424,15 +447,23 @@ impl<G: GitHub + Send + Sync + 'static, S: Staffed + Send + 'static> Duty for De
         for (run, member) in heard {
             told.started.entry(run).or_insert(Starter { member, since: now });
         }
+        let mut tried = Tries::default();
         for row in &self.rows {
             for event in &row.events {
-                if let Err(error) = self.look(row, event, told) {
+                let failed = self.look(row, event, told).err().map(|error| {
                     tracing::warn!(%error, runs = %row.key(event), "co daemon: a workflow's deployments did not read");
-                }
+                    format!("{}: {error}", row.workflow)
+                });
+                tried.add(row.runs(event), TEAM_LEAD, failed);
             }
         }
+        self.tried = tried.all();
         told.started
             .retain(|_, starter| now.duration_since(starter.since) < KEPT);
         Ok(Vec::new())
+    }
+
+    fn tried(&self) -> &[Tried] {
+        &self.tried
     }
 }

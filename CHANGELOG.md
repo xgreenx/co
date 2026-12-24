@@ -4,13 +4,29 @@ What each version changes for a company, and what the company has to do. `co --v
 
 The middle number grows when a company has to do something: a settings file, a command or a stored line it relies on has changed or gone. The last one grows for all else.
 
+## Not released yet
+
+What `main` has and no version yet.
+
+**What you have to do**
+
+- **Write your sessions' settings anew if you have an App:** `bin/co hook settings`, for `env` in `.claude/settings.json`, and `bin/co hook clones > build/git-hooks/public.config`. A clone of `co`'s own repository takes its git settings from `build/git-hooks/program/config` through that file, and `co shims` says at a session's start when it isn't right.
+
+**What you may add**
+
+- `public` under `[company]` in `company.toml`: your repositories that strangers read. What is sent there with `gh` is searched first, as for `co`'s own repository, and their clones take the same git settings. After a change, write `build/git-hooks/public.config` anew.
+
+**Changed**
+
+- The machine of `docker.toml`: nothing renews its kernel by itself. Once Docker has named the same one for more than 45 days, `co docker` says so and the team lead hears it once.
+
 ## 0.2.0
 
 The first version with a number of its own. "Before" means a program built from the source before this version.
 
 **What you have to do**
 
-- **Read the licence.** `co` is source-available under the [Functional Source License 1.1](LICENSE.md). You may use it, also at work, change it and pass it on. You may not offer it to others in a commercial product or service that takes its place, or that of another product we make with it, or does much the same. Two years after a version comes out, that version is also under Apache 2.0.
+- **Read the licence.** `co` is source-available under the [Functional Source License 1.1](https://github.com/xgreenx/co/blob/0.2.0/LICENSE.md). You may use it, also at work, change it and pass it on. You may not offer it to others in a commercial product or service that takes its place, or that of another product we make with it, or does much the same. Two years after a version comes out, that version is also under Apache 2.0.
 - **Put your settings beside the program.** `co` reads them when it starts, from the file that has its name and `.toml`; before, they were built in. In your company's folder: `ln -s ../build/company.toml bin/co.toml`, then `bin/co settings`, which names the first setting that is wrong.
 - **Give these settings their new names,** or `co` refuses the file:
   - `approvals.toml`: `positions` is now `roles`
@@ -61,6 +77,7 @@ The first version with a number of its own. "Before" means a program built from 
 - `needs = "docker"` for a check in `checks.toml`: once due, it waits until Docker has answered a member's hold, so that its run is not lost on a machine that is off. Without `docker.toml` it keeps to its pace alone.
 - `lanes.toml`: which builds and tests `co run` may start, one after the other for the whole Mac. `main` lets more long ones run side by side. Set it above 1 only with a script that gives each place, `CO_RUN_PLACE`, a folder and a build output of its own: in one folder two runs write over each other's files. A script that waits for a lock of its own makes the file `CO_RUN_WAITS` names and removes it once it has the lock: `co run list` calls the run waiting meanwhile.
 - `shell.toml`: the members whose Bash commands are put right where zsh would misread them. `closed = true` there refuses a Bash command that names a path your `.claude/settings.json` closes.
+- `slack.toml`: who may ask and who may give tasks through the company's application in Slack. `co settings` names what is wrong in it.
 - `recall.toml`: the texts of your own that `co recall` searches.
 - `page.toml`: what the owner's page never shows. Without it the page gets no answer. It may also hold:
   - `platforms`: sites and words beside which a person's name stands; a text with one stays off the page
@@ -74,6 +91,9 @@ The first version with a number of its own. "Before" means a program built from 
 - No file, but two options of a merge line: `co msg send --merge … --by-itself` says that nothing else has to happen before the merge, and `--after <link>` names a request that merges first. The line shows both above its text; `co pr merge` merges as before. Where only the owner's word is missing, the author's line puts the merge on the owner's list, in place of a member's button for an older commit.
 - No file, but a command: `co msg taken <id>` says that you have a message and nothing more. It ends the ask and sends nothing; the sender finds it in `co next` for an hour.
 - No file, but two commands: `co task release` lets a task be told of in a chat with people outside `co`, and `co task keep-back` ends that at once. A task with neither is not told of; `co task show` says which was last.
+- No file, but an option: `co task new … --slack S-0007` opens a task that somebody gave in Slack, so that its thread hears of it.
+- No file, but three commands for Slack: `co slack say <task> --body-file -` says something in the task's thread, `co slack drop S-0007` turns down a task that is not open yet, and `co slack forget <link>` deletes a message's record and the application's answer to it. A task's team lead may use the first, the manager all three.
+- No file, but two commands for the company's application in Slack: `co slack key` takes its two tokens and its API key at a terminal and keeps them in `~/.config/co/slack` (an empty line keeps the one that is there), and `co slack --door <socket>` runs it. launchd starts it with `CO_GIT` and `CO_CLAUDE`, the whole paths of git and claude. `co update` restarts the job `slack` before the daemon.
 - No file, but two commands: `co ask` puts a question of a task to whom the asker's role escalates to, and `co answer` ends it or passes it on. A task with an open question does not close.
 - **Questions that go straight to the owner:** those on a topic whose role in `routing.toml` is `owner`, those with an answer that ends a decision, and those with `co ask --kept-by P-…`. Any member asks them so, with `--step`, `--by` and `--undo`. `co decision add --keeps "<what>"` says what a decision leaves to the owner. An answer that ends such a decision says so on the page, with what it kept. A manager may take such a question back.
 - No file, but an option: a manager's `co answer <question> --up "<advice>"` puts it on the owner's list, with `--step`, `--by` and `--undo`. The owner's answer ends it, wakes who needs it and is recorded as a decision with the whole words. `--decision P-…` ends one that the owner decided elsewhere. On the page, "Ask back" beside "Send" asks who asked, and the item stays.

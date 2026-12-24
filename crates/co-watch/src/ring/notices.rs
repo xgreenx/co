@@ -13,7 +13,7 @@ use co_messages::envelope::{
 };
 use jiff::Timestamp;
 
-use super::{Ringer, Step, Wake};
+use super::{Ringer, Wake};
 
 /// How long the daemon has to take and answer one notice.
 const NOTICE: Duration = Duration::from_secs(10);
@@ -152,7 +152,7 @@ impl Ringer {
                 );
                 let mut kept = self.kept();
                 if let Some(rung) = kept.state.rung.get_mut(&ask.member) {
-                    rung.step = Step::Told;
+                    rung.told_of(&ask.ids, At::from(self.clock.now()));
                 }
                 if let Err(error) = kept.save() {
                     tracing::warn!(

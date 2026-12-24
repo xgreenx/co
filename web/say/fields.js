@@ -70,8 +70,8 @@ export function fields(send) {
     open({ title: what, fields: [own.place], files: own.files, tools: own.tools, make, waits: true, brief, said, other })
   }
 
-  /** @param {number} item @param {Wait} wait */
-  function later(item, wait) {
+  /** @param {number} item @param {Wait} wait @param {boolean} brief */
+  function later(item, wait, brief) {
     const at = el('input', '')
     at.type = 'datetime-local'
     const back = new Date()
@@ -86,7 +86,7 @@ export function fields(send) {
       at.value && at.validity.valid ? /** @type {const} */ ({ says: 'later', item, until: stamp(new Date(at.value)) }) : null
     const by = wait.details?.by
     const note = `${by ? `An answer helps: ${by}. ` : ''}It leaves the list until then, ${FURTHEST_DAYS} days at most.`
-    open({ title: 'Later', note, fields: [labelled('It comes back at', at)], make, waits: true })
+    open({ title: 'Later', note, fields: [labelled('It comes back at', at)], make, waits: true, brief })
   }
 
   /** @param {string[]} names */

@@ -9,7 +9,9 @@ use std::time::Duration;
 use co_core::At;
 use co_messages::messages::WATCHER;
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Called, Decided, MeetingId, MessageId, Parked, Read, Record, Sent, Until, Wake};
+use co_messages::messages::record::{
+    Called, Decided, MeetingId, MessageId, Parked, Read, Record, Sent, Settling, Until, Wake,
+};
 use co_messages::messages::room::Room;
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
@@ -280,7 +282,7 @@ fn a_mailroom_folds_each_inbox_as_the_whole_log_from_its_start_through_its_appen
         let settled: Vec<_> = PRS[..rng.random_range(0..=PRS.len())].to_vec();
         for pr in &settled {
             let pr = pr.parse().expect("a pull request");
-            played.room.settle(&pr, log.last, None).expect("a settle");
+            played.room.settle(&pr, log.last, Settling::Closed).expect("a settle");
             queues.settled(&Until::Settled(pr));
         }
         let reopened = played.reopened();
@@ -291,7 +293,11 @@ fn a_mailroom_folds_each_inbox_as_the_whole_log_from_its_start_through_its_appen
                 "{member}, seed {seed}, history of {}, {settled:?} settled, at {now}",
                 played.cut
             );
-            assert_eq!(ids(appended.unread()), plain.unread(member), "unread, {case}");
+            // A settle adds the watcher's word to who parked until it.
+            let logged = appended
+                .unread()
+                .filter(|sent| plain.sent.iter().any(|m| m.id == sent.id));
+            assert_eq!(ids(logged), plain.unread(member), "unread, {case}");
             assert_eq!(ids(appended.queue(now)), queues.queue(member, now), "queue, {case}");
             assert_eq!(appended, reopened, "reopened, {case}");
         }

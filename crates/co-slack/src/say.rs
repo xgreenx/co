@@ -1,8 +1,7 @@
 //! What the application says: checked texts alone, and only where nobody else reads along.
 
-use co_core::{
-    ChatMessage, Leaving, Proof, SlackConversation, SlackIdError, SlackPerson, SlackStanding, SlackTime, SlackWorkspace,
-};
+use co_core::{ChatMessage, SlackConversation, SlackIdError, SlackPerson, SlackStanding, SlackTime, SlackWorkspace};
+use co_reader::{Leaving, Proof};
 use serde::{Deserialize, Serialize};
 
 use crate::call::{Slack, SlackCallError};

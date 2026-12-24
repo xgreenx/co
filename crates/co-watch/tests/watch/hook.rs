@@ -310,6 +310,28 @@ fn ci_goes_on_until_a_suite_or_a_run_ends_or_a_check_fails() {
     }
 }
 
+/// Break: hand on the path as it stands, or with the branch behind it, or name no workflow, and each run of any reads
+/// the deployments.
+#[test]
+fn a_run_names_the_file_of_its_workflow() {
+    let run = CHECK_SUITE.replace(r#""check_suite""#, r#""workflow_run""#);
+    let at = |path: &str| {
+        let ended = r#""conclusion": "failure""#;
+        run.replacen(ended, &format!(r#"{ended}, "path": "{path}""#), 1)
+    };
+    let (plain, on_branch) = (at(".github/workflows/ship.yml"), at(".github/workflows/ship.yml@a/b"));
+    for (kind, body, workflow) in [
+        ("workflow_run", plain.as_str(), Some("ship.yml")),
+        ("workflow_run", on_branch.as_str(), Some("ship.yml")),
+        ("check_suite", CHECK_SUITE, None),
+    ] {
+        let hook = Hook::start();
+        assert_eq!(hook.deliver(kind, body), Status::Accepted.answer());
+        let taken: Vec<_> = hook.taken().into_iter().map(|event| event.workflow).collect();
+        assert_eq!(taken, [workflow.map(str::to_owned)], "{kind}");
+    }
+}
+
 /// Break: name a tag as a branch, or hand on the ref as it stands.
 #[test]
 fn a_push_names_the_branch_it_moved() {
@@ -822,6 +844,7 @@ fn events_are_announced_as_one_until_heard_and_each_still_reaches_its_route() {
         going: false,
         change: None,
         branch: None,
+        workflow: None,
     };
     hand(to_raw_value(&event).expect("an event's JSON"));
     for one in [prs, buttons] {

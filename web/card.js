@@ -224,7 +224,7 @@ function ask(acts, says, title) {
       read = true
       const advice = recommend === null || button ? [] : [el('p', '', `We advise: ${recommend}`)]
       place.classList.toggle('landed', says.answered(wait))
-      swap(act, el('div', '', ...answer(wait), ...(button ?? [...advice, ...(link ? ending(link) : [])]), ...says.wait(wait)), title)
+      swap(act, el('div', '', ...answer(wait), ...(button ?? [...advice, ...(link ? ending(link) : [])]), ...says.wait(wait, 'card')), title)
       all.fill('All about it', [...(n === undefined ? [] : acts.facts(n)), ...whole(wait, parts, [])])
     },
   }
@@ -639,6 +639,8 @@ export function card(place, acts, says, close) {
       words.again()
       takes.again()
     },
+    /** A member began or ended a turn, maybe the one in which it does what the talk asks. */
+    turned: words.turned,
     /** Reads its deployments anew. */
     deployed: deploys.again,
     /** Closes what is open over the tiles; whether anything was. */

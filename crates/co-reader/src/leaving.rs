@@ -4,16 +4,10 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::LazyLock;
 
+use co_core::{Approvals, AsSeen, PullRequestRef, Repo, Sha, UrlPath, pattern};
 use regex::{Match, Regex};
 use thiserror::Error;
 use unicode_normalization::UnicodeNormalization as _;
-
-use crate::config::Approvals;
-use crate::pattern;
-use crate::seen::AsSeen;
-use crate::sha::Sha;
-use crate::subject::{PullRequestRef, Repo};
-use crate::url_path::UrlPath;
 
 /// The most characters of a text that leaves.
 const MOST: usize = 3_000;

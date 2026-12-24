@@ -93,6 +93,11 @@ impl Inbox {
         self.unread_place(id).is_some()
     }
 
+    /// When the member first read its open ask `id`; none for one it has not read, answered, handed on or took.
+    pub fn read_at(&self, id: MessageId) -> Option<At> {
+        self.asks.iter().find(|ask| ask.sent.id == id)?.read
+    }
+
     /// The place in the log of the first unread message with id `id`.
     fn unread_place(&self, id: MessageId) -> Option<u64> {
         self.places
@@ -138,6 +143,12 @@ impl Inbox {
             .iter_mut()
             .filter(|a| a.parked.as_ref() == Some(event))
             .for_each(|a| a.parked = Some(instead.clone()));
+    }
+
+    /// Its asks parked until `event`, in the order logged.
+    pub(crate) fn until<'i>(&'i self, event: &'i Until) -> impl Iterator<Item = MessageId> + 'i {
+        let parked = self.asks.iter().filter(|a| a.parked.as_ref() == Some(event));
+        parked.map(|a| a.sent.id)
     }
 
     /// Returns each ask parked until `event` to the queue: the event came.

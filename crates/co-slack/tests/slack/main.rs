@@ -1,9 +1,11 @@
-//! co-slack's suite: Slack's calls, its events and the connection against a stand-in on this machine, and the record.
+//! co-slack's suite: Slack's calls, its events and the connection against a stand-in on this machine, the
+//! record, and the door to the team.
 
 mod attendant;
 mod book;
 mod call;
 mod connection;
+mod door;
 mod made_up;
 mod office;
 mod room;

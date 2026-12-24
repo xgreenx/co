@@ -1,13 +1,17 @@
 //! The daemon's parts that a company switches on with a settings file of their own: what each file says, read once as
 //! the daemon starts. Without its file a part stays off.
 
+use co_command::ghapp::AppConfig;
 use co_core::{Build, ConfigError, MainRow};
+use co_docker::DockerRules;
 use co_reader::ReaderToml;
 use co_watch::alertwatch::AlertSource;
 use co_watch::checks::Check;
+use co_watch::deploys::DeployRow;
 use co_watch::hook::IssueWatch;
 use co_watch::pace::Budget;
 use co_watch::runwatch::Watched;
+use co_watch::tried::Starts;
 
 use crate::cmd::settings::Setting;
 
@@ -37,6 +41,16 @@ pub struct Parts {
     pub checks: Vec<Check>,
     /// Where `budget.toml` has the accounts' use read.
     pub budget: Budget,
+    /// The workflows whose runs deploy something, by `deploys.toml`.
+    pub deploys: Vec<DeployRow>,
+    /// What `docker.toml` lets Docker's machine take.
+    pub docker: Option<DockerRules>,
+    /// The company's App, by `app.toml`.
+    pub app: Option<AppConfig>,
+    /// The task that reviews what requests the owner's review, by `reviews.toml`.
+    pub reviews: Option<String>,
+    /// Which of these files read.
+    pub starts: Starts,
 }
 
 impl Parts {
@@ -46,37 +60,43 @@ impl Parts {
         if !off.is_empty() {
             tracing::info!("co daemon: off, for want of their files in build: {}", off.join(", "));
         }
-        let issues = || {
+        let issues = || -> Result<_, ConfigError> {
             let rows = IssueWatch::all(build)?;
             if rows.is_empty() {
                 return Ok(None);
             }
             Ok(Some((rows, ReaderToml::of(build)?)))
         };
+        let mut starts = Starts::default();
         Parts {
-            mains: MainRow::all(build)
-                .inspect_err(|error| tracing::error!(%error, "co daemon: no main branch is watched"))
-                .unwrap_or_default(),
-            issues: issues()
-                .inspect_err(|error: &ConfigError| tracing::error!(%error, "co daemon: no watched issue is told"))
-                .ok()
-                .flatten(),
-            alerts: AlertSource::of(build)
-                .inspect_err(|error| {
-                    tracing::error!(%error, "co daemon: the site alerts and the daily line do not run");
-                })
-                .ok()
-                .flatten(),
-            runs: Watched::all(build)
-                .inspect_err(|error| tracing::error!(%error, "co daemon: the run watch does not run"))
-                .unwrap_or_default(),
-            checks: Check::all(build)
-                .inspect_err(|error| tracing::error!(%error, "co daemon: the company's own checks do not run"))
-                .unwrap_or_default(),
-            budget: Budget::of(build)
-                .inspect_err(|error| tracing::error!(%error, "co daemon: the weekly budget's pace is not told"))
-                .unwrap_or_default(),
+            mains: starts.part("no main branch is watched", MainRow::all(build)),
+            issues: starts.part("no watched issue is told", issues()),
+            alerts: starts.part("the site alerts and the daily line do not run", AlertSource::of(build)),
+            runs: starts.part("the run watch does not run", Watched::all(build)),
+            checks: starts.part("the company's own checks do not run", Check::all(build)),
+            budget: starts.part("the weekly budget's pace is not told", Budget::of(build)),
+            deploys: starts.part("the deployments are not followed", DeployRow::all(build)),
+            docker: starts.part(
+                "nobody can hold Docker's machine, and nothing stops it",
+                DockerRules::of(build),
+            ),
+            app: None,
+            reviews: None,
+            starts,
         }
+    }
+
+    /// The same, with what a company that has an App says in `build` of it.
+    pub fn with_app(mut self, build: &Build) -> Parts {
+        if AppConfig::named(build) {
+            let app = AppConfig::load(build).map(Some);
+            self.app = self.starts.part(
+                "no review request is told, and no failed delivery is asked for again",
+                app,
+            );
+            self.reviews = self.starts.part("no review request is told", build.review_task());
+        }
+        self
     }
 
     /// What stays off as `build` lacks its file, each with the file's name.
