@@ -161,7 +161,7 @@ pub(crate) fn step(step: &str, note: &str) -> Body {
     .into()
 }
 
-fn taken(row: &str) -> Body {
+pub(crate) fn taken(row: &str) -> Body {
     Taken {
         role: "developer".into(),
         member: "local_dev".into(),

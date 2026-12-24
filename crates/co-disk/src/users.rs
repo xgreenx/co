@@ -1,6 +1,7 @@
 //! Who uses a folder now: a process with a file open in it, or a container that mounts it.
 
 use std::path::{Path, PathBuf};
+use std::process;
 use std::time::Duration;
 
 use co_core::{Command, CommandRunner, Done, Env, RunError};
@@ -35,6 +36,9 @@ pub enum UsersError {
     /// `lsof` did not answer.
     #[error(transparent)]
     Files(RunError),
+    /// `lsof` ended before it had named all.
+    #[error("lsof did not end its list of open files")]
+    CutOff,
     /// Docker did not answer.
     #[error(transparent)]
     Docker(RunError),
@@ -63,6 +67,9 @@ impl Users {
         let docker = |argv: &[&str]| run(argv).and_then(Done::checked).map_err(UsersError::Docker);
         // It exits with 1 where one process of many could not be read.
         let files = run(&["lsof", "-nP", "-w", "-Fpcn"]).map_err(UsersError::Files)?;
+        if !matches!(files.code, Some(0 | 1)) {
+            return Err(UsersError::CutOff);
+        }
         let open = Users::files(&String::from_utf8_lossy(&files.stdout));
         if open.is_empty() {
             return Err(UsersError::NoFiles);
@@ -116,9 +123,11 @@ impl Users {
         Ok(mounted)
     }
 
-    /// The first process that uses something in `folder`.
+    /// The first process that uses something in `folder`, this one aside, which holds its locks.
     pub(crate) fn process_in(&self, folder: &Path) -> Option<&Open> {
-        self.open.iter().find(|open| open.path.starts_with(folder))
+        self.open
+            .iter()
+            .find(|open| open.pid != process::id() && open.path.starts_with(folder))
     }
 
     /// Whether a container mounts `folder`, something in it, or a folder above it.

@@ -1,5 +1,7 @@
 //! co-disk's suite: what a look lets go, and each reason for which a folder stays.
 
+mod run;
+
 use std::fs::{self, File};
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
@@ -254,6 +256,7 @@ fn a_cache_goes_only_where_the_settings_name_it_plainly() {
     let cache = |path: &str| Cache {
         name: "downloads".to_owned(),
         path: path.into(),
+        locks: Vec::new(),
     };
     home.rules.caches = vec![cache("cache/crates"), cache("cache/none"), cache("cache/../work")];
     let caches = home.kind(KindName::Caches);
