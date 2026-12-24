@@ -122,14 +122,20 @@ async function below(page: Page, item: Locator) {
   expect((await item.boundingBox())!.y).toBeGreaterThanOrEqual(head.y + head.height)
 }
 
-// Break: leave out the room that the head takes from what is scrolled to.
-test('an item that is opened by its link stands below the head on a phone', async ({ company, page }) => {
-  await page.setViewportSize(TYPING)
-  await company.open('/#waits/3')
-  const item = page.locator('#waits details[open]')
-  await expect(item).toBeVisible()
-  await below(page, item)
-})
+// Breaks: leave out the room that the head takes from what is scrolled to; scroll there only as the view loads.
+for (const slow of [false, true]) {
+  test(`an item that is opened by its link stands below the head on a phone${slow ? ', also where the answer comes after the view' : ''}`, async ({ company, page }) => {
+    const answer = Promise.withResolvers<void>()
+    if (slow) company.held['page.waits'] = answer.promise
+    await page.setViewportSize(TYPING)
+    await company.open('/#waits/3')
+    if (slow) await expect(page.locator('#waits')).toContainText('Reading what waits on you')
+    answer.resolve()
+    const item = page.locator('#waits details[open]')
+    await expect(item).toBeVisible()
+    await below(page, item)
+  })
+}
 
 // Breaks: leave the words in the menu's row; leave out the room for their own.
 test('a role stands below the head on a phone while the count has no answer', async ({ company, page }) => {
