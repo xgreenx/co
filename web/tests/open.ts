@@ -47,9 +47,9 @@ export class Company {
 
   /** Unfolds the buttons that a phone's head folds away. */
   async unfold() {
-    const more = this.page.locator('#more')
-    await this.page.locator('#say button').first().waitFor({ state: 'attached' })
-    if (await more.isVisible()) await more.click()
+    const first = this.page.locator('#say button').first()
+    await first.waitFor({ state: 'attached' })
+    if (!(await first.isVisible())) await this.page.locator('#more').click()
   }
 
   async open(path = '/') {
