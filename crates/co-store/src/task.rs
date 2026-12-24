@@ -17,7 +17,7 @@ use std::str::FromStr;
 use co_core::company::{OWNER, PROGRAM_REPOSITORY, REPOSITORY};
 use co_core::{
     At, Blocker, Body, Decision, Event, Group, MANAGER, NoteId, Orbit, PrSettled, PrState, Refusal, Resolved, Route,
-    Row, RunRef, TEAM_LEAD, Verdict, WordId,
+    RouteName, Row, RunRef, TEAM_LEAD, Verdict, WordId,
 };
 use indexmap::IndexMap;
 use jiff::Timestamp;
@@ -58,6 +58,19 @@ pub enum Step {
     /// Done.
     Done,
 }
+
+/// The steps of a direct route: triage straight to execution.
+const DIRECT: [Step; 6] = [
+    Step::Intake,
+    Step::Triage,
+    Step::Execution,
+    Step::Knowledge,
+    Step::Learning,
+    Step::Done,
+];
+
+/// The steps of a task with no route yet.
+const UNROUTED: [Step; 2] = [Step::Intake, Step::Triage];
 
 impl Step {
     /// Every step, in the flow's order.
@@ -494,6 +507,16 @@ impl Task {
     /// The step it is at; a task with no step yet is at its intake.
     pub fn step(&self) -> Step {
         self.steps.last().map_or(Step::Intake, |s| s.step)
+    }
+
+    /// Its route's steps in order: every step for discovery, triage straight to execution for direct, and intake to
+    /// triage with no route yet.
+    pub fn walk(&self) -> &'static [Step] {
+        match self.route.as_ref().map(|route| route.name) {
+            None => &UNROUTED,
+            Some(RouteName::Direct) => &DIRECT,
+            Some(RouteName::Discovery) => &Step::ALL,
+        }
     }
 
     /// Whether it is not done.

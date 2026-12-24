@@ -33,6 +33,7 @@ use co_page::members::{Crew, MembersRoute};
 use co_page::notes::{Learned, NotesRoute};
 use co_page::roles::{RolesRoute, Setups};
 use co_page::rows::{self, Rows, RowsRoute};
+use co_page::steps::{self, StepsRoute, Walked};
 use co_page::switches::{Quiet, Switches, SwitchesRoute};
 use co_page::talk::{self, Talk, TalkRoute};
 use co_page::tasks::{Standing, TasksRoute};
@@ -1161,14 +1162,27 @@ fn each_view_that_loads_by_itself_gets_its_answer() {
         wishes: Vec::new(),
         unread: 5,
     };
+    let walked = Walked {
+        steps: Vec::new(),
+        ahead: Vec::new(),
+    };
     let company = Company::default()
         .replies::<NotesRoute>(&Reply::Answer(learned.clone()))
         .replies::<DecisionsRoute>(&Reply::Answer(decided.clone()))
         .replies::<RolesRoute>(&Reply::Answer(setups.clone()))
         .replies::<VersionsRoute>(&Reply::Answer(versions.clone()))
         .replies::<look::LookRoute>(&Reply::Answer(look.clone()))
+        .replies::<StepsRoute>(&Reply::Answer(walked.clone()))
         .replies::<WishesRoute>(&Reply::Answer(wishes.clone()));
     let page = Page::of(company.clone());
+
+    let answer = page.get("/answers/page.steps?task=T-0001");
+    assert_eq!(
+        serde_json::from_str::<Walked>(&answer.body).expect("the answer"),
+        walked
+    );
+    let task = "T-0001".parse().expect("a task");
+    assert_eq!(company.asked::<StepsRoute>(), [steps::Ask { task }]);
 
     let answer = page.get("/answers/page.notes");
     assert_eq!(
