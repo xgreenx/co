@@ -2,8 +2,7 @@ name: Release
 
 # Builds `co` for macOS on Apple's chips from every commit pushed to main, once `ci` passed it, and puts it into a
 # release: a numbered version where the push changes the number in crates/co-cli/Cargo.toml, else the latest state of
-# main, marked as a pre-release. Until a first version is out, a version stays a draft and a push that changes no number
-# builds nothing.
+# main, marked as a pre-release.
 on:
   # Nothing else starts it. A tag would run the workflow file of its own commit.
   push:
@@ -17,6 +16,9 @@ defaults:
     shell: bash
 
 env:
+  # `yes`: a version and each state of main publish themselves. `no`: a version stays a draft, which a person publishes,
+  # and a push that changes no number builds nothing.
+  PUBLISHES_ITSELF: 'no'
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -49,7 +51,6 @@ jobs:
         id: number
         env:
           BEFORE: ${{ github.event.before }}
-          GH_TOKEN: ${{ github.token }}
         run: |
           number() {
             git show "$1:crates/co-cli/Cargo.toml" | sed -nE '/^\[package\]/,/^\[/s/^version = "([^"]*)"$/\1/p'
@@ -60,9 +61,7 @@ jobs:
           [[ "$now" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           # The first run of this workflow builds the number it finds.
           if [ "$now" = "$before" ] && git cat-file -e "$BEFORE:.github/workflows/release.yml"; then
-            versions=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq length)
-            if [ "$versions" = 0 ]; then build=no; else build=yes; fi
-            { echo version=no; echo "build=$build"; echo "tag=main-${GITHUB_SHA:0:8}"; } >> "$GITHUB_OUTPUT"
+            { echo version=no; echo "build=$PUBLISHES_ITSELF"; echo "tag=main-${GITHUB_SHA:0:8}"; } >> "$GITHUB_OUTPUT"
             exit
           fi
           newest=$(grep -m1 '^## ' CHANGELOG.md)
@@ -356,13 +355,12 @@ jobs:
           gh release create "$TAG" --draft --target "$GITHUB_SHA" --notes-file notes.md "${kind[@]}" \
             "$PROGRAM" "$PROGRAM.sha256" LICENSE.md co-licences.txt
 
-      - name: Publish it, once a first version is out
+      - name: Publish it
         run: |
-          versions=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq length)
-          if [ "$versions" = 0 ]; then
-            echo "$TAG stays a draft: the owner publishes the first version" | tee -a "$GITHUB_STEP_SUMMARY"
-          else
+          if [ "$PUBLISHES_ITSELF" = yes ]; then
             gh release edit "$TAG" --draft=false
+          else
+            echo "$TAG stays a draft until a person publishes it" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Delete the states of main but the last five
