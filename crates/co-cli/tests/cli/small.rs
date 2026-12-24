@@ -320,3 +320,47 @@ fn a_copy_of_the_small_company_takes_a_request_to_its_merge() -> Outcome {
     assert_eq!(office.merge(&github)?, Ok(MergeMethod::Squash));
     Ok(())
 }
+
+/// The small company without its reviewer: a developer reads a colleague's pull request by its own card. Breaks, each in
+/// turn, in `co roles review`: ask the pin for the reviewer's prompt; send its reader to `agents/reviewer.md`.
+#[test]
+fn a_company_without_a_reviewer_has_a_developer_review() -> Outcome {
+    let small = Small::open()?;
+    let root = small.root();
+    let edit = |file: &str, change: &dyn Fn(String) -> Option<String>| -> Outcome {
+        let path = root.join(file);
+        let text = change(fs::read_to_string(&path)?).ok_or("the sample reads otherwise")?;
+        Ok(fs::write(&path, text)?)
+    };
+    fs::remove_file(root.join("agents/reviewer.md"))?;
+    edit("docs/org.md", &|text| {
+        let (before, after) = text.split_once(", and `reviewer` when reading a colleague's")?;
+        Some(format!("{before}{after}"))
+    })?;
+    edit("build/company.toml", &|text| Some(text.replace("sample = true\n", "")))?;
+    let commit = small.push(&["build", "docs", "agents"], "The company");
+    edit("build/roles.toml", &|text| {
+        let (before, _) = text.split_once("[role.reviewer]")?;
+        Some(before.replace(NO_COMMIT, &commit))
+    })?;
+    small.co(&["settings"])?;
+    small.co(&["roles", "gen"])?;
+    let pin = small.push(&["build", ".claude"], "The prompts");
+    let review = [
+        "roles",
+        "review",
+        FIRST,
+        "--name",
+        "review-1",
+        "--manager",
+        "local_manager",
+        "--pin",
+        &pin,
+    ];
+    let prompt = small.co(&review)?;
+    assert!(
+        prompt.contains(FIRST) && !prompt.contains("agents/reviewer.md"),
+        "{prompt}"
+    );
+    Ok(())
+}

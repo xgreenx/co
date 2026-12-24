@@ -7,7 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use co_core::{IfThere as _, StoreJson, pattern};
+use co_core::{IfThere as _, REVIEWER, StoreJson, pattern};
 use indexmap::IndexMap;
 use regex::Regex;
 
@@ -276,7 +276,7 @@ impl Compose<'_> {
 
     /// The brief for one review of a ready PR; a role other than the reviewer reviews through its own lens.
     pub fn review(&self, role: &Role, reviewer: &Reviewer<'_>) -> Result<String, PersonalityError> {
-        let mut lens = match role.card == "reviewer" {
+        let mut lens = match role.card == REVIEWER || self.catalog.peer() != REVIEWER {
             true => String::new(),
             false => format!(
                 " Then read `{EXPORT}/{}/agents/reviewer.md` from its work loop on: it sets how a review runs and is \

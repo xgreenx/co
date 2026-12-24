@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::LazyLock;
 
-use co_core::{Build, ConfigError, Effort, Refusal, Sha, ShortSha as _, pattern};
+use co_core::{Build, ConfigError, DEVELOPER, Effort, REVIEWER, Refusal, Sha, ShortSha as _, pattern};
 use indexmap::IndexMap;
 use regex::Regex;
 use serde::Deserialize;
@@ -327,6 +327,15 @@ impl Catalog {
             let keys: Vec<&str> = self.roles.keys().map(String::as_str).collect();
             CatalogError::Invalid(format!("no role {key:?}; roles: {}", keys.join(", ")))
         })
+    }
+
+    /// The role whose card says how a review runs: the reviewer, else the developer, who reviews a peer's.
+    pub fn peer(&self) -> &'static str {
+        if self.roles.contains_key(REVIEWER) {
+            REVIEWER
+        } else {
+            DEVELOPER
+        }
     }
 
     /// The role `key` when it may review a PR: its position works in flow step 8, and this is the card it reviews
