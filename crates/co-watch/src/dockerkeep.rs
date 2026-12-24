@@ -467,6 +467,8 @@ impl Keeper {
             .kept
             .holds
             .hold(holder.clone(), Some(ask.because), span, (now, rules))?;
+        // The last look may have failed, and a machine can go off without a word.
+        self.look();
         if self.power == Power::Off {
             // Written before the start: a daemon that ends amid it still ends the hold at its time.
             self.power = Power::Starting;

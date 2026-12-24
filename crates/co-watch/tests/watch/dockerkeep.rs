@@ -44,6 +44,8 @@ enum Fault {
     Force,
     /// Docker answers nothing.
     Silent,
+    /// `colima list` fails.
+    List,
 }
 
 type OnStop = Box<dyn FnOnce() + Send>;
@@ -126,6 +128,7 @@ impl CommandRunner for Mac {
                     .to_owned();
             }
             _ if docker => "c1\nc2\n".clone_into(&mut said),
+            Some("list") if self.fault(Fault::List) => code = 1,
             _ => {
                 let status = if *self.on() { "Running" } else { "Stopped" };
                 said = format!("{{\"name\":\"default\",\"status\":\"{status}\"}}\n");
@@ -430,6 +433,24 @@ fn a_start_that_fails_leaves_no_hold_and_no_machine() {
     let stands = bench.asks().stands();
     assert_eq!((stands.power, stands.holds), (Power::Off, vec![]));
     assert_eq!(bench.mac.calls(), ["start", "stop"]);
+}
+
+/// Break: go by the last look, and who asks is refused until the grace has passed.
+#[test]
+fn a_hold_starts_a_machine_that_is_off_whatever_the_last_look_said() {
+    let mut bench = Bench::new();
+    bench.mac.break_at(&[Fault::List]);
+    bench.restart();
+    assert_eq!(bench.power(), Power::Unknown);
+    bench.mac.break_at(&[]);
+    assert_eq!(bench.hold("dry-developer"), Ok(moment("10:30")));
+    assert_eq!(bench.mac.calls(), ["start"]);
+
+    // It goes off while it is held, and nothing tells the keeper.
+    *bench.mac.on() = false;
+    assert_eq!(bench.power(), Power::On);
+    assert_eq!(bench.hold("dry-peer"), Ok(moment("10:30")));
+    assert_eq!(bench.mac.calls(), ["start"]);
 }
 
 /// Breaks: take Docker's silence for a machine that is off; or let a second `hold` that it does not answer end the
