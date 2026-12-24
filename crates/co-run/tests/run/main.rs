@@ -8,6 +8,7 @@ use std::num::NonZeroUsize;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::thread;
 
 use co_core::{At, Clock as _, Lane, Refusal, SystemClock};
 use co_fixtures::Program as _;
@@ -169,7 +170,9 @@ impl Machine {
             .env(RUNS, self.path("runs"))
             .env(ENTRY, entry)
             .envs(env.iter().copied());
-        place.hand_to(&mut command).expect("a process");
+        let mut process = place.hand_to(&mut command).expect("a process");
+        // As the system does for a run whose starter has ended.
+        thread::spawn(move || process.wait());
         id
     }
 
