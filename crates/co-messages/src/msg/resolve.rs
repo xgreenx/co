@@ -348,7 +348,8 @@ impl From<NotAsker<'_>> for Refusal {
                 called(to)
             ),
             others => format!(
-                "{item} came from {name}, session {asker}, not session {}: answer it to its sender's session",
+                "{item} came from {}, session {asker}, not session {}: answer it to its sender's session",
+                called(name),
                 others.join(" or ")
             ),
         })
