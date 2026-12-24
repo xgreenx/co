@@ -11,7 +11,7 @@ use co_messages::msg::question::{Decides as _, OwnersAnswer};
 use co_messages::question::About;
 use co_messages::word::{Said, Word};
 
-const PLAN: &str = "| row | what | state |\n|---|---|---|\n| Menu | the menu | taken |\n";
+const PLAN: &str = "| task | owner | state |\n|---|---|---|\n| Menu the menu | dev-1 | open |\n";
 
 /// The word `n` of the owner's, an answer in words of its own.
 fn answer(n: u32) -> Said {
