@@ -4,7 +4,7 @@
 //! a button that does something else since carries another mark. Several pressed at once are a [`list`].
 //! What the owner says in words comes as a [`Word`], and starts no button.
 
-use std::fmt;
+use std::{fmt, iter};
 
 use co_core::{At, Meaning};
 pub use co_github::{Act, NotAWorkflowFile, WorkflowFile};
@@ -365,6 +365,13 @@ pub struct LastFailure {
     pub link: Option<String>,
 }
 
+impl LastFailure {
+    /// What it says, its link among it.
+    fn texts(&self) -> impl Iterator<Item = &str> {
+        iter::once(&self.why).chain(&self.link).map(String::as_str)
+    }
+}
+
 /// Where a button stands. An act has ended when what it started has: a workflow is done once its run succeeded.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "is", rename_all = "snake_case", deny_unknown_fields)]
@@ -381,6 +388,16 @@ pub enum Stand {
         /// Each hold.
         by: Vec<HeldPr>,
         /// What else keeps it from being pressed, one reason each.
+        why: Vec<String>,
+        /// How its last press failed; none where none did.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        failed: Option<LastFailure>,
+    },
+    /// What it merges conflicts with its base: it can be pressed once the conflict is mended.
+    Conflict {
+        /// The member who mends it, by name.
+        by: String,
+        /// What else is known to keep it from being pressed, one reason each.
         why: Vec<String>,
         /// How its last press failed; none where none did.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -433,8 +450,12 @@ impl Stand {
             Stand::Stopped { why } => why.iter().map(String::as_str).collect(),
             Stand::Held { by, why, failed } => {
                 let holds = by.iter().flat_map(|hold| [&hold.by, &hold.reason]);
-                let failed = failed.iter().flat_map(|last| [&last.why].into_iter().chain(&last.link));
-                holds.chain(why).chain(failed).map(String::as_str).collect()
+                let failed = failed.iter().flat_map(LastFailure::texts);
+                holds.chain(why).map(String::as_str).chain(failed).collect()
+            }
+            Stand::Conflict { by, why, failed } => {
+                let failed = failed.iter().flat_map(LastFailure::texts);
+                iter::once(by).chain(why).map(String::as_str).chain(failed).collect()
             }
             Stand::Listed { .. } => Vec::new(),
             Stand::Pressed { link, .. } => link.iter().map(String::as_str).collect(),

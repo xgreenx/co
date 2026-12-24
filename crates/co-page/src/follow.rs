@@ -97,7 +97,10 @@ impl Follows {
             mail: mailroom.seq(),
             store: self.room.moves(Part::Store),
             staff: self.room.moves(Part::Staff),
-            waits: mailroom.list_changes() + self.room.moves(Part::Buttons) + self.room.moves(Part::Answers),
+            waits: mailroom.list_changes()
+                + self.room.moves(Part::Buttons)
+                + self.room.moves(Part::Conflicts)
+                + self.room.moves(Part::Answers),
             prs: self.room.moves(Part::Prs),
             unnamed: self.room.moves(Part::Unnamed),
             quiet: self.room.moves(Part::Quiet),

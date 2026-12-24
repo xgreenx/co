@@ -65,6 +65,7 @@ use co_store::queue::Queues;
 use co_store::task::KeptFiles;
 use co_usage::Tally;
 use co_watch::conflicts::ConflictNews;
+use co_watch::conflicts::given::{GivenRoute, Givens};
 use co_watch::deploys::RunNews;
 use co_watch::duty::Records;
 use co_watch::headchecks::HeadChecks;
@@ -388,6 +389,10 @@ impl<'d> Routes<'d> {
             taken: Arc::new(reading.clone()),
             records: Records::of(home, id),
         };
+        let givens = Givens {
+            records: Records::of(home, id),
+            mirrors: self.daemon.mirrors(),
+        };
         let mut handlers: Handlers = vec![
             Arc::new(Managers::of(&sending, home, &state)),
             Arc::new(ringing),
@@ -424,6 +429,7 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<EndedRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<MergeLinesRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<OpenRoute, _>::of(reading.clone(), identify.clone())),
+            Arc::new(Served::<GivenRoute, _>::of(givens, identify.clone())),
             Arc::new(Served::<NextRoute, _>::of(nexts, identify)),
         ];
         handlers.extend(through);
