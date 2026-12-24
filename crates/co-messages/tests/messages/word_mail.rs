@@ -16,6 +16,7 @@ use co_messages::word::{Came, Company, Form, PauseNotices, Word, WordMail, Words
 use co_store::task::{Task, Tasks as _};
 use tempfile::TempDir;
 
+use crate::question_owner::{Book, questioning};
 use crate::resolve::{BOSS, Desk, ME};
 use crate::word::{Press as _, sent};
 
@@ -80,6 +81,7 @@ impl Post {
                 clock: clock.clone(),
                 turn: Mutex::default(),
             },
+            questions: questioning(desk.sending.clone(), &tasks, Arc::<Book>::default()),
             routing: tasks.routing().clone(),
             clock,
         };
@@ -120,6 +122,7 @@ impl Post {
                 clock: self.mail.clock.clone(),
                 turn: Mutex::default(),
             },
+            questions: self.mail.questions.clone(),
             routing: self.mail.routing.clone(),
             clock: self.mail.clock.clone(),
         }

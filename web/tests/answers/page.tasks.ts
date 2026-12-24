@@ -1,4 +1,4 @@
-// `cargo run -p co-page --example samples` writes this file.
+// `cargo run -p co-web --example samples` writes this file.
 
 import type { Tasks } from '../../answers.js'
 

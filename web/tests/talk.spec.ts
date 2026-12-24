@@ -33,7 +33,7 @@ test('the chat opens over the card with all that was said, the newest last', asy
     'The calendar is ready: acme/site/pull/12 has it.',
     'Print the day on the bill too.',
   ])
-  await expect(talk.locator('.settled')).toHaveText(['DecisionCustomers pay at the door.', 'Decision, replaced by P-0002P-0001, not shown here'])
+  await expect(talk.locator('.settled')).toHaveText(['Decision, replaced by P-0002P-0001, not shown here', 'DecisionCustomers pay at the door.'])
   await expect(talk.locator('.log h3')).toHaveText(['1 May', '2 May', '4 May'])
   await expect(talk.getByText('Read by lead-1')).toBeAttached()
   await expect(talk.getByText('Not read yet by lead-1')).toBeInViewport()

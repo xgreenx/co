@@ -436,6 +436,55 @@ test('a member flies to the task whose row it takes', async ({ company, page }) 
   expect(states).toEqual([['work'], ['work', 'way']])
 })
 
+// Break: let a rest go up to `PICTURES.most`.
+test('at rest members circle in at most 20 pictures a second, and a touch brings the full pace', async ({ company, page }) => {
+  test.slow()
+  await company.open()
+  const { 'page.tasks': tasks, 'page.members': members, 'page.look': look } = company.answers
+  const [touched, rest, again] = await page.evaluate(async (parts) => {
+    const files = ['/space/space.js', '/space/look/plain.js']
+    const [{ space }, { plain }] = await Promise.all(files.map((file) => import(file)))
+    // A picture each tenth of a second of its own time. What is kept is how long the space would wait for the next one.
+    let now = performance.now()
+    const later = window.setTimeout.bind(window)
+    window.requestAnimationFrame = (draw) => later(() => draw((now += 100)))
+    performance.now = () => now
+    let waits: number[] = []
+    window.setTimeout = ((then: () => void, ms = 0) => {
+      if (ms > 0) waits.push(ms)
+      return later(then)
+    }) as typeof window.setTimeout
+    const place = document.body.appendChild(document.createElement('div'))
+    place.style.cssText = 'position:fixed;inset:0;width:1600px;height:1000px'
+    const shape = space(place, () => {}, { bar: place, over: [] }, () => {}, plain)
+    shape.update(parts)
+    shape.live({ day: { events: [], next: null, unread: 0 }, moves: { asks: [], messages: [], more: false } })
+    const quickest = async (seconds: number) => {
+      const [from] = [now, (waits = [])]
+      while (now < from + seconds * 1000) await new Promise((done) => later(done, 5))
+      return Math.round(1000 / (Math.min(...waits) + 10))
+    }
+    const touch = () => {
+      place.querySelector('.space-sky')!.dispatchEvent(new WheelEvent('wheel', { deltaY: -1, clientX: 800, clientY: 500, cancelable: true }))
+    }
+    await quickest(1)
+    touch()
+    const touched = await quickest(5)
+    await quickest(10)
+    let rest = await quickest(10)
+    // Its first view, taken once the browser has told its size, is a touch too. On a slow machine it comes this late.
+    if (rest > 20) await quickest(10)
+    if (rest > 20) rest = await quickest(10)
+    touch()
+    const again = await quickest(5)
+    shape.close()
+    return [touched, rest, again]
+  }, { tasks, members, look })
+  expect(touched).toBeGreaterThanOrEqual(30)
+  expect(rest).toBe(20)
+  expect(again).toBeGreaterThanOrEqual(30)
+})
+
 test('the members start at their tasks also when their answer comes first', async ({ company, page }) => {
   test.slow()
   await company.open()
@@ -656,8 +705,8 @@ test('the words are read over the brightest cloud', async ({ company, page }) =>
     }
     const words = document.querySelectorAll('.space-title :is(strong, span, em, b), .space-name, .space-arrow')
     return [...words].flatMap((one) => {
-      const under = getComputedStyle(one.closest('.space-title, .space-name, .space-arrow')!)
-      const [r = 0, g = 0, b = 0, much = 1] = parts(under.backgroundImage === 'none' ? under.backgroundColor : under.backgroundImage.match(/rgba?\([^)]*\)/)![0])
+      const under = one.matches('.space-arrow') ? getComputedStyle(one, '::before') : getComputedStyle(one.closest('.space-title, .space-name')!)
+      const [r = 0, g = 0, b = 0, much = 1] = parts(under.backgroundColor)
       const ground = [r, g, b].map((one, i) => one * much + cloud[i]! * (1 - much))
       const { color, fontSize } = getComputedStyle(one)
       const apart = light(parts(color)) / light(ground)
