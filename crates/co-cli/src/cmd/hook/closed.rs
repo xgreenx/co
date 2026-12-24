@@ -52,7 +52,9 @@ const VALUED: [&str; 12] = [
 /// What makes a word of the shell stand for the names of files.
 const WILDCARDS: [char; 3] = ['*', '?', '['];
 /// The programs that show the names of files and not what is in them.
-const LISTERS: [&str; 8] = ["[", "basename", "dirname", "du", "echo", "ls", "printf", "test"];
+const LISTERS: [&str; 9] = [
+    "[", "basename", "dirname", "du", "echo", "ls", "printf", "readlink", "test",
+];
 /// The programs that take the names of files from what is written to them.
 const TAKERS: [&str; 3] = ["parallel", "read", "xargs"];
 /// The options of `xargs` that take a value.
@@ -64,6 +66,10 @@ const KEEPERS: [&str; 3] = ["--glob", "--include", "-g"];
 /// The tests of `find` that a name passes, and those that a whole path does.
 const NAMES: [&str; 2] = ["-iname", "-name"];
 const PATHS: [&str; 3] = ["-ipath", "-path", "-wholename"];
+/// What joins two halves of a `find`, of which one alone need hold.
+const EITHER: [&str; 3] = [",", "-o", "-or"];
+/// The options of `find` that stand before its folders.
+const BEFORE: &str = "HLPEXdfsx";
 /// The options of `find` that run a program on what it finds.
 const RUNNERS: [&str; 4] = ["-exec", "-execdir", "-ok", "-okdir"];
 /// Stands for a `/` in a path that a `*` goes across.
@@ -127,8 +133,9 @@ struct Rule {
     folder: bool,
 }
 
-/// A search in a line: its program, and for `find` the words up to its first test.
-static SEARCH: LazyLock<Regex> = pattern!(r"\b(?:(grep|egrep|fgrep|rg)\b|(find)\b(?:\s+[^\s(!;|&)\\-][^\s;|&)]*)*)");
+/// A search in a line: its program, and for `find` the options before its folders, and those.
+static SEARCH: LazyLock<Regex> =
+    pattern!(r"\b(?:(grep|egrep|fgrep|rg)\b|(find)\b(?:\s+-[HLPEXdfsx]+\b)*(?:\s+[^\s(!;|&)\\-][^\s;|&)]*)*)");
 /// A `cd` that a line starts with, into a folder it spells whole.
 static STARTED: LazyLock<Regex> = pattern!(r"^\s*cd\s+(?:/|~/)[A-Za-z0-9._/-]*[ \t]*(?:&&|;|\n)");
 /// A line that sets the variable `HOME`, or names it otherwise than to read it.
@@ -623,7 +630,7 @@ impl Look<'_> {
                             |name: &String| !name.contains(WILDCARDS) && !self.disk.lacks(rule.path.join(name));
                         !search.by_name || names.iter().any(stands)
                     }
-                    false => names.is_empty() || names.iter().any(|kept| stands_for(kept, name)),
+                    false => names.is_empty() || names.iter().any(|kept| stands_for(&kept.to_lowercase(), name)),
                 };
                 kept && below.is_some_and(|below| {
                     let (written, searched) = search.written(&spelled, &folder, &run_in, below);
@@ -781,7 +788,7 @@ struct Search<'r> {
     folders: Vec<&'r str>,
     /// Whether it goes into hidden folders too.
     hidden: bool,
-    /// The names of the files it keeps to, in small letters: every file where it says none.
+    /// The names of the files it keeps to: every file where it says none.
     names: Vec<String>,
     /// Whether it prints files of these names alone: a closed folder counts then where one of them stands right in it.
     by_name: bool,
@@ -936,12 +943,15 @@ impl<'r> Search<'r> {
             }
             ("find", None) => {
                 // What it prints is taken for files only where files are among it.
-                let mut tests = args().zip(args().skip(1));
-                let mut other = || tests.any(|(test, kind)| test == "-type" && !kind.contains('f'));
-                if !has(&RUNNERS) && (!goes_on || other()) {
+                if !has(&RUNNERS) && (!goes_on || !has(&EITHER) && Search::finds_no_file(ran)) {
                     return None;
                 }
-                (args().take_while(|arg| !arg.starts_with('-')).collect(), true)
+                let option = |arg: &&str| {
+                    let letters = arg.strip_prefix('-').filter(|letters| !letters.is_empty());
+                    letters.is_some_and(|letters| letters.chars().all(|c| BEFORE.contains(c)))
+                };
+                let folders = args().skip_while(option).take_while(|arg| !arg.starts_with('-'));
+                (folders.collect(), true)
             }
             _ => (Search::taken(ran, &has, &short)?, true),
         };
@@ -955,7 +965,7 @@ impl<'r> Search<'r> {
         // One made of wildcards alone keeps to nothing.
         let named = !names.is_empty() && names.iter().all(|name| !name.trim_matches(['*', '?', '.']).is_empty());
         Some(Search {
-            by_name: program == "find" && named && !has(&RUNNERS),
+            by_name: program == "find" && named && !has(&RUNNERS) && !has(&EITHER),
             program,
             folders,
             hidden,
@@ -1045,6 +1055,22 @@ impl<'r> Search<'r> {
         (names, left)
     }
 
+    /// Whether a test of a `find`, turned round by nothing and in no brackets, keeps it to what is neither a file nor a
+    /// link, which may lead to one.
+    fn finds_no_file(ran: &Ran) -> bool {
+        let (mut not, mut test, mut brackets) = ("", "", 0);
+        ran.args.iter().map(String::as_str).any(|arg| {
+            match arg {
+                "(" => brackets += 1,
+                ")" => brackets -= 1,
+                _ => {}
+            }
+            let no_file = test == "-type" && !matches!(not, "-not" | "!") && !arg.contains(['f', 'l']);
+            (not, test) = (test, arg);
+            no_file && brackets == 0
+        })
+    }
+
     /// The names that the tests of a `find` keep it to, and what they leave out.
     fn found(ran: &Ran) -> (Vec<String>, Vec<LeftOut>) {
         let (mut names, mut left) = (Vec::new(), Vec::new());
@@ -1100,7 +1126,7 @@ impl<'r> Search<'r> {
 
     /// The names that `pattern` keeps a search to: one with a folder in it is judged by its last part.
     fn last(pattern: &str) -> impl Iterator<Item = String> {
-        let last = |name: String| name.rsplit('/').next().unwrap_or_default().to_lowercase();
+        let last = |name: String| name.rsplit('/').next().unwrap_or_default().to_owned();
         braced(pattern).into_iter().map(last)
     }
 

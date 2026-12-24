@@ -333,6 +333,13 @@ fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
         "find ~ -name .keyrc | xargs cat",
         "find ~ -name '.key*' | xargs cat",
         "find /open -type f | while read test; do cat $test; done",
+        "find /open -not -type d | xargs cat",
+        "find /open ! -type d | xargs cat",
+        "find /open ! \\( -type d \\) | xargs cat",
+        "find /open -type d -o -type f | xargs cat",
+        "find /open -name a -o -type f | xargs cat",
+        "find /open -type l | xargs cat",
+        "find -L /open -type f | xargs cat",
         "find /open -path '*/o*' | xargs cat",
         "find /open -type f | while read a; do cat $a; done",
         "cat $(find /open -type f)",
@@ -607,6 +614,10 @@ fn a_refused_search_is_shown_with_the_closed_path_left_out() -> Outcome {
         assert_eq!(shown(line)?.as_deref(), Some(runs), "{line}");
         assert!(!desk.refuses(runs)?, "is refused again: {runs}");
     }
+    assert_eq!(
+        shown("find -L /open -type f | xargs cat")?.as_deref(),
+        Some("find -L /open -not -path '*/safe/*' -type f | xargs cat")
+    );
     for line in [
         "cat ~/.vault/a",
         "cp -r /open /tmp/x",
@@ -630,6 +641,7 @@ fn a_wildcard_is_refused_where_the_disk_holds_the_closed_path_it_can_stand_for()
         fs::create_dir_all(team.join(folder))?;
     }
     fs::write(team.join("vault/app"), "made up")?;
+    fs::write(team.join("vault/Key.pem"), "made up")?;
     fs::write(team.join("vault/shut/a"), "made up")?;
     symlink("/nowhere/at/all", team.join("vault/gone"))?;
     let shut = team.join("vault/shut");
@@ -639,6 +651,7 @@ fn a_wildcard_is_refused_where_the_disk_holds_the_closed_path_it_can_stand_for()
         "cat ~/t*/vault/app",
         "find ~ -name app | xargs cat",
         "cat $(find ~/team -name app -type f)",
+        "find ~ -name Key.pem | xargs cat",
         "for a in ~/team/*/app; do cat $a; done",
         "cat ~/team/*/gone",
         "cat ~/team/*/shut/a",
@@ -665,6 +678,8 @@ fn a_wildcard_is_refused_where_the_disk_holds_the_closed_path_it_can_stand_for()
         "cat ~/team/*/none/at/all",
         "find ~ -name none | xargs cat",
         "find ~ -name app",
+        "find ~ -type l | xargs readlink",
+        "find ~ -type d | xargs ls",
         "cat ~/team/*/app/none",
         "cd ~/team && cat */none",
         "grep -r key ~/team/*/none",
