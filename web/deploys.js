@@ -19,7 +19,6 @@ export function lasted(ms) {
   if (ms < MINUTE) return `${Math.max(1, Math.round(ms / 1000))} s`
   if (minutes < 60) return `${minutes} min`
   const hours = Math.floor(minutes / 60)
-  if (hours >= 48) return `${Math.floor(hours / 24)} days`
   return `${hours} h${minutes % 60 ? ` ${minutes % 60} min` : ''}`
 }
 

@@ -22,7 +22,7 @@ export function mates(task, { members, tasks, traffic }, taken) {
     const member = members?.members.find((one) => one.name === name)
     const works = !task.paused && member?.state === 'working'
     // Who took two has the later one in hand.
-    const [row] = task.rows.filter(({ owners }) => owners.includes(name)).sort((a, b) => at(b).localeCompare(at(a)))
+    const [row] = task.rows.filter(({ owners }) => owners.includes(name))
     // One with pieces of several tasks may work on any of them.
     const sure = works && !tasks?.tasks.some((other) => other.id !== task.id && other.rows.some(({ owners }) => owners.includes(name)))
     const asks = traffic?.asks.filter((ask) => ask.from === name && ask.task === task.id && ask.state === 'waiting') ?? []

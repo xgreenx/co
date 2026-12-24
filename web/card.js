@@ -472,7 +472,7 @@ export function card(place, acts, says, close) {
 
     team.more.textContent = on.length ? `${on.length}` : ''
     // Another plan may have pieces of the same names.
-    if (takes.show(task.id)) since = new Map()
+    takes.show(task.id)
     minutes ??= setInterval(() => drawTeam(), COUNTS)
     drawTeam = () => {
       const all = mates(task, parts, since)
