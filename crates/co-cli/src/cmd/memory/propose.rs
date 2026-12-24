@@ -14,7 +14,7 @@ use std::path::Path;
 use std::{env, fs, io, iter};
 
 use co_core::company::OWNER;
-use co_core::{Approvals, At, NoteId, Refusal};
+use co_core::{Approvals, At, NoteId, Refusal, RoleNames};
 use co_ledger::decisions::{Decision, Hold, Ledger, Moment, Unit};
 use co_ledger::notes::{self, Event, Form, Needed, Notes, Source, State, Without};
 use co_memory::search::Bm25;
@@ -64,6 +64,8 @@ pub struct Checks<'c> {
     pub sources: Sources<'c>,
     /// The company's roles.
     pub roles: Vec<String>,
+    /// What the company calls them.
+    pub called: RoleNames,
     /// What members read without any note.
     pub told: ToldLines,
 }
@@ -303,6 +305,7 @@ impl Proposal<'_> {
             },
             told: ToldLines::of(company.build(), &roles),
             roles,
+            called: company.build().role_names().map_err(|e| refused("the roles", &e))?,
         };
         let folder_now = env::current_dir().map_err(|e| refused("your folder", &e))?;
         let workplace = Workplace::of(transcript.path(), iter::empty(), &folder_now, company.home()?)
@@ -514,6 +517,8 @@ impl Checks<'_> {
 
     /// `roles`, when the company has each.
     fn known(&self, roles: Vec<String>) -> Result<Vec<String>, Wrong> {
+        let keyed = |role: String| self.called.key(&role).map(str::to_owned).unwrap_or(role);
+        let roles: Vec<String> = roles.into_iter().map(keyed).collect();
         match roles.iter().find(|role| !self.roles.contains(role)) {
             Some(role) => {
                 let ours = self.roles.join(", ");
