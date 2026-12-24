@@ -2,10 +2,11 @@
 //! fails, and what of it the page never shows.
 
 use co_core::daemon::Serves as _;
-use co_core::{At, Build, Clock, Line};
+use co_core::{At, Build, Clock};
 use co_fixtures::github::{Asked, FakeGitHub};
 use co_fixtures::tasks::AT;
 use co_github::{Conclusion, WorkflowRun};
+use co_shown::Line;
 use co_watch::versions::{Document, Failed, Gap, PERIOD, Versions};
 use jiff::Timestamp;
 use std::fs;

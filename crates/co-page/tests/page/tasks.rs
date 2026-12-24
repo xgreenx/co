@@ -4,8 +4,9 @@ use std::fs;
 use std::sync::Arc;
 
 use co_core::daemon::Serves as _;
-use co_core::{Body, Build, Line, MergesWithoutOwner, Moved, Orbit, Paused, Resumed};
+use co_core::{Body, Build, MergesWithoutOwner, Moved, Orbit, Paused, Resumed};
 use co_page::tasks::{Filled, OpenTask, OpenTasks};
+use co_shown::Line;
 use co_store::roster::{Change, FOLDER as STAFF};
 use co_store::store::{CURRENT, Store};
 use co_store::task::Step;

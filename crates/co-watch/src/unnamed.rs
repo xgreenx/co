@@ -7,11 +7,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use co_core::{Approvals, Build, MANAGER, PageList, PageScreen, Plan, Refusal, Screens, Stored, TaskId, Unnamed};
+use co_core::{Approvals, Build, MANAGER, Plan, Refusal, TaskId};
 use co_ledger::decisions::Ledger;
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::{Part, Room};
+use co_shown::{PageList, PageScreen, Screens, Stored, Unnamed};
 use co_store::store::Store;
 use co_store::task::{TaskFile, Tasks as _};
 use jiff::Timestamp;
@@ -125,7 +126,7 @@ impl Screens for StoreScreens {
     /// Asked from inside `Room::read` or `Room::wait` it would wait on itself for good: ask it before or after.
     fn screen(&self) -> Result<Arc<PageScreen>, Refusal> {
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
-        let list = self.build.unnamed().map_err(StoreScreens::unread)?;
+        let list = PageList::of(&self.build).map_err(StoreScreens::unread)?;
         let stored = self.stored(&list)?;
         if let Some(kept) = kept.as_ref().filter(|kept| kept.list == list && kept.stored == stored) {
             return Ok(Arc::clone(&kept.screen));

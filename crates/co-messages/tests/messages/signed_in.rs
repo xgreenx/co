@@ -5,11 +5,12 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use co_core::{Clock as _, EachWay, Identity, SignIn, SiteName, Way};
+use co_core::{Clock as _, EachWay, Way};
 use co_messages::door::{
     Company, DoorError, EntryCode, Holds, Joined, Joins, Knock, Let, Made, NewProof, Pass, Passkeys, ProofKind, Proven,
     Purpose, SignInError, SignIns, Stood, Vouched,
 };
+use co_shown::{Identity, SignIn, SiteName};
 use jiff::SignedDuration;
 use tempfile::TempDir;
 

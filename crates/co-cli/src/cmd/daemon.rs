@@ -47,6 +47,7 @@ use co_review::questions::Questions;
 use co_review::step::Seen;
 use co_run::Runs as Queue;
 use co_session::conversation::Reads;
+use co_shown::PageFile;
 use co_staff::harness::Launchers;
 use co_staff::staff::Standings;
 use co_store::publish::{LOG, Spawn};
@@ -719,8 +720,7 @@ impl Daemon {
     /// The file that keeps this machine's builds quiet while it stands; none where the settings name none, and with an
     /// error in the log where they do not read.
     fn quiet_file(&self) -> Option<PathBuf> {
-        Build::at(self.main.join(BUILD))
-            .quiet_file()
+        PageFile::quiet(&Build::at(self.main.join(BUILD)))
             .inspect_err(
                 |error| tracing::error!(%error, "co daemon: the page does not show whether the builds are quiet"),
             )
@@ -732,7 +732,7 @@ impl Daemon {
         let journal = self.store.journal();
         Ok(Sources {
             journal: journal.map_err(|e| Refusal::new(format!("co daemon: the store's journal: {e}")))?,
-            list: Build::at(self.main.join(BUILD)).page_file(),
+            list: PageFile::path(&Build::at(self.main.join(BUILD))),
             quiet: self.quiet_file(),
             sessions: SessionRecords(self.home.claude_sessions()),
         })
@@ -818,7 +818,7 @@ impl Daemon {
             Ok(Budget { accounts: None, .. }) => {}
             Err(error) => tracing::error!(%error, "co daemon: the weekly budget's pace is not told"),
         }
-        let list = Build::at(self.main.join(BUILD)).page_file();
+        let list = PageFile::path(&Build::at(self.main.join(BUILD)));
         running.start(&duties, LostEntries { screens, list }).map_err(started)?;
         let unbegun = Unbegun {
             sends: duties.sends.clone(),

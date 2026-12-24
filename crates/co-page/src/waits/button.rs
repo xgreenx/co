@@ -2,8 +2,9 @@
 
 use std::slice;
 
-use co_core::{At, Held, Line, Repo};
+use co_core::{At, Repo};
 use co_messages::button::{Act, LastFailure, Mark, Ready, Shown, Stand};
+use co_shown::{Held, Line};
 use serde::{Deserialize, Serialize};
 
 use crate::reader::Reader;
