@@ -261,11 +261,12 @@ test('a browser without its pass for presses signs in anew', async ({ company, p
   expect(await page.evaluate(() => localStorage.getItem('press'))).toBe(company.pass)
 })
 
+// Break: leave out what is not written, and the owner takes a page for closed that a restart opens.
 test('the owner signs out here, everywhere, or closes the page', async ({ company, page }) => {
   const steps: [string, unknown][] = []
   company.door = (step, body) => {
     steps.push([step, body])
-    return steps.length === 1 ? undefined : { is: 'out' }
+    return steps.length === 1 ? undefined : { is: 'out', written: steps.length === 2 }
   }
   await company.open()
   await page.getByRole('link', { name: 'Sign out' }).click()
@@ -274,10 +275,12 @@ test('the owner signs out here, everywhere, or closes the page', async ({ compan
   expect(await page.evaluate(() => localStorage.getItem('press'))).not.toBeNull()
   await shows(page, 'Sign out everywhere').click()
   await expect(page.getByRole('heading', { name: 'Signed out' })).toBeVisible()
+  await expect(page.getByText('written down yet')).toHaveCount(0)
   expect(await page.evaluate(() => localStorage.getItem('press'))).toBeNull()
   await page.goto('http://page.test/door/out')
   await shows(page, 'Close the page').click()
   await expect(page.getByRole('heading', { name: 'The page is closed' })).toBeVisible()
+  await expect(page.getByText('so a restart would open the page again. It is tried again by itself.')).toBeVisible()
   expect(steps).toEqual([['out', 'here'], ['out', 'all'], ['out', 'page']])
 })
 

@@ -1009,4 +1009,5 @@ export type AtDoor =
   /** What goes with each press; cookies that no script reads go with the rest. */
   | { is: 'in'; press: string }
   | { is: 'gone' }
-  | { is: 'out' }
+  /** Whether a restart keeps what it ended. */
+  | { is: 'out'; written: boolean }
