@@ -50,7 +50,7 @@ impl Clock for Hands {
 
 /// A company with one staffed task, in which Ada and Cleo may give two tasks a day.
 pub(crate) struct Office {
-    folder: TempDir,
+    pub(crate) folder: TempDir,
     pub(crate) company: TaskFolder,
     pub(crate) clock: Arc<Hands>,
     pub(crate) tasks: ChatTasks,
