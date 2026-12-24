@@ -81,8 +81,8 @@ export function talk(send) {
       inputs.disabled = false
       told.replaceChildren(why)
       check()
-      // The browser drops the focus of what was disabled.
-      if (document.activeElement === document.body) own.focus()
+      // The browser drops the focus of what was disabled, and Safari gives that of a pressed button to what holds it.
+      if (document.activeElement?.contains(inputs)) own.focus()
     }
 
     /** @param {Went} answer */

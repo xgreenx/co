@@ -362,6 +362,19 @@ test('what blocks a task is answered on the card as advised, by a word about the
   expect(words(company).map(({ word }) => word)).toEqual([{ says: 'about', task: 'T-0002', text: '“Which town comes second?”: the one by the sea' }])
 })
 
+// Break: cut the advice after three lines.
+test('a long advice stands whole on the button that sends it', async ({ company, page }, info) => {
+  await page.setViewportSize({ width: 390, height: 664 })
+  company.answers['page.waits']!.blockers[0]!.recommend = 'the one by the sea, since it is open all year and takes thirty people. '.repeat(5).trim()
+  await company.open('/#task/T-0002')
+  const all = page.locator('#card .needs').getByRole('button', { name: 'As advised' }).locator('small')
+  await expect(all).toContainText('thirty people')
+  await page.screenshot({ path: info.outputPath('advice.png') })
+  expect(await all.evaluate((one) => one.scrollHeight - one.clientHeight)).toBeLessThanOrEqual(1)
+  await page.locator('#card .needs').getByRole('button', { name: 'Another answer' }).scrollIntoViewIfNeeded()
+  await expect(page.locator('#card .needs').getByRole('button', { name: 'Another answer' })).toBeInViewport({ ratio: 0.95 })
+})
+
 // Breaks: go on to the next while an answer is changed; or keep it open once the second one is sent.
 test('an answer can be changed, and the last one counts', async ({ company, page }) => {
   writes(company, 'Item 1: no')

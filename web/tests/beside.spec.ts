@@ -44,10 +44,9 @@ test.describe('on a laptop', () => {
     const { x, y } = await box(page, '#card')
     expect(x).toBeGreaterThan(600)
     expect(y).toBeGreaterThan((await box(page, 'header .switch')).height)
-    for (const arrow of await page.locator('.space-arrow:visible').all()) {
-      const { x, width } = (await arrow.boundingBox())!
-      expect(x + width).toBeLessThanOrEqual(600)
-    }
+    // All in one look: an arrow may go between two.
+    const ends = await page.locator('.space-arrow:visible').evaluateAll((arrows) => arrows.map((arrow) => arrow.getBoundingClientRect().right))
+    expect(Math.max(...ends)).toBeLessThanOrEqual(600)
     await page.screenshot({ path: info.outputPath('beside.png') })
   })
 
@@ -140,5 +139,23 @@ test.describe('on a phone', () => {
     expect((await box(page, '#card')).x).toBe(0)
     await swipe(200, 20)
     await expect(page.locator('#card')).toBeHidden()
+  })
+
+  /** Break: let the card hear a finger that comes down on an input. */
+  test('a finger that moves the slider of the glass does not move the card', async ({ company, page }) => {
+    await company.open('/#task/T-0001')
+    await page.getByRole('button', { name: 'Glass' }).click()
+    const slider = page.getByRole('slider', { name: 'How solid the glass is' })
+    const moved = await slider.evaluate((input) => {
+      const finger = (type: string, x: number) =>
+        input.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 7, pointerType: 'touch', clientX: x, clientY: 100 }))
+      finger('pointerdown', 120)
+      for (const x of [150, 200, 270]) finger('pointermove', x)
+      const { translate } = document.querySelector<HTMLElement>('#card')!.style
+      finger('pointerup', 270)
+      return translate
+    })
+    expect(moved).toBe('')
+    await expect(slider).toBeVisible()
   })
 })
