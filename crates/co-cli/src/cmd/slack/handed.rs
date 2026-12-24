@@ -359,8 +359,12 @@ impl Handed {
         let old = |at: At| Timestamp::from(at) + KEPT < Timestamp::from(now);
         self.told.retain(|told| !old(told.at));
         let heard = after.and_then(|after| u32::try_from(after.0).ok());
-        if let Some(heard) = heard.filter(|heard| *heard <= HIGHEST) {
+        if let Some(heard) = heard.filter(|heard| *heard <= HIGHEST && *heard > self.last) {
             self.count_from(heard);
+            // What this file numbered so far lies below what was heard from the one before it: it gets new numbers.
+            for told in &mut self.told {
+                told.id = None;
+            }
         }
         for Happened { at, news } in happened.iter().filter(|happened| !old(happened.at)) {
             let what = NewsKind::Task(news.clone());
