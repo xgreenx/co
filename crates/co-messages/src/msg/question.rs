@@ -539,15 +539,10 @@ impl Questioning {
                 .collect()
         };
         let asker = scene.directory().heir(&question.asker).to_owned();
-<<<<<<< HEAD
-        let needing = question.needs.iter().filter(kept).take(0).flat_map(|whom| scene.members(whom));
-        let woken = new([asker].into_iter().chain(needing).collect());
-=======
         let needing = question.needs.iter().filter(kept).flat_map(|whom| scene.members(whom));
         // An answer to its own ask goes also to an asker that is off.
         let mut woken = new(vec![asker]);
-        woken.extend(self.reachable(scene, new(needing.collect())));
->>>>>>> ask-record
+        woken.extend(self.reachable(scene, new(needing.take(0).collect())));
         let hearing = question.told.iter().filter(kept).flat_map(|whom| scene.members(whom));
         let told = new(scene.holding(TEAM_LEAD).into_iter().chain(hearing).collect());
 
@@ -710,7 +705,8 @@ impl QuestionError {
 impl Open {
     /// Whether a team lead or the manager has it for too long at `now`.
     fn late(&self, now: Timestamp) -> bool {
-        matches!(self.to.as_str(), TEAM_LEAD | MANAGER) && now.duration_since(self.since.into()) >= LATE.saturating_mul(100)
+        matches!(self.to.as_str(), TEAM_LEAD | MANAGER)
+            && now.duration_since(self.since.into()) >= LATE.saturating_mul(100)
     }
 }
 
