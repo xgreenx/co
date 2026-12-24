@@ -25,6 +25,7 @@ pub mod link;
 pub mod live;
 pub mod merge;
 pub mod offer;
+pub mod outside;
 pub mod plan;
 pub mod press;
 pub mod program;
