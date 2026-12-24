@@ -16,8 +16,8 @@ use std::str::FromStr;
 
 use co_core::company::{OWNER, PROGRAM_REPOSITORY, REPOSITORY};
 use co_core::{
-    At, Blocker, Body, Decision, Event, Group, MANAGER, NoteId, Orbit, PrSettled, PrState, Refusal, Resolved, Route,
-    RouteName, Row, RunRef, TEAM_LEAD, Verdict, WordId,
+    At, Blocker, Body, Decision, Event, Group, MANAGER, NoteId, Orbit, PrSettled, PrState, PullRequestRef, Refusal,
+    Resolved, Route, RouteName, Row, RunRef, TEAM_LEAD, Verdict, WordId,
 };
 use indexmap::IndexMap;
 use jiff::Timestamp;
