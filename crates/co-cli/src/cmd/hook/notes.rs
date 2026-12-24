@@ -5,9 +5,8 @@
 
 use std::path::Path;
 
-use co_core::{At, Clock as _, GitDir, Home, HookRoom, Repo, SystemClock, ToolUseId};
+use co_core::{At, Clock as _, CompanyRoles, GitDir, Home, HookRoom, Repo, SystemClock, ToolUseId};
 use co_ledger::notes::{LOG, Needed, Note, Notes, Showing, Showings, Standing};
-use co_store::roster::Roster;
 
 use crate::Company;
 use crate::cmd::hook::call::ToolCall;
@@ -142,7 +141,7 @@ impl Showable<'_> {
         let note = needed
             .filter(|note| {
                 let roles = &note.form.roles;
-                let mine = [member.role.as_str(), Roster::position_of(&member.role)];
+                let mine = [member.role.as_str(), CompanyRoles::position_of(&member.role)];
                 roles.is_empty() || roles.iter().any(|role| mine.contains(&role.as_str()))
             })
             .filter(|note| {

@@ -6,8 +6,8 @@ use std::fmt;
 use std::path::Path;
 
 use co_core::{
-    At, CompanySession, DEVELOPER, Decision, Plan, PullRequestRef, PushRef, Refusal, SECURITY_AUDITOR, Scope, Sha,
-    Subject, SubjectError, System, TEAM_LEAD, Tags, TaskId, Verdict,
+    At, CompanyRoles, CompanySession, DEVELOPER, Decision, Plan, PullRequestRef, PushRef, Refusal, SECURITY_AUDITOR,
+    Scope, Sha, Subject, SubjectError, System, TEAM_LEAD, Tags, TaskId, Verdict,
 };
 use co_store::roster::Roster;
 use co_store::store::Write;
@@ -621,7 +621,7 @@ impl Company<'_> {
                     .into());
                 }
                 return Ok(Writer {
-                    role: Roster::position_of(&staff.role).to_owned(),
+                    role: CompanyRoles::position_of(&staff.role).to_owned(),
                     name: staff.name.clone(),
                     task,
                 });

@@ -6,7 +6,8 @@ use std::fmt;
 use std::str::FromStr;
 
 use co_core::{
-    DecisionId, MANAGER, PassedOver, Plan, PrState, PullRequestRef, Refusal, Row, StaffLimits, TEAM_LEAD, Work,
+    CompanyRoles, DecisionId, MANAGER, PassedOver, Plan, PrState, PullRequestRef, Refusal, Row, StaffLimits, TEAM_LEAD,
+    Work,
 };
 use co_github::GitHub;
 use co_store::roster::{Member, Roster, Session};
@@ -517,7 +518,7 @@ impl Planned {
             .into_iter()
             .filter_map(|row| {
                 let free_for = row.free_for()?.to_owned();
-                let takers = match task.row_refusal(&row, Roster::position_of(&free_for)) {
+                let takers = match task.row_refusal(&row, CompanyRoles::position_of(&free_for)) {
                     Some(refusal) => Err(refusal),
                     None => Ok(roster
                         .members()
