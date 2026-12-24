@@ -48,7 +48,7 @@ find = ['\bfetch\(']
 fn read(text: &str) -> Result<OutsideCalls, OutsideCallsError> {
     let folder = tempfile::tempdir().expect("a folder");
     fs::write(folder.path().join("outside.toml"), text).expect("the settings");
-    OutsideCalls::of(&Build::at(folder.path()))
+    OutsideCalls::of(&Build::at(folder.path())).map(|settings| settings.expect("the file"))
 }
 
 /// The calls of a file at `path` that a change gave `text`, by `patch`.

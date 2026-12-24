@@ -27,6 +27,8 @@ pub enum TaskFile {
     Meetings,
     /// What members in a vendor's CLI spent on it before their launchers recorded it, counted from the CLI's own store.
     ApiHistory,
+    /// What its pull requests' authors were asked and answered, and how a reviewer judged each answer.
+    Answers,
 }
 
 impl TaskFile {
@@ -43,6 +45,7 @@ impl TaskFile {
             TaskFile::Decisions => "decisions.md",
             TaskFile::Meetings => "meetings.md",
             TaskFile::ApiHistory => "api-history.jsonl",
+            TaskFile::Answers => "answers.jsonl",
         }
     }
 }

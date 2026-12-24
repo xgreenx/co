@@ -31,6 +31,7 @@ use co_messages::queue::{
     HeldPr, HoldPr, HoldRoute, HoldsRoute, Item, MergeLinesRoute, QueueCheck, Resolve, ResolveRoute, ReviewAsk, Stop,
     UnholdRoute,
 };
+use co_review::answers::{AskedAt, GivenAnswers, Ring};
 use co_review::change::Checkout;
 use co_review::company::{Assignment, Company};
 use co_review::diff::DiffAsk;
@@ -602,7 +603,7 @@ impl VerdictArgs {
             carry: Box::new(carry),
             ..place.acting(store)?
         };
-        let task = co.verdict(&Judgment {
+        let judgment = Judgment {
             task_id: self.id.as_str(),
             subject: &self.subject,
             decision: self.decision,
@@ -616,12 +617,22 @@ impl VerdictArgs {
             typed: typed.as_ref(),
             words: &words,
             clone: self.clone.as_deref(),
-        })?;
+        };
+        let weighed = co.weigh(github, &judgment)?;
+        if let Some(Ring { member, text }) = weighed.rings {
+            let rung = Post { place, out }.tell(&member, text, Kind::Prompt);
+            Post::landed(rung, format!("telling {member}"));
+        }
+        if let Some(refused) = weighed.refused {
+            return Err(refused);
+        }
+        let task = co.verdict(&judgment)?;
         let recorded = task
             .verdicts()
             .next_back()
             .ok_or_else(|| Refusal::new(format!("{} holds no verdict", task.id)))?;
         out.print(Recorded(recorded.body))?;
+        out.print(&weighed.said)?;
         let Some(pr) = pr else {
             return Ok(());
         };
@@ -700,6 +711,9 @@ pub enum PrArgs {
         /// The checkout's branch, empty when detached; goes with --head.
         #[arg(long, requires = "head")]
         branch: Option<String>,
+        /// Your answers to the questions the link printed, a JSON file of the list it printed; - reads standard input.
+        #[arg(long)]
+        answers: Option<BodyFile>,
     },
     /// Add an importance's review groups to a PR, by what it touches (team lead): security for auth, proofs, keys or
     /// outside input; design for several modules or a public interface; performance for a hot path or a limit table.
@@ -991,12 +1005,32 @@ impl PrArgs {
                 post.out.print(co.state(github.as_ref(), &url)?)?;
             }
             PrArgs::Merge(merge) => merge.act(&mut acting()?, post, github)?,
-            PrArgs::Link { id, url, head, branch } => {
+            PrArgs::Link {
+                id,
+                url,
+                head,
+                branch,
+                answers,
+            } => {
+                let answers = answers.as_ref().map(BodyFile::read).transpose()?;
+                let answers: Option<GivenAnswers> = answers
+                    .map(|text| text.parse())
+                    .transpose()
+                    .map_err(|e| Refusal::new(format!("--answers {e}")))?;
                 let co = &mut acting()?;
                 let linking = co.may_link(id.as_str(), &url)?;
                 if linking == Linking::Again {
                     post.out
                         .print(format_args!("{url} is linked to {id} already, by you.\n"))?;
+                    if answers.is_some() || co.asks()? {
+                        let sha = github.pull_request(Some(&url.to_string()), None, cwd)?.head_sha;
+                        let at = AskedAt {
+                            task_id: id.as_str(),
+                            pr: &url,
+                            sha: &sha,
+                        };
+                        post.asked(co, github.as_ref(), at, answers.as_ref())?;
+                    }
                     return Ok(());
                 }
                 let named = |branch: String| Some(branch).filter(|branch| !branch.is_empty());
@@ -1025,6 +1059,7 @@ impl PrArgs {
                     pr,
                     from,
                 };
+                let sha = linked.pr.head_sha.clone();
                 let linked = co.link(id.as_str(), &linked)?;
                 let task = &linked.task;
                 if linked.routed {
@@ -1050,6 +1085,12 @@ impl PrArgs {
                         format!("the notice to {before}"),
                     );
                 }
+                let at = AskedAt {
+                    task_id: id.as_str(),
+                    pr: &url,
+                    sha: &sha,
+                };
+                post.asked(co, github.as_ref(), at, answers.as_ref())?;
             }
             PrArgs::Hold { url, reason } => {
                 let hold = HoldPr { pr: url, reason };
@@ -1262,6 +1303,20 @@ impl Post<'_, '_> {
             merge: None,
         };
         Ok(ask::<SendRoute>(self.place.daemon()?, &outgoing, ANSWER)?)
+    }
+
+    /// Records `given` as the author's answers and prints what the change at `at` still asks.
+    fn asked(
+        &mut self,
+        co: &Company<'_>,
+        github: &impl GitHub,
+        at: AskedAt<'_>,
+        given: Option<&GivenAnswers>,
+    ) -> Result<(), Refusal> {
+        match co.ask_author(github, at, given)? {
+            Some(asked) => self.out.print(asked),
+            None => Ok(()),
+        }
     }
 
     /// Sends `text` to `member` as `kind` and prints who got it.
