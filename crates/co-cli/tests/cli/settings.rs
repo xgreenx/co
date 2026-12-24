@@ -219,22 +219,31 @@ fn a_setting_no_program_knows_is_named() -> Outcome {
     Ok(())
 }
 
-/// Nothing sent to co's own repository would be searched. Break: serve them.
+/// The clones that get the public repositories' settings. Break: leave `program` out of a list that lacks it, or put the
+/// company's own repository on it.
 #[test]
-fn a_public_list_without_the_program_s_repository_is_refused() -> Outcome {
+fn co_s_repository_is_public_without_a_word_of_the_settings() -> Outcome {
     let text = settings("office");
-    let other = text.replace(r#"public = ["ada/co"]"#, r#"public = ["ada/page"]"#);
-    let installed = Installed::with(&other)?;
-
+    let list = r#"public = ["ada/co"]"#;
+    let clones = |text: &str| -> Result<Vec<String>, Box<dyn Error>> {
+        let ran = Command::new(Installed::with(text)?.program()?)
+            .args(["hook", "clones"])
+            .output()?;
+        assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+        let out = String::from_utf8(ran.stdout)?;
+        let repos = out
+            .lines()
+            .filter_map(|line| line.split_once("url:**/")?.1.strip_suffix(".git\"]"));
+        Ok(repos.map(str::to_owned).collect())
+    };
+    assert_eq!(clones(&text)?, ["ada/co"]);
+    assert_eq!(clones(&text.replace(list, ""))?, ["ada/co"]);
     assert_eq!(
-        installed.refusal()?,
-        format!(
-            "co: {}: `program`, ada/co, is not in the list `public`, so nothing sent there would be searched\n",
-            installed.file()?.display()
-        )
+        clones(&text.replace(list, r#"public = ["ada/page"]"#))?,
+        ["ada/page", "ada/co"]
     );
-    let own = other.replace("lin/office", "ada/co");
-    assert!(Installed::with(&own)?.hooks()?.status.success());
+    let own = text.replace("lin/office", "ada/co").replace(list, "");
+    assert_eq!(clones(&own)?, [] as [&str; 0]);
     Ok(())
 }
 

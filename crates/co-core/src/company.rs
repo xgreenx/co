@@ -35,7 +35,8 @@ pub(crate) fn running() -> io::Result<PathBuf> {
 pub static REPOSITORY: Setting = Setting(|settings| &settings.repository);
 /// The repository that holds co's own code, as `owner/name`.
 pub static PROGRAM_REPOSITORY: Setting = Setting(|settings| &settings.program_repository);
-/// The repositories strangers read, as `owner/name`: what is sent there is searched for names of the company.
+/// The repositories strangers read, as `owner/name`: that of co's own code, but for the company's own, and those the
+/// settings add.
 pub static PUBLIC_REPOSITORIES: SettingList = SettingList(|settings| &settings.public_repositories);
 /// The owner, as co prints it.
 pub static OWNER: Setting = Setting(|settings| &settings.owner);
@@ -97,14 +98,6 @@ pub enum SettingsError {
         file: PathBuf,
         /// Why.
         source: Box<TomlError>,
-    },
-    /// The repository of co's own code is neither the company's own nor one that strangers read.
-    #[error("{}: `program`, {program}, is not in the list `public`, so nothing sent there would be searched", .file.display())]
-    Unsearched {
-        /// The file.
-        file: PathBuf,
-        /// The repository.
-        program: String,
     },
     /// The file beside it holds the sample's settings, whose owner is no word of a company's store.
     #[error("{} holds the sample's settings and no company's", .0.display())]
@@ -220,31 +213,13 @@ impl Settings {
         file.into()
     }
 
-    /// Whether what is sent to the repository of co's own code is searched, or it is the company's own, whose texts name
-    /// the company freely.
-    fn searched(&self) -> bool {
-        let program = &self.program_repository;
-        program.eq_ignore_ascii_case(&self.repository)
-            || self
-                .public_repositories
-                .iter()
-                .any(|repo| repo.eq_ignore_ascii_case(program))
-    }
-
     /// The settings in `text`, which `file` holds.
     fn read(file: &Path, text: &str) -> Result<Settings, SettingsError> {
         let document: Document = toml::from_str(text).map_err(|source| SettingsError::Unparsed {
             file: file.to_owned(),
             source: Box::new(source),
         })?;
-        let settings = Settings::from(document);
-        if !settings.searched() {
-            return Err(SettingsError::Unsearched {
-                file: file.to_owned(),
-                program: settings.program_repository,
-            });
-        }
-        Ok(settings)
+        Ok(document.into())
     }
 }
 
@@ -252,13 +227,19 @@ impl From<Document> for Settings {
     fn from(file: Document) -> Settings {
         let word = file.owner.name.0.to_lowercase();
         let app = file.app.login.0;
+        let program = file.company.program;
+        let mut public = file.company.public;
+        let known = |repo: &Text| repo.0.eq_ignore_ascii_case(&program.0);
+        if !known(&file.company.repository) && !public.iter().any(known) {
+            public.push(Text(program.0.clone()));
+        }
         // Read once, these texts live as long as the program.
         let texts = |list: Vec<Text>| list.into_iter().map(|text| &*text.0.leak()).collect();
         Settings {
             sample: file.sample,
             repository: file.company.repository.0,
-            program_repository: file.company.program.0,
-            public_repositories: texts(file.company.public),
+            program_repository: program.0,
+            public_repositories: texts(public),
             owner: file.owner.name.0,
             panel: format!("{word}-panel"),
             owner_name_word: word,
@@ -397,6 +378,7 @@ struct Document {
 struct Company {
     repository: Text,
     program: Text,
+    #[serde(default)]
     public: Vec<Text>,
 }
 
