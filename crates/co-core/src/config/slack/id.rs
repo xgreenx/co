@@ -189,19 +189,12 @@ impl SlackChannel {
     }
 }
 
-impl FromStr for SlackWorkspace {
-    type Err = SlackIdError;
-
-    fn from_str(text: &str) -> Result<SlackWorkspace, SlackIdError> {
-        match is_id(text, &['T', 'E']) {
-            true => Ok(SlackWorkspace(text.to_owned())),
-            false => Err(SlackIdError {
-                text: text.to_owned(),
-                what: "workspace of Slack, such as T0EXAMPLE",
-            }),
-        }
+crate::checked_text!(SlackWorkspace, |text| is_id(text, &['T', 'E']), SlackIdError, |text| {
+    SlackIdError {
+        text,
+        what: "workspace of Slack, such as T0EXAMPLE",
     }
-}
+});
 
 impl FromStr for SlackPerson {
     type Err = SlackIdError;
@@ -286,39 +279,9 @@ impl fmt::Display for SlackTime {
     }
 }
 
-impl TryFrom<String> for SlackConversation {
-    type Error = SlackIdError;
+crate::as_text!(SlackConversation);
 
-    fn try_from(text: String) -> Result<SlackConversation, SlackIdError> {
-        text.parse()
-    }
-}
-
-impl TryFrom<String> for SlackTime {
-    type Error = SlackIdError;
-
-    fn try_from(text: String) -> Result<SlackTime, SlackIdError> {
-        text.parse()
-    }
-}
-
-impl From<SlackConversation> for String {
-    fn from(conversation: SlackConversation) -> String {
-        conversation.to_string()
-    }
-}
-
-impl From<SlackTime> for String {
-    fn from(time: SlackTime) -> String {
-        time.to_string()
-    }
-}
-
-impl fmt::Display for SlackWorkspace {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
+crate::as_text!(SlackTime);
 
 impl fmt::Display for SlackPerson {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -332,44 +295,6 @@ impl fmt::Display for SlackChannel {
     }
 }
 
-impl TryFrom<String> for SlackWorkspace {
-    type Error = SlackIdError;
+crate::as_text!(SlackPerson);
 
-    fn try_from(text: String) -> Result<SlackWorkspace, SlackIdError> {
-        text.parse()
-    }
-}
-
-impl TryFrom<String> for SlackPerson {
-    type Error = SlackIdError;
-
-    fn try_from(text: String) -> Result<SlackPerson, SlackIdError> {
-        text.parse()
-    }
-}
-
-impl TryFrom<String> for SlackChannel {
-    type Error = SlackIdError;
-
-    fn try_from(text: String) -> Result<SlackChannel, SlackIdError> {
-        text.parse()
-    }
-}
-
-impl From<SlackWorkspace> for String {
-    fn from(workspace: SlackWorkspace) -> String {
-        workspace.0
-    }
-}
-
-impl From<SlackPerson> for String {
-    fn from(person: SlackPerson) -> String {
-        person.to_string()
-    }
-}
-
-impl From<SlackChannel> for String {
-    fn from(channel: SlackChannel) -> String {
-        channel.to_string()
-    }
-}
+crate::as_text!(SlackChannel);

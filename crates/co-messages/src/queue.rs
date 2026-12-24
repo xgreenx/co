@@ -147,7 +147,7 @@ pub enum Resolved {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Stop {
-    /// `co staff hold`, `co pr hold` of one pull request, and `co task keep-back`.
+    /// `co staff hold`, `co pr hold` of one pull request, `co self-merge off` and `co task keep-back`.
     Hold,
     /// A `changes` verdict.
     Changes,
@@ -201,6 +201,59 @@ impl Route for LastMergeLinesRoute {
     type Ask = PullRequestRef;
     type Answer = Vec<MergeLine>;
     const WRITES: bool = false;
+}
+
+/// `self_merge.switch`: a manager lets complete merge lines merge by themselves, and any member ends it.
+pub struct SelfMergeSwitchRoute;
+
+impl Route for SelfMergeSwitchRoute {
+    const NAME: &'static str = "self_merge.switch";
+    type Ask = SelfMergeSwitch;
+    type Answer = SelfMerge;
+}
+
+/// `self_merge.standing`: whether they do.
+pub struct SelfMergeRoute;
+
+impl Route for SelfMergeRoute {
+    const NAME: &'static str = "self_merge.standing";
+    type Ask = ();
+    type Answer = SelfMerge;
+    const WRITES: bool = false;
+}
+
+/// Which way it is switched.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SelfMergeSwitch {
+    /// Complete merge lines merge by themselves.
+    On,
+    /// None does.
+    Off,
+}
+
+/// Whether complete merge lines merge by themselves.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SelfMerge {
+    /// They do.
+    On {
+        /// Who turned it on, by the name the staff has for the member now, else its session.
+        by: String,
+        /// When.
+        at: At,
+    },
+    /// None does.
+    Off,
+}
+
+impl fmt::Display for SelfMerge {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SelfMerge::On { by, at } => write!(f, "on since {at}, by {by}"),
+            SelfMerge::Off => f.write_str("off"),
+        }
+    }
 }
 
 /// `pr.hold`: the caller keeps one pull request from merging, whatever head it is at.

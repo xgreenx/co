@@ -30,7 +30,7 @@ pub use config::{FILE, ReaderToml};
 pub use look::{Call, LookError, World};
 pub use reading::{Answer, Change, Check, Hit, Judged, Mended, Session, Turned, Unproved, Verdict};
 pub use reply::{Asking, Earlier, Replied, Reply, ReplyError};
-pub use report::{NOT_SAID, ReportError, ReportReader, Summary, Told};
+pub use report::{FieldList, NOT_SAID, ReportError, ReportReader, Summary, Told};
 pub use screen::Screen;
 pub use server::{Looks, Server};
 pub use session::{API_KEY, ApiKey, Asked, NoApiKey, Opened, ReadError, Reader};

@@ -2,10 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use co_core::{Build, Buttons};
+use co_core::Build;
 use co_fixtures::github::{Answer, ScriptedGh};
 use co_messages::button::fixed::{Fixed, FixedError, Look};
-use co_messages::button::{Act, Shown};
+use co_messages::button::{Act, Buttons, Shown};
 
 const HEAD: &str = "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c";
 const LATER: &str = "5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d";
@@ -21,7 +21,7 @@ impl Desk {
     fn open(answers: &[Answer]) -> Desk {
         Desk {
             gh: ScriptedGh::new(answers),
-            buttons: Build::compiled().buttons().expect("the sample reads"),
+            buttons: Buttons::of(&Build::compiled()).expect("the sample reads"),
         }
     }
 

@@ -2,6 +2,7 @@
 
 use std::fmt::Display;
 use std::io::{self, IsTerminal as _, Write};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::Args;
@@ -19,6 +20,11 @@ pub struct PageSecretAt {
 }
 
 impl PageSecretAt {
+    /// The page's secret at each provider that vouches for the owner's accounts, in a file of the provider's name.
+    pub(crate) fn folder(home: &Home) -> PathBuf {
+        home.path().join(".config/co/page")
+    }
+
     /// Asks for the secret at the terminal and keeps it, in place of an earlier one.
     pub(crate) fn keep(&self, home: &Home, out: &mut dyn Write) -> Result<ExitCode, Refusal> {
         let refused = |error: &dyn Display| Refusal::new(format!("co page secret: {error}"));
@@ -28,7 +34,7 @@ impl PageSecretAt {
             .parse()
             .map_err(|error| refused(&error))?;
         secret
-            .keep(&home.provider_secrets(), &self.provider)
+            .keep(&PageSecretAt::folder(home), &self.provider)
             .map_err(|error| refused(&error))?;
         out.print(format_args!("kept: the page shows it to {provider} alone\n"))?;
         Ok(ExitCode::SUCCESS)

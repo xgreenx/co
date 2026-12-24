@@ -1,5 +1,4 @@
 //! macOS's notifications, posted by the system's `notifyutil`.
-#![cfg(target_os = "macos")]
 
 use std::ffi::CString;
 use std::process::{self, Command};

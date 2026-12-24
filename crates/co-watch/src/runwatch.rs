@@ -15,11 +15,12 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{EveryLine, MANAGER, NamedTests, Repo, pattern};
+use co_core::{EveryLine, MANAGER, Repo, pattern};
 use co_github::github::GitHub;
 use co_github::{
     Annotation, AnnotationLevel, Conclusion, Gate, GitHubError, JobAttempt, NO_MACHINE, Tested, WorkflowRun,
 };
+use co_run::NamedTests;
 use jiff::{SignedDuration, Timestamp};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -230,19 +231,7 @@ impl FromStr for RunKey {
     }
 }
 
-impl TryFrom<String> for RunKey {
-    type Error = String;
-
-    fn try_from(text: String) -> Result<RunKey, String> {
-        text.parse()
-    }
-}
-
-impl From<RunKey> for String {
-    fn from(key: RunKey) -> String {
-        key.to_string()
-    }
-}
+co_core::as_text!(RunKey);
 
 /// One attempt of a run: GitHub keeps a run's id across its re-runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

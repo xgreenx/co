@@ -56,9 +56,9 @@ float strewn(vec2 along, float away) {
 float strands(float r, float a) {
   vec2 c = vec2(cos(a), sin(a));
   float broad = strewn(c * .25, r * .37), drawn = strewn(c * .43, r * 1.5), grain_ = strewn(c * 3., r * 6.7);
-  float edge = r + (broad - .5) * .5, s = smoothstep(1.32, 1.66, edge) * smoothstep(2.30, 1.72, edge);
-  s *= 1. - .85 * smoothstep(.055, 0., abs(edge - 1.60 - .05 * drawn));
-  s *= 1. - .8 * smoothstep(.07, 0., abs(edge - 1.93 + .06 * drawn));
+  float edge = r + (broad - .5) * .5, s = smoothstep(1.32, 1.66, edge) * (1. - smoothstep(1.72, 2.30, edge));
+  s *= 1. - .85 * (1. - smoothstep(0., .055, abs(edge - 1.60 - .05 * drawn)));
+  s *= 1. - .8 * (1. - smoothstep(0., .07, abs(edge - 1.93 + .06 * drawn)));
   return clamp(s * smoothstep(.26, .74, drawn * .7 + broad * .3) * (.62 + .55 * grain_), 0., 1.);
 }
 // Its inside turns faster. Two pictures take turns, each wound for 4 to 5 times WOUND seconds and unseen where it
@@ -88,7 +88,7 @@ vec4 sheet(vec3 o, vec3 d, float high) {
   float a = atan(p.z, p.x) + 2.5 * log(r + .05) - time * .16;
   vec3 q = vec3(cos(a), 0., sin(a));
   vec4 c = look(normalize(q + vec3(0., r * .62 - .7 + high, 0.))), e = look(normalize(vec3(q.x, r * 1.9 - 2.6 + high * 3., q.z)));
-  float arm = .5 + .5 * sin(a * 2. + c.x * 5.), body = smoothstep(.50, .98, r) * smoothstep(3.0, .95, r);
+  float arm = .5 + .5 * sin(a * 2. + c.x * 5.), body = smoothstep(.50, .98, r) * (1. - smoothstep(.95, 3.0, r));
   body *= body * .35 + .65;
   float thin = clamp(body * (smoothstep(.30, .72, c.x * .62 + e.x * .42) * (.35 + .85 * arm) + .16 * e.y), 0., 1.);
   vec3 tone = mix(mix(vec3(.93, 1., .90), vec3(.05, .62, .44), smoothstep(.5, 1.5, r)), vec3(.05, .20, .36), smoothstep(1.4, 2.7, r));
@@ -112,7 +112,7 @@ const SOLID = (/** @type {string} */ belted) => `
 /** The air outside the edge, and the cloud that the ball still is. */
 const AROUND = `
   vec3 beside = normalize(o + d * near);
-  c.rgb += AIR * exp(-max(0., off - ball_) / ball_ * HAZE.z) * (1. - cover) * pow(smoothstep(reach, 1., off / ball_ * mix(.8, 1., firm)), 1.5)
+  c.rgb += AIR * exp(-max(0., off - ball_) / ball_ * HAZE.z) * (1. - cover) * pow(max(0., 1. - smoothstep(1., reach, off / ball_ * mix(.8, 1., firm))), 1.5)
     * HAZE.y * (smoothstep(-.45, .55, dot(beside, l)) + .015) * firm;
   float loose = 1. - firm, wide = min(reach, 1.14);
   if (loose > .01 && off < wide) {
@@ -129,7 +129,7 @@ const AROUND = `
       // Seen from two points outside the ball, a side of the mist for each planet: from its middle it would run out in rays.
       vec3 bend = textureLod(mist, q + from.yzx, level).rgb;
       float full = textureLod(mist, q * mix(vec3(.8, 1.5, .8), vec3(1.2, .8, 1.2), torn.x) + from + (bend - .5) * (1. + 1.4 * torn.z), level).a;
-      float a = smoothstep(.36, .74, full + .22 - r * r * (.30 + .5 * bend.g)) * smoothstep(1., .72, r) * min(1., loose * 1.6);
+      float a = smoothstep(.36, .74, full + .22 - r * r * (.30 + .5 * bend.g)) * (1. - smoothstep(.72, 1., r)) * min(1., loose * 1.6);
       // Where it looks less often, each look counts for more.
       a = 1. - pow(1. - .52 * a, 9. / float(steps));
       float shone = .10 + .90 * smoothstep(-.65, .75, dot(p, l) / wide + (full - .5));
@@ -149,7 +149,7 @@ const SHEETS = `
   // Two rays along its axis.
   vec3 g = cross(d, vec3(0., 1., 0.));
   float line = abs(dot(o, g)) / length(g), up = abs((o.y + d.y * near) / max(.05, 1. - d.y * d.y));
-  float ray_ = (exp(-line * line * 1100.) * 2.4 + exp(-line * 15.) * .26) * smoothstep(3., .3, up) * step(.2, up) * (.82 + .18 * sin(time * 1.7 - up * 5.));
+  float ray_ = (exp(-line * line * 1100.) * 2.4 + exp(-line * 15.) * .26) * (1. - smoothstep(.3, 3., up)) * step(.2, up) * (.82 + .18 * sin(time * 1.7 - up * 5.));
   float halo = exp(-max(0., off - ball_) * 5.2) * (1. - cover);
   c = over(c, far);
   c.rgb += vec3(1., .90, .66) * ray_ + vec3(.62, 1., .84) * halo * 1.15;
@@ -191,7 +191,7 @@ void main() {
   ${swirl ? SHEETS : AROUND}
   ${belted ? 'float t = -o.y / d.y; vec4 r = belt(o, d, l, t) * smoothstep(.35, .8, firm); c = cover > 0. && t > hit ? over(c, r) : over(r, c);' : ''}
   if (max(c.a, max(c.r, max(c.g, c.b))) < .002) discard;
-  c.rgb *= smoothstep(reach, reach * .94, off);
+  c.rgb *= 1. - smoothstep(reach * .94, reach, off);
   gl_FragColor = vec4((1. - exp(-c.rgb * 1.25)) * mix(.4, 1., awake), min(c.a, 1.));
   #include <colorspace_fragment>
 }`

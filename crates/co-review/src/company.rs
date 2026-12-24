@@ -516,8 +516,9 @@ impl Company<'_> {
 
     /// Opens the task `new`, pinned for life; this session manages it. Only the manager of an open task opens one, since
     /// its creator manages it and its members' writes reach its repos; an empty store takes its first task from any
-    /// session. One message of a chat gives one task. The pin is one `checkout` finds on origin's main in the `main` checkout: never a branch head or the
-    /// personality sha, since only main's commits passed review. A title that holds a credential is refused.
+    /// session. One message of a chat gives one task. The pin is one `checkout` finds on origin's main in the `main`
+    /// checkout: never a branch head or the personality sha, since only main's commits passed review. A title that holds
+    /// a credential is refused.
     pub fn new_task(&mut self, new: &NewTask<'_>, checkout: &impl GitReads, main: &Path) -> Result<Task, CompanyError> {
         let NewTask {
             title,

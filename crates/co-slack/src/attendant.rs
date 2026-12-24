@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use co_core::{
-    Approvals, At, ChatMessage, ChatPerson, ChatRecord, ChatStep, ChatWords, Leaving, Proof, SlackGrant, SlackPerson,
-    SlackPlace, SlackRight, SlackSettings,
+    Approvals, At, Beginning as _, ChatMessage, ChatPerson, ChatRecord, ChatStep, ChatWords, Leaving, Proof,
+    SlackGrant, SlackPerson, SlackPlace, SlackRight, SlackSettings,
 };
 use co_reader::{Ask, Earlier, Reply};
 use jiff::{SignedDuration, Timestamp};
@@ -421,10 +421,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
 
     /// That `words` are a task now, with their beginning where it may leave.
     fn taken(&self, words: &str) -> Utterance {
-        let mut start: String = words.chars().take(REPEATED).collect();
-        if start.len() < words.len() {
-            start.push('…');
-        }
+        let start = words.beginning(REPEATED);
         self.told(&format!("Taken as a task: “{start}”."), Vec::new(), TAKEN)
     }
 

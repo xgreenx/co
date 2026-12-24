@@ -1,8 +1,9 @@
 //! What GitHub's jobs say of a command that the machine's queue was asked for.
 
-use co_core::{Ci, Repo, RunRef, Sha};
+use co_core::{Repo, RunRef, Sha};
 use co_fixtures::github::FakeGitHub;
 use co_github::{ActionsRun, Conclusion, JobAttempt, RunEvent, RunStatus};
+use co_run::Ci;
 use co_watch::runqueue::{Answer, Asked, Said};
 use co_watch::runwatch::Results;
 

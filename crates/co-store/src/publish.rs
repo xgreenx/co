@@ -14,7 +14,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use co_core::company::OWNER;
-use co_core::{Done, Env, RunError};
+use co_core::{Done, Env, OneLine as _, RunError};
 use co_github::{Ancestry, Holds};
 use co_sys::{FileLock, NewSession};
 use jiff::Timestamp;
@@ -563,12 +563,7 @@ impl<'s> Publisher<'s> {
             &done.stderr
         };
         let said = String::from_utf8_lossy(said);
-        said.split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .chars()
-            .take(SAID)
-            .collect()
+        said.one_line().chars().take(SAID).collect()
     }
 }
 

@@ -19,6 +19,8 @@ use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::Sent;
 use co_messages::messages::room::Room;
 use co_slack::{Cancelled, Cancels, ChatAsker, ChatTask, Handover};
+use co_store::roster::{Change, FOLDER};
+use co_store::store::StoreError;
 use co_store::task::{Step, Tasks as _};
 use jiff::{SignedDuration, Timestamp};
 use tempfile::TempDir;
@@ -123,6 +125,22 @@ impl Office {
             reviews: String::new(),
         };
         self.writes(&task.to_string(), lead)
+    }
+
+    /// The session `member` joins the staff as the team lead `name`, in place of whoever had the name.
+    fn hires(&self, member: &str, name: &str) -> Outcome {
+        let hired = Change::Hired {
+            at: AT.parse()?,
+            session: member.to_owned(),
+            name: name.to_owned(),
+            role: "team-lead".to_owned(),
+            harness: "claude".to_owned(),
+        };
+        let line = hired.line()?;
+        self.company
+            .store()
+            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line]))?;
+        Ok(())
     }
 
     /// Each message `member` got from the chat: its sender, whether it asks, and its text.
@@ -237,6 +255,27 @@ fn a_refused_message_is_refused_again_and_its_words_are_not_kept() -> Outcome {
     Ok(())
 }
 
+/// Break: look anew at each delivery for the first of its day that was refused, once the true first is let go.
+#[test]
+fn a_full_day_is_told_once_though_its_first_refusal_is_forgotten() -> Outcome {
+    let office = Office::open()?;
+    for n in [1, 2] {
+        office.tasks.hand(&words(ADA, n, n, "Paint"))?;
+    }
+    assert_eq!(office.tasks.hand(&words(ADA, 3, 3, "Paint"))?, Handover::TooMany);
+    office.clock.on(SignedDuration::from_hours(5));
+    assert_eq!(office.tasks.hand(&words(ADA, 4, 4, "Paint"))?, Handover::TooMany);
+    office.clock.on(SignedDuration::from_hours(30 * 24 - 2));
+    office.tasks.deliver()?;
+    let kept = office.tasks.file.read()?;
+    assert!(kept.given().iter().all(|given| given.message != message(3)));
+    assert!(kept.given().iter().any(|given| given.message == message(4)));
+    office.tasks.deliver()?;
+    let full = office.got(MANAGER)?.into_iter().filter(|sent| sent.notice).count();
+    assert_eq!(full, 1);
+    Ok(())
+}
+
 /// Break: keep the words before they are judged, and the token stays in the file and in the messages for good.
 #[test]
 fn words_with_a_credential_are_neither_kept_nor_sent() -> Outcome {
@@ -278,6 +317,24 @@ fn words_in_a_tasks_thread_go_to_whoever_leads_it() -> Outcome {
         lead[0].starts_with(&format!("Ada adds to {id}, a task from Slack:\n> Both sides\n")),
         "{lead:?}"
     );
+    Ok(())
+}
+
+/// Break: write to the session that the task names, though it left.
+#[test]
+fn words_for_a_lead_who_left_go_to_the_manager_and_the_next_task_too() -> Outcome {
+    let office = Office::open()?;
+    office.tasks.hand(&words(ADA, 1, 1, "Paint the door"))?;
+    let id = office.opens(&message(1))?;
+    office.leads(&id)?;
+    office.hires(LEAD, "dry-lead")?;
+    office.hires("local_next", "dry-lead")?;
+    office.tasks.hand(&words(ADA, 2, 1, "In blue"))?;
+    office.tasks.hand(&words(ADA, 3, 3, "Paint the window"))?;
+    let got = office.got(MANAGER)?;
+    let senders: Vec<_> = got.iter().map(|sent| sent.sender.as_str()).collect();
+    assert_eq!(senders, ["S-0001", "S-0002", "S-0003"]);
+    assert_eq!(office.got(LEAD)?, []);
     Ok(())
 }
 
@@ -356,6 +413,17 @@ fn a_task_after_the_file_is_gone_still_reaches_the_manager() -> Outcome {
     let got = office.got(MANAGER)?;
     let senders: Vec<_> = got.iter().map(|sent| sent.sender.as_str()).collect();
     assert_eq!(senders, ["S-0001", "S-0002"]);
+    Ok(())
+}
+
+/// `fixtures/slack.json` holds an entry of each kind as this version writes it, so it changes with the version alone.
+/// Break: rename a field or an answer.
+#[test]
+fn a_kept_file_reads_and_comes_back_as_written() -> Outcome {
+    let office = Office::open()?;
+    let text = include_str!("../fixtures/slack.json").trim_end();
+    fs::write(office.folder.path().join("slack.json"), text)?;
+    assert_eq!(serde_json::to_string(&office.tasks.file.read()?)?, text);
     Ok(())
 }
 

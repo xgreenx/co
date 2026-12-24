@@ -22,30 +22,19 @@ use crate::subject::Repo;
 
 mod acts;
 mod approvals;
-mod buttons;
-mod disk;
 mod docker;
-mod guides;
-mod lanes;
 mod limits;
 mod merge;
 mod notes;
 mod page;
-mod projects;
 mod roles;
 mod routing;
 mod slack;
-mod wake;
 
 pub use acts::{Acts, ActsError, Doer, Kind, NoDoer, NoProgramFile, ProgramFile};
 use approvals::ApprovalsFile;
 pub use approvals::{Approvals, Gate, GateName};
-pub use buttons::{Buttons, Doing, Meaning};
-pub use disk::{Cache, DiskRules};
 pub use docker::{DockerRules, Mount, MountError, MountPath};
-pub use guides::Guide;
-use guides::RecallFile;
-pub use lanes::{Ci, Front, Lane, Lanes, NamedTests};
 pub use limits::{Limit, Never, PassedOver, StaffLimits, Work};
 use merge::MergeFile;
 pub use merge::{
@@ -58,7 +47,6 @@ pub use page::{
     HeaderName, HttpsAddress, Identity, PageList, PageLook, PageScreen, Provider, Screens, Shows, SignIn, Site,
     SiteError, SiteName, Stored, Unnamed, UnnamedError, VersionsReport,
 };
-pub use projects::{ProjectName, ProjectNameError, Projects};
 use roles::Roles;
 pub use roles::{Effort, RoleSettings};
 use routing::RoutingFile;
@@ -68,7 +56,6 @@ pub use slack::{
     SlackPerson, SlackPlace, SlackRevision, SlackRight, SlackSettings, SlackSource, SlackStanding, SlackTime,
     SlackWorkspace,
 };
-pub use wake::WakeServers;
 
 /// One group of roles: an approval from any of them satisfies it.
 pub type Group = Vec<String>;
@@ -89,28 +76,14 @@ const REVIEWS: &str = "reviews.toml";
 const NOTES: &str = "notes.toml";
 /// What the owner's page never shows, and its look.
 const PAGE: &str = "page.toml";
-/// What may go from the machine's disk.
-const DISK: &str = "disk.toml";
 /// The virtual machine Docker runs in.
 const DOCKER: &str = "docker.toml";
-/// What the machine's queue of builds and tests may start.
-const LANES: &str = "lanes.toml";
-/// The repositories that make each project.
-const PROJECTS: &str = "projects.toml";
 /// What the members never take.
 const LIMITS: &str = "limits.toml";
-/// The company's own texts that `co recall` searches.
-const RECALL: &str = "recall.toml";
 /// The roles and gates.
 const APPROVALS: &str = "approvals.toml";
 /// The table of who reviews which path.
 const ROUTING: &str = "routing.toml";
-/// The tool servers of a woken member.
-const WAKE: &str = "wake.toml";
-/// What the acts behind the buttons of the owner's page do.
-const BUTTONS: &str = "buttons.toml";
-/// The issues somebody is told of.
-const ISSUES: &str = "issues.toml";
 /// The positions roles.toml's roles take, read with it, so the two never pair across a merge.
 const ORG: &str = "../docs/org.md";
 /// How long git has to name the main checkout.
@@ -308,11 +281,6 @@ impl Build {
         Ok((!task.is_empty()).then_some(task))
     }
 
-    /// The issues somebody is told of, as `issues.toml` lists them.
-    pub fn issue_watch(&self) -> Result<Vec<IssueWatch>, ConfigError> {
-        Ok(self.read::<Issues>(ISSUES)?.watch)
-    }
-
     /// The task whose plan takes a row for each note a program could take the place of, as `notes.toml` names it; none
     /// when empty.
     pub fn notes_task(&self) -> Result<Option<String>, ConfigError> {
@@ -388,59 +356,15 @@ impl Build {
         Ok(Build::parse(name, &String::from_utf8_lossy(&shown.stdout))?)
     }
 
-    /// The company's own texts that `co recall` searches, as `recall.toml` lists them; none without the file.
-    pub fn guides(&self) -> Result<Vec<Guide>, ConfigError> {
-        let listed: RecallFile = self.read_if_there(RECALL)?.unwrap_or_default();
-        Ok(listed.read(&self.checkout()))
-    }
-
-    /// What may go from the machine's disk, as `disk.toml` lists it.
-    pub fn disk(&self) -> Result<DiskRules, ConfigError> {
-        self.read(DISK)
-    }
-
-    /// What may go from the machine's disk, as origin's main last held `disk.toml`: a line of the working tree alone
-    /// lets nothing go.
-    pub fn disk_on_main(&self, runner: &dyn CommandRunner) -> Result<DiskRules, Refusal> {
-        self.read_on_main(DISK, runner)
-    }
-
     /// The virtual machine Docker runs in, as `docker.toml` describes it; none without the file, and then co neither
     /// starts nor stops one.
     pub fn docker(&self) -> Result<Option<DockerRules>, ConfigError> {
         self.read_if_there(DOCKER)
     }
 
-    /// What the machine's queue of builds and tests may start, as `lanes.toml` lists it.
-    pub fn lanes(&self) -> Result<Lanes, ConfigError> {
-        self.read(LANES)
-    }
-
-    /// The projects and their repositories, as `projects.toml` lists them.
-    pub fn projects(&self) -> Result<Projects, ConfigError> {
-        Projects::of(PROJECTS, self.read(PROJECTS)?)
-    }
-
     /// What the members never take, as `limits.toml` lists it.
     pub fn limits(&self) -> Result<StaffLimits, ConfigError> {
         self.read(LIMITS)
-    }
-
-    /// The tool servers a wake hands to claude, as `wake.toml` lists them; none without the file.
-    pub fn wake_servers(&self) -> Result<WakeServers, ConfigError> {
-        Ok(self.read_if_there(WAKE)?.unwrap_or_default())
-    }
-
-    /// What the acts behind the buttons of the owner's page do, as `buttons.toml` says; without the file, nothing is
-    /// known of any.
-    pub fn buttons(&self) -> Result<Buttons, ConfigError> {
-        let buttons: Buttons = self.read_if_there(BUTTONS)?.unwrap_or_default();
-        match buttons.silent() {
-            true => Err(ConfigError::Empty {
-                place: format!("{BUTTONS}: says"),
-            }),
-            false => Ok(buttons),
-        }
     }
 
     /// The roles a standing member can hold: every role prompt in `roles.toml` but the manager's.
@@ -639,42 +563,4 @@ struct Reviews {
     roles: Vec<String>,
     #[serde(default)]
     task: String,
-}
-
-/// A row of `issues.toml`: whom to tell of a repository's open issues with one label that one account opened.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct IssueWatch {
-    /// The repository.
-    pub repo: Repo,
-    /// The issues' label.
-    pub label: String,
-    /// The account that opened them: a label alone, which anyone with triage rights sets, tells nobody.
-    pub creator: String,
-    /// The address told, as `co msg send` takes it.
-    pub to: String,
-    /// The standing task an issue becomes a row of.
-    pub task: String,
-    /// How the issue is handled, the end of the message that tells it.
-    pub brief: String,
-    /// The fields an issue is summed up in, beside what was expected and what happened.
-    #[serde(default, rename = "field")]
-    pub fields: Vec<FieldList>,
-}
-
-/// A field of a report's summary and the values it may have.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct FieldList {
-    /// Its name.
-    pub name: String,
-    /// Its values; "not said" is one more.
-    pub values: Vec<String>,
-}
-
-/// `issues.toml`: its rows.
-#[derive(Deserialize)]
-struct Issues {
-    #[serde(default)]
-    watch: Vec<IssueWatch>,
 }

@@ -3,8 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use co_core::{Ci, NamedTests, Repo, RunRef, Sha};
+use co_core::{Repo, RunRef, Sha};
 use co_github::{Conclusion, GitHub, GitHubError, JobAttempt, RunEvent};
+use co_run::{Ci, NamedTests};
 
 use crate::runwatch::{JobLog, Results};
 

@@ -300,19 +300,7 @@ impl FromStr for Seated {
     }
 }
 
-impl TryFrom<String> for Seated {
-    type Error = SeatedError;
-
-    fn try_from(text: String) -> Result<Seated, SeatedError> {
-        text.parse()
-    }
-}
-
-impl From<Seated> for String {
-    fn from(seated: Seated) -> String {
-        seated.to_string()
-    }
-}
+co_core::as_text!(Seated);
 
 /// A review group a PR requires at its latest head, approved there, sent back or waiting, and who holds it: the
 /// members whose verdict there counts for it, else the members it falls to.

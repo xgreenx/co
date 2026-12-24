@@ -96,7 +96,7 @@ fn released_child() {
 fn a_sighup_wakes_the_waiter_and_the_block_exits_through_its_teardown() {
     let dir = tempfile::tempdir().expect("a folder");
     let mark = dir.path().join("teardown");
-    let mut child = Helper::start("unwinding_child", &mark);
+    let mut child = Helper::start("unwound::unwinding_child", &mark);
     child.ready();
     child.signal(Signal::HUP);
     let status = child.ended().expect("the child exits");
@@ -109,7 +109,7 @@ fn a_sighup_wakes_the_waiter_and_the_block_exits_through_its_teardown() {
 #[test]
 fn a_released_block_leaves_sigterm_to_its_default() {
     let dir = tempfile::tempdir().expect("a folder");
-    let mut child = Helper::start("released_child", &dir.path().join("unused"));
+    let mut child = Helper::start("unwound::released_child", &dir.path().join("unused"));
     child.ready();
     child.signal(Signal::TERM);
     let status = child.ended().expect("the child exits");
