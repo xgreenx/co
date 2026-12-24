@@ -34,7 +34,7 @@ use co_core::{
 use co_fixtures::member_name;
 use co_fixtures::store::GitStore;
 use co_messages::button::Sent;
-use co_messages::door::{EnterRoute, Entered, Knock, KnockRoute, Knocked, Look, LookRoute};
+use co_messages::door::{Errand, StartRoute};
 use co_messages::envelope::{
     Asking, DueAsk, DueRoute, Kind, MessageId, Outgoing, PostAsk, PostRoute, SendRoute, SentTo, Seq, StandsRoute,
     Unread, UnreadRoute, WaitAsk, WaitRoute, WhoamiRoute,
@@ -815,7 +815,7 @@ fn a_word_is_looked_up_in_the_daemon_s_own_log_alone() -> Result<(), Box<dyn Err
     let lab = Lab::open();
     let line = |id: &str, text: &str| {
         format!(
-            r#"{{"v":1,"id":"{id}","form":"{:032x}","at":"2026-12-23T18:00:00+00:00","browser":"this Mac, Safari","sentence":"{text}","word":{{"says":"task","text":"{text}"}}}}
+            r#"{{"v":1,"id":"{id}","form":"{:032x}","at":"2026-12-23T18:00:00+00:00","browser":"this Mac, Safari","way":"inside","sentence":"{text}","word":{{"says":"task","text":"{text}"}}}}
 "#,
             1
         )
@@ -1634,59 +1634,26 @@ fn co_prs_prints_the_daemons_document_for_the_links_on_its_input() {
     );
 }
 
-/// The door of the owner's page through a real daemon: anybody gets a code, which a manager alone reads of and which lets
-/// nobody in until the owner typed it. Breaks: no `door` handler in `Routes::messages`; the daemon refuses the route. Or
-/// take presses over a copy of the store too, and a test merges what it was copied from.
+/// The page of a company whose settings name no sign-in, through a real daemon: nobody signs in, and nobody presses.
+/// Break: take presses over a copy of the store, and a test merges what it was copied from.
 #[test]
-fn a_browser_that_knocks_waits_until_the_owner_types_its_code() {
+fn a_page_without_a_sign_in_takes_no_browser_and_no_press() {
     let lab = Lab::open();
     let serving = lab.serving_by_home();
     let socket = Socket::at(lab.socket.clone()).unwrap_or_else(|e| panic!("{e}"));
-    let boss = |args: &[&str]| lab.run_as("local_boss", args);
-    let none = boss(&["browser", "list"]);
-
-    let label = |text: &str| text.parse().unwrap_or_else(|e| panic!("{e}"));
-    let knock = Knock {
-        device: label("100.64.0.7"),
-        browser: label("Safari"),
-    };
-    let Knocked { code, pass, until } =
-        ask::<KnockRoute>(&socket, &knock, DEADLINE).unwrap_or_else(|e| panic!("door.knock: {e}"));
-    let look = Look {
-        pass: pass.clone(),
-        uses: true,
-    };
-    let entered = ask::<EnterRoute>(&socket, &pass, DEADLINE).unwrap_or_else(|e| panic!("door.enter: {e}"));
-    let looked = ask::<LookRoute>(&socket, &look, DEADLINE).unwrap_or_else(|e| panic!("door.look: {e}"));
+    let start = ask::<StartRoute>(&socket, &Errand::SignIn, DEADLINE).map(|_| ());
     let press = FromBrowser {
-        pass,
+        pass: "a".repeat(64).try_into().unwrap_or_else(|e| panic!("{e}")),
         sent: Sent::End { list: 1 },
     };
-    let pressed = ask::<PressRoute>(&socket, &press, DEADLINE);
-    let code = code.to_string();
-    let waits = boss(&["browser", "list"]);
-    let untyped = boss(&["browser", "let-in", &code, "--name", "Safari"]);
-    let member = lab.run(&["browser", "let-in", &code, "--name", "Safari"]);
-    let out = boss(&["browser", "out", "Safari"]);
+    let pressed = ask::<PressRoute>(&socket, &press, DEADLINE).map(|_| ());
     serving.crash();
-
-    assert_eq!(none.out, "no browser is let in, and none waits\n", "{}", none.err);
-    assert_eq!((entered, looked), (Entered::Waits { until }, None));
-    assert!(
-        matches!(&pressed, Err(Unanswered::Refused(why)) if *why == format!("no route {}", PressRoute::NAME)),
-        "{pressed:?}"
-    );
-    assert!(waits.out.contains("says it is Safari at 100.64.0.7"), "{}", waits.out);
-    assert!(!waits.out.contains(&code), "{}", waits.out);
-    assert!(
-        untyped
-            .err
-            .starts_with(&format!("co: nobody typed {code} into your session")),
-        "{}",
-        untyped.err
-    );
-    assert_eq!(member.err, "co: the door of the owner's page is a manager's\n");
-    assert_eq!(out.err, "co: no browser is let in as Safari\n");
+    for (answer, route) in [(start, StartRoute::NAME), (pressed, PressRoute::NAME)] {
+        assert!(
+            matches!(&answer, Err(Unanswered::Refused(why)) if *why == format!("no route {route}")),
+            "{answer:?}"
+        );
+    }
 }
 
 /// `co usage --json` through a real daemon: it reads the board's tasks and staff on standard input and prints the

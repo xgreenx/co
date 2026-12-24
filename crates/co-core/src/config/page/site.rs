@@ -24,7 +24,7 @@ pub struct Site {
     pub login: HeaderName,
     /// The header that only a request from the open internet carries.
     pub outside: HeaderName,
-    /// How the owner signs in; none for a page whose browsers are let in by a code.
+    /// How the owner signs in; none for a page that nobody opens.
     pub sign_in: Option<SignIn>,
 }
 

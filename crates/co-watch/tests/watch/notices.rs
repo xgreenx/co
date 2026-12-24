@@ -29,6 +29,7 @@ use co_store::roster::{Change, FOLDER};
 use co_store::store::{Store, Writer};
 use co_store::task::{LoadError, NoCarry, Step, Task, Tasks as _};
 use co_watch::event::{By, GitHubEvent, GitHubRoute, OutsidePost, PrChange};
+use co_watch::headchecks::HeadChecks;
 use co_watch::hook::{
     AGAIN, AN_HOUR, Addressed, GitHubPorts, Kind, Ledgers, Notices, Notify, READINGS, Reach, Reports, Reviews,
     RoomNotices, Settles, TaskSettles, Unlinked,
@@ -349,7 +350,7 @@ impl Worker {
         let ports = GitHubPorts {
             staff,
             limits: on.limits.clone(),
-            github: Arc::clone(&on.github),
+            checks: Arc::new(HeadChecks::of(Arc::clone(&on.github))),
             merges: Config::load(&Build::compiled())
                 .expect("the build's tables")
                 .approvals

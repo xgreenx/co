@@ -25,8 +25,8 @@ pub(crate) struct Found {
     pub(crate) cargos: Vec<PathBuf>,
     /// What else is there.
     pub(crate) others: Vec<PathBuf>,
-    /// Whether a build runs in it.
-    pub(crate) building: bool,
+    /// The folders cargo locks while it builds in them.
+    profiles: Vec<PathBuf>,
 }
 
 impl BuildFolder<'_> {
@@ -86,9 +86,7 @@ impl Found {
     }
 
     fn profile(&mut self, profile: &Path) -> io::Result<()> {
-        for lock in LOCKS {
-            self.building |= Found::is_locked(&profile.join(lock))?;
-        }
+        self.profiles.push(profile.to_owned());
         for entry in BuildFolder::entries(profile)? {
             let (path, name) = (entry.path(), entry.file_name());
             let kind = entry.file_type()?;
@@ -116,16 +114,34 @@ impl Found {
         }
     }
 
-    /// Whether a process holds the lock `path`.
-    fn is_locked(path: &Path) -> io::Result<bool> {
-        let file = match File::open(path) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-            file => file?,
-        };
-        match flock(&file, FlockOperation::NonBlockingLockExclusive) {
-            Ok(()) => Ok(false),
-            Err(Errno::WOULDBLOCK) => Ok(true),
-            Err(error) => Err(error.into()),
+    /// Every lock of its profiles; none while a build holds one.
+    pub(crate) fn hold(&self) -> io::Result<Option<Held>> {
+        let locks = self
+            .profiles
+            .iter()
+            .flat_map(|profile| LOCKS.map(|lock| profile.join(lock)));
+        Held::of(locks)
+    }
+}
+
+/// Locks that keep a program from working until they are dropped.
+pub(crate) struct Held(Vec<File>);
+
+impl Held {
+    /// The locks at `paths`, of which a missing one keeps nobody; none while a process holds one.
+    pub(crate) fn of(paths: impl Iterator<Item = PathBuf>) -> io::Result<Option<Held>> {
+        let mut held = Held(Vec::new());
+        for path in paths {
+            let file = match File::open(path) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                file => file?,
+            };
+            match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+                Ok(()) => held.0.push(file),
+                Err(Errno::WOULDBLOCK) => return Ok(None),
+                Err(error) => return Err(error.into()),
+            }
         }
+        Ok(Some(held))
     }
 }
