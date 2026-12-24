@@ -156,3 +156,5 @@ dialog.card[open] { display: flex; flex-direction: column; }
 .walk .button { width: 4.5rem; height: 2.75rem; font-size: 1.6rem; line-height: 1; }
 .nothing { position: fixed; z-index: 6; top: 50%; left: 50%; width: max-content; max-width: calc(100% - 2rem); margin: 0; padding: 0.9rem 1.4rem; border-radius: var(--r-card); background: #03140c; color: #f4fffa; font-size: 1.25rem; font-weight: 650; text-align: center; box-shadow: 0 0 1.6rem #4dffa066; transform: translate(-50%, -50%); }
 .nothing:empty { display: none; }
+#lost { position: fixed; z-index: 6; bottom: calc(max(0.75rem, env(safe-area-inset-bottom)) + 4rem); left: 50%; width: max-content; max-width: calc(100% - 2rem); padding: 0.5rem 1rem; border-radius: var(--r-card); background: #03140c; color: #f4fffa; text-align: center; pointer-events: none; transform: translateX(-50%); }
+#lost:empty { display: none; }
