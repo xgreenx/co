@@ -13,6 +13,7 @@ use co_command::ghapp::AppConfig;
 use co_core::{Acts, Build, Config, MainRow, Refusal};
 use co_disk::DiskRules;
 use co_docker::DockerRules;
+use co_github::Runnable as _;
 use co_ledger::{Guide, Projects};
 use co_memory::config::MemoryToml;
 use co_messages::button::Buttons;
@@ -46,7 +47,8 @@ pub struct SettingsArgs {
 /// One part of the settings.
 #[derive(Debug, Subcommand)]
 enum Alone {
-    /// Read who does each act on GitHub from a folder, as `co update` does before it puts it beside the program.
+    /// Read who does each act on GitHub from a folder, and whether each program it names can run there, as `co update`
+    /// does before it puts it beside the program.
     Acts {
         /// The folder of `acts.toml`.
         folder: PathBuf,
@@ -66,7 +68,11 @@ impl Command for SettingsArgs {
         let main = ctx.company.main_checkout()?;
         let build = Build::at(main.join("build"));
         if let Some(Alone::Acts { folder }) = self.alone {
-            Acts::of(&folder, &build).map_err(|e| Refusal::new(format!("co settings acts: {e}")))?;
+            let refused = |e: &dyn Error| Refusal::new(format!("co settings acts: {e}"));
+            let acts = Acts::of(&folder, &build).map_err(|e| refused(&e))?;
+            for program in acts.programs() {
+                program.ready(&folder).map_err(|e| refused(&e))?;
+            }
             return Ok(ExitCode::SUCCESS);
         }
         for setting in Setting::ALL {

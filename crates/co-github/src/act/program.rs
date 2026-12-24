@@ -64,22 +64,16 @@ impl Answer {
     }
 }
 
-/// The company's own programs.
-#[derive(Clone, Debug)]
-pub struct Programs<'a> {
-    /// Their folder.
-    pub folder: PathBuf,
-    /// The home of the account they run in.
-    pub home: PathBuf,
-    /// Knows a credential in what one prints.
-    pub approvals: &'a Approvals,
+/// A program that may be run.
+pub trait Runnable {
+    /// Where it stands in `folder`, once it is a program that nobody but this account can have written: a plain file,
+    /// no link, in a folder of the same kind.
+    fn ready(&self, folder: &Path) -> Result<PathBuf, ActError>;
 }
 
-impl Programs<'_> {
-    /// Where `file` stands, once it is a program that nobody but this account can have written: a plain file, no link,
-    /// in a folder of the same kind.
-    pub(crate) fn ready(&self, file: &ProgramFile) -> Result<PathBuf, ActError> {
-        let program = file.within(&self.folder);
+impl Runnable for ProgramFile {
+    fn ready(&self, folder: &Path) -> Result<PathBuf, ActError> {
+        let program = self.within(folder);
         let refused = |why: String| ActError::Program {
             file: program.clone(),
             why,
@@ -93,8 +87,8 @@ impl Programs<'_> {
             })
         };
         let read = |path: &Path| ours(path).map_err(|e| refused(e.to_string()));
-        let folder = read(&self.folder)?.map_err(|why| refused(format!("its folder {why}")))?;
-        if !folder.is_dir() {
+        let found = read(folder)?.map_err(|why| refused(format!("its folder {why}")))?;
+        if !found.is_dir() {
             return Err(refused("its folder is a link or no folder".into()));
         }
         let found = read(&program)?.map_err(|why| refused(format!("it {why}")))?;
@@ -104,10 +98,23 @@ impl Programs<'_> {
             _ => Ok(program),
         }
     }
+}
 
+/// The company's own programs.
+#[derive(Clone, Debug)]
+pub struct Programs<'a> {
+    /// Their folder.
+    pub folder: PathBuf,
+    /// The home of the account they run in.
+    pub home: PathBuf,
+    /// Knows a credential in what one prints.
+    pub approvals: &'a Approvals,
+}
+
+impl Programs<'_> {
     /// Runs `file` on `act` with `lock` held until it has ended.
     pub(crate) fn run(&self, file: &ProgramFile, act: &Act, lock: BorrowedFd<'_>) -> Ended {
-        let (program, input) = match (self.ready(file), serde_json::to_vec(&Asked { v: VERSION, act })) {
+        let (program, input) = match (file.ready(&self.folder), serde_json::to_vec(&Asked { v: VERSION, act })) {
             (Ok(program), Ok(input)) => (program, input),
             (Err(e), _) => return Ended::Refused(e.to_string()),
             (_, Err(e)) => return Ended::Refused(e.to_string()),
