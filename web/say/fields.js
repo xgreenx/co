@@ -32,9 +32,9 @@ function pick(words, all) {
 /** The value of a date and time field. @param {Date} at */
 const minute = (at) => stamp(at).slice(0, 16)
 
-/** @param {Parameters<typeof form>} way */
-export function fields(...way) {
-  const open = form(...way)
+/** @param {Parameters<typeof form>[0]} send */
+export function fields(send) {
+  const open = form(send)
   /** What was typed or picked and not sent, until the page is loaded again. @type {Map<string, ReturnType<typeof field>>} */
   const drafts = new Map()
 

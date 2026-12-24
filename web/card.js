@@ -358,7 +358,7 @@ export function card(place, acts, says, close) {
   const rows = part('Open', 'rows')
   const done = finished()
   const people = el('ul', 'pieces')
-  const words = talk()
+  const words = talk(says.send)
   /** What each page holds. @type {Record<Name, HTMLElement[]>} */
   const inside = {
     status: [goal, rules, holds.place, prs.place, turns],
@@ -481,7 +481,7 @@ export function card(place, acts, says, close) {
     decisions.more.textContent = task.decisions.length ? `${task.decisions.length}` : ''
     decisions.fill(task.decisions.length ? el('ul', 'some', ...taken().slice(0, SHOWN)) : el('p', 'quiet', 'None yet'))
     swap(decided, el('ul', '', ...(task.decisions.length ? taken() : [el('li', 'quiet', 'None yet')])))
-    words.show(task.id, (before, signal) => said(task.id, before, signal))
+    words.show(task.id, (before, signal) => said(task.id, before, signal), (text) => ({ says: 'about', task: task.id, text }))
   }
 
   return {

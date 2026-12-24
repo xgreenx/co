@@ -3,14 +3,12 @@
 import { el, once } from '../dom.js'
 import { inSight } from './words.js'
 
-/** @import { AskedWord, Picked, SaidWord, WordSent, Word } from '../answers.js' */
+/** @import { Picked, Word } from '../answers.js' */
+/** @import { sending, Went } from './sending.js' */
 
 /** The most characters of one text. */
 const LONGEST = 4_000
 const SENDING = 'Sent. Waiting for the answer\u2026'
-
-/** A number that no other form has: the same form sent twice is written down once. */
-const draw = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')
 
 /**
  * @typedef {object} Form
@@ -25,11 +23,8 @@ const draw = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte)
  * @property {boolean} [brief] closes once it is written down: the place it was opened from says so
  */
 
-/**
- * @param {(word: Word, files: Picked[]) => Promise<AskedWord>} ask the sentence of a word
- * @param {(sent: WordSent) => Promise<SaidWord>} send
- */
-export function form(ask, send) {
+/** @param {ReturnType<typeof sending>} send */
+export function form(send) {
   const dialog = el('dialog', 'ask again say')
   dialog.setAttribute('aria-labelledby', 'say-title')
   dialog.addEventListener('close', () => dialog.replaceChildren())
@@ -96,28 +91,21 @@ export function form(ask, send) {
     /** Says why nothing went out. @param {string} why */
     const stays = (why) => (fields.length ? edit(why) : tell(why, button('Close', close), button('Try again', () => void go(), true)))
 
-    /** Sends the word. The mark of its sentence goes with it, so that the server writes down what it said it would. */
     async function go() {
       const word = make()
       if (!word) return
       inputs.disabled = further.disabled = true
       if (fields.length) told.textContent = SENDING
       else tell(SENDING)
-      const picked = files()
-      const answer = await ask(word, picked).catch(() => null)
-      if (!answer) return stays('No answer came. Nothing went out.')
-      if ('refused' in answer) return stays(answer.refused)
-      await write({ form: draw(), word, ...(picked.length ? { files: picked } : {}), mark: answer.ask.mark })
+      went(await send(word, files()))
     }
 
-    /** @param {WordSent} sent */
-    async function write(sent) {
-      const answer = await send(sent).catch(() => null)
-      if (!answer) {
-        // It may be written down already, so it goes again as it was, or not at all.
+    /** @param {Went} answer */
+    function went(answer) {
+      if ('again' in answer) {
         const again = button('Send it again', () => {
           tell(SENDING)
-          void write(sent)
+          void answer.again().then(went)
         }, true)
         return tell('No answer came. Sent again, it still counts once.', button('Close', close), again)
       }
