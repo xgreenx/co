@@ -114,12 +114,27 @@ test('a refused press says why, and what stands there now can be pressed', async
   expect(company.sent).toHaveLength(1)
 })
 
+test('a note that comes while it is open is marked, and a press goes at once', async ({ company, page }) => {
+  await page.clock.install({ time: new Date(AT) })
+  company.press = () => pressed
+  await company.open('/#waits/2')
+  await expect(button(page)).toBeVisible()
+  await page.clock.pauseAt(new Date('2026-05-04T11:01:00Z'))
+  const now = structuredClone(ready(company))
+  now.shown.notes.push('A check is red: tests.')
+  stand(company, { is: 'ready', ...now })
+  await expect(open(page)).toContainText('This changed while it was open: a note.')
+  await button(page).click()
+  await expect(open(page)).toContainText('It runs.')
+  expect(company.sent).toEqual([{ send: 'press', item: 2, mark: '5f1c' }])
+})
+
 test('a press without an answer asks the list, and only what did not start is offered again', async ({ company, page }) => {
   await company.open('/#waits/2')
   await expect(button(page)).toHaveText('Merge')
   company.reads()
   await button(page).click()
-  await expect(open(page)).toContainText('The press had no answer. By the list it did not start.')
+  await expect(open(page)).toContainText('The press had no answer. The list does not show it yet. It may still start.')
   expect(company.reads()).toEqual(['page.waits'])
   company.press = () => {
     merge(company).stand = pressed

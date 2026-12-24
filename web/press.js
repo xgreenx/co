@@ -56,7 +56,9 @@ export function buttons(send, look, draw, sending) {
     const last = pressed.get(n)
     const unanswered = last?.answer === null && same(stand, last.at)
     const before = read.get(n)
-    const changed = before && before.mark !== mark ? differences(before.shown, shown) : undefined
+    const differ = before && differences(before.shown, shown)
+    // A finding or a red check changes what he reads, and no mark.
+    const changed = differ?.size || (before && before.mark !== mark) ? differ : undefined
     stands(marks, n, mark)
     const button = el('button', 'button advise press', shown.words)
     button.type = 'button'
@@ -69,7 +71,7 @@ export function buttons(send, look, draw, sending) {
       ...parts(shown, changed),
       ...(changed ? [el('p', 'changed', `This changed while it was open${changed.size ? `: ${[...changed].join(', ')}` : ''}.`)] : []),
       ...(unanswered && !sending.has(n)
-        ? [el('p', 'changed', last.refused ? refusal(last.refused, (n) => items.get(n)?.what ?? 'this') : 'The press had no answer. By the list it did not start.')]
+        ? [el('p', 'changed', last.refused ? refusal(last.refused, (n) => items.get(n)?.what ?? 'this') : 'The press had no answer. The list does not show it yet. It may still start.')]
         : []),
       sending.has(n) ? el('p', 'quiet', 'Sent. Waiting for the answer…') : el('div', 'buttons', button),
     ]
