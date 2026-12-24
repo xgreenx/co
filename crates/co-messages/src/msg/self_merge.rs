@@ -161,10 +161,7 @@ impl Sending {
     /// the same write. An end that nobody meant turns the switch off with it.
     pub fn self_merge_ended(&self, pr: &PullRequestRef, seen: Seen, end: MergeEnd) -> Result<(), Refusal> {
         // The end and the off are logged where nobody can be told, too.
-        let managers = self
-            .staff
-            .reach()
-            .and_then(|reach| Ok(reach.directory.resolve(MANAGER)?));
+        let managers = self.staff.reach().and_then(|reach| reach.directory.resolve(MANAGER));
         let at = self.clock.now().into();
         let seen = self.secrets.without_secrets(seen);
         let why = match &seen {
