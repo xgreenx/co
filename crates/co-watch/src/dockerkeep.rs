@@ -12,10 +12,10 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
 
-use co_core::{Clock, CommandRunner, Home, MANAGER, MemberName, Refusal, TaskId, Whole as _};
+use co_core::{Clock, CommandRunner, Home, MANAGER, MemberName, Refusal, TEAM_LEAD, TaskId, Whole as _};
 use co_docker::{
     AskExtend, AskHold, Because, Container, Docker, DockerRules, DoneRoute, Due, ExtendRoute, Given, Held, Hold,
-    HoldRoute, Holder, Holds, LookRoute, Machine, NotHeld, OwnersMachine, Power, Stands, Wish,
+    HoldRoute, Holder, Holds, KernelSeen, LookRoute, Machine, NotHeld, OwnersMachine, Power, Stands, Wish,
 };
 use co_messages::answer::Answer;
 use co_messages::envelope::Asking;
@@ -130,6 +130,9 @@ struct Kept {
     /// Since when the machine is on; none while it is off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     on_since: Option<Timestamp>,
+    /// Its kernel; none before Docker has named one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kernel: Option<KernelSeen>,
 }
 
 /// What a member asks, and where its answer goes; or what the owner does, who reads the answer in how it stands.
@@ -464,6 +467,7 @@ impl Keeper {
             off_at,
             refused: self.refused.clone(),
             given: Given::from(&self.keeping.rules),
+            kernel: self.kept.kernel.clone(),
         };
         let before = std::mem::replace(&mut *self.desk.stands(), stands.clone());
         if before != stands {
@@ -503,10 +507,31 @@ impl Keeper {
         )
     }
 
-    fn tell(&self, address: &str, text: &str) {
-        if let Err(error) = self.keeping.sends.send(address, text, true, Wake::Now) {
+    /// Tells `address`. Whether the message went out.
+    fn tell(&self, address: &str, text: &str) -> bool {
+        let sent = self.keeping.sends.send(address, text, true, Wake::Now);
+        if let Err(error) = &sent {
             tracing::error!(address, %error, "docker: a message did not go out");
         }
+        sent.is_ok()
+    }
+
+    /// Asks Docker for the machine's kernel, and tells the team lead once of an old one.
+    fn see_kernel(&mut self) {
+        let release = match Docker::of_machine(&self.machine()).kernel() {
+            Ok(release) if !release.is_empty() => release,
+            Ok(_) => return,
+            Err(error) => {
+                tracing::warn!(%error, "docker: the machine's kernel is not known");
+                return;
+            }
+        };
+        let now = self.now();
+        let mut seen = KernelSeen::after(self.kept.kernel.take(), release, now);
+        if seen.untold(now).is_some_and(|old| self.tell(TEAM_LEAD, &old)) {
+            seen.told();
+        }
+        self.kept.kernel = Some(seen);
     }
 
     fn docker_running(&self) -> Vec<Container> {
@@ -628,6 +653,7 @@ impl Keeper {
             Ok(ids) => {
                 self.refused = None;
                 self.news.answered();
+                self.see_kernel();
                 let running = self.described(&ids);
                 Ok(Held {
                     until,
