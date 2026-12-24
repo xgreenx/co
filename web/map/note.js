@@ -81,11 +81,14 @@ export function noted(place, parts, signal) {
     else hide()
   }
 
-  place.addEventListener('pointerover', ({ target, pointerType }) => {
-    if (pointerType !== 'mouse' || !(target instanceof Element)) return
-    const word = target.closest('[data-member]')
+  /** The name under the pointer. @param {Element | null} word */
+  const under = (word) => {
     const beside = word?.closest('.map-planet')
     if (word instanceof HTMLElement && beside instanceof HTMLElement) show(beside, [word.dataset.member ?? ''])
+  }
+
+  place.addEventListener('pointerover', ({ target, pointerType }) => {
+    if (pointerType === 'mouse' && target instanceof Element) under(target.closest('[data-member]'))
   }, { signal })
   place.addEventListener('pointerout', ({ target }) => {
     if (target instanceof Element && target.closest('[data-member]')) back()
@@ -99,8 +102,9 @@ export function noted(place, parts, signal) {
     hide()
   }, { signal, capture: true })
 
-  // The keyboard may stand on a planet already.
+  // The keyboard may stand on a planet already, or the pointer on a name.
   back()
+  under(place.querySelector('[data-member]:hover'))
 
   return {
     move,
