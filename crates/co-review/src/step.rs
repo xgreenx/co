@@ -3,7 +3,8 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use co_core::{Body, LearnedOwed, MANAGER, Plan, PrSettled, PrState, Refusal, RouteName, Routed, StepTaken, TEAM_LEAD};
+use co_core::{Body, LearnedOwed, MANAGER, PrSettled, PrState, Refusal, RouteName, Routed, StepTaken, TEAM_LEAD};
+use co_store::Plan;
 use co_store::raised::{RaisedId, TaskQuestions};
 use co_store::roster::{FOLDER, Roster};
 use co_store::store::{Write, Writer};

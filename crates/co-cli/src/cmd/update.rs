@@ -1,8 +1,9 @@
-//! `update`: builds the commit of co's own repository that the main checkout pins, or its committed `build/rust` where
-//! it pins none, into `bin/co-<tree>`, turns the symlink `bin/co-current` to it once it answers the `--help` of every
-//! command it lists, puts the company's acts beside it, and restarts the launchd jobs that run it, as it does when the
-//! settings they read at their start changed and still read; `commands`, that list; and the ask by which the daemon
-//! tells the managers what stopped an update.
+//! `update`: fetches the program GitHub built of the commit of co's own repository that the main checkout pins, or builds
+//! that commit where the pin holds no checksum of one, or the committed `build/rust` where it pins none, into
+//! `bin/co-<tree>`, turns the symlink `bin/co-current` to it once it answers the `--help` of every command it lists,
+//! puts the company's acts beside it, and restarts the launchd jobs that run it, as it does when the settings they read
+//! at their start changed and still read; `commands`, that list; and the ask by which the daemon tells the managers what
+//! stopped an update.
 
 use std::convert::Infallible;
 use std::env;
@@ -36,9 +37,11 @@ use thiserror::Error;
 
 use crate::{Checked, Cli, Command as CliCommand, Context};
 use beside::{ACTS, APP, Folder, Listed, NoFile};
+use fetch::{FetchError, Program};
 use pin::{FOLDER, PIN, Pin, PinError};
 
 mod beside;
+mod fetch;
 mod pin;
 
 /// The symlink that names the binary serving now.
@@ -196,8 +199,8 @@ impl fmt::Display for CommandPath {
     }
 }
 
-/// The digest of the pinned commit, or of `build/rust`'s git id, and of the git id of [`SETTINGS`], which names the
-/// binary built from both: `bin/co-<tree>`.
+/// The digest of the pinned commit and its program's checksum, or of `build/rust`'s git id, and of the git id of
+/// [`SETTINGS`], which names the binary of both: `bin/co-<tree>`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct Tree(String);
@@ -357,6 +360,8 @@ pub enum Step {
     Uncommitted,
     /// The pin names no commit, or one GitHub did not say is on its repository's main with its checks passed.
     Unproven,
+    /// The program GitHub built has another checksum than the pin holds, fetched twice.
+    Checksum,
     /// The disk has under the free space a build needs.
     Disk,
     /// cargo built no `co`.
@@ -401,6 +406,11 @@ impl fmt::Display for Failed {
                 f,
                 "co update: {PIN} pins no commit that GitHub says is on main with its checks passed, so {tree} was \
                  not built"
+            ),
+            Step::Checksum => write!(
+                f,
+                "co update: the program fetched for {tree} is not the one whose checksum {PIN} holds, so it was not \
+                 installed"
             ),
             Step::Disk => write!(
                 f,
@@ -483,6 +493,24 @@ struct Sources {
     acts: Listed,
 }
 
+/// The program an update installs.
+enum Made {
+    /// GitHub built it.
+    Fetched(Program),
+    /// cargo built it here, at this path.
+    Built(PathBuf),
+}
+
+impl Made {
+    /// Writes it to `staged`.
+    fn write(&self, staged: &Path) -> io::Result<()> {
+        match self {
+            Made::Fetched(program) => program.write(staged),
+            Made::Built(built) => fs::copy(built, staged).map(drop),
+        }
+    }
+}
+
 /// An update of a main checkout's binary.
 pub struct Update<'a> {
     /// The main checkout: it names what is built, and its `bin` holds the binaries.
@@ -540,8 +568,7 @@ impl Update<'_> {
                     writeln!(err, "co update: {said}").ok();
                 }
             }
-            self.floor(&tree, err)?;
-            let built = self.build(&sources, err)?;
+            let made = self.make(&sources, out, err)?;
             let now = self.sources()?;
             if now != sources {
                 sources = now;
@@ -552,7 +579,7 @@ impl Update<'_> {
             }
             let staged = bin.join(tree.staged());
             let unwritten = |e: io::Error| Stop::new(Some(&tree), Step::Other, format!("{}: {e}", binary.display()));
-            fs::copy(&built, &staged).map_err(unwritten)?;
+            made.write(&staged).map_err(unwritten)?;
             fs::rename(&staged, &binary).map_err(unwritten)?;
         }
         self.settle(&sources, &binary)?;
@@ -622,7 +649,7 @@ impl Update<'_> {
         let (folder, named) = match &pin {
             Some(pin) => {
                 let settings = self.printed(&["rev-parse", &settings])?;
-                (FOLDER, [format!("{}\n", pin.rev()).as_bytes(), &settings].concat())
+                (FOLDER, [pin.names().as_bytes(), &settings].concat())
             }
             None => {
                 let sources = format!("HEAD:{WORKSPACE}");
@@ -741,6 +768,27 @@ impl Update<'_> {
         Acts::of(staged, &build)
             .map(drop)
             .map_err(|e| format!("does not read: {e}"))
+    }
+
+    /// The program of `sources`: the one GitHub built, or, where there is none to fetch, one built here. A fetched one
+    /// that is not the pin's ends the update, as nobody knows yet why it differs.
+    fn make(&self, sources: &Sources, out: &mut dyn Write, err: &mut dyn Write) -> Result<Made, Stop> {
+        match sources.pin.as_ref().and_then(|pin| pin.fetch(self.env)) {
+            Some(Ok(program)) => {
+                writeln!(out, "co update: fetched the program GitHub built").ok();
+                return Ok(Made::Fetched(program));
+            }
+            Some(Err(e @ FetchError::Other { .. })) => {
+                let why = format!("{e}; {CURRENT} still serves");
+                return Err(Stop::new(Some(&sources.tree), Step::Checksum, why));
+            }
+            Some(Err(e)) => {
+                writeln!(err, "co update: {e}; it is built here").ok();
+            }
+            None => {}
+        }
+        self.floor(&sources.tree, err)?;
+        self.build(sources, err).map(Made::Built)
     }
 
     /// Refused when the checkout's disk has under [`Update::min_free`] bytes free.

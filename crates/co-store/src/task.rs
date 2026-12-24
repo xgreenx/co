@@ -15,10 +15,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::str::FromStr;
 
+use crate::Row;
 use co_core::company::{OWNER, OWNER_WORD, PROGRAM_REPOSITORY, REPOSITORY};
 use co_core::{
     At, Blocker, Body, Event, Group, MANAGER, Minute, NoteId, Orbit, PrSettled, PrState, Refusal, Refuses, Resolved,
-    Route, RouteName, Row, RunRef, TEAM_LEAD, TaskId, Verdict, WordId,
+    Route, RouteName, RunRef, TEAM_LEAD, TaskId, Verdict, WordId,
 };
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};

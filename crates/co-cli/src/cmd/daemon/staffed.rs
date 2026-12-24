@@ -5,9 +5,10 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use co_core::{Home, MANAGER, Plan, SessionRecords};
+use co_core::{Home, MANAGER, SessionRecords};
 use co_messages::members::KeptStaff;
 use co_session::transcript::Transcript;
+use co_store::Plan;
 use co_store::store::Store;
 use co_watch::ring::RingState;
 use co_watch::safeguards::{Row, Staffed};

@@ -3,13 +3,14 @@
 use std::sync::Arc;
 
 use co_core::{At, Clock as _};
-use co_core::{Build, Config, DecisionId, Plan, Refusal, SystemClock, WATCHER};
+use co_core::{Build, Config, DecisionId, Refusal, SystemClock, WATCHER};
 use co_github::Carry;
 use co_ledger::decisions::{Draft, Ends, LOG, Ledger, Level, Reach, Spoken};
 use co_messages::msg::question::{Decides, OwnersAnswer};
 use co_messages::question::About;
 use co_review::company::Company;
 use co_review::holds::Untold;
+use co_store::Plan;
 use co_store::roster::Session;
 use co_store::store::{Store, Write};
 use co_store::task::{TaskFile, Tasks as _};

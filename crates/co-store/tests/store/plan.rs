@@ -2,11 +2,11 @@
 
 use std::collections::HashMap;
 
-use co_core::{Label, Plan};
+use co_store::{Label, Plan};
 use jiff::civil::date;
 
 /// The one row of a plan whose label is `label` and state `state`.
-fn row(label: &str, state: &str) -> co_core::Row {
+fn row(label: &str, state: &str) -> co_store::Row {
     let text = format!("| task | owner | state |\n|---|---|---|\n| {label} | dev-1 | {state} |\n");
     Plan::from(text.as_str()).rows().remove(0)
 }
@@ -84,7 +84,7 @@ fn a_new_row_goes_under_the_last_one() {
 }
 
 /// The one row of a plan whose owner cell is `owner` and files cell `files`.
-fn owned(owner: &str, files: &str) -> co_core::Row {
+fn owned(owner: &str, files: &str) -> co_store::Row {
     let text = format!("| task | owner | files | state |\n|---|---|---|---|\n| A | {owner} | {files} | open |\n");
     Plan::from(text.as_str()).rows().remove(0)
 }
