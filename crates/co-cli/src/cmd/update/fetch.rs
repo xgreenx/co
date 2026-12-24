@@ -1,0 +1,201 @@
+//! The program that GitHub built of a version of co, fetched from that version's release and taken only where its
+//! SHA-256 is the one the pin holds.
+
+use std::collections::BTreeMap;
+use std::env::consts::{ARCH, OS};
+use std::fs::{self, OpenOptions, Permissions};
+use std::io::{self, Write as _};
+use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+use std::path::Path;
+use std::time::Duration;
+
+use co_command::ghapp::CurlQuoted;
+use co_core::{Command, CommandRunner as _, Env, Hex as _, IfThere as _, Repo, Sha, System, checked_text};
+use serde::Deserialize;
+use sha2::{Digest as _, Sha256};
+use thiserror::Error;
+
+/// How long GitHub has to take the connection.
+const CONNECT: Duration = Duration::from_secs(30);
+/// How long one fetch may take.
+const FETCH: Duration = Duration::from_secs(10 * 60);
+/// The most bytes a program has.
+const LARGEST: u64 = 500_000_000;
+
+/// The release that holds the program of a pinned commit, as the pin's `[package.metadata.co]` names it.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Release {
+    /// Its tag.
+    version: Version,
+    /// The commit it was built of.
+    commit: Sha,
+    /// The SHA-256 of its program for each platform the pin knows one of, by the name Rust gives the platform.
+    #[serde(default)]
+    sha256: BTreeMap<String, Sum>,
+}
+
+/// The number of a version: `0.2.0`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+struct Version(String);
+
+checked_text!(Version, Version::holds, String, |text| format!(
+    "{text:?} is no version, such as \"0.2.0\""
+));
+
+impl Version {
+    fn holds(text: &str) -> bool {
+        let numbers: Vec<&str> = text.split('.').collect();
+        numbers.len() == 3
+            && numbers
+                .iter()
+                .all(|number| number.parse::<u32>().is_ok_and(|n| n.to_string() == *number))
+    }
+}
+
+/// A SHA-256, as `shasum` prints it.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub struct Sum(String);
+
+checked_text!(Sum, |text| text.len() == 64 && text.is_hex(), String, |text| format!(
+    "{text:?} is no SHA-256 of 64 characters `0` to `9` and `a` to `f`"
+));
+
+impl Sum {
+    fn of(bytes: &[u8]) -> Sum {
+        Sum(hex::encode(Sha256::digest(bytes)))
+    }
+}
+
+/// Why a release gave no program.
+#[derive(Debug, Error)]
+pub enum FetchError {
+    /// The release was built of another commit than the pinned one.
+    #[error("the release {version} the pin names was built of {commit}, not of the pinned commit")]
+    Stale {
+        /// The version.
+        version: String,
+        /// The commit it was built of.
+        commit: Sha,
+    },
+    /// The pin holds no checksum for the platform this program runs on.
+    #[error("the pin holds no checksum of {version} for {platform}")]
+    NoSum {
+        /// The version.
+        version: String,
+        /// The platform.
+        platform: String,
+    },
+    /// The file is not there, or did not come whole.
+    #[error("{url} was not fetched: {why}")]
+    Absent {
+        /// Its address.
+        url: String,
+        /// Why.
+        why: String,
+    },
+    /// The file came, and is not the one the pin means.
+    #[error("{url} has the SHA-256 {got}, but the pin holds {pinned}")]
+    Other {
+        /// Its address.
+        url: String,
+        /// The SHA-256 of what came.
+        got: String,
+        /// The one the pin holds.
+        pinned: String,
+    },
+}
+
+/// A program whose SHA-256 is the pin's.
+pub struct Program(Vec<u8>);
+
+impl Program {
+    /// Writes it to `to` as a new file, which others may read and run only once it is whole.
+    pub fn write(&self, to: &Path) -> io::Result<()> {
+        fs::remove_file(to).if_there()?;
+        let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(to)?;
+        file.write_all(&self.0)?;
+        file.set_permissions(Permissions::from_mode(0o755))
+    }
+}
+
+impl Release {
+    /// The program of `rev` for this platform out of the releases of `repo`, asked with `env`. One of another SHA-256
+    /// is fetched once more, and is the answer unless the right one comes then.
+    pub fn fetch(&self, repo: &Repo, rev: &Sha, env: &Env) -> Result<Program, FetchError> {
+        let pinned = self.sum(rev)?;
+        let url = format!(
+            "https://github.com/{repo}/releases/download/{}/co-{}",
+            self.version,
+            Release::platform()
+        );
+        let other = match Release::program(&url, pinned, env) {
+            Err(other @ FetchError::Other { .. }) => other,
+            answer => return answer,
+        };
+        Release::program(&url, pinned, env).map_err(|_| other)
+    }
+
+    /// The SHA-256 of the program of `rev` for this platform.
+    pub fn sum(&self, rev: &Sha) -> Result<&Sum, FetchError> {
+        let version = self.version.to_string();
+        if self.commit != *rev {
+            let commit = self.commit.clone();
+            return Err(FetchError::Stale { version, commit });
+        }
+        let platform = Release::platform();
+        self.sha256
+            .get(&platform)
+            .ok_or(FetchError::NoSum { version, platform })
+    }
+
+    /// The platform this program runs on: `aarch64-apple-darwin`.
+    fn platform() -> String {
+        let system = match OS {
+            "macos" => "apple-darwin",
+            "linux" => "unknown-linux-gnu",
+            other => other,
+        };
+        format!("{ARCH}-{system}")
+    }
+
+    /// What `url` holds, where its SHA-256 is `pinned`.
+    fn program(url: &str, pinned: &Sum, env: &Env) -> Result<Program, FetchError> {
+        let absent = |why: String| FetchError::Absent {
+            url: url.to_owned(),
+            why,
+        };
+        let asked = [
+            format!("url = {}", CurlQuoted(url)),
+            "location".to_owned(),
+            "proto = \"=https\"".to_owned(),
+            "proto-redir = \"=https\"".to_owned(),
+            "fail".to_owned(),
+            "silent".to_owned(),
+            "show-error".to_owned(),
+            format!("connect-timeout = {}", CONNECT.as_secs()),
+            format!("max-time = {}", FETCH.as_secs()),
+            format!("max-filesize = {LARGEST}"),
+        ];
+        // -q first: no ~/.curlrc, which could send the call elsewhere.
+        let argv = ["curl", "-q", "--config", "-"].map(str::to_owned);
+        let curl = Command::new(argv, FETCH + CONNECT)
+            .env(env.clone())
+            .input(asked.join("\n") + "\n");
+        let done = System::default().run(&curl).map_err(|e| absent(e.to_string()))?;
+        if !done.succeeded() {
+            return Err(absent(done.said()));
+        }
+        let got = Sum::of(&done.stdout);
+        if got != *pinned {
+            return Err(FetchError::Other {
+                url: url.to_owned(),
+                got: got.to_string(),
+                pinned: pinned.to_string(),
+            });
+        }
+        Ok(Program(done.stdout))
+    }
+}

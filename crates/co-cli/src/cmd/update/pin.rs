@@ -1,14 +1,18 @@
 //! The commit of co's own repository a company runs: the `co-cli` line of the main checkout's [`PIN`], and GitHub's
-//! word that this commit is on that repository's main and that its files passed the checks.
+//! word that this commit is on that repository's main and that its files passed the checks. Beside it may stand the
+//! release that holds the program GitHub built of it.
 
 use std::cmp::Reverse;
 use std::fmt;
+use std::iter;
 
 use co_core::company::PROGRAM_REPOSITORY;
-use co_core::{Repo, Sha};
+use co_core::{Env, Repo, Sha};
 use co_github::{ActionsRun, Gate, GitHub, GitHubError, NO_MACHINE, RunEvent, Tested};
 use serde::Deserialize;
 use toml::de::Error as TomlError;
+
+use super::fetch::{FetchError, Program, Release, Sum};
 
 /// The folder whose crate names the commit, with the toolchain that builds it.
 pub(crate) const FOLDER: &str = "build/co";
@@ -30,8 +34,8 @@ const MACOS: Checks = Checks {
 /// Why a commit is not built.
 #[derive(Debug, thiserror::Error)]
 pub enum PinError {
-    /// The manifest is no manifest, or has no `co-cli`.
-    #[error("{PIN} names no co-cli: {0}")]
+    /// The manifest is no manifest, has no `co-cli`, or names a release by half.
+    #[error("{PIN} does not read: {0}")]
     Manifest(#[from] TomlError),
     /// The line names neither a commit of a GitHub repository nor a folder.
     #[error(
@@ -75,12 +79,26 @@ pub struct Pin {
     repo: Repo,
     /// The commit.
     rev: Sha,
+    /// The release that holds its program; none where the manifest names none.
+    release: Option<Box<Release>>,
 }
 
 /// The manifest's part that names the commit.
 #[derive(Deserialize)]
 struct Manifest {
+    package: Option<Package>,
     dependencies: Dependencies,
+}
+
+#[derive(Deserialize)]
+struct Package {
+    #[serde(default)]
+    metadata: Metadata,
+}
+
+#[derive(Default, Deserialize)]
+struct Metadata {
+    co: Option<Box<Release>>,
 }
 
 #[derive(Deserialize)]
@@ -110,7 +128,8 @@ enum Outcome {
 impl Pin {
     /// The commit `manifest` names; none when its `co-cli` is a folder of the checkout.
     pub fn of(manifest: &str) -> Result<Option<Pin>, PinError> {
-        let co = toml::from_str::<Manifest>(manifest)?.dependencies.co;
+        let Manifest { package, dependencies } = toml::from_str(manifest)?;
+        let co = dependencies.co;
         let (git, rev) = match (co.git, co.rev, co.path) {
             (None, None, Some(_)) => return Ok(None),
             (Some(git), Some(rev), None) => (git, rev),
@@ -121,7 +140,11 @@ impl Pin {
             .and_then(|name| name.parse::<Repo>().ok());
         match (repo, rev.parse()) {
             (Some(repo), Ok(_)) if repo.as_str() != PROGRAM_REPOSITORY => Err(PinError::Elsewhere(repo)),
-            (Some(repo), Ok(rev)) => Ok(Some(Pin { repo, rev })),
+            (Some(repo), Ok(rev)) => Ok(Some(Pin {
+                repo,
+                rev,
+                release: package.and_then(|package| package.metadata.co),
+            })),
             _ => Err(PinError::Line),
         }
     }
@@ -131,9 +154,26 @@ impl Pin {
         self.rev.as_str()
     }
 
+    /// What names its program: the commit and, where the manifest holds one of its program for this platform, the
+    /// checksum, each on its line.
+    pub fn names(&self) -> String {
+        let sum = self.release.as_ref().and_then(|release| release.sum(&self.rev).ok());
+        iter::once(self.rev.to_string())
+            .chain(sum.map(Sum::to_string))
+            .map(|name| name + "\n")
+            .collect()
+    }
+
     /// Its repository's address.
     pub fn url(&self) -> String {
         format!("https://github.com/{}", self.repo)
+    }
+
+    /// The program GitHub built of it, asked for with `env`; none where the manifest names no release.
+    pub fn fetch(&self, env: &Env) -> Option<Result<Program, FetchError>> {
+        self.release
+            .as_ref()
+            .map(|release| release.fetch(&self.repo, &self.rev, env))
     }
 
     /// Refused unless GitHub says that the commit is on its repository's main and that its checks on Linux passed.
