@@ -1,7 +1,7 @@
 //! `page.runs`: which tests go now, which wait and for how long, and how the last ones ended: GitHub's checks at the
 //! head of each open request, and the runs in this machine's queue.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::slice;
 use std::sync::{Arc, Mutex};
 
@@ -57,6 +57,10 @@ pub struct TestedRequest {
     pub pr: PrLink,
     /// Its title; none where the page may not show it, or the company did not open it.
     pub title: Option<Line>,
+    /// The member who linked it to its task.
+    pub owner: Option<MemberName>,
+    /// Its task.
+    pub task: Option<TaskId>,
     /// When GitHub was last asked: what came after that is not known here.
     pub read: At,
     /// Whether every check that its base branch requires passed, so that what still goes holds nothing up.
@@ -177,6 +181,16 @@ impl RunQueue for Runs {
     }
 }
 
+/// The task of a request.
+struct Linked {
+    /// Its id.
+    task: String,
+    /// Its title.
+    title: String,
+    /// Who linked the request to it.
+    by: String,
+}
+
 /// The daemon's answer to `page.runs`.
 pub struct RecentRuns {
     /// The checks on GitHub.
@@ -266,7 +280,9 @@ impl Serves for RecentRuns {
             .flatten()
             .filter_map(|(entry, _)| entry.what.task.as_ref())
             .collect();
-        let (settled, titles) = self.staff.read(|index, _| {
+        let told = self.checks.told();
+        let known: HashSet<&PullRequestRef> = told.iter().map(|told| &told.pr).collect();
+        let (settled, titles, mut links) = self.staff.read(|index, _| {
             let settled = index.tasks().flat_map(|task| &task.settled);
             let settled: HashSet<PullRequestRef> = settled
                 .filter(|(_, settled)| settled.body.state != PrState::Open)
@@ -274,14 +290,28 @@ impl Serves for RecentRuns {
                 .collect();
             let titled = asked.iter().filter_map(|id| index.task(id));
             let titles: BTreeMap<String, String> = titled.map(|task| (task.id.clone(), task.title.clone())).collect();
-            (settled, titles)
+            // The open task of a request counts before a closed one.
+            let closed = index.tasks().filter(|task| !task.open());
+            let mut links: HashMap<PullRequestRef, Linked> = HashMap::new();
+            for task in index.open().chain(closed) {
+                for (pr, by) in task.prs.iter().filter(|(pr, _)| known.contains(pr)) {
+                    links.entry(pr.clone()).or_insert_with(|| Linked {
+                        task: task.id.clone(),
+                        title: task.title.clone(),
+                        by: by.clone(),
+                    });
+                }
+            }
+            (settled, titles, links)
         })?;
-        let mut requests: Vec<TestedRequest> = self
-            .checks
-            .told()
+        drop(known);
+        let mut requests: Vec<TestedRequest> = told
             .into_iter()
             .filter(|told| told.read >= since && !settled.contains(&told.pr))
-            .filter_map(|told| reader.tested(told))
+            .filter_map(|told| {
+                let linked = links.remove(&told.pr);
+                reader.tested(told, linked)
+            })
             .filter(|request| {
                 request
                     .checks
@@ -323,9 +353,10 @@ impl RunEnd {
 }
 
 impl Reader {
-    /// `told` as the page shows it; none where it never shows the request.
-    fn tested(&self, ToldChecks { pr, ci, read }: ToldChecks) -> Option<TestedRequest> {
-        if !self.may_link(&pr) {
+    /// `told` as the page shows it, a request of the task `linked`; none where it never shows the request or that task.
+    fn tested(&self, ToldChecks { pr, ci, read }: ToldChecks, linked: Option<Linked>) -> Option<TestedRequest> {
+        let texts = linked.iter().flat_map(|linked| [linked.task.as_str(), &linked.title]);
+        if !self.may_link(&pr) || self.screen.names(texts, slice::from_ref(&pr.repo)) {
             return None;
         }
         let repos = slice::from_ref(&pr.repo);
@@ -334,6 +365,8 @@ impl Reader {
         let checks = ci.checks.iter().filter_map(|check| self.check(check, repos)).collect();
         Some(TestedRequest {
             title,
+            owner: linked.as_ref().and_then(|linked| self.named(&linked.by)),
+            task: linked.and_then(|linked| linked.task.parse().ok()),
             read,
             through,
             checks,

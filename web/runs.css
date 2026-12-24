@@ -21,7 +21,9 @@
 #runs .how { margin-right: 0.4rem; font-weight: 700; }
 #runs .run-passed .how { color: var(--done); }
 #runs .run-failed .ends { font-weight: 600; }
-#runs summary { padding: 0.7rem 0; color: var(--quiet); cursor: pointer; }
+#runs summary { display: inline-flex; align-items: center; gap: 0.4rem; margin-top: 0.5rem; padding: 0 1rem; border-radius: var(--r-ask); background: var(--soft); color: var(--ink); font-size: var(--t-small); }
+#runs summary::before { content: "\25b8" / ""; }
+#runs [open] > summary::before { content: "\25be" / ""; }
 
 #runs .axis { position: relative; height: 1.2rem; margin: 1.2rem 1rem 0; border-bottom: 1px solid var(--line); color: var(--quiet); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
 #runs .axis span { position: absolute; left: var(--at); transform: translateX(-50%); }

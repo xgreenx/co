@@ -399,6 +399,8 @@ export interface TestedRequest {
   pr: PrLink
   /** `null` where the page may not show it. */
   title: string | null
+  owner: string | null
+  task: string | null
   /** When GitHub was last asked: what came after that is not known here. */
   read: string
   /** Whether each check that a merge needs passed, so that what still goes holds nothing up. */

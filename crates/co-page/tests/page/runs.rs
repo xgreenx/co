@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex};
 
 use co_core::daemon::Serves as _;
-use co_core::{At, Clock as _, PrState, Refusal};
+use co_core::{At, Clock as _, MemberName, PrState, Refusal, TaskId};
 use co_fixtures::github::ci_at;
 use co_fixtures::tasks::{HEAD, Stopped, linked};
 use co_github::{CheckStands, HeadCheck, Login, Outcome};
@@ -135,13 +135,15 @@ impl Tests {
 }
 
 /// An open request comes with the time of its read and each check that waits, runs or told how it ended. Break: take
-/// out the filter on the time, on the settled ones, or on the hidden ones, and a second request comes.
+/// out the filter on the time, on the settled ones, or on the hidden ones, and a second request comes; or name no
+/// member and task.
 #[test]
 fn an_open_request_shows_its_checks_as_last_read() {
     let page = Page::open();
     let merged = "https://github.com/acme/shop/pull/10";
     page.log("T-0001", 1, "local_dev", linked(merged));
     page.log("T-0001", 2, "local_dev", settled(merged, PrState::Merged));
+    page.log("T-0001", 3, "local_dev", linked(OPEN));
     let goes = [("tests", CheckStands::Runs(Some(ago(4))))];
     let over = |minutes| CheckStands::Ended {
         outcome: Some(Outcome::Passed),
@@ -176,6 +178,8 @@ fn an_open_request_shows_its_checks_as_last_read() {
         panic!("one request: {requests:?}")
     };
     assert_eq!((request.pr.number, &request.read), (9, &ago(1)));
+    assert_eq!(request.owner.as_ref().map(MemberName::as_str), Some("dev-1"));
+    assert_eq!(request.task.as_ref().map(TaskId::as_str), Some("T-0001"));
     assert_eq!(
         request.title.as_ref().map(|title| title.as_str()),
         Some("Show this year's prices")

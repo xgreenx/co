@@ -22,8 +22,9 @@ test('it tells what goes, what waits, and how the last ones ended', async ({ com
   await expect(request.getByRole('link')).toHaveAttribute('href', 'https://github.com/acme/site/pull/31')
   await expect(request.getByRole('paragraph')).toHaveText([
     'Show this year\'s prices in the menu',
-    /^Tests on Linux\s*ran 4 min when last read, 10:18$/,
-    /^The shop's pages\s*waited 4 min when last read, 10:18$/,
+    'dev-1 · Garden shop',
+    /^Tests on Linux\s*runs 4 min, read 10:18$/,
+    /^The shop's pages\s*waits 4 min, read 10:18$/,
     'Passed: Lints',
   ])
   const [bar, ran] = [request.locator('.time').first(), request.locator('.ran')]
@@ -33,7 +34,7 @@ test('it tells what goes, what waits, and how the last ones ended', async ({ com
   await expect(queue).toHaveText([/dev-1\s*runs 15 min/, /dev-1\s*next, waits 8 min.*Goes first: The shop is down/, /rev-1\s*number 2, waits 12 min/])
   const ended = view(page).getByRole('list').nth(2).getByRole('listitem')
   await expect(ended).toHaveText([/Failed after 6 min, 09:51/, /Passed in 3 min, 09:44/, /Failed after 5 min, 09:36/, /Didn’t run, 09:20/, /Passed in 2 min, 09:12/])
-  await expect(line(page, 'Seeds by weight')).toContainText('Tests on a Mac waited 15 min when last read, 10:16')
+  await expect(line(page, 'Seeds by weight')).toContainText('Tests on a Mac waits 15 min, read 10:16')
   expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false)
   await page.screenshot({ path: info.outputPath('runs.png'), fullPage: true })
 })

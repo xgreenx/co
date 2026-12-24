@@ -62,7 +62,7 @@ function standing({ stands, since }, read, now) {
   const asked = Date.parse(read)
   const long = (/** @type {number} */ until) => (since ? ` ${lasted(Math.max(0, until - Date.parse(since)))}` : '')
   if (now - asked < FRESH_MS) return `${stands}${long(now)}`
-  return `${stands === 'runs' ? 'ran' : 'waited'}${long(asked)} when last read, ${clock(new Date(asked))}`
+  return `${stands}${long(asked)}, read ${clock(new Date(asked))}`
 }
 
 /** What waited since `added`, ran since `began` and is known until `known`. @param {Span} span @param {number} added @param {number} began @param {number} known */
@@ -96,8 +96,8 @@ function axis({ from, now }) {
   return made
 }
 
-/** A request with a bar for each check that goes, those that run first. @param {TestedRequest} request @param {Span} span */
-function tested(request, span) {
+/** A request with a bar for each check that goes, those that run first. @param {TestedRequest} request @param {HTMLElement} whose @param {Span} span */
+function tested(request, whose, span) {
   const read = Date.parse(request.read)
   const known = span.now - read < FRESH_MS ? span.now : read
   const running = request.checks.filter(({ stands }) => stands === 'runs')
@@ -113,6 +113,7 @@ function tested(request, span) {
     'li',
     running.length ? 'run-goes' : '',
     el('p', '', named(request)),
+    whose,
     ...lines,
     ...already(request, 'failed'),
     ...already(request, 'passed'),
@@ -152,25 +153,31 @@ export function runs(place, open, again) {
   /** Whether the older ends are open. */
   let earlier = false
 
-  /** @param {QueuedRun} run */
+  /** @param {{ owner: string | null }} run */
   function who({ owner }) {
     if (!owner) return el('strong', '', 'A member')
     const role = parts.members?.members.find(({ name }) => name === owner)?.role
     return el('span', 'who', sigil(parts.look?.sigils[role ?? ''], 22) ?? '', el('strong', '', nameOf(owner)))
   }
 
-  /** What a run is for. @param {QueuedRun} run */
-  function work({ what }) {
-    if (!what) return el('span', 'quiet', 'for a task that is kept off this page')
-    const known = parts.tasks?.tasks.find(({ id }) => id === what.task)
-    const does = what.command ? el('code', '', what.command) : 'holds the queue'
-    const said = el('span', 'quiet', does, what.repo ? ` in ${what.repo}` : '')
-    if (!known) return said
+  /** A button that opens the task `id`; none where the page doesn't know it. @param {string | null | undefined} id */
+  function task(id) {
+    const known = parts.tasks?.tasks.find((task) => task.id === id)
+    if (!known) return []
     const link = el('button', 'link', called(known))
     link.type = 'button'
     link.addEventListener('click', () => open(known.id))
-    said.append(' · ', link)
-    return said
+    return [' · ', link]
+  }
+
+  /** Who opened a request, and for what. @param {TestedRequest} request */
+  const whose = (request) => el('p', 'quiet', ...(request.owner ? [who(request)] : []), ...task(request.task))
+
+  /** What a run is for. @param {QueuedRun} run */
+  function work({ what }) {
+    if (!what) return el('span', 'quiet', 'for a task that is kept off this page')
+    const does = what.command ? el('code', '', what.command) : 'holds the queue'
+    return el('span', 'quiet', does, what.repo ? ` in ${what.repo}` : '', ...task(what.task))
   }
 
   /** A run of the queue that goes, or waits behind `ahead` others. @param {QueuedRun} run @param {number} ahead @param {Span} span */
@@ -235,7 +242,7 @@ export function runs(place, open, again) {
     return [
       el('h2', '', waiting ? `${said}, ${waiting} ${waiting === 1 ? 'waits' : 'wait'}` : said),
       ...(starts.length ? [axis(span)] : []),
-      ...(open.length ? [el('h3', '', 'On GitHub'), el('ol', '', ...open.map((one) => tested(one, span)))] : []),
+      ...(open.length ? [el('h3', '', 'On GitHub'), el('ol', '', ...open.map((one) => tested(one, whose(one), span)))] : []),
       ...(queue.length
         ? [
             el('h3', '', 'On this Mac'),
