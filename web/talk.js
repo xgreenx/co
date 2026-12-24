@@ -17,7 +17,7 @@ const SENDING = 'Sent. Waiting for the answer\u2026'
 const LATE_MS = 2 * 60_000
 
 /** How long until a word that nobody has read is late, in ms; none for any other. @param {Said} entry */
-const patience = (entry) => (entry.kind === 'word' && entry.stands?.is === 'sent' ? Date.parse(entry.stands.since) + LATE_MS - Date.now() : undefined)
+const patience = (entry) => (entry.kind === 'word' && (entry.stands?.is === 'sent' || entry.stands?.is === 'unsent') ? Date.parse(entry.stands.since) + LATE_MS - Date.now() : undefined)
 
 /** The decisions that stand on a sentence. @param {Settled[]} settled */
 const outcome = (settled) =>
@@ -45,8 +45,13 @@ function having({ is, by, since }, readers) {
   return said
 }
 
-/** @param {string | null} to @param {boolean} late */
-const sent = (to, late) => (late ? `Nobody has read it yet${to ? `, it waits for ${nameOf(to)}` : ''}` : to ? `Sent to ${nameOf(to)}` : 'On its way')
+/** @param {Extract<Stands, { is: 'unsent' | 'sent' }>} stands @param {boolean} late */
+const sent = (stands, late) => {
+  if (stands.is === 'unsent') return late ? 'Not sent to anybody yet' : 'On its way'
+  const to = stands.to && nameOf(stands.to)
+  if (late) return `Nobody has read it yet${to ? `, it waits for ${to}` : ''}`
+  return to ? `Sent to ${to}` : 'Sent'
+}
 
 /** @param {Said} entry */
 function line(entry) {
@@ -59,7 +64,7 @@ function line(entry) {
   const words = entry.kind === 'word' && !entry.stands ? foot(reading(entry.readers)) : foot()
   if (entry.kind === 'word' && entry.stands) {
     const { stands, readers } = entry
-    words.prepend(stands.is === 'sent' ? el('strong', 'sent', sent(stands.to, Number(patience(entry)) <= 0)) : having(stands, readers), ...(time ? [' · '] : []))
+    words.prepend(stands.is === 'sent' || stands.is === 'unsent' ? el('strong', 'sent', sent(stands, Number(patience(entry)) <= 0)) : having(stands, readers), ...(time ? [' · '] : []))
   }
   return el('li', 'yours', el('p', '', ...linked(entry.text)), ...attached((entry.kind === 'word' && entry.files) || []), words, ...outcome(entry.settled))
 }

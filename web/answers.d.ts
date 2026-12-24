@@ -915,11 +915,12 @@ export type Said = { place: string; day: string; at: string | null } & (
 )
 
 /**
- * How far a word is until its answer: nobody it waits for has read it, a member has it, or that member is still in the
+ * How far a word is until its answer: it has gone to nobody yet, nobody it waits for has read it, a member has it, or that member is still in the
  * turn in which it read it. The page follows it by the marks `mail` and `staff`.
  */
 export type Stands =
-  /** `to` is none before it goes out. */
+  | { is: 'unsent'; since: string }
+  /** `to` is none for a member without a name. */
   | { is: 'sent'; to: string | null; since: string }
   /** `since` is none for one that the member put aside without an answer. */
   | { is: 'taken'; by: string | null; role: string | null; since: string | null }

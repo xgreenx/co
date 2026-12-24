@@ -533,16 +533,22 @@ test('under each message stands who has it, with a moving sign while a member is
   await expect(under(4)).toContainText('Read by lead-1')
 })
 
-/** Break: leave out the timer of `draw`. */
-test('a message says where it went, and after two minutes that nobody has read it', async ({ company, page: tab }) => {
-  await tab.clock.install({ time: '2026-05-04T12:00:00Z' })
-  company.answers['page.talk'] = {
-    entries: [{ place: 'p1', day: '2026-05-04', at: '2026-05-04T11:59:30Z', kind: 'word', id: 'W-0001', text: 'Hello', task: 'T-0001', readers: [], stands: { is: 'sent', to: 'lead-1', since: '2026-05-04T11:59:30Z' }, settled: [] }],
-    next: null,
-    hidden: 0,
-  }
-  const place = await opened(company, tab)
-  await expect(place.locator('.yours small')).toContainText('Sent to lead-1')
-  await tab.clock.runFor(100_000)
-  await expect(place.locator('.yours small')).toContainText('Nobody has read it yet')
-})
+/** Break: leave out the timer of `draw`, or give a word that went to nobody the words of one that nobody has read. */
+for (const [stands, first, late] of [
+  [{ is: 'sent', to: 'lead-1' }, 'Sent to lead-1', 'Nobody has read it yet, it waits for lead-1'],
+  [{ is: 'sent', to: null }, 'Sent', 'Nobody has read it yet'],
+  [{ is: 'unsent' }, 'On its way', 'Not sent to anybody yet'],
+] as const)
+  test(`a message first says "${first}", and after two minutes "${late}"`, async ({ company, page: tab }) => {
+    await tab.clock.install({ time: '2026-05-04T12:00:00Z' })
+    const at = '2026-05-04T11:59:30Z'
+    company.answers['page.talk'] = {
+      entries: [{ place: 'p1', day: '2026-05-04', at, kind: 'word', id: 'W-0001', text: 'Hello', task: 'T-0001', readers: [], stands: { ...stands, since: at }, settled: [] }],
+      next: null,
+      hidden: 0,
+    }
+    const place = await opened(company, tab)
+    await expect(place.locator('.yours small strong')).toHaveText(first)
+    await tab.clock.runFor(100_000)
+    await expect(place.locator('.yours small strong')).toHaveText(late)
+  })
