@@ -5,11 +5,12 @@ use co_cli::cmd::ledger::Office;
 use co_cli::cmd::ledger::decision::{Added, DecisionAdd, ReachFlags, Replaces};
 use co_cli::cmd::staff::{CardArgs, CardText, Desk, Stands};
 use co_core::company::{OWNER, OWNER_WORD};
-use co_core::{At, Blocker, Config, Home, HookRoom, Joined, MANAGER, Refusal};
+use co_core::{At, Blocker, Config, Home, HookRoom, Joined, MANAGER, Refusal, TaskId};
 use co_fixtures::member_name;
 use co_fixtures::tasks::{TaskFolder, session, step};
 use co_messages::messages::record::Wake;
 use co_messages::queue::Item;
+use co_store::raised::{self, Raised, RaisedId, TaskQuestions};
 use co_store::roster::{Change, FOLDER, Session};
 use co_store::store::CURRENT;
 use co_store::task::Step;
@@ -35,6 +36,7 @@ struct Said {
     answer: Result<Option<String>, String>,
     items: Result<Vec<Item>, String>,
     decided: Result<Option<String>, String>,
+    questions: Result<TaskQuestions, String>,
     asked: Cell<u32>,
 }
 
@@ -46,6 +48,10 @@ impl Stands for Said {
 
     fn items(&self) -> Result<Vec<Item>, Refusal> {
         self.items.clone().map_err(Refusal::new)
+    }
+
+    fn questions(&self, _: &[TaskId]) -> Result<TaskQuestions, Refusal> {
+        self.questions.clone().map_err(Refusal::new)
     }
 
     fn decided(&self, _: HookRoom) -> Result<Option<String>, Refusal> {
@@ -71,6 +77,7 @@ impl Hall {
             answer: Ok(None),
             items: Ok(Vec::new()),
             decided: Ok(None),
+            questions: Ok(TaskQuestions::default()),
             asked: Cell::new(0),
         };
         Hall {
@@ -87,6 +94,7 @@ impl Hall {
             answer: answer.map(|line| line.map(str::to_owned)).map_err(str::to_owned),
             items: Ok(Vec::new()),
             decided: Ok(None),
+            questions: Ok(TaskQuestions::default()),
             asked: Cell::new(0),
         };
         Hall { daemon, ..self }
@@ -237,6 +245,43 @@ fn a_manager_reads_what_is_open_and_the_decisions_in_force() -> Outcome {
     };
     assert_eq!(hall.card("manager", true)?, card);
     assert_eq!(hall.card("manager", false)?, card, "by hand");
+    Ok(())
+}
+
+/// Breaks, each in turn: read the blockers alone; list a question for another role; or keep silent where the questions
+/// are not known.
+#[test]
+fn a_manager_s_card_lists_the_questions_it_answers() -> Outcome {
+    let mut hall = Hall::open();
+    let asked = [
+        ("Q-0001", MANAGER, "which lamp"),
+        ("Q-0002", "architect", "which shape"),
+    ];
+    let raised = asked.into_iter().map(|(id, to, what)| -> Result<_, Box<dyn Error>> {
+        let raised = Raised {
+            id: RaisedId::Question(id.parse()?),
+            to: to.to_owned(),
+            since: "2026-12-18T02:00:00+00:00".parse()?,
+            blocks: true,
+            stands: raised::Stands::Open {
+                asker: "local_developer".to_owned(),
+                what: what.to_owned(),
+                beside: Vec::new(),
+            },
+        };
+        Ok((hall.task.parse()?, raised))
+    });
+    hall.daemon.questions = Ok(raised.collect::<Result<_, Box<dyn Error>>>()?);
+    let text = hall.card("manager", true)?.text;
+    assert!(
+        text.contains("T-0001 Q-0001: which lamp (waits on you since 2026-12-18)"),
+        "{text}"
+    );
+    assert!(!text.contains("which shape"), "{text}");
+    hall.daemon.questions = Err("the daemon does not answer".to_owned());
+    let text = hall.card("manager", true)?.text;
+    let line = "whether a question holds a task is not known: the daemon does not answer";
+    assert!(text.contains(line), "{text}");
     Ok(())
 }
 

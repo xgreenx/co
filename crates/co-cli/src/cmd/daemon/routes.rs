@@ -39,7 +39,8 @@ use co_messages::msg::traffic::Carried;
 use co_messages::msg::wait::{LOOK, Wait};
 use co_messages::question;
 use co_messages::queue::{
-    GateRoute, HoldRoute, HoldsRoute, LastMergeLinesRoute, MergeLinesRoute, OpenRoute, ResolveRoute, UnholdRoute,
+    GateRoute, HoldRoute, HoldsRoute, LastMergeLinesRoute, MergeLinesRoute, OpenRoute, ResolveRoute, SelfMergeRoute,
+    SelfMergeSwitchRoute, UnholdRoute,
 };
 use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
@@ -442,6 +443,7 @@ impl<'d> Routes<'d> {
             holds: Arc::new(sending.clone()),
             items: Arc::new(reading.clone()),
             questions: Arc::new(questioning.clone()),
+            raised: Arc::new(questioning.clone()),
             taken: Arc::new(reading.clone()),
             records: Records::of(home, id),
         };
@@ -462,6 +464,8 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<ResolveRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<TakenRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<GateRoute, _>::of(sending.clone(), identify.clone())),
+            Arc::new(Served::<SelfMergeSwitchRoute, _>::of(sending.clone(), identify.clone())),
+            Arc::new(Served::<SelfMergeRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<HoldRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<UnholdRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<HoldsRoute, _>::of(sending.clone(), identify.clone())),
@@ -491,7 +495,7 @@ impl<'d> Routes<'d> {
                 questioning.clone(),
                 identify.clone(),
             )),
-            Arc::new(Served::<question::OpenRoute, _>::of(questioning, identify.clone())),
+            Arc::new(Served::<question::RaisedRoute, _>::of(questioning, identify.clone())),
             Arc::new(Served::<GivenRoute, _>::of(givens, identify.clone())),
             Arc::new(Served::<NextRoute, _>::of(nexts, identify.clone())),
         ];
@@ -575,6 +579,7 @@ impl<'d> Routes<'d> {
             github: self.github.clone(),
             publish_log: home.state_dir(id).join(LOG),
             limits: StaffLimits::clone(&self.limits),
+            questions: self.room.clone(),
             decisions: Box::new(move |store| {
                 let counts = Projects::of(&build).map_err(CompanyError::from);
                 let counts = counts.and_then(|projects| holding_counts(store, &projects));
@@ -591,6 +596,7 @@ impl<'d> Routes<'d> {
         };
         let standings = self.daemon.standings(&self.room, StaffLimits::clone(&self.limits));
         let open = OpenTasks {
+            questions: self.room.clone(),
             store: store.clone(),
             staff: self.staff.clone(),
             screens: self.screens.clone(),
@@ -651,6 +657,7 @@ impl<'d> Routes<'d> {
             screens: self.screens.clone(),
         };
         let steps = TaskSteps {
+            questions: self.room.clone(),
             staff: self.staff.clone(),
             screens: self.screens.clone(),
         };

@@ -348,6 +348,8 @@ impl Queues {
                 | Record::Unknown
                 | Record::Gated(_)
                 | Record::Ungated(_)
+                | Record::SelfMergeOn(_)
+                | Record::SelfMergeOff(_)
                 | Record::Awaited(_)
                 | Record::AwaitedChoice(_)
                 | Record::AwaitedEdited(_)

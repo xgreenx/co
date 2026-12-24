@@ -4,6 +4,7 @@ use clap::Subcommand;
 use co_core::{Refusal, daemon};
 use co_github::NoCarry;
 use co_messages::queue::QueueCheck;
+use co_store::raised::TaskQuestions;
 use co_store::task::KeptFiles;
 use co_watch::conflicts::ConflictsTold;
 use co_watch::hook::{Deadlines, Listener, PORT, Secret};
@@ -80,6 +81,7 @@ impl Company<'_> {
             files: &KeptFiles::default(),
             conflicts: Some(&ConflictsTold::default()),
             holds: &|_| Ok(Vec::new()),
+            questions: &|_| Ok(TaskQuestions::default()),
         };
         Next::of(&self.session()?.id, &reads, &mut NoCarry, self.queue()?).map_err(|error| refused(error.to_string()))
     }

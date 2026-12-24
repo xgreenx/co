@@ -7,6 +7,7 @@ use co_core::daemon::Serves as _;
 use co_core::{Blocker, Body, Build, Config, Decision, PrState, TaskId, Verdict};
 use co_ledger::decisions::{Draft, Ends, LOG, Ledger, Level, Reach};
 use co_page::tasks::{Next, OpenTask, Standing};
+use co_store::raised::{Raised, RaisedId, Stands};
 use co_store::store::CURRENT;
 
 use crate::day::{OPEN, Page, assigned, at, blocker, created, linked, resolved, settled, verdict};
@@ -144,6 +145,41 @@ fn an_open_blocker_says_what_blocks_and_whom_it_waits_for() {
     );
     assert_eq!(blocker.by.as_ref().map(|name| name.as_str()), Some("dev-1"));
     assert_eq!(blocker.since, at(2));
+}
+
+/// A question that blocks stands beside the blockers until it ends, and one whose answers alone name a listed task is
+/// missing. Break: list each open question, or judge `what` alone.
+#[test]
+fn an_open_question_that_blocks_stands_among_the_blockers() {
+    let page = Page::open();
+    let open = |beside: &[&str]| Stands::Open {
+        asker: "local_dev".to_owned(),
+        what: "Which size?".to_owned(),
+        beside: beside.iter().map(|text| (*text).to_owned()).collect(),
+    };
+    for (id, blocks, stands) in [
+        ("Q-0001", true, open(&["large"])),
+        ("Q-0002", false, open(&[])),
+        ("Q-0003", true, open(&["after T-0008"])),
+        ("Q-0004", true, Stands::Ended(at(3))),
+    ] {
+        let asked = Raised {
+            id: RaisedId::Question(id.parse().expect("an id")),
+            to: "team-lead".to_owned(),
+            since: at(2),
+            blocks,
+            stands,
+        };
+        page.questions.add("T-0001", asked);
+    }
+
+    let [blocker] = page.first().blockers.try_into().expect("one question");
+
+    assert_eq!(
+        texts([&blocker.id, &blocker.what, &blocker.to]),
+        ["Q-0001", "Which size?", "team-lead"]
+    );
+    assert_eq!(blocker.by.as_ref().map(|name| name.as_str()), Some("dev-1"));
 }
 
 /// The member that raised a blocker or linked a pull request is judged by its name too. Break: judge the texts alone.
