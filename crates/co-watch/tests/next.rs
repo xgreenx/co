@@ -13,11 +13,13 @@ use co_core::{
 };
 use co_fixtures::github::{ALL_METHODS, Asked, Batch, FakeGitHub, ci_at};
 use co_fixtures::member_name;
-use co_fixtures::tasks::{AT, HEAD, Stopped, TaskFolder, URL, session, verdict_of};
+use co_fixtures::tasks::{AT, HEAD, Stopped, TaskFolder, URL, blocker, resolved, session, verdict_of};
 use co_github::{Carry, Ci, Compare, GitHub, KeptCarry, Known, MergeMethods, MergeState, MergeStatus, RollupState};
 use co_messages::answer::{Answer, Asking};
 use co_messages::envelope::MessageId;
+use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::Wake;
+use co_messages::messages::room::Room;
 use co_messages::msg::taken::{TakenBy, Takers};
 use co_messages::question::{Waiting, Waits};
 use co_messages::queue::{HeldPr, HoldsRoute, Item, OpenRoute};
@@ -40,6 +42,8 @@ struct Desk {
     config: Config,
     /// The duty's record; none where it does not read.
     conflicts: Option<ConflictsTold>,
+    /// Whether an item on the owner's list merges PR 9.
+    button: bool,
     /// What the daemon answers of the holds.
     holds: Result<Vec<HeldPr>, Refusal>,
 }
@@ -54,6 +58,7 @@ impl Desk {
             task,
             config,
             conflicts: Some(ConflictsTold::default()),
+            button: false,
             holds: Ok(Vec::new()),
         }
     }
@@ -95,6 +100,7 @@ impl Desk {
             github,
             files: &KeptFiles::default(),
             conflicts: self.conflicts.as_ref(),
+            buttons: &|_| self.button,
             holds: &|_| self.holds.clone(),
         };
         Next::of(&format!("local_{key}"), &reads, carry, Vec::new())
@@ -589,6 +595,12 @@ fn a_second_ask_makes_no_compare() {
         asked.iter().filter(|one| matches!(one, Asked::Compare(..))).count()
     };
     let carry = Arc::new(KeptCarry::new(github.clone(), known));
+    let history = History {
+        tasks: "9a8b7c".into(),
+        log: Vec::new(),
+    };
+    let at = "2026-12-18T09:00:00+00:00".parse().expect("a moment");
+    let mailroom = Mailroom::start(&cache.path().join("room"), &history, at).expect("a start");
     let mut nexts = Nexts {
         store: desk.folder.shared().clone(),
         merge: desk.config.approvals.merge.clone(),
@@ -602,6 +614,7 @@ fn a_second_ask_makes_no_compare() {
         records: Records {
             folder: cache.path().join("none"),
         },
+        room: Arc::new(Room::of(mailroom)),
     };
     let queues = Queues {
         store: desk.folder.shared().clone(),
@@ -735,6 +748,7 @@ fn only_the_queues_asks_and_owed_answers_print() {
         github: None,
         files: &KeptFiles::default(),
         conflicts: Some(&ConflictsTold::default()),
+        buttons: &|_| false,
         holds: &|_| Ok(Vec::new()),
     };
     let learned = Item::Learned { task: task("T-0073") };
@@ -752,7 +766,8 @@ fn only_the_queues_asks_and_owed_answers_print() {
 }
 
 /// Breaks: show them to the author alone, or to every member of the task; or take a record that does not read for one
-/// without a conflict; or list one that a block holds up.
+/// without a conflict; or list one whose request an open block links, told before it or not, or
+/// none where a button merges it or the block has ended.
 #[test]
 fn a_conflict_waits_on_the_author_and_on_the_team_lead() {
     let conflict = Conflict {
@@ -761,24 +776,17 @@ fn a_conflict_waits_on_the_author_and_on_the_team_lead() {
         cause: None,
         since: "2026-12-17T10:00:00Z".parse().expect("a moment"),
         noticed: false,
-        blocked: false,
         untold: false,
     };
-    let found = |blocked| {
-        let request = Request {
-            base: "main".to_owned(),
-            head: HEAD.parse().expect("a commit"),
-            draft: false,
-            clean: None,
-            conflict: Some(Conflict {
-                blocked,
-                ..conflict.clone()
-            }),
-        };
-        Some(ConflictsTold([(URL.parse().expect("a link"), request)].into()))
+    let request = Request {
+        base: "main".to_owned(),
+        head: HEAD.parse().expect("a commit"),
+        draft: false,
+        clean: None,
+        conflict: Some(conflict),
     };
     let mut desk = Desk {
-        conflicts: found(false),
+        conflicts: Some(ConflictsTold([(URL.parse().expect("a link"), request)].into())),
         ..Desk::open()
     };
     let shown = |desk: &Desk, key: &str| {
@@ -796,11 +804,16 @@ fn a_conflict_waits_on_the_author_and_on_the_team_lead() {
     );
     assert_eq!(shown(&desk, "team-lead"), shown(&desk, "developer"));
     assert_eq!(shown(&desk, "security-auditor"), []);
-    desk.conflicts = found(true);
+    desk.write("team-lead", blocker("B1", &format!("{URL} waits.")));
     assert_eq!(
         (shown(&desk, "developer"), shown(&desk, "team-lead")),
         (Vec::new(), Vec::new())
     );
+    desk.button = true;
+    assert_eq!(shown(&desk, "developer").len(), 1);
+    desk.button = false;
+    desk.write("manager", resolved("B1"));
+    assert_eq!(shown(&desk, "developer").len(), 1);
     desk.conflicts = None;
     let unread = desk.next("developer", None, &mut NoCarry).expect("the moves");
     assert_eq!((unread.conflicts.len(), unread.conflicts_unread), (0, true));

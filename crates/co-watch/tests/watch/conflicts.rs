@@ -182,11 +182,6 @@ impl Desk {
     fn files(&self) -> Option<&[String]> {
         self.told.of(URL).map(|conflict| conflict.files.as_slice())
     }
-
-    /// Whether a block holds up the request's conflict.
-    fn is_blocked(&self) -> bool {
-        self.told.of(URL).is_some_and(|conflict| conflict.blocked)
-    }
 }
 
 fn pull(n: u64) -> PullRequestRef {
@@ -326,8 +321,7 @@ fn a_draft_s_author_gets_a_notice_and_the_message_once_it_is_ready() {
 }
 
 /// Breaks: tell while the block stands; forget the conflict that nobody heard of; read the blocks again only with the next
-/// look at every request; tell a conflict that was mended before the block ended; or mark no
-/// conflict that was told before the block opened.
+/// look at every request; or tell a conflict that was mended before the block ended.
 #[test]
 fn a_conflict_of_a_blocked_request_is_told_once_the_block_has_ended() {
     let mut desk = Desk::open();
@@ -347,11 +341,9 @@ fn a_conflict_of_a_blocked_request_is_told_once_the_block_has_ended() {
     assert_eq!(desk.duty.every(now()), Duration::from_secs(3_600));
     writes(&desk, resolved("B1").into());
     assert_eq!(desk.look(), [conflict(&format!("{by} merged"))]);
-    assert!(!desk.is_blocked());
+    assert_eq!(desk.look(), []);
 
     writes(&desk, blocker("B2", &format!("{URL} waits again.")).into());
-    assert_eq!(desk.look(), [], "its author heard of it before");
-    assert!(desk.is_blocked());
     desk.put(FILE, "both\ntwo\n");
     desk.pushes();
     assert_eq!(desk.look(), []);

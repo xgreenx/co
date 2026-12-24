@@ -408,6 +408,7 @@ impl<'d> Routes<'d> {
             questions: Arc::new(questioning.clone()),
             taken: Arc::new(reading.clone()),
             records: Records::of(home, id),
+            room: self.room.clone(),
         };
         let givens = Givens {
             records: Records::of(home, id),
