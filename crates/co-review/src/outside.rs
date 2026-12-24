@@ -3,13 +3,13 @@
 
 use std::collections::{HashMap, HashSet};
 use std::mem;
-use std::ops::Range;
 
 use co_core::{Build, ConfigError, Refuses, checked_text};
 use indexmap::IndexMap;
-use regex::{Regex, RegexSet};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+
+use crate::lines::{AnyOf, Line, Regexp, indent};
 
 /// The settings' name in the build folder.
 const OUTSIDE: &str = "outside.toml";
@@ -129,32 +129,6 @@ struct CallPattern {
     /// And none of these.
     #[serde(default)]
     unless: AnyOf,
-}
-
-/// A regular expression.
-#[derive(Debug, Deserialize)]
-#[serde(try_from = "String")]
-struct Regexp(Regex);
-
-impl TryFrom<String> for Regexp {
-    type Error = regex::Error;
-
-    fn try_from(text: String) -> Result<Regexp, regex::Error> {
-        Regex::new(&text).map(Regexp)
-    }
-}
-
-/// Regular expressions of which one match is enough; none matches nothing.
-#[derive(Debug, Default, Deserialize)]
-#[serde(try_from = "Vec<String>")]
-struct AnyOf(RegexSet);
-
-impl TryFrom<Vec<String>> for AnyOf {
-    type Error = regex::Error;
-
-    fn try_from(texts: Vec<String>) -> Result<AnyOf, regex::Error> {
-        RegexSet::new(texts).map(AnyOf)
-    }
 }
 
 /// Settings that are no table of kinds, questions and patterns, or that name one they don't hold.
@@ -281,8 +255,8 @@ impl OutsideCalls {
             return Vec::new();
         };
         let lines: Vec<&str> = file.text.lines().collect();
-        let changed = Patch(file.patch).changed();
-        let tests = language.only_tests(&lines);
+        let changed = ChangedLines::of(file.patch);
+        let tests = language.tests.items(&lines);
         let mut seen: HashMap<&str, usize> = HashMap::new();
         let mut statement = Statement::default();
         let mut found = Vec::new();
@@ -344,21 +318,6 @@ impl Language {
             .iter()
             .position(calls)
             .filter(|_| !self.names.0.is_match(line))
-    }
-
-    /// The lines, from 0, of the items that only tests hold: each from its mark to the line that closes it, no deeper
-    /// than the mark.
-    fn only_tests(&self, lines: &[&str]) -> Vec<Range<usize>> {
-        let mut items: Vec<Range<usize>> = Vec::new();
-        for (at, mark) in lines.iter().enumerate().filter(|(_, line)| self.tests.0.is_match(line)) {
-            if items.last().is_some_and(|item| item.contains(&at)) {
-                continue;
-            }
-            let closes = |line: &&str| indent(line) == indent(mark) && line.trim_end().ends_with(['}', ';', ',']);
-            let length = lines.iter().skip(at).position(closes).unwrap_or(lines.len());
-            items.push(at..at + length + 1);
-        }
-        items
     }
 }
 
@@ -425,16 +384,7 @@ impl<'t> Statement<'t> {
     }
 }
 
-/// How many characters of white space `line` opens with.
-fn indent(line: &str) -> usize {
-    line.chars().take_while(|c| c.is_whitespace()).count()
-}
-
-/// A file's hunks, as GitHub gives them.
-struct Patch<'p>(&'p str);
-
 /// The lines that a change adds to a file and takes from it.
-#[derive(Default)]
 struct ChangedLines<'p> {
     /// The numbers at the head, from 1, of those it adds. A line that it only moves or indents is none.
     added: HashSet<usize>,
@@ -445,45 +395,24 @@ struct ChangedLines<'p> {
 }
 
 impl<'p> ChangedLines<'p> {
+    /// What a file's `patch` changes.
+    fn of(patch: &'p str) -> ChangedLines<'p> {
+        let all = Line::all([patch]);
+        let mut removed: HashMap<usize, Vec<&str>> = HashMap::new();
+        for line in all.iter().filter(|line| !line.added) {
+            removed.entry(line.head).or_default().push(line.text);
+        }
+        let numbers = |lines: &[Line<'_>]| -> HashSet<usize> {
+            lines.iter().filter(|line| line.added).map(|line| line.at).collect()
+        };
+        let changed = numbers(&all);
+        let added = numbers(&Line::unmoved(all));
+        let moved = &changed - &added;
+        ChangedLines { added, moved, removed }
+    }
+
     /// The lines that stood right before line `number` of the head.
     fn removed_before(&self, number: usize) -> &[&'p str] {
         self.removed.get(&number).map_or(&[], Vec::as_slice)
-    }
-}
-
-impl<'p> Patch<'p> {
-    /// What it changes.
-    fn changed(&self) -> ChangedLines<'p> {
-        let mut left: HashMap<&str, usize> = HashMap::new();
-        for text in self.0.lines().filter_map(|line| line.strip_prefix('-')) {
-            *left.entry(text.trim()).or_default() += 1;
-        }
-        let mut changed = ChangedLines::default();
-        let mut next = 0;
-        for line in self.0.lines() {
-            if let Some(hunk) = line.strip_prefix("@@ ") {
-                next = Patch::head_start(hunk).unwrap_or(next);
-            } else if let Some(text) = line.strip_prefix('+') {
-                match left.get_mut(text.trim()).filter(|left| **left > 0) {
-                    Some(left) => {
-                        *left -= 1;
-                        changed.moved.insert(next);
-                    }
-                    None => _ = changed.added.insert(next),
-                }
-                next += 1;
-            } else if let Some(text) = line.strip_prefix('-') {
-                changed.removed.entry(next).or_default().push(text);
-            } else if !line.starts_with('\\') {
-                next += 1;
-            }
-        }
-        changed
-    }
-
-    /// Where a hunk starts at the head, by its header without the leading `@@`: `-1,4 +1,6 @@`.
-    fn head_start(hunk: &str) -> Option<usize> {
-        let (_, head) = hunk.split_once('+')?;
-        head.split([',', ' ']).next()?.parse().ok()
     }
 }

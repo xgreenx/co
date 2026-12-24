@@ -28,6 +28,7 @@ mod plan;
 mod press;
 mod program;
 mod repos;
+mod scope;
 mod state;
 mod step;
 mod take;
