@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use co_core::{At, Clock, MemberName, PullRequestRef, Refusal};
+use co_core::{At, Clock, PullRequestRef, Refusal};
 
 use crate::answer::{Answer, Asking};
 use crate::envelope::{EndedRoute, InboxAsk, InboxRoute, MessageId, ReadRoute, Received, ShowRoute};
