@@ -92,3 +92,61 @@ test('several at once take the passkey once, for all of them', async ({ company,
   await expect.poll(() => company.signed).toEqual([SIGNED])
   expect(company.sent).toEqual([{ send: 'press_list', items: items.map(({ n }) => ({ item: n, mark: `aa${n}` })) }])
 })
+
+// Break: let go of what the passkey signs before the next one is there, and a click in between finds none.
+test('a renewal that has no answer leaves what the passkey signs', async ({ company, page }) => {
+  await device(page, true)
+  await page.clock.install()
+  merge(company)
+  company.press = () => pressed
+  let open = true
+  company.challenge = () => (open ? 'AQID' : undefined)
+  await company.open('/#waits/2')
+  await expect.poll(() => company.challenged.length).toBe(1)
+  open = false
+  await page.clock.runFor(61_000)
+  await expect.poll(() => company.challenged.length).toBe(2)
+  await button(page).click()
+  await expect.poll(() => company.signed).toEqual([SIGNED])
+})
+
+// Break: ask again each minute where a click is enough.
+test('at home the page asks once', async ({ company, page }) => {
+  await page.clock.install()
+  merge(company)
+  await company.open('/#waits/2')
+  await expect.poll(() => company.challenged.length).toBe(1)
+  await page.clock.runFor(181_000)
+  expect(company.challenged.length).toBe(1)
+})
+
+// Break: ask only for the one that stands open at the first draw, and one that the owner opens himself has none.
+test('an item opened by hand is asked for as it opens', async ({ company, page }) => {
+  await device(page, true)
+  merge(company)
+  company.challenge = () => 'AQID'
+  await company.open('/#waits')
+  await page.locator('#waits summary', { hasText: 'Merge the calendar' }).click()
+  await expect.poll(() => company.challenged).toEqual([{ send: 'press', item: 2, mark: '5f1c' }])
+})
+
+// Break: ask again for what gave way to a newer one, and each draw asks for all that stand on the card.
+test('with many on a card, each is asked for once', async ({ company, page }) => {
+  const waits = company.answers['page.waits']!
+  const ready = merge(company)
+  const [first] = waits.items
+  waits.items = Array.from({ length: 10 }, (_, at) => ({
+    ...structuredClone(first),
+    n: at + 1,
+    stand: { is: 'ready', ...structuredClone(ready), mark: `aa${at + 1}` },
+  }))
+  company.challenge = () => 'AQID'
+  await company.open('/#task/T-0001')
+  await expect.poll(() => new Set(company.challenged.map((sent) => JSON.stringify(sent))).size).toBe(10)
+  const card = page.getByRole('dialog', { name: 'Garden shop' })
+  await card.getByRole('button', { name: 'Open Needs you' }).click({ position: { x: 20, y: 12 } })
+  waits.items[9].what = 'Another name'
+  company.move('waits')
+  await expect(card.locator('.asks')).toContainText('Another name')
+  expect(company.challenged.length).toBe(10)
+})
