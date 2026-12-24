@@ -8,16 +8,16 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use co_core::company::OWNER;
 use co_core::daemon::{Handler, Route, Serves};
-use co_core::{At, Clock, Line, MANAGER, ProviderId, Refusal};
+use co_core::{At, Clock, Line, MANAGER, ProviderId, Refusal, Way};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::answer::{Answer, Asking, Identify, Served};
 use crate::door::{
-    BrowserLabel, Closed, Encoded, Enrolled, EntryCode, Errand, Holds, Joined, Joins, Knock, Leaves, Listed, Look,
-    LookRoute, Made, NewProof, Pass, ProofKind, Proven, ProviderError, Providers, Purpose, Returns, SignInError,
-    SignIns, Signed, SignedIn, Stood,
+    AnswersRoute, BrowserLabel, Closed, Encoded, Enrolled, EntryCode, Errand, Holds, Joined, Joins, Knock, Leaves,
+    Listed, Look, LookRoute, Made, NewProof, Pass, ProofKind, Proven, ProviderError, Providers, Purpose, Returns,
+    SignInError, SignIns, Signed, SignedIn, Stood, Through,
 };
 use crate::members::Staff;
 use crate::messages::WatcherNotice;
@@ -131,7 +131,7 @@ pub struct StartRoute;
 
 impl Route for StartRoute {
     const NAME: &'static str = "sign_in.start";
-    type Ask = Errand;
+    type Ask = Through<Errand>;
     type Answer = SignInStart;
     const WRITES: bool = false;
 }
@@ -141,7 +141,7 @@ pub struct LeaveRoute;
 
 impl Route for LeaveRoute {
     const NAME: &'static str = "sign_in.leave";
-    type Ask = Leaving;
+    type Ask = Through<Leaving>;
     type Answer = Leaves;
     const WRITES: bool = false;
 }
@@ -151,7 +151,7 @@ pub struct ProveRoute;
 
 impl Route for ProveRoute {
     const NAME: &'static str = "sign_in.prove";
-    type Ask = Proves;
+    type Ask = Through<Proves>;
     type Answer = Stood;
 }
 
@@ -160,7 +160,7 @@ pub struct BringRoute;
 
 impl Route for BringRoute {
     const NAME: &'static str = "sign_in.bring";
-    type Ask = Brings;
+    type Ask = Through<Brings>;
     type Answer = Joined;
 }
 
@@ -169,7 +169,7 @@ pub struct JoinsRoute;
 
 impl Route for JoinsRoute {
     const NAME: &'static str = "sign_in.joins";
-    type Ask = Pass;
+    type Ask = Through<Pass>;
     type Answer = Joins;
 }
 
@@ -178,7 +178,7 @@ pub struct SignOutRoute;
 
 impl Route for SignOutRoute {
     const NAME: &'static str = "sign_in.sign_out";
-    type Ask = SignOut;
+    type Ask = Through<SignOut>;
     type Answer = bool;
 }
 
@@ -307,6 +307,7 @@ impl SignInDesk {
     pub fn handlers(self, identify: &Arc<dyn Identify>) -> Vec<Arc<dyn Handler>> {
         let desk = Arc::new(self);
         vec![
+            Arc::new(ForBrowsers::<AnswersRoute>::of(&desk)),
             Arc::new(ForBrowsers::<LookRoute>::of(&desk)),
             Arc::new(ForBrowsers::<StartRoute>::of(&desk)),
             Arc::new(ForBrowsers::<LeaveRoute>::of(&desk)),
@@ -323,8 +324,9 @@ impl SignInDesk {
         ]
     }
 
-    /// Tells the managers of a browser that showed `shown` alone, unless they heard of enough of them lately.
-    fn stopped(&self, knock: &Knock, shown: &BTreeSet<ProofKind>, until: At) {
+    /// Tells the managers of a browser that came by `way` and showed `shown` alone, unless they heard of enough of them
+    /// lately.
+    fn stopped(&self, way: Way, knock: &Knock, shown: &BTreeSet<ProofKind>, until: At) {
         let now = self.news.clock.now();
         let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
         told.retain(|at| now.duration_since(*at) < TOLD_WITHIN);
@@ -338,7 +340,7 @@ impl SignInDesk {
              tell {OWNER}: somebody else may have that account.",
             Kinds(shown)
         );
-        self.news.tell(text, Wake::Now);
+        self.news.tell(way.tell(&text), Wake::Now);
     }
 
     /// Tells the managers that `who` closed the page.
@@ -377,7 +379,16 @@ impl fmt::Display for Kinds<'_> {
     }
 }
 
-/// The desk as it answers `R` for any peer of the socket: what a browser holds says whose it is.
+/// What the desk does for a browser: what it holds says whose it is, so any peer of the socket may ask.
+trait Step: Route<Ask = Through<<Self as Step>::Does>> {
+    /// What the browser asks.
+    type Does;
+
+    /// The answer to a browser that came by `way`, where the page answers.
+    fn step(desk: &SignInDesk, way: Way, does: Self::Does) -> Result<Self::Answer, NoSignIn>;
+}
+
+/// The desk as it answers `R` for a browser.
 struct ForBrowsers<R> {
     desk: Arc<SignInDesk>,
     route: PhantomData<fn() -> R>,
@@ -392,27 +403,44 @@ impl<R> ForBrowsers<R> {
     }
 }
 
-impl Serves for ForBrowsers<LookRoute> {
-    type Route = LookRoute;
-    type Error = SignInError;
+impl<R: Step> Serves for ForBrowsers<R> {
+    type Route = R;
+    type Error = NoSignIn;
 
-    fn serve(&self, Look { pass, uses }: Look) -> Result<Option<BrowserLabel>, SignInError> {
-        Ok(self.desk.page.look(&pass, uses)?.map(|browser| browser.name))
+    /// Before each step it looks whether the page answers there at all.
+    fn serve(&self, Through { way, ask }: Through<R::Does>) -> Result<R::Answer, NoSignIn> {
+        self.desk.page.answers(way)?;
+        R::step(&self.desk, way, ask)
     }
 }
 
-impl Serves for ForBrowsers<StartRoute> {
-    type Route = StartRoute;
-    type Error = SignInError;
+impl Step for AnswersRoute {
+    type Does = ();
 
-    fn serve(&self, errand: Errand) -> Result<SignInStart, SignInError> {
+    fn step(_: &SignInDesk, _: Way, (): ()) -> Result<(), NoSignIn> {
+        Ok(())
+    }
+}
+
+impl Step for LookRoute {
+    type Does = Look;
+
+    fn step(desk: &SignInDesk, way: Way, Look { pass, uses }: Look) -> Result<Option<BrowserLabel>, NoSignIn> {
+        Ok(desk.page.look(way, &pass, uses)?.map(|browser| browser.name))
+    }
+}
+
+impl Step for StartRoute {
+    type Does = Errand;
+
+    fn step(desk: &SignInDesk, way: Way, errand: Errand) -> Result<SignInStart, NoSignIn> {
         let purpose = match errand {
             Errand::SignIn => Purpose::SignIn,
             Errand::Join => Purpose::Join,
         };
-        let providers = self.desk.providers.all.iter();
+        let providers = desk.providers.all.iter();
         Ok(SignInStart {
-            challenge: self.desk.page.challenge(&purpose)?,
+            challenge: desk.page.challenge(way, &purpose)?,
             providers: providers
                 .map(|(id, provider)| ProviderButton {
                     provider: id.clone(),
@@ -423,73 +451,68 @@ impl Serves for ForBrowsers<StartRoute> {
     }
 }
 
-impl Serves for ForBrowsers<LeaveRoute> {
-    type Route = LeaveRoute;
-    type Error = NoSignIn;
+impl Step for LeaveRoute {
+    type Does = Leaving;
 
-    fn serve(&self, Leaving { provider, errand }: Leaving) -> Result<Leaves, NoSignIn> {
+    fn step(desk: &SignInDesk, way: Way, Leaving { provider, errand }: Leaving) -> Result<Leaves, NoSignIn> {
         if errand == Errand::Join {
-            self.desk.page.takes_new()?;
+            desk.page.takes_new(way)?;
         }
-        Ok(self.desk.providers.leave(&provider, errand)?)
+        Ok(desk.providers.leave(way, &provider, errand)?)
     }
 }
 
-impl Serves for ForBrowsers<ProveRoute> {
-    type Route = ProveRoute;
-    type Error = NoSignIn;
+impl Step for ProveRoute {
+    type Does = Proves;
 
     /// Asks the account's provider before anything is locked: it may take seconds.
-    fn serve(&self, Proves { knock, holds, with }: Proves) -> Result<Stood, NoSignIn> {
+    fn step(desk: &SignInDesk, way: Way, Proves { knock, holds, with }: Proves) -> Result<Stood, NoSignIn> {
         let proven = match with {
-            ProvenWith::Account(back) => Proven::Account(self.desk.providers.account(&back)?.account),
+            ProvenWith::Account(back) => Proven::Account(desk.providers.account(way, knock.device, &back)?.account),
             ProvenWith::Passkey(signed) => Proven::Passkey(signed),
         };
-        let stood = self.desk.page.sign_in(knock.clone(), &holds, proven)?;
+        let stood = desk.page.sign_in(way, knock.clone(), &holds, proven)?;
         match &stood {
-            Stood::OneMore { shown, until, .. } => self.desk.stopped(&knock, shown, *until),
+            Stood::OneMore { shown, until, .. } => desk.stopped(way, &knock, shown, *until),
             Stood::In { shown, .. } => {
                 let text = format!(
                     "The owner's page: {knock} signed in with {}. Tell {OWNER}, with the time of this message.",
                     Kinds(shown)
                 );
-                self.desk.news.tell(text, Wake::Now);
+                desk.news.tell(way.tell(&text), Wake::Now);
             }
         }
         Ok(stood)
     }
 }
 
-impl Serves for ForBrowsers<BringRoute> {
-    type Route = BringRoute;
-    type Error = NoSignIn;
+impl Step for BringRoute {
+    type Does = Brings;
 
-    fn serve(&self, Brings { knock, pass, with }: Brings) -> Result<Joined, NoSignIn> {
-        self.desk.page.takes_new()?;
+    fn step(desk: &SignInDesk, way: Way, Brings { knock, pass, with }: Brings) -> Result<Joined, NoSignIn> {
+        desk.page.takes_new(way)?;
         let new = match with {
-            BroughtBy::Account(back) => NewProof::Account(self.desk.providers.account(&back)?),
+            BroughtBy::Account(back) => NewProof::Account(desk.providers.account(way, knock.device, &back)?),
             BroughtBy::Passkey(made) => NewProof::Passkey(made),
         };
-        Ok(self.desk.page.join(knock, pass.as_ref(), new)?)
+        Ok(desk.page.join(way, knock, pass.as_ref(), new)?)
     }
 }
 
-impl Serves for ForBrowsers<JoinsRoute> {
-    type Route = JoinsRoute;
-    type Error = SignInError;
+impl Step for JoinsRoute {
+    type Does = Pass;
 
-    fn serve(&self, pass: Pass) -> Result<Joins, SignInError> {
-        self.desk.page.joins(&pass)
+    fn step(desk: &SignInDesk, way: Way, pass: Pass) -> Result<Joins, NoSignIn> {
+        Ok(desk.page.joins(way, &pass)?)
     }
 }
 
-impl Serves for ForBrowsers<SignOutRoute> {
-    type Route = SignOutRoute;
-    type Error = SignInError;
+impl Step for SignOutRoute {
+    type Does = SignOut;
 
-    fn serve(&self, SignOut { pass, ends }: SignOut) -> Result<bool, SignInError> {
-        let SignInDesk { page, news, .. } = &*self.desk;
-        let Some(browser) = page.look(&pass, false)? else {
+    fn step(desk: &SignInDesk, way: Way, SignOut { pass, ends }: SignOut) -> Result<bool, NoSignIn> {
+        let SignInDesk { page, news, .. } = desk;
+        let Some(browser) = page.look(way, &pass, false)? else {
             return Ok(false);
         };
         match ends {
@@ -500,11 +523,9 @@ impl Serves for ForBrowsers<SignOutRoute> {
                     "The owner's page: {}, signed in there, ended every sign-in.",
                     browser.name
                 );
-                news.tell(text, Wake::Now);
+                news.tell(way.tell(&text), Wake::Now);
             }
-            SignsOut::Page => self
-                .desk
-                .closed(&format_args!("{}, signed in there,", browser.name), &page.close()?),
+            SignsOut::Page => desk.closed(&format_args!("{}, signed in there,", browser.name), &page.close()?),
         }
         Ok(true)
     }
