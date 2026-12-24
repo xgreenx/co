@@ -63,7 +63,7 @@ impl Answer {
     pub(crate) fn bytes(self) -> Vec<u8> {
         let mut more = String::new();
         let (status, kind, body) = match self {
-            Answer::File(file) => ("200 OK", file.kind.content_type(), file.body.to_vec()),
+            Answer::File(file) => ("200 OK", file.kind.content_type(), file.body.clone()),
             Answer::Json { text, gzip } => {
                 let packed = if gzip { text.gzip() } else { None };
                 more.extend(packed.map(|_| "Content-Encoding: gzip\r\n"));

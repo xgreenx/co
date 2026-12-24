@@ -9,7 +9,7 @@ use co_core::daemon::Reply;
 use co_web::{WebPage, WebPageError};
 use tempfile::TempDir;
 
-use super::{Company, OWNER, Page, SAFARI, StartRoute, begun, cookie};
+use super::{Company, OWNER, Page, SAFARI, Standing, StartRoute, TasksRoute, begun, cookie};
 
 /// The list of the small page.
 const LIST: &str = r#"{"version": 1, "owner": "start.html", "stranger": "hello.html", "open": ["hello.js"]}"#;
@@ -156,7 +156,13 @@ fn each_file_is_served_whole_and_as_what_it_is() {
 /// page; or refuse the routes too, and a company without a page has no answers.
 #[test]
 fn without_a_page_the_routes_and_the_sign_in_answer_alone() {
-    let company = Company::default().replies::<StartRoute>(&Reply::Answer(begun()));
+    let standing = Standing {
+        tasks: Vec::new(),
+        unread: 0,
+    };
+    let company = Company::default()
+        .replies::<StartRoute>(&Reply::Answer(begun()))
+        .replies::<TasksRoute>(&Reply::Answer(standing));
     let door = company.door.clone();
     let page = Page::laid(Way::Inside, None, company);
     let nothing = |state: &str| {
@@ -167,10 +173,10 @@ fn without_a_page_the_routes_and_the_sign_in_answer_alone() {
         }
     };
     nothing("signed in");
-    assert_eq!(page.get("/answers/page.look").status, "HTTP/1.1 200 OK");
+    assert_eq!(page.get("/answers/page.tasks").status, "HTTP/1.1 200 OK");
     door.shut();
     nothing("a stranger");
-    assert_eq!(page.get("/answers/page.look").status, "HTTP/1.1 403 Forbidden");
+    assert_eq!(page.get("/answers/page.tasks").status, "HTTP/1.1 403 Forbidden");
     assert_eq!(
         page.post("/door/start", SAFARI, r#""sign_in""#).status,
         "HTTP/1.1 200 OK"
