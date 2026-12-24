@@ -9,7 +9,7 @@ use co_fixtures::github::FakeGitHub;
 use co_fixtures::tasks::{HEAD, URL, commit_id};
 use co_github::{Act, IssueText, Login, MergeMethod, MergeStatus, ReviewDecision, RollupState, Settlement, Title};
 use co_messages::button::Buttons;
-use co_messages::messages::record::{ByItself, MergeLine};
+use co_messages::messages::record::{ByItself, MergeLine, What};
 use co_messages::msg::merge::{Offer, Whose};
 use co_store::roster::Change;
 
@@ -27,6 +27,7 @@ fn line() -> Outcome<MergeLine> {
         joint: false,
         unnamed: None,
         by_itself: None,
+        what: None,
     })
 }
 
@@ -57,7 +58,7 @@ fn titled(mut github: FakeGitHub, outside: bool) -> Outcome<FakeGitHub> {
 
 impl Desk {
     /// The desk where request 9 has its approves, and the owner merges each request of its task.
-    fn asking() -> Outcome<Desk> {
+    pub(crate) fn asking() -> Outcome<Desk> {
         let desk = Desk::open()?.approved(URL)?;
         let asks = MergesWithoutOwner {
             on: false,
@@ -101,6 +102,30 @@ fn a_merge_that_waits_for_the_owners_word_alone_is_the_owners_to_press() -> Outc
 
     let offer = desk.offer(&titled(github(), true)?)?;
     assert_eq!(offer.what, format!("Merge {URL}"));
+    Ok(())
+}
+
+/// Breaks: leave the author's sentence out; or tell the owner that nobody named an order.
+#[test]
+fn the_owner_reads_what_the_merge_is_good_for_in_its_authors_words() -> Outcome {
+    let desk = Desk::asking()?;
+    let github = titled(github(), false)?;
+    let cases = [
+        (
+            What::said("What: Parcels arrive on Sundays too."),
+            "Parcels arrive on Sundays too.",
+        ),
+        (
+            None,
+            "Its author asks for this merge, and does not say what it is good for.",
+        ),
+    ];
+    for (what, why) in cases {
+        let Whose::Owner(offer) = desk.whose(&github, &MergeLine { what, ..line()? })? else {
+            return Err("not the owner's".into());
+        };
+        assert_eq!(offer.details.why, why);
+    }
     Ok(())
 }
 

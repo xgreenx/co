@@ -44,11 +44,13 @@ use co_page::waits::{OnOwner, WaitsRoute};
 use co_page::wishes::{Wishes, WishesRoute};
 use co_shown::{PageLook, SignIn, Site};
 use co_watch::versions::{Document, Failed, VersionsRoute};
-use co_web::{AtDoor, CONNECTIONS, PAGES, Server};
+use co_web::{AtDoor, CONNECTIONS, PAGES, Server, WebPage};
 use flate2::read::GzDecoder;
 use regex::Regex;
 use serde_json::value::RawValue;
 use tempfile::TempDir;
+
+mod web_page;
 
 /// The door of a daemon where one browser is signed in, and that keeps each look of it.
 #[derive(Clone, Default)]
@@ -300,11 +302,16 @@ impl Page {
 
     /// The page of a company at the door of `way`.
     fn by(way: Way, company: impl Daemon + Send + Sync + 'static) -> Page {
+        Page::laid(way, WebPage::built_in().expect("the page compiled in"), company)
+    }
+
+    /// The files of `laid` as the page of a company.
+    fn laid(way: Way, laid: WebPage, company: impl Daemon + Send + Sync + 'static) -> Page {
         let folder = tempfile::tempdir().expect("a folder");
         let socket = folder.path().join("page.sock");
         let listener = UnixListener::bind(&socket).expect("the socket binds");
         let files = Files::beside(folder.path());
-        thread::spawn(move || Server::new(Page::site(), company, files).serve(way, &listener));
+        thread::spawn(move || Server::new(Page::site(), laid, company, files).serve(way, &listener));
         Page { socket, folder }
     }
 
@@ -1788,7 +1795,8 @@ fn the_owner_s_own_network_is_served_while_the_internet_s_connections_are_held()
     };
     let ((inner, inside), (outer, internet)) = (at("page.sock"), at("page-internet.sock"));
     let files = Files::beside(folder.path());
-    let server = Arc::new(Server::new(Page::site(), Company::default(), files));
+    let built_in = WebPage::built_in().expect("the page compiled in");
+    let server = Arc::new(Server::new(Page::site(), built_in, Company::default(), files));
     for (way, listener) in [(Way::Inside, inside), (Way::Internet, internet)] {
         let server = Arc::clone(&server);
         thread::spawn(move || server.serve(way, &listener));

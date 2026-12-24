@@ -1,14 +1,14 @@
 /* The map: planets round the sun, and what stays on the screen over them. Gradients alone, no filter: it is painted once.
    Set by script: --x and --y, the middle; --size, the width; --lit, 0 to 1, how much is done; --away, away from the sun. */
 :root {
-  --cloud: light-dark(#ffffff2e, #ffffff0d);
-  --dusk: light-dark(#0d16200f, #0007);
+  --cloud: var(--lt, #ffffff2e) var(--dk, #ffffff0d);
+  --dusk: var(--lt, #0d16200f) var(--dk, #0007);
   --sun-core: #fff;
-  --sun-rim: light-dark(#ffe3bd, #cfe4f8);
-  --sun-air: light-dark(#ffc46e70, #9cc8f05c);
+  --sun-rim: var(--lt, #ffe3bd) var(--dk, #cfe4f8);
+  --sun-air: var(--lt, #ffc46e70) var(--dk, #9cc8f05c);
   --sun-ink: #13202c;
   --sun-count: #c4122a;
-  --lane: light-dark(#0d16200b, #a9cdf00d);
+  --lane: var(--lt, #0d16200b) var(--dk, #a9cdf00d);
 }
 
 /* The map takes the height that the head of the page leaves. */
@@ -45,8 +45,8 @@ main:has(> .map:not([hidden])) { display: grid; flex: 1; padding: 0; }
 .map-ball::before {
   transform: rotate(var(--away));
   background:
-    radial-gradient(circle at 50% 100%, light-dark(#fff, color-mix(in srgb, var(--tone) 78%, #fff)) 0, light-dark(#ffffffa0, color-mix(in srgb, var(--tone) 50%, transparent)) 8%, transparent 25%),
-    linear-gradient(0deg, light-dark(color-mix(in srgb, var(--tone) 24%, #fff), color-mix(in srgb, var(--tone) 44%, var(--hollow))), light-dark(color-mix(in srgb, var(--tone) 34%, #fff), color-mix(in srgb, var(--tone) 29%, var(--hollow))) 60%);
+    radial-gradient(circle at 50% 100%, var(--lt, #fff) var(--dk, color-mix(in srgb, var(--tone) 78%, #fff)) 0, var(--lt, #ffffffa0) var(--dk, color-mix(in srgb, var(--tone) 50%, transparent)) 8%, transparent 25%),
+    linear-gradient(0deg, var(--lt, color-mix(in srgb, var(--tone) 24%, #fff)) var(--dk, color-mix(in srgb, var(--tone) 44%, var(--hollow))), var(--lt, color-mix(in srgb, var(--tone) 34%, #fff)) var(--dk, color-mix(in srgb, var(--tone) 29%, var(--hollow))) 60%);
   -webkit-mask: linear-gradient(0deg, #000 calc(var(--lit) * 100% - 2%), transparent calc(var(--lit) * 100% + 2%));
   mask: linear-gradient(0deg, #000 calc(var(--lit) * 100% - 2%), transparent calc(var(--lit) * 100% + 2%));
 }
