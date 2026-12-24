@@ -53,6 +53,7 @@ mod there;
 mod tool_use;
 mod verdict;
 mod way;
+mod written;
 
 pub use at::{At, AtError};
 pub use chat::{ChatMessage, ChatPerson, ChatRecord, ChatRecordError, ChatStep, ChatWords};
@@ -101,7 +102,7 @@ pub use sha::{NotASha, Sha};
 pub use staff::{StaffList, StaffRoute, StaffRow};
 pub use subject::{PullRequestRef, PushRef, ReleaseRef, Repo, RepoError, RunRef, Subject, SubjectError};
 pub use template::{Template, TemplateError};
-pub use text::{EveryLine, Fold, Headed, LONGEST_TEXT, OneLine, STOPWORDS, TooLong};
+pub use text::{EveryLine, Fold, Headed, Hex, LONGEST_TEXT, OneLine, STOPWORDS, TooLong};
 pub use there::IfThere;
 pub use tool_use::ToolUseId;
 pub use verdict::VerdictText;

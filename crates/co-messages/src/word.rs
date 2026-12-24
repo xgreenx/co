@@ -2,10 +2,9 @@
 //! once, under a number, with the browser it came from; that number, looked up in the daemon's own log, is its proof.
 
 use std::fmt;
-use std::str::FromStr;
 
 use co_core::daemon::Route;
-use co_core::{At, Lenient, MANAGER, MemberName, Orbit, Refusal, TaskId, Way, WordId};
+use co_core::{At, Hex as _, Lenient, MANAGER, MemberName, Orbit, Refusal, TaskId, Way, WordId};
 use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
@@ -290,31 +289,12 @@ impl FormId {
     const DIGITS: usize = 32;
 }
 
-impl FromStr for FormId {
-    type Err = NotAFormId;
-
-    fn from_str(text: &str) -> Result<FormId, NotAFormId> {
-        let hex = |b: u8| matches!(b, b'0'..=b'9' | b'a'..=b'f');
-        match text.len() == FormId::DIGITS && text.bytes().all(hex) {
-            true => Ok(FormId(text.to_owned())),
-            false => Err(NotAFormId),
-        }
-    }
-}
-
-impl TryFrom<String> for FormId {
-    type Error = NotAFormId;
-
-    fn try_from(text: String) -> Result<FormId, NotAFormId> {
-        text.parse()
-    }
-}
-
-impl From<FormId> for String {
-    fn from(form: FormId) -> String {
-        form.0
-    }
-}
+co_core::checked_text!(
+    FormId,
+    |text| text.len() == FormId::DIGITS && text.is_hex(),
+    NotAFormId,
+    |_| NotAFormId
+);
 
 /// A word as the log keeps it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
