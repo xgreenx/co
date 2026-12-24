@@ -213,6 +213,16 @@ impl LookError {
     pub(crate) fn refused(why: impl Into<String>) -> LookError {
         LookError::Refused(why.into())
     }
+
+    /// A look-up's answer `text`, refused where it holds a credential.
+    pub(crate) fn unless_secret(text: String, approvals: &Approvals) -> Result<String, LookError> {
+        match approvals.note_secret(&text) {
+            Some(_) => Err(LookError::refused(
+                "the answer holds a credential: ask for another part",
+            )),
+            None => Ok(text),
+        }
+    }
 }
 
 /// What the look-ups read: the clones at their main, the store's decisions, GitHub, and the commands' help.
@@ -306,12 +316,7 @@ impl World<'_> {
             Call::Pull(pull) => self.pull(pull),
             Call::Pulls(pulls) => self.pulls(pulls),
         }?;
-        match self.approvals.note_secret(&text) {
-            Some(_) => Err(LookError::refused(
-                "the answer holds a credential: ask for another part",
-            )),
-            None => Ok(text),
-        }
+        LookError::unless_secret(text, self.approvals)
     }
 
     fn place(&self, repository: &str) -> Result<Place<'_>, LookError> {
