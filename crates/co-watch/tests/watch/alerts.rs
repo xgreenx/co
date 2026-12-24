@@ -4,7 +4,6 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io;
 
 use co_core::Build;
 use co_core::company::DAILY_ALERT;
