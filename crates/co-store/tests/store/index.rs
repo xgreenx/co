@@ -1,8 +1,6 @@
 //! The index of every task: folded once, kept current from where each log was last read, and equal to a whole fold
 //! after any appends.
 
-use co_fixtures::tasks::linked;
-use co_fixtures::tasks::{commit_id, pull, subject};
 use std::error::Error;
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
@@ -10,6 +8,8 @@ use std::path::PathBuf;
 
 use co_core::{Assigned, Body, Created, Decision, Event, Joined, StepTaken, Unassigned, Verdict, WindowGranted};
 use co_fixtures::Suite;
+use co_fixtures::tasks::linked;
+use co_fixtures::tasks::{commit_id, pull, subject};
 use co_store::index::{Index, Shared};
 use co_store::store::Store;
 use co_store::task::Task;

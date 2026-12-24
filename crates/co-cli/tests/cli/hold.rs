@@ -14,6 +14,7 @@ use co_cli::Context;
 use co_cli::cmd::daemon::hearing::StoreHearing;
 use co_cli::cmd::msg::ring::Company;
 use co_cli::cmd::staff::StaffArgs;
+use co_core::SessionRecord;
 use co_core::company::OWNER;
 use co_core::daemon::{Request, Route as _};
 use co_core::{At, Build, Env, Home, StaffLimits, SystemClock, Way, WordId};
@@ -100,7 +101,13 @@ impl Case {
         let home = self.home.path();
         let sessions = home.join(".claude/sessions");
         fs::create_dir_all(&sessions).expect("the records' folder");
-        let record = format!(r#"{{"sessionId": "{CLAUDE}", "hostSessionId": "local_manager", "updatedAt": 1}}"#);
+        let record = SessionRecord {
+            session_id: Some(CLAUDE.to_owned()),
+            host_session_id: Some("local_manager".to_owned()),
+            updated_at: Some(1),
+            ..SessionRecord::default()
+        };
+        let record = serde_json::to_vec(&record).expect("a record");
         fs::write(sessions.join("1.json"), record).expect("a record");
         let project = home.join(".claude/projects/-mgr");
         fs::create_dir_all(&project).expect("a project");
@@ -149,7 +156,13 @@ impl Case {
     /// The developer's conversation, cut `ago` by a person's stop: the marker Claude Code writes when a turn is cut.
     fn stop(&self, ago: SignedDuration) {
         let home = self.home.path();
-        let record = format!(r#"{{"sessionId": "{DEV_CLAUDE}", "hostSessionId": "local_developer", "updatedAt": 1}}"#);
+        let record = SessionRecord {
+            session_id: Some(DEV_CLAUDE.to_owned()),
+            host_session_id: Some("local_developer".to_owned()),
+            updated_at: Some(1),
+            ..SessionRecord::default()
+        };
+        let record = serde_json::to_vec(&record).expect("a record");
         fs::create_dir_all(home.join(".claude/sessions")).expect("the records' folder");
         fs::write(home.join(".claude/sessions/2.json"), record).expect("a record");
         let project = home.join(".claude/projects/-dev");

@@ -1,7 +1,6 @@
 //! The task store as the company board reads it. Each case writes the events the company's commands write; the cases of
 //! `co task list` itself are co-cli's.
 
-use co_fixtures::tasks::{commit_id, pull, subject};
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
@@ -16,6 +15,7 @@ use co_core::{
 };
 use co_fixtures::github::{Batch, FakeGitHub};
 use co_fixtures::logs::Warnings;
+use co_fixtures::tasks::{commit_id, pull, subject};
 use co_fixtures::{Suite, member_name};
 use co_store::board::{Board, BoardError, Boards, Form, Listed, ListedSeat, Member, OpenBlocker, Pr, Table};
 use co_store::page::Page;

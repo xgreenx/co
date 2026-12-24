@@ -200,7 +200,7 @@ impl Key {
     }
 
     /// The App with this key, asking `github` at the time it tells.
-    fn app<'g>(&self, github: &'g FakeGitHub) -> App<&'g FakeGitHub, Fixed> {
+    fn app<'g>(&self, github: &'g FakeGitHub) -> App<&'g FakeGitHub, StoppedAt> {
         App::with(self.config.clone(), github, StoppedAt(github.now))
     }
 
@@ -1074,7 +1074,7 @@ impl Deliveries {
     }
 
     /// An App reading this list, that last asked `ago` minutes before now, and where it keeps that.
-    fn app(&self, key: &Key, ago: i64) -> (App<&Deliveries, Fixed>, Asked) {
+    fn app(&self, key: &Key, ago: i64) -> (App<&Deliveries, StoppedAt>, Asked) {
         let asked = Asked::of(key.dir.path());
         let earlier = App::with(
             key.config.clone(),

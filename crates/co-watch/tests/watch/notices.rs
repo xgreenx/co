@@ -1,5 +1,13 @@
 //! The daemon's `watch.github` route: which events reach a member as a notice, to whom, in what words, and once.
 
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
 use co_core::company::{OWNER, OWNER_LOGIN};
 use co_core::daemon::{Caller, Handler, Reply, Route as _};
 use co_core::{
@@ -36,13 +44,6 @@ use co_watch::hook::{
 };
 use jiff::SignedDuration;
 use serde_json::value::{RawValue, to_raw_value};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::fs;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
 use tempfile::TempDir;
 
 /// How long a test waits for the worker's next notice.

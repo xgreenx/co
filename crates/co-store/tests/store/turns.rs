@@ -2,11 +2,8 @@
 //! objectors and the team lead, at the head the thread holds; how far a reviewer's reads of the change since its own
 //! last verdict reach; and a manager's handover. Each case writes the events the company's commands write.
 
-use co_fixtures::tasks::{commit_id, pull, subject};
 use std::collections::BTreeSet;
 use std::convert::Infallible;
-
-use indexmap::{IndexMap, IndexSet};
 
 use co_core::{
     Assigned, At, Body, Created, Decision, Event, Fix, Joined, Message, PrLinked, PrOutside, PrSettled, PrState,
@@ -14,9 +11,11 @@ use co_core::{
 };
 use co_fixtures::Suite;
 use co_fixtures::github::{Batch, FakeGitHub};
+use co_fixtures::tasks::{commit_id, pull, subject};
 use co_github::{Carry, Known};
 use co_store::roster::{Directory, Roster, Seating, Session};
 use co_store::task::{Carries, NoCarry, SinceSize, Task, Turn, Who};
+use indexmap::{IndexMap, IndexSet};
 
 const REPO: &str = "ada/company";
 const URL: &str = "https://github.com/ada/company/pull/9";

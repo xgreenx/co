@@ -17,7 +17,6 @@ use co_messages::word::{Came, Form, Word, Words};
 use co_page::waits::{Ended, OnOwner, Owned, OwnerWaits, WaitingHold, WaitingItem};
 use co_shown::Line;
 use co_store::store::Store;
-
 use jiff::Timestamp;
 
 use crate::button::Told;

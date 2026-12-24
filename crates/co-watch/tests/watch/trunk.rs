@@ -1,6 +1,9 @@
 //! The checks on a watched main branch: who hears that they are red, of what, and that they pass again.
 
-use crate::notices::{FromSocket as _, Ground, Heard, NoParks, Staffs as _, Worker, managing, run_ended};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::Duration;
+
 use co_core::daemon::Reply;
 use co_core::{MainRow, PrLinked, PullRequestRef, Sha};
 use co_fixtures::github::FakeGitHub;
@@ -9,9 +12,8 @@ use co_github::{Conclusion, JobAttempt, Landed, RunStatus, WorkflowRun};
 use co_messages::messages::record::Wake;
 use co_store::called::called;
 use jiff::SignedDuration;
-use std::collections::BTreeMap;
-use std::sync::Arc;
-use std::time::Duration;
+
+use crate::notices::{FromSocket as _, Ground, Heard, NoParks, Staffs as _, Worker, managing, run_ended};
 
 /// How long a red branch waits for its repair.
 const REPAIR: SignedDuration = SignedDuration::from_mins(30);

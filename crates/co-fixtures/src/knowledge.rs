@@ -1,5 +1,6 @@
 //! A product's code, the playbook that quotes it, and both in the folders a command reads them from.
 
+use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
@@ -23,7 +24,7 @@ pub struct Shelf {
 
 impl Shelf {
     /// Both, in a folder that goes with the shelf.
-    pub fn open() -> io::Result<Shelf> {
+    pub fn open() -> Result<Shelf, Box<dyn Error>> {
         static STATION: Prepared = Prepared::new("station", |product| {
             product.init("main");
             fs::create_dir(product.join("src"))?;

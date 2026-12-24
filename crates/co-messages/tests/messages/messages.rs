@@ -1,12 +1,13 @@
 //! The messages log's lines, as the Python co's `json.dumps` writes them, read as records and come out byte-equal;
 //! and what a message says of itself: when it wakes, whom it asks, how it shows, what it repeats.
 
-use co_core::At;
-use co_messages::messages::record::{Called, Decided, MessageId, Read, Record, Sent, Until, Wake};
-use co_messages::messages::{Prompt, WATCHER};
 use std::collections::HashSet;
 use std::mem;
 use std::time::Duration;
+
+use co_core::At;
+use co_messages::messages::record::{Called, Decided, MessageId, Read, Record, Sent, Until, Wake};
+use co_messages::messages::{Prompt, WATCHER};
 
 pub(crate) fn id(text: &str) -> MessageId {
     text.parse().unwrap()

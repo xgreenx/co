@@ -2,6 +2,19 @@
 //! prints from the answer; a wait and an inbox across a daemon's restart, on a real socket; and the co binary's
 //! wait, refused as the build before the last `co update`, running the binary that update built.
 
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::fs;
+use std::io::{self, BufRead, BufReader, Write};
+use std::os::unix::fs::symlink;
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitCode, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
+
 use clap::Parser;
 use co_cli::NO;
 use co_cli::cmd::msg::{
@@ -26,18 +39,6 @@ use co_sys::Process;
 use serde::Serialize;
 use serde::de::IgnoredAny;
 use serde_json::value::{RawValue, to_raw_value};
-use std::cell::RefCell;
-use std::collections::VecDeque;
-use std::fs;
-use std::io::{self, BufRead, BufReader, Write};
-use std::os::unix::fs::symlink;
-use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitCode, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc;
-use std::thread;
-use std::time::Duration;
 use tempfile::TempDir;
 
 use crate::ran::short_home;

@@ -15,8 +15,10 @@ use co_cli::cmd::hook::triggers::Table;
 use co_core::daemon::StoreId;
 use co_core::{Build, Home, HookRoom, MANAGER};
 use co_watch::duty::{Duty, News, Records};
+use co_watch::power::Outage;
 use co_watch::power::{Charge, Power, PowerTold, Supply};
 use jiff::Timestamp;
+use serde::Serialize;
 use tempfile::TempDir;
 
 use crate::triggers::read;
@@ -866,7 +868,15 @@ fn the_hooks_read_the_daemon_s_record_of_the_power() -> Result<(), Box<dyn Error
     let desk = Desk::open(Table::of(&Build::compiled())?);
     let records = Records::of(&Home::at(desk.home.path()), &StoreId::of(desk.home.path())?);
     fs::create_dir_all(&records.folder)?;
-    let save = |record: &str| fs::write(records.folder.join("power.json"), record);
+    let file = records.folder.join("power.json");
+    let save = |outage| {
+        fs::write(
+            &file,
+            serde_json::to_vec(&Kept {
+                told: PowerTold { outage },
+            })?,
+        )
+    };
     let call = |event: &str, answer: &str| {
         format!(
             r#"{{"session_id":"{CONVERSATION}","hook_event_name":"{event}","tool_name":"Bash","tool_input":{{"command":"ls"}},{answer}}}"#
@@ -874,20 +884,23 @@ fn the_hooks_read_the_daemon_s_record_of_the_power() -> Result<(), Box<dyn Error
     };
     let post = call("PostToolUse", r#""tool_response":{"stdout":""}"#);
     let failed = call("PostToolUseFailure", r#""error":"Exit code 1\nno""#);
-    let outage = |percent: u8| {
-        format!(r#"{{"told":{{"outage":{{"since":"2026-12-23T02:05:00Z","percent":{percent},"minutes":70}}}}}}"#)
+    let since = "2026-12-23T02:05:00Z".parse()?;
+    let outage = |percent| Outage {
+        since,
+        percent: Some(percent),
+        minutes: Some(70),
     };
     assert_eq!(desk.hook("post", &post)?, "", "no record");
-    save(&outage(57))?;
+    save(Some(outage(57)))?;
     let told = desk.hook("post", &post)?;
     assert!(told.contains("start no long run. 57% is left, about 1:10 h."), "{told}");
     assert_eq!(desk.hook("post", &post)?, "", "once");
-    save(&outage(29))?;
+    save(Some(outage(29)))?;
     let told = desk.hook("failed", &failed)?;
     assert!(told.contains("push what is committed and stop. 29% is left"), "{told}");
-    save("{")?;
+    fs::write(&file, "{")?;
     assert_eq!(desk.hook("post", &post)?, "", "unread");
-    save(r#"{"told":{"outage":null}}"#)?;
+    save(None)?;
     let told = desk.hook("post", &post)?;
     assert!(told.contains("The Mac has power again"), "{told}");
     Ok(())
@@ -1054,4 +1067,10 @@ fn a_mods_call_takes_no_line() -> Result<(), Box<dyn Error>> {
     let told = desk.hook("post", &call("Read", "toolu_01F3hFGEPy7XnqpbQGMJbksc"))?;
     assert!(told.contains("It named: PR 70."), "{told}");
     Ok(())
+}
+
+/// The daemon's record of the power, as the hooks read it.
+#[derive(Serialize)]
+struct Kept {
+    told: PowerTold,
 }

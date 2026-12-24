@@ -1,8 +1,6 @@
 //! `co queue`'s fold over the task store: each review seat type PRs wait on, the PRs waiting on it oldest first, and
 //! how many no member holds. The command's own cases are co-cli's.
 
-use co_fixtures::clock::Hands;
-use co_fixtures::tasks::{commit_id, pull, subject};
 use std::convert::Infallible;
 use std::fs;
 use std::sync::{Arc, Mutex};
@@ -13,7 +11,9 @@ use co_core::{
     StaffLimits, StepTaken, Verdict,
 };
 use co_fixtures::Suite;
+use co_fixtures::clock::Hands;
 use co_fixtures::github::{Asked, FakeGitHub, Read, TRUNK, Together};
+use co_fixtures::tasks::{commit_id, pull, subject};
 use co_github::carry::FRESH;
 use co_github::{Carry, Compare, KeptCarry, Known};
 use co_store::queue::{Line, Queue, Queues, Wait};

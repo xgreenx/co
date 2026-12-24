@@ -27,6 +27,8 @@ pub mod renamed;
 #[cfg(feature = "test-helpers")]
 pub mod roles;
 #[cfg(feature = "test-helpers")]
+pub mod staff;
+#[cfg(feature = "test-helpers")]
 pub mod store;
 #[cfg(feature = "test-helpers")]
 mod suite;

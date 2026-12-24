@@ -1,14 +1,14 @@
 //! The diff between two trees, and the commit reads `co pr diff` and `co verdict` make in a member's clone.
 
-use co_fixtures::github::Repo as _;
-use co_fixtures::tasks::commit_id;
 use std::env;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use co_fixtures::github::Repo as _;
 use co_fixtures::store::command;
+use co_fixtures::tasks::commit_id;
 use co_fixtures::{Prepared, Suite};
 use co_review::change::{ChangeError, Checkout, SinceError, SinceRead};
 

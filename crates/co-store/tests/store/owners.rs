@@ -1,8 +1,6 @@
 //! Whose move a task waits on: at intake, at triage after its PR merged, at planning, at execution with no PR, and with
 //! a PR that waits on the manager alone.
 
-use co_fixtures::tasks::assigned;
-use co_fixtures::tasks::{commit_id, pull, subject};
 use std::collections::BTreeSet;
 
 use co_core::company::{OWNER, OWNER_WORD};
@@ -12,6 +10,8 @@ use co_core::{
 };
 use co_fixtures::Suite;
 use co_fixtures::github::{ALL_METHODS, Batch, FakeGitHub};
+use co_fixtures::tasks::assigned;
+use co_fixtures::tasks::{commit_id, pull, subject};
 use co_github::{Carries, Carry, Known, MergeMethods, MergeStatus, ReviewDecision};
 use co_store::called::called;
 use co_store::raised::{Raised, RaisedId, Stands, TaskQuestions};

@@ -4,10 +4,12 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::path::Path;
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
 use co_core::{Acts, Clock, Doer, Refusal};
+use co_fixtures::staff::held;
 use co_github::{Act, ActError, Acting, Before, MergeMethod, Seen};
 use co_messages::awaited::Item;
 use co_messages::button::fixed::Look;
@@ -45,10 +47,8 @@ fn laptop() -> Browser {
 
 const BOSS: &str = "local_boss";
 /// The owner's stop of all work an hour before [`Noon`], and half an hour after it.
-const STOP_BEFORE: &str =
-    r#"{"v": 1, "kind": "held", "at": "2026-05-04T11:00:00+00:00", "entry": "u-1", "words": "stop all"}"#;
-const STOP_AFTER: &str =
-    r#"{"v": 1, "kind": "held", "at": "2026-05-04T12:30:00+00:00", "entry": "u-1", "words": "stop all"}"#;
+static STOP_BEFORE: LazyLock<String> = LazyLock::new(|| held("2026-05-04T11:00:00+00:00", "u-1", "stop all"));
+static STOP_AFTER: LazyLock<String> = LazyLock::new(|| held("2026-05-04T12:30:00+00:00", "u-1", "stop all"));
 const RUN: &str = "https://github.com/acme/site/actions/runs/7";
 
 /// The page of the pull request that the button of `item` merges.
@@ -687,7 +687,7 @@ fn a_stop_of_all_work_ends_the_turns_of_a_list_pressed_before_it() {
     let list = Page::new();
     list.starts(1, runs(true));
     list.pressed(&[1, 2, 3]);
-    list.roster(&[STOP_AFTER]);
+    list.roster(&[&STOP_AFTER]);
     list.reads(1, done());
     list.pressing.read_again();
     list.runs();
@@ -710,7 +710,7 @@ fn a_stop_of_all_work_ends_the_turns_of_a_list_pressed_before_it() {
 fn a_stop_of_all_work_while_github_is_read_starts_nothing_more() {
     let list = Page::new();
     let folder = list.folder.path().to_owned();
-    list.world.while_read(move || Page::roster_in(&folder, &[STOP_AFTER]));
+    list.world.while_read(move || Page::roster_in(&folder, &[&STOP_AFTER]));
     list.pressed(&[1, 2]);
     assert_eq!(list.started(), pages(&[]));
     assert!(list.is_stopped_at(1));
@@ -736,7 +736,7 @@ fn a_list_that_may_run_no_longer_once_github_is_read_keeps_its_turn() {
 #[test]
 fn a_list_pressed_while_all_work_is_stopped_runs() {
     let list = Page::new();
-    list.roster(&[STOP_BEFORE]);
+    list.roster(&[&STOP_BEFORE]);
     list.pressed(&[1, 2]);
     assert_eq!(list.started(), pages(&[1, 2]));
 }

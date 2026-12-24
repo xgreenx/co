@@ -1,6 +1,10 @@
 //! `versions.read`: which run's report is read and when, what is answered when GitHub or the report
 //! fails, and what of it the page never shows.
 
+use std::fs;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
 use co_core::daemon::Serves as _;
 use co_core::{At, Build};
 use co_fixtures::clock::Hands;
@@ -9,9 +13,6 @@ use co_fixtures::tasks::AT;
 use co_github::{Conclusion, WorkflowRun};
 use co_shown::Line;
 use co_watch::versions::{Document, Failed, Gap, PERIOD, Versions};
-use std::fs;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use crate::judge::Judge;
 

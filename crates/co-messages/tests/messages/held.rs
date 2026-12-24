@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::sync::LazyLock;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
@@ -12,6 +13,7 @@ use co_core::daemon::{Caller, Handler, Reply, Route};
 use co_core::{At, Refusal};
 use co_fixtures::clock::StoppedAt;
 use co_fixtures::member_name;
+use co_fixtures::staff::{held, hired, lifted};
 use co_messages::answer::{Asking, Identify, Served};
 use co_messages::envelope::{HeldRoute, MessageId, Told};
 use co_messages::members::{Reach, Staff};
@@ -34,13 +36,11 @@ const CALLER: Caller = Caller {
     pid: 4242,
     pid_version: 7,
 };
-const HIRED: &str = r#"{"v": 1, "kind": "hired", "at": "2026-12-17T10:00:00+00:00", "session": "local_dev", "name": "dev-1", "role": "developer"}"#;
-const HOLD: &str =
-    r#"{"v": 1, "kind": "held", "at": "2026-12-17T10:40:01.482113+00:00", "entry": "u-1", "words": "stop all"}"#;
-const LIFT: &str =
-    r#"{"v": 1, "kind": "lifted", "at": "2026-12-17T11:10:00.000001+00:00", "entry": "u-2", "words": "go on"}"#;
-const HOLD_AGAIN: &str =
-    r#"{"v": 1, "kind": "held", "at": "2026-12-17T12:00:00.500000+00:00", "entry": "u-3", "words": "stop again"}"#;
+static HIRED: LazyLock<String> =
+    LazyLock::new(|| hired("2026-12-17T10:00:00+00:00", "local_dev", "dev-1", "developer"));
+static HOLD: LazyLock<String> = LazyLock::new(|| held("2026-12-17T10:40:01.482113+00:00", "u-1", "stop all"));
+static LIFT: LazyLock<String> = LazyLock::new(|| lifted("2026-12-17T11:10:00.000001+00:00", "u-2", "go on"));
+static HOLD_AGAIN: LazyLock<String> = LazyLock::new(|| held("2026-12-17T12:00:00.500000+00:00", "u-3", "stop again"));
 
 /// The daemon's now, past the hold and the lift.
 fn now() -> At {
@@ -237,7 +237,7 @@ impl Desk {
 #[test]
 fn a_hold_posts_held_once_to_each_live_member_and_each_woken_one() {
     let desk = Desk::new();
-    desk.roster(&[HIRED, HOLD]);
+    desk.roster(&[&HIRED, &HOLD]);
     let running = Running {
         live: &[MANAGER, DEV],
         waking: &[LEAD],
@@ -258,7 +258,7 @@ fn a_hold_posts_held_once_to_each_live_member_and_each_woken_one() {
 #[test]
 fn a_repeat_ask_posts_nothing() {
     let desk = Desk::new();
-    desk.roster(&[HIRED, HOLD]);
+    desk.roster(&[&HIRED, &HOLD]);
     let first = desk.ask(
         MANAGER,
         Running {
@@ -284,7 +284,7 @@ fn a_repeat_ask_posts_nothing() {
 fn asks_at_once_post_one_notice() {
     const ASKS: usize = 2;
     let desk = Desk::new();
-    desk.roster(&[HIRED, HOLD]);
+    desk.roster(&[&HIRED, &HOLD]);
     let route = desk.route(MANAGER, Arc::new(Together::of(ASKS)), now());
     let posted = thread::scope(|scope| {
         let asks: Vec<_> = (0..ASKS).map(|_| scope.spawn(|| Desk::answer(&route))).collect();
@@ -304,7 +304,7 @@ fn asks_at_once_post_one_notice() {
 #[test]
 fn a_developer_s_ask_is_refused() {
     let desk = Desk::new();
-    desk.roster(&[HIRED, HOLD]);
+    desk.roster(&[&HIRED, &HOLD]);
     let refused = desk.ask(
         DEV,
         Running {
@@ -327,7 +327,7 @@ fn a_developer_s_ask_is_refused() {
 #[test]
 fn a_lift_posts_lifted_to_those_told() {
     let desk = Desk::new();
-    desk.roster(&[HIRED, HOLD]);
+    desk.roster(&[&HIRED, &HOLD]);
     let held = desk.ask(
         MANAGER,
         Running {
@@ -336,7 +336,7 @@ fn a_lift_posts_lifted_to_those_told() {
         },
     );
     assert!(held.is_ok_and(|told| told.is_some_and(|told| told.address == AWAY)));
-    desk.roster(&[HIRED, HOLD, LIFT]);
+    desk.roster(&[&HIRED, &HOLD, &LIFT]);
     let lifted = desk.ask(
         MANAGER,
         Running {
@@ -376,7 +376,7 @@ fn a_lift_posts_lifted_to_those_told() {
 #[test]
 fn the_next_hold_is_told_again() {
     let desk = Desk::new();
-    desk.roster(&[HIRED, HOLD]);
+    desk.roster(&[&HIRED, &HOLD]);
     let during = "2026-12-17T10:45:00+00:00".parse().unwrap_or_else(|e| panic!("{e}"));
     let first = desk.ask_at(
         MANAGER,
@@ -387,7 +387,7 @@ fn the_next_hold_is_told_again() {
         during,
     );
     assert!(first.is_ok_and(|told| told.is_some()));
-    desk.roster(&[HIRED, HOLD, LIFT, HOLD_AGAIN]);
+    desk.roster(&[&HIRED, &HOLD, &LIFT, &HOLD_AGAIN]);
     let again = desk.ask(
         MANAGER,
         Running {
@@ -410,7 +410,7 @@ fn the_next_hold_is_told_again() {
 #[test]
 fn a_word_told_in_the_hold_s_own_second_counts_as_told() {
     let desk = Desk::new();
-    desk.roster(&[HIRED, HOLD]);
+    desk.roster(&[&HIRED, &HOLD]);
     let same = "2026-12-17T10:40:01+00:00".parse().unwrap_or_else(|e| panic!("{e}"));
     let first = desk.ask_at(
         MANAGER,
@@ -432,7 +432,7 @@ fn a_word_told_in_the_hold_s_own_second_counts_as_told() {
         ),
         Ok(None)
     );
-    desk.roster(&[HIRED, HOLD, LIFT]);
+    desk.roster(&[&HIRED, &HOLD, &LIFT]);
     let lifted = desk.ask(MANAGER, Running { live: &[], waking: &[] });
     let to = lifted.map(|told| told.map(|told| told.sent.to.into_iter().map(|r| r.session.to_string()).collect()));
     assert_eq!(
@@ -446,7 +446,7 @@ fn a_word_told_in_the_hold_s_own_second_counts_as_told() {
 #[test]
 fn nothing_to_tell_posts_nothing() {
     let desk = Desk::new();
-    desk.roster(&[HIRED]);
+    desk.roster(&[&HIRED]);
     let never = desk.ask(
         MANAGER,
         Running {
@@ -455,7 +455,7 @@ fn nothing_to_tell_posts_nothing() {
         },
     );
     assert_eq!(never, Err(format!("{OWNER} has held no work to tell of")));
-    desk.roster(&[HIRED, HOLD]);
+    desk.roster(&[&HIRED, &HOLD]);
     assert_eq!(
         desk.ask(
             MANAGER,
@@ -473,7 +473,7 @@ fn nothing_to_tell_posts_nothing() {
 #[test]
 fn a_hold_the_manager_did_not_write_reaches_the_manager_too() {
     let desk = Desk::new();
-    desk.roster(&[HIRED, HOLD]);
+    desk.roster(&[&HIRED, &HOLD]);
     let running = Running {
         live: &[MANAGER, DEV],
         waking: &[],
