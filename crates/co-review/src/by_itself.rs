@@ -328,9 +328,8 @@ impl Company<'_> {
             leaves.push(Leaves::NoCommit(line.sha.clone()));
             return Ok(Found::short(Some(line), leaves));
         };
-        let tags = task.tags.get(&url).map(Vec::as_slice).unwrap_or_default();
         let state = self.state(github, pr)?;
-        let (judged, act) = self.judged(github, mains, &Self::request(&line, sha), &state, tags)?;
+        let (judged, act) = self.judged(github, mains, &Self::request(&line, sha), &state)?;
         leaves.extend(judged);
         let merge = act.map(|act| Complete {
             line: line.clone(),
@@ -362,9 +361,6 @@ impl Company<'_> {
             return Ok(Found { line, leaves, merge });
         }
         leaves.extend(self.all_stopped()?);
-        let url = pr.to_string();
-        let listing = self.store.tasks()?;
-        let tags = listing.task_of(&url).and_then(|task| task.tags.get(&url));
         let state = self.state(github, pr)?;
         let head = &state.standing.ci.head;
         let sha = head
@@ -377,8 +373,7 @@ impl Company<'_> {
             unnamed: None,
             read: None,
         };
-        let tags = tags.map(Vec::as_slice).unwrap_or_default();
-        leaves.extend(self.judged(github, mains, &request, &state, tags)?.0);
+        leaves.extend(self.judged(github, mains, &request, &state)?.0);
         Ok(Found::short(None, leaves))
     }
 
@@ -408,16 +403,14 @@ impl Company<'_> {
         }
     }
 
-    /// What `request`, which stands as `state` has it, leaves to a person at the head it names, tagged with the
-    /// importances `tags`, where `mains` names the checks on each default branch; and its merge, none where its
-    /// repository allows none of the kind.
+    /// What `request`, which stands as `state` has it, leaves to a person at the head it names, where `mains`
+    /// names the checks on each default branch; and its merge, none where its repository allows none of the kind.
     fn judged(
         &self,
         github: &impl GitHub,
         mains: &[MainRow],
         request: &MergeRequest,
         state: &State,
-        tags: &[String],
     ) -> Result<(Vec<Leaves>, Option<Act>), CompanyError> {
         let pr = &request.pr;
         state.holds.as_ref().map_err(Refusal::clone)?;
@@ -466,6 +459,9 @@ impl Company<'_> {
         let table = &self.config.approvals.merge;
         let spared = |job: &str| table.spares(&pr.repo, job, &files);
         leaves.extend(Leaves::red(github, &pr.repo, mains, spared)?);
+        let (url, listing) = (pr.to_string(), self.store.tasks()?);
+        let tags = listing.task_of(&url).and_then(|task| task.tags.get(&url));
+        let tags = tags.map(Vec::as_slice).unwrap_or_default();
         let by_hand = table.by_hand(&pr.repo, &files, tags.iter().map(String::as_str));
         leaves.extend(by_hand.map(Leaves::ByHand));
         leaves.extend(Leaves::touched(&github.touched(pr)?, &request.sha));
