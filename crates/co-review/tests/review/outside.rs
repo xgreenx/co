@@ -124,6 +124,33 @@ fn a_line_that_only_moves_is_no_change() {
     assert_eq!(found(&calls("src/a.rs", patch, text)), [("chain-read".to_owned(), 3)]);
 }
 
+/// Breaks: ask only of a changed line that calls, and the lost limit and the new argument are missed; count each line
+/// that is taken away, and the indented one is found.
+#[test]
+fn a_call_changes_with_any_line_of_its_statement() {
+    let one = [("site-read".to_owned(), 1)];
+    let lost = "@@ -1,4 +1,3 @@\n let a = http.get(url)\n-    .timeout(LIMIT)\n     .send();\n done();\n";
+    let left = "let a = http.get(url)\n    .send();\ndone();\n";
+    assert_eq!(found(&calls("src/a.rs", lost, left)), one);
+    let last = "@@ -1,2 +1,1 @@\n fetch(url)\n-  .timeout(LIMIT)\n";
+    assert_eq!(
+        found(&calls("src/a.ts", last, "fetch(url)\n")),
+        one,
+        "the file's last line"
+    );
+    let argument = "@@ -1,3 +1,4 @@\n http.get(\n     url,\n+    agent,\n );\n";
+    let text = "http.get(\n    url,\n    agent,\n);\n";
+    assert_eq!(found(&calls("src/a.rs", argument, text)), one);
+    let beside = "@@ -1,3 +1,2 @@\n-let b = 1;\n http.get(url);\n-let c = 2;\n done();\n";
+    assert_eq!(
+        calls("src/a.rs", beside, "http.get(url);\ndone();\n"),
+        [],
+        "other statements"
+    );
+    let indented = "@@ -1,3 +1,3 @@\n http.get(\n-  url,\n+    url,\n );\n";
+    assert_eq!(calls("src/a.rs", indented, "http.get(\n    url,\n);\n"), []);
+}
+
 /// Breaks: leave out the tests' marks, the comments, the declared names or `unless`, and a line more is found.
 #[test]
 fn a_test_a_comment_a_declaration_and_an_exception_call_nobody() {

@@ -73,9 +73,8 @@ pub(crate) struct Line<'p> {
 }
 
 impl<'p> Line<'p> {
-    /// The lines that a change adds or removes, by its files' patches as GitHub gives them. A line that it only indents,
-    /// or moves, from one file to another too, is none.
-    pub(crate) fn of(patches: impl IntoIterator<Item = &'p str>) -> Vec<Line<'p>> {
+    /// The lines that a change adds or removes, by its files' patches as GitHub gives them.
+    pub(crate) fn all(patches: impl IntoIterator<Item = &'p str>) -> Vec<Line<'p>> {
         let mut lines = Vec::new();
         for (file, patch) in patches.into_iter().enumerate() {
             let mut at = 0;
@@ -102,6 +101,12 @@ impl<'p> Line<'p> {
                 }
             }
         }
+        lines
+    }
+
+    /// The same, without a line that the change only indents, or moves, from one file to another too.
+    pub(crate) fn of(patches: impl IntoIterator<Item = &'p str>) -> Vec<Line<'p>> {
+        let mut lines = Line::all(patches);
         let mut moved: HashMap<&str, (usize, usize)> = HashMap::new();
         for line in &lines {
             let (added, removed) = moved.entry(line.text.trim()).or_default();

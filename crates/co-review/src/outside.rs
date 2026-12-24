@@ -1,7 +1,8 @@
 //! `outside.toml`: how a call to another service is told in a changed file, which kinds there are, and what each kind's
-//! author is asked. A call is a statement with an added or changed line that one of its language's patterns matches.
+//! author is asked. A call is a statement that the change touches and one of its language's patterns matches.
 
 use std::collections::{HashMap, HashSet};
+use std::mem;
 
 use co_core::{Build, ConfigError, Refuses, checked_text};
 use indexmap::IndexMap;
@@ -254,42 +255,46 @@ impl OutsideCalls {
             return Vec::new();
         };
         let lines: Vec<&str> = file.text.lines().collect();
-        let changed = Line::of([file.patch]);
-        let changed: HashSet<usize> = changed.iter().filter(|line| line.added).map(|line| line.at).collect();
+        let changed = ChangedLines::of(file.patch);
         let tests = language.tests.items(&lines);
         let mut seen: HashMap<&str, usize> = HashMap::new();
         let mut statement = Statement::default();
-        let mut calls = Vec::new();
+        let mut found = Vec::new();
         for (at, line) in lines.iter().enumerate() {
             let text = line.trim();
+            let number = at + 1;
             let nth = seen.entry(text).and_modify(|n| *n += 1).or_insert(1);
+            statement.loses(changed.removed_before(number), language);
             if language.comment.0.is_match(line) {
                 continue;
             }
-            statement.goes_to(line);
+            if !statement.goes_on_with(line) {
+                found.push(mem::replace(&mut statement, Statement::open(line)));
+            }
+            statement.reads(line, changed.added.contains(&number));
             let Some(rank) = language.rank_of(line) else {
                 continue;
             };
-            let rank = statement.rank.map_or(rank, |before| before.min(rank));
-            statement.rank = Some(rank);
-            if statement.call.is_none() && changed.contains(&(at + 1)) && !tests.iter().any(|tests| tests.contains(&at))
-            {
-                statement.call = Some(calls.len());
+            statement.rank = Some(statement.rank.map_or(rank, |before| before.min(rank)));
+            if statement.call.is_none() && !tests.iter().any(|tests| tests.contains(&at)) {
                 let id = CallId {
                     file: file.path.to_owned(),
                     text: text.to_owned(),
                     nth: *nth,
                 };
-                calls.push((rank, id, at + 1));
-            } else if let Some((first, ..)) = statement.call.and_then(|call| calls.get_mut(call)) {
-                *first = rank;
+                statement.call = Some((id, number));
             }
         }
-        let of_kind = |(rank, id, line): (usize, CallId, usize)| {
-            let kind = language.call.get(rank)?.kind.clone();
+        statement.loses(changed.removed_before(lines.len() + 1), language);
+        found.push(statement);
+        let called = |statement: Statement<'_>| {
+            let kind = language.call.get(statement.rank?)?.kind.clone();
+            let (id, line) = statement
+                .call
+                .filter(|_| statement.added || !statement.lost.is_empty())?;
             Some(OutsideCall { id, kind, line })
         };
-        calls.into_iter().filter_map(of_kind).collect()
+        found.into_iter().filter_map(called).collect()
     }
 
     /// The questions the author of a call of `kind` answers; none for a kind the settings no longer hold.
@@ -319,30 +324,82 @@ impl Language {
 
 /// The statement that a file's lines are read in.
 #[derive(Default)]
-struct Statement {
+struct Statement<'t> {
     /// How deep its first line stands; none between two statements.
     depth: Option<usize>,
     /// Whether the line before ended it.
     ended: bool,
     /// The first of its language's patterns that a line of it matches.
     rank: Option<usize>,
-    /// Its call's place among those found, once a changed line of it calls.
-    call: Option<usize>,
+    /// The first line of it that calls, outside the items that only tests hold, with its number at the head.
+    call: Option<(CallId, usize)>,
+    /// Whether the change adds a line to it.
+    added: bool,
+    /// The lines the change takes from it and doesn't put back.
+    lost: Vec<&'t str>,
 }
 
-impl Statement {
-    /// Reads on to `line`, which goes on with this statement or opens the next.
-    fn goes_to(&mut self, line: &str) {
+impl<'t> Statement<'t> {
+    /// The statement that `line` opens.
+    fn open(line: &str) -> Statement<'t> {
+        Statement {
+            depth: (!line.trim().is_empty()).then(|| indent(line)),
+            ..Statement::default()
+        }
+    }
+
+    /// Whether `line` goes on with it.
+    fn goes_on_with(&self, line: &str) -> bool {
         let text = line.trim();
         let goes_on = |depth| indent(line) > depth || text.starts_with(['.', ')', ']', '}', '?']);
-        if self.ended || text.is_empty() || !self.depth.is_some_and(goes_on) {
-            *self = Statement {
-                depth: (!text.is_empty()).then(|| indent(line)),
-                ..Statement::default()
-            };
+        !self.ended && !text.is_empty() && self.depth.is_some_and(goes_on)
+    }
+
+    /// Reads its next line, `added` where the change brings it.
+    fn reads(&mut self, line: &str, added: bool) {
+        let text = line.trim();
+        self.added |= added;
+        if let Some(back) = self.lost.iter().position(|lost| *lost == text) {
+            self.lost.remove(back);
         }
         // An object or a struct among a call's arguments goes on with the call.
         let opens_argument = |before: &str| before.trim_end().ends_with(['(', ',', ':', '=']);
         self.ended = text.ends_with([';', '}']) || text.strip_suffix('{').is_some_and(|before| !opens_argument(before));
+    }
+
+    /// Takes those of `removed` that stood in it, up to the first that didn't.
+    fn loses(&mut self, removed: &[&'t str], language: &Language) {
+        let held = removed.iter().take_while(|line| self.goes_on_with(line));
+        let code = held.filter(|line| !language.comment.0.is_match(line));
+        let lost: Vec<&str> = code.map(|line| line.trim()).collect();
+        self.lost.extend(lost);
+    }
+}
+
+/// The lines that a change adds to a file and takes from it.
+struct ChangedLines<'p> {
+    /// The numbers at the head, from 1, of those it adds. A line that it only moves or indents is none.
+    added: HashSet<usize>,
+    /// Those it removes, by the number at the head of the line after them.
+    removed: HashMap<usize, Vec<&'p str>>,
+}
+
+impl<'p> ChangedLines<'p> {
+    /// What a file's `patch` changes.
+    fn of(patch: &'p str) -> ChangedLines<'p> {
+        let mut removed: HashMap<usize, Vec<&str>> = HashMap::new();
+        for line in Line::all([patch]).iter().filter(|line| !line.added) {
+            removed.entry(line.at).or_default().push(line.text);
+        }
+        let added = Line::of([patch]);
+        ChangedLines {
+            added: added.iter().filter(|line| line.added).map(|line| line.at).collect(),
+            removed,
+        }
+    }
+
+    /// The lines that stood right before line `number` of the head.
+    fn removed_before(&self, number: usize) -> &[&'p str] {
+        self.removed.get(&number).map_or(&[], Vec::as_slice)
     }
 }
