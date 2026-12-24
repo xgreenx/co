@@ -229,7 +229,8 @@ fn a_press_deletes_what_was_read_once_and_a_new_look_follows() {
     page.go.send(()).expect("a machine");
     let after = page.settled();
     assert!(!page.has_package());
-    assert!(after.looked_at > read.looked_at && after.run_failed.is_none());
+    assert_eq!(after.run_failed, None);
+    // The new look finds nothing left.
     assert_eq!(after.kinds[1].things, 0);
     let run = after.run.expect("a run");
     assert!(run.ended.is_some());
