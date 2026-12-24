@@ -231,10 +231,18 @@ impl Checkout {
 
     /// The full sha `commit` names; refused when the clone lacks it.
     pub fn resolve(&self, commit: &str) -> Result<String, ChangeError> {
-        self.named(commit)?.ok_or_else(|| ChangeError::Missing {
-            clone: self.path.clone(),
-            commit: commit.to_owned(),
-        })
+        let named = format!("{commit}^{{commit}}");
+        let done = self.git(
+            &["rev-parse", "--verify", "--end-of-options", &named],
+            Env::current().real().for_repo(),
+        )?;
+        if !done.succeeded() {
+            return Err(ChangeError::Missing {
+                clone: self.path.clone(),
+                commit: commit.to_owned(),
+            });
+        }
+        Ok(String::from_utf8_lossy(&done.stdout).trim().to_owned())
     }
 
     /// Where `head` left `base`'s branch, as GitHub diffs a PR: a base tip ahead of it shows none of its own commits.
