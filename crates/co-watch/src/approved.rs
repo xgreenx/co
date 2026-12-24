@@ -1,7 +1,7 @@
 //! Approved PRs still open: a PR whose last verdict at its head approves, with no `changes` standing, is told a day
 //! later with what it waits for, and once a week after that: to the managers where the owner merges, else to its task's
-//! lead. A member's hold on it stands there with who holds it, since when and why. A PR that an open block of its task links waits on that block's word, and is not told until the block is
-//! resolved.
+//! lead. A member's hold on it stands there with who holds it, since when and why. A PR that an open block of its task
+//! links waits on that block's word, and is not told until the block is resolved.
 
 use std::collections::BTreeMap;
 use std::fmt;
