@@ -8,3 +8,6 @@ export function numbers(seed) {
     return state / 2147483647
   }
 }
+
+/** A number that follows from an id, so what it stands for keeps its place on every device. @param {string} id */
+export const seed = (id) => [...id].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 2147483629, 7) + 1

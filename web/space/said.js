@@ -6,7 +6,7 @@ import { within } from '../map/camera.js'
 import { read, reading } from '../source.js'
 import { AdditiveBlending, BufferAttribute, BufferGeometry, DynamicDrawUsage, Points, ShaderMaterial, Vector3 } from '../three/three.js'
 import { colour } from './look/square.js'
-import { numbers } from './numbers.js'
+import { numbers, seed } from './numbers.js'
 
 /** @import { OwnerSaid } from '../answers.js' */
 /** @import { Box } from './titles.js' */
@@ -48,9 +48,6 @@ function ease(a, b, x) {
   return k * k * (3 - 2 * k)
 }
 const mix = (/** @type {number} */ a, /** @type {number} */ b, /** @type {number} */ k) => a + (b - a) * k
-
-/** A number that follows from an id, so a star keeps its place on every device. @param {string} id */
-const seed = (id) => [...id].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 2147483629, 7) + 1
 
 const spot = new Vector3()
 
@@ -181,7 +178,11 @@ void main() {
     const finger = pointerType === 'touch'
     const { x: left, y: top } = sky.getBoundingClientRect()
     const q = { x: clientX - left, y: clientY - top }
-    if (!shown || !(target instanceof HTMLCanvasElement) || taken(q, finger)) return
+    return target instanceof HTMLCanvasElement && !taken(q, finger) ? near(q, finger) : undefined
+  }
+  /** The nearest star in reach of a place of the screen. @param {{ x: number, y: number }} q @param {boolean} finger */
+  function near(q, finger) {
+    if (!shown) return
     let best = /** @type {Star | undefined} */ (undefined)
     let reach = finger ? FINGER : MOUSE
     for (const one of stars) {
@@ -229,6 +230,8 @@ void main() {
 
   return {
     object,
+    /** Whether a star is in reach. @param {{ x: number, y: number }} q @param {boolean} finger */
+    near: (q, finger) => !!near(q, finger),
     /** Puts the words of the open star beside it, where nothing else stands. @param {Box[]} over @param {{ top: number, foot: number }} edges how far what stays over the space reaches in */
     write(over, { top, foot }) {
       if (!open) return

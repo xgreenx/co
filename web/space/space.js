@@ -18,6 +18,7 @@ import { chipless, rested } from './look/chip.js'
 import { plain } from './look/plain.js'
 import { beat, mark, marked, past, spots } from './marks.js'
 import { names } from './names.js'
+import { learned } from './learned.js'
 import { said } from './said.js'
 import { signs } from './signs.js'
 import { titles } from './titles.js'
@@ -114,6 +115,7 @@ export function space(place, open, { bar, over, beside = [], put }, lost, look =
   place.append(sky, outside.layer, none)
   const chooser = look.chooser?.(bar, () => {
     decided.show(chooser?.decisions() ?? true)
+    crystals.show(chooser?.notes() ?? true)
     moved()
   })
   bar.prepend(home)
@@ -214,6 +216,9 @@ export function space(place, open, { bar, over, beside = [], put }, lost, look =
   const decided = said(sky, layer, V, (task) => bodies.get(task), (task) => called(/** @type {Body} */ (bodies.get(task)).task), meant, moved)
   decided.show(chooser?.decisions() ?? true)
   scene.add(decided.object)
+  const crystals = learned(sky, V, (q, finger) => meant(q, finger) || decided.near(q, finger), () => (location.hash = 'notes'), moved)
+  crystals.show(chooser?.notes() ?? true)
+  scene.add(crystals.object)
   /** The answer of the tasks with which the decisions were asked last. @type {Tasks | null | undefined} */
   let askedWith
   /** What was written over the last picture. @type {ReturnType<typeof setTitles>} */
@@ -305,6 +310,7 @@ export function space(place, open, { bar, over, beside = [], put }, lost, look =
     const fastest = write(members.drawn)
     carried.frame()
     if (decided.frame(clock, renderer.getPixelRatio(), sun, written)) lively = true
+    if (crystals.frame(performance.now() / 1000, clock, outer)) lively = true
     if (ready) renderer.render(scene, V.eye)
     if (lively) {
       watch(gap)
@@ -612,8 +618,10 @@ export function space(place, open, { bar, over, beside = [], put }, lost, look =
       // tasks the page has put away all it read: what may be shown has changed.
       if (tasks !== askedWith) {
         askedWith = tasks
-        if (tasks) decided.ask()
-        else decided.clear()
+        for (const one of [decided, crystals]) {
+          if (tasks) one.ask()
+          else one.clear()
+        }
       }
       ask()
     },
@@ -659,6 +667,7 @@ export function space(place, open, { bar, over, beside = [], put }, lost, look =
       heaven.close()
       small.close()
       decided.close()
+      crystals.close()
       carried.close()
       crew.close()
       floor.close()
