@@ -541,6 +541,7 @@ impl Company {
         let route = OpenTasks {
             staff: Arc::new(KeptStaff::of(Arc::clone(&store))),
             screens: Arc::new(Open(Build::at(self.home.path().join("build")))),
+            build: Build::at(self.home.path().join("build")),
             store,
         };
         Ok(route.serve(())?)

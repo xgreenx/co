@@ -4,7 +4,7 @@ mod named;
 
 use std::collections::{BTreeMap, HashMap};
 
-use co_core::{Line, MemberName, Plan, Repo, Row, TaskId};
+use co_core::{Label, Line, MemberName, Plan, Repo, Row, TaskId};
 use co_store::index::Index;
 use co_store::store::Store;
 use co_store::task::{TaskFile, Tasks as _};
@@ -124,16 +124,20 @@ impl Places {
 }
 
 impl Reader {
+    /// The parts of the label of `row`; none where the page may not show all of it.
+    pub(crate) fn label(&self, row: &Row, repos: &[Repo]) -> Option<Label> {
+        self.line(&row.label, repos)?;
+        Some(Label::from(row.label.as_str()))
+    }
+
     /// How far `row` is, `open` the open rows of its plan.
     pub(crate) fn row_state(&self, row: &Row, open: &[Row]) -> RowState {
-        if row.done() {
+        // Behind `done` the plan often writes how it went, which leaves nothing to do.
+        if row.done() || row.half_done() {
             return RowState::Done;
         }
-        if row.closed() {
+        if row.closed() || row.half_closed() {
             return RowState::Dropped;
-        }
-        if row.half_done() {
-            return RowState::Held;
         }
         let waits = row.on_hold().is_some() || !row.first_of(open).is_empty();
         match waits || self.owners(row).is_empty() {

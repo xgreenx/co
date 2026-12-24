@@ -14,7 +14,7 @@ import { svg } from './svg.js'
 import { talk } from './talk.js'
 import { answer, listed, missing, whole } from './waiting.js'
 
-/** @import { Parts, Row, Task } from './answers.js' */
+/** @import { Parts, Row, Step, Task } from './answers.js' */
 /** @import { buttons } from './press.js' */
 /** @import { forms } from './say/say.js' */
 /** @import { Wait } from './waiting.js' */
@@ -27,6 +27,19 @@ await style('card.css')
 /** Who has a piece, or what it waits for. @param {Row} row */
 const state = ({ owners, free_for, on_hold }) =>
   [...owners, ...(on_hold ? [`on hold: ${on_hold}`] : []), ...(free_for ? [`free for a ${free_for}`] : [])].join(', ') || 'nobody'
+
+/** Where a task stands, in words. @type {Record<Step, string>} */
+const STEPS = {
+  intake: 'Just came in',
+  triage: 'Being sorted',
+  discovery: 'Being looked into',
+  clarification: 'Its questions come first',
+  planning: 'Being planned',
+  execution: 'Being built',
+  knowledge: 'Being written up',
+  learning: 'Being learned from',
+  done: 'Done',
+}
 
 /** Who moves next on a pull request, in words. */
 const MOVES = { author: 'its author goes on', reviewers: 'waits for its reviewers', merge: 'ready to merge' }
@@ -426,9 +439,16 @@ export function card(place, acts, says, close) {
   let minutes
   /** Since when each row is taken. @type {Map<string | null, string | null>} */
   let since = new Map()
+  /** All that the label of each row says. @type {Map<string | null, string | null>} */
+  let texts = new Map()
+  /** The rows that are open to be read. @type {Set<string | null>} */
+  const unfolded = new Set()
+  let drawPieces = () => {}
   const takes = held(plan, ({ rows }) => {
     since = new Map(rows.map((row) => [row.id, row.taken]))
+    texts = new Map(rows.map((row) => [row.id, row.text]))
     drawTeam()
+    drawPieces()
   })
   let drawDeploys = () => {}
   const deploys = deployments(() => drawDeploys())
@@ -498,6 +518,7 @@ export function card(place, acts, says, close) {
       planet.show(task.id)
       asking.clear()
       first.clear()
+      unfolded.clear()
       shut()
     }
     title.textContent = called(task)
@@ -514,10 +535,11 @@ export function card(place, acts, says, close) {
     first.show(own)
     const left = first.left()
     deploys.show(task.id)
+    const holding = task.blockers.find((blocker) => blocker.to && !own.some((wait) => wait.key === `${task.id}-${blocker.id}`))
     drawDeploys = () => {
       const goes = deploys.now()
       now.textContent = goes ? goes.name : task.paused ? 'Paused' : working ? 'In work' : left ? 'Waits for you' : 'Nobody at work on it'
-      aim.textContent = goes ? (goes.title === goes.name ? '' : goes.title) : task.goal
+      aim.textContent = goes ? (goes.title === goes.name ? '' : goes.title) : [STEPS[task.step], ...(holding ? [`waits for ${holding.to}`] : [])].join(', ')
       aim.hidden = !aim.textContent
       status.more.textContent = goes?.place ?? ''
       work.hidden = goes ? goes.waits : !working
@@ -547,7 +569,7 @@ export function card(place, acts, says, close) {
 
     team.more.textContent = on.length ? `${on.length}` : ''
     // Another plan may have pieces of the same names.
-    if (takes.show(task.id)) since = new Map()
+    if (takes.show(task.id)) since = texts = new Map()
     minutes ??= setInterval(() => drawTeam(), COUNTS)
     drawTeam = () => {
       const all = mates(task, parts, since)
@@ -557,7 +579,18 @@ export function card(place, acts, says, close) {
     drawTeam()
 
     pieces.fill(el('p', '', el('b', '', `${task.rows.length}`), ' open'), el('p', 'quiet', `${task.filled?.done ?? 0} done`))
-    rows.fill(task.rows.length ? [el('ul', 'pieces', ...task.rows.map((row) => el('li', '', el('span', '', pieceName(row)), el('span', 'quiet', state(row)))))] : [])
+    drawPieces = () => rows.fill(task.rows.length ? [el('ul', 'pieces', ...task.rows.map((row) => el('li', '', piece(row), el('span', 'quiet', state(row)))))] : [])
+    /** The name of a piece with the sentence on it; behind a press all that the plan says. @param {Row} row */
+    const piece = (row) => {
+      const name = [el('span', '', pieceName(row)), ...(row.says ? [el('small', '', row.says)] : [])]
+      const text = texts.get(row.id)
+      if (!text || text.length <= pieceName(row).length + (row.says?.length ?? 0) + 2) return el('div', '', ...name)
+      const all = el('details', '', el('summary', '', el('div', '', ...name)), el('p', '', text))
+      all.open = unfolded.has(row.id)
+      all.addEventListener('toggle', () => (all.open ? unfolded.add(row.id) : unfolded.delete(row.id)))
+      return all
+    }
+    drawPieces()
     done.show(task.id, task.filled?.done ?? 0)
     // Those on the owner stand on their own page, in full.
     const others = task.blockers

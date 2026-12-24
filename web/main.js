@@ -138,7 +138,7 @@ const LATER = {
       show: list.show,
     }
   },
-  priorities: async (place) => (await import('./priorities.js')).priorities(place, open),
+  priorities: async (place) => (await import('./priorities.js')).priorities(place, open, says.send),
   ring: async (place) => (await import('./ring/ring.js')).ring(place, open),
   versions: async (place) => (await import('./versions.js')).versions(place),
   missed: async (place) =>

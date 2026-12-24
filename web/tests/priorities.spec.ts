@@ -1,32 +1,71 @@
-import { expect, test } from './open.js'
+import type { Page } from '@playwright/test'
+import { type Company, expect, test } from './open.js'
 
-test('each task stands on its orbit, and another one shows who would switch', async ({ company, page }, info) => {
+const orbit = (page: Page, name: string) => page.locator('#priorities section').filter({ hasText: new RegExp(`^${name} \\d`) })
+const words = (company: Company) => company.sent.flatMap((sent) => (sent.send === 'word' ? [sent.word] : []))
+
+/** A daemon that writes each word down. */
+const writes: Company['press'] = (sent) => {
+  if (sent.send === 'ask') return { ask: { sentence: 'Garden shop to Next', mark: 'c4' } }
+  if (sent.send === 'word') return { said: { id: 'W-0001', sentence: 'Garden shop to Next', undoable: sent.word.says !== 'undo' } }
+}
+
+// Breaks: move the task on the page alone; or leave it where it was put once the answers say otherwise.
+test('another orbit moves the task at once, shows who switches, and can be undone', async ({ company, page }, info) => {
+  company.press = writes
   await company.open('/#priorities')
-  const orbit = (name: string) => page.locator('#priorities section').filter({ hasText: new RegExp(`^${name} \\d`) })
-  await expect(orbit('Now').locator('.name')).toHaveText(['Garden shop', 'Bus times'])
-  await expect(orbit('Next').locator('.name')).toHaveText(['Recipe book'])
-  await expect(orbit('Later').locator('.name')).toHaveText(['Old maps'])
-  await expect(orbit('Not placed yet').locator('.name')).toHaveText(['Choir plan'])
-  await expect(orbit('Later')).toContainText('nobody on it')
+  await expect(orbit(page, 'Now').locator('.name')).toHaveText(['Garden shop', 'Bus times'])
+  await expect(orbit(page, 'Next').locator('.name')).toHaveText(['Recipe book'])
+  await expect(orbit(page, 'Later').locator('.name')).toHaveText(['Old maps'])
+  await expect(orbit(page, 'Not placed yet').locator('.name')).toHaveText(['Choir plan'])
+  await expect(orbit(page, 'Later')).toContainText('nobody on it')
 
-  const sent: string[] = []
-  page.on('request', (request) => sent.push(request.url()))
   const choice = page.getByRole('combobox', { name: 'Orbit of Garden shop' })
   await choice.focus()
   await choice.selectOption('Next')
-  await expect(orbit('Next').locator('.name')).toHaveText(['Recipe book', 'Garden shop'])
+  await expect(orbit(page, 'Next').locator('.name')).toHaveText(['Recipe book', 'Garden shop'])
   await expect(choice).toBeFocused()
   const follows = page.locator('#priorities aside')
   await expect(follows).toContainText('Garden shop to Next')
+  await expect(follows).toContainText('Moved.')
   await expect(follows.locator('li')).toHaveText(['rev-1 to Bus times'])
+  expect(words(company)).toEqual([{ says: 'orbit', task: 'T-0001', to: 'next' }])
   const wider = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)
   expect(wider).toBe(false)
   await page.screenshot({ path: info.outputPath('priorities.png'), fullPage: true })
 
-  await page.getByRole('combobox', { name: 'Orbit of Old maps' }).selectOption('Now')
-  await follows.getByRole('button', { name: 'Undo all' }).click()
-  await expect(orbit('Now').locator('.name')).toHaveText(['Garden shop', 'Bus times'])
-  expect(sent).toEqual([])
+  await follows.getByRole('button', { name: 'Undo' }).click()
+  await expect(orbit(page, 'Next').locator('.name')).toHaveText(['Recipe book'])
+  await expect(follows).toContainText('Garden shop to Now')
+  await expect(follows).toContainText('Moved.')
+  await expect(follows.getByRole('button')).toBeHidden()
+  expect(words(company)[1]).toEqual({ says: 'undo', word: 'W-0001' })
+
+  company.answers['page.tasks']!.tasks[0]!.orbit = 'later'
+  company.move('store')
+  await expect(orbit(page, 'Later').locator('.name')).toContainText(['Garden shop'])
+})
+
+// Breaks: leave a refused task on its new orbit; or send a line without an answer as a new one.
+test('a refused move goes back and says why, and one without an answer goes again as the same', async ({ company, page }) => {
+  company.press = (sent) => (sent.send === 'ask' ? { refused: 'All work stands still.' } : undefined)
+  await company.open('/#priorities')
+  const choice = page.getByRole('combobox', { name: 'Orbit of Garden shop' })
+  await choice.selectOption('Next')
+  const follows = page.locator('#priorities aside')
+  await expect(follows).toContainText('Garden shop was not moved')
+  await expect(follows).toContainText('All work stands still.')
+  await expect(orbit(page, 'Now').locator('.name')).toHaveText(['Garden shop', 'Bus times'])
+
+  company.press = (sent) => (sent.send === 'ask' ? { ask: { sentence: 'Garden shop to Next', mark: 'c4' } } : undefined)
+  await choice.selectOption('Next')
+  await expect(follows).toContainText('No answer came.')
+  company.press = writes
+  await follows.getByRole('button', { name: 'Send it again' }).click()
+  await expect(follows).toContainText('Moved.')
+  const forms = company.sent.flatMap((sent) => (sent.send === 'word' ? [sent.form] : []))
+  expect(forms).toHaveLength(2)
+  expect(new Set(forms).size).toBe(1)
 })
 
 test('a task is unplaced only as long as nobody has placed it', async ({ company, page }) => {
@@ -36,24 +75,25 @@ test('a task is unplaced only as long as nobody has placed it', async ({ company
   await expect(choices('Old maps')).toHaveText(['Now', 'Next', 'Later'])
 })
 
-test('an orbit tried stays when the tasks change, and goes with what may no longer be shown', async ({ company, page }) => {
+test('a move on its way stays when the tasks change, and goes with what may no longer be shown', async ({ company, page }) => {
   await company.open('/#priorities')
   await expect(page.locator('#read')).toContainText('Read at')
   const choice = page.getByRole('combobox', { name: 'Orbit of Old maps' })
+  let answer = () => {}
+  company.press = (sent) => (sent.send === 'ask' ? new Promise((done) => { answer = () => done(undefined) }) : undefined)
   await choice.selectOption('Now')
-  const undo = page.getByRole('button', { name: 'Undo' })
-  await undo.focus()
+  const follows = page.locator('#priorities aside')
+  await expect(follows).toContainText('On its way')
   company.answers['page.tasks']!.tasks.shift()
   company.move('store')
   const names = page.locator('#priorities .name')
   await expect(names).toHaveText(['Bus times', 'Old maps', 'Recipe book', 'Choir plan'])
   await expect(choice).toHaveValue('now')
-  await expect(undo).toBeFocused()
   delete company.answers['page.tasks']
   company.move('unnamed')
   await expect(names).toHaveCount(0)
-  await expect(page.locator('#priorities aside')).toHaveText('Undo')
-  await expect(undo).toBeHidden()
+  await expect(follows).toBeHidden()
+  answer()
   await expect(page.locator('#priorities .none')).toHaveText('The tasks have no answer now.')
 })
 

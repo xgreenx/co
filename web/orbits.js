@@ -12,7 +12,7 @@ export const ORBITS = /** @type {const} */ ([
 /**
  * The tasks as they would stand after these moves: a moved task comes last on its orbit.
  * @param {Task[]} tasks in their order
- * @param {ReadonlyMap<string, Orbit>} moves by task, the latest last
+ * @param {ReadonlyMap<string, Orbit | null>} moves by task, the latest last
  */
 export function after(tasks, moves) {
   const stay = tasks.filter((task) => !moves.has(task.id))

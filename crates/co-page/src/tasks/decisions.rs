@@ -1,15 +1,16 @@
-//! The owner's decisions that hold for a task.
+//! The owner's decisions that stand in a task.
 
 use std::cmp::Reverse;
 
-use co_core::{DecisionId, Line, Repo};
+use co_core::{DecisionId, Line};
 use co_ledger::Day;
-use co_ledger::decisions::Held;
+use co_ledger::decisions::Decision;
 use serde::{Deserialize, Serialize};
 
+use crate::decisions::Places;
 use crate::reader::Reader;
 
-/// One of the owner's decisions that holds for a task or some of its rows.
+/// One of the owner's decisions that stands in a task: recorded in it, or holding for it or some of its rows.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Decided {
     /// Its id.
@@ -21,17 +22,17 @@ pub struct Decided {
 }
 
 impl Reader {
-    /// `held`, the decisions of a task, the last said first. One with any text that names what the page never shows is
-    /// missing.
-    pub(super) fn decided(&self, held: &[Held<'_>], repos: &[Repo]) -> Vec<Decided> {
-        let shown = held
+    /// `standing`, the decisions of a task, the last said first. One with any text that names what the page never shows
+    /// is missing.
+    pub(super) fn decided(&self, standing: &[&Decision], places: &Places) -> Vec<Decided> {
+        let shown = standing
             .iter()
-            .filter(|held| !self.hides(held.decision, Some(held.reach), repos));
+            .filter_map(|decision| Some((decision, self.repos_of(decision, places)?)));
         let mut decided: Vec<Decided> = shown
-            .map(|Held { decision, .. }| Decided {
+            .map(|(decision, repos)| Decided {
                 id: decision.id,
                 day: decision.said.day(),
-                text: self.line(&decision.settles, repos),
+                text: self.line(&decision.settles, &repos),
             })
             .collect();
         decided.sort_by_key(|decided| Reverse((decided.day, decided.id)));

@@ -236,7 +236,7 @@ test('the finished pieces are read once their line is opened, and again when one
 test('a task shows its open pieces, and its id where the title may not be shown', async ({ company, page }) => {
   const [, , , maps] = company.answers['page.tasks']!.tasks
   maps.title = null
-  maps.rows.push({ id: null, label: null, owners: [], free_for: null, on_hold: 'the museum' })
+  maps.rows.push({ id: null, label: null, says: null, owners: [], free_for: null, on_hold: 'the museum' })
   await company.open('/#task/T-0004')
   const card = page.getByRole('dialog', { name: 'T-0004' })
   await card.getByRole('button', { name: 'Open Pieces' }).click({ position: { x: 20, y: 12 } })
@@ -247,6 +247,41 @@ test('a task shows its open pieces, and its id where the title may not be shown'
     'A piece not shown hereon hold: the museum',
   ])
   await expect(page.locator('#unread')).toHaveText('1 task not read whole')
+})
+
+// Breaks: show the plan's text beside the name; or draw the pieces anew closed.
+test('a piece shows its name and a sentence, and all that the plan says behind a press', async ({ company, page }, info) => {
+  const [shop] = company.answers['page.tasks']!.tasks
+  Object.assign(shop!.rows[0]!, { label: 'The cart keeps its goods', says: 'It reads the list first.' })
+  const all = 'D8 The cart keeps its goods (for a week). It reads the list first. Then the till counts them, one after the other.'
+  company.answers['page.rows']!.rows.find((row) => row.id === shop!.rows[0]!.id)!.text = all
+  await company.open('/#task/T-0001')
+  const card = page.getByRole('dialog')
+  await card.getByRole('button', { name: 'Open Pieces' }).click({ position: { x: 20, y: 12 } })
+  const piece = card.locator('.rows .pieces li').first()
+  await expect(piece.locator('summary')).toHaveText('The cart keeps its goodsIt reads the list first.')
+  await expect(piece.locator('p')).toBeHidden()
+  await piece.locator('summary').click()
+  await expect(piece.locator('p')).toHaveText(all)
+  await page.screenshot({ path: info.outputPath('piece.png') })
+  shop!.rows[1]!.on_hold = 'the museum'
+  company.move('store')
+  await expect(card.locator('.rows .pieces')).toContainText('on hold: the museum')
+  await expect(piece.locator('p')).toBeVisible()
+})
+
+// Break: open the status with the task's goal.
+test('the status opens with how far the task is and whom it waits for', async ({ company, page }, info) => {
+  const task = company.answers['page.tasks']!.tasks[3]!
+  company.answers['page.deploys']!.deploys = []
+  Object.assign(task, { goal: 'discovery only.', step: 'discovery' })
+  task.blockers = [{ id: 'B1', by: 'dev-1', what: 'The list of maps', to: 'dev-2', since: '2026-05-04T10:35:00Z' }]
+  await company.open('/#task/T-0004')
+  const card = page.getByRole('dialog')
+  await expect(card.locator('.status .aim')).toHaveText('Being looked into, waits for dev-2')
+  await page.screenshot({ path: info.outputPath('status.png') })
+  await card.getByRole('button', { name: 'Open Status' }).click({ position: { x: 20, y: 12 } })
+  await expect(card.locator('.page .goal')).toHaveText('discovery only.')
 })
 
 test('a blocker stands on the card once, whoever it waits for', async ({ company, page }) => {

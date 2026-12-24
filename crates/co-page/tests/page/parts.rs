@@ -35,6 +35,11 @@ fn held(task: &str, rows: &[&str]) -> Reach {
 
 impl Page {
     fn decide(&self, said: &str, settles: &str, reach: Reach) {
+        self.record(None, said, settles, Some(reach));
+    }
+
+    /// A decision recorded in `task`, whose reach nobody has said where `reach` is none.
+    fn record(&self, task: Option<&str>, said: &str, settles: &str, reach: Option<Reach>) {
         let folder = self.home.path().join("tasks").join(LOG.folder);
         fs::create_dir_all(&folder).expect("a folder");
         let log = folder.join(CURRENT);
@@ -43,10 +48,10 @@ impl Page {
             said: said.parse().expect("a day"),
             words: "Yes.".into(),
             settles: settles.into(),
-            task: None,
+            task: task.map(Into::into),
             source: "chat:1".parse().expect("a source"),
             supersedes: None,
-            reach: Some(reach),
+            reach,
             word: None,
         };
         let approvals = Config::load(&Build::compiled()).expect("the settings").approvals;
@@ -198,6 +203,30 @@ fn a_task_lists_the_decisions_that_hold_for_it() {
     let days: Vec<String> = shop.decisions.iter().map(|decision| decision.day.to_string()).collect();
     assert_eq!(days, ["2026-12-17", "2026-12-16"]);
     assert_eq!(other.decisions, []);
+}
+
+/// What was decided in a task stands in it also where it holds for more, or where nobody has said for whom. Break: list
+/// those alone that hold for the task and nothing else.
+#[test]
+fn a_task_lists_what_was_decided_in_it() {
+    let page = Page::open();
+    let company = || Reach::of(Level::Company, Ends::Replaced).expect("a reach");
+    page.record(Some("T-0001"), "2026-12-17", "Everybody writes tests.", Some(company()));
+    page.record(Some("T-0001"), "2026-12-16", "The sign is blue.", None);
+    page.decide("2026-12-18", "Prices are round.", company());
+    page.record(
+        Some("T-0001"),
+        "2026-12-15",
+        "The cart is red.",
+        Some(held("T-0001", &[])),
+    );
+
+    let task = page.first();
+
+    assert_eq!(
+        texts(task.decisions.iter().map(|decision| &decision.text)),
+        ["Everybody writes tests.", "The sign is blue.", "The cart is red."]
+    );
 }
 
 /// The event that ends a decision is one of its texts. Break: leave it out of what is judged.
