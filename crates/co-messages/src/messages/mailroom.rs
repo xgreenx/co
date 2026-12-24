@@ -666,7 +666,7 @@ impl Mailroom {
     }
 
     /// `item` as it is read, with the time it comes back at, where the owner put it off, and the question it asks.
-    pub(crate) fn item(&self, item: &Awaited) -> Item {
+    pub fn item(&self, item: &Awaited) -> Item {
         Item {
             until: self.put_off(item.n).last().and_then(|later| later.until),
             question: self.questions().on_item(item.n).map(|open| open.question.id),
