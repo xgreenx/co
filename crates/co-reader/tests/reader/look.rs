@@ -26,6 +26,7 @@ fn opened(member: bool) -> Head {
         files: 1,
         state: PrState::Open,
         draft: false,
+        fork: false,
         author: Login::from("someone"),
         member,
         base: "main".to_owned(),

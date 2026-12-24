@@ -543,7 +543,7 @@ export function space(place, open, { bar, over }, lost, look = plain) {
     update(parts) {
       const { tasks, waits } = parts
       asksAll = waiting(waits).length + (waits?.hidden ?? 0)
-      count.textContent = waits ? `${asksAll}` : ''
+      count.textContent = asksAll ? `${asksAll}` : ''
       const wait = asksAll === 1 ? 'waits on you' : 'wait on you'
       words.textContent = !waits ? '' : asksAll ? wait : 'nothing waits on you'
       sunTitle.classList.toggle('space-asks', asksAll > 0)

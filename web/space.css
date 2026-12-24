@@ -60,3 +60,5 @@ main:has(> .space:not([hidden])) { display: grid; grid-template-rows: minmax(0, 
 body:not(:has(.space:not([hidden]))) .space-home { display: none; }
 .space-telling .space-title:not([data-told]) { opacity: 0.5; }
 .space-title[data-told] strong { font-size: 1.25rem; font-weight: 700; }
+/* Over the space the number stands in the sun and on the button at the edge. */
+body:has(.space:not([hidden])) #count:has(b) { display: none; }

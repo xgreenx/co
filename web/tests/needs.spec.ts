@@ -47,17 +47,20 @@ test('an answer on the card brings the next one, until nothing waits', async ({ 
   await expect(page.getByText('Nothing waits for you.')).toBeVisible()
   await expect(card(page)).toBeHidden()
   await expect(edge(page)).toBeHidden()
+  await expect(page.locator('#count')).toBeEmpty()
+  await expect(page.locator('.map-sun')).toHaveText('nothing waits on you')
   await page.screenshot({ path: info.outputPath('nothing.png') })
   await expect(page.getByText('Nothing waits for you.')).toBeHidden()
 })
 
-/** Break: leave out the last stop, or keep the bar for a card that was opened on the map. */
+/** Break: leave out the last stop, keep the bar for a card that was opened on the map, or let the arrow back have the focus first. */
 test('the keys lead to the next and back, and close', async ({ company, page }) => {
   await company.open()
   await expect(edge(page)).toHaveText('5')
   await edge(page).focus()
   await page.keyboard.press('Enter')
   await expect(bar(page)).toContainText('Task 1 of 2')
+  await expect(card(page).getByRole('heading', { name: 'Garden shop' })).toBeFocused()
   await next(page).focus()
   await page.keyboard.press('Enter')
   await expect(bar(page)).toContainText('Task 2 of 2')
@@ -73,6 +76,19 @@ test('the keys lead to the next and back, and close', async ({ company, page }) 
   await page.goto('http://page.test/#task/T-0001')
   await expect(card(page).getByRole('heading', { name: 'Garden shop' })).toBeVisible()
   await expect(bar(page)).toBeHidden()
+})
+
+/** Break: let the first card take presses at once. */
+test('the second tap of two on the button presses nothing on the card', async ({ company, page }) => {
+  await page.clock.install({ time: '2026-05-04T12:00:00Z' })
+  await company.open()
+  await expect(edge(page)).toHaveText('5')
+  await page.clock.pauseAt('2026-05-04T12:01:00Z')
+  await edge(page).click()
+  await expect(card(page).locator('.needs .advise')).toBeVisible()
+  await expect(card(page).locator('.stage')).toHaveAttribute('inert')
+  await page.clock.runFor(500)
+  await expect(card(page).locator('.stage')).not.toHaveAttribute('inert')
 })
 
 /** Break: go on while a page of the card is open, or take a list that has no answer for an empty one. */
@@ -97,4 +113,34 @@ test('the card stays while he reads a page of it, and while nobody knows what wa
   await card(page).getByRole('button', { name: 'Back' }).click()
   await page.clock.runFor(1_600)
   await expect(card(page).getByRole('heading', { name: 'Bus times' })).toBeVisible()
+})
+
+/** Break: take the bar's room from the card, or let the button lie over the end of a view. */
+test('the walk shows all answers of a question at once, and its button covers nothing', async ({ company, page, isMobile }, info) => {
+  company.answers['page.waits']!.items.splice(1, 1)
+  for (const [width, height] of isMobile ? [[390, 664], [393, 659]] : [[1280, 800], [1440, 900], [1512, 860]]) {
+    await page.setViewportSize({ width, height })
+    await company.open()
+    await edge(page).click()
+    await expect(card(page).locator('.needs .says .button')).toHaveCount(4)
+    const over = () => card(page).locator('.needs > .body').evaluate((one) => one.scrollHeight - one.clientHeight)
+    await page.screenshot({ path: info.outputPath(`card-${width}-${height}.png`) })
+    expect(await over()).toBeLessThanOrEqual(1)
+    await page.keyboard.press('Escape')
+    await expect(card(page)).toBeHidden()
+    if (!isMobile) continue
+    const low = async () => (await edge(page).boundingBox())!.y
+    const end = async (name: string) => {
+      await page.evaluate(() => scrollTo(0, document.body.scrollHeight))
+      const box = (await page.locator(name).last().boundingBox())!
+      return box.y + box.height
+    }
+    const corner = (await page.locator('.map-corner').boundingBox())!
+    expect(corner.x).toBeGreaterThanOrEqual(0)
+    expect(corner.x + corner.width).toBeLessThanOrEqual((await edge(page).boundingBox())!.x)
+    await page.screenshot({ path: info.outputPath(`map-${width}-${height}.png`) })
+    await page.getByRole('link', { name: 'Versions' }).click()
+    await expect(page.locator('#versions table').first()).toBeVisible()
+    expect(await end('#versions table')).toBeLessThanOrEqual(await low())
+  }
 })

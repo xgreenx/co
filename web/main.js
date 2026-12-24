@@ -1,7 +1,7 @@
 // The page: it holds the answers, reads again what changed, and shows what the address names.
 
 import { beside } from './beside.js'
-import { called, clock, el } from './dom.js'
+import { SETTLES, called, clock, el } from './dom.js'
 import { map } from './map/map.js'
 import { opens, REST, stops, walk } from './needs.js'
 import { buttons } from './press.js'
@@ -41,7 +41,7 @@ const dialog = /** @type {HTMLDialogElement} */ (byId('card'))
 /** The button at the edge, with how many things wait. */
 const needs = byId('needs')
 let shape = map(byId('shape'), open)
-/** Reads anew what waits. An old list would say that a press did not start, so without an answer none stays. */
+/** Reads anew what waits. An old list shows no press, so without an answer none stays. */
 const look = () =>
   take('waits', 'page.waits', AbortSignal.timeout(LOOK_MS)).catch(() => {
     old = began
@@ -142,13 +142,14 @@ function draw() {
   const unread = parts.tasks?.unread ?? 0
   byId('unread').textContent = unread ? `${unread} ${unread === 1 ? 'task' : 'tasks'} not read whole` : ''
   byId('count').replaceChildren(
-    ...(waits
+    ...(all
       ? [el('b', '', `${all}`), el('span', '', all === 1 ? 'thing waits on you' : 'things wait on you')]
       : waits === null
         ? ['What waits on you has no answer now']
         : []),
     ...(waits?.hidden ? [el('small', 'quiet', `${waits.hidden} of them not shown here`)] : []),
   )
+  byId('count').hidden = !!waits && !all
   needs.hidden = !all
   needs.textContent = `${all}`
   needs.ariaLabel = `${all} ${all === 1 ? 'thing waits' : 'things wait'} for you: open`
@@ -278,8 +279,23 @@ needs.addEventListener('click', () => {
   const [first] = waits()
   if (first === undefined) return nothing()
   history.pushState({ card: true, round: true }, '', `#task/${first}`)
-  void drawCard()
+  stage.inert = true
+  void drawCard().then(() => {
+    // The window gives it to its first open button, the arrow back.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    settle(++turns)
+  })
 })
+
+/** A press meant for what stood there before is not taken by the card that came up as the mineth. @param {number} mine */
+function settle(mine) {
+  setTimeout(() => {
+    if (mine !== turns) return
+    stage.inert = false
+    // The button that had the focus went with its card.
+    if (dialog.open && !dialog.contains(document.activeElement?.closest('button, a, summary, input, textarea') ?? null)) stage.querySelector('h2')?.focus({ preventScroll: true })
+  }, SETTLES)
+}
 
 /** Says over the view that nothing waits, for a moment or until a touch. */
 function nothing() {
@@ -316,13 +332,7 @@ async function turn(stop) {
     }
   }
   folds?.cancel()
-  // A press meant for the card before is not taken by this one.
-  setTimeout(() => {
-    if (mine !== turns) return
-    stage.inert = false
-    // The button that had the focus went with its card.
-    if (dialog.open && !dialog.contains(document.activeElement?.closest('button, a, summary, input, textarea') ?? null)) stage.querySelector('h2')?.focus({ preventScroll: true })
-  }, made?.SETTLES)
+  settle(mine)
 }
 
 /** The card that stands stays. */

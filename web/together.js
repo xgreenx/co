@@ -1,6 +1,6 @@
 // Several buttons pressed at once: which ones, what each does, and how far each list came.
 
-import { el, moment, once } from './dom.js'
+import { el, moment, once, stands, takes } from './dom.js'
 import { next, parts, refusal, said, same } from './stands.js'
 
 /** @import { Item, PressedList, Ready, Refused, Sent, Stand, Waits } from './answers.js' */
@@ -25,6 +25,8 @@ export function together(place, send, look, redraw, sending, standOf) {
   const chosen = new Map()
   /** The answer to a press on a list, at what the items said of it then. @type {Map<number, { at: PressedList | undefined, answer: PressedList }>} */
   const answered = new Map()
+  /** What each list waits for. @type {import('./dom.js').Shows} */
+  const waits = new Map()
   let busy = false
   let note = ''
 
@@ -128,6 +130,7 @@ export function together(place, send, look, redraw, sending, standOf) {
   function drawn({ list, at, stand, items: all }) {
     const done = all.filter((item) => item.stand.is === 'done').length
     const stopped = stand.is === 'stopped' ? all.find(({ item }) => item === stand.item) : undefined
+    stands(waits, list, stopped ? `${stopped.item} ${next(stopped.stand)?.mark ?? ''}` : '')
     const goes = { runs: 'runs', stopped: 'stopped', ended: 'has ended' }[stand.is]
     const rows = all.map((one) => {
       const now = next(one.stand)
@@ -161,7 +164,7 @@ export function together(place, send, look, redraw, sending, standOf) {
         'Go on with it',
         () => {
           const { mark } = now
-          void go({ send: 'go_on', list, press: { item, mark } })
+          if (takes(waits, list)) void go({ send: 'go_on', list, press: { item, mark } })
         },
         true,
       )
@@ -169,8 +172,8 @@ export function together(place, send, look, redraw, sending, standOf) {
       'div',
       'buttons',
       ...[on()].filter((made) => made !== null),
-      button(`skip-${list}-${item}`, 'Leave it, run the rest', () => void go({ send: 'skip', list, item })),
-      button(`end-${list}`, 'End the list', () => void go({ send: 'end', list })),
+      button(`skip-${list}-${item}`, 'Leave it, run the rest', () => takes(waits, list) && void go({ send: 'skip', list, item })),
+      button(`end-${list}`, 'End the list', () => takes(waits, list) && void go({ send: 'end', list })),
     )
     // What the buttons send tells them apart where their words are the same.
     made.dataset.item = `${item}`
