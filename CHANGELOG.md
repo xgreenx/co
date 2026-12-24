@@ -17,6 +17,7 @@ The first version with a number of its own. "Before" means a program built from 
   - `reviews.toml`: `seats` is now `roles`
   - `memory.toml`: the table `[intake]` is gone, and its switch `only_way` stands at the top; without it `co` refuses the file, and a write into a memory folder with it
   - `approvals.toml` and `routing.toml`: the owner is `owner`, not a name
+- **Look for slips in `routing.toml`.** `co` refuses the file for a key it does not know. `co settings` names each switch that a file leaves out, `ask_waits` there and `on` and `closed` in `shell.toml`: it is off.
 - **Say in `roles.toml` what a role may do.** `records = true` for each role that writes a knowledge record, `effort` where `medium` is not enough, `user_servers = true` for a role whose sessions load your own MCP servers.
 - **Place your tasks anew.** `co task rank` is gone, and old ranks are read no more. A task stands on one of three orbits: `co task move <task> now|next|later`. In `co task list --json`, `orbit` and `placed` stand in place of `rank`.
 - **Leave these commands out of your scripts,** they are gone: `co fidelity`, `co check`, `co live`, `co lessons`, `co curate`, `co pr untag`, `co knowledge status`, `co roles lessons`, `co roles outdated`, and of `co memory`: `queue`, `store`, `write`, `check`, `flag` and `flags`. `co memory propose` takes a lesson. `live.toml` is read no more.
@@ -35,6 +36,7 @@ The first version with a number of its own. "Before" means a program built from 
 - `budget.toml`: where `co` reads how much of the weekly budget is used, so that the manager hears when it runs out early.
 - `deploys.toml`: the workflows whose runs deploy something. `co` writes how each run ended into its task's log.
 - `page.deploys`: a task's deployments that go on, each with its steps, how long each took and when it is expected to end, and the last one that ended.
+- `page.steps`: the steps a task went through, each with when it began and ended, and when a blocker logged for the owner was open in it, and the steps its route still has.
 - `[[main]]` in `runs.toml`: the main branches whose checks `co` watches. Who broke one hears it at once.
 - No file: the author of a request hears at once when it no longer merges into its base, with the files and what brought it, and `co next` lists it until it is mended. The daemon tries the merges in copies of your repositories, under its own state folder.
 - `lanes.toml`: which builds and tests `co run` may start, one after the other for the whole Mac.

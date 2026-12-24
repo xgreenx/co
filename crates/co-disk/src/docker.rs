@@ -8,6 +8,9 @@ use serde::{Deserialize, Serialize};
 /// How long the giving back may take.
 const DEADLINE: Duration = Duration::from_secs(600);
 
+/// The image `fstrim` runs from.
+pub(crate) const TRIMMER: &str = "rust@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578";
+
 /// `fstrim` over Docker's folder: it tells the disk below which blocks are free, and changes no file. Only an image that
 /// is here already runs, without a network, over a folder it cannot write to, with the one right the call needs.
 const TRIM: [&str; 18] = [
@@ -26,7 +29,7 @@ const TRIM: [&str; 18] = [
     "type=bind,source=/var/lib/docker,target=/disk,readonly",
     "--entrypoint",
     "/usr/sbin/fstrim",
-    "rust@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578",
+    TRIMMER,
     "--verbose",
     "/disk",
 ];

@@ -20,6 +20,9 @@ pub struct DiskRules {
     /// The folders of what was fetched.
     #[serde(default)]
     pub caches: Vec<Cache>,
+    /// The repositories of Docker's images that may go, as Docker prints them: their registry holds each image too.
+    #[serde(default)]
+    pub images: Vec<String>,
     /// What stays, with everything in it and every folder above it.
     #[serde(default)]
     pub keep: Vec<PathBuf>,

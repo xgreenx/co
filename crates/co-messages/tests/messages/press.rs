@@ -11,7 +11,7 @@ use co_core::{Acts, Clock, Doer, Refusal, TaskId};
 use co_github::{Act, ActError, Acting, Before, MergeMethod, Seen};
 use co_messages::awaited::Item;
 use co_messages::button::fixed::Look;
-use co_messages::button::{Press, Ready, Shown, Stand};
+use co_messages::button::{LastFailure, Press, Ready, Shown, Stand};
 use co_messages::members::{Reach, Staff};
 use co_messages::messages::ended::EndedBy;
 use co_messages::messages::mailroom::{History, Mailroom};
@@ -424,7 +424,7 @@ fn a_held_merge_says_who_holds_it_and_takes_no_press() {
     page.is_held();
     let line = format!("On hold: lead-1 holds {PR} since 2026-05-04T12:00:00+00:00: The index is missing.");
     assert!(
-        matches!(page.stand(), Stand::Held { by, why } if HeldPr::closes(&by) == [line.as_str()] && why.is_empty()),
+        matches!(page.stand(), Stand::Held { by, why, failed: None } if HeldPr::closes(&by) == [line.as_str()] && why.is_empty()),
         "{:?}",
         page.stand()
     );
@@ -434,6 +434,21 @@ fn a_held_merge_says_who_holds_it_and_takes_no_press() {
     page.pressing.room.add(vec![lifted(PR)]).expect("the lift");
     page.pressing.press(&press, BROWSER).expect("a press").finish();
     assert_eq!(page.started(), [(merge(false), true)]);
+}
+
+/// Break: tell of a hold alone, and the owner never learns that his last press failed, when, nor where to look.
+#[test]
+fn a_held_merge_keeps_how_its_last_press_failed() {
+    let page = Page::with(merge(false), vec![not_done("A rule holds it back.")]);
+    page.press();
+    let Stand::Failed { at, why, link, .. } = page.stand() else {
+        panic!("it failed: {:?}", page.stand());
+    };
+    page.is_held();
+    let Stand::Held { why: more, failed, .. } = page.stand() else {
+        panic!("it is held: {:?}", page.stand());
+    };
+    assert_eq!((more, failed), (Vec::new(), Some(LastFailure { at, why, link })));
 }
 
 /// Names that read only while another thread can read the log.
