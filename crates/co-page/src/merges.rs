@@ -42,8 +42,10 @@ pub struct Merges {
     pub holds: Vec<HeldRequest>,
     /// How many more there are, whose requests the page never shows.
     pub hidden: usize,
-    /// What the daemon merged by itself in the last days, the newest first.
+    /// What the daemon merged by itself in the last `merged_days`, the newest first.
     pub merged: Vec<MergedRequest>,
+    /// How many days back that goes.
+    pub merged_days: i64,
     /// How many more there are, whose requests the page never shows.
     pub merged_hidden: usize,
 }
@@ -95,7 +97,7 @@ pub struct MergedRequest {
     pub end: Ended,
     /// The commit it made on its base; none until its merge is read.
     pub commit: Option<Sha>,
-    /// Whose approves counted, each as its role and name.
+    /// Whose approves counted, by name.
     pub approved: Vec<Line>,
 }
 
@@ -169,6 +171,7 @@ impl Serves for RequestMerges {
             holds,
             merged_hidden: tried - merged.len(),
             merged,
+            merged_days: SelfMergesRoute::DAYS,
         })
     }
 }

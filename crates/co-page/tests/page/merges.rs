@@ -132,7 +132,7 @@ fn alone(url: &str, moment: &str, seen: Seen) -> [Record; 2] {
             how: MergeMethod::Squash,
             approves: false,
         },
-        approved: vec!["developer ann".to_owned()],
+        approved: vec!["ann".to_owned()],
         before: Before {
             at,
             by: None,
@@ -191,10 +191,7 @@ fn what_merged_by_itself_lately_says_how_it_ended() {
         "{end:?}"
     );
     assert_eq!(made.as_ref().map(ToString::to_string), Some(commit));
-    assert_eq!(
-        approved.iter().map(ToString::to_string).collect::<Vec<_>>(),
-        ["developer ann"]
-    );
+    assert_eq!(approved.iter().map(ToString::to_string).collect::<Vec<_>>(), ["ann"]);
     assert!(
         matches!(&first.end, Ended::NotMerged(Some(why)) if why.to_string() == "GitHub refused it"),
         "{first:?}"

@@ -49,8 +49,8 @@ export const merges: Merges = {
       },
       "commit": null,
       "approved": [
-        "developer rev-1",
-        "team-lead lead-1"
+        "rev-1",
+        "lead-1"
       ]
     },
     {
@@ -65,10 +65,11 @@ export const merges: Merges = {
       },
       "commit": "5555555555555555555555555555555555555555",
       "approved": [
-        "developer rev-1",
-        "team-lead lead-1"
+        "rev-1",
+        "lead-1"
       ]
     }
   ],
+  "merged_days": 7,
   "merged_hidden": 0
 }

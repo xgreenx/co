@@ -40,7 +40,7 @@ fn started(number: u64, at: &str) -> Outcome<Record> {
             how: MergeMethod::Squash,
             approves: false,
         },
-        approved: vec!["developer rev-1".into(), "team-lead lead-1".into()],
+        approved: vec!["rev-1".into(), "lead-1".into()],
         before: Before {
             at,
             by: None,

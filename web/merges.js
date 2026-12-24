@@ -55,7 +55,7 @@ function ended({ pr, at, end, commit }) {
     return [`Merged ${when}${by}`, ...(commit ? [' as ', commitLink(pr, commit)] : []), '.']
   }
   const [said, why] = 'not_merged' in end ? ['Didn’t merge', end.not_merged] : ['Nobody can tell whether it merged', end.untold]
-  return [`${said}, ${when}: `, ...linked(why ?? 'the reason is kept off this page.')]
+  return [`${said}, ${when}: `, ...linked(`${why?.replace(/\.$/, '') ?? 'the reason is kept off this page'}.`)]
 }
 
 /** @param {MergedRequest} merged */
@@ -113,7 +113,7 @@ export function merges(place, press, expect) {
   function drawn() {
     if (now === undefined) return [el('p', 'none quiet', 'Reading the merges…')]
     if (now === null) return [el('p', 'none quiet', 'The merges have no answer now.')]
-    const { holds, hidden, merged, merged_hidden: unseen } = now
+    const { holds, hidden, merged, merged_days, merged_hidden: unseen } = now
     const all = holds.length + hidden
     return [
       ...head(now),
@@ -122,7 +122,7 @@ export function merges(place, press, expect) {
       el('h2', '', all ? `On hold: ${all}` : 'Nothing is on hold'),
       ...(holds.length ? [el('ul', '', ...holds.map(line))] : []),
       ...(hidden ? [el('p', 'quiet', `${hidden} of them kept off this page; ask in the chat.`)] : []),
-      ...(merged.length || unseen ? [el('h2', '', 'What co did by itself lately')] : []),
+      ...(merged.length || unseen ? [el('h2', '', `Merges by itself, last ${merged_days} days`)] : []),
       ...(merged.length ? [el('ul', '', ...merged.map(outcome))] : []),
       ...(unseen ? [el('p', 'quiet', `${unseen} more kept off this page; ask in the chat.`)] : []),
     ]

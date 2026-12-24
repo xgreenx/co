@@ -715,7 +715,7 @@ pub struct SelfMergeStarted {
     pub at: At,
     /// The merge.
     pub act: Act,
-    /// Whose approves counted, each as its role and name.
+    /// Whose approves counted, by name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub approved: Vec<String>,
     /// What stood on GitHub then.
