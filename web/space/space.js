@@ -13,6 +13,7 @@ import { crowd } from './crowd.js'
 import { ground } from './ground.js'
 import { hands } from './hands.js'
 import { FULL, GONE } from './look.js'
+import { chipless } from './look/chip.js'
 import { plain } from './look/plain.js'
 import { names } from './names.js'
 import { titles } from './titles.js'
@@ -46,7 +47,9 @@ const COMPANY = 12
 const STEP_OUT = 34
 /** What a planet from far takes up at least, px of radius. */
 const LIGHT = 5
+/** Dots a point, each way: at most, and where a processor draws. */
 const SHARPEST = 1.5
+const COARSE = 0.5
 /** Pictures a second while nothing is touched, just after a touch, and once he has been away for a while. */
 const PICTURES = { rest: 20, touched: 30, away: 5 }
 const TOUCHED_MS = 10_000
@@ -124,7 +127,7 @@ export function space(place, open, lost, look = plain) {
   let behind = 0
   let ready = false
   let begun = false
-  let sharp = SHARPEST
+  let sharp = chipless(renderer) ? COARSE : SHARPEST
   let blunt = false
   /** @type {number[]} */
   let took = []
