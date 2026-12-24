@@ -10,6 +10,8 @@ use std::io::{self, Read as _, Seek as _, SeekFrom};
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 
+use co_core::IfThere as _;
+
 use super::files::OnDisk;
 use super::{Store, StoreError};
 use crate::task::Task;
@@ -144,8 +146,8 @@ impl Store {
         if !self.git {
             return Ok(Some(self.root.join(JOURNAL)));
         }
-        match fs::symlink_metadata(self.root.join(".git")) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        match fs::symlink_metadata(self.root.join(".git")).if_there() {
+            Ok(None) => Ok(None),
             _ => Ok(Some(self.git_folder()?.join(JOURNAL))),
         }
     }

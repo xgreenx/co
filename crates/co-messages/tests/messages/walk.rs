@@ -37,6 +37,7 @@ impl Staff for Me {
                 aliases: Default::default(),
                 former: Default::default(),
                 staff: BTreeSet::from([ME.to_owned()]),
+                ..Directory::default()
             }),
         })
     }

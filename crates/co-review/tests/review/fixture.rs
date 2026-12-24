@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 use co_core::company::OWNER_WORD;
@@ -92,7 +93,7 @@ impl Holds for &Told {
     }
 
     fn may_be(&self) -> bool {
-        self.0.borrow().as_ref().is_some_and(|told| !told.is_empty())
+        self.0.borrow().as_ref().is_none_or(|told| !told.is_empty())
     }
 }
 
@@ -272,6 +273,21 @@ impl Desk {
         let security = self.config.routing.importance.entry("security".to_owned()).or_default();
         security.push(roles.iter().map(|role| (*role).to_owned()).collect());
         self
+    }
+
+    /// The company calls `role` as `called` says, in a settings folder `at` that has every other file of the build.
+    pub(crate) fn calling(mut self, at: &Path, role: &str, called: &str) -> Outcome<Desk> {
+        for file in fs::read_dir(self.build.path())? {
+            let file = file?;
+            symlink(file.path(), at.join(file.file_name()))?;
+        }
+        let row = format!("[role.{role}]\n");
+        let roles = self.build.text("roles.toml")?;
+        let roles = roles.replacen(&row, &format!("{row}called = {called:?}\n"), 1);
+        fs::remove_file(at.join("roles.toml"))?;
+        fs::write(at.join("roles.toml"), roles)?;
+        self.build = Build::at(at);
+        Ok(self)
     }
 
     /// The merge gate with `table` added to its approvals.toml.

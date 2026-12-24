@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use co_core::company::{OWNER, REPOSITORY};
 use co_core::{
-    Approvals, ClosedTasks, Command, CommandRunner, DecisionId, Env, ORIGIN_MAIN, OneLine as _, PullRequestRef,
-    RunError,
+    Approvals, Beginning as _, ClosedTasks, Command, CommandRunner, DecisionId, Env, ORIGIN_MAIN, OneLine as _,
+    PullRequestRef, RunError,
 };
 use co_github::{GitHub, GitHubError, Head, SearchHit, SearchKind};
 use co_ledger::LogError;
@@ -272,11 +272,7 @@ impl<I: Iterator<Item = S>, S: AsRef<str>> Lines<I> {
         let mut text = String::new();
         let mut lines = self.0;
         while let Some(line) = lines.next() {
-            let line = line.as_ref();
-            let mut kept: String = line.chars().take(LINE).collect();
-            if kept.len() < line.len() {
-                kept.push_str(" …");
-            }
+            let kept = line.as_ref().beginning(LINE);
             if text.len() + kept.len() > most {
                 text.push_str(&format!("… {} more {what}: ask more narrowly", lines.count() + 1));
                 return text;
