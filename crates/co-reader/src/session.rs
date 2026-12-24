@@ -82,7 +82,7 @@ impl ApiKey {
     pub(crate) fn session(&self, caller: &Env, home: &Path) -> Env {
         let mut env = bare(caller);
         env.0.remove(&OsString::from("USER"));
-        for name in ["HOME", "CLAUDE_CONFIG_DIR", "TMPDIR"] {
+        for name in ["HOME", "CLAUDE_CONFIG_DIR", "TMPDIR", "CLAUDE_CODE_TMPDIR"] {
             env.0.insert(name.into(), home.into());
         }
         env.0.insert("ANTHROPIC_API_KEY".into(), self.0.clone().into());
