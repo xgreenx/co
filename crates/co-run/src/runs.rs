@@ -26,7 +26,7 @@ use crate::entry::{Entry, Out, State, VERSION, What};
 /// number given.
 const ORDER: &str = "order";
 /// How long a run told to end has before it is killed.
-const GRACE: Duration = Duration::from_secs(10);
+pub const GRACE: Duration = Duration::from_secs(10);
 /// How long the files of a run that is over stay.
 const KEPT: SignedDuration = SignedDuration::from_hours(7 * 24);
 /// The queue's folder, among the members' clones.
@@ -386,9 +386,9 @@ impl Runs {
         Ok(())
     }
 
-    /// Takes run `id` out: its process and all it started end, by force once they had [`GRACE`]. False when something
-    /// it started goes on, outside its group.
-    pub fn take_out(&self, id: u64, out: &Out) -> Result<bool, RunsError> {
+    /// Takes run `id` out: its process and all it started end, by force once they had `grace`, in a command [`GRACE`].
+    /// False when something it started goes on, outside its group.
+    pub fn take_out(&self, id: u64, out: &Out, grace: Duration) -> Result<bool, RunsError> {
         let order = self.order()?;
         let seen = self.one(id)?;
         if !seen.state.open() {
@@ -420,7 +420,7 @@ impl Runs {
             let runs = self.clone();
             let (told, gone) = mpsc::channel();
             thread::spawn(move || told.send(runs.gone(id)));
-            if gone.recv_timeout(GRACE).is_ok() {
+            if gone.recv_timeout(grace).is_ok() {
                 return Ok(true);
             }
         }

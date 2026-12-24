@@ -19,13 +19,17 @@ const COUNTED_WITHIN: Duration = Duration::from_secs(10);
 
 /// A room without a message, whose log lies in `folder`.
 pub(crate) fn room(folder: &Path) -> Arc<Room> {
+    Arc::new(Room::of(mailroom(folder)))
+}
+
+/// A mailroom without a message, whose log lies in `folder`.
+pub(crate) fn mailroom(folder: &Path) -> Mailroom {
     let history = History {
         tasks: "9a8b7c".into(),
         log: Vec::new(),
     };
     let at = "2026-12-18T09:00:00+00:00".parse().expect("a moment");
-    let mailroom = Mailroom::start(folder, &history, at).expect("a start");
-    Arc::new(Room::of(mailroom))
+    Mailroom::start(folder, &history, at).expect("a start")
 }
 
 /// A company's folders and the room its changes count in.

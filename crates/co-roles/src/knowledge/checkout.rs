@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Done, Env, Home, IfThere as _, Repo, RunError, System};
+use co_core::{Command, CommandRunner, Done, Env, Home, IfThere as _, OneLine as _, Repo, RunError, System};
 use co_github::{Ancestry, Holds};
 use indexmap::IndexMap;
 use thiserror::Error;
@@ -331,11 +331,11 @@ impl Checkout {
             Ok(None) => return Verdict::Stale(format!("{} is gone", quote.path)),
             Err(e) => return Verdict::Unverified(e.to_string()),
         };
-        let words = squeezed(&quote.quote);
+        let words = quote.quote.one_line();
         let nearest = text
             .lines()
             .enumerate()
-            .filter(|(_, line)| squeezed(line).contains(&words))
+            .filter(|(_, line)| line.one_line().contains(&words))
             .map(|(at, _)| at + 1)
             .min_by_key(|number| number.abs_diff(quote.line));
         match nearest {
@@ -377,9 +377,4 @@ pub(crate) struct Entry {
     pub(crate) link: bool,
     /// Whether it is a plain file.
     pub(crate) file: bool,
-}
-
-/// `text` with each whitespace run read as one space, and none at either end.
-fn squeezed(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }

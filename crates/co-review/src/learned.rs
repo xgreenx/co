@@ -3,6 +3,7 @@
 
 use co_core::{Learned, NoteId, Refusal};
 use co_ledger::notes::{LOG, Notes};
+use co_store::raised::TaskQuestions;
 use co_store::roster::{Directory, Roster};
 use co_store::task::{Task, Tasks};
 
@@ -46,9 +47,15 @@ impl Company<'_> {
         Ok(())
     }
 
-    /// The sessions of `task`'s members who have not said what they learned; `roster` names who owes no answer.
-    pub(crate) fn unanswered(&self, task: &Task, roster: &Roster) -> Result<Vec<String>, CompanyError> {
-        let exempt = roster.owe_none(task, self.build)?;
+    /// The sessions of `task`'s members who have not said what they learned; `roster` names who owes no answer, by
+    /// what `questions` were asked in the task.
+    pub(crate) fn unanswered(
+        &self,
+        task: &Task,
+        roster: &Roster,
+        questions: &TaskQuestions,
+    ) -> Result<Vec<String>, CompanyError> {
+        let exempt = roster.owe_none(task, questions, self.build)?;
         let members = task.members.keys().filter(|member| {
             let member = member.as_str();
             !exempt.contains(member) && !task.learned.contains_key(member)

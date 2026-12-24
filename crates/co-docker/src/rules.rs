@@ -4,8 +4,12 @@ use std::fmt;
 use std::num::NonZeroU32;
 use std::path::{Component, Path, PathBuf};
 
+use co_core::{Build, ConfigError};
 use jiff::SignedDuration;
 use serde::Deserialize;
+
+/// The file's name in the build folder.
+const FILE: &str = "docker.toml";
 
 /// What the machine takes and how long one may hold it. A path starts at the account's home.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -24,6 +28,13 @@ pub struct DockerRules {
     pub remind: SignedDuration,
     /// How long the machine stays on without a hold.
     pub grace: SignedDuration,
+}
+
+impl DockerRules {
+    /// The rules in `build`; none without the file, and then co neither starts nor stops a machine.
+    pub fn of(build: &Build) -> Result<Option<DockerRules>, ConfigError> {
+        build.read_if_there(FILE)
+    }
 }
 
 /// A folder the machine sees.

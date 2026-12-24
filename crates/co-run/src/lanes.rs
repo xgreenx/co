@@ -89,14 +89,7 @@ pub enum Lane {
     Main,
 }
 
-impl fmt::Display for Lane {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Lane::Short => "short",
-            Lane::Main => "main",
-        })
-    }
-}
+co_core::named!(Lane);
 
 /// The options of `cargo` and of a test program whose value is the next word.
 const VALUED: &[&str] = &[

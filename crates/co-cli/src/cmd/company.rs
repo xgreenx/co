@@ -17,8 +17,8 @@ use co_core::company::{OWNER, OWNER_WORD};
 use co_core::daemon::ask;
 use co_core::details::Draft;
 use co_core::{
-    Acts, ActsError, At, Body, CompanySession, Config, Decision, DecisionId, MANAGER, PullRequestRef, QuestionId,
-    Refusal, Routing, Row, Sha, Subject, TEAM_LEAD, TaskId, Verdict,
+    Acts, ActsError, At, Body, CompanySession, Config, Decision, DecisionId, MANAGER, PullRequestRef, Refusal, Routing,
+    Row, Sha, ShortSha as _, Subject, TEAM_LEAD, TaskId, Verdict,
 };
 use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known};
 use co_ledger::decisions::Ledger;
@@ -42,9 +42,9 @@ use co_review::link::{Link, LinkedFrom, Linking};
 use co_review::live::Live;
 use co_review::merge::{Attempt, MergeRequest, Merged, Merging};
 use co_review::plan::{Freed, HandFile, Planned, Rewrite};
-use co_review::questions::Questions;
 use co_review::verdict::{Judgment, Word};
 use co_staff::card::RECENT_ASK;
+use co_store::raised::{TaskQuestions, TellsQuestions};
 use co_store::roster::{Directory, Member, Roster};
 use co_store::store::Store;
 use co_store::task::{Carries, CarryError, Entry, Step, Task, Tasks};
@@ -1133,7 +1133,7 @@ impl fmt::Display for Tagged<'_> {
     }
 }
 
-/// The holds and the open questions as the daemon tells them.
+/// The holds as the daemon tells them.
 struct Told<'c, 'a>(&'c crate::Company<'a>);
 
 impl Holds for Told<'_, '_> {
@@ -1143,10 +1143,10 @@ impl Holds for Told<'_, '_> {
     }
 }
 
-impl Questions for Told<'_, '_> {
-    fn open(&self, task: &TaskId) -> Result<Vec<QuestionId>, Refusal> {
-        let asked = ask::<question::OpenRoute>(self.0.daemon()?, task, ANSWER);
-        asked.map_err(|e| Refusal::new(format!("cannot tell whether {task} has an open question: {e}")))
+impl TellsQuestions for crate::Company<'_> {
+    fn of(&self, tasks: &[TaskId]) -> Result<TaskQuestions, Refusal> {
+        let asked = ask::<question::RaisedRoute>(self.daemon()?, &tasks.to_vec(), ANSWER);
+        asked.map_err(|e| Refusal::new(format!("cannot tell the open questions: {e}")))
     }
 }
 
@@ -1162,7 +1162,7 @@ impl crate::Company<'_> {
             session: self.session()?.clone(),
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Told(self)),
-            questions: Box::new(Told(self)),
+            questions: Box::new(self),
         })
     }
 
@@ -1779,7 +1779,7 @@ impl Written<'_> {
         }
         let mut turns = task.turns(carry);
         let sha = turns.turn(url)?.and_then(|turn| turn.sha).unwrap_or_default();
-        let short: String = sha.chars().take(7).collect();
+        let short = sha.short_sha();
         let writer = task.member_id(&last.event.session);
         let mut told = Vec::new();
         let leads = turns.leads(url)?.into_iter();
@@ -1840,7 +1840,7 @@ impl Written<'_> {
         if settled {
             out.print(format_args!("{}: no one to wake\n", turn.who))?;
         }
-        let short: String = turn.sha.as_deref().unwrap_or_default().chars().take(7).collect();
+        let short = turn.sha.as_deref().unwrap_or_default().short_sha();
         for member in wake.into_iter().filter(|member| !told.iter().any(|t| t == member)) {
             let label = self.label(member);
             out.print(format_args!(

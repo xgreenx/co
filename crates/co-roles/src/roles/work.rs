@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Env, IfThere as _, Realpath, System, pattern};
+use co_core::{Command, CommandRunner, Env, IfThere as _, OneLine as _, Realpath, System, pattern};
 use percent_encoding::percent_decode_str;
 use regex::Regex;
 use thiserror::Error;
@@ -137,7 +137,7 @@ impl InRepo for Path {
                 .find(|a| !a.starts_with('-'))
                 .map(|a| (*a).to_owned())
                 .unwrap_or_default(),
-            stderr: stderr.split_whitespace().collect::<Vec<_>>().join(" "),
+            stderr: stderr.one_line(),
         };
         let done = System::default().run(&command).map_err(|e| failed(e.to_string()))?;
         if !done.succeeded() {

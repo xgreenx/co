@@ -32,7 +32,7 @@ use co_messages::msg::reads::Reading;
 use co_messages::msg::wait::{Heard, Hearing};
 use co_messages::queue::{
     Gate, GateRoute, Gating, HeldPr, HoldPr, HoldRoute, HoldsRoute, Item, Listed, OpenRoute, Owing, Resolve,
-    ResolveRoute, Resolved, ReviewAsk, UnholdRoute,
+    ResolveRoute, Resolved, ReviewAsk, SelfMerge, SelfMergeRoute, SelfMergeSwitch, SelfMergeSwitchRoute, UnholdRoute,
 };
 use co_messages::send::{Secrets, Sending, Settlements};
 use co_store::roster::Directory;
@@ -968,6 +968,10 @@ impl Desk {
         Desk::ask::<GateRoute, _>(self.sending.clone(), who, &gate)
     }
 
+    fn self_merge(&self, who: &'static str, switch: SelfMergeSwitch) -> Result<SelfMerge, String> {
+        Desk::ask::<SelfMergeSwitchRoute, _>(self.sending.clone(), who, &switch)
+    }
+
     fn hold(&self, who: &'static str, reason: &str) -> Result<(), String> {
         let hold = HoldPr {
             pr: PR.parse().expect("a pull request"),
@@ -1583,6 +1587,39 @@ fn no_member_resolves_another_member_s_ask() {
         );
     }
     assert_eq!(desk.open(ME), [lead_s(ask, desk.at())]);
+}
+
+/// Break: ask for a manager at the stop, and the member who sees a wrong merge can't end them; ask for none at the
+/// start, and anybody lets them go.
+#[test]
+fn a_manager_alone_lets_lines_merge_by_themselves_and_any_member_ends_it() {
+    let desk = Desk::new();
+    let stands = || Desk::ask::<SelfMergeRoute, _>(desk.sending.clone(), ME, &());
+    let refused = Err("a manager alone lets merge lines merge by themselves".to_owned());
+    assert_eq!(desk.self_merge(ME, SelfMergeSwitch::On), refused);
+    assert_eq!(stands(), Ok(SelfMerge::Off));
+
+    let on = desk.self_merge(BOSS, SelfMergeSwitch::On);
+    assert!(
+        matches!(&on, Ok(SelfMerge::On { at, .. }) if *at == desk.at()),
+        "{on:?}"
+    );
+    let records = || desk.room.read(Mailroom::seq);
+    let logged = records();
+    desk.wind(SignedDuration::from_mins(5));
+    assert_eq!(
+        desk.self_merge(BOSS, SelfMergeSwitch::On),
+        on,
+        "it stands since the first"
+    );
+    assert_eq!(records(), logged);
+    assert_eq!(stands(), on);
+
+    assert_eq!(desk.self_merge(ME, SelfMergeSwitch::Off), Ok(SelfMerge::Off));
+    assert_eq!(stands(), Ok(SelfMerge::Off));
+    let logged = records();
+    assert_eq!(desk.self_merge(ME, SelfMergeSwitch::Off), Ok(SelfMerge::Off));
+    assert_eq!(records(), logged);
 }
 
 /// Break: take the manager from the ask, or switch to the same state, and a developer turns the gate off or a manager's

@@ -1,4 +1,5 @@
-//! The repository of the folder a gh call runs in: what git's remotes there name for a read, what gh answers for a write.
+//! The repository of the folder a gh call runs in: what git's remotes there name for a read, what gh answers for a
+//! write.
 
 use co_core::Repo;
 
