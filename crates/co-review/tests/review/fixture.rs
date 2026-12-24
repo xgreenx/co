@@ -64,7 +64,7 @@ enum Place {
     /// co-fixtures' plain folder.
     Folder(Box<TaskFolder>),
     /// A main checkout whose `.tasks` is the `tasks` branch.
-    Branch { store: Store, clones: Clones },
+    Branch { store: Box<Store>, clones: Clones },
 }
 
 /// The holds a test sets, each told for its own pull request; none, and nobody tells them.
@@ -179,7 +179,13 @@ impl Desk {
     pub(crate) fn committed() -> Outcome<Desk> {
         let clones = Clones::open();
         let store = clones.store(&clones.clone("main"), Writers::Any);
-        let mut desk = Desk::at(Place::Branch { store, clones }, String::new())?;
+        let mut desk = Desk::at(
+            Place::Branch {
+                store: Box::new(store),
+                clones,
+            },
+            String::new(),
+        )?;
         desk.task = desk.open_task("Gate dry run")?;
         Ok(desk)
     }

@@ -274,7 +274,7 @@ impl Company<'_> {
         let Some(task) = listing.task_of(&pr.into()) else {
             return Ok(Approved::default());
         };
-        let links = listing.tasks.iter().filter(|task| task.prs.contains_key(pr));
+        let links = listing.iter().filter(|task| task.prs.contains_key(pr));
         let own = OwnChecks {
             config: self.config,
             github,
@@ -297,7 +297,7 @@ impl Company<'_> {
         Ok(Approved {
             by: by.into_iter().map(str::to_owned).collect(),
             missing: missing.map(|groups| own.asked_first(pr, task, groups)).transpose()?,
-            said: turns.said(pr, Some(head), &listing.tasks)?,
+            said: turns.said(pr, Some(head), listing.iter())?,
         })
     }
 
