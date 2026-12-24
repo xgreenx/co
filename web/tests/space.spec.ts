@@ -917,7 +917,7 @@ test('a finger takes a member once it rested there, and turns the view when it m
   await enter(page)
   const carry = page.locator('.space-carry')
   /** A finger comes down on a member's sign and goes over to a planet; `rests` and `goes on` are the two halves of it. */
-  const finger = (way: 'at once' | 'rests' | 'lifts' | 'goes on') =>
+  const finger = (way: 'at once' | 'rests' | 'rests by a planet' | 'lifts' | 'goes on') =>
     page.evaluate((way) => {
       const sky = document.querySelector<HTMLElement>('.space-sky')!
       // No browser captures a finger that a script made.
@@ -932,6 +932,18 @@ test('a finger takes a member once it rested there, and turns the view when it m
       const away = (at: typeof to) => Math.hypot(at.clientX - to.clientX, at.clientY - to.clientY)
       // The longest way turns the view the most.
       const [from] = [...document.querySelectorAll('.space-sign:not(.space-unseen)')].map(middle).sort((a, b) => away(b) - away(a))
+      if (way === 'rests by a planet') {
+        const signs = [...document.querySelectorAll('.space-sign:not(.space-unseen)')].map(middle)
+        const near = [...document.querySelectorAll('.space-title[data-task]:not(.space-unseen)')].flatMap((title) => {
+          const { left, right, top, bottom } = title.getBoundingClientRect()
+          return signs.map(({ clientX: x, clientY: y }) => {
+            const at = { clientX: Math.min(Math.max(x, left + 1), right - 1), clientY: Math.min(Math.max(y, top + 1), bottom - 1) }
+            return { at, far: Math.hypot(at.clientX - x, at.clientY - y) }
+          })
+        })
+        send('pointerdown', near.sort((a, b) => a.far - b.far)[0].at)
+        return
+      }
       if (way === 'lifts') return send('pointercancel', from)
       if (way !== 'goes on') send('pointerdown', from)
       if (way === 'rests') return
@@ -948,13 +960,15 @@ test('a finger takes a member once it rested there, and turns the view when it m
   expect(company.sent).toEqual([])
 
   // They move, so where one was a moment ago nobody may be.
-  await expect(async () => {
-    await finger('lifts')
-    await finger('rests')
-    await expect(carry).toBeVisible({ timeout: 1000 })
-  }).toPass()
-  // It rests before a planet; lifted there it would mean none.
+  const rests = (way: 'rests' | 'rests by a planet') =>
+    expect(async () => {
+      await finger('lifts')
+      await finger(way)
+      await expect(carry).toBeVisible({ timeout: 1000 })
+    }).toPass()
+  await rests('rests by a planet')
   await expect(carry).toContainText('let go on a task')
+  await rests('rests')
   await finger('goes on')
   await expect(page.locator('dialog.say')).toContainText('Written down as W-0001.')
   const words = company.sent.flatMap((sent) => (sent.send === 'word' ? [sent.word] : []))
