@@ -5,11 +5,11 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use co_cli::cmd::slack::application::Answers;
 use co_cli::cmd::slack::key::SlackKeys;
-use co_core::{Build, CommandRunner, Config, Done, Env, Refusal, RunError, SlackLevel, SlackSettings};
+use co_core::{Build, CommandRunner, Config, Done, Env, Refusal, RunError, SlackLevel, SlackSettings, Whole as _};
 use co_reader::{ApiKey, Ask, Shelf};
 use co_slack::{ChatQuestion, Mind as _};
 
@@ -23,7 +23,7 @@ struct Claude(Mutex<Vec<Vec<String>>>);
 
 impl CommandRunner for Claude {
     fn run(&self, command: &co_core::Command<'_>) -> Result<Done, RunError> {
-        let mut started = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut started = self.0.lock().whole();
         started.push(command.argv().to_vec());
         Ok(Done {
             program: "claude".to_owned(),
@@ -102,7 +102,7 @@ fn an_answer_goes_by_the_model_and_the_limits_of_the_settings() -> Outcome {
     });
 
     assert!(replied.is_err());
-    let started = claude.0.lock().unwrap_or_else(PoisonError::into_inner);
+    let started = claude.0.lock().whole();
     let [sorts, replies] = &started[..] else {
         return Err(format!("{} sessions", started.len()).into());
     };

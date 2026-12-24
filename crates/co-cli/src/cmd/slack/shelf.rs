@@ -3,12 +3,12 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use std::{panic, thread};
 
 use co_core::daemon::Serves;
-use co_core::{Clock, Env, Refusal, Repo, Sha, SlackLevel, SlackRevision, SlackSettings, SlackSource};
+use co_core::{Clock, Env, Refusal, Repo, Sha, SlackLevel, SlackRevision, SlackSettings, SlackSource, Whole as _};
 use co_github::{GitHub, GitHubError, Mirrors};
 use co_reader::{Files, Page, Request, Shelf};
 use co_slack::ShelfRoute;
@@ -215,7 +215,7 @@ impl<G: GitHub + Send + Sync> TellsShelf<G> {
     /// now.
     fn gathered(&self) -> Result<Shelf, Refusal> {
         let settings = self.settings.now()?;
-        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut kept = self.kept.lock().whole();
         let now = self.clock.now();
         let stands = |kept: &&Kept| {
             kept.commit == settings.commit && now.duration_since(kept.gathered).unsigned_abs() < kept.stands

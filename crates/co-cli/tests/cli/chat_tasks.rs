@@ -2,7 +2,7 @@
 
 use std::error::Error;
 use std::fs;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use co_cli::cmd::daemon::now::Now;
 use co_cli::cmd::slack::handed::{HandedError, HandedFile, Terms};
@@ -10,7 +10,7 @@ use co_cli::cmd::slack::merged::{Merged, SETTINGS};
 use co_cli::cmd::slack::tasks::ChatTasks;
 use co_core::{
     Assigned, Body, Build, ChatMessage, ChatPerson, ChatWords, Clock, Config, Env, SlackPlace, SlackStanding,
-    StaffLimits, TaskId,
+    StaffLimits, TaskId, Whole as _,
 };
 use co_fixtures::github::Repo as _;
 use co_fixtures::tasks::{AT, TaskFolder, session, step};
@@ -41,13 +41,13 @@ pub(crate) struct Hands(Mutex<Timestamp>);
 
 impl Hands {
     pub(crate) fn on(&self, by: SignedDuration) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) += by;
+        *self.0.lock().whole() += by;
     }
 }
 
 impl Clock for Hands {
     fn now(&self) -> Timestamp {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        *self.0.lock().whole()
     }
 }
 

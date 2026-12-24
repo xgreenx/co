@@ -3,11 +3,11 @@
 
 use std::fmt::Display;
 use std::str::FromStr as _;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use co_core::daemon::{Caller, Daemon, Handler, Reply, Route, Unanswered, ask};
-use co_core::{ChatMessage, CommandRunner, LaunchdJob, Pid, SlackSettings};
+use co_core::{ChatMessage, CommandRunner, LaunchdJob, Pid, SlackSettings, Whole as _};
 use co_reader::Shelf;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -120,7 +120,7 @@ impl<D: Daemon + Send + Sync> Team for Door<D> {
     /// The settings as they are now. Where their text does not read here, the last that did stand.
     fn settings(&self) -> Result<Arc<SlackSettings>, TeamShut> {
         let text = self.ask::<SettingsRoute>(&(), ANSWER)?;
-        let mut last = self.settings.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut last = self.settings.lock().whole();
         if let Some((read, settings)) = &*last
             && *read == text
         {

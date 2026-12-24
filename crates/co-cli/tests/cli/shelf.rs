@@ -5,13 +5,13 @@ use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::slice;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use co_cli::cmd::slack::merged::{Merged, SETTINGS};
 use co_cli::cmd::slack::shelf::{LACKING, PERIOD, Pages, ShelfSources, TellsShelf, ToldPages};
 use co_core::daemon::Serves as _;
-use co_core::{At, Clock, Env, PrState, Refusal, SlackLevel};
+use co_core::{At, Clock, Env, PrState, Refusal, SlackLevel, Whole as _};
 use co_fixtures::github::{FakeGitHub, Repo as _};
 use co_fixtures::tasks::AT;
 use co_github::{Association, FetchLogin, Headline, Login, Mirrors, Source};
@@ -48,13 +48,13 @@ struct Hands(Mutex<Timestamp>);
 
 impl Hands {
     fn on(&self, by: Duration) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) += by;
+        *self.0.lock().whole() += by;
     }
 }
 
 impl Clock for Hands {
     fn now(&self) -> Timestamp {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        *self.0.lock().whole()
     }
 }
 
@@ -72,7 +72,7 @@ struct Tasks(Mutex<Vec<Page>>);
 
 impl Pages for Tasks {
     fn pages(&self) -> Result<Vec<Page>, Refusal> {
-        Ok(self.0.lock().unwrap_or_else(PoisonError::into_inner).clone())
+        Ok(self.0.lock().whole().clone())
     }
 }
 
@@ -275,7 +275,7 @@ fn a_source_taken_out_of_the_settings_is_gone_with_the_merge() -> Result<(), Box
 #[test]
 fn a_task_kept_back_is_gone_at_the_next_ask() -> Result<(), Box<dyn Error>> {
     let company = Company::that_opens(&[])?;
-    let writes = |pages| *company.tasks.0.lock().unwrap_or_else(PoisonError::into_inner) = pages;
+    let writes = |pages| *company.tasks.0.lock().whole() = pages;
     writes(vec![Page {
         name: "tasks/T-0007".to_owned(),
         text: "step: execution".to_owned(),

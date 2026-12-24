@@ -2,12 +2,12 @@
 
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::Mutex;
 use std::{fs, mem};
 
 use co_core::{
     Approvals, At, ChatMessage, ChatPerson, ChatTaskId, ChatWords, Chatted, Refusal, Replace as _, SlackSettings,
-    TaskId,
+    TaskId, Whole as _,
 };
 use co_slack::{Cancelled, Cancels, ChatTask, Handover, News, NewsId, NewsKind, TaskNews, TaskNewsKind};
 use jiff::{SignedDuration, Timestamp};
@@ -491,7 +491,7 @@ impl HandedFile {
 
     /// Makes `change`, which is on the disk before this returns.
     pub fn change<T>(&self, change: impl FnOnce(&mut Handed) -> T) -> Result<T, HandedError> {
-        let turn = self.turn.lock().unwrap_or_else(PoisonError::into_inner);
+        let turn = self.turn.lock().whole();
         let before = self.read()?;
         let mut handed = before.clone();
         let changed = change(&mut handed);

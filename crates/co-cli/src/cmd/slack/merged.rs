@@ -3,10 +3,10 @@
 use std::fmt::Display;
 use std::path::PathBuf;
 use std::str::FromStr;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use co_core::daemon::Serves;
-use co_core::{Env, Refusal, SlackSettings};
+use co_core::{Env, Refusal, SlackSettings, Whole as _};
 use co_slack::{RulesRoute, SettingsRoute};
 
 use crate::main_head::MainHead;
@@ -53,7 +53,7 @@ impl<T: FromStr<Err: Display> + Clone> Merged<T> {
     /// The file as main holds it now; refused once main holds it no more. Where it does not read, the last that did
     /// stands; without one, the refusal says why.
     pub fn now(&self) -> Result<Read<T>, Refusal> {
-        let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut last = self.last.lock().whole();
         match (self.read(last.as_ref()), &*last) {
             (Ok(Some(read)), _) => Ok(last.insert(read).clone()),
             (Ok(None), _) => {
