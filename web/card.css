@@ -27,6 +27,8 @@
 .home.calm { grid-template: "top top" minmax(3.25rem, auto) "status status" minmax(0, 1.5fr) "decisions decisions" minmax(0, 1.4fr) "parts team" minmax(5.5rem, 0.6fr) / minmax(0, 1fr) minmax(0, 1fr); }
 /* Under an open page the tiles would shine through its glass. */
 .home[inert] { visibility: hidden; }
+/* The name stands on no glass: the ground darkens the planet behind it. */
+.home { background: linear-gradient(color-mix(in srgb, var(--base) 82%, transparent) 3.5rem, transparent 6.5rem); }
 .top { grid-area: top; display: flex; align-items: center; min-height: 3.25rem; gap: 0.625rem; }
 .top > div:not(.ring) { flex: 1; min-width: 0; margin-right: 6.5rem; }
 .deck h2 { display: -webkit-box; overflow: hidden; font-size: 1.2rem; line-height: 1.15; letter-spacing: -0.02em; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
@@ -135,7 +137,8 @@
 .home[inert] .edge i { animation-play-state: paused; }
 
 /* A tile that took the whole card */
-.page { z-index: 2; display: flex; flex-direction: column; border-radius: inherit; animation: rise 0.22s ease-out; }
+/* It holds more words than a tile, small ones too. */
+.page { --solid: calc(58% + 38% * var(--firm, 0.2)); z-index: 2; display: flex; flex-direction: column; border-radius: inherit; animation: rise 0.22s ease-out; }
 @keyframes rise { from { opacity: 0; transform: scale(0.9); } }
 .head { flex: none; display: flex; align-items: center; gap: 0.7rem; padding: 1rem 0.75rem 0.75rem; }
 .page h3 { font-size: 1.3rem; }
