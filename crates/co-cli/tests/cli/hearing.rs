@@ -460,7 +460,9 @@ fn a_store_that_does_not_read_hears_nothing_and_keeps_the_member() {
 fn session_records_that_do_not_read_keep_the_member_and_are_told() {
     let company = Company::new();
     company.conversation(&format!("{TURN}\n"));
-    Company::write(&company.path(".claude/sessions"), "");
+    let records = company.path(".claude/sessions");
+    fs::remove_dir_all(&records).unwrap();
+    Company::write(&records, "");
     let hearing = company.hearing();
     assert!(hearing.look().stopped(&company_session(DEV)));
     assert!(hearing.look().in_wake(&company_session(DEV)));

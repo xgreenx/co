@@ -2,6 +2,7 @@
 //! vendor CLI and every command it starts, with no Claude Code process above them.
 
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::{fmt, io};
@@ -13,7 +14,6 @@ use sha2::{Digest, Sha256};
 use super::{CommandRunner, Pid, Proc, ProcessStart};
 use crate::company::LAUNCHD_PREFIX;
 use crate::replace::Replace as _;
-use crate::there::IfThere as _;
 use crate::{Home, LaunchdJob, MemberName};
 
 /// What a launcher keeps beside its lock, `record.json`: the launcher and the vendor CLI it runs, each by its pid and
@@ -150,11 +150,14 @@ impl LauncherRecord {
         dropped
     }
 
-    /// The record in `folder`; the default, which names no process, where there is none.
+    /// The record in `folder`; the default, which names no process, where there is none: a file in the folder's
+    /// place holds none either.
     pub fn read(folder: &Path) -> io::Result<LauncherRecord> {
-        match fs::read(folder.join(LauncherRecord::FILE)).if_there()? {
-            Some(raw) => Ok(serde_json::from_slice(&raw)?),
-            None => Ok(LauncherRecord::default()),
+        match fs::read(folder.join(LauncherRecord::FILE)) {
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+                Ok(LauncherRecord::default())
+            }
+            raw => Ok(serde_json::from_slice(&raw?)?),
         }
     }
 
