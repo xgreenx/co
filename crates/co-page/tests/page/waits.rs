@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use co_core::company::OWNER_WORD;
 use co_core::daemon::Serves as _;
-use co_core::details::Details;
+use co_core::details::{Details, His};
 use co_core::{Blocker, Build, Clock, Config, Created, DecisionId, Line, Way};
 use co_ledger::decisions::Draft;
 use co_messages::awaited::Item;
@@ -13,7 +13,7 @@ use co_messages::messages::record::{Awaited, AwaitedEdited, AwaitedLater, Record
 use co_messages::messages::room::Room;
 use co_messages::msg::buttons::KeptButtons;
 use co_messages::word::{Came, Form, Word, Words};
-use co_page::waits::{Ended, OnOwner, OwnerWaits, WaitingHold, WaitingItem};
+use co_page::waits::{Ended, OnOwner, Owned, OwnerWaits, WaitingHold, WaitingItem};
 use co_store::store::Store;
 
 use jiff::Timestamp;
@@ -66,6 +66,7 @@ pub(crate) fn details(undo: &str) -> Details {
         holds: ["dev-1", "T-0001/Menu"]
             .map(|text| text.parse().expect("a hold"))
             .into(),
+        his: None,
     }
 }
 
@@ -256,6 +257,44 @@ fn an_answer_that_ends_a_decision_the_page_may_not_show_stays_and_does_not_name_
         waits.items.iter().map(ends).collect::<Vec<_>>(),
         vec![Some(Ended::Earlier); 4]
     );
+}
+
+/// Breaks: leave out what a decision keeps; or show the words of one that names what the page never shows.
+#[test]
+fn an_item_says_what_makes_it_the_owners_to_decide() {
+    let page = Page::open();
+    let keeping = |keeps: &str| Draft {
+        keeps: Some(keeps.into()),
+        ..cart()
+    };
+    let kept = page.says([keeping("each new colour"), keeping("the till of T-0008")]);
+    let decisions = kept.into_iter().map(His::Decision);
+    let items = decisions
+        .chain([His::Topic("prices".into())])
+        .zip(1..)
+        .map(|(his, n)| Awaited {
+            details: Some(Details {
+                his: Some(his),
+                ..details("Close it again.")
+            }),
+            ..item(n, "Pick a name")
+        });
+    let waits = page.waits(items.collect());
+    assert_eq!(waits.hidden, 0);
+    let his: Vec<_> = waits
+        .items
+        .iter()
+        .map(|item| item.details.as_ref().expect("the details").his.as_ref())
+        .collect();
+    let [
+        Some(Owned::Decision { id: _, keeps }),
+        Some(Owned::Earlier),
+        Some(Owned::Topic(topic)),
+    ] = his[..]
+    else {
+        panic!("a decision, one unnamed and a topic: {his:?}");
+    };
+    assert_eq!((keeps.as_str(), topic.as_str()), ("each new colour", "prices"));
 }
 
 /// Break: leave the answer out, or read it from anything else than the log.

@@ -43,6 +43,18 @@ test('an answer that ends a decision says which', async ({ company, page }) => {
   await expect(open.getByText('This ends')).toHaveCount(2)
 })
 
+/** Break: leave out why it came to the owner. */
+test('a question that is the owner\'s to decide says why', async ({ company, page }) => {
+  const [first, second] = company.answers['page.waits']!.items.filter(({ details }) => details)
+  first.details!.his = { decision: { id: 'P-0007', keeps: 'each new delivery day' } }
+  second.details!.his = { topic: 'deploy' }
+  await company.open('/#waits')
+  const list = page.getByRole('region', { name: 'Waits on you' })
+  await expect(list.getByText('P-0007 keeps this for you: each new delivery day')).toBeVisible()
+  await list.getByText(second.what).click()
+  await expect(list.getByText('You decide on deploy.')).toBeVisible()
+})
+
 /** Break: put what is answered last. */
 test('what is answered keeps its words and its place, and waits no more', async ({ company, page }, info) => {
   const [asked] = company.answers['page.waits']!.items

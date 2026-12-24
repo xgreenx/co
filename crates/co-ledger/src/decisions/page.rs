@@ -124,6 +124,12 @@ impl<'l> Holding<'l> {
         self.own.iter().filter(move |held| held.is_for(rows))
     }
 
+    /// The decision `id` where it holds for a member with `rows`, a wider one too.
+    pub fn holds_for(&self, id: DecisionId, rows: &[RowName]) -> Option<&'l Decision> {
+        let mut holding = self.for_rows(rows).chain(&self.wider).map(|held| held.decision);
+        holding.find(|decision| decision.id == id)
+    }
+
     /// How many of its own hold for other rows alone.
     pub fn beside(&self, rows: &[RowName]) -> usize {
         self.own.iter().filter(|held| !held.is_for(rows)).count()

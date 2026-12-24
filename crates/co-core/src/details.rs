@@ -35,6 +35,19 @@ pub struct Details {
     /// What stands still until the owner answers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub holds: Vec<Hold>,
+    /// What makes it the owner's to decide; none where a manager put it to the owner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub his: Option<His>,
+}
+
+/// What makes a question the owner's to decide, so that it goes to the owner without a manager in between.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum His {
+    /// Its topic, which the routing gives the owner.
+    Topic(String),
+    /// A decision that keeps it for the owner.
+    Decision(DecisionId),
 }
 
 /// What may make the owner ask back about whole details.
@@ -66,7 +79,12 @@ impl Details {
             by,
             undo,
             holds,
+            his,
         } = self;
+        let topic = his.iter().filter_map(|his| match his {
+            His::Topic(topic) => Some(topic.as_str()),
+            His::Decision(_) => None,
+        });
         let written = [step, why, because, takes, undo].into_iter().chain(by).chain(act);
         let choices = choices.iter();
         task.iter()
@@ -74,6 +92,7 @@ impl Details {
             .chain(written.map(String::as_str))
             .chain(choices.flat_map(|choice| [choice.say.as_str(), &choice.then]))
             .chain(holds.iter().flat_map(Hold::texts))
+            .chain(topic)
     }
 
     /// What may make the owner ask back.
@@ -504,6 +523,7 @@ impl Draft {
                     by: Some(by),
                     undo,
                     holds: holds.unwrap_or_default(),
+                    his: held.and_then(|held| held.his.clone()),
                 })
             }
             _ => Err(DraftError::Missing(missing.0)),
