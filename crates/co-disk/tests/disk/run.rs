@@ -177,6 +177,22 @@ fn a_cache_goes_once_nobody_fetches_into_it() {
     assert!(home.is_there("cache/crates") && !home.is_there("cache/crates/engine.crate"));
 }
 
+/// Break: count the folder of a run that died among what a cache holds.
+#[test]
+fn a_cache_goes_whole_after_a_run_that_died_before_its_first_move() {
+    let mut home = Home::new();
+    home.write("cache/engine.crate", "a crate");
+    fs::create_dir(home.path("cache/.co-disk-goes")).expect("a folder");
+    home.rules.caches = vec![Cache {
+        name: "crates".to_owned(),
+        path: PathBuf::from("cache"),
+        locks: Vec::new(),
+    }];
+    let ran = home.free(&[home.kind(KindName::Caches)]);
+    assert_eq!(ran.stays, []);
+    assert_eq!(fs::read_dir(home.path("cache")).expect("the cache").count(), 0);
+}
+
 /// Breaks: compare the spelling of a kept folder, or let a misspelt one pass unheard.
 #[test]
 fn a_kept_folder_holds_by_any_of_its_names_and_a_lost_one_stops_the_run() {
