@@ -10,8 +10,6 @@ use co_github::{Act, Before, Seen};
 use co_store::called::called;
 use co_store::roster::Directory;
 use jiff::civil::Date;
-use jiff::tz::TimeZone;
-use jiff::{Timestamp, ToSpan as _};
 use thiserror::Error;
 
 use crate::answer::{Answer, Asking};
@@ -271,15 +269,10 @@ impl Answer<SelfMergeRoute> for Sending {
 impl Answer<SelfMergesRoute> for Sending {
     /// For any caller, as the merge lines are.
     fn answer(&self, _asking: &Asking, since: Option<Date>) -> Result<Vec<StartedMerge>, Refusal> {
-        let day = |at: Timestamp| at.to_zoned(TimeZone::UTC).date();
-        let since = since.unwrap_or_else(|| {
-            let today = day(self.clock.now());
-            today.saturating_sub(SelfMergesRoute::DAYS.days())
-        });
-        let is_asked = |merge: &&StartedMerge| day(merge.start.at.into()) >= since;
+        let since = since.unwrap_or_else(|| SelfMergesRoute::first_day(self.clock.now()));
         Ok(self
             .room
-            .read(|mailroom| mailroom.self_merges().filter(is_asked).cloned().collect()))
+            .read(|mailroom| mailroom.self_merges_since(since).cloned().collect()))
     }
 }
 

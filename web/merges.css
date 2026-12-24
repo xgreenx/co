@@ -1,7 +1,7 @@
-/* The merges: the switch, then each request on hold */
+/* The merges: the switch, each request on hold, what merged by itself */
 #merges { max-width: 44rem; margin: 0 auto; }
 #merges h2 { margin: 0; font-size: var(--t-ask); }
-#merges p + h2 { margin-top: 2.4rem; }
+#merges * + h2 { margin-top: 2.4rem; }
 #merges a { color: inherit; }
 #merges p { margin: 0.2rem 0 0; }
 #merges .buttons { margin-top: 1rem; }

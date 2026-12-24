@@ -21,8 +21,36 @@ test('it says how merging by itself stands and what is on hold', async ({ compan
   await expect(held).toContainText('The menu shows last year\'s prices.')
   await expect(held).toContainText('Held by dev-1 since ')
   await expect(view(page)).toContainText('1 of them kept off this page')
+  await expect(view(page).getByRole('heading', { name: 'Merges by itself, last 7 days' })).toBeVisible()
+  const merged = view(page).getByRole('listitem').filter({ hasText: 'Merged ' })
+  await expect(merged).toContainText(' by acme-merger as 5555555.')
+  await expect(merged.getByRole('link', { name: '5555555' })).toHaveAttribute('href', `https://github.com/acme/site/commit/${'5'.repeat(40)}`)
+  await expect(merged).toContainText('Approved by rev-1 and lead-1')
+  await expect(view(page)).toContainText('Didn’t merge, ')
+  await expect(view(page)).toContainText('GitHub asks for one more approval.')
   expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false)
   await page.screenshot({ path: info.outputPath('merges.png'), fullPage: true })
+})
+
+// Break: keep a gap only below a text or a list, and two headings stick together.
+test('the list of merges stands apart, and counts what it leaves out', async ({ company, page }) => {
+  says(company, { holds: [], merged_more: 3 })
+  await company.open('/#merges')
+  await expect(view(page)).toContainText('3 more merged; ask in the chat.')
+  const above = await view(page).getByRole('heading', { name: 'Nothing is on hold' }).boundingBox()
+  const below = await view(page).getByRole('heading', { name: 'Merges by itself, last 7 days' }).boundingBox()
+  expect(below!.y - above!.y - above!.height).toBeGreaterThan(20)
+})
+
+// Break: head an empty list.
+test('where nothing merged by itself it says nothing of it', async ({ company, page }) => {
+  says(company, { merged: [] })
+  await company.open('/#merges')
+  await expect(view(page).getByRole('heading', { name: 'On hold: 2' })).toBeVisible()
+  await expect(view(page)).not.toContainText('Merges by itself')
+  says(company, { merged_hidden: 2 })
+  company.move('waits')
+  await expect(view(page)).toContainText('2 more kept off this page')
 })
 
 // Break: say who switched it only while it is on.

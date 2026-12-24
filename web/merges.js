@@ -1,8 +1,9 @@
-// Whether complete requests merge by themselves, with the button that turns it on or off, and the requests on hold.
+// Whether complete requests merge by themselves, with the button that turns it on or off, the requests on hold and what
+// merged by itself lately.
 
-import { el, linked, moment, once, prLink, swap } from './dom.js'
+import { commitLink, el, linked, moment, once, prLink, swap } from './dom.js'
 
-/** @import { HeldRequest, Merges, Parts, Refused, Switching, Switched } from './answers.js' */
+/** @import { HeldRequest, MergedRequest, Merges, Parts, Refused, Switching, Switched } from './answers.js' */
 
 const lists = new Intl.ListFormat('en-GB')
 
@@ -43,6 +44,28 @@ const line = ({ pr, by, since, reason }) =>
     el('strong', '', prLink(pr)),
     el('p', '', ...linked(reason ?? 'The reason is kept off this page; ask in the chat.')),
     el('p', 'quiet', `Held by ${by ?? 'a member'} since ${moment(since)}`),
+  )
+
+/** How it ended. @param {MergedRequest} merged */
+function ended({ pr, at, end, commit }) {
+  const when = moment(at)
+  if (end === 'started') return [`Started ${when}; its end isn’t known yet.`]
+  if ('merged' in end) {
+    const by = end.merged ? ` by ${end.merged}` : ''
+    return [`Merged ${when}${by}`, ...(commit ? [' as ', commitLink(pr, commit)] : []), '.']
+  }
+  const [said, why] = 'not_merged' in end ? ['Didn’t merge', end.not_merged] : ['Nobody can tell whether it merged', end.untold]
+  return [`${said}, ${when}: `, ...linked(`${why?.replace(/\.$/, '') ?? 'the reason is kept off this page'}.`)]
+}
+
+/** @param {MergedRequest} merged */
+const outcome = (merged) =>
+  el(
+    'li',
+    '',
+    el('strong', '', prLink(merged.pr)),
+    el('p', '', ...ended(merged)),
+    ...(merged.approved.length ? [el('p', 'quiet', `Approved by ${lists.format(merged.approved)}`)] : []),
   )
 
 /**
@@ -90,7 +113,7 @@ export function merges(place, press, expect) {
   function drawn() {
     if (now === undefined) return [el('p', 'none quiet', 'Reading the merges…')]
     if (now === null) return [el('p', 'none quiet', 'The merges have no answer now.')]
-    const { holds, hidden } = now
+    const { holds, hidden, merged, merged_days, merged_more: more, merged_hidden: unseen } = now
     const all = holds.length + hidden
     return [
       ...head(now),
@@ -99,6 +122,10 @@ export function merges(place, press, expect) {
       el('h2', '', all ? `On hold: ${all}` : 'Nothing is on hold'),
       ...(holds.length ? [el('ul', '', ...holds.map(line))] : []),
       ...(hidden ? [el('p', 'quiet', `${hidden} of them kept off this page; ask in the chat.`)] : []),
+      ...(merged.length || unseen ? [el('h2', '', `Merges by itself, last ${merged_days} days`)] : []),
+      ...(merged.length ? [el('ul', '', ...merged.map(outcome))] : []),
+      ...(more ? [el('p', 'quiet', `${more} more merged; ask in the chat.`)] : []),
+      ...(unseen ? [el('p', 'quiet', `${unseen} more kept off this page; ask in the chat.`)] : []),
     ]
   }
 
