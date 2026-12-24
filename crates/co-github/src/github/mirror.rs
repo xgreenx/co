@@ -29,7 +29,7 @@ const BASES: &str = "refs/heads/";
 
 /// Who signs in for a fetch.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SignIn {
+pub enum FetchLogin {
     /// Whoever the home folder's `.netrc` names, which git reads by itself.
     Home,
     /// git's credential helper of this name.
@@ -46,16 +46,16 @@ pub struct Source {
     /// The one protocol git may speak.
     pub protocol: &'static str,
     /// Who signs in.
-    pub sign_in: SignIn,
+    pub login: FetchLogin,
 }
 
 impl Source {
     /// GitHub over https.
-    pub fn github(sign_in: SignIn) -> Source {
+    pub fn github(login: FetchLogin) -> Source {
         Source {
             address: "https://github.com/".to_owned(),
             protocol: "https",
-            sign_in,
+            login,
         }
     }
 
@@ -75,7 +75,7 @@ impl Source {
             "credential.useHttpPath=true",
         ]);
         let mut settings: Vec<String> = settings.into_iter().map(str::to_owned).collect();
-        if let SignIn::Helper(helper) = &self.sign_in {
+        if let FetchLogin::Helper(helper) = &self.login {
             settings.push(format!("credential.helper={helper}"));
         }
         settings
@@ -96,7 +96,7 @@ impl Mirrors {
     pub fn of(&self, repo: &Repo) -> Mirror<'_> {
         let path = self.folder.join(format!("{repo}.git"));
         let mut git = Tool::own_git().with_deadline(DEADLINE);
-        if self.source.sign_in == SignIn::Nobody {
+        if self.source.login == FetchLogin::Nobody {
             // The copy's folder holds no `.netrc`.
             git.env.0.insert("HOME".into(), path.clone().into());
         }

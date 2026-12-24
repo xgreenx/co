@@ -7,7 +7,7 @@ use std::path::Path;
 
 use co_fixtures::Suite;
 use co_fixtures::github::Repo as _;
-use co_github::{Merging, Mirrors, SignIn, Source};
+use co_github::{FetchLogin, Merging, Mirrors, Source};
 
 use crate::{repo, sha};
 
@@ -72,7 +72,7 @@ fn the_landings_are_the_base_s_own_commits_with_their_requests() {
         source: Source {
             address: format!("file://{}/", suite.root().display()),
             protocol: "file",
-            sign_in: SignIn::Nobody,
+            login: FetchLogin::Nobody,
         },
     };
     let mirror = mirrors.of(&repo("acme/site"));
@@ -99,13 +99,13 @@ fn a_fetch_has_the_user_s_home_only_where_that_signs_in() {
     );
     fs::write(&serves, script).expect("the server");
     fs::set_permissions(&serves, Permissions::from_mode(0o755)).expect("a program");
-    let home_of = |sign_in: SignIn| {
+    let home_of = |login: FetchLogin| {
         let mirrors = Mirrors {
             folder: suite.root().join("mirrors"),
             source: Source {
                 address: format!("ext::{} ", serves.display()),
                 protocol: "ext",
-                sign_in,
+                login,
             },
         };
         let mirror = mirrors.of(&repo("acme/site"));
@@ -113,8 +113,8 @@ fn a_fetch_has_the_user_s_home_only_where_that_signs_in() {
         let home = fs::read_to_string(&seen).expect("the home");
         (home, mirror.git_dir().display().to_string())
     };
-    let (home, copy) = home_of(SignIn::Nobody);
+    let (home, copy) = home_of(FetchLogin::Nobody);
     assert_eq!(home, copy);
-    let (home, _) = home_of(SignIn::Home);
+    let (home, _) = home_of(FetchLogin::Home);
     assert_eq!(home, env::var("HOME").expect("the user's home"));
 }
