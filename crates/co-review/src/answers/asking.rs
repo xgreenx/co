@@ -152,9 +152,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 at.pr
             ),
             Waiting::Unjudged(open) => format!(
-                "{} answer(s) on its calls to other services wait for the {}'s judgement",
-                open.len(),
-                called(DEVELOPER)
+                "{} answer(s) on its calls to other services wait for the reviewer's judgement",
+                open.len()
             ),
         }))
     }
