@@ -100,9 +100,10 @@ impl Pressing {
     }
 
     /// Runs list `list` from the item whose turn it is, until one runs on, stops it or was the last. It is for every step
-    /// that lets a list go on: its press, an end told of by [`Pressing::read_again`], a skip, the daemon's start.
-    pub fn run_list(&self, list: u32) {
-        while let Some(begun) = self.next_of_list(list) {
+    /// that lets a list go on: its press, an end told of by [`Pressing::read_again`], a skip, the daemon's start. `may` is
+    /// asked before each item, and none starts once it says no.
+    pub fn run_list(&self, list: u32, may: impl Fn() -> bool) {
+        while let Some(begun) = may().then(|| self.next_of_list(list)).flatten() {
             begun.finish();
         }
     }
@@ -149,7 +150,7 @@ impl Pressing {
         for kept in self.open_lists().into_iter().filter(|kept| is(&kept.browser)) {
             match self.end_list(kept.list.list) {
                 Ok(()) | Err(NotPressed::NotNow(NotNow::Ended)) => {}
-                Err(error) => tracing::error!(%error, "the list of a browser that was taken out goes on"),
+                Err(error) => tracing::error!(%error, "the list of a browser whose sign-in ended goes on"),
             }
         }
     }

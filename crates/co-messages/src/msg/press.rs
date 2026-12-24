@@ -166,7 +166,7 @@ impl Drop for Held {
 
 /// Where a press comes from.
 struct Origin<'a> {
-    /// The browser that sent it, by the name it was let in under.
+    /// The browser that sent it, by the name it gave itself.
     browser: &'a str,
     /// The step of the pressed list that takes it; none for a press on its button alone.
     moved: Option<Moved>,

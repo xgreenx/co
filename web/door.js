@@ -1,76 +1,248 @@
-// The page of a browser that is not let in: it asks for a code, shows it, and opens the page once the code was typed.
+// The page of a browser that is not signed in: the owner shows proofs of the list here, or brings new ones.
 
 import { clock, el } from './dom.js'
 
-/** @import { AtDoor } from './answers.js' */
+/** @import { AtDoor, Brought, ProofKind, SignInStart } from './answers.js' */
 
-/** Nothing tells a browser outside that it was let in, so it asks this often while its code lasts. */
+/** Nothing tells a browser outside that its code was typed, so it asks this often while the code lasts. */
 const AGAIN_MS = 3_000
-/** The daemon answers at once. */
+/** What a passkey signs is good for two minutes: the page asks for another after one. */
+const RENEW_MS = 60_000
+const LASTS_MS = 100_000
+/** The daemon asks a provider before it answers. */
 const ANSWER_MS = 20_000
-/** Where the code and the pass it came with stay while this tab is open: a reload shows the same code. */
-const KNOCK = 'knock'
+/** The address for new proofs. */
+const NEW = '/door/new'
+/** Where every address begins that a provider sends the browser back to. */
+const BACK = '/door/back/'
 /** Where the pass stays that goes with each press. */
 const PRESS = 'press'
+/** What stays while this tab is open: whether it brings new proofs, the code it shows, and where its new passkey lies. */
+const JOINS = 'joins'
+const CODE = 'code'
+const LIES = 'lies'
+
+/** Where a new passkey lies, by the number of the program that made it, as that program says it. */
+const MAKERS = new Map([
+  ['fbfc3007154e4ecc8c0b6e020557d7bd', 'in Apple’s Passwords'],
+  ['ea9b8d664d011d213ce4b6b48cb575d4', 'in Google’s password manager. Whoever has your Google account has it too: make another in Apple’s Passwords'],
+  ['adce000235bcc60a648b0b25f1f05503', 'in this Chrome alone'],
+])
+/** Where that number stands in what a device says of itself. */
+const MAKER = [37, 53]
+
+/** @typedef {Extract<AtDoor, { is: 'code' }>} Shown */
 
 const place = /** @type {HTMLElement} */ (document.getElementById('door'))
+/** Counts what was drawn: whatever waits for an answer stops once something else stands there. */
+let turn = 0
+
+/** @param {ArrayBuffer} bytes */
+const text = (bytes) =>
+  btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
+
+/** @param {string} written */
+const bytes = (written) =>
+  Uint8Array.from(atob(written.replaceAll('-', '+').replaceAll('_', '/')), (letter) => letter.charCodeAt(0))
 
 /**
- * Sends one step to the door; none where nobody answers.
- * @param {'knock' | 'enter'} step
- * @param {string} [pass]
- * @returns {Promise<AtDoor | null>}
+ * Sends one step to the door; none where it is refused, or nobody answers.
+ * @param {string} step
+ * @param {unknown} [body]
  */
-async function send(step, pass) {
-  const body = pass === undefined ? '' : JSON.stringify(pass)
+async function send(step, body) {
   const signal = AbortSignal.timeout(ANSWER_MS)
-  const answer = await fetch(`/door/${step}`, { method: 'POST', body, signal }).catch(() => null)
+  const sent = body === undefined ? '' : JSON.stringify(body)
+  const answer = await fetch(`/door/${step}`, { method: 'POST', body: sent, signal }).catch(() => null)
   return answer?.ok ? answer.json().catch(() => null) : null
 }
 
-/** @param {string} title @param {string} words @param {string} ask what the button says */
-function offer(title, words, ask) {
-  const button = el('button', 'button advise', ask)
-  button.type = 'button'
-  button.addEventListener('click', () => {
-    button.disabled = true
-    void knock()
+const joins = () => location.pathname === NEW
+
+/** @type {SignInStart | null} */
+let begun = null
+let begunAt = 0
+
+/** What the page needs to ask for proofs, asked for now. @returns {Promise<SignInStart | null>} */
+async function start() {
+  begun = /** @type {SignInStart | null} */ (await send('start', joins() ? 'join' : 'sign_in'))
+  begunAt = Date.now()
+  return begun
+}
+
+/** The same for a click: Safari offers a passkey for the click alone, and no more once the page asked its server. */
+const ready = async () => (begun && Date.now() - begunAt < LASTS_MS ? begun : start())
+
+/** Keeps it young enough for the next click. */
+const renew = () => {
+  if (begun && !document.hidden) void start()
+}
+setInterval(renew, RENEW_MS)
+document.addEventListener('visibilitychange', renew)
+
+/** @param {ProofKind} a @param {ProofKind} b */
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+
+/** @param {string} words @param {() => Promise<void>} act */
+function button(words, act) {
+  const made = el('button', 'button advise', words)
+  made.type = 'button'
+  made.addEventListener('click', () => {
+    for (const other of place.querySelectorAll('button')) other.disabled = true
+    void act()
   })
-  place.replaceChildren(el('h1', '', title), el('p', 'quiet', words), button)
+  return made
 }
 
-async function knock() {
-  const at = await send('knock')
-  if (at?.is === 'code') {
-    sessionStorage.setItem(KNOCK, JSON.stringify(at))
-    return wait(at)
+/**
+ * The buttons of every kind of proof but those of `shown`.
+ * @param {SignInStart} from
+ * @param {ProofKind[]} shown
+ * @returns {HTMLElement}
+ */
+function kinds({ providers }, shown) {
+  const lacks = (/** @type {ProofKind} */ kind) => !shown.some((other) => same(kind, other))
+  return el(
+    'div',
+    'buttons',
+    ...providers.filter(({ provider }) => lacks({ account: provider })).map(({ provider, name }) => button(name, () => leave(provider))),
+    ...(lacks('passkey') ? [button('Passkey', joins() ? make : show)] : []),
+  )
+}
+
+/**
+ * Asks for a proof.
+ * @param {string} words
+ * @param {ProofKind[]} [shown] the kinds that count already
+ * @returns {Promise<void>}
+ */
+async function ask(words, shown = []) {
+  const mine = ++turn
+  const from = await start()
+  if (mine !== turn) return
+  if (from) {
+    const title = joins() ? 'New proofs' : shown.length ? 'One more' : 'Sign in'
+    return place.replaceChildren(el('h1', '', title), ...(words ? [el('p', 'quiet', words)] : []), kinds(from, shown))
   }
-  offer('No answer now', 'Nothing was asked for yet.', 'Ask again')
+  const why = joins()
+    ? 'New proofs are taken for ten minutes after your manager opened the page for them.'
+    : 'The page can’t sign anybody in right now.'
+  place.replaceChildren(el('h1', '', 'No answer now'), el('p', 'quiet', why), button('Ask again', () => ask(words, shown)))
 }
 
-/** Shows the code until somebody typed it, or until it has run out. @param {Extract<AtDoor, { is: 'code' }>} knocked */
-async function wait({ code, pass, until }) {
+/** @param {string} provider @returns {Promise<void>} */
+async function leave(provider) {
+  const at = /** @type {AtDoor | null} */ (await send('leave', { provider, errand: joins() ? 'join' : 'sign_in' }))
+  if (at?.is !== 'leaves') return ask('That did not work.')
+  if (joins()) sessionStorage.setItem(JOINS, 'yes')
+  else sessionStorage.removeItem(JOINS)
+  location.assign(at.to)
+}
+
+/** Shows a passkey. The browser offers those of this page by itself. @returns {Promise<void>} */
+async function show() {
+  const from = await ready()
+  /** @type {CredentialRequestOptions} */
+  const options = from ? { publicKey: { challenge: bytes(from.challenge), rpId: location.hostname, userVerification: 'required' } } : {}
+  const used = from && /** @type {PublicKeyCredential | null} */ (await navigator.credentials.get(options).catch(() => null))
+  if (!used) return ask('No passkey was shown.')
+  const said = /** @type {AuthenticatorAssertionResponse} */ (used.response)
+  const told = { client: text(said.clientDataJSON), device: text(said.authenticatorData) }
+  await go(await send('passkey', { number: text(used.rawId), told, signature: text(said.signature) }))
+}
+
+/**
+ * Makes a passkey. Each has a person's number of its own: one of the same number would take the
+ * place of an earlier.
+ * @returns {Promise<void>}
+ */
+async function make() {
+  const from = await ready()
+  const user = { id: crypto.getRandomValues(new Uint8Array(16)), name: 'Tasks', displayName: 'Tasks' }
+  /** @type {CredentialCreationOptions} */
+  const options = from
+    ? {
+        publicKey: {
+          challenge: bytes(from.challenge),
+          rp: { id: location.hostname, name: 'Tasks' },
+          user,
+          pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+          authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
+        },
+      }
+    : {}
+  const made = from && /** @type {PublicKeyCredential | null} */ (await navigator.credentials.create(options).catch(() => null))
+  const said = /** @type {AuthenticatorAttestationResponse | undefined} */ (made?.response)
+  const key = said?.getPublicKey()
+  if (!made || !said || !key) return ask('No passkey was made.')
+  const device = said.getAuthenticatorData()
+  const maker = [...new Uint8Array(device.slice(...MAKER))].map((byte) => byte.toString(16).padStart(2, '0')).join('')
+  sessionStorage.setItem(LIES, MAKERS.get(maker) ?? 'of a program that this page does not know')
+  const told = { client: text(said.clientDataJSON), device: text(device) }
+  await go(await send('new-passkey', { passkey: { number: text(made.rawId), key: text(key) }, told }))
+}
+
+/** What the page shows after a step. @param {AtDoor | null} at @returns {Promise<void>} */
+async function go(at) {
+  switch (at?.is) {
+    case 'in':
+      sessionStorage.clear()
+      localStorage.setItem(PRESS, at.press)
+      // Where the page stood at `/`, its place in the address stays.
+      return location.pathname === '/' ? location.reload() : location.replace('/')
+    case 'one_more':
+      return ask(`That counts until ${clock(new Date(at.until))}. Show one of another kind.`, at.shown)
+    case 'code':
+      sessionStorage.setItem(CODE, JSON.stringify(at))
+      return wait(at)
+    default:
+      return ask(joins() ? 'That was not taken.' : 'That did not sign you in.')
+  }
+}
+
+/** @param {Brought} brought @param {SignInStart | null} from */
+function named({ kind, called }, from) {
+  if (kind === 'passkey') return `A passkey ${sessionStorage.getItem(LIES) ?? ''}`.trim()
+  const { name = kind.account } = from?.providers.find(({ provider }) => provider === kind.account) ?? {}
+  return called ? `${name}: ${called}` : name
+}
+
+/**
+ * Shows the code and what it stands for, until somebody typed it or it has run out.
+ * @param {Shown} shown
+ * @returns {Promise<void>}
+ */
+async function wait({ code, brought, until }) {
+  const mine = ++turn
+  const from = await start()
+  if (mine !== turn) return
   place.replaceChildren(
     el('h1', '', 'Type this code to your manager'),
     el('p', 'code', code),
-    el('p', 'quiet', `By hand, in your own chat with them, until ${clock(new Date(until))}: a pasted code does not count. This page then opens by itself.`),
+    el('ul', '', ...brought.map((one) => el('li', '', named(one, from)))),
+    el('p', 'quiet', `It stands for exactly these: type it only if each is yours. By hand, in your own chat with them, until ${clock(new Date(until))}; a pasted code does not count. This page then opens by itself.`),
+    ...(from ? [el('p', 'quiet', 'Or bring one more first, which gives a new code:'), kinds(from, brought.map(({ kind }) => kind))] : []),
   )
   for (;;) {
-    const at = await send('enter', pass)
-    if (at?.is === 'in') {
-      localStorage.setItem(PRESS, at.press)
-      sessionStorage.removeItem(KNOCK)
-      // Where the page stood at `/`, its place in the address stays.
-      return location.pathname === '/' ? location.reload() : location.replace('/')
-    }
+    const at = /** @type {AtDoor | null} */ (await send('joins'))
+    if (mine !== turn) return
+    if (at?.is === 'in') return go(at)
     if (at?.is === 'gone') {
-      sessionStorage.removeItem(KNOCK)
-      return offer('The code has run out', 'Nobody let this browser in with it.', 'Ask for another code')
+      sessionStorage.removeItem(CODE)
+      return ask('That code has run out, and nothing it stood for was taken.')
     }
     await new Promise((again) => setTimeout(again, AGAIN_MS))
+    if (mine !== turn) return
   }
 }
 
-const held = sessionStorage.getItem(KNOCK)
-if (held) void wait(JSON.parse(held))
-else offer('This browser is not let in', 'It asks for a code, and you type that code to your manager.', 'Ask for a code')
+if (location.pathname.startsWith(BACK)) {
+  const back = new URLSearchParams(location.search)
+  // The provider's code stands in the address: it leaves there before anything else happens.
+  history.replaceState(null, '', sessionStorage.getItem(JOINS) ? NEW : '/')
+  const [state, code] = [back.get('state'), back.get('code')]
+  void go(state && code ? await send('back', { state, code }) : null)
+} else {
+  const shown = joins() && sessionStorage.getItem(CODE)
+  void (shown ? wait(JSON.parse(shown)) : ask(''))
+}

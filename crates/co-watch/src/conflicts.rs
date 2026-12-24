@@ -29,7 +29,8 @@ pub mod given;
 
 /// How long after a look at every request the next one is due, for an event that was lost.
 const WHOLE: SignedDuration = SignedDuration::from_hours(6);
-/// How long after a repository did not read it is tried again; twice as long each time the same ones still do not.
+/// How long after a repository did not read it is tried again; twice as long each time that ran out and the same ones
+/// still do not.
 const AGAIN: Duration = Duration::from_secs(300);
 /// The most files a message names.
 const NAMED: usize = 10;
@@ -275,8 +276,8 @@ pub struct Conflicts<G> {
     /// What the last pass left, and when a pass last looked at every request; none before the first. A record that
     /// is not the one it left means its messages did not go out.
     left: Option<(ConflictsTold, Timestamp)>,
-    /// What the last pass could not look at, and how long until it is tried again; none where all read.
-    again: Option<(Due, Duration)>,
+    /// What the last pass could not look at; none where all read.
+    again: Option<Again>,
     /// The requests GitHub says are not ours to follow, not asked about again before something happens to them.
     aside: BTreeSet<PullRequestRef>,
 }
@@ -505,9 +506,31 @@ impl Request {
     }
 }
 
-/// How long to wait after `wait` brought nothing new.
-fn longer(wait: Duration) -> Duration {
-    (wait * 2).min(Duration::try_from(WHOLE).unwrap_or(AGAIN))
+/// What did not read, and when it is tried again.
+struct Again {
+    due: Due,
+    /// When it was tried last.
+    since: Timestamp,
+    /// How long after that it is tried again.
+    wait: Duration,
+}
+
+impl Again {
+    /// After one more try, at `now`, in which the same did not read. A try that an event brought on before the wait ran
+    /// out makes no wait longer.
+    fn failed(self, now: Timestamp) -> Again {
+        let waited = Duration::try_from(now.duration_since(self.since)).is_ok_and(|past| past >= self.wait);
+        let longest = Duration::try_from(WHOLE).unwrap_or(AGAIN);
+        Again {
+            since: now,
+            wait: if waited {
+                (self.wait * 2).min(longest)
+            } else {
+                self.wait
+            },
+            ..self
+        }
+    }
 }
 
 impl<G: GitHub + Send + Sync + 'static> Duty for Conflicts<G> {
@@ -517,7 +540,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Conflicts<G> {
     type Error = ConflictsError;
 
     fn every(&self, now: Timestamp) -> Duration {
-        let again = self.again.as_ref().map(|(_, wait)| *wait);
+        let again = self.again.as_ref().map(|again| again.wait);
         let whole = self.left.as_ref().map(|(_, whole)| *whole + WHOLE);
         // Overdue only where no pass could run, which is no reason to turn without a pause.
         let whole =
@@ -541,8 +564,12 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Conflicts<G> {
         let done = self.round(&mut due, whole.is_none(), told, now);
         self.again = match self.again.take() {
             _ if done.is_ok() && due.is_empty() => None,
-            Some((before, wait)) if before == due => Some((before, longer(wait))),
-            _ => Some((due.clone(), AGAIN)),
+            Some(before) if before.due == due => Some(before.failed(now)),
+            _ => Some(Again {
+                due: due.clone(),
+                since: now,
+                wait: AGAIN,
+            }),
         };
         locked(&self.heard.shared).due.add(due);
         if done.is_ok() {

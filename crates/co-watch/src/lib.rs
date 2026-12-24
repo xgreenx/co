@@ -22,6 +22,7 @@ pub mod drillwatch;
 pub mod duerows;
 pub mod duty;
 pub mod event;
+pub mod headchecks;
 pub mod hook;
 pub mod kernel;
 pub mod moves;
