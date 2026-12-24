@@ -308,6 +308,9 @@ export interface OwnersBlocker {
   details?: Details
 }
 
+/** A decision that an answer ends; `earlier` where the page may not name it. */
+export type Ended = 'earlier' | { decision: { id: string; settles: string } }
+
 /** All the owner needs to decide. */
 export interface Details {
   task?: string
@@ -319,8 +322,8 @@ export interface Details {
   act: string[]
   /** Why it is advised. */
   because: string
-  /** `ends`: the decision the answer ends, and what it says; `earlier` where the page may not name it. */
-  choices: { say: string; then: string; ends?: 'earlier' | { decision: { id: string; settles: string } } }[]
+  /** `ends`: the decision the answer ends. */
+  choices: { say: string; then: string; ends?: Ended }[]
   /** What it takes of the owner. */
   takes: string
   /** Until when an answer helps. */

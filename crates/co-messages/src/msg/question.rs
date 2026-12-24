@@ -123,6 +123,16 @@ pub enum QuestionError {
         /// Why.
         why: String,
     },
+    /// A member gives the answer that ends a decision of the owner's.
+    #[error(
+        "that answer to {id} ends {ends}, which only the owner does: pass it on with `co answer {id} --up \"<your advice>\"`"
+    )]
+    Ends {
+        /// The question.
+        id: QuestionId,
+        /// The decision.
+        ends: DecisionId,
+    },
     /// Nobody is there to answer.
     #[error("nobody is there to answer it: no member is a manager")]
     Nobody,
@@ -921,8 +931,12 @@ impl Answer<AnswerRoute> for Questioning {
             Reply::Answer { words, strike } => {
                 let words = words.trim().to_owned();
                 self.sending.check(&words)?;
+                let settled = Settled::of(&open.question.choices, &words);
+                if let Some(ends) = settled.replaces {
+                    return Err(QuestionError::Ends { id, ends }.into());
+                }
                 let given = Given {
-                    said: Settled::of(&open.question.choices, &words).to_string(),
+                    said: settled.to_string(),
                     struck: &strike,
                     listed: None,
                     how: How::Answered {

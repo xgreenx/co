@@ -434,6 +434,36 @@ fn only_the_choice_that_replaces_a_decision_ends_it() {
     assert!(refused.contains("co ask"), "{refused}");
 }
 
+/// Breaks: take the answer from the lead or from the manager; or refuse the choice that ends nothing.
+#[test]
+fn no_member_gives_the_answer_that_ends_a_decision_of_the_owners() {
+    let office = Office::new();
+    let older = office.decided(&office.kitchen.task, SignedDuration::from_hours(1));
+    let choices = [
+        format!("yes (replaces {older}): The menu goes live."),
+        "no: The menu waits for the printer.".to_owned(),
+    ];
+    let question = Asking {
+        choices: choices.iter().map(|choice| choice.parse().expect("a choice")).collect(),
+        ..office.kitchen.question()
+    };
+    let id = office.kitchen.ask(DEVELOPER, &question).expect("a question").id;
+    for who in [LEAD, MANAGER] {
+        let refused = office
+            .kitchen
+            .act(who, id, answer("yes"))
+            .expect_err("the owner's alone");
+        assert!(
+            refused.contains(&format!("ends {older}")) && refused.contains("--up"),
+            "{refused}"
+        );
+    }
+    office
+        .kitchen
+        .act(LEAD, id, answer("no"))
+        .expect("it ends nothing else");
+}
+
 /// Break: settle the owner's own words by the recommended choice, or cut them in the message.
 #[test]
 fn the_owners_own_words_reach_the_asker_whole() {
