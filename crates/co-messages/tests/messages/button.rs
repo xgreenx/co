@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use co_core::Meaning;
 use co_github::MergeMethod;
 use co_messages::button::list::{ListPress, MOST, NoList, Pick};
 use co_messages::button::{Act, Press, Ready, Sent, Shown, ShownPart, Stand, WorkflowFile};
@@ -73,7 +74,10 @@ fn a_mark_is_another_one_as_soon_as_the_act_differs() {
     let told = Shown::of(
         act(),
         vec![ShownPart::new("Files", 3)],
-        Some("This changes the shop.".to_owned()),
+        Some(Meaning {
+            says: "This changes the shop.".to_owned(),
+            passkey: false,
+        }),
         vec!["A check is red.".to_owned()],
     );
     assert_eq!(told.mark().expect("a mark"), all[0].mark().expect("a mark"));
@@ -86,7 +90,10 @@ fn the_facts_say_every_part_of_an_act() {
     let shown = Shown::of(
         publish("sha256:5c", true),
         vec![ShownPart::new("By", "ada")],
-        Some("The shop gets it.".to_owned()),
+        Some(Meaning {
+            says: "The shop gets it.".to_owned(),
+            passkey: false,
+        }),
         Vec::new(),
     );
     assert_eq!(shown.words, "Publish the release");
