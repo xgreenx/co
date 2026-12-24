@@ -1,11 +1,13 @@
 //! The kernel's word on the files, folders and processes the watcher follows: a write, a new folder entry or a
-//! process's exit reaches the loop as it happens, with no poll. kqueue tells it on macOS; inotify and a pidfd per
-//! process on Linux.
+//! process's exit reaches the loop as it happens, with no poll, and so does a time of the wall clock. kqueue tells it on
+//! macOS; inotify, a pidfd per process and a timerfd on Linux.
 
 use std::io::{self, PipeReader, PipeWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
+
+use jiff::Timestamp;
 
 use crate::plain::Refused;
 use crate::watcher::{Input, StopNotice};
@@ -62,6 +64,7 @@ impl FollowError {
 enum Request {
     Follow(PathBuf, Sender<Result<(), FollowError>>),
     AwaitExit(u32, Sender<io::Result<()>>),
+    WakeAt(Option<Timestamp>, Sender<io::Result<()>>),
     Stop,
 }
 
@@ -116,6 +119,14 @@ impl Kernel {
         answered.recv().map_err(|_| Self::stopped())?
     }
 
+    /// Hears [`Input::Due`] once the wall clock says `at`, in place of the time asked for before; none asks for no time.
+    /// The clock runs on while the machine sleeps, so a time that passed meanwhile is heard as it wakes.
+    pub fn wake_at(&self, at: Option<Timestamp>) -> io::Result<()> {
+        let (answer, answered) = mpsc::channel();
+        self.ask(Request::WakeAt(at, answer))?;
+        answered.recv().map_err(|_| Self::stopped())?
+    }
+
     fn ask(&self, request: Request) -> io::Result<()> {
         self.requests.send(request).map_err(|_| Self::stopped())?;
         (&self.wake).write_all(&[1])
@@ -147,6 +158,9 @@ trait Follow {
 
     /// Hears of the exit of the process `pid`, and posts it at once for a process already gone.
     fn await_exit(&mut self, pid: u32) -> io::Result<()>;
+
+    /// Hears once the wall clock says `at`, in place of the time before; none hears of no time.
+    fn wake_at(&mut self, at: Option<Timestamp>) -> io::Result<()>;
 }
 
 /// The loop's requests, and the pipe whose bytes wake the listener for them.
@@ -164,6 +178,7 @@ impl Requests {
             let answered = match request {
                 Request::Follow(path, answer) => answer.send(kernel.follow(&path)).is_ok(),
                 Request::AwaitExit(pid, answer) => answer.send(kernel.await_exit(pid)).is_ok(),
+                Request::WakeAt(at, answer) => answer.send(kernel.wake_at(at)).is_ok(),
                 Request::Stop => return Ok(Asked::Stop),
             };
             if !answered {
