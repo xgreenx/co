@@ -122,7 +122,7 @@ export function disk(place, look, press, wish) {
     if (now === undefined) return [el('p', 'none quiet', 'Reading the disk…')]
     const again = button('look-again', 'Look again', look, busy || runs() || !!now?.looking)
     if (now === null) return [el('p', 'none quiet', 'The disk has no answer now.'), el('p', 'buttons', again)]
-    const { looked_at, looking, failed, kinds, freeing, run, run_failed, docker_off } = now
+    const { looked_at, looking, failed, kinds, freeing, run, run_failed, docker_off, by_settings } = now
     const missed = failed && !looking ? [el('p', 'late', `The newest look came to nothing: ${failed}.`)] : []
     if (!looked_at) return looking ? [el('p', 'none quiet', 'Measuring the disk for the first time. That takes minutes.')] : [...(missed.length ? missed : [el('p', 'none quiet', 'Nobody has measured the disk yet.')]), el('p', 'buttons', again)]
     const all = chosen()
@@ -134,7 +134,7 @@ export function disk(place, look, press, wish) {
       ...(run && !(freeing && run.ended) ? ran(run, kinds, !!freeing) : []),
       ...(run_failed && !freeing ? [el('p', 'late', `The last run came to nothing: ${run_failed}.`)] : []),
       el('ul', '', ...kinds.map(line)),
-      el('p', 'quiet', docker_off ? 'Docker gave no answer. Nobody knows what its containers use, so every folder stays.' : 'Docker then gives its unused space back to the Mac. Containers and volumes hold data and always stay.'),
+      el('p', 'quiet', docker_off ? 'Docker gave no answer. Nobody knows what its containers use, so every folder stays.' : by_settings ? 'Docker is off. A folder that its containers can see once it is on stays, and so do its images.' : 'Docker then gives its unused space back to the Mac. Containers and volumes hold data and always stay.'),
       ...(all.length ? [el('p', '', `One press deletes ${all.map((one) => `${one.name.toLowerCase()} (${one.things})`).join(', ')}.`)] : []),
       el('p', 'buttons', button('free-disk', runs() || busy ? 'It runs' : all.length ? `Free ${held(all)}` : 'Choose something first', () => void free(), busy || runs() || !all.length), again),
       ...(note ? [el('p', 'late', note)] : []),
