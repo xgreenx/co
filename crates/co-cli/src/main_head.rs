@@ -1,7 +1,7 @@
 //! origin's main in the main checkout: the pin of a card read now, or of a task opened now.
 
 use std::fmt::Display;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use co_core::{Command, CommandRunner, Config, Env, GitDir, Refusal, System};
@@ -21,11 +21,9 @@ pub struct MainHead<'m> {
 impl<'m> MainHead<'m> {
     /// origin's main in `main`, read with the real tools `env` finds.
     pub fn of(env: &Env, main: &'m Path) -> MainHead<'m> {
-        let real = env.clone().real();
-        let tool = |name: &str| real.which_real(name, main).unwrap_or_else(|| PathBuf::from(name));
         MainHead {
-            git: Git::new(tool("git")),
-            env: real.for_repo(),
+            git: Git::new(env.real_tool("git", main)),
+            env: env.clone().real().for_repo(),
             main,
         }
     }
