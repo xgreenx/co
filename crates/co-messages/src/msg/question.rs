@@ -9,7 +9,8 @@ use std::sync::Arc;
 use co_core::company::{OWNER, OWNER_WORD};
 use co_core::details::{Choice, Draft, Say};
 use co_core::{
-    At, DecisionId, MANAGER, MemberName, OneLine as _, Plan, QuestionId, Refusal, Routing, TEAM_LEAD, TaskId, TooLong,
+    At, Build, DecisionId, MANAGER, MemberName, OneLine as _, Plan, QuestionId, Refusal, Routing, TEAM_LEAD, TaskId,
+    TooLong,
 };
 use co_ledger::decisions::Settles as _;
 use co_store::raised::TaskQuestions;
@@ -30,9 +31,11 @@ use crate::question::{
 use crate::send::{Dispatched, Sending};
 
 mod owner;
+mod straight;
 
 use owner::ToOwner;
 pub use owner::{Decides, Deciding, OwnersAnswer};
+use straight::Answerer;
 
 /// How long a team lead or the manager has a question before it stands on top of its holder's and its asker's moves.
 const LATE: SignedDuration = SignedDuration::from_mins(30);
@@ -46,6 +49,8 @@ pub struct Questioning {
     pub store: Arc<Store>,
     /// Whom each role and topic escalates to.
     pub routing: Routing,
+    /// The company's settings, whose projects tell where a decision holds.
+    pub build: Build,
     /// What puts the owner's answers on record as decisions.
     pub deciding: Arc<Deciding>,
 }
@@ -113,9 +118,19 @@ pub enum QuestionError {
         /// Why.
         why: String,
     },
-    /// What only a manager gives came from another member.
-    #[error("only a manager's question goes to the owner at once: leave out `--step`, `--by` and `--undo`")]
-    Managers,
+    /// What only the owner needs came with a question that goes to a member.
+    #[error(
+        "this question goes to a member: leave out `--step`, `--by` and `--undo`. It goes to the owner with a topic of the owner's, with `--kept-by P-…`, or with an answer that ends a decision"
+    )]
+    Members,
+    /// The decision keeps nothing for the owner where the question is asked.
+    #[error("{id} does not keep this question for the owner: {why}")]
+    NotKept {
+        /// The decision.
+        id: DecisionId,
+        /// Why.
+        why: String,
+    },
     /// The decision that a choice replaces is none that it can.
     #[error("no choice can replace {id}: {why}")]
     NotReplaced {
@@ -726,14 +741,37 @@ impl Questioning {
         Ok(heard)
     }
 
-    /// Takes `open` back for its asker; who had it reads so at its next turn.
+    /// Takes `open` back: who had it reads so at its next turn. Where a manager does it, its asker and who needs it hear
+    /// at once that it has no answer.
     fn take_back(&self, by: &answer::Asking, scene: &Scene, open: &Open) -> Result<Answered, Refusal> {
         let Question { id, about, what, .. } = &open.question;
         let at = self.now();
         // The managers put it to the owner, so they hear that the owner has it no more.
         let to = open.item.map_or(open.to.as_str(), |_| MANAGER);
+        let me = by.member.as_str();
+        let asker = scene.directory().heir(&open.question.asker);
+        let mut waiting = BTreeSet::new();
+        if asker != me {
+            let needing = open.question.needs.iter().flat_map(|whom| scene.members(whom));
+            waiting.extend(self.reachable(scene, needing.collect()));
+            waiting.insert(asker.to_owned());
+            waiting.remove(me);
+        }
+        let mut told = scene.holding(to);
+        told.retain(|member| member != me && !waiting.contains(member));
+        let unanswered = Sent {
+            to: waiting.into_iter().collect(),
+            answer: true,
+            reply: Some(open.first),
+            ..self.message(
+                by.into(),
+                scene.directory().label(&open.question.asker),
+                format!("{id}, a question of {about}, is off {OWNER}'s list, without an answer: a manager took it back. {what}"),
+                at,
+            )
+        };
         let told = Sent {
-            to: self.reachable(scene, scene.holding(to)),
+            to: self.reachable(scene, told),
             notice: true,
             wake: Some(Wake::Ride),
             ..self.message(
@@ -749,7 +787,7 @@ impl Questioning {
             at,
             how: How::TakenBack,
         };
-        let heard = self.end(scene, open, ended, [told])?;
+        let heard = self.end(scene, open, ended, [unanswered, told])?;
         Ok(Answered::Ended {
             heard,
             nobody: Vec::new(),
@@ -864,11 +902,13 @@ impl Answer<AskRoute> for Questioning {
         }
         self.replaceable(&ask.choices, &ask.about)?;
         let asker = by.member.as_str();
-        if scene.directory().is_manager(asker) {
-            return self.managers_own(by, &scene, ask);
+        match self.answerer(&scene, &ask)? {
+            Answerer::Owner(his) => return self.straight(by, &scene, ask, his),
+            Answerer::Member if scene.directory().is_manager(asker) => return self.straight(by, &scene, ask, None),
+            Answerer::Member => {}
         }
         if ask.owner.is_some() {
-            return Err(QuestionError::Managers.into());
+            return Err(QuestionError::Members.into());
         }
         let in_task = scene.task.members.get(asker).map(String::as_str);
         let role = in_task
@@ -913,7 +953,8 @@ impl Answer<AskRoute> for Questioning {
 }
 
 impl Answer<AnswerRoute> for Questioning {
-    /// Ends the question or passes it on, for the role that has it or a manager; its asker alone takes it back.
+    /// Ends the question or passes it on, for the role that has it or a manager. Its asker takes it back, and a manager
+    /// takes it off the owner's list.
     fn answer(&self, by: &answer::Asking, ask: Answering) -> Result<Answered, Refusal> {
         let Answering { id, act } = ask;
         let reach = self.sending.staff.reach()?;
@@ -926,7 +967,9 @@ impl Answer<AnswerRoute> for Questioning {
             Reply::Decision { decision } if manages => self.decision(by, &scene, &open, decision),
             Reply::Decision { .. } => Err(QuestionError::ManagersDecide.into()),
             Reply::Answer { .. } | Reply::Up { .. } if open.item.is_some() => Err(QuestionError::Owners(id).into()),
-            Reply::TakeBack if !scene.asked(&open, me) => Err(QuestionError::NotYours(id).into()),
+            Reply::TakeBack if !scene.asked(&open, me) && !(manages && open.item.is_some()) => {
+                Err(QuestionError::NotYours(id).into())
+            }
             Reply::Answer { .. } | Reply::Up { .. } if !answers => {
                 Err(QuestionError::Elsewhere { id, to: open.to }.into())
             }

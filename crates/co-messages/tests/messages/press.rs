@@ -83,6 +83,7 @@ pub fn warned() -> Details {
         by: None,
         undo: "Merge it later.".to_owned(),
         holds: Vec::new(),
+        his: None,
     }
 }
 

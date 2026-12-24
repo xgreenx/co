@@ -220,6 +220,7 @@ fn an_edited_item_loses_its_stand_and_is_read_alone() {
             by: None,
             undo: "Open the old one again.".to_owned(),
             holds: Vec::new(),
+            his: None,
         },
         button: item.button,
     };

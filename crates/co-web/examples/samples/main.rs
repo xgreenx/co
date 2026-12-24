@@ -499,6 +499,7 @@ impl Company {
             supersedes: None,
             reach: Some(Reach::of(level, Ends::Task)?),
             word: None,
+            keeps: None,
         })
     }
 

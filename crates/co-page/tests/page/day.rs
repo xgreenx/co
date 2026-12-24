@@ -375,6 +375,7 @@ fn no_event_names_what_the_page_never_shows() {
         by: None,
         undo: String::new(),
         holds: vec!["T-0008/Till".parse().expect("a hold")],
+        his: None,
     };
     let detailed = Blocker {
         details: Some(details),
