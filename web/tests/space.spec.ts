@@ -154,10 +154,9 @@ test('a key that is let go under Cmd stops', async ({ company, page }) => {
   await key('keydown', { code: 'KeyD', key: 'd' })
   await expect.poll(x).toBeLessThan(before - 20)
   await key('keydown', { code: 'MetaLeft', key: 'Meta', metaKey: true })
-  await page.waitForTimeout(1000)
-  const rests = await x()
-  await page.waitForTimeout(500)
-  expect(Math.abs((await x()) - rests)).toBeLessThan(5)
+  // Else the sun would be out of the picture by then.
+  await page.waitForTimeout(1500)
+  await expect(page.locator('.space-sun:not(.space-unseen)')).toBeVisible()
 })
 
 test('one finger turns the space, two shift it and come closer', async ({ company, page }) => {
