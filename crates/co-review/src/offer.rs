@@ -1,7 +1,7 @@
 //! What a merge line gives the owner to press, once nothing but the owner's own word is missing to the merge.
 
 use co_core::details::{Choice, Details, His, Say};
-use co_core::{PullRequestRef, Refusal, Ruling, Sha, ShortSha as _, TaskId};
+use co_core::{At, PrState, PullRequestRef, Refusal, Ruling, Sha, ShortSha as _, TaskId};
 use co_github::{GitHub, MergeStatus, RequiredChecks};
 use co_messages::button::fixed::Look;
 use co_messages::button::{Act, Buttons};
@@ -30,7 +30,7 @@ impl Company<'_> {
         let Ok(sha) = line.sha.parse::<Sha>() else {
             return Ok(Whose::NotYet);
         };
-        if line.joint {
+        if line.joint || self.staff()?.hold.is_some() || !Self::is_next(github, line)? {
             return Ok(Whose::NotYet);
         }
         let state = self.state(github, pr)?;
@@ -50,9 +50,17 @@ impl Company<'_> {
         };
         let stops = self.stops(github, &request, &state)?;
         let standing = &state.standing;
+        let checks = standing.ci.required_checks();
+        // Where GitHub runs no check, the runs that the line names stand for them, and `stops` tells one left out.
+        let unchecked = match &checks {
+            RequiredChecks::Absent(required) => {
+                !required.is_empty() || !self.config.approvals.merge.asks_runs(&pr.repo)
+            }
+            _ => false,
+        };
         if stops.iter().any(|stop| stop.kind != StopKind::Approval)
             || standing.merge.status == MergeStatus::Unknown
-            || matches!(standing.ci.required_checks(), RequiredChecks::Absent(_))
+            || unchecked
         {
             return Ok(Whose::NotYet);
         }
@@ -71,10 +79,26 @@ impl Company<'_> {
         let offer = Offer {
             what: Self::asks(pr, title.map(|title| title.text)),
             recommend: Self::say("yes")?,
-            details: Self::details(task, &act, Self::plain(why))?,
+            details: Read {
+                line,
+                act: &act,
+                at: state.at,
+                checks,
+            }
+            .details(task, Self::plain(why))?,
             act,
         };
         Ok(Whose::Owner(Box::new(offer)))
+    }
+
+    /// Whether each request that `line` puts before its own is merged.
+    fn is_next(github: &impl GitHub, line: &MergeLine) -> Result<bool, CompanyError> {
+        let first: Vec<PullRequestRef> = line.first().cloned().collect();
+        if first.is_empty() {
+            return Ok(true);
+        }
+        let states = github.pr_states(&first)?;
+        Ok(first.iter().all(|other| states.get(other) == Some(&PrState::Merged)))
     }
 
     /// What the owner is to do for `pr`, whose title is `title`; without one where a stranger wrote it.
@@ -89,16 +113,30 @@ impl Company<'_> {
         text.parse()
             .map_err(|e| Refusal::new(format!("the answer {text:?}: {e}")))
     }
+}
 
-    /// What the owner reads beside `act`, which is the owner's for `why`.
-    fn details(task: TaskId, act: &Act, why: String) -> Result<Details, Refusal> {
+/// What was read of a request before its merge went to the owner.
+struct Read<'r> {
+    line: &'r MergeLine,
+    act: &'r Act,
+    /// When.
+    at: At,
+    checks: RequiredChecks,
+}
+
+impl Read<'_> {
+    /// What the owner reads beside the act, which is the owner's for `why`. It stays as written, so what may change
+    /// says when it was so.
+    fn details(&self, task: TaskId, why: String) -> Result<Details, Refusal> {
+        let Read { line, act, at, checks } = self;
+        let at = at.civil().strftime("%-d %B %Y at %H:%M");
         let follows = match act {
             Act::Approve { .. } => "It is approved, and GitHub merges it.",
             _ => "It merges.",
         };
         let choice = |say: &str, then: &str| -> Result<Choice, Refusal> {
             Ok(Choice {
-                say: Self::say(say)?,
+                say: Company::say(say)?,
                 then: then.to_owned(),
                 replaces: None,
             })
@@ -106,12 +144,16 @@ impl Company<'_> {
         Ok(Details {
             task: Some(task),
             step: format!(
-                "Its reviews are done and its checks passed at commit {}.",
+                "On {at} its reviews approved commit {}. Its checks: {checks}.",
                 act.head().as_str().short_sha()
             ),
-            why: "Nothing but your word is missing to this merge, which its author asks for.".to_owned(),
+            why: match line.by_itself {
+                Some(_) => "Its author asks for this merge, and says that nothing else has to happen first.",
+                None => "Its author asks for this merge. Their line does not say whether something else has to happen first.",
+            }
+            .to_owned(),
             act: vec![format!("Press the button. {follows}")],
-            because: "Each review it needs approves this commit, and nobody holds it.".to_owned(),
+            because: format!("On {at} each review it needs approved this commit, and nobody held it."),
             choices: vec![choice("yes", follows)?, choice("no", "It stays open.")?],
             takes: "One press.".to_owned(),
             by: Some("It names no date.".to_owned()),

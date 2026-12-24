@@ -1,18 +1,21 @@
 //! The merges that wait for the owner's word alone: when one goes onto the owner's list, when it comes off, and when
 //! GitHub is asked about it.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread;
 use std::time::Duration;
 
 use co_core::company::APP_LOGIN;
 use co_core::details::{Choice, Details, His};
-use co_core::{MANAGER, PrState, PullRequestRef, Refusal, RunRef};
+use co_core::{MANAGER, MergesWithoutOwner, PrState, PullRequestRef, Refusal, RunRef};
 use co_fixtures::github::FakeGitHub;
-use co_fixtures::tasks::{HEAD, TaskFolder, URL};
+use co_fixtures::tasks::{HEAD, TaskFolder, URL, session};
 use co_github::{Act, Head, Login, MergeMethod};
 use co_messages::members::KeptStaff;
-use co_messages::messages::record::{Awaited, AwaitedDone, Ending, MergeLine, PrHold, PrUnhold, Record, RunNow, Wake};
-use co_messages::messages::room::Room;
+use co_messages::messages::record::{
+    Awaited, AwaitedDone, ByItself, Ending, MergeLine, PrHold, PrUnhold, Record, RunNow, Wake,
+};
+use co_messages::messages::room::{Part, Room};
 use co_messages::msg::merge::{Offer, Whose};
 use co_messages::msg::wait::{Heard, Hearing};
 use co_messages::send::{Secrets, Sending, Settlements};
@@ -28,6 +31,7 @@ use crate::moves::room;
 const NOW: &str = "2026-12-20T10:00:00Z";
 const LATER: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const AUTHOR: &str = "local_developer";
+const TASK: &str = "T-0001";
 
 struct NoSecret;
 
@@ -116,7 +120,7 @@ fn owners(head: &str) -> Whose {
 
 /// The staffed task with request 9 open, a line of its author for it, and the duty.
 struct Desk {
-    _tasks: TaskFolder,
+    tasks: TaskFolder,
     room: Arc<Room>,
     judge: Told,
     news: OfferNews,
@@ -159,7 +163,7 @@ impl Desk {
         let judge = Told(Arc::new(Mutex::new((Ok(whose), 0))));
         let news = OfferNews::of(Arc::clone(&room));
         let desk = Desk {
-            _tasks: tasks,
+            tasks,
             duty: Offers::of(staff, sending, Arc::new(github), judge.clone(), news.clone()),
             room,
             judge,
@@ -176,6 +180,10 @@ impl Desk {
 
     /// The author's line for `sha`.
     fn lines(&self, id: &str, sha: &str) {
+        self.adds_line(id, sha, None);
+    }
+
+    fn adds_line(&self, id: &str, sha: &str, by_itself: Option<ByItself>) {
         self.add(Record::MergeLine(MergeLine {
             id: id.parse().expect("a message"),
             by: AUTHOR.to_owned(),
@@ -184,7 +192,7 @@ impl Desk {
             tested_on: None,
             joint: false,
             unnamed: None,
-            by_itself: None,
+            by_itself,
         }));
     }
 
@@ -211,11 +219,15 @@ impl Desk {
 
     /// GitHub's event of request 9.
     fn hears(&self) {
+        self.hears_of(9);
+    }
+
+    fn hears_of(&self, number: u64) {
         self.news.hear(&GitHubEvent {
             delivery: None,
             kind: Kind::PullRequest,
             repo: URL.parse::<PullRequestRef>().expect("a pull request").repo,
-            number: Some(9),
+            number: Some(number),
             head: None,
             outside: None,
             going: false,
@@ -325,8 +337,8 @@ fn a_held_or_listed_request_is_not_offered() {
     assert_eq!(desk.passes(1).1, [own]);
 }
 
-/// GitHub is asked again for what can have changed the answer. Breaks: ask at each pass; hear no event; or keep a refused
-/// read as an answer.
+/// GitHub is asked again for what can have changed the answer. Breaks: ask at each pass; hear no event; or ask again at
+/// once after a read that was refused.
 #[test]
 fn github_is_asked_again_only_after_a_change_or_a_while() {
     let mut desk = Desk::open(Whose::NotYet);
@@ -337,12 +349,84 @@ fn github_is_asked_again_only_after_a_change_or_a_while() {
     assert_eq!(desk.passes(10).0, 1);
     desk.says(Err(Refusal::new("GitHub does not answer")));
     assert_eq!(desk.passes(10).0, 1);
+    assert_eq!(desk.passes(1).0, 0);
+    desk.hears();
     assert_eq!(desk.passes(1).0, 1);
 
     desk.says(Ok(Whose::Company));
-    assert_eq!(desk.passes(1).0, 1);
+    assert_eq!(desk.passes(10).0, 1);
     desk.hears();
     assert_eq!(desk.passes(60).0, 0);
     desk.lines("M-900002", HEAD);
     assert_eq!(desk.passes(1).0, 1);
+}
+
+/// Break: hear only of the request itself, and the owner waits ten minutes for a merge whose turn has come.
+#[test]
+fn an_event_of_the_request_that_merges_first_brings_a_read() {
+    let mut desk = Desk::open(Whose::NotYet);
+    let first = PullRequestRef {
+        number: 8,
+        ..URL.parse().expect("a pull request")
+    };
+    desk.adds_line("M-900002", HEAD, Some(ByItself { after: vec![first] }));
+    assert_eq!(desk.passes(0).0, 1);
+    desk.hears_of(7);
+    assert_eq!(desk.passes(1).0, 0);
+    desk.hears_of(8);
+    assert_eq!(desk.passes(1).0, 1);
+}
+
+/// Break: leave out whether the task asks, and the owner who asked to see each merge sees none of its open ones.
+#[test]
+fn a_task_that_starts_to_ask_the_owner_brings_a_read() {
+    let mut desk = Desk::open(Whose::Company);
+    assert_eq!(desk.passes(0).0, 1);
+    assert_eq!(desk.passes(60).0, 0);
+    let asks = MergesWithoutOwner {
+        on: false,
+        decision: None,
+        word: None,
+    };
+    let manager = session("local_manager");
+    desk.tasks
+        .append(TASK, &manager, asks.into(), None)
+        .expect("the switch");
+    assert_eq!(desk.passes(1).0, 1);
+}
+
+/// Breaks: turn at a pace of its own; or leave one of these out of what wakes it.
+#[test]
+fn the_duty_sleeps_until_something_it_reads_changes() {
+    let mut desk = Desk::open(Whose::NotYet);
+    desk.passes(0);
+    assert_eq!(desk.duty.every(desk.now), Duration::from_secs(10 * 60));
+    desk.says(Ok(Whose::Company));
+    desk.passes(10);
+    assert!(desk.duty.every(desk.now) > Duration::from_secs(60 * 60));
+
+    let mut news = desk.duty.news().expect("the news").expect("a bell");
+    let (rings, rung) = mpsc::channel();
+    let hearing = thread::spawn(move || while news.wait().is_ok() && rings.send(()).is_ok() {});
+    let rang = |what: &str| {
+        let ring = rung.recv_timeout(Duration::from_secs(20));
+        assert!(ring.is_ok(), "no ring: {what}");
+    };
+    rang("the start");
+    desk.hears();
+    rang("an event");
+    desk.lines("M-900002", HEAD);
+    rang("a line");
+    desk.add(Record::PrHeld(PrHold {
+        pr: URL.parse().expect("a pull request"),
+        by: "local_lead".to_owned(),
+        at: desk.now.into(),
+        reason: "The index is missing.".to_owned(),
+    }));
+    rang("a hold");
+    desk.room.moved(Part::Store);
+    rang("a change of the tasks");
+    drop(rung);
+    desk.hears();
+    hearing.join().expect("the bell's thread");
 }

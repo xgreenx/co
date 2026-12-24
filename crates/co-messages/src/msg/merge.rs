@@ -77,8 +77,8 @@ impl Sending {
                 address: MANAGER.to_owned(),
                 to: managers,
                 text: format!(
-                    "{pr} is on {OWNER}'s list as item {n}: nothing but {OWNER}'s own word is missing to its merge. `co \
-                     wait done {n}` takes it off."
+                    "{pr} is on {OWNER}'s list as item {n}: its author asks for the merge, and that is {OWNER}'s. `co wait \
+                     done {n}` takes it off."
                 ),
                 at,
                 wake: Wake::Ride,

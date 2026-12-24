@@ -64,6 +64,8 @@ pub enum Part {
     Disk,
     /// The deployments that go on.
     Deploys,
+    /// What GitHub told of the requests with a merge line.
+    Offers,
 }
 
 /// How often each part changed since the daemon started.
@@ -79,6 +81,7 @@ struct Moves {
     quiet: AtomicU64,
     disk: AtomicU64,
     deploys: AtomicU64,
+    offers: AtomicU64,
 }
 
 impl Moves {
@@ -94,6 +97,7 @@ impl Moves {
             Part::Quiet => &self.quiet,
             Part::Disk => &self.disk,
             Part::Deploys => &self.deploys,
+            Part::Offers => &self.offers,
         }
     }
 }

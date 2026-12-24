@@ -4,13 +4,14 @@ use std::collections::BTreeMap;
 
 use co_core::company::OWNER_LOGIN;
 use co_core::details::His;
-use co_core::{MergesWithoutOwner, PrState};
+use co_core::{MergesWithoutOwner, PrState, PullRequestRef};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::tasks::{HEAD, URL};
 use co_github::{Act, IssueText, Login, MergeMethod, MergeStatus, ReviewDecision, RollupState, Settlement, Title};
 use co_messages::button::Buttons;
-use co_messages::messages::record::MergeLine;
+use co_messages::messages::record::{ByItself, MergeLine};
 use co_messages::msg::merge::{Offer, Whose};
+use co_store::roster::Change;
 
 use crate::fixture::{Desk, Outcome, Told};
 use crate::merge::{github, with};
@@ -139,7 +140,7 @@ fn a_merge_that_waits_for_something_else_is_not_offered() -> Outcome {
     let cases = [
         ("a check runs", red(RollupState::Pending)?),
         ("a check failed", red(RollupState::Failure)?),
-        ("no check ran", with(|ci, _, _| ci.state = None)?),
+        ("no check ran that must", with(|ci, _, _| ci.state = None)?),
         ("a draft", with(|ci, _, _| ci.draft = true)?),
         ("a conflict", with(|_, merge, _| merge.status = MergeStatus::Dirty)?),
         (
@@ -198,6 +199,68 @@ fn a_merge_that_waits_for_something_else_is_not_offered() -> Outcome {
     for (why, line) in lines {
         assert_eq!(desk.whose(&github, &line)?, Whose::NotYet, "{why}");
     }
+    Ok(())
+}
+
+/// Breaks: leave the order of the line out, and the owner merges a request before the one it needs; or take a closed one
+/// for merged.
+#[test]
+fn a_merge_after_another_is_offered_once_that_one_is_merged() -> Outcome {
+    let desk = Desk::asking()?;
+    let first = PullRequestRef {
+        number: 8,
+        ..URL.parse()?
+    };
+    let line = MergeLine {
+        by_itself: Some(ByItself {
+            after: vec![first.clone()],
+        }),
+        ..line()?
+    };
+    for (state, offered) in [
+        (PrState::Open, false),
+        (PrState::Closed, false),
+        (PrState::Merged, true),
+    ] {
+        let mut github = titled(github(), false)?;
+        github.states.insert(first.to_string(), state);
+        let whose = desk.whose(&github, &line)?;
+        assert_eq!(matches!(whose, Whose::Owner(_)), offered, "{state:?}");
+    }
+    Ok(())
+}
+
+/// Break: leave the stop out.
+#[test]
+fn no_merge_is_offered_while_the_owner_stops_all_work() -> Outcome {
+    let desk = Desk::asking()?;
+    desk.staff(Change::Held {
+        at: "2026-12-17T10:00:00+00:00".parse()?,
+        entry: "P-1".to_owned(),
+        words: "stop".to_owned(),
+    })?;
+    assert_eq!(desk.whose(&titled(github(), false)?, &line()?)?, Whose::NotYet);
+    Ok(())
+}
+
+/// Breaks: keep each head without a check back, and no request of a repository without checks is ever offered; or say
+/// that its checks passed.
+#[test]
+fn where_github_runs_no_check_the_runs_that_the_line_names_stand_for_them() -> Outcome {
+    let desk = Desk::asking()?;
+    let mut github = titled(with(|ci, _, _| ci.state = None)?, false)?;
+    github.ci.get_mut(URL).ok_or("PR 9's checks")?.required.clear();
+    let offer = desk.offer(&github)?;
+    assert!(
+        offer.details.step.ends_with("Its checks: none at this head."),
+        "{}",
+        offer.details.step
+    );
+    let unnamed = MergeLine {
+        unnamed: Some(vec!["cargo test".to_owned()]),
+        ..line()?
+    };
+    assert_eq!(desk.whose(&github, &unnamed)?, Whose::NotYet);
     Ok(())
 }
 

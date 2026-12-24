@@ -2,26 +2,27 @@
 //! comes off once the request's head is another one.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::mem;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use std::{io, mem};
 
 use co_core::{PrState, PullRequestRef, Refusal, Repo, Sha};
 use co_github::{GitHub, GitHubError};
 use co_messages::members::KeptStaff;
+use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::record::MergeLine;
-use co_messages::messages::room::Room;
+use co_messages::messages::room::{Part, Room};
 use co_messages::msg::merge::Whose;
 use co_messages::send::Sending;
 use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
 
-use crate::duty::{Duty, Tell};
+use crate::duty::{Duty, News, Tell};
 use crate::event::GitHubEvent;
 use crate::prs::Hears;
 
-/// How often the log and the store are looked at for a line, an approve or a hold that is new. It asks GitHub nothing.
-const EVERY: Duration = Duration::from_secs(60);
+/// How long the duty sleeps while no request is to be read again: its news wakes it.
+const IDLE: Duration = Duration::from_secs(24 * 60 * 60);
 /// How long after GitHub was read for a request it is read again without an event: GitHub sends none once it has worked
 /// out whether one merges, and one may be lost.
 const AGAIN: SignedDuration = SignedDuration::from_mins(10);
@@ -63,9 +64,10 @@ impl OfferNews {
 impl Hears for OfferNews {
     fn hear(&self, event: &GitHubEvent) {
         // Only what a line asks for is kept, so that what nobody follows does not add up.
-        let asked = self
-            .room
-            .read(|mailroom| mailroom.last_lines().any(|line| line.pr.repo == event.repo));
+        let asked = self.room.read(|mailroom| {
+            let mut lines = mailroom.last_lines();
+            lines.any(|line| line.pr.repo == event.repo || line.first().any(|first| first.repo == event.repo))
+        });
         if !asked {
             return;
         }
@@ -79,6 +81,34 @@ impl Hears for OfferNews {
         if let Some(head) = &event.head {
             named.commits.insert((event.repo.clone(), head.clone()));
         }
+        drop(named);
+        self.room.moved(Part::Offers);
+    }
+}
+
+/// What wakes the duty: an event of a request with a line, another line, hold or merge on the owner's list, or a change
+/// of the tasks, whose verdicts and switches it reads.
+struct Moved {
+    room: Arc<Room>,
+    seen: Option<(BTreeMap<PullRequestRef, Subject>, [u64; 2])>,
+}
+
+impl News for Moved {
+    fn wait(&mut self) -> io::Result<()> {
+        loop {
+            let (room, seen) = (&self.room, &self.seen);
+            let now = room.wait(Instant::now() + IDLE, |mailroom| {
+                let now = (
+                    Subject::logged(mailroom),
+                    [Part::Offers, Part::Store].map(|part| room.moves(part)),
+                );
+                (seen.as_ref() != Some(&now)).then_some(now)
+            });
+            if now.is_some() {
+                self.seen = now;
+                return Ok(());
+            }
+        }
     }
 }
 
@@ -91,9 +121,29 @@ struct Subject {
     said: usize,
     /// How many members hold it.
     holds: usize,
+    /// Whether its task asks the owner about each merge.
+    asks: bool,
 }
 
-/// When GitHub was read for a request.
+impl Subject {
+    /// Each request that a line or the owner's list asks about, as far as the log tells.
+    fn logged(mailroom: &Mailroom) -> BTreeMap<PullRequestRef, Subject> {
+        let subject = |pr: &PullRequestRef, line: Option<&MergeLine>| Subject {
+            line: line.cloned(),
+            said: 0,
+            holds: mailroom.pr_holds(pr).len(),
+            asks: false,
+        };
+        let listed = mailroom.offers().filter_map(|item| item.link.as_ref());
+        let listed = listed.map(|pr| (pr.clone(), subject(pr, None)));
+        let asked = mailroom
+            .last_lines()
+            .map(|line| (line.pr.clone(), subject(&line.pr, Some(line))));
+        listed.chain(asked).collect()
+    }
+}
+
+/// When GitHub was read for a request, or did not answer.
 struct Read {
     subject: Subject,
     at: Timestamp,
@@ -142,24 +192,13 @@ impl<G, J> Offers<G, J> {
 
     /// The requests followed, each with what it is to be read for.
     fn followed(&self) -> Result<BTreeMap<PullRequestRef, Subject>, Refusal> {
-        let mut followed: BTreeMap<PullRequestRef, Subject> = self.sending.room.read(|mailroom| {
-            let subject = |pr: &PullRequestRef, line: Option<&MergeLine>| Subject {
-                line: line.cloned(),
-                said: 0,
-                holds: mailroom.pr_holds(pr).len(),
-            };
-            let listed = mailroom.offers().filter_map(|item| item.link.as_ref());
-            let listed = listed.map(|pr| (pr.clone(), subject(pr, None)));
-            let asked = mailroom
-                .last_lines()
-                .map(|line| (line.pr.clone(), subject(&line.pr, Some(line))));
-            listed.chain(asked).collect()
-        });
+        let mut followed = self.sending.room.read(Subject::logged);
         self.staff.read(|index, _| {
             for (pr, subject) in &mut followed {
                 let url = pr.to_string();
                 let task = index.task_of(&url).ok().flatten();
                 subject.said = task.map_or(0, |task| task.thread(&url).len());
+                subject.asks = task.is_some_and(|task| !task.merges_without_owner());
             }
         })?;
         Ok(followed)
@@ -172,7 +211,10 @@ impl<G, J> Offers<G, J> {
         };
         let commit = |sha: Sha| named.commits.contains(&(pr.repo.clone(), sha));
         let line = subject.line.as_ref();
-        let heard = named.requests.contains(pr) || line.is_some_and(|line| line.sha.parse().is_ok_and(commit));
+        let first = |line: &MergeLine| line.first().any(|first| named.requests.contains(first));
+        let heard = named.requests.contains(pr)
+            || line.is_some_and(first)
+            || line.is_some_and(|line| line.sha.parse().is_ok_and(commit));
         !read.company && (heard || now.duration_since(read.at) >= AGAIN)
     }
 }
@@ -207,8 +249,17 @@ impl<G: GitHub + Send + Sync + 'static, J: Judges> Duty for Offers<G, J> {
     type Told = ();
     type Error = OffersError;
 
-    fn every(&self, _: Timestamp) -> Duration {
-        EVERY
+    fn every(&self, now: Timestamp) -> Duration {
+        let open = self.read.values().filter(|read| !read.company);
+        let next = open.map(|read| AGAIN - now.duration_since(read.at)).min();
+        next.map_or(IDLE, |left| Duration::try_from(left).unwrap_or_default())
+    }
+
+    fn news(&self) -> io::Result<Option<Box<dyn News>>> {
+        Ok(Some(Box::new(Moved {
+            room: Arc::clone(&self.sending.room),
+            seen: None,
+        })))
     }
 
     fn pass(&mut self, (): &mut (), now: Timestamp) -> Result<Vec<Tell>, OffersError> {
@@ -219,21 +270,25 @@ impl<G: GitHub + Send + Sync + 'static, J: Judges> Duty for Offers<G, J> {
         if due.is_empty() {
             return Ok(Vec::new());
         }
-        // One that is not read to its end is due again at the next pass.
-        self.read.retain(|pr, _| !due.contains_key(pr));
         let prs: Vec<PullRequestRef> = due.keys().cloned().collect();
-        let heads = self.github.heads(&prs)?;
+        let heads = self.github.heads(&prs);
+        // One that does not read waits as long as one that did: what stays wrong is not asked at each change.
         for (pr, subject) in due {
-            let head = heads.get(&pr).filter(|head| head.state == PrState::Open);
-            let head = head.and_then(|head| head.sha.parse::<Sha>().ok());
-            match self.look(&pr, subject.line.as_ref(), head.as_ref()) {
-                Ok(company) => {
-                    let at = now;
-                    self.read.insert(pr, Read { subject, at, company });
-                }
-                Err(error) => tracing::warn!(%error, %pr, "co_watch::offers: whose merge it is is not known"),
+            let mut company = false;
+            if let Ok(heads) = &heads {
+                let head = heads.get(&pr).filter(|head| head.state == PrState::Open);
+                let head = head.and_then(|head| head.sha.parse::<Sha>().ok());
+                company = self
+                    .look(&pr, subject.line.as_ref(), head.as_ref())
+                    .unwrap_or_else(|error| {
+                        tracing::warn!(%error, %pr, "co_watch::offers: whose merge it is is not known");
+                        false
+                    });
             }
+            let at = now;
+            self.read.insert(pr, Read { subject, at, company });
         }
+        heads?;
         Ok(Vec::new())
     }
 }
