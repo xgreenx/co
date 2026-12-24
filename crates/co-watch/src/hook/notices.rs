@@ -1493,6 +1493,7 @@ impl Told {
             Told::Ci {
                 head,
                 outcome: Outcome::Passed,
+                draft: true | false,
                 ..
             } => Some(head),
             _ => None,
