@@ -395,12 +395,14 @@ fn a_task_that_starts_to_ask_the_owner_brings_a_read() {
     assert_eq!(desk.passes(1).0, 1);
 }
 
-/// Breaks: turn at a pace of its own; or leave one of these out of what wakes it.
+/// Breaks: turn at a pace of its own; turn without a pause once a read is overdue; or leave one of these out of what wakes it.
 #[test]
 fn the_duty_sleeps_until_something_it_reads_changes() {
     let mut desk = Desk::open(Whose::NotYet);
     desk.passes(0);
     assert_eq!(desk.duty.every(desk.now), Duration::from_secs(10 * 60));
+    let overdue = desk.now + Duration::from_secs(11 * 60);
+    assert_eq!(desk.duty.every(overdue), Duration::from_secs(60));
     desk.says(Ok(Whose::Company));
     desk.passes(10);
     assert!(desk.duty.every(desk.now) > Duration::from_secs(60 * 60));

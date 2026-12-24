@@ -22,6 +22,8 @@ use crate::duty::{Duty, News, Tell};
 use crate::event::GitHubEvent;
 use crate::prs::Hears;
 
+/// The shortest sleep. A read is overdue only where no pass could run, which is no reason to turn without a pause.
+const PAUSE: Duration = Duration::from_secs(60);
 /// How long the duty sleeps while no request is to be read again: its news wakes it.
 const IDLE: Duration = Duration::from_secs(24 * 60 * 60);
 /// How long after GitHub was read for a request it is read again without an event: GitHub sends none once it has worked
@@ -257,7 +259,9 @@ impl<G: GitHub + Send + Sync + 'static, J: Judges> Duty for Offers<G, J> {
     fn every(&self, now: Timestamp) -> Duration {
         let open = self.read.values().filter(|read| !read.company);
         let next = open.map(|read| AGAIN - now.duration_since(read.at)).min();
-        next.map_or(IDLE, |left| Duration::try_from(left).unwrap_or_default())
+        next.map_or(IDLE, |left| {
+            Duration::try_from(left).map_or(PAUSE, |left| left.max(PAUSE))
+        })
     }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
