@@ -42,6 +42,7 @@
                                                 "startedAt": "2026-12-24T05:45:46Z",
                                                 "completedAt": "2026-12-24T05:45:50Z",
                                                 "checkSuite": {
+                                                    "id": "suite-1",
                                                     "app": {
                                                         "slug": "github-actions"
                                                     },
@@ -61,6 +62,7 @@
                                                 "startedAt": "2026-12-24T05:46:02Z",
                                                 "completedAt": "2026-12-24T05:50:13Z",
                                                 "checkSuite": {
+                                                    "id": "suite-2",
                                                     "app": {
                                                         "slug": "github-actions"
                                                     },
@@ -80,6 +82,7 @@
                                                 "startedAt": "2026-12-24T05:50:17Z",
                                                 "completedAt": "2026-12-24T05:50:19Z",
                                                 "checkSuite": {
+                                                    "id": "suite-2",
                                                     "app": {
                                                         "slug": "github-actions"
                                                     },
@@ -99,6 +102,7 @@
                                                 "startedAt": "2026-12-24T05:45:54Z",
                                                 "completedAt": "2026-12-24T05:45:57Z",
                                                 "checkSuite": {
+                                                    "id": "suite-1",
                                                     "app": {
                                                         "slug": "github-actions"
                                                     },
@@ -161,6 +165,7 @@
                                                 "startedAt": "2026-12-24T06:10:00Z",
                                                 "completedAt": "2026-12-24T06:14:00Z",
                                                 "checkSuite": {
+                                                    "id": "suite-3",
                                                     "app": {
                                                         "slug": "github-actions"
                                                     },
@@ -180,6 +185,7 @@
                                                 "startedAt": "2026-12-24T06:20:00Z",
                                                 "completedAt": "2026-12-24T06:20:09Z",
                                                 "checkSuite": {
+                                                    "id": "suite-4",
                                                     "app": {
                                                         "slug": "github-actions"
                                                     },
@@ -242,6 +248,7 @@
                                                 "startedAt": "2026-12-24T07:01:00Z",
                                                 "completedAt": "2026-12-24T07:05:00Z",
                                                 "checkSuite": {
+                                                    "id": "suite-5",
                                                     "app": {
                                                         "slug": "github-actions"
                                                     },
@@ -261,6 +268,7 @@
                                                 "startedAt": null,
                                                 "completedAt": null,
                                                 "checkSuite": {
+                                                    "id": "suite-6",
                                                     "app": {
                                                         "slug": "github-actions"
                                                     },
@@ -323,6 +331,7 @@
                                                 "startedAt": "2026-12-24T08:00:00Z",
                                                 "completedAt": "2026-12-24T08:03:00Z",
                                                 "checkSuite": {
+                                                    "id": "suite-7",
                                                     "app": {
                                                         "slug": "github-actions"
                                                     },
@@ -342,6 +351,90 @@
                                                 "startedAt": "2026-12-24T08:01:00Z",
                                                 "completedAt": "2026-12-24T08:04:00Z",
                                                 "checkSuite": {
+                                                    "id": "suite-8",
+                                                    "app": {
+                                                        "slug": "github-actions"
+                                                    },
+                                                    "workflowRun": {
+                                                        "event": "pull_request",
+                                                        "workflow": {
+                                                            "id": "checks"
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    ]
+                }
+            }
+        },
+        "p4": {
+            "pullRequest": {
+                "headRefName": "feature",
+                "baseRefName": "main",
+                "baseRef": {
+                    "rules": {
+                        "nodes": [
+                            {
+                                "parameters": {
+                                    "requiredStatusChecks": [
+                                        {
+                                            "context": "ci"
+                                        }
+                                    ]
+                                }
+                            }
+                        ]
+                    }
+                },
+                "isCrossRepository": false,
+                "author": {
+                    "login": "bo",
+                    "__typename": "User"
+                },
+                "isDraft": false,
+                "head": {
+                    "nodes": [
+                        {
+                            "commit": {
+                                "oid": "75c0ffee",
+                                "statusCheckRollup": {
+                                    "state": "PENDING",
+                                    "contexts": {
+                                        "nodes": [
+                                            {
+                                                "__typename": "CheckRun",
+                                                "id": "run-11",
+                                                "name": "ci",
+                                                "conclusion": "SUCCESS",
+                                                "startedAt": "2026-12-24T09:04:00Z",
+                                                "completedAt": "2026-12-24T09:04:05Z",
+                                                "checkSuite": {
+                                                    "id": "suite-9",
+                                                    "app": {
+                                                        "slug": "github-actions"
+                                                    },
+                                                    "workflowRun": {
+                                                        "event": "pull_request",
+                                                        "workflow": {
+                                                            "id": "checks"
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            {
+                                                "__typename": "CheckRun",
+                                                "id": "run-12",
+                                                "name": "tests",
+                                                "conclusion": null,
+                                                "startedAt": "2026-12-24T09:30:00Z",
+                                                "completedAt": null,
+                                                "checkSuite": {
+                                                    "id": "suite-10",
                                                     "app": {
                                                         "slug": "github-actions"
                                                     },

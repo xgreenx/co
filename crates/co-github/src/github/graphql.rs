@@ -383,16 +383,32 @@ fn uppercase<'de, D: Deserializer<'de>>(found: D) -> Result<Option<Conclusion>, 
 
 impl Rollup {
     /// The newest run of each check, in the checks' first order. A run a later one took over stays in GitHub's list, and
-    /// its end says nothing of the head any more.
+    /// its end says nothing of the head any more. Once a workflow runs anew, each check of its run before is taken over,
+    /// also one the new run has not come to: GitHub lists a job that waits for others only when it may start.
     fn newest(&self) -> Vec<&Context> {
-        let mut newest: IndexMap<(&str, Option<&Suite>), &Context> = IndexMap::new();
-        for context in self.contexts.iter().flat_map(|contexts| &contexts.nodes) {
-            let held = newest.entry(context.check()).or_insert(context);
+        let listed = || self.contexts.iter().flat_map(|contexts| &contexts.nodes);
+        let runs = Self::newest_by(listed(), |context| context.suite().map(Suite::source));
+        let current = listed().filter(|context| {
+            let suite = context.suite();
+            suite.is_none_or(|suite| runs.get(&Some(suite.source())).and_then(|run| run.suite()) == Some(suite))
+        });
+        let checks = Self::newest_by(current, |context| (context.name(), context.suite()));
+        checks.into_values().collect()
+    }
+
+    /// The newest of the `contexts` that share a key.
+    fn newest_by<'a, K: Eq + Hash>(
+        contexts: impl Iterator<Item = &'a Context>,
+        key: impl Fn(&'a Context) -> K,
+    ) -> IndexMap<K, &'a Context> {
+        let mut newest = IndexMap::new();
+        for context in contexts {
+            let held = newest.entry(key(context)).or_insert(context);
             if context.age() >= held.age() {
                 *held = context;
             }
         }
-        newest.into_values().collect()
+        newest
     }
 
     /// How the checks stand together, by the newest run of each. GitHub's own word counts the runs before it, so it
@@ -413,13 +429,21 @@ impl Rollup {
     }
 }
 
-/// What a check run belongs to. Two workflows, or two events, may each run a check of one name, and neither run stands
-/// for the other.
+/// The check runs that one event started together.
 #[derive(Debug, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Suite {
+    id: String,
     app: Option<SuiteApp>,
     workflow_run: Option<SuiteRun>,
+}
+
+impl Suite {
+    /// What starts such a suite. Two workflows, or two events, may each run a check of one name, and neither run stands
+    /// for the other.
+    fn source(&self) -> (Option<&SuiteApp>, Option<&SuiteRun>) {
+        (self.app.as_ref(), self.workflow_run.as_ref())
+    }
 }
 
 /// The app that runs the checks of a suite.
@@ -499,15 +523,15 @@ impl Context {
         }
     }
 
-    /// Which check it is a run of.
-    fn check(&self) -> (&str, Option<&Suite>) {
+    /// The suite of a check run; none of a commit status.
+    fn suite(&self) -> Option<&Suite> {
         match self {
-            Self::CheckRun { name, check_suite, .. } => (name, check_suite.as_ref()),
-            Self::StatusContext { context, .. } => (context, None),
+            Self::CheckRun { check_suite, .. } => check_suite.as_ref(),
+            Self::StatusContext { .. } => None,
         }
     }
 
-    /// Its place among the runs of its check, the newest last: one that waits to start is newer than each that started,
+    /// Its place among the runs it is told apart from, the newest last: one that waits to start is newer than each that started,
     /// and of two from one second the one that has not passed counts.
     fn age(&self) -> (bool, Option<At>, bool) {
         let began = match self {

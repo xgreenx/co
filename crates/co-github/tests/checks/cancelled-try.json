@@ -47,14 +47,14 @@
                                                 "__typename": "CheckRun",
                                                 "id": "run-4",
                                                 "name": "lints",
-                                                "checkSuite": { "app": null, "workflowRun": { "event": "push", "workflow": { "id": "checks" } } },
+                                                "checkSuite": { "id": "suite-1", "app": null, "workflowRun": { "event": "push", "workflow": { "id": "checks" } } },
                                                 "conclusion": "CANCELLED"
                                             },
                                             {
                                                 "__typename": "CheckRun",
                                                 "id": "run-5",
                                                 "name": "lints",
-                                                "checkSuite": { "app": null, "workflowRun": { "event": "pull_request", "workflow": { "id": "checks" } } },
+                                                "checkSuite": { "id": "suite-2", "app": null, "workflowRun": { "event": "pull_request", "workflow": { "id": "checks" } } },
                                                 "conclusion": "FAILURE",
                                                 "startedAt": "2026-12-02T07:30:05Z",
                                                 "completedAt": "2026-12-02T07:32:40Z"

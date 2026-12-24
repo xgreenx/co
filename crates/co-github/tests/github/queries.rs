@@ -898,15 +898,17 @@ fn a_heads_checks_tell_the_cancelled_the_running_and_the_required() {
     assert!(query.contains("requiredStatusChecks { context }"), "{query}");
 }
 
-/// A made-up answer for PRs 51 to 54, whose heads each ran `ci` twice.
+/// A made-up answer for PRs 51 to 55, whose heads each ran their checks twice; on the last, `tests` runs anew and `ci`,
+/// which waits for it, is not listed again yet.
 const RAN_AGAIN: &str = include_str!("../checks/ran-again.json");
 
 /// The newest run of a check speaks for it: a head passes once the run after a cancelled one passed, fails when its
-/// newest was cancelled, and waits while its newest waits. One workflow's run never stands for another's of the same
-/// name. Break: judge every run; take the last one listed; or tell checks apart by name alone.
+/// newest was cancelled, and waits while its newest waits or is still to come. One workflow's run never stands for
+/// another's of the same name. Break: judge every run; take the last one listed; tell checks apart by name alone; or
+/// keep the checks of a suite a newer one took over.
 #[test]
 fn the_newest_run_of_a_check_speaks_for_it() {
-    let prs = [51, 52, 53, 54].map(|number| reference(&format!("https://github.com/acme/site/pull/{number}")));
+    let prs = [51, 52, 53, 54, 55].map(|number| reference(&format!("https://github.com/acme/site/pull/{number}")));
     let script = ScriptedGh::new(&[Answer::ok(RAN_AGAIN), annotated(&[])]);
     let checks = script.gh().checks(&prs).expect("the checks");
     let stands: Vec<_> = prs
@@ -921,6 +923,7 @@ fn the_newest_run_of_a_check_speaks_for_it() {
             stood("FAILED: ci", Some(Outcome::Failed)),
             stood("still running: ci", None),
             stood("FAILED: ci", Some(Outcome::Failed)),
+            stood("still running: ci", None),
         ]
     );
     assert!(checks[&prs[0]].failing.is_empty(), "{:?}", checks[&prs[0]]);
