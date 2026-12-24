@@ -4,10 +4,12 @@
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io;
+use std::path::Path;
 
 use co_command::ghapp::{Age, AppError, Mint};
 use co_command::shim::{Public, Shim, ShimError};
 use co_core::Env;
+use co_core::config::Acts;
 use co_fixtures::Program;
 use tempfile::TempDir;
 
@@ -63,6 +65,7 @@ impl Folder {
             env: &env,
             cwd: &cwd,
             public: Some(&public),
+            acts: &Acts::read(Path::new("no folder"), true),
         };
         let words: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
         let mut gh = shim.gh(&words, kept, &mut input.as_bytes(), &App)?;
@@ -83,6 +86,7 @@ impl Folder {
             env: &Env::default(),
             cwd: &cwd,
             public: Some(&public),
+            acts: &Acts::read(Path::new("no folder"), true),
         };
         let words: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
         shim.advice(&words, &mut io::empty()).expect("no input").lines

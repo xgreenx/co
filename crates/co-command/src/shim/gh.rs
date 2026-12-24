@@ -3,7 +3,8 @@
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
-use co_core::{Env, pattern};
+use co_core::config::Kind;
+use co_core::{Env, Repo, pattern};
 use regex::Regex;
 
 use super::verbs::{GH_COMMANDS, verbs};
@@ -56,9 +57,10 @@ static APP_ROUTE: LazyLock<Regex> = pattern!(
     )(?:\?.*)?$"
 );
 
-/// A link to a repository on GitHub, whole.
-static REPO_LINK: LazyLock<Regex> =
-    LazyLock::new(|| Pattern::new(r"https://github\.com/([\w.-]+/[\w.-]+?)(?:\.git)?(?:[/?#].*)?").plain(true));
+/// A link to a repository on GitHub, whole, in each form gh takes.
+static REPO_LINK: LazyLock<Regex> = LazyLock::new(|| {
+    Pattern::new(r"(?i:https?://(?:www\.)?github\.com)/([\w.-]+/[\w.-]+?)(?:\.git)?(?:[/?#].*)?").plain(true)
+});
 
 /// A REST route of one repository, whole.
 static REPO_ROUTE: LazyLock<Regex> = LazyLock::new(|| Pattern::new(r"repos/([\w.-]+/[\w.-]+)(?:/.*)?").plain(true));
@@ -76,6 +78,26 @@ const MERGE_BARE: [&str; 7] = [
     "--rebase",
     "--squash",
 ];
+
+/// The gh commands that do an act a member's doer is named for, by command and verb (None: every verb that writes). A
+/// review is none: it may approve, and its login is that of every other write.
+const DOES: [(&str, Option<&str>, Doing); 6] = [
+    ("pr", Some("merge"), Doing::Act(Kind::Merge)),
+    ("workflow", Some("run"), Doing::Act(Kind::Apply)),
+    ("run", Some("rerun"), Doing::Act(Kind::Apply)),
+    ("release", None, Doing::Act(Kind::Release)),
+    ("pr", Some("comment"), Doing::Comment),
+    ("issue", Some("comment"), Doing::Comment),
+];
+
+/// What a gh call that writes does, where the company names who does it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Doing {
+    /// An act.
+    Act(Kind),
+    /// A comment.
+    Comment,
+}
 
 /// A `$1` in a gh alias.
 static ALIAS_ARGUMENT: LazyLock<Regex> = LazyLock::new(|| Pattern::new(r"\$[0-9]").plain(false));
@@ -184,7 +206,7 @@ impl<'a> GhCall<'a> {
         })
     }
 
-    /// Whether a `-R` in a merge follows a flag whose value it may be.
+    /// Whether a `-R` follows a flag whose value it may be; only a merge's flags without a value are known.
     pub(crate) fn doubts_repo(self) -> bool {
         self.args.windows(2).any(|pair| {
             let [flag, repo] = pair else {
@@ -196,7 +218,7 @@ impl<'a> GhCall<'a> {
                     .is_some_and(|run| run.chars().all(|c| "dmrs".contains(c)));
             flag.starts_with('-')
                 && !flag.contains('=')
-                && !bare
+                && !(bare && self.merges())
                 && (repo.starts_with("-R") || repo.starts_with("--repo"))
         })
     }
@@ -322,9 +344,36 @@ impl<'a> GhCall<'a> {
         self.command() == Some("run") && self.verb() == Some("watch")
     }
 
-    /// Whether the call merges a pull request: `gh pr merge`.
-    pub fn merges(self) -> bool {
+    /// What the call does, for a write the company names a doer of: a `gh api` call merges or does none of it.
+    pub(super) fn doing(self) -> Option<Doing> {
+        if self.merges_in().is_some() {
+            return Some(Doing::Act(Kind::Merge));
+        }
+        DOES.iter()
+            .find(|(command, verb, _)| self.command() == Some(*command) && verb.is_none_or(|v| self.verb() == Some(v)))
+            .map(|(_, _, doing)| *doing)
+    }
+
+    /// The repository of the pull request a `gh api` call merges, which gh takes whatever `GH_REPO` says.
+    pub(super) fn merges_in(self) -> Option<String> {
+        if self.command() != Some("api") {
+            return None;
+        }
+        ApiArgs(self.after_command()).merges_in()
+    }
+
+    /// Whether the call merges by `gh pr merge`.
+    pub(super) fn merges(self) -> bool {
         self.command() == Some("pr") && self.verb() == Some("merge")
+    }
+
+    /// Each repository the words of the call may name, beside the one it is taken to write to; one of a `-R` as it
+    /// stands there. A `gh api` call names it in its route alone.
+    pub(super) fn may_name(self) -> Vec<String> {
+        if self.command() == Some("api") {
+            return Vec::new();
+        }
+        self.repos().map(str::to_owned).chain(self.links()).collect()
     }
 
     /// The repository of each argument that is a github.com link.
@@ -366,6 +415,15 @@ impl<'a> GhCall<'a> {
             });
         }
         GhCall::linked_repo(&args)
+    }
+
+    /// The repository a `-R`, `GH_REPO` or a link names, with github.com before it or without.
+    pub(super) fn named(text: &str) -> Option<Repo> {
+        let linked = REPO_LINK.captures(text);
+        let text = linked
+            .as_ref()
+            .map_or(text, |found| found.get(1).map_or(text, |one| one.as_str()));
+        text.strip_prefix("github.com/").unwrap_or(text).parse().ok()
     }
 
     /// The repository of the first link among `args`, in lower case.

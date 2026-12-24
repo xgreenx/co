@@ -315,6 +315,7 @@ pub struct Acts {
     press: Doers,
     comment: ByRepo<Account>,
     push: ByRepo<Account>,
+    others: Account,
 }
 
 impl Acts {
@@ -384,6 +385,7 @@ impl Acts {
             },
             comment: act.comment.doers("[act] comment", members, account)?,
             push: act.push.doers("[act] push", members, account)?,
+            others: members,
         })
     }
 
@@ -400,6 +402,11 @@ impl Acts {
     /// The account a member comments on in `repo`.
     pub fn comment(&self, repo: &Repo) -> Account {
         *self.comment.of(repo)
+    }
+
+    /// The account of a member's call that writes and is no act the tables name.
+    pub fn others(&self) -> Account {
+        self.others
     }
 
     /// The account a member pushes on to `repo`.

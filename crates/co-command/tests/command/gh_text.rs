@@ -5,12 +5,14 @@ use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, Read, Seek};
 use std::os::fd::AsRawFd;
+use std::path::Path;
 use std::process::Command;
 use std::thread;
 
 use co_command::ghapp::{Age, AppError, Mint};
 use co_command::shim::{Advice, GhCall, Place, Prose, Shim, Source, Written};
 use co_core::Env;
+use co_core::config::Acts;
 use co_fixtures::Program;
 use tempfile::TempDir;
 
@@ -66,6 +68,7 @@ esac
             env: &env,
             cwd: &cwd,
             public: None,
+            acts: &Acts::read(Path::new("no folder"), true),
         })
     }
 
