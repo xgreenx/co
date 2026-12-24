@@ -13,7 +13,7 @@ use thiserror::Error;
 
 use crate::roster::{Roster, RosterError, Seating};
 use crate::store::{Store, StoreError};
-use crate::task::{Carries, Seated, Task, Tasks};
+use crate::task::{Ahead as _, Carries, Seated, Task, Tasks};
 
 /// `store.queue`: `co queue` in either form.
 pub struct QueueRoute;
@@ -158,6 +158,7 @@ pub struct Queues {
 impl Queues {
     /// The queue now.
     pub fn queue(&self) -> Result<Queue, QueueError> {
+        self.carry.read_ahead(&self.store.tasks()?.tasks);
         self.carry.lend(|carry| Queue::read(&self.store, &self.limits, carry))
     }
 }
