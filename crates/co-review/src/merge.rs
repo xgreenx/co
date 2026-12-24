@@ -1,6 +1,7 @@
 //! `co pr merge`: a PR merged at the head its merger names, once what a merge can miss is read: an open point of a
 //! person, a failed check, a hold, a head that moved.
 
+use co_store::store::ReadStore;
 use std::collections::BTreeSet;
 use std::fmt;
 use std::slice;
@@ -359,7 +360,7 @@ impl State {
     }
 }
 
-impl Company<'_> {
+impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// Merges each of `requests` on its own as the answer is iterated, in their order: one refused stops no other. Every
     /// PR is read before the first merges. While GitHub works out whether one of them merges it is asked again, and after
     /// that wait every PR is read anew. One that could not merge is read anew once another merged, which may have lifted
@@ -449,8 +450,15 @@ impl Company<'_> {
     /// The same of all but who merges it: the stop of all work, and whose merge it is.
     pub(crate) fn unstopped_since(&self, github: &impl GitHub, request: &MergeRequest) -> Result<(), CompanyError> {
         let MergeRequest { pr, sha, .. } = request;
-        let look = request.look(At::from(self.store.now()));
-        if let Some(task) = self.store.tasks()?.tasks.iter().find(|task| task.asks_owner(pr)) {
+        let look = request.look(At::from(self.store.as_ref().now()));
+        if let Some(task) = self
+            .store
+            .as_ref()
+            .tasks()?
+            .tasks
+            .iter()
+            .find(|task| task.asks_owner(pr))
+        {
             let why = Critical::Task(task.id.clone());
             return Err(Refusal::new(format!("{OWNER} merges {pr}: {why}.")).into());
         }
@@ -488,7 +496,7 @@ impl Company<'_> {
         let linked: BTreeSet<PullRequestRef> = PullRequestRef::linked(&text)
             .filter(|part| part.repo == pr.repo && part != pr)
             .collect();
-        let tasks = self.store.tasks()?.tasks;
+        let tasks = self.store.as_ref().tasks()?.tasks;
         let mut parts = Vec::new();
         for part in linked {
             let mut stops: Vec<PartStop> = self.holds.on(&part)?.into_iter().map(PartStop::Held).collect();
@@ -715,7 +723,7 @@ impl Company<'_> {
         if let Some(hold) = &staff.hold {
             return Err(Refusal::new(format!("{pr} is not merged, all work is {hold}.")).into());
         }
-        let listing = self.store.tasks()?;
+        let listing = self.store.as_ref().tasks()?;
         let Some(task) = listing.task_of(&pr.into()) else {
             return Err(Refusal::new(format!("no task links {pr}; its author links it first: co pr link.")).into());
         };

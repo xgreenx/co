@@ -71,6 +71,7 @@ impl Post {
         tasks.staffed();
         let words = Words::open(folder.path(), Arc::new(Everybody), approvals, clock.clone());
         let mail = WordMail {
+            store: Arc::clone(tasks.shared()),
             words: Arc::new(words),
             room: Arc::clone(&desk.room),
             staff: Arc::clone(&desk.sending.staff),
@@ -78,7 +79,7 @@ impl Post {
             pause: PauseNotices {
                 room: Arc::clone(&desk.room),
                 staff: Arc::clone(&desk.sending.staff),
-                store: Arc::clone(tasks.shared()),
+                store: Arc::clone(tasks.shared().reading()),
                 clock: clock.clone(),
                 turn: Mutex::default(),
             },
@@ -112,6 +113,7 @@ impl Post {
         let clock = self.desk.sending.clock.clone();
         let words = Words::open(self.folder.path(), Arc::new(Everybody), approvals, clock);
         WordMail {
+            store: Arc::clone(self.tasks.shared()),
             words: Arc::new(words),
             room: Arc::clone(&self.mail.room),
             staff: Arc::clone(&self.mail.staff),
@@ -119,7 +121,7 @@ impl Post {
             pause: PauseNotices {
                 room: Arc::clone(&self.mail.room),
                 staff: Arc::clone(&self.mail.staff),
-                store: Arc::clone(self.tasks.shared()),
+                store: Arc::clone(self.tasks.shared().reading()),
                 clock: self.mail.clock.clone(),
                 turn: Mutex::default(),
             },

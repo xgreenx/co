@@ -103,7 +103,7 @@ impl Fake {
     }
 
     fn waker(&self) -> Resumer {
-        Resumer::new(self.resume.clone(), Arc::clone(&self.store))
+        Resumer::new(self.resume.clone(), Arc::clone(self.store.reading()))
     }
 }
 

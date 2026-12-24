@@ -9,14 +9,14 @@ use co_core::{Home, MANAGER, SessionRecords};
 use co_messages::members::KeptStaff;
 use co_session::transcript::Transcript;
 use co_store::Plan;
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use co_watch::ring::RingState;
 use co_watch::safeguards::{Row, Staffed};
 
 /// The company's members over its store, Claude Code's session records and transcripts, and the ringer's state.
 pub struct StoreStaffed {
     staff: Arc<KeptStaff>,
-    store: Arc<Store>,
+    store: Arc<ReadStore>,
     records: SessionRecords,
     /// Claude Code's projects folder, which holds every session's transcript.
     projects: PathBuf,
@@ -26,7 +26,7 @@ pub struct StoreStaffed {
 
 impl StoreStaffed {
     /// The members of the company `staff` keeps over `store`, for the user whose home is `home`.
-    pub fn of(home: &Home, staff: Arc<KeptStaff>, store: Arc<Store>) -> StoreStaffed {
+    pub fn of(home: &Home, staff: Arc<KeptStaff>, store: Arc<ReadStore>) -> StoreStaffed {
         StoreStaffed {
             staff,
             store,

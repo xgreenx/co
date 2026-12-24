@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use co_core::{At, Body, Build, Created, Event, FileStamp, IfThere as _, Routing, Whole as _};
 
-use super::{CURRENT, Store, StoreError, Write};
+use super::{CURRENT, ReadStore, Store, StoreError, Write};
 use crate::Template;
 use crate::index::Index;
 use crate::roster::Session;
@@ -28,7 +28,7 @@ pub struct Writer<'w, C: Carries + ?Sized> {
     pub carry: &'w mut C,
 }
 
-impl Tasks for Store {
+impl Tasks for ReadStore {
     fn place(&self) -> String {
         self.root.display().to_string()
     }
@@ -81,6 +81,28 @@ impl Tasks for Store {
     }
 }
 
+impl Tasks for Store {
+    fn place(&self) -> String {
+        self.reading().place()
+    }
+
+    fn read(&self, path: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        self.reading().read(path)
+    }
+
+    fn folders(&self) -> Result<BTreeSet<String>, StoreError> {
+        self.reading().folders()
+    }
+
+    fn tasks(&self) -> Result<Listing, StoreError> {
+        self.reading().tasks()
+    }
+
+    fn listed(&self, path: &str) -> Result<bool, StoreError> {
+        self.reading().listed(path)
+    }
+}
+
 impl Tasks for Write<'_> {
     fn place(&self) -> String {
         self.store.place()
@@ -102,7 +124,7 @@ impl Tasks for Write<'_> {
     }
 }
 
-impl Store {
+impl ReadStore {
     /// The index of every task as the store holds it now.
     pub fn index(&self) -> Result<Arc<Index>, StoreError> {
         let mut index = self.index.lock().whole();
@@ -165,7 +187,9 @@ impl Store {
             })
             .collect()
     }
+}
 
+impl Store {
     /// Opens a task: its hand-written files from the build's templates, and its creation as the first event.
     pub fn create(
         &self,

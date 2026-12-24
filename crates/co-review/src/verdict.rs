@@ -12,7 +12,7 @@ use co_core::{
 use co_store::Plan;
 use co_store::called::{Called, called};
 use co_store::roster::Roster;
-use co_store::store::Write;
+use co_store::store::{ReadStore, Write};
 use co_store::task::{SinceSize, Task, TaskFile, Tasks};
 use thiserror::Error;
 
@@ -341,14 +341,16 @@ impl Company<'_> {
         let held = Held::by(self);
         write(&mut *held.0)
     }
+}
 
+impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// Asks the carry, before the store lock, what a verdict on `pr` at `sha` asks it under the lock: the
     /// PR's turn, which `status.md` shows, and its ballots at `sha`. The carry reads GitHub here, and the write reuses
     /// its answers, a failure among them (`Carries::hold`), so no other co command waits on GitHub. A failure stops no
     /// verdict: only one that rests on an earlier verdict is refused. A task that does not read asks nothing: the write
     /// refuses it.
     fn warm(&mut self, task_id: &str, pr: &PullRequestRef, sha: Option<&Sha>) {
-        let Ok(task) = self.store.load(task_id) else {
+        let Ok(task) = self.store.as_ref().load(task_id) else {
             return;
         };
         let mut turns = task.turns(self.carry.as_mut());
@@ -567,14 +569,14 @@ impl Company<'_> {
     /// The task linking a PR, and this session's member id and the position its verdict there is recorded in: its own,
     /// or with `on_behalf` the manager's subagent's, as `co verdict --for` records it.
     pub fn reviewer(&self, pr: &PullRequestRef, on_behalf: Option<&str>) -> Result<Reviewer, CompanyError> {
-        let listing = self.store.tasks()?;
+        let listing = self.store.as_ref().tasks()?;
         let subject = pr.into();
         let holders: Vec<&Task> = listing.iter().filter(|task| task.holds(&subject)).collect();
         // An open task before a closed one, since a PR only closed tasks hold may link to a new task.
         let Some(task) = holders.iter().find(|task| task.open()).or(holders.first()) else {
             return Err(Refusal::new(format!("{pr} belongs to no task.")).into());
         };
-        let Writer { task, role, .. } = self.pr_writer(self.store, &task.id, on_behalf, "")?;
+        let Writer { task, role, .. } = self.pr_writer(self.store.as_ref(), &task.id, on_behalf, "")?;
         let member = task.member_id(&self.session.id).to_owned();
         Ok(Reviewer { task, member, role })
     }
@@ -583,7 +585,7 @@ impl Company<'_> {
     /// Claude Code, and not the author's self-review. A standing session that is no member of the task writes as
     /// itself, as the author of a PR it took from a member that left.
     fn seated(&self, task: &Task, pr: &PullRequestRef, role: &str) -> Result<bool, CompanyError> {
-        let staff = Roster::of(self.store)?;
+        let staff = Roster::of(self.store.as_ref())?;
         let writer = self.member_of(task, &staff).unwrap_or(&self.session.id);
         if task.self_reviewer(pr) == Some(writer) {
             return Ok(false);
@@ -598,7 +600,7 @@ impl Company<'_> {
     /// developer or, whatever its role, as an owner the gate may take as the author: of an open row working in the
     /// repo, or, with none, the first owner of a row naming only paths (`Task::author_rows`).
     fn authors(&self, tasks: &impl Tasks, task: &Task, push: &PushRef, role: &str) -> Result<bool, CompanyError> {
-        let Some(member) = self.member_of(task, &Roster::of(self.store)?) else {
+        let Some(member) = self.member_of(task, &Roster::of(self.store.as_ref())?) else {
             return Ok(false);
         };
         if task.binds.contains_key(member) {

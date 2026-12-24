@@ -229,7 +229,7 @@ impl<'d> Routes<'d> {
         };
         Questioning {
             sending: self.sending(),
-            store: Arc::clone(&self.daemon.store),
+            store: Arc::clone(self.daemon.store.reading()),
             routing: self.daemon.config.routing.clone(),
             build: self.daemon.build.clone(),
             deciding: Arc::new(Deciding::by(Arc::new(decides))),
@@ -253,6 +253,7 @@ impl<'d> Routes<'d> {
     /// What carries out the owner's words and sends them to who reads them.
     pub fn word_mail(&self) -> WordMail {
         WordMail {
+            store: Arc::clone(&self.daemon.store),
             words: Arc::clone(&self.words),
             room: Arc::clone(&self.room),
             staff: self.staff.clone(),
@@ -260,7 +261,7 @@ impl<'d> Routes<'d> {
             pause: PauseNotices {
                 room: Arc::clone(&self.room),
                 staff: self.staff.clone(),
-                store: self.daemon.store.clone(),
+                store: Arc::clone(self.daemon.store.reading()),
                 clock: self.clock.clone(),
                 turn: Mutex::default(),
             },
@@ -278,7 +279,7 @@ impl<'d> Routes<'d> {
             runner: Arc::new(System::default()),
             clock: self.clock.clone(),
             room: self.room.clone(),
-            store: Arc::clone(&self.daemon.store),
+            store: Arc::clone(self.daemon.store.reading()),
             log: self.daemon.home.state_dir(&self.daemon.id).join(RunLog::FILE),
             screens: self.screens.clone(),
             docker: self.docker(),
@@ -408,7 +409,7 @@ impl<'d> Routes<'d> {
             LOOK,
         );
         let decisions = Arc::new(StoreDecisions::of(
-            self.daemon.store.clone(),
+            Arc::clone(self.daemon.store.reading()),
             self.staff.clone(),
             self.room.clone(),
             self.clock.clone(),
@@ -431,13 +432,13 @@ impl<'d> Routes<'d> {
             clock: self.clock.clone(),
         };
         let standing = Standing {
-            store: store.clone(),
+            store: Arc::clone(store.reading()),
             stops: self.hearing.clone(),
         };
         let held = HoldNotices {
             room: self.room.clone(),
             staff: self.staff.clone(),
-            store: store.clone(),
+            store: Arc::clone(store.reading()),
             present: self.hearing.clone(),
             clock: self.clock.clone(),
             turn: Mutex::new(()),
@@ -476,7 +477,7 @@ impl<'d> Routes<'d> {
         };
         let questioning = self.questioning();
         let nexts = Nexts {
-            store: store.clone(),
+            store: Arc::clone(store.reading()),
             merge: self.daemon.config.approvals.merge.clone(),
             github: self.github.clone(),
             carry: self.carry.clone(),
@@ -600,7 +601,7 @@ impl<'d> Routes<'d> {
             room: self.room.clone(),
             staff,
             clock: self.clock.clone(),
-            store: store.clone(),
+            store: Arc::clone(store.reading()),
             publish_log: home.state_dir(id).join(LOG),
             told: Arc::default(),
         };
@@ -656,7 +657,7 @@ impl<'d> Routes<'d> {
         };
         let build = self.daemon.build.clone();
         let boards = Boards {
-            store: store.clone(),
+            store: Arc::clone(store.reading()),
             github: self.github.clone(),
             publish_log: home.state_dir(id).join(LOG),
             limits: StaffLimits::clone(&self.limits),
@@ -671,32 +672,32 @@ impl<'d> Routes<'d> {
             }),
         };
         let queues = Queues {
-            store: store.clone(),
+            store: Arc::clone(store.reading()),
             carry: self.carry.clone(),
             limits: StaffLimits::clone(&self.limits),
         };
         let standings = self.daemon.standings(&self.room, StaffLimits::clone(&self.limits));
         let open = OpenTasks {
             questions: self.room.clone(),
-            store: store.clone(),
+            store: Arc::clone(store.reading()),
             staff: self.staff.clone(),
             screens: self.screens.clone(),
             build: self.daemon.build.clone(),
             written: Written::default(),
         };
         let rows = TaskPlan {
-            store: store.clone(),
+            store: Arc::clone(store.reading()),
             staff: self.staff.clone(),
             screens: self.screens.clone(),
         };
         let learned = LiveNotes {
-            store: store.clone(),
+            store: Arc::clone(store.reading()),
             staff: self.staff.clone(),
             screens: self.screens.clone(),
             shown: Showings::log(&self.daemon.home),
         };
         let decisions = EveryDecision {
-            store: store.clone(),
+            store: Arc::clone(store.reading()),
             staff: self.staff.clone(),
             screens: self.screens.clone(),
             build: self.daemon.build.clone(),
@@ -709,7 +710,7 @@ impl<'d> Routes<'d> {
             build: self.daemon.build.clone(),
         };
         let waits = OwnerWaits {
-            store: store.clone(),
+            store: Arc::clone(store.reading()),
             room: self.room.clone(),
             words: self.words.clone(),
             buttons,
@@ -718,7 +719,7 @@ impl<'d> Routes<'d> {
             clock: self.clock.clone(),
         };
         let talk = TaskTalk {
-            store: store.clone(),
+            store: Arc::clone(store.reading()),
             words: self.words.clone(),
             room: self.room.clone(),
             staff: self.staff.clone(),
@@ -727,7 +728,7 @@ impl<'d> Routes<'d> {
             clock: self.clock.clone(),
         };
         let history = TaskHistory {
-            store: store.clone(),
+            store: Arc::clone(store.reading()),
             room: self.room.clone(),
             staff: self.staff.clone(),
             screens: self.screens.clone(),
@@ -745,7 +746,7 @@ impl<'d> Routes<'d> {
         };
         let wishes = WishList {
             build: self.daemon.build.clone(),
-            store: store.clone(),
+            store: Arc::clone(store.reading()),
             staff: self.staff.clone(),
             screens: self.screens.clone(),
         };

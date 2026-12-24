@@ -1,6 +1,7 @@
 //! `co pr state`: where a PR stands, in one short block: its state, head and base, whether it merges now and who holds
 //! it, its checks, each reviewer's last verdict with the head it judged, and what people wrote since the last push.
 
+use co_store::store::ReadStore;
 use std::time::Instant;
 use std::{fmt, slice, thread};
 
@@ -254,10 +255,10 @@ impl LastVerdict {
     }
 }
 
-impl Company<'_> {
+impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// Where `pr` stands: as `github` has it, with the verdicts of the task that links it.
     pub fn state(&mut self, github: &impl GitHub, pr: &PullRequestRef) -> Result<State, CompanyError> {
-        let at = At::from(self.store.now());
+        let at = At::from(self.store.as_ref().now());
         let asked = Instant::now();
         let (standing, tips) = Standing::read(github, pr)?;
         self.carry.told(pr, &tips, asked.elapsed());
@@ -272,7 +273,7 @@ impl Company<'_> {
 
     /// What the approves of `pr` that count at `head` come to; nothing while no task links it.
     fn approved(&mut self, github: &impl GitHub, pr: &PullRequestRef, head: &Sha) -> Result<Approved, CompanyError> {
-        let listing = self.store.tasks()?;
+        let listing = self.store.as_ref().tasks()?;
         let Some(task) = listing.task_of(&pr.into()) else {
             return Ok(Approved::default());
         };
@@ -311,7 +312,7 @@ impl Company<'_> {
         pr: &PullRequestRef,
         head: &Sha,
     ) -> Result<Option<Vec<Group>>, CompanyError> {
-        let listing = self.store.tasks()?;
+        let listing = self.store.as_ref().tasks()?;
         let Some(task) = listing.task_of(&pr.into()) else {
             return Ok(None);
         };
@@ -326,7 +327,7 @@ impl Company<'_> {
     /// The task that links `pr` and each reviewer's last verdict there, as the store holds them now; none when no task
     /// links it.
     pub(crate) fn reviews(&self, pr: &PullRequestRef) -> Result<Option<(String, Vec<LastVerdict>)>, CompanyError> {
-        let listing = self.store.tasks()?;
+        let listing = self.store.as_ref().tasks()?;
         Ok(listing
             .task_of(&pr.into())
             .map(|task| (task.id.clone(), LastVerdict::all(task, pr))))

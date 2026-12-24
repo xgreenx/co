@@ -8,7 +8,7 @@ use co_core::{At, MemberName, Refusal, Repo, TaskId};
 use co_messages::members::KeptStaff;
 use co_shown::{Line, Passage, Screens};
 use co_store::Row;
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use serde::{Deserialize, Serialize};
 
 use crate::plans::{Places, Planned, Plans, RowState, TaskRow, ids, named, tasks};
@@ -65,7 +65,7 @@ pub struct PlanRow {
 /// The `page.rows` route's handler.
 pub struct TaskPlan {
     /// The store, for the plans.
-    pub store: Arc<Store>,
+    pub store: Arc<ReadStore>,
     /// The tasks and the members.
     pub staff: Arc<KeptStaff>,
     /// Where each ask gets the judge of what it answers.

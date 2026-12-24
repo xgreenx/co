@@ -14,7 +14,7 @@ use co_messages::messages::record::Wake;
 use co_messages::messages::room::{Part, Room};
 use co_shown::{PageList, PageScreen, Screens, Stored, Unnamed};
 use co_store::Plan;
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use co_store::task::{TaskFile, Tasks as _};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -30,7 +30,7 @@ pub struct StoreScreens {
     build: Build,
     approvals: Approvals,
     staff: Arc<KeptStaff>,
-    store: Arc<Store>,
+    store: Arc<ReadStore>,
     /// Told of each judge that takes the place of one over the same list.
     room: Arc<Room>,
     kept: Mutex<Option<Kept>>,
@@ -50,7 +50,7 @@ impl StoreScreens {
         build: Build,
         approvals: Approvals,
         staff: Arc<KeptStaff>,
-        store: Arc<Store>,
+        store: Arc<ReadStore>,
         room: Arc<Room>,
     ) -> StoreScreens {
         StoreScreens {

@@ -11,7 +11,7 @@ use co_core::daemon::Caller;
 use co_core::{Build, Callers, CompanySession, FileStamp, Pid, Refusal, Repo, RoleNames, TaskId, Whole as _};
 use co_store::index::Index;
 use co_store::roster::{Directory, FOLDER as ROSTER, Roster, Session};
-use co_store::store::{CURRENT, Store};
+use co_store::store::{CURRENT, ReadStore};
 use co_store::task::{Task, Tasks};
 use co_sys::Process;
 
@@ -34,7 +34,7 @@ pub trait Staff: Send + Sync {
     fn reach(&self) -> Result<Reach, Refusal>;
 }
 
-impl Staff for Store {
+impl Staff for ReadStore {
     /// The store's readable tasks and its roster, read again for each ask, so a member hired a moment ago counts.
     fn reach(&self) -> Result<Reach, Refusal> {
         let roster = Roster::of(self).map_err(Reach::unread)?;
@@ -52,7 +52,7 @@ impl Staff for Store {
 /// no wait for that one. [`KeptStaff::read`] lends the same tasks and roster to any other reader; the tasks are those
 /// of the store's index, so a daemon holds one fold of its store.
 pub struct KeptStaff {
-    store: Arc<Store>,
+    store: Arc<ReadStore>,
     called: RoleNames,
     kept: Mutex<Kept>,
     /// The members and the roster the last finished members ask found; none before the first.
@@ -82,7 +82,7 @@ struct Kept {
 
 impl KeptStaff {
     /// The staff of `store`, read whole at the first ask.
-    pub fn of(store: Arc<Store>) -> KeptStaff {
+    pub fn of(store: Arc<ReadStore>) -> KeptStaff {
         KeptStaff {
             store,
             called: RoleNames::default(),
@@ -186,7 +186,7 @@ impl Blockers for KeptBlockers {
 
 impl Kept {
     /// Takes the index of `store` as it is now when the journal changed since the last look.
-    fn refresh(&mut self, store: &Store) -> Result<(), Refusal> {
+    fn refresh(&mut self, store: &ReadStore) -> Result<(), Refusal> {
         let written = store.written().map_err(Reach::unread)?;
         if self.written.as_ref() == Some(&written) {
             return Ok(());
@@ -201,7 +201,7 @@ impl Kept {
     }
 
     /// The roster of `store`, read again when its file changed since the last look.
-    fn roster(&mut self, store: &Store) -> Result<Arc<Roster>, Refusal> {
+    fn roster(&mut self, store: &ReadStore) -> Result<Arc<Roster>, Refusal> {
         let file = store.root().join(ROSTER).join(CURRENT);
         let now = FileStamp::of(&file).map_err(|e| Reach::unread(format!("{}: {e}", file.display())))?;
         match self.roster.as_ref() {

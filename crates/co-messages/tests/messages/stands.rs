@@ -12,7 +12,7 @@ use co_fixtures::staff::held;
 use co_messages::answer::{Asking, Identify, Served};
 use co_messages::envelope::StandsRoute;
 use co_messages::msg::stands::{Standing, Stops};
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use serde_json::value::RawValue;
 use tempfile::TempDir;
 
@@ -62,7 +62,7 @@ fn stands(lines: &[&str], stops: impl Stops + 'static) -> Result<Option<String>,
     let log: String = lines.iter().map(|line| format!("{line}\n")).collect();
     fs::write(folder.path().join("staff/events.jsonl"), log).unwrap_or_else(|e| panic!("{e}"));
     let standing = Standing {
-        store: Arc::new(Store::folder(folder.path())),
+        store: Arc::new(ReadStore::folder(folder.path())),
         stops: Arc::new(stops),
     };
     let served = Served::<StandsRoute, _>::of(standing, Arc::new(Joined));

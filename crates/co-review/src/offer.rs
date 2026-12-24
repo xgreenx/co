@@ -7,18 +7,19 @@ use co_messages::button::fixed::Look;
 use co_messages::button::{Act, Buttons};
 use co_messages::messages::record::MergeLine;
 use co_messages::msg::merge::{Offer, Whose};
+use co_store::store::ReadStore;
 use co_store::task::Tasks as _;
 
 use crate::company::{Company, CompanyError};
 use crate::merge::{MergeRequest, StopKind};
 
-impl Company<'_> {
+impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// Whose merge `line` asks for, as `github` and the store tell it now. A line counts where the request's own author
     /// sent it for the commit the request ends at. A joint request is nobody's here: it carries what each of its parts
     /// needs.
     pub fn whose(&mut self, github: &impl GitHub, buttons: &Buttons, line: &MergeLine) -> Result<Whose, CompanyError> {
         let pr = &line.pr;
-        let listing = self.store.tasks()?;
+        let listing = self.store.as_ref().tasks()?;
         let Some(task) = listing
             .task_of(&pr.into())
             .filter(|task| task.prs.get(pr) == Some(&line.by))
@@ -138,7 +139,7 @@ impl Read<'_> {
         };
         let choice = |say: &str, then: &str| -> Result<Choice, Refusal> {
             Ok(Choice {
-                say: Company::say(say)?,
+                say: <Company<'_>>::say(say)?,
                 then: then.to_owned(),
                 replaces: None,
             })
