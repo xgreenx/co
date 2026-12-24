@@ -723,7 +723,6 @@ dependencies = [
  "co-core",
  "co-fixtures",
  "co-github",
- "co-ledger",
  "co-store",
  "globset",
  "hex",
@@ -779,6 +778,7 @@ version = "0.1.0"
 dependencies = [
  "co-command",
  "co-core",
+ "co-reader",
  "co-slack",
  "jiff",
  "percent-encoding",
@@ -788,6 +788,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
+ "tracing-subscriber",
  "tungstenite",
 ]
 
@@ -859,7 +860,6 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
- "toml",
  "tracing",
 ]
 
@@ -905,10 +905,13 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "co-core",
+ "co-ledger",
  "co-messages",
  "co-page",
+ "co-store",
  "co-watch",
  "flate2",
+ "jiff",
  "percent-encoding",
  "regex",
  "serde",

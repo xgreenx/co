@@ -133,4 +133,12 @@ export const test = base.extend<{ company: Company }>({
   },
 })
 
+/**
+ * Has the browser draw nothing in 3D, for a test that reads words alone: where a processor draws, a picture takes
+ * seconds, and the space moves on by a picture at a time. Runs in the page, before the space opens.
+ */
+export const drawNothing = () => {
+  for (const draw of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced'] as const) WebGL2RenderingContext.prototype[draw] = () => {}
+}
+
 export { expect } from '@playwright/test'

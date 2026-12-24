@@ -4,20 +4,16 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
-use std::sync::LazyLock;
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Env, Home, System, pattern};
+use co_core::{Command, CommandRunner, Done, Env, Home, Repo, System};
 use indexmap::IndexMap;
-use regex::Regex;
 use thiserror::Error;
 
 use super::citation::Quote;
 
 /// How long one git read may take before it counts as failed.
 const GIT_DEADLINE: Duration = Duration::from_secs(60);
-
-static REMOTE: LazyLock<Regex> = pattern!(r"github\.com[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?/?$");
 
 /// Why a knowledge root or its history cannot be read.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
@@ -36,6 +32,33 @@ pub enum CheckoutError {
         /// The base as given.
         base: String,
     },
+    /// A git that did not run or exited other than 0.
+    #[error("{}: git {command}: {why}", path.display())]
+    Unanswered {
+        /// Where it ran.
+        path: PathBuf,
+        /// Its subcommand.
+        command: String,
+        /// What it said, or why it did not run.
+        why: String,
+    },
+    /// A file or folder that is there and cannot be read.
+    #[error("{} cannot be read: {why}", path.display())]
+    Unreadable {
+        /// The file or folder.
+        path: PathBuf,
+        /// Why.
+        why: String,
+    },
+}
+
+impl CheckoutError {
+    fn unreadable(path: &Path, why: &io::Error) -> CheckoutError {
+        CheckoutError::Unreadable {
+            path: path.to_path_buf(),
+            why: why.to_string(),
+        }
+    }
 }
 
 /// Why a command line's checkout is not `owner/repo=path[@ref]`.
@@ -158,15 +181,40 @@ impl Checkout {
         self.at.as_deref().unwrap_or("HEAD")
     }
 
-    /// git's standard output in this folder, when git exits 0.
-    pub(crate) fn git(&self, args: &[&str]) -> Option<String> {
+    /// git with `args` in this folder, whatever it exited with.
+    fn run(&self, args: &[&str]) -> Result<Done, CheckoutError> {
         let argv = std::iter::once("git").chain(args.iter().copied()).map(str::to_owned);
         let command = Command::new(argv, GIT_DEADLINE)
             .cwd(&self.path)
             .env(Env::current().real().for_repo());
-        match System::default().run(&command) {
-            Ok(done) if done.succeeded() => Some(String::from_utf8_lossy(&done.stdout).into_owned()),
-            Ok(_) => None,
+        System::default()
+            .run(&command)
+            .map_err(|e| self.unanswered(args, e.to_string()))
+    }
+
+    fn unanswered(&self, args: &[&str], why: String) -> CheckoutError {
+        CheckoutError::Unanswered {
+            path: self.path.clone(),
+            command: args.first().map(|a| (*a).to_owned()).unwrap_or_default(),
+            why,
+        }
+    }
+
+    /// git's standard output in this folder; a git that exits other than 0 is an error.
+    pub(crate) fn answer(&self, args: &[&str]) -> Result<String, CheckoutError> {
+        let done = self.run(args)?;
+        if !done.succeeded() {
+            return Err(self.unanswered(args, String::from_utf8_lossy(&done.stderr).trim().to_owned()));
+        }
+        Ok(String::from_utf8_lossy(&done.stdout).into_owned())
+    }
+
+    /// git's standard output in this folder, when git exits 0.
+    pub(crate) fn git(&self, args: &[&str]) -> Option<String> {
+        match self.run(args) {
+            Ok(done) => done
+                .succeeded()
+                .then(|| String::from_utf8_lossy(&done.stdout).into_owned()),
             Err(e) => {
                 tracing::warn!(path = %self.path.display(), error = %e, "git gave no answer");
                 None
@@ -175,35 +223,47 @@ impl Checkout {
     }
 
     /// The text of the file at `path`, relative to the folder; none when there is none.
-    pub(crate) fn read(&self, path: &str) -> Option<String> {
-        match &self.at {
-            None => {
-                let file = self.path.join(path);
-                file.is_file()
-                    .then(|| fs::read(&file).ok())
-                    .flatten()
-                    .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-            }
-            Some(at) => self.git(&["show", &format!("{at}:./{path}")]),
+    pub(crate) fn read(&self, path: &str) -> Result<Option<String>, CheckoutError> {
+        let Some(at) = &self.at else {
+            return Checkout::text(&self.path.join(path));
+        };
+        let done = self.run(&["show", &format!("{at}:./{path}")])?;
+        Ok(done
+            .succeeded()
+            .then(|| String::from_utf8_lossy(&done.stdout).into_owned()))
+    }
+
+    /// The text of the file at `path` on disk; none when no file is there.
+    fn text(path: &Path) -> Result<Option<String>, CheckoutError> {
+        let read = match fs::metadata(path) {
+            Ok(meta) if !meta.is_file() => return Ok(None),
+            Ok(_) => fs::read(path),
+            Err(e) => Err(e),
+        };
+        match read {
+            Ok(bytes) => Ok(Some(String::from_utf8_lossy(&bytes).into_owned())),
+            Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => Ok(None),
+            Err(e) => Err(CheckoutError::unreadable(path, &e)),
         }
     }
 
     /// Every file under the folder whose name ends in `suffix`, by its path relative to the folder, in path order; on
     /// disk, never a link.
     pub(crate) fn files(&self, suffix: &str) -> Result<IndexMap<String, String>, CheckoutError> {
+        let mut files = IndexMap::new();
         let Some(at) = &self.at else {
-            return Ok(self
-                .entries()
-                .into_iter()
-                .filter(|entry| !entry.link && entry.file)
-                .filter_map(|entry| {
-                    let rel = entry.path.strip_prefix(&self.path).ok()?.to_string_lossy().into_owned();
-                    rel.ends_with(suffix).then(|| {
-                        let text = fs::read(&entry.path).map(|b| String::from_utf8_lossy(&b).into_owned());
-                        (rel, text.unwrap_or_default())
-                    })
-                })
-                .collect());
+            for entry in self.entries()?.into_iter().filter(|entry| !entry.link && entry.file) {
+                let Ok(rel) = entry.path.strip_prefix(&self.path) else {
+                    continue;
+                };
+                let rel = rel.to_string_lossy().into_owned();
+                if rel.ends_with(suffix)
+                    && let Some(text) = Checkout::text(&entry.path)?
+                {
+                    files.insert(rel, text);
+                }
+            }
+            return Ok(files);
         };
         let listed = self
             .git(&["ls-tree", "-r", "-z", "--name-only", at, "--", "."])
@@ -211,27 +271,29 @@ impl Checkout {
                 at: at.clone(),
                 path: self.path.clone(),
             })?;
-        Ok(listed
+        for path in listed
             .split('\0')
             .filter(|path| !path.is_empty() && path.ends_with(suffix))
-            .map(|path| (path.to_owned(), self.read(path).unwrap_or_default()))
-            .collect())
+        {
+            files.insert(path.to_owned(), self.answer(&["show", &format!("{at}:./{path}")])?);
+        }
+        Ok(files)
     }
 
-    /// Every entry under the folder, links among them but never followed, in path order.
-    pub(crate) fn entries(&self) -> Vec<Entry> {
+    /// Every entry under the folder, links among them but never followed, in path order; none when it does not exist.
+    pub(crate) fn entries(&self) -> Result<Vec<Entry>, CheckoutError> {
         let mut found = Vec::new();
         let mut folders = vec![self.path.clone()];
         while let Some(folder) = folders.pop() {
+            let unreadable = |e: io::Error| CheckoutError::unreadable(&folder, &e);
             let listing = match fs::read_dir(&folder) {
                 Ok(listing) => listing,
-                Err(e) => {
-                    tracing::warn!(folder = %folder.display(), error = %e, "folder unreadable: skipped");
-                    continue;
-                }
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(unreadable(e)),
             };
-            for entry in listing.flatten() {
-                let Ok(kind) = entry.file_type() else { continue };
+            for entry in listing {
+                let entry = entry.map_err(unreadable)?;
+                let kind = entry.file_type().map_err(unreadable)?;
                 if kind.is_dir() {
                     folders.push(entry.path());
                 }
@@ -243,7 +305,7 @@ impl Checkout {
             }
         }
         found.sort_by(|a, b| a.path.cmp(&b.path));
-        found
+        Ok(found)
     }
 
     /// The commit this checkout reads, as 10 hex digits; empty when git names none.
@@ -262,8 +324,10 @@ impl Checkout {
 
     /// Whether `commit` is on the branch this checkout reads.
     pub fn has(&self, commit: &str) -> Verdict {
-        if self.git(&["merge-base", "--is-ancestor", commit, self.rev()]).is_some() {
-            return Verdict::Ok;
+        match self.run(&["merge-base", "--is-ancestor", commit, self.rev()]) {
+            Ok(done) if done.succeeded() => return Verdict::Ok,
+            Ok(_) => {}
+            Err(e) => return Verdict::Unverified(e.to_string()),
         }
         let short: String = commit.chars().take(10).collect();
         Verdict::Stale(format!("commit {short} is not on {}", self.rev()))
@@ -272,8 +336,10 @@ impl Checkout {
     /// Where `quote` stands now: on its line, on the nearest other line holding it, or nowhere. Whitespace runs read
     /// as one space on both sides.
     pub fn find(&self, quote: &Quote) -> Verdict {
-        let Some(text) = self.read(&quote.path) else {
-            return Verdict::Stale(format!("{} is gone", quote.path));
+        let text = match self.read(&quote.path) {
+            Ok(Some(text)) => text,
+            Ok(None) => return Verdict::Stale(format!("{} is gone", quote.path)),
+            Err(e) => return Verdict::Unverified(e.to_string()),
         };
         let words = squeezed(&quote.quote);
         let nearest = text
@@ -291,9 +357,8 @@ impl Checkout {
 
     /// `owner/repo` of the checkout's origin on GitHub, lowercased, if it has one.
     pub fn origin(&self) -> Option<String> {
-        let url = self.git(&["remote", "get-url", "origin"]).unwrap_or_default();
-        let found = REMOTE.captures(url.trim())?;
-        Some(format!("{}/{}", &found[1], &found[2]).to_lowercase())
+        let url = self.git(&["remote", "get-url", "origin"])?;
+        Repo::of_remote(&url).map(String::from)
     }
 
     /// The top folder of the work tree holding this folder; none outside one.

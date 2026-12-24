@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::at::At;
 use crate::config::{SlackConversation, SlackPerson, SlackTime};
-use crate::ids::TaskId;
 use crate::line::WrittenOut;
 use crate::text::EveryLine as _;
 
@@ -66,13 +65,12 @@ pub enum ChatStep {
         /// Whether a picture or a file came with it, which nobody reads.
         files: bool,
     },
-    /// Its words go to the team as a task; whether they arrived is not known yet.
+    /// A model reads it. It counts against what its writer, and everybody in a day, may ask.
+    Asked,
+    /// Its words go to the team; whether they arrived is not known yet.
     Handed,
-    /// The team made it this task.
-    Task {
-        /// The task.
-        id: TaskId,
-    },
+    /// The team has it as a task.
+    Tasked,
     /// This is about to be posted in answer.
     Says {
         /// The text.

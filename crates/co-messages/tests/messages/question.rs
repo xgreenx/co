@@ -21,37 +21,34 @@ use co_store::store::CURRENT;
 use jiff::SignedDuration;
 use serde::Deserialize;
 
+use crate::question_owner::{Book, questioning};
 use crate::resolve::Desk;
 
-const DEVELOPER: &str = "local_developer";
+pub(crate) const DEVELOPER: &str = "local_developer";
 const PEER: &str = "local_peer";
-const LEAD: &str = "local_team-lead";
-const ARCHITECT: &str = "local_architect";
+pub(crate) const LEAD: &str = "local_team-lead";
+pub(crate) const ARCHITECT: &str = "local_architect";
 const AUDITOR: &str = "local_security-auditor";
-const MANAGER: &str = "local_manager";
+pub(crate) const MANAGER: &str = "local_manager";
 
 /// The staffed task beside a mailroom, and the answers on the task's questions.
-struct Kitchen {
-    desk: Desk,
-    task: TaskId,
-    questioning: Questioning,
+pub(crate) struct Kitchen {
+    pub(crate) desk: Desk,
+    pub(crate) task: TaskId,
+    pub(crate) questioning: Questioning,
     /// Removed with the kitchen.
-    folder: TaskFolder,
+    pub(crate) folder: TaskFolder,
 }
 
 impl Kitchen {
-    fn new() -> Kitchen {
+    pub(crate) fn new() -> Kitchen {
         let folder = TaskFolder::open();
         let task = folder.staffed().id;
         let desk = Desk::new();
         let mut sending = desk.sending.clone();
         sending.staff = Arc::new(KeptStaff::of(folder.shared().clone()));
         Kitchen {
-            questioning: Questioning {
-                sending,
-                store: folder.shared().clone(),
-                routing: folder.routing().clone(),
-            },
+            questioning: questioning(sending, &folder, Arc::<Book>::default()),
             task: task.parse().expect("a task"),
             desk,
             folder,
@@ -59,7 +56,7 @@ impl Kitchen {
     }
 
     /// A question of the task with two choices.
-    fn question(&self) -> Asking {
+    pub(crate) fn question(&self) -> Asking {
         let choices = ["yes: The menu goes live.", "no: The menu waits for the printer."];
         Asking {
             about: self.task.as_str().parse().expect("a task"),
@@ -74,25 +71,25 @@ impl Kitchen {
         }
     }
 
-    fn ask(&self, who: &'static str, question: &Asking) -> Result<Placed, String> {
+    pub(crate) fn ask(&self, who: &'static str, question: &Asking) -> Result<Placed, String> {
         Desk::ask::<AskRoute, _>(self.questioning.clone(), who, question)
     }
 
     /// The developer's question, asked.
-    fn asked(&self) -> QuestionId {
+    pub(crate) fn asked(&self) -> QuestionId {
         self.ask(DEVELOPER, &self.question()).expect("a question").id
     }
 
-    fn act(&self, who: &'static str, id: QuestionId, act: Reply) -> Result<Answered, String> {
+    pub(crate) fn act(&self, who: &'static str, id: QuestionId, act: Reply) -> Result<Answered, String> {
         Desk::ask::<AnswerRoute, _>(self.questioning.clone(), who, &Answering { id, act })
     }
 
-    fn open(&self) -> Vec<QuestionId> {
+    pub(crate) fn open(&self) -> Vec<QuestionId> {
         Desk::ask::<OpenRoute, _>(self.questioning.clone(), PEER, &self.task).expect("the open questions")
     }
 
     /// Each message `member` has not read.
-    fn unread(&self, member: &str) -> Vec<Sent> {
+    pub(crate) fn unread(&self, member: &str) -> Vec<Sent> {
         let unread: Vec<MessageId> = self
             .desk
             .room
@@ -101,7 +98,7 @@ impl Kitchen {
     }
 
     /// The asks in `member`'s queue.
-    fn queued(&self, member: &str) -> Vec<MessageId> {
+    pub(crate) fn queued(&self, member: &str) -> Vec<MessageId> {
         let now = self.desk.at();
         self.desk
             .room
@@ -109,7 +106,7 @@ impl Kitchen {
     }
 }
 
-fn answer(words: &str) -> Reply {
+pub(crate) fn answer(words: &str) -> Reply {
     Reply::Answer {
         words: words.to_owned(),
         strike: Vec::new(),
@@ -119,10 +116,12 @@ fn answer(words: &str) -> Reply {
 fn up(advice: &str) -> Reply {
     Reply::Up {
         advice: advice.to_owned(),
+        details: Box::default(),
+        recommend: None,
     }
 }
 
-fn whom(names: &[&str]) -> Vec<Whom> {
+pub(crate) fn whom(names: &[&str]) -> Vec<Whom> {
     names.iter().map(|name| name.parse().expect("somebody")).collect()
 }
 
@@ -208,7 +207,7 @@ fn an_answer_passes_whom_its_giver_strikes_and_strikes_only_whom_the_asker_named
 
 /// Break: leave the ask in the first holder's queue; drop the advice; let the first holder go on answering.
 #[test]
-fn a_question_passed_on_leaves_its_holder_and_carries_the_advice_to_the_manager_who_is_the_last() {
+fn a_question_passed_on_leaves_its_holder_and_carries_the_advice_to_the_manager() {
     let kitchen = Kitchen::new();
     let id = kitchen.asked();
     let passed = kitchen.act(LEAD, id, up("Wait a day.")).expect("a pass");
@@ -224,8 +223,6 @@ fn a_question_passed_on_leaves_its_holder_and_carries_the_advice_to_the_manager_
     );
     let refused = kitchen.act(LEAD, id, answer("no")).expect_err("it is the manager's");
     assert!(refused.contains("is with the manager"), "{refused}");
-    let refused = kitchen.act(MANAGER, id, up("Ask the owner.")).expect_err("the last");
-    assert!(refused.contains("`co wait add`"), "{refused}");
     kitchen.act(MANAGER, id, answer("yes")).expect("an answer");
     assert_eq!(kitchen.queued(MANAGER), []);
     assert_eq!(kitchen.unread(DEVELOPER).len(), 1);

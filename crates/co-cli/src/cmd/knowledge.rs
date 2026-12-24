@@ -146,7 +146,7 @@ impl Action {
                     .transpose()?;
                 let checkouts: Checkouts = repos.into_iter().map(|named| (named.repo, named.checkout)).collect();
                 let outside = Outside::load(&rules, &texts)?;
-                let sentences = outside.sentences(&checkouts);
+                let sentences = outside.sentences(&checkouts)?;
                 let gate = Gate {
                     checkouts: &checkouts,
                     outside: &sentences,
