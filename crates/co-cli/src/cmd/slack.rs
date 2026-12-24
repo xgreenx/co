@@ -13,8 +13,10 @@ use co_reader::{Server, Shelf, ShelfLooks};
 
 use crate::{Checked, Command, Context};
 
+pub mod handed;
 pub mod merged;
 pub mod shelf;
+pub mod tasks;
 
 /// `co slack`'s subcommands.
 #[derive(Debug, Subcommand)]

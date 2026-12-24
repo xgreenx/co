@@ -1,0 +1,376 @@
+//! What people handed to the team in a chat and what each was answered, in a file of the daemon's own.
+
+use std::io::{self, ErrorKind};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+use std::{fs, mem};
+
+use co_core::{
+    At, ChatMessage, ChatPerson, ChatTaskId, ChatWords, Chatted, Refusal, Replace as _, SlackGrant, SlackRight,
+    SlackSettings, TaskId,
+};
+use co_slack::{Cancelled, Cancels, ChatAsker, ChatTask, Handover};
+use jiff::{SignedDuration, Timestamp};
+use serde::{Deserialize, Serialize};
+
+/// Its name in the daemon's folder.
+const FILE: &str = "slack.json";
+/// The version of the file that this co writes and reads.
+const VERSION: u32 = 1;
+/// How long an entry is kept that nothing waits for.
+const KEPT: SignedDuration = SignedDuration::from_hours(30 * 24);
+/// The span whose tasks count against a day's.
+const DAY: SignedDuration = SignedDuration::from_hours(24);
+
+/// A message somebody handed in.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Given {
+    /// Its number, by which a task is named until it is open.
+    pub id: ChatTaskId,
+    /// When it came.
+    pub at: At,
+    /// The message.
+    pub message: ChatMessage,
+    /// The first message of its thread.
+    pub thread: ChatMessage,
+    /// Who wrote it.
+    pub from: ChatPerson,
+    /// Its words; none where they were refused.
+    pub words: Option<ChatWords>,
+    /// What it was answered, and is again however often it comes.
+    pub answer: Handover,
+}
+
+/// Somebody's wish that a task ends.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Cancel {
+    /// Its number.
+    pub id: ChatTaskId,
+    /// When it came.
+    pub at: At,
+    /// The message that gave the task.
+    pub task: ChatMessage,
+    /// Who wants it.
+    pub by: ChatPerson,
+}
+
+/// A task of the store that came from a chat.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Opened {
+    /// Its id.
+    pub id: TaskId,
+    /// Whether it still is.
+    pub open: bool,
+    /// Where it came from.
+    pub chatted: Chatted,
+}
+
+/// All that was handed in and is kept.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Handed {
+    v: u32,
+    /// The highest number ever given, which none gets again.
+    last: u32,
+    given: Vec<Given>,
+    cancelled: Vec<Cancel>,
+}
+
+impl Default for Handed {
+    fn default() -> Handed {
+        Handed {
+            v: VERSION,
+            last: 0,
+            given: Vec::new(),
+            cancelled: Vec::new(),
+        }
+    }
+}
+
+/// Whether `asker` may give tasks where they wrote.
+fn gives_tasks(settings: &SlackSettings, asker: &ChatAsker) -> bool {
+    let ChatPerson::Slack { person } = &asker.person;
+    matches!(
+        settings.grant(person, asker.standing, &asker.place),
+        SlackRight::May(SlackGrant { tasks: true, .. })
+    )
+}
+
+impl Handed {
+    /// Each message that came, in its order.
+    pub fn given(&self) -> &[Given] {
+        &self.given
+    }
+
+    /// Each wish that a task ends, in its order.
+    pub fn cancelled(&self) -> &[Cancel] {
+        &self.cancelled
+    }
+
+    fn next(&mut self) -> ChatTaskId {
+        let id = ChatTaskId::after(self.last);
+        self.last = id.number();
+        id
+    }
+
+    /// Whether somebody cancelled the task that `message` gave.
+    fn is_cancelled(&self, message: &ChatMessage) -> bool {
+        self.cancelled.iter().any(|cancel| cancel.task == *message)
+    }
+
+    /// The task given in `thread` that waits for the store, or waited.
+    fn task_in(&self, thread: &ChatMessage) -> Option<&Given> {
+        let mut tasks = self.given.iter().filter(|given| given.answer == Handover::Taken);
+        tasks.find(|given| given.thread == *thread)
+    }
+
+    /// The number of the task that `given` adds to.
+    pub fn task_of(&self, given: &Given) -> Option<ChatTaskId> {
+        self.task_in(&given.thread).map(|task| task.id)
+    }
+
+    /// Takes `task` at `now`, or refuses it, by `settings` and the tasks that are `opened`. A message that came before
+    /// is answered as it was.
+    pub fn take(&mut self, task: &ChatTask, settings: &SlackSettings, opened: &[Opened], now: At) -> Handover {
+        if let Some(given) = self.given.iter().find(|given| given.message == task.message) {
+            return given.answer.clone();
+        }
+        if opened.iter().any(|opened| opened.chatted.message == task.message) {
+            return Handover::Taken;
+        }
+        let answer = self.judge(task, settings, opened, now);
+        let is_kept = matches!(answer, Handover::Taken | Handover::Added { .. });
+        let id = self.next();
+        self.given.push(Given {
+            id,
+            at: now,
+            message: task.message.clone(),
+            thread: task.thread.clone(),
+            from: task.by.person.clone(),
+            words: is_kept.then(|| task.words.clone()),
+            answer: answer.clone(),
+        });
+        answer
+    }
+
+    fn judge(&self, task: &ChatTask, settings: &SlackSettings, opened: &[Opened], now: At) -> Handover {
+        if !gives_tasks(settings, &task.by) {
+            return Handover::NoRight;
+        }
+        let most = settings.limits.task_characters.get();
+        if task.words.characters() > most {
+            return Handover::TooLong { most };
+        }
+        if let Some(there) = opened.iter().find(|opened| opened.chatted.thread == task.thread) {
+            return match there.open {
+                true => Handover::Added {
+                    id: Some(there.id.clone()),
+                },
+                false => Handover::Over,
+            };
+        }
+        if let Some(there) = self.task_in(&task.thread) {
+            return match self.is_cancelled(&there.message) {
+                true => Handover::Over,
+                false => Handover::Added { id: None },
+            };
+        }
+        let today = self.within_a_day(now).filter(|given| given.answer == Handover::Taken);
+        match today.count() < settings.limits.tasks_a_day.get() as usize {
+            true => Handover::Taken,
+            false => Handover::TooMany,
+        }
+    }
+
+    /// What came within the day that ends with `now`.
+    fn within_a_day(&self, now: At) -> impl Iterator<Item = &Given> {
+        let since = Timestamp::from(now) - DAY;
+        self.given.iter().filter(move |given| Timestamp::from(given.at) > since)
+    }
+
+    /// Whether `given` is the first message of its day that was refused as one task too many.
+    pub fn is_first_too_many(&self, given: &Given) -> bool {
+        let mut refused = self
+            .within_a_day(given.at)
+            .filter(|before| before.answer == Handover::TooMany);
+        refused.next().is_some_and(|first| first.id == given.id)
+    }
+
+    /// Ends the task that `cancels` names by any message of its thread, or says why not. The same wish of the same
+    /// person is answered as it was.
+    pub fn cancel(&mut self, cancels: &Cancels, settings: &SlackSettings, opened: &[Opened], now: At) -> Cancelled {
+        let named = self.given.iter().find(|given| given.message == cancels.task);
+        let thread = named.map_or(&cancels.task, |given| &given.thread);
+        let there = opened
+            .iter()
+            .find(|opened| opened.chatted.message == cancels.task || opened.chatted.thread == *thread);
+        let (task, from) = match (there, self.task_in(thread)) {
+            (Some(Opened { chatted, .. }), _) => (chatted.message.clone(), &chatted.from),
+            (None, Some(given)) => (given.message.clone(), &given.from),
+            (None, None) => return Cancelled::Unknown,
+        };
+        if cancels.by.person != *from && !gives_tasks(settings, &cancels.by) {
+            return Cancelled::NotTheirs;
+        }
+        if let Some(cancel) = self.cancelled.iter().find(|cancel| cancel.task == task) {
+            return match cancel.by == cancels.by.person {
+                true => Cancelled::Cancelled,
+                false => Cancelled::Ended,
+            };
+        }
+        if there.is_some_and(|there| !there.open) {
+            return Cancelled::Ended;
+        }
+        let id = self.next();
+        self.cancelled.push(Cancel {
+            id,
+            at: now,
+            task,
+            by: cancels.by.person.clone(),
+        });
+        Cancelled::Cancelled
+    }
+
+    /// What `co task new` writes of the task `id`; refused for one that is no task, is cancelled or is unknown.
+    pub fn chatted(&self, id: ChatTaskId) -> Result<Chatted, Refusal> {
+        let given = self
+            .given
+            .iter()
+            .find(|given| given.id == id)
+            .ok_or_else(|| Refusal::new(format!("nobody gave {id} in a chat.")))?;
+        if given.answer != Handover::Taken {
+            return Err(Refusal::new(format!("{id} is no task of its own.")));
+        }
+        if self.is_cancelled(&given.message) {
+            return Err(Refusal::new(format!(
+                "{id} is cancelled: whoever gave it wants it no more."
+            )));
+        }
+        Ok(Chatted {
+            message: given.message.clone(),
+            thread: given.thread.clone(),
+            from: given.from.clone(),
+        })
+    }
+
+    /// Lets go what is older than [`KEPT`] and `is_done`: a task that is not open yet stays until it is, or until it
+    /// is cancelled.
+    pub fn expire(&mut self, opened: &[Opened], now: At, is_done: impl Fn(ChatTaskId) -> bool) {
+        let old = |at: At| Timestamp::from(at) + KEPT < Timestamp::from(now);
+        let cancelled = mem::take(&mut self.cancelled);
+        let waits = |given: &Given| {
+            given.answer == Handover::Taken
+                && !cancelled.iter().any(|cancel| cancel.task == given.message)
+                && !opened.iter().any(|opened| opened.chatted.message == given.message)
+        };
+        self.given
+            .retain(|given| !old(given.at) || !is_done(given.id) || waits(given));
+        // A wish outlives its task, so that no entry without it reads as a task that waits.
+        let given = &self.given;
+        self.cancelled = cancelled
+            .into_iter()
+            .filter(|cancel| {
+                !old(cancel.at) || !is_done(cancel.id) || given.iter().any(|given| given.message == cancel.task)
+            })
+            .collect();
+    }
+}
+
+/// The file. The daemon alone writes it.
+#[derive(Debug)]
+pub struct HandedFile {
+    path: PathBuf,
+    turn: Mutex<()>,
+}
+
+/// Why the file is not read or not written.
+#[derive(Debug, thiserror::Error)]
+pub enum HandedError {
+    /// The disk refused.
+    #[error("{}: {source}", .path.display())]
+    Disk {
+        /// The file.
+        path: PathBuf,
+        /// Why.
+        source: io::Error,
+    },
+    /// It is no such document.
+    #[error("{} does not read: {source}", .path.display())]
+    Unread {
+        /// The file.
+        path: PathBuf,
+        /// Why.
+        source: serde_json::Error,
+    },
+    /// Another version of co wrote it.
+    #[error("{} is version {found}; this co reads {VERSION}", .path.display())]
+    Version {
+        /// The file.
+        path: PathBuf,
+        /// Its version.
+        found: u32,
+    },
+}
+
+impl From<HandedError> for Refusal {
+    fn from(error: HandedError) -> Refusal {
+        Refusal::new(error.to_string())
+    }
+}
+
+impl HandedFile {
+    /// The file in the daemon's `folder`.
+    pub fn of(folder: &Path) -> HandedFile {
+        HandedFile {
+            path: folder.join(FILE),
+            turn: Mutex::default(),
+        }
+    }
+
+    /// What it holds; nothing before the first message.
+    pub fn read(&self) -> Result<Handed, HandedError> {
+        /// The version is read before anything else, since another one may hold other fields.
+        #[derive(Deserialize)]
+        struct Versioned {
+            v: u32,
+        }
+        let unread = |source| HandedError::Unread {
+            path: self.path.clone(),
+            source,
+        };
+        let text = match fs::read(&self.path) {
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Handed::default()),
+            read => read.map_err(|source| self.disk(source))?,
+        };
+        match serde_json::from_slice(&text).map_err(unread)? {
+            Versioned { v: VERSION } => serde_json::from_slice(&text).map_err(unread),
+            Versioned { v: found } => Err(HandedError::Version {
+                path: self.path.clone(),
+                found,
+            }),
+        }
+    }
+
+    /// Makes `change`, which is on the disk before this returns.
+    pub fn change<T>(&self, change: impl FnOnce(&mut Handed) -> T) -> Result<T, HandedError> {
+        let turn = self.turn.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = self.read()?;
+        let mut handed = before.clone();
+        let changed = change(&mut handed);
+        if handed != before {
+            let text = serde_json::to_vec(&handed).map_err(|source| self.disk(source.into()))?;
+            self.path.replace_synced(&text).map_err(|source| self.disk(source))?;
+        }
+        drop(turn);
+        Ok(changed)
+    }
+
+    fn disk(&self, source: io::Error) -> HandedError {
+        HandedError::Disk {
+            path: self.path.clone(),
+            source,
+        }
+    }
+}

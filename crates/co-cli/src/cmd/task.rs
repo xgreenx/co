@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use clap::{Args, Subcommand};
-use co_core::{Home, Orbit, Refusal, TaskId, daemon};
+use co_core::{ChatTaskId, Home, Orbit, Refusal, TaskId, daemon};
 use co_github::Carry;
 use co_github::github::GitHub;
 use co_messages::envelope::{UnpublishedAsk, UnpublishedRoute};
@@ -23,6 +23,7 @@ use co_store::task::{NoCarry, Task, Tasks, Telling};
 use co_watch::kernel::Kernel;
 use co_watch::watcher::{Input, Next, Watch};
 
+use crate::cmd::slack::handed::HandedFile;
 use crate::main_head::MainHead;
 use crate::{Checked, Command, Company, Context};
 
@@ -67,7 +68,7 @@ pub enum TaskCommand {
     New(NewArgs),
 }
 
-/// `co task new <title> --repo <owner/name>… [--pin <commit>]`.
+/// `co task new <title> --repo <owner/name>… [--pin <commit>] [--slack <S-…>]`.
 #[derive(Debug, Args)]
 pub struct NewArgs {
     /// the task's title
@@ -78,6 +79,9 @@ pub struct NewArgs {
     /// the company commit its prompts come from; default: origin's main, fetched now
     #[arg(long, value_name = "commit")]
     pub pin: Option<Pin>,
+    /// the task from Slack it is, by its number: its thread hears of it from then on
+    #[arg(long, value_name = "S-…")]
+    pub slack: Option<ChatTaskId>,
 }
 
 impl NewArgs {
@@ -99,10 +103,13 @@ impl NewArgs {
             holds: Box::new(Untold),
             questions: Box::new(Untold),
         };
+        let handed = |id| HandedFile::of(&company.state_dir()?).read()?.chatted(id);
+        let chatted = self.slack.map(handed).transpose()?;
         let new = NewTask {
             title: &self.title,
             repos: &self.repos,
             pin: &pin,
+            chatted: chatted.as_ref(),
         };
         let task = co.new_task(&new, head.git(), &main)?;
         Ok((task, pin))

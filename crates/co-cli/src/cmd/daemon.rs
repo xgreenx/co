@@ -86,9 +86,12 @@ use co_watch::weekly::WeeklyRuns;
 
 use super::listening::Listening;
 use super::msg::ring::Machine;
+use super::slack::handed::HandedFile;
 use super::slack::merged::{Merged, RULES, SETTINGS, TellsRules, TellsSettings};
 use super::slack::shelf::{ShelfSources, TellsShelf};
+use super::slack::tasks::{CancelsTasks, ChatTasks, TakesTasks};
 use hearing::StoreHearing;
+use now::Now;
 use present::Present;
 use pressing::Tended;
 use routes::{Followed, Routes};
@@ -205,6 +208,8 @@ struct Missed {
 struct SlackDoor {
     server: Arc<Server>,
     listener: UnixListener,
+    /// What is handed in there.
+    tasks: Arc<ChatTasks>,
 }
 
 /// `handler`, for the company's application in Slack alone.
@@ -318,10 +323,17 @@ impl Started {
                 let _ = ended.send(served);
             })
             .map_err(|e| Refusal::new(format!("co daemon: the server's thread: {e}")))?;
-        if let Some(SlackDoor { server, listener }) = slack {
+        if let Some(SlackDoor {
+            server,
+            listener,
+            tasks,
+        }) = slack
+        {
             thread::Builder::new()
                 .name("co slack door".to_owned())
                 .spawn(move || {
+                    // What the last daemon took and did not send.
+                    tasks.tend();
                     if let Err(e) = server.serve(&listener) {
                         tracing::error!("co daemon: the door of the application in Slack is shut: {e}");
                     }
@@ -492,7 +504,7 @@ impl Daemon {
         .bind()?;
         let slack = self
             .company
-            .then(|| self.slack_door(routes.slack_sources()))
+            .then(|| self.slack_door(routes.slack_sources(), routes.now()))
             .transpose()?;
         tracing::debug!("co daemon: bound {} ms after its start", began.elapsed().as_millis());
         Ok(Started {
@@ -518,12 +530,24 @@ impl Daemon {
     }
 
     /// The door of the company's application in Slack, bound beside the daemon's socket, where it answers from
-    /// `sources`.
-    fn slack_door(&self, sources: ShelfSources<Gh>) -> Result<SlackDoor, Refusal> {
+    /// `sources` and takes tasks for the company as it is `now`.
+    fn slack_door(&self, sources: ShelfSources<Gh>, now: Now) -> Result<SlackDoor, Refusal> {
         let settings = Arc::new(Merged::of(Env::current(), self.main.clone(), SETTINGS));
         let rules = Merged::of(Env::current(), self.main.clone(), RULES);
         let shelf = TellsShelf::of(Arc::clone(&settings), sources, Arc::new(SystemClock));
-        let handlers = [kept(TellsSettings(settings)), kept(TellsRules(rules)), kept(shelf)];
+        let tasks = Arc::new(ChatTasks {
+            file: HandedFile::of(&self.home.state_dir(&self.id)),
+            settings: Arc::clone(&settings),
+            now,
+            clock: Arc::new(SystemClock),
+        });
+        let handlers = [
+            kept(TellsSettings(settings)),
+            kept(TellsRules(rules)),
+            kept(shelf),
+            kept(TakesTasks(Arc::clone(&tasks))),
+            kept(CancelsTasks(Arc::clone(&tasks))),
+        ];
         let server = Server::of(handlers, Limits::DAEMON).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
         let listener = Listening {
             command: "co daemon",
@@ -534,6 +558,7 @@ impl Daemon {
         Ok(SlackDoor {
             server: Arc::new(server),
             listener,
+            tasks,
         })
     }
 

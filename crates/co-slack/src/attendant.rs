@@ -36,6 +36,7 @@ const STALE: &str = "I was away. Is this task still wanted? Then please send it 
 const HOURLY: &str = "That was the last question of yours for this hour. Please ask again later.";
 const DAILY: &str = "I have no more answers today. Please ask again tomorrow.";
 const TAKEN: &str = "Taken as a task.";
+const PASSED_ON: &str = "Passed on.";
 const NO_MORE_TASKS: &str = "I can take no more tasks today. Please send it again tomorrow.";
 const OVER: &str = "The task of this thread is over. Please give a new one outside the thread.";
 const NO_TASK: &str = "I know no open task in this thread.";
@@ -404,7 +405,8 @@ impl<T: Team, M: Mind> Attendant<T, M> {
                 self.step(&message, ChatStep::Tasked, now)?;
                 self.taken(&heard.words)
             }
-            Handover::Added { id } => self.told(&format!("Passed on to {id}."), Vec::new(), "Passed on."),
+            Handover::Added { id: Some(id) } => self.told(&format!("Passed on to {id}."), Vec::new(), PASSED_ON),
+            Handover::Added { id: None } => line(PASSED_ON),
             Handover::Over => line(OVER),
             Handover::NoRight => line(NO_TASKS),
             Handover::TooLong { most } => {

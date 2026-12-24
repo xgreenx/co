@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::messages::WatcherNotice;
 use co_core::details::Details;
-use co_core::{At, PullRequestRef, QuestionId, RunRef, TaskId, WATCHER, WordId};
+use co_core::{At, ChatTaskId, PullRequestRef, QuestionId, RunRef, TaskId, WATCHER, WordId};
 use co_github::Act;
 use co_store::store::CURRENT;
 use sha2::{Digest, Sha256};
@@ -394,6 +394,11 @@ impl Mailroom {
     /// Whether the owner's word `word` went out as a message.
     pub fn sent_word(&self, word: WordId) -> bool {
         self.index.traffic.wrote(&word.to_string())
+    }
+
+    /// Whether what somebody wrote in a chat went out as the message of `task`.
+    pub fn sent_chat(&self, task: ChatTaskId) -> bool {
+        self.index.traffic.wrote(&task.to_string())
     }
 
     /// The lines of the messages a word went out as, and of the answers to it.

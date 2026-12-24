@@ -41,3 +41,17 @@ fn a_failed_replace_leaves_nothing_beside_the_path() {
     path.replace_with(b"new").expect_err("no file replaces a folder");
     assert_eq!(fs::read_dir(folder.path()).expect("the folder").count(), 1);
 }
+
+/// Break: leave the spare file, or write into the old one.
+#[test]
+fn a_synced_replace_leaves_the_new_file_alone() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let path = folder.path().join("state.json");
+    for text in ["the old, longer text", "new"] {
+        path.replace_synced(text.as_bytes()).expect("replaced");
+        assert_eq!(fs::read_to_string(&path).expect("the file"), text);
+    }
+    let mode = fs::metadata(&path).expect("the file's mode").permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+    assert_eq!(fs::read_dir(folder.path()).expect("the folder").count(), 1);
+}

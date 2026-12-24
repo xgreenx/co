@@ -12,6 +12,7 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::at::{At, AtError};
+use crate::chat::{ChatMessage, ChatPerson};
 use crate::company::read_role_or_owner;
 use crate::conclusion::Conclusion;
 use crate::config::Group;
@@ -294,6 +295,17 @@ pub struct Released {}
 /// The task is told of in no chat.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeptBack {}
+
+/// The task was given in a chat.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Chatted {
+    /// The message that gave it.
+    pub message: ChatMessage,
+    /// The first message of its thread.
+    pub thread: ChatMessage,
+    /// Who gave it.
+    pub from: ChatPerson,
+}
 
 /// A Claude session joined the task.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -902,6 +914,7 @@ bodies! {
     MergesWithoutOwner => "merges-without-owner",
     Released => "released",
     KeptBack => "kept-back",
+    Chatted => "chatted",
 }
 
 /// One line of a task's log: when, by which session, and what.

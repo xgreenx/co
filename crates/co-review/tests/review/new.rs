@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use co_core::{Assigned, MANAGER};
+use co_core::{Assigned, Body, ChatMessage, ChatPerson, Chatted, MANAGER};
 use co_fixtures::github::FakeGitHub;
 use co_review::company::{CompanyError, NewTask, Pin};
 use co_review::plan::{HandFile, Rewrite};
@@ -38,6 +38,7 @@ pub(crate) fn open(desk: &Desk, key: &str, pin: &str) -> Result<Task, CompanyErr
         title: "Postcards",
         repos: &repos(&["Acme/Infra"]),
         pin: &pin.parse::<Pin>()?,
+        chatted: None,
     };
     desk.co(key).new_task(&new, &github(), Path::new("main"))
 }
@@ -50,6 +51,7 @@ fn a_title_that_holds_a_credential_opens_no_task() -> Outcome {
         title: &format!("Postcards {}", token()),
         repos: &repos(&["Acme/Infra"]),
         pin: &PIN.parse::<Pin>()?,
+        chatted: None,
     };
     let opened = desk.co("manager").new_task(&new, &github(), Path::new("main"));
     assert_eq!(opened.refused(), HOLDS_TOKEN);
@@ -148,5 +150,45 @@ fn the_manager_writes_the_new_task_s_intake_and_its_team_lead_does_not() -> Outc
     );
     desk.co("manager").plan(&rewrite(intake))?;
     assert_eq!(desk.store().text(&task.id, TaskFile::Intake)?, intake);
+    Ok(())
+}
+
+/// A task from a chat names its message in the write that opens it, and one message opens one task. Break: write it
+/// after the pin, or open a second task for it.
+#[test]
+fn a_message_of_a_chat_opens_one_task() -> Outcome {
+    let desk = Desk::open()?;
+    let message = |time: &str| -> Outcome<ChatMessage> {
+        Ok(ChatMessage::Slack {
+            conversation: "T0EXAMPLE/C0TEAM".parse()?,
+            time: time.parse()?,
+        })
+    };
+    let chatted = Chatted {
+        message: message("1766000002.000100")?,
+        thread: message("1766000001.000100")?,
+        from: ChatPerson::Slack {
+            person: "T0EXAMPLE/U0ADA".parse()?,
+        },
+    };
+    let new = NewTask {
+        title: "Postcards",
+        repos: &repos(&["Acme/Infra"]),
+        pin: &PIN.parse::<Pin>()?,
+        chatted: Some(&chatted),
+    };
+    let opened = desk.co("manager").new_task(&new, &github(), Path::new("main"))?;
+    let read = desk.store().load(&opened.id)?;
+    assert_eq!(read.chatted.as_ref(), Some(&chatted));
+    let bodies: Vec<&Body> = read.events.iter().map(|event| &event.body).collect();
+    assert!(
+        matches!(bodies[..], [Body::Created(_), Body::Chatted(_), Body::Pinned(_)]),
+        "{bodies:?}"
+    );
+    let again = desk.co("manager").new_task(&new, &github(), Path::new("main"));
+    assert_eq!(
+        again.refused(),
+        format!("{} is open for that message already.", opened.id)
+    );
     Ok(())
 }

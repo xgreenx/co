@@ -6,9 +6,9 @@ use std::str::FromStr;
 
 use co_core::company::OWNER;
 use co_core::{
-    Assigned, Body, Build, CODE_OWNER, Config, ConfigError, DEVELOPER, Event, GateName, Joined, KeptBack, LearnedOwed,
-    MANAGER, Moved, Orbit, Pinned, Plan, PullRequestRef, Refusal, Released, Repo, ReposAdded, ReposRemoved, Row,
-    SECURITY_AUDITOR, SessionRecords, Sha, TEAM_LEAD, Taken, Unassigned,
+    Assigned, Body, Build, CODE_OWNER, Chatted, Config, ConfigError, DEVELOPER, Event, GateName, Joined, KeptBack,
+    LearnedOwed, MANAGER, Moved, Orbit, Pinned, Plan, PullRequestRef, Refusal, Released, Repo, ReposAdded,
+    ReposRemoved, Row, SECURITY_AUDITOR, SessionRecords, Sha, TEAM_LEAD, Taken, Unassigned,
 };
 use co_github::{GitHubError, GitReads, PinState};
 use co_ledger::LogError;
@@ -93,6 +93,8 @@ pub struct NewTask<'a> {
     pub repos: &'a [String],
     /// The commit of the company's checkout its prompts come from.
     pub pin: &'a Pin,
+    /// The message of a chat that gave it, if one did.
+    pub chatted: Option<&'a Chatted>,
 }
 
 impl Pin {
@@ -517,10 +519,15 @@ impl Company<'_> {
 
     /// Opens the task `new`, pinned for life; this session manages it. Only the manager of an open task opens one, since
     /// its creator manages it and its members' writes reach its repos; an empty store takes its first task from any
-    /// session. The pin is one `checkout` finds on origin's main in the `main` checkout: never a branch head or the
+    /// session. One message of a chat gives one task. The pin is one `checkout` finds on origin's main in the `main` checkout: never a branch head or the
     /// personality sha, since only main's commits passed review. A title that holds a credential is refused.
     pub fn new_task(&mut self, new: &NewTask<'_>, checkout: &impl GitReads, main: &Path) -> Result<Task, CompanyError> {
-        let NewTask { title, repos, pin } = *new;
+        let NewTask {
+            title,
+            repos,
+            pin,
+            chatted,
+        } = *new;
         self.clean(title)?;
         let names = named_repos(repos)?;
         let Pin(commit) = pin;
@@ -555,12 +562,24 @@ impl Company<'_> {
             if !empty && !manages {
                 return Err(Refusal::new("only the manager opens a task: this session manages no open task.").into());
             }
+            let given = |task: &&Task| {
+                task.chatted
+                    .as_ref()
+                    .is_some_and(|of| Some(&of.message) == chatted.map(|of| &of.message))
+            };
+            if let Some(task) = listing.tasks.iter().find(given) {
+                return Err(Refusal::new(format!("{} is open for that message already.", task.id)).into());
+            }
             let writer = Writer {
                 session: &self.session,
                 routing: &self.config.routing,
                 carry: self.carry.as_mut(),
             };
             let task = write.create(title, &names, writer, self.build)?;
+            // In the write that opens it: a task without it would never be told of in its thread.
+            if let Some(chatted) = chatted {
+                self.append(write, &task.id, chatted.clone().into(), None)?;
+            }
             let pinned = Pinned { commit: pin.to_owned() };
             self.append(write, &task.id, pinned.into(), None)
         })

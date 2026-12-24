@@ -39,10 +39,10 @@ pub struct ChatTask {
 pub enum Handover {
     /// They are a task now.
     Taken,
-    /// They went to the open task of their thread.
+    /// They went to the task of their thread.
     Added {
-        /// That task.
-        id: TaskId,
+        /// That task; none while it is not open yet.
+        id: Option<TaskId>,
     },
     /// The task of their thread is over, and no other starts there.
     Over,

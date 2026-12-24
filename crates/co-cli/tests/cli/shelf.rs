@@ -17,7 +17,7 @@ use co_github::{Association, Headline, Login, Mirrors, Source};
 use tempfile::TempDir;
 
 /// The settings but for their sources.
-const LIMITS: &str = r#"
+pub(crate) const LIMITS: &str = r#"
 [default]
 company = "read"
 outside = "none"
@@ -148,7 +148,7 @@ impl Company {
     }
 }
 
-fn commits(root: &Path, path: &str, text: &str) -> Result<(), Box<dyn Error>> {
+pub(crate) fn commits(root: &Path, path: &str, text: &str) -> Result<(), Box<dyn Error>> {
     let file = root.join(path);
     fs::create_dir_all(file.parent().ok_or("a file in a folder")?)?;
     fs::write(file, text)?;

@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use co_core::company::OWNER_WORD;
 use co_core::{
-    Approvals, At, Clock, CompanySession, MANAGER, PERFORMANCE_ENGINEER, PassedOver, PullRequestRef, REVIEWER, Refusal,
-    RunRef, StaffLimits, WordId, Work,
+    Approvals, At, ChatTaskId, Clock, CompanySession, MANAGER, PERFORMANCE_ENGINEER, PassedOver, PullRequestRef,
+    REVIEWER, Refusal, RunRef, StaffLimits, WordId, Work,
 };
 
 use crate::answer::{Answer, Asking};
@@ -118,6 +118,11 @@ impl Sending {
             return Err(Refusal::new(
                 "the owner reads only an answer to his word: name that message with --re, or ask the manager.",
             ));
+        }
+        if let Ok(task) = ask.address.parse::<ChatTaskId>() {
+            return Err(Refusal::new(format!(
+                "{task} is a task from a chat, and nobody there reads a message: `co msg taken <id>` ends its ask."
+            )));
         }
         let at: At = self.clock.now().into();
         let reach = self.staff.reach()?;
@@ -352,7 +357,7 @@ impl Reach {
     }
 
     /// Those of `to` that `limits` do not keep off; refused when that leaves none.
-    pub(crate) fn but_off(&self, to: Vec<String>, limits: &StaffLimits) -> Result<Vec<String>, Refusal> {
+    pub fn but_off(&self, to: Vec<String>, limits: &StaffLimits) -> Result<Vec<String>, Refusal> {
         let off = |member: &String| limits.off(self.directory.label(member));
         let refused = to.iter().find_map(off).map(|limit| {
             Refusal::new(format!(

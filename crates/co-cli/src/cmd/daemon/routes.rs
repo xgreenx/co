@@ -179,6 +179,16 @@ impl<'d> Routes<'d> {
         Arc::clone(&self.hearing)
     }
 
+    /// The company as it stands, for what somebody names in it.
+    pub fn now(&self) -> Now {
+        Now {
+            room: Arc::clone(&self.room),
+            staff: Arc::clone(&self.staff),
+            limits: Arc::clone(&self.limits),
+            build: self.daemon.build.clone(),
+        }
+    }
+
     /// What the company's application in Slack answers from.
     pub fn slack_sources(&self) -> ShelfSources<Gh> {
         let told = ToldPages {
