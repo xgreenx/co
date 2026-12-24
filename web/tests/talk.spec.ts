@@ -224,6 +224,21 @@ test('a line without an answer goes again as the same one, and a refused one sta
   expect(second).toEqual(first)
 })
 
+// Break: look for the focus outside the field alone.
+test('a line refused at once keeps the keyboard in its field', async ({ company, page }) => {
+  // The answer is there before the browser drops the focus of the disabled button.
+  await page.addInitScript(() => {
+    const real = window.fetch
+    window.fetch = (to, how) => (to === '/press' ? Promise.resolve(Response.json({ refused: 'That holds a credential.' })) : real(to, how))
+  })
+  const { talk, text, send } = await writing(company, page)
+  await text.fill('A line')
+  await send.focus()
+  await send.press('Enter')
+  await expect(talk).toContainText('That holds a credential.')
+  await expect(text).toBeFocused()
+})
+
 test('a line that was not sent waits in its own talk', async ({ company, page }) => {
   const { talk, text } = await writing(company, page)
   await text.fill('Half a line')
