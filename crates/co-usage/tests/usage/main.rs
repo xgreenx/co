@@ -16,3 +16,4 @@ mod pricing;
 mod progress;
 mod reading;
 mod roles;
+mod shell;

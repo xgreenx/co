@@ -11,8 +11,8 @@ use std::mem;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use co_core::shell::{Heredoc, Ran, Script, Then};
 use co_core::{Globs, IfThere as _, Refusal, pattern};
+use co_usage::shell::{Heredoc, Ran, Script, Then};
 use regex::{NoExpand, Regex};
 use serde::Deserialize;
 
