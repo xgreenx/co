@@ -26,6 +26,7 @@ use co_messages::msg::delivered::Deliveries;
 use co_messages::msg::due::Ringing;
 use co_messages::msg::held::HoldNotices;
 use co_messages::msg::notices::WakeNotices;
+use co_messages::msg::press::judged::Judges;
 use co_messages::msg::press::routes::Presses;
 use co_messages::msg::prompt::Prompting;
 use co_messages::msg::reads::Reading;
@@ -196,7 +197,13 @@ impl<'d> Routes<'d> {
             self.hearing.clone(),
             self.clock.clone(),
         ));
-        let presses = self.daemon.presses(&self.room, &self.github, &door, self.word_mail());
+        let judges = Judges {
+            screens: self.screens.clone(),
+            works: self.staff.clone(),
+        };
+        let presses = self
+            .daemon
+            .presses(&self.room, &self.github, &door, self.word_mail(), judges);
         let buttons = presses.as_ref().map(|presses| Arc::clone(&presses.buttons));
         let mut handlers = self.events(arrived, Arc::new(news), buttons.clone())?;
         handlers.extend(self.sign_in());

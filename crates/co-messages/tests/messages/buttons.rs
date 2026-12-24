@@ -21,6 +21,7 @@ use jiff::Timestamp;
 
 use crate::door::Desk;
 use crate::press::{HEAD, PR, Page, hold, lifted, merge, runs};
+use crate::traffic::Screened;
 use crate::word_mail::Post;
 
 /// A pull request no button is about.
@@ -282,6 +283,7 @@ fn a_refused_press_has_its_button_read_again_soon() {
         pressing: list.page.pressing.clone(),
         buttons: list.buttons.clone(),
         words: Post::new().mail,
+        judges: Arc::new(Screened::sample()).judges(),
     };
     list.after(Duration::ZERO);
     let Stand::Ready(ready) = list.stand(1) else {

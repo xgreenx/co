@@ -5,19 +5,23 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use co_core::daemon::Serves as _;
+use co_github::Seen;
 use co_messages::answer::Answer as _;
 use co_messages::button::list::ListStand;
 use co_messages::button::{Sent, Stand};
 use co_messages::door::Pass;
 use co_messages::messages::mailroom::Mailroom;
+use co_messages::messages::record::{PrHold, Record};
 use co_messages::msg::buttons::KeptButtons;
-use co_messages::msg::press::routes::{Became, FromBrowser, Presses};
+use co_messages::msg::press::routes::{Became, FromBrowser, Presses, Unanswered};
 use co_messages::word::{Asked, Form, Word, Worded};
 use co_store::roster::{FOLDER as STAFF, Roster};
 use co_store::store::CURRENT;
 
 use crate::door::{BOSS, Desk, asking, label};
+use crate::press::hold;
 use crate::press_list::{Page, done, pages, runs};
+use crate::traffic::{HIDDEN, Screened};
 use crate::word::{Press as _, inside};
 use crate::word_mail::{Post, line, pause};
 
@@ -29,6 +33,7 @@ struct Office {
     page: Page,
     desk: Desk,
     post: Post,
+    screened: Arc<Screened>,
 }
 
 impl Office {
@@ -37,6 +42,7 @@ impl Office {
             page: Page::new(),
             desk: Desk::new(),
             post: Post::new(),
+            screened: Arc::new(Screened::sample()),
         }
     }
 
@@ -46,6 +52,7 @@ impl Office {
             pressing: self.page.pressing.clone(),
             buttons: Arc::new(KeptButtons::of(self.page.pressing.clone())),
             words: Arc::clone(&self.post.mail),
+            judges: self.screened.judges(),
         }
     }
 
@@ -152,6 +159,72 @@ fn a_press_that_is_not_taken_says_why() {
     assert_eq!(wire, r#"{"refused":"item 1 has changed since it was read"}"#);
     assert_eq!(serde_json::from_str::<Became>(&wire).expect("it reads"), became);
     assert_eq!(office.page.started(), pages(&[]));
+}
+
+/// Breaks, each in turn: answer a refused press, or a list, with the texts as they stand in the log.
+#[test]
+fn a_press_is_answered_without_what_the_page_never_shows() {
+    let office = Office::new();
+    let (_, pass, _) = office.desk.inside("Safari");
+    let Record::PrHeld(held) = hold(&pages(&[4])[0]) else {
+        panic!("a hold")
+    };
+    let reason = format!("It waits for {HIDDEN}.");
+    let alone = office.page.alone(4);
+    let room = &office.page.pressing.room;
+    room.add(vec![Record::PrHeld(PrHold { reason, ..held })])
+        .expect("the hold");
+    let became = office.takes(&pass, Sent::Press(alone));
+    let Some(Became::Word(Worded::Refused(why))) = became else {
+        panic!("a member holds it: {became:?}")
+    };
+    assert_eq!(why, "The reason is not shown here.");
+
+    let why = format!("{HIDDEN} is in the way.");
+    office.page.starts(1, Seen::NotDone { why });
+    office.presses_two(&pass);
+    let stops = |mailroom: &Mailroom| {
+        let mut lists = mailroom.lists();
+        lists
+            .find(|kept| matches!(kept.list.stand, ListStand::Stopped { .. }))
+            .map(|_| ())
+    };
+    room.wait(Instant::now() + PATIENCE, stops).expect("the list stops");
+    let sent = Sent::Skip {
+        list: office.page.list().list,
+        item: 1,
+    };
+    let answer = office.presses().serve(FromBrowser { pass, sent });
+    assert!(matches!(answer, Err(Unanswered::Unshown)), "{answer:?}");
+    assert_eq!(office.page.world.await_started(2), pages(&[1, 2]));
+}
+
+/// Breaks, each in turn: answer with a word's sentence as it is, and the number of an earlier word reads out what it
+/// named; or refuse a word where the judge does not read, and the owner can't stop the work.
+#[test]
+fn a_word_is_taken_and_its_sentence_shown_only_where_the_page_may() {
+    let office = Office::new();
+    let (_, pass, _) = office.desk.inside("Safari");
+    let words = &office.post.mail.words;
+    let task = HIDDEN.parse().expect("a task");
+    let said = words.press("Safari", 1, Word::Free { task, on: true }).expect("a word");
+    let undo = Word::Undo { word: said.id };
+    let Some(Became::Word(Worded::Ask(asked))) = office.takes(&pass, Sent::Ask { word: undo }) else {
+        panic!("no sentence")
+    };
+    assert_eq!(asked.sentence, "The sentence is not shown here.");
+
+    let typed = line("me", &format!("what of {HIDDEN}?"));
+    office.screened.now(None);
+    for (number, word) in [(2, typed), (3, line("me", "is the oven off?"))] {
+        let asked = words.ask(word.clone()).expect("a sentence");
+        let became = office.takes(&pass, form(&asked, number, word));
+        let Some(Became::Word(Worded::Said { id, sentence, .. })) = became else {
+            panic!("not said: {became:?}")
+        };
+        assert_eq!(sentence, "The sentence is not shown here.");
+        assert_eq!(words.get(id).expect("the word").sentence, asked.sentence);
+    }
 }
 
 /// `word` with the form `n` and the mark of its sentence, as the page sends it once the sentence was read.

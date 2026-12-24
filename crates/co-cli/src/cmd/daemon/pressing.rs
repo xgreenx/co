@@ -16,6 +16,7 @@ use co_messages::door::Door;
 use co_messages::members::Staff;
 use co_messages::messages::room::Room;
 use co_messages::msg::buttons::KeptButtons;
+use co_messages::msg::press::judged::Judges;
 use co_messages::msg::press::routes::Presses;
 use co_messages::msg::press::{Busy, Looks, Pressing};
 use co_messages::queue::HeldPr;
@@ -137,7 +138,14 @@ impl Looks for LiveLooks {
 impl Daemon {
     /// What takes the presses and the words of the browsers that `door` let in, for the company's daemon alone: one over
     /// a copy of the store must start nothing on GitHub. None, with an error in the log, where nobody can tell who does an act.
-    pub fn presses(&self, room: &Arc<Room>, github: &Arc<Gh>, door: &Arc<Door>, words: WordMail) -> Option<Presses> {
+    pub fn presses(
+        &self,
+        room: &Arc<Room>,
+        github: &Arc<Gh>,
+        door: &Arc<Door>,
+        words: WordMail,
+        judges: Judges,
+    ) -> Option<Presses> {
         if !self.company {
             return None;
         }
@@ -150,6 +158,7 @@ impl Daemon {
             buttons: Arc::new(KeptButtons::of(pressing.clone())),
             pressing,
             words: Arc::new(words),
+            judges,
         })
     }
 
