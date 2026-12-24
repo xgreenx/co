@@ -3,7 +3,9 @@
 use std::path::Path;
 use std::time::Duration;
 
-use co_core::{SlackGrant, SlackLevel, SlackPerson, SlackPlace, SlackRevision, SlackSettings, SlackStanding};
+use co_core::{
+    SlackGrant, SlackLevel, SlackPerson, SlackPlace, SlackRevision, SlackSettings, SlackSource, SlackStanding,
+};
 
 const SETTINGS: &str = r#"
 [default]
@@ -181,6 +183,11 @@ fn a_source_opens_the_paths_it_names_and_no_way_out_of_them() {
     ] {
         assert_eq!(source.holds(Path::new(path)), open, "{path}");
     }
+    let written = serde_json::to_string(source).expect("it writes");
+    assert_eq!(
+        &serde_json::from_str::<SlackSource>(&written).expect("it reads"),
+        source
+    );
     let whole: SlackSettings = SETTINGS
         .replace(r#"["docs", "src/shop"]"#, r#"["."]"#)
         .parse()
