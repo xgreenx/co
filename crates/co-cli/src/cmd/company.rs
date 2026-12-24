@@ -1037,7 +1037,8 @@ impl PrArgs {
                             pr: &url,
                             sha: &sha,
                         };
-                        post.ask_author(co, github.as_ref(), at, answers.as_ref(), all)?;
+                        let asked = co.ask_author(github.as_ref(), at, answers.as_ref(), all)?;
+                        post.out.print(asked)?;
                     }
                     return Ok(());
                 }
@@ -1098,7 +1099,8 @@ impl PrArgs {
                     pr: &url,
                     sha: &sha,
                 };
-                post.ask_author(co, github.as_ref(), at, answers.as_ref(), all)?;
+                let asked = co.ask_author(github.as_ref(), at, answers.as_ref(), all)?;
+                post.out.print(asked)?;
             }
             PrArgs::Hold { url, reason } => {
                 let hold = HoldPr { pr: url, reason };
@@ -1311,18 +1313,6 @@ impl Post<'_, '_> {
             merge: None,
         };
         Ok(ask::<SendRoute>(self.place.daemon()?, &outgoing, ANSWER)?)
-    }
-
-    /// Records `given` as the author's answers and prints what the change at `at` still asks.
-    fn ask_author(
-        &mut self,
-        co: &Company<'_>,
-        github: &impl GitHub,
-        at: AskedAt<'_>,
-        given: Option<&GivenAnswers>,
-        all: bool,
-    ) -> Result<(), Refusal> {
-        self.out.print(co.ask_author(github, at, given, all)?)
     }
 
     /// Sends `text` to `member` as `kind` and prints who got it.

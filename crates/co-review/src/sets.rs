@@ -1,5 +1,5 @@
-//! What the author of a change is asked: about each of its calls to other services (`outside.toml`), and about the whole
-//! of it by what it touches (`questions.toml`, whose scopes `scopes.toml` tells).
+//! What the author of a change is asked: about each of its calls to other services (`outside.toml`), and about the
+//! whole of it by what it touches (`questions.toml`, whose scopes `scopes.toml` tells).
 
 use std::collections::HashSet;
 
@@ -142,6 +142,7 @@ impl Questions {
             sets.check(calls.as_ref(), scopes.as_ref())?;
         }
         let calls = calls.filter(|calls| calls.mode != Mode::Off);
+        let sets = sets.filter(|sets| !sets.set.is_empty());
         Ok((calls.is_some() || sets.is_some()).then_some(Questions { calls, sets, scopes }))
     }
 

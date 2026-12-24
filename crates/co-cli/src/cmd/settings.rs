@@ -20,6 +20,7 @@ use co_messages::button::Buttons;
 use co_messages::queue::QueueCheck;
 use co_reader::ReaderToml;
 use co_review::outside::OutsideCalls;
+use co_review::scope::Scopes;
 use co_review::sets::Questions;
 use co_run::Lanes;
 use co_shown::{PageList, PageLook};
@@ -154,6 +155,8 @@ pub enum Setting {
     Routing,
     /// The workflows whose runs are watched.
     Runs,
+    /// What a change touches, by its files and lines.
+    Scopes,
     /// The members whose Bash lines are put right where zsh would misread them.
     Shell,
     /// The hints a session gets at a certain command or output.
@@ -164,7 +167,7 @@ pub enum Setting {
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 29] = [
+    pub const ALL: [Setting; 30] = [
         Setting::Acts,
         Setting::Alerts,
         Setting::App,
@@ -191,6 +194,7 @@ impl Setting {
         Setting::Roles,
         Setting::Routing,
         Setting::Runs,
+        Setting::Scopes,
         Setting::Shell,
         Setting::Triggers,
         Setting::Wake,
@@ -225,6 +229,7 @@ impl Setting {
             Setting::Roles => "roles.toml",
             Setting::Routing => "routing.toml",
             Setting::Runs => "runs.toml",
+            Setting::Scopes => "scopes.toml",
             Setting::Shell => "shell.toml",
             Setting::Triggers => "triggers.toml",
             Setting::Wake => "wake.toml",
@@ -245,6 +250,7 @@ impl Setting {
                 | Setting::Outside
                 | Setting::Projects
                 | Setting::Questions
+                | Setting::Scopes
                 | Setting::Recall
                 | Setting::Shell
                 | Setting::Triggers
@@ -316,6 +322,7 @@ impl Setting {
             }
             Setting::Projects => drop(Projects::of(build)?),
             Setting::Questions => drop(Questions::of(build)?),
+            Setting::Scopes => drop(Scopes::of(build)?),
             Setting::Reader => drop(ReaderToml::of(build)?),
             Setting::Recall => drop(Guide::all(build)?),
             Setting::Reviews => drop(build.review_task()?),

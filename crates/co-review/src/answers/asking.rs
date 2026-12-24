@@ -215,7 +215,8 @@ impl Company<'_, Store> {
     }
 
     /// What the author of the pull request at `at` is asked, once `given` is recorded: only the author answers. Empty
-    /// where no questions are on. The questions past the limit come with `all`. In `told` a head that can't be asked is a line of it, unless `given` would be lost.
+    /// where no questions are on. The questions past the limit come with `all`. In `told` a head that can't be asked is
+    /// a line of it, unless `given` would be lost.
     pub fn ask_author(
         &self,
         github: &impl GitHub,

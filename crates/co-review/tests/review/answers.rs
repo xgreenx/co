@@ -194,8 +194,11 @@ impl Case {
     fn with_sets(mode: &str) -> Outcome<Case> {
         let case = Case::open(mode)?;
         let at = case.suite.root().join("build");
-        std::fs::write(at.join("questions.toml"), SETS)?;
-        std::fs::write(at.join("scopes.toml"), SCOPES)?;
+        for (name, text) in [("questions.toml", SETS), ("scopes.toml", SCOPES)] {
+            let file = at.join(name);
+            std::fs::remove_file(&file)?;
+            std::fs::write(file, text)?;
+        }
         Ok(case)
     }
 

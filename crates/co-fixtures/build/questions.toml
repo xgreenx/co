@@ -3,11 +3,12 @@ author = "Answer each question about this change."
 # `small` of a change of fewer than `lines` lines; the rest is named by number.
 asked_at_once = { small = 3, large = 5, lines = 100 }
 
-[[set]]
-name = "stored"
-scopes = ["stored-shape"]
-
-[[set.question]]
-name = "old-reader"
-text = "Who still reads the old shape, and what does it do with the new one?"
-card = "cards/developer.md:4"
+# A set is asked of a change in one of its `scopes`, or of each change with `any = true`:
+# [[set]]
+# name = "stored"
+# scopes = ["stored-shape"]
+#
+# [[set.question]]
+# name = "old-reader"
+# text = "Who still reads the old shape, and what does it do with the new one?"
+# card = "cards/developer.md:4"
