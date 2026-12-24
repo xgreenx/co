@@ -423,7 +423,7 @@ impl Runs {
             match kill_process_group(group, signal) {
                 Ok(()) => {}
                 // Nobody of the group lives: macOS answers PERM while a dead one is not yet collected.
-                Err(Errno::SRCH | Errno::PERM) => return Ok(!self.one(id)?.alive),
+                Err(Errno::SRCH | Errno::PERM) => return Ok(true),
                 Err(error) => return Err(RunsError::io(&self.file(id, "lock"))(error.into())),
             }
             let runs = self.clone();
@@ -433,7 +433,7 @@ impl Runs {
                 return Ok(true);
             }
         }
-        Ok(true)
+        Ok(false)
     }
 }
 

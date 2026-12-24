@@ -146,7 +146,7 @@ impl Answer<WaitRoute> for Wait {
         let member = &asking.member;
         let started = Instant::now();
         let ends = started + ask.poll.min(WaitRoute::POLL);
-        let mut opens = ask.first.then(|| ends.min(started + self.every / 4));
+        let mut opens = ask.first.then(|| ends.min(started + self.every));
         let unread = |mailroom: &Mailroom| -> Vec<Sent> { mailroom.inbox(member.as_str()).unread().cloned().collect() };
         let mut looked: Option<Vec<MessageId>> = None;
         let mut next = Instant::now();
@@ -188,7 +188,7 @@ impl Answer<WaitRoute> for Wait {
                 return Ok(None);
             }
             let by_clock = until.and_then(|until| Duration::try_from(until.duration_since(now)).ok());
-            let again = prompts.then(|| at + by_clock.unwrap_or(WaitRoute::POLL));
+            let again = prompts.then(|| at + by_clock.unwrap_or(self.every).min(self.every));
             next = ends.min(again.unwrap_or(ends)).min(opens.unwrap_or(ends));
         }
     }

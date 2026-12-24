@@ -104,7 +104,7 @@ impl Cut<'_> {
             let staff = Machine::staff(&self.home, &directory, &roster)?;
             let cuts = staff.at(self.now(), &reads);
             let left = cuts.settles(me);
-            if left < left + left || left.is_zero() {
+            if left.is_zero() {
                 return Ok(cuts.judge(me, |member| directory.label(member).to_owned()));
             }
             // The other members' markers of the same cut are written within the settle time of this one, and no event

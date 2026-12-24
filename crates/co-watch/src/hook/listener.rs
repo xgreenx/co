@@ -145,7 +145,7 @@ impl<D: Daemon + Sync> Listener<D> {
     /// Reads one request off `stream` and answers it; `missing` hears of one GitHub is to send again.
     fn answer(&self, stream: TcpStream, missing: &SyncSender<()>) {
         let accepted = Instant::now();
-        let mut connection = Connection::new(stream, accepted + self.deadlines.read.max(self.deadlines.head));
+        let mut connection = Connection::new(stream, accepted + self.deadlines.head);
         let status = match self.take(&mut connection, accepted) {
             Ok(status) => status,
             Err(refused) => {
@@ -172,6 +172,7 @@ impl<D: Daemon + Sync> Listener<D> {
     /// its signature checked in constant time; only then the event's kind, the delivery's id and the body's JSON.
     fn take(&self, connection: &mut Connection<TcpStream>, accepted: Instant) -> Result<Status, Refused> {
         let head = RequestHead::read(connection, HEAD_MAX)?;
+        connection.until(accepted + self.deadlines.read);
         if head.method() != "POST" || head.path() != PATH {
             return Err(Refused::NotHook);
         }
