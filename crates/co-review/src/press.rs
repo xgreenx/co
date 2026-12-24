@@ -42,6 +42,7 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
             joint: false,
             unnamed: None,
             read: None,
+            decision: None,
         };
         Ok(Act::Merge {
             how: self.method(&request, &standing.merge)?,
@@ -144,6 +145,7 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
             // No merge line comes to a press, so none can leave a run out.
             unnamed: Some(Vec::new()),
             read: None,
+            decision: None,
         };
         let stops = self.stops(github, &request, &state)?;
         let files = github.whole_files(pr)?;
@@ -167,6 +169,7 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
                 StopKind::Draft
                 | StopKind::Held
                 | StopKind::Company
+                | StopKind::Owners(_)
                 | StopKind::Review
                 | StopKind::Run
                 | StopKind::ToRead => notes.push(why),

@@ -516,6 +516,7 @@ fn a_merge_waits_for_a_call_nobody_judged() -> Outcome {
         joint: false,
         unnamed: None,
         read: Some(LATER.parse()?),
+        decision: None,
     };
     let stops = |case: &Case| -> Outcome<Vec<String>> {
         let mut co = case.desk.co("manager");
