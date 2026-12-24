@@ -65,11 +65,11 @@ pub struct OnOwner {
 pub struct WaitingItem {
     /// Its number.
     pub n: u32,
-    /// The manager that added it.
+    /// The member that added it, or whose question it asks.
     pub by: Option<MemberName>,
     /// What the owner is asked to do.
     pub what: Line,
-    /// What the manager recommends.
+    /// What that member recommends.
     pub recommend: Line,
     /// What ends it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
