@@ -547,8 +547,8 @@ fn what_the_page_never_shows_is_counted_or_empty() {
     assert!(matches!(&talk.entries[0].what, What::Answer { to, text: None, .. } if *to == shown));
 }
 
-/// Break: put a word in the general talk that is about a task or changes one, answers an item of one that is on the list or off it, or
-/// takes such a word back, or leave the decision on it at a saying with the same words.
+/// Break: put a word in the general talk that is about a task or changes one, answers an item of one or asks back about it, on
+/// the list or off it, or takes such a word back, or leave the decision on it at a saying with the same words.
 #[test]
 fn a_word_stands_in_the_talk_of_its_task_with_its_decision() {
     let said = Said::open();
@@ -563,17 +563,24 @@ fn a_word_stands_in_the_talk_of_its_task_with_its_decision() {
         .room
         .add(vec![Record::Awaited(question())])
         .expect("an item of the list");
+    let mark = Item::from(&question()).mark().expect("a mark");
+    let back = Word::AskBack {
+        item: 1,
+        mark: mark.clone(),
+        text: "Which blue?".into(),
+    };
+    said.say(4, back);
     let blue = Word::Answer {
         item: 1,
-        mark: Item::from(&question()).mark().expect("a mark"),
+        mark,
         text: "Blue.".into(),
     };
-    said.say(4, blue);
+    said.say(5, blue);
     let about = Word::About {
         task: task("T-0001"),
         text: "Is it dry?".into(),
     };
-    said.say(5, about);
+    said.say(6, about);
     said.page
         .write("T-0001", "intake.md", &saying("2026-12-17T09:30Z", "Yes, red."));
     said.page.says([Draft {
@@ -592,7 +599,7 @@ fn a_word_stands_in_the_talk_of_its_task_with_its_decision() {
         };
         talk.entries.iter().filter_map(word).collect()
     };
-    assert_eq!(ids(&said.of("T-0001")), [5, 4, 2, 1]);
+    assert_eq!(ids(&said.of("T-0001")), [6, 5, 4, 2, 1]);
     let done = AwaitedDone {
         n: 1,
         at: at(30),
@@ -602,7 +609,7 @@ fn a_word_stands_in_the_talk_of_its_task_with_its_decision() {
         .room
         .add(vec![Record::AwaitedDone(done)])
         .expect("the item's end");
-    assert_eq!(ids(&said.of("T-0001")), [5, 4, 2, 1], "off the list");
+    assert_eq!(ids(&said.of("T-0001")), [6, 5, 4, 2, 1], "off the list");
     let general = said.general();
     assert_eq!(ids(&general), [3]);
     assert_eq!(heard(&general.entries[0]), ("Yes, red.", vec!["P-0001".to_owned()]));
