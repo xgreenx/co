@@ -736,14 +736,16 @@ test('a press in the look changes the sun at once, and the choice stays', async 
   await expect(suns.getByRole('button', { name: 'Gold' })).toHaveAttribute('aria-pressed', 'true')
 })
 
-// Breaks: leave `now.self` out of `step()` in chooser.js, or `still`.
+// Breaks: leave `now.self` out of `step()` in chooser.js, or `still`; or call `changed()` there each time: an open page
+// that nobody looks at then never comes to rest.
 test('colours change by themselves only once asked, and never where less motion is wanted', async ({ company, page }) => {
   await company.open()
   const kept = await page.evaluate(async () => {
     const file = '/space/look/chooser.js'
     const { chooser }: typeof import('../space/look/chooser.js') = await import(file)
     const bar = document.body.appendChild(document.createElement('div'))
-    const one = chooser(bar, () => {})
+    let touches = 0
+    const one = chooser(bar, () => touches++)
     const now = () => {
       const { sky, sun } = JSON.parse(localStorage.getItem('space-colours') ?? '{"sky":"blue","sun":"blue"}')
       return `${sky} ${sun}`
@@ -754,9 +756,9 @@ test('colours change by themselves only once asked, and never where less motion 
     one.step(500, true)
     const calm = now()
     one.step(1, false)
-    return { unasked, calm, asked: now() }
+    return { unasked, calm, asked: now(), touches }
   })
-  expect(kept).toMatchObject({ unasked: 'blue blue', calm: 'blue blue' })
+  expect(kept).toMatchObject({ unasked: 'blue blue', calm: 'blue blue', touches: 0 })
   expect(kept.asked).not.toContain('blue')
 })
 

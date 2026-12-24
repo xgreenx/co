@@ -26,7 +26,7 @@ function other(all, but) {
   return rest[Math.floor(Math.random() * rest.length)]
 }
 
-/** @param {HTMLElement} bar @param {() => void} changed asks for a picture @returns {Chooser} */
+/** @param {HTMLElement} bar @param {() => void} changed called for a press that changes the colours @returns {Chooser} */
 export function chooser(bar, changed) {
   let now = chosen()
   let seconds = 0
@@ -45,7 +45,8 @@ export function chooser(bar, changed) {
     next = seconds + EVERY
     if (!what.sky && !what.sun) return
     pass = { to: passes(now), start: seconds, takes }
-    changed()
+    // One by itself is no touch of his: it goes with the pictures there are, and the space comes to rest.
+    if (takes === QUICK) changed()
   }
   const surprise = (takes = QUICK) => choose({ sky: other(SKIES, now.sky), sun: other(SUNS, now.sun) }, takes)
 
