@@ -251,19 +251,29 @@ fn an_ask_parked_until_a_pull_request_returns_once_its_settle_is_logged_and_stay
     assert!(!reopened.read(|mailroom| mailroom.waits_on(&pr)));
 }
 
-/// What the watcher wrote to `member`, each with whether it wakes it.
-fn told(room: &Room, member: &str) -> Vec<(String, bool)> {
-    let of = |sent: &Sent| (sent.text.clone(), sent.prompts());
-    room.read(|mailroom| {
-        let unread = mailroom.inbox(member).unread();
-        unread.filter(|sent| sent.sender == WATCHER).map(of).collect()
-    })
+/// What a test reads of a room and says in it.
+trait Heard {
+    /// What the watcher wrote to `member`, each with whether it wakes it.
+    fn told(&self, member: &str) -> Vec<(String, bool)>;
+
+    /// Logs `sent` as the daemon does, with the words that go with it.
+    fn say(&self, sent: Sent);
 }
 
-/// Logs `sent` as the daemon does, with the words that go with it.
-fn say(room: &Room, sent: Sent) {
-    let logged: Result<(), Unappended<Infallible>> = room.append(|_| Ok((vec![Record::Sent(sent)], ())), |_, ()| ());
-    logged.expect("an append");
+impl Heard for Room {
+    fn told(&self, member: &str) -> Vec<(String, bool)> {
+        let of = |sent: &Sent| (sent.text.clone(), sent.prompts());
+        self.read(|mailroom| {
+            let unread = mailroom.inbox(member).unread();
+            unread.filter(|sent| sent.sender == WATCHER).map(of).collect()
+        })
+    }
+
+    fn say(&self, sent: Sent) {
+        let logged: Result<(), Unappended<Infallible>> =
+            self.append(|_| Ok((vec![Record::Sent(sent)], ())), |_, ()| ());
+        logged.expect("an append");
+    }
 }
 
 /// Two asks of the lead's to the developer, which it parked until `until`.
@@ -287,8 +297,8 @@ fn a_settle_wakes_who_parked_until_it_with_one_word_for_all_it_parked() {
             id(1),
             id(2)
         );
-        assert_eq!(told(&room, DEV), [(back, true)]);
-        assert_eq!(told(&room, LEAD), []);
+        assert_eq!(room.told(DEV), [(back, true)]);
+        assert_eq!(room.told(LEAD), []);
     }
 }
 
@@ -325,14 +335,14 @@ fn a_settle_that_ends_a_parked_merge_line_names_only_what_is_back() {
         let (_folder, room) = started(&[], &alone);
         assert!(room.settle(&pr, at(5), how.clone()).expect("a settle"));
         assert_eq!(room.queue(DEV, at(10)), []);
-        assert_eq!(told(&room, DEV), []);
+        assert_eq!(room.told(DEV), []);
 
-        let begins = [&both_parked(&until)[..], &[line.clone()]].concat();
+        let begins = [&both_parked(&until)[..], std::slice::from_ref(&line)].concat();
         let (_folder, room) = started(&[], &begins);
         assert!(room.settle(&pr, at(5), how).expect("a settle"));
         assert_eq!(room.queue(DEV, at(10)), [id(2)]);
         let back = format!("{PR} {word}. Back in your queue, parked until then: {}.", id(2));
-        assert_eq!(told(&room, DEV), [(back, true)]);
+        assert_eq!(room.told(DEV), [(back, true)]);
     }
 }
 
@@ -347,27 +357,27 @@ fn an_answer_wakes_who_parked_until_it_unless_it_reaches_them_itself() {
     ]
     .concat();
     let (_folder, room) = started(&[], &begins);
-    say(&room, answer(4, &awaited));
+    room.say(answer(4, &awaited));
     let back = format!(
         "{} is settled. Back in your queue, parked until then: {}, {}.",
         id(3),
         id(1),
         id(2)
     );
-    assert_eq!(told(&room, DEV), [(back, true)]);
-    assert_eq!(told(&room, LEAD), []);
+    assert_eq!(room.told(DEV), [(back, true)]);
+    assert_eq!(room.told(LEAD), []);
 
     let mine = sent(3, DEV, &[ARCH]);
     let begins = [&[Record::Sent(mine.clone())][..], &both_parked(&Until::Answer(id(3)))].concat();
     let (_folder, room) = started(&[], &begins);
-    say(&room, answer(4, &mine));
+    room.say(answer(4, &mine));
     assert_eq!(room.queue(DEV, at(10)), [id(1), id(2)]);
-    assert_eq!(told(&room, DEV), [], "the answer wakes it");
+    assert_eq!(room.told(DEV), [], "the answer wakes it");
 
     let (_folder, room) = started(&[], &both_parked(&Until::Time(at(600))));
-    say(&room, sent(5, LEAD, &[ARCH]));
+    room.say(sent(5, LEAD, &[ARCH]));
     assert_eq!(room.queue(DEV, at(600)), [id(1), id(2)]);
-    assert_eq!(told(&room, DEV), []);
+    assert_eq!(room.told(DEV), []);
 }
 
 #[test]
