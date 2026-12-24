@@ -368,6 +368,7 @@ impl Worker {
                 notices: notify,
                 settles,
                 records,
+                untold: on.home.path().join("news.json"),
             },
             unlinked,
         };
@@ -2729,6 +2730,41 @@ fn a_notice_told_before_a_restart_is_not_told_again() {
     watched.ground.github.say(URL, comment("bo", 2));
     again.event(Kind::IssueComment, Some(9));
     assert_eq!(again.next(), watched.commented("bo", 2));
+}
+
+/// Break: keep the news in memory alone, and the comment, taken before the restart, is told to nobody.
+#[test]
+fn news_taken_and_not_told_before_a_restart_is_told_after_it() {
+    let github = FakeGitHub {
+        conversations: conversation(vec![comment("bo", 1)]),
+        ..open_at(HEAD)
+    };
+    let watched = Watched::with(github, true, |_, _| {});
+    watched.event(Kind::PullRequestReview, Some(9));
+    assert_eq!(watched.next(), watched.reviewed());
+    // The worker stands in that notice, so this waits.
+    watched.event(Kind::IssueComment, Some(9));
+
+    let again = watched.again();
+    assert_eq!(again.next(), watched.commented("bo", 1));
+}
+
+/// Break: write down what waits alone, and a comment whose notice failed is told to nobody after a restart.
+#[test]
+fn news_whose_notice_failed_before_a_restart_is_told_after_it() {
+    let github = FakeGitHub {
+        conversations: conversation(vec![comment("bo", 1)]),
+        ..open_at(HEAD)
+    };
+    let watched = Watched::with(github, true, |_, _| {});
+    watched.refusing.store(2, Ordering::SeqCst);
+    watched.event(Kind::IssueComment, Some(9));
+    watched.event(Kind::PullRequestReview, Some(9));
+    // The comment failed for its own event and again before the review.
+    assert_eq!(watched.next(), watched.reviewed());
+
+    let again = watched.again();
+    assert_eq!(again.next(), watched.commented("bo", 1));
 }
 
 /// Break: drop the guard around each news, and the worker's thread ends at the panic, so the review is never told.
