@@ -5,6 +5,7 @@
                 "headRefName": "bo/two-machines",
                 "baseRefName": "main",
                 "baseRef": null,
+                "title": "Keep a deal",
                 "isCrossRepository": false,
                 "author": { "login": "acme-agent", "__typename": "Bot" },
                 "isDraft": false,

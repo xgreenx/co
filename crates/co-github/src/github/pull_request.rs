@@ -510,6 +510,8 @@ pub struct Ci {
     pub required: Vec<String>,
     /// Who opened the PR.
     pub opener: Login,
+    /// Its title, its opener's words.
+    pub title: String,
     /// Its head branch.
     pub branch: String,
     /// Its base branch.
@@ -539,8 +541,10 @@ pub enum CheckStands {
     Waits(Option<At>),
     /// It runs since then; a commit status that is not settled was set then.
     Runs(Option<At>),
-    /// It ended, passed or failed.
+    /// It ended.
     Ended {
+        /// How; none where it said nothing of the commit: it was skipped, or GitHub gave it up.
+        outcome: Option<Outcome>,
         /// When it started; none for a commit status.
         started: Option<At>,
         /// When it ended.

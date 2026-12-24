@@ -236,13 +236,14 @@ fn marks(moves: u64) -> Marks {
         quiet: 0,
         disk: 0,
         deploys: 0,
+        runs: 0,
     }
 }
 
 /// The question of a page that holds the marks after `moves` changes.
 fn follows(moves: u64) -> String {
     format!(
-        "/answers/page.follow?started=2026-05-04T09%3A00%3A00%2B00%3A00&mail=7&store={moves}&staff=0&waits=3&prs=0&unnamed=1&quiet=0&disk=0&deploys=0"
+        "/answers/page.follow?started=2026-05-04T09%3A00%3A00%2B00%3A00&mail=7&store={moves}&staff=0&waits=3&prs=0&unnamed=1&quiet=0&disk=0&deploys=0&runs=0"
     )
 }
 
@@ -1306,8 +1307,8 @@ fn a_question_that_does_not_fit_its_route_is_refused_without_its_words() {
         "msg.traffic",
         "msg.traffic?since=2026-05-04T09:30:00%2B00:00&after=M-000001",
         "page.follow?store=1",
-        "page.follow?started=2026-05-04T09:00:00%2B00:00&mail=7&store=-1&staff=0&waits=3&prs=0&unnamed=1&quiet=0&disk=0&deploys=0",
-        "page.follow?started=2026-05-04T09:00:00%2B00:00&mail=7&store=1&staff=0&waits=3&prs=0&unnamed=1&quiet=0&disk=0&deploys=0&poll=9",
+        "page.follow?started=2026-05-04T09:00:00%2B00:00&mail=7&store=-1&staff=0&waits=3&prs=0&unnamed=1&quiet=0&disk=0&deploys=0&runs=0",
+        "page.follow?started=2026-05-04T09:00:00%2B00:00&mail=7&store=1&staff=0&waits=3&prs=0&unnamed=1&quiet=0&disk=0&deploys=0&runs=0&poll=9",
     ] {
         let answer = page.get(&format!("/answers/{question}"));
         assert_eq!(

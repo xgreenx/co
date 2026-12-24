@@ -65,6 +65,7 @@ pub fn ci_at(head: impl AsRef<str>, state: Option<RollupState>, branch: &str, ba
         opener: Login::app(),
         branch: branch.into(),
         base: base.into(),
+        title: String::new(),
         cross: false,
         passed: Vec::new(),
         checks: Vec::new(),

@@ -390,6 +390,47 @@ export interface Switches {
   quiet: { since: string | null } | null
 }
 
+/** `page.runs`: GitHub's checks of the open requests, and the queue of the machine that the company runs on. */
+export interface TestRuns {
+  /** How far back it goes. */
+  since: string
+  requests: TestedRequest[]
+  /** By number; `null` where the queue does not read. */
+  here: QueuedRun[] | null
+}
+
+export interface TestedRequest {
+  pr: PrLink
+  /** `null` where the page may not show it. */
+  title: string | null
+  owner: string | null
+  task: string | null
+  /** When GitHub was last asked: what came after that is not known here. */
+  read: string
+  /** Whether each check that a merge needs passed, so that what still goes holds nothing up. */
+  through: boolean
+  checks: TestCheck[]
+}
+
+export interface TestCheck {
+  name: string | null
+  stands: 'waits' | 'runs' | 'passed' | 'failed'
+  /** Since when it waits or runs, or when one that ended started. */
+  since: string | null
+  ended: string | null
+}
+
+export interface QueuedRun {
+  id: number
+  owner: string | null
+  /** `null` for a run of a task that the page never shows. One that `holds` the queue has no command to run. */
+  what: { task: string | null; repo: string | null; holds: boolean; command: string | null; front: string | null } | null
+  added: string
+  /** When its turn came. */
+  started: string | null
+  ended: { at: string; how: 'passed' | 'failed' | 'answered' | 'not_run' } | null
+}
+
 /** `page.merges`: whether complete requests merge by themselves, and the requests on hold. */
 export interface Merges {
   /**
@@ -627,6 +668,8 @@ export interface Marks {
   /** A look at the disk is ready, or a run that deletes began, got on or ended. */
   disk: number
   deploys: number
+  /** A run of this machine came, began or ended, or GitHub told of new checks. */
+  runs: number
 }
 
 /**
@@ -651,6 +694,7 @@ export interface Routes {
   'page.follow': Marks
   'disk.look': DiskLook
   'page.merges': Merges
+  'page.runs': TestRuns
   'page.merge_titles': MergeTitles
   'page.deploys': Deploys
 }
@@ -671,6 +715,7 @@ export interface Parts {
   wishes?: Wishes | null
   disk?: DiskLook | null
   merges?: Merges | null
+  runs?: TestRuns | null
   titles?: MergeTitles | null
   look?: PageLook | null
 }

@@ -911,13 +911,14 @@ fn ci_is_red_since_the_first_check_that_ran_and_failed() {
 }
 
 /// A made-up answer for PR 31: one machine's first try was cancelled, `lints` was cancelled once and failed once, `docs`
-/// runs, `tests on windows` waits for a machine, and the base's rules require `ci` and `sign-off`.
+/// runs, `tests on windows` waits for a machine, GitHub gave `nightly` up, and the base's rules require `ci` and `sign-off`.
 const CANCELLED: &str = include_str!("../checks/cancelled-try.json");
 
 /// A cancelled check is told from a failed one, one that runs from both, and the rules' checks are named whether they
 /// run or not. One that started after the last failure is owed since its start. Break: drop `baseRef` from
 /// checks.graphql; count a check that also failed as cancelled; take the time of the failed ones alone; or drop `status`
-/// from the query, and a check that waits seems to run.
+/// from the query, and a check that waits seems to run; or count a completed status alone as no end, and one that GitHub
+/// gave up seems to run.
 #[test]
 fn a_heads_checks_tell_the_cancelled_the_running_and_the_required() {
     let pr = reference("https://github.com/acme/site/pull/31");
@@ -925,7 +926,8 @@ fn a_heads_checks_tell_the_cancelled_the_running_and_the_required() {
     let ci = script.gh().checks(slice::from_ref(&pr)).expect("the checks")[&pr].clone();
     assert_eq!(ci.failing, ["tests on macos", "lints"]);
     assert_eq!(ci.cancelled, ["tests on macos"]);
-    assert_eq!(ci.running, ["tests on windows", "docs"]);
+    // One that GitHub gave up told nothing, so a merge still waits for it.
+    assert_eq!(ci.running, ["nightly", "tests on windows", "docs"]);
     let at = |time: &str| -> Option<At> { Some(time.parse().expect("co's form of a time")) };
     let stands = |name: &str| {
         ci.checks
@@ -939,7 +941,16 @@ fn a_heads_checks_tell_the_cancelled_the_running_and_the_required() {
     );
     assert_eq!(stands("docs"), Some(CheckStands::Runs(at("2026-12-02T07:33:10+00:00"))));
     let (started, ended) = (at("2026-12-02T07:30:05+00:00"), at("2026-12-02T07:32:40+00:00"));
-    assert_eq!(stands("lints"), Some(CheckStands::Ended { started, ended }));
+    let over = |outcome, started, ended| {
+        Some(CheckStands::Ended {
+            outcome,
+            started,
+            ended,
+        })
+    };
+    assert_eq!(stands("lints"), over(Some(Outcome::Failed), started, ended));
+    let (started, ended) = (at("2026-12-01T07:31:20+00:00"), at("2026-12-02T07:31:20+00:00"));
+    assert_eq!(stands("nightly"), over(None, started, ended));
     assert_eq!(ci.last_owed, at("2026-12-02T07:33:10+00:00"));
     assert_eq!(ci.required, ["ci", "sign-off"]);
     let query = script.calls()[0].last().cloned().expect("the query");

@@ -355,7 +355,7 @@ impl Worker {
             reads: WorkerReads {
                 staff,
                 limits: on.limits.clone(),
-                checks: Arc::new(HeadChecks::of(Arc::clone(&on.github))),
+                checks: Arc::new(HeadChecks::of(Arc::clone(&on.github), Arc::new(Room::opening()))),
                 merges: Config::load(&Build::compiled())
                     .expect("the build's tables")
                     .approvals

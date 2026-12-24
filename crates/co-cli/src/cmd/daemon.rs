@@ -876,7 +876,8 @@ impl Daemon {
         match Queue::home(&self.home) {
             Ok(runs) => {
                 let staff = Arc::clone(&kept);
-                running.start(&duties, RunEnds { runs, staff }).map_err(started)?;
+                let room = Arc::clone(room);
+                running.start(&duties, RunEnds { runs, staff, room }).map_err(started)?;
             }
             Err(error) => tracing::error!(%error, "co daemon: no member is told how its run ended"),
         }

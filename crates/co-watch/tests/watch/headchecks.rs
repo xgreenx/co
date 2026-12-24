@@ -3,10 +3,11 @@
 use co_core::PullRequestRef;
 use co_fixtures::github::{Answer, ScriptedGh};
 use co_github::Gh;
+use co_messages::messages::room::{Part, Room};
 use co_watch::event::GitHubEvent;
 use co_watch::headchecks::HeadChecks;
 use co_watch::hook::Kind;
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use std::slice;
 use std::sync::Arc;
 
@@ -21,14 +22,16 @@ const ENDED: &str = include_str!("headchecks/ended.json");
 struct Asked {
     script: ScriptedGh,
     checks: HeadChecks<Gh>,
+    room: Arc<Room>,
 }
 
 impl Asked {
     /// GitHub gives `answers` in order.
     fn of(answers: &[Answer]) -> Asked {
         let script = ScriptedGh::new(answers);
-        let checks = HeadChecks::of(Arc::new(script.gh()));
-        Asked { script, checks }
+        let room = Arc::new(Room::opening());
+        let checks = HeadChecks::of(Arc::new(script.gh()), Arc::clone(&room));
+        Asked { script, checks, room }
     }
 
     /// GitHub announces `kind` at [`HEAD`], its CI `going` on or not.
@@ -101,6 +104,26 @@ fn a_run_of_ci_is_read_at_its_start_at_the_first_red_and_at_its_end() {
         assert_eq!(asked.running(), both(&running), "after {events:?}");
         assert_eq!(asked.reads(), reads, "after {events:?}");
     }
+}
+
+/// What GitHub last told stays known with the time it was asked, also once an event moved it, and telling it asks
+/// nobody; the read alone moves the runs' mark. Break: let go of an answer when an event moves its PR, and nothing is
+/// told; or move no mark, or one for each who asks.
+#[test]
+fn the_last_answer_is_told_without_a_read() {
+    let asked = Asked::of(&[Answer::ok(RUNNING)]);
+    assert!(asked.checks.told(Timestamp::UNIX_EPOCH).is_empty());
+    asked.running();
+    asked.hears(Kind::CheckRun, false);
+    let told = asked.checks.told(Timestamp::UNIX_EPOCH);
+    let [(pr, ci, at)] = told.as_slice() else {
+        panic!("one PR is told: {told:?}")
+    };
+    assert_eq!((pr.to_string().as_str(), *at), (PR, Timestamp::UNIX_EPOCH));
+    assert_eq!(ci.running, ["tests", "lints"]);
+    assert_eq!((asked.reads(), asked.room.moves(Part::Runs)), (1, 1));
+    let later = Timestamp::UNIX_EPOCH + SignedDuration::from_secs(1);
+    assert!(asked.checks.told(later).is_empty());
 }
 
 /// A read that failed is no answer: the next who asks has GitHub read. Break: keep the PR as read.

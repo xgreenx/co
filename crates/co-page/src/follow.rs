@@ -72,6 +72,8 @@ pub struct Marks {
     pub disk: u64,
     /// The deployments that go on. One that ends stands in its task, so it moves `store` too.
     pub deploys: u64,
+    /// The test runs.
+    pub runs: u64,
 }
 
 /// The `page.follow` route's handler.
@@ -106,6 +108,7 @@ impl Follows {
             quiet: self.room.moves(Part::Quiet),
             disk: self.room.moves(Part::Disk),
             deploys: self.room.moves(Part::Deploys),
+            runs: self.room.moves(Part::Runs),
         }
     }
 }

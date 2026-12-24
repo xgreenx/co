@@ -13,7 +13,7 @@ use crate::github::actions::{Annotation, RunStatus};
 use crate::github::login::{FirstLine, Login};
 use crate::github::pull_request::{
     Activity, Asked, Association, Base, CheckStands, Ci, Head, HeadCheck, LinkState, Look, MergeMethods, MergeState,
-    Merged, Note, Settlement, Tips, Title,
+    Merged, Note, Outcome, Settlement, Tips, Title,
 };
 use crate::github::reader::Reader;
 use crate::github::stamp::Stamp;
@@ -313,6 +313,7 @@ impl From<ActivityRaw> for Activity {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ChecksRaw {
+    title: String,
     head_ref_name: String,
     base_ref_name: String,
     #[serde(default)]
@@ -569,13 +570,32 @@ impl Context {
         ended.map(|stamp| stamp.0)
     }
 
+    /// How it ended; none where it said nothing of the commit, as a skipped one.
+    fn outcome(&self) -> Option<Outcome> {
+        match self {
+            _ if self.failed() => Some(Outcome::Failed),
+            Self::CheckRun { conclusion, .. } => (*conclusion == Some(Conclusion::Success)).then_some(Outcome::Passed),
+            Self::StatusContext { .. } => self.passed().then_some(Outcome::Passed),
+        }
+    }
+
     /// How it stands, and since when. GitHub sets `startedAt` of a check run that waits to when its wait began.
     fn stands(&self) -> CheckStands {
         let (Self::CheckRun { started_at: set, .. } | Self::StatusContext { created_at: set, .. }) = self;
         let since = set.map(|stamp| stamp.0);
         match self {
             _ if self.passed() || self.failed() => CheckStands::Ended {
+                outcome: self.outcome(),
                 started: self.run().and(since),
+                ended: self.ended(),
+            },
+            // One that GitHub gave up.
+            Self::CheckRun {
+                status: Some(RunStatus::Completed),
+                ..
+            } => CheckStands::Ended {
+                outcome: None,
+                started: since,
                 ended: self.ended(),
             },
             Self::CheckRun {
@@ -688,6 +708,7 @@ impl Ci {
             running: first_of_each(runs().filter(|c| !c.failed() && !c.passed()).map(Context::name)),
             required: raw.base_ref.map(RuledRef::required).unwrap_or_default(),
             opener: raw.author.map_or_else(Login::ghost, |a| a.login),
+            title: raw.title,
             branch: raw.head_ref_name,
             base: raw.base_ref_name,
             cross: raw.is_cross_repository,

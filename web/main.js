@@ -29,7 +29,7 @@ const NAMES_MS = 2_000
 /** What a part is called where it got no answer; the others show that themselves. @type {Partial<Record<keyof Parts, string>>} */
 const NAMES = {
   tasks: 'the tasks', members: 'the members', traffic: 'the messages', versions: 'the versions', missed: 'what changed',
-  notes: 'the notes', roles: 'the roles', wishes: 'your wishes', merges: 'the merges', disk: 'the disk',
+  notes: 'the notes', roles: 'the roles', wishes: 'your wishes', merges: 'the merges', runs: 'the test runs', disk: 'the disk',
 }
 /** How long the list may take after a press without an answer. */
 const LOOK_MS = 10_000
@@ -147,6 +147,7 @@ const VIEWS = /** @type {const} */ ([
   ['roles', 'to-roles'],
   ['wishes', 'to-wishes'],
   ['merges', 'to-merges'],
+  ['runs', 'to-runs'],
   ['disk', 'to-disk'],
 ])
 /** A script whose style comes beside it. @template T @param {Promise<T>} script @param {string} href */
@@ -190,6 +191,7 @@ const LATER = {
   },
   wishes: async (place) => (await import('./wishes.js')).wishes(place),
   merges: async (place) => (await styled(import('./merges.js'), 'merges.css')).merges(place, switchSelf, expectMerges),
+  runs: async (place) => (await styled(import('./runs.js'), 'runs.css')).runs(place, open),
   disk: async (place) => (await import('./disk.js')).disk(place, measure, free, wishMachine),
 }
 /** Those of them that were opened, `null` until their files are there. @type {Map<string, View | null>} */
@@ -667,6 +669,7 @@ function readOpened(opens = false) {
     readBeside('merges', 'page.merges')
     takeTitles()
   }
+  if (view === 'runs') readBeside('runs', 'page.runs')
   if (view === 'wishes') readBeside('wishes', 'page.wishes')
   if (view === 'disk' && (opens || !parts.disk || told?.disk !== diskAsked)) readBeside('disk', 'disk.look')
   if (view === 'roles' && (opens || !parts.roles || told?.staff !== staffAsked)) readBeside('roles', 'page.roles')
