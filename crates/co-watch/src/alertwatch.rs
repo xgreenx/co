@@ -13,6 +13,7 @@ use std::time::Duration;
 use co_core::company::{DAILY_ALERT, OWNER};
 use co_core::{Build, Command, CommandRunner, ConfigError, MANAGER, Minute, UrlWord};
 use co_store::called::called;
+use co_usage::stamp::UtcDay as _;
 use jiff::civil::{Date, Time};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, ToSpan};
@@ -688,7 +689,7 @@ pub struct Day(Option<Date>);
 impl Day {
     /// The UTC date of `now`.
     pub fn of(now: Timestamp) -> Day {
-        Day(Some(now.to_zoned(TimeZone::UTC).date()))
+        Day(Some(now.utc_day()))
     }
 }
 

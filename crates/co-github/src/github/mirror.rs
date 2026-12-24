@@ -228,10 +228,8 @@ impl Mirror<'_> {
 
     /// Makes the copy where there is none, and anew where it grew by [`GROWN`] since its first fetch.
     fn open(&self) -> Result<()> {
-        let info = self.path.join("info");
-        let attributes = info.join("attributes");
         // Written last, so a copy whose making was cut short is made again.
-        if attributes.exists() {
+        if self.path.join("info/attributes").exists() {
             let first = fs::read_to_string(self.path.join(FIRST)).unwrap_or_default();
             if self.size()? < first.parse().unwrap_or(0) + GROWN {
                 return Ok(());
@@ -240,9 +238,7 @@ impl Mirror<'_> {
         }
         self.path.make_own().map_err(|error| self.unmade(&error))?;
         self.git(&["init", "--quiet", "--bare", "--template=", "."])?;
-        fs::create_dir_all(&info)
-            .and_then(|()| fs::write(&attributes, Merging::ATTRIBUTES))
-            .map_err(|error| self.unmade(&error))
+        Merging::prepare(&self.path).map_err(|error| self.unmade(&error))
     }
 
     /// How much its objects take, in KiB.

@@ -320,8 +320,7 @@ impl Checkout {
             .checked()?;
         fs::create_dir_all(repo.join("objects/info"))?;
         fs::write(repo.join("objects/info/alternates"), format!("{objects}\n"))?;
-        fs::create_dir_all(repo.join("info"))?;
-        fs::write(repo.join("info/attributes"), Merging::ATTRIBUTES)?;
+        Merging::prepare(&repo)?;
         Ok(borrowed)
     }
 
@@ -441,7 +440,7 @@ impl Ancestry for Checkout {
     }
 }
 
-/// A bare repository that borrows a clone's objects and whose `info/attributes` is [`Merging::ATTRIBUTES`]: no attribute or
+/// A bare repository that borrows a clone's objects and that is [prepared](Merging::prepare) for merges: no attribute or
 /// setting of the clone or the caller changes what git makes there. What git writes there goes with its folder.
 struct Borrowed {
     root: TempDir,

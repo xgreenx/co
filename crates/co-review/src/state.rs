@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use co_core::{At, Beginning as _, Decision, Group, PrState, PullRequestRef, Refusal, Sha, ShortSha, Verdict};
+use co_core::{At, Beginning as _, Decision, Group, MANAGER, PrState, PullRequestRef, Refusal, Sha, ShortSha, Verdict};
 use co_github::{Activity, Ci, GitHub, MergeState, MergeStatus, Note, RequiredChecks, RollupState};
 use co_ledger::needs::Blocked;
 use co_messages::queue::HeldPr;
@@ -42,6 +42,13 @@ pub struct LastVerdict {
     pub sha: Option<Sha>,
     /// When it was given.
     pub at: At,
+}
+
+impl LastVerdict {
+    /// Whether it holds the merge of its pull request at `head`: the manager's `changes`, given there.
+    pub(crate) fn holds(&self, head: &Sha) -> bool {
+        self.role == MANAGER && self.decision == Decision::Changes && self.sha.as_ref() == Some(head)
+    }
 }
 
 /// What `co pr state` prints.

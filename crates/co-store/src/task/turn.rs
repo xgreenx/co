@@ -5,6 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::iter;
 use std::ptr;
+use std::str::FromStr;
 
 use co_core::{
     ARCHITECT, At, Body, DEVELOPER, Decision, Event, Group, Groups as _, MANAGER, Message, PrState, PrStateError,
@@ -190,11 +191,11 @@ impl fmt::Display for Who {
     }
 }
 
-impl TryFrom<String> for Who {
-    type Error = PrStateError;
+impl FromStr for Who {
+    type Err = PrStateError;
 
     /// The mover `text` names: any text but a mover's name is the state GitHub reported.
-    fn try_from(text: String) -> Result<Who, PrStateError> {
+    fn from_str(text: &str) -> Result<Who, PrStateError> {
         [Who::Author, Who::Reviewers, Who::Merge]
             .into_iter()
             .find(|who| who.to_string() == text)
@@ -202,11 +203,7 @@ impl TryFrom<String> for Who {
     }
 }
 
-impl From<Who> for String {
-    fn from(who: Who) -> String {
-        who.to_string()
-    }
-}
+co_core::as_text!(Who);
 
 /// A reviewer's read of a PR since the head of its own last typed verdict, as co measured it.
 #[derive(Clone, Copy, Debug)]
