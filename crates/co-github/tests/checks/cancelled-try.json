@@ -61,9 +61,18 @@
                                             },
                                             {
                                                 "__typename": "CheckRun",
+                                                "id": "run-7",
+                                                "name": "tests on windows",
+                                                "status": "QUEUED",
+                                                "conclusion": null,
+                                                "startedAt": "2026-12-02T07:31:20Z"
+                                            },
+                                            {
+                                                "__typename": "CheckRun",
                                                 "id": "run-6",
                                                 "name": "docs",
                                                 "conclusion": null,
+                                                "status": "IN_PROGRESS",
                                                 "startedAt": "2026-12-02T07:33:10Z",
                                                 "completedAt": null
                                             },

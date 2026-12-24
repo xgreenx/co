@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
+use std::sync::Arc;
 
 use co_core::{Body, LastRows, TaskId};
 use co_store::roster::Member;
@@ -90,14 +91,14 @@ impl fmt::Display for LastRow {
 /// The open tasks as one write reads them.
 struct Board {
     /// Each with its plan's open rows.
-    tasks: Vec<(Task, Vec<Row>)>,
+    tasks: Vec<(Arc<Task>, Vec<Row>)>,
 }
 
 impl Board {
     fn of(write: &Write<'_>) -> Result<Board, CompanyError> {
         let listing = write.tasks()?;
-        let open = listing.tasks.into_iter().filter(Task::open);
-        let read = |task: Task| {
+        let open = listing.tasks.into_iter().filter(|task| task.open());
+        let read = |task: Arc<Task>| {
             let plan = write.text(&task.id, TaskFile::Plan)?;
             Ok((task, Plan::from(plan.as_str()).open_rows()))
         };

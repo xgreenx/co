@@ -26,7 +26,7 @@ use co_messages::queue::QueueCheck;
 use co_store::called::called;
 use co_store::roster::{Directory, Roster, Session};
 use co_store::store::Store;
-use co_store::task::{Judge, Task, TaskFile, Tasks};
+use co_store::task::{Judge, Listing, Task, TaskFile, Tasks};
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -223,7 +223,7 @@ pub struct Office<'o> {
 
 /// The company's tasks and members, read once for a whole search, and the tasks that stay with their members.
 struct Staffed {
-    tasks: Vec<Task>,
+    tasks: Listing,
     directory: Directory,
     closed: ClosedTasks,
 }
@@ -231,8 +231,8 @@ struct Staffed {
 impl Staffed {
     /// The tasks and members of `store`, `build` naming the closed ones.
     fn of(store: &Store, build: &Build) -> Result<Staffed, Refusal> {
-        let tasks = store.tasks()?.tasks;
-        let directory = Directory::of(&tasks, &Roster::of(store)?);
+        let tasks = store.tasks()?;
+        let directory = Directory::of(tasks.iter(), &Roster::of(store)?);
         Ok(Staffed {
             tasks,
             directory,

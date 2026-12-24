@@ -19,7 +19,7 @@ use co_fixtures::store::{Clones, GitStore, command, git};
 use co_fixtures::{Program, Suite};
 use co_store::log::LogRow;
 use co_store::roster::Roster;
-use co_store::store::{CURRENT, HELD, MESSAGES, ROTATE_AT, Store, StoreError, Writers};
+use co_store::store::{CURRENT, HELD, Journaled, MESSAGES, ROTATE_AT, Store, StoreError, Writers};
 use co_store::task::{TaskFile, Tasks};
 use serde::ser::Error as _;
 use serde::{Serialize, Serializer};
@@ -807,6 +807,24 @@ fn a_plan_git_refuses_is_taken_back_unless_somebody_edited_it_since() {
         assert!(failed.is_err());
         assert_eq!(fs::read_to_string(&plan).expect("the plan"), left, "{edit:?}");
     }
+}
+
+/// A write whose commit fails names its task in the journal, since a reader may have taken the lines meanwhile. Break:
+/// name none, and that reader keeps the lines until the next write.
+#[test]
+fn a_write_taken_back_is_journaled() {
+    let fixture = GitStore::opened();
+    let store = fixture.store_with(Watched::new(|call| match call.sub {
+        "commit" => Err(refused()),
+        _ => call.run(),
+    }));
+    let (_, before) = store.journaled(None).expect("the journal");
+    let failed = store.write(|write| write.add_lines(TASK, &["a line".to_owned()], "test"));
+    assert!(failed.is_err());
+    assert_ne!(
+        store.journaled(Some(before)).expect("the journal").0,
+        Journaled::Nothing
+    );
 }
 
 #[test]

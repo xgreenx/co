@@ -8,14 +8,18 @@ use co_core::{Build, Config, DecisionId, MemberName, Refusal, StaffLimits, Syste
 use co_fixtures::tasks::assigned;
 use co_ledger::decisions::{Draft, Spoken};
 use co_messages::awaited::Item;
+use co_messages::button::Mark;
 use co_messages::doubles::{OpenPrs, Unasked};
-use co_messages::messages::mailroom::{History, Mailroom};
+use co_messages::messages::mailroom::Mailroom;
+use co_messages::messages::questions::{Asked, PutToOwner, Question};
 use co_messages::messages::record::{Awaited, AwaitedDone, Ending, MessageId, Parked, Record, Sent, Until};
 use co_messages::messages::room::{Part, Room};
 use co_messages::msg::question::{Decides, Deciding, OwnersAnswer, Questioning};
+use co_messages::question::About;
 use co_messages::send::Sending;
 use co_messages::word::{Came, Company, Form, PauseNotices, Word, WordMail, Worded, Words};
 use co_page::talk::{Ask, Entry, Settled, Talk, TalkRoute, TaskTalk, What, WordReader};
+use co_page::waits::OwnerWaits;
 use co_store::store::Store;
 
 use crate::day::{Page, at};
@@ -32,12 +36,12 @@ fn question() -> Awaited {
     }
 }
 
-/// A company that has every member, kind of worker and task a word names, and its item alone on the owner's list.
-pub(crate) struct Everybody(pub(crate) Awaited);
+/// A company that has every member, kind of worker and task a word names, and the owner's list of its room.
+pub(crate) struct Everybody(pub(crate) Arc<Room>);
 
 impl Company for Everybody {
     fn item(&self, n: u32) -> Option<Item> {
-        (n == self.0.n).then(|| Item::from(&self.0))
+        self.0.read(|mailroom| mailroom.items().find(|item| item.n == n))
     }
 
     fn member(&self, _: &MemberName) -> Result<bool, Refusal> {
@@ -90,19 +94,13 @@ impl Said {
         let page = Page::open();
         page.log("T-0001", 1, "local_manager", assigned("developer", DEV, "dev-1"));
         let Config { approvals, routing, .. } = Config::load(&Build::compiled()).expect("the settings");
-        let folder = page.home.path().join("words");
+        let room = page.room(Vec::new());
         let words = Words::open(
-            &folder,
-            Arc::new(Everybody(question())),
+            &page.home.path().join("words"),
+            Arc::new(Everybody(Arc::clone(&room))),
             approvals.clone(),
             Arc::new(SystemClock),
         );
-        let history = History {
-            tasks: "0f1e2d".into(),
-            log: Vec::new(),
-        };
-        let folder = page.home.path().join("messages");
-        let room = Arc::new(Room::of(Mailroom::start(&folder, &history, at(0)).expect("a start")));
         let store = Arc::new(Store::folder(page.home.path().join("tasks")));
         let limits = Arc::new(StaffLimits::default());
         let questions = Questioning {
@@ -154,6 +152,68 @@ impl Said {
         };
         self.mail.words.say(came, form).expect("a word");
         WordId::after(n - 1)
+    }
+
+    /// The mark of the list's item `n`, as the page tells it.
+    fn mark(&self, n: u32) -> Mark {
+        let route = OwnerWaits {
+            store: Arc::new(Store::folder(self.page.home.path().join("tasks"))),
+            room: Arc::clone(&self.mail.room),
+            words: Arc::clone(&self.mail.words),
+            buttons: None,
+            staff: Arc::clone(&self.page.days.staff),
+            screens: Arc::clone(&self.page.days.screens),
+            clock: Arc::new(SystemClock),
+        };
+        let items = route.serve(()).expect("what waits").items;
+        items.into_iter().find(|item| item.n == n).expect("the item").mark
+    }
+
+    /// Has dev-1 ask `item` on T-0001, straight on the owner's list.
+    fn asks(&self, item: Awaited) {
+        let question = Question {
+            id: "Q-0001".parse().expect("a question"),
+            at: item.at,
+            asker: DEV.into(),
+            about: About {
+                task: task("T-0001"),
+                row: None,
+            },
+            what: item.what.clone(),
+            why: "Two menus are ready.".into(),
+            choices: Vec::new(),
+            recommend: None,
+            because: String::new(),
+            blocks: false,
+            needs: Vec::new(),
+            told: Vec::new(),
+        };
+        let ask = self.on("M-0001".parse().expect("an id"), "owner", &item.what);
+        let put = PutToOwner {
+            id: question.id,
+            by: DEV.into(),
+            at: item.at,
+            item: item.n,
+            advice: String::new(),
+        };
+        let asked = Asked {
+            question,
+            to: "owner".into(),
+            ask: ask.id,
+        };
+        let ask = Sent {
+            to: Vec::new(),
+            reply: None,
+            notice: true,
+            ..ask
+        };
+        let records = vec![
+            Record::QuestionAsked(asked),
+            Record::Sent(ask),
+            Record::Awaited(item),
+            Record::QuestionPutToOwner(put),
+        ];
+        self.mail.room.add(records).expect("a question");
     }
 
     /// Writes a line to dev-1 down as the word `n`.
@@ -264,9 +324,13 @@ fn asked(member: &str) -> WordReader {
 #[test]
 fn an_answer_moves_the_owners_list() {
     let said = Said::open();
+    said.mail
+        .room
+        .add(vec![Record::Awaited(question())])
+        .expect("an item of the list");
     let word = Word::Answer {
         item: 1,
-        mark: Item::from(&question()).mark().expect("a mark"),
+        mark: said.mark(1),
         text: "Blue".into(),
     };
     let form = Form {
@@ -282,6 +346,57 @@ fn an_answer_moves_the_owners_list() {
     let answer = said.mail.say(came, &form);
     assert!(matches!(answer, Worded::Said { .. }), "{answer:?}");
     assert_eq!(said.mail.room.moves(Part::Answers), 1);
+}
+
+/// Break: leave the question out of the item that the page marks.
+#[test]
+fn what_the_page_marks_can_be_answered_and_asked_back() {
+    let words = [
+        ("yes", false, "yes: the first opens"),
+        ("Blue, but only on Monday.", false, "Blue, but only on Monday."),
+        ("Which blue?", true, "Which blue?"),
+    ];
+    for (text, back, heard) in words {
+        for asked in [true, false] {
+            let said = Said::open();
+            match asked {
+                true => said.asks(question()),
+                false => said
+                    .mail
+                    .room
+                    .add(vec![Record::Awaited(question())])
+                    .expect("an item of the list"),
+            }
+            let (item, mark, text) = (1, said.mark(1), text.to_owned());
+            let word = match back {
+                true => Word::AskBack { item, mark, text },
+                false => Word::Answer { item, mark, text },
+            };
+            let form = Form {
+                form: format!("{:032x}", 1).parse().expect("a form's number"),
+                mark: said
+                    .mail
+                    .words
+                    .ask(word.clone(), &[])
+                    .expect("the page's own mark")
+                    .mark,
+                files: Vec::new(),
+                word,
+            };
+            let came = Came {
+                browser: "browser",
+                way: Way::Inside,
+            };
+            let answer = said.mail.say(came, &form);
+            assert!(matches!(answer, Worded::Said { .. }), "{heard}, {asked}: {answer:?}");
+            let told: Vec<String> = said.mail.room.read(|mailroom| {
+                let unread = mailroom.inbox(DEV).unread();
+                unread.map(|sent| sent.text.clone()).collect()
+            });
+            // Whoever asked hears it; an item without a question is the manager's.
+            assert_eq!(told.iter().any(|text| text.contains(heard)), asked, "{heard}: {told:?}");
+        }
+    }
 }
 
 /// Break: put a decision at a saying of another day that holds its words, at the first of its day before the one of its
@@ -549,7 +664,7 @@ fn a_word_stands_in_the_talk_of_its_task_with_its_decision() {
         .room
         .add(vec![Record::Awaited(question())])
         .expect("an item of the list");
-    let mark = Item::from(&question()).mark().expect("a mark");
+    let mark = said.mark(1);
     let back = Word::AskBack {
         item: 1,
         mark: mark.clone(),

@@ -82,7 +82,7 @@ impl Queue {
         let listing = store.tasks()?;
         let mut lines: IndexMap<Group, Line> = IndexMap::new();
         let mut unread = Vec::new();
-        let open = || listing.tasks.iter().filter(|task| task.open());
+        let open = || listing.iter().filter(|task| task.open());
         carry.expect(&open().flat_map(Task::unsettled).collect::<Vec<_>>());
         for task in open() {
             let mut turns = task.turns(carry);

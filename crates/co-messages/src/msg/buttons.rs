@@ -184,7 +184,7 @@ impl KeptButtons {
     pub fn read_due(&self) -> Timestamp {
         let room = &self.pressing.room;
         let subjects: Vec<Subject> = room.read(|mailroom| {
-            let items = mailroom.awaited_items().map(Item::from);
+            let items = mailroom.items();
             items.filter_map(|item| Subject::of(room, mailroom, item)).collect()
         });
         self.kept()

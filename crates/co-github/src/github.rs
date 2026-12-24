@@ -65,7 +65,7 @@ pub trait GitHub: Sync {
     fn pr_states(&self, prs: &[PullRequestRef]) -> Result<ByPr<PrState>>;
     /// Each PR's state and opener.
     fn links(&self, prs: &[PullRequestRef]) -> Result<ByPr<LinkState>>;
-    /// The base branch of each PR, with its tip.
+    /// The base branch of each PR, with the commit GitHub compares it with.
     fn bases(&self, prs: &[PullRequestRef]) -> Result<ByPr<Base>>;
     /// `pr` as one answer shows it; none where GitHub does not show it, or it has no commit.
     fn look(&self, pr: &PullRequestRef) -> Result<Option<Look>>;

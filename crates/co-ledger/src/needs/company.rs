@@ -6,7 +6,7 @@ use co_core::company::BOARD_FIXTURES;
 use co_core::{At, PrState, PullRequestRef};
 use co_github::{Activity, ByPr, GitHubError, MergeState};
 use co_store::roster::Roster;
-use co_store::task::{NoCarry, Said, Task, Who};
+use co_store::task::{Listing, NoCarry, Said, Task, Who};
 use indexmap::IndexMap;
 use jiff::{SignedDuration, Timestamp};
 
@@ -28,7 +28,7 @@ pub(crate) struct Company<'t> {
     /// Its open PRs, each where it was first found, with the latest hit for it.
     ours: IndexMap<PullRequestRef, Item>,
     /// Every task, done ones too.
-    every: &'t [Task],
+    every: &'t Listing,
     /// Each PR a task links.
     links: Vec<(&'t PullRequestRef, &'t Task)>,
     /// The task that owns each linked PR.
@@ -40,7 +40,7 @@ impl<'t> Company<'t> {
     ///
     /// The company's PRs open from the App or the owner's account, so its searches hold every open one: a merge turn
     /// whose PR is not among them is merged or closed, whatever the store says.
-    pub(crate) fn of(now: At, found: impl Iterator<Item = (PullRequestRef, Item)>, every: &'t [Task]) -> Company<'t> {
+    pub(crate) fn of(now: At, found: impl Iterator<Item = (PullRequestRef, Item)>, every: &'t Listing) -> Company<'t> {
         let mut ours = IndexMap::new();
         ours.extend(found.filter(|(pr, _)| !Company::fixture(pr)));
         let links: Vec<(&PullRequestRef, &Task)> = every
@@ -107,7 +107,7 @@ impl<'t> Company<'t> {
                 let Some(turn) = turn.filter(|turn| turn.who == merge) else {
                     return false;
                 };
-                let Ok(checks) = turns.said(pr, turn.sha.as_ref(), self.every);
+                let Ok(checks) = turns.said(pr, turn.sha.as_ref(), self.every.iter());
                 said.insert((*pr).clone(), checks);
                 true
             })
