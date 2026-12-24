@@ -18,9 +18,22 @@ pub struct SelfMerges {
     by_hand: Vec<String>,
     /// The paths that a person merges whatever their importance.
     by_hand_paths: Globs,
+    /// The jobs whose failure on the default branch keeps only some requests.
+    #[serde(default)]
+    after_merge: Vec<AfterMerge>,
     /// The path rules of `by_hand`; none before the table is read beside routing.toml.
     #[serde(skip)]
     rules: Option<Vec<PathRule>>,
+}
+
+/// Jobs that run on the default branch alone, once a request is merged, and the files they test.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AfterMerge {
+    repo: Repo,
+    /// The jobs, by their whole names.
+    jobs: Vec<String>,
+    paths: Globs,
 }
 
 /// What leaves a change to a person.
@@ -105,7 +118,22 @@ impl SelfMerges {
     }
 }
 
+impl AfterMerge {
+    /// Whether it says that `job` of `repo` tests none of `files`. Files that nobody lists may be any.
+    fn spares(&self, repo: &Repo, job: &str, files: &[Changed<'_>]) -> bool {
+        let tests = || files.iter().flat_map(Changed::paths).any(|path| self.paths.holds(path));
+        self.repo == *repo && self.jobs.iter().any(|name| name == job) && !files.is_empty() && !tests()
+    }
+}
+
 impl MergeTable {
+    /// Whether a change of `files` may merge by itself while `job` is red on the default branch of `repo`: the job runs
+    /// after a merge alone, and tests none of them.
+    pub fn spares(&self, repo: &Repo, job: &str, files: &[Changed<'_>]) -> bool {
+        let table = self.by_itself.as_ref();
+        table.is_some_and(|table| table.after_merge.iter().any(|row| row.spares(repo, job, files)))
+    }
+
     /// Reads the table's importances beside `routing`.
     pub(super) fn route_by_itself(&mut self, routing: &Routing) -> Result<(), ConfigError> {
         self.by_itself.as_mut().map_or(Ok(()), |table| table.route(routing))

@@ -3,7 +3,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use co_core::{At, Home, NoteId, ToolUseId};
+use co_core::{At, Home, IfThere as _, NoteId, ToolUseId};
 use serde::{Deserialize, Serialize};
 
 /// One showing of a note, a line of the log at [`Showings::log`].
@@ -39,11 +39,8 @@ impl Showings {
 
     /// The showings of the log at `path`; none where no note was shown yet, so that the file is missing.
     pub fn at(path: &Path) -> io::Result<Showings> {
-        match std::fs::read(path) {
-            Ok(log) => Ok(Showings::from(log.as_slice())),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Showings::default()),
-            Err(error) => Err(error),
-        }
+        let log = std::fs::read(path).if_there()?;
+        Ok(log.map_or_else(Showings::default, |log| Showings::from(log.as_slice())))
     }
 }
 

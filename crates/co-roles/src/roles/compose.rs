@@ -7,7 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use co_core::{StoreJson, pattern};
+use co_core::{IfThere as _, StoreJson, pattern};
 use indexmap::IndexMap;
 use regex::Regex;
 
@@ -328,10 +328,11 @@ impl Compose<'_> {
     /// The agent files a generation wrote, by their path in the checkout, sorted.
     fn generated(&self) -> Result<Vec<String>, PersonalityError> {
         let folder = self.root.join(AGENTS);
-        let entries = match fs::read_dir(&folder) {
-            Ok(entries) => entries,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(e) => return Err(PersonalityError::io(&folder)(e)),
+        let Some(entries) = fs::read_dir(&folder)
+            .if_there()
+            .map_err(PersonalityError::io(&folder))?
+        else {
+            return Ok(Vec::new());
         };
         let mut paths: Vec<PathBuf> = entries
             .map(|entry| entry.map(|e| e.path()))

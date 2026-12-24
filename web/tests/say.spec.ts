@@ -48,6 +48,86 @@ test('an answer given on the card stands in the list that is opened after it', a
   await expect(page.locator('#waits details[open]')).toContainText('You answered: yes')
 })
 
+/** Break: leave the mark off the buttons of an answer. */
+test('an answer goes to the question that the card shows, though its buttons have the same words', async ({ company, page }) => {
+  writes(company, 'Item 8: yes')
+  const waits = company.answers['page.waits']!
+  const [first] = waits.items
+  first.recommend = ''
+  const second = { ...structuredClone(first), n: 8, mark: '8'.repeat(64), what: 'Sell bulbs too?' }
+  waits.items = [first, second]
+  await company.open('/#task/T-0001')
+  const tile = page.locator('#card .tile.needs')
+  await expect(tile).toContainText(first.what)
+  waits.items = [second]
+  company.move('waits')
+  await expect(tile).toContainText('Sell bulbs too?')
+  await expect(tile).not.toContainText(first.what)
+  await tile.getByRole('button', { name: /^yes/ }).click()
+  await expect.poll(() => words(company).map(({ word }) => word)).toEqual([{ says: 'answer', item: 8, mark: '8'.repeat(64), text: 'yes' }])
+})
+
+/** Two tasks that the same words block, and nothing else that waits. */
+function twins(company: Company) {
+  const waits = company.answers['page.waits']!
+  const [one] = waits.blockers
+  waits.items = []
+  waits.blockers = ['T-0001', 'T-0002'].map((task) => ({ ...structuredClone(one), what: 'Which day suits?', recommend: 'Monday', blocker: { ...one.blocker, task, id: 'B1' } }))
+}
+
+/** Break: don't call `another` in `web/card.js`, and leave the key off the buttons. */
+test('an answer goes to the task whose card is open, though another waits for the same', async ({ company, page }) => {
+  writes(company, 'About it: Monday')
+  twins(company)
+  await company.open('/#task/T-0001')
+  const tile = page.locator('#card .tile.needs')
+  await expect(tile).toContainText('Which day suits?')
+  await page.evaluate(() => { location.hash = 'task/T-0002' })
+  await expect(page.locator('#card h2')).toContainText('Bus times')
+  await tile.getByRole('button', { name: /^As advised/ }).click()
+  await expect.poll(() => words(company)).toHaveLength(1)
+  expect(words(company)[0].word).toMatchObject({ task: 'T-0002' })
+  // The second is answered; the first, where nothing was said, is still open.
+  await expect(tile.getByRole('button', { name: 'Change it' })).toBeVisible()
+  await page.evaluate(() => { location.hash = 'task/T-0001' })
+  await expect(tile.getByRole('button', { name: /^As advised/ })).toBeVisible()
+})
+
+/** Break: don't call `another` in `web/card.js`, and leave the key off "Change it". */
+test('"Change it" opens the answer that it stands at', async ({ company, page }) => {
+  writes(company, 'About it: Monday')
+  twins(company)
+  await company.open('/#task/T-0001')
+  const tile = page.locator('#card .tile.needs')
+  const [advised, change] = [tile.getByRole('button', { name: /^As advised/ }), tile.getByRole('button', { name: 'Change it' })]
+  await advised.click()
+  await expect(change).toBeVisible()
+  await page.evaluate(() => { location.hash = 'task/T-0002' })
+  await advised.click()
+  await expect(change).toBeVisible()
+  await page.evaluate(() => { location.hash = 'task/T-0001' })
+  await expect(page.locator('#card h2')).toContainText('Garden shop')
+  await change.click()
+  await expect(tile.getByRole('button', { name: 'Keep it' })).toBeVisible()
+})
+
+/** Break: don't call `another` in `web/card.js`, and leave the task's id off the buttons. */
+test('a switch of the card turns the task that is open', async ({ company, page }) => {
+  writes(company, 'Show each request first.')
+  const [one, two] = company.answers['page.tasks']!.tasks
+  for (const task of [one, two]) Object.assign(task, { title: 'Garden shop', orbit: 'now', paused: null, merges_without_owner: true, rows: [] })
+  await company.open('/#task/T-0001')
+  const card = page.locator('#card')
+  const status = card.getByRole('button', { name: 'Open Status' })
+  await status.click()
+  await expect(card.getByRole('button', { name: 'Show me every request first' })).toBeVisible()
+  await page.evaluate(() => { location.hash = 'task/T-0002' })
+  await status.click()
+  await card.getByRole('button', { name: 'Show me every request first' }).click()
+  await expect(dialog(page)).toContainText('Written down as W-0001.')
+  expect(words(company)[0].word).toEqual({ says: 'free', task: 'T-0002', on: false })
+})
+
 /** Breaks: send it as an answer; show the item as answered; keep what was typed for the next answer. */
 test('a question back goes to who asked, and the item still waits', async ({ company, page }) => {
   writes(company, 'Item 1, asks back: When is it due?')

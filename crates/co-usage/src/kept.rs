@@ -11,7 +11,7 @@ use std::io::{self, BufWriter, ErrorKind, Read as _, Seek as _, SeekFrom, Write 
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
-use co_core::Replace as _;
+use co_core::{IfThere as _, Replace as _};
 use co_sys::OwnFolder as _;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -97,9 +97,9 @@ impl Kept {
                 return Loaded::Dropped;
             }
         }
-        let entries = match fs::read_dir(self.logs()) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == ErrorKind::NotFound => return Loaded::Reads(found),
+        let entries = match fs::read_dir(self.logs()).if_there() {
+            Ok(Some(entries)) => entries,
+            Ok(None) => return Loaded::Reads(found),
             Err(error) => {
                 tracing::warn!(path = %self.logs().display(), %error, "co usage: every log is read from its start");
                 return Loaded::Dropped;
@@ -127,11 +127,8 @@ impl Kept {
     fn code(&self) -> io::Result<bool> {
         self.logs().make_own()?;
         let file = self.folder.join("code");
-        match fs::read_to_string(&file) {
-            Ok(code) if code == READS => return Ok(true),
-            Ok(_) => {}
-            Err(error) if error.kind() == ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
+        if fs::read_to_string(&file).if_there()?.is_some_and(|code| code == READS) {
+            return Ok(true);
         }
         for entry in fs::read_dir(self.logs())?.flatten() {
             fs::remove_file(entry.path())?;
@@ -207,9 +204,7 @@ impl Kept {
     pub fn forget(&self, path: &Path) {
         let name = self.name(path);
         for file in [name.with_extension(CURSOR), name.with_extension(ENTRIES)] {
-            if let Err(error) = fs::remove_file(&file)
-                && error.kind() != ErrorKind::NotFound
-            {
+            if let Err(error) = fs::remove_file(&file).if_there() {
                 tracing::warn!(path = %file.display(), %error, "co usage: a gone log's file stays");
             }
         }
@@ -218,15 +213,14 @@ impl Kept {
     /// Each app id's Claude ids as process records showed them, kept for good; none when nothing was kept.
     pub fn seen(&self) -> BTreeMap<String, BTreeSet<String>> {
         let file = self.folder.join(SEEN);
-        match fs::read(&file) {
-            Ok(text) => serde_json::from_slice(&text).unwrap_or_else(|error| {
+        match fs::read(&file).if_there() {
+            Ok(Some(text)) => serde_json::from_slice(&text).unwrap_or_else(|error| {
                 tracing::warn!(path = %file.display(), %error, "co usage: no session seen before");
                 BTreeMap::new()
             }),
+            Ok(None) => BTreeMap::new(),
             Err(error) => {
-                if error.kind() != ErrorKind::NotFound {
-                    tracing::warn!(path = %file.display(), %error, "co usage: no session seen before");
-                }
+                tracing::warn!(path = %file.display(), %error, "co usage: no session seen before");
                 BTreeMap::new()
             }
         }
@@ -242,12 +236,11 @@ impl Kept {
     /// where another build's reads do not load. None when none was kept, or it is of another version.
     pub fn answered(&self) -> Option<Document> {
         let file = self.folder.join(ANSWERED);
-        let text = match fs::read(&file) {
-            Ok(text) => text,
+        let text = match fs::read(&file).if_there() {
+            Ok(Some(text)) => text,
+            Ok(None) => return None,
             Err(error) => {
-                if error.kind() != ErrorKind::NotFound {
-                    tracing::warn!(path = %file.display(), %error, "co usage: no full answer kept");
-                }
+                tracing::warn!(path = %file.display(), %error, "co usage: no full answer kept");
                 return None;
             }
         };

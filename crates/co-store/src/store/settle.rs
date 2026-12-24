@@ -1,9 +1,9 @@
 //! The store brought to its last commit before a write: people's edits are committed, and a change to a file only co
 //! writes is dropped.
 
-use std::{fs, io};
+use std::fs;
 
-use co_core::{Fold as _, RunError};
+use co_core::{Fold as _, IfThere as _, RunError};
 
 use super::{HEADS, Store, StoreError};
 
@@ -111,10 +111,9 @@ impl Store {
         }
         for path in &new {
             tracing::warn!(%path, "co-store: dropped a file no co write committed");
-            match fs::remove_file(self.writable(path)?) {
-                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(self.io(path, e)),
-                _ => {}
-            }
+            fs::remove_file(self.writable(path)?)
+                .if_there()
+                .map_err(|e| self.io(path, e))?;
         }
         if !changed.is_empty() || !replaced.is_empty() {
             let paths: Vec<String> = changed.iter().chain(&replaced).cloned().collect();

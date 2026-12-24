@@ -5,7 +5,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use crate::{Repo, Sha};
+use crate::{IfThere as _, Repo, Sha};
 
 /// A checkout's git entry: the git folder in the main checkout, a file naming it in a linked work tree.
 const DOT_GIT: &str = ".git";
@@ -44,10 +44,9 @@ impl GitDir {
         if !git.join("HEAD").is_file() {
             return None;
         }
-        let common = match fs::read_to_string(git.join(COMMONDIR)) {
-            Ok(text) => fs::canonicalize(git.join(text.trim_end())).ok()?,
-            Err(e) if e.kind() == ErrorKind::NotFound => git,
-            Err(_) => return None,
+        let common = match fs::read_to_string(git.join(COMMONDIR)).if_there().ok()? {
+            Some(text) => fs::canonicalize(git.join(text.trim_end())).ok()?,
+            None => git,
         };
         Some(GitDir {
             top: top.to_path_buf(),

@@ -9,6 +9,7 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
+use co_core::IfThere as _;
 use co_core::company::OWNER;
 use serde::Deserialize;
 use serde::de::IgnoredAny;
@@ -72,12 +73,7 @@ struct Kimi {
 
 impl Kimi {
     fn of(install: Install) -> Result<Kimi, AdapterError> {
-        if !install.executable.is_file() {
-            return Err(AdapterError::Missing {
-                vendor: Vendor::Kimi,
-                path: install.executable,
-            });
-        }
+        install.stands(Vendor::Kimi)?;
         Ok(Kimi {
             executable: install.executable,
             model: install.model,
@@ -94,9 +90,9 @@ impl Kimi {
             card.name,
             home.display()
         );
-        let text = match fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(source) if source.kind() == ErrorKind::NotFound => {
+        let text = match fs::read_to_string(&path).if_there() {
+            Ok(Some(text)) => text,
+            Ok(None) => {
                 return Err(AdapterError::SignIn {
                     vendor: Vendor::Kimi,
                     why: format!("is missing: {step}"),
@@ -215,7 +211,7 @@ impl Adapter for Kimi {
                 }
                 Ok(Meta::Other) => None,
                 Err(_) if serde_json::from_str::<IgnoredAny>(line).is_ok() => None,
-                Err(_) => (!line.trim().is_empty()).then(|| Heard::Unread(line.to_owned())),
+                Err(_) => Heard::unread(line),
             },
         }
     }
