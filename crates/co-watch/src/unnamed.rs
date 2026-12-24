@@ -76,7 +76,10 @@ impl StoreScreens {
             }
             let held = index.tasks().filter_map(|task| {
                 let id = listed.iter().find(|id| id.as_str() == task.id)?;
-                let prs = task.subjects().into_iter().filter_map(|subject| subject.parse().ok());
+                let prs = task
+                    .subjects()
+                    .into_iter()
+                    .filter_map(|subject| subject.pull_request().cloned());
                 let held = Stored {
                     prs: prs.collect(),
                     ..Stored::default()

@@ -305,12 +305,11 @@ impl Company<'_> {
         mains: &[MainRow],
         pr: &PullRequestRef,
     ) -> Result<Found, CompanyError> {
-        let url = pr.to_string();
         let listing = self.store.tasks()?;
-        let Some(task) = listing.task_of(&url) else {
+        let Some(task) = listing.task_of(&pr.into()) else {
             return Ok(Found::short(None, vec![Leaves::Unlinked]));
         };
-        let author = task.prs.get(&url);
+        let author = task.prs.get(pr);
         let line = lines.last(pr)?.into_iter().rfind(|line| Some(&line.by) == author);
         let Some(line) = line else {
             return Ok(Found::short(None, vec![Leaves::NoLine]));
@@ -326,7 +325,7 @@ impl Company<'_> {
         if let Some(hold) = &self.staff()?.hold {
             leaves.push(Leaves::Work(hold.to_string()));
         }
-        let tags = task.tags.get(&url).map(Vec::as_slice).unwrap_or_default();
+        let tags = task.tags.get(pr).map(Vec::as_slice).unwrap_or_default();
         let judged = self.judged(github, mains, &line, tags)?;
         leaves.extend(judged.leaves);
         Ok(Found { leaves, ..judged })

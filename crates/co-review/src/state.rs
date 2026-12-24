@@ -196,10 +196,10 @@ impl Reviewers for Task {
 }
 
 impl LastVerdict {
-    /// Each reviewer's last verdict on the PR `url` in `task`, by member and position, in the order they first spoke.
-    fn all(task: &Task, url: &str) -> Vec<LastVerdict> {
+    /// Each reviewer's last verdict on `pr` in `task`, by member and position, in the order they first spoke.
+    fn all(task: &Task, pr: &PullRequestRef) -> Vec<LastVerdict> {
         let mut last: IndexMap<(&str, &str), LastVerdict> = IndexMap::new();
-        for entry in task.thread(url) {
+        for entry in task.thread(&pr.into()) {
             let Some(verdict) = entry.verdict() else { continue };
             let member = task.member_id(&entry.event.session);
             last.insert(
@@ -234,11 +234,11 @@ impl Company<'_> {
 
     /// What the approves of `pr` that count at `head` come to; nothing while no task links it.
     fn approved(&mut self, github: &impl GitHub, pr: &PullRequestRef, head: &str) -> Result<Approved, CompanyError> {
-        let (url, listing) = (pr.to_string(), self.store.tasks()?);
-        let Some(task) = listing.task_of(&url) else {
+        let listing = self.store.tasks()?;
+        let Some(task) = listing.task_of(&pr.into()) else {
             return Ok(Approved::default());
         };
-        let links = listing.tasks.iter().filter(|task| task.prs.contains_key(&url));
+        let links = listing.tasks.iter().filter(|task| task.prs.contains_key(pr));
         let own = OwnChecks {
             config: self.config,
             github,
@@ -247,7 +247,7 @@ impl Company<'_> {
         let mut turns = task.turns(self.carry.as_mut());
         let missing = turns.missing(pr, head, &own)?;
         let by: IndexSet<&str> = turns
-            .ballots(&url, Some(head), None)?
+            .ballots(&pr.into(), Some(head), None)?
             .iter()
             .filter(|(_, verdict)| verdict.decision == Decision::Approve)
             .map(|((member, _), verdict)| task.reviewer(member, verdict))
@@ -255,7 +255,7 @@ impl Company<'_> {
         Ok(Approved {
             by: by.into_iter().map(str::to_owned).collect(),
             missing: missing.map(|groups| own.asked_first(pr, task, groups)).transpose()?,
-            said: turns.said(&url, Some(head), &listing.tasks)?,
+            said: turns.said(pr, Some(head), &listing.tasks)?,
         })
     }
 
@@ -268,7 +268,7 @@ impl Company<'_> {
         head: &str,
     ) -> Result<Option<Vec<Group>>, CompanyError> {
         let listing = self.store.tasks()?;
-        let Some(task) = listing.task_of(&pr.to_string()) else {
+        let Some(task) = listing.task_of(&pr.into()) else {
             return Ok(None);
         };
         let own = OwnChecks {
@@ -282,11 +282,10 @@ impl Company<'_> {
     /// The task that links `pr` and each reviewer's last verdict there, as the store holds them now; none when no task
     /// links it.
     pub(crate) fn reviews(&self, pr: &PullRequestRef) -> Result<Option<(String, Vec<LastVerdict>)>, CompanyError> {
-        let url = pr.to_string();
         let listing = self.store.tasks()?;
         Ok(listing
-            .task_of(&url)
-            .map(|task| (task.id.clone(), LastVerdict::all(task, &url))))
+            .task_of(&pr.into())
+            .map(|task| (task.id.clone(), LastVerdict::all(task, pr))))
     }
 }
 

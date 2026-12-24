@@ -18,15 +18,14 @@ impl Company<'_> {
     /// needs.
     pub fn whose(&mut self, github: &impl GitHub, buttons: &Buttons, line: &MergeLine) -> Result<Whose, CompanyError> {
         let pr = &line.pr;
-        let url = pr.to_string();
         let listing = self.store.tasks()?;
         let Some(task) = listing
-            .task_of(&url)
-            .filter(|task| task.prs.get(&url) == Some(&line.by))
+            .task_of(&pr.into())
+            .filter(|task| task.prs.get(pr) == Some(&line.by))
         else {
             return Ok(Whose::NotYet);
         };
-        let task: TaskId = task.id.parse().map_err(|e| Refusal::new(format!("{url}: {e}")))?;
+        let task: TaskId = task.id.parse().map_err(|e| Refusal::new(format!("{pr}: {e}")))?;
         let Ok(sha) = line.sha.parse::<Sha>() else {
             return Ok(Whose::NotYet);
         };

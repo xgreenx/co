@@ -42,16 +42,16 @@ impl Said {
 }
 
 impl<C: Carries + ?Sized> Turns<'_, '_, C> {
-    /// What counts at `sha` of the PR `url`: the checks each role's last verdict there says, where it approves, and the
+    /// What counts at `sha` of `pr`: the checks each role's last verdict there says, where it approves, and the
     /// first of `tasks`, open or closed, that links it and asks the owner about its merges.
     pub fn said<'a>(
         &mut self,
-        url: &str,
+        pr: &PullRequestRef,
         sha: Option<&str>,
         tasks: impl IntoIterator<Item = &'a Task>,
     ) -> Result<Said, C::Error> {
         let last: IndexMap<&str, &Verdict> = self
-            .ballots(url, sha, None)?
+            .ballots(&pr.into(), sha, None)?
             .into_iter()
             .map(|((_, role), verdict)| (role, verdict))
             .collect();
@@ -62,7 +62,7 @@ impl<C: Carries + ?Sized> Turns<'_, '_, C> {
             checks: checks.collect(),
             asking: tasks
                 .into_iter()
-                .find(|task| task.asks_owner(url))
+                .find(|task| task.asks_owner(pr))
                 .map(|task| task.id.clone()),
         })
     }

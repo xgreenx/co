@@ -614,9 +614,9 @@ impl Company<'_> {
         let snapshot = self.store.snapshot()?;
         let listing = snapshot.tasks()?;
         let open: Vec<&Task> = listing.tasks.iter().filter(|task| task.open()).collect();
-        let linked: Vec<(&str, &str)> = open.iter().flat_map(|task| task.unsettled_links()).collect();
+        let linked: Vec<(&PullRequestRef, &str)> = open.iter().flat_map(|task| task.unsettled_links()).collect();
         let links = github.and_then(|github| {
-            let prs: Vec<PullRequestRef> = linked.iter().filter_map(|(url, _)| url.parse().ok()).collect();
+            let prs: Vec<PullRequestRef> = linked.iter().map(|(pr, _)| (*pr).clone()).collect();
             github
                 .links(&prs)
                 .inspect_err(|error| {
@@ -624,15 +624,15 @@ impl Company<'_> {
                 })
                 .ok()
         });
-        let parked = |url: &str| {
+        let parked = |pr: &PullRequestRef| {
             links
                 .as_ref()
-                .and_then(|links| links.get(&url.parse::<PullRequestRef>().ok()?))
+                .and_then(|links| links.get(pr))
                 .is_some_and(|link| link.draft || link.state != PrState::Open)
         };
         let mut busy: BTreeSet<String> = linked
             .iter()
-            .filter(|(url, _)| !parked(url))
+            .filter(|(pr, _)| !parked(pr))
             .map(|(_, by)| (*by).to_owned())
             .collect();
         for task in open {

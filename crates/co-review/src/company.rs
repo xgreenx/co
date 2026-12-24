@@ -853,12 +853,10 @@ impl Company<'_> {
                 ))
                 .into());
             }
-            let linked: Vec<&str> = task
+            let linked: Vec<String> = task
                 .unsettled()
-                .filter(|url| {
-                    url.parse::<PullRequestRef>()
-                        .is_ok_and(|pr| names.contains(&String::from(pr.repo)))
-                })
+                .filter(|pr| names.iter().any(|name| name == pr.repo.as_str()))
+                .map(PullRequestRef::to_string)
                 .collect();
             if !linked.is_empty() {
                 return Err(Refusal::new(format!(
@@ -945,10 +943,10 @@ impl Company<'_> {
                 ))
                 .into());
             }
-            let opened: Vec<&str> = task
+            let opened: Vec<String> = task
                 .unsettled_links()
                 .filter(|(_, by)| *by == session)
-                .map(|(url, _)| url)
+                .map(|(pr, _)| pr.to_string())
                 .collect();
             if !opened.is_empty() {
                 return Err(Refusal::new(format!(

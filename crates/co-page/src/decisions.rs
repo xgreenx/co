@@ -5,7 +5,7 @@ use std::iter;
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{Build, DecisionId, PullRequestRef, Refusal, Repo, TaskId};
+use co_core::{Build, DecisionId, Refusal, Repo, TaskId};
 use co_ledger::decisions::{Decision, Ends, Ledger, Level, Reach};
 use co_ledger::{Day, Projects};
 use co_messages::members::KeptStaff;
@@ -139,7 +139,7 @@ impl Places {
     pub(crate) fn of(index: &Index, projects: Projects) -> Places {
         let tasks: HashMap<String, Vec<Repo>> = index.tasks().map(|task| (task.id.clone(), repos(task))).collect();
         let linked = index.tasks().flat_map(Task::subjects);
-        let linked = linked.filter_map(|subject| Some(subject.parse::<PullRequestRef>().ok()?.repo));
+        let linked = linked.filter_map(|subject| Some(subject.pull_request()?.repo.clone()));
         let known = tasks.values().flatten().cloned().chain(linked).collect();
         Places { tasks, known, projects }
     }

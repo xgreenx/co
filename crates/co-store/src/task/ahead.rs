@@ -3,6 +3,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
+use co_core::PullRequestRef;
 use co_github::{Carry, KeptCarry};
 
 use super::Task;
@@ -21,16 +22,16 @@ impl Ahead for KeptCarry {
     fn read_ahead(&self, tasks: &[Task]) {
         self.ahead(|| {
             let open = tasks.iter().filter(|task| task.open());
-            let prs: Vec<(&Task, &str)> = open
-                .flat_map(|task| task.unsettled().map(move |url| (task, url)))
+            let prs: Vec<(&Task, &PullRequestRef)> = open
+                .flat_map(|task| task.unsettled().map(move |pr| (task, pr)))
                 .collect();
-            let urls: Vec<&str> = prs.iter().map(|(_, url)| *url).collect();
+            let asked: Vec<&PullRequestRef> = prs.iter().map(|(_, pr)| *pr).collect();
             let next = AtomicUsize::new(0);
             let look = |carry: &mut Carry<'_>| {
-                carry.expect(&urls);
-                while let Some((task, url)) = prs.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    if let Err(error) = task.turns(carry).turn(url) {
-                        tracing::debug!(%error, url, "co_store::task::ahead: a PR was not read ahead");
+                carry.expect(&asked);
+                while let Some((task, pr)) = prs.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    if let Err(error) = task.turns(carry).turn(pr) {
+                        tracing::debug!(%error, %pr, "co_store::task::ahead: a PR was not read ahead");
                     }
                 }
             };

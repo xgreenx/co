@@ -18,8 +18,8 @@ use std::str::FromStr;
 use crate::Row;
 use co_core::company::{OWNER, OWNER_WORD, PROGRAM_REPOSITORY, REPOSITORY};
 use co_core::{
-    At, Blocker, Body, Event, Group, MANAGER, Minute, NoteId, Orbit, PrSettled, PrState, Refusal, Refuses, Resolved,
-    Route, RouteName, RunRef, TEAM_LEAD, TaskId, Verdict, WordId,
+    At, Blocker, Body, Event, Group, MANAGER, Minute, NoteId, Orbit, PrSettled, PrState, PullRequestRef, Refusal,
+    Refuses, Resolved, Route, RouteName, RunRef, Subject, TEAM_LEAD, TaskId, Verdict, WordId,
 };
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -285,16 +285,16 @@ pub struct Task {
     /// Each member that said what it learned, by session, with the notes it named.
     pub learned: BTreeMap<String, BTreeSet<NoteId>>,
     /// Each linked PR, with the member that linked it.
-    pub prs: IndexMap<String, String>,
+    pub prs: IndexMap<PullRequestRef, String>,
     /// Each linked PR someone outside the company opened, with its GitHub login: no member self-reviews it.
-    pub outside: IndexMap<String, String>,
+    pub outside: IndexMap<PullRequestRef, String>,
     /// Each linked PR GitHub reported merged or closed and not reopened since, with the event that recorded it.
-    pub settled: IndexMap<String, Recorded<PrSettled>>,
+    pub settled: IndexMap<PullRequestRef, Recorded<PrSettled>>,
     /// Each linked PR's importances its team lead tagged it with, in order: their review groups join its paths'.
-    pub tags: IndexMap<String, Vec<String>>,
+    pub tags: IndexMap<PullRequestRef, Vec<String>>,
     /// Each tagged PR's review groups by importance, as routing.toml gave them at the tag: the turn adds those of the
     /// tags standing, since a write records the groups without them.
-    pub tagged: IndexMap<String, IndexMap<String, Vec<Group>>>,
+    pub tagged: IndexMap<PullRequestRef, IndexMap<String, Vec<Group>>>,
     /// Where in `events` the verdicts stand, in order.
     pub judged: Vec<usize>,
     /// Each blocker, by its id.
@@ -314,7 +314,7 @@ pub struct Task {
     /// Every event, in order.
     pub events: Vec<Event>,
     /// Where in `events` the links, messages and verdicts on each PR or other subject stand, in order.
-    pub threads: HashMap<String, Vec<usize>>,
+    pub threads: HashMap<Subject, Vec<usize>>,
 }
 
 impl Task {
@@ -525,10 +525,10 @@ impl Task {
             | Body::Message(_) => {}
         }
         if let Some(subject) = Entry::threaded(&event) {
-            match self.threads.get_mut(subject) {
+            match self.threads.get_mut(&*subject) {
                 Some(thread) => thread.push(self.events.len()),
                 None => {
-                    self.threads.insert(subject.to_owned(), vec![self.events.len()]);
+                    self.threads.insert(subject.into_owned(), vec![self.events.len()]);
                 }
             }
         }
@@ -580,16 +580,9 @@ impl Task {
         self.without_owner.unwrap_or(Task::MERGES_WITHOUT_OWNER)
     }
 
-    /// The link of the PR `url`, in any case, as the task spells it, and who linked it.
-    pub fn linked(&self, url: &str) -> Option<(&str, &str)> {
-        let mut links = self.prs.iter();
-        let (linked, by) = links.find(|(linked, _)| linked.eq_ignore_ascii_case(url))?;
-        Some((linked, by))
-    }
-
-    /// Whether it links the PR `url`, in any case, and asks the owner about each of its merges.
-    pub fn asks_owner(&self, url: &str) -> bool {
-        !self.merges_without_owner() && self.linked(url).is_some()
+    /// Whether it links `pr` and asks the owner about each of its merges.
+    pub fn asks_owner(&self, pr: &PullRequestRef) -> bool {
+        !self.merges_without_owner() && self.prs.contains_key(pr)
     }
 
     /// Since when it asks the owner about each merge; none while it does not.
@@ -619,15 +612,15 @@ impl Task {
         key(self).cmp(&key(other)).then_with(|| self.id.cmp(&other.id))
     }
 
-    /// The link of each PR of it that neither merged nor closed.
-    pub fn unsettled(&self) -> impl Iterator<Item = &str> {
-        self.unsettled_links().map(|(url, _)| url)
+    /// Each PR of it that neither merged nor closed.
+    pub fn unsettled(&self) -> impl Iterator<Item = &PullRequestRef> {
+        self.unsettled_links().map(|(pr, _)| pr)
     }
 
-    /// Each PR of it that neither merged nor closed: its link, and the member who linked it.
-    pub fn unsettled_links(&self) -> impl Iterator<Item = (&str, &str)> {
-        let links = self.prs.iter().filter(|(url, _)| !self.settled.contains_key(*url));
-        links.map(|(url, by)| (url.as_str(), by.as_str()))
+    /// Each PR of it that neither merged nor closed, and the member who linked it.
+    pub fn unsettled_links(&self) -> impl Iterator<Item = (&PullRequestRef, &str)> {
+        let links = self.prs.iter().filter(|(pr, _)| !self.settled.contains_key(*pr));
+        links.map(|(pr, by)| (pr, by.as_str()))
     }
 
     /// Whether its close left the member with session `member` owing its answer on what it learned, not given since.
@@ -637,15 +630,15 @@ impl Task {
             && self.learned_owed.iter().flatten().any(|owed| owed == member)
     }
 
-    /// Whether co's sync recorded the PR at `url` merged: a state GitHub never changes, so no one need ask it again.
-    pub fn merged(&self, url: &str) -> bool {
+    /// Whether co's sync recorded `pr` merged: a state GitHub never changes, so no one need ask it again.
+    pub fn merged(&self, pr: &PullRequestRef) -> bool {
         self.settled
-            .get(url)
+            .get(pr)
             .is_some_and(|settled| settled.body.state == PrState::Merged)
     }
 
     /// The PRs linked after its last step.
-    pub fn linked_since_step(&self) -> Vec<&str> {
+    pub fn linked_since_step(&self) -> Vec<&PullRequestRef> {
         let last = self
             .events
             .iter()
@@ -654,7 +647,7 @@ impl Task {
         self.events[last..]
             .iter()
             .filter_map(|e| match &e.body {
-                Body::PrLinked(linked) => Some(linked.url.as_str()),
+                Body::PrLinked(linked) => Some(&linked.url),
                 _ => None,
             })
             .collect()
@@ -752,8 +745,8 @@ impl Task {
 
     /// Who fixes a PR's findings: its author, else, when the author is among `gone`, the task's lead; none for a PR
     /// the task does not link.
-    pub fn developer(&self, url: &str, gone: &BTreeSet<String>) -> Option<&str> {
-        let author = self.prs.get(url)?;
+    pub fn developer(&self, pr: &PullRequestRef, gone: &BTreeSet<String>) -> Option<&str> {
+        let author = self.prs.get(pr)?;
         if gone.contains(author) {
             self.lead(gone)
         } else {
@@ -779,11 +772,11 @@ impl Task {
 
     /// The member whose verdicts on a PR are its self-review: the one that linked it, none when someone outside the
     /// company opened it.
-    pub fn self_reviewer(&self, url: &str) -> Option<&str> {
-        if self.outside.contains_key(url) {
+    pub fn self_reviewer(&self, pr: &PullRequestRef) -> Option<&str> {
+        if self.outside.contains_key(pr) {
             return None;
         }
-        self.prs.get(url).map(String::as_str)
+        self.prs.get(pr).map(String::as_str)
     }
 
     /// Every verdict, in the order given.
@@ -815,8 +808,8 @@ impl Task {
     }
 
     /// Every subject the task links or holds a verdict on.
-    pub fn subjects(&self) -> BTreeSet<&str> {
-        let verdicts = self.verdicts().map(|v| v.body.subject.as_str());
-        self.prs.keys().map(String::as_str).chain(verdicts).collect()
+    pub fn subjects(&self) -> BTreeSet<Subject> {
+        let verdicts = self.verdicts().map(|v| v.body.subject.clone());
+        self.prs.keys().map(Subject::from).chain(verdicts).collect()
     }
 }
