@@ -26,7 +26,7 @@ pub mod write;
 
 use clap::{Args, Subcommand};
 use co_core::daemon::{Unanswered, ask};
-use co_core::{Home, HookRoom, Pid, Refusal, SessionRecords};
+use co_core::{Home, HookRoom, Pid, Refusal};
 use co_messages::envelope::{EndedRoute, PostAsk, PostRoute, StandsRoute};
 use co_messages::msg::shown::Shown;
 use co_messages::queue::{Item, OpenRoute, QueueCheck};
@@ -214,8 +214,7 @@ impl StopHook {
     fn decide(&self, ctx: &Context<'_>, text: &str) -> Result<Option<String>, Allowed> {
         let input: StopInput = serde_json::from_str(text).map_err(Allowed::Garbled)?;
         if input.session_id.is_some() {
-            let records = Home::of_user().map(|home| SessionRecords(home.claude_sessions()));
-            let walked = records
+            let walked = crate::Company::user_records()
                 .ok()
                 .and_then(|records| records.conversation(&Pid::own().ancestors()));
             input.matches(walked.as_deref())?;
