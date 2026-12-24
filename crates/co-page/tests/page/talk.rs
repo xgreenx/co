@@ -4,7 +4,9 @@ use std::sync::{Arc, Mutex};
 
 use co_core::company::OWNER;
 use co_core::daemon::Serves as _;
-use co_core::{Build, Config, DecisionId, MemberName, Refusal, StaffLimits, SystemClock, TaskId, Way, WordId};
+use co_core::{
+    Build, Config, DecisionId, MemberName, Presence, Refusal, StaffLimits, StaffRow, SystemClock, TaskId, Way, WordId,
+};
 use co_fixtures::tasks::assigned;
 use co_ledger::decisions::{Draft, Spoken};
 use co_messages::awaited::Item;
@@ -18,12 +20,14 @@ use co_messages::msg::question::{Decides, Deciding, OwnersAnswer, Questioning};
 use co_messages::question::About;
 use co_messages::send::Sending;
 use co_messages::word::{Came, Company, Form, PauseNotices, Word, WordMail, Worded, Words};
-use co_page::talk::{Ask, Entry, Settled, Talk, TalkRoute, TaskTalk, What, WordReader};
+use co_page::talk::{Ask, Entry, Settled, Stands, Talk, TalkRoute, TaskTalk, What, WordReader};
 use co_page::waits::{OwnerWaits, WaitingItem};
+use co_shown::{Line, Screens as _};
 use co_store::store::{ReadStore, Store};
 
 use crate::day::{Page, at};
 use crate::decisions::cart;
+use crate::members::{Staff, row};
 use crate::waits::{details, item};
 
 const DEV: &str = "local_dev";
@@ -78,6 +82,7 @@ impl Decides for Unwritten {
 struct Said {
     page: Page,
     mail: WordMail,
+    at_work: Staff,
 }
 
 fn task(id: &str) -> TaskId {
@@ -136,7 +141,11 @@ impl Said {
             routing,
             clock: Arc::new(SystemClock),
         };
-        Said { page, mail }
+        Said {
+            page,
+            mail,
+            at_work: Staff::default(),
+        }
     }
 
     /// Writes `word` down as the word `n` from a browser of its own, without sending it.
@@ -282,6 +291,7 @@ impl Said {
             words: Arc::clone(&self.mail.words),
             room: Arc::clone(&self.mail.room),
             staff: Arc::clone(&self.page.days.staff),
+            at_work: self.at_work.clone(),
             screens: Arc::clone(&self.page.days.screens),
             build: Build::at(build),
             clock: Arc::new(SystemClock),
@@ -642,6 +652,60 @@ fn an_ask_that_was_passed_on_shows_who_holds_it_now() {
         panic!("a word in {talk:?}")
     };
     assert_eq!(readers[0], asked("rev-2"));
+}
+
+/// A word says who has it until the answer is there: the furthest of those it asks, not the manager with the copy, and at
+/// work only while the turn lasts in which the member read it. Breaks: leave out the turn's start, and a member in a later
+/// turn is still at work on it; show it once it is answered.
+#[test]
+fn a_word_says_how_far_it_is_until_it_is_answered() {
+    let mut said = Said::open();
+    said.page
+        .log("T-0001", 1, "local_manager", assigned("reviewer", "local_two", "rev-2"));
+    let id = said.write(1, "is the oven off?");
+    let stands = |said: &Said| {
+        let talk = said.general();
+        let Some(What::Word { stands, .. }) = talk.entries.last().map(|entry| entry.what.clone()) else {
+            panic!("a word in {talk:?}")
+        };
+        stands
+    };
+    let name = |name: &str| Some(name.parse::<MemberName>().expect("a name"));
+    assert!(matches!(stands(&said), Some(Stands::Sent { to: None, .. })));
+
+    said.mail.deliver().expect("it goes");
+    let sent = |member: &str| matches!(stands(&said), Some(Stands::Sent { to, .. }) if to == name(member));
+    assert!(sent("dev-1"));
+
+    let ask = said.unread()[0];
+    said.mail.room.mark_read(DEV, &[ask], at(30)).expect("a read");
+    let working = |since: u32| StaffRow {
+        session: DEV.into(),
+        state: Presence::Working,
+        since: Some(at(since)),
+        ..row("dev-1", "developer")
+    };
+    let screen = said.page.days.screens.screen().expect("a judge");
+    let (by, role) = (name("dev-1"), Line::of("developer", &screen, &[]).ok());
+    let since = at(30);
+    let taken = Stands::Taken {
+        by: by.clone(),
+        role: role.clone(),
+        since: Some(since),
+    };
+    said.at_work = Staff(vec![working(30)]);
+    assert_eq!(stands(&said), Some(Stands::Writing { by, role, since }));
+    said.at_work = Staff(vec![working(31)]);
+    assert_eq!(stands(&said), Some(taken.clone()));
+    said.at_work.0[0].state = Presence::Idle;
+    said.at_work.0[0].since = Some(at(20));
+    assert_eq!(stands(&said), Some(taken));
+
+    said.sends(said.on(ask, "local_two", "Is it?"));
+    assert!(matches!(stands(&said), Some(Stands::Sent { to, .. }) if to == name("rev-2")));
+
+    said.answer(id, ask, "It is.");
+    assert_eq!(stands(&said), None);
 }
 
 /// Break: drop an answer the page may not show, and the owner waits for one that came, or show one to a held word.

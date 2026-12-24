@@ -723,6 +723,7 @@ impl<'d> Routes<'d> {
             words: self.words.clone(),
             room: self.room.clone(),
             staff: self.staff.clone(),
+            at_work: self.daemon.standings(&self.room, StaffLimits::clone(&self.limits)),
             screens: self.screens.clone(),
             build: self.daemon.build.clone(),
             clock: self.clock.clone(),

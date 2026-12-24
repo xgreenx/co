@@ -26,6 +26,11 @@ export const talk: Talk = {
           "until": null
         }
       ],
+      "stands": {
+        "is": "sent",
+        "to": "lead-1",
+        "since": "2026-05-04T09:20:00+00:00"
+      },
       "settled": []
     },
     {
