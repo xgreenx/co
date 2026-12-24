@@ -243,6 +243,17 @@ impl Office {
     }
 }
 
+/// The member `name` is off.
+fn off(name: &str) -> Arc<StaffLimits> {
+    Arc::new(StaffLimits {
+        limits: vec![Limit {
+            member: name.parse().expect("a name"),
+            never: Never::Anything,
+            reason: "on leave".to_owned(),
+        }],
+    })
+}
+
 /// All of `task`, until it ends.
 fn whole(task: &TaskId) -> Reach {
     Reach::of(level(task, None), Ends::Task).expect("a reach")
@@ -349,6 +360,27 @@ fn the_owners_press_ends_a_question_wakes_who_needs_it_and_is_recorded_once() {
     office.mail.deliver().expect("nothing is left");
     assert_eq!(office.kept(), kept);
     assert_eq!(office.kitchen.unread(DEVELOPER).len(), before);
+}
+
+/// Break: say nothing of who needs the answer and is off.
+#[test]
+fn the_managers_read_who_needs_an_answer_and_is_off() {
+    let mut office = Office::new();
+    office.mail.questions.sending.limits = off("dry-architect");
+    let mut question = office.kitchen.question();
+    question.needs = whom(&["role:architect"]);
+    let id = office.kitchen.ask(DEVELOPER, &question).expect("a question").id;
+    office.kitchen.act(MANAGER, id, to_owner()).expect("it goes up");
+    let before = office.kitchen.unread(ARCHITECT).len();
+
+    office.answers(1, &office.items().pop().expect("an item"), "yes");
+    let line = "\nFrom co: this answer did not go to dry-architect: no message goes to a member who is off.";
+    for member in [MANAGER, LEAD] {
+        let told = office.last(member).text;
+        assert!(told.ends_with(line), "{told}");
+    }
+    assert!(!office.last(DEVELOPER).text.contains(line));
+    assert_eq!(office.kitchen.unread(ARCHITECT).len(), before);
 }
 
 /// Breaks: log the question without its item; let the manager be told of the answer without the word that it is on
@@ -988,13 +1020,7 @@ fn a_managers_item_of_an_open_task_is_a_question_unless_its_link_ends_it() {
 #[test]
 fn an_answer_to_an_item_alone_goes_to_who_waits_for_it_too() {
     let mut office = Office::new();
-    office.mail.questions.sending.limits = Arc::new(StaffLimits {
-        limits: vec![Limit {
-            member: "dry-architect".parse().expect("a name"),
-            never: Never::Anything,
-            reason: "on leave".to_owned(),
-        }],
-    });
+    office.mail.questions.sending.limits = off("dry-architect");
     let Kitchen {
         questioning,
         task,

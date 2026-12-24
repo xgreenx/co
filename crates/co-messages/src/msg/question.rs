@@ -38,6 +38,7 @@ mod owner;
 mod straight;
 
 pub(crate) use heard::Heard;
+use heard::Unheard;
 use owner::ToOwner;
 pub use owner::{Decides, Deciding, OwnersAnswer};
 use straight::Answerer;
@@ -670,7 +671,8 @@ impl Questioning {
     }
 
     /// Ends `open` with an answer: its asker and who needs it are woken with the whole text, and the task's lead, who is
-    /// told and the managers a question came to the owner by read one line at their next turn.
+    /// told and the managers a question came to the owner by read one line at their next turn, with who needs it and is
+    /// off.
     fn settle(&self, by: By<'_>, scene: &Scene, open: &Open, given: Given<'_>) -> Result<Answered, Refusal> {
         let Given {
             said,
@@ -701,9 +703,17 @@ impl Questioning {
         };
         let asker = scene.directory().heir(&question.asker).to_owned();
         let needing = needs.iter().filter(kept).flat_map(|whom| scene.members(whom));
+        let label = |member: &String| scene.directory().label(member).to_owned();
         // An answer to its own ask goes also to an asker that is off.
         let mut woken = new(vec![asker]);
-        woken.extend(self.reachable(scene, new(needing.collect())));
+        let (off, on): (Vec<String>, Vec<String>) = new(needing.collect())
+            .into_iter()
+            .partition(|member| self.sending.limits.off(&label(member)).is_some());
+        let unheard: String = off
+            .iter()
+            .map(|member| Unheard::off(label(member)).to_string())
+            .collect();
+        woken.extend(on);
         let hearing = question.told.iter().filter(kept).flat_map(|whom| scene.members(whom));
         let managers = open.item.map(|_| scene.holding(MANAGER));
         let leads = scene.holding(TEAM_LEAD).into_iter();
@@ -731,7 +741,7 @@ impl Questioning {
             Quoted(what),
             Quoted(why)
         );
-        let line = format!("{named}, is answered: {said} {listed}It asked: {what}{recorded}");
+        let line = format!("{named}, is answered: {said} {listed}It asked: {what}{recorded}{unheard}");
         let at = self.now();
         let messages = [
             Sent {

@@ -18,8 +18,7 @@ use crate::question::Whom;
 pub(crate) struct Heard {
     /// The members, each once.
     pub(crate) members: Vec<Named>,
-    /// Whom or what the item names, and why the answer did not go there.
-    missed: Vec<(String, Missed)>,
+    missed: Vec<Unheard>,
     /// The item, where it had left the list by then: nobody can tell whom it named.
     pub(crate) gone: Option<NotListed>,
 }
@@ -29,6 +28,30 @@ pub(crate) struct Named {
     /// The session.
     pub(crate) member: String,
     pub(crate) name: String,
+}
+
+/// Whom or what an item names, and why the answer did not go there.
+pub(crate) struct Unheard {
+    whom: String,
+    why: Missed,
+}
+
+impl Unheard {
+    /// The member of this name, who is off.
+    pub(crate) fn off(name: String) -> Unheard {
+        Unheard {
+            whom: name,
+            why: Missed::Off,
+        }
+    }
+}
+
+impl fmt::Display for Unheard {
+    /// The line a manager reads of it.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Unheard { whom, why } = self;
+        write!(f, "\nFrom co: this answer did not go to {}: {why}.", whom.one_line())
+    }
 }
 
 /// Why the answer reaches nobody for what an item names.
@@ -59,9 +82,7 @@ impl fmt::Display for Heard {
                 "\nFrom co: item {n} left the list before this answer went, so it went to nobody who waited for it."
             )?;
         }
-        self.missed
-            .iter()
-            .try_for_each(|(whom, why)| write!(f, "\nFrom co: this answer did not go to {}: {why}.", whom.one_line()))
+        self.missed.iter().try_for_each(|unheard| unheard.fmt(f))
     }
 }
 
@@ -100,12 +121,15 @@ impl Questioning {
                         }
                         let name = reach.directory.label(&member).to_owned();
                         match self.sending.limits.off(&name) {
-                            Some(_) => heard.missed.push((name, Missed::Off)),
+                            Some(_) => heard.missed.push(Unheard::off(name)),
                             None => heard.members.push(Named { member, name }),
                         }
                     }
                 }
-                Err(why) => heard.missed.push((hold.to_string(), why)),
+                Err(why) => heard.missed.push(Unheard {
+                    whom: hold.to_string(),
+                    why,
+                }),
             }
         }
         Ok(heard)
