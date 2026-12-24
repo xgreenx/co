@@ -16,7 +16,7 @@ use crate::text::OneLine as _;
 
 mod id;
 
-pub use id::{SlackChannel, SlackIdError, SlackPerson, SlackWorkspace};
+pub use id::{SlackChannel, SlackConversation, SlackIdError, SlackPerson, SlackTime, SlackWorkspace};
 
 /// What somebody may do, each with what stands before it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
@@ -93,7 +93,7 @@ pub struct SlackSettings {
     workspaces: BTreeSet<SlackWorkspace>,
     /// Each named person's right, their own line before their group's.
     people: BTreeMap<SlackPerson, Named>,
-    /// The most anybody may do in each channel. Without one listed, every channel counts.
+    /// The most anybody may do in each channel that has a line of its own.
     channels: BTreeMap<SlackChannel, Right>,
     /// What an answer may draw on.
     pub sources: Vec<SlackSource>,

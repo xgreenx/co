@@ -415,3 +415,14 @@ fn an_ancestor_chain_ends_below_a_parent_started_after_its_child() {
     let pids: Vec<Pid> = chain.iter().map(|proc| proc.pid).collect();
     assert_eq!(pids, [Pid(30), Pid(20)]);
 }
+
+/// Break: derive the input's debug text, and it lists the credential's bytes.
+#[test]
+fn a_command_s_debug_text_shows_nothing_of_its_input() {
+    let command = Command::new(["true".to_owned()], Duration::from_secs(1)).input("key-0");
+    let shown = format!("{command:?}");
+    assert!(shown.contains("Input(5 bytes)"), "{shown}");
+    for hidden in ["key-0", "107, 101"] {
+        assert!(!shown.contains(hidden), "{shown}");
+    }
+}
