@@ -12,6 +12,8 @@ use co_core::{IfThere as _, Sha};
 use serde::Deserialize;
 use thiserror::Error;
 
+use crate::server::OWN;
+
 /// A page's own list, at the top of its folder.
 const LIST: &str = "page.json";
 /// What the link to a program's page adds to the program's name.
@@ -22,8 +24,6 @@ const SAMPLES: &str = "answers/";
 const LARGEST: u64 = 16_000_000;
 /// The version of the list that this server reads.
 const VERSION: u32 = 1;
-/// The first parts of the addresses that the server answers itself.
-const OWN: [&str; 4] = ["answers", "door", "files", "press"];
 
 /// What a file is to the browser.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -216,7 +216,10 @@ impl WebPage {
         if list.version != VERSION {
             return Err(WebPageError::Version(list.version));
         }
-        let own = |path: &&String| OWN.contains(&path.split('/').next().unwrap_or_default());
+        let own = |path: &&String| {
+            let first = path.split('/').next();
+            OWN.iter().any(|address| first == Some(address.trim_matches('/')))
+        };
         if let Some(taken) = files.keys().find(own) {
             return Err(WebPageError::Taken(taken.clone()));
         }

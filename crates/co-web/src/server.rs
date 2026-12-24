@@ -46,6 +46,12 @@ const UPLOADS: usize = 2;
 const FILE_DEADLINE: Duration = Duration::from_secs(600);
 /// Where a browser sends a file, and below it each one by its sum.
 const FILES: &str = "/files";
+/// Where a browser sends a press.
+const PRESS: &str = "/press";
+/// Where it asks what the owner's passkey has to sign for one.
+const CHALLENGE: &str = "/press/challenge";
+/// The addresses that the server answers itself. No file of a page stands at one of them or below it.
+pub(crate) const OWN: [&str; 4] = [ANSWERS, STEPS, FILES, PRESS];
 
 /// The server of the owner's page.
 pub struct Server<D> {
@@ -295,7 +301,7 @@ impl<D: Daemon + Sync> Doorway<'_, D> {
     /// The answer to what a page of this site sends.
     fn post(&self, connection: &mut Connection<UnixStream>, mut head: RequestHead) -> Result<Answer, RequestError> {
         let length = head.length(match head.path() {
-            "/press" | "/press/challenge" => PRESS_MAX,
+            PRESS | CHALLENGE => PRESS_MAX,
             _ => BODY_MAX,
         })?;
         let mut reserved = self.bodies.reserve();
@@ -305,8 +311,8 @@ impl<D: Daemon + Sync> Doorway<'_, D> {
             return door.step(step, &body);
         }
         match head.path() {
-            "/press/challenge" => door.challenge(&body),
-            "/press" => {
+            CHALLENGE => door.challenge(&body),
+            PRESS => {
                 let answer = door.press(&body);
                 // Without an answer of the daemon too: it may have written it all the same.
                 if !matches!(
