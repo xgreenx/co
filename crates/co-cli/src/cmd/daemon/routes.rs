@@ -128,6 +128,8 @@ pub struct Followed {
     pub conflicts: Arc<ConflictNews>,
     /// What hears of a pull request with a merge line.
     pub offers: OfferNews,
+    /// The same for the lines that merge by themselves: each duty takes what it hears.
+    pub merges: OfferNews,
     /// Where members ask for Docker's machine; none where no settings describe one.
     pub docker: Option<DockerDesk>,
 }
@@ -565,6 +567,7 @@ impl<'d> Routes<'d> {
             self.followed.runs.clone(),
             self.followed.conflicts.clone(),
             Arc::new(self.followed.offers.clone()),
+            Arc::new(self.followed.merges.clone()),
         ];
         hears.extend(buttons.map(|buttons| buttons as Arc<dyn Hears>));
         let arrivals = Arrivals { route, hears, arrived };
