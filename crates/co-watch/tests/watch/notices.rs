@@ -1803,7 +1803,7 @@ fn a_pr_merged_while_no_daemon_ran_is_told_and_recorded_at_the_next_start_once()
 fn a_reopened_pr_is_recorded_open_in_its_task() {
     let github = FakeGitHub {
         settled: [(URL.to_owned(), settlement(PrState::Open))].into(),
-        ..answering_at_start(merged())
+        ..merged().answering_at_start()
     };
     let closed = |folder: &TaskFolder, task: &Task| {
         let settled = PrSettled {
@@ -3315,7 +3315,7 @@ fn a_daemon_started_after_a_waited_on_pr_merged_returns_its_ask() {
             (URL.to_owned(), settlement(PrState::Merged)),
         ]
         .into(),
-        ..answering_at_start(merged())
+        ..merged().answering_at_start()
     };
     let settles = Arc::new(RoomNotices {
         room: Arc::clone(&room),

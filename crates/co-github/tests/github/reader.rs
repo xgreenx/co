@@ -3,7 +3,7 @@
 
 use co_core::{PrState, PullRequestRef};
 use co_fixtures::github::{Answer, ScriptedGh};
-use co_github::{Gh, GitHub, GitHubError, ReadTokens};
+use co_github::{GitHub, GitHubError, ReadTokens};
 
 use crate::repo;
 

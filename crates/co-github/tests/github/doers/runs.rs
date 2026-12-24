@@ -6,7 +6,7 @@ use co_core::company::OWNER_LOGIN;
 use co_fixtures::github::{Answer, ScriptedGh};
 use co_github::{Act, Acting, Before, RunApproval, Seen};
 
-use super::{Company, HEAD, OTHER, before, commit, doer, writes};
+use super::{Company, HEAD, OTHER, before, commit, doer};
 use crate::{repo, sha};
 
 const RUN: &str = "https://github.com/acme/site/actions/runs/41";
