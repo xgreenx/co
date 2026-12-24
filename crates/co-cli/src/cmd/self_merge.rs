@@ -6,7 +6,6 @@ use std::process::ExitCode;
 use clap::Subcommand;
 use co_core::daemon::ask;
 use co_core::{PullRequestRef, Refusal};
-use co_github::Seen;
 use co_messages::messages::record::MergeLine;
 use co_messages::messages::self_merges::StartedMerge;
 use co_messages::queue::{
@@ -129,42 +128,10 @@ impl fmt::Display for Listed {
         for merges in self.0.chunk_by(|a, b| day(a) == day(b)) {
             writeln!(f, "{}", day(&merges[0]))?;
             for merge in merges {
-                merge.fmt_line(f)?;
+                writeln!(f, "- {merge}")?;
             }
         }
         Ok(())
-    }
-}
-
-/// A started merge as its line of the list.
-trait Line {
-    /// The request, its head, the commit, whose account and whose approves counted, or why it did not merge.
-    fn fmt_line(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result;
-}
-
-impl Line for StartedMerge {
-    fn fmt_line(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let StartedMerge { start, ended, commit } = self;
-        if let Some(pr) = start.pr() {
-            write!(f, "- {pr} at {}", start.act.head())?;
-        }
-        match ended.as_ref().map(|ended| &ended.seen) {
-            Some(Seen::Done { by, .. }) => {
-                f.write_str(": merged")?;
-                if let Some(commit) = commit {
-                    write!(f, " as {commit}")?;
-                }
-                if let Some(by) = by {
-                    write!(f, " by {by}")?;
-                }
-            }
-            Some(Seen::NotDone { why }) => write!(f, ": not merged: {}", why.trim_end().replace('\n', "\n  "))?,
-            Some(Seen::Unknown { why, .. }) => {
-                write!(f, ": nobody can tell: {}", why.trim_end().replace('\n', "\n  "))?
-            }
-            Some(Seen::Runs { .. }) | None => f.write_str(": started, and its end is not read yet")?,
-        }
-        writeln!(f, "; approved by {}", start.approved.join(", "))
     }
 }
 

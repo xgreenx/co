@@ -1,7 +1,9 @@
 //! The merges the daemon started by itself, as the log holds them: what each was started on, and how it ended.
 
+use std::fmt;
+
 use co_core::{PullRequestRef, Repo, Sha};
-use co_github::Act;
+use co_github::{Act, Seen};
 use serde::{Deserialize, Serialize};
 
 use crate::messages::record::{Merged, SelfMergeEnded, SelfMergeStarted};
@@ -15,6 +17,32 @@ pub struct StartedMerge {
     pub ended: Option<SelfMergeEnded>,
     /// The commit it made on its base; none until the pull request's merge at its head is logged.
     pub commit: Option<String>,
+}
+
+impl fmt::Display for StartedMerge {
+    /// The pull request, its head, how it ended, the commit it made, whose account GitHub shows and whose approves
+    /// counted.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let StartedMerge { start, ended, commit } = self;
+        if let Some(pr) = start.pr() {
+            write!(f, "{pr} at {}: ", start.act.head())?;
+        }
+        match ended.as_ref().map(|ended| &ended.seen) {
+            Some(Seen::Done { by, .. }) => {
+                f.write_str("merged")?;
+                if let Some(commit) = commit {
+                    write!(f, " as {commit}")?;
+                }
+                if let Some(by) = by {
+                    write!(f, " by {by}")?;
+                }
+            }
+            Some(Seen::NotDone { why }) => write!(f, "not merged ({})", why.trim_end())?,
+            Some(Seen::Unknown { why, .. }) => write!(f, "nobody can tell ({})", why.trim_end())?,
+            Some(Seen::Runs { .. }) | None => f.write_str("started, its end is not known yet")?,
+        }
+        write!(f, "; approved by {}", start.approved.join(", "))
+    }
 }
 
 /// Those of the whole log, in the order started.

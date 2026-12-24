@@ -683,10 +683,10 @@ fn what_somebody_has_to_clear_is_told_once_a_head() {
     assert_eq!(desk.started(), Vec::<String>::new());
 }
 
-/// Breaks: tell of what only takes time, or of a repository that merges none by itself; or judge a line without the word.
+/// Breaks: tell of what only takes time; or judge a line without the word.
 #[test]
 fn what_nobody_has_to_clear_is_told_to_nobody() {
-    for standing in [Standing::Waits, Standing::Runs, Standing::Untold, Standing::ByHand] {
+    for standing in [Standing::Waits, Standing::Runs, Standing::Untold] {
         let mut desk = Desk::open();
         desk.says(URL, Ok(standing));
         assert_eq!(desk.passes(0), Vec::<String>::new());
@@ -770,6 +770,17 @@ fn a_line_is_judged_again_when_something_moved() {
         1,
         "the settings may name it by now"
     );
+}
+
+/// Its line rang nobody. Breaks: leave it untold, or tell it at each judgement.
+#[test]
+fn a_line_whose_repository_merges_none_by_itself_is_told_once() {
+    let mut desk = Desk::open();
+    desk.says(URL, Ok(Standing::ByHand));
+    let why = "its repository is not in `[gate.merge.self]` (a manager merges it)";
+    assert_eq!(desk.passes(0), [format!("- {URL} at {HEAD}: {why}")]);
+    assert_eq!(desk.passes(360), Vec::<String>::new());
+    assert_eq!((desk.judged(), desk.started()), (2, vec![]));
 }
 
 /// Breaks: tell a read that failed at once; ask for ever; or print a credential that stands in the answer.
