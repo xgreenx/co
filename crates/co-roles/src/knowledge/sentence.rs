@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use co_core::company::OWNER;
-use co_core::{Home, IfThere as _, json_lines, pattern};
+use co_core::{IfThere as _, json_lines, pattern};
 use globset::{GlobBuilder, GlobMatcher};
 use indexmap::IndexMap;
 use regex::Regex;
@@ -16,7 +16,7 @@ use serde::Deserialize;
 use thiserror::Error;
 
 use super::KnowledgeError;
-use super::checkout::Checkout;
+use super::checkout::{Checkout, Written as _};
 use super::scope::Scope;
 use super::words::{OVERLAP_MIN_WORDS, Words};
 
@@ -225,16 +225,11 @@ impl Glob {
 
     /// `glob`, its leading `~` read as the home folder.
     fn new(glob: &str) -> Result<Glob, OutsideError> {
-        let text = match glob.strip_prefix('~') {
-            Some(rest) if rest.is_empty() || rest.starts_with('/') => {
-                let home = Home::of_env().map_err(|source| OutsideError::NoHome {
-                    glob: glob.to_owned(),
-                    source,
-                })?;
-                format!("{}{rest}", home.path().display())
-            }
-            _ => glob.to_owned(),
-        };
+        let text = glob.at_home().map_err(|source| OutsideError::NoHome {
+            glob: glob.to_owned(),
+            source,
+        })?;
+        let text = text.display().to_string();
         let matcher = GlobBuilder::new(&text)
             .literal_separator(true)
             .build()

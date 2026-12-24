@@ -30,8 +30,8 @@ use crate::cmd::msg::Desk;
 
 /// How long the ask of the daemon waits: a tool's result waits on it.
 const DEADLINE: Duration = Duration::from_secs(2);
-/// The folder in the home of one file per Claude conversation: how the daemon's message log stood at its last ask.
-const CURSORS: &str = ".cache/co/post";
+/// The folder in the home's cache of one file per Claude conversation: how the daemon's message log stood at its last ask.
+const CURSORS: &str = "co/post";
 /// What separates the parts of one hook's text.
 pub(crate) const GAP: &str = "\n\n";
 
@@ -403,7 +403,7 @@ impl PostHook {
         home: &Home,
         asked: &PostAsk,
     ) -> Result<Shown, Skipped> {
-        let saved = home.path().join(CURSORS).join(&conversation.0);
+        let saved = home.cache(CURSORS).join(&conversation.0);
         if asked.requests.is_empty()
             && asked.runs.is_empty()
             && Cursor::saved(&saved).is_some_and(|cursor| cursor.holds())

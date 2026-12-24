@@ -10,13 +10,13 @@ use std::sync::Mutex;
 #[cfg(feature = "test-helpers")]
 use std::time::Duration;
 
-use co_core::{PrState, PullRequestRef, Repo, RunRef, Sha};
+use co_core::{PrState, PullRequestRef, Repo, RunRef, Sha, UrlWord};
 use serde::Serialize;
 use serde::de::IgnoredAny;
 use tempfile::TempDir;
 
 use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, Landed, RunStand, WorkflowRun};
-use crate::github::api::{Api, quoted};
+use crate::github::api::Api;
 use crate::github::error::GitHubError;
 use crate::github::graphql::{
     ActivityRaw, BaseRaw, ChecksRaw, FILE, FileAt, HeadRaw, HistoryAt, MERGED, MergeStateRaw, MergedBelowRaw,
@@ -502,11 +502,11 @@ impl GitHub for Gh {
     fn runs(&self, repo: &Repo, workflow: &str, event: &str, branch: Option<&str>) -> Result<Vec<WorkflowRun>> {
         let mut route = format!(
             "repos/{repo}/actions/workflows/{}/runs?event={}",
-            quoted(workflow),
-            quoted(event)
+            UrlWord(workflow),
+            UrlWord(event)
         );
         if let Some(branch) = branch.filter(|b| !b.is_empty()) {
-            route.push_str(&format!("&branch={}", quoted(branch)));
+            route.push_str(&format!("&branch={}", UrlWord(branch)));
         }
         route.push_str(&format!("&per_page={RUNS}"));
         let page: Runs = self.api.of(repo).rest(&route)?;
@@ -600,8 +600,8 @@ impl GitHub for Gh {
     fn issues(&self, repo: &Repo, label: &str, creator: &str) -> Result<Vec<Issue>> {
         let route = format!(
             "repos/{repo}/issues?state=open&labels={}&creator={}&per_page={ISSUES}",
-            quoted(label),
-            quoted(creator)
+            UrlWord(label),
+            UrlWord(creator)
         );
         let mut issues: Vec<ListedIssue> = self.api.holder().rest(&route)?;
         issues.retain(|issue| !issue.is_pr());

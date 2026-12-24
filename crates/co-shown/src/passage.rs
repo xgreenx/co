@@ -3,7 +3,7 @@
 use co_core::{AsSeen, Repo};
 use serde::{Deserialize, Serialize};
 
-use crate::line::Held;
+use crate::line::{Held, Received};
 use crate::page::PageScreen;
 
 /// A text the page may show whole, its line breaks and indents kept, with no mark in it that turns or hides text.
@@ -13,14 +13,10 @@ use crate::page::PageScreen;
 #[serde(try_from = "Received", into = "String")]
 pub struct Passage(String);
 
-/// A text off the socket, which is a passage only in the shape [`Passage::of`] writes.
-#[derive(Deserialize)]
-struct Received(String);
-
 /// A text that is no passage as [`Passage::of`] writes one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("a text with a control or a mark that no reader sees")]
-struct PassageError;
+pub(crate) struct PassageError;
 
 impl Passage {
     /// `text` whole; held where the page may not show it. It is judged together with the headings it stands under,

@@ -8,6 +8,7 @@ use co_core::daemon::{Daemon, Unanswered, ask};
 use co_core::{HoldError, Own, Pid, Refusal};
 use co_messages::envelope::{Arrived, MessageId, WaitAsk, WaitRoute};
 use co_messages::queue::QueueCheck;
+use co_staff::doorbell::INBOX;
 use co_staff::wake::WAKE;
 use co_sys::Process;
 use jiff::SignedDuration;
@@ -174,11 +175,6 @@ impl Wait {
 
     /// The record of the caller's message wait, which `--stop` finds.
     fn own(mail: &Mail<'_>) -> Own {
-        Own::new(
-            mail.home
-                .path()
-                .join(".cache/co-inbox")
-                .join(format!("{}.msg-wait.json", mail.session)),
-        )
+        Own::new(mail.home.cache(INBOX).join(format!("{}.msg-wait.json", mail.session)))
     }
 }

@@ -39,8 +39,8 @@ struct Recorded {
 const ASKED: &str = "asked.note";
 /// The mark of a conversation told that the Mac runs on its battery, until it is told that power is back.
 const BATTERY: &str = "battery.told";
-/// The folder in the home where the lines added to each conversation are marked: a folder per conversation.
-const TOLD: &str = ".cache/co/lines";
+/// The folder in the home's cache where the lines added to each conversation are marked: a folder per conversation.
+const TOLD: &str = "co/lines";
 
 /// What each conversation was told: a folder per conversation, an empty file per rule.
 pub struct Lines {
@@ -82,7 +82,7 @@ impl Lines {
     /// The marks under `home`.
     pub fn of(home: &Home) -> Lines {
         Lines {
-            told: home.path().join(TOLD),
+            told: home.cache(TOLD),
             home: home.path().to_owned(),
             room: HookRoom::hook(),
         }

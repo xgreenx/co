@@ -8,7 +8,6 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use tempfile::TempDir;
 
@@ -17,6 +16,7 @@ use co_command::shim::{MOST_NESTED, NESTED, Shim, ShimError};
 use co_core::company::OWNER;
 use co_core::{Acts, ActsError, Env};
 use co_fixtures::Program;
+use co_fixtures::github::Repo as _;
 
 const URL: &str = "https://github.com/ada/company/pull/9";
 
@@ -81,8 +81,7 @@ impl GhFolder {
 
     /// Runs git in the folder.
     fn git(&self, args: &[&str]) {
-        let ran = Command::new("git").args(args).current_dir(self.dir.path()).status();
-        assert!(ran.expect("git runs").success(), "git {args:?}");
+        self.dir.path().run(args);
     }
 
     /// The environment the real gh gets for `gh args`, the member's own GH_TOKEN and GH_REPO in `given`.

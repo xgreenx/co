@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use serde::Deserialize;
 
 use crate::company::OWNER_WORD;
@@ -107,18 +107,21 @@ impl Routing {
             .map(|q| (q.key.clone(), yes.contains(&q.key)))
             .collect();
         let hit: Vec<&Question> = self.questions.iter().filter(|q| yes.contains(&q.key)).collect();
-        let mut agree: Vec<String> = Vec::new();
-        for role in hit.iter().filter_map(|q| q.agree.as_ref()).filter(|a| !a.is_empty()) {
-            if !agree.contains(role) {
-                agree.push(role.clone());
-            }
-        }
+        let agree: IndexSet<&String> = hit
+            .iter()
+            .filter_map(|q| q.agree.as_ref())
+            .filter(|a| !a.is_empty())
+            .collect();
         let name = if hit.iter().any(|q| q.discovery) {
             RouteName::Discovery
         } else {
             RouteName::Direct
         };
-        Ok(Route { name, answers, agree })
+        Ok(Route {
+            name,
+            answers,
+            agree: agree.into_iter().cloned().collect(),
+        })
     }
 
     /// Whether a review group of any PR holds `role`.
@@ -129,13 +132,8 @@ impl Routing {
 
     /// The review groups a PR of `repo` changing `files` needs.
     pub fn review_groups(&self, repo: &str, files: &[String]) -> Vec<Group> {
-        let mut groups: Vec<Group> = Vec::new();
-        for group in self.always.iter().chain(self.path_groups(repo, files)) {
-            if !groups.contains(group) {
-                groups.push(group.clone());
-            }
-        }
-        groups
+        let groups: IndexSet<&Group> = self.always.iter().chain(self.path_groups(repo, files)).collect();
+        groups.into_iter().cloned().collect()
     }
 
     /// The review groups the path rules ask of a PR of `repo` changing `files`, in the table's order.

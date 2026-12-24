@@ -67,7 +67,7 @@ impl Known {
 
     /// The cache every `co` process keeps, `<home>/.cache/co-carry`.
     pub fn home(home: &Home) -> Self {
-        Self::new(home.path().join(".cache").join("co-carry"))
+        Self::new(home.cache("co-carry"))
     }
 
     fn path(&self, repo: &Repo, sha: &Sha) -> PathBuf {

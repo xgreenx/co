@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use toml::de::Error as TomlError;
 
+use indexmap::IndexSet;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
@@ -55,9 +56,15 @@ pub use slack::{
 pub type Group = Vec<String>;
 
 /// The files a harness launcher reads, from the build folder; the watcher's own are left live.
-const LAUNCHER_FILES: [&str; 7] = ["app.toml", APPROVALS, "harness.toml", REVIEWS, ROLES, ROUTING, ORG];
-/// The role catalog: each role's prompt and settings.
-const ROLES: &str = "roles.toml";
+const LAUNCHER_FILES: [&str; 7] = [
+    "app.toml",
+    APPROVALS,
+    "harness.toml",
+    REVIEWS,
+    Build::ROLES,
+    ROUTING,
+    Build::ORG,
+];
 /// The review seats and the standing review task.
 const REVIEWS: &str = "reviews.toml";
 /// The task whose plan takes the notes a program could replace, and the tasks whose texts stay with their members.
@@ -70,8 +77,6 @@ const APPROVALS: &str = "approvals.toml";
 const ROUTING: &str = "routing.toml";
 /// The workflow runs and the main branches that are watched.
 const RUNS: &str = "runs.toml";
-/// The positions roles.toml's roles take, read with it, so the two never pair across a merge.
-const ORG: &str = "../docs/org.md";
 /// How long git has to name the main checkout.
 const GIT_DEADLINE: Duration = Duration::from_secs(60);
 
@@ -170,6 +175,11 @@ pub struct Build {
 }
 
 impl Build {
+    /// The role catalog: each role's prompt and settings.
+    pub const ROLES: &str = "roles.toml";
+    /// The positions roles.toml's roles take, read with it, so the two never pair across a merge.
+    pub const ORG: &str = "../docs/org.md";
+
     /// The build folder at `root`, read live.
     pub fn at(root: impl Into<PathBuf>) -> Build {
         Build {
@@ -217,7 +227,8 @@ impl Build {
         })
     }
 
-    fn parse<T: DeserializeOwned>(name: &str, text: &str) -> Result<T, ConfigError> {
+    /// `text`, the build file `name`, as a `T`.
+    pub fn parse<T: DeserializeOwned>(name: &str, text: &str) -> Result<T, ConfigError> {
         toml::from_str(text).map_err(|source| ConfigError::Toml {
             name: name.to_owned(),
             source: Box::new(source),
@@ -240,7 +251,7 @@ impl Build {
                 }
                 text => text?,
             };
-            if name != ORG {
+            if name != Build::ORG {
                 Build::parse::<toml::Table>(name, &text)?;
             }
             pinned.insert(path.realpath(), text);
@@ -321,14 +332,14 @@ impl Build {
 
     /// The roles a standing member can hold: every role prompt in `roles.toml` but the manager's.
     pub fn staff_roles(&self) -> Result<BTreeSet<String>, ConfigError> {
-        let mut roles: BTreeSet<String> = self.read::<Roles>(ROLES)?.role.into_keys().collect();
+        let mut roles: BTreeSet<String> = self.read::<Roles>(Build::ROLES)?.role.into_keys().collect();
         roles.remove(MANAGER);
         Ok(roles)
     }
 
     /// The roles the company has, the manager's among them; refused without it.
     pub fn roles(&self) -> Result<CompanyRoles, ConfigError> {
-        let prompts = self.read::<Roles>(ROLES)?.role;
+        let prompts = self.read::<Roles>(Build::ROLES)?.role;
         let roles = prompts.iter().map(|(role, prompt)| (role.as_str(), prompt.briefed()));
         let roles = CompanyRoles::of(roles);
         roles.has(MANAGER).then_some(roles).ok_or(ConfigError::NoManager)
@@ -336,14 +347,14 @@ impl Build {
 
     /// What the company calls its roles.
     pub fn role_names(&self) -> Result<RoleNames, ConfigError> {
-        Ok(self.read::<Roles>(ROLES)?.names)
+        Ok(self.read::<Roles>(Build::ROLES)?.names)
     }
 
     /// When each role's weekly run falls due, by role, as `roles.toml` writes it (`tuesday 06:45`, UTC); a role that
     /// names no `every` has none.
     pub fn schedules(&self) -> Result<BTreeMap<String, String>, ConfigError> {
         Ok(self
-            .read::<Roles>(ROLES)?
+            .read::<Roles>(Build::ROLES)?
             .role
             .into_iter()
             .filter_map(|(role, prompt)| prompt.every.map(|every| (role, every)))
@@ -352,7 +363,7 @@ impl Build {
 
     /// The settings of each role, the manager's too, by role.
     pub fn role_settings(&self) -> Result<BTreeMap<String, RoleSettings>, ConfigError> {
-        let roles = self.read::<Roles>(ROLES)?.role;
+        let roles = self.read::<Roles>(Build::ROLES)?.role;
         Ok(roles
             .into_iter()
             .map(|(role, prompt)| (role, prompt.settings))
@@ -362,7 +373,7 @@ impl Build {
     /// Whether the role's prompt is a company brief, not the owner's card: its member is no copy of the owner and
     /// records nothing on a PR. A role `roles.toml` lacks has none.
     pub fn briefed(&self, role: &str) -> Result<bool, ConfigError> {
-        let roles = self.read::<Roles>(ROLES)?.role;
+        let roles = self.read::<Roles>(Build::ROLES)?.role;
         Ok(roles.get(role).is_some_and(RolePrompt::briefed))
     }
 
@@ -382,12 +393,7 @@ pub trait Groups {
 
 impl Groups for [Group] {
     fn narrowest(&self) -> Vec<Group> {
-        let mut unique: Vec<&Group> = Vec::new();
-        for g in self {
-            if !unique.contains(&g) {
-                unique.push(g);
-            }
-        }
+        let unique: IndexSet<&Group> = self.iter().collect();
         let roles = |g: &&Group| -> BTreeSet<String> { g.iter().cloned().collect() };
         unique
             .iter()

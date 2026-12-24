@@ -14,12 +14,12 @@ use std::time::Duration;
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use co_core::{
-    AccountNumber, Clock, Command, CommandRunner, EachWay, Env, Lenient, ProviderId, Replace as _, RunError, Way,
+    AccountNumber, Clock, Command, CommandRunner, EachWay, Env, Lenient, ProviderId, Replace as _, RunError, UrlWord,
+    Way,
 };
 use co_shown::{Identity, Line, Provider, SiteName};
 use co_sys::OwnFolder as _;
 use jiff::Timestamp;
-use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use thiserror::Error;
@@ -46,9 +46,6 @@ const LONGEST_REASON: usize = 100;
 
 /// Who may read or write a file beside its account.
 const OTHERS: u32 = 0o077;
-
-/// What stands as it is in an address or a form.
-const FORM: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
 
 /// What the owner goes to a provider for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -322,7 +319,7 @@ impl fmt::Display for Fields<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for (n, (name, value)) in self.0.iter().enumerate() {
             let and = if n == 0 { "" } else { "&" };
-            write!(f, "{and}{name}={}", utf8_percent_encode(value, FORM))?;
+            write!(f, "{and}{name}={}", UrlWord(value))?;
         }
         Ok(())
     }
@@ -440,8 +437,8 @@ impl Providers {
     /// machine reads a program's arguments. Each text in there is of letters, digits and marks that `curl` reads as they
     /// stand.
     fn asks(&self, provider: &Provider, PageSecret(secret): &PageSecret, form: &str) -> Result<Vec<u8>, RunError> {
-        let client = utf8_percent_encode(&provider.client, FORM);
-        let login = STANDARD.encode(format!("{client}:{}", utf8_percent_encode(secret, FORM)));
+        let client = UrlWord(&provider.client);
+        let login = STANDARD.encode(format!("{client}:{}", UrlWord(secret)));
         let input = format!(
             "url = \"{}\"\nheader = \"Authorization: Basic {login}\"\ndata = \"{form}\"\n",
             &*provider.token

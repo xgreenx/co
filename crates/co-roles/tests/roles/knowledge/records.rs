@@ -3,10 +3,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::PathBuf;
 
+use co_core::Home;
 use co_fixtures::knowledge::LIB;
 use co_roles::knowledge::{
-    Check, Checkout, CheckoutError, Checkouts, Finding, KnowledgeError, Level, Outside, OutsideError, Playbooks,
+    Check, Checkout, CheckoutError, Checkouts, Finding, KnowledgeError, Level, Named, Outside, OutsideError, Playbooks,
     PrVerdicts, Quote, Scope, Sentence, State, Verdict,
 };
 
@@ -573,6 +575,26 @@ fn a_rules_glob_through_an_unlisted_folder_refuses() -> Outcome {
         matches!(&refused, Some(KnowledgeError::Outside(OutsideError::Folder { folder, .. })) if *folder == locked),
         "{refused:?}"
     );
+    Ok(())
+}
+
+/// A leading `~` is this user's home folder; another user's, and a `~` further in, are read as written. Break: join
+/// `~ada/src` to the home folder too.
+#[test]
+fn a_checkout_below_the_home_folder_is_named_with_a_tilde() -> Outcome {
+    let home = Home::of_env()?;
+    for (written, path) in [
+        ("~/src", home.path().join("src")),
+        ("~", home.path().to_owned()),
+        ("~ada/src", PathBuf::from("~ada/src")),
+        ("/srv/~/src", PathBuf::from("/srv/~/src")),
+    ] {
+        let named: Named = format!("Acme/Station={written}@main").parse()?;
+        assert_eq!(
+            (named.repo.as_str(), named.checkout),
+            ("acme/station", Checkout::at(path, "main"))
+        );
+    }
     Ok(())
 }
 
