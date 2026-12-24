@@ -22,7 +22,7 @@ pub use wait::{Timeout, Wait};
 use crate::Company;
 use clap::Subcommand;
 use co_core::daemon::{Daemon, Socket, StoreId, StoreKind};
-use co_core::{Build, CompanySession, Env, Group, Home, MergeTable, PullRequestRef, QuestionId, Refusal};
+use co_core::{Build, CompanySession, Env, Group, Home, MergeTable, PullRequestRef, QuestionId, Refusal, Sha};
 use co_github::GitHub;
 use co_messages::queue::QueueCheck;
 use co_review::company::Company as Reviews;
@@ -82,7 +82,7 @@ impl Command for MsgArgs {
                 let company = &ctx.company;
                 let github = || company.github().map(|gh| Box::new(gh) as Box<dyn GitHub>);
                 let merges = || company.config().map(|config| config.approvals.merge.clone());
-                let places = |pr: &PullRequestRef, head: &str| {
+                let places = |pr: &PullRequestRef, head: &Sha| {
                     let github = company.github()?;
                     let mut co = Reviews {
                         carry: Box::new(company.carry(&github)?),
@@ -234,7 +234,7 @@ pub type Merges<'a> = dyn Fn() -> Result<MergeTable, Refusal> + 'a;
 
 /// Reads the review groups a pull request still needs at a commit, its author's own approve left out; none while no
 /// approve counts there.
-pub type EmptyPlaces<'a> = dyn Fn(&PullRequestRef, &str) -> Result<Option<Vec<Group>>, Refusal> + 'a;
+pub type EmptyPlaces<'a> = dyn Fn(&PullRequestRef, &Sha) -> Result<Option<Vec<Group>>, Refusal> + 'a;
 
 /// What a msg command asks and where it prints.
 pub struct Mail<'a> {

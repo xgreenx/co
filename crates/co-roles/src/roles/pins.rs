@@ -36,7 +36,7 @@ static SQUASH: LazyLock<Regex> = pattern!(r"^(?P<title>.+) \(#(?P<number>[0-9]+)
 static MERGE: LazyLock<Regex> = pattern!(r"^Merge pull request #(?P<number>[0-9]+) from ");
 
 /// Whether a company commit is on origin's main, asked of GitHub's checkout only for a pin not served yet.
-pub type PinStates<'p> = &'p dyn Fn(&Path, &str) -> Result<PinState, PinStateError>;
+pub type PinStates<'p> = &'p dyn Fn(&Path, &Sha) -> Result<PinState, PinStateError>;
 
 /// Why GitHub's checkout cannot say whether a pin is on origin's main.
 #[derive(Debug, Error)]
@@ -103,32 +103,28 @@ impl Change {
 pub struct TaskPin {
     root: PathBuf,
     /// The company commit.
-    pub commit: String,
+    pub commit: Sha,
     /// `personality/<commit>.agents/`.
     pub prompts: PathBuf,
 }
 
 impl TaskPin {
     /// The pin `commit` in the checkout at `root`, unchecked: one the keep list or a test names.
-    pub fn new(root: &Path, commit: &str) -> TaskPin {
+    pub fn new(root: &Path, commit: &Sha) -> TaskPin {
         TaskPin {
             root: root.to_path_buf(),
-            commit: commit.to_owned(),
+            commit: commit.clone(),
             prompts: root.join(EXPORT).join(format!("{commit}{PROMPTS}")),
         }
     }
 
     /// The pin of a company commit on origin's main, fetched when this clone does not have it yet. Only main's
     /// commits passed review, so a branch head, even one in this clone, is refused.
-    pub fn resolve(root: &Path, commit: &str, pin_state: PinStates<'_>) -> Result<TaskPin, PersonalityError> {
-        let commit: Sha = commit.parse().map_err(|_| {
-            PersonalityError::Pin(format!("a pin is a full 40-character company commit, not {commit:?}"))
-        })?;
-        let commit = commit.as_str();
+    pub fn resolve(root: &Path, commit: &Sha, pin_state: PinStates<'_>) -> Result<TaskPin, PersonalityError> {
         match pin_state(root, commit) {
             Ok(PinState::Merged) => Ok(TaskPin::new(root, commit)),
-            Ok(PinState::Unknown) => Err(PersonalityError::NotACommit(commit.to_owned())),
-            Ok(PinState::Unmerged) => Err(PersonalityError::NotMerged(commit.to_owned())),
+            Ok(PinState::Unknown) => Err(PersonalityError::NotACommit(commit.clone())),
+            Ok(PinState::Unmerged) => Err(PersonalityError::NotMerged(commit.clone())),
             Err(e) => Err(e.into()),
         }
     }
@@ -248,7 +244,7 @@ impl TaskPin {
                 "-m",
                 "--name-only",
                 LOG,
-                &self.commit,
+                self.commit.as_str(),
                 "--",
                 AGENTS,
             ],

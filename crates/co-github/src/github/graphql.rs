@@ -362,7 +362,7 @@ struct CheckedNode {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CheckedCommit {
-    oid: String,
+    oid: Sha,
     status_check_rollup: Option<Rollup>,
 }
 
@@ -717,7 +717,7 @@ pub(crate) struct BaseRaw {
     #[serde(rename = "baseRefName")]
     branch: String,
     #[serde(rename = "baseRefOid")]
-    tip: String,
+    tip: Sha,
 }
 
 impl Fragment for BaseRaw {
@@ -804,7 +804,7 @@ impl From<BaseRaw> for Base {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct HeadRaw {
-    head_ref_oid: String,
+    head_ref_oid: Sha,
     additions: u64,
     deletions: u64,
     changed_files: u64,
@@ -944,7 +944,7 @@ pub(crate) struct SettledRaw {
     closed_at: Option<Stamp>,
     head_ref_name: Option<String>,
     is_cross_repository: bool,
-    head_ref_oid: String,
+    head_ref_oid: Sha,
     merge_commit: Option<Oid>,
 }
 
@@ -985,7 +985,7 @@ impl From<SettledRaw> for Settlement {
 /// An object's id.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Oid {
-    oid: String,
+    oid: Sha,
 }
 
 /// A GraphQL answer's data, null where gh failed whole, and why any part of it is null.

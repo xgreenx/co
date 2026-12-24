@@ -3,7 +3,7 @@
 
 use std::iter;
 
-use co_core::{Config, Decision, Group, MergeTable, PullRequestRef};
+use co_core::{Config, Decision, Group, MergeTable, PullRequestRef, Sha};
 use co_github::{CarryError, GitHub, GitHubError};
 use thiserror::Error;
 
@@ -78,7 +78,7 @@ impl<C: Carries<Error = CarryError> + ?Sized> Turns<'_, '_, C> {
     pub fn missing<G: GitHub>(
         &mut self,
         pr: &PullRequestRef,
-        sha: &str,
+        sha: &Sha,
         own: &OwnChecks<'_, G>,
     ) -> Result<Option<Vec<Group>>, MissingError> {
         let subject = pr.into();
@@ -90,7 +90,7 @@ impl<C: Carries<Error = CarryError> + ?Sized> Turns<'_, '_, C> {
             ballots.filter(|(_, verdict)| verdict.decision == Decision::Approve)
         };
         let required = iter::once(Some(sha))
-            .chain(approves().map(|(_, verdict)| verdict.sha.as_deref()))
+            .chain(approves().map(|(_, verdict)| verdict.sha.as_ref()))
             .map(|sha| task.required_at(&subject, &thread, sha))
             .find(|required| !required.is_empty());
         let Some(required) = required else { return Ok(None) };

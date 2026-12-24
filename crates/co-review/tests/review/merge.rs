@@ -12,11 +12,11 @@ use std::time::Duration;
 use co_core::company::OWNER;
 use co_core::{
     Account, Acts, AskedMethod, At, Decision, Doer, MergesWithoutOwner, PrLinked, PrState, PrTagged, PullRequestRef,
-    Verdict,
+    Sha, Verdict,
 };
 use co_fixtures::github::{ALL_METHODS, FakeGitHub, ci_at, opened};
 use co_fixtures::pr;
-use co_fixtures::tasks::{AT, HEAD, URL, pull, step, subject, verdict_of};
+use co_fixtures::tasks::{AT, HEAD, URL, commit_id, pull, step, subject, verdict_of};
 use co_github::{
     Act, ActError, Acting, Activity, AskAgain, Association, Before, Ci, GitHubReview, Head, IssueText, Login,
     MergeMethod, MergeMethods, MergeState, MergeStatus, Note, PR_FILES, ReviewDecision, ReviewState, RollupState, Seen,
@@ -229,7 +229,7 @@ fn comment(at: &str) -> Outcome<Note> {
 /// The review `id` of one of the repo's people, in `state`.
 pub(crate) fn review(id: u64, state: ReviewState) -> GitHubReview {
     GitHubReview {
-        commit: HEAD.to_owned(),
+        commit: Some(commit_id(HEAD)),
         body: String::new(),
         state,
         author: "bo".to_owned(),
@@ -332,7 +332,10 @@ fn a_pr_that_must_not_merge_is_refused_whatever_its_merger_read() -> Outcome {
     );
     for (github, says) in [
         (with(|_, merge, _| merge.state = PrState::Merged)?, "is merged"),
-        (with(|ci, _, _| ci.head = "b".repeat(40))?, "read what changed first"),
+        (
+            with(|ci, _, _| ci.head = commit_id(&"b".repeat(40)))?,
+            "read what changed first",
+        ),
         (with(|ci, _, _| ci.draft = true)?, "is a draft"),
         (
             with(|_, merge, _| merge.stacked_on = Some(stacked.clone()))?,
@@ -651,7 +654,7 @@ fn the_managers_changes_at_the_head_hold_the_merge_and_any_others_stop_it_until_
         let desk = Desk::open()?.approved(URL)?;
         let desk = if since { desk.later() } else { desk };
         let changes = Verdict {
-            sha: Some(sha.to_owned()),
+            sha: Some(commit_id(sha)),
             ..verdict_of(role, Decision::Changes)
         };
         desk.write_as(role, changes)?;
@@ -699,12 +702,12 @@ pub(crate) struct MainMerge {
 impl Carries for MainMerge {
     type Error = CarryError;
 
-    fn heads(&mut self, url: &PullRequestRef, sha: &str) -> Result<Vec<String>, CarryError> {
-        let carried = *url == pull(URL) && sha == HEAD;
-        Ok(carried.then(|| OLD.to_owned()).into_iter().collect())
+    fn heads(&mut self, url: &PullRequestRef, sha: &Sha) -> Result<Vec<Sha>, CarryError> {
+        let carried = *url == pull(URL) && sha.as_str() == HEAD;
+        Ok(carried.then(|| commit_id(OLD)).into_iter().collect())
     }
 
-    fn kept(&mut self, _url: &PullRequestRef, _sha: &str, _verdict: &Verdict) -> Result<bool, CarryError> {
+    fn kept(&mut self, _url: &PullRequestRef, _sha: &Sha, _verdict: &Verdict) -> Result<bool, CarryError> {
         Ok(false)
     }
 
@@ -780,7 +783,9 @@ fn a_place_is_empty_until_another_member_approves_there() -> Outcome {
     let desk = Desk::open()?.on_own_checks(vec![&task])?;
     let needs = ["developer", "team-lead"];
     let empty = || -> Outcome<Option<String>> {
-        let empty = desk.co("developer").empty_places(&github(), &URL.parse()?, HEAD)?;
+        let empty = desk
+            .co("developer")
+            .empty_places(&github(), &URL.parse()?, &commit_id(HEAD))?;
         Ok(empty.map(|groups| Turn::positions(&groups)))
     };
     assert_eq!(empty()?, None);
@@ -801,7 +806,7 @@ fn approves_a_merge_of_main_carries_count_with_the_checks_they_say() -> Outcome 
     let desk = Desk::open()?;
     for (key, role) in [("peer", "developer"), ("team-lead", "team-lead")] {
         let approve = Verdict {
-            sha: Some(OLD.to_owned()),
+            sha: Some(commit_id(OLD)),
             checks: vec!["on-testnet".to_owned()],
             ..approve(URL, role, &["developer", "team-lead"])
         };
@@ -966,7 +971,7 @@ fn a_routine_change_merges_in_the_owners_repo_and_an_asked_one_once_its_check_is
     let live = "live/shop.yaml";
     let said = |role: &str, decision, sha: &str, check: &str| Verdict {
         subject: subject(&url),
-        sha: Some(sha.to_owned()),
+        sha: Some(commit_id(sha)),
         checks: vec![check.to_owned()],
         ..verdict_of(role, decision)
     };
@@ -1202,7 +1207,7 @@ fn a_push_while_github_works_it_out_stops_the_merge() -> Outcome {
     let mut unsettled = Unsettled::open(3)?;
     let github = &mut unsettled.github;
     *github.ci_first.get_mut().map_err(|_| "the first checks")? = Some(github.ci.clone());
-    github.ci.get_mut(URL).ok_or("PR 9's checks")?.head = OLD.to_owned();
+    github.ci.get_mut(URL).ok_or("PR 9's checks")?.head = commit_id(OLD);
     let refusals = unsettled.refusals()?;
     let [Some(why), None] = refusals.as_slice() else {
         return Err(format!("{refusals:?}").into());
@@ -1457,7 +1462,7 @@ fn changes_recorded_while_one_merges_stop_the_next() -> Outcome {
         let mut attempts = co.merge(github.merging(), &requests, |_, _| ());
         assert!(attempts.next().ok_or("the first")?.merged.is_ok());
         let changes = Verdict {
-            sha: Some(HEAD.to_owned()),
+            sha: Some(commit_id(HEAD)),
             ..verdict_of(role, Decision::Changes)
         };
         desk.write_as(role, changes)?;
@@ -1514,7 +1519,7 @@ pub(crate) fn joining(parts: &[&str]) -> Outcome<FakeGitHub> {
     github.issue_texts.insert(URL.to_owned(), text);
     for part in parts {
         let head = Head {
-            sha: OLD.to_owned(),
+            sha: commit_id(OLD),
             additions: 1,
             deletions: 0,
             files: 1,
@@ -1567,9 +1572,9 @@ fn a_joint_request_stands_still_while_one_it_holds_is_held() -> Outcome {
     assert!(merged(&github, false)?.is_ok(), "no joint request");
 
     let repair = "c".repeat(40);
-    github.older.insert(part.to_owned(), vec![OLD.to_owned()]);
-    github.prs.get_mut(part).ok_or("the part")?.head_sha = repair.clone();
-    github.head_states.get_mut(part).ok_or("the part's head")?.sha = repair.clone();
+    github.older.insert(part.to_owned(), vec![commit_id(OLD)]);
+    github.prs.get_mut(part).ok_or("the part")?.head_sha = commit_id(&repair);
+    github.head_states.get_mut(part).ok_or("the part's head")?.sha = commit_id(&repair);
     let repo = part.parse::<PullRequestRef>()?.repo.to_string();
     github.lacks.insert((repo, repair, HEAD.to_owned()));
     assert_eq!(merged(&github, true)?, Err(why), "pushed to after it was joined");

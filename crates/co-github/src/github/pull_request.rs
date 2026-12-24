@@ -138,7 +138,7 @@ pub struct PullRequest {
     /// The PR's repo and number.
     pub reference: PullRequestRef,
     /// Its head commit.
-    pub head_sha: String,
+    pub head_sha: Sha,
     /// Its base branch.
     pub base: String,
     /// Who opened it.
@@ -152,8 +152,8 @@ pub struct PullRequest {
     pub state: PrState,
     /// Its head branch.
     pub head_branch: String,
-    /// The base branch's tip as GitHub holds it for the PR; empty where it was not read.
-    pub base_sha: String,
+    /// The base branch's tip as GitHub holds it for the PR; none where it was not read.
+    pub base_sha: Option<Sha>,
 }
 
 impl PullRequest {
@@ -323,8 +323,8 @@ pub enum PinState {
 /// One GitHub review of a PR.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitHubReview {
-    /// The commit it was given at; empty once GitHub dropped it after a force-push.
-    pub commit: String,
+    /// The commit it was given at; none once GitHub dropped it after a force-push.
+    pub commit: Option<Sha>,
     /// Its text.
     pub body: String,
     /// What it says.
@@ -487,7 +487,7 @@ pub enum Outcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ci {
     /// The head commit.
-    pub head: String,
+    pub head: Sha,
     /// Whether the PR is a draft.
     pub draft: bool,
     /// How they stand together; None when the head runs no checks.
@@ -606,7 +606,7 @@ impl Ci {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Head {
     /// The head commit.
-    pub sha: String,
+    pub sha: Sha,
     /// Lines added.
     pub additions: u64,
     /// Lines deleted.
@@ -666,7 +666,7 @@ pub struct Base {
     /// The branch.
     pub branch: String,
     /// Its tip.
-    pub tip: String,
+    pub tip: Sha,
 }
 
 /// A PR that was merged.
@@ -707,9 +707,9 @@ pub struct Settlement {
     /// Whether that branch is a fork's, not the PR's own repo's.
     pub fork: bool,
     /// Its head commit when GitHub read it: for a merged PR, the head it merged.
-    pub head: String,
+    pub head: Sha,
     /// The commit a merge made on its base; None for a PR not merged.
-    pub commit: Option<String>,
+    pub commit: Option<Sha>,
 }
 
 /// A PR's state, whether it is a draft, and its opener.

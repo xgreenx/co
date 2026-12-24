@@ -1,5 +1,6 @@
 //! The live `Gh` reads GitHub's answers whole, within its deadline, through a `gh` that prints recorded answers.
 
+use co_fixtures::tasks::commit_id;
 use std::time::{Duration, Instant};
 
 use co_core::company::OWNER_LOGIN;
@@ -31,7 +32,7 @@ fn compare_answer(files: &[(String, &str)]) -> String {
 fn open_pr(base: &str) -> PullRequest {
     let mut pr = opened(URL.parse().expect("a PR link"), HEAD);
     pr.base = base.into();
-    pr.base_sha = "b".repeat(40);
+    pr.base_sha = Some(commit_id(&"b".repeat(40)));
     pr
 }
 
@@ -244,7 +245,7 @@ mod changed_files {
         let script = ScriptedGh::new(&[Answer::ok(capped()), Answer::ok(listed(450)), Answer::ok(headed(&now))]);
         let found = script.gh().changed_files(&open_pr("main"));
         assert!(
-            matches!(&found, Err(GitHubError::Moved { head, now: moved, .. }) if head == HEAD && *moved == now),
+            matches!(&found, Err(GitHubError::Moved { head, now: moved, .. }) if head.as_str() == HEAD && *moved == commit_id(&now)),
             "{found:?}"
         );
     }
@@ -288,7 +289,7 @@ mod changed_files {
         gh.changed_files(&open_pr("main")).expect("the files");
         assert_eq!(script.calls().len(), 1);
         let mut moved = open_pr("main");
-        moved.head_sha = "e".repeat(40);
+        moved.head_sha = commit_id(&"e".repeat(40));
         gh.changed_files(&moved).expect("the files");
         assert_eq!(script.calls().len(), 2);
     }
@@ -358,8 +359,8 @@ mod times {
                 by: OWNER_LOGIN.to_owned(),
                 branch: "t1".into(),
                 fork: true,
-                head: HEAD.into(),
-                commit: Some(MERGE.into()),
+                head: commit_id(HEAD),
+                commit: Some(commit_id(MERGE)),
             })
         );
     }

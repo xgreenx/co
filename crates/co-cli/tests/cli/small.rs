@@ -14,7 +14,7 @@ use std::time::Duration;
 use co_core::company::OWNER_LOGIN;
 use co_core::{Acts, At, Build, Config, Decision, PrState, PullRequestRef, Refusal, TaskId};
 use co_fixtures::github::{ALL_METHODS, FakeGitHub, Repo as _, ci_at, opened};
-use co_fixtures::tasks::{HEAD, pull, session, subject};
+use co_fixtures::tasks::{HEAD, commit_id, pull, session, subject};
 use co_github::{Activity, AskAgain, Carry, Login, MergeMethod, MergeState, MergeStatus, RollupState};
 use co_messages::queue::HeldPr;
 use co_review::company::{Assignment, Company, CompanyError};
@@ -199,12 +199,12 @@ impl Office {
 
     /// The approve of `key` on the first request of `task_id` at its head.
     fn approve(&self, github: &FakeGitHub, key: &str, task_id: &str) -> Outcome<Result<(), CompanyError>> {
-        let live = Live::read(github, &self.config, &FIRST.parse()?, Some(HEAD));
+        let live = Live::read(github, &self.config, &FIRST.parse()?, Some(&commit_id(HEAD)));
         let judged = self.member(key).verdict(&Judgment {
             task_id,
             subject: &subject(FIRST),
             decision: Some(Decision::Approve),
-            sha: Some(HEAD),
+            sha: Some(&commit_id(HEAD)),
             checks: &[],
             note: "read",
             on_behalf: None,
@@ -325,7 +325,7 @@ fn a_copy_of_the_small_company_takes_a_request_to_its_merge() -> Outcome {
         default: Some("main".to_owned()),
         from: LinkedFrom {
             branch: Some(BRANCH.to_owned()),
-            head: Some(HEAD.to_owned()),
+            head: Some(commit_id(HEAD)),
         },
     };
     office.member("dev-1").link(task, &link)?;
@@ -334,7 +334,7 @@ fn a_copy_of_the_small_company_takes_a_request_to_its_merge() -> Outcome {
     let missing = || {
         office
             .member("manager")
-            .empty_places(&github, &FIRST.parse().expect("a link"), HEAD)
+            .empty_places(&github, &FIRST.parse().expect("a link"), &commit_id(HEAD))
     };
     assert_eq!(missing()?, Some(vec![vec!["developer".to_owned()]]));
     office.approve(&github, "rev-1", task)??;

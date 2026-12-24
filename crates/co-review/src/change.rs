@@ -7,7 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Done, Env, Refuses, RunError, System};
+use co_core::{Command, CommandRunner, Done, Env, Refuses, RunError, Sha, System};
 use co_github::{Ancestry, Fork, Holds, Merging};
 use co_store::called::called;
 use tempfile::TempDir;
@@ -90,9 +90,9 @@ pub enum SinceError {
         /// The reviewer's role.
         role: String,
         /// The head of its last typed verdict.
-        since: String,
+        since: Sha,
         /// The PR's head.
-        head: String,
+        head: Sha,
     },
     /// The PR's base does not hold the one the reviewer's last verdict was given on.
     #[error("the base of your last {} verdict is not in the PR's base {base_sha}: read the whole change", called(.role))]
@@ -100,7 +100,7 @@ pub enum SinceError {
         /// The reviewer's role.
         role: String,
         /// The PR's base tip.
-        base_sha: String,
+        base_sha: Sha,
     },
     /// A git that failed or ran past its deadline.
     #[error(transparent)]
@@ -133,13 +133,13 @@ pub struct SinceRead<'a> {
     /// The reviewer's role.
     pub role: &'a str,
     /// The head of its last typed verdict.
-    pub since: &'a str,
+    pub since: &'a Sha,
     /// The PR's head now.
-    pub head: &'a str,
+    pub head: &'a Sha,
     /// The base branch's tip, as GitHub read it with the head.
-    pub base_sha: &'a str,
+    pub base_sha: &'a Sha,
     /// The base tip the last typed verdict was given on; none where it names none.
-    pub read_on: Option<&'a str>,
+    pub read_on: Option<&'a Sha>,
 }
 
 impl SinceRead<'_> {
@@ -152,7 +152,8 @@ impl SinceRead<'_> {
                     clone.fetch(
                         [self.since, self.head, self.base_sha]
                             .into_iter()
-                            .chain(self.read_on.filter(|read_on| *read_on != self.base_sha)),
+                            .chain(self.read_on.filter(|read_on| *read_on != self.base_sha))
+                            .map(Sha::as_str),
                     ),
                 ),
             },
@@ -375,22 +376,27 @@ impl Checkout {
     /// the PR's head does not descend from the reviewer's last one.
     pub fn measure(&self, read: &SinceRead) -> Result<Measure, SinceError> {
         for commit in [read.since, read.head] {
-            self.resolve(commit).map_err(|why| read.refusal(self, why))?;
+            self.resolve(commit.as_str()).map_err(|why| read.refusal(self, why))?;
         }
-        let tip = self.resolve(read.base_sha).map_err(|why| read.refusal(self, why))?;
-        let start = self
-            .merge_base(&tip, read.head)
+        let tip = self
+            .resolve(read.base_sha.as_str())
             .map_err(|why| read.refusal(self, why))?;
-        if !self.ancestor(read.since, read.head).map_err(SinceError::Change)? {
+        let start = self
+            .merge_base(&tip, read.head.as_str())
+            .map_err(|why| read.refusal(self, why))?;
+        if !self
+            .ancestor(read.since.as_str(), read.head.as_str())
+            .map_err(SinceError::Change)?
+        {
             return Err(SinceError::Unrelated {
                 role: read.role.to_owned(),
-                since: read.since.to_owned(),
-                head: read.head.to_owned(),
+                since: read.since.clone(),
+                head: read.head.clone(),
             });
         }
         let held = match read.read_on {
             Some(read_on) => {
-                let read_on = self.resolve(read_on).map_err(|why| read.refusal(self, why))?;
+                let read_on = self.resolve(read_on.as_str()).map_err(|why| read.refusal(self, why))?;
                 self.ancestor(&read_on, &tip).map_err(SinceError::Change)?
             }
             None => false,
@@ -398,11 +404,16 @@ impl Checkout {
         if !held {
             return Err(SinceError::OtherBase {
                 role: read.role.to_owned(),
-                base_sha: read.base_sha.to_owned(),
+                base_sha: read.base_sha.clone(),
             });
         }
-        let step = self.step(read.since, &start, read.head).map_err(SinceError::Change)?;
-        let whole = self.tree_diff(&start, read.head).map_err(SinceError::Change)?.len();
+        let step = self
+            .step(read.since.as_str(), &start, read.head.as_str())
+            .map_err(SinceError::Change)?;
+        let whole = self
+            .tree_diff(&start, read.head.as_str())
+            .map_err(SinceError::Change)?
+            .len();
         Ok(Measure { step, whole })
     }
 

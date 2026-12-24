@@ -17,7 +17,7 @@ use co_core::company::OWNER;
 use co_core::daemon::ask;
 use co_core::{
     Acts, At, Body, CompanySession, Config, Decision, DecisionId, MANAGER, PullRequestRef, Refusal, Routing, Sha,
-    ShortSha as _, Subject, TEAM_LEAD, TaskId, Verdict,
+    ShortSha, Subject, TEAM_LEAD, TaskId, Verdict,
 };
 use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known};
 use co_ledger::decisions::Ledger;
@@ -518,7 +518,7 @@ pub struct VerdictArgs {
     pub decision: Option<Decision>,
     /// The judged commit, full 40 characters.
     #[arg(long)]
-    pub sha: Option<String>,
+    pub sha: Option<Sha>,
     /// Comma-separated checks that passed.
     #[arg(long, default_value = "")]
     pub checks: Keys,
@@ -605,7 +605,7 @@ impl VerdictArgs {
             task_id: self.id.as_str(),
             subject: &self.subject,
             decision: self.decision,
-            sha: self.sha.as_deref(),
+            sha: self.sha.as_ref(),
             checks: &self.checks.0,
             note: &self.note,
             on_behalf: self.on_behalf.as_deref(),
@@ -695,7 +695,7 @@ pub enum PrArgs {
         /// The checkout's commit, with --branch, as a harness member's client reads them inside its sandbox; read from
         /// the working folder otherwise.
         #[arg(long)]
-        head: Option<String>,
+        head: Option<Sha>,
         /// The checkout's branch, empty when detached; goes with --head.
         #[arg(long, requires = "head")]
         branch: Option<String>,
@@ -982,7 +982,7 @@ impl PrArgs {
                         let git = post.place.git()?;
                         LinkedFrom {
                             branch: named(git.current_branch(cwd)?),
-                            head: git.commit(cwd, "HEAD")?.map(String::from),
+                            head: git.commit(cwd, "HEAD")?,
                         }
                     }
                 };
@@ -1554,7 +1554,7 @@ impl fmt::Display for Recorded<'_> {
             write!(f, " ({})", verdict.name)?;
         }
         write!(f, " {} on {}", verdict.decision, verdict.subject)?;
-        if let Some(sha) = verdict.sha.as_deref().filter(|sha| !sha.is_empty()) {
+        if let Some(sha) = &verdict.sha {
             write!(f, " at {sha}")?;
         }
         if !verdict.checks.is_empty() {
@@ -1665,7 +1665,7 @@ impl Written<'_> {
              Findings: {}",
             task.id,
             by.join(", "),
-            sha.unwrap_or_default(),
+            sha.map_or("", Sha::as_str),
             self.thread.display()
         );
         Ok(Some((to.to_owned(), text)))
@@ -1734,8 +1734,8 @@ impl Written<'_> {
             return Ok(Vec::new());
         }
         let mut turns = task.turns(carry);
-        let sha = turns.turn(pr)?.and_then(|turn| turn.sha).unwrap_or_default();
-        let short = sha.short_sha();
+        let sha = turns.turn(pr)?.and_then(|turn| turn.sha);
+        let short = sha.as_ref().map_or("", ShortSha::short_sha);
         let writer = task.member_id(&last.event.session);
         let mut told = Vec::new();
         let leads = turns.leads(pr)?.into_iter();
@@ -1798,7 +1798,7 @@ impl Written<'_> {
         if settled {
             out.print(format_args!("{}: no one to wake\n", turn.who))?;
         }
-        let short = turn.sha.as_deref().unwrap_or_default().short_sha();
+        let short = turn.sha.as_ref().map_or("", ShortSha::short_sha);
         for member in wake.into_iter().filter(|member| !told.iter().any(|t| t == member)) {
             let label = self.label(member);
             out.print(format_args!(

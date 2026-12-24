@@ -1,6 +1,7 @@
 //! GitHub's batched and listed answers, read through a `gh` that prints recorded answers: a PR GitHub cannot resolve
 //! drops alone, a fork's branch heads no stack, and names and texts keep every character.
 
+use co_fixtures::tasks::commit_id;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::slice;
@@ -40,7 +41,7 @@ fn unresolved(stdout: String) -> Answer {
 /// An open PR of READABLE at HEAD on `main`, with the count GitHub gives.
 fn at_head(count: u64) -> PullRequest {
     let mut pr = opened(reference(READABLE), HEAD);
-    (pr.base, pr.base_sha, pr.changed_count) = ("main".into(), "b".repeat(40), count);
+    (pr.base, pr.base_sha, pr.changed_count) = ("main".into(), Some(commit_id(&"b".repeat(40))), count);
     pr
 }
 
@@ -109,7 +110,7 @@ fn a_head_names_each_user_asked_to_review_it_and_when_last() {
     let script = ScriptedGh::new(&[Answer::ok(format!(r#"{{"data": {{"p0": {{"pullRequest": {pr}}}}}}}"#))]);
     let found = script.gh().heads(&[reference(READABLE)]).expect("the heads");
     let head = Head {
-        sha: HEAD.into(),
+        sha: commit_id(HEAD),
         additions: 10,
         deletions: 2,
         files: 3,
@@ -325,7 +326,7 @@ fn a_fork_s_pr_from_a_branch_of_the_same_name_heads_no_stack() {
 #[test]
 fn a_dismissed_request_for_changes_holds_nothing() {
     let review = |state| GitHubReview {
-        commit: HEAD.into(),
+        commit: Some(commit_id(HEAD)),
         body: "Changes requested: the cap is wrong.".into(),
         state,
         author: "bo".into(),
@@ -348,7 +349,7 @@ fn a_review_keeps_a_line_break_of_unicode() {
         let script = ScriptedGh::new(&[Answer::ok(line)]);
         let reviews = script.gh().reviews(&reference(READABLE)).expect("the reviews");
         let review = GitHubReview {
-            commit: HEAD.into(),
+            commit: Some(commit_id(HEAD)),
             body: format!("a{mark}b"),
             state: ReviewState::Commented,
             author: BOT_LOGIN.to_owned(),
@@ -576,8 +577,8 @@ fn a_review_with_a_null_commit_or_author_reads_as_empty() {
     let script = ScriptedGh::new(&[Answer::ok(line)]);
     let reviews = script.gh().reviews(&reference(READABLE)).expect("the reviews");
     assert_eq!(
-        (reviews[0].commit.as_str(), reviews[0].author.as_str(), reviews[0].id),
-        ("", "", 3)
+        (&reviews[0].commit, reviews[0].author.as_str(), reviews[0].id),
+        (&None, "", 3)
     );
 }
 
@@ -810,12 +811,12 @@ fn the_bases_of_many_prs_are_one_query() {
         reference("https://github.com/acme/site/pull/1"),
         reference("https://github.com/acme/site/pull/2"),
     ];
-    let answer = r#"{"data": {"p0": {"pullRequest": {"baseRefName": "main", "baseRefOid": "c0ffee"}}, "p1": null}}"#;
+    let answer = r#"{"data": {"p0": {"pullRequest": {"baseRefName": "main", "baseRefOid": "c0ffee0000000000000000000000000000000000"}}, "p1": null}}"#;
     let script = ScriptedGh::new(&[Answer::ok(answer)]);
     let bases = script.gh().bases(&[one.clone(), gone]).expect("the bases");
     let base = Base {
         branch: "main".to_owned(),
-        tip: "c0ffee".to_owned(),
+        tip: commit_id("c0ffee"),
     };
     assert_eq!(bases, [(one, base)].into());
     assert_eq!(script.calls().len(), 1);

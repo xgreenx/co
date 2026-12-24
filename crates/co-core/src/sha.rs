@@ -37,6 +37,12 @@ impl ShortSha for str {
     }
 }
 
+impl ShortSha for Sha {
+    fn short_sha(&self) -> &str {
+        self.0.short_sha()
+    }
+}
+
 impl FromStr for Sha {
     type Err = NotASha;
 

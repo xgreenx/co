@@ -16,14 +16,13 @@ impl Approved {
     /// member hears, or its task's team lead when it left or is not `present`.
     pub(crate) fn at(index: &Index, sha: &Sha, roles: &CompanyRoles, present: &Present<'_>) -> Approved {
         let operator = roles.holder(RELEASE_OPERATOR);
-        let sha = sha.to_string();
         let mut approved = BTreeMap::new();
         for task in index.open() {
             for given in task.verdicts() {
                 let verdict = given.body;
                 if verdict.role == operator
                     && verdict.decision == Decision::Approve
-                    && verdict.sha.as_ref() == Some(&sha)
+                    && verdict.sha.as_ref() == Some(sha)
                     && let Subject::Release(release) = &verdict.subject
                     && let Some(linked) = Linked::of(task, task.member_id(given.session), present)
                 {

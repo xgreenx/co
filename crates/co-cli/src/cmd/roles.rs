@@ -217,10 +217,7 @@ struct Merged<'r, 'c> {
 }
 
 impl Merged<'_, '_> {
-    fn pin_state(&self, root: &Path, commit: &str) -> Result<PinState, PinStateError> {
-        let Ok(commit) = commit.parse::<Sha>() else {
-            return Ok(PinState::Unknown);
-        };
+    fn pin_state(&self, root: &Path, commit: &Sha) -> Result<PinState, PinStateError> {
         let git = match self.git.get() {
             Some(git) => git,
             None => {
@@ -228,7 +225,7 @@ impl Merged<'_, '_> {
                 self.git.get_or_init(|| git)
             }
         };
-        Ok(git.pin_state(root, &commit)?)
+        Ok(git.pin_state(root, commit)?)
     }
 }
 
@@ -307,7 +304,7 @@ impl Run<'_, '_> {
                 }
                 if let Some(task) = &task {
                     self.drop_stale(task, out)?;
-                    let states = |root: &Path, commit: &str| self.merged.pin_state(root, commit);
+                    let states = |root: &Path, commit: &Sha| self.merged.pin_state(root, commit);
                     self.roles(&states).serve(Pass::New).map_err(Run::refuse)?;
                 }
                 Ok(ExitCode::SUCCESS)
@@ -320,7 +317,7 @@ impl Run<'_, '_> {
                 Ok(ExitCode::SUCCESS)
             }
             CatalogAction::Check => {
-                let states = |root: &Path, commit: &str| self.merged.pin_state(root, commit);
+                let states = |root: &Path, commit: &Sha| self.merged.pin_state(root, commit);
                 let problems = self.roles(&states).check(self.catalog).map_err(Run::refuse)?;
                 if problems.is_empty() {
                     out.print(format_args!(
@@ -356,10 +353,10 @@ impl Run<'_, '_> {
                     .role(members.called.key(&role).unwrap_or(&role))
                     .map_err(Run::refuse)?;
                 let task = members.store.load(task_id.as_str()).map_err(Run::refuse)?;
-                let states = |root: &Path, commit: &str| self.merged.pin_state(root, commit);
+                let states = |root: &Path, commit: &Sha| self.merged.pin_state(root, commit);
                 let pin = self
                     .pins(&states)
-                    .of(session.pin.as_str(), Some(&task))
+                    .of(session.pin.commit(), Some(&task))
                     .map_err(Run::refuse)?;
                 pin.require(&[&role.key]).map_err(Run::refuse)?;
                 let manager = self.manager(session.manager)?;
@@ -374,7 +371,7 @@ impl Run<'_, '_> {
                     reports: &reports,
                     runs: session.runs,
                     about: about.as_deref(),
-                    pin: &pin.commit,
+                    pin: pin.commit.as_str(),
                 };
                 out.print(self.compose().brief(role, &member).map_err(Run::refuse)?)?;
                 Ok(ExitCode::SUCCESS)
@@ -393,10 +390,10 @@ impl Run<'_, '_> {
                     .reviewer(names.key(lens).unwrap_or(lens))
                     .map_err(Run::refuse)?;
                 let listing = self.company.store(self.checked)?.tasks().map_err(Run::refuse)?;
-                let states = |root: &Path, commit: &str| self.merged.pin_state(root, commit);
+                let states = |root: &Path, commit: &Sha| self.merged.pin_state(root, commit);
                 let pin = self
                     .pins(&states)
-                    .of(session.pin.as_str(), listing.task_of(&(&pr).into()))
+                    .of(session.pin.commit(), listing.task_of(&(&pr).into()))
                     .map_err(Run::refuse)?;
                 pin.require(&[&role.key, peer]).map_err(Run::refuse)?;
                 let manager = self.manager(session.manager)?;
@@ -406,7 +403,7 @@ impl Run<'_, '_> {
                     name: &name,
                     manager: &manager,
                     runs: session.runs,
-                    pin: &pin.commit,
+                    pin: pin.commit.as_str(),
                     personality: personality.as_str(),
                 };
                 out.print(self.compose().review(role, &reviewer).map_err(Run::refuse)?)?;
@@ -419,19 +416,19 @@ impl Run<'_, '_> {
     /// folder with its commit and replaces what differs. A pin the task already keeps and serves reads no store and
     /// starts no git; a new one drops the keep lines no open task or standing member names. Exits 1 on a problem.
     fn sync(&self, pin: Option<Pin>, task_id: Option<String>, out: &mut dyn Write) -> Result<ExitCode, Refusal> {
-        let states = |root: &Path, commit: &str| self.merged.pin_state(root, commit);
+        let states = |root: &Path, commit: &Sha| self.merged.pin_state(root, commit);
         let pass = match pin {
             Some(_) => Pass::New,
             None => Pass::Verify,
         };
         if let Some((pin, task_id)) = pin.zip(task_id) {
             let keeps = Checkout(self.root.clone())
-                .keeps_only(pin.as_str(), &task_id)
+                .keeps_only(pin.commit(), &task_id)
                 .map_err(Run::refuse)?;
-            if !keeps || TaskPin::new(self.root, pin.as_str()).served().is_none() {
+            if !keeps || TaskPin::new(self.root, pin.commit()).served().is_none() {
                 let task = self.members()?.task(&task_id).map_err(Run::refuse)?;
                 self.pins(&states)
-                    .keep(pin.as_str(), &task_id, task.as_ref())
+                    .keep(pin.commit(), &task_id, task.as_ref())
                     .map_err(Run::refuse)?;
                 self.drop_stale(&task_id, out)?;
             }
@@ -440,7 +437,7 @@ impl Run<'_, '_> {
         let mut lines: Vec<String> = served.changed.iter().chain(&served.problems).cloned().collect();
         let kept = Checkout(self.root.clone()).kept().map_err(Run::refuse)?;
         lines.extend(kept.keys().filter_map(|commit| {
-            let pin = TaskPin::new(self.root, commit.as_str());
+            let pin = TaskPin::new(self.root, commit);
             pin.written().then(|| {
                 format!(
                     "{EXPORT}/{commit}.agents/ holds the prompts of task pin {}",

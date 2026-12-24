@@ -327,7 +327,7 @@ impl<G: GitHub + Send + Sync + 'static, J: Judges> Duty for Offers<G, J> {
             let mut again = Some(AGAIN);
             if let Ok(heads) = &heads {
                 let head = heads.get(&pr).filter(|head| head.state == PrState::Open);
-                let head = head.and_then(|head| head.sha.parse::<Sha>().ok());
+                let head = head.map(|head| head.sha.clone());
                 again = self.look(&pr, subject.line(), head.as_ref()).unwrap_or_else(|error| {
                     tracing::warn!(%error, %pr, "co_watch::offers: whose merge it is is not known");
                     Some(AGAIN)

@@ -543,7 +543,7 @@ impl Merging {
             for pr in task.unsettled() {
                 let Ok(Some(turn)) = turns.turn(pr) else { continue };
                 if turn.who == Who::Merge
-                    && let Ok(said) = turns.said(pr, turn.sha.as_deref(), tasks)
+                    && let Ok(said) = turns.said(pr, turn.sha.as_ref(), tasks)
                 {
                     at_merge.push((pr.clone(), turn.sha, managed.then_some(said)));
                 }
@@ -587,7 +587,7 @@ impl Merging {
                 continue;
             }
             let Some(said) = said else { continue };
-            match reads.files.ruling(&judge, (&pr, head.as_deref()), &said, now) {
+            match reads.files.ruling(&judge, (&pr, head.as_ref()), &said, now) {
                 Ok(Ruling::Company) => {
                     merging.mergers.insert(pr, Merger::Manager);
                 }

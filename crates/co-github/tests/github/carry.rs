@@ -9,10 +9,10 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use co_core::{Decision, Home, Verdict};
+use co_core::{Decision, Home, Sha, Verdict};
 use co_fixtures::github::{Asked, Batch, FakeGitHub, REPO, Read, Repo, TRUNK, Together};
 use co_fixtures::pr;
-use co_fixtures::tasks::{URL, pull, subject};
+use co_fixtures::tasks::{URL, commit_id, pull, subject};
 use co_github::carry::{FRESH, KEPT_COMPARES};
 use co_github::{
     COMPARE_FILES, Carry, CarryError, Compare, FileDiff, GitHub as _, GitHubError, KeptCarry, Known, Lines, Merged,
@@ -126,7 +126,7 @@ impl Case {
     /// The PR's head is `sha`, based on trunk at `tip`.
     fn based(&mut self, sha: &str, tip: &str) {
         self.head(sha);
-        self.github.prs.get_mut(URL).expect("the PR").base_sha = tip.to_owned();
+        self.github.prs.get_mut(URL).expect("the PR").base_sha = Some(commit_id(tip));
     }
 
     fn known(&self) -> Known {
@@ -134,16 +134,17 @@ impl Case {
     }
 
     fn carried(&self, sha: &str) -> Vec<String> {
-        self.heads(sha).expect("GitHub answers")
+        let heads = self.heads(sha).expect("GitHub answers");
+        heads.into_iter().map(String::from).collect()
     }
 
-    fn heads(&self, sha: &str) -> Result<Vec<String>, CarryError> {
-        Carry::new(&self.github, self.known(), Carry::monotonic()).heads(&pull(URL), sha)
+    fn heads(&self, sha: &str) -> Result<Vec<Sha>, CarryError> {
+        Carry::new(&self.github, self.known(), Carry::monotonic()).heads(&pull(URL), &commit_id(sha))
     }
 
     fn kept(&self, sha: &str, verdict: &Verdict) -> bool {
         Carry::new(&self.github, self.known(), Carry::monotonic())
-            .kept(&pull(URL), sha, verdict)
+            .kept(&pull(URL), &commit_id(sha), verdict)
             .expect("GitHub answers")
     }
 }
@@ -151,14 +152,14 @@ impl Case {
 fn verdict(sha: &str, base_sha: Option<&str>) -> Verdict {
     Verdict {
         subject: subject(URL),
-        sha: Some(sha.to_owned()),
+        sha: Some(commit_id(sha)),
         role: "reviewer".to_owned(),
         decision: Decision::Approve,
         checks: Vec::new(),
         note: String::new(),
         required: Vec::new(),
         name: "rev-1".to_owned(),
-        base_sha: base_sha.map(str::to_owned),
+        base_sha: base_sha.map(commit_id),
         since: None,
         since_bytes: 0,
         unled: false,
@@ -439,7 +440,8 @@ mod on_base {
         let head = case.change(GATE_PY, 9, "x = 1", "the PR's line");
         case.based(&head, &tip);
         case.github.add(LATER, &head, &[GATE_PY]);
-        case.github.prs.get_mut(LATER).expect("the PR").base_sha = case.main_moves("main moved again");
+        case.github.prs.get_mut(LATER).expect("the PR").base_sha =
+            Some(commit_id(&case.main_moves("main moved again")));
         let given = verdict(&head, Some(&read_on));
         let mut carry = Carry::new(&case.github, case.known(), Carry::monotonic());
         for _ in 0..2 {
@@ -906,11 +908,11 @@ fn a_read_that_failed_is_asked_again_after_a_minute() {
     let clock = Cell::new(Duration::ZERO);
     let sha = "d".repeat(40);
     let mut carry = Carry::new(&github, Known::new(cache.path()), Box::new(|| clock.get()));
-    carry.heads(&pull(URL), &sha).expect_err("the read failed");
-    carry.heads(&pull(URL), &sha).expect_err("the read failed");
+    carry.heads(&pull(URL), &commit_id(&sha)).expect_err("the read failed");
+    carry.heads(&pull(URL), &commit_id(&sha)).expect_err("the read failed");
     assert_eq!(github.count(&Asked::Parents(sha.clone())), 1);
     clock.set(FRESH);
-    carry.heads(&pull(URL), &sha).expect_err("the read failed");
+    carry.heads(&pull(URL), &commit_id(&sha)).expect_err("the read failed");
     assert_eq!(github.count(&Asked::Parents(sha)), 2);
 }
 
@@ -924,15 +926,17 @@ fn a_held_carry_reuses_an_answer_past_a_minute() {
     let clock = Cell::new(Duration::ZERO);
     let (sha, other) = ("d".repeat(40), "e".repeat(40));
     let mut carry = Carry::new(&github, Known::new(cache.path()), Box::new(|| clock.get()));
-    carry.heads(&pull(URL), &sha).expect_err("the read failed");
+    carry.heads(&pull(URL), &commit_id(&sha)).expect_err("the read failed");
     carry.hold(true);
     clock.set(FRESH * 2);
-    carry.heads(&pull(URL), &sha).expect_err("the read failed");
-    carry.heads(&pull(URL), &other).expect_err("the read failed");
+    carry.heads(&pull(URL), &commit_id(&sha)).expect_err("the read failed");
+    carry
+        .heads(&pull(URL), &commit_id(&other))
+        .expect_err("the read failed");
     assert_eq!(github.count(&Asked::Parents(sha.clone())), 1);
     assert_eq!(github.count(&Asked::Parents(other)), 1);
     carry.hold(false);
-    carry.heads(&pull(URL), &sha).expect_err("the read failed");
+    carry.heads(&pull(URL), &commit_id(&sha)).expect_err("the read failed");
     assert_eq!(github.count(&Asked::Parents(sha)), 2);
 }
 
@@ -947,13 +951,19 @@ fn a_held_carry_reuses_the_pr_s_base_past_a_minute() {
     let given = verdict(&given, Some(&tip));
     let clock = Cell::new(Duration::ZERO);
     let mut carry = Carry::new(&github, Known::new(cache.path()), Box::new(|| clock.get()));
-    carry.kept(&pull(URL), &sha, &given).expect("GitHub answers");
+    carry
+        .kept(&pull(URL), &commit_id(&sha), &given)
+        .expect("GitHub answers");
     carry.hold(true);
     clock.set(FRESH * 2);
-    carry.kept(&pull(URL), &sha, &given).expect("GitHub answers");
+    carry
+        .kept(&pull(URL), &commit_id(&sha), &given)
+        .expect("GitHub answers");
     assert_eq!(github.pulls(), 1);
     carry.hold(false);
-    carry.kept(&pull(URL), &sha, &given).expect("GitHub answers");
+    carry
+        .kept(&pull(URL), &commit_id(&sha), &given)
+        .expect("GitHub answers");
     assert_eq!(github.pulls(), 2);
 }
 
@@ -974,12 +984,17 @@ fn the_bases_of_the_expected_prs_are_read_once_at_the_first_need() {
     known.keep_parents(&repo, &own, &[given.parse().expect("a sha")]);
     let mut carry = Carry::new(&github, known, Carry::monotonic());
     carry.expect(&[&pull(URL), &pull(&second)]);
-    assert_eq!(carry.heads(&pull(URL), &sha).expect("no merge"), Vec::<String>::new());
+    assert_eq!(
+        carry.heads(&pull(URL), &commit_id(&sha)).expect("no merge"),
+        Vec::<Sha>::new()
+    );
     assert_eq!(github.pulls(), 0, "a head that is no merge needs no base");
 
     let given = verdict(&given, Some(&tip));
     for (url, reads) in [(URL, 1), (&second, 1), (&third, 2)] {
-        carry.kept(&pull(url), &sha, &given).expect("GitHub answers");
+        carry
+            .kept(&pull(url), &commit_id(&sha), &given)
+            .expect("GitHub answers");
         assert_eq!(github.pulls(), reads, "{url}");
     }
 }
@@ -1002,7 +1017,9 @@ fn a_base_query_that_fails_or_leaves_a_pr_out_is_sent_once_a_minute() {
         for (at, queries) in [(Duration::ZERO, 1), (FRESH, 2)] {
             clock.set(at);
             let told = [URL, &second].map(|url| {
-                let error = carry.kept(&pull(url), &sha, &given).expect_err("GitHub names no base");
+                let error = carry
+                    .kept(&pull(url), &commit_id(&sha), &given)
+                    .expect_err("GitHub names no base");
                 error.source.to_string()
             });
             assert_eq!(
@@ -1023,7 +1040,7 @@ fn a_pr_with_no_base_named_is_not_read() {
     let mut carry = Carry::new(&github, Known::new(cache.path()), Carry::monotonic());
     let given = verdict(&"e".repeat(40), Some(&"f".repeat(40)));
     carry
-        .kept(&pull(URL), &"d".repeat(40), &given)
+        .kept(&pull(URL), &commit_id(&"d".repeat(40)), &given)
         .expect_err("no base is named");
 }
 
@@ -1045,7 +1062,7 @@ mod compares {
             github.add(url, &"d".repeat(40), &[GATE_PY]);
         }
         for pr in github.prs.values_mut() {
-            pr.base_sha = "f".repeat(40);
+            pr.base_sha = Some(commit_id(&"f".repeat(40)));
         }
         github
     }
@@ -1072,7 +1089,7 @@ mod compares {
         let carry = KeptCarry::new(github.clone(), Known::new(cache.path()), Carry::monotonic());
         let given = verdict(&"e".repeat(40), Some(&"a".repeat(40)));
         for look in ["first", "second"] {
-            let kept = carry.lend(|carry| carry.kept(&pull(URL), &"d".repeat(40), &given));
+            let kept = carry.lend(|carry| carry.kept(&pull(URL), &commit_id(&"d".repeat(40)), &given));
             assert!(!kept.expect("GitHub answers"), "{look}");
             assert_eq!(github.reads(), 1, "{look}");
         }
@@ -1091,7 +1108,7 @@ mod compares {
         let carry = KeptCarry::new(github.clone(), Known::new(cache.path()), Carry::monotonic());
         let look = |(url, given): (&str, &str)| {
             let given = verdict(&given.repeat(40), Some(&"a".repeat(40)));
-            carry.lend(|carry| carry.kept(&pull(url), &"d".repeat(40), &given))
+            carry.lend(|carry| carry.kept(&pull(url), &commit_id(&"d".repeat(40)), &given))
         };
         thread::scope(|scope| {
             for asked in looks.map(|one| scope.spawn(move || look(one))) {
@@ -1138,12 +1155,12 @@ mod compares {
         let cache = TempDir::new().expect("a folder");
         let mut carry = Carry::new(&github, Known::new(cache.path()), Carry::monotonic());
         let kept = KEPT_COMPARES.get();
-        let tip = format!("{:040x}", 0);
-        let heads: Vec<String> = (1..=kept + 1).map(|n| format!("{n:040x}")).collect();
-        let mut read = |head: &str| {
+        let tip = commit_id("");
+        let heads: Vec<Sha> = (1..=kept + 1).map(|n| commit_id(&format!("{n:040x}"))).collect();
+        let mut read = |head: &Sha| {
             assert!(
                 carry
-                    .same(&repo(REPO), &tip, head, &verdict(head, Some(&tip)))
+                    .same(&repo(REPO), &tip, head, &verdict(head.as_str(), Some(tip.as_str())))
                     .expect("a compare")
             );
         };
@@ -1154,24 +1171,9 @@ mod compares {
         read(&heads[kept]);
         read(&heads[0]);
         read(&heads[1]);
-        let asked = |head: &str| github.count(&Asked::Compare(REPO.into(), tip.clone(), head.into()));
+        let asked = |head: &Sha| github.count(&Asked::Compare(REPO.into(), tip.to_string(), head.to_string()));
         assert_eq!(asked(&heads[0]), 1);
         assert_eq!(asked(&heads[1]), 2);
-    }
-
-    /// Break: compares of refs that are not full commit shas cached.
-    #[test]
-    fn a_compare_naming_a_branch_is_never_cached() {
-        let github = github();
-        let cache = TempDir::new().expect("a folder");
-        let mut carry = Carry::new(&github, Known::new(cache.path()), Carry::monotonic());
-        let (head, branch) = (format!("{:040x}", 1), format!("refs/heads/{TRUNK}"));
-        assert!(
-            carry
-                .same(&repo(REPO), &branch, &head, &verdict(&head, Some(&branch)))
-                .expect("a compare")
-        );
-        assert_eq!(github.count(&Asked::Compare(REPO.into(), branch, head)), 2);
     }
 }
 
@@ -1263,9 +1265,9 @@ mod known {
         let blocked = case.cache.path().join("a file");
         fs::write(&blocked, "").expect("a file");
         let carried = Carry::new(&case.github, Known::new(&blocked), Carry::monotonic())
-            .heads(&pull(URL), &b)
+            .heads(&pull(URL), &commit_id(&b))
             .expect("GitHub answers");
-        assert_eq!(carried, vec![a]);
+        assert_eq!(carried, vec![commit_id(&a)]);
     }
 
     /// Any session can write the folder, and the merge gate reads the carry: every comparison still comes from GitHub.
@@ -1293,7 +1295,7 @@ mod known {
 }
 
 mod no_carry {
-    use co_fixtures::tasks::pull;
+    use co_fixtures::tasks::{commit_id, pull};
     use co_github::{Carries, NoCarry};
 
     use super::verdict;
@@ -1301,8 +1303,8 @@ mod no_carry {
     #[test]
     fn carries_no_head_and_keeps_no_verdict() {
         let url = "https://github.com/acme/site/pull/1";
-        let Ok(heads) = NoCarry.heads(&pull(url), "b");
-        let Ok(kept) = NoCarry.kept(&pull(url), "b", &verdict("a", Some("m")));
+        let Ok(heads) = NoCarry.heads(&pull(url), &commit_id("b"));
+        let Ok(kept) = NoCarry.kept(&pull(url), &commit_id("b"), &verdict("a", Some("c")));
         assert!(heads.is_empty() && !kept);
     }
 }

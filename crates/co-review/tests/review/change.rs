@@ -1,5 +1,6 @@
 //! The diff between two trees, and the commit reads `co pr diff` and `co verdict` make in a member's clone.
 
+use co_fixtures::tasks::commit_id;
 use std::env;
 use std::ffi::OsString;
 use std::fs;
@@ -299,10 +300,10 @@ fn a_since_read_measures_its_step_and_the_whole_patch_from_where_the_head_left_t
     let tip = path.commit("the base moves on")?;
     let read = SinceRead {
         role: "developer",
-        since: &c.head,
-        head: &later,
-        base_sha: &tip,
-        read_on: Some(&c.base),
+        since: &commit_id(&c.head),
+        head: &commit_id(&later),
+        base_sha: &commit_id(&tip),
+        read_on: Some(&commit_id(&c.base)),
     };
     let measured = c.checkout().measure(&read)?;
     assert_eq!(measured.step.diff, c.checkout().tree_diff(&c.head, &later)?);
@@ -338,10 +339,10 @@ impl Clone {
     fn step(&self, head: &str, tip: &str) -> Outcome<(Option<String>, String, String)> {
         let read = SinceRead {
             role: "developer",
-            since: &self.head,
-            head,
-            base_sha: tip,
-            read_on: Some(&self.base),
+            since: &commit_id(&self.head),
+            head: &commit_id(head),
+            base_sha: &commit_id(tip),
+            read_on: Some(&commit_id(&self.base)),
         };
         let step = self.checkout().measure(&read)?.step;
         Ok((step.merged, step.files, String::from_utf8(step.diff)?))
@@ -436,10 +437,10 @@ fn a_merge_git_cannot_make_leaves_the_step_whole() -> Outcome {
     let head = path.git(&["rev-parse", "HEAD"])?.trim().to_owned();
     let since = SinceRead {
         role: "developer",
-        since: &read,
-        head: &head,
-        base_sha: &tip,
-        read_on: Some(&c.base),
+        since: &commit_id(&read),
+        head: &commit_id(&head),
+        base_sha: &commit_id(&tip),
+        read_on: Some(&commit_id(&c.base)),
     };
     assert_eq!(c.checkout().measure(&since)?.step.merged, Some(tip.clone()));
     let blob = path.git(&["rev-parse", &format!("{fork}:e.txt")])?;
@@ -457,10 +458,10 @@ fn a_since_read_of_a_commit_the_clone_lacks_names_the_fetch() -> Outcome {
     let missing = "f".repeat(40);
     let read = SinceRead {
         role: "developer",
-        since: &missing,
-        head: &c.head,
-        base_sha: &c.base,
-        read_on: Some(&c.base),
+        since: &commit_id(&missing),
+        head: &commit_id(&c.head),
+        base_sha: &commit_id(&c.base),
+        read_on: Some(&commit_id(&c.base)),
     };
     let said = c
         .checkout()
@@ -489,10 +490,10 @@ fn a_since_read_from_a_head_the_pr_left_is_refused() -> Outcome {
     let left = path.commit("rewritten away")?;
     let read = SinceRead {
         role: "security-auditor",
-        since: &left,
-        head: &c.head,
-        base_sha: &c.base,
-        read_on: Some(&c.base),
+        since: &commit_id(&left),
+        head: &commit_id(&c.head),
+        base_sha: &commit_id(&c.base),
+        read_on: Some(&commit_id(&c.base)),
     };
     let refused = c.checkout().measure(&read);
     assert!(matches!(refused, Err(SinceError::Unrelated { .. })), "{refused:?}");
@@ -513,18 +514,19 @@ fn a_read_since_a_verdict_on_another_base_is_refused() -> Outcome {
     let c = Clone::new()?;
     let tip = c.trunk("d.txt", "on the base\n")?;
     let head = c.later()?;
+    let (base, first) = (commit_id(&c.base), commit_id(&c.head));
     let since = |read_on| {
         let read = SinceRead {
             role: "developer",
-            since: &c.head,
-            head: &head,
-            base_sha: &tip,
+            since: &first,
+            head: &commit_id(&head),
+            base_sha: &commit_id(&tip),
             read_on,
         };
         c.checkout().measure(&read)
     };
-    assert!(since(Some(&c.base)).is_ok());
-    assert!(matches!(since(Some(&c.head)), Err(SinceError::OtherBase { .. })));
+    assert!(since(Some(&base)).is_ok());
+    assert!(matches!(since(Some(&first)), Err(SinceError::OtherBase { .. })));
     assert!(matches!(since(None), Err(SinceError::OtherBase { .. })));
     Ok(())
 }

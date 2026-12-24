@@ -19,7 +19,7 @@ use co_github::{
 use tempfile::TempDir;
 
 use crate::prepared::Folder;
-use crate::tasks::BASE_TIP;
+use crate::tasks::{BASE_TIP, commit_id};
 use crate::{Prepared, Program, store, tasks};
 
 /// The repository every fake answer names.
@@ -34,24 +34,24 @@ pub const ALL_METHODS: MergeMethods = MergeMethods {
 };
 
 /// An open PR the App opened against `main`, at `head`, with nothing else read.
-pub fn opened(reference: PullRequestRef, head: impl Into<String>) -> PullRequest {
+pub fn opened(reference: PullRequestRef, head: impl AsRef<str>) -> PullRequest {
     PullRequest {
         reference,
-        head_sha: head.into(),
+        head_sha: commit_id(head.as_ref()),
         base: "main".into(),
         author: Login::app(),
         bot: true,
         changed_count: 0,
         state: PrState::Open,
         head_branch: String::new(),
-        base_sha: String::new(),
+        base_sha: None,
     }
 }
 
 /// CI on `head` of the App's PR from `branch` into `base`, with `state` and no check named.
-pub fn ci_at(head: impl Into<String>, state: Option<RollupState>, branch: &str, base: &str) -> Ci {
+pub fn ci_at(head: impl AsRef<str>, state: Option<RollupState>, branch: &str, base: &str) -> Ci {
     Ci {
-        head: head.into(),
+        head: commit_id(head.as_ref()),
         draft: false,
         state,
         failing: Vec::new(),
@@ -94,7 +94,7 @@ pub struct FakeGitHub {
     /// The merged PRs that commits of each other one belong to.
     pub landed: Vec<Merged>,
     /// Each PR's commits older than its head.
-    pub older: BTreeMap<String, Vec<String>>,
+    pub older: BTreeMap<String, Vec<Sha>>,
     /// The comments on each PR's conversation by its link, oldest first; a test adds one with [`FakeGitHub::say`].
     pub conversations: Mutex<BTreeMap<String, Vec<Note>>>,
     /// How often a conversation was read whole.
@@ -358,7 +358,7 @@ impl FakeGitHub {
         let reference: PullRequestRef = url.parse().expect("a PR link");
         let mut pr = opened(reference, head);
         pr.base = TRUNK.into();
-        pr.base_sha = BASE_TIP.into();
+        pr.base_sha = Some(commit_id(BASE_TIP));
         pr.changed_count = files.len() as u64;
         self.prs.insert(url.to_owned(), pr);
         self.files
@@ -409,6 +409,15 @@ impl FakeGitHub {
             });
         }
         Ok(self.clone.as_deref())
+    }
+
+    /// The tip of `branch` in the clone; [`BASE_TIP`] without one.
+    fn tip(&self, branch: &str) -> Sha {
+        let clone = self.clone.as_deref();
+        commit_id(&clone.map_or_else(
+            || BASE_TIP.to_owned(),
+            |repo| repo.run(&["rev-parse", &format!("refs/heads/{branch}")]),
+        ))
     }
 
     fn ancestor(repo: &Path, older: &str, newer: &str) -> bool {
@@ -634,11 +643,7 @@ impl GitHub for FakeGitHub {
         self.pull_reads.fetch_add(1, Ordering::Relaxed);
         let base = |pr: &PullRequest| Base {
             branch: pr.base.clone(),
-            tip: if pr.base_sha.is_empty() {
-                format!("refs/heads/{}", pr.base)
-            } else {
-                pr.base_sha.clone()
-            },
+            tip: pr.base_sha.clone().unwrap_or_else(|| self.tip(&pr.base)),
         };
         let bases = self.prs.iter().map(|(url, pr)| (url.clone(), base(pr))).collect();
         self.by_pr(Batch::Bases, &bases, prs)
@@ -816,7 +821,7 @@ impl GitHub for FakeGitHub {
         let head = self.prs.get(&url).ok_or_else(|| Self::none(format!("no PR {url}")))?;
         let mut commits = self.older.get(&url).cloned().unwrap_or_default();
         commits.push(head.head_sha.clone());
-        commits.iter().map(|sha| Self::sha(sha)).collect()
+        Ok(commits)
     }
 
     fn merged_below(&self, _pr: &PullRequestRef) -> Result<Vec<Merged>> {
