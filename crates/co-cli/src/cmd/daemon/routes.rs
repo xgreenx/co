@@ -206,11 +206,7 @@ impl<'d> Routes<'d> {
             words: Arc::new(words),
             room,
             staff,
-            carry: Arc::new(KeptCarry::new(
-                github.clone(),
-                Known::home(&daemon.home),
-                Carry::monotonic(),
-            )),
+            carry: Arc::new(KeptCarry::new(github.clone(), daemon.known.clone(), Carry::monotonic())),
             github,
             clock,
             hearing: Arc::new(hearing),

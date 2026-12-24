@@ -316,6 +316,8 @@ pub struct WorkerReads<G> {
     pub roles: CompanyRoles,
     /// The members' sessions: a notice goes past a member it finds none for.
     pub reach: Arc<dyn Reach>,
+    /// What is known of commits already.
+    pub known: Known,
     /// The time the links from outside a repository are told by.
     pub clock: Arc<dyn Clock + Send + Sync>,
 }
@@ -358,8 +360,7 @@ pub struct Unlinked {
 }
 
 impl Notices {
-    /// The route, with its worker started on `ports`. `home` holds the co a notice names and the parents `co`
-    /// processes keep.
+    /// The route, with its worker started on `ports`. `home` holds the co a notice names.
     pub fn start<G: GitHub + Send + Sync + 'static>(ports: GitHubPorts<G>, home: &Home) -> io::Result<Notices> {
         let GitHubPorts {
             reads,
@@ -396,7 +397,6 @@ impl Notices {
             reads,
             github,
             log: Logged::of(notices),
-            known: Known::home(home),
             co: home.co(),
             settles,
             records,
@@ -668,7 +668,6 @@ pub(crate) struct Untold;
 struct Teller<G> {
     reads: WorkerReads<G>,
     github: Arc<G>,
-    known: Known,
     co: PathBuf,
     log: Logged,
     settles: Arc<dyn Settles>,
@@ -1167,7 +1166,7 @@ impl<G: GitHub> Teller<G> {
         if reviewers.is_empty() {
             return Ok(reviewers);
         }
-        let mut carry = Carry::new(&*self.github, self.known.clone(), Carry::monotonic());
+        let mut carry = Carry::new(&*self.github, self.reads.known.clone(), Carry::monotonic());
         pushed.behind(reviewers, &mut carry).map_err(|e| {
             tracing::warn!(error = %e, "co watch.github: whose verdicts count at the new head was not read");
             Untold
@@ -1292,7 +1291,7 @@ impl<G: GitHub> Teller<G> {
 
     /// Whether the merge table makes `pr` the owner's to merge, at the head `settlement` names.
     fn owners(&self, pr: &PullRequestRef, settlement: &Settlement) -> Result<bool, Untold> {
-        let mut carry = Carry::new(&*self.github, self.known.clone(), Carry::monotonic());
+        let mut carry = Carry::new(&*self.github, self.reads.known.clone(), Carry::monotonic());
         let mut said = Said::default();
         if let Some(task) = self.linking(pr).first() {
             let asking = self.reads.staff.read(|index, _| {
