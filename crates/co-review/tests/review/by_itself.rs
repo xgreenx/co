@@ -170,6 +170,11 @@ fn each_reason_alone_keeps_a_complete_request_from_merging_by_itself() -> Outcom
             merge.status = MergeStatus::Unknown;
             Ok(())
         }),
+        ("allows no squash", |request| {
+            let merge = request.github.merge_state.get_mut(URL).ok_or("PR 9's merge state")?;
+            merge.methods.squash = false;
+            Ok(())
+        }),
         ("checks still running", |request| {
             request.github.ci.get_mut(URL).ok_or("PR 9's checks")?.state = Some(RollupState::Pending);
             Ok(())

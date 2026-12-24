@@ -58,6 +58,9 @@ pub enum Leaves {
     /// The owner merges it.
     #[error("{0}")]
     Owner(Refusal),
+    /// Its repository allows no merge of the kind it asks for.
+    #[error("{0}")]
+    Method(Refusal),
     /// The settings leave it to a person.
     #[error("{0}")]
     ByHand(ByHand),
@@ -216,6 +219,7 @@ impl Company<'_> {
         if standing.merge.status == MergeStatus::Unknown {
             leaves.push(Leaves::Unsettled);
         }
+        leaves.extend(self.method(&request, &standing.merge).err().map(Leaves::Method));
         let ci = &standing.ci;
         if ci.required.is_empty() || matches!(ci.required_checks(), RequiredChecks::Absent(_)) {
             leaves.push(Leaves::Unchecked);
