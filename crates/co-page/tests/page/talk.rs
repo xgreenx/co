@@ -22,7 +22,7 @@ use co_messages::send::Sending;
 use co_messages::word::{Came, Company, Form, PauseNotices, Word, WordMail, Worded, Words};
 use co_page::talk::{Ask, Entry, Settled, Stands, Talk, TalkRoute, TaskTalk, What, WordReader};
 use co_page::waits::{OwnerWaits, WaitingItem};
-use co_shown::{Line, Screens as _};
+use co_shown::Line;
 use co_store::store::{ReadStore, Store};
 
 use crate::day::{Page, at};
