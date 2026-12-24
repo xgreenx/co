@@ -180,7 +180,7 @@ const CHOICE = 'shape'
 /** The canvas whose 3D the browser took away. @type {HTMLCanvasElement | undefined} */
 let taken
 /** The parts of the head, which lie over the space. */
-const over = /** @type {HTMLElement[]} */ ([...(document.querySelector('header')?.children ?? [])])
+const head = /** @type {HTMLElement[]} */ ([...(document.querySelector('header')?.children ?? [])])
 /** Whether this browser draws in 3D. */
 const deep = !!document.createElement('canvas').getContext('webgl2')
 
@@ -191,7 +191,7 @@ async function choose(name) {
   shape.close()
   try {
     if (name === 'space' && !next) throw new Error('the space did not load')
-    shape = next ? next.space(byId('shape'), open, { bar: byId('rest'), over }, stand) : map(byId('shape'), open)
+    shape = next ? next.space(byId('shape'), open, { bar: byId('rest'), over: head }, stand) : map(byId('shape'), open)
   } catch {
     return flat()
   }

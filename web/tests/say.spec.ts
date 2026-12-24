@@ -39,6 +39,7 @@ test('a ready answer goes out with one click, and a typed one with one press of 
 test('two quick clicks stop all work once', async ({ company, page }) => {
   writes(company, 'Stop all work.')
   await company.open()
+  await company.unfold()
   await page.getByRole('button', { name: 'Stop all work' }).dblclick()
   await expect(dialog(page)).toContainText('Written down as W-0001.')
   expect(words(company).map(({ word }) => word)).toEqual([{ says: 'stop' }])
@@ -61,6 +62,7 @@ test('a key held down sends one word and leaves what was written in sight', asyn
 test('a click that is refused says why, and can be tried again', async ({ company, page }) => {
   company.press = () => ({ refused: 'Nothing can be written down now.' })
   await company.open()
+  await company.unfold()
   await page.getByRole('button', { name: 'Stop all work' }).click()
   await expect(dialog(page)).toContainText('Nothing can be written down now.')
   expect(words(company)).toEqual([])
@@ -74,6 +76,7 @@ test('a word without an answer goes again as the same one', async ({ company, pa
   const { press: answers } = company
   company.press = (sent) => (words(company).length === 1 ? undefined : answers(sent))
   await company.open()
+  await company.unfold()
   await page.getByRole('button', { name: 'Stop all work' }).click()
   await expect(dialog(page)).toContainText('it still counts once')
   await press(page, 'Send it again')
@@ -85,6 +88,7 @@ test('a word without an answer goes again as the same one', async ({ company, pa
 test('a refusal keeps what was typed, and shows a character that shows nothing itself', async ({ company, page }) => {
   company.press = () => ({ refused: 'That holds a credential.' })
   await company.open()
+  await company.unfold()
   await page.getByRole('button', { name: 'New task' }).click()
   await dialog(page).getByRole('textbox').fill('pay\u202ella')
   await expect(dialog(page).locator('mark')).toHaveText('U+202E')
@@ -164,6 +168,8 @@ test('the machine is made quiet where it can be, and a stop shows since when', a
   await expect(machine.getByRole('button')).toHaveText(['Build at full speed'])
   await expect(page.locator('#say')).toContainText('All work stands still since')
   const goOn = page.getByRole('button', { name: 'Let all work go on' })
+  await expect(page.locator('#more')).toHaveAccessibleName('More: all work stands still')
+  await company.unfold()
   await page.screenshot({ path: info.outputPath('stopped.png') })
   await goOn.click()
   await press(page, 'Close')
@@ -171,6 +177,7 @@ test('the machine is made quiet where it can be, and a stop shows since when', a
   company.answers['page.switches'] = { stopped: null, quiet: null }
   company.move('quiet')
   await expect(page.locator('#say')).not.toContainText('stands still')
+  await expect(page.locator('#more')).toHaveAccessibleName('More')
   await expect(goOn).toBeHidden()
   await expect(machine).toBeHidden()
 })
@@ -196,6 +203,7 @@ test('an answer carries the mark of the item as it is now, and the keyboard neve
 test('a form loads when its button is pressed, and says so when it can’t', async ({ company, page }) => {
   await company.open()
   const create = page.getByRole('button', { name: 'New task' })
+  await company.unfold()
   await create.waitFor()
   const before = company.bytes
   await create.click()
@@ -204,11 +212,14 @@ test('a form loads when its button is pressed, and says so when it can’t', asy
 
   await page.route('**/say/form.js', (route) => route.abort())
   await page.reload()
+  await company.unfold()
   await create.click()
   const again = page.getByRole('button', { name: 'The form did not load. Load the page again' })
   await expect(again).toBeFocused()
   await page.unroute('**/say/form.js')
   await again.click()
+  await expect(again).toHaveCount(0)
+  await company.unfold()
   await create.click()
   await expect(page.getByRole('dialog', { name: 'A new task' })).toBeVisible()
 })
