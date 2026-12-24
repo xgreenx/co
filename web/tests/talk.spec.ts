@@ -50,9 +50,10 @@ test('a sentence says what its reader waits for', async ({ company, page }) => {
   const [first, , second] = company.answers['page.talk']!.entries
   if (first.kind !== 'word' || second.kind !== 'word') throw new Error('two words stand there')
   Object.assign(first.readers[0], { read: true, until: 'https://github.com/acme/site/pull/12' })
+  first.stands = { is: 'taken', by: 'lead-1', role: 'team-lead', since: null }
   second.readers[0].until = '2026-05-05T10:00:00+00:00'
   const talk = await opened(company, page)
-  await expect(talk).toContainText('Read by lead-1, waits for https://github.com/acme/site/pull/12')
+  await expect(talk).toContainText('lead-1 has it, waits for https://github.com/acme/site/pull/12')
   await expect(talk).toContainText(/Read by lead-1, waits until 5 May, \d\d:00/)
 })
 
