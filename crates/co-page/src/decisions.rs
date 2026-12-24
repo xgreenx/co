@@ -110,7 +110,7 @@ impl Serves for EveryDecision {
                 .filter(|(decision, by)| !held(decision) && by.is_none_or(|by| reads(by) && !held(by)))
                 .filter_map(|(decision, by)| Some(reader.said(decision, *by, &places.of_decision(decision)?)));
             let decisions: Vec<OwnerSaid> = shown.by_ref().take(DecisionsRoute::MOST).collect();
-            let next = shown.next().or(decisions.last()).map(|last| last.id);
+            let next = decisions.last().map(|last| last.id);
             let unread = asked
                 .iter()
                 .filter(|(decision, by)| !reads(decision) || by.is_some_and(|by| !reads(by)))
