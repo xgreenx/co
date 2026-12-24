@@ -202,7 +202,7 @@ impl DecisionAdd {
         let given = self.given(daemon)?;
         self.settles.as_str().decided()?;
         let reach = self.reach.reach(self.task.as_ref())?;
-        let projects = Projects::of(&office.build)?;
+        let projects = Projects::of(office.build)?;
         office.store.write(|write| {
             office.managers("the decision ledger belongs")?;
             if let Some(reach) = &reach {

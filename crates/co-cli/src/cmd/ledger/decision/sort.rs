@@ -65,7 +65,7 @@ impl DecisionSort {
     /// then nothing is written.
     pub fn run(self, office: &Office<'_>) -> Result<String, LedgerError> {
         let sorted = self.sorted()?;
-        let projects = Projects::of(&office.build)?;
+        let projects = Projects::of(office.build)?;
         let approvals = &office.config.approvals;
         office.store.write(|write| {
             office.managers("the decision ledger belongs")?;

@@ -51,7 +51,7 @@ impl Company<'_> {
         let page = {
             let holding = ledger.holding(
                 &task,
-                &Projects::of(&self.build)?,
+                &Projects::of(self.build)?,
                 &Moment::at(&*write, day(write.now())),
             );
             if holding == Holding::default() {
@@ -72,7 +72,7 @@ impl Company<'_> {
                 "{OWNER}'s decisions are not counted here: their log does not read now.\n"
             ));
         };
-        let projects = Projects::of(&self.build)?;
+        let projects = Projects::of(self.build)?;
         let holding = ledger.holding(task, &projects, &Moment::at(self.store, day(self.store.now())));
         Ok(Wider(&holding).to_string())
     }

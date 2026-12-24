@@ -103,7 +103,7 @@ impl Repaired {
             written: call.line.to_owned(),
             ran: misread.put_right(call.line),
         };
-        let path = Repaired::log(&company.home()?);
+        let path = Repaired::log(company.home()?);
         Kept(&path)
             .append(&repaired)
             .map_err(|e| Refusal::new(format!("{}: {e}", path.display())))?;

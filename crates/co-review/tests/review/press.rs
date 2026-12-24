@@ -41,7 +41,7 @@ impl Desk {
     /// `act` as the owner reads it before a press.
     fn before(&self, github: &FakeGitHub, act: &Act) -> Outcome<Look> {
         let mut co = self.co("manager");
-        let buttons = Buttons::of(&co.build)?;
+        let buttons = Buttons::of(co.build)?;
         let look = co.before_press(github, &buttons, act)?;
         look.ok_or_else(|| "an act of no pull request".into())
     }
@@ -112,7 +112,7 @@ fn an_approve_counts_on_its_base_and_past_a_merge_of_main() -> Outcome {
         desk.write_as("team-lead", given)?;
         let mut co = desk.co("manager");
         co.carry = Box::new(MainMerge { on_base });
-        let buttons = Buttons::of(&co.build)?;
+        let buttons = Buttons::of(co.build)?;
         let look = co.before_press(&github(), &buttons, &merge(MergeMethod::Squash, false)?)?;
         let Some(Look::Ready(shown)) = look else {
             return Err(format!("{look:?}").into());
