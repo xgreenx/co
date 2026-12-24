@@ -5,14 +5,15 @@ use std::sync::Arc;
 use co_core::company::OWNER_WORD;
 use co_core::daemon::Serves as _;
 use co_core::details::Details;
-use co_core::{Blocker, Build, Clock, Config, Created, Line, Way};
+use co_core::{Blocker, Build, Clock, Config, Created, DecisionId, Line, Way};
+use co_ledger::decisions::Draft;
 use co_messages::awaited::Item;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Awaited, AwaitedEdited, AwaitedLater, Record};
 use co_messages::messages::room::Room;
 use co_messages::msg::buttons::KeptButtons;
 use co_messages::word::{Came, Form, Word, Words};
-use co_page::waits::{OnOwner, OwnerWaits, WaitingHold};
+use co_page::waits::{Ended, OnOwner, OwnerWaits, WaitingHold, WaitingItem};
 use co_store::store::Store;
 
 use jiff::Timestamp;
@@ -65,6 +66,16 @@ pub(crate) fn details(undo: &str) -> Details {
         holds: ["dev-1", "T-0001/Menu"]
             .map(|text| text.parse().expect("a hold"))
             .into(),
+    }
+}
+
+/// Item `n` of T-0001, whose first answer ends the decision `id`.
+fn ending(n: u32, id: DecisionId) -> Awaited {
+    let mut ending = details("Paint it again.");
+    ending.choices[0].replaces = Some(id);
+    Awaited {
+        details: Some(ending),
+        ..item(n, "Paint the cart blue")
     }
 }
 
@@ -208,19 +219,43 @@ fn an_item_comes_whole_with_who_asks() {
 fn an_answer_that_ends_a_decision_says_what_that_one_settled() {
     let page = Page::open();
     let red = page.says([cart()]).pop().expect("a decision");
-    let mut ending = details("Paint it again.");
-    ending.choices[0].replaces = Some(red);
-    let waits = page.waits(vec![Awaited {
-        details: Some(ending),
-        ..item(1, "Paint the cart blue")
-    }]);
+    let waits = page.waits(vec![ending(1, red)]);
     let choices = &waits.items[0].details.as_ref().expect("the details").choices;
     let ends: Vec<_> = choices.iter().map(|choice| choice.ends.as_ref()).collect();
-    let [Some(ends), None] = ends[..] else {
+    let [Some(Ended::Decision { id, settles }), None] = ends[..] else {
         panic!("the first alone ends one: {ends:?}");
     };
-    assert_eq!(ends.id, red);
-    assert_eq!(ends.settles.as_ref().map(Line::as_str), Some("The cart is red."));
+    assert_eq!((*id, settles.as_str()), (red, "The cart is red."));
+}
+
+/// Breaks: hold the item back with the decision, or say what that one settled.
+#[test]
+fn an_answer_that_ends_a_decision_the_page_may_not_show_stays_and_does_not_name_it() {
+    let page = Page::open();
+    let named = |settles: &str| Draft {
+        settles: settles.into(),
+        ..cart()
+    };
+    let secret = format!("Use npm_{}", "a1B2c3D4e5F6".repeat(3));
+    let recorded_elsewhere = Draft {
+        task: Some("T-0008".into()),
+        ..cart()
+    };
+    let held = page.says([named("The till of T-0008 is red."), named(&secret), recorded_elsewhere]);
+    let nobodys = "P-0999".parse().expect("a decision");
+    let items: Vec<Awaited> = held
+        .into_iter()
+        .chain([nobodys])
+        .zip(1..)
+        .map(|(id, n)| ending(n, id))
+        .collect();
+    let waits = page.waits(items);
+    assert_eq!(waits.hidden, 0);
+    let ends = |item: &WaitingItem| item.details.as_ref().expect("the details").choices[0].ends.clone();
+    assert_eq!(
+        waits.items.iter().map(ends).collect::<Vec<_>>(),
+        vec![Some(Ended::Earlier); 4]
+    );
 }
 
 /// Break: leave the answer out, or read it from anything else than the log.

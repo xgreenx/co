@@ -33,11 +33,14 @@ test('all that waits stands on one page, and the first is open in full', async (
 /** Break: leave out what the answer ends. */
 test('an answer that ends a decision says which', async ({ company, page }) => {
   const [asked] = company.answers['page.waits']!.items
-  asked.details!.choices[0].ends = { id: 'P-0007', settles: 'No delivery on Sundays.' }
+  const [first, second] = asked.details!.choices
+  first.ends = { decision: { id: 'P-0007', settles: 'No delivery on Sundays.' } }
+  second.ends = 'earlier'
   await company.open('/#waits')
   const open = page.locator('#waits details[open]')
   await expect(open).toContainText('This ends P-0007: No delivery on Sundays.')
-  await expect(open.getByText('This ends')).toHaveCount(1)
+  await expect(open).toContainText('This ends an earlier decision.')
+  await expect(open.getByText('This ends')).toHaveCount(2)
 })
 
 /** Break: put what is answered last. */

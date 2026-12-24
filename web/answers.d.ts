@@ -319,8 +319,8 @@ export interface Details {
   act: string[]
   /** Why it is advised. */
   because: string
-  /** `ends`: the decision the answer ends, and what it says. */
-  choices: { say: string; then: string; ends?: { id: string; settles?: string } }[]
+  /** `ends`: the decision the answer ends, and what it says; `earlier` where the page may not name it. */
+  choices: { say: string; then: string; ends?: 'earlier' | { decision: { id: string; settles: string } } }[]
   /** What it takes of the owner. */
   takes: string
   /** Until when an answer helps. */

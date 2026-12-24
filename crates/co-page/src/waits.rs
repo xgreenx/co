@@ -8,7 +8,7 @@ use co_core::company::OWNER_WORD;
 use co_core::daemon::{Route, Serves};
 use co_core::details::{Details, Hold};
 use co_core::{At, Blocker, Clock, DecisionId, Held, Line, MemberName, Refusal, Repo, Screens, TaskId};
-use co_ledger::decisions::Ledger;
+use co_ledger::decisions::{Decision, Ledger};
 use co_messages::awaited::{Item, Link};
 use co_messages::button::Mark;
 use co_messages::members::KeptStaff;
@@ -171,19 +171,24 @@ pub struct WaitingChoice {
     pub say: Line,
     /// What follows it.
     pub then: Line,
-    /// The decision it ends, as the ledger says it now.
+    /// The decision it ends.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ends: Option<Ended>,
 }
 
 /// A decision that an answer ends.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Ended {
-    /// The decision.
-    pub id: DecisionId,
-    /// What it says; none for one nobody recorded.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub settles: Option<Line>,
+#[serde(rename_all = "snake_case")]
+pub enum Ended {
+    /// One that the page may show.
+    Decision {
+        /// Its number.
+        id: DecisionId,
+        /// What it says.
+        settles: Line,
+    },
+    /// One that names what the page never shows, or that nobody recorded.
+    Earlier,
 }
 
 /// What stands still until the owner answers.
@@ -221,11 +226,11 @@ pub struct OwnerWaits {
     pub clock: Arc<dyn Clock + Send + Sync>,
 }
 
-/// What each decision that an answer ends says.
-type Settled = BTreeMap<DecisionId, String>;
+/// The decisions that an answer ends.
+type Settled = BTreeMap<DecisionId, Decision>;
 
 impl OwnerWaits {
-    /// What the decisions say that a choice of `awaited` ends.
+    /// The decisions that a choice of `awaited` ends.
     fn ended(&self, awaited: &[Marked]) -> Result<Settled, Refusal> {
         let details = awaited.iter().filter_map(|marked| marked.awaited.details.as_ref());
         let choices = details.flat_map(|details| &details.choices);
@@ -235,9 +240,7 @@ impl OwnerWaits {
             return Ok(Settled::new());
         }
         let ledger = Ledger::of(&*self.store)?;
-        Ok(ids
-            .filter_map(|id| Some((id, ledger.recorded(id)?.settles.clone())))
-            .collect())
+        Ok(ids.filter_map(|id| Some((id, ledger.recorded(id)?.clone()))).collect())
     }
 }
 
@@ -477,7 +480,24 @@ impl Reader {
         })
     }
 
-    /// `details` as the page shows them, with what the decisions `ended` say.
+    /// The `decision` that an answer to an item of `task` ends, as the page shows it. `repos` are those of `task`, so one
+    /// that another task holds is not judged by them, and stays unnamed.
+    fn ends(&self, decision: Option<&Decision>, task: Option<&TaskId>, repos: &[Repo]) -> Ended {
+        let shown = |decision: &Decision| {
+            let mut tasks = [decision.task.as_deref(), decision.source.task()].into_iter().flatten();
+            let own = tasks.all(|other| task.is_some_and(|task| task.as_str() == other));
+            if !own || self.hides(decision, decision.reach.as_ref(), repos) {
+                return None;
+            }
+            Some(Ended::Decision {
+                id: decision.id,
+                settles: self.shows(&decision.settles, repos).ok()?,
+            })
+        };
+        decision.and_then(shown).unwrap_or(Ended::Earlier)
+    }
+
+    /// `details` as the page shows them, with those of the decisions `ended` that a choice ends.
     fn details(&self, details: &Details, repos: &[Repo], ended: &Settled) -> Result<WaitingDetails, Held> {
         let line = |text: &str| self.shows(text, repos);
         let choices = details.choices.iter().map(|choice| {
@@ -486,11 +506,7 @@ impl Reader {
                 then: line(&choice.then)?,
                 ends: choice
                     .replaces
-                    .map(|id| {
-                        let settles = ended.get(&id).map(|settles| line(settles)).transpose()?;
-                        Ok(Ended { id, settles })
-                    })
-                    .transpose()?,
+                    .map(|id| self.ends(ended.get(&id), details.task.as_ref(), repos)),
             })
         });
         let holds = details.holds.iter().map(|hold| {

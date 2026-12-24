@@ -32,8 +32,9 @@ fn answer(n: u32) -> Said {
     }
 }
 
-/// Breaks: refuse an answer whose older decision was replaced meanwhile, or let it end nothing; add a decision with each call; cut the owner's words; let one of a row hold for its whole task; refuse the
-/// answer to a row that left the plan.
+/// Breaks: refuse an answer whose older decision was replaced meanwhile, or let it end nothing; add a decision with
+/// each call; cut the owner's words; let one of a row hold for its whole task; refuse the answer to a row that left the
+/// plan.
 #[test]
 fn an_answer_is_one_decision_however_often_it_is_recorded() {
     let folder = TaskFolder::open();
