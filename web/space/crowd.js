@@ -11,7 +11,7 @@ import { trails } from './trails.js'
 /** @import { PerspectiveCamera } from 'three' */
 /** @import { Act, Life, Parts } from '../answers.js' */
 /** @import { Flock, Pods } from './look.js' */
-/** @import { Spot } from './members.js' */
+/** @import { Flier, Spot } from './members.js' */
 
 /** @typedef {{ at: Spot, radius: number }} Ball */
 
@@ -43,6 +43,8 @@ export function crowd(flock, pods, spot) {
   /** The pods on their way, each round its task's planet. @type {{ task: string, since: number, seed: number }[]} */
   let flights = []
   let clock = 0
+  /** Who is in the last picture. @type {Flier[]} */
+  let shown = []
   /** @type {Parts} */
   let parts = {}
   /** @type {Life} */
@@ -63,6 +65,8 @@ export function crowd(flock, pods, spot) {
   return {
     object,
     paint: flock.paint,
+    shown: () => shown,
+    hold: all.hold,
     /** @param {Parts} now */
     update(now) {
       parts = now
@@ -95,6 +99,7 @@ export function crowd(flock, pods, spot) {
       eyes.copy(eye.position)
       const fliers = all.step(dt, still)
       const drawn = fliers.filter(({ at }) => !balls.some((ball) => hides(ball, at, eye.position)))
+      shown = drawn
       const kinds = parts.look?.creatures ?? {}
       const reaches = flock.frame(drawn.map((one) => ({ ...one, kind: kinds[one.role ?? ''] })), eye, height, seconds)
       const emblems = parts.look?.sigils ?? {}
