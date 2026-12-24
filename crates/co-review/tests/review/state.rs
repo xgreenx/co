@@ -1,12 +1,15 @@
 //! `co pr state`: the block it prints for a PR in each state, whose verdicts it names and whose notes it quotes.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use co_core::{At, Decision, PrState, Verdict};
 use co_fixtures::github::{ALL_METHODS, FakeGitHub, ci_at};
-use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, URL, commit_id, verdict_of};
-use co_github::{Activity, Ci, Login, MergeState, MergeStatus, Note, ReviewDecision, RollupState};
+use co_fixtures::{Program as _, pr};
+use co_github::{Activity, Ci, Gh, Login, MergeState, MergeStatus, Note, ReviewDecision, RollupState};
+use co_review::state::Standing;
+use tempfile::TempDir;
 
 use crate::fixture::{Desk, Outcome, Refused, Told};
 
@@ -254,5 +257,31 @@ fn a_pr_of_no_task_prints_and_one_github_lacks_is_refused() -> Outcome {
         .state(&FakeGitHub::default(), &STRAY.parse()?)
         .refused();
     assert_eq!(refusal, format!("GitHub shows no {STRAY}."));
+    Ok(())
+}
+
+/// Each of three calls ends only once the other two have begun: a pipe opens once it has a reader and a writer. Break:
+/// read one of the three after another.
+#[test]
+fn the_three_reads_of_a_pr_go_out_together() -> Outcome {
+    let dir = TempDir::new()?;
+    let gh = dir.path().join("gh");
+    gh.script(
+        r#"#!/bin/sh
+cd "$(dirname "$0")"
+mkfifo checks merge activity 2>/dev/null
+case "$*" in
+*"...Checks "*) echo here > merge; read -r _ < activity ;;
+*"...MergeState "*) read -r _ < merge; echo here > checks ;;
+*) read -r _ < checks; echo here > activity ;;
+esac
+echo '{"data": {}}'
+"#,
+    )?;
+    let read = Standing::read(&Gh::new(gh).with_deadline(Duration::from_secs(5)), &URL.parse()?);
+    assert_eq!(
+        read.err().map(|why| why.to_string()),
+        Some(format!("GitHub shows no {URL}."))
+    );
     Ok(())
 }

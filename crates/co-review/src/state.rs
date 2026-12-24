@@ -1,10 +1,11 @@
 //! `co pr state`: where a PR stands, in one short block: its state, head and base, whether it merges now and who holds
 //! it, its checks, each reviewer's last verdict with the head it judged, and what people wrote since the last push.
 
-use std::fmt;
+use std::{fmt, thread};
 
 use co_core::{
-    At, Beginning as _, Decision, Group, MANAGER, PrState, PullRequestRef, Refusal, RoleKey, Sha, ShortSha, Verdict,
+    At, Beginning as _, Decision, Group, MANAGER, PrState, PullRequestRef, Refusal, RoleKey, ScopedAnswer as _, Sha,
+    ShortSha, Verdict,
 };
 use co_github::{Activity, Ci, GitHub, MergeState, MergeStatus, Note, RequiredChecks, RollupState};
 use co_ledger::needs::Blocked;
@@ -98,15 +99,20 @@ impl Standing {
     /// The most characters of a note's first line a line quotes; its link holds the rest.
     const QUOTED: usize = 200;
 
-    /// `pr` as `github` answers it now.
-    pub fn read(github: &impl GitHub, pr: &PullRequestRef) -> Result<Standing, Refusal> {
-        let unread = || Refusal::new(format!("GitHub shows no {pr}."));
+    /// `pr` as `github` answers it now, asked for all three at once.
+    pub fn read(github: &(impl GitHub + Sync), pr: &PullRequestRef) -> Result<Standing, Refusal> {
         let asked = [pr.clone()];
+        let (ci, merge, activity) = thread::scope(|scope| {
+            let merge = scope.spawn(|| github.merge_states(&asked));
+            let activity = scope.spawn(|| github.activity(&asked));
+            (github.checks(&asked), merge.joined(), activity.joined())
+        });
+        let unread = || Refusal::new(format!("GitHub shows no {pr}."));
         Ok(Standing {
             pr: pr.clone(),
-            ci: github.checks(&asked)?.remove(pr).ok_or_else(unread)?,
-            merge: github.merge_states(&asked)?.remove(pr).ok_or_else(unread)?,
-            activity: github.activity(&asked)?.remove(pr).ok_or_else(unread)?,
+            ci: ci?.remove(pr).ok_or_else(unread)?,
+            merge: merge?.remove(pr).ok_or_else(unread)?,
+            activity: activity?.remove(pr).ok_or_else(unread)?,
         })
     }
 
@@ -230,7 +236,7 @@ impl LastVerdict {
 
 impl Company<'_> {
     /// Where `pr` stands: as `github` has it, with the verdicts of the task that links it.
-    pub fn state(&mut self, github: &impl GitHub, pr: &PullRequestRef) -> Result<State, CompanyError> {
+    pub fn state(&mut self, github: &(impl GitHub + Sync), pr: &PullRequestRef) -> Result<State, CompanyError> {
         let at = At::from(self.store.now());
         let standing = Standing::read(github, pr)?;
         Ok(State {
