@@ -152,6 +152,7 @@ fn a_linked_pr_waits_at_triage_for_the_routes_agreement_and_leaves_discovery_the
         live: None,
         typed: None,
         words: &[],
+        judged: &[],
         clone: None,
     })?;
     assert_eq!(agreed.step(), Step::Execution);

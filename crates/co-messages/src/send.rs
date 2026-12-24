@@ -16,7 +16,7 @@ use crate::answer::{Answer, Asking};
 use crate::envelope::{Kind, MergeAsk, Outgoing, Recipient, SendRoute, SentTo};
 use crate::members::{Reach, Staff};
 use crate::messages::mailroom::Mailroom;
-use crate::messages::record::{Ending, MergeLine, MessageId, Record, RunNow, Sent, Wake};
+use crate::messages::record::{Ending, MergeLine, MessageId, Record, RunNow, Sent, Wake, What};
 use crate::messages::room::Room;
 use crate::msg::wait::Hearing;
 use crate::msg::window::Window;
@@ -257,6 +257,7 @@ impl Sending {
                                 joint: merge.joint,
                                 unnamed: merge.unnamed,
                                 by_itself: merge.by_itself,
+                                what: What::said(&sent.text),
                             })
                         });
                         let records = [Record::Sent(sent.clone())].into_iter().chain(line).collect();

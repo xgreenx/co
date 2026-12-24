@@ -43,6 +43,7 @@ mod safeguards;
 mod selfmerge;
 mod state;
 mod storelink;
+mod tried;
 mod trunk;
 mod unbegun;
 mod unnamed;

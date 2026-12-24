@@ -16,8 +16,9 @@
 //! with an ask or an item still waiting on it or its task still holding it open, for what no webhook said; that read is
 //! tried again at each event until GitHub answers. Of a comment or a review from outside the repository it reads
 //! nothing: the member who linked the PR gets its link from the event alone, one in an [`HOUR`] for each PR. News a
-//! failed read or notice left untold is kept, each once, and told first at the next event the worker takes. A panic
-//! while telling drops the news it held, and the worker goes on to the next.
+//! failed read or notice left untold is kept, each once, and told first at the next event the worker takes. What it took
+//! and has not told is in a file, so the next start tells it. A panic while telling drops the news it held, and the
+//! worker goes on to the next.
 
 use crate::event::{By, GitHubEvent, GitHubRoute, OutsidePost, PrChange};
 use crate::headchecks::HeadChecks;
@@ -30,6 +31,7 @@ use crate::hook::reports::{Reports, Watch};
 use crate::hook::requests::{Requests, Reviews};
 use crate::hook::trunk::Trunk;
 use crate::prs::Hears;
+use crate::state::StateFile;
 use co_core::company::OWNER_LOGIN;
 use co_core::daemon::Serves;
 use co_core::{
@@ -48,8 +50,10 @@ use co_store::roster::Roster;
 use co_store::task::{Judge, Said, Task};
 use jiff::{SignedDuration, Timestamp};
 use lru::LruCache;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fmt;
+use std::fs;
 use std::io;
 use std::iter;
 use std::mem;
@@ -333,6 +337,8 @@ pub struct Ledgers {
     pub settles: Arc<dyn Settles>,
     /// A linked PR's merge, close or reopening, in its tasks.
     pub records: Arc<dyn TaskSettles>,
+    /// The file of the news not told yet, which the next start tells.
+    pub untold: PathBuf,
 }
 
 /// What the route's worker looks for beside the linked PRs; none in a store that is a copy.
@@ -351,16 +357,18 @@ impl Notices {
     pub fn start<G: GitHub + Send + Sync + 'static>(ports: GitHubPorts<G>, home: &Home) -> io::Result<Notices> {
         let GitHubPorts {
             reads,
-            ledgers: Ledgers {
-                notices,
-                settles,
-                records,
-            },
+            ledgers:
+                Ledgers {
+                    notices,
+                    settles,
+                    records,
+                    untold,
+                },
             unlinked,
         } = ports;
         let github = reads.checks.github();
         let heard: Arc<dyn Hears> = reads.checks.clone();
-        let waiting = Arc::new(Waiting::default());
+        let waiting = Arc::new(Waiting::of(untold));
         let queue = Arc::clone(&waiting);
         let reports = unlinked.reports.map(|reports| Watch::of(reports, Arc::clone(&github)));
         let trunk = Trunk::of(
@@ -410,6 +418,7 @@ impl Notices {
                         }
                         teller.trunk.overdue(&mut teller.log, teller.reads.clock.now());
                     });
+                    queue.told(&teller.kept);
                 }
             })?;
         Ok(Notices { waiting, checks: heard })
@@ -469,7 +478,8 @@ impl Serves for Notices {
 }
 
 /// What an event may be news of.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 enum News {
     /// The PR may have moved in any way: it merged, closed, opened again or was pushed to.
     Moved,
@@ -499,7 +509,8 @@ impl News {
 }
 
 /// What an event has the worker read again.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 enum Item {
     /// A PR, for this news of it.
     Pr(PullRequestRef, News),
@@ -534,23 +545,84 @@ impl Item {
 pub struct Full;
 
 /// The news waiting for the worker, each once, and the signal that some came.
-#[derive(Default)]
 struct Waiting {
-    news: Mutex<VecDeque<Item>>,
+    news: Mutex<Untaken>,
     came: Condvar,
 }
 
+/// The news no notice told yet, and the file that holds it over a restart.
+struct Untaken {
+    /// What the worker has not taken, oldest first.
+    waiting: VecDeque<Item>,
+    /// What the worker took and tells now.
+    taken: Option<Item>,
+    /// What the worker could not tell, oldest first.
+    kept: VecDeque<Item>,
+    /// None where it does not open: the news then lasts as long as the daemon.
+    file: Option<StateFile<Vec<Item>>>,
+}
+
+impl Untaken {
+    /// Writes down what is not told. News in a file that does not save is told all the same, unless the daemon ends.
+    fn save(&mut self) {
+        let Some(file) = &mut self.file else { return };
+        let untold: Vec<Item> = self
+            .kept
+            .iter()
+            .chain(&self.taken)
+            .chain(&self.waiting)
+            .cloned()
+            .collect();
+        if let Err(error) = file.save(&untold) {
+            tracing::warn!(%error, "co watch.github: news not told yet did not save; a restart loses it");
+        }
+    }
+}
+
 impl Waiting {
+    /// With the news the last daemon left in the file at `untold`. A file that does not read is set aside.
+    fn of(untold: PathBuf) -> Waiting {
+        let opened = StateFile::<Vec<Item>>::open(untold.clone()).or_else(|error| {
+            tracing::error!(%error, "co watch.github: the news left at the last end does not read");
+            if let Err(error) = fs::rename(&untold, untold.with_extension("unread")) {
+                tracing::error!(%error, "co watch.github: the file that does not read stands where it was");
+            }
+            StateFile::open(untold)
+        });
+        let file = opened
+            .inspect_err(|error| tracing::error!(%error, "co watch.github: no news is kept over a restart"))
+            .ok();
+        let waiting = file.iter().flat_map(StateFile::state).cloned().collect();
+        Waiting {
+            news: Mutex::new(Untaken {
+                waiting,
+                taken: None,
+                kept: VecDeque::new(),
+                file,
+            }),
+            came: Condvar::new(),
+        }
+    }
+
+    /// The worker told what it took, but for `kept`.
+    fn told(&self, kept: &VecDeque<Item>) {
+        let mut news = self.news.lock().whole();
+        news.taken = None;
+        news.kept.clone_from(kept);
+        news.save();
+    }
+
     /// Queues `news` unless it waits already.
     fn add(&self, news: Item) -> Result<(), Full> {
-        let mut waiting = self.news.lock().whole();
-        if waiting.iter().any(|held| held.same(&news)) {
+        let mut untaken = self.news.lock().whole();
+        if untaken.waiting.iter().any(|held| held.same(&news)) {
             return Ok(());
         }
-        if waiting.len() >= WAITING {
+        if untaken.waiting.len() >= WAITING {
             return Err(Full);
         }
-        waiting.push_back(news);
+        untaken.waiting.push_back(news);
+        untaken.save();
         self.came.notify_one();
         Ok(())
     }
@@ -558,21 +630,22 @@ impl Waiting {
     /// The oldest news, once some waits; none when `rests` passes first.
     fn next(&self, rests: Option<Duration>) -> Option<Item> {
         let until = rests.map(|rests| Instant::now() + rests);
-        let mut waiting = self.news.lock().whole();
+        let mut untaken = self.news.lock().whole();
         loop {
-            if let Some(news) = waiting.pop_front() {
+            if let Some(news) = untaken.waiting.pop_front() {
+                untaken.taken = Some(news.clone());
                 return Some(news);
             }
             let Some(until) = until else {
-                waiting = self.came.wait(waiting).whole();
+                untaken = self.came.wait(untaken).whole();
                 continue;
             };
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return None;
             }
-            let woken = self.came.wait_timeout(waiting, left);
-            (waiting, _) = woken.whole();
+            let woken = self.came.wait_timeout(untaken, left);
+            (untaken, _) = woken.whole();
         }
     }
 }

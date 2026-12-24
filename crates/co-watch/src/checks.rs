@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::dockerkeep::DockerHeard;
 use crate::duty::{Duty, News, RETRY, Tell};
+use crate::tried::Tried;
 
 /// The table in the build folder.
 const FILE: &str = "checks.toml";
@@ -123,6 +124,8 @@ pub struct Checks<R> {
     docker: Option<DockerHeard>,
     /// How long after the last pass the next check is due.
     next: Duration,
+    /// The checks the last pass ran.
+    tried: Vec<Tried>,
 }
 
 impl<R> Checks<R> {
@@ -136,6 +139,7 @@ impl<R> Checks<R> {
             env,
             docker: None,
             next: RETRY,
+            tried: Vec::new(),
         }
     }
 
@@ -220,6 +224,7 @@ impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
             .retain(|name, _| self.checks.iter().any(|check| check.name == *name));
         let mut tells = Vec::new();
         let mut next = Duration::MAX;
+        let mut tried = Vec::new();
         for check in &self.checks {
             let Every(every) = check.every;
             let since = told
@@ -237,7 +242,13 @@ impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
                 // The news of it brings the next pass.
                 continue;
             }
-            match self.run(check) {
+            let ran = self.run(check);
+            tried.push(Tried {
+                what: format!("the check `{}`", check.name),
+                to: check.to.clone(),
+                failed: ran.as_ref().err().map(ToString::to_string),
+            });
+            match ran {
                 Ok(text) => {
                     // What it needs went while it ran: it stays due.
                     if self.met(check) {
@@ -255,6 +266,11 @@ impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
             }
         }
         self.next = next;
+        self.tried = tried;
         Ok(tells)
+    }
+
+    fn tried(&self) -> &[Tried] {
+        &self.tried
     }
 }

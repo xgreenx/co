@@ -761,12 +761,14 @@ impl<'d> Routes<'d> {
             staff: self.staff.clone(),
             screens: self.screens.clone(),
             clock: self.clock.clone(),
+            build: self.daemon.build.clone(),
         };
         let talk = TaskTalk {
             store: Arc::clone(store.reading()),
             words: self.words.clone(),
             room: self.room.clone(),
             staff: self.staff.clone(),
+            at_work: self.daemon.standings(&self.room, StaffLimits::clone(&self.limits)),
             screens: self.screens.clone(),
             build: self.daemon.build.clone(),
             clock: self.clock.clone(),

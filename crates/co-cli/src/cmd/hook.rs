@@ -6,7 +6,7 @@
 //! `hook write` puts a Bash line right that zsh would misread, and refuses a write into Claude Code's own memory
 //! folders. `hook triggers` prints where the plain trigger
 //! rules of `build/triggers.toml` fire in a conversation's transcript. `hook settings` prints the settings that call
-//! them.
+//! them, and `hook clones` git's settings for the clones of the repositories strangers read.
 
 pub mod call;
 pub mod closed;
@@ -40,7 +40,7 @@ use thiserror::Error;
 use crate::cmd::hook::failed::FailedHook;
 use crate::cmd::hook::lines::Lines;
 use crate::cmd::hook::post::{Conversation, GAP, PostHook};
-use crate::cmd::hook::settings::SettingsHook;
+use crate::cmd::hook::settings::{ClonesHook, SettingsHook};
 use crate::cmd::hook::triggers::{Table, TriggersHook};
 use crate::cmd::hook::write::WriteHook;
 use crate::cmd::msg::Desk;
@@ -86,6 +86,9 @@ pub enum Hook {
     /// Prints what `.claude/settings.json` holds so that Claude Code calls co: each hook, and git's settings as
     /// variables.
     Settings(SettingsHook),
+    /// Prints git's settings for a clone of each repository strangers read, `build/git-hooks/public.config`: its commits'
+    /// address and its hooks, from `build/git-hooks/program/config`.
+    Clones(ClonesHook),
 }
 
 impl Command for HookArgs {
@@ -101,6 +104,7 @@ impl Command for HookArgs {
             HookArgs::Hook(Hook::Write(write)) => write.run(ctx),
             HookArgs::Hook(Hook::Triggers(triggers)) => triggers.run(ctx),
             HookArgs::Hook(Hook::Settings(settings)) => settings.run(ctx),
+            HookArgs::Hook(Hook::Clones(clones)) => clones.run(ctx),
         }
     }
 }

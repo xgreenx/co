@@ -30,6 +30,15 @@ export function form(send) {
   dialog.setAttribute('aria-labelledby', 'say-title')
   dialog.addEventListener('close', () => dialog.replaceChildren())
   document.body.append(dialog)
+  const sight = window.visualViewport
+  // In Safari a phone's keyboard covers the window's end and changes neither its size nor `dvh`.
+  const fit = () => {
+    if (!sight || sight.scale > 1.01) return
+    dialog.style.setProperty('--from', `${sight.offsetTop}px`)
+    dialog.style.setProperty('--high', `${sight.height}px`)
+  }
+  for (const change of ['resize', 'scroll']) sight?.addEventListener(change, fit)
+  fit()
 
   /** The second of two quick presses, or a key held down, would fall on what stands here by then. @param {string} words @param {() => void} press */
   function button(words, press, advise = false) {

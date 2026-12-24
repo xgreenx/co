@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, DirBuilder, OpenOptions, Permissions};
 use std::io::{self, Write as _};
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt as _};
-use std::path::Path;
+use std::path::{Component, Path};
 
 use co_core::IfThere as _;
 use rustix::fs::{CWD, RenameFlags, renameat_with};
@@ -20,12 +20,15 @@ const RUN: u32 = 0o700;
 /// The permissions of every other file in it.
 const READ: u32 = 0o600;
 
-/// Something in [`ACTS`] that can't stand beside a program.
+/// Something in a commit that can't stand beside a program.
 #[derive(Debug, Error)]
 pub(crate) enum NoFile {
     /// It is a link, a folder or another repository.
-    #[error("{0} is no plain file, and {ACTS} holds nothing else")]
+    #[error("{0} is no plain file")]
     NotPlain(String),
+    /// Its path leads elsewhere than below its folder.
+    #[error("{0:?} is no path below its folder")]
+    Outside(String),
     /// git named it in no way this program knows.
     #[error("git ls-tree said {0:?}")]
     Unknown(String),
@@ -40,13 +43,27 @@ pub(crate) struct Held {
     runs: bool,
 }
 
-/// What a commit holds of the folder, by each file's name.
+/// What a commit holds of a folder, by each file's name.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Listed(pub(crate) BTreeMap<String, Held>);
 
 impl Listed {
     /// Those `git ls-tree -z <commit> -- build/acts/ build/app.toml` printed.
     pub(crate) fn of(printed: &[u8]) -> Result<Listed, NoFile> {
+        Listed::named(printed, |path| path.rsplit('/').next())
+    }
+
+    /// Those `git ls-tree -r -z <commit> -- <folder>` printed, each by its path below `folder`.
+    pub(crate) fn below(printed: &[u8], folder: &str) -> Result<Listed, NoFile> {
+        Listed::named(printed, |path| {
+            let mut parts = Path::new(path).components();
+            let plain = parts.all(|part| matches!(part, Component::Normal(_)));
+            path.strip_prefix(folder).filter(|_| plain)
+        })
+    }
+
+    /// The files that git printed, each by what `name` takes of its path.
+    fn named(printed: &[u8], name: impl Fn(&str) -> Option<&str>) -> Result<Listed, NoFile> {
         let printed = String::from_utf8_lossy(printed);
         let files = printed.split_terminator('\0').map(|line| {
             let unknown = || NoFile::Unknown(line.to_owned());
@@ -57,7 +74,7 @@ impl Listed {
                 _ => return Err(NoFile::NotPlain(path.to_owned())),
             };
             let id = what.rsplit(' ').next().ok_or_else(unknown)?.to_owned();
-            let name = path.rsplit('/').next().ok_or_else(unknown)?.to_owned();
+            let name = name(path).ok_or_else(|| NoFile::Outside(path.to_owned()))?.to_owned();
             Ok((name, Held { id, runs }))
         });
         Ok(Listed(files.collect::<Result<_, _>>()?))
@@ -98,6 +115,9 @@ impl Folder {
         DirBuilder::new().mode(RUN).create(staged)?;
         for (name, (held, content)) in &self.0 {
             let path = staged.join(name);
+            if let Some(parent) = path.parent() {
+                DirBuilder::new().mode(RUN).recursive(true).create(parent)?;
+            }
             let mut file = OpenOptions::new()
                 .write(true)
                 .create_new(true)

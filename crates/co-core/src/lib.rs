@@ -44,7 +44,6 @@ mod row_id;
 mod scoped;
 mod seen;
 mod sha;
-pub mod shlex;
 mod staff;
 mod subject;
 mod text;

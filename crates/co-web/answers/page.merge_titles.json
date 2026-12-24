@@ -1,0 +1,20 @@
+{
+  "titles": [
+    {
+      "pr": {
+        "owner": "acme",
+        "repo": "site",
+        "number": 28
+      },
+      "title": "Show the opening hours"
+    },
+    {
+      "pr": {
+        "owner": "acme",
+        "repo": "site",
+        "number": 31
+      },
+      "title": "Print the menu for summer"
+    }
+  ]
+}

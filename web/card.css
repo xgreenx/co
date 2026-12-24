@@ -198,7 +198,10 @@
 /* The talk */
 .page.chat .inside { display: flex; padding-right: 0; }
 .page .talk { display: flex; flex-direction: column; flex: 1; min-width: 0; }
-.log { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-right: 1rem; }
+/* talk.js keeps the reader's place, since Safari does not. */
+.log { flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; overscroll-behavior: contain; padding-right: 1rem; }
+.fresh { position: relative; z-index: 1; height: 0; }
+.fresh > .button { position: absolute; bottom: 0.5rem; left: 50%; transform: translateX(-50%); min-height: 2.25rem; padding: 0 1rem; font-size: var(--t-small); white-space: nowrap; box-shadow: 0 0.3rem 1rem #0009; }
 .log > .button { display: block; margin: 0 auto 0.8rem; }
 .log > h3 { margin: 1rem 0 0.6rem; text-align: center; }
 .log > ul { display: grid; gap: 0.8rem; }
