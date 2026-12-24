@@ -7,7 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use co_core::IfThere as _;
-use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use thiserror::Error;
 
 /// Where a page keeps its copy of the samples it was built with.
