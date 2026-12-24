@@ -18,8 +18,8 @@ use std::str::FromStr;
 use crate::Row;
 use co_core::company::{OWNER, OWNER_WORD, PROGRAM_REPOSITORY, REPOSITORY};
 use co_core::{
-    At, Blocker, Body, Event, Group, MANAGER, Minute, NoteId, Orbit, PrSettled, PrState, PullRequestRef, Refusal,
-    Refuses, Resolved, Route, RouteName, RunRef, Sha, Subject, TEAM_LEAD, TaskId, Verdict, WordId,
+    At, Blocker, Body, Chatted, Event, Group, MANAGER, Minute, NoteId, Orbit, PrSettled, PrState, PullRequestRef,
+    Refusal, Refuses, Resolved, Route, RouteName, RunRef, Sha, Subject, TEAM_LEAD, TaskId, Verdict, WordId,
 };
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -303,6 +303,8 @@ pub struct Task {
     pub without_owner: Option<bool>,
     /// Whether it may be told of in a chat, as somebody said last; none before anybody did, and then it may not.
     pub telling: Option<Telling>,
+    /// The message of a chat that gave it; none for any other task.
+    pub chatted: Option<Chatted>,
     /// The security auditor who kept it back since it was released last.
     pub kept_by: Option<String>,
     /// Every event, in order.
@@ -501,6 +503,7 @@ impl Task {
                 self.telling = Some(Telling::KeptBack);
                 self.kept_by = kept.auditor.clone().or(self.kept_by.take());
             }
+            Body::Chatted(chatted) => self.chatted = Some(chatted.clone()),
             Body::ReposAdded(added) => self.repos.extend(added.repos.iter().cloned()),
             Body::ReposRemoved(removed) => self.repos.retain(|r| !removed.repos.contains(r)),
             // A grant, a window, what they ran, what its leads heard and an old landing order stay in `events`; the

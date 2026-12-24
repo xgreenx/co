@@ -9,6 +9,7 @@ use co_store::roster::Directory;
 
 use crate::answer::{Answer, Asking};
 use crate::envelope::{Kind, MessageId, Outgoing, SentTo};
+use crate::members::Reach;
 use crate::messages::mailroom::Mailroom;
 use crate::messages::record::{Parked, Record, Sent, Until};
 use crate::queue::{Resolve, ResolveRoute, Resolved};
@@ -63,6 +64,9 @@ impl Sending {
         let sender = self
             .room
             .read(|mailroom| mailroom.inbox(member).ask(item).map(|ask| ask.sender.clone()));
+        if let Some(sender) = &sender {
+            Reach::reads(sender)?;
+        }
         let reach = self.staff.reach()?;
         let directory = &reach.directory;
         let asker = match sender {

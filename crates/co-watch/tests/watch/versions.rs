@@ -136,6 +136,19 @@ fn the_newest_run_that_ended_is_read() {
     assert_eq!((postgres.state, &postgres.hold), (Gap::Same, &None));
 }
 
+/// Break: swap the two networks.
+#[test]
+fn a_report_in_words_names_each_image_with_both_versions() {
+    let told = Desk::keeping(REPORT).read().told().expect("a report");
+    let mut lines = told.lines();
+    assert_eq!(
+        lines.next(),
+        Some(&*format!("The versions on testnet and mainnet, as of {AT}."))
+    );
+    assert_eq!(lines.next(), Some("engine: testnet 1.9.31, mainnet 1.9.30"));
+    assert_eq!(lines.count(), 1);
+}
+
 /// The runs are looked at again [`PERIOD`] after the last look, and a report already read is not fetched again. Break:
 /// look at every ask, or fetch at every look.
 #[test]

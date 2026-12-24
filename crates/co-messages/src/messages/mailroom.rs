@@ -15,7 +15,9 @@ use std::sync::{Arc, Mutex};
 
 use crate::messages::{TakenOff, WatcherNotice};
 use co_core::details::Details;
-use co_core::{At, PullRequestRef, QuestionId, Refuses, Repo, RunRef, Sha, TaskId, WATCHER, Whole as _, WordId};
+use co_core::{
+    At, ChatTaskId, PullRequestRef, QuestionId, Refuses, Repo, RunRef, Sha, TaskId, WATCHER, Whole as _, WordId,
+};
 use co_github::Act;
 use co_store::store::CURRENT;
 use co_sys::{FileLock, OwnFolder as _};
@@ -407,6 +409,17 @@ impl Mailroom {
     /// Whether the owner's word `word` went out as a message.
     pub fn sent_word(&self, word: WordId) -> bool {
         self.index.traffic.wrote(&word.to_string())
+    }
+
+    /// Whether what somebody wrote in a chat went out as the message of `task`.
+    pub fn sent_chat(&self, task: ChatTaskId) -> bool {
+        self.index.traffic.wrote(&task.to_string())
+    }
+
+    /// The highest number under which something from a chat went out as a message; 0 before the first.
+    pub fn last_chat(&self) -> u32 {
+        let numbers = self.index.traffic.senders().filter_map(|sender| sender.parse().ok());
+        numbers.map(|id: ChatTaskId| id.number()).max().unwrap_or(0)
     }
 
     /// The lines of the messages a word went out as, and of the answers to it.

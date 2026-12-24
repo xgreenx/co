@@ -14,6 +14,7 @@
 mod attendant;
 mod book;
 mod call;
+mod door;
 mod event;
 mod mind;
 mod missed;
@@ -28,7 +29,10 @@ mod thread;
 
 pub use attendant::{Attendant, Unsettled};
 pub use book::{Book, BookError, Noted};
-pub use call::{APP_TOKEN, BOT_TOKEN, Slack, SlackCallError, SlackHost, SlackSelf};
+pub use call::{APP_TOKEN, BOT_TOKEN, Slack, SlackCallError, SlackHost, SlackSelf, SlackToken};
+pub use door::{
+    CancelRoute, Cancels, Door, Doorkeeper, HandRoute, NEWS_WAIT, NewsRoute, RulesRoute, SettingsRoute, ShelfRoute,
+};
 pub use event::{Heard, Ignored};
 pub use mind::{ChatQuestion, Mind};
 pub use missed::MISSED;
