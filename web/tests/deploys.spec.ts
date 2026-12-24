@@ -4,6 +4,9 @@ import { expect, test } from './open.js'
 /** The steps of the sample's deployment go from 08:00 to 08:21. */
 const deployment = (company: Company) => company.answers['page.deploys']!.deploys[0]!
 
+/** Safari counts a part of a pixel at an edge as cut. */
+const WHOLE = 0.95
+
 test.beforeEach(({ page }) => page.clock.install({ time: '2026-05-04T08:15:00Z' }))
 
 // Breaks: say what is left once it is past; count the time from the start of the run; or draw no place for a step to come.
@@ -49,18 +52,19 @@ for (const [width, height] of [[390, 664], [360, 560]] as const) {
     await page.setViewportSize({ width, height })
     await company.open('/#task/T-0001')
     const card = page.locator('#card')
-    await expect(card.locator('.status .road small').first()).toBeInViewport({ ratio: 1 })
-    await expect(card.locator('.needs').getByRole('button', { name: 'Later' })).toBeInViewport({ ratio: 1 })
+    await expect(card.locator('.status .road small').first()).toBeInViewport({ ratio: WHOLE })
+    await expect(card.locator('.needs').getByRole('button', { name: 'Later' })).toBeInViewport({ ratio: WHOLE })
   })
 }
 
 // Break: leave the steps on the first screen beside many answers.
-test('many answers stand whole on a phone while a deployment runs', async ({ company, page }) => {
+test('many answers stand whole on a phone while a deployment runs', async ({ company, page }, info) => {
   await page.setViewportSize({ width: 390, height: 664 })
   const [item] = company.answers['page.waits']!.items
   item.details!.choices = ['yes, in every town from the first of June', 'yes, but in Berlin alone', 'no', 'ask me again in July'].map((say) => ({ say, then: 'It is done.' }))
   await company.open('/#task/T-0001')
   const tile = page.locator('#card .needs')
   await expect(page.locator('#card .status .now')).toHaveText('Roll out')
-  for (const name of ['Another answer', 'Later']) await expect(tile.getByRole('button', { name })).toBeInViewport({ ratio: 1 })
+  for (const name of ['Another answer', 'Later']) await expect(tile.getByRole('button', { name })).toBeInViewport({ ratio: WHOLE })
+  await page.screenshot({ path: info.outputPath('answers.png') })
 })
