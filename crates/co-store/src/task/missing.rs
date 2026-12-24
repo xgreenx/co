@@ -4,7 +4,7 @@
 use std::iter;
 
 use co_core::{Config, Decision, Group, MergeTable, PullRequestRef, Sha};
-use co_github::{CarryError, GitHub, GitHubError};
+use co_github::{CarryError, FileDiff, GitHub, GitHubError};
 use thiserror::Error;
 
 use super::{Carries, Cast, Task, Turns};
@@ -47,10 +47,8 @@ impl<G: GitHub> OwnChecks<'_, G> {
         let Some(files) = self.github.whole_files(pr)? else {
             return Ok(None);
         };
-        let paths = files
-            .into_iter()
-            .flat_map(|file| iter::once(file.filename).chain(file.previous_filename));
-        let (paths, tags): (Vec<String>, _) = (paths.collect(), task.tagged_groups(pr));
+        let paths: Vec<String> = files.iter().flat_map(FileDiff::paths).map(str::to_owned).collect();
+        let tags = task.tagged_groups(pr);
         Ok(Some(self.config.whatever_it_changes(&pr.repo, &paths, &tags)))
     }
 

@@ -8,7 +8,7 @@ use co_core::{
 };
 use co_github::PullRequest;
 use co_store::called::called;
-use co_store::roster::{FOLDER, Roster};
+use co_store::roster::Roster;
 use co_store::store::Write;
 use co_store::task::{Listing, Task, Tasks};
 
@@ -357,7 +357,7 @@ impl Company<'_> {
         groups: &[Group],
         author: &str,
     ) -> Result<(), CompanyError> {
-        let roster: Roster = write.read_log(FOLDER)?.parse()?;
+        let roster = Roster::in_write(write)?;
         for group in groups {
             let holds = |role: &str| group.iter().any(|position| position == CompanyRoles::position_of(role));
             let holders: Vec<_> = roster.members().iter().filter(|member| holds(&member.role)).collect();
