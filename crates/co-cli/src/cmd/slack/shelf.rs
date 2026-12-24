@@ -1,5 +1,6 @@
 //! What the application answers from, gathered from the sources that its settings list.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -132,7 +133,7 @@ impl<G: GitHub + Send + Sync> ShelfSources<G> {
         });
         let files = files.collect();
         let mut requests: Vec<Request> = stocks.into_values().flat_map(|stock| stock.requests).collect();
-        requests.sort_by(|one, other| other.since.cmp(&one.since));
+        requests.sort_by_key(|request| Reverse(request.since));
         Gathered {
             shelf: Shelf {
                 files,
