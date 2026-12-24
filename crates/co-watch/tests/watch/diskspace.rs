@@ -15,7 +15,7 @@ use jiff::Timestamp;
 use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
 use tempfile::TempDir;
 
-const GIB: u64 = 1 << 30;
+const GB: u64 = 1_000_000_000;
 const DAY: Duration = Duration::from_secs(24 * 3600);
 
 /// A disk with so many bytes free.
@@ -62,39 +62,39 @@ fn named(tells: &[Tell]) -> Vec<&str> {
     folders.filter_map(|line| Some(line.split_once('`')?.0)).collect()
 }
 
-/// Break: tell at `free <=` a mark, and 50 GB free is told; keep `told.mark` at 55 GB, and it is not kept; or forget
-/// it at 50 GB, and a disk that hovers there is told twice.
+/// Break: tell at `free <=` a mark, and 54 GB free is told; keep `told.mark` at 59 GB, and it is not kept; or forget
+/// it at 54 GB, and a disk that hovers there is told twice.
 #[test]
 fn each_mark_is_told_once_until_the_disk_is_roomy_again() {
     let work = Work::new();
     let mut told = DiskSpaceTold::default();
     let mut tells = |free: u64| work.pass(&mut told, free).len();
-    assert_eq!(tells(50 * GIB), 0);
-    assert_eq!(tells(50 * GIB - 1), 2);
-    assert_eq!(tells(46 * GIB), 0);
-    assert_eq!(tells(55 * GIB), 0);
-    assert_eq!(tells(49 * GIB), 0);
-    assert_eq!(tells(45 * GIB - 1), 2);
-    assert_eq!(tells(48 * GIB), 0);
-    assert_eq!(tells(44 * GIB), 0);
-    assert_eq!(tells(55 * GIB + 1), 0);
-    assert_eq!(tells(49 * GIB), 2);
+    assert_eq!(tells(54 * GB), 0);
+    assert_eq!(tells(54 * GB - 1), 2);
+    assert_eq!(tells(49 * GB), 0);
+    assert_eq!(tells(59 * GB), 0);
+    assert_eq!(tells(53 * GB), 0);
+    assert_eq!(tells(48 * GB - 1), 2);
+    assert_eq!(tells(51 * GB), 0);
+    assert_eq!(tells(47 * GB), 0);
+    assert_eq!(tells(59 * GB + 1), 0);
+    assert_eq!(tells(53 * GB), 2);
 }
 
-/// Break: look for the marks from the first to the last, and a disk that falls past both is told of 50 GB, then again.
+/// Break: look for the marks from the first to the last, and a disk that falls past both is told of 54 GB, then again.
 #[test]
 fn a_fall_past_both_marks_is_told_once_to_the_manager_and_a_lead() {
     let work = Work::new();
     let mut told = DiskSpaceTold::default();
-    let tells = work.pass(&mut told, 40 * GIB + GIB / 2);
+    let tells = work.pass(&mut told, 43 * GB + GB / 2);
     let addresses: Vec<_> = tells.iter().map(|tell| tell.address.as_str()).collect();
     assert_eq!(addresses, [MANAGER, TEAM_LEAD]);
     assert!(tells.iter().all(|tell| tell.notice && tell.wake == Wake::Now));
     assert_eq!(
         tells[0].text,
-        "**The disk has 40.5 GB free, under 45.0 GB.** Nothing is deleted."
+        "**The disk has 43.5 GB free, under 48.0 GB.** Nothing is deleted."
     );
-    assert_eq!(work.pass(&mut told, 40 * GIB), []);
+    assert_eq!(work.pass(&mut told, 43 * GB), []);
 }
 
 /// Break: count every file, and the old one's folder is named; follow a link, and the folder outside is; take a file's
@@ -111,7 +111,7 @@ fn a_message_names_the_five_folders_written_most_in_the_last_day() {
     work.file("dev-4/old/x", 4000, DAY * 2);
     outside.file("x", 4000, Duration::ZERO);
     symlink(outside.0.path(), work.0.path().join("dev-1/link")).expect("a link");
-    let tells = work.pass(&mut DiskSpaceTold::default(), 49 * GIB);
+    let tells = work.pass(&mut DiskSpaceTold::default(), 53 * GB);
     assert_eq!(named(&tells), ["dev-1/run", "dev-2", "dev-3/c", "dev-3/d", "dev-3/e"]);
 }
 
@@ -125,7 +125,7 @@ fn a_file_with_several_names_counts_once() {
         fs::hard_link(at.join("dev-1/links/a"), at.join("dev-1/links").join(name)).expect("a name");
     }
     work.file("dev-2/one/a", 500, Duration::ZERO);
-    let tells = work.pass(&mut DiskSpaceTold::default(), 49 * GIB);
+    let tells = work.pass(&mut DiskSpaceTold::default(), 53 * GB);
     assert_eq!(named(&tells), ["dev-2/one", "dev-1/links"]);
 }
 
@@ -138,7 +138,7 @@ fn a_clone_counts_only_what_it_shares_with_no_other_file() {
     work.file("dev-1/clone/note", 100, Duration::ZERO);
     fs::copy(outside.0.path().join("x"), work.0.path().join("dev-1/clone/x")).expect("a clone");
     work.file("dev-2/plain/x", 500, Duration::ZERO);
-    let tells = work.pass(&mut DiskSpaceTold::default(), 49 * GIB);
+    let tells = work.pass(&mut DiskSpaceTold::default(), 53 * GB);
     let first = if cfg!(target_os = "macos") {
         ["dev-2/plain", "dev-1/clone"]
     } else {
@@ -174,20 +174,17 @@ fn more_folders_than_a_process_may_open_files_all_count() {
         ..getrlimit(Resource::Nofile)
     };
     setrlimit(Resource::Nofile, few).expect("the limit");
-    let tells = work.pass(&mut DiskSpaceTold::default(), 49 * GIB);
+    let tells = work.pass(&mut DiskSpaceTold::default(), 53 * GB);
     assert_eq!(named(&tells), ["dev-1/run", "dev-2/run"]);
 }
 
-/// Break: answer the disk's size, and more is free than the disk holds beside a file of this test.
+/// Break: answer nothing free for a folder that is not there, and the duty tells of a full disk.
 #[test]
-fn the_disk_of_a_folder_answers_what_is_free_and_a_lost_folder_an_error() {
+fn a_lost_folder_is_an_error() {
     let work = Work::new();
-    let disk = rustix::fs::statvfs(work.0.path()).expect("the disk");
-    let free = DiskOf(work.0.path().to_path_buf()).free().expect("its free space");
-    assert!(free > 0 && free < disk.f_blocks * disk.f_frsize, "{free}");
     let gone = work.0.path().join("gone");
     let mut lost = DiskSpace {
-        disk: Free(49 * GIB),
+        disk: Free(53 * GB),
         work: gone.clone(),
     };
     assert!(lost.pass(&mut DiskSpaceTold::default(), Timestamp::now()).is_err());

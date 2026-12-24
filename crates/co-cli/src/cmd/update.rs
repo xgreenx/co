@@ -25,6 +25,7 @@ use co_core::{Command, CommandRunner, Done, Env, Refusal, Replace, RunError, Sys
 use co_github::GitHub;
 use co_messages::queue::QueueCheck;
 use co_store::store::Store;
+use co_sys::{Bytes, FreeSpace as _};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
@@ -46,8 +47,8 @@ const SETTINGS: &str = "build/company.toml";
 const LOCK: &str = ".co-update.lock";
 /// The file of `bin` that names the settings the jobs were last restarted for.
 const SETTLED: &str = ".co-settings";
-/// 40 GiB, as `df -g` counts it: under it the current binary keeps serving.
-const MIN_FREE: u64 = 40 << 30;
+/// 43 GB: under it the current binary keeps serving.
+const MIN_FREE: u64 = 43_000_000_000;
 /// How long a git read may take.
 const GIT: Duration = Duration::from_secs(30);
 /// How long the release build may take.
@@ -514,7 +515,7 @@ pub struct Update<'a> {
     pub env: &'a Env,
     /// Where it tells the managers what stopped it.
     pub tell: &'a dyn Tell,
-    /// The free space, in bytes, a build needs on the checkout's disk: 40 GiB for `co update`.
+    /// The free space, in bytes, a build needs on the checkout's disk: 43 GB for `co update`.
     pub min_free: u64,
 }
 
@@ -721,25 +722,23 @@ impl Update<'_> {
     /// Refused when the checkout's disk has under [`Update::min_free`] bytes free.
     fn floor(&self, tree: &Tree, err: &mut dyn Write) -> Result<(), Stop> {
         let need = self.min_free;
-        let disk = rustix::fs::statvfs(&self.checkout).map_err(|e| {
+        let free = self.checkout.free_space().map_err(|e| {
             Stop::new(
                 Some(tree),
                 Step::Other,
                 format!("the free space of {} was not read: {e}", self.checkout.display()),
             )
         })?;
-        let free = disk.f_bavail.saturating_mul(disk.f_frsize);
         if free >= need {
             return Ok(());
         }
-        let gib = |bytes: u64| bytes as f64 / f64::from(1 << 30);
-        writeln!(err, "co update: {:.1} GiB free", gib(free)).ok();
+        writeln!(err, "co update: {} free", Bytes(free)).ok();
         Err(Stop::new(
             Some(tree),
             Step::Disk,
             format!(
-                "the disk has under the {:.1} GiB a build needs; {CURRENT} still serves",
-                gib(need)
+                "the disk has under the {} a build needs; {CURRENT} still serves",
+                Bytes(need)
             ),
         ))
     }
