@@ -72,7 +72,7 @@ impl Page {
         let log = self.home.path().join("tasks").join(LOG.folder).join(CURRENT);
         let text = fs::read_to_string(&log).expect("the log");
         let line = text.lines().last().expect("its line");
-        let ids: Vec<DecisionId> = iter::successors(Some(first), |id| Some(DecisionId::after(Some(*id))))
+        let ids: Vec<DecisionId> = iter::successors(Some(first), |id| Some(id.next()))
             .take(times)
             .collect();
         let more = ids[1..]
