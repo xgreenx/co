@@ -19,6 +19,7 @@ test('shows every task with its share, its people and what waits', async ({ comp
 
 test('the card opens by a press, tells the task, and closes by "back"', async ({ company, page }, info) => {
   await page.clock.setFixedTime('2026-05-04T12:00:00Z')
+  company.answers['page.deploys']!.deploys = []
   await company.open()
   await page.getByRole('button', { name: garden }).click()
   const card = page.getByRole('dialog', { name: 'Garden shop' })
@@ -125,6 +126,20 @@ for (const [name, file] of [['ring', 'ring/ring.js'], ['notes', 'notes.js']])
     await expect(view.locator('h2, aside').first()).toBeVisible()
     await expect(view).not.toContainText('did not load')
   })
+
+test('a card that does not load says so on a ground of its own, and the page can be loaded again', async ({ company, page }, info) => {
+  await page.route('**/card.js', (route) => route.abort())
+  await company.open('/#task/T-0001')
+  const card = page.getByRole('dialog')
+  await expect(card).toContainText('The card did not load.')
+  await page.screenshot({ path: info.outputPath('failed.png') })
+  const [ground, height, whole] = await card.locator('.failed').evaluate((it) => [getComputedStyle(it).backgroundColor, it.clientHeight, it.parentElement!.clientHeight])
+  expect(ground).not.toBe('rgba(0, 0, 0, 0)')
+  expect(height).toBe(whole)
+  await page.unroute('**/card.js')
+  await card.getByRole('button', { name: 'Load the page again' }).click()
+  await expect(card).toContainText('18 of 25 pieces done')
+})
 
 test('the tasks are read at once for a first change, and together for what follows', async ({ company, page }) => {
   await page.clock.install()
@@ -261,7 +276,7 @@ test('a page that is read further down stays there when an answer comes', async 
   await expect(page.locator('#read')).toContainText('Read at')
   await card.getByRole('button', { name: 'Open Pieces' }).click({ position: { x: 20, y: 12 }, force: true })
   const inside = card.locator('.page .inside')
-  await inside.evaluate((pieces) => pieces.scrollTo(0, 100))
+  await expect.poll(() => inside.evaluate((pieces) => { pieces.scrollTo(0, 100); return pieces.scrollTop })).toBe(100)
   company.answers['page.tasks']!.tasks[0].filled = { done: 19, all: 25 }
   company.move('store')
   await expect(card).toContainText('19 of 25 pieces done')
@@ -272,6 +287,14 @@ test('a page of the card goes back to its tile, and the next Escape closes the c
   await company.open('/#task/T-0001')
   const card = page.getByRole('dialog')
   const opener = card.getByRole('button', { name: 'Open Your decisions' })
+  // Each page takes one Escape, however many were open before it.
+  for (const name of ['Status', 'Needs you', 'Pieces']) {
+    await card.getByRole('button', { name: `Open ${name}` }).press('Enter')
+    await expect(card.locator('.page')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(card.locator('.page')).toBeHidden()
+  }
+  await expect(card).toBeVisible()
   await opener.press('Enter')
   await expect(card.locator('.page')).toContainText('The shop opens in one country first.')
   await expect(card.getByRole('button', { name: 'Back' })).toBeFocused()

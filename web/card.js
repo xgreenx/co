@@ -428,10 +428,12 @@ export function card(place, acts, says, close) {
     const on = [...new Set(task.rows.flatMap((row) => row.owners))]
     const busy = new Set(on.filter((name) => members?.members.find((member) => member.name === name)?.state === 'working'))
     const working = !task.paused && busy.size > 0
+    first.show(own)
+    const left = first.left()
     deploys.show(task.id)
     drawDeploys = () => {
       const goes = deploys.now()
-      now.textContent = goes ? goes.title : task.paused ? 'Paused' : working ? 'In work' : own.length ? 'Waits for you' : 'Nobody at work on it'
+      now.textContent = goes ? goes.title : task.paused ? 'Paused' : working ? 'In work' : left ? 'Waits for you' : 'Nobody at work on it'
       aim.textContent = goes ? goes.name : task.goal
       aim.hidden = !aim.textContent
       status.more.textContent = goes?.place ?? ''
@@ -451,8 +453,6 @@ export function card(place, acts, says, close) {
       ...(task.merges_without_owner ? [] : [el('p', '', 'Each of its requests waits for your yes.')]),
     ))
     swap(turns, el('div', '', says.task(task, parts)), back)
-    first.show(own)
-    const left = first.left()
     mark.textContent = left ? `${left}` : ''
     mark.hidden = !left
     chat.ariaLabel = left ? `Chat, ${left} ${left === 1 ? 'question waits' : 'questions wait'} on you` : 'Chat'
