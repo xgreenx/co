@@ -231,9 +231,11 @@ fn an_answer_that_ends_a_decision_says_what_that_one_settled() {
         ..cart()
     };
     let recorded = page.says([cart(), keeping]);
-    for (red, kept) in recorded.into_iter().zip([None, Some("each new colour")]) {
-        let waits = page.waits(vec![ending(1, red)]);
-        let choices = &waits.items[0].details.as_ref().expect("the details").choices;
+    let waits = page.waits((1..).zip(&recorded).map(|(n, id)| ending(n, *id)).collect());
+    assert_eq!(waits.items.len(), 2);
+    let kept = [None, Some("each new colour")];
+    for ((item, red), kept) in waits.items.iter().zip(recorded).zip(kept) {
+        let choices = &item.details.as_ref().expect("the details").choices;
         let ends: Vec<_> = choices.iter().map(|choice| choice.ends.as_ref()).collect();
         let [Some(Ended::Decision { id, settles, keeps }), None] = ends[..] else {
             panic!("the first alone ends one: {ends:?}");
