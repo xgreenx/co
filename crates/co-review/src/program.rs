@@ -172,10 +172,7 @@ impl Company<'_> {
         let store = self.store;
         store.write(|write| {
             let notes: Notes = write.read_log(LOG.folder)?.parse()?;
-            let last = LastPlanned {
-                task_id,
-                text: store.snapshot()?.planned(task_id)?,
-            };
+            let last = LastPlanned::of(store, task_id)?;
             let file = HandFile::Plan;
             let with_rows = |held: &str| {
                 let asked = notes.live().filter_map(|standing| SmallTask::of(&standing.note));
