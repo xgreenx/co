@@ -15,7 +15,7 @@ const ORBITS = [['now', 'Now'], ['next', 'Next'], ['later', 'Later']]
  * @param {() => void} draw draws what waits again
  */
 export function forms(ask, send, draw) {
-  /** What was answered here, by the question as it was read: the list keeps one until somebody acted on its answer. @type {Map<string, string>} */
+  /** What was answered here, by the question as it was read, with the time of the answer that the list had before it. @type {Map<string, { text: string, before: string | undefined }>} */
   const given = new Map()
   /** @param {Wait} wait */
   const read = ({ n, mark }) => `${n} ${mark}`
@@ -24,9 +24,10 @@ export function forms(ask, send, draw) {
     const here = given.get(read(wait))
     const { answered } = wait
     if (here === undefined) return answered?.words
-    // Asked anew, it is open again.
-    if (answered && (answered.words ?? here) === here) given.delete(read(wait))
-    return here
+    if (!answered || answered.at === here.before) return here.text
+    // From here on the list says it, so one that is asked anew is open again.
+    given.delete(read(wait))
+    return answered.words
   }
   /** The files of the forms, fetched with the first one that opens. @type {Promise<ReturnType<typeof fields>> | undefined} */
   let made
@@ -99,7 +100,7 @@ export function forms(ask, send, draw) {
       const brief = where === 'tile'
       /** @param {string} text */
       const keep = (text) => {
-        given.set(read(wait), text)
+        given.set(read(wait), { text, before: wait.answered?.at })
         draw()
       }
       const choices = (details?.choices ?? []).map(({ say }) => {
