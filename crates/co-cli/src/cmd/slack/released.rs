@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use co_core::daemon::Serves as _;
-use co_core::{Refusal, SlackLevel, TaskId};
+use co_core::{Line, Refusal, SlackLevel, TaskId};
 use co_page::tasks::{OpenTask, OpenTasks};
 use co_reader::Page;
 use co_store::task::Telling;
@@ -25,7 +25,8 @@ impl Pages for ReleasedTasks {
             released.filter_map(|task| task.id.parse().ok()).collect()
         })?;
         // Whoever reads `t-0007` knows which task is meant.
-        let tells = |text: &&String| TaskId::named_in(&text.to_ascii_uppercase()).all(|id| released.contains(&id));
+        let tells =
+            |text: &&Line| TaskId::named_in(&text.as_str().to_ascii_uppercase()).all(|id| released.contains(&id));
         let told = standing.tasks.iter().filter(|task| released.contains(&task.id));
         Ok(told
             .filter_map(|task| {
@@ -47,8 +48,8 @@ impl Pages for ReleasedTasks {
 /// What is told of a task, a line for each thing.
 struct Told<'t> {
     task: &'t OpenTask,
-    title: &'t String,
-    goal: Option<&'t String>,
+    title: &'t Line,
+    goal: Option<&'t Line>,
 }
 
 impl fmt::Display for Told<'_> {
