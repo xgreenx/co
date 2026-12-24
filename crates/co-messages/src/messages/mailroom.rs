@@ -13,7 +13,7 @@ use std::os::unix::fs::FileExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use crate::messages::{TakenOff, WatcherNotice};
+use crate::messages::{Came, TakenOff, WatcherNotice};
 use co_core::details::Details;
 use co_core::{
     At, ChatTaskId, PullRequestRef, QuestionId, Refuses, Repo, RunRef, Sha, TaskId, WATCHER, Whole as _, WordId,
@@ -33,8 +33,8 @@ use super::presses::{PressedAct, Presses};
 use super::questions::{Open, Questions};
 use super::recent::Recent;
 use super::record::{
-    Awaited, AwaitedDone, AwaitedLater, AwaitedRunDone, Ending, Genesis, Imported, KindOf, Merge, MergeLine, Merged,
-    MessageId, Parked, Read, Record, RunEnded, RunEnding, RunNow, Sent, Settled, Switch, Until, Wake,
+    Awaited, AwaitedDone, AwaitedLater, AwaitedRunDone, Ending, Genesis, Imported, KindOf, MergeLine, Merged,
+    MessageId, Parked, Read, Record, RunEnded, RunEnding, RunNow, Sent, Settled, Settling, Switch, Until, Wake,
 };
 use super::self_merges::{SelfMerges, StartedMerge};
 use super::shown::DecisionsShown;
@@ -624,22 +624,26 @@ impl Mailroom {
         })
     }
 
-    /// What [`Room::settle`](super::room::Room::settle) appends as GitHub read `pr` merged or closed at `at`: the
-    /// settle when an ask is parked until `pr`, which returns it to its member's queue, and for a merge, `merge`, which
-    /// answers each open merge line naming `pr`, with the notice that tells the line's author; nothing when no ask
-    /// waits on `pr`.
-    pub(crate) fn settling(&self, pr: &PullRequestRef, at: At, merge: Option<Merge>) -> Vec<Record> {
-        let mut records = Vec::new();
-        if self.index.waiting.contains_key(&Until::Settled(pr.clone())) {
-            records.push(Record::Settled(Settled { pr: pr.clone(), at }));
-        }
-        let Some(merge) = merge else {
-            return records;
-        };
+    /// What [`Room::settle`](super::room::Room::settle) appends as GitHub read `pr` settled as `how` says at `at`: the
+    /// settle when an ask is parked until `pr`, which returns it to its member's queue, or when it closed with an open
+    /// merge line naming it, which that ends; the merge, which answers each such line; and the notice that tells each
+    /// line's author. Nothing when no ask waits on `pr`.
+    pub(crate) fn settling(&self, pr: &PullRequestRef, at: At, how: Settling) -> Vec<Record> {
+        let closed = how == Settling::Closed;
         let lines: Vec<&MergeLine> = self.merge_lines(pr).collect();
-        if lines.is_empty() {
-            return records;
+        let mut records = Vec::new();
+        if self.index.waiting.contains_key(&Until::Settled(pr.clone())) || closed && !lines.is_empty() {
+            let pr = pr.clone();
+            records.push(Record::Settled(Settled { pr, at, closed }));
         }
+        let merge = match how {
+            Settling::Merged(Some(merge)) if !lines.is_empty() => merge,
+            Settling::Merged(_) => return records,
+            Settling::Closed => {
+                records.extend(self.numbered(lines.into_iter().map(|line| line.closed(at))));
+                return records;
+            }
+        };
         let notices = self.numbered(lines.into_iter().map(|line| line.merged(&merge, at)));
         records.push(Record::Merged(Merged {
             pr: pr.clone(),
@@ -649,6 +653,53 @@ impl Mailroom {
         }));
         records.extend(notices);
         records
+    }
+
+    /// The word to each member whose parked asks `records` return, once they are folded in: one for all that one event
+    /// returned to it, but for those that `records` end. None to a member that brought the event, or that a message
+    /// among them reaches and prompts.
+    pub(crate) fn returning(&self, records: &[Record]) -> Vec<Record> {
+        if self.index.waiting.is_empty() {
+            return Vec::new();
+        }
+        let told = |member: &str| {
+            records.iter().any(|record| match record {
+                Record::Sent(sent) => sent.answer && (sent.sender == member || sent.reaches(member) && sent.prompts()),
+                Record::Taken(taken) => taken.by == member,
+                _ => false,
+            })
+        };
+        let comes: Vec<(Came, At)> = records.iter().flat_map(|record| self.index.comes(record)).collect();
+        let ended = |ask: &MessageId| comes.iter().any(|(came, _)| *came == Came::Answered(*ask));
+        let mut returned = BTreeMap::new();
+        for (came, at) in &comes {
+            let until = came.until();
+            for member in self
+                .index
+                .waiting
+                .get(&until)
+                .into_iter()
+                .flatten()
+                .filter(|m| !told(m))
+            {
+                let asks: Vec<MessageId> = self.inbox(member).until(&until).filter(|ask| !ended(ask)).collect();
+                returned.entry((member, came)).or_insert((asks, *at));
+            }
+        }
+        let staged = records.iter().filter_map(|record| match record {
+            Record::Sent(sent) => Some(sent.id),
+            _ => None,
+        });
+        let last = staged.max();
+        let ids = self.next_ids().skip_while(|id| last.is_some_and(|last| *id <= last));
+        let notices = returned
+            .iter()
+            .filter(|(_, (asks, _))| !asks.is_empty())
+            .map(|((member, came), (asks, at))| came.returned(member, asks, *at));
+        notices
+            .zip(ids)
+            .map(|(notice, id)| Record::Sent(notice.sent(id)))
+            .collect()
     }
 
     /// The tasks' questions.
@@ -1249,6 +1300,7 @@ impl Index {
     /// Folds a record, its line `at` there in the log, into the inbox of each member it names.
     fn add(&mut self, record: &Record, at: LineAt) {
         self.records += 1;
+        let comes = self.comes(record);
         match record {
             Record::Sent(sent) => {
                 self.highest = self.highest.max(Some(sent.id));
@@ -1290,7 +1342,6 @@ impl Index {
                 match sent.reply {
                     Some(reply) if sent.answer => {
                         self.answered.insert(reply);
-                        self.came(&Until::Answer(reply));
                     }
                     // A hand: the handed ask is answered when the ask it logged is, so a park waits for that one.
                     Some(reply) if self.asking => {
@@ -1318,15 +1369,14 @@ impl Index {
                     Until::Time(_) => {}
                 }
             }
-            Record::Settled(Settled { pr, .. }) => self.came(&Until::Settled(pr.clone())),
+            Record::Settled(settled) if settled.closed => self.unmerged(&settled.pr),
+            Record::Settled(_) => {}
             Record::MergeLine(line) => self.merging.entry(line.pr.clone()).or_default().push(line.clone()),
             Record::Merged(merged) => {
                 let pr = &merged.pr;
                 self.self_merges.merged(merged);
                 self.offered.remove(pr);
-                for line in self.merging.remove(pr).unwrap_or_default() {
-                    self.closed(line.id);
-                }
+                self.unmerged(pr);
             }
             Record::Gated(Switch { at, .. }) => {
                 self.gate = Some(AskGate {
@@ -1456,13 +1506,15 @@ impl Index {
                 if inbox.ask(taken.id).is_some() {
                     inbox.resolved(taken.id);
                     self.answered.insert(taken.id);
-                    self.came(&Until::Answer(taken.id));
                 }
                 self.taken.add(taken);
             }
             Record::Genesis(_) => self.asking = true,
             // `open` folds the record an imported line keeps; a meeting reached its members as the messages about it.
             Record::Imported(_) | Record::Meeting(_) | Record::Decided(_) | Record::Unknown => {}
+        }
+        for (came, _) in comes {
+            self.came(&came.until());
         }
     }
 
@@ -1482,7 +1534,7 @@ impl Index {
     }
 
     /// Answers the ask `id` by what it asked for, a merge or a question's end: it leaves the queue of whoever holds it,
-    /// the last member it was handed to, and each ask parked until its answer returns.
+    /// the last member it was handed to.
     fn closed(&mut self, id: MessageId) {
         let held = self.latest(id);
         if !self.answered.insert(held) {
@@ -1491,7 +1543,46 @@ impl Index {
         for inbox in self.inboxes.values_mut() {
             inbox.resolved(held);
         }
-        self.came(&Until::Answer(held));
+    }
+
+    /// Ends each merge line naming `pr`, which merged or closed.
+    fn unmerged(&mut self, pr: &PullRequestRef) {
+        for line in self.merging.remove(pr).unwrap_or_default() {
+            self.closed(line.id);
+        }
+    }
+
+    /// What `record`, not folded in yet, brings that an ask can be parked until, each with when.
+    fn comes(&self, record: &Record) -> Vec<(Came, At)> {
+        let answered = |id| Came::Answered(self.latest(id));
+        let lines = |pr| self.merging.get(pr).into_iter().flatten().map(|line| answered(line.id));
+        match record {
+            Record::Sent(sent) if sent.answer => {
+                sent.reply.map(|id| (Came::Answered(id), sent.at)).into_iter().collect()
+            }
+            Record::Settled(Settled { pr, at, closed }) => {
+                let ended = lines(pr).filter(|_| *closed);
+                let settled = Came::Settled {
+                    pr: pr.clone(),
+                    closed: *closed,
+                };
+                iter::once(settled).chain(ended).map(|came| (came, *at)).collect()
+            }
+            Record::Merged(merged) => lines(&merged.pr).map(|came| (came, merged.at)).collect(),
+            Record::QuestionEnded(ended) => {
+                let asked = self.questions.open().find(|open| open.question.id == ended.id);
+                asked.map(|open| (answered(open.ask), ended.at)).into_iter().collect()
+            }
+            Record::Taken(taken)
+                if self
+                    .inboxes
+                    .get(&taken.by)
+                    .is_some_and(|inbox| inbox.ask(taken.id).is_some()) =>
+            {
+                vec![(Came::Answered(taken.id), taken.at)]
+            }
+            _ => Vec::new(),
+        }
     }
 
     /// Returns each ask parked until `event` to its member's queue.

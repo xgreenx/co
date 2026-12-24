@@ -41,7 +41,7 @@ use co_core::{
 use co_github::{Activity, Carry, Ci, GitHub, GitHubError, Known, Login, Outcome, ReviewState, RunStand, Settlement};
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::Mailroom;
-use co_messages::messages::record::{Awaited, Ending, Merge, Record, RunNow, Wake};
+use co_messages::messages::record::{Awaited, Ending, Merge, Record, RunNow, Settling, Wake};
 use co_messages::messages::room::Room;
 use co_messages::messages::{WATCHER, WatcherNotice};
 use co_messages::send::Settlements;
@@ -94,9 +94,9 @@ pub trait Settles: Send + Sync {
     /// Each pull request an ask waits on to merge or close.
     fn waited(&self) -> Vec<PullRequestRef>;
 
-    /// Logs that `pr` merged or closed, at `at` as GitHub gives it, else now, and for a merge, `merge`; the author of
-    /// each merge line that answers, told of the merge by it.
-    fn settled(&self, pr: &PullRequestRef, at: Option<At>, merge: Option<Merge>) -> Result<Vec<String>, Refusal>;
+    /// Logs that `pr` settled as `how` says, at `at` as GitHub gives it, else now; the author of each merge line that a
+    /// merge answers, told of the merge by it.
+    fn settled(&self, pr: &PullRequestRef, at: Option<At>, how: Settling) -> Result<Vec<String>, Refusal>;
 
     /// Each pull request an item on the owner's list waits on.
     fn listed(&self) -> BTreeSet<PullRequestRef>;
@@ -124,8 +124,8 @@ trait Merging {
     /// How the PR ended; None for one still open.
     fn ending(&self) -> Option<Ending>;
 
-    /// The head merged and the merge's commit; None for a PR not merged, or one GitHub gave no merge commit for.
-    fn merge(&self) -> Option<Merge>;
+    /// How the PR settled, a merge with its head and commit where GitHub gave one; None for one still open.
+    fn settling(&self) -> Option<Settling>;
 }
 
 impl Merging for Settlement {
@@ -137,12 +137,15 @@ impl Merging for Settlement {
         }
     }
 
-    fn merge(&self) -> Option<Merge> {
-        let commit = self.commit.clone().filter(|_| self.state == PrState::Merged)?;
-        Some(Merge {
-            head: self.head.to_string(),
-            commit: commit.to_string(),
-        })
+    fn settling(&self) -> Option<Settling> {
+        match self.state {
+            PrState::Open => None,
+            PrState::Merged => Some(Settling::Merged(self.commit.as_ref().map(|commit| Merge {
+                head: self.head.to_string(),
+                commit: commit.to_string(),
+            }))),
+            PrState::Closed => Some(Settling::Closed),
+        }
     }
 }
 
@@ -208,12 +211,15 @@ impl Settles for RoomNotices {
         self.room.read(Mailroom::waited)
     }
 
-    fn settled(&self, pr: &PullRequestRef, at: Option<At>, merge: Option<Merge>) -> Result<Vec<String>, Refusal> {
+    fn settled(&self, pr: &PullRequestRef, at: Option<At>, how: Settling) -> Result<Vec<String>, Refusal> {
         let at = at.unwrap_or_else(|| self.clock.now().into());
         let authors = |mailroom: &Mailroom| mailroom.merge_lines(pr).map(|line| line.by.clone()).collect();
-        let answered = merge.as_ref().map(|_| self.room.read(authors)).unwrap_or_default();
+        let answered = match &how {
+            Settling::Merged(Some(_)) => self.room.read(authors),
+            Settling::Merged(None) | Settling::Closed => Vec::new(),
+        };
         self.room
-            .settle(pr, at, merge)
+            .settle(pr, at, how)
             .map_err(|e| Refusal::new(format!("the settle did not log: {e}")))?;
         Ok(answered)
     }
@@ -1067,8 +1073,8 @@ impl<G: GitHub> Teller<G> {
             self.unlist(pr, &ending, settlement.at)?;
         }
         let mut answered = Vec::new();
-        if parked && settlement.state != PrState::Open {
-            let settled = self.settles.settled(pr, settlement.at, settlement.merge());
+        if parked && let Some(how) = settlement.settling() {
+            let settled = self.settles.settled(pr, settlement.at, how);
             answered = settled.unwrap_or_else(|e| {
                 tracing::warn!(url = %pr, error = %e, "co watch.github: a parked ask's PR settled unlogged");
                 Vec::new()
