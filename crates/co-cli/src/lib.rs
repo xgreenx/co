@@ -82,7 +82,7 @@ use co_messages::members::KeptStaff;
 use co_messages::queue::{Item, OpenRoute, QueueCheck};
 use co_store::publish::{LOG, Spawn};
 use co_store::roster::{Directory, Member, Roster, Session};
-use co_store::store::{LiveStore, Store};
+use co_store::store::{LiveStore, ReadStore, Store};
 use jiff::Timestamp;
 use landing::Landing;
 use provenance::Provenance;
@@ -112,11 +112,11 @@ const QUEUE_DEADLINE: Duration = Duration::from_secs(10);
 ///
 /// Each body runs on its own command's check, so a stop's or a resolution's body never runs a forward step's: a type
 /// whose variants differ in level hands each one a check of its own ([`Checked::hand`]). A read may share a type with
-/// forward steps, since its store refuses every write ([`Company::store`]). A verdict is the one command whose
+/// forward steps, since it gets no store to write in ([`Company::store`]). A verdict is the one command whose
 /// arguments choose its level, approve a forward step and changes a stop, over one body.
 pub trait Command: Sized {
     /// How the command meets its caller's queue: [`Context::run`] refuses a `Forward` while an open item of the
-    /// caller's holds it, and a `Read` gets a store open to read only.
+    /// caller's holds it, and a `Read` gets no store to write in.
     fn queue(&self) -> QueueCheck;
 
     /// Whether this forward step does not wait on `item`, an open item of its caller's.
@@ -160,9 +160,10 @@ mod gate {
     use co_core::System;
     use co_messages::envelope::MessageId;
     use co_messages::queue::Item;
-    use co_store::store::Store;
+    use co_store::store::{ReadStore, Store};
     use std::cell::OnceCell;
     use std::marker::PhantomData;
+    use std::path::PathBuf;
     use std::sync::Arc;
     use std::time::Duration;
 
@@ -282,25 +283,30 @@ mod gate {
     #[derive(Default)]
     pub(crate) struct Stores {
         writer: OnceCell<Arc<Store>>,
-        reader: OnceCell<Arc<Store>>,
+        reader: OnceCell<Arc<ReadStore>>,
     }
 
     impl Company<'_> {
-        /// The company's store as `checked`'s command may use it: open to read only for a command that declares
-        /// `Read`, so a write behind a read is refused; writable for a forward step, a stop or a resolution.
+        /// The company's store to write, for `checked`'s command: a forward step, a stop or a resolution. A command
+        /// that declares `Read` skipped the check of its open messages, so it gets none.
         pub fn store<C>(&self, checked: &Checked<C>) -> Result<&Arc<Store>, Refusal> {
             match checked.level {
-                QueueCheck::Read => self.reader(),
+                QueueCheck::Read => Err(Refusal::new("this command only reads, so nothing writes through it.")),
                 QueueCheck::Forward | QueueCheck::Stop(_) | QueueCheck::Resolve => self.writer(),
             }
         }
 
-        /// The company's store open to read only, which any code may read.
-        pub fn reader(&self) -> Result<&Arc<Store>, Refusal> {
+        /// The company's store to read, which any code may do. It loads no settings, so a settings file that does not
+        /// read stops no command that only reads.
+        pub fn reader(&self) -> Result<&Arc<ReadStore>, Refusal> {
             if let Some(store) = self.stores.reader.get() {
                 return Ok(store);
             }
-            let store = Arc::new(self.open()?.read_only());
+            let store = match self.copy()? {
+                Some(Copied { folder, .. }) => ReadStore::folder(folder),
+                None => ReadStore::company(&self.own_store()?, System::default()),
+            };
+            let store = Arc::new(store.with_clock(Shared(Arc::clone(&self.clock))));
             Ok(self.stores.reader.get_or_init(|| store))
         }
 
@@ -310,35 +316,31 @@ mod gate {
             if let Some(store) = self.stores.writer.get() {
                 return Ok(store);
             }
-            let store = self.open()?;
-            store.start()?;
-            let publish = match self.copy()? {
-                Some(_) => None,
-                None => self.publish(store.root()),
-            };
-            let store = Arc::new(match publish {
-                Some(publish) => store.publishing(publish),
-                None => store,
-            });
-            Ok(self.stores.writer.get_or_init(|| store))
-        }
-
-        /// The plain folder `CO_STORE` names, else the company's store in the main checkout, its events stamped
-        /// by the company's clock.
-        fn open(&self) -> Result<Store, Refusal> {
-            let store = match self.copy()? {
+            let copy = self.copy()?;
+            let own = copy.is_none();
+            let store = match copy {
                 Some(Copied {
                     folder,
                     live: Some(live),
                 }) => Store::folder(folder).beside(live),
                 Some(Copied { folder, live: None }) => Store::folder(folder),
-                None => {
-                    let main = self.main_checkout()?;
-                    Company::serves_one()?;
-                    Store::company(&main, &self.config()?.approvals, System::default())
-                }
+                None => Store::company(&self.own_store()?, &self.config()?.approvals, System::default()),
             };
-            Ok(store.with_clock(Shared(Arc::clone(&self.clock))))
+            store.start()?;
+            // The publisher's log is named by the store's folder, which has to stand.
+            let store = match own.then(|| self.publish(store.root())).flatten() {
+                Some(publish) => store.publishing(publish),
+                None => store,
+            };
+            let store = Arc::new(store.with_clock(Shared(Arc::clone(&self.clock))));
+            Ok(self.stores.writer.get_or_init(|| store))
+        }
+
+        /// The main checkout, whose store this build may open.
+        fn own_store(&self) -> Result<PathBuf, Refusal> {
+            let main = self.main_checkout()?;
+            Company::serves_one()?;
+            Ok(main)
         }
     }
 }
@@ -548,7 +550,7 @@ impl<'a> Company<'a> {
     }
 
     /// The caller's name as the company's directory in `store` gives it, or its session id when it is no member.
-    pub fn caller(&self, store: &Store) -> Result<String, Refusal> {
+    pub fn caller(&self, store: &ReadStore) -> Result<String, Refusal> {
         let session = self.session()?;
         let directory = Directory::load(store)?;
         Ok(directory
@@ -559,7 +561,7 @@ impl<'a> Company<'a> {
 
     /// The member on `store`'s staff whose session runs the command; none, logged, where the session or the staff does
     /// not read.
-    pub fn staff_member(&self, store: &Store) -> Option<Member> {
+    pub fn staff_member(&self, store: &ReadStore) -> Option<Member> {
         let session = self
             .session()
             .inspect_err(|error| tracing::warn!(%error, "co: no session names a member"))
@@ -588,7 +590,7 @@ impl<'a> Company<'a> {
 
     /// The hearing over `store`'s members and the transcripts under [`Company::records_home`]: what a person typed
     /// into a member's conversation, and a person's stop of it.
-    pub fn hearing(&self, store: &Arc<Store>) -> Result<StoreHearing, Refusal> {
+    pub fn hearing(&self, store: &Arc<ReadStore>) -> Result<StoreHearing, Refusal> {
         Ok(StoreHearing::of(
             &self.records_home()?,
             Arc::new(KeptStaff::of(Arc::clone(store))),

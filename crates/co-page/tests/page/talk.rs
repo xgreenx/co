@@ -19,8 +19,8 @@ use co_messages::question::About;
 use co_messages::send::Sending;
 use co_messages::word::{Came, Company, Form, PauseNotices, Word, WordMail, Worded, Words};
 use co_page::talk::{Ask, Entry, Settled, Talk, TalkRoute, TaskTalk, What, WordReader};
-use co_page::waits::OwnerWaits;
-use co_store::store::Store;
+use co_page::waits::{OwnerWaits, WaitingItem};
+use co_store::store::{ReadStore, Store};
 
 use crate::day::{Page, at};
 use crate::decisions::cart;
@@ -114,12 +114,13 @@ impl Said {
                 limits: Arc::clone(&limits),
                 roles: Arc::new(Build::compiled().roles().expect("the roles")),
             },
-            store: Arc::clone(&store),
+            store: Arc::clone(store.reading()),
             routing: routing.clone(),
             deciding: Arc::new(Deciding::by(Arc::new(Unwritten))),
             build: Build::compiled(),
         };
         let mail = WordMail {
+            store: Arc::clone(&store),
             words: Arc::new(words),
             room: Arc::clone(&room),
             staff: page.days.staff.clone(),
@@ -127,7 +128,7 @@ impl Said {
             pause: PauseNotices {
                 room,
                 staff: page.days.staff.clone(),
-                store,
+                store: Arc::clone(store.reading()),
                 clock: Arc::new(SystemClock),
                 turn: Mutex::default(),
             },
@@ -154,10 +155,10 @@ impl Said {
         WordId::after(n - 1)
     }
 
-    /// The mark of the list's item `n`, as the page tells it.
-    fn mark(&self, n: u32) -> Mark {
+    /// The list's item `n`, as the page tells it.
+    fn item(&self, n: u32) -> WaitingItem {
         let route = OwnerWaits {
-            store: Arc::new(Store::folder(self.page.home.path().join("tasks"))),
+            store: Arc::new(ReadStore::folder(self.page.home.path().join("tasks"))),
             room: Arc::clone(&self.mail.room),
             words: Arc::clone(&self.mail.words),
             buttons: None,
@@ -166,7 +167,11 @@ impl Said {
             clock: Arc::new(SystemClock),
         };
         let items = route.serve(()).expect("what waits").items;
-        items.into_iter().find(|item| item.n == n).expect("the item").mark
+        items.into_iter().find(|item| item.n == n).expect("the item")
+    }
+
+    fn mark(&self, n: u32) -> Mark {
+        self.item(n).mark
     }
 
     /// Has dev-1 ask `item` on T-0001, straight on the owner's list.
@@ -273,7 +278,7 @@ impl Said {
         let build = self.page.home.path().join("build");
         std::fs::write(build.join("projects.toml"), "shop = [\"acme/shop\"]\n").expect("the projects");
         let route = TaskTalk {
-            store: Arc::new(Store::folder(self.page.home.path().join("tasks"))),
+            store: Arc::new(ReadStore::folder(self.page.home.path().join("tasks"))),
             words: Arc::clone(&self.mail.words),
             room: Arc::clone(&self.mail.room),
             staff: Arc::clone(&self.page.days.staff),
@@ -348,7 +353,7 @@ fn an_answer_moves_the_owners_list() {
     assert_eq!(said.mail.room.moves(Part::Answers), 1);
 }
 
-/// Break: leave the question out of the item that the page marks.
+/// Break: leave the question out of the item that the page marks, or say of none that it is one.
 #[test]
 fn what_the_page_marks_can_be_answered_and_asked_back() {
     let words = [
@@ -367,7 +372,9 @@ fn what_the_page_marks_can_be_answered_and_asked_back() {
                     .add(vec![Record::Awaited(question())])
                     .expect("an item of the list"),
             }
-            let (item, mark, text) = (1, said.mark(1), text.to_owned());
+            let shown = said.item(1);
+            assert_eq!(shown.question, asked, "the page says whether the answer ends it");
+            let (item, mark, text) = (1, shown.mark, text.to_owned());
             let word = match back {
                 true => Word::AskBack { item, mark, text },
                 false => Word::Answer { item, mark, text },

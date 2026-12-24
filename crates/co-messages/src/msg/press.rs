@@ -11,7 +11,7 @@ use co_core::{Acts, At, Clock, Doer, Refusal, Whole as _};
 use co_github::{Act, ActError, Acting, Before, Seen};
 use co_store::called::called;
 use co_store::roster::RosterError;
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use thiserror::Error;
 
 use crate::awaited::{Item, NotListed};
@@ -47,7 +47,7 @@ pub trait Looks: Send + Sync {
 #[derive(Debug, Error)]
 pub enum NotPressed {
     /// The item is off the list.
-    #[error(transparent)]
+    #[error("item {} is not on your list any more", .0.0)]
     NotListed(#[from] NotListed),
     /// The item has no button.
     #[error("item {0} has no button")]
@@ -116,7 +116,7 @@ pub struct Pressing {
     /// Who tells the members' names, for the holds they set.
     pub staff: Arc<dyn Staff>,
     /// Where the owner's stop of all work stands.
-    pub store: Arc<Store>,
+    pub store: Arc<ReadStore>,
     /// The time a press is written down at.
     pub clock: Arc<dyn Clock + Send + Sync>,
     /// Who does each kind of act for a press.

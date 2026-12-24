@@ -270,7 +270,7 @@ impl Notify for RoomNotices {
     fn told(&self) -> Result<HashMap<String, HashSet<String>>, Refusal> {
         let written = self.room.read(Mailroom::written);
         written
-            .told(Timestamp::UNIX_EPOCH.into())
+            .told()
             .map_err(|e| Refusal::new(format!("the notices told do not read: {e}")))
     }
 }

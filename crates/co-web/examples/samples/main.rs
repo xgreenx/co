@@ -390,7 +390,7 @@ impl Company {
     }
 
     fn staff(&self) -> Arc<KeptStaff> {
-        Arc::new(KeptStaff::of(self.store()))
+        Arc::new(KeptStaff::of(Arc::clone(self.store().reading())))
     }
 
     fn screens(&self) -> Arc<dyn Screens> {
@@ -666,7 +666,7 @@ impl Company {
         let route = LiveNotes {
             staff: self.staff(),
             screens: self.screens(),
-            store: self.store(),
+            store: Arc::clone(self.store().reading()),
             shown: self.shown(),
         };
         Ok(route.serve(())?)
@@ -689,7 +689,7 @@ impl Company {
             screens: self.screens(),
             build: self.build(),
             written: Written::default(),
-            store: self.store(),
+            store: Arc::clone(self.store().reading()),
         };
         Ok(route.serve(())?)
     }
@@ -699,7 +699,7 @@ impl Company {
         let route = TaskPlan {
             staff: self.staff(),
             screens: self.screens(),
-            store: self.store(),
+            store: Arc::clone(self.store().reading()),
         };
         Ok(route.serve(Ask {
             task: "T-0001".parse()?,

@@ -24,7 +24,7 @@ use co_messages::messages::room::Part;
 use co_messages::msg::notices::WatcherSends;
 use co_messages::send::Secrets;
 use co_store::roster::Roster;
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use co_store::task::Tasks as _;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -113,7 +113,7 @@ pub struct Keeping {
     /// The file of the holds, [`FILE`] in the daemon's state.
     pub file: PathBuf,
     /// The store, whose roster holds the owner's hold.
-    pub store: Arc<Store>,
+    pub store: Arc<ReadStore>,
     /// The mailroom the reminders go to.
     pub sends: WatcherSends,
     /// What a credential looks like, which no reason may hold.
@@ -176,7 +176,7 @@ impl<T> Coming<T> {
 pub struct DockerDesk {
     desk: Arc<Desk>,
     bell: Sender<Input>,
-    store: Arc<Store>,
+    store: Arc<ReadStore>,
     secrets: Arc<dyn Secrets>,
 }
 

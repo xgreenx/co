@@ -5,7 +5,7 @@ use co_core::{NoteId, Refusal};
 use co_ledger::Signature;
 use co_ledger::notes::{Ending, Move, Moving, Notes};
 
-use super::ledger::Office;
+use super::ledger::Pen;
 
 /// `co note`'s subcommands.
 #[derive(Debug, Subcommand)]
@@ -65,7 +65,7 @@ impl From<Over> for Ending {
 
 impl NoteCommand {
     /// Records the move under the store lock, in the caller's name; prints where the note stands.
-    pub fn run(self, office: &Office<'_>) -> Result<String, Refusal> {
+    pub fn run(self, office: &Pen<'_>) -> Result<String, Refusal> {
         let (id, to, because) = match self {
             NoteCommand::Recheck(NoteRecheck { id, because }) => (id, Move::Waiting, because),
             NoteCommand::End(NoteEnd { id, why, because }) => (id, Move::Ended { why: why.into() }, because),

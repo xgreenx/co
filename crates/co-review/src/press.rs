@@ -7,6 +7,7 @@ use co_github::{Carry, FileDiff, Gh, GitHub, MergeMethod, MergeStatus};
 use co_messages::button::fixed::{Fixed, Look};
 use co_messages::button::{Act, Buttons, Doing, Shown, ShownPart};
 use co_messages::queue::HeldPr;
+use co_store::store::ReadStore;
 use co_store::task::{Task, Tasks as _};
 
 use crate::company::{Company, CompanyError};
@@ -30,7 +31,7 @@ impl State {
     }
 }
 
-impl<'a> Company<'a> {
+impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
     /// The merge of `pr` as GitHub shows it now: its head, its base, and the method the company asks for there. With
     /// `approves` the owner's approval goes first.
     pub fn merge_of(&mut self, github: &impl GitHub, pr: &PullRequestRef, approves: bool) -> Result<Act, CompanyError> {
@@ -65,7 +66,7 @@ impl<'a> Company<'a> {
     fn parts(&self, github: &impl GitHub, request: MergeRequest) -> Result<(Vec<HeldPr>, Vec<String>), CompanyError> {
         let (mut held, mut asking) = (Vec::new(), Vec::new());
         // Its description is read from GitHub only where a hold may stand or a task asks at all.
-        if !self.holds.may_be() && self.store.tasks()?.iter().all(Task::merges_without_owner) {
+        if !self.holds.may_be() && self.store.as_ref().tasks()?.iter().all(Task::merges_without_owner) {
             return Ok((held, asking));
         }
         for stop in self.stopped_parts(github, &MergeRequest { joint: true, ..request })? {

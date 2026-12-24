@@ -106,7 +106,7 @@ pub enum NotSaid {
     #[error("item {0} has changed since you read it")]
     Changed(u32),
     /// The item is off the list.
-    #[error(transparent)]
+    #[error("item {} is not on your list any more", .0.0)]
     Gone(#[from] NotListed),
     /// No such member is at work.
     #[error("no member {0} is at work")]

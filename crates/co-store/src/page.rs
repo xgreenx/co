@@ -11,7 +11,7 @@ use crate::board::Links;
 use crate::called::{self, called};
 use crate::raised::TaskQuestions;
 use crate::roster::{Directory, DirectoryError};
-use crate::store::{Store, StoreError};
+use crate::store::{ReadStore, StoreError};
 use crate::task::Task;
 
 /// A task's step and title, its members by role, how many of its PRs are open and whose move each of those waits on, its
@@ -33,7 +33,7 @@ impl Page {
     /// The page of `task` in `store`, its PRs' states read from `github`; without one, each PR shows by
     /// its turn. Without `questions` it says that they are not known.
     pub fn of(
-        store: &Store,
+        store: &ReadStore,
         task: &Task,
         github: Option<&dyn GitHub>,
         questions: Option<&TaskQuestions>,
