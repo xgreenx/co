@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::at::At;
 use crate::config::{SlackConversation, SlackPerson, SlackTime};
-use crate::ids::TaskId;
 use crate::line::WrittenOut;
 use crate::text::EveryLine as _;
 

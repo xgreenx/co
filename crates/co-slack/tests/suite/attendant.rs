@@ -420,7 +420,7 @@ fn a_reply_in_a_tasks_thread_goes_to_that_task() {
         ..heard("U0ADA", "In blue, please", 2)
     };
     settle(&attendant(&slack, &office), &reply, 3).expect("settled");
-    let [_, Did::Sorted, Did::Handed(handed)] = office.did().try_into().expect("three calls") else {
+    let Ok::<[Did; 3], _>([_, Did::Sorted, Did::Handed(handed)]) = office.did().try_into() else {
         panic!("the reply was not handed over");
     };
     assert_eq!((handed.message, handed.thread), (reply.message(), task.message()));
