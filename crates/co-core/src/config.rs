@@ -26,7 +26,6 @@ mod buttons;
 mod disk;
 mod docker;
 mod guides;
-mod lanes;
 mod limits;
 mod merge;
 mod notes;
@@ -45,7 +44,6 @@ pub use disk::{Cache, DiskRules};
 pub use docker::{DockerRules, Mount, MountError, MountPath};
 pub use guides::Guide;
 use guides::RecallFile;
-pub use lanes::{Ci, Front, Lane, Lanes, NamedTests};
 pub use limits::{Limit, Never, PassedOver, StaffLimits, Work};
 use merge::MergeFile;
 pub use merge::{Account, AskedMethod, ByRepoError, Changed, Critical, HeldBy, MergeTable, Ruling, UnknownWord};
@@ -90,8 +88,6 @@ const PAGE: &str = "page.toml";
 const DISK: &str = "disk.toml";
 /// The virtual machine Docker runs in.
 const DOCKER: &str = "docker.toml";
-/// What the machine's queue of builds and tests may start.
-const LANES: &str = "lanes.toml";
 /// The repositories that make each project.
 const PROJECTS: &str = "projects.toml";
 /// What the members never take.
@@ -406,11 +402,6 @@ impl Build {
     /// starts nor stops one.
     pub fn docker(&self) -> Result<Option<DockerRules>, ConfigError> {
         self.read_if_there(DOCKER)
-    }
-
-    /// What the machine's queue of builds and tests may start, as `lanes.toml` lists it.
-    pub fn lanes(&self) -> Result<Lanes, ConfigError> {
-        self.read(LANES)
     }
 
     /// The projects and their repositories, as `projects.toml` lists them.

@@ -16,7 +16,6 @@ mod git_dir;
 mod hook_room;
 mod ids;
 mod json;
-mod lanes;
 mod launchd;
 mod launcher;
 mod leaving;
