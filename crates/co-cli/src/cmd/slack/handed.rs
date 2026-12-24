@@ -45,7 +45,8 @@ pub struct Given {
     pub words: Option<ChatWords>,
     /// What it was answered, and is again however often it comes.
     pub answer: Handover,
-    /// Whether the manager hears by it that the day is full: of a day's messages refused as one task too many, the first.
+    /// Whether the manager hears by it that the day is full: of a day's messages refused as one task too many, the
+    /// first.
     pub tells_full: bool,
 }
 
