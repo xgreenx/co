@@ -192,6 +192,7 @@ impl<'d> Routes<'d> {
             sending: self.sending(),
             store: Arc::clone(&self.daemon.store),
             routing: self.daemon.config.routing.clone(),
+            build: self.daemon.build.clone(),
             deciding: Arc::new(Deciding::by(Arc::new(decides))),
         }
     }

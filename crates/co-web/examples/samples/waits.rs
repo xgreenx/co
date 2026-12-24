@@ -114,6 +114,7 @@ fn sundays() -> Outcome<Awaited> {
             by: Some("before June".into()),
             undo: "Close Sundays again; orders already placed are still driven.".into(),
             holds: vec!["T-0001/Calendar".parse()?, "dev-1".parse()?],
+            his: None,
         }),
         ..item(1, LEAD, "2026-05-04T09:30:00+00:00", "Offer delivery on Sundays?")?
     })
@@ -137,6 +138,7 @@ fn calendar() -> Outcome<Awaited> {
             by: None,
             undo: "Merge the change that takes it out again.".into(),
             holds: Vec::new(),
+            his: None,
         }),
         button: Some(Act::Merge {
             pr: url.parse()?,

@@ -10,7 +10,7 @@ use std::process::{self, ExitCode};
 use clap::{Args, Subcommand};
 use co_command::ghapp::AppConfig;
 use co_core::daemon::{Daemon, Unanswered, ask};
-use co_core::details::{Belongs, Choice, Details, Draft, Hold, Say};
+use co_core::details::{Belongs, Choice, Details, Draft, His, Hold, Say};
 use co_core::{Build, PullRequestRef, Refusal, Repo, RunRef};
 use co_messages::awaited::{
     Add, AddRoute, BlockersRoute, DoneRoute, Edit, EditRoute, Follow, FollowRoute, Followed, Item, Line, Link,
@@ -448,9 +448,15 @@ impl fmt::Display for Whole<'_> {
             by,
             undo,
             holds,
+            his,
         } = details;
         if let Some(task) = task {
             write!(f, "\nTask: {task}")?;
+        }
+        match his {
+            Some(His::Topic(topic)) => write!(f, "\nThe owner decides on: {topic}")?,
+            Some(His::Decision(id)) => write!(f, "\nKept for the owner by: {id}")?,
+            None => {}
         }
         write!(f, "\nStep: {step}\nSituation: {why}\nWhat to do, {takes}:")?;
         for (click, act) in (1..).zip(act) {

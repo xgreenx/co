@@ -38,6 +38,9 @@ pub struct AskArgs {
     /// The topic whose owner answers it, instead of the role's chain.
     #[arg(long)]
     pub topic: Option<String>,
+    /// The decision that keeps it for the owner, as `co decision show` tells.
+    #[arg(long, value_name = "P-…", conflicts_with = "topic")]
+    pub kept_by: Option<DecisionId>,
     /// Who else is blocked until the answer, and reads it at once: a member, `role:<role>` or `row:<row>`; once for
     /// each. You always do.
     #[arg(long)]
@@ -45,8 +48,9 @@ pub struct AskArgs {
     /// Who else hears the answer at the next turn; once for each. The task's lead always does.
     #[arg(long = "tell")]
     pub told: Vec<Whom>,
-    /// Where the task stands, for the owner. A manager's question goes on the owner's list at once, with this, `--by`
-    /// and `--undo`.
+    /// Where the task stands, for the owner. A question goes on the owner's list at once, with this, `--by` and
+    /// `--undo`, when a manager asks it, its topic is the owner's, a decision keeps it for the owner, or one of its
+    /// answers ends a decision.
     #[arg(long)]
     pub step: Option<String>,
     /// Until when the owner's answer helps, or `no hurry`.
@@ -81,7 +85,7 @@ pub struct AnswerArgs {
     /// End it with a decision the owner took elsewhere since it was asked; a manager's alone.
     #[arg(long, value_name = "P-…", conflicts_with_all = ["up", "take_back"])]
     pub decision: Option<DecisionId>,
-    /// Take back your own question; it is answered by nobody then.
+    /// Take back your own question, or as a manager one that is with the owner; it is answered by nobody then.
     #[arg(long)]
     pub take_back: bool,
 }
@@ -115,6 +119,7 @@ impl AskArgs {
             recommend: self.recommend,
             because: self.because,
             topic: self.topic,
+            kept_by: self.kept_by,
             needs: self.needs,
             told: self.told,
             owner: (owner != Draft::default()).then(|| Box::new(owner)),

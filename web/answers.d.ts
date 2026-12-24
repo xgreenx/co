@@ -333,7 +333,12 @@ export interface Details {
   undo: string
   /** What stands still until then. */
   holds?: Hold[]
+  /** What makes it the owner's to decide. */
+  his?: Owned
 }
+
+/** What makes a question the owner's to decide; `earlier` is a decision that the page may not name. */
+export type Owned = 'earlier' | { topic: string } | { decision: { id: string; keeps: string } }
 
 export type Hold = { member: string } | { row: { task: string; row: string } } | { wait: number }
 

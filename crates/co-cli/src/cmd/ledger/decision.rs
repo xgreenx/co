@@ -42,7 +42,7 @@ use crate::cmd::msg::{ANSWER, BodyFile};
 pub enum DecisionCommand {
     /// Manager: record the owner's decision word for word. It also goes to memory. Others use
     /// `co memory propose --kind decision`.
-    Add(DecisionAdd),
+    Add(Box<DecisionAdd>),
     /// Correct when the owner said a recorded decision; its own row stays as written.
     Fix(DecisionFix),
     /// Manager: say for whom recorded decisions hold and what ends them; the last word counts.
@@ -79,6 +79,10 @@ pub struct DecisionAdd {
     /// The decision it replaces, P-…, or none.
     #[arg(long, alias = "supersedes")]
     pub replaces: Option<Replaces>,
+    /// What stays the owner's to decide where it holds, such as `each deploy to mainnet`: `co ask --kept-by P-…` then
+    /// puts a question about it straight on the owner's list.
+    #[arg(long)]
+    pub keeps: Option<String>,
     /// The owner's words, verbatim.
     #[arg(long)]
     pub words: Option<String>,
@@ -217,6 +221,7 @@ impl DecisionAdd {
                 source: given.source.clone(),
                 supersedes: self.replaces.and_then(Replaces::decision),
                 reach,
+                keeps: self.keeps.clone(),
                 word: given.word.clone(),
             };
             let checked = draft.checked(&office.config.approvals, &*write)?;

@@ -73,6 +73,7 @@ impl DecisionAdd {
             ("source", self.source.as_ref().map(ToString::to_string)),
             ("settles", Some(self.settles.clone())),
             ("task", self.task.as_ref().map(ToString::to_string)),
+            ("keeps", self.keeps.clone()),
             ("words", self.word.is_none().then(|| words.to_owned())),
             ("word", self.word.map(|word| word.to_string())),
             ("for", Some(answer(reach.whom.as_ref().map(ToString::to_string)))),

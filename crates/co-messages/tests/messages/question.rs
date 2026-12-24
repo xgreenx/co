@@ -70,6 +70,7 @@ impl Kitchen {
             needs: Vec::new(),
             told: Vec::new(),
             owner: None,
+            kept_by: None,
         }
     }
 
@@ -419,7 +420,7 @@ fn a_question_that_nobody_could_answer_is_refused_and_leaves_no_line() {
                 owner: Some(Box::default()),
                 ..whole.clone()
             },
-            "only a manager's",
+            "goes to a member",
         ),
         (
             DEVELOPER,
