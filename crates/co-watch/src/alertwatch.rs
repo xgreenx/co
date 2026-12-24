@@ -11,12 +11,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use co_core::company::{DAILY_ALERT, OWNER};
-use co_core::{Build, Command, CommandRunner, ConfigError, MANAGER, Minute};
+use co_core::{Build, Command, CommandRunner, ConfigError, MANAGER, Minute, UrlWord};
 use co_store::called::called;
 use jiff::civil::{Date, Time};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, ToSpan};
-use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::{Deserialize, Serialize};
 
 use crate::duty::{Duty, ON_CALL, Tell};
@@ -42,8 +41,6 @@ const DAY_READS: i32 = 4;
 const MISSES_TO_CLEAR: u32 = 2;
 /// Texts per cluster per pass for each of started and cleared; the rest go in one line.
 const TOLD_MAX: usize = 5;
-/// What a query string leaves as it is: letters, digits and `-._~`; a space is written `+`.
-const FORM: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
 
 /// How long one `kubectl get --raw` may take before it is ended.
 const KUBECTL: Duration = Duration::from_secs(30);
@@ -601,7 +598,7 @@ impl fmt::Display for Plus<'_> {
             if at > 0 {
                 formatter.write_str("+")?;
             }
-            write!(formatter, "{}", utf8_percent_encode(part, FORM))?;
+            write!(formatter, "{}", UrlWord(part))?;
         }
         Ok(())
     }
