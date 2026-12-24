@@ -42,6 +42,7 @@ impl WordsAlone {
             | Sent::GoOn { .. }
             | Sent::Skip { .. }
             | Sent::FreeDisk { .. }
+            | Sent::Docker { .. }
             | Sent::End { .. } => Worded::Refused(A_COPY.to_owned()),
         }
     }

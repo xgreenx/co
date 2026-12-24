@@ -12,15 +12,14 @@ import {
   RepeatWrapping,
   Scene,
   ShaderMaterial,
-  Vector2,
   Vector3,
   WebGLRenderTarget,
 } from '../../three/three.js'
 import { CHANCE } from './chance.js'
 import { rested } from './chip.js'
+import { tint } from './tint.js'
 
 /** @import { WebGLRenderer } from 'three' */
-/** @import { SkyColours } from './colours.js' */
 
 /** The tile is painted in this many strips, so that no single draw holds the browser up. */
 const STRIPS = 16
@@ -132,8 +131,8 @@ void main() {
 const whole = () =>
   new BufferGeometry().setAttribute('position', new BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3))
 
-/** @param {{ sun: number, time: { value: number }, colours: SkyColours }} of sun: its radius */
-export function clouds({ sun, time, colours }) {
+/** @param {{ sun: number, time: { value: number } }} of sun: its radius */
+export function clouds({ sun, time }) {
   const tile = new WebGLRenderTarget(1, 1, {
     depthBuffer: false,
     wrapS: RepeatWrapping,
@@ -150,8 +149,8 @@ export function clouds({ sun, time, colours }) {
       tile: { value: tile.texture },
       back: { value: new Matrix4() },
       eye: { value: new Vector3() },
-      tones: { value: colours.tones.map((tone) => new Vector3(...tone)) },
-      second: { value: new Vector2(...colours.second) },
+      tones: tint.tones,
+      second: tint.second,
       time,
       sun: { value: sun },
     },

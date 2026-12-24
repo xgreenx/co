@@ -17,6 +17,7 @@ test = false
 co-core.workspace = true
 # co-store: the ask's tasks are the board's own listed tasks.
 co-store.workspace = true
+co-sys.workspace = true
 # hex, sha2: a kept log's file names, a digest of its path.
 hex.workspace = true
 # indexmap: the document's maps keep the order each task, member and kind was first counted in.
