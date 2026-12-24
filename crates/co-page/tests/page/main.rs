@@ -3,6 +3,7 @@
 mod button;
 mod day;
 mod decisions;
+mod deploys;
 mod follow;
 mod list;
 mod look;

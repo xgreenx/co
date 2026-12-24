@@ -37,9 +37,11 @@ use co_messages::msg::whoami::Whoami;
 use co_messages::queue::{GateRoute, HoldRoute, HoldsRoute, MergeLinesRoute, OpenRoute, ResolveRoute, UnholdRoute};
 use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
+use co_messages::underway::Underway;
 use co_messages::word::{self, PauseNotices, WordMail, Words};
 use co_page::day::Days;
 use co_page::decisions::EveryDecision;
+use co_page::deploys::TaskDeploys;
 use co_page::follow::Follows;
 use co_page::look::Looks;
 use co_page::members::Crews;
@@ -59,6 +61,7 @@ use co_store::publish::LOG;
 use co_store::queue::Queues;
 use co_store::task::KeptFiles;
 use co_usage::Tally;
+use co_watch::conflicts::ConflictNews;
 use co_watch::deploys::RunNews;
 use co_watch::duty::Records;
 use co_watch::hook::{Arrivals, GitHubSettlements, Misses};
@@ -97,8 +100,18 @@ pub struct Routes<'d> {
     begun: Arc<Begun>,
     /// The owner's words from the page.
     words: Arc<Words>,
+    /// What the routes hear for the duties and show of theirs.
+    followed: Followed,
+}
+
+/// What the routes hear for the duties that follow GitHub, and show of theirs.
+pub struct Followed {
     /// What hears of the runs of the workflows that deploy something.
-    runs: Arc<RunNews>,
+    pub runs: Arc<RunNews>,
+    /// Those that go on.
+    pub underway: Arc<Underway>,
+    /// What hears of a push to a base and of a pull request.
+    pub conflicts: Arc<ConflictNews>,
 }
 
 impl<'d> Routes<'d> {
@@ -109,7 +122,7 @@ impl<'d> Routes<'d> {
         room: Arc<Room>,
         staff: Arc<KeptStaff>,
         screens: Arc<StoreScreens>,
-        runs: Arc<RunNews>,
+        followed: Followed,
     ) -> Result<Routes<'d>, Refusal> {
         let clock = Arc::new(SystemClock);
         let hearing = StoreHearing::of(&daemon.home, Arc::clone(&staff), clock.clone()).keeping(daemon.saved_reads());
@@ -137,7 +150,7 @@ impl<'d> Routes<'d> {
             limits,
             screens,
             begun: Arc::default(),
-            runs,
+            followed,
             daemon,
         })
     }
@@ -268,7 +281,7 @@ impl<'d> Routes<'d> {
             hearing: self.hearing.clone(),
             deliveries: Arc::clone(&deliveries),
             begun: self.begun(),
-            starts: self.runs.clone(),
+            starts: self.followed.runs.clone(),
             clock: self.clock.clone(),
         };
         let reading = Reading {
@@ -417,7 +430,12 @@ impl<'d> Routes<'d> {
             publish_log: home.state_dir(id).join(LOG),
             told: Arc::default(),
         };
-        let mut hears: Vec<Arc<dyn Hears>> = vec![prs.clone(), presses, self.runs.clone()];
+        let mut hears: Vec<Arc<dyn Hears>> = vec![
+            prs.clone(),
+            presses,
+            self.followed.runs.clone(),
+            self.followed.conflicts.clone(),
+        ];
         hears.extend(buttons.map(|buttons| buttons as Arc<dyn Hears>));
         let arrivals = Arrivals { route, hears, arrived };
         Ok(vec![Arc::new(arrivals), prs, versions, Arc::new(wakes)])
@@ -501,6 +519,11 @@ impl<'d> Routes<'d> {
             build: self.daemon.build.clone(),
             clock: self.clock.clone(),
         };
+        let deploys = TaskDeploys {
+            underway: self.followed.underway.clone(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+        };
         let wishes = WishList {
             build: self.daemon.build.clone(),
             store: store.clone(),
@@ -519,6 +542,7 @@ impl<'d> Routes<'d> {
         vec![
             Arc::new(setups),
             Arc::new(boards),
+            Arc::new(deploys),
             Arc::new(wishes),
             Arc::new(queues),
             Arc::new(standings),

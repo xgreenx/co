@@ -24,12 +24,13 @@ use std::time::{Duration, Instant};
 
 use clap::Args;
 use co_command::ghapp::{App, AppConfig, Asked, Signals, Waits};
+use co_command::git::GitValue;
 use co_core::daemon::{Socket, StoreId, StoreKind};
 use co_core::{
     At, Build, Clock, Command, CommandRunner, Config, Env, Home, PrState, Refusal, SessionRecords, StaffLimits, System,
     SystemClock, Unwound, WATCHER, Wakes,
 };
-use co_github::{Carry, Gh, Known};
+use co_github::{Carry, Gh, Known, Mirrors, Source};
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::{History, Mailroom, Writer};
 use co_messages::messages::room::Room;
@@ -37,6 +38,7 @@ use co_messages::msg::begun::Begun;
 use co_messages::msg::notices::WatcherSends;
 use co_messages::queue::QueueCheck;
 use co_messages::server::Server;
+use co_messages::underway::Underway;
 use co_reader::{ReaderToml, ReportReader};
 use co_review::company::Company;
 use co_review::holds::Untold;
@@ -54,6 +56,7 @@ use co_usage::{Places, Tally};
 use co_watch::alertwatch::{AlertSource, DailyLine, Kubectl, SiteAlerts};
 use co_watch::approved::Approved;
 use co_watch::checks::{Check, Checks};
+use co_watch::conflicts::{ConflictNews, Conflicts, ConflictsHeard};
 use co_watch::deploys::{DeployRow, Deploys, Heard, RunNews};
 use co_watch::diskspace::{DiskOf, DiskSpace};
 use co_watch::drillwatch::DrillWatch;
@@ -80,7 +83,7 @@ use super::msg::ring::Machine;
 use hearing::StoreHearing;
 use present::Present;
 use pressing::Tended;
-use routes::Routes;
+use routes::{Followed, Routes};
 use spent::TallySpending;
 use staffed::StoreStaffed;
 
@@ -102,6 +105,8 @@ const BUDGET: &str = "build/budget.toml";
 const RUNS: &str = "build/runs.toml";
 /// The workflows whose runs deploy something, in the main checkout.
 const DEPLOYS: &str = "build/deploys.toml";
+/// The folder of the repositories' copies in the daemon's state.
+const MIRRORS: &str = "mirrors";
 /// The settings folder of the main checkout, whose roles name their weekly runs.
 const BUILD: &str = "build";
 /// How long the read of the tasks branch's commit may take.
@@ -302,6 +307,10 @@ struct Shared {
     /// The workflows whose runs deploy something, and what the routes heard of their runs.
     deploys: Vec<DeployRow>,
     runs: Heard,
+    /// Those that go on, for the page.
+    underway: Arc<Underway>,
+    /// What the routes heard of the requests and their bases.
+    conflicts: ConflictsHeard,
 }
 
 /// A store and the folders its daemon keeps for it. Its state, its socket, and the session records and transcripts it
@@ -398,9 +407,16 @@ impl Daemon {
         let (missing, missed) = mpsc::sync_channel(1);
         let screens = self.screens(Arc::clone(&kept), Arc::clone(&room));
         let deploys = self.deploys();
-        let (news, runs) = RunNews::of(&deploys);
+        let underway = Arc::new(Underway::of(Arc::clone(&room)));
+        let (news, runs) = RunNews::of(&deploys, Arc::clone(&underway));
+        let (conflicts, conflicts_heard) = ConflictNews::of();
+        let followed = Followed {
+            runs: Arc::new(news),
+            underway: Arc::clone(&underway),
+            conflicts: Arc::new(conflicts),
+        };
         let staff = Arc::clone(&kept);
-        let routes = Routes::of(self, Arc::clone(&room), staff, Arc::clone(&screens), Arc::new(news))?;
+        let routes = Routes::of(self, Arc::clone(&room), staff, Arc::clone(&screens), followed)?;
         let (server, tended) = routes.server(Arc::clone(&tally), arriving, missing)?;
         let shared = Shared {
             kept,
@@ -409,6 +425,8 @@ impl Daemon {
             begun: routes.begun(),
             deploys,
             runs,
+            underway,
+            conflicts: conflicts_heard,
         };
         let duties = self.duties(&room, shared)?;
         let moves = Moves::start(Arc::clone(&room), self.sources()?)
@@ -666,6 +684,8 @@ impl Daemon {
             begun,
             deploys,
             runs,
+            underway,
+            conflicts,
         } = shared;
         let runner: Arc<dyn CommandRunner + Send + Sync> = Arc::new(System::default());
         let clock = Arc::new(SystemClock);
@@ -760,9 +780,13 @@ impl Daemon {
                 store: store.clone(),
                 routing: self.config.routing.clone(),
                 heard: runs,
+                underway,
             };
             running.start(&duties, deploys).map_err(started)?;
         }
+        let mirrors = self.mirrors();
+        let conflicts = Conflicts::of(self.github(), Arc::clone(&kept), mirrors, conflicts);
+        running.start(&duties, conflicts).map_err(started)?;
         running
             .start(&duties, DueReminders { store: store.clone() })
             .map_err(started)?;
@@ -812,6 +836,15 @@ impl Daemon {
             tracing::error!(%error, "co daemon: the deployments are not followed");
             Vec::new()
         })
+    }
+
+    /// The copies of the repositories in which git tries merges, signed in as the App where it is installed.
+    fn mirrors(&self) -> Mirrors {
+        let helper = AppConfig::named(&self.build).then(|| GitValue::AppHelper.to_string());
+        Mirrors {
+            folder: self.home.state_dir(&self.id).join(MIRRORS),
+            source: Source::github(helper),
+        }
     }
 
     /// The judge of what the owner's page shows, over the main checkout's `page.toml` as it stands at each ask.

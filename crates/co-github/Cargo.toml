@@ -28,6 +28,8 @@ thiserror.workspace = true
 tracing.workspace = true
 # tempfile: the folder a run's artifact is unpacked into.
 tempfile.workspace = true
+# yaml-rust2: the inputs a workflow's file names.
+yaml-rust2.workspace = true
 
 [dev-dependencies]
 co-fixtures = { workspace = true, features = ["test-helpers"] }
