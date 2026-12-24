@@ -224,10 +224,7 @@ impl Checkout {
         };
         let shown = self.answer(&["show", &format!("{at}:./{path}")]);
         // `git show` fails alike for a path the commit lacks and for one it cannot read; the listing tells which.
-        if shown.is_err() && self.answer(&["ls-tree", "--name-only", at, "--", path])?.is_empty() {
-            return Ok(None);
-        }
-        shown.map(Some)
+        Ok(shown.ok())
     }
 
     /// The text of the file at `path` on disk; none when no file is there.
