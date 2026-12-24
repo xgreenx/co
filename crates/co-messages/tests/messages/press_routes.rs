@@ -1,5 +1,6 @@
 //! A press as the daemon takes it: whose pass starts something, and what a browser leaves behind whose sign-in ended.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -10,16 +11,17 @@ use co_fixtures::tasks::AT;
 use co_github::Seen;
 use co_messages::button::list::ListStand;
 use co_messages::button::{Mark, Sent, Stand};
-use co_messages::door::{Let, Pass, Through};
+use co_messages::door::{Encoded, Let, Pass, Signed, Through};
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::record::{PrHold, Record};
 use co_messages::msg::buttons::KeptButtons;
-use co_messages::msg::press::routes::{Became, FreesDisk, FromBrowser, Presses, Unanswered};
+use co_messages::msg::press::routes::{Became, Challenges, FreesDisk, FromBrowser, Presses, Unanswered};
 use co_messages::word::{Asked, FileRoom, FileRooms, Form, Word, Worded};
 use co_store::roster::{FOLDER as STAFF, Roster};
 use co_store::store::CURRENT;
 use jiff::SignedDuration;
 
+use crate::passkey::Phone;
 use crate::press::hold;
 use crate::press_list::{Page, done, pages, runs};
 use crate::signed_in::Desk;
@@ -79,13 +81,39 @@ impl Office {
 
     /// What the daemon answers a browser that holds `pass` and sends `sent`.
     fn takes(&self, pass: &Pass, sent: Sent) -> Option<Became> {
+        self.takes_from(Way::Inside, pass, sent, None)
+    }
+
+    /// The same for one that comes by `way`, with what the owner's passkey signed.
+    fn takes_from(&self, way: Way, pass: &Pass, sent: Sent, signed: Option<Signed>) -> Option<Became> {
+        let pass = pass.clone();
+        let ask = FromBrowser { pass, sent, signed };
+        self.presses().serve(Through { way, ask }).expect("an answer")
+    }
+
+    /// What the daemon asks the passkey of a browser to sign for `sent`.
+    fn asks(&self, way: Way, pass: &Pass, sent: &Sent) -> Option<Encoded> {
         let ask = FromBrowser {
             pass: pass.clone(),
-            sent,
+            sent: sent.clone(),
+            signed: None,
         };
-        self.presses()
-            .serve(Through { way: Way::Inside, ask })
+        Challenges(Arc::clone(&self.desk.page))
+            .serve(Through { way, ask })
             .expect("an answer")
+    }
+
+    /// What the owner's passkey signs for `sent`, for a browser on the internet.
+    fn signs(&self, pass: &Pass, sent: &Sent) -> Signed {
+        Phone::at(Way::Internet).signs(&self.asks(Way::Internet, pass, sent).expect("a challenge"))
+    }
+
+    /// What `sent` is refused for, from a browser on the internet.
+    fn refuses(&self, pass: &Pass, sent: Sent, signed: Option<Signed>) -> String {
+        match self.takes_from(Way::Internet, pass, sent, signed) {
+            Some(Became::Word(Worded::Refused(why))) => why,
+            other => panic!("it is taken: {other:?}"),
+        }
     }
 
     /// The browser that presses with `pass` presses the items 1 and 2 together.
@@ -116,6 +144,86 @@ fn only_the_pass_for_presses_starts_an_act() {
     let became = office.takes(&press, Sent::Press(office.page.alone(1)));
     assert!(matches!(became, Some(Became::One(Stand::Pressed { .. }))), "{became:?}");
     assert_eq!(office.page.world.await_started(1), pages(&[1]));
+}
+
+/// Breaks, each in turn: take a click over the internet for an act that needs the passkey; or take what the passkey signed
+/// for another button, or for a sign-in at the other address.
+#[test]
+fn over_the_internet_an_act_that_needs_the_passkey_takes_its_word_for_exactly_it() {
+    let office = Office::new();
+    let press = office.desk.lets(Way::Internet, "Safari").press;
+    let one = |item| Sent::Press(office.page.alone(item));
+    let unsigned = "your passkey did not sign this press: press again";
+    assert_eq!(office.refuses(&press, one(1), None), "item 1 takes your passkey");
+    let other = office.signs(&press, &one(2));
+    assert_eq!(office.refuses(&press, one(1), Some(other)), unsigned);
+    let elsewhere = Phone::at(Way::Inside).signs(&office.asks(Way::Internet, &press, &one(1)).expect("a challenge"));
+    assert_eq!(office.refuses(&press, one(1), Some(elsewhere)), unsigned);
+    assert_eq!(office.page.started(), pages(&[]));
+
+    let sent = one(1);
+    let signed = office.signs(&press, &sent);
+    let became = office.takes_from(Way::Internet, &press, sent.clone(), Some(signed.clone()));
+    assert!(matches!(became, Some(Became::One(Stand::Pressed { .. }))), "{became:?}");
+    assert_eq!(office.page.world.await_started(1), pages(&[1]));
+    assert_eq!(office.refuses(&press, sent, Some(signed)), unsigned);
+}
+
+/// Breaks, each in turn: ask for the passkey at home, or for an act that the settings leave to a click.
+#[test]
+fn at_home_and_for_a_plain_act_a_click_is_enough() {
+    let office = Office::new();
+    office.page.is_a_click(2);
+    let home = office.desk.inside("Safari").press;
+    let away = office.desk.lets(Way::Internet, "Safari").press;
+    for (way, pass, item) in [(Way::Inside, home, 1), (Way::Internet, away, 2)] {
+        let sent = Sent::Press(office.page.alone(item));
+        assert_eq!(office.asks(way, &pass, &sent).is_some(), way == Way::Internet);
+        let became = office.takes_from(way, &pass, sent, None);
+        assert!(matches!(became, Some(Became::One(Stand::Pressed { .. }))), "{became:?}");
+    }
+    let started = office.page.world.await_started(2);
+    assert_eq!(BTreeSet::from_iter(started), BTreeSet::from_iter(pages(&[1, 2])));
+}
+
+/// Breaks, each in turn: ask for the passkey once more at each item of a list; or let the click on a list carry an item
+/// that needs it.
+#[test]
+fn a_list_takes_the_passkey_once_and_a_click_on_one_stops_where_it_is_needed() {
+    let runs_to = |office: &Office, end: fn(&ListStand) -> bool| {
+        let there = |mailroom: &Mailroom| mailroom.lists().all(|kept| end(&kept.list.stand)).then_some(());
+        let deadline = Instant::now() + PATIENCE;
+        office
+            .page
+            .pressing
+            .room
+            .wait(deadline, there)
+            .expect("the list gets there");
+    };
+    let office = Office::new();
+    let press = office.desk.lets(Way::Internet, "Safari").press;
+    let list = Sent::PressList(office.page.press(&[1, 2, 3]));
+    let signed = office.signs(&press, &list);
+    let became = office.takes_from(Way::Internet, &press, list, Some(signed));
+    assert!(matches!(became, Some(Became::List(_))), "{became:?}");
+    runs_to(&office, |stand| matches!(stand, ListStand::Ended { .. }));
+    assert_eq!(office.page.started(), pages(&[1, 2, 3]));
+
+    let office = Office::new();
+    office.page.is_a_click(1);
+    let press = office.desk.lets(Way::Internet, "Safari").press;
+    let list = Sent::PressList(office.page.press(&[1, 2]));
+    office.takes_from(Way::Internet, &press, list, None);
+    runs_to(&office, |stand| matches!(stand, ListStand::Stopped { item: 2, .. }));
+    assert_eq!(office.page.started(), pages(&[1]));
+    let go_on = Sent::GoOn {
+        list: office.page.list().list,
+        press: office.page.alone(2),
+    };
+    assert_eq!(office.refuses(&press, go_on.clone(), None), "item 2 takes your passkey");
+    let signed = office.signs(&press, &go_on);
+    office.takes_from(Way::Internet, &press, go_on, Some(signed));
+    assert_eq!(office.page.world.await_started(2), pages(&[1, 2]));
 }
 
 /// Breaks, each in turn: go on without a look at the sign-in, and a list outlives its browser; tell browsers apart by
@@ -211,7 +319,11 @@ fn a_press_is_answered_without_what_the_page_never_shows() {
     };
     let answer = office.presses().serve(Through {
         way: Way::Inside,
-        ask: FromBrowser { pass, sent },
+        ask: FromBrowser {
+            pass,
+            sent,
+            signed: None,
+        },
     });
     assert!(matches!(answer, Err(Unanswered::Unshown)), "{answer:?}");
     assert_eq!(office.page.world.await_started(2), pages(&[1, 2]));

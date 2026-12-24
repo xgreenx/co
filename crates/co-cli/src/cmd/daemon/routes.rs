@@ -26,7 +26,7 @@ use co_messages::msg::due::Ringing;
 use co_messages::msg::held::HoldNotices;
 use co_messages::msg::notices::WakeNotices;
 use co_messages::msg::press::judged::Judges;
-use co_messages::msg::press::routes::Presses;
+use co_messages::msg::press::routes::{Challenges, Presses};
 use co_messages::msg::prompt::Prompting;
 use co_messages::msg::reads::Reading;
 use co_messages::msg::stands::Standing;
@@ -216,6 +216,7 @@ impl<'d> Routes<'d> {
         };
         let desk = self.sign_in();
         let door = desk.as_ref().map(SignInDesk::page);
+        let challenges = door.map(|door| Arc::new(Challenges(Arc::clone(door))) as Arc<dyn Handler>);
         let disk = self.disk();
         let pressing = self.daemon.buttons(&self.room, &self.github, self.staff.clone());
         let presses = pressing.map(|pressing| Presses {
@@ -229,6 +230,7 @@ impl<'d> Routes<'d> {
         let buttons = presses.as_ref().map(|presses| Arc::clone(&presses.buttons));
         let mut handlers = self.events(arrived, Arc::new(news), buttons.clone())?;
         handlers.extend(desk.map(|desk| desk.handlers(&self.identify())).unwrap_or_default());
+        handlers.extend(challenges);
         handlers.push(Arc::new(Misses(missing)));
         handlers.extend(self.messages(presses.clone()));
         handlers.extend(self.views(buttons));
