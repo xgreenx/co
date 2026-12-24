@@ -42,6 +42,7 @@ mod run;
 mod settings;
 mod shims;
 mod slack;
+mod small;
 mod staff;
 mod stand_in;
 mod task;
