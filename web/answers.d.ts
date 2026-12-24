@@ -22,10 +22,6 @@ export interface Task {
   orbit: Orbit | null
   /** Since when it is on that orbit. */
   placed: string | null
-  /** Since when nothing new starts in it; none while it goes on. */
-  paused: string | null
-  /** Whether only its critical requests need the owner. */
-  merges_without_owner: boolean
   rows: Row[]
   /** How many rows of its plan are done; none for a plan without rows. */
   filled: { done: number; all: number } | null

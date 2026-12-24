@@ -885,10 +885,13 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "co-core",
+ "co-ledger",
  "co-messages",
  "co-page",
+ "co-store",
  "co-watch",
  "flate2",
+ "jiff",
  "percent-encoding",
  "regex",
  "serde",
