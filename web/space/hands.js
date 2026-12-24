@@ -1,9 +1,10 @@
-// What the pointer, the wheel and the keyboard do: the space is walked, and a planet that is close is stroked and pulled.
+// What the pointer, the fingers, the wheel and the keyboard do: the space is flown through, and a planet that is close is
+// stroked and pulled.
 
 import { Plane, Vector3 } from '../three/three.js'
 import { within } from '../map/camera.js'
 
-/** @import { view, Spot } from './view.js' */
+/** @import { Spot, view } from './view.js' */
 /** @import { touch } from './touch.js' */
 /**
  * @typedef {object} Thing the sun or a planet
@@ -37,14 +38,27 @@ const WHEEL_RESTS_MS = 500
 const AIM_MOVES = 8
 const LARGER = 1.5
 const LINE = 30
-const WHEEL = 0.0032
-const PINCH = 0.012
-const WAY = 90
-const ARROWS = /** @type {Record<string, [number, number]>} */ ({
-  ArrowLeft: [WAY, 0],
-  ArrowRight: [-WAY, 0],
-  ArrowUp: [0, WAY],
-  ArrowDown: [0, -WAY],
+const WHEEL = 0.0012
+const PINCH = 0.01
+/** The most that one turn of the wheel zooms, as a power of e. */
+const WHEEL_MOST = 0.5
+/** Radians a px. */
+const TURN = 0.004
+const TIP = 0.003
+/** Right, up, ahead; by the place of the key, so that they lie together on every keyboard. */
+const KEYS = /** @type {Record<string, [number, number, number]>} */ ({
+  KeyW: [0, 0, 1],
+  KeyS: [0, 0, -1],
+  KeyA: [-1, 0, 0],
+  KeyD: [1, 0, 0],
+  KeyE: [0, 1, 0],
+  KeyQ: [0, -1, 0],
+  ArrowUp: [0, 0, 1],
+  ArrowDown: [0, 0, -1],
+  ArrowLeft: [-1, 0, 0],
+  ArrowRight: [1, 0, 0],
+  PageUp: [0, 1, 0],
+  PageDown: [0, -1, 0],
 })
 
 /**
@@ -62,10 +76,14 @@ export function hands(sky, V, does, close, signal) {
   const grip = new Vector3()
   /** @type {{ x: number, y: number } | undefined} */
   let was
-  /** @type {{ q: { x: number, y: number }, last: { x: number, y: number }, thing: Thing | null, turn: boolean, ground: Spot | null, moved: boolean } | undefined} */
+  /** @type {{ q: { x: number, y: number }, last: { x: number, y: number }, thing: Thing | null, turn: boolean, moved: boolean } | undefined} */
   let down
   /** @type {Thing | undefined} */
   let held
+  /** Where each finger is. @type {Map<number, { x: number, y: number }>} */
+  const fingers = new Map()
+  /** @type {Set<string>} */
+  const keys = new Set()
   /** What the wheel began at. It comes to the middle, away from the pointer, and stays the goal. @type {{ thing: Thing | null, x: number, y: number, last: number } | undefined} */
   let aimed
 
@@ -142,6 +160,30 @@ export function hands(sky, V, does, close, signal) {
     does.moved()
   }
 
+  /** Two fingers: their middle shifts, their distance zooms, their slant turns. @param {{ x: number, y: number }} from @param {{ x: number, y: number }} to @param {{ x: number, y: number }} mate the finger that rests */
+  function both(from, to, mate) {
+    const was = { x: from.x - mate.x, y: from.y - mate.y }
+    const is = { x: to.x - mate.x, y: to.y - mate.y }
+    V.pull((to.x - from.x) / 2, (to.y - from.y) / 2)
+    V.turn(-Math.atan2(was.x * is.y - was.y * is.x, was.x * is.x + was.y * is.y) * (V.at.slant < 0 ? -1 : 1), 0)
+    zoom(Math.max(Math.hypot(is.x, is.y), 1) / Math.max(Math.hypot(was.x, was.y), 1), { x: (to.x + mate.x) / 2, y: (to.y + mate.y) / 2 })
+  }
+
+  /** @param {boolean} [tapped] a key is new */
+  function go(tapped = false) {
+    /** @type {[number, number, number]} */
+    const way = [0, 0, 0]
+    for (const key of keys) for (const i of [0, 1, 2]) way[i] += KEYS[key][i]
+    V.keys(way, tapped)
+    does.moved()
+  }
+
+  function letGo() {
+    if (!keys.size) return
+    keys.clear()
+    go()
+  }
+
   sky.addEventListener(
     'pointerdown',
     (event) => {
@@ -150,8 +192,17 @@ export function hands(sky, V, does, close, signal) {
       const thing = meant(q)
       V.stop()
       sky.setPointerCapture(event.pointerId)
-      const turn = event.button === 2 || event.shiftKey || event.altKey
-      down = { q, last: q, thing, turn, ground: V.under(q.x, q.y), moved: false }
+      fingers.set(event.pointerId, q)
+      if (fingers.size > 1) {
+        // The second finger takes the space, so the first lets its planet go.
+        held?.touch?.free()
+        held = undefined
+        if (down) down.moved = true
+        return
+      }
+      const other = event.button === 2 || event.shiftKey || event.altKey
+      const turn = other !== (event.pointerType === 'touch')
+      down = { q, last: q, thing, turn, moved: false }
       if (thing && beside(q, thing, grip)) grip.sub(thing.seenAt)
     },
     { signal },
@@ -160,6 +211,13 @@ export function hands(sky, V, does, close, signal) {
     'pointermove',
     (event) => {
       const q = inSky(event)
+      const last = fingers.get(event.pointerId)
+      if (last) fingers.set(event.pointerId, q)
+      if (last && fingers.size > 1) {
+        const mate = [...fingers].find(([id]) => id !== event.pointerId)?.[1]
+        if (mate) both(last, q, mate)
+        return
+      }
       if (down && !down.moved && Math.hypot(q.x - down.q.x, q.y - down.q.y) >= PRESS) {
         down.moved = true
         if (!down.turn && down.thing?.touch && down.thing.px > LARGE) held = down.thing
@@ -174,8 +232,8 @@ export function hands(sky, V, does, close, signal) {
           held.touch?.hold(a)
         }
       } else if (down?.moved) {
-        if (down.turn) V.turn((q.x - down.last.x) * 0.005, (q.y - down.last.y) * 0.004)
-        else V.drag(down.ground, q.x, q.y)
+        if (down.turn) V.turn((q.x - down.last.x) * TURN, (q.y - down.last.y) * TIP)
+        else V.pull(q.x - down.last.x, q.y - down.last.y)
         down.last = q
       }
       feel(q)
@@ -186,7 +244,14 @@ export function hands(sky, V, does, close, signal) {
   for (const end of /** @type {const} */ (['pointerup', 'pointercancel'])) {
     sky.addEventListener(
       end,
-      () => {
+      (event) => {
+        fingers.delete(event.pointerId)
+        const [left] = fingers.values()
+        if (left) {
+          // The finger that stays goes on from where it is.
+          if (down) down.last = left
+          return
+        }
         const pressed = down && !down.moved && end === 'pointerup' ? down.thing : null
         held?.touch?.free()
         held = undefined
@@ -221,23 +286,30 @@ export function hands(sky, V, does, close, signal) {
     'wheel',
     (event) => {
       event.preventDefault()
-      const by = within(event.deltaY * (event.deltaMode ? LINE : 1), -120, 120)
-      zoom(Math.exp(-by * (event.ctrlKey ? PINCH : WHEEL)), inSky(event), event.target)
+      const by = event.deltaY * (event.deltaMode ? LINE : 1) * (event.ctrlKey ? PINCH : WHEEL)
+      zoom(Math.exp(-within(by, -WHEEL_MOST, WHEEL_MOST)), inSky(event), event.target)
     },
     { passive: false, signal },
   )
-  sky.addEventListener(
+  document.addEventListener(
     'keydown',
     (event) => {
-      if (event.metaKey || event.ctrlKey || event.altKey) return
+      // While Cmd is down, a Mac tells of no key that is let go.
+      if (event.key === 'Meta') letGo()
+      if (event.metaKey || event.ctrlKey || event.altKey || !sky.clientWidth) return
+      // The keys are the space's while nothing else on the page has them.
+      const { target } = event
+      if (target !== document.body && !(target instanceof Node && sky.parentElement?.contains(target))) return
       const middle = { x: V.size.w / 2, y: V.size.h / 2 }
-      const way = ARROWS[event.key]
-      if (way) {
-        V.stop()
-        V.drag(V.under(middle.x, middle.y), middle.x + way[0], middle.y + way[1])
+      if (KEYS[event.code]) {
+        if (!event.repeat) {
+          V.stop()
+          keys.add(event.code)
+          go(true)
+        }
       } else if (event.key === '+' || event.key === '=') zoom(LARGER, middle)
       else if (event.key === '-') zoom(1 / LARGER, middle)
-      else if (event.key === '0') does.home()
+      else if (event.key === '0' || event.key === 'Home') does.home()
       else if (event.key === 'Escape') does.back()
       else return
       event.preventDefault()
@@ -245,16 +317,13 @@ export function hands(sky, V, does, close, signal) {
     },
     { signal },
   )
+  // A key that is let go elsewhere is let go here too.
+  addEventListener('keyup', ({ code }) => { if (keys.delete(code)) go() }, { signal })
+  addEventListener('blur', letGo, { signal })
 
   return {
     /** Whether a hand is on the space. */
     busy: () => !!held || !!down?.moved,
-    /** While the space travels, the hand keeps the point it took. @param {number} x @param {number} z */
-    shift(x, z) {
-      if (!down?.ground) return
-      down.ground.x += x
-      down.ground.z += z
-    },
     /** A planet that goes takes the hand's hold with it. @param {Thing} thing */
     drop(thing) {
       if (held === thing) held = undefined

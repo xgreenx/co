@@ -86,7 +86,7 @@ impl Presses {
         }
     }
 
-    /// Whether the next item of list `list` may start: its browser is signed in. Where that ended since it pressed, its lists
+    /// Whether an item of list `list` may start: its browser is signed in. Where that ended since it pressed, its lists
     /// end.
     fn may_run(&self, list: u32) -> bool {
         let (Some(kept), Some(door)) = (self.pressing.list(list), &self.door) else {

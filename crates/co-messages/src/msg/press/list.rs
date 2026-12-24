@@ -102,9 +102,9 @@ impl Pressing {
 
     /// Runs list `list` from the item whose turn it is, until one runs on, stops it or was the last. It is for every step
     /// that lets a list go on: its press, an end told of by [`Pressing::read_again`], a skip, the daemon's start. `may` is
-    /// asked before each item, and none starts once it says no.
+    /// asked before each item and again once GitHub was read for it, and none starts once it says no.
     pub fn run_list(&self, list: u32, may: impl Fn() -> bool) {
-        while let Some(begun) = may().then(|| self.next_of_list(list)).flatten() {
+        while let Some(begun) = self.next_of_list(list, &may) {
             begun.finish();
         }
     }
@@ -130,6 +130,7 @@ impl Pressing {
             browser: &browser.name.to_string(),
             grade,
             moved: Some(Moved { from, to }),
+            may: None,
         };
         self.begin(item, ready, origin, held)
     }
@@ -193,9 +194,10 @@ impl Pressing {
         })
     }
 
-    /// The act of the next item of `list`, written down and not started yet; none once the list waits, stopped or ended.
-    fn next_of_list(&self, list: u32) -> Option<Begun> {
-        loop {
+    /// The act of the next item of `list`, written down and not started yet; none once the list waits, stopped or ended, or
+    /// `may` says no.
+    fn next_of_list(&self, list: u32, may: &dyn Fn() -> bool) -> Option<Begun> {
+        while may() {
             let waits = |kept: &KeptList| Some(kept.list.turn()?.clone()).filter(|listed| listed.is_waiting());
             let n = waits(&self.list(list)?)?.item;
             let held = self.busy.wait(n);
@@ -204,7 +206,7 @@ impl Pressing {
             if waits(&from)?.item != n {
                 continue;
             }
-            match self.take_turn(from, n, held) {
+            match self.take_turn(from, n, held, may) {
                 Ok(Some(begun)) => return Some(begun),
                 Ok(None) | Err(NotPressed::ListMoved) => {}
                 Err(error) => {
@@ -214,11 +216,19 @@ impl Pressing {
                 }
             }
         }
+        None
     }
 
     /// Reads the item `n` anew at its turn in `from`: its act, written down, where its button still does what was pressed. None
-    /// where it is done already or can't be started, which is written down.
-    fn take_turn(&self, from: KeptList, n: u32, held: Held) -> Result<Option<Begun>, NotPressed> {
+    /// where it is done already or can't be started, which is written down. The read may take long, so `may` and the owner's
+    /// stop of all work are asked once more after it; a `may` that says no leaves the turn as it is.
+    fn take_turn(
+        &self,
+        from: KeptList,
+        n: u32,
+        held: Held,
+        may: &dyn Fn() -> bool,
+    ) -> Result<Option<Begun>, NotPressed> {
         let read_at = from.list.turn().map(|listed| listed.mark.clone());
         let item = self
             .may_start(&from)
@@ -238,6 +248,10 @@ impl Pressing {
                     browser: &from.browser.name.to_string(),
                     grade: from.grade,
                     moved: Some(Moved { from: from.clone(), to }),
+                    may: Some(&|| match may() {
+                        true => self.may_start(&from),
+                        false => Err(NotPressed::ListMoved),
+                    }),
                 };
                 match self.begin(item, ready, origin, held) {
                     Ok(begun) => return Ok(Some(begun)),
