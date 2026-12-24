@@ -15,6 +15,7 @@ use co_messages::messages::room::{Part, Room};
 use co_messages::msg::press::routes::FreesDisk;
 use co_store::roster::Roster;
 use co_store::store::Store;
+use co_sys::FreeSpace as _;
 use serde::{Deserialize, Serialize};
 
 /// `disk.look`: the last look at the machine's disk.
@@ -270,7 +271,11 @@ impl Serves for DiskLooks {
         if again {
             self.begin()?;
         }
-        let free = Disk::free(&self.0.looker.home)
+        let free = self
+            .0
+            .looker
+            .home
+            .free_space()
             .map_err(|error| Refusal::new(format!("the disk's free space is not read: {error}")))?;
         let run = RunLog::at(self.0.looker.log.clone())
             .last()

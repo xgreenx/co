@@ -21,6 +21,7 @@ use std::time::Duration;
 use clap::Args;
 use co_command::shim::{Limit, LimitError};
 use co_core::{Build, ConfigError, Refusal, pattern};
+use co_sys::FreeSpace as _;
 use jiff::Timestamp;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -830,8 +831,7 @@ impl Call {
 
     /// The free bytes of the disk it ran on; none when they do not read.
     fn free(&self) -> Option<u64> {
-        let disk = rustix::fs::statvfs(self.disk.as_deref()?).ok()?;
-        Some(disk.f_bavail.saturating_mul(disk.f_frsize))
+        self.disk.as_deref()?.free_space().ok()
     }
 
     /// Whether its output went to a file.

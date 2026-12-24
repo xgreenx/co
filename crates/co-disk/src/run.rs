@@ -7,6 +7,7 @@ use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
 use co_core::Clock;
+use co_sys::FreeSpace as _;
 
 use crate::docker::DockerDisk;
 use crate::log::{Record, RunLog, Take};
@@ -41,7 +42,7 @@ impl Run<'_> {
         }
         self.log.add(&Record::Began {
             at: self.clock.now().into(),
-            free: Disk::free(self.disk.home)?,
+            free: self.disk.home.free_space()?,
         })?;
         self.finish()?;
         let things = chosen
@@ -69,7 +70,7 @@ impl Run<'_> {
         }
         self.log.add(&Record::Ended {
             at: self.clock.now().into(),
-            free: Disk::free(self.disk.home)?,
+            free: self.disk.home.free_space()?,
         })
     }
 
