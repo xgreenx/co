@@ -79,7 +79,7 @@ pub(crate) fn sample() -> Outcome<Merges> {
     Ok(route(&company)?.serve(())?)
 }
 
-pub fn titles() -> Outcome<MergeTitles> {
+pub(crate) fn titles() -> Outcome<MergeTitles> {
     let company = Company::of(&MEMBERS)?;
     let merges = route(&company)?;
     let screen = merges.screens.screen()?;
