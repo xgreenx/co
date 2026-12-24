@@ -151,6 +151,12 @@ test('a planet that glides to another orbit has its name when it lands', async (
   await company.open()
   await landed(page)
   await page.getByRole('button', { name: 'Whole map' }).click()
+  // The view has come to rest: on its way it hides names too.
+  await expect.poll(() => page.locator('.map-world').evaluate(async (world: HTMLElement) => {
+    const before = world.style.transform
+    for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame)
+    return world.style.transform === before
+  })).toBe(true)
   await expect(names(page).filter({ hasText: 'Trains' })).toBeVisible()
   const planet = page.locator('.map-planet', { hasText: 'Trains' })
   // The glide is held at its start and stepped by hand, so it takes as long on a slow machine as on a fast one.
