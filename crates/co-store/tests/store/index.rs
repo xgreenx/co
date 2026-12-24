@@ -1,24 +1,18 @@
-//! The lookups across tasks the daemon answers, from an index folded once and kept current from where each log was last
-//! read. It keeps each line's cited ids and equals a whole fold after any appends.
+//! The index of every task: folded once, kept current from where each log was last read, and equal to a whole fold
+//! after any appends.
 
 use std::error::Error;
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Duration;
 
-use co_core::daemon::{self, Caller, Daemon, Handler, Unanswered};
 use co_core::{
     Assigned, Body, Created, Decision, Event, Joined, PrLinked, StepTaken, Unassigned, Verdict, WindowGranted,
 };
-use co_core::{IdError, TaskId};
-use co_fixtures::{Suite, member_name};
-use co_store::index::{Holder, Index, IndexError, Lookups};
-use co_store::lookup::{Found, Lookup, LookupRoute, Membership};
+use co_fixtures::Suite;
+use co_store::index::{Index, Shared};
 use co_store::store::Store;
 use co_store::task::Task;
-use serde_json::value::{RawValue, to_raw_value};
 
 type Outcome = Result<(), Box<dyn Error>>;
 
@@ -190,6 +184,11 @@ fn ids<'t>(tasks: impl IntoIterator<Item = &'t Task>) -> Vec<&'t str> {
     tasks.into_iter().map(|task| task.id.as_str()).collect()
 }
 
+/// The tasks that link the pull request `url`.
+fn linking<'i>(index: &'i Index, url: &str) -> Vec<&'i str> {
+    ids(index.tasks().filter(|task| task.prs.contains_key(url)))
+}
+
 /// test_a_task_created_again_after_done_is_open: each `created` starts a new intake, so a log created again after
 /// `done` is open, in the index kept current as in a whole fold.
 #[test]
@@ -222,28 +221,6 @@ fn a_log_that_is_a_link_or_a_named_pipe_is_no_log() -> Outcome {
     logs.updated(&mut index, "T-0005")?;
     logs.updated(&mut index, "T-0006")?;
     assert_eq!(ids(index.tasks()), ["T-0001", "T-0002", "T-0003"]);
-    Ok(())
-}
-
-/// test_memberships_build_open_tasks_alone
-#[test]
-fn memberships_are_of_open_tasks_alone() -> Outcome {
-    let logs = readers()?;
-    logs.write("T-0003", &[("local_manager", assigned("architect", "local_member"))])?;
-    let index = Index::of(&logs.store)?;
-    let held = index.memberships(&logs.store, "member")?;
-    assert_eq!(
-        held.iter()
-            .map(|(task, role)| (task.id.as_str(), *role))
-            .collect::<Vec<_>>(),
-        [("T-0001", "developer")]
-    );
-    assert_eq!(
-        index.memberships(&logs.store, "local_member")?,
-        [],
-        "by name, not by session"
-    );
-    assert_eq!(ids(index.open()), ["T-0001"]);
     Ok(())
 }
 
@@ -281,55 +258,15 @@ fn an_open_task_linking_the_pr_comes_before_a_closed_one() -> Outcome {
     assert_eq!(index.task_of(URL)?.map(|task| task.id.as_str()), Some("T-0004"));
     logs.write("T-0005", &[("local_manager", created()), ("local_member", linked(URL))])?;
     match Index::of(&logs.store)?.task_of(URL) {
-        Err(IndexError::Shared { tasks, .. }) => assert_eq!(tasks, ["T-0004", "T-0005"]),
+        Err(Shared { tasks, .. }) => assert_eq!(tasks, ["T-0004", "T-0005"]),
         other => panic!("not refused: {other:?}"),
     }
     Ok(())
 }
 
-/// The tasks citing an id: a `P-`, `D-`, `M-` or `T-` id standing alone in any line, one of a kind this version
-/// skips included, open task or closed. An id after a line break, a tab or a control character the log writes as an
-/// escape stands alone too, and one after a written backslash and `n` does not. Red when the raw line is scanned.
+/// A log with a line that does not load is named with its file, and every other task is read.
 #[test]
-fn the_tasks_citing_an_id_are_found_by_any_line() -> Outcome {
-    let logs = readers()?;
-    logs.write(
-        "T-0001",
-        &[(
-            "local_manager",
-            noted("triage", "per P-0002 and M-74154; not XP-0001, T-0311x or D-"),
-        )],
-    )?;
-    let escaped = "findings:\nP-0004 says\tP-0005 and\u{1}P-0006; not a\\nP-0007";
-    logs.write(
-        "T-0004",
-        &[
-            ("local_manager", created()),
-            ("local_manager", noted("triage", escaped)),
-        ],
-    )?;
-    logs.add(
-        "T-0003",
-        "{\"v\": 1, \"kind\": \"a-kind-to-come\", \"at\": \"x\", \"session\": \"s\", \"why\": \"P-0002\", \"refs\": [1, null, \"D-0031\"]}\n",
-    )?;
-    let index = Index::of(&logs.store)?;
-    assert_eq!(ids(index.citing("P-0002")), ["T-0001", "T-0003"]);
-    assert_eq!(ids(index.citing("M-74154")), ["T-0001"]);
-    assert_eq!(ids(index.citing("D-0031")), ["T-0003"]);
-    for id in ["P-0004", "P-0005", "P-0006"] {
-        assert_eq!(ids(index.citing(id)), ["T-0004"], "{id}");
-    }
-    for none in ["P-0001", "T-0071", "D-", "P-064", "P-0007"] {
-        assert_eq!(ids(index.citing(none)), Vec::<&str>::new(), "{none}");
-    }
-    Ok(())
-}
-
-/// test_a_closed_log_with_a_line_the_load_refuses_gates_its_names, and
-/// test_a_closed_log_broken_only_in_a_value_is_gated_once_a_reader_builds_it: the index folds every log, so a log
-/// broken in a value gates its names from the start.
-#[test]
-fn a_log_that_does_not_load_gates_the_names_it_holds() -> Outcome {
+fn a_log_that_does_not_load_is_named_beside_the_tasks_that_do() -> Outcome {
     let bad = [
         "{not json",
         r#"{"v":1,"at":"x","kind":["pr"],"session":"s"}"#,
@@ -339,41 +276,13 @@ fn a_log_that_does_not_load_gates_the_names_it_holds() -> Outcome {
         let logs = readers()?;
         logs.add("T-0003", &format!("{line}\n"))?;
         let index = Index::of(&logs.store)?;
-        assert_eq!(index.broken().keys().collect::<Vec<_>>(), ["T-0003"], "{line}");
-        let refused = index.memberships(&logs.store, "member");
-        assert!(refused.is_ok(), "T-0003 does not name the member: {line}");
-        logs.add("T-0003", "{\"v\": 1, \"kind\": \"assigned\", \"name\": \"member\"}\n")?;
-        let index = Index::of(&logs.store)?;
-        match index.memberships(&logs.store, "member") {
-            Err(IndexError::Unreadable(said)) => assert!(said.contains("T-0003/events.jsonl"), "{said}"),
-            other => panic!("not refused: {other:?}"),
-        }
-        assert_eq!(index.task_of(URL)?.map(|task| task.id.as_str()), Some("T-0002"));
-    }
-    Ok(())
-}
-
-/// A broken log gates a name whichever way its line escapes it: a quote or a backslash escaped, and a character past
-/// ASCII written as it is or as a `\u` escape.
-#[test]
-fn a_log_that_does_not_load_gates_a_name_it_escapes() -> Outcome {
-    for (name, spelt) in [
-        ("o\"brien", r#""o\"brien""#),
-        ("back\\slash", r#""back\\slash""#),
-        ("zoë", "\"zoë\""),
-        ("zoë", r#""zoë""#),
-    ] {
-        let logs = readers()?;
-        logs.add(
-            "T-0003",
-            &format!("{{not json\n{{\"v\": 1, \"kind\": \"assigned\", \"name\": {spelt}}}\n"),
-        )?;
-        let index = Index::of(&logs.store)?;
-        let refused = index.memberships(&logs.store, name);
-        assert!(
-            matches!(refused, Err(IndexError::Unreadable(_))),
-            "{spelt}: {refused:?}"
-        );
+        let broken: Vec<_> = index.broken().iter().collect();
+        let [(task, why)] = broken[..] else {
+            panic!("{line}: {broken:?}");
+        };
+        assert_eq!(task, "T-0003", "{line}");
+        assert!(why.contains("T-0003/events.jsonl"), "{why}");
+        assert_eq!(ids(index.tasks()), ["T-0001", "T-0002"], "{line}");
     }
     Ok(())
 }
@@ -392,7 +301,8 @@ fn a_line_cut_short_is_read_once_its_write_ends() -> Outcome {
     let (head, tail) = line.split_at(line.len() / 2);
     logs.add("T-0001", head)?;
     logs.updated(&mut index, "T-0001")?;
-    assert!(index.task_of("https://github.com/ada/company/pull/11")?.is_none());
+    let added = "https://github.com/ada/company/pull/11";
+    assert_eq!(linking(&index, added), Vec::<&str>::new());
     assert_eq!(
         (ids(index.open()), index.broken().len()),
         (vec!["T-0001"], 0),
@@ -400,10 +310,7 @@ fn a_line_cut_short_is_read_once_its_write_ends() -> Outcome {
     );
     logs.add("T-0001", &format!("{tail}\n"))?;
     logs.updated(&mut index, "T-0001")?;
-    let task = index
-        .task_of("https://github.com/ada/company/pull/11")?
-        .ok_or("linked")?;
-    assert_eq!(task.prs.len(), 1);
+    assert_eq!(linking(&index, added), ["T-0001"]);
     Ok(())
 }
 
@@ -419,7 +326,7 @@ fn a_log_written_over_is_folded_again() -> Outcome {
     fs::write(&renamed, text.replace("company/pull/9", "company/pull/8"))?;
     fs::rename(&renamed, &log)?;
     logs.updated(&mut index, "T-0002")?;
-    assert!(index.task_of(URL)?.is_none());
+    assert_eq!(linking(&index, URL), Vec::<&str>::new());
     let first = text.lines().next().map(|line| format!("{line}\n")).unwrap_or_default();
     OpenOptions::new()
         .write(true)
@@ -475,7 +382,7 @@ fn a_last_line_with_bytes_that_are_no_utf8_is_read_on_from_its_end() -> Outcome 
     logs.updated(&mut index, "T-0001")?;
     logs.write("T-0001", &[("local_member", linked(URL))])?;
     logs.updated(&mut index, "T-0001")?;
-    assert_eq!(index.task_of(URL)?.map(|task| task.id.as_str()), Some("T-0001"));
+    assert_eq!(linking(&index, URL), ["T-0001"]);
     Ok(())
 }
 
@@ -528,43 +435,11 @@ impl Picks {
     }
 }
 
-/// After appends of every kind the lookups read, the index kept from offsets equals a whole fold, and its
-/// role holders include the four standing members who hold another role on a task than the roster gives them.
+/// After appends of every kind, the index kept from offsets equals a whole fold.
 #[test]
 fn the_index_kept_from_offsets_equals_a_whole_fold_after_any_appends() -> Outcome {
     let logs = readers()?;
     let mut index = Index::of(&logs.store)?;
-    let cross = [
-        ("developer", "local_rev-1"),
-        ("developer", "local_rev-2"),
-        ("architect", "local_perf-1"),
-        ("developer", "local_rel-1"),
-    ];
-    for (role, member) in cross {
-        logs.write("T-0001", &[("local_manager", assigned(role, member))])?;
-        logs.updated(&mut index, "T-0001")?;
-    }
-    logs.write("T-0003", &[("local_manager", assigned("developer", "local_closed"))])?;
-    logs.updated(&mut index, "T-0003")?;
-    let developers: Vec<Holder<'_>> = index.holders("developer").collect();
-    let members: Vec<(&str, Option<&str>)> = developers.iter().map(|holder| (holder.member, holder.name)).collect();
-    assert_eq!(
-        members,
-        [
-            ("local_member", Some("member")),
-            ("local_rev-1", Some("rev-1")),
-            ("local_rev-2", Some("rev-2")),
-            ("local_rel-1", Some("rel-1"))
-        ]
-    );
-    assert_eq!(
-        index
-            .holders("architect")
-            .map(|holder| (holder.task, holder.member))
-            .collect::<Vec<_>>(),
-        [("T-0001", "local_perf-1")]
-    );
-
     let tasks = ["T-0001", "T-0002", "T-0003", "T-0005"];
     let members = ["local_member", "local_rev-1", "local_perf-1", "local_gone"];
     let roles = ["developer", "architect", "team-lead", "security-auditor"];
@@ -607,173 +482,6 @@ fn the_index_kept_from_offsets_equals_a_whole_fold_after_any_appends() -> Outcom
     assert!(
         index.broken().contains_key("T-0006"),
         "a step no task takes breaks its log"
-    );
-    Ok(())
-}
-
-/// The daemon's socket in one process: each ask goes through the handler's JSON, as a line on the socket would.
-struct InProcess<'l>(&'l Lookups);
-
-impl Daemon for InProcess<'_> {
-    fn ask_line(&self, route: &str, ask: &RawValue, _deadline: Duration) -> Result<Box<RawValue>, Unanswered> {
-        let caller = Caller { pid: 1, pid_version: 1 };
-        Ok(to_raw_value(&self.0.handle(&caller, route, ask))?)
-    }
-}
-
-impl Logs {
-    /// The daemon's handler over a store of the same folder.
-    fn lookups(&self) -> Result<Lookups, Box<dyn Error>> {
-        Ok(Lookups::new(Arc::new(Store::folder(&self.root)))?)
-    }
-}
-
-/// A lookup asked as a command asks the daemon.
-trait Asked {
-    fn ask(&self, lookup: &Lookup) -> Result<Found, Unanswered>;
-}
-
-impl Asked for Lookups {
-    fn ask(&self, lookup: &Lookup) -> Result<Found, Unanswered> {
-        daemon::ask::<LookupRoute>(&InProcess(self), lookup, Duration::from_secs(1))
-    }
-}
-
-fn task_ids(ids: &[&str]) -> Result<Vec<TaskId>, IdError> {
-    ids.iter().map(|id| id.parse()).collect()
-}
-
-/// Each lookup answers over the socket's JSON, an open linking task before a closed
-/// one, holders by name with the manager's session as `manager`, and memberships of open tasks by name.
-#[test]
-fn each_lookup_is_answered_from_the_index() -> Outcome {
-    let logs = readers()?;
-    logs.write(
-        "T-0001",
-        &[
-            ("local_manager", noted("triage", "per P-0002")),
-            ("local_manager", assigned("developer", "local_rev-1")),
-        ],
-    )?;
-    logs.write("T-0003", &[("local_manager", noted("done", "per P-0002"))])?;
-    let odd = Assigned {
-        role: "reviewer".into(),
-        member: "local_odd".into(),
-        name: "../odd".into(),
-        repo: None,
-        reviews: String::new(),
-    };
-    logs.write("T-0004", &[("local_manager", created()), ("local_manager", odd.into())])?;
-    let lookups = logs.lookups()?;
-    assert_eq!(
-        lookups.ask(&Lookup::TaskOf(URL.parse()?))?,
-        Found::Task(Some("T-0002".parse::<TaskId>()?))
-    );
-    assert_eq!(
-        lookups.ask(&Lookup::TaskOf("https://github.com/ada/company/pull/10".parse()?))?,
-        Found::Task(None)
-    );
-    let names = |names: &[&str]| Found::Members(names.iter().map(|name| member_name(name)).collect());
-    assert_eq!(
-        lookups.ask(&Lookup::Holders("developer".into()))?,
-        names(&["member", "rev-1"])
-    );
-    assert_eq!(lookups.ask(&Lookup::Holders("manager".into()))?, names(&["manager"]));
-    assert_eq!(
-        lookups.ask(&Lookup::Holders("reviewer".into()))?,
-        names(&["local_odd"]),
-        "a holder whose name is no name goes by its session"
-    );
-    assert_eq!(lookups.ask(&Lookup::Holders("architect".into()))?, names(&[]));
-    assert_eq!(
-        lookups.ask(&Lookup::Citing("P-0002".into()))?,
-        Found::Tasks(task_ids(&["T-0001", "T-0003"])?)
-    );
-    assert_eq!(
-        lookups.ask(&Lookup::Memberships(member_name("member")))?,
-        Found::Memberships(vec![Membership {
-            task: "T-0001".parse::<TaskId>()?,
-            role: "developer".into(),
-        }])
-    );
-    Ok(())
-}
-
-/// A member holding a role in two open tasks is named once; one assigned with no name is left out, since a role's
-/// holders are reached by name.
-#[test]
-fn a_holder_on_two_tasks_is_named_once() -> Outcome {
-    let logs = readers()?;
-    let nameless = Assigned {
-        role: "developer".into(),
-        member: "local_nameless".into(),
-        name: String::new(),
-        repo: None,
-        reviews: String::new(),
-    };
-    logs.write(
-        "T-0004",
-        &[
-            ("local_manager", created()),
-            ("local_manager", assigned("developer", "local_member")),
-            ("local_manager", nameless.into()),
-        ],
-    )?;
-    let found = logs.lookups()?.ask(&Lookup::Holders("developer".into()))?;
-    assert_eq!(found, Found::Members(vec![member_name("member")]));
-    Ok(())
-}
-
-/// What the handler refuses, each with the reason the member reads: two open tasks linking one PR, a cited id of no
-/// kind a log cites, a log that does not load naming the member, an ask that is no lookup, and another crate's route.
-#[test]
-fn the_handler_refuses_with_its_reason() -> Outcome {
-    let logs = readers()?;
-    for task in ["T-0004", "T-0005"] {
-        logs.write(task, &[("local_manager", created()), ("local_member", linked(URL))])?;
-    }
-    let lookups = logs.lookups()?;
-    let refused = |lookup: Lookup| match lookups.ask(&lookup) {
-        Err(Unanswered::Refused(said)) => Ok(said),
-        other => Err(format!("not refused: {other:?}")),
-    };
-    let said = refused(Lookup::TaskOf(URL.parse()?))?;
-    assert!(said.contains("T-0004, T-0005"), "{said}");
-    for id in ["X-0001", "P-", "P0644", "PD-1", "P-06a"] {
-        let said = refused(Lookup::Citing(id.into()))?;
-        assert!(said.contains("is no P-, D-, M- or T- id"), "{id}: {said}");
-    }
-    logs.add("T-0003", "{not json\n{\"v\": 1, \"name\": \"member\"}\n")?;
-    let said = match logs.lookups()?.ask(&Lookup::Memberships(member_name("member"))) {
-        Err(Unanswered::Refused(said)) => said,
-        other => return Err(format!("not refused: {other:?}").into()),
-    };
-    assert!(said.contains("T-0003/events.jsonl"), "{said}");
-    let caller = Caller { pid: 1, pid_version: 1 };
-    let garbled = RawValue::from_string(r#"{"task_of": "not a link"}"#.to_owned())?;
-    let garbled = lookups.handle(&caller, "store.lookup", &garbled);
-    assert!(matches!(garbled, daemon::Reply::Refused(said) if said.starts_with("no store.lookup ask: ")));
-    assert_eq!(lookups.routes(), ["store.lookup"]);
-    Ok(())
-}
-
-/// The daemon's `changed` takes a log's new lines in: a link appended to an open task is found from then on.
-#[test]
-fn a_change_the_daemon_reports_is_answered_from_then_on() -> Outcome {
-    let logs = readers()?;
-    let lookups = logs.lookups()?;
-    let pr: co_core::PullRequestRef = "https://github.com/ada/company/pull/11".parse()?;
-    assert_eq!(lookups.ask(&Lookup::TaskOf(pr.clone()))?, Found::Task(None));
-    logs.write("T-0001", &[("local_member", linked(&pr.to_string()))])?;
-    assert_eq!(
-        lookups.ask(&Lookup::TaskOf(pr.clone()))?,
-        Found::Task(None),
-        "not reported yet"
-    );
-    lookups.changed(&"T-0001".parse::<TaskId>()?)?;
-    assert_eq!(
-        lookups.ask(&Lookup::TaskOf(pr))?,
-        Found::Task(Some("T-0001".parse::<TaskId>()?))
     );
     Ok(())
 }
