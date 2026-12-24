@@ -76,6 +76,22 @@ fn an_equal_ask_within_a_minute_takes_the_last_answer_and_reads_no_log() {
     assert_eq!(after.input("T-0001") - before.input("T-0001"), 99);
 }
 
+/// Break: keep an answer whatever it left unread.
+#[test]
+fn an_answer_that_left_a_place_unread_serves_no_second_ask() {
+    let company = company();
+    let tally = company.tally();
+    tally.first_pass();
+    let project = company.project();
+    let set = |mode: u32| fs::set_permissions(&project, Permissions::from_mode(mode)).unwrap_or_else(|e| panic!("{e}"));
+
+    set(0o000);
+    let half = tally.served(&co(), Timestamp::UNIX_EPOCH);
+    set(0o755);
+    assert_eq!(half.unlisted, 1);
+    assert_eq!(tally.served(&co(), Timestamp::UNIX_EPOCH).unlisted, 0);
+}
+
 /// Break: serve the last answer to any ask.
 #[test]
 fn another_ask_within_the_minute_is_answered_anew() {

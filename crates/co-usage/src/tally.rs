@@ -255,7 +255,8 @@ impl Tally {
     }
 
     /// [`Tally::answer`], or the last answer while it is younger than a minute and was asked the same: every board asks
-    /// with the same tasks and staff, so one read of the logs serves them all.
+    /// with the same tasks and staff, so one read of the logs serves them all, its live states up to a minute old. An
+    /// answer with logs left to read or places not read is not kept, so the next ask reads again.
     pub fn served(&self, ask: &Ask, now: Timestamp) -> Document {
         let mut served = self.served.lock().whole();
         let fresh = |last: &&Served| {
@@ -265,7 +266,7 @@ impl Tally {
             return last.document.clone();
         }
         let document = self.answer(ask, now);
-        *served = Some(Served {
+        *served = (document.pending == 0 && document.unlisted == 0).then(|| Served {
             ask: ask.clone(),
             at: now,
             document: document.clone(),
