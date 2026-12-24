@@ -408,9 +408,7 @@ impl<G: GitHub, S: Staffed> Deploys<G, S> {
         };
         let pr = pr.to_string();
         let mut linking: BTreeSet<String> = self.staff.read(|index, _| {
-            let links = index
-                .open()
-                .filter(|task| task.prs.keys().any(|url| url.eq_ignore_ascii_case(&pr)));
+            let links = index.open().filter(|task| task.linked(&pr).is_some());
             links.map(|task| task.id.clone()).collect()
         })?;
         if !own.is_empty() {

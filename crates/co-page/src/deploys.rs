@@ -3,9 +3,10 @@
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Body, Conclusion, Deployed, Line, Refusal, Repo, RunRef, Screens, TaskId};
+use co_core::{At, Body, Conclusion, Deployed, Refusal, Repo, RunRef, TaskId};
 use co_messages::members::KeptStaff;
 use co_messages::underway::{self, Running, Underway};
+use co_shown::{Line, Screens};
 use serde::{Deserialize, Serialize};
 
 use crate::reader::{Reader, repos};

@@ -18,6 +18,7 @@ use co_messages::button::Buttons;
 use co_messages::queue::QueueCheck;
 use co_reader::ReaderToml;
 use co_run::Lanes;
+use co_shown::{PageList, PageLook};
 use co_staff::servers::WakeServers;
 use co_watch::alertwatch::AlertSource;
 use co_watch::checks::Check;
@@ -269,8 +270,8 @@ impl Setting {
             Setting::Memory => MemoryToml::of(build).map(|_| ())?,
             Setting::Notes => drop(build.closed_tasks()?),
             Setting::Page => {
-                build.unnamed()?;
-                build.page_look()?;
+                PageList::of(build)?;
+                PageLook::of(build)?;
             }
             Setting::Projects => drop(Projects::of(build)?),
             Setting::Reader => drop(ReaderToml::of(build)?),

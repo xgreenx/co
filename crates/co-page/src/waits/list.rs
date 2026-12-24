@@ -1,9 +1,10 @@
 //! Several buttons that were pressed at once, as the page shows how far they came.
 
-use co_core::{At, Held, Line};
+use co_core::At;
 use co_messages::button::list::{ListItem, ListStand};
 use co_messages::button::{Act, Stand};
 use co_messages::messages::lists::KeptList;
+use co_shown::{Held, Line};
 use serde::{Deserialize, Serialize};
 
 use super::button::WaitingStand;

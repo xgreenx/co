@@ -17,7 +17,6 @@ mod json;
 mod launchd;
 mod launcher;
 mod leaving;
-mod line;
 mod named;
 mod plan;
 mod pr_state;

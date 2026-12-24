@@ -6,10 +6,11 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use co_core::{Build, Config, MANAGER, PrLinked, Screens};
+use co_core::{Build, Config, MANAGER, PrLinked};
 use co_fixtures::tasks::{REPO, TaskFolder, session};
 use co_messages::members::KeptStaff;
 use co_messages::messages::room::{Part, Room};
+use co_shown::Screens;
 use co_store::task::Task;
 use co_watch::duty::Duty;
 use co_watch::unnamed::{LostEntries, LostEntriesTold, StoreScreens};
