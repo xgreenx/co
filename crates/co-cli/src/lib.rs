@@ -71,6 +71,7 @@ use cmd::{
 use co_core::company::{Settings, SettingsError};
 use co_core::daemon::{self, Daemon, NoSocket, Socket, StoreId, StoreKind};
 use co_core::{Build, Clock, Config, EachWay, Env, Home, Pid, Refusal, SessionRecords, System, SystemClock};
+use co_messages::files::Files;
 use co_messages::members::KeptStaff;
 use co_messages::queue::{Item, OpenRoute, QueueCheck};
 use co_store::publish::{LOG, Spawn};
@@ -648,6 +649,13 @@ impl<'a> Company<'a> {
             inside: home.page_socket(&id),
             internet: Some(home.page_internet_socket(&id)),
         })
+    }
+
+    /// The files the owner sent on the page of this store.
+    pub(crate) fn owners_files(&self) -> Result<Files, Refusal> {
+        let (id, kind) = self.served()?;
+        let home = kind.home().map_err(NoSocket::NoHome)?;
+        Ok(Files::beside(&home.words_dir(&id)))
     }
 
     /// The caller's open items, as the daemon names them.

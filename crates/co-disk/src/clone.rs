@@ -1,5 +1,6 @@
 //! The clone a build folder stands in: whose it is, and whether git keeps something of that folder.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -31,17 +32,15 @@ impl Clone<'_> {
     }
 
     /// The folders in which git tracks a lockfile, from its top on.
-    pub(crate) fn installs(&self) -> Result<Vec<PathBuf>, RunError> {
+    pub(crate) fn installs(&self) -> Result<BTreeSet<PathBuf>, RunError> {
         let globs = LOCKFILES.map(|name| format!(":(glob)**/{name}"));
         let mut asked = vec!["ls-files", "-z", "--"];
         asked.extend(globs.iter().map(String::as_str));
         let printed = String::from_utf8_lossy(&self.git(&asked)?).into_owned();
-        let mut folders: Vec<PathBuf> = printed
+        Ok(printed
             .split_terminator('\0')
             .filter_map(|lockfile| Path::new(lockfile).parent().map(Path::to_owned))
-            .collect();
-        folders.dedup();
-        Ok(folders)
+            .collect())
     }
 
     /// Whether git tracks a lockfile in `folder`, and each one stands there as committed.

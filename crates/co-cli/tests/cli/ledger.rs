@@ -278,6 +278,7 @@ fn said(sentence: &str, word: Word) -> word::Said {
         way: Way::Inside,
         sentence: sentence.to_owned(),
         word: Some(word),
+        files: Vec::new(),
     }
 }
 

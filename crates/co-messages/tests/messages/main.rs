@@ -10,6 +10,7 @@ mod buttons;
 mod change;
 mod door;
 mod due;
+mod files;
 mod fixed;
 mod folds;
 mod held;

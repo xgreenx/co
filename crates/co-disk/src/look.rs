@@ -19,7 +19,7 @@ use crate::users::{Users, UsersError};
 /// The build folder of a clone, at its top.
 const TARGET: &str = "target";
 /// The folder a package manager installs into, beside its lockfile.
-const PACKAGES: &str = "node_modules";
+pub(crate) const PACKAGES: &str = "node_modules";
 
 /// A machine's disk under the rules of what may go.
 pub struct Disk<'a> {
