@@ -46,7 +46,9 @@ use guides::RecallFile;
 pub use lanes::{Ci, Front, Lane, Lanes, NamedTests};
 pub use limits::{Limit, Never, PassedOver, StaffLimits, Work};
 use merge::MergeFile;
-pub use merge::{Account, AskedMethod, ByRepoError, Changed, Critical, HeldBy, MergeTable, Ruling, UnknownWord};
+pub use merge::{
+    Account, AskedMethod, ByHand, ByRepoError, Changed, Critical, HeldBy, MergeTable, Ruling, UnknownWord,
+};
 pub use notes::ClosedTasks;
 use notes::NotesFile;
 use page::PageFile;
