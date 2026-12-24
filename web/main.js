@@ -2,7 +2,7 @@
 
 import { called, clock, el } from './dom.js'
 import { map } from './map/map.js'
-import { needing, nothing, opens, walk } from './needs.js'
+import { opens, REST, stops, walk } from './needs.js'
 import { buttons } from './press.js'
 import { forms } from './say/say.js'
 import { askWord, follow, lately, press, pressList, read, say } from './source.js'
@@ -37,6 +37,8 @@ const LONGEST_MS = 24 * 60 * 60_000
 /** @param {string} id */
 const byId = (id) => /** @type {HTMLElement} */ (document.getElementById(id))
 const dialog = /** @type {HTMLDialogElement} */ (byId('card'))
+/** The button at the edge, with how many things wait. */
+const needs = byId('needs')
 let shape = map(byId('shape'), open)
 /** Reads anew what waits. An old list would say that a press did not start, so without an answer none stays. */
 const look = () =>
@@ -146,10 +148,9 @@ function draw() {
         : []),
     ...(waits?.hidden ? [el('small', 'quiet', `${waits.hidden} of them not shown here`)] : []),
   )
-  const [first] = waiting(waits)
-  const link = /** @type {HTMLAnchorElement} */ (byId('first'))
-  link.href = first ? `#waits/${first.key}` : ''
-  link.replaceChildren(...(first ? [el('small', '', `1 of ${all}`), el('strong', '', first.what)] : []))
+  needs.hidden = !all
+  needs.textContent = `${all}`
+  needs.ariaLabel = `${all} ${all === 1 ? 'thing waits' : 'things wait'} for you: open`
   shape.update(parts)
   says.update(parts)
   acts.update(waits?.items ?? [])
@@ -158,7 +159,6 @@ function draw() {
   for (const one of opened.values()) one?.update(parts, role)
   drawRole()
   drawView()
-  drawNeeds()
   void drawCard()
 }
 
@@ -237,7 +237,6 @@ function drawView() {
   void load(view)
   depth.hidden = view !== 'shape' || !deep
   if (view !== 'shape') playing?.abort()
-  byId('first').hidden = view !== 'shape' || !waiting(parts.waits).length
   if (view === 'missed' && parts.missed) readTo(parts.missed.next ?? parts.missed.until)
 }
 
@@ -249,52 +248,83 @@ const stage = el('div', 'stage')
 const round = walk((task) => turn(task))
 dialog.append(stage, round.place)
 const inRound = () => !!history.state?.round
-const waits = () => needing(parts, opens(acts, says))
-/** When the card of an answered task makes room for the next. @type {ReturnType<typeof setTimeout> | undefined} */
+const waits = () => stops(parts, opens(acts, says))
+/** When the card where nothing waits any more makes room for the next. @type {ReturnType<typeof setTimeout> | undefined} */
 let passes
+/** How many cards came up so far. */
+let turns = 0
 
-const needs = byId('needs')
 needs.addEventListener('click', () => {
-  history.pushState({ card: true, round: true }, '', `#task/${waits().ids[0] ?? ''}`)
+  const [first] = waits()
+  if (first === undefined) return nothing()
+  history.pushState({ card: true, round: true }, '', `#task/${first}`)
   void drawCard()
 })
 
-function drawNeeds() {
-  const { ids } = waits()
-  needs.hidden = !ids.length
-  needs.textContent = `${ids.length}`
-  needs.ariaLabel = `${ids.length} ${ids.length === 1 ? 'task waits' : 'tasks wait'} for you: open`
+/** Says over the view that nothing waits, for a moment or until a touch. */
+function nothing() {
+  const place = byId('nothing')
+  place.textContent = 'Nothing waits for you.'
+  const over = new AbortController()
+  const end = () => {
+    place.textContent = ''
+    over.abort()
+  }
+  const timer = setTimeout(end, 2_000)
+  over.signal.addEventListener('abort', () => clearTimeout(timer))
+  addEventListener('pointerdown', end, { signal: over.signal })
 }
 
-/** The card folds away and that of `task` comes up, or the word that nothing waits. @param {string} [task] */
-async function turn(task) {
-  clearTimeout(passes)
-  passes = undefined
+/** The card folds away and that of `stop` comes up; without one, the walk is over. @param {string} [stop] */
+async function turn(stop) {
+  stay()
+  const mine = ++turns
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
   stage.inert = true
-  if (!calm) await stage.animate([{}, { opacity: 0, transform: 'translateY(-12%) scale(0.86)' }], { duration: 220, easing: 'ease-in' }).finished
-  // It was closed meanwhile.
+  const folds = calm ? undefined : stage.animate([{}, { opacity: 0, transform: 'translateY(-12%) scale(0.86)' }], { duration: 220, easing: 'ease-in', fill: 'forwards' })
+  // A window that closes meanwhile cancels it.
+  await folds?.finished.catch(() => {})
+  if (mine !== turns) return folds?.cancel()
   if (inRound()) {
-    history.replaceState(history.state, '', `#task/${task ?? ''}`)
-    await drawCard()
-    if (!calm) stage.animate([{ opacity: 0, transform: 'translateY(14%) scale(0.94)' }, {}], { duration: 260, easing: 'ease-out' })
+    if (stop === undefined) {
+      close()
+      nothing()
+    } else {
+      history.replaceState(history.state, '', `#task/${stop}`)
+      await drawCard()
+      if (!calm) stage.animate([{ opacity: 0, transform: 'translateY(14%) scale(0.94)' }, {}], { duration: 260, easing: 'ease-out' })
+    }
   }
+  folds?.cancel()
   // A press meant for the card before is not taken by this one.
-  setTimeout(() => { stage.inert = false }, made?.SETTLES)
+  setTimeout(() => {
+    if (mine !== turns) return
+    stage.inert = false
+    // The button that had the focus went with its card.
+    if (dialog.open && !dialog.contains(document.activeElement?.closest('button, a, summary, input, textarea') ?? null)) stage.querySelector('h2')?.focus({ preventScroll: true })
+  }, made?.SETTLES)
 }
 
-/** Shows how far he is; once nothing of this task waits any more, the next one comes, unless he reads a page of it. @param {string} task */
-function pass(task) {
+/** The card that stands stays. */
+function stay() {
+  clearTimeout(passes)
+  passes = undefined
+}
+
+/** Shows how far he is; once nothing waits at this stop any more, the next one comes, unless he reads a page of the card. @param {string} here */
+function pass(here) {
   if (!inRound()) return round.hide()
-  const { ids } = waits()
-  round.show(ids, task)
-  if (ids.includes(task) || shown?.reads()) {
-    clearTimeout(passes)
-    passes = undefined
-  } else passes ??= setTimeout(() => void turn(round.after()), made?.STAYS)
+  // Without an answer nobody knows what still waits.
+  if (!parts.waits) return stay()
+  const all = waits()
+  round.show(all, here)
+  if (all.includes(here) || shown?.reads()) stay()
+  else passes ??= setTimeout(() => void turn(round.after()), made?.STAYS)
 }
 /** The one that stands open. @type {ReturnType<typeof import('./card.js').card> | undefined} */
 let shown
+/** The card of what waits without a task, while it stands. @type {ReturnType<typeof import('./card.js').rest> | undefined} */
+let rests
 
 /** Shows the card of the task that the address names. */
 async function drawCard() {
@@ -302,9 +332,11 @@ async function drawCard() {
     const id = location.hash.match(/^#task\/(.+)$/)?.[1]
     return parts.tasks?.tasks.find((one) => one.id === id)
   }
-  if (named() && !made) {
+  /** Whether the address is that of the last stop. */
+  const last = () => inRound() && location.hash === `#task/${REST}`
+  if ((named() || last()) && !made) {
     const loaded = await import('./card.js').catch(() => null)
-    if (!loaded && named()) {
+    if (!loaded && (named() || last())) {
       const again = el('button', 'button', 'Load the page again')
       again.addEventListener('click', () => location.reload())
       stage.replaceChildren(el('div', 'failed', el('p', '', 'The card did not load.'), again))
@@ -314,21 +346,27 @@ async function drawCard() {
     made = loaded
   }
   const task = named()
-  if (!task || !made) {
-    clearTimeout(passes)
-    passes = undefined
-    round.hide()
+  if (!task) {
     shown?.clear()
     shown = undefined
-    if (!inRound() || location.hash !== '#task/') return dialog.close()
-    stage.replaceChildren(nothing(waits().loose, close))
-    if (!dialog.open) dialog.showModal()
-    return
   }
-  if (!shown) stage.replaceChildren()
-  shown ??= made.card(stage, acts, says, close)
-  shown.show(task, parts)
-  pass(task.id)
+  if (task || !last()) {
+    rests?.clear()
+    rests = undefined
+  }
+  if (made && task) {
+    shown ??= made.card(stage, acts, says, close)
+    shown.show(task, parts)
+    pass(task.id)
+  } else if (made && last()) {
+    rests ??= made.rest(stage, acts, says, close)
+    rests.show(parts)
+    pass(REST)
+  } else {
+    stay()
+    round.hide()
+    return dialog.close()
+  }
   if (!dialog.open) dialog.showModal()
 }
 

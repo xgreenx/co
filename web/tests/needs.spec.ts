@@ -1,35 +1,100 @@
-import { expect } from '@playwright/test'
-import { test } from './open.js'
+import type { Page } from '@playwright/test'
+import { expect, test, type Company } from './open.js'
 
-test('the button at the edge leads from one waiting task to the next until nothing waits', async ({ company, page }, info) => {
-  company.press = (sent) => {
-    if (sent.send === 'ask') return { ask: { sentence: 'as asked', mark: 'c4' } }
-    if (sent.send === 'word') return { said: { id: 'W-0001', sentence: 'as asked', undoable: false } }
-  }
-  if (info.project.name === 'android') await page.setViewportSize({ width: 390, height: 844 })
-  await company.open()
-  const edge = page.getByRole('button', { name: /wait(s)? for you: open/ })
-  await expect(edge).toBeVisible()
-  await page.waitForTimeout(800)
-  await page.screenshot({ path: info.outputPath('1-edge.png') })
-  await edge.click()
-  const card = page.getByRole('dialog')
-  const bar = card.getByRole('navigation', { name: 'What waits for you' })
-  await expect(bar).toContainText('1 of ')
-  await page.waitForTimeout(500)
-  await page.screenshot({ path: info.outputPath('2-card.png') })
-  await bar.getByRole('button', { name: 'The next one' }).click()
-  await expect(bar).toContainText('2 of ')
-  await page.waitForTimeout(700)
-  await page.screenshot({ path: info.outputPath('3-next.png') })
-  // Nothing of the sample waits any more: the card makes room.
-  company.answers['page.waits'] = { ...company.answers['page.waits']!, items: [], blockers: [] }
+const edge = (page: Page) => page.locator('#needs')
+const card = (page: Page) => page.locator('#card')
+const bar = (page: Page) => page.getByRole('navigation', { name: 'What waits for you' })
+const next = (page: Page) => bar(page).getByRole('button', { name: 'The next one' })
+
+/** Takes what the list holds of these off it, as the company does once it is settled. */
+function settle(company: Company, ...whats: string[]) {
+  const waits = company.answers['page.waits']!
+  waits.items = waits.items.filter(({ what }) => !whats.includes(what))
+  waits.blockers = waits.blockers.filter(({ what }) => !whats.includes(what))
   company.move('waits')
-  await expect(bar).toContainText('Done')
-  await expect(card).toContainText('Nothing waits for you.')
-  await page.waitForTimeout(500)
-  await page.screenshot({ path: info.outputPath('4-nothing.png') })
-  await card.getByRole('button', { name: 'Close' }).click()
-  await expect(card).toBeHidden()
-  await expect(edge).toBeHidden()
+}
+
+/** Break: leave the card of an answered task where it is, or say "nothing" while a thing without a task waits. */
+test('an answer on the card brings the next one, until nothing waits', async ({ company, page, isMobile }, info) => {
+  if (isMobile) await page.setViewportSize({ width: 390, height: 844 })
+  company.press = (sent) => {
+    if (sent.send === 'ask') return { ask: { sentence: 'Item 1: yes', mark: 'c4' } }
+    if (sent.send === 'word') return { said: { id: 'W-0001', sentence: 'Item 1: yes', undoable: false } }
+  }
+  const waits = company.answers['page.waits']!
+  waits.hidden = 0
+  waits.items = waits.items.filter(({ n }) => n !== 2)
+  await company.open()
+  await expect(edge(page)).toHaveText('3')
+  await expect(page.locator('#count')).toContainText('3things wait on you')
+  await page.screenshot({ path: info.outputPath('edge.png') })
+  await edge(page).click()
+  await expect(card(page).getByRole('heading', { name: 'Garden shop' })).toBeVisible()
+  await expect(bar(page)).toContainText('Task 1 of 2')
+  await page.screenshot({ path: info.outputPath('card.png') })
+  await card(page).locator('.needs .advise').click()
+  await expect(card(page).locator('.needs')).toContainText('You answered: yes')
+  await expect(bar(page)).toContainText('Done')
+  await expect(card(page).getByRole('heading', { name: 'Bus times' })).toBeVisible()
+  await expect(bar(page)).toContainText('Task 1 of 1')
+  settle(company, 'Offer delivery on Sundays?', 'Which town comes second?')
+  await expect(card(page).getByRole('heading', { name: 'Without a task' })).toBeVisible()
+  await expect(card(page).locator('.ask')).toHaveText([/Order new paper/])
+  await expect(edge(page)).toHaveText('1')
+  await page.waitForTimeout(600)
+  await page.screenshot({ path: info.outputPath('rest.png') })
+  settle(company, 'Order new paper')
+  await expect(page.getByText('Nothing waits for you.')).toBeVisible()
+  await expect(card(page)).toBeHidden()
+  await expect(edge(page)).toBeHidden()
+  await page.screenshot({ path: info.outputPath('nothing.png') })
+  await expect(page.getByText('Nothing waits for you.')).toBeHidden()
+})
+
+/** Break: leave out the last stop, or keep the bar for a card that was opened on the map. */
+test('the keys lead to the next and back, and close', async ({ company, page }) => {
+  await company.open()
+  await expect(edge(page)).toHaveText('5')
+  await edge(page).focus()
+  await page.keyboard.press('Enter')
+  await expect(bar(page)).toContainText('Task 1 of 2')
+  await next(page).focus()
+  await page.keyboard.press('Enter')
+  await expect(bar(page)).toContainText('Task 2 of 2')
+  await expect(card(page).getByRole('heading', { name: 'Bus times' })).toBeVisible()
+  await expect(next(page)).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(bar(page)).toContainText('Without a task')
+  await expect(card(page)).toContainText('1 more waits whose words are not shown here.')
+  await bar(page).getByRole('button', { name: 'The one before' }).click()
+  await expect(bar(page)).toContainText('Task 2 of 2')
+  await page.keyboard.press('Escape')
+  await expect(card(page)).toBeHidden()
+  await page.goto('http://page.test/#task/T-0001')
+  await expect(card(page).getByRole('heading', { name: 'Garden shop' })).toBeVisible()
+  await expect(bar(page)).toBeHidden()
+})
+
+/** Break: go on while a page of the card is open, or take a list that has no answer for an empty one. */
+test('the card stays while he reads a page of it, and while nobody knows what waits', async ({ company, page }) => {
+  await page.clock.install({ time: '2026-05-04T12:00:00Z' })
+  await company.open()
+  await edge(page).click()
+  await expect(bar(page)).toContainText('Task 1 of 2')
+  const { ['page.waits']: waits } = company.answers
+  delete company.answers['page.waits']
+  company.move('waits')
+  await expect(card(page)).toContainText('What waits on you has no answer now.')
+  await page.clock.runFor(5_000)
+  await expect(card(page).getByRole('heading', { name: 'Garden shop' })).toBeVisible()
+  company.answers['page.waits'] = waits
+  company.move('waits')
+  await card(page).getByRole('button', { name: 'Open Status' }).click({ position: { x: 20, y: 12 } })
+  settle(company, 'Offer delivery on Sundays?', 'Merge the calendar')
+  await expect(bar(page)).toContainText('Done')
+  await page.clock.runFor(5_000)
+  await expect(card(page).getByRole('button', { name: 'Back' })).toBeVisible()
+  await card(page).getByRole('button', { name: 'Back' }).click()
+  await page.clock.runFor(1_600)
+  await expect(card(page).getByRole('heading', { name: 'Bus times' })).toBeVisible()
 })

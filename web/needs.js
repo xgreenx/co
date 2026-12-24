@@ -1,9 +1,9 @@
-// The tasks that wait on the owner, one card after another: a button at the edge with their number, and the bar under a
-// card that leads to the next one and back.
+// What waits on the owner, one card after another: the stops of that walk, and the bar under a card that leads to the
+// next one and back.
 
 import { el } from './dom.js'
 import { settled } from './press.js'
-import { waiting } from './waiting.js'
+import { missing, waiting } from './waiting.js'
 
 /** @import { Parts } from './answers.js' */
 /** @import { buttons } from './press.js' */
@@ -18,16 +18,25 @@ import { waiting } from './waiting.js'
 export const opens = (acts, says) => (/** @type {Wait} */ wait) =>
   !says.answered(wait) && !(wait.n !== undefined && settled(acts.stand(wait.n)))
 
+/** The last stop, for what belongs to no task that the page shows. */
+export const REST = ''
+
+/** Whether it belongs to no task that the page shows. @param {Parts} parts */
+export function loose({ tasks }) {
+  const known = new Set(tasks?.tasks.map(({ id }) => id))
+  return (/** @type {Wait} */ { task }) => !task || !known.has(task)
+}
+
 /**
- * The tasks that wait, in the order of his list, and how many questions belong to none.
+ * The tasks that wait, in the order of his list, then the rest, where something is in it.
  * @param {Parts} parts
  * @param {(wait: Wait) => boolean} open
  */
-export function needing({ waits, tasks }, open) {
-  const all = waiting(waits).filter(open)
-  const known = new Set(tasks?.tasks.map(({ id }) => id))
-  const ids = [...new Set(all.flatMap(({ task }) => (task && known.has(task) ? [task] : [])))]
-  return { ids, loose: all.filter(({ task }) => !task || !known.has(task)).length }
+export function stops(parts, open) {
+  const all = waiting(parts.waits).filter(open)
+  const apart = loose(parts)
+  const tasks = new Set(all.flatMap((wait) => (wait.task && !apart(wait) ? [wait.task] : [])))
+  return [...tasks, ...(all.some(apart) || missing(parts.waits).length ? [REST] : [])]
 }
 
 /** @param {string} label @param {string} sign @param {() => void} press */
@@ -42,10 +51,10 @@ function arrow(label, sign, press) {
 /** The bar under a card. @param {(to: string) => void} go */
 export function walk(go) {
   /** @type {string[]} */
-  let ids = []
-  let at = ''
+  let all = []
+  let at = REST
   /** @param {number} step */
-  const to = (step) => ids[(ids.indexOf(at) + step + ids.length) % ids.length]
+  const to = (step) => all[(all.indexOf(at) + step + all.length) % all.length]
   const words = el('p', '')
   words.role = 'status'
   const back = arrow('The one before', '‹', () => go(to(-1)))
@@ -55,34 +64,24 @@ export function walk(go) {
   place.hidden = true
   return {
     place,
-    /** @param {string[]} waiting the tasks that wait @param {string} here the task whose card stands */
-    show(waiting, here) {
+    /** @param {string[]} left the stops where something waits @param {string} here the one that stands */
+    show(left, here) {
       // One that was answered just now keeps its place until its card is gone.
-      const before = ids.indexOf(at)
-      ids = waiting.includes(here) ? waiting : waiting.toSpliced(here === at && before >= 0 ? before : 0, 0, here)
+      const before = here === at ? Math.max(0, all.indexOf(at)) : 0
+      const waits = left.includes(here)
+      all = waits ? left : left.toSpliced(before, 0, here)
       at = here
-      words.textContent = waiting.includes(here) ? `${ids.indexOf(here) + 1} of ${ids.length} waiting for you` : waiting.length ? `Done, ${waiting.length} to go` : 'Done'
-      back.disabled = next.disabled = ids.length < 2
+      const tasks = left.filter((one) => one !== REST)
+      words.textContent = !waits ? 'Done' : here === REST ? 'Without a task' : `Task ${tasks.indexOf(here) + 1} of ${tasks.length}`
+      back.disabled = next.disabled = all.length < 2
       place.hidden = false
     },
     /** The one after the card that stands, if another waits. */
-    after: () => (ids.length > 1 ? to(1) : undefined),
+    after: () => (all.length > 1 ? to(1) : undefined),
     hide() {
       place.hidden = true
-      ids = []
-      at = ''
+      all = []
+      at = REST
     },
   }
-}
-
-/** What stands after the last one. @param {number} loose @param {() => void} close */
-export function nothing(loose, close) {
-  const title = el('h2', '', 'Nothing waits for you.')
-  title.id = 'card-title'
-  const done = el('button', 'button', 'Close')
-  done.type = 'button'
-  done.addEventListener('click', close)
-  const rest = el('a', '', `${loose} more without a task in your list`)
-  rest.href = '#waits'
-  return el('div', 'nothing', title, ...(loose ? [el('p', '', rest)] : []), done)
 }
