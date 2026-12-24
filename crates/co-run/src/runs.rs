@@ -433,7 +433,7 @@ impl Runs {
                 return Ok(true);
             }
         }
-        Ok(false)
+        Ok(true)
     }
 }
 

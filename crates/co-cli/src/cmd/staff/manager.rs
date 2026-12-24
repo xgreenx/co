@@ -113,7 +113,7 @@ impl<'c> ManagerCard<'c> {
             co,
         };
         room.take(&most.to_string());
-        let open = self.open.fitted(room.half());
+        let open = self.open.fitted(room);
         room.take(&open.text);
         let decisions = self.decisions.fitted(room);
         let left_out = LeftOut {
