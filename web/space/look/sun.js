@@ -94,6 +94,7 @@ void main() {
   fragmentShader: `
 uniform vec3 light;
 uniform float radius;
+uniform vec3 place;
 varying vec3 at, world;
 ${READ}
 vec2 round_(vec3 n, vec3 much, float size) { return drift(n.yz * size) * much.x + drift(n.zx * size + .3) * much.y + drift(n.xy * size + .6) * much.z; }
@@ -101,7 +102,7 @@ void main() {
   vec3 n = normalize(at), much = pow(abs(n), vec3(6.));
   much /= much.x + much.y + much.z;
   // From afar the same fire at twice the size, so that it stays veins and never turns to grain.
-  float away = smoothstep(5., 9., length(cameraPosition) / radius);
+  float away = smoothstep(5., 9., length(cameraPosition - place) / radius);
   vec2 fine = vec2(0.);
   if (away < 1.) fine += (1. - away) * round_(n, much, 1.05);
   if (away > 0.) fine += away * round_(n, much, .5);
@@ -123,22 +124,24 @@ void main() {
 const AIR = {
   vertexShader: `
 uniform float size;
+uniform vec3 place;
 varying vec3 world;
 void main() {
   // A square through the middle that always faces the eye.
-  vec3 to = normalize(cameraPosition), side = normalize(cross(vec3(0., 1., 0.), to));
+  vec3 to = normalize(cameraPosition - place), side = normalize(cross(vec3(0., 1., 0.), to));
   world = (side * position.x + cross(to, side) * position.y) * size;
-  gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.);
+  gl_Position = projectionMatrix * viewMatrix * vec4(world + place, 1.);
 }`,
   fragmentShader: `
 uniform vec3 light;
 uniform float radius, size;
+uniform vec3 place;
 varying vec3 world;
 ${READ}
 ${CHANCE}
 void main() {
-  float off = max(length(cross(normalize(world - cameraPosition), cameraPosition)) / radius - 1., 0.);
-  vec3 to = normalize(cameraPosition), side = normalize(cross(vec3(0., 1., 0.), to));
+  float off = max(length(cross(normalize(world + place - cameraPosition), cameraPosition - place)) / radius - 1., 0.);
+  vec3 to = normalize(cameraPosition - place), side = normalize(cross(vec3(0., 1., 0.), to));
   float a = atan(dot(world, cross(to, side)), dot(world, side)) / 6.2831853;
   // Tongues: long ones that lean, and short quick ones between them.
   float lean = texture2D(fire, vec2(a * 2., time * .006)).g - .5;
@@ -160,6 +163,7 @@ const ARC = {
   vertexShader: `
 attribute vec3 seat; // along the arc, which side of the ribbon, which thread of all
 uniform float time, radius;
+uniform vec3 place;
 varying vec3 how;
 varying float seen;
 ${CHANCE}
@@ -181,11 +185,11 @@ void main() {
   bow = .62 + .55 * dice(s + thread * 7.7);
   slip = (dice(s + thread * 5.3) - .5) * .20;
   float x = seat.x * 2. - 1.;
-  vec3 p = on(x), along = normalize(on(min(x + .04, 1.)) - on(max(x - .04, -1.))), eye = normalize(cameraPosition - p);
+  vec3 p = on(x), along = normalize(on(min(x + .04, 1.)) - on(max(x - .04, -1.))), eye = normalize(cameraPosition - place - p);
   p += normalize(cross(along, eye)) * seat.y * radius * (.010 + .012 * one) * (1. - .8 * x * x);
   seen = (1. - smoothstep(.25, .62, dot(normalize(p), eye))) * rise * (.5 + .5 * dice(s + thread));
   how = vec3(seat.xy, one);
-  gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.);
+  gl_Position = projectionMatrix * viewMatrix * vec4(p + place, 1.);
 }`,
   fragmentShader: `
 uniform vec3 light;
@@ -230,7 +234,10 @@ export function sun({ radius, time }) {
     wrapT: RepeatWrapping,
     anisotropy: 4,
   })
+  const object = new Group()
   const uniforms = {
+    /** Where it stands: the drawings below know it, not the group's own matrix. */
+    place: { value: object.position },
     fire: { value: fire.texture },
     time,
     light: tint.light,
@@ -245,7 +252,7 @@ export function sun({ radius, time }) {
   ]
   for (const part of parts) part.frustumCulled = false
   return {
-    object: new Group().add(...parts),
+    object: object.add(...parts),
     /** @param {WebGLRenderer} renderer @param {number} side of the painted picture, px */
     async paint(renderer, side) {
       fire.setSize(side, side)

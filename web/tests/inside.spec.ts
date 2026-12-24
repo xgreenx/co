@@ -1,0 +1,107 @@
+// The inside of a big task: where its parts stand, the flight into it and the ways back.
+
+import type { Page } from '@playwright/test'
+import type { PlanRow } from '../answers.js'
+import { arrange, steps } from '../space/inside/rings.js'
+import { type Company, drawNothing, expect as soon, test } from './open.js'
+
+const expect = soon.configure({ timeout: 30_000 })
+test.use({ viewport: { width: 900, height: 600 } })
+test.beforeEach(() => test.slow())
+
+const part = (id: string, state: 'done' | 'free' | 'blocked', ...after: string[]) => ({ id, state, after })
+
+// Break: in `arrange`, put the open parts first, or let `steps` answer 0 for each.
+test('what is done lies inmost, and each part outside those it waits for', () => {
+  const { places, rings, reach } = arrange([
+    part('last', 'blocked', 'middle', 'done'),
+    part('middle', 'blocked', 'first'),
+    part('first', 'free', 'done'),
+    part('done', 'done'),
+  ])
+  const far = (id: string) => places.get(id)!.far
+  expect(['done', 'first', 'middle', 'last'].toSorted((a, b) => far(a) - far(b))).toEqual(['done', 'first', 'middle', 'last'])
+  expect(new Set(['done', 'first', 'middle', 'last'].map(far)).size).toBe(4)
+  expect(reach).toBeGreaterThan(Math.max(...rings))
+})
+
+// Break: leave out the first `found.set`: it never ends.
+test('parts that wait for each other still have a place', () => {
+  expect(steps([part('a', 'blocked', 'b'), part('b', 'blocked', 'a')]).size).toBe(2)
+})
+
+test('no two of many parts stand in one place', () => {
+  const { places } = arrange(Array.from({ length: 233 }, (_, i) => part(`${i}`, i < 195 ? 'done' : 'free')))
+  const all = [...places.values()].map(({ angle, far, radius }) => ({ x: Math.cos(angle) * far, y: Math.sin(angle) * far, radius }))
+  expect(all).toHaveLength(233)
+  for (const [i, a] of all.entries())
+    for (const b of all.slice(i + 1)) expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThan(a.radius + b.radius)
+})
+
+const row = (label: string, state: PlanRow['state'], ...after: string[]): PlanRow =>
+  ({ id: label, label, text: label, owners: [], taken: null, state, after, elsewhere: [], words: [] })
+
+function large(company: Company) {
+  company.answers['page.tasks']!.tasks[0]!.filled = { done: 7, all: 11 }
+  company.answers['page.rows'] = {
+    rows: [
+      ...Array.from({ length: 7 }, (_, i) => row(`Ready ${i}`, 'done')),
+      row('Photos', 'held', 'Ready 1'), row('Prices', 'waiting', 'Ready 2'), row('Launch', 'waiting', 'Photos', 'Prices'),
+      row('Old plan', 'dropped'),
+    ],
+  }
+}
+
+const name = (page: Page, words: string) =>
+  page.locator('.space-title:not(.space-unseen)').filter({ has: page.locator('strong', { hasText: words }) })
+
+async function enter(page: Page) {
+  await page.evaluate(drawNothing)
+  await page.getByRole('button', { name: 'In 3D' }).click()
+  await expect(name(page, 'Garden shop')).toBeVisible()
+  await expect(name(page, 'Bus times')).toBeVisible()
+}
+
+const parts = (page: Page) => page.locator('.space-part')
+
+// Breaks: leave the star out of `press`; or leave out `gone`, and the words of the other tasks stay.
+for (const still of [false, true])
+  test(`a press on a big task flies into it, and Escape leads back${still ? ', without movement' : ''}`, async ({ company, page }) => {
+    if (still) await page.emulateMedia({ reducedMotion: 'reduce' })
+    large(company)
+    await company.open()
+    await enter(page)
+    expect(company.queries['page.rows']).toBeUndefined()
+    await name(page, 'Garden shop').click()
+    await expect(name(page, 'Photos')).toHaveText('Photosin work')
+    await expect(name(page, 'Prices')).toHaveText('Pricescan begin')
+    await expect(name(page, 'Launch')).toHaveText('Launchwaits for Photos and Prices')
+    await expect(parts(page)).toHaveCount(3)
+    await expect(name(page, 'Bus times')).toHaveCount(0)
+    await expect(page.locator('.space-arrow:visible')).toHaveText('5 wait on you')
+    await page.keyboard.press('Escape')
+    await expect(name(page, 'Bus times')).toBeVisible()
+    await expect(parts(page)).toHaveCount(0)
+  })
+
+// Break: let `fly` leave out `task.leave()`.
+test('the arrow at the edge leads out of a task to what waits', async ({ company, page }) => {
+  large(company)
+  await company.open()
+  await enter(page)
+  await name(page, 'Garden shop').click()
+  await expect(name(page, 'Photos')).toBeVisible()
+  await page.locator('.space-arrow:visible').click()
+  await expect(parts(page)).toHaveCount(0)
+  await expect(page.locator('.space-sun:not(.space-unseen)')).toBeVisible()
+})
+
+test('inside, a press on the star opens the card of the task', async ({ company, page }) => {
+  large(company)
+  await company.open()
+  await enter(page)
+  await name(page, 'Garden shop').click()
+  await expect(name(page, 'Photos')).toBeVisible()
+  await name(page, 'Garden shop').click()
+  await expect(page.getByRole('dialog', { name: 'Garden shop' })).toBeVisible()
+})

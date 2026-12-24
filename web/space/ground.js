@@ -31,10 +31,11 @@ const LINES = `
 varying vec2 at;
 uniform vec4 rings;
 uniform vec3 tone, hole;
+uniform float seen;
 void main() {
   float r = length(at), px = max(fwidth(r), 1e-4);
   vec4 near = 1. - smoothstep(vec4(px * .2), vec4(px * 1.3), abs(vec4(r) - rings));
-  gl_FragColor = vec4(tone * (near.x + near.y + near.z + near.w * .5) * .3 * smoothstep(hole.z * .97, hole.z + .001, distance(at, hole.xy)), 0.);
+  gl_FragColor = vec4(tone * (near.x + near.y + near.z + near.w * .5) * .3 * seen * smoothstep(hole.z * .97, hole.z + .001, distance(at, hole.xy)), 0.);
 }`
 
 export function ground() {
@@ -48,13 +49,14 @@ export function ground() {
   })
   const rings = { value: new Vector4() }
   const hole = { value: new Vector3() }
+  const seen = { value: 1 }
   const orbits = new Mesh(
     new PlaneGeometry(2, 2).rotateX(-Math.PI / 2),
     new ShaderMaterial({
       ...MIXED,
       side: DoubleSide,
       depthTest: false,
-      uniforms: { rings, hole, tone: { value: colour('#7fb4cc') } },
+      uniforms: { rings, hole, seen, tone: { value: colour('#7fb4cc') } },
       vertexShader: `varying vec2 at; void main() { vec4 world = modelMatrix * vec4(position, 1.); at = world.xz; gl_Position = projectionMatrix * viewMatrix * world; }`,
       fragmentShader: LINES,
     }),
@@ -69,6 +71,11 @@ export function ground() {
     orbits(radii) {
       rings.value.fromArray(radii)
       orbits.scale.setScalar(Math.max(...radii) * 1.02)
+    },
+    /** @param {number} much how well the orbits are seen, 0 to 1 */
+    fade(much) {
+      seen.value = much
+      orbits.visible = much > 0
     },
     /**
      * @param {{ x: number, y: number, z: number, far: number }} at
