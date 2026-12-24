@@ -17,14 +17,14 @@ use co_messages::messages::room::Room;
 use co_messages::msg::question::{Decides, Deciding, OwnersAnswer, Questioning};
 use co_messages::question::{Answered, Asking, Reply};
 use co_messages::send::Sending;
-use co_messages::word::{Company, PauseNotices, Said, Word, WordMail, Words};
+use co_messages::word::{Company, PauseNotices, Said, Word, WordMail, Worded, Words};
 use co_store::task::{Step, Tasks as _};
 use jiff::SignedDuration;
 use tempfile::TempDir;
 
 use crate::question::{ARCHITECT, DEVELOPER, Kitchen, LEAD, MANAGER, PEER, answer, up, whom};
 use crate::resolve::Desk;
-use crate::word::Press as _;
+use crate::word::{Press as _, inside, sent};
 
 const SAFARI: &str = "this Mac, Safari";
 /// Another question than the developer's.
@@ -983,8 +983,8 @@ fn a_managers_item_of_an_open_task_is_a_question_unless_its_link_ends_it() {
 }
 
 /// An item with a link asks no question. Breaks, each in `Questioning::heard()`: read the members alone, or the rows
-/// alone; take a closed task's row, or say nothing of one without an owner; keep the managers in; count a member who is off. And: in
-/// `WordMail::send()`, tell the managers nothing of who else got it.
+/// alone; take a closed task's row, or say nothing of one without an owner; keep the managers in; count a member who is
+/// off, or say nothing of one among several. And: in `WordMail::send()`, tell the managers nothing of who else got it.
 #[test]
 fn an_answer_to_an_item_alone_goes_to_who_waits_for_it_too() {
     let mut office = Office::new();
@@ -1003,8 +1003,8 @@ fn an_answer_to_an_item_alone_goes_to_who_waits_for_it_too() {
     } = &office.kitchen;
     let manager = session(MANAGER);
     let closed = folder.create("Another menu", &manager).id;
-    let plan =
-        "| task | owner | state |\n|---|---|---|\n| Menu the menu | dry-peer | open |\n| Till the till | | open |\n";
+    let plan = "| task | owner | state |\n|---|---|---|\n| Menu the menu | dry-peer | open |\n| Till the till | | open |\n\
+                | Oven the oven | dry-peer, dry-architect | open |\n";
     for of in [task.as_str(), &closed] {
         std::fs::write(folder.root().join(of).join("plan.md"), plan).expect("a plan");
     }
@@ -1079,4 +1079,59 @@ fn an_answer_to_an_item_alone_goes_to_who_waits_for_it_too() {
         went(4, &[&till, &over, "ada", "dry-architect"]),
         [managers(nobody.concat())]
     );
+    let oven = format!("{task}/Oven");
+    let one_off = "\nFrom co: this answer went to dry-peer too.".to_owned()
+        + &missed("dry-architect", "no message goes to a member who is off");
+    assert_eq!(went(5, &[&oven, "dry-architect"]), [managers(one_off), waits(PEER)]);
+}
+
+/// Break: say nothing of an item that is off the list, to the managers or to the owner.
+#[test]
+fn an_answer_to_an_item_that_left_the_list_meanwhile_says_so() {
+    let office = Office::new();
+    let sending = office.kitchen.questioning.sending.clone();
+    let own = office.kitchen.question();
+    let add = Add {
+        what: own.what,
+        recommend: "no".parse().expect("an answer"),
+        link: Some(Link::PullRequest(URL.parse().expect("a PR"))),
+        details: Draft {
+            task: Some(Belongs::Task(office.kitchen.task.clone())),
+            why: Some(own.why),
+            act: Some(vec!["Read the menu.".to_owned()]),
+            because: own.because,
+            choices: Some(own.choices),
+            takes: Some("a minute".to_owned()),
+            holds: Some(vec!["dry-peer".parse().expect("a member")]),
+            ..beside()
+        },
+        button: None,
+    };
+    let item = Desk::ask::<AddRoute, _>(office.kitchen.questioning.clone(), MANAGER, &add).expect("an item");
+    let word = Word::Answer {
+        item: item.n,
+        mark: item.mark().expect("a mark"),
+        text: "yes".to_owned(),
+    };
+    let mark = office.mail.words.ask(word.clone(), &[]).expect("a sentence").mark;
+    let said = office
+        .mail
+        .words
+        .press(SAFARI, 1, word.clone())
+        .expect("the word is written");
+    Desk::ask::<DoneRoute, _>(sending, MANAGER, &item.n).expect("it is off the list");
+
+    let answer = office.mail.say(inside(SAFARI), &sent(1, mark, word));
+    let refused = format!(
+        "Question {} left your list before your answer went: {} went to the manager alone.",
+        item.n, said.id
+    );
+    assert_eq!(answer, Worded::Refused(refused));
+    let told = office.last(MANAGER).text;
+    let note = format!(
+        "\nFrom co: item {} left the list before this answer went, so it went to nobody who waited for it.",
+        item.n
+    );
+    assert_eq!(told.strip_prefix(&said.sentence), Some(note.as_str()));
+    assert_eq!(office.kitchen.unread(PEER), []);
 }
