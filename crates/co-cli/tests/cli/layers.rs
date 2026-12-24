@@ -1,6 +1,7 @@
 //! The layer table: every workspace crate names its layer, and depends only on crates of a lower layer; its tests
 //! also use the test drivers of a crate marked `harness`. Every crate takes the workspace's lints, which forbid
-//! `unsafe`, but the one marked `unsafe_allowed`. A library or binary that builds no test program holds no test.
+//! `unsafe`, but the one marked `unsafe_allowed`. A library or binary that builds no test program holds no test, and
+//! no two test programs share a name.
 
 use cargo_metadata::{DependencyKind, Metadata, MetadataCommand, Package, Target};
 use serde::Deserialize;
@@ -198,6 +199,20 @@ impl Workspace {
         Ok(found)
     }
 
+    /// Each name that test programs of more than one crate have, with those crates.
+    fn shared_test_names(&self) -> Vec<String> {
+        let mut crates: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for package in self.0.workspace_packages() {
+            for target in package.targets.iter().filter(|target| target.is_test()) {
+                crates.entry(&target.name).or_default().push(package.name.as_str());
+            }
+        }
+        let shared = crates.into_iter().filter(|(_, crates)| crates.len() > 1);
+        shared
+            .map(|(test, crates)| format!("{test}: {}", crates.join(", ")))
+            .collect()
+    }
+
     /// Each line that marks a test under the `src/` of a crate with a library or binary there set `test = false`:
     /// cargo builds no test program for that target, so its tests never run, and no lint names them.
     fn unrun_tests(&self) -> Result<Vec<String>, Box<dyn Error>> {
@@ -320,6 +335,15 @@ fn every_crate_carries_the_licence() -> Result<(), Box<dyn Error>> {
 #[test]
 fn a_target_that_builds_no_test_program_holds_no_test() -> Result<(), Box<dyn Error>> {
     assert_eq!(Workspace::read()?.unrun_tests()?, Vec::<String>::new());
+    Ok(())
+}
+
+/// `cargo test --workspace --test <program>` builds the crates as every other run of the workspace does, and runs one
+/// program only where no other has its name.
+/// Break: name `co-sys`'s `new_session.rs` `session.rs`, as `co-session`'s program is.
+#[test]
+fn every_test_program_has_a_name_of_its_own() -> Result<(), Box<dyn Error>> {
+    assert_eq!(Workspace::read()?.shared_test_names(), Vec::<String>::new());
     Ok(())
 }
 

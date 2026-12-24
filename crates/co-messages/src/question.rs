@@ -5,8 +5,8 @@ use std::fmt;
 use std::str::FromStr;
 
 use co_core::daemon::Route;
-use co_core::details::{Choice, Say};
-use co_core::{At, MemberName, QuestionId, TaskId};
+use co_core::details::{Choice, Draft, Say};
+use co_core::{At, DecisionId, MemberName, QuestionId, TaskId};
 use co_ledger::decisions::RowName;
 use serde::{Deserialize, Serialize};
 
@@ -135,6 +135,9 @@ pub struct Placed {
     pub to: String,
     /// The members its ask reached.
     pub members: Vec<MemberName>,
+    /// The item of the owner's list that asks it; none while a member has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<u32>,
 }
 
 /// `question.answer`: who has a question ends it or passes it on, and its asker takes it back.
@@ -167,10 +170,21 @@ pub enum Reply {
         /// Whom the asker named and the answer does not go to.
         strike: Vec<Whom>,
     },
-    /// Passes it to the next role up the chain.
+    /// Passes it to the next role up the chain; from a manager to the owner.
     Up {
         /// What the caller advises.
         advice: String,
+        /// What the owner needs beside the question itself; empty but from a manager.
+        #[serde(default)]
+        details: Box<Draft>,
+        /// The answer the manager recommends, where it is not the asker's.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        recommend: Option<Say>,
+    },
+    /// Ends it with a decision the owner took elsewhere since it was asked; a manager's alone.
+    Decision {
+        /// The decision.
+        decision: DecisionId,
     },
     /// Takes it back; its asker's alone.
     TakeBack,

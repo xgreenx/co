@@ -14,8 +14,6 @@ import { within } from '../map/camera.js'
  */
 
 const STEP = 1 / 120
-/** A turn a minute, round an axis of its own. */
-const OWN = 0.105
 const AXIS = new Vector3(0.18, 0.96, 0.2).normalize()
 const ASLEEP = 0.3
 /** Springs, stiffness and damping: close in the hand, soft on the way home. */
@@ -92,7 +90,7 @@ export function touch({ radius, seed }) {
         whirl.multiplyScalar(Math.exp(-STEP / 1.5))
         pace += ((awake ? 1 : ASLEEP) - pace) * STEP * 1.5
         state.time += STEP * pace
-        a.copy(whirl).addScaledVector(AXIS, OWN * pace)
+        a.copy(whirl)
         const angle = a.length()
         if (angle) state.turn.premultiply(turned.setFromAxisAngle(a.divideScalar(angle), angle * STEP)).normalize()
       }

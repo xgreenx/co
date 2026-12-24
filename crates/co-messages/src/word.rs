@@ -38,6 +38,15 @@ pub enum Word {
         /// The answer.
         text: String,
     },
+    /// Asks back about an item of the owner's list, which stays there.
+    AskBack {
+        /// The item's number.
+        item: u32,
+        /// The mark of the item as the owner read it.
+        mark: Mark,
+        /// What the owner asks.
+        text: String,
+    },
     /// Asks for a new task.
     Task {
         /// What it is about.
@@ -131,9 +140,11 @@ impl Word {
     /// The text of a form that has one, empty where files came alone.
     fn text(&self) -> Option<&str> {
         match self {
-            Word::Answer { text, .. } | Word::Task { text } | Word::Line { text, .. } | Word::About { text, .. } => {
-                Some(text)
-            }
+            Word::Answer { text, .. }
+            | Word::AskBack { text, .. }
+            | Word::Task { text }
+            | Word::Line { text, .. }
+            | Word::About { text, .. } => Some(text),
             Word::Staff { .. }
             | Word::Assign { .. }
             | Word::Free { .. }
@@ -157,6 +168,7 @@ impl Word {
             | Word::Orbit { task, .. }
             | Word::Pause { task, .. } => Some(task),
             Word::Answer { .. }
+            | Word::AskBack { .. }
             | Word::Task { .. }
             | Word::Line { .. }
             | Word::Staff { .. }
@@ -175,6 +187,7 @@ impl Word {
                 true
             }
             Word::Answer { .. }
+            | Word::AskBack { .. }
             | Word::Task { .. }
             | Word::Line { .. }
             | Word::About { .. }
@@ -197,6 +210,7 @@ impl Word {
         let written = |text| Written { text, files };
         match self {
             Word::Answer { item, text, .. } => format!("Item {item}, “{about}”: {}", written(text)),
+            Word::AskBack { item, text, .. } => format!("Item {item}, “{about}”, asks back: {}", written(text)),
             Word::Task { text } => format!("A new task: {}", written(text)),
             Word::Line { to, text } => format!("To {to}: {}", written(text)),
             Word::About { task, text } => format!("About {task}: {}", written(text)),

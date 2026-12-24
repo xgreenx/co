@@ -133,6 +133,7 @@ impl Thing {
             Word::Free { task, .. } => Some((Thing::Free, task)),
             Word::Pause { task, .. } => Some((Thing::Pause, task)),
             Word::Answer { .. }
+            | Word::AskBack { .. }
             | Word::Task { .. }
             | Word::Line { .. }
             | Word::About { .. }
