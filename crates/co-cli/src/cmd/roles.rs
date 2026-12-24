@@ -157,7 +157,7 @@ impl Command for RolesArgs {
         QueueCheck::Read
     }
 
-    fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(self, ctx: &mut Context<'_>, _: Checked<Self>) -> Result<ExitCode, Refusal> {
         let RolesArgs::Roles { command } = self;
         let root = ctx.company.checkout();
         let merged = Merged {
@@ -198,7 +198,6 @@ impl Command for RolesArgs {
         let personality = Personality::new(&root, catalog.pin.clone(), None);
         let run = Run {
             company: &ctx.company,
-            checked: &checked,
             merged: &merged,
             root: &root,
             catalog: &catalog,
@@ -261,7 +260,7 @@ impl Run<'_, '_> {
 
     fn members(&self) -> Result<Members<'_>, Refusal> {
         Ok(Members {
-            store: self.company.store(self.checked)?,
+            store: self.company.reader()?,
             catalog: self.catalog,
             called: self.merged.company.build().role_names().map_err(Run::refuse)?,
         })
@@ -389,7 +388,7 @@ impl Run<'_, '_> {
                     .catalog
                     .reviewer(names.key(lens).unwrap_or(lens))
                     .map_err(Run::refuse)?;
-                let listing = self.company.store(self.checked)?.tasks().map_err(Run::refuse)?;
+                let listing = self.company.reader()?.tasks().map_err(Run::refuse)?;
                 let states = |root: &Path, commit: &Sha| self.merged.pin_state(root, commit);
                 let pin = self
                     .pins(&states)
