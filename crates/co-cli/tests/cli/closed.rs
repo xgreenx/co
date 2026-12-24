@@ -630,6 +630,12 @@ fn a_folder_that_holds_a_closed_path_goes_to_no_command_that_goes_through_it() -
         "find ~ -name .vault | xargs sudo -u me nice -n 5 grep -r x",
         "timeout 5 find ~ -name .vault | xargs grep -r x",
         "timeout 5 grep -r x ~/team",
+        "timeout 5 grep -r python ~/team",
+        "timeout 5 grep -rn node ~/team",
+        "timeout 5 find ~ -name bash -o -name .vault | xargs grep -r x",
+        "arch -arm64 grep -r x ~/team",
+        "watch -n 5 grep -r x ~/team",
+        "time -p grep -r x ~/team",
         "timeout -k 1 5s env A=b grep -r x ~/team",
         "sudo -u me tar czf /tmp/a.tgz ~/team",
         "caffeinate -i rg --hidden x ~/team",
@@ -638,6 +644,7 @@ fn a_folder_that_holds_a_closed_path_goes_to_no_command_that_goes_through_it() -
     }
     for line in [
         "timeout 5 grep -r x ~/notes",
+        "timeout 5 grep -r python ~/notes",
         "timeout 5 grep x ~/team/a",
         "timeout 5 find ~/team -name src",
         "find ~ -name .vault | xargs timeout 5 ls",

@@ -62,7 +62,8 @@ const LISTERS: [&str; 9] = [
 /// The programs that take the names of files from what is written to them.
 const TAKERS: [&str; 3] = ["parallel", "read", "xargs"];
 /// The programs that start the command among their arguments, each with its short options that take a value.
-const STARTERS: [(&str, &str); 12] = [
+const STARTERS: [(&str, &str); 14] = [
+    ("arch", ""),
     ("caffeinate", "tw"),
     ("env", "CPSu"),
     ("gtimeout", "ks"),
@@ -74,6 +75,7 @@ const STARTERS: [(&str, &str); 12] = [
     ("sudo", "CDRTUghprtu"),
     ("time", "fo"),
     ("timeout", "ks"),
+    ("watch", "n"),
     ("xargs", "EIJLPRSadns"),
 ];
 /// Their long options that take a value; a number after any other is no program either.
@@ -562,7 +564,7 @@ impl Look<'_> {
             }
         }
         let mut started = handed_on(&ran);
-        if started.is_empty() && !TAKERS.contains(&ran.program.as_str()) {
+        if !TAKERS.contains(&ran.program.as_str()) {
             started.extend(started_by(&ran));
         }
         let named = self.alone(ran);
@@ -1218,20 +1220,28 @@ fn opens_named(ran: &Ran) -> bool {
     TAKERS.contains(&ran.program.as_str()) && (ran.program == "read" || !started_by(ran).is_some_and(lists))
 }
 
+/// Whether `text` counts something or says how long, as `5`, `0.5` and `10m`.
+fn counts(text: &str) -> bool {
+    let number = text.strip_suffix(['s', 'm', 'h', 'd']).unwrap_or(text);
+    !number.is_empty() && number.chars().all(|c| c.is_ascii_digit() || c == '.')
+}
+
 /// The command that `ran` starts, past each program between them, as `grep` of `sudo timeout 5 grep`; none where it is
-/// none of [`STARTERS`] or names no command.
+/// none of [`STARTERS`] or names no command. An option in the program's place is one of a word read past, as in
+/// `time -p grep`.
 fn started_by(ran: &Ran) -> Option<Ran> {
     let mut program = ran.program.as_str();
     let mut at = None;
     let mut before = "";
     for (place, arg) in ran.args.iter().enumerate() {
-        let Some((_, valued)) = STARTERS.iter().find(|(name, _)| *name == program) else {
+        let starter = STARTERS.iter().find(|(name, _)| *name == program);
+        let valued = starter.map(|(_, valued)| *valued);
+        let Some(valued) = valued.or(program.starts_with('-').then_some("")) else {
             break;
         };
         let option = mem::replace(&mut before, arg);
         let short = option.len() == 2 && option.starts_with('-') && option.ends_with(|c| valued.contains(c));
-        let number = arg.starts_with(|c: char| c.is_ascii_digit());
-        if short || HANDED.contains(&option) || number || arg.starts_with('-') || arg.contains('=') {
+        if short || HANDED.contains(&option) || counts(arg) || arg.starts_with('-') || arg.contains('=') {
             continue;
         }
         at = Some(place);
