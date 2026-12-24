@@ -138,7 +138,7 @@ pub(crate) fn git(args: &[&str], cwd: Option<&Path>, input: Option<&[u8]>) -> Re
     };
     match System::default().run(&command) {
         Ok(done) if done.succeeded() => Ok(done.stdout),
-        Ok(done) => Err(failed(String::from_utf8_lossy(&done.stderr).trim().to_owned())),
+        Ok(done) => Err(failed(done.said())),
         Err(RunError::Timeout { .. }) => Err(failed(format!("no answer in {} s", DEADLINE.as_secs()))),
         Err(e) => Err(failed(e.to_string())),
     }

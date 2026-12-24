@@ -34,7 +34,7 @@ pub struct Showings {
 impl Showings {
     /// Where each note a hook showed is written down under `home`, one JSON line each.
     pub fn log(home: &Home) -> PathBuf {
-        home.path().join(".local/state/co/notes-shown.jsonl")
+        home.state().join("notes-shown.jsonl")
     }
 
     /// The showings of the log at `path`; none where no note was shown yet, so that the file is missing.

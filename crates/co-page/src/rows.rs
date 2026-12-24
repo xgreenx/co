@@ -8,7 +8,6 @@ use co_core::{At, MemberName, Refusal, Repo, Row, TaskId};
 use co_messages::members::KeptStaff;
 use co_shown::{Line, Passage, Screens};
 use co_store::store::Store;
-use co_store::task::Task;
 use serde::{Deserialize, Serialize};
 
 use crate::plans::{Places, Planned, Plans, RowState, TaskRow, ids, named, tasks};
@@ -80,16 +79,10 @@ impl Serves for TaskPlan {
     fn serve(&self, Ask { task }: Ask) -> Result<Rows, Refusal> {
         let reader = Reader::of(&self.staff, &*self.screens)?;
         let (title, places) = self.staff.read(|index, _| {
-            let known = index.tasks().find(|known: &&Task| known.id == task.as_str());
+            let known = index.task(&task);
             (known.map(|known| known.title.clone()), Places::of(index))
         })?;
-        let shown = title.filter(|title| {
-            let texts = [task.as_str(), title];
-            !reader.screen.names(texts, &places.repos(task.as_str()))
-        });
-        if shown.is_none() {
-            return Err(Refusal::new(format!("page.rows: no task {task}")));
-        }
+        reader.may_show(RowsRoute::NAME, &task, title.as_deref(), &places.repos(task.as_str()))?;
         let own = Plans::of(&self.store, [task.clone()].into_iter());
         let plan = own
             .get(&task)
@@ -97,7 +90,7 @@ impl Serves for TaskPlan {
         let clauses = plan.rows.iter().flat_map(|row| &row.after);
         let plans = Plans::of(&self.store, clauses.flat_map(|clause| tasks(&clause.text)));
         let taken = self.staff.read(|index, _| {
-            let known = index.tasks().find(|known: &&Task| known.id == task.as_str());
+            let known = index.task(&task);
             let since = |row| known.and_then(|known| known.take_of(row)).map(|take| take.at);
             plan.rows.iter().map(since).collect()
         })?;

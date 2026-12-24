@@ -15,10 +15,9 @@ use crate::backwards::Backwards;
 use crate::content::Content;
 use crate::loose::JsonLine;
 use crate::place::{Forward, Place};
+use crate::refusal::ANSWER;
 use crate::transcript::Transcript;
 
-/// The text an assistant's line holds.
-const ASSISTANT: &[u8] = br#""type":"assistant""#;
 /// The texts a line that brings the session a text, or a request to answer, holds.
 const BROUGHT: [&[u8]; 2] = [br#""type":"user""#, br#""hook_additional_context""#];
 
@@ -150,7 +149,7 @@ impl Transcript {
         let file = File::open(self.path())?;
         let place = Place::end(&file)?;
         let mut said = None;
-        for entry in Backwards::<Entry>::before(file, place.offset, &[ASSISTANT])? {
+        for entry in Backwards::<Entry>::before(file, place.offset, &[ANSWER])? {
             said = entry?.answer().map(str::to_owned);
             if said.is_some() {
                 break;
@@ -196,7 +195,7 @@ impl Stood {
         let mut brought = false;
         while let Some(read) = lines.line()? {
             let holds = |kind: &[u8]| memmem::find(read.line, kind).is_some();
-            if !read.whole || !(holds(ASSISTANT) || BROUGHT.iter().any(|kind| holds(kind))) {
+            if !read.whole || !(holds(ANSWER) || BROUGHT.iter().any(|kind| holds(kind))) {
                 continue;
             }
             let Ok(entry) = JsonLine(read.line).parse::<Entry>() else {

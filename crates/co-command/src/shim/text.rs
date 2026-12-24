@@ -6,7 +6,7 @@ use std::fs::{self, File};
 use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 
-use super::{Expanded, GhCall, Prose, Shim, ShimEnv};
+use super::{Expanded, GhCall, Prose, Shim};
 use crate::args::GhArgs;
 
 /// Where a gh call's text stands on GitHub.
@@ -225,15 +225,13 @@ impl Shim<'_> {
         if logins.is_empty() {
             return None;
         }
-        let repo = call.repo(self.env).or_else(|| self.folder_repo().ok())?;
-        let owner = self.env.clone().for_gh(None);
-        let shim = Shim { env: &owner, ..*self };
+        let repo = self.repo_of(call)?;
         let strangers: Vec<String> = logins
             .iter()
             .filter(|login| {
                 let route = format!("repos/{repo}/assignees/{login}");
                 let argv = [self.real, "api", "--silent", route.as_str()].map(str::to_owned);
-                shim.run(argv, Some(self.cwd))
+                self.run_as_owner(argv)
                     .is_ok_and(|done| String::from_utf8_lossy(&done.stderr).contains("(HTTP 404)"))
             })
             .map(|login| format!("@{login}"))

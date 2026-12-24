@@ -50,8 +50,9 @@ function line(wish, tasks) {
 
 /** @param {HTMLElement} place */
 export function wishes(place) {
+  const top = el('div', '')
   const body = el('div', '')
-  place.append(body)
+  place.append(top, body)
   /** The one state that is shown; all of them without it. @type {string | undefined} */
   let only
   /** @type {Parts} */
@@ -73,7 +74,7 @@ export function wishes(place) {
     return [el('h2', '', `${all.length} ${all.length === 1 ? 'wish' : 'wishes'}`), ...(buttons.length ? [el('p', 'kinds', ...buttons)] : [])]
   }
 
-  /** @param {Parts} parts */
+  /** What stands under the heading. @param {Parts} parts */
   function drawn({ wishes, tasks }) {
     if (!wishes) return [el('p', 'none quiet', wishes === null ? 'Your wishes have no answer now.' : 'Reading your wishes…')]
     const { wishes: all, unread } = wishes
@@ -81,14 +82,12 @@ export function wishes(place) {
       ? [el('p', 'late', `${unread} ${unread === 1 ? 'plan' : 'plans'} can’t be read: those wishes stand as the list has them.`)]
       : []
     if (!all.length) return [...late, el('p', 'none quiet', 'No wish is on the list.')]
-    if (!all.some((wish) => word(wish) === only)) only = undefined
     const shown = all.filter((wish) => !only || word(wish) === only)
     /** @param {string | null} title @param {Wish[]} those */
     const section = (title, those) =>
       those.length ? [...(title === null ? [] : [el('h3', '', title)]), el('ul', '', ...those.map((wish) => line(wish, tasks?.tasks ?? [])))] : []
     const rest = shown.filter((wish) => word(wish) !== HIS)
     return [
-      ...heading(all),
       ...late,
       ...section('With you', shown.filter((wish) => word(wish) === HIS)),
       ...[...new Set(rest.map((wish) => wish.section))].flatMap((title) => section(title, rest.filter((wish) => wish.section === title))),
@@ -98,6 +97,10 @@ export function wishes(place) {
   /** @param {Parts} parts */
   function update(parts) {
     last = parts
+    const all = parts.wishes?.wishes ?? []
+    if (!all.some((wish) => word(wish) === only)) only = undefined
+    // A name that comes with the tasks draws the lines anew, and leaves the buttons.
+    swap(top, el('div', '', ...(all.length ? heading(all) : [])))
     swap(body, el('div', '', ...drawn(parts)))
   }
 

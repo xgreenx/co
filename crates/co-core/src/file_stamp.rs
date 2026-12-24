@@ -1,9 +1,12 @@
-//! Whether a file changed since the last look at it, without reading it.
+//! When a file last changed, and whether it did since the last look at it, without reading it.
 
+use std::fs::Metadata;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::time::SystemTime;
 use std::{fs, io};
+
+use jiff::Timestamp;
 
 use crate::IfThere as _;
 
@@ -29,5 +32,17 @@ impl FileStamp {
             length: file.len(),
             written: file.modified()?,
         }))
+    }
+}
+
+/// A file's last change as an instant.
+pub trait LastChange {
+    /// When it last changed; none where the system keeps no such time.
+    fn changed(&self) -> Option<Timestamp>;
+}
+
+impl LastChange for Metadata {
+    fn changed(&self) -> Option<Timestamp> {
+        Timestamp::try_from(self.modified().ok()?).ok()
     }
 }

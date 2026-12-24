@@ -81,7 +81,11 @@ pub fn unmarked(text: &str) -> String {
 
 /// `text` without its tags and what stands in parentheses.
 fn without_notes(text: &str) -> String {
-    let mut text = TAG.replace_all(text, "$1").into_owned();
+    without_parens(TAG.replace_all(text, "$1").into_owned())
+}
+
+/// `text` without what stands in parentheses, however deep.
+pub(crate) fn without_parens(mut text: String) -> String {
     loop {
         let bare = PARENS.replace_all(&text, "").into_owned();
         if bare == text {

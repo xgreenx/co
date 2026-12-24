@@ -59,6 +59,11 @@ impl<'t> Entry<'t> {
         }
     }
 
+    /// Whether it is the entry that recorded `verdict`, and not one that says the same.
+    fn records(&self, verdict: &Verdict) -> bool {
+        self.verdict().is_some_and(|own| ptr::eq(own, verdict))
+    }
+
     /// The PR or other subject it is on.
     pub fn subject(&self) -> &'t str {
         match self.said {
@@ -477,22 +482,20 @@ impl Task {
 
     /// `member`'s own verdicts in `role` on a PR, oldest first.
     pub fn verdicts_of(&self, url: &str, member: &str, role: &str) -> Vec<&Verdict> {
-        self.thread(url)
-            .into_iter()
-            .filter(|entry| self.member_id(&entry.event.session) == member)
-            .filter_map(|entry| entry.verdict())
-            .filter(|v| v.role == role)
-            .collect()
+        self.given(url, member, role).map(|(_, verdict)| verdict).collect()
     }
 
     /// When `member` gave each verdict in `role` on a PR, in the order they were recorded.
     pub fn verdict_times(&self, url: &str, member: &str, role: &str) -> Vec<At> {
-        self.thread(url)
-            .into_iter()
-            .filter(|entry| self.member_id(&entry.event.session) == member)
-            .filter(|entry| entry.verdict().is_some_and(|v| v.role == role))
-            .map(|entry| entry.event.at)
-            .collect()
+        self.given(url, member, role).map(|(at, _)| at).collect()
+    }
+
+    /// Each verdict `member` gave in `role` on a PR, with when, oldest first.
+    fn given(&self, url: &str, member: &str, role: &str) -> impl Iterator<Item = (At, &Verdict)> {
+        let own = self.thread(url).into_iter();
+        own.filter(move |entry| self.member_id(&entry.event.session) == member)
+            .filter_map(|entry| Some((entry.event.at, entry.verdict()?)))
+            .filter(move |(_, verdict)| verdict.role == role)
     }
 
     /// The typed findings of `member`'s own last verdict in `role` on a PR when it was a `changes`, which its next
@@ -735,10 +738,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         }
         let task = self.task;
         let thread = task.thread(url);
-        let Some(at) = thread
-            .iter()
-            .rposition(|entry| entry.verdict().is_some_and(|v| ptr::eq(v, lead)))
-        else {
+        let Some(at) = thread.iter().rposition(|entry| entry.records(lead)) else {
             // A review from another thread decided none of these.
             return Ok(objectors.clone());
         };
@@ -789,7 +789,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         if lead.decision != Decision::Approve || lead.read_since() || Some(member) == task.self_reviewer(url) {
             return Ok(None);
         }
-        let Some(at) = task.thread(url).iter().rposition(|entry| entry.verdict() == Some(lead)) else {
+        let Some(at) = task.thread(url).iter().rposition(|entry| entry.records(lead)) else {
             return Ok(None);
         };
         let changes =

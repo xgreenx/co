@@ -69,8 +69,7 @@ impl Doing {
 
 impl Shim<'_> {
     /// The login `args` run on, an alias read as what it runs, and for a write its arguments and its repository; refused
-    /// once the shim runs
-    /// [`MOST_NESTED`] deep inside itself.
+    /// once the shim runs [`MOST_NESTED`] deep inside itself.
     ///
     /// A read the App sees whole gets its reading token, where it is installed on the repository's account. Every other
     /// read runs on the owner's login. A shell alias does too, as its own gh calls meet the shim. Every other call, an

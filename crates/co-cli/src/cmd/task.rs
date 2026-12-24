@@ -7,12 +7,10 @@ use std::time::{Duration, Instant};
 
 use clap::{Args, Subcommand};
 use co_core::{DecisionId, Home, Orbit, Refusal, TaskId, daemon};
-use co_github::Carry;
 use co_github::github::GitHub;
 use co_messages::envelope::{UnpublishedAsk, UnpublishedRoute};
 use co_messages::queue::{QueueCheck, Stop};
-use co_review::company::{Company as Review, Merges, NewTask, Pin};
-use co_review::holds::Untold;
+use co_review::company::{Merges, NewTask, Pin};
 use co_store::board::{BoardRoute, Form};
 use co_store::page::Page;
 use co_store::publish::{AppLogin, Pause, Publisher, Stall};
@@ -93,15 +91,7 @@ impl NewArgs {
             Some(pin) => pin,
             None => head.fetched()?.parse::<Pin>()?,
         };
-        let mut co = Review {
-            config: company.config()?,
-            build: company.build(),
-            store,
-            session: company.session()?.clone(),
-            carry: Box::new(None::<Carry<'_>>),
-            holds: Box::new(Untold),
-            questions: Box::new(Untold),
-        };
+        let mut co = company.acting(store)?;
         let new = NewTask {
             title: &self.title,
             repos: &self.repos,
@@ -137,15 +127,7 @@ impl ReposArgs {
     /// Writes the change through `store` as the caller's, refused unless it manages the task, and returns the task's
     /// repos after it.
     fn write(&self, company: &Company<'_>, store: &Store) -> Result<Vec<String>, Refusal> {
-        let mut co = Review {
-            config: company.config()?,
-            build: company.build(),
-            store,
-            session: company.session()?.clone(),
-            carry: Box::new(None::<Carry<'_>>),
-            holds: Box::new(Untold),
-            questions: Box::new(Untold),
-        };
+        let mut co = company.acting(store)?;
         let task = match self.action {
             ReposAction::Add => co.add_repos(self.id.as_str(), &self.repos),
             ReposAction::Remove => co.remove_repos(self.id.as_str(), &self.repos),
@@ -241,15 +223,7 @@ pub struct MoveArgs {
 impl MoveArgs {
     /// Writes the move through `store` as the caller's, refused unless it runs as a manager.
     fn write(&self, company: &Company<'_>, store: &Store) -> Result<(), Refusal> {
-        let mut co = Review {
-            config: company.config()?,
-            build: company.build(),
-            store,
-            session: company.session()?.clone(),
-            carry: Box::new(None::<Carry<'_>>),
-            holds: Box::new(Untold),
-            questions: Box::new(Untold),
-        };
+        let mut co = company.acting(store)?;
         co.place(self.id.as_str(), self.to)?;
         Ok(())
     }
@@ -266,15 +240,7 @@ impl TellArgs {
     /// Writes `telling` through `ctx`'s store as the caller's and prints it.
     fn run(&self, ctx: &mut Context<'_>, checked: &Checked<TaskArgs>, telling: Telling) -> Result<ExitCode, Refusal> {
         let company = &ctx.company;
-        let mut co = Review {
-            config: company.config()?,
-            build: company.build(),
-            store: company.store(checked)?,
-            session: company.session()?.clone(),
-            carry: Box::new(None::<Carry<'_>>),
-            holds: Box::new(Untold),
-            questions: Box::new(Untold),
-        };
+        let mut co = company.acting(company.store(checked)?)?;
         co.tell(self.id.as_str(), telling)?;
         ctx.out
             .write_all(format!("{} is {telling}\n", self.id).as_bytes())
@@ -313,15 +279,7 @@ impl MergesArgs {
             (MergesSwitch::On, None) => return Err(Refusal::new("on needs --by <decision>")),
             (MergesSwitch::Off, Some(_)) => return Err(Refusal::new("--by goes with on alone")),
         };
-        let mut co = Review {
-            config: company.config()?,
-            build: company.build(),
-            store,
-            session: company.session()?.clone(),
-            carry: Box::new(None::<Carry<'_>>),
-            holds: Box::new(Untold),
-            questions: Box::new(Untold),
-        };
+        let mut co = company.acting(store)?;
         let task = co.set_merges(&self.id, to)?;
         Ok(match task.merges_without_owner() {
             true => "the company merges what approvals.toml leaves to it",

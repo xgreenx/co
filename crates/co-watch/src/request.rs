@@ -7,6 +7,8 @@ use std::os::unix::net::UnixStream;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use co_core::Deadline as _;
+
 /// The most headers a head may carry.
 const HEADERS_MAX: usize = 64;
 /// The most bytes one read of a body takes.
@@ -117,8 +119,7 @@ impl<S: Stream> Connection<S> {
     /// The time left, or `TimedOut` once the deadline passed.
     fn left(&self) -> io::Result<Duration> {
         self.deadline
-            .checked_duration_since(Instant::now())
-            .filter(|left| !left.is_zero())
+            .left()
             .ok_or_else(|| io::Error::from(io::ErrorKind::TimedOut))
     }
 

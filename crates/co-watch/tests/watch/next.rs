@@ -604,7 +604,7 @@ fn a_second_ask_makes_no_compare() {
         let asked = github.asked.lock().expect("the reads");
         asked.iter().filter(|one| matches!(one, Asked::Compare(..))).count()
     };
-    let carry = Arc::new(KeptCarry::new(github.clone(), known));
+    let carry = Arc::new(KeptCarry::new(github.clone(), known, Carry::monotonic()));
     let mut nexts = Nexts {
         store: desk.folder.shared().clone(),
         merge: desk.config.approvals.merge.clone(),

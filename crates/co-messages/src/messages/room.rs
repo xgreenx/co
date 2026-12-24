@@ -7,11 +7,11 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Instant;
 
-use co_core::{At, PullRequestRef, Refusal, RunRef, Sha, TaskId};
+use co_core::{At, Deadline as _, PullRequestRef, Refusal, RunRef, Sha, TaskId};
 use co_store::raised::{TaskQuestions, TellsQuestions};
 
 use super::mailroom::{Mailroom, MailroomError, Tail};
-use super::record::{Ending, Merge, MessageId, Record, RunNow};
+use super::record::{Ending, Merge, MessageId, Record, RunNow, Sent};
 
 /// The daemon's [`Mailroom`], shared by every `msg.*` answer.
 pub struct Room {
@@ -217,6 +217,14 @@ impl Room {
         look(&self.lock())
     }
 
+    /// The message `id`, read from the log; none where it holds none.
+    pub(crate) fn message(&self, id: MessageId) -> Result<Option<Sent>, Refusal> {
+        self.read(|mailroom| mailroom.line(id))
+            .map(|line| line.message())
+            .transpose()
+            .map_err(|e| Refusal::new(format!("the daemon's log cannot be read: {e}")))
+    }
+
     /// What `publish` answers once the records `stage` picks are on disk and folded in. One append runs at a time,
     /// under the writers' lock. `stage` looks under the mailroom's lock and picks the records and what `publish`
     /// needs; they are written and synced without that lock, so answers read the mailroom meanwhile and none sees a
@@ -315,10 +323,7 @@ impl Room {
             if let Some(found) = ready(&mailroom) {
                 break Some(found);
             }
-            let Some(left) = deadline
-                .checked_duration_since(Instant::now())
-                .filter(|left| !left.is_zero())
-            else {
+            let Some(left) = deadline.left() else {
                 break None;
             };
             mailroom = self

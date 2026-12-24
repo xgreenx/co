@@ -217,7 +217,7 @@ impl Checkout {
         if !done.succeeded() {
             return Err(ChangeError::Failed {
                 clone: self.path.clone(),
-                stderr: String::from_utf8_lossy(&done.stderr).trim().to_owned(),
+                stderr: done.said(),
             });
         }
         Ok(String::from_utf8_lossy(&done.stdout).into_owned())

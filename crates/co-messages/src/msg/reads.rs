@@ -84,10 +84,7 @@ impl Answer<ShowRoute> for Reading {
         let member = asking.member.as_str();
         let found = self
             .room
-            .read(|mailroom| mailroom.line(id))
-            .map(|line| line.message())
-            .transpose()
-            .map_err(|e| Refusal::new(format!("the daemon's log cannot be read: {e}")))?
+            .message(id)?
             .filter(|sent| sent.opens_to(member))
             .ok_or_else(|| Refusal::new(format!("no message {id} of yours")))?;
         Received::of(&found, |to| reach.directory.label(to).to_owned())

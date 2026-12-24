@@ -16,7 +16,7 @@ use crate::transcript::Transcript;
 /// The field Claude Code writes on an answer its safeguards refused; inside a message's content it stands escaped.
 const REFUSED: &[u8] = br#""stop_reason":"refusal""#;
 /// The field every answer's line carries.
-const ANSWER: &[u8] = br#""type":"assistant""#;
+pub(crate) const ANSWER: &[u8] = br#""type":"assistant""#;
 /// The model Claude Code names on an answer line it wrote itself, such as an API error.
 const SYNTHETIC: &str = "<synthetic>";
 

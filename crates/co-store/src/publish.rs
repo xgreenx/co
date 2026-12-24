@@ -412,7 +412,7 @@ impl<'s> Publisher<'s> {
 
     /// The folder holding the branch's ref, which changes at each commit and at a hand merge.
     pub fn ref_folder(&self) -> Result<PathBuf, PublishError> {
-        Ok(self.store.shared_git_folder()?.join("refs").join("heads"))
+        Ok(self.store.common_dir()?.join("refs").join("heads"))
     }
 
     /// Lets `held` go, and takes the lock again when a write landed meanwhile: that write's own publisher found the

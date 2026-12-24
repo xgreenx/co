@@ -11,7 +11,7 @@ use rustix::io::Errno;
 use serde_json::value::RawValue;
 
 use super::{Daemon, RESTART, Request, Restart, Stamped, StoreId, Unanswered};
-use crate::{Home, IfThere as _, Refusal};
+use crate::{Deadline as _, Home, IfThere as _, Refusal};
 
 /// The longest path a socket address holds without its closing NUL: `sun_path` is 104 bytes on macOS and 108 on
 /// Linux.
@@ -228,12 +228,7 @@ impl<'a> Call<'a> {
     fn wait(&self, ready: PollFlags) -> Result<(), Unanswered> {
         loop {
             let left = match self.until {
-                Some(until) => Some(
-                    until
-                        .checked_duration_since(Instant::now())
-                        .filter(|left| !left.is_zero())
-                        .ok_or_else(|| self.late())?,
-                ),
+                Some(until) => Some(until.left().ok_or_else(|| self.late())?),
                 None => None,
             };
             let timeout = left.and_then(|left| Timespec::try_from(left.min(LONGEST_POLL)).ok());
