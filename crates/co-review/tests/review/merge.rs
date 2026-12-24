@@ -2,6 +2,7 @@
 //! for.
 
 use std::collections::BTreeMap;
+use std::mem;
 use std::slice;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -1111,7 +1112,8 @@ fn a_joint_request_merges_by_a_merge_commit_or_not_at_all() -> Outcome {
     Ok(())
 }
 
-/// PR 9 as a joint request, which links itself and `parts`, each open at [`OLD`] in the head's history.
+/// PR 9 as a joint request, which links itself and `parts`. Each is open, and its one commit [`OLD`] is in the head's
+/// history.
 fn joining(parts: &[&str]) -> Outcome<FakeGitHub> {
     let mut github = github();
     let text = IssueText {
@@ -1134,6 +1136,10 @@ fn joining(parts: &[&str]) -> Outcome<FakeGitHub> {
             asked: Vec::new(),
         };
         github.head_states.insert((*part).to_owned(), head);
+        let mut own = github.prs.get(URL).ok_or("PR 9")?.clone();
+        own.reference = part.parse()?;
+        own.head_sha = OLD.to_owned();
+        github.prs.insert((*part).to_owned(), own);
         let repo = part.parse::<PullRequestRef>()?.repo.to_string();
         github.holds.insert((repo, OLD.to_owned(), HEAD.to_owned()));
     }
@@ -1141,8 +1147,9 @@ fn joining(parts: &[&str]) -> Outcome<FakeGitHub> {
 }
 
 /// Breaks, each in turn: leave the held parts out of `stops`, and the joint request merges; hold one that is no joint
-/// request, or for a part that already merged, and it stands still for nothing; take a history GitHub does not tell for
-/// one without the part, and it merges.
+/// request, or for a part that already merged or of which the head holds nothing, and it stands still for nothing; look
+/// for the newest commit of a part, and the repair pushed to a held one lets the joint request merge without it; take a
+/// history GitHub does not tell for one without the part, and it merges.
 #[test]
 fn a_joint_request_stands_still_while_one_it_holds_is_held() -> Outcome {
     let part = pr!(10);
@@ -1165,14 +1172,25 @@ fn a_joint_request_stands_still_while_one_it_holds_is_held() -> Outcome {
         "{URL} joins a held request: {} (dev-1 or the manager ends it: co pr unhold {part})",
         Told::hold_on(part)?
     );
-    assert_eq!(merged(&github, true)?, Err(why));
+    assert_eq!(merged(&github, true)?, Err(why.clone()));
     assert!(merged(&github, false)?.is_ok(), "no joint request");
+
+    let repair = "c".repeat(40);
+    github.older.insert(part.to_owned(), vec![OLD.to_owned()]);
+    github.prs.get_mut(part).ok_or("the part")?.head_sha = repair.clone();
+    github.head_states.get_mut(part).ok_or("the part's head")?.sha = repair.clone();
+    let repo = part.parse::<PullRequestRef>()?.repo.to_string();
+    github.lacks.insert((repo, repair, HEAD.to_owned()));
+    assert_eq!(merged(&github, true)?, Err(why), "pushed to after it was joined");
 
     github.head_states.get_mut(part).ok_or("the part's head")?.state = PrState::Merged;
     assert!(merged(&github, true)?.is_ok(), "the part merged");
 
     let mut github = joining(&[part])?;
-    github.head_states.get_mut(part).ok_or("the part's head")?.sha = "c".repeat(40);
+    github.lacks = mem::take(&mut github.holds);
+    assert!(merged(&github, true)?.is_ok(), "nothing of it is joined");
+
+    github.lacks.clear();
     let refused = merged(&github, true)?.expect_err("nobody tells what the head holds");
     assert!(refused.contains("no compare"), "{refused}");
 

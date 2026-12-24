@@ -306,8 +306,8 @@ impl Company<'_> {
         }
     }
 
-    /// The holds on the requests that `request` joins: those of its repository that its description links and whose
-    /// change its head holds, but for a merged one. None unless it is a joint request.
+    /// The holds on the requests that `request` joins: those of its repository that its description links and of which its
+    /// head holds a commit, the newest or not, but for a merged one. None unless it is a joint request.
     fn held_parts(&self, github: &impl GitHub, request: &MergeRequest) -> Result<Vec<HeldPr>, CompanyError> {
         let MergeRequest { pr, sha, joint, .. } = request;
         if !joint {
@@ -325,11 +325,14 @@ impl Company<'_> {
             }
             let unread = || Refusal::new(format!("GitHub shows no {part}, which {pr} links and a member holds."));
             let head = github.heads(slice::from_ref(&part))?.remove(&part).ok_or_else(unread)?;
-            let tip: Sha = head
-                .sha
-                .parse()
-                .map_err(|_| Refusal::new(format!("GitHub names no full commit as the head of {part}.")))?;
-            if head.state != PrState::Merged && github.contains(&part.repo, &tip, sha.as_str())? {
+            if head.state == PrState::Merged {
+                continue;
+            }
+            // A head that holds any commit of a request holds its oldest.
+            let oldest = github.pr_commits(&part)?.into_iter().next();
+            if let Some(oldest) = oldest
+                && github.contains(&part.repo, &oldest, sha.as_str())?
+            {
                 parts.extend(holds);
             }
         }
@@ -367,8 +370,8 @@ impl Company<'_> {
     /// reviews. It is not open or at another head than `state`'s, and then nothing else is told; it is a draft,
     /// stacked, held by a member or joins a request that is, or goes into a branch that is not the repo's default;
     /// GitHub blocks it; a person's changes request or the manager's changes at its head stand; a review group its
-    /// change needs has not approved it. To be read, and left out where it is older than the moment `request` names: open points, a reviewer's
-    /// standing changes, and checks that failed or still run.
+    /// change needs has not approved it. To be read, and left out where it is older than the moment `request` names:
+    /// open points, a reviewer's standing changes, and checks that failed or still run.
     pub fn stops(
         &self,
         github: &impl GitHub,
