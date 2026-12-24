@@ -175,6 +175,13 @@ export function priorities(place, open, send) {
     undo.textContent = last?.again ? 'Send it again' : 'Undo'
   }
 
+  /** Who has another first task now; folded where the note lies over the list. @param {Move['switches']} switches */
+  function who(switches) {
+    const all = el('details', '', el('summary', '', `Who switches: ${switches.length}`), el('ul', '', ...switches.map(([member, first]) => el('li', '', `${nameOf(member)} to ${called(first)}`))))
+    all.open = !matchMedia('(max-width: 37.5rem)').matches
+    return all
+  }
+
   /** What the latest move brings. */
   function consequences() {
     if (!last) {
@@ -188,10 +195,7 @@ export function priorities(place, open, send) {
     return [
       el('h3', '', `${name} to ${named(to)}`),
       el('p', 'quiet', { going: 'On its way…', said: 'Moved.', lost: 'No answer came. Sent again, it still counts once.' }[is]),
-      el('h4', '', 'Who switches'),
-      switches.length
-        ? el('ul', '', ...switches.map(([member, first]) => el('li', '', `${nameOf(member)} to ${called(first)}`)))
-        : el('p', '', 'Nobody: everyone keeps their first task.'),
+      ...(switches.length ? [who(switches)] : [el('p', '', 'Nobody switches: everyone keeps their first task.')]),
     ]
   }
 

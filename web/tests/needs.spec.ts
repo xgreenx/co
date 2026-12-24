@@ -129,18 +129,13 @@ test('the walk shows all answers of a question at once, and its button covers no
     await page.keyboard.press('Escape')
     await expect(card(page)).toBeHidden()
     if (!isMobile) continue
-    const low = async () => (await edge(page).boundingBox())!.y
-    const end = async (name: string) => {
-      await page.evaluate(() => scrollTo(0, document.body.scrollHeight))
-      const box = (await page.locator(name).last().boundingBox())!
-      return box.y + box.height
-    }
     const corner = (await page.locator('.map-corner').boundingBox())!
     expect(corner.x).toBeGreaterThanOrEqual(0)
     expect(corner.x + corner.width).toBeLessThanOrEqual((await edge(page).boundingBox())!.x)
     await page.screenshot({ path: info.outputPath(`map-${width}-${height}.png`) })
     await company.see('Versions')
     await expect(page.locator('#versions table').first()).toBeVisible()
-    expect(await end('#versions table')).toBeLessThanOrEqual(await low())
+    // Over a list it stands in the head.
+    await expect(edge(page)).toHaveCSS('position', 'static')
   }
 })
