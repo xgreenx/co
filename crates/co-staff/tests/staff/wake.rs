@@ -101,7 +101,7 @@ impl Records {
                 "--exact",
                 "--nocapture",
                 "--test-threads=1",
-                "session_child",
+                "wake::session_child",
             ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped());

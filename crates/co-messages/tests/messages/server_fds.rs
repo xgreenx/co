@@ -1,6 +1,6 @@
 //! The daemon's socket when its process runs out of descriptors: macOS drops the connection it could not accept, but
-//! the server waits and answers the next once some close, and never stops serving. A test binary of its own, since the
-//! descriptor limit is the whole process's.
+//! the server waits and answers the next once some close, and never stops serving. The test runs itself in a child, since
+//! the descriptor limit is the whole process's.
 
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Write};
@@ -61,7 +61,7 @@ fn a_server_out_of_descriptors_answers_the_next_connection_once_some_close() {
         let status = Command::new("/bin/sh")
             .args(["-c", "ulimit -n 64 && exec \"$0\" --exact \"$1\" --nocapture"])
             .arg(test)
-            .arg("a_server_out_of_descriptors_answers_the_next_connection_once_some_close")
+            .arg("server_fds::a_server_out_of_descriptors_answers_the_next_connection_once_some_close")
             .env(CHILD, "1")
             .status()
             .unwrap_or_else(|e| panic!("{e}"));

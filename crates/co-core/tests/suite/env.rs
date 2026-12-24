@@ -19,7 +19,7 @@ const VALUE: &[u8] = b"caf\xe9";
 #[test]
 fn a_variable_that_is_not_utf8_reaches_the_child_unchanged() {
     let status = Spawn::new(std::env::current_exe().expect("this test binary"))
-        .args(["inherited_by_the_child", "--exact", "--ignored"])
+        .args(["env::inherited_by_the_child", "--exact", "--ignored"])
         .env(NAME, OsStr::from_bytes(VALUE))
         .status()
         .expect("the test binary runs");
