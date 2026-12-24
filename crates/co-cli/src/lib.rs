@@ -720,7 +720,7 @@ impl Cli {
         if let Err(e) = Settings::check() {
             let refusal = match (e, &self.command) {
                 (SettingsError::Missing(file), Area::Update(_)) => UpdateArgs::restored(file.clone()),
-                (e, _) => Refusal::new(e.to_string()),
+                (e, _) => Refusal::of(&e),
             };
             writeln!(io::stderr(), "co: {refusal}").ok();
             return ExitCode::FAILURE;

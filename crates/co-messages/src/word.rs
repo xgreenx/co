@@ -4,7 +4,7 @@
 use std::fmt;
 
 use co_core::daemon::Route;
-use co_core::{At, Hex as _, Lenient, MANAGER, MemberName, Orbit, Refusal, TaskId, Way, WordId};
+use co_core::{At, Hex as _, Lenient, MANAGER, MemberName, Orbit, Refuses, TaskId, Way, WordId};
 use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
@@ -388,11 +388,7 @@ pub enum NoQuote {
     },
 }
 
-impl From<NoQuote> for Refusal {
-    fn from(error: NoQuote) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for NoQuote {}
 
 /// What the owner reads before a word goes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

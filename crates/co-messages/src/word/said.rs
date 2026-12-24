@@ -412,7 +412,7 @@ impl Words {
 
 impl Answer<ShowRoute> for Arc<Words> {
     fn answer(&self, _: &Asking, id: WordId) -> Result<Said, Refusal> {
-        self.get(id).map_err(|e| Refusal::new(e.to_string()))
+        self.get(id).map_err(Refusal::from)
     }
 }
 
@@ -435,7 +435,7 @@ impl Serves for FileRooms {
         if door.press(way, &pass)?.is_none() {
             return Ok(FileRoom::Stranger);
         }
-        let room = self.words.room().map_err(|e| Refusal::new(e.to_string()))?;
+        let room = self.words.room()?;
         Ok(if room { FileRoom::Free } else { FileRoom::Full })
     }
 }

@@ -271,7 +271,7 @@ impl DoorNews {
                 wake,
             };
             let sent = notice.post(&self.room, &reach.directory);
-            sent.map_err(|error| Refusal::new(error.to_string()))
+            sent.map_err(Refusal::from)
         });
         if let Err(error) = sent {
             tracing::error!(%error, %text, "co daemon: the managers were not told");

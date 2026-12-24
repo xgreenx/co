@@ -271,7 +271,7 @@ impl Questioning {
         if replaced.peek().is_none() {
             return Ok(());
         }
-        let ledger = Ledger::of(&*self.store).map_err(|e| Refusal::new(e.to_string()))?;
+        let ledger = Ledger::of(&*self.store)?;
         let today = self.sending.clock.now().to_zoned(TimeZone::UTC).date();
         let moment = Moment::at(&*self.store, today);
         replaced.try_for_each(|id| {
@@ -368,7 +368,7 @@ impl Questioning {
             id: question.id,
             why,
         };
-        let ledger = Ledger::of(&*self.store).map_err(|e| Refusal::new(e.to_string()))?;
+        let ledger = Ledger::of(&*self.store)?;
         let taken = ledger
             .recorded(decision)
             .ok_or_else(|| refused("nobody recorded it".to_owned()))?;
@@ -425,7 +425,7 @@ impl Questioning {
     }
 
     fn decide_one(&self, one: &Undecided, words: &Words) -> Result<(), Refusal> {
-        let said = words.get(one.word).map_err(|e| Refusal::new(e.to_string()))?;
+        let said = words.get(one.word)?;
         let decision = self.deciding.decides.decide(&OwnersAnswer {
             about: &one.about,
             settles: &one.settles,

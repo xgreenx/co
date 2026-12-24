@@ -898,13 +898,11 @@ impl MergeArgs {
         let (requests, mut refused) = self.requests(&lines);
         let Post { place, out } = post;
         let approvals = &co.config.approvals;
-        let unread = |error: ActsError| Refusal::new(error.to_string());
-        let doers = CompanyDoers::installed(github, co.build, approvals, &place.records_home()?, &place.state_dir()?)
-            .map_err(unread)?;
+        let doers = CompanyDoers::installed(github, co.build, approvals, &place.records_home()?, &place.state_dir()?)?;
         let by = Merging {
             github: &**github,
             acting: &doers,
-            acts: Acts::installed(co.build).map_err(unread)?,
+            acts: Acts::installed(co.build)?,
             again: AskAgain::default(),
         };
         let out = RefCell::new(out);

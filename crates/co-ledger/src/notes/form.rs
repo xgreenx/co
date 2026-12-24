@@ -237,10 +237,7 @@ impl Form {
         if let Some(field) = self.missing() {
             return Err(Refusal::new(format!("the note's `{field}` is empty")));
         }
-        self.text
-            .0
-            .parse::<Text>()
-            .map_err(|error| Refusal::new(error.to_string()))?;
+        self.text.0.parse::<Text>()?;
         refuse_secret(self.texts(), approvals)?;
         if let Needed::Event(event) = &self.needed
             && event.on != On::Answer

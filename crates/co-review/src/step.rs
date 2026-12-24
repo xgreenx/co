@@ -175,9 +175,7 @@ impl Company<'_> {
 
     /// The questions asked in the task.
     fn asked(&self, task_id: &str) -> Result<TaskQuestions, Refusal> {
-        let task = task_id
-            .parse()
-            .map_err(|e: <TaskId as FromStr>::Err| Refusal::new(e.to_string()))?;
+        let task = task_id.parse()?;
         self.questions.of(&[task])
     }
 

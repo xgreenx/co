@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use co_core::daemon::Route;
 use co_core::details::{Details, Draft, Say};
-use co_core::{At, PullRequestRef, Refusal, RunRef, TaskId};
+use co_core::{At, PullRequestRef, Refusal, Refuses, RunRef, TaskId};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
@@ -92,11 +92,7 @@ impl Route for BlockersRoute {
 #[error("no item {0} is on the owner's list; `co wait list` prints it")]
 pub struct NotListed(pub u32);
 
-impl From<NotListed> for Refusal {
-    fn from(error: NotListed) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for NotListed {}
 
 /// What ends an item by itself. On the wire it is its link.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -142,11 +138,7 @@ pub struct OtherLink {
     pub item: Option<Link>,
 }
 
-impl From<OtherLink> for Refusal {
-    fn from(error: OtherLink) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for OtherLink {}
 
 impl Link {
     /// What ends an item once `button`'s act is done: the pull request it merges or approves, or the run it lets go on.

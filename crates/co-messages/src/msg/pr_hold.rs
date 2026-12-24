@@ -25,7 +25,7 @@ impl Answer<HoldRoute> for Sending {
                 "the reason of a hold is one line: a refused merge prints it.",
             ));
         }
-        TooLong::check(reason).map_err(|e| Refusal::new(e.to_string()))?;
+        TooLong::check(reason)?;
         if let Some(found) = self.secrets.secret(reason) {
             return Err(Refusal::new(format!(
                 "the reason holds a credential ({found}); the log keeps every reason."

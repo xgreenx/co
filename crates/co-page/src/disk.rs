@@ -384,7 +384,7 @@ impl DiskLooker {
             stopped: &|| self.stopped(pressed),
             clock: &*self.clock,
         };
-        run.free(chosen).map_err(|error| Refusal::new(error.to_string()))
+        run.free(chosen).map_err(Refusal::from)
     }
 
     /// Who uses what now; while Docker is off, what its containers can see once it is on.

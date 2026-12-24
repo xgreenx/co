@@ -78,8 +78,7 @@ impl Answer<NextRoute> for Nexts {
         };
         let next = self
             .carry
-            .lend(|carry| Next::of(asking.session.as_str(), &reads, carry, items))
-            .map_err(|error| Refusal::new(error.to_string()))?;
+            .lend(|carry| Next::of(asking.session.as_str(), &reads, carry, items))?;
         let next = next.asked(self.questions.waiting(asking.member.as_str()));
         Ok(Next {
             taken: self.taken.taken(asking.member.as_str())?,

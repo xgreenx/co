@@ -7,7 +7,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::{DecisionId, Fold as _, Lenient, MemberName, OneLine as _, PullRequestRef, Refusal, TaskId, TooLong};
+use crate::{DecisionId, Fold as _, Lenient, MemberName, OneLine as _, PullRequestRef, Refuses, TaskId, TooLong};
 
 /// What the owner reads of an item that waits for them, whole.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -394,11 +394,7 @@ pub enum DraftError {
     Replaces(DecisionId),
 }
 
-impl From<DraftError> for Refusal {
-    fn from(error: DraftError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for DraftError {}
 
 /// The details found missing so far, by their options.
 #[derive(Default)]

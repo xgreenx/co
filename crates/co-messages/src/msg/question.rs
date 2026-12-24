@@ -9,8 +9,8 @@ use std::sync::Arc;
 use co_core::company::{OWNER, OWNER_WORD};
 use co_core::details::{Choice, Draft, Say};
 use co_core::{
-    At, Build, DecisionId, MANAGER, MemberName, OneLine as _, Plan, QuestionId, Refusal, Routing, TEAM_LEAD, TaskId,
-    TooLong,
+    At, Build, DecisionId, MANAGER, MemberName, OneLine as _, Plan, QuestionId, Refusal, Refuses, Routing, TEAM_LEAD,
+    TaskId, TooLong,
 };
 use co_ledger::decisions::Settles as _;
 use co_store::raised::TaskQuestions;
@@ -176,11 +176,7 @@ pub enum QuestionError {
     Reaches(Whom),
 }
 
-impl From<QuestionError> for Refusal {
-    fn from(error: QuestionError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for QuestionError {}
 
 /// A task as the daemon finds it, with the members it can reach.
 pub(crate) struct Scene {
@@ -254,7 +250,7 @@ impl Scene {
             routing
                 .escalate(role, topic)
                 .map(|to| if to == OWNER_WORD { MANAGER.to_owned() } else { to })
-                .map_err(|e| Refusal::new(e.to_string()))
+                .map_err(Refusal::from)
         };
         let mut to = escalated(role, topic)?;
         // A chain that runs in a circle ends at the manager too.
@@ -413,7 +409,7 @@ impl Asking {
     /// Refused unless it is one a role can answer from its text alone, its choices fit each other and what follows each
     /// settles something, as a decision's sentence does.
     fn whole(&self) -> Result<(), Refusal> {
-        TooLong::check(&self.what).map_err(|e| Refusal::new(e.to_string()))?;
+        TooLong::check(&self.what)?;
         if self.what.trim().is_empty() || !self.what.trim().is_one_line() {
             return Err(Refusal::new("a question is one line: the situation goes in `--why`"));
         }

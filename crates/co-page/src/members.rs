@@ -51,7 +51,7 @@ impl<S: Serves<Route = StaffRoute>> Serves for Crews<S> {
 
     fn serve(&self, (): ()) -> Result<Crew, Refusal> {
         let screen = self.screens.screen()?;
-        let list = self.staff.serve(()).map_err(|error| Refusal::new(error.to_string()))?;
+        let list = self.staff.serve(())?;
         Ok(Crew {
             members: list.staff.iter().filter_map(|row| Member::of(row, &screen)).collect(),
         })

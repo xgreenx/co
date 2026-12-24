@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::str::FromStr;
 use std::sync::Arc;
 
-use co_core::{DecisionId, OneLine as _, Plan, Refusal, Repo, Row, TaskId};
+use co_core::{DecisionId, OneLine as _, Plan, Refusal, Refuses, Repo, Row, TaskId};
 use co_store::task::{LoadError, TaskFile, Tasks};
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
@@ -108,11 +108,7 @@ pub enum ReachError {
     NoEvent,
 }
 
-impl From<ReachError> for Refusal {
-    fn from(error: ReachError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for ReachError {}
 
 /// Whether a decision holds at a moment.
 #[derive(Clone, Debug, PartialEq, Eq)]

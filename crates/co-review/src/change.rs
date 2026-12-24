@@ -7,7 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Done, Env, Refusal, RunError, System};
+use co_core::{Command, CommandRunner, Done, Env, Refuses, RunError, System};
 use co_github::{Ancestry, Holds, Merging};
 use tempfile::TempDir;
 use thiserror::Error;
@@ -106,11 +106,7 @@ pub enum SinceError {
     Change(ChangeError),
 }
 
-impl From<ChangeError> for Refusal {
-    fn from(error: ChangeError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for ChangeError {}
 
 /// The fetch that brings commits a read needs into the clone.
 #[derive(Clone, Debug, PartialEq, Eq)]

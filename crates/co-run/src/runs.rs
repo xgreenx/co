@@ -12,7 +12,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use co_core::{At, Home, IfThere as _, Refusal, Replace as _};
+use co_core::{At, Home, IfThere as _, Refuses, Replace as _};
 use co_sys::{NewSession as _, OwnFolder as _};
 use jiff::{SignedDuration, Timestamp};
 use rustix::io::Errno;
@@ -71,11 +71,7 @@ impl RunsError {
     }
 }
 
-impl From<RunsError> for Refusal {
-    fn from(error: RunsError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for RunsError {}
 
 /// The queue: a folder of runs.
 #[derive(Clone, Debug)]

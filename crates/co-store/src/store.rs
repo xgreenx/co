@@ -28,7 +28,7 @@ use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
 use co_core::{
-    Approvals, Clock, CommandRunner, Done, Env, Fold as _, IfThere as _, Refusal, RunError, System, SystemClock,
+    Approvals, Clock, CommandRunner, Done, Env, Fold as _, IfThere as _, Refuses, RunError, System, SystemClock,
 };
 use co_sys::FileLock;
 use jiff::Timestamp;
@@ -257,11 +257,7 @@ pub enum StoreError {
     },
 }
 
-impl From<StoreError> for Refusal {
-    fn from(error: StoreError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for StoreError {}
 
 /// Which checkout may write a store, if any: two clones that both wrote a git-backed one would give out the same ids.
 #[derive(Clone, Debug, PartialEq, Eq)]

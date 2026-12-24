@@ -114,9 +114,7 @@ impl HoldNotices {
             at: now,
             wake: Wake::Now,
         };
-        let sent = notice
-            .post(&self.room, &reach.directory)
-            .map_err(|e| Refusal::new(e.to_string()))?;
+        let sent = notice.post(&self.room, &reach.directory)?;
         drop(turn);
         Ok(Some(Told { address, sent }))
     }

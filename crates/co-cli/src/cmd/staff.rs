@@ -294,7 +294,7 @@ impl QuietArgs {
             by: MANAGER.to_owned(),
             word: None,
         };
-        let line = Change::Quiet(quieted).line().map_err(|e| Refusal::new(e.to_string()))?;
+        let line = Change::Quiet(quieted).line()?;
         store
             .log(FOLDER, QUIET, |_| Ok::<_, LedgerError>(vec![line]))
             .map_err(Refusal::from)?;
@@ -545,7 +545,8 @@ impl<'w> Words<'w> {
                 .hearing
                 .stop_began(&session, name)?
                 .ok_or_else(|| Refusal::new(format!("no stop of {name} stands")))?;
-            let began = Timestamp::try_from(began).map_err(|e| Refusal::new(e.to_string()))?;
+            let began = Timestamp::try_from(began)
+                .map_err(|error| Refusal::new(format!("the time {name}'s stop began does not read: {error}")))?;
             stops.insert(member, began);
         }
         Ok(stops)

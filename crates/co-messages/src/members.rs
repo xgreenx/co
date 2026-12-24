@@ -148,7 +148,7 @@ pub struct KeptBlockers {
 
 impl Blockers for KeptBlockers {
     fn to_owner(&self, reader: &Asking) -> Result<Vec<OwnersBlocker>, Refusal> {
-        let closed = self.build.closed_tasks().map_err(|e| Refusal::new(e.to_string()))?;
+        let closed = self.build.closed_tasks()?;
         let Members { directory, .. } = self.staff.members()?;
         let reader = Session {
             id: reader.member.as_str().to_owned(),

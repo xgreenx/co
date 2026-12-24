@@ -10,7 +10,7 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 
-use co_core::{Clock, Pid, Refusal};
+use co_core::{Clock, Pid, Refusal, Refuses};
 use jiff::Timestamp;
 
 use crate::entry::{End, Entry};
@@ -85,11 +85,7 @@ pub enum TurnError {
     Stop(Refusal),
 }
 
-impl From<TurnError> for Refusal {
-    fn from(error: TurnError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for TurnError {}
 
 /// A run in its own process. Its file is written from here alone, so an edit of the file changes nothing it does.
 #[derive(Debug)]

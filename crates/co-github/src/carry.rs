@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use co_core::{Home, NotASha, PullRequestRef, Refusal, Replace as _, Repo, Sha, Verdict};
+use co_core::{Home, NotASha, PullRequestRef, Refuses, Replace as _, Repo, Sha, Verdict};
 use lru::LruCache;
 use thiserror::Error;
 
@@ -672,11 +672,7 @@ pub struct CarryError {
     pub source: Arc<GitHubError>,
 }
 
-impl From<CarryError> for Refusal {
-    fn from(error: CarryError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for CarryError {}
 
 /// What tells a task's ballot which earlier heads' verdicts count at a PR's commit.
 pub trait Carries {

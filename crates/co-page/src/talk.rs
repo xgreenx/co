@@ -182,7 +182,7 @@ impl Serves for TaskTalk {
             None => Vec::new(),
         };
         let ledger = Ledger::of(&*self.store)?;
-        let words = self.words.all().map_err(|error| Refusal::new(error.to_string()))?;
+        let words = self.words.all()?;
         let pieces = Pieces {
             task: task.as_ref(),
             sayings: &sayings,

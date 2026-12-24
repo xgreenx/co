@@ -87,7 +87,7 @@ impl From<CompanyError> for Refusal {
     fn from(error: CompanyError) -> Refusal {
         match error {
             CompanyError::Refused(refusal) => refusal,
-            other => Refusal::new(other.to_string()),
+            other => Refusal::of(&other),
         }
     }
 }
@@ -384,7 +384,7 @@ impl Company<'_> {
                             reviews: String::new(),
                         }),
                     };
-                    let line = line.to_json().map_err(|error| Refusal::new(error.to_string()))?;
+                    let line = line.to_json()?;
                     return Err(Refusal::new(format!(
                         "{new} does not manage {id}, and no `co` command makes a manager: {OWNER} first adds this line \
                          at the end of {log}, and commits it there:\n{line}",

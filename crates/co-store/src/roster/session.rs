@@ -3,7 +3,7 @@
 use std::ffi::OsStr;
 use std::sync::Arc;
 
-use co_core::{Env, HOST_SESSION, Home, LauncherRoots, Pid, Refusal, SessionRecords, System};
+use co_core::{Env, HOST_SESSION, Home, LauncherRoots, Pid, Refuses, SessionRecords, System};
 use co_session::session::SessionId;
 use thiserror::Error;
 
@@ -33,11 +33,7 @@ pub enum SessionError {
     NoClaude,
 }
 
-impl From<SessionError> for Refusal {
-    fn from(error: SessionError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for SessionError {}
 
 impl Session {
     /// The forms [`Session::is_id`] takes, for a refusal to name.

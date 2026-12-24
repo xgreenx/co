@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::LazyLock;
 
-use co_core::{Build, ConfigError, Effort, Refusal, Sha, ShortSha as _, pattern};
+use co_core::{Build, ConfigError, Effort, Refuses, Sha, ShortSha as _, pattern};
 use indexmap::IndexMap;
 use regex::Regex;
 use serde::Deserialize;
@@ -35,11 +35,7 @@ pub enum CatalogError {
     Invalid(String),
 }
 
-impl From<CatalogError> for Refusal {
-    fn from(error: CatalogError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for CatalogError {}
 
 /// A section of a personality file a session reads at start.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]

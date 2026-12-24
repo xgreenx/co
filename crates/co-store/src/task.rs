@@ -16,8 +16,8 @@ use std::str::FromStr;
 
 use co_core::company::{OWNER, PROGRAM_REPOSITORY, REPOSITORY};
 use co_core::{
-    At, Blocker, Body, Event, Group, MANAGER, Minute, NoteId, Orbit, PrSettled, PrState, Refusal, Resolved, Route,
-    RouteName, Row, RunRef, TEAM_LEAD, Verdict, WordId,
+    At, Blocker, Body, Event, Group, MANAGER, Minute, NoteId, Orbit, PrSettled, PrState, Refusal, Refuses, Resolved,
+    Route, RouteName, Row, RunRef, TEAM_LEAD, Verdict, WordId,
 };
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -210,11 +210,7 @@ pub enum TaskError {
     },
 }
 
-impl From<TaskError> for Refusal {
-    fn from(error: TaskError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for TaskError {}
 
 /// Where a task stands, and since when.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

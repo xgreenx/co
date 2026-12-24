@@ -17,7 +17,7 @@ mod words;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use co_core::{Approvals, Refusal, RoleSettings};
+use co_core::{Approvals, Refuses, RoleSettings};
 use indexmap::IndexMap;
 use serde::Deserialize;
 use thiserror::Error;
@@ -58,11 +58,7 @@ pub enum KnowledgeError {
     Outside(#[from] OutsideError),
 }
 
-impl From<KnowledgeError> for Refusal {
-    fn from(why: KnowledgeError) -> Refusal {
-        Refusal::new(why.to_string())
-    }
-}
+impl Refuses for KnowledgeError {}
 
 /// What GitHub answered for the cited pull requests: each one's verdict by its link, lowercased. Merged holds, any
 /// other state is stale, and a link it did not answer for is unverified.

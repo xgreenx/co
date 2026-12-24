@@ -4,7 +4,7 @@
 //! dispatches a [`Request`] by its route's name to the [`Handler`] that owns it. A request names no sender: the
 //! daemon takes the [`Caller`] from the socket's peer.
 
-use crate::Refusal;
+use crate::Refuses;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::value::{RawValue, to_raw_value};
@@ -100,11 +100,7 @@ pub enum Unanswered {
     Garbled(#[from] serde_json::Error),
 }
 
-impl From<Unanswered> for Refusal {
-    fn from(unanswered: Unanswered) -> Refusal {
-        Refusal::new(unanswered.to_string())
-    }
-}
+impl Refuses for Unanswered {}
 
 /// The process on the other end of the socket, from its audit token (`LOCAL_PEERTOKEN`). The daemon walks it to a
 /// session itself; a pid that exited or was reused since the connect refuses.

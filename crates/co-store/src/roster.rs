@@ -9,8 +9,8 @@ use std::time::SystemTime;
 
 use co_core::company::OWNER;
 use co_core::{
-    At, Build, ConfigError, DEVELOPER, MANAGER, Minute, REVIEWER, Refusal, StaffLimits, StoreJson, TEAM_LEAD, WordId,
-    json_lines,
+    At, Build, ConfigError, DEVELOPER, MANAGER, Minute, REVIEWER, Refusal, Refuses, StaffLimits, StoreJson, TEAM_LEAD,
+    WordId, json_lines,
 };
 use co_session::prompt::Prompted;
 use jiff::Timestamp;
@@ -257,11 +257,7 @@ pub enum RosterError {
     Store(#[from] StoreError),
 }
 
-impl From<RosterError> for Refusal {
-    fn from(error: RosterError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for RosterError {}
 
 /// A session that left the staff.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -491,7 +487,7 @@ impl Roster {
     pub fn hold(&self, proof: &Proof<'_>, now: Timestamp) -> Result<Hold, Refusal> {
         let Proven { entry, words, .. } = proof.any()?;
         if let Some(stands) = self.hold.as_ref().filter(|_| self.held_by(&entry)) {
-            return Err(Refusal::new(stands.to_string()));
+            return Err(Refusal::of(stands));
         }
         Ok(Hold {
             at: At::exact(now),

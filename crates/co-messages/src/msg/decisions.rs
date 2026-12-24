@@ -188,7 +188,7 @@ impl StoreDecisions {
     fn plan(&self, plans: &mut HashMap<TaskId, KeptPlan>, task: &TaskId) -> Result<Arc<[Row]>, Refusal> {
         let file = self.store.root().join(task.as_str()).join(TaskFile::Plan.name());
         let stamp = FileStamp::of(&file)
-            .map_err(|error| Refusal::new(error.to_string()))?
+            .map_err(|error| Refusal::new(format!("{}: {error}", file.display())))?
             .ok_or_else(|| Refusal::new(format!("{} is missing", file.display())))?;
         if let Some(kept) = plans.get(task).filter(|kept| kept.stamp == stamp) {
             return Ok(Arc::clone(&kept.rows));
@@ -263,7 +263,7 @@ impl StoreDecisions {
                 },
                 |_, recorded| recorded,
             )
-            .map_err(|unappended| unappended.or(|error| Refusal::new(error.to_string())))
+            .map_err(|unappended| unappended.or(Refusal::from))
     }
 }
 

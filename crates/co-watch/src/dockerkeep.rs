@@ -163,7 +163,7 @@ impl<T> Coming<T> {
     /// The answer, once the keeper gives it.
     pub fn wait(self) -> Result<T, Refusal> {
         let answer = self.0.recv().map_err(|_| Coming::<T>::gone())?;
-        answer.map_err(|refused| Refusal::new(refused.to_string()))
+        answer.map_err(Refusal::from)
     }
 
     fn gone() -> Refusal {

@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use co_core::{ClosedTasks, CompanySession, MANAGER, MemberName, Refusal, SessionRecord, SessionRecords};
+use co_core::{ClosedTasks, CompanySession, MANAGER, MemberName, Refusal, Refuses, SessionRecord, SessionRecords};
 use indexmap::IndexMap;
 use thiserror::Error;
 
@@ -46,11 +46,7 @@ pub enum DirectoryError {
     Roster(#[from] RosterError),
 }
 
-impl From<DirectoryError> for Refusal {
-    fn from(error: DirectoryError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for DirectoryError {}
 
 impl Directory {
     /// The members `tasks` assign, in order, a later name over an earlier, and `roster`'s standing ones over both; none
@@ -202,7 +198,7 @@ impl Directory {
             return Ok(vec![member.to_owned()]);
         }
         if let Some(left) = self.left(address) {
-            return Err(Refusal::new(left.to_string()));
+            return Err(Refusal::of(left));
         }
         if self.names.contains_key(address) {
             return Ok(vec![address.to_owned()]);

@@ -40,7 +40,7 @@ impl Company<'_> {
                 "{why}: {}",
                 clone.fetch([pr.base_sha.as_str(), pr.head_sha.as_str()])
             )),
-            other => Refusal::new(other.to_string()),
+            other => Refusal::of(&other),
         };
         let head = clone.resolve(&pr.head_sha).map_err(unfetched)?;
         let tip = clone.resolve(&pr.base_sha).map_err(unfetched)?;
