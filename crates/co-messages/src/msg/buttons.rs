@@ -36,7 +36,7 @@ struct Subject {
     list: Option<u32>,
     /// The members' holds of the pull request it merges.
     holds: Vec<PrHold>,
-    /// What its button says of the conflict of that pull request.
+    /// Who mends the conflict of that pull request.
     conflict: Option<String>,
 }
 
@@ -207,7 +207,10 @@ impl KeptButtons {
     /// Reads the buttons as they come due, for as long as the daemon runs.
     pub fn follow(&self) -> Infallible {
         let room = &self.pressing.room;
-        let state = |mailroom: &Mailroom| (mailroom.list_changes(), self.news.load(Ordering::SeqCst));
+        let state = |mailroom: &Mailroom| {
+            let news = self.news.load(Ordering::SeqCst);
+            (mailroom.list_changes(), room.moves(Part::Conflicts), news)
+        };
         loop {
             let read = room.read(state);
             let left = self.read_due().duration_since(self.pressing.clock.now());
@@ -228,7 +231,11 @@ impl KeptButtons {
         match read {
             Ok(Some(stand)) => {
                 let known = one.told.as_ref().is_some_and(|(told, _)| *told == stand);
-                if matches!(stand, Stand::Stopped { .. }) && !known {
+                if matches!(
+                    stand,
+                    Stand::Stopped { .. } | Stand::Held { .. } | Stand::Conflict { .. }
+                ) && !known
+                {
                     wait = KeptButtons::AGAIN;
                 }
                 one.told = Some((stand, now));

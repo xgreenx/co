@@ -1,6 +1,7 @@
 //! `take`, `unassign`, `handover`, `plan`, `route`, `step`, `verdict`, `pr`, `block` and `resolve`: task
 //! actions on a task's members, plan rows, route, steps, verdicts, PRs and blockers.
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::convert::Infallible;
 use std::fmt;
@@ -44,6 +45,7 @@ use co_staff::card::RECENT_ASK;
 use co_store::roster::{Directory, Member, Roster};
 use co_store::store::Store;
 use co_store::task::{Carries, CarryError, Entry, Step, Task, Tasks};
+use co_watch::conflicts::given::{GivenRoute, Landed};
 use co_watch::event::{GitHubEvent, GitHubRoute};
 use co_watch::ring::Processes;
 use jiff::tz::TimeZone;
@@ -866,21 +868,40 @@ impl MergeArgs {
             false => ask::<MergeLinesRoute>(post.place.daemon()?, &self.re, ANSWER)?,
         };
         let (requests, mut refused) = self.requests(&lines);
-        for Attempt { request, state, merged } in co.merge(github, &requests, AskAgain::default()) {
+        let Post { place, out } = post;
+        let out = RefCell::new(out);
+        // What it says stops no merge, nor does a line that can't be written.
+        let before = |request: &MergeRequest, how| {
+            let landed = Landed {
+                pr: request.pr.clone(),
+                head: request.sha.clone(),
+                how,
+            };
+            let given = place
+                .daemon()
+                .and_then(|daemon| ask::<GivenRoute>(daemon, &landed, ANSWER));
+            let said = given.map_or_else(
+                |why| format!("which open requests this merge gives a conflict is not known: {why}\n"),
+                |given| given.to_string(),
+            );
+            let _ = out.borrow_mut().print(said);
+        };
+        for Attempt { request, state, merged } in co.merge(github, &requests, AskAgain::default(), before) {
+            let mut out = out.borrow_mut();
             if let Some(state) = state {
-                post.out.print(state)?;
+                out.print(state)?;
             }
             let MergeRequest { pr, sha, .. } = request;
             match merged {
-                Ok(method) => post.out.print(format_args!("merged {pr} at {sha} by {method}\n"))?,
+                Ok(method) => out.print(format_args!("merged {pr} at {sha} by {method}\n"))?,
                 Err(why) => {
                     refused.push(why);
                     continue;
                 }
             }
             let news = GitHubEvent::merged(pr, sha);
-            if let Err(e) = ask::<GitHubRoute>(post.place.daemon()?, &news, ANSWER) {
-                post.out.print(format_args!(
+            if let Err(e) = ask::<GitHubRoute>(place.daemon()?, &news, ANSWER) {
+                out.print(format_args!(
                     "its merge line is answered once GitHub reports the merge: {e}\n"
                 ))?;
             }

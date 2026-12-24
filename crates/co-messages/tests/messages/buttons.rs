@@ -1,18 +1,19 @@
 //! Where the buttons of the owner's list stand between two reads of GitHub, and when GitHub is read again.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use co_core::Clock;
 use co_core::daemon::Serves as _;
 use co_core::details::Details;
+use co_core::{Clock, Sha};
 use co_messages::awaited::Item;
 use co_messages::button::list::{ListPress, Pick};
 use co_messages::button::{Act, Mark, Press, Ready, Sent, Shown, Stand};
 use co_messages::door::Browser;
 use co_messages::messages::record::{Awaited, AwaitedEdited, Record};
-use co_messages::messages::room::Part;
+use co_messages::messages::room::{Mending, Part};
 use co_messages::msg::buttons::KeptButtons;
 use co_messages::msg::press::Pressing;
 use co_messages::msg::press::routes::{Became, FromBrowser, Presses};
@@ -368,6 +369,50 @@ fn a_new_item_wakes_the_reader() {
     assert!(list.is_ready(2));
 }
 
+/// Break: count no change as the conflicts change, and the button stands as it was until GitHub is read again; or show
+/// the conflict of an older head, which its author has mended.
+#[test]
+fn a_conflict_greys_its_button_with_who_fixes_it_until_it_is_gone() {
+    let list = List::open();
+    let room = &list.page.pressing.room;
+    list.after(Duration::ZERO);
+    assert!(list.is_ready(1));
+    let Act::Merge { pr, head, .. } = merge(false) else {
+        panic!("a merge");
+    };
+    let mending = |head: Sha| {
+        let by = "dev-2".to_owned();
+        room.conflicts([(pr.clone(), Mending { head, by })].into());
+        room.moves(Part::Conflicts)
+    };
+    let by = |why: &[&str]| Stand::Conflict {
+        by: "dev-2".to_owned(),
+        why: why.iter().map(|why| (*why).to_owned()).collect(),
+    };
+    assert_eq!(mending(head.clone()), 1);
+    assert_eq!(mending(head.clone()), 1, "the same again is no change");
+    assert_eq!(list.stand(1), by(&[]));
+    list.stops("A check is red.");
+    list.after(Duration::ZERO);
+    assert_eq!(list.stand(1), by(&["A check is red."]));
+    room.add(vec![hold(PR)]).expect("the hold");
+    let Stand::Held { why, .. } = list.stand(1) else {
+        panic!("a member holds it");
+    };
+    assert_eq!(why, ["Conflict, dev-2 is fixing it."]);
+    room.add(vec![lifted(PR)]).expect("the end of the hold");
+    list.page.world.stops.lock().expect("the stops").clear();
+
+    let older = "0".repeat(40).parse().expect("a commit");
+    assert_eq!(mending(older), 2);
+    assert!(list.ready(1).is_some());
+    mending(head);
+    room.conflicts(BTreeMap::new());
+    assert!(list.ready(1).is_some());
+    list.after(Duration::ZERO);
+    assert!(list.is_ready(1));
+}
+
 /// Break: leave the holds out of what a stand was read for, or out of what counts as a change of the list, and a button
 /// whose merge a member holds looks as if it could be pressed until GitHub is read again.
 #[test]
@@ -382,12 +427,12 @@ fn a_hold_closes_its_button_at_once_and_its_end_opens_it() {
     room.add(vec![hold(PR)]).expect("the hold");
     assert!(changes() > before);
     let held = |list: &List| {
-        let Stand::Stopped { why } = list.stand(1) else {
+        let Stand::Held { by, .. } = list.stand(1) else {
             panic!("a member holds it");
         };
         assert!(
-            why[0].contains("lead-1") && why[0].contains("The index is missing."),
-            "{why:?}"
+            by[0].by == "lead-1" && by[0].reason.contains("The index is missing."),
+            "{by:?}"
         );
     };
     held(&list);

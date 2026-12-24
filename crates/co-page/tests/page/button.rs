@@ -1,21 +1,23 @@
 //! `page.waits`: what it says of an item's button.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use co_core::daemon::Serves as _;
-use co_core::{Acts, Clock, Doer, Line, Refusal};
-use co_github::{ActError, Acting, Before, Seen};
+use co_core::{Acts, Clock, Doer, Line, PullRequestRef, Refusal, Sha};
+use co_github::{ActError, Acting, Before, MergeMethod, Seen};
 use co_messages::awaited::Item;
 use co_messages::button::fixed::Look;
 use co_messages::button::{Act, Press, Shown, ShownPart};
 use co_messages::members::{Reach, Staff};
-use co_messages::messages::record::{Awaited, AwaitedEdited, PressSeen, Pressed, Record};
-use co_messages::messages::room::Room;
+use co_messages::messages::record::{Awaited, AwaitedEdited, PrHold, PressSeen, Pressed, Record};
+use co_messages::messages::room::{Mending, Room};
 use co_messages::msg::press::{Busy, Looks, NotPressed, Pressing};
 use co_messages::send::Secrets;
 use co_page::waits::button::{WaitingPress, WaitingStand};
 use co_page::waits::{OnOwner, OwnerWaits, WaitingItem};
+use co_store::roster::Directory;
 use co_store::store::Store;
 use jiff::Timestamp;
 
@@ -104,7 +106,13 @@ impl Acting for Nobody {
 
 impl Staff for Nobody {
     fn reach(&self) -> Result<Reach, Refusal> {
-        Err(Refusal::new("nobody holds anything"))
+        let directory = Directory {
+            names: BTreeMap::from([("local_lead".to_owned(), "lead-1".to_owned())]),
+            ..Directory::default()
+        };
+        Ok(Reach {
+            directory: Arc::new(directory),
+        })
     }
 }
 
@@ -309,6 +317,76 @@ fn a_button_stands_before_github_says_anything_and_an_item_without_one_has_none(
     };
     let told = Told::Stopped(vec!["A check is red.".to_owned(), "A review is owed.".to_owned()]);
     assert_eq!(why(stand(told)), "A check is red. A review is owed.");
+}
+
+/// Break: show a hold as any other stop, and the owner can't tell that a member waits with it, nor who.
+#[test]
+fn a_held_merge_says_who_holds_it_and_why_apart_from_what_else_stops_it() {
+    let pr = "https://github.com/acme/shop/pull/9";
+    let merge = Act::Merge {
+        pr: pr.parse().expect("a pull request"),
+        head: HEAD.parse().expect("a commit"),
+        base: "main".to_owned(),
+        how: MergeMethod::Squash,
+        approves: false,
+    };
+    let held = |told: Told| {
+        let item = Awaited {
+            button: Some(merge.clone()),
+            ..item(1, "Merge the shop")
+        };
+        let hold = PrHold {
+            pr: pr.parse().expect("a pull request"),
+            by: "local_lead".to_owned(),
+            at: at(3),
+            reason: "The index is missing.".to_owned(),
+        };
+        let waits = Page::open().waits_with(vec![item.into(), Record::PrHeld(hold)], Some(told));
+        match waits.items[0].stand.clone() {
+            Some(WaitingStand::Held { by, why }) => {
+                let by = by
+                    .iter()
+                    .map(|hold| (hold.by.to_string(), hold.since, texts(&hold.reason).join(" ")));
+                (by.collect::<Vec<_>>(), texts(&why).join(" "))
+            }
+            stand => panic!("it is held: {stand:?}"),
+        }
+    };
+    let by = vec![("lead-1".to_owned(), at(3), "The index is missing.".to_owned())];
+    assert_eq!(held(ready(&[], &[])), (by.clone(), String::new()));
+    let red = Told::Stopped(vec!["A check is red.".to_owned()]);
+    assert_eq!(held(red), (by, "A check is red.".to_owned()));
+}
+
+/// Break: drop who mends a conflict, or what else stops the merge.
+#[test]
+fn a_merge_with_a_conflict_says_who_fixes_it() {
+    let pr: PullRequestRef = "https://github.com/acme/shop/pull/9".parse().expect("a pull request");
+    let head: Sha = HEAD.parse().expect("a commit");
+    let merge = Act::Merge {
+        pr: pr.clone(),
+        head: head.clone(),
+        base: "main".to_owned(),
+        how: MergeMethod::Squash,
+        approves: false,
+    };
+    let item = Awaited {
+        button: Some(merge),
+        ..item(1, "Merge the shop")
+    };
+    let page = Page::open();
+    let red = Told::Stopped(vec!["A check is red.".to_owned()]);
+    let route = page.owner_waits(vec![item.into()], Some(red));
+    let by = "dev-2".to_owned();
+    route.room.conflicts([(pr, Mending { head, by })].into());
+    let read = read(&route);
+    let Some(WaitingStand::Conflict { by, why }) = &read.stand else {
+        panic!("it conflicts: {read:?}");
+    };
+    assert_eq!(
+        (by.to_string(), texts(why).join(" ")),
+        ("dev-2".to_owned(), "A check is red.".to_owned())
+    );
 }
 
 /// Break: show the start of a long name alone, and the owner presses for a file he can't tell from another; stop the

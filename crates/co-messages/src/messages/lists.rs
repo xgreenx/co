@@ -8,6 +8,7 @@ use crate::button::Stand;
 use crate::button::list::{ListStand, PressedList};
 use crate::door::Browser;
 use crate::messages::presses::PressedAct;
+use crate::queue::HeldPr;
 
 /// A pressed list, with what its later turns need.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,6 +91,8 @@ impl KeptList {
                 Stand::Listed { .. } => "not started".to_owned(),
                 Stand::Ready(_) => "not started: its button does something else since the press".to_owned(),
                 Stand::Stopped { why } => format!("not started: {}", why.join(" ")),
+                Stand::Conflict { by, .. } => format!("not started: a conflict, {by} is fixing it"),
+                Stand::Held { by, .. } => format!("not started: {}", HeldPr::closes(by).join(" ")),
             };
             format!("item {}, {}: {stands}", listed.item, listed.words)
         });

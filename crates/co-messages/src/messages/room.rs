@@ -51,6 +51,8 @@ pub enum Part {
     Prs,
     /// Where the buttons of the owner's list stand.
     Buttons,
+    /// Which pull requests conflict with their base, and who mends them.
+    Conflicts,
     /// The owner's answers to the items of the list.
     Answers,
     /// What the owner's page never shows.
@@ -70,6 +72,7 @@ struct Moves {
     staff: AtomicU64,
     prs: AtomicU64,
     buttons: AtomicU64,
+    conflicts: AtomicU64,
     answers: AtomicU64,
     unnamed: AtomicU64,
     quiet: AtomicU64,
@@ -84,6 +87,7 @@ impl Moves {
             Part::Staff => &self.staff,
             Part::Prs => &self.prs,
             Part::Buttons => &self.buttons,
+            Part::Conflicts => &self.conflicts,
             Part::Answers => &self.answers,
             Part::Unnamed => &self.unnamed,
             Part::Quiet => &self.quiet,
@@ -150,15 +154,15 @@ impl Room {
         self.moves.of(part).load(Ordering::SeqCst)
     }
 
-    /// Takes `found` for every pull request that conflicts with its base now. Another answer than the last moves the
-    /// buttons.
+    /// Takes `found` for every pull request that conflicts with its base now. Another answer than the last is
+    /// a change.
     pub fn conflicts(&self, found: BTreeMap<PullRequestRef, Mending>) {
         let mut mending = self.mending.lock().unwrap_or_else(PoisonError::into_inner);
         let news = *mending != found;
         *mending = found;
         drop(mending);
         if news {
-            self.moved(Part::Buttons);
+            self.moved(Part::Conflicts);
         }
     }
 

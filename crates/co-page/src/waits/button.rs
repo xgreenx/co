@@ -1,5 +1,7 @@
 //! Where an item's button stands, as the page shows it.
 
+use std::slice;
+
 use co_core::{At, Held, Line, Repo};
 use co_messages::button::{Act, Mark, Ready, Shown, Stand};
 use serde::{Deserialize, Serialize};
@@ -15,6 +17,20 @@ pub enum WaitingStand {
     /// It can't be pressed.
     Stopped {
         /// Why not, one reason each.
+        why: Vec<Line>,
+    },
+    /// Members hold what it merges: it can be pressed once the last hold is lifted.
+    Held {
+        /// Each hold.
+        by: Vec<WaitingHolder>,
+        /// What else keeps it from being pressed, one reason each.
+        why: Vec<Line>,
+    },
+    /// What it merges conflicts with its base: it can be pressed once the conflict is mended.
+    Conflict {
+        /// The member who mends it.
+        by: Line,
+        /// What else is known to keep it from being pressed, one reason each.
         why: Vec<Line>,
     },
     /// It was pressed in a list and waits for its turn there.
@@ -88,6 +104,17 @@ pub struct WaitingFact {
     pub text: Line,
 }
 
+/// A member's hold on what a button merges.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaitingHolder {
+    /// Who holds it.
+    pub by: Line,
+    /// Since when.
+    pub since: At,
+    /// Why, in the member's words.
+    pub reason: Vec<Line>,
+}
+
 /// What the owner reads in place of a press of which a part may not leave.
 const HELD: &str = "A part of what it does is not shown here: do it on GitHub.";
 /// What stands in place of a text that may not leave.
@@ -111,6 +138,23 @@ impl Reader {
                 Err(_) => WaitingStand::Stopped { why: vec![line(HELD)?] },
             },
             Stand::Stopped { why } => WaitingStand::Stopped {
+                why: self.each(why, repos)?,
+            },
+            Stand::Held { by, why } => {
+                let holds = by.iter().map(|hold| {
+                    Ok(WaitingHolder {
+                        by: line(&hold.by)?,
+                        since: hold.at,
+                        reason: self.each(slice::from_ref(&hold.reason), repos)?,
+                    })
+                });
+                WaitingStand::Held {
+                    by: holds.collect::<Result<_, Held>>()?,
+                    why: self.each(why, repos)?,
+                }
+            }
+            Stand::Conflict { by, why } => WaitingStand::Conflict {
+                by: line(by)?,
                 why: self.each(why, repos)?,
             },
             Stand::Listed { list } => WaitingStand::Listed { list: *list },

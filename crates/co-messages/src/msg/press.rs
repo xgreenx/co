@@ -222,43 +222,40 @@ impl Pressing {
         }
         let names = self.staff.reach();
         let held = self.room.read(|mailroom| Self::held(mailroom, &names, item))?;
-        let held: Vec<String> = Self::conflict(&self.room, item).into_iter().chain(held).collect();
-        Ok(match self.ready_or_not(item, look)? {
-            Some(Stand::Ready(_)) if !held.is_empty() => Some(Stand::Stopped { why: held }),
-            Some(Stand::Stopped { why }) => Some(Stand::Stopped {
-                why: held.into_iter().chain(why).collect(),
-            }),
-            Some(Stand::Failed {
-                at,
-                why,
-                link,
-                next: Some(_),
-            }) if !held.is_empty() => {
-                let why = iter::once(why).chain(held).collect::<Vec<_>>().join(" ");
-                Some(Stand::Failed {
-                    at,
-                    why,
-                    link,
-                    next: None,
-                })
+        let conflict = Self::conflict(&self.room, item);
+        let stand = self.ready_or_not(item, look)?;
+        if held.is_empty() && conflict.is_none() {
+            return Ok(stand);
+        }
+        let why = match stand {
+            Some(Stand::Ready(_)) => Vec::new(),
+            Some(Stand::Stopped { why }) => why,
+            Some(Stand::Failed { why, next: Some(_), .. }) => vec![format!("Its last press failed: {why}")],
+            stand => return Ok(stand),
+        };
+        Ok(Some(match conflict {
+            Some(by) if held.is_empty() => Stand::Conflict { by, why },
+            Some(by) => {
+                let conflict = iter::once(format!("Conflict, {by} is fixing it."));
+                let why = conflict.chain(why).collect();
+                Stand::Held { by: held, why }
             }
-            stand => stand,
-        })
+            None => Stand::Held { by: held, why },
+        }))
     }
 
-    /// Who mends the conflict of what `item` merges, as its button says it; none where none is known.
+    /// Who mends the conflict of what `item` merges; none where none is known.
     pub(super) fn conflict(room: &Room, item: &Item) -> Option<String> {
         let Some(Act::Merge { pr, head, .. }) = &item.button else {
             return None;
         };
-        let by = room.mended_by(pr, head)?;
-        Some(format!("Conflict, {by} is fixing it."))
+        room.mended_by(pr, head)
     }
 
-    /// Why the members' holds keep `item` from being pressed, one line for each hold of what it merges. `names` were read
+    /// The members' holds of what `item` merges, which keep it from being pressed. `names` were read
     /// before the log was locked: every message waits for that lock, and the names may come from files. Where they don't
     /// read, only a held item is refused.
-    fn held(mailroom: &Mailroom, names: &Result<Reach, Refusal>, item: &Item) -> Result<Vec<String>, NotPressed> {
+    fn held(mailroom: &Mailroom, names: &Result<Reach, Refusal>, item: &Item) -> Result<Vec<HeldPr>, NotPressed> {
         let Some(Act::Merge { pr, .. }) = &item.button else {
             return Ok(Vec::new());
         };
@@ -266,7 +263,7 @@ impl Pressing {
             return Ok(Vec::new());
         }
         let Reach { directory } = names.as_ref().map_err(|unread| NotPressed::Unnamed(unread.clone()))?;
-        Ok(HeldPr::closes(&mailroom.held(directory, slice::from_ref(pr))))
+        Ok(mailroom.held(directory, slice::from_ref(pr)))
     }
 
     /// The same without a look at the holds, and whether or not it waits for its turn in a list.
@@ -342,7 +339,7 @@ impl Pressing {
         Self::stays(mailroom, item)?;
         let held = Self::held(mailroom, names, item)?;
         if !held.is_empty() {
-            return Err(NotPressed::OnHold(n, held));
+            return Err(NotPressed::OnHold(n, HeldPr::closes(&held)));
         }
         Self::not_pressed(mailroom, n)
     }
