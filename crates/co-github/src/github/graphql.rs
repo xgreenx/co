@@ -12,14 +12,14 @@ use serde::{Deserialize, Deserializer};
 use crate::github::actions::Annotation;
 use crate::github::login::{FirstLine, Login};
 use crate::github::pull_request::{
-    Activity, Asked, Association, Base, Ci, Head, LinkState, MergeMethods, Merged, Note, Settlement, Title,
+    Activity, Asked, Association, Base, Ci, Head, LinkState, MergeMethods, MergeState, Merged, Note, Settlement, Title,
 };
 use crate::github::reader::Reader;
 use crate::github::stamp::Stamp;
 use crate::github::state::{MergeStatus, ReviewDecision, RollupState};
 
 /// A fragment on `PullRequest`, its text, and how many PRs one query asks it for: GitHub caps a query's cost.
-pub(crate) trait Fragment: DeserializeOwned {
+pub(crate) trait Fragment: DeserializeOwned + Send {
     /// The fragment's name in `TEXT`.
     const NAME: &'static str;
     /// The fragment's definition.
@@ -38,6 +38,9 @@ pub(crate) trait Fragment: DeserializeOwned {
 
 /// PRs per query that reads up to 200 comments and reviews each.
 const PR_BATCH: usize = 25;
+/// PRs per query that has GitHub work out for each whether it merges and rebases, which takes the time: small ones,
+/// asked together, answer sooner.
+const MERGE_BATCH: usize = 5;
 /// PRs per query that reads two fields each.
 const STATE_BATCH: usize = 100;
 
@@ -676,9 +679,46 @@ pub(crate) struct MergeStateRaw {
     pub(crate) can_be_rebased: bool,
     pub(crate) state: PrState,
     pub(crate) base_ref_name: String,
+    /// None once the branch is deleted.
+    base_ref: Option<Heading>,
     /// None while nobody set it to merge by itself.
     pub(crate) auto_merge_request: Option<IgnoredAny>,
     pub(crate) base_repository: BaseRepository,
+}
+
+impl MergeStateRaw {
+    /// The open PR this one is stacked on: the one whose head is its base branch, where that is not the repository's
+    /// default branch. A fork's branch of that name heads another PR.
+    pub(crate) fn stacked_on(&self) -> Option<PullRequestRef> {
+        if self.state != PrState::Open || self.into_default() {
+            return None;
+        }
+        let headed = &self.base_ref.as_ref()?.prs.nodes;
+        headed
+            .iter()
+            .find(|pr| !pr.is_cross_repository)
+            .map(|pr| pr.url.clone())
+    }
+
+    /// Whether it merges into the repository's default branch.
+    pub(crate) fn into_default(&self) -> bool {
+        self.base_ref_name == self.base_repository.default_branch_ref.name
+    }
+}
+
+/// A branch, with the open PRs it heads.
+#[derive(Debug, Deserialize)]
+struct Heading {
+    #[serde(rename = "associatedPullRequests")]
+    prs: Nodes<Headed>,
+}
+
+/// One PR a branch heads.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Headed {
+    url: PullRequestRef,
+    is_cross_repository: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -705,10 +745,25 @@ pub(crate) struct BranchRef {
     pub(crate) name: String,
 }
 
+impl From<MergeStateRaw> for MergeState {
+    fn from(raw: MergeStateRaw) -> Self {
+        Self {
+            stacked_on: raw.stacked_on(),
+            into_default: raw.into_default(),
+            methods: MergeMethods::from(&raw.base_repository),
+            status: raw.merge_state_status,
+            decision: raw.review_decision,
+            rebaseable: raw.can_be_rebased,
+            state: raw.state,
+            by_itself: raw.auto_merge_request.is_some(),
+        }
+    }
+}
+
 impl Fragment for MergeStateRaw {
     const NAME: &'static str = "MergeState";
     const TEXT: &'static str = include_str!("../../graphql/merge_state.graphql");
-    const BATCH: usize = PR_BATCH;
+    const BATCH: usize = MERGE_BATCH;
 }
 
 /// One PR of `base.graphql`.

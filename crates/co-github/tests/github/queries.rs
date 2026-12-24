@@ -5,14 +5,17 @@ use co_fixtures::tasks::commit_id;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::slice;
+use std::time::Duration;
 
 use co_core::company::{APP_LOGIN, BOT_LOGIN, OWNER_LOGIN};
 use co_core::{At, PrState, PullRequestRef};
 use co_fixtures::github::{Answer, ScriptedGh, ci_at, opened};
+use co_fixtures::program::Program as _;
 use co_github::{
-    Asked, Association, Base, ByPr, Ci, GitHub, GitHubError, GitHubReview, Head, Login, MergeStatus, Merged, Note,
+    Asked, Association, Base, ByPr, Ci, Gh, GitHub, GitHubError, GitHubReview, Head, Login, MergeStatus, Merged, Note,
     Outcome, PostId, PullRequest, RequiredChecks, ReviewDecision, ReviewState, RollupState,
 };
+use tempfile::TempDir;
 
 use crate::{repo, sha};
 
@@ -191,35 +194,65 @@ fn a_link_reads_whether_github_marks_the_pr_a_draft() {
     assert_eq!(drafts, [true, false]);
 }
 
-/// A PR based on `main` stacks on nothing, though a fork's PR may head a `main` of its own. Break: drop the
-/// default-branch test in `merge_states`.
+/// One query tells the stacks of all: a PR stands on the open PR its own repository's base branch heads, not on a fork's
+/// from a branch of that name; on none where it is based on `main`, though a fork's PR may head a `main` of its own; and
+/// on none whose branch is gone. Breaks: take the first PR listed; drop the default-branch test.
 #[test]
-fn only_a_pr_based_off_the_default_branch_asks_for_the_open_pr_heading_its_base() {
-    let raw = |base: &str| {
+fn a_pr_stacks_on_the_open_pr_that_heads_its_base() {
+    let own = r#"{"url": "https://github.com/acme/tools/pull/279", "isCrossRepository": false}"#;
+    let fork = r#"{"url": "https://github.com/acme/tools/pull/300", "isCrossRepository": true}"#;
+    let raw = |base: &str, headed: Option<&[&str]>| {
+        let base_ref = headed.map_or("null".to_owned(), |prs| {
+            format!(r#"{{"associatedPullRequests": {{"nodes": [{}]}}}}"#, prs.join(", "))
+        });
         format!(
-            r#"{{"pullRequest": {{"mergeStateStatus": "CLEAN", "reviewDecision": null, "canBeRebased": true, "state": "OPEN", "baseRefName": "{base}", "baseRepository": {{"defaultBranchRef": {{"name": "main"}}, "rebaseMergeAllowed": true, "mergeCommitAllowed": true, "squashMergeAllowed": true}}}}}}"#
+            r#"{{"pullRequest": {{"mergeStateStatus": "CLEAN", "reviewDecision": null, "canBeRebased": true, "state": "OPEN", "baseRefName": "{base}", "baseRef": {base_ref}, "baseRepository": {{"defaultBranchRef": {{"name": "main"}}, "rebaseMergeAllowed": true, "mergeCommitAllowed": true, "squashMergeAllowed": true}}}}}}"#
         )
     };
-    let base = "https://github.com/acme/tools/pull/279";
-    let script = ScriptedGh::new(&[
-        Answer::ok(format!(
-            r#"{{"data": {{"p0": {}, "p1": {}}}}}"#,
-            raw("failure-close"),
-            raw("main")
-        )),
-        Answer::ok(format!(r#"[{{"url": "{base}", "isCrossRepository": false}}]"#)),
-    ]);
-    let prs = [
-        reference("https://github.com/acme/tools/pull/280"),
-        reference("https://github.com/acme/tools/pull/281"),
+    let asked = [
+        (raw("failure-close", Some(&[fork, own])), Some(279)),
+        (raw("failure-close", Some(&[fork])), None),
+        (raw("main", Some(&[own])), None),
+        (raw("gone", None), None),
     ];
+    let fields: Vec<String> = asked
+        .iter()
+        .enumerate()
+        .map(|(i, (raw, _))| format!(r#""p{i}": {raw}"#))
+        .collect();
+    let script = ScriptedGh::new(&[Answer::ok(format!(r#"{{"data": {{{}}}}}"#, fields.join(", ")))]);
+    let pr = |number: u64| reference(&format!("https://github.com/acme/tools/pull/{number}"));
+    let prs: Vec<PullRequestRef> = (280..).map(pr).take(asked.len()).collect();
     let states = script.gh().merge_states(&prs).expect("the merge states");
-    assert_eq!(states[&prs[0]].stacked_on, Some(reference(base)));
-    assert_eq!(states[&prs[1]].stacked_on, None);
-    let calls = script.calls();
-    assert_eq!(calls.len(), 2, "one head asked, for the PR off another branch");
-    let asked = calls[1].join(" ");
-    assert!(asked.contains("-R acme/tools --head failure-close"), "{asked}");
+    for (at, (raw, on)) in prs.iter().zip(asked) {
+        assert_eq!(states[at].stacked_on, on.map(pr), "{raw}");
+    }
+    assert_eq!(script.calls().len(), 1);
+}
+
+/// Two queries that each wait for the other end only when both are open at once: a pipe opens once it has a reader and
+/// a writer. Break: ask one batch after the other.
+#[test]
+fn the_queries_for_many_prs_go_out_together() {
+    let dir = TempDir::new().expect("a temporary folder");
+    let gh = dir.path().join("gh");
+    gh.script(
+        r#"#!/bin/sh
+met=$(dirname "$0")/met
+mkfifo "$met" 2>/dev/null
+case "$*" in
+*"number: 9)"*) echo here > "$met" ;;
+*) read -r _ < "$met" ;;
+esac
+echo '{"data": {}}'
+"#,
+    )
+    .expect("an executable script");
+    let prs: Vec<PullRequestRef> = (1..=9)
+        .map(|number| reference(&format!("https://github.com/acme/tools/pull/{number}")))
+        .collect();
+    let states = Gh::new(gh).with_deadline(Duration::from_secs(5)).merge_states(&prs);
+    assert!(states.expect("both answers").is_empty());
 }
 
 /// Each setting on alone. Break: read one of the three from another's field.
@@ -297,29 +330,6 @@ fn a_merge_state_reads_github_s_words() {
         let quoted = format!("\"{decision}\"");
         assert_eq!(read("BLOCKED", &quoted), Some((MergeStatus::Blocked, Some(reads))));
     }
-}
-
-/// `gh pr list --head` takes no owner. Break: take the first PR listed.
-#[test]
-fn a_fork_s_pr_from_a_branch_of_the_same_name_heads_no_stack() {
-    let fork = r#"{"url": "https://github.com/acme/tools/pull/300", "isCrossRepository": true}"#;
-    let own = r#"{"url": "https://github.com/acme/tools/pull/279", "isCrossRepository": false}"#;
-    let script = ScriptedGh::new(&[Answer::ok(format!("[{fork}, {own}]"))]);
-    assert_eq!(
-        script
-            .gh()
-            .head_of(&repo("acme/tools"), "failure-close")
-            .expect("the head"),
-        Some(reference("https://github.com/acme/tools/pull/279"))
-    );
-    let script = ScriptedGh::new(&[Answer::ok(format!("[{fork}]"))]);
-    assert_eq!(
-        script
-            .gh()
-            .head_of(&repo("acme/tools"), "failure-close")
-            .expect("the head"),
-        None
-    );
 }
 
 /// Break: read a dismissed request for changes as one that stands.

@@ -1,6 +1,8 @@
 //! The calls of `gh`: what a command prints, GitHub's REST answers with all their pages, and GraphQL.
 
 use std::collections::{BTreeMap, HashSet};
+use std::panic::resume_unwind;
+use std::thread;
 
 use co_core::{PullRequestRef, Repo, UrlPath};
 use serde::de::DeserializeOwned;
@@ -12,6 +14,9 @@ use crate::github::process::{Done, Run, Tool};
 use crate::github::reader::{AppLogin, Calls, ReadTokens, Reader};
 use crate::github::rest::{Jobs, RunJob};
 use crate::github::{ByPr, Result};
+
+/// How many queries go out together: GitHub refuses a login that has too many open at once.
+const AT_ONCE: usize = 8;
 
 /// `gh`, asked for text, JSON, REST routes and GraphQL.
 pub(crate) struct Api {
@@ -105,10 +110,9 @@ impl Api {
     }
 
     /// The fragment `F` of each PR; none of a PR GitHub cannot resolve or refuses a part of. The App is asked first,
-    /// one account at a time, and the login `gh` holds for the rest: what [`Fragment::READER`] keeps from the App, the
-    /// accounts it is not on, and each PR of which it does not see all.
+    /// each account in queries of its own, and the login `gh` holds for the rest: what [`Fragment::READER`] keeps from
+    /// the App, the accounts it is not on, and each PR of which it does not see all.
     pub(crate) fn pull_requests<F: Fragment>(&self, prs: &[PullRequestRef]) -> Result<ByPr<F>> {
-        let mut found = ByPr::new();
         let mut left = Vec::new();
         let mut accounts: BTreeMap<&str, Vec<PullRequestRef>> = BTreeMap::new();
         for pr in prs {
@@ -117,27 +121,51 @@ impl Api {
                 Reader::Holder => left.push(pr.clone()),
             }
         }
+        let mut installed = Vec::new();
         for (account, prs) in accounts {
-            let Some(app) = self.app(account) else {
-                left.extend(prs);
-                continue;
-            };
-            for batch in prs.chunks(F::BATCH) {
-                let read = match self.batch::<F>(batch, Some(&app)) {
-                    Err(error) if error.hidden() || (self.reserve && error.limited()) => ByPr::new(),
-                    read => read?,
-                };
-                let (whole, part): (Vec<_>, Vec<_>) = batch
-                    .iter()
-                    .partition(|pr| read.get(*pr).is_some_and(|read| read.as_ref().is_none_or(F::whole)));
-                left.extend(part.into_iter().cloned());
-                found.extend(read.into_iter().filter(|(pr, _)| whole.contains(&pr)));
+            match self.app(account) {
+                Some(app) => installed.push((app, prs)),
+                None => left.extend(prs),
             }
         }
-        for batch in left.chunks(F::BATCH) {
-            found.extend(self.batch(batch, None)?);
+        let batches = installed
+            .iter()
+            .flat_map(|(app, prs)| prs.chunks(F::BATCH).map(move |batch| (batch, Some(app))));
+        let batches: Vec<_> = batches.collect();
+        let mut found = ByPr::new();
+        for ((batch, _), read) in batches.iter().zip(self.batches::<F>(&batches)) {
+            let read = match read {
+                Err(error) if error.hidden() || (self.reserve && error.limited()) => ByPr::new(),
+                read => read?,
+            };
+            let (whole, part): (Vec<_>, Vec<_>) = batch
+                .iter()
+                .partition(|pr| read.get(*pr).is_some_and(|read| read.as_ref().is_none_or(F::whole)));
+            left.extend(part.into_iter().cloned());
+            found.extend(read.into_iter().filter(|(pr, _)| whole.contains(&pr)));
+        }
+        let batches: Vec<_> = left.chunks(F::BATCH).map(|batch| (batch, None)).collect();
+        for read in self.batches(&batches) {
+            found.extend(read?);
         }
         Ok(found.into_iter().filter_map(|(pr, read)| Some((pr, read?))).collect())
+    }
+
+    /// The answer of [`Api::batch`] to each of `batches`, in their order, [`AT_ONCE`] of them asked together.
+    fn batches<F: Fragment>(&self, batches: &[(&[PullRequestRef], Option<&AppLogin>)]) -> Vec<Result<ByPr<Option<F>>>> {
+        let together = |batches: &[(&[PullRequestRef], Option<&AppLogin>)]| {
+            thread::scope(|scope| {
+                let asked = batches
+                    .iter()
+                    .map(|&(batch, app)| scope.spawn(move || self.batch(batch, app)));
+                let asked: Vec<_> = asked.collect();
+                let answers = asked
+                    .into_iter()
+                    .map(|one| one.join().unwrap_or_else(|panic| resume_unwind(panic)));
+                answers.collect::<Vec<_>>()
+            })
+        };
+        batches.chunks(AT_ONCE).flat_map(together).collect()
     }
 
     /// Each PR of `prs` as the `T` its fragment `F` reads as; none of a PR [`Api::pull_requests`] leaves out.
