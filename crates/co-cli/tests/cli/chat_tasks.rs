@@ -8,9 +8,7 @@ use co_cli::cmd::daemon::now::Now;
 use co_cli::cmd::slack::handed::{HandedError, HandedFile};
 use co_cli::cmd::slack::merged::{Merged, SETTINGS};
 use co_cli::cmd::slack::tasks::ChatTasks;
-use co_core::{
-    Build, ChatMessage, ChatPerson, ChatWords, Clock, Env, SlackPlace, SlackStanding, StaffLimits, Step, TaskId,
-};
+use co_core::{Build, ChatMessage, ChatPerson, ChatWords, Clock, Env, SlackPlace, SlackStanding, StaffLimits, TaskId};
 use co_fixtures::github::Repo as _;
 use co_fixtures::tasks::{AT, TaskFolder, session, step};
 use co_messages::members::KeptStaff;
@@ -18,6 +16,7 @@ use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::record::Sent;
 use co_messages::messages::room::Room;
 use co_slack::{Cancelled, Cancels, ChatAsker, ChatTask, Handover};
+use co_store::task::{Step, Tasks as _};
 use jiff::{SignedDuration, Timestamp};
 use tempfile::TempDir;
 
@@ -103,7 +102,7 @@ impl Office {
 
     /// Each message `member` got from the chat: its sender, whether it asks, and its text.
     fn got(&self, member: &str) -> Outcome<Vec<Sent>> {
-        let mut got = self.tasks.now.room.read(|mailroom| mailroom.messages(member))?;
+        let mut got = self.tasks.now.room.read(Mailroom::written).messages(member)?;
         got.retain(|sent| sent.name == "chat");
         Ok(got)
     }

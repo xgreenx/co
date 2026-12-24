@@ -443,6 +443,7 @@ fn the_first_task_of_a_new_company_makes_its_store_and_needs_no_daemon() {
             title: title.to_owned(),
             repos: vec![REPO.to_owned()],
             pin: None,
+            slack: None,
         })))
     };
     assert_eq!(
