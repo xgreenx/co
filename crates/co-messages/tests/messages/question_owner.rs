@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use co_core::company::OWNER;
-use co_core::details::{Draft, Hold};
+use co_core::details::{Choice, Draft, Hold};
 use co_core::{Build, Config, DecisionId, MemberName, QuestionId, Refusal, TaskId, WordId};
 use co_fixtures::tasks::TaskFolder;
 use co_ledger::decisions::{self, Ends, LOG, Ledger, Level, Reach, RowName};
@@ -13,7 +13,7 @@ use co_messages::awaited::{DoneRoute, Edit, EditRoute, Item};
 use co_messages::messages::record::{Sent, Wake};
 use co_messages::messages::room::Room;
 use co_messages::msg::question::{Decides, Deciding, OwnersAnswer, Questioning};
-use co_messages::question::{Answered, Reply};
+use co_messages::question::{Answered, Asking, Reply};
 use co_messages::send::Sending;
 use co_messages::word::{Company, PauseNotices, Said, Word, WordMail, Words};
 use jiff::SignedDuration;
@@ -33,6 +33,7 @@ pub(crate) struct Book {
     shut: AtomicBool,
     /// The word, what it settles and the row it holds for.
     kept: Mutex<Vec<(WordId, String, Option<RowName>)>>,
+    replaced: Mutex<Vec<DecisionId>>,
 }
 
 impl Decides for Book {
@@ -41,6 +42,7 @@ impl Decides for Book {
             return Err(Refusal::new("the ledger is shut"));
         }
         let mut kept = self.kept.lock().expect("the book");
+        self.replaced.lock().expect("the book").extend(answer.replaces);
         kept.push((answer.said.id, answer.settles.to_owned(), answer.about.row.clone()));
         Ok(DecisionId::after(0))
     }
@@ -195,6 +197,11 @@ impl Office {
 
     /// Records a decision for `task`, said `ago` before now.
     fn decided(&self, task: &TaskId, ago: SignedDuration) -> DecisionId {
+        self.took(task, level(task, None), Ends::Task, ago)
+    }
+
+    /// Records a decision on `level` until `ends` that the owner took in `task`, `ago`.
+    fn took(&self, task: &TaskId, level: Level, ends: Ends, ago: SignedDuration) -> DecisionId {
         let said = self
             .kitchen
             .desk
@@ -205,10 +212,6 @@ impl Office {
             .expect("a moment");
         let approvals = Config::load(&Build::compiled()).expect("the settings").approvals;
         let written = self.kitchen.folder.shared().write(|write| {
-            let level = Level::Task {
-                task: task.clone(),
-                rows: Vec::new(),
-            };
             let draft = decisions::Draft {
                 said: co_core::At::from(said).into(),
                 words: "Not before the printer is here.".to_owned(),
@@ -216,7 +219,7 @@ impl Office {
                 task: Some(task.to_string()),
                 source: "chat:1".parse().expect("a source"),
                 supersedes: None,
-                reach: Some(Reach::of(level, Ends::Task).expect("a reach")),
+                reach: Some(Reach::of(level, ends).expect("a reach")),
                 word: None,
             };
             let ledger: Ledger = write.read_log(LOG.folder).expect("the log").parse().expect("a ledger");
@@ -229,6 +232,14 @@ impl Office {
     }
 }
 
+/// All of `task`, or its row `row` alone.
+fn level(task: &TaskId, row: Option<&str>) -> Level {
+    Level::Task {
+        task: task.clone(),
+        rows: row.map(|row| row.parse().expect("a row")).into_iter().collect(),
+    }
+}
+
 fn up(advice: &str) -> Reply {
     Reply::Up {
         advice: advice.to_owned(),
@@ -237,16 +248,21 @@ fn up(advice: &str) -> Reply {
     }
 }
 
+/// What the owner needs beside a question.
+fn beside() -> Draft {
+    Draft {
+        step: Some("The menu is written.".to_owned()),
+        by: Some("no hurry".to_owned()),
+        undo: Some("Take the menu down.".to_owned()),
+        ..Draft::default()
+    }
+}
+
 /// The manager's pass to the owner, with what the question does not say.
 fn to_owner() -> Reply {
     Reply::Up {
         advice: "The printer comes tomorrow.".to_owned(),
-        details: Box::new(Draft {
-            step: Some("The menu is written.".to_owned()),
-            by: Some("no hurry".to_owned()),
-            undo: Some("Take the menu down.".to_owned()),
-            ..Draft::default()
-        }),
+        details: Box::new(beside()),
         recommend: None,
     }
 }
@@ -325,6 +341,161 @@ fn the_owners_press_ends_a_question_wakes_who_needs_it_and_is_recorded_once() {
     office.mail.deliver().expect("nothing is left");
     assert_eq!(office.kept(), kept);
     assert_eq!(office.kitchen.unread(DEVELOPER).len(), before);
+}
+
+/// Breaks: log the question without its item; let the manager be told of the answer without the word that it is on
+/// record, or the lead.
+#[test]
+fn a_managers_own_question_goes_to_the_owner_and_its_answer_is_on_record() {
+    let office = Office::new();
+    let question = Asking {
+        owner: Some(Box::new(beside())),
+        ..office.kitchen.question()
+    };
+    let placed = office.kitchen.ask(MANAGER, &question).expect("a question");
+    let item = office.items().pop().expect("an item");
+    assert_eq!((placed.to.as_str(), placed.item), ("owner", Some(item.n)));
+    assert_eq!(
+        (item.what.as_str(), item.recommend.as_str()),
+        ("Does the menu go live?", "no")
+    );
+    assert_eq!(
+        item.details.as_ref().expect("its details").because,
+        "Half a menu reads worse than none."
+    );
+    assert_eq!(office.kitchen.open(), [placed.id]);
+    assert_eq!(office.kitchen.queued(MANAGER), []);
+
+    let said = office.answers(1, &item, "yes");
+    let told = office.last(MANAGER);
+    assert!(told.answer && !told.notice, "{told:?}");
+    for told in [told, office.last(LEAD)] {
+        assert!(
+            told.text.contains("The decision is recorded by itself."),
+            "{}",
+            told.text
+        );
+    }
+    assert_eq!((office.items(), office.kitchen.open()), (Vec::new(), Vec::new()));
+    assert_eq!(office.kept(), [(said.id, "The menu goes live.".to_owned(), None)]);
+    assert_eq!(*office.book.replaced.lock().expect("the book"), []);
+}
+
+/// Breaks: end the decision with each answer; let an item that no question asks end one.
+#[test]
+fn only_the_choice_that_replaces_a_decision_ends_it() {
+    let office = Office::new();
+    let task = office.kitchen.task.clone();
+    let older = office.decided(&task, SignedDuration::from_hours(1));
+    let choices: Vec<Choice> = [
+        format!("yes (replaces {older}): The menu goes live."),
+        "no: The menu waits for the printer.".to_owned(),
+    ]
+    .iter()
+    .map(|choice| choice.parse().expect("a choice"))
+    .collect();
+    let question = Asking {
+        choices: choices.clone(),
+        owner: Some(Box::new(beside())),
+        ..office.kitchen.question()
+    };
+    let replaced = || office.book.replaced.lock().expect("the book").clone();
+    for (form, say, ended) in [(1, "no", vec![]), (2, "yes", vec![older])] {
+        office.kitchen.ask(MANAGER, &question).expect("a question");
+        office.answers(form, &office.items().pop().expect("an item"), say);
+        assert_eq!(replaced(), ended, "{say}");
+    }
+
+    let plain = Asking {
+        owner: Some(Box::new(beside())),
+        ..office.kitchen.question()
+    };
+    office.kitchen.ask(MANAGER, &plain).expect("a question");
+    let edit = Edit {
+        n: office.items().pop().expect("an item").n,
+        what: None,
+        recommend: None,
+        details: Draft {
+            choices: Some(choices),
+            ..Draft::default()
+        },
+        button: None,
+        no_button: false,
+    };
+    let sending = office.kitchen.questioning.sending.clone();
+    let refused = Desk::ask::<EditRoute, _>(sending, MANAGER, &edit).expect_err("nobody looked at the decision");
+    assert!(refused.contains("co ask"), "{refused}");
+}
+
+/// Breaks, each in `replaceable()`: leave out the task; the row; or whether the decision still holds.
+#[test]
+fn a_choice_replaces_only_a_decision_in_force_that_reaches_no_further_than_its_question() {
+    let office = Office::new();
+    let Kitchen { task, folder, .. } = &office.kitchen;
+    let plan =
+        "| task | owner | state |\n|---|---|---|\n| Menu the menu | dev-1 | open |\n| Till the till | dev-1 | open |\n";
+    std::fs::write(folder.root().join(task.to_string()).join("plan.md"), plan).expect("a plan");
+    let another = folder.create("Another", &co_fixtures::tasks::session(MANAGER));
+    let another: TaskId = another.id.parse().expect("a task");
+    let ask = |about: &str, taken: Level, ends: Ends| {
+        let older = office.took(task, taken, ends, SignedDuration::from_hours(1));
+        let question = Asking {
+            about: about.parse().expect("a task or its row"),
+            choices: [
+                format!("yes (replaces {older}): The menu goes live."),
+                "no: It waits.".to_owned(),
+            ]
+            .iter()
+            .map(|choice| choice.parse().expect("a choice"))
+            .collect(),
+            owner: Some(Box::new(beside())),
+            ..office.kitchen.question()
+        };
+        office.kitchen.ask(MANAGER, &question)
+    };
+    let (whole, menu) = (task.to_string(), format!("{task}/Menu"));
+    for (about, taken, ends, why) in [
+        (&whole, Level::Company, Ends::Replaced, "it holds for more than"),
+        (&whole, level(&another, None), Ends::Task, "it holds for more than"),
+        (&menu, level(task, None), Ends::Task, "it holds for more than"),
+        (&menu, level(task, Some("Till")), Ends::Rows, "it holds for more than"),
+        (&whole, level(task, None), Ends::Used, "it does not hold any more"),
+    ] {
+        let refused = ask(about, taken, ends).expect_err(why);
+        assert!(refused.contains(why), "{refused}");
+    }
+    ask(&menu, level(task, Some("Menu")), Ends::Rows).expect("it is the row's own");
+    ask(&whole, level(task, Some("Till")), Ends::Rows).expect("the row is the task's");
+}
+
+/// Breaks: take the answer from the lead or from the manager; or refuse the choice that ends nothing.
+#[test]
+fn no_member_gives_the_answer_that_ends_a_decision_of_the_owners() {
+    let office = Office::new();
+    let older = office.decided(&office.kitchen.task, SignedDuration::from_hours(1));
+    let choices = [
+        format!("yes (replaces {older}): The menu goes live."),
+        "no: The menu waits for the printer.".to_owned(),
+    ];
+    let question = Asking {
+        choices: choices.iter().map(|choice| choice.parse().expect("a choice")).collect(),
+        ..office.kitchen.question()
+    };
+    let id = office.kitchen.ask(DEVELOPER, &question).expect("a question").id;
+    for who in [LEAD, MANAGER] {
+        let refused = office
+            .kitchen
+            .act(who, id, answer("yes"))
+            .expect_err("the owner's alone");
+        assert!(
+            refused.contains(&format!("ends {older}")) && refused.contains("--up"),
+            "{refused}"
+        );
+    }
+    office
+        .kitchen
+        .act(LEAD, id, answer("no"))
+        .expect("it ends nothing else");
 }
 
 /// Break: settle the owner's own words by the recommended choice, or cut them in the message.
