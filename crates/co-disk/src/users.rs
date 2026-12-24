@@ -30,6 +30,8 @@ pub struct Users {
     pub open: Vec<Open>,
     /// The folders that containers mount, those of stopped ones too.
     pub mounted: Vec<PathBuf>,
+    /// The ids of the images that containers were made from, those of stopped ones too.
+    pub images: Vec<String>,
 }
 
 /// Why nobody knows who uses what.
@@ -50,6 +52,9 @@ pub enum UsersError {
     /// Docker's answer does not read.
     #[error("Docker's list of mounts: {0}")]
     Mounts(#[from] serde_json::Error),
+    /// A container's line has no image.
+    #[error("Docker names no image of a container")]
+    NoImage,
 }
 
 /// A mount of a container, as `docker inspect` prints it.
@@ -90,14 +95,19 @@ impl Users {
         let ids = docker(&["docker", "ps", "--all", "--quiet", "--no-trunc"])?;
         let ids = String::from_utf8_lossy(&ids.stdout).into_owned();
         let ids: Vec<&str> = ids.split_whitespace().collect();
-        let mounted = match ids.is_empty() {
-            true => Vec::new(),
-            false => {
-                let asked = [&["docker", "inspect", "--format", "{{json .Mounts}}"], ids.as_slice()].concat();
-                Users::mounts(&String::from_utf8_lossy(&docker(&asked)?.stdout))?
-            }
+        let mut users = Users {
+            open,
+            ..Users::default()
         };
-        Ok(Users { open, mounted })
+        if !ids.is_empty() {
+            let asked = [
+                &["docker", "inspect", "--format", "{{.Image}} {{json .Mounts}}"],
+                ids.as_slice(),
+            ]
+            .concat();
+            users.containers(&String::from_utf8_lossy(&docker(&asked)?.stdout))?;
+        }
+        Ok(users)
     }
 
     /// The open files of `lsof -Fpcfn`: a line per field, its first letter naming it; and the packages that each process
@@ -129,18 +139,20 @@ impl Users {
         open
     }
 
-    fn mounts(printed: &str) -> Result<Vec<PathBuf>, serde_json::Error> {
-        let mut mounted = Vec::new();
+    /// Adds what the containers use: a line for each, its image's id and then its mounts.
+    fn containers(&mut self, printed: &str) -> Result<(), UsersError> {
         for line in printed.lines().filter(|line| !line.is_empty()) {
-            let mounts: Vec<Mount> = serde_json::from_str(line)?;
-            mounted.extend(
+            let (image, mounts) = line.split_once(' ').ok_or(UsersError::NoImage)?;
+            self.images.push(image.to_owned());
+            let mounts: Vec<Mount> = serde_json::from_str(mounts)?;
+            self.mounted.extend(
                 mounts
                     .into_iter()
                     .map(|mount| mount.source)
                     .filter(|path| path.is_absolute()),
             );
         }
-        Ok(mounted)
+        Ok(())
     }
 
     /// The first process that uses something in `folder`, this one aside, which holds its locks.

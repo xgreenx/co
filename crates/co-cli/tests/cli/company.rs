@@ -1865,7 +1865,7 @@ fn a_plan_s_save_asks_what_an_opened_row_waits_for_where_the_routing_table_says_
     let routing = desk.build.join("routing.toml");
     let shipped = fs::read_to_string(&routing).expect("the shipped table");
     fs::remove_file(&routing).expect("the link to it");
-    fs::write(&routing, format!("ask_waits = true\n{shipped}")).expect("a table that asks");
+    fs::write(&routing, shipped.replacen("ask_waits = false", "ask_waits = true", 1)).expect("a table that asks");
     let out = saves("| C. page | dry-developer | `c.rs` | A |\n");
 
     let question = "`C` waits for `A`. What does it need from it: a type, a trait, an endpoint?";
