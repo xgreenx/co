@@ -48,7 +48,8 @@ test('the team is an emblem and a number for each kind, and its page says who ha
   await page.screenshot({ path: info.outputPath('team.png') })
 })
 
-// Breaks: draw a part before the names are here, look an emblem up by a role's name, or send that name back.
+// Breaks: draw a part before the names are due, keep the keys where the names come later, look an emblem up by a role's
+// name, or send that name back.
 test('a role reads as the company calls it, and what is sent keeps its key', async ({ company, page }) => {
   three(company)
   const { answers } = company
@@ -59,10 +60,17 @@ test('a role reads as the company calls it, and what is sent keeps its key', asy
   const look = Promise.withResolvers<void>()
   company.held['page.look'] = look.promise
   const roles = page.waitForResponse(/page\.roles/)
+  await page.clock.install()
   await company.open('/#roles/developer')
   await roles
+  // After one more answer the page has drawn what it draws of the first.
+  await page.evaluate(() => fetch('/answers/page.roles').then((answer) => answer.text()))
+  const title = page.locator('#roles article h2').first()
+  await expect(title).toHaveCount(0, { timeout: 1 })
+  await page.clock.runFor(2_000)
+  await expect(title).toHaveText('Developer')
   look.resolve()
-  await expect(page.locator('#roles article h2').first()).toHaveText('cook')
+  await expect(title).toHaveText('cook')
   await expect(page.getByRole('navigation', { name: 'Roles' }).getByRole('link').filter({ hasText: 'cook' })).toHaveCount(1)
   await page.getByRole('button', { name: 'One more' }).click()
   const form = page.locator('dialog.say')
