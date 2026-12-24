@@ -82,7 +82,7 @@
 .home .road.many li + li::before { top: 0.45rem; right: calc(50% + 0.6rem); width: calc(100% - 1.2rem); }
 .home .road.many li:not(.goes) :is(b, small) { display: none; }
 .home .road.many .goes b { overflow: visible; max-width: none; }
-.home:has(.road) { --status: 10.2rem; }
+.home:has(.road) { --status: 10.6rem; }
 .page .road { gap: 0.7rem; margin: 0.8rem 0; }
 .page .road li { display: grid; grid-template-columns: 1.5rem minmax(0, 1fr) auto; align-items: center; gap: 0.7rem; }
 .page .deploy + .deploy { margin-top: 1.4rem; }
@@ -175,7 +175,7 @@
 .log .over { border-color: var(--line); color: var(--quiet); font-weight: 400; }
 
 
-@container deck (max-height: 40rem) { .home:has(.road) { --status: 8rem; } .status:has(.road) .aim { display: none; } .home { grid-template-rows: minmax(3.25rem, auto) minmax(var(--status, 4.5rem), 1fr) minmax(0, max-content) minmax(4.2rem, 0.8fr) 4.1rem; } .acts .says { gap: 0.35rem; margin-top: 0.3rem; } .acts .says .button { min-height: 2.5rem; padding: 0.2rem 0.6rem; font-size: 0.875rem; line-height: 1.2; } .home.calm { grid-template-rows: minmax(3.25rem, auto) minmax(0, 1.5fr) minmax(0, 1.4fr) 4.1rem; } .parts .quiet { display: none; } .tile { padding: 0.5rem 0.75rem 0.55rem; } .aim { display: none; } .now { font-size: 1.35rem; } .some li > span { -webkit-line-clamp: 1; } .say { font-size: 1.0625rem; -webkit-line-clamp: 2; } }
+@container deck (max-height: 40rem) { .home:has(.road) { --status: 8rem; } .status:has(.road) .aim { display: none; } .home:has(.road):has(.needs .says > :nth-child(5)) { --status: 4.5rem; } .home:has(.needs .says > :nth-child(5)) .steps { display: none; } .home { grid-template-rows: minmax(3.25rem, auto) minmax(var(--status, 4.5rem), 1fr) minmax(0, max-content) minmax(4.2rem, 0.8fr) 4.1rem; } .acts .says { gap: 0.35rem; margin-top: 0.3rem; } .acts .says .button { min-height: 2.5rem; padding: 0.2rem 0.6rem; font-size: 0.875rem; line-height: 1.2; } .home.calm { grid-template-rows: minmax(3.25rem, auto) minmax(0, 1.5fr) minmax(0, 1.4fr) 4.1rem; } .parts .quiet { display: none; } .tile { padding: 0.5rem 0.75rem 0.55rem; } .aim { display: none; } .now { font-size: 1.35rem; } .some li > span { -webkit-line-clamp: 1; } .say { font-size: 1.0625rem; -webkit-line-clamp: 2; } }
 /* Half a laptop's screen */
 @container deck (min-width: 35rem) {
   .home { grid-template: "top top top" 3.25rem "status status needs" minmax(0, 1.2fr) "decisions decisions parts" minmax(0, 0.5fr) "decisions decisions team" minmax(0, 0.5fr) / minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.1fr); }

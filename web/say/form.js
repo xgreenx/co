@@ -119,7 +119,8 @@ export function form(ask, send) {
         return tell('No answer came. Sent again, it still counts once.', button('Close', close), again)
       }
       if ('refused' in answer) return stays(answer.refused)
-      if (brief) dialog.close()
+      // Another form may stand there by now.
+      if (brief && head.isConnected) dialog.close()
       said?.()
       if (brief) return
       const end = button('Close', close)

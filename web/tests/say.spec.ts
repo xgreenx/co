@@ -264,3 +264,41 @@ test('the red tile takes one answer after the other, and asks none again', async
   company.move('waits')
   await expect(tile).toContainText('Needs you')
 })
+
+test('the last answer ends "Waits for you", also where nobody works', async ({ company, page }) => {
+  writes(company, 'Item 1: yes')
+  company.answers['page.members']!.members.forEach((member) => { member.state = 'idle' })
+  company.answers['page.deploys']!.deploys = []
+  company.answers['page.waits']!.items = company.answers['page.waits']!.items.slice(0, 1)
+  await company.open('/#task/T-0001')
+  const status = page.locator('#card .status')
+  await expect(status).toContainText('Waits for you')
+  await page.locator('#card .needs .advise').click()
+  await expect(page.locator('#card .needs')).toContainText('You answered: yes')
+  await expect(status).toContainText('Nobody at work on it')
+})
+
+test('a late answer leaves the form that was opened meanwhile', async ({ company, page }) => {
+  let come = () => {}
+  const late = new Promise<void>((done) => { come = done })
+  const waits = company.answers['page.waits']!
+  const [first] = waits.items
+  waits.items = [first, { ...structuredClone(first), n: 8, mark: '8'.repeat(64), what: 'Sell bulbs too?' }]
+  writes(company, 'Item 1: yes')
+  const { press: answers } = company
+  company.press = async (sent) => {
+    if (sent.send === 'word') await late
+    return answers?.(sent)
+  }
+  await company.open('/#task/T-0001')
+  const tile = page.locator('#card .needs')
+  await tile.locator('.advise').click()
+  await expect.poll(() => words(company)).toHaveLength(1)
+  await page.keyboard.press('Escape')
+  await expect(dialog(page)).toBeHidden()
+  await tile.getByRole('button', { name: 'Another answer' }).click()
+  await dialog(page).getByRole('textbox').fill('only tulips')
+  come()
+  await expect(tile).toContainText('You answered: yes')
+  await expect(dialog(page).getByRole('textbox')).toHaveValue('only tulips')
+})
