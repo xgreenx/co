@@ -757,25 +757,43 @@ impl Company<'_> {
 
     /// Sets whether a task may be told of in a chat with people outside this tool, closed ones too. Its manager and its
     /// team lead release it; a security auditor keeps it back as well, on the task or not, since a pull request's title
-    /// can name an open hole. Anybody else is refused.
+    /// can name an open hole, and then the manager alone releases it. Anybody else is refused.
     pub fn tell(&mut self, task_id: &str, telling: Telling) -> Result<Task, CompanyError> {
         let store = self.store;
         store.write(|write| {
             let task = write.load(task_id)?;
             let staff = self.staff()?;
-            let standing = staff.by_session(&self.session.id).map(|member| member.role.as_str());
-            let (may, body) = match telling {
-                Telling::Released => ("its manager or its team lead releases", Released {}.into()),
-                Telling::KeptBack => (
-                    "its manager, its team lead or a security auditor keeps back",
-                    KeptBack {}.into(),
-                ),
+            let standing = staff.by_session(&self.session.id);
+            let roles = [self.role(&task, &staff), standing.map(|member| member.role.as_str())];
+            let has = |role: &str| roles.contains(&Some(role));
+            let manages = has(MANAGER);
+            let leads = roles[0] == Some(TEAM_LEAD);
+            let body = match (telling, &task.kept_by) {
+                (Telling::Released, Some(auditor)) if leads && !manages => {
+                    return Err(Refusal::new(format!(
+                        "{auditor}, a security auditor, keeps {task_id} back: its manager releases it."
+                    ))
+                    .into());
+                }
+                (Telling::Released, _) if manages || leads => Released {}.into(),
+                (Telling::Released, _) => {
+                    return Err(Refusal::new(format!("its manager or its team lead releases {task_id}.")).into());
+                }
+                (Telling::KeptBack, _) if manages || leads => KeptBack::default().into(),
+                (Telling::KeptBack, _) if has(SECURITY_AUDITOR) => {
+                    let name = standing.map(|member| &member.name).or(task.names.get(&self.session.id));
+                    KeptBack {
+                        auditor: Some(name.unwrap_or(&self.session.id).clone()),
+                    }
+                    .into()
+                }
+                (Telling::KeptBack, _) => {
+                    return Err(Refusal::new(format!(
+                        "its manager, its team lead or a security auditor keeps back {task_id}."
+                    ))
+                    .into());
+                }
             };
-            match (self.role(&task, &staff), standing) {
-                (Some(MANAGER | TEAM_LEAD), _) | (_, Some(MANAGER)) => {}
-                (Some(SECURITY_AUDITOR), _) | (_, Some(SECURITY_AUDITOR)) if telling == Telling::KeptBack => {}
-                _ => return Err(Refusal::new(format!("{may} {task_id}.")).into()),
-            }
             self.append(write, task_id, body, None)
         })
     }
