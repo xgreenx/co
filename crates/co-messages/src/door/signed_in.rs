@@ -8,8 +8,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::{fmt, fs};
 
-use co_core::{At, Clock, EachWay, IfThere as _, ProviderId, Refusal, Replace as _, Way};
+use co_core::{At, Clock, EachWay, IfThere as _, MANAGER, ProviderId, Refusal, Replace as _, Way};
 use co_shown::{Identity, Line, SignIn};
+use co_store::called::called;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -271,7 +272,8 @@ pub enum SignInError {
     Listed(u32),
     /// Nobody opened the page for new proofs, or the browser came over the internet.
     #[error(
-        "new proofs are taken only for ten minutes after a manager opened the page for them, and never over the internet"
+        "new proofs are taken only for ten minutes after a {} opened the page for them, and never over the internet",
+        called(MANAGER)
     )]
     NotJoining,
     /// Nothing answers the internet: the owner or a manager closed the page to it, or the settings open none.

@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use co_core::company::APP_LOGIN;
 use co_core::daemon::{Request, Route as _};
 use co_fixtures::github::Repo as _;
+use co_fixtures::renamed::{CALLED, Renamed};
 use co_fixtures::{Program as _, account, name};
 use co_github::MergeMethod;
 use co_messages::envelope::{Outgoing, SendRoute, SentTo, StandsRoute};
@@ -28,18 +29,6 @@ const REPO: &str = concat!(account!(), "/", name!());
 const PR: &str = concat!("https://github.com/", account!(), "/", name!(), "/pull/9");
 /// Its branch, and that of the clone it is written in.
 const BRANCH: &str = "a-dish";
-/// Each role's key, and what this company calls it.
-const CALLED: [(&str, &str); 9] = [
-    ("manager", "chef"),
-    ("team-lead", "captain"),
-    ("developer", "cook"),
-    ("reviewer", "taster"),
-    ("architect", "menu-maker"),
-    ("security-auditor", "doorkeeper"),
-    ("performance-engineer", "timekeeper"),
-    ("code-owner", "cellarer"),
-    ("release-operator", "waiter"),
-];
 
 /// What a command asks the daemon.
 #[derive(Deserialize)]
@@ -53,7 +42,7 @@ enum Asked {
 
 /// The company: its program beside its settings and tables, its store, and the messages its members got.
 struct Company {
-    folder: TempDir,
+    folder: Renamed,
     /// Short enough for the daemon's socket.
     home: TempDir,
     sent: Arc<Mutex<Vec<Outgoing>>>,
@@ -63,7 +52,7 @@ struct Company {
 
 impl Company {
     fn open() -> Company {
-        let folder = TempDir::new().expect("a folder");
+        let folder = Renamed::open().expect("the company");
         let company = Company {
             home: tempfile::Builder::new()
                 .prefix("co")
@@ -73,27 +62,13 @@ impl Company {
             faults: Vec::new(),
             folder,
         };
-        let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("../co-fixtures");
-        for tables in ["build", "docs"] {
-            company.copy(&sample.join(tables), &company.at(tables));
-        }
-        for folder in ["bin", "tasks"] {
-            fs::create_dir(company.at(folder)).expect("a folder");
-        }
+        fs::create_dir(company.at("tasks")).expect("a folder");
         company
             .at("bin/co")
             .copy_of(Path::new(env!("CARGO_BIN_EXE_co")))
             .expect("the program");
-        let settings = fs::read_to_string(company.at("build/company.toml")).expect("the settings");
-        fs::write(company.at("bin/co.toml"), settings.replacen("sample = true\n", "", 1)).expect("its settings");
-        let roles = fs::read_to_string(company.at("build/roles.toml")).expect("the roles");
-        let roles = CALLED.iter().fold(roles, |roles, (key, called)| {
-            let row = format!("[role.{key}]\n");
-            assert!(roles.contains(&row), "no {row}");
-            roles.replacen(&row, &format!("{row}called = {called:?}\n"), 1)
-        });
-        fs::write(company.at("build/roles.toml"), roles).expect("its roles");
-        let checkout = company.folder.path();
+        let checkout = company.at("");
+        let checkout = checkout.as_path();
         checkout.init("main");
         checkout.run(&["add", "--all"]);
         checkout.run(&["commit", "-q", "-m", "The company"]);
@@ -104,7 +79,7 @@ impl Company {
 
     /// `name` in the company's folder.
     fn at(&self, name: &str) -> PathBuf {
-        self.folder.path().join(name)
+        self.folder.at(name)
     }
 
     /// Puts a `gh` on the members' PATH that shows [`PR`] at `head`, and fails on what it does not know.
@@ -124,18 +99,6 @@ impl Company {
         let tools = self.at("tools");
         fs::create_dir(&tools).expect("a folder");
         tools.join("gh").script(&script).expect("the stand-in gh");
-    }
-
-    fn copy(&self, from: &Path, to: &Path) {
-        fs::create_dir_all(to).expect("a folder");
-        for entry in fs::read_dir(from).expect("the sample reads") {
-            let entry = entry.expect("an entry").path();
-            let to = to.join(entry.file_name().expect("a name"));
-            match entry.is_dir() {
-                true => self.copy(&entry, &to),
-                false => drop(fs::copy(&entry, &to).expect("it copies")),
-            }
-        }
     }
 
     /// Takes each message, and names an empty queue to every other ask.
@@ -215,7 +178,7 @@ fn a_company_that_calls_its_roles_otherwise_never_reads_their_keys() {
     clone.run(&["commit", "-q", "-m", "Soup"]);
     let head = clone.run(&["rev-parse", "HEAD"]).trim().to_owned();
     company.gh(&head);
-    let pin = company.folder.path().run(&["rev-parse", "HEAD"]).trim().to_owned();
+    let pin = company.at("").run(&["rev-parse", "HEAD"]).trim().to_owned();
     let opened = company.co(
         "chef",
         &["task", "new", "A new dish", "--repo", REPO, "--pin", &pin],

@@ -5,6 +5,7 @@ use std::fmt;
 
 use co_core::company::OWNER_WORD;
 use co_core::{EveryLine, HookRoom};
+use co_store::called::called;
 use serde::{Deserialize, Serialize};
 
 use crate::envelope::{Envelope, Kind, Message, Received, Sender};
@@ -43,7 +44,7 @@ impl fmt::Display for Header<'_> {
             Sender::Chat(task) => write!(f, "somebody in a chat, {task},")?,
             Sender::Member(_) | Sender::Watcher | Sender::Panel => write!(f, "{}", envelope.name)?,
         }
-        write!(f, " to {}", envelope.address)?;
+        write!(f, " to {}", called(&envelope.address))?;
         if !labels.is_empty() {
             write!(f, " ({})", labels.join(", "))?;
         }

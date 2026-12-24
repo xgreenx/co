@@ -17,6 +17,7 @@ use co_messages::question::{
     AnswerRoute, Answered, Answering, AskRoute, Asking, Placed, RaisedRoute, Reply, Waits as _, Whom,
 };
 use co_messages::queue::{Resolve, ResolveRoute};
+use co_store::called::called;
 use co_store::raised::{RaisedId, Stands, TaskQuestions};
 use co_store::store::CURRENT;
 use co_store::task::Tasks as _;
@@ -237,7 +238,10 @@ fn a_question_passed_on_leaves_its_holder_and_carries_the_advice_to_the_manager(
         "{unread:?}"
     );
     let refused = kitchen.act(LEAD, id, answer("no")).expect_err("it is the manager's");
-    assert!(refused.contains("is with the manager"), "{refused}");
+    assert!(
+        refused.contains(&format!("is with the {}", called("manager"))),
+        "{refused}"
+    );
     kitchen.act(MANAGER, id, answer("yes")).expect("an answer");
     assert_eq!(kitchen.queued(MANAGER), []);
     assert_eq!(kitchen.unread(DEVELOPER).len(), 1);

@@ -9,7 +9,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{At, Clock, CompanySession, MANAGER, Refusal, StaffLimits};
+use co_core::{At, Clock, CompanySession, MANAGER, Refusal, StaffLimits, TEAM_LEAD};
+use co_store::called::called;
 use co_store::publish::{LATE, Stall};
 use co_store::store::{Store, StoreError, Unpublished};
 use jiff::Timestamp;
@@ -444,10 +445,11 @@ impl fmt::Display for Unheard<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{} has not read {}: its session was rung twice and sits idle. Do not wait on it: ask its team lead or \
+            "{} has not read {}: its session was rung twice and sits idle. Do not wait on it: ask its {:#} or \
              another member.",
             self.name,
-            Ids(self.ids)
+            Ids(self.ids),
+            called(TEAM_LEAD)
         )
     }
 }

@@ -1,6 +1,7 @@
 //! `self_merge.switch` and `self_merge.standing`: whether complete merge lines merge by themselves.
 
-use co_core::Refusal;
+use co_core::{MANAGER, Refusal};
+use co_store::called::called;
 use co_store::roster::Directory;
 
 use crate::answer::{Answer, Asking};
@@ -17,7 +18,10 @@ impl Answer<SelfMergeSwitchRoute> for Sending {
         let directory = &reach.directory;
         let member = asking.member.as_str();
         if switch == SelfMergeSwitch::On && !directory.is_manager(member) {
-            return Err(Refusal::new("a manager alone lets merge lines merge by themselves"));
+            return Err(Refusal::new(format!(
+                "a {} alone lets merge lines merge by themselves",
+                called(MANAGER)
+            )));
         }
         let by = Switch {
             by: member.to_owned(),

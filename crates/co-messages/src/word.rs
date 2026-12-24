@@ -5,6 +5,7 @@ use std::fmt;
 
 use co_core::daemon::Route;
 use co_core::{At, Hex as _, Lenient, MANAGER, MemberName, Orbit, Refusal, TaskId, Way, WordId};
+use co_store::called::called;
 use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
@@ -211,10 +212,10 @@ impl Word {
             Word::Answer { item, text, .. } => format!("Item {item}, “{about}”: {}", written(text)),
             Word::AskBack { item, text, .. } => format!("Item {item}, “{about}”, asks back: {}", written(text)),
             Word::Task { text } => format!("A new task: {}", written(text)),
-            Word::Line { to, text } => format!("To {to}: {}", written(text)),
+            Word::Line { to, text } => format!("To {}: {}", called(to.as_str()), written(text)),
             Word::About { task, text } => format!("About {task}: {}", written(text)),
-            Word::Staff { role, more: true } => format!("One more {}.", Kind(role)),
-            Word::Staff { role, more: false } => format!("One {} fewer.", Kind(role)),
+            Word::Staff { role, more: true } => format!("One more {:#}.", called(role.as_str())),
+            Word::Staff { role, more: false } => format!("One {:#} fewer.", called(role.as_str())),
             Word::Assign { member, task } => format!("{member} goes to {task}."),
             Word::Free { task, on: true } => format!("In {task} only critical requests need me."),
             Word::Free { task, on: false } => format!("I see every request of {task} first."),
@@ -249,15 +250,6 @@ impl fmt::Display for Written<'_> {
             ("", files) => write!(f, "{files} files"),
             (text, _) => f.write_str(text),
         }
-    }
-}
-
-/// A kind of worker in a sentence: `team lead`.
-struct Kind<'a>(&'a MemberName);
-
-impl fmt::Display for Kind<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0.to_string().replace('-', " "))
     }
 }
 
@@ -371,7 +363,7 @@ pub enum NoQuote {
     #[error("{0} has a form this co does not know")]
     Unknown(WordId),
     /// It was written to one member.
-    #[error("{id} is a line to {to}: only one to the {MANAGER} lifts")]
+    #[error("{id} is a line to {}: only one to the {} lifts", called(.to.as_str()), called(MANAGER))]
     ToMember {
         /// The word.
         id: WordId,
@@ -379,7 +371,7 @@ pub enum NoQuote {
         to: MemberName,
     },
     /// It is about one task.
-    #[error("{id} is about {task}: only a line to the {MANAGER} lifts")]
+    #[error("{id} is about {task}: only a line to the {} lifts", called(MANAGER))]
     About {
         /// The word.
         id: WordId,

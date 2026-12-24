@@ -35,6 +35,7 @@ use co_messages::queue::{
     ResolveRoute, Resolved, ReviewAsk, SelfMerge, SelfMergeRoute, SelfMergeSwitch, SelfMergeSwitchRoute, UnholdRoute,
 };
 use co_messages::send::{Secrets, Sending, Settlements};
+use co_store::called::called;
 use co_store::roster::Directory;
 use co_store::store::CURRENT;
 use jiff::{SignedDuration, Timestamp};
@@ -300,7 +301,7 @@ fn a_manager_s_item_stands_on_the_list_every_member_reads_until_a_manager_takes_
 fn only_a_manager_adds_an_item_or_takes_one_off() {
     let desk = Desk::new();
     assert_eq!(desk.add(BOSS, "Pick a name.", None), Ok(1));
-    let refused = "the owner's list is a manager's to change";
+    let refused = &*format!("the owner's list is a {}'s to change", called("manager"));
     for who in [ME, LEAD] {
         assert_eq!(desk.add(who, "Pay me.", None), Err(refused.to_owned()));
         let done = Desk::ask::<DoneRoute, _>(desk.sending.clone(), who, &1);
@@ -1596,7 +1597,10 @@ fn no_member_resolves_another_member_s_ask() {
 fn a_manager_alone_lets_lines_merge_by_themselves_and_any_member_ends_it() {
     let desk = Desk::new();
     let stands = || Desk::ask::<SelfMergeRoute, _>(desk.sending.clone(), ME, &());
-    let refused = Err("a manager alone lets merge lines merge by themselves".to_owned());
+    let refused = Err(format!(
+        "a {} alone lets merge lines merge by themselves",
+        called("manager")
+    ));
     assert_eq!(desk.self_merge(ME, SelfMergeSwitch::On), refused);
     assert_eq!(stands(), Ok(SelfMerge::Off));
 
@@ -1630,7 +1634,7 @@ fn only_a_manager_switches_the_gate_and_a_switch_that_changes_nothing_is_refused
     let desk = Desk::new();
     assert_eq!(
         desk.gate(ME, Gate::On),
-        Err("the ask gate is a manager's to switch".to_owned())
+        Err(format!("the ask gate is a {}'s to switch", called("manager")))
     );
     let on = desk.gate(BOSS, Gate::On).expect("the manager's gate");
     assert_eq!(on.at, desk.at());
@@ -1645,7 +1649,7 @@ fn only_a_manager_switches_the_gate_and_a_switch_that_changes_nothing_is_refused
     let ask = desk.send(LEAD, "me", "which base?");
     assert_eq!(
         desk.gate(ME, Gate::Off),
-        Err("the ask gate is a manager's to switch".to_owned())
+        Err(format!("the ask gate is a {}'s to switch", called("manager")))
     );
 
     assert_eq!(desk.gate(BOSS, Gate::Off).map(|off| off.told), Ok(Vec::new()));

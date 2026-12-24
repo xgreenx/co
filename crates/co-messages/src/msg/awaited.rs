@@ -6,7 +6,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use co_core::details::{Belongs, Draft};
-use co_core::{At, OneLine as _, PullRequestRef, Refusal, TooLong};
+use co_core::{At, MANAGER, OneLine as _, PullRequestRef, Refusal, TooLong};
+use co_store::called::called;
 
 use crate::answer::{Answer, Asking};
 use crate::awaited::{
@@ -29,7 +30,10 @@ impl Sending {
     pub(crate) fn managers_alone(&self, asking: &Asking) -> Result<(), Refusal> {
         match self.manages(asking)? {
             true => Ok(()),
-            false => Err(Refusal::new("the owner's list is a manager's to change")),
+            false => Err(Refusal::new(format!(
+                "the owner's list is a {}'s to change",
+                called(MANAGER)
+            ))),
         }
     }
 

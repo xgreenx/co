@@ -11,6 +11,7 @@ use co_messages::awaited::Item;
 use co_messages::button::Mark;
 use co_messages::files::{FileKind, Files, MOST, Picked};
 use co_messages::word::{Came, Company, Form, FormId, NotSaid, Said, Word, Words};
+use co_store::called::called;
 use jiff::{SignedDuration, Timestamp};
 use tempfile::TempDir;
 
@@ -220,8 +221,14 @@ fn each_form_makes_its_sentence() {
         role: role.clone(),
         more,
     };
-    assert_eq!(desk.sentence(4, more(true)), "One more team lead.");
-    assert_eq!(desk.sentence(5, more(false)), "One team lead fewer.");
+    assert_eq!(
+        desk.sentence(4, more(true)),
+        format!("One more {:#}.", called("team-lead"))
+    );
+    assert_eq!(
+        desk.sentence(5, more(false)),
+        format!("One {:#} fewer.", called("team-lead"))
+    );
     let assign = Word::Assign {
         member: name("ada"),
         task: task("T-0001"),
@@ -554,7 +561,10 @@ fn a_sentence_about_a_task_ends_no_hold() {
     assert_eq!(sentence.quote(), Ok("Go on."));
     assert_eq!(
         sentence.lifts().map_err(|why| why.to_string()),
-        Err("W-0001 is about T-0001: only a line to the manager lifts".to_owned())
+        Err(format!(
+            "W-0001 is about T-0001: only a line to the {} lifts",
+            called("manager")
+        ))
     );
 }
 

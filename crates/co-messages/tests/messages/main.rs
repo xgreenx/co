@@ -30,6 +30,7 @@ mod question_owner;
 mod queue;
 mod reads;
 mod received;
+mod renamed;
 mod resolve;
 mod restart;
 mod ringing;

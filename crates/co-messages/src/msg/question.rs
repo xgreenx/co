@@ -13,6 +13,7 @@ use co_core::{
     TEAM_LEAD, TaskId, TooLong,
 };
 use co_ledger::decisions::Settles as _;
+use co_store::called::called;
 use co_store::raised::TaskQuestions;
 use co_store::roster::{Directory, Session};
 use co_store::store::Store;
@@ -75,7 +76,11 @@ pub enum QuestionError {
         at: At,
     },
     /// Another role answers it.
-    #[error("{id} is with the {to}: only another member of that role or a manager answers it")]
+    #[error(
+        "{id} is with the {}: only another member of that role or a {} answers it",
+        called(.to),
+        called(MANAGER)
+    )]
     Elsewhere {
         /// The question.
         id: QuestionId,
@@ -86,7 +91,7 @@ pub enum QuestionError {
     #[error("{0} is another member's question: only its asker takes it back")]
     NotYours(QuestionId),
     /// It was passed on while the caller answered it.
-    #[error("{id} went to the {to} a moment ago: read it again")]
+    #[error("{id} went to the {} a moment ago: read it again", called(.to))]
     Moved {
         /// The question.
         id: QuestionId,
@@ -95,15 +100,21 @@ pub enum QuestionError {
     },
     /// The owner has it.
     #[error(
-        "{0} is with the owner: the owner's answer ends it, its asker or a manager takes it back, and a decision the owner took elsewhere ends it with `co answer {0} --decision P-…`"
+        "{0} is with the owner: the owner's answer ends it, its asker or a {} takes it back, and a decision the owner took elsewhere ends it with `co answer {0} --decision P-…`",
+        called(MANAGER)
     )]
     Owners(QuestionId),
     /// What only the owner needs came with a question that goes to a member.
-    #[error("{0} goes to the {1}, who needs the advice alone: only a manager puts a question to the owner")]
+    #[error(
+        "{0} goes to the {}, who needs the advice alone: only a {} puts a question to the owner",
+        called(.1),
+        called(MANAGER)
+    )]
     NotToOwner(QuestionId, String),
     /// An item of the owner's list asks a question, which its removal would leave with nobody.
     #[error(
-        "item {0} asks {1}: the owner's answer takes it off, and so do its asker or a manager with `co answer {1} --take-back` and a decision the owner took elsewhere with `co answer {1} --decision P-…`"
+        "item {0} asks {1}: the owner's answer takes it off, and so do its asker or a {} with `co answer {1} --take-back` and a decision the owner took elsewhere with `co answer {1} --decision P-…`",
+        called(MANAGER)
     )]
     Asks(u32, QuestionId),
     /// An edit gives an item that asks a question another end, or another task, than its question has.
@@ -112,7 +123,7 @@ pub enum QuestionError {
     )]
     Strays(u32, QuestionId, &'static str),
     /// Somebody else than a manager names the owner's decision.
-    #[error("only a manager ends a question with a decision of the owner's")]
+    #[error("only a {} ends a question with a decision of the owner's", called(MANAGER))]
     ManagersDecide,
     /// The decision does not answer the question.
     #[error("{decision} does not answer {id}: {why}")]
@@ -159,7 +170,7 @@ pub enum QuestionError {
         ends: DecisionId,
     },
     /// Nobody is there to answer.
-    #[error("nobody is there to answer it: no member is a manager")]
+    #[error("nobody is there to answer it: no member is a {}", called(MANAGER))]
     Nobody,
     /// Its asker did not name who is to be left out.
     #[error("{id} does not name {whom}, so there is nobody to strike")]
@@ -794,7 +805,10 @@ impl Questioning {
             ..self.message(
                 by.into(),
                 scene.directory().label(&open.question.asker),
-                format!("{id}, a question of {about}, is off {OWNER}'s list, without an answer: a manager took it back. {what}"),
+                format!(
+                    "{id}, a question of {about}, is off {OWNER}'s list, without an answer: a {} took it back. {what}",
+                    called(MANAGER)
+                ),
                 at,
             )
         };

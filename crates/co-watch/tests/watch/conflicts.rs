@@ -13,6 +13,7 @@ use co_github::{Act, Head, Login, MergeMethod, Mirrors, Source};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::{Awaited, Record, Wake};
 use co_messages::messages::room::Room;
+use co_store::called::called;
 use co_watch::conflicts::given::Landed;
 use co_watch::conflicts::{ConflictNews, Conflicts, ConflictsTold};
 use co_watch::duty::{Duty as _, Tell};
@@ -277,8 +278,9 @@ fn the_author_of_a_request_on_the_owner_s_list_hears_what_its_new_head_needs() {
     desk.lands("The first line (#11)");
     let mut told = conflict(&format!("{} merged", URL.replace("/9", "/11")));
     told.text += &format!(
-        "\nItem 2 of {OWNER}'s list merges one head alone. Once the approvals stand at your new one, ask the manager to \
-         put it there anew."
+        "\nItem 2 of {OWNER}'s list merges one head alone. Once the approvals stand at your new one, ask the {} to \
+         put it there anew.",
+        called("manager")
     );
     assert_eq!(desk.look(), [told]);
 }
