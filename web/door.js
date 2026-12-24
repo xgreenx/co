@@ -1,4 +1,5 @@
-// The page of a browser that is not signed in: the owner shows proofs of the list here, or brings new ones.
+// The page of a browser that is not signed in: the owner shows proofs of the list here, or brings new ones. One that is signed
+// in ends that here.
 
 import { clock, el } from './dom.js'
 import { bytes, LASTS_MS, RENEW_MS, signed, text } from './passkey.js'
@@ -11,6 +12,14 @@ const AGAIN_MS = 3_000
 const ANSWER_MS = 20_000
 /** The address for new proofs. */
 const NEW = '/door/new'
+/** The address to sign out. */
+const OUT = '/door/out'
+/** What can end there, the words of its button, and what that does. */
+const ENDS = /** @type {const} */ ([
+  ['here', 'Sign out here', 'This browser alone.'],
+  ['all', 'Sign out everywhere', 'Every browser. What was pressed in a list starts no further item.'],
+  ['page', 'Close the page', 'Every browser, and nobody gets in over the internet until your manager opens the page again at your word.'],
+])
 /** Where every address begins that a provider sends the browser back to. */
 const BACK = '/door/back/'
 /** Where the pass stays that goes with each press. */
@@ -222,7 +231,27 @@ async function wait({ code, brought, until }) {
   }
 }
 
-if (location.pathname.startsWith(BACK)) {
+/** Offers what can end. @param {string} words */
+function out(words) {
+  const back = el('a', '', 'Back to the page')
+  back.href = '/'
+  const each = ENDS.map(([ends, name, does]) => el('div', '', button(name, () => end(ends)), el('p', 'quiet', does)))
+  place.replaceChildren(el('h1', '', 'Sign out'), ...(words ? [el('p', 'quiet', words)] : []), ...each, back)
+}
+
+/** @param {typeof ENDS[number][0]} ends */
+async function end(ends) {
+  const at = /** @type {AtDoor | null} */ (await send('out', ends))
+  if (at?.is !== 'out') return out('That did not work.')
+  localStorage.removeItem(PRESS)
+  const again = el('a', '', 'Sign in again')
+  again.href = '/'
+  place.replaceChildren(el('h1', '', ends === 'page' ? 'The page is closed' : 'Signed out'), again)
+}
+
+if (location.pathname === OUT) {
+  out('')
+} else if (location.pathname.startsWith(BACK)) {
   const back = new URLSearchParams(location.search)
   // The provider's code stands in the address: it leaves there before anything else happens.
   history.replaceState(null, '', sessionStorage.getItem(JOINS) ? NEW : '/')

@@ -11,7 +11,7 @@ use co_core::{At, Way};
 use co_messages::door::{
     AnswersRoute, BringRoute, Brings, Brought, BroughtBy, BrowserLabel, Code, EntryCode, Errand, Holds, Joins,
     JoinsRoute, Knock, LeaveRoute, Let, Look, LookRoute, Pass, ProofKind, ProveRoute, ProvenWith, Proves, Returns,
-    StartRoute, Stood, Through, Trip,
+    SignOut, SignOutRoute, StartRoute, Stood, Through, Trip,
 };
 use co_messages::msg::press::routes::{ChallengeRoute, FromBrowser, PressRoute};
 use co_watch::request::{RequestError, RequestHead};
@@ -104,6 +104,8 @@ pub enum AtDoor {
     },
     /// Its code has run out, or it brought nothing.
     Gone,
+    /// It is signed in no more.
+    Out,
 }
 
 /// How a browser comes back from a provider.
@@ -278,6 +280,7 @@ impl Door<'_> {
             "passkey" => sent(body).and_then(|signed| self.prove(ProvenWith::Passkey(signed))),
             "new-passkey" => sent(body).and_then(|made| self.bring(BroughtBy::Passkey(made))),
             "joins" => self.joins(),
+            "out" => self.out(body),
             _ => return Ok(Answer::NotFound),
         };
         match answer {
@@ -363,6 +366,16 @@ impl Door<'_> {
             Joins::In { passes } => self.signed_in(passes),
             Joins::Gone => Answer::at_door(&AtDoor::Gone, vec![Cookie::Joining.unset(self.way)]),
         })
+    }
+
+    /// Ends what the owner chose. A browser that is signed in no more gets the same answer.
+    fn out(&self, body: &[u8]) -> Result<Answer, Stopped> {
+        let ends = sent(body)?;
+        if let Some(pass) = self.pass(Cookie::Look)? {
+            self.ask::<SignOutRoute, _>(SignOut { pass, ends })?;
+        }
+        let cookies = [Cookie::Look, Cookie::Known].map(|cookie| cookie.unset(self.way));
+        Ok(Answer::at_door(&AtDoor::Out, cookies.into()))
     }
 
     /// The answer to a browser that is signed in: the page gets the pass for presses, and every other stays out of its

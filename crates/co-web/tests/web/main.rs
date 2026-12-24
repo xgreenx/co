@@ -16,7 +16,7 @@ use co_messages::button::{Sent, Stand};
 use co_messages::door::{
     AnswersRoute, BringRoute, Brings, Brought, BroughtBy, Encoded, Errand, Holds, Joined, Joins, JoinsRoute, Knock,
     LeaveRoute, Leaves, Leaving, Let, Look, LookRoute, Pass, ProofKind, ProveRoute, ProvenWith, Proves, Returns,
-    SignInStart, Signed, StartRoute, Stood, Through, Trip,
+    SignInStart, SignOut, SignOutRoute, Signed, SignsOut, StartRoute, Stood, Through, Trip,
 };
 use co_messages::envelope::Seq;
 use co_messages::msg::press::routes::{Became, ChallengeRoute, FromBrowser, PressRoute};
@@ -637,6 +637,30 @@ fn at_door(answer: &Answered) -> AtDoor {
 /// The cookie `name` that a browser keeps for `seconds`.
 fn keeps(name: &str, value: &str, seconds: u32) -> String {
     format!("__Host-{name}={value}; Path=/; Max-Age={seconds}; Secure; HttpOnly; SameSite=Lax")
+}
+
+/// Breaks: leave a cookie in the browser that signed out, and its next sign-in takes one proof less; or refuse one whose
+/// sign-in has ended, and its page never says that it is out.
+#[test]
+fn a_browser_signs_out_and_keeps_nothing() {
+    let look = format!("Cookie: __Host-look={}\r\n", "b".repeat(64));
+    let gone = [keeps("look", "", 0), keeps("known", "", 0)];
+    for (body, ends) in [
+        ("\"here\"", SignsOut::Here),
+        ("\"all\"", SignsOut::All),
+        ("\"page\"", SignsOut::Page),
+    ] {
+        for was_in in [true, false] {
+            let company = Company::default().replies::<SignOutRoute>(&Reply::Answer(was_in));
+            let answer = Page::of(company.clone()).post("/door/out", &look, body);
+            assert_eq!(at_door(&answer), AtDoor::Out);
+            assert_eq!(answer.cookies, gone);
+            let asked = company.asked_by::<SignOutRoute, _>(Way::Inside);
+            assert_eq!(asked, [SignOut { pass: pass("b"), ends }]);
+        }
+    }
+    let answer = Page::of(Company::default()).post("/door/out", "", "\"here\"");
+    assert_eq!(at_door(&answer), AtDoor::Out);
 }
 
 /// Break: take the browser's name from `User-Agent` alone, and Brave passes for Chrome, or Chrome for Safari.

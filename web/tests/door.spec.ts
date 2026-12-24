@@ -202,3 +202,23 @@ test('a browser without its pass for presses signs in anew', async ({ company, p
   expect(new URL(page.url()).pathname).toBe('/')
   expect(await page.evaluate(() => localStorage.getItem('press'))).toBe(company.pass)
 })
+
+test('the owner signs out here, everywhere, or closes the page', async ({ company, page }) => {
+  const steps: [string, unknown][] = []
+  company.door = (step, body) => {
+    steps.push([step, body])
+    return steps.length === 1 ? undefined : { is: 'out' }
+  }
+  await company.open()
+  await page.getByRole('link', { name: 'Sign out' }).click()
+  await shows(page, 'Sign out here').click()
+  await expect(page.getByText('That did not work.')).toBeVisible()
+  expect(await page.evaluate(() => localStorage.getItem('press'))).not.toBeNull()
+  await shows(page, 'Sign out everywhere').click()
+  await expect(page.getByRole('heading', { name: 'Signed out' })).toBeVisible()
+  expect(await page.evaluate(() => localStorage.getItem('press'))).toBeNull()
+  await page.goto('http://page.test/door/out')
+  await shows(page, 'Close the page').click()
+  await expect(page.getByRole('heading', { name: 'The page is closed' })).toBeVisible()
+  expect(steps).toEqual([['out', 'here'], ['out', 'all'], ['out', 'page']])
+})
