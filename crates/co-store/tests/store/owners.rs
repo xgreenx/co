@@ -1,12 +1,13 @@
 //! Whose move a task waits on: at intake, at triage after its PR merged, at planning, at execution with no PR, and with
 //! a PR that waits on the manager alone.
 
+use co_fixtures::tasks::{pull, subject};
 use std::collections::BTreeSet;
 
 use co_core::company::{OWNER, OWNER_WORD};
 use co_core::{
     Assigned, Blocker, Body, Created, Decision, Dispatched, Event, Group, MANAGER, PrLinked, PrOutside, PrSettled,
-    PrState, Resolved, RouteName, Routed, Standing, StepTaken, Verdict,
+    PrState, PullRequestRef, Resolved, RouteName, Routed, Standing, StepTaken, Verdict,
 };
 use co_fixtures::Suite;
 use co_fixtures::github::{ALL_METHODS, Batch, FakeGitHub};
@@ -46,7 +47,7 @@ fn required() -> Vec<Group> {
 /// `role`'s verdict on `url` at HEAD, with nothing else recorded.
 fn verdict(url: &str, role: &str, decision: Decision) -> Verdict {
     Verdict {
-        subject: url.into(),
+        subject: subject(url),
         sha: Some(HEAD.into()),
         role: role.into(),
         decision,
@@ -90,7 +91,7 @@ fn steps(steps: &[Step]) -> Vec<(&'static str, Body)> {
 
 fn linked(url: &str, author: &str) -> Body {
     PrLinked {
-        url: url.to_owned(),
+        url: pull(url),
         author: author.to_owned(),
     }
     .into()
@@ -140,12 +141,12 @@ fn task(bodies: impl IntoIterator<Item = (&'static str, Body)>) -> Task {
 
 /// The gate's and GitHub's answers: who merges, and the merge state of every PR.
 struct AtMerge {
-    owner: fn(&str, Option<&MergeState>) -> Merger,
+    owner: fn(&PullRequestRef, Option<&MergeState>) -> Merger,
     state: Option<MergeState>,
 }
 
 impl AtMerge {
-    fn by(owner: fn(&str, Option<&MergeState>) -> Merger) -> AtMerge {
+    fn by(owner: fn(&PullRequestRef, Option<&MergeState>) -> Merger) -> AtMerge {
         AtMerge { owner, state: None }
     }
 
@@ -166,11 +167,11 @@ impl AtMerge {
 }
 
 impl Merges for AtMerge {
-    fn owner(&self, url: &str, state: Option<&MergeState>) -> Option<Merger> {
+    fn owner(&self, url: &PullRequestRef, state: Option<&MergeState>) -> Option<Merger> {
         Some((self.owner)(url, state))
     }
 
-    fn state(&self, _: &str) -> Option<MergeState> {
+    fn state(&self, _: &PullRequestRef) -> Option<MergeState> {
         self.state.clone()
     }
 }
@@ -340,7 +341,7 @@ fn a_step_of_a_task_with_no_team_lead_falls_to_the_managers() {
 
 fn merged() -> Vec<(&'static str, Body)> {
     let settled = PrSettled {
-        url: URL.into(),
+        url: pull(URL),
         state: PrState::Merged,
     };
     vec![(MGR, settled.into())]
@@ -449,7 +450,13 @@ fn a_pr_waiting_on_its_author_keeps_its_owner_beside_one_waiting_on_the_owner() 
         ]))
         .chain([(DEV, linked(&other, ""))]);
     let around = Around {
-        merges: AtMerge::by(|url, _| if url == URL { Merger::Owner } else { Merger::TeamLead }),
+        merges: AtMerge::by(|pr, _| {
+            if *pr == pull(URL) {
+                Merger::Owner
+            } else {
+                Merger::TeamLead
+            }
+        }),
         ..Around::new()
     };
     around
@@ -801,7 +808,7 @@ fn an_outside_authors_pr_approved_by_every_position_rests_on_its_author() {
         (member, Body::from(approve))
     });
     let outside = PrOutside {
-        url: URL.into(),
+        url: pull(URL),
         author: "outsider".into(),
     };
     let links = [
@@ -957,5 +964,5 @@ fn a_pr_whose_earlier_verdicts_github_does_not_tell_of_holds_the_task() {
     let mut carry = Carry::new(&github, Known::new(suite.root()), Carry::monotonic());
     let owners = Around::new().owners_by(&task(bodies), &mut carry);
     owners.is(&[], &format!("{URL}: GitHub did not tell which earlier verdicts count"));
-    assert_eq!(owners.unread, [URL]);
+    assert_eq!(owners.unread, [pull(URL)]);
 }

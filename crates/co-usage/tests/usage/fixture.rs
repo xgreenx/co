@@ -564,7 +564,7 @@ fn opened() -> At {
 /// The PR at `url` as the board lists it, on its author's move.
 pub(crate) fn linked(url: &str) -> Pr {
     Pr {
-        url: url.to_owned(),
+        url: url.parse().expect("a pull request"),
         author: String::new(),
         linked: opened(),
         turn: Turn {

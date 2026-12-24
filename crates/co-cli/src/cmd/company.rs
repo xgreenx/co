@@ -589,7 +589,6 @@ impl VerdictArgs {
                 text: message.text,
             });
         }
-        let subject = self.subject.to_string();
         let config = place.config()?;
         let live = match (pr, &self.sha) {
             (Some(pr), Some(sha)) => Live::read(github, config, pr, Some(sha)),
@@ -601,7 +600,7 @@ impl VerdictArgs {
         };
         let task = co.verdict(&Judgment {
             task_id: self.id.as_str(),
-            subject: &subject,
+            subject: &self.subject,
             decision: self.decision,
             sha: self.sha.as_deref(),
             checks: &self.checks.0,
@@ -619,33 +618,33 @@ impl VerdictArgs {
             .next_back()
             .ok_or_else(|| Refusal::new(format!("{} holds no verdict", task.id)))?;
         out.print(Recorded(recorded.body))?;
-        let times = task.verdict_times(&subject, task.member_id(recorded.session), &recorded.body.role);
+        let Some(pr) = pr else {
+            return Ok(());
+        };
+        let times = task.verdict_times(pr, task.member_id(recorded.session), &recorded.body.role);
         if let [.., found, _] = times.as_slice() {
             for word in &words {
                 out.print(format_args!(
                     "left open by {}\n",
-                    word.said(&task, task.judge(&subject), &subject, *found)
+                    word.said(&task, task.judge(pr), pr, *found)
                 ))?;
             }
         }
-        if !task.prs.contains_key(&subject) {
+        if !task.prs.contains_key(pr) {
             return Ok(());
         }
-        let Some(thread) = Task::thread_path(&subject) else {
-            return Ok(());
-        };
         let roster = Roster::of(store)?;
         let written = Written {
             task: &task,
-            url: &subject,
-            thread: store.root().join(&task.id).join(thread),
+            pr,
+            thread: store.root().join(&task.id).join(Task::thread_path(pr)),
             roster: &roster,
         };
         out.print(format_args!("thread: {}\n", written.thread.display()))?;
         let mut post = Post { place, out };
         // A verdict at any other commit leaves the head without a review, so the ask for one stays open.
         let at_head = live.as_ref().is_some_and(|live| self.sha.as_ref() == Some(&live.head));
-        if let Some(pr) = pr.as_ref().filter(|_| at_head) {
+        if at_head {
             let asked = Asked { task: &task, pr };
             Post::landed(
                 post.answer(&asked, task.member_id(recorded.session), recorded.body),
@@ -654,7 +653,7 @@ impl VerdictArgs {
         }
         // The verdict is recorded: what fails from here on is only said, so nobody gives it a second time.
         let round = written.round(co.carry.as_mut(), &mut post);
-        Post::landed(round, format!("telling whose move {subject} is"));
+        Post::landed(round, format!("telling whose move {pr} is"));
         Ok(())
     }
 }
@@ -1075,7 +1074,7 @@ struct Tagged<'t> {
 
 impl fmt::Display for Tagged<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let tags = self.task.tags.get(&self.url.to_string()).map(|tags| tags.join(", "));
+        let tags = self.task.tags.get(self.url).map(|tags| tags.join(", "));
         writeln!(
             f,
             "{} tagged: {}",
@@ -1165,7 +1164,7 @@ struct Asked<'a> {
 impl Asked<'_> {
     /// Whether `ask` is one: about this PR, from the member that linked it.
     fn holds(&self, ask: &ReviewAsk) -> bool {
-        let author = self.task.prs.get(&self.pr.to_string());
+        let author = self.task.prs.get(self.pr);
         ask.pr == *self.pr && author.is_some_and(|author| author == self.task.member_id(&ask.sender))
     }
 }
@@ -1228,7 +1227,7 @@ impl Post<'_, '_> {
     /// approve of what `reviewer` had asked to change also asks for a note.
     fn answer(&mut self, asked: &Asked<'_>, reviewer: &str, verdict: &Verdict) -> Result<(), Refusal> {
         let mut text = format!("{}: {}", asked.task.id, Recorded(verdict));
-        if asked.task.corrected(&asked.pr.to_string(), reviewer, &verdict.role) {
+        if asked.task.corrected(asked.pr, reviewer, &verdict.role) {
             text.push_str("Would one line have saved this round? `co memory propose`");
         }
         for item in self.place.queue()? {
@@ -1564,7 +1563,7 @@ impl fmt::Display for Recorded<'_> {
 /// the approvals for, and whom the writer wakes.
 struct Written<'t> {
     task: &'t Task,
-    url: &'t str,
+    pr: &'t PullRequestRef,
     /// The PR's thread in the task's folder.
     thread: PathBuf,
     roster: &'t Roster,
@@ -1604,7 +1603,7 @@ impl Written<'_> {
             return Ok(());
         };
         let writer = self.task.member_id(verdict.session);
-        let developer = self.task.developer(self.url, &self.roster.fired);
+        let developer = self.task.developer(self.pr, &self.roster.fired);
         if let Some(to) = developer.filter(|to| *to != writer && verdict.body.decision == Decision::Changes) {
             let label = self.label(to);
             out.print(format_args!(
@@ -1619,7 +1618,7 @@ impl Written<'_> {
     /// another member's `changes` with no seat left to answer, or on the answer that left none while a `changes`
     /// stands. None while the team lead's approve at the head rules on them, and for the author's own verdict.
     fn send_back(&self, carry: &mut dyn Carries<Error = CarryError>) -> Result<Option<(String, String)>, Refusal> {
-        let (task, url) = (self.task, self.url);
+        let (task, pr) = (self.task, self.pr);
         let Some(index) = task.events.iter().rposition(|e| matches!(e.body, Body::Verdict(_))) else {
             return Ok(None);
         };
@@ -1628,22 +1627,22 @@ impl Written<'_> {
             return Ok(None);
         };
         let writer = task.member_id(&event.session);
-        if task.self_reviewer(url) == Some(writer) || !task.turns(carry).unanswered(url)?.is_empty() {
+        if task.self_reviewer(pr) == Some(writer) || !task.turns(carry).unanswered(pr)?.is_empty() {
             return Ok(None);
         }
-        if verdict.decision != Decision::Changes && self.before(index)?.turns(carry).unanswered(url)?.is_empty() {
+        if verdict.decision != Decision::Changes && self.before(index)?.turns(carry).unanswered(pr)?.is_empty() {
             return Ok(None);
         }
-        let entries = task.thread(url);
+        let entries = task.thread(&pr.into());
         let sha = Task::head(&entries);
         let mut turns = task.turns(carry);
-        let lead = turns.reviews(url, sha)?.get(task.judge(url)).map(|lead| lead.decision);
+        let lead = turns.reviews(pr, sha)?.get(task.judge(pr)).map(|lead| lead.decision);
         if lead == Some(Decision::Approve) {
             return Ok(None);
         }
-        let ballots = turns.ballots(url, sha, None)?;
-        let objecting = turns.objectors(url, sha, None)?;
-        let Some(to) = task.developer(url, &self.roster.fired) else {
+        let ballots = turns.ballots(&pr.into(), sha, None)?;
+        let objecting = turns.objectors(pr, sha, None)?;
+        let Some(to) = task.developer(pr, &self.roster.fired) else {
             return Ok(None);
         };
         if objecting.iter().all(|(member, _)| *member == to) {
@@ -1657,7 +1656,7 @@ impl Written<'_> {
             })
             .collect();
         let text = format!(
-            "{}: {} asked for changes on {url} at {}; every seat has answered it, so fold them into one push.\n\
+            "{}: {} asked for changes on {pr} at {}; every seat has answered it, so fold them into one push.\n\
              Findings: {}",
             task.id,
             by.join(", "),
@@ -1716,8 +1715,8 @@ impl Written<'_> {
         carry: &mut dyn Carries<Error = CarryError>,
         post: &mut Post<'_, '_>,
     ) -> Result<Vec<String>, Refusal> {
-        let (task, url) = (self.task, self.url);
-        let entries = task.thread(url);
+        let (task, pr) = (self.task, self.pr);
+        let entries = task.thread(&pr.into());
         let Some(last) = entries.last() else {
             return Ok(Vec::new());
         };
@@ -1726,19 +1725,19 @@ impl Written<'_> {
             .iter()
             .position(|event| std::ptr::eq(event, last.event))
             .unwrap_or(task.events.len());
-        if !task.turns(carry).complete(url)? || self.before(index)?.turns(carry).complete(url)? {
+        if !task.turns(carry).complete(pr)? || self.before(index)?.turns(carry).complete(pr)? {
             return Ok(Vec::new());
         }
         let mut turns = task.turns(carry);
-        let sha = turns.turn(url)?.and_then(|turn| turn.sha).unwrap_or_default();
+        let sha = turns.turn(pr)?.and_then(|turn| turn.sha).unwrap_or_default();
         let short = sha.short_sha();
         let writer = task.member_id(&last.event.session);
         let mut told = Vec::new();
-        let leads = turns.leads(url)?.into_iter();
+        let leads = turns.leads(pr)?.into_iter();
         for member in leads.filter(|member| *member != writer && !self.roster.fired.contains(*member)) {
             let unseen = self.unseen(&entries, member);
             let text = format!(
-                "{}: {url} at {short}: every required approval is in.{unseen} The merge step is yours, with no word of \
+                "{}: {pr} at {short}: every required approval is in.{unseen} The merge step is yours, with no word of \
                  the manager.",
                 task.id
             );
@@ -1774,11 +1773,11 @@ impl Written<'_> {
         told: &[String],
         out: &mut dyn Write,
     ) -> Result<(), Refusal> {
-        let (task, url) = (self.task, self.url);
-        let Some(turn) = task.turns(carry).turn(url)? else {
+        let (task, pr) = (self.task, self.pr);
+        let Some(turn) = task.turns(carry).turn(pr)? else {
             return Ok(());
         };
-        let settled = task.settled.contains_key(url);
+        let settled = task.settled.contains_key(pr);
         let wake: Vec<&str> = match (turn.notify.is_empty(), settled) {
             (false, _) => turn.notify.iter().map(String::as_str).collect(),
             (true, true) => Vec::new(),

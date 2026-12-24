@@ -395,7 +395,7 @@ impl Run<'_, '_> {
                 let states = |root: &Path, commit: &str| self.merged.pin_state(root, commit);
                 let pin = self
                     .pins(&states)
-                    .of(session.pin.as_str(), listing.task_of(&pr.to_string()))
+                    .of(session.pin.as_str(), listing.task_of(&(&pr).into()))
                     .map_err(Run::refuse)?;
                 pin.require(&[&role.key, peer]).map_err(Run::refuse)?;
                 let manager = self.manager(session.manager)?;

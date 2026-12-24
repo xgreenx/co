@@ -29,10 +29,10 @@ pub(crate) struct Company<'t> {
     ours: IndexMap<PullRequestRef, Item>,
     /// Every task, done ones too.
     every: &'t [Task],
-    /// Each PR a task links, with the link as the task spells it.
-    links: Vec<(PullRequestRef, &'t str, &'t Task)>,
+    /// Each PR a task links.
+    links: Vec<(&'t PullRequestRef, &'t Task)>,
     /// The task that owns each linked PR.
-    owners: BTreeMap<PullRequestRef, &'t Task>,
+    owners: BTreeMap<&'t PullRequestRef, &'t Task>,
 }
 
 impl<'t> Company<'t> {
@@ -43,17 +43,14 @@ impl<'t> Company<'t> {
     pub(crate) fn of(now: At, found: impl Iterator<Item = (PullRequestRef, Item)>, every: &'t [Task]) -> Company<'t> {
         let mut ours = IndexMap::new();
         ours.extend(found.filter(|(pr, _)| !Company::fixture(pr)));
-        let links: Vec<(PullRequestRef, &str, &Task)> = every
+        let links: Vec<(&PullRequestRef, &Task)> = every
             .iter()
-            .flat_map(|task| {
-                let links = task.prs.keys();
-                links.filter_map(move |url| Some((url.parse().ok()?, url.as_str(), task)))
-            })
+            .flat_map(|task| task.prs.keys().map(move |pr| (pr, task)))
             .collect();
         // A done task still names the PRs it reviewed while they stay open; an open task linking the same PR wins.
-        let mut by_open: Vec<&(PullRequestRef, &str, &Task)> = links.iter().collect();
-        by_open.sort_by_key(|(_, _, task)| task.open());
-        let owners = by_open.into_iter().map(|(pr, _, task)| (pr.clone(), *task)).collect();
+        let mut by_open: Vec<&(&PullRequestRef, &Task)> = links.iter().collect();
+        by_open.sort_by_key(|(_, task)| task.open());
+        let owners = by_open.into_iter().copied().collect();
         Company {
             now,
             ours,
@@ -100,21 +97,21 @@ impl<'t> Company<'t> {
         let prs = self
             .links
             .iter()
-            .filter(|(_, _, task)| task.open())
-            .filter_map(|(pr, url, task)| Some((pr, url, task, self.ours.get(pr)?)))
-            .filter(|(_, _, _, item)| !item.parked())
-            .filter(|(pr, url, task, _)| {
+            .filter(|(_, task)| task.open())
+            .filter_map(|(pr, task)| Some((*pr, *task, self.ours.get(*pr)?)))
+            .filter(|(_, _, item)| !item.parked())
+            .filter(|(pr, task, _)| {
                 let (mut none, merge) = (NoCarry, Who::Merge);
                 let mut turns = task.turns(&mut none);
-                let Ok(turn) = turns.turn(url);
+                let Ok(turn) = turns.turn(pr);
                 let Some(turn) = turn.filter(|turn| turn.who == merge) else {
                     return false;
                 };
-                let Ok(checks) = turns.said(url, turn.sha.as_deref(), self.every);
+                let Ok(checks) = turns.said(pr, turn.sha.as_deref(), self.every);
                 said.insert((*pr).clone(), checks);
                 true
             })
-            .map(|(pr, _, _, item)| (pr.clone(), self.owned(pr, item.clone())))
+            .map(|(pr, _, item)| (pr.clone(), self.owned(pr, item.clone())))
             .collect();
         AtMerge { prs, said }
     }
@@ -126,8 +123,8 @@ impl<'t> Company<'t> {
         let in_tasks: BTreeSet<&PullRequestRef> = self
             .links
             .iter()
-            .filter(|(_, _, task)| task.open())
-            .map(|(pr, _, _)| pr)
+            .filter(|(_, task)| task.open())
+            .map(|(pr, _)| *pr)
             .collect();
         found
             .into_iter()
@@ -148,7 +145,7 @@ impl<'t> Company<'t> {
         let roster = Roster::of(reads.store)?;
         // A PR of an account the board does not search is asked for by its link.
         let parked = |pr: &PullRequestRef| self.ours.get(pr).is_some_and(Item::parked);
-        let mut unmerged: Vec<Approved> = Approved::listed(&self.tasks(), &roster)?
+        let mut unmerged: Vec<Approved> = Approved::listed(&self.tasks(), &roster)
             .into_iter()
             .filter(|done| !waiting.contains(&done.pr) && !parked(&done.pr) && self.age(&done.since) >= LEAD)
             .collect();

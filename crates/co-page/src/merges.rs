@@ -152,7 +152,7 @@ impl Serves for RequestMerges {
             let settled = index.tasks().flat_map(|task| &task.settled);
             settled
                 .filter(|(_, settled)| settled.body.state != PrState::Open)
-                .filter_map(|(url, _)| url.parse().ok())
+                .map(|(pr, _)| pr.clone())
                 .collect()
         })?;
         let open: Vec<PrHold> = holds.into_iter().filter(|hold| !settled.contains(&hold.pr)).collect();

@@ -16,7 +16,7 @@ use co_core::{
 };
 use co_fixtures::github::{ALL_METHODS, FakeGitHub, ci_at, opened};
 use co_fixtures::pr;
-use co_fixtures::tasks::{AT, HEAD, URL, step, verdict_of};
+use co_fixtures::tasks::{AT, HEAD, URL, pull, step, subject, verdict_of};
 use co_github::{
     Act, ActError, Acting, Activity, AskAgain, Association, Before, Ci, GitHubReview, Head, IssueText, Login,
     MergeMethod, MergeMethods, MergeState, MergeStatus, Note, PR_FILES, ReviewDecision, ReviewState, RollupState, Seen,
@@ -699,26 +699,26 @@ pub(crate) struct MainMerge {
 impl Carries for MainMerge {
     type Error = CarryError;
 
-    fn heads(&mut self, url: &str, sha: &str) -> Result<Vec<String>, CarryError> {
-        let carried = (url, sha) == (URL, HEAD);
+    fn heads(&mut self, url: &PullRequestRef, sha: &str) -> Result<Vec<String>, CarryError> {
+        let carried = *url == pull(URL) && sha == HEAD;
         Ok(carried.then(|| OLD.to_owned()).into_iter().collect())
     }
 
-    fn kept(&mut self, _url: &str, _sha: &str, _verdict: &Verdict) -> Result<bool, CarryError> {
+    fn kept(&mut self, _url: &PullRequestRef, _sha: &str, _verdict: &Verdict) -> Result<bool, CarryError> {
         Ok(false)
     }
 
-    fn on_base(&mut self, _url: &str, _verdict: &Verdict) -> Result<bool, CarryError> {
+    fn on_base(&mut self, _url: &PullRequestRef, _verdict: &Verdict) -> Result<bool, CarryError> {
         Ok(self.on_base)
     }
 
-    fn reads_on(&mut self, _url: &str, _before: &Verdict, _after: &Verdict) -> Result<bool, CarryError> {
+    fn reads_on(&mut self, _url: &PullRequestRef, _before: &Verdict, _after: &Verdict) -> Result<bool, CarryError> {
         Ok(true)
     }
 
     fn hold(&mut self, _held: bool) {}
 
-    fn expect(&mut self, _urls: &[&str]) {}
+    fn expect(&mut self, _urls: &[&PullRequestRef]) {}
 }
 
 /// Why PR 9 stops for the approves of `positions`.
@@ -853,7 +853,7 @@ fn the_authors_approve_stands_for_the_reviews_every_pr_needs_where_the_table_nam
     let desk = Desk::open()?.on_own_checks(vec![&task])?;
     desk.write_as("developer", approve(URL, "developer", &every))?;
     let tagged = PrTagged {
-        url: URL.to_owned(),
+        url: pull(URL),
         importance: "design".to_owned(),
         groups: vec![vec!["architect".to_owned(), "team-lead".to_owned()]],
     };
@@ -878,7 +878,7 @@ fn the_authors_approve_stands_for_no_review_once_its_task_closed_or_another_link
     let shared = desk()?;
     assert_eq!(stops(&shared, None, &docs)?, [""; 0]);
     let linked = PrLinked {
-        url: URL.to_owned(),
+        url: pull(URL),
         author: String::new(),
     };
     shared.write_to(&shared.open_task("Another")?, "developer", linked)?;
@@ -934,7 +934,7 @@ fn a_routine_change_merges_in_the_owners_repo_and_an_asked_one_once_its_check_is
     let url = format!("https://github.com/{SECOND_REPO}/pull/4");
     let desk = Desk::open()?.with_second_repo()?;
     let linked = PrLinked {
-        url: url.clone(),
+        url: pull(&url),
         author: String::new(),
     };
     desk.write_as("developer", linked)?;
@@ -965,7 +965,7 @@ fn a_routine_change_merges_in_the_owners_repo_and_an_asked_one_once_its_check_is
     assert!(cut.contains("GitHub does not list every file it changes"), "{cut}");
     let live = "live/shop.yaml";
     let said = |role: &str, decision, sha: &str, check: &str| Verdict {
-        subject: url.clone(),
+        subject: subject(&url),
         sha: Some(sha.to_owned()),
         checks: vec![check.to_owned()],
         ..verdict_of(role, decision)
@@ -1109,7 +1109,7 @@ impl Unsettled {
         desk.write_as(
             "developer",
             PrLinked {
-                url: Self::OTHER.to_owned(),
+                url: pull(Self::OTHER),
                 author: String::new(),
             },
         )?;
@@ -1297,7 +1297,7 @@ fn a_task_that_asks_the_owner_merges_nothing_even_once_closed() -> Outcome {
     let requests = [request.clone(), request.clone()];
     let earlier = desk.open_task("Another")?;
     let linked = PrLinked {
-        url: URL.replace("/company/", "/Company/"),
+        url: pull(&URL.replace("/company/", "/Company/")),
         author: String::new(),
     };
     let asks = MergesWithoutOwner {
@@ -1638,7 +1638,7 @@ fn a_part_whose_task_asks_the_owner_stops_the_joint_request() -> Outcome {
     };
     let another = desk.open_task("Another")?;
     let linked = PrLinked {
-        url: part.to_owned(),
+        url: pull(part),
         author: String::new(),
     };
     desk.write_to(&another, "manager", linked)?;

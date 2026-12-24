@@ -268,8 +268,9 @@ impl fmt::Display for PushRef {
     }
 }
 
-/// A verdict's subject.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+/// A verdict's subject. On the wire it is its text.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "String", into = "String")]
 pub enum Subject {
     /// A PR, by its link.
     PullRequest(PullRequestRef),
@@ -292,6 +293,22 @@ impl Subject {
             | Subject::Push(PushRef { repo, .. }) => Some(repo),
             Subject::Route => None,
         }
+    }
+
+    /// The pull request it is; none for any other.
+    pub fn pull_request(&self) -> Option<&PullRequestRef> {
+        match self {
+            Subject::PullRequest(pr) => Some(pr),
+            Subject::Release(_) | Subject::Push(_) | Subject::Route => None,
+        }
+    }
+}
+
+crate::as_text!(Subject);
+
+impl From<&PullRequestRef> for Subject {
+    fn from(pr: &PullRequestRef) -> Subject {
+        Subject::PullRequest(pr.clone())
     }
 }
 

@@ -1,7 +1,7 @@
 //! A push to a pull request its reviewers judged: which of their verdicts it left behind, the command that prints each
 //! one what changed since its own, and the word that the new head's CI passed.
 
-use co_core::{Body, ShortSha as _};
+use co_core::{Body, PullRequestRef, ShortSha as _};
 use co_store::task::{Carries, Task};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -10,8 +10,8 @@ use std::path::Path;
 pub(crate) struct Pushed<'p> {
     /// The task.
     pub(crate) task: &'p Task,
-    /// The PR, as the task spells its link.
-    pub(crate) url: &'p str,
+    /// The PR.
+    pub(crate) url: &'p PullRequestRef,
     /// The head's full sha.
     pub(crate) head: &'p str,
 }
@@ -29,7 +29,7 @@ impl<'p> Pushed<'p> {
         let mut given = BTreeMap::new();
         for event in &task.events {
             match &event.body {
-                Body::Verdict(verdict) if verdict.subject == self.url => {
+                Body::Verdict(verdict) if verdict.subject.pull_request() == Some(self.url) => {
                     let here = verdict.sha.as_deref() == Some(self.head);
                     *given.entry(task.member_id(&event.session)).or_insert(false) |= here;
                 }
@@ -54,7 +54,10 @@ impl<'p> Pushed<'p> {
         reviewers: BTreeSet<&'p str>,
         carry: &mut C,
     ) -> Result<BTreeSet<&'p str>, C::Error> {
-        let ballots = self.task.turns(carry).ballots(self.url, Some(self.head), None)?;
+        let ballots = self
+            .task
+            .turns(carry)
+            .ballots(&self.url.into(), Some(self.head), None)?;
         let counted: BTreeSet<&str> = ballots.keys().map(|(member, _)| *member).collect();
         Ok(&reviewers - &counted)
     }

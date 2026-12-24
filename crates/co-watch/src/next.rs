@@ -6,7 +6,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use co_core::daemon::Route;
-use co_core::{MergeTable, Minute, PrState, PullRequestRef, Refusal, Refuses, Ruling, TaskId};
+use co_core::{MergeTable, Minute, PrState, PullRequestRef, Refusal, Refuses, Ruling, SubjectError, TaskId};
 use co_github::{ByPr, Gh, GitHub, KeptCarry};
 use co_messages::answer::{Answer, Asking};
 use co_messages::msg::taken::{ByMember, TakenBy, Takers};
@@ -77,7 +77,7 @@ impl Answer<NextRoute> for Nexts {
             holds: &|prs| self.holds.answer(asking, prs),
             questions: &|tasks| self.raised.answer(asking, tasks),
         };
-        self.carry.read_ahead(&self.store.tasks()?.tasks);
+        self.carry.read_ahead(&self.store)?;
         let next = self
             .carry
             .lend(|carry| Next::of(asking.session.as_str(), &reads, carry, items))?;
@@ -91,13 +91,57 @@ impl Answer<NextRoute> for Nexts {
 
 /// A move a member owes on an open task, on one of its PRs or on the task itself.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "MoveLine", into = "MoveLine")]
 pub struct Move {
     /// The task's id.
     pub task: String,
+    /// The PR; none for a move on the task itself.
+    pub pr: Option<PullRequestRef>,
+    /// Why it is the member's: each reason the owner watch gives.
+    pub why: Vec<String>,
+}
+
+/// A move on the wire.
+#[derive(Serialize, Deserialize)]
+struct MoveLine {
+    task: String,
     /// The PR's link; empty for a move on the task itself.
-    pub pr: String,
-    /// Why it is the member's: each reason the owner watch gives, joined by `; `.
-    pub why: String,
+    pr: String,
+    /// Each reason, the PR's link before it, joined by `; `.
+    why: String,
+}
+
+impl From<Move> for MoveLine {
+    fn from(Move { task, pr, why }: Move) -> MoveLine {
+        let link = pr.as_ref().map(|pr| format!("{pr}: ")).unwrap_or_default();
+        MoveLine {
+            task,
+            why: format!("{link}{}", why.join(&format!("; {link}"))),
+            pr: pr.map(String::from).unwrap_or_default(),
+        }
+    }
+}
+
+impl TryFrom<MoveLine> for Move {
+    type Error = SubjectError;
+
+    /// A reason on the task itself may hold a `; ` of its own, so such a line reads as one.
+    fn try_from(MoveLine { task, pr, why }: MoveLine) -> Result<Move, SubjectError> {
+        if pr.is_empty() {
+            return Ok(Move {
+                task,
+                pr: None,
+                why: vec![why],
+            });
+        }
+        let (link, next) = (format!("{pr}: "), format!("; {pr}: "));
+        let whys = why.strip_prefix(&link).unwrap_or(&why);
+        Ok(Move {
+            task,
+            why: whys.split(&next).map(str::to_owned).collect(),
+            pr: Some(pr.parse()?),
+        })
+    }
 }
 
 /// What GitHub did not tell of a PR, so `co next` cannot say whether it waits on the member.
@@ -133,8 +177,8 @@ impl fmt::Display for Unknown {
 pub struct Unread {
     /// The task's id.
     pub task: String,
-    /// The PR's link.
-    pub pr: String,
+    /// The PR.
+    pub pr: PullRequestRef,
     /// What GitHub did not tell.
     pub unknown: Unknown,
 }
@@ -144,8 +188,8 @@ pub struct Unread {
 pub struct Conflicting {
     /// The task's id.
     pub task: String,
-    /// The PR's link.
-    pub pr: String,
+    /// The PR.
+    pub pr: PullRequestRef,
     /// Who mends it, by name.
     pub author: String,
     /// When the conflict was seen first.
@@ -180,8 +224,8 @@ pub struct Next {
     /// The PRs at their merge turn that wait on a hold, on the tasks it manages and among those it wrote.
     #[serde(default)]
     pub held: Vec<Halted>,
-    /// The links of its move PRs whose CI at their head failed on a check that ran.
-    pub red: Vec<String>,
+    /// Its move PRs whose CI at their head failed on a check that ran.
+    pub red: Vec<PullRequestRef>,
     /// The PRs whose move or CI GitHub did not tell.
     pub unread: Vec<Unread>,
     /// The conflicts of its own requests and of those of the tasks it leads.
@@ -249,13 +293,13 @@ impl Reads<'_> {
         let leads = task.lead(&roster.fired) == Some(member);
         let conflicts = task
             .unsettled()
-            .filter_map(|url| Some((url, self.conflicts?.of(url)?, task.developer(url, &roster.fired)?)))
+            .filter_map(|pr| Some((pr, self.conflicts?.of(pr)?, task.developer(pr, &roster.fired)?)))
             .filter(|(_, conflict, _)| !conflict.untold);
         conflicts
             .filter(|(.., author)| leads || *author == member)
-            .map(|(url, conflict, author)| Conflicting {
+            .map(|(pr, conflict, author)| Conflicting {
                 task: task.id.clone(),
-                pr: url.to_owned(),
+                pr: pr.clone(),
                 author: roster
                     .by_session(author)
                     .map_or(author, |author| &author.name)
@@ -320,7 +364,7 @@ impl Next {
             next.moves.extend(on.map(|(pr, why)| Move {
                 task: task.id.clone(),
                 pr: pr.clone(),
-                why: why.clone(),
+                why: why.iter().cloned().collect(),
             }));
             next.conflicts.extend(reads.conflicting(task, member, &around.roster));
             let managed = task.managed_by(member);
@@ -328,8 +372,8 @@ impl Next {
                 merging
                     .held
                     .iter()
-                    .filter(|(url, _)| managed || task.developer(url, staffing.gone) == Some(member))
-                    .filter(|(url, _)| task.prs.contains_key(*url))
+                    .filter(|(pr, _)| managed || task.developer(pr, staffing.gone) == Some(member))
+                    .filter(|(pr, _)| task.prs.contains_key(*pr))
                     .flat_map(|(_, holds)| holds)
                     .map(|hold| Halted {
                         task: task.id.clone(),
@@ -367,11 +411,13 @@ impl Next {
     /// Reads CI at the head of each PR a move is on, in one batch: red where a check that ran failed, unread where
     /// GitHub did not tell.
     fn read_ci(&mut self, github: &dyn GitHub) {
-        let mut on: BTreeMap<&str, &str> = BTreeMap::new();
-        for one in self.moves.iter().filter(|one| !one.pr.is_empty()) {
-            on.entry(one.pr.as_str()).or_insert(one.task.as_str());
+        let mut on: BTreeMap<&PullRequestRef, &str> = BTreeMap::new();
+        for one in &self.moves {
+            if let Some(pr) = &one.pr {
+                on.entry(pr).or_insert(one.task.as_str());
+            }
         }
-        let refs: Vec<PullRequestRef> = on.keys().filter_map(|url| url.parse().ok()).collect();
+        let refs: Vec<PullRequestRef> = on.keys().copied().cloned().collect();
         let ci = if refs.is_empty() {
             ByPr::new()
         } else {
@@ -384,13 +430,13 @@ impl Next {
             }
         };
         let (mut red, mut unread) = (Vec::new(), Vec::new());
-        for (url, task) in on {
-            match url.parse().ok().and_then(|pr: PullRequestRef| ci.get(&pr)) {
-                Some(ci) if ci.red() => red.push(url.to_owned()),
+        for (pr, task) in on {
+            match ci.get(pr) {
+                Some(ci) if ci.red() => red.push(pr.clone()),
                 Some(_) => {}
                 None => unread.push(Unread {
                     task: task.to_owned(),
-                    pr: url.to_owned(),
+                    pr: pr.clone(),
                     unknown: Unknown::Ci,
                 }),
             }
@@ -415,18 +461,8 @@ impl fmt::Display for Next {
             writeln!(f, "{question}")?;
         }
         for m in &self.moves {
-            let on = if m.pr.is_empty() {
-                String::new()
-            } else {
-                format!(" {}", m.pr)
-            };
-            let prefix = format!("{}: ", m.pr);
-            let why: Vec<&str> = m
-                .why
-                .split("; ")
-                .map(|w| w.strip_prefix(prefix.as_str()).unwrap_or(w))
-                .collect();
-            writeln!(f, "move: {}{on}: {}", m.task, why.join("; "))?;
+            let on = m.pr.as_ref().map(|pr| format!(" {pr}")).unwrap_or_default();
+            writeln!(f, "move: {}{on}: {}", m.task, m.why.join("; "))?;
         }
         for question in early {
             writeln!(f, "{question}")?;
@@ -445,8 +481,8 @@ impl fmt::Display for Next {
         for Halted { task, hold } in &self.held {
             writeln!(f, "held: {task}: {hold}")?;
         }
-        for url in &self.red {
-            writeln!(f, "CI red: {url}")?;
+        for pr in &self.red {
+            writeln!(f, "CI red: {pr}")?;
         }
         for conflict in &self.conflicts {
             writeln!(f, "conflict: {conflict}")?;
@@ -487,11 +523,11 @@ impl Around<'_> {
 struct Merging {
     states: ByPr<MergeState>,
     /// The holds on each open one somebody holds: it is nobody's to merge.
-    held: BTreeMap<String, Vec<HeldPr>>,
+    held: BTreeMap<PullRequestRef, Vec<HeldPr>>,
     /// Who merges each open one of the asker's tasks to manage, where GitHub listed its files.
-    mergers: BTreeMap<String, Merger>,
+    mergers: BTreeMap<PullRequestRef, Merger>,
     /// The PRs at their merge turn GitHub did not tell all of, each with what.
-    untold: BTreeMap<String, Unknown>,
+    untold: BTreeMap<PullRequestRef, Unknown>,
 }
 
 impl Merging {
@@ -504,19 +540,19 @@ impl Merging {
         for task in tasks.iter().filter(|task| task.open()) {
             let managed = task.managed_by(member);
             let mut turns = task.turns(carry);
-            for url in task.unsettled() {
-                let Ok(Some(turn)) = turns.turn(url) else { continue };
+            for pr in task.unsettled() {
+                let Ok(Some(turn)) = turns.turn(pr) else { continue };
                 if turn.who == Who::Merge
-                    && let Ok(said) = turns.said(url, turn.sha.as_deref(), tasks)
+                    && let Ok(said) = turns.said(pr, turn.sha.as_deref(), tasks)
                 {
-                    at_merge.push((url.to_owned(), turn.sha, managed.then_some(said)));
+                    at_merge.push((pr.clone(), turn.sha, managed.then_some(said)));
                 }
             }
         }
         let Some(github) = reads.github else {
             return merging;
         };
-        let refs: Vec<PullRequestRef> = at_merge.iter().filter_map(|(url, ..)| url.parse().ok()).collect();
+        let refs: Vec<PullRequestRef> = at_merge.iter().map(|(pr, ..)| pr.clone()).collect();
         if !refs.is_empty() {
             match github.merge_states(&refs) {
                 Ok(states) => merging.states = states,
@@ -533,37 +569,34 @@ impl Merging {
             github,
         };
         let now = reads.store.now();
-        for (url, head, said) in at_merge {
-            let Some(state) = merging.state(&url) else {
-                merging.untold.insert(url, Unknown::Merge);
-                continue;
-            };
-            let Ok(pr) = url.parse::<PullRequestRef>() else {
+        for (pr, head, said) in at_merge {
+            let Some(state) = merging.state(&pr) else {
+                merging.untold.insert(pr, Unknown::Merge);
                 continue;
             };
             if state.state != PrState::Open {
                 continue;
             }
             let Ok(holds) = &holds else {
-                merging.untold.insert(url, Unknown::Holds);
+                merging.untold.insert(pr, Unknown::Holds);
                 continue;
             };
             let on: Vec<HeldPr> = holds.iter().filter(|hold| hold.pr == pr).cloned().collect();
             if !on.is_empty() {
-                merging.held.insert(url, on);
+                merging.held.insert(pr, on);
                 continue;
             }
             let Some(said) = said else { continue };
             match reads.files.ruling(&judge, (&pr, head.as_deref()), &said, now) {
                 Ok(Ruling::Company) => {
-                    merging.mergers.insert(url, Merger::Manager);
+                    merging.mergers.insert(pr, Merger::Manager);
                 }
                 Ok(Ruling::Owner(_)) => {
-                    merging.mergers.insert(url, Merger::Owner);
+                    merging.mergers.insert(pr, Merger::Owner);
                 }
                 Err(error) => {
-                    tracing::warn!(%error, %url, "co_watch::next::Merging::read: GitHub did not list its files");
-                    merging.untold.insert(url, Unknown::Files);
+                    tracing::warn!(%error, %pr, "co_watch::next::Merging::read: GitHub did not list its files");
+                    merging.untold.insert(pr, Unknown::Files);
                 }
             }
         }
@@ -574,10 +607,10 @@ impl Merging {
     fn unread(&self, task: &Task) -> Vec<Unread> {
         task.prs
             .keys()
-            .filter_map(|url| Some((url, self.untold.get(url)?)))
-            .map(|(url, unknown)| Unread {
+            .filter_map(|pr| Some((pr, self.untold.get(pr)?)))
+            .map(|(pr, unknown)| Unread {
                 task: task.id.clone(),
-                pr: url.clone(),
+                pr: pr.clone(),
                 unknown: *unknown,
             })
             .collect()
@@ -587,11 +620,11 @@ impl Merging {
 impl Merges for Merging {
     /// The owner where the merge table makes it his; else the manager, who merges the company's on their authors' merge
     /// lines.
-    fn owner(&self, url: &str, _state: Option<&MergeState>) -> Option<Merger> {
-        self.mergers.get(url).copied()
+    fn owner(&self, pr: &PullRequestRef, _state: Option<&MergeState>) -> Option<Merger> {
+        self.mergers.get(pr).copied()
     }
 
-    fn state(&self, url: &str) -> Option<MergeState> {
-        self.states.get(&url.parse::<PullRequestRef>().ok()?).cloned()
+    fn state(&self, pr: &PullRequestRef) -> Option<MergeState> {
+        self.states.get(pr).cloned()
     }
 }

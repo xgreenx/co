@@ -29,8 +29,8 @@ use co_command::ghapp::{App, AppConfig, Asked, Signals, Waits};
 use co_command::git::GitValue;
 use co_core::daemon::{Socket, StoreId, StoreKind};
 use co_core::{
-    At, Build, Clock, Command, CommandRunner, Config, Env, Home, PrState, Refusal, SessionRecords, StaffLimits, System,
-    SystemClock, Unwound, WATCHER, Wakes,
+    At, Build, Clock, Command, CommandRunner, Config, Env, Home, PrState, PullRequestRef, Refusal, SessionRecords,
+    StaffLimits, System, SystemClock, Unwound, WATCHER, Wakes,
 };
 use co_docker::DockerRules;
 use co_github::{Carry, Gh, Known, Mirrors, Source};
@@ -122,7 +122,7 @@ struct StoreSettles {
 }
 
 impl TaskSettles for StoreSettles {
-    fn settled(&self, task: &Task, states: &[(&str, PrState)]) -> Result<(), Refusal> {
+    fn settled(&self, task: &Task, states: &[(&PullRequestRef, PrState)]) -> Result<(), Refusal> {
         let company = Company {
             config: &self.config,
             build: &self.build,
