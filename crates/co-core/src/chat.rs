@@ -83,6 +83,15 @@ pub enum ChatStep {
         /// The answer's own message; none where nothing was said.
         answer: Option<ChatMessage>,
     },
+    /// Somebody had it forgotten. It stands alone, so that the message is not heard anew from its chat.
+    Forgotten,
+}
+
+impl ChatStep {
+    /// Whether nothing comes after it.
+    pub fn is_last(&self) -> bool {
+        matches!(self, ChatStep::Done { .. } | ChatStep::Forgotten)
+    }
 }
 
 /// A line that is no record.

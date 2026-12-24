@@ -2,14 +2,12 @@
 //! names is done. It keeps questions and answers for thirty days.
 
 use std::collections::BTreeMap;
-use std::fs::{self, File, TryLockError};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, ErrorKind, Write as _};
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
-use co_core::{
-    At, ChatMessage, ChatPerson, ChatRecord, ChatRecordError, ChatStep, Replace as _, SlackConversation, SlackTime,
-};
+use co_core::{At, ChatMessage, ChatPerson, ChatRecord, ChatRecordError, ChatStep, SlackConversation, SlackTime};
 use jiff::{SignedDuration, Timestamp};
 
 use crate::event::Heard;
@@ -25,7 +23,7 @@ pub struct Book {
     path: PathBuf,
     file: File,
     /// The folder, locked as long as the record is open.
-    _folder: File,
+    folder: File,
     messages: BTreeMap<ChatMessage, Vec<ChatRecord>>,
 }
 
@@ -69,7 +67,7 @@ pub enum BookError {
         /// Why.
         source: ChatRecordError,
     },
-    /// A step of a message that was never heard, or is kept no more.
+    /// A step of a message that was never heard, is forgotten, or is kept no more.
     #[error("the record holds no such message")]
     Unheard,
 }
@@ -87,14 +85,18 @@ impl Book {
             TryLockError::Error(source) => disk(folder)(source),
         })?;
         let path = folder.join(FILE);
-        let text = match fs::read_to_string(&path) {
-            Err(error) if error.kind() == ErrorKind::NotFound => String::new(),
-            text => text.map_err(disk(&path))?,
+        let mut written = match fs::read(&path) {
+            Err(error) if error.kind() == ErrorKind::NotFound => Vec::new(),
+            written => written.map_err(disk(&path))?,
         };
-        // A death can leave a last line without its end. What it names was not done, so it goes.
-        let whole = text.rfind('\n').map_or(0, |end| end + 1);
+        // A death can leave a last line without its end, cut even inside a letter. What it names was not done, so it
+        // goes before the rest is read as text.
+        let whole = written.iter().rposition(|byte| *byte == b'\n').map_or(0, |end| end + 1);
+        written.truncate(whole);
+        let text =
+            String::from_utf8(written).map_err(|error| disk(&path)(io::Error::new(ErrorKind::InvalidData, error)))?;
         let mut messages: BTreeMap<ChatMessage, Vec<ChatRecord>> = BTreeMap::new();
-        for (at, line) in text[..whole].lines().enumerate() {
+        for (at, line) in text.lines().enumerate() {
             let record: ChatRecord = line.parse().map_err(|source| BookError::Line {
                 path: path.clone(),
                 line: at + 1,
@@ -102,20 +104,39 @@ impl Book {
             })?;
             messages.entry(record.message.clone()).or_default().push(record);
         }
-        let file = Book::appended(&path).map_err(disk(&path))?;
-        file.set_len(whole as u64).map_err(disk(&path))?;
+        // A death while the file was written anew leaves the new one beside it.
+        Book::cleared(&Book::spare(&path)).map_err(disk(&path))?;
+        let file = Book::options().create(true).open(&path).map_err(disk(&path))?;
+        file.set_len(whole as u64)
+            .and_then(|()| held.sync_all())
+            .map_err(disk(&path))?;
         let mut book = Book {
             path,
             file,
-            _folder: held,
+            folder: held,
             messages,
         };
         book.expire(now)?;
         Ok(book)
     }
 
-    fn appended(path: &Path) -> io::Result<File> {
-        File::options().create(true).append(true).mode(0o600).open(path)
+    fn options() -> OpenOptions {
+        let mut options = File::options();
+        options.append(true).mode(0o600);
+        options
+    }
+
+    /// Where the file is written anew before it takes the place of `path`.
+    fn spare(path: &Path) -> PathBuf {
+        path.with_extension("new")
+    }
+
+    /// No file at `path`.
+    fn cleared(path: &Path) -> io::Result<()> {
+        match fs::remove_file(path) {
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+            removed => removed,
+        }
     }
 
     fn disk(&self, source: io::Error) -> BookError {
@@ -145,9 +166,9 @@ impl Book {
 
     /// Writes down the next `step` of `message`.
     pub fn step(&mut self, message: &ChatMessage, step: ChatStep, at: At) -> Result<(), BookError> {
-        match self.messages.contains_key(message) {
-            true => self.write(ChatRecord::new(at, message.clone(), step)),
-            false => Err(BookError::Unheard),
+        match self.messages.get(message) {
+            Some(steps) if !Book::is_forgotten(steps) => self.write(ChatRecord::new(at, message.clone(), step)),
+            Some(_) | None => Err(BookError::Unheard),
         }
     }
 
@@ -167,11 +188,12 @@ impl Book {
 
     /// The steps of each message that is not done, in the order of the messages.
     pub fn unfinished(&self) -> impl Iterator<Item = &[ChatRecord]> {
-        self.messages.values().map(Vec::as_slice).filter(|steps| {
-            !steps
-                .last()
-                .is_some_and(|last| matches!(last.step, ChatStep::Done { .. }))
-        })
+        let steps = self.messages.values().map(Vec::as_slice);
+        steps.filter(|steps| !steps.last().is_some_and(|last| last.step.is_last()))
+    }
+
+    fn is_forgotten(steps: &[ChatRecord]) -> bool {
+        matches!(steps, [record] if record.step == ChatStep::Forgotten)
     }
 
     /// The last message heard in `conversation`.
@@ -187,43 +209,60 @@ impl Book {
             .max()
     }
 
-    /// Deletes all that is written of `message`. Answers whether there was anything.
+    /// Deletes who wrote `message`, what it says and what became of it. That it was heard stays as long as it would
+    /// have. Answers whether there was anything to delete.
     pub fn forget(&mut self, message: &ChatMessage) -> Result<bool, BookError> {
-        let gone = self.messages.remove(message).is_some();
-        if gone {
-            self.rewrite()?;
+        let Some([heard, ..]) = self.messages.get(message).map(Vec::as_slice) else {
+            return Ok(false);
+        };
+        if heard.step == ChatStep::Forgotten {
+            return Ok(false);
         }
-        Ok(gone)
+        let forgotten = ChatRecord::new(heard.at, message.clone(), ChatStep::Forgotten);
+        let mut messages = self.messages.clone();
+        messages.insert(message.clone(), vec![forgotten]);
+        self.rewrite(messages)?;
+        Ok(true)
     }
 
     /// Deletes what is kept no more at `now`.
     pub fn expire(&mut self, now: At) -> Result<(), BookError> {
-        let held = self.messages.len();
-        self.messages.retain(|_, steps| {
+        let is_kept = |steps: &[ChatRecord]| {
             steps
                 .first()
                 .is_some_and(|heard| Timestamp::from(now).duration_since(heard.at.into()) < KEPT)
-        });
-        match self.messages.len() == held {
-            true => Ok(()),
-            false => self.rewrite(),
+        };
+        if self.messages.values().all(|steps| is_kept(steps)) {
+            return Ok(());
         }
+        let kept = self.messages.iter().filter(|(_, steps)| is_kept(steps));
+        let kept = kept.map(|(message, steps)| (message.clone(), steps.clone())).collect();
+        self.rewrite(kept)
     }
 
-    /// Writes the file anew from what is held.
-    fn rewrite(&mut self) -> Result<(), BookError> {
-        let mut records: Vec<&ChatRecord> = self.messages.values().flatten().collect();
-        records.sort_by_key(|record| record.at);
+    /// Writes the file anew with `messages` alone, and holds them once it stands.
+    fn rewrite(&mut self, messages: BTreeMap<ChatMessage, Vec<ChatRecord>>) -> Result<(), BookError> {
+        // Whole messages in the order they were heard: a clock set back would part the steps of one.
+        let mut whole: Vec<&Vec<ChatRecord>> = messages.values().collect();
+        whole.sort_by_key(|steps| steps.first().map(|heard| heard.at));
         let write = || -> io::Result<File> {
             let mut text = String::new();
-            for record in records {
+            for record in whole.into_iter().flatten() {
                 text.push_str(&serde_json::to_string(record)?);
                 text.push('\n');
             }
-            self.path.replace_with(text.as_bytes())?;
-            Book::appended(&self.path)
+            let spare = Book::spare(&self.path);
+            Book::cleared(&spare)?;
+            let mut file = Book::options().create_new(true).open(&spare)?;
+            file.write_all(text.as_bytes())
+                .and_then(|()| file.sync_all())
+                .and_then(|()| fs::rename(&spare, &self.path))
+                .inspect_err(|_| drop(fs::remove_file(&spare)))?;
+            Ok(file)
         };
         self.file = write().map_err(|source| self.disk(source))?;
-        Ok(())
+        self.messages = messages;
+        // Before this the old file can come back after a power cut.
+        self.folder.sync_all().map_err(|source| self.disk(source))
     }
 }
