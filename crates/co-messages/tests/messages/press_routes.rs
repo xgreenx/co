@@ -117,6 +117,23 @@ fn a_daemon_that_starts_runs_the_list_of_a_browser_that_is_still_in() {
     }
 }
 
+/// Break: look at the sign-in as a list starts alone, and what was pressed together runs to its end on a page that the
+/// owner closed after the first of it.
+#[test]
+fn a_list_goes_no_further_once_the_page_is_closed() {
+    let office = Office::new();
+    let press = office.desk.inside("Safari").press;
+    let door = Arc::clone(&office.desk.page);
+    office.page.world.during(move || {
+        door.close().expect("closed");
+    });
+    office.takes(&press, Sent::PressList(office.page.press(&[1, 2, 3])));
+    let ends = |mailroom: &Mailroom| mailroom.lists().all(|kept| kept.list.is_ended()).then_some(());
+    let deadline = Instant::now() + PATIENCE;
+    office.page.pressing.room.wait(deadline, ends).expect("the list ends");
+    assert_eq!(office.page.started(), pages(&[1]));
+}
+
 /// Break: answer the daemon's refusal in place of the reason, and the owner reads that nothing answered.
 #[test]
 fn a_press_that_is_not_taken_says_why() {
