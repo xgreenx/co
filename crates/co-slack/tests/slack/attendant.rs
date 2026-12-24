@@ -12,8 +12,8 @@ use co_slack::{
 
 use crate::made_up::{MadeUp, Reply};
 use crate::office::{
-    ANSWERED, ASKED, DELETED, Did, FAILED, MEMBERS, Office, POSTED, Post, REPLIES, WITH_A_GUEST, at, attendant, heard,
-    slack,
+    ANSWERED, ASKED, DELETED, Did, FAILED, MEMBERS, Office, POSTED, Post, REPLIES, UNREADABLE, WITH_A_GUEST, at,
+    attendant, heard, slack,
 };
 
 fn asker(user: &str) -> ChatAsker {
@@ -383,12 +383,14 @@ fn a_message_is_forgotten_once_its_answer_is_gone() {
     assert_eq!(unsaid(&slack), 0);
 }
 
-/// Break: look at the record alone, which a death kept from naming the post; or keep the words where the place is gone.
+/// Break: look at the record alone, which a death kept from naming the post; or keep the words where the place is gone
+/// or may not be read.
 #[test]
 fn an_answer_the_record_does_not_name_is_forgotten_too() {
     const GONE: Reply = Reply(200, "", r#"{"ok":false,"error":"channel_not_found"}"#);
     assert_eq!(unsaid_after_a_death(ANSWERED), 1);
     assert_eq!(unsaid_after_a_death(GONE), 0);
+    assert_eq!(unsaid_after_a_death(UNREADABLE), 0);
 }
 
 /// How often an answer is taken out where the record names none and the thread is `thread`.
@@ -432,11 +434,16 @@ fn news_of_a_task_stands_in_its_thread_once() {
     assert_eq!(said(&slack), ["It is done."]);
 }
 
-/// Break: count a place that is gone as one that doesn't answer, and later news waits behind it for ever.
+/// Break: count a place that is gone, or may not be read, as one that doesn't answer, and later news waits behind it for
+/// ever.
 #[test]
 fn news_whose_thread_a_guest_reads_or_nobody_goes_to_whoever_gave_the_task() {
     const GONE: Reply = Reply(200, "", r#"{"ok":false,"error":"channel_not_found"}"#);
-    for reply in [(MEMBERS, &[WITH_A_GUEST][..]), (REPLIES, &[GONE][..])] {
+    for reply in [
+        (MEMBERS, &[WITH_A_GUEST][..]),
+        (REPLIES, &[GONE][..]),
+        (REPLIES, &[UNREADABLE][..]),
+    ] {
         let slack = slack(&[reply]);
         let office = Office::that_reads(Ask::Question);
         let told = attendant(&slack, &office).tell(&news(TaskNewsKind::Done));

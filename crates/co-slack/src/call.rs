@@ -238,6 +238,9 @@ const GENERAL: [&str; 23] = [
     "two_factor_setup_required",
 ];
 
+/// Those of them that may hold for one place alone: `mpim:history` is the right to read group chats and nothing else.
+const PLACES_OWN: [&str; 3] = ["access_denied", "missing_scope", "team_access_not_granted"];
+
 impl SlackCallError {
     /// Whether every call meets it, so that a later try of the same one may go through.
     pub(crate) fn is_general(&self) -> bool {
@@ -246,6 +249,12 @@ impl SlackCallError {
             SlackCallError::Endless { .. } | SlackCallError::Answer { .. } | SlackCallError::Id { .. } => false,
             _ => true,
         }
+    }
+
+    /// Whether the application may not read the place it asked for: only a change of its rights helps, and other places
+    /// may be open to it.
+    pub(crate) fn is_places_own(&self) -> bool {
+        matches!(self, SlackCallError::Refused { error, .. } if PLACES_OWN.contains(&error.as_str()))
     }
 
     /// Whether Slack refuses this one call, or its list has no end: no further try helps.
