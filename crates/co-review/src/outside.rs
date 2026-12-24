@@ -406,11 +406,8 @@ impl<'p> ChangedLines<'p> {
             lines.iter().filter(|line| line.added).map(|line| line.at).collect()
         };
         let added = numbers(&Line::of([patch]));
-        ChangedLines {
-            moved: &numbers(&all) - &added,
-            added,
-            removed,
-        }
+        let moved = &numbers(&all) - &added;
+        ChangedLines { added, moved, removed }
     }
 
     /// The lines that stood right before line `number` of the head.

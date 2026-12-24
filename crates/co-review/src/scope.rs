@@ -126,7 +126,7 @@ impl Scopes {
         build.read_if_there(SCOPES)
     }
 
-    /// Whether one of them is `name`.
+    /// Whether one of them has this name.
     pub fn holds(&self, name: &ScopeName) -> bool {
         self.scope.iter().any(|scope| scope.name == *name)
     }
