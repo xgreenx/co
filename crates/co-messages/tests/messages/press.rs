@@ -72,7 +72,7 @@ pub(crate) fn not_done(why: &str) -> Seen {
 }
 
 /// The details of an item whose manager advises against it.
-pub fn warned() -> Details {
+pub(crate) fn warned() -> Details {
     Details {
         task: None,
         step: "waits".to_owned(),
@@ -89,7 +89,7 @@ pub fn warned() -> Details {
 }
 
 /// The hold of `pr` by the member the staff calls `lead-1`.
-pub fn hold(pr: &str) -> Record {
+pub(crate) fn hold(pr: &str) -> Record {
     Record::PrHeld(PrHold {
         pr: pr.parse().expect("a pull request"),
         by: "local_lead".to_owned(),
@@ -99,7 +99,7 @@ pub fn hold(pr: &str) -> Record {
 }
 
 /// The end of [`hold`] on `pr`.
-pub fn lifted(pr: &str) -> Record {
+pub(crate) fn lifted(pr: &str) -> Record {
     Record::PrUnheld(PrUnhold {
         pr: pr.parse().expect("a pull request"),
         holder: "local_lead".to_owned(),
@@ -109,7 +109,7 @@ pub fn lifted(pr: &str) -> Record {
 }
 
 /// A company of one team lead beside the manager.
-pub struct Crew;
+pub(crate) struct Crew;
 
 impl Staff for Crew {
     fn reach(&self) -> Result<Reach, Refusal> {
@@ -125,7 +125,7 @@ impl Staff for Crew {
 }
 
 /// A clock that stands still.
-pub struct Noon;
+pub(crate) struct Noon;
 
 impl Clock for Noon {
     fn now(&self) -> Timestamp {
