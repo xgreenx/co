@@ -4,8 +4,8 @@
 use co_core::company::OWNER_WORD;
 use co_core::details::His;
 use co_core::{DecisionId, Refusal};
+use co_ledger::Projects;
 use co_ledger::decisions::{Ledger, Moment};
-use co_ledger::projects::Projects;
 use jiff::tz::TimeZone;
 
 use super::{QuestionError, Questioning, Scene};
