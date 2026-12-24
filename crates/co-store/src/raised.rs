@@ -4,10 +4,10 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use co_core::{At, Decision, PullRequestRef, QuestionId, Refusal, TaskId};
+use co_core::{At, Blocker, Decision, PullRequestRef, QuestionId, Refusal, TaskId};
 use serde::{Deserialize, Serialize};
 
-use crate::task::Task;
+use crate::task::{Recorded, Task};
 
 /// What names a thing raised in a task.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -99,9 +99,11 @@ impl TaskQuestions {
 
     /// What was raised in `task` and holds its other moves, while it waits.
     pub fn holding(&self, task: &Task) -> Vec<Raised> {
-        let mut raised = self.raised(task);
-        raised.retain(|raised| raised.blocks && raised.what().is_some());
-        raised
+        let blockers = task.open_blockers().into_iter().map(Raised::from);
+        let questions = self
+            .asked(&task.id)
+            .filter(|raised| raised.blocks && raised.what().is_some());
+        blockers.chain(questions.cloned()).collect()
     }
 
     /// Whether an open blocker or blocking question of `task` links `pr`, which waits on that word.
@@ -119,21 +121,35 @@ impl TaskQuestions {
 
     /// All that was raised in `task`, ended or not: its blockers, then its questions.
     pub fn raised(&self, task: &Task) -> Vec<Raised> {
-        let blockers = task.blockers.iter().map(|(id, raised)| Raised {
-            id: RaisedId::Blocker(id.clone()),
-            to: raised.body.to.clone(),
-            since: raised.at,
-            blocks: true,
-            stands: match task.resolutions.get(id) {
-                Some(resolved) => Stands::Ended(resolved.at),
-                None => Stands::Open {
-                    asker: raised.session.clone(),
-                    what: raised.body.what.clone(),
-                    beside: raised.body.texts().map(str::to_owned).collect(),
+        let blockers = task.blockers.iter().map(|(id, raised)| {
+            let open = Raised::from(raised);
+            match task.resolutions.get(id) {
+                Some(resolved) => Raised {
+                    stands: Stands::Ended(resolved.at),
+                    ..open
                 },
-            },
+                None => open,
+            }
         });
         blockers.chain(self.asked(&task.id).cloned()).collect()
+    }
+}
+
+/// A blocker nobody resolved.
+impl From<&Recorded<Blocker>> for Raised {
+    fn from(raised: &Recorded<Blocker>) -> Raised {
+        let blocker = &raised.body;
+        Raised {
+            id: RaisedId::Blocker(blocker.id.clone()),
+            to: blocker.to.clone(),
+            since: raised.at,
+            blocks: true,
+            stands: Stands::Open {
+                asker: raised.session.clone(),
+                what: blocker.what.clone(),
+                beside: blocker.texts().map(str::to_owned).collect(),
+            },
+        }
     }
 }
 

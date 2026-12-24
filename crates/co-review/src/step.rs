@@ -141,7 +141,7 @@ impl Company<'_> {
                 }
             }
             if step == Step::Done {
-                let blockers: Vec<&str> = task.open_blockers().iter().map(|b| b.id.as_str()).collect();
+                let blockers: Vec<&str> = task.open_blockers().iter().map(|b| b.body.id.as_str()).collect();
                 if !blockers.is_empty() {
                     return Err(Refusal::new(format!("open blockers: {}", blockers.join(", "))).into());
                 }

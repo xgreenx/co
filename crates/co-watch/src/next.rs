@@ -285,7 +285,7 @@ impl Next {
             return Err(NextError::Stranger(member.to_owned()));
         }
         carry.expect(&open.iter().flat_map(|task| task.unsettled()).collect::<Vec<_>>());
-        let merging = Merging::read(reads, member, &open, carry);
+        let merging = Merging::read(reads, member, &listing.tasks, carry);
         let mut next = Next {
             conflicts_unread: reads.conflicts.is_none(),
             ..Next::default()
@@ -492,21 +492,21 @@ struct Merging {
 }
 
 impl Merging {
-    /// The merge states of `open`'s PRs at their merge turn, as `reads.github` tells them; none without GitHub. A PR
+    /// The merge states of the open `tasks`' PRs at their merge turn, as `reads.github` tells them; none without GitHub. A PR
     /// whose turn the carry cannot tell is not at it: its task's owners tell it unread. Whose merge one is moves only
     /// its task's managers, so its files are read where `member` is one.
-    fn read<C: Carries + ?Sized>(reads: &Reads<'_>, member: &str, open: &[&Task], carry: &mut C) -> Merging {
+    fn read<C: Carries + ?Sized>(reads: &Reads<'_>, member: &str, tasks: &[Task], carry: &mut C) -> Merging {
         let mut merging = Merging::default();
         let mut at_merge = Vec::new();
-        for task in open {
+        for task in tasks.iter().filter(|task| task.open()) {
             let managed = task.managed_by(member);
             let mut turns = task.turns(carry);
-            for url in task.prs.keys().filter(|url| !task.settled.contains_key(*url)) {
+            for url in task.unsettled() {
                 let Ok(Some(turn)) = turns.turn(url) else { continue };
                 if turn.who == Who::Merge
-                    && let Ok(said) = turns.said(url, turn.sha.as_deref())
+                    && let Ok(said) = turns.said(url, turn.sha.as_deref(), tasks)
                 {
-                    at_merge.push((url.clone(), turn.sha, managed.then_some(said)));
+                    at_merge.push((url.to_owned(), turn.sha, managed.then_some(said)));
                 }
             }
         }

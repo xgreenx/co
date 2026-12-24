@@ -265,7 +265,7 @@ impl Company<'_> {
         Ok(Approved {
             by: by.into_iter().map(str::to_owned).collect(),
             missing: missing.map(|groups| own.asked_first(pr, task, groups)).transpose()?,
-            said: turns.said(&url, Some(head))?,
+            said: turns.said(&url, Some(head), &listing.tasks)?,
         })
     }
 

@@ -22,9 +22,11 @@ use clap::{Args, CommandFactory};
 use co_core::company::{LAUNCHD_PREFIX, Settings, SettingsError};
 use co_core::daemon::{Route, Socket, StoreId, StoreKind, ask};
 use co_core::{Command, CommandRunner, Done, Env, Refusal, Replace, RunError, System};
-use co_github::GitHub;
+use co_github::github::checkout::ORIGIN_MAIN;
+use co_github::{Ancestry, GitHub, Holds};
 use co_messages::queue::QueueCheck;
 use co_store::store::Store;
+use co_sys::{Bytes, FreeSpace as _};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
@@ -46,8 +48,8 @@ const SETTINGS: &str = "build/company.toml";
 const LOCK: &str = ".co-update.lock";
 /// The file of `bin` that names the settings the jobs were last restarted for.
 const SETTLED: &str = ".co-settings";
-/// 40 GiB, as `df -g` counts it: under it the current binary keeps serving.
-const MIN_FREE: u64 = 40 << 30;
+/// 43 GB: under it the current binary keeps serving.
+const MIN_FREE: u64 = 43 * Bytes::GB;
 /// How long a git read may take.
 const GIT: Duration = Duration::from_secs(30);
 /// How long the release build may take.
@@ -514,7 +516,7 @@ pub struct Update<'a> {
     pub env: &'a Env,
     /// Where it tells the managers what stopped it.
     pub tell: &'a dyn Tell,
-    /// The free space, in bytes, a build needs on the checkout's disk: 40 GiB for `co update`.
+    /// The free space, in bytes, a build needs on the checkout's disk: 43 GB for `co update`.
     pub min_free: u64,
 }
 
@@ -610,12 +612,7 @@ impl Update<'_> {
 
     /// Runs git with `args` in the main checkout.
     fn git(&self, args: &[&str]) -> Result<Done, Stop> {
-        let argv = ["git"].iter().chain(args).map(|arg| (*arg).to_owned());
-        let command = Command::new(argv, GIT)
-            .cwd(&self.checkout)
-            .env(self.env.clone().real().for_repo());
-        System::default()
-            .run(&command)
+        self.ran(args)
             .map_err(|e| Stop::new(None, Step::Other, format!("git {} does not run: {e}", args.join(" "))))
     }
 
@@ -693,10 +690,11 @@ impl Update<'_> {
             ));
         }
         // Merged: what a member committed to main here alone is no reviewed code, nor are its settings.
-        if !self
-            .git(&["merge-base", "--is-ancestor", "HEAD", "refs/remotes/origin/main"])?
-            .succeeded()
-        {
+        let held = self.holds(ORIGIN_MAIN, "HEAD").map_err(|e| {
+            let reason = format!("git cannot tell whether HEAD is in origin/main: {e}");
+            Stop::new(Some(&tree), Step::Other, reason)
+        })?;
+        if held != Holds::Yes {
             return Err(Stop::new(
                 Some(&tree),
                 Step::OffMain,
@@ -721,25 +719,23 @@ impl Update<'_> {
     /// Refused when the checkout's disk has under [`Update::min_free`] bytes free.
     fn floor(&self, tree: &Tree, err: &mut dyn Write) -> Result<(), Stop> {
         let need = self.min_free;
-        let disk = rustix::fs::statvfs(&self.checkout).map_err(|e| {
+        let free = self.checkout.free_space().map_err(|e| {
             Stop::new(
                 Some(tree),
                 Step::Other,
                 format!("the free space of {} was not read: {e}", self.checkout.display()),
             )
         })?;
-        let free = disk.f_bavail.saturating_mul(disk.f_frsize);
         if free >= need {
             return Ok(());
         }
-        let gib = |bytes: u64| bytes as f64 / f64::from(1 << 30);
-        writeln!(err, "co update: {:.1} GiB free", gib(free)).ok();
+        writeln!(err, "co update: {} free", Bytes(free)).ok();
         Err(Stop::new(
             Some(tree),
             Step::Disk,
             format!(
-                "the disk has under the {:.1} GiB a build needs; {CURRENT} still serves",
-                gib(need)
+                "the disk has under the {} a build needs; {CURRENT} still serves",
+                Bytes(need)
             ),
         ))
     }
@@ -1070,6 +1066,16 @@ impl Update<'_> {
         if let Err(e) = self.tell.tell(failed) {
             writeln!(err, "co update: the managers were not told ({e})").ok();
         }
+    }
+}
+
+impl Ancestry for Update<'_> {
+    fn ran(&self, args: &[&str]) -> Result<Done, RunError> {
+        let argv = ["git"].iter().chain(args).map(|arg| (*arg).to_owned());
+        let command = Command::new(argv, GIT)
+            .cwd(&self.checkout)
+            .env(self.env.clone().real().for_repo());
+        System::default().run(&command)
     }
 }
 

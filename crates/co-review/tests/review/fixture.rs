@@ -206,6 +206,11 @@ impl Desk {
         }
     }
 
+    /// The config the company reads.
+    pub(crate) fn config(&self) -> &Config {
+        &self.config
+    }
+
     /// A new task `title` on the company's repo, which the manager opens; its id.
     pub(crate) fn open_task(&self, title: &str) -> Outcome<String> {
         let manager = member("manager");
