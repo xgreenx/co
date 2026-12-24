@@ -153,8 +153,11 @@ impl Images<'_> {
         for line in lines.lines().filter(|line| !line.is_empty()) {
             let Inspected { id, repo_digests } = serde_json::from_str(line)?;
             let size = sizes.get(&id).copied();
+            // Docker's older store gives one image several digests.
+            let trimmer = repo_digests.iter().find(|name| *name == TRIMMER);
+            let name = trimmer.or(repo_digests.first()).unwrap_or(&id).clone();
             images.push(Image {
-                name: repo_digests.into_iter().next().unwrap_or_else(|| id.clone()),
+                name,
                 size: size.ok_or_else(|| io::Error::other(format!("Docker names no size of {id}")))?,
                 id,
             });

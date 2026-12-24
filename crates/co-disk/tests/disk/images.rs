@@ -13,6 +13,7 @@ const IMAGES: &str = r#"{"Id":"sha256:aa","RepoTags":[],"RepoDigests":["postgres
 {"Id":"sha256:cc","RepoTags":[],"RepoDigests":["postgres@sha256:cc"]}
 {"Id":"sha256:dd","RepoTags":["engine:1"],"RepoDigests":["engine@sha256:dd"]}
 {"Id":"sha256:ee","RepoTags":[]}
+{"Id":"sha256:ff","RepoTags":[],"RepoDigests":["postgres@sha256:ff","rust@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578"]}
 "#;
 
 /// Their sizes, as `docker image ls` prints them: one of two names twice.
@@ -22,6 +23,7 @@ sha256:bb 441MB
 sha256:cc 28.5kB
 sha256:dd 132MB
 sha256:ee 0B
+sha256:ff 1.15GB
 ";
 
 /// A Docker with those images, one container made from the second, and a registry that lost the third.
@@ -35,11 +37,13 @@ impl CommandRunner for Docker {
     fn run(&self, command: &Command) -> Result<Done, RunError> {
         let said = command.argv().join(" ");
         let (code, stdout) = match said.as_str() {
-            "lsof -nP -w -Fpcn" => (0, "p1\ncinit\nn/\n"),
+            "lsof -nP -w -Fpcfn" => (0, "p1\ncinit\nn/\n"),
             "docker ps --all --quiet --no-trunc" => (0, "c1\n"),
             "docker inspect --format {{.Image}} {{json .Mounts}} c1" => (0, "sha256:bb []\n"),
             "docker image ls --no-trunc --format {{.ID}} {{.Size}}" => (0, SIZES),
-            "docker image inspect --format {{json .}} sha256:aa sha256:bb sha256:cc sha256:dd sha256:ee" => (0, IMAGES),
+            "docker image inspect --format {{json .}} sha256:aa sha256:bb sha256:cc sha256:dd sha256:ee sha256:ff" => {
+                (0, IMAGES)
+            }
             "docker manifest inspect postgres@sha256:aa" => (0, "{}"),
             "docker manifest inspect postgres@sha256:cc" => (1, ""),
             said if said.starts_with("docker image rm ") => {
@@ -59,13 +63,13 @@ impl CommandRunner for Docker {
     }
 }
 
-/// Breaks: count the download for the size; remove one that a container was made from, one the settings do not name, or one no registry confirms; or let
-/// Docker remove its parents too.
+/// Breaks: count the download for the size; go by an image's first name alone; remove one that a container was made from,
+/// one the settings do not name, or one no registry confirms; or let Docker remove its parents too.
 #[test]
 fn an_image_goes_only_where_its_registry_holds_it_and_no_container_was_made_from_it() {
     let mut home = Home::new();
     home.rules.clones.clear();
-    home.rules.images = vec!["postgres".to_owned()];
+    home.rules.images = vec!["postgres".to_owned(), "rust".to_owned()];
     let docker = Docker::default();
     let disk = Disk {
         rules: &home.rules,
@@ -95,6 +99,10 @@ fn an_image_goes_only_where_its_registry_holds_it_and_no_container_was_made_from
         [
             ("engine@sha256:dd", "the settings do not name it"),
             ("postgres@sha256:bb", "a container was made from it"),
+            (
+                "rust@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578",
+                "Docker's space is given back with it"
+            ),
             ("sha256:ee", "the settings do not name it"),
         ]
     );
