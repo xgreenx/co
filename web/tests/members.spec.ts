@@ -176,14 +176,15 @@ test('a planet hides who is behind it, not who is before or beside it', () => {
   expect(hidden).toEqual([true, false, false])
 })
 
-// Breaks: leave those at rest out of what `trails` gets; draw them from where they are now; leave out `gap`.
+// Breaks: leave those at rest out of what `trails` gets; draw them from where they are now; leave out `gap`; wait for the
+// next step to lay the first place after a rest.
 test('a trail fades where it was laid once its member rests, and the way at rest is never drawn', () => {
   const lines = trails()
   const { geometry } = lines.object
   let second = 0
   /** Flies on for some seconds, a unit in each, and answers each piece of the ribbon that has light: from where to where. */
   const seen = (seconds: number, rests: boolean) => {
-    for (let i = 0; i < seconds * 10; i++) {
+    for (let i = 0; i < Math.round(seconds * 10); i++) {
       second += 0.1
       const flier = { name: 'Ada', role: null, at: { x: second, y: 0, z: 0 }, to: { x: 1, y: 0, z: 0 }, place: null, close: 0, held: 0, state: 'work' as const }
       lines.frame([{ ...flier, colour: '#ffffff', rests }], () => undefined, new PerspectiveCamera(), 900, second)
@@ -193,7 +194,7 @@ test('a trail fades where it was laid once its member rests, and the way at rest
     return drawn.flatMap((k) => (left.getX(k) + left.getX(k + 2) > 0 ? [[position.getX(k), position.getX(k + 2)]] : []))
   }
   expect(Math.max(...seen(5, false).flat())).toBeCloseTo(5, 3)
-  const rested = seen(3, true)
+  const rested = seen(3.1, true)
   expect(rested.length).toBeGreaterThan(20)
   expect(Math.max(...rested.flat())).toBeLessThanOrEqual(5.001)
   // From the first picture on, half a step before the next place is due.
@@ -201,6 +202,6 @@ test('a trail fades where it was laid once its member rests, and the way at rest
   expect(longest(seen(0.1, false))).toBeLessThan(0.5)
   const again = seen(0.9, false)
   expect(longest(again)).toBeLessThan(0.5)
-  expect(Math.max(...again.flat())).toBeCloseTo(9, 3)
+  expect(Math.max(...again.flat())).toBeCloseTo(9.1, 3)
   expect(seen(LASTS + 1, true)).toEqual([])
 })
