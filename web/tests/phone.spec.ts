@@ -112,7 +112,7 @@ test('over a list on a phone the number of what waits stands in the head, and op
 // Break: leave out the room that the head takes from what is scrolled to.
 test('an item that is opened by its link stands below the head on a phone', async ({ company, page }) => {
   await page.setViewportSize(TYPING)
-  await company.open('/#waits/5')
+  await company.open('/#waits/3')
   const item = page.locator('#waits details[open]')
   await expect(item).toBeVisible()
   await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(0)
