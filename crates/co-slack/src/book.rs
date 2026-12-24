@@ -137,6 +137,7 @@ impl Book {
             },
             thread: heard.thread(),
             words: heard.words.clone(),
+            files: heard.files,
         };
         self.write(ChatRecord::new(at, message, step))?;
         Ok(Noted { fresh: true })

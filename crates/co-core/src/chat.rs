@@ -1,7 +1,6 @@
 //! What comes to the company from a chat with people outside its tool.
 
 use std::fmt;
-
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
@@ -64,6 +63,8 @@ pub enum ChatStep {
         thread: ChatMessage,
         /// What it says to the company.
         words: String,
+        /// Whether a picture or a file came with it, which nobody reads.
+        files: bool,
     },
     /// Its words go to the team as a task; whether they arrived is not known yet.
     Handed,

@@ -10,7 +10,7 @@ const TAKEN: &str = concat!(
     r#"{"v":1,"at":"2026-05-04T08:15:00+00:00","#,
     r#""message":{"chat":"slack","conversation":"T0EXAMPLE/C0SHOP","time":"1760000000.000100"},"#,
     r#""step":{"taken":{"from":{"chat":"slack","person":"T0EXAMPLE/U0ADA"},"#,
-    r#""thread":{"chat":"slack","conversation":"T0EXAMPLE/C0SHOP","time":"1759999999.000200"},"words":"Why?"}}}"#,
+    r#""thread":{"chat":"slack","conversation":"T0EXAMPLE/C0SHOP","time":"1759999999.000200"},"words":"Why?","files":false}}}"#,
 );
 
 fn message(time: &str) -> ChatMessage {
@@ -27,6 +27,7 @@ fn a_stored_record_reads_and_writes_the_same() {
         from: ChatPerson::Slack { person },
         thread: message("1759999999.000200"),
         words: "Why?".to_owned(),
+        files: false,
     };
     let at = "2026-05-04T08:15:00+00:00".parse().expect("a moment");
     let record = ChatRecord::new(at, message("1760000000.000100"), step);
