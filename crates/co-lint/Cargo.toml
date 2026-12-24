@@ -1,0 +1,26 @@
+[package]
+name = "co-lint"
+description = "Finds places in a repository's Rust source where a type would keep a caller from a mistake, from the source alone."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.co]
+layer = 0
+
+[lib]
+test = false
+
+[dependencies]
+# proc-macro2: the line of what `syn` read.
+proc-macro2.workspace = true
+syn.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

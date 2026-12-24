@@ -25,6 +25,7 @@ mod knowledge;
 mod layers;
 mod ledger;
 mod lines;
+mod lint;
 mod listening;
 mod misread;
 mod msg;

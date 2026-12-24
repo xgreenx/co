@@ -24,6 +24,7 @@ pub mod cmd {
     pub mod knowledge;
     pub mod ledger;
     pub mod limits;
+    pub mod lint;
     pub mod listening;
     pub mod memory;
     pub mod msg;
@@ -69,10 +70,10 @@ use cmd::msg::Desk;
 use cmd::{
     agent::AgentArgs, awaited::WaitCommand, company::CompanyArgs, daemon::DaemonArgs, disk::DiskArgs,
     docker::DockerArgs, hook::HookArgs, knowledge::KnowledgeArgs, ledger::LedgerArgs, limits::LimitsArgs,
-    memory::MemoryArgs, msg::MsgArgs, page::PageArgs, prs::PrsArgs, question::AnswerArgs, question::AskArgs,
-    roles::RolesArgs, run::RunCommand, self_merge::SelfMergeCommand, settings::SettingsArgs, shims::ShimsArgs,
-    slack::SlackCommand, staff::StaffArgs, task::TaskArgs, timeout::TimeoutArgs, update::CommandsArgs,
-    update::UpdateArgs, usage::UsageArgs, watch::WatchArgs, word::WordCommand,
+    lint::LintArgs, memory::MemoryArgs, msg::MsgArgs, page::PageArgs, prs::PrsArgs, question::AnswerArgs,
+    question::AskArgs, roles::RolesArgs, run::RunCommand, self_merge::SelfMergeCommand, settings::SettingsArgs,
+    shims::ShimsArgs, slack::SlackCommand, staff::StaffArgs, task::TaskArgs, timeout::TimeoutArgs,
+    update::CommandsArgs, update::UpdateArgs, usage::UsageArgs, watch::WatchArgs, word::WordCommand,
 };
 use co_core::company::{Settings, SettingsError};
 use co_core::daemon::{self, Daemon, NoSocket, Socket, StoreId, StoreKind};
@@ -718,6 +719,10 @@ impl Cli {
     /// Runs the command: the exit code it ended with ([`NO`] where the answer is no), or 1 with `co: <why>` on
     /// standard error when co refused it.
     pub fn run(self) -> ExitCode {
+        // What it reads is no company's, so it runs where no settings are.
+        if let Area::Lint(args) = &self.command {
+            return Cli::ended(args.tell(&mut io::stdout()));
+        }
         if let Err(e) = Settings::check() {
             let said = match (e, &self.command) {
                 (SettingsError::Missing(file), Area::Update(_)) => {
@@ -738,14 +743,16 @@ impl Cli {
             company: Company::new(&env, Build::compiled(), SystemClock),
             out: &mut out,
         };
-        match ctx.run(self.command) {
-            Ok(code) => code,
-            Err(refusal) => {
-                // Standard error may be closed; the exit code still says co refused.
-                writeln!(io::stderr(), "co: {refusal}").ok();
-                ExitCode::FAILURE
-            }
-        }
+        Cli::ended(ctx.run(self.command))
+    }
+
+    /// The exit code of a command that ended with `done`; a refusal goes to standard error.
+    fn ended(done: Result<ExitCode, Refusal>) -> ExitCode {
+        done.unwrap_or_else(|refusal| {
+            // Standard error may be closed; the exit code still says co refused.
+            writeln!(io::stderr(), "co: {refusal}").ok();
+            ExitCode::FAILURE
+        })
     }
 }
 
@@ -827,6 +834,9 @@ pub enum Area {
     /// What could go from this machine's disk because it can be built or fetched again: old build folders and caches.
     /// It deletes nothing.
     Disk(DiskArgs),
+    /// Places in a repository's Rust source where a type would keep a caller from a mistake, one line each. It builds
+    /// nothing and stops nothing.
+    Lint(LintArgs),
     /// The virtual machine Docker runs in: whether it is on, and who holds it until when. It runs only while held.
     Docker(DockerArgs),
     /// The machine's one queue of builds and tests.
@@ -869,6 +879,7 @@ impl Command for Area {
             Area::Prs(args) => args.queue(),
             Area::SelfMerge(args) => args.queue(),
             Area::Disk(args) => args.queue(),
+            Area::Lint(args) => args.queue(),
             Area::Docker(args) => args.queue(),
             Area::Run(args) => args.queue(),
             Area::Agent(args) => args.queue(),
@@ -911,6 +922,7 @@ impl Command for Area {
             Area::Prs(args) => checked.hand(ctx, args),
             Area::SelfMerge(args) => checked.hand(ctx, args),
             Area::Disk(args) => checked.hand(ctx, args),
+            Area::Lint(args) => checked.hand(ctx, args),
             Area::Docker(args) => checked.hand(ctx, args),
             Area::Run(args) => checked.hand(ctx, args),
             Area::Agent(args) => checked.hand(ctx, args),

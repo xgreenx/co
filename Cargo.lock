@@ -445,6 +445,7 @@ dependencies = [
  "co-fixtures",
  "co-github",
  "co-ledger",
+ "co-lint",
  "co-memory",
  "co-messages",
  "co-page",
@@ -610,6 +611,16 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "co-lint"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "syn 3.0.10",
+ "tempfile",
  "tracing",
 ]
 

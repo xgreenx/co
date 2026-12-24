@@ -165,6 +165,18 @@ fn a_program_without_settings_says_what_is_missing_and_what_comes_next() -> Outc
     Ok(())
 }
 
+/// Break: refuse `co lint` like any other command.
+#[test]
+fn a_program_without_settings_reads_rust_source() -> Outcome {
+    let installed = Installed::named("co")?;
+    let ran = Command::new(installed.program()?)
+        .arg("lint")
+        .arg(installed.0.path())
+        .output()?;
+    assert!(ran.status.success() && ran.stdout.is_empty(), "{ran:?}");
+    Ok(())
+}
+
 /// `co update` writes the settings its own program lacks, as origin's main holds them, and starts again with them: here
 /// it then stops, as the checkout is off main. Break: refuse the update like any other command.
 #[test]
