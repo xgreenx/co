@@ -19,9 +19,9 @@ use co_messages::msg::press::routes::{Became, FromBrowser, Presses};
 use co_messages::word::Worded;
 use jiff::Timestamp;
 
-use crate::door::Desk;
 use crate::press::{HEAD, PR, Page, hold, lifted, merge, runs};
 use crate::press_routes::Disk;
+use crate::signed_in::Desk;
 use crate::word_mail::Post;
 
 /// A pull request no button is about.
@@ -276,10 +276,10 @@ fn an_event_has_its_own_buttons_read_once_a_gap() {
 #[test]
 fn a_refused_press_has_its_button_read_again_soon() {
     let list = List::open();
-    let desk = Desk::new();
-    let (_, pass, _) = desk.inside("Safari");
+    let desk = Desk::with_two().0;
+    let pass = desk.inside("Safari").press;
     let presses = Presses {
-        door: desk.door.clone(),
+        door: Some(desk.page.clone()),
         pressing: list.page.pressing.clone(),
         buttons: list.buttons.clone(),
         words: Post::new().mail,

@@ -7,8 +7,8 @@ use co_core::{Clock as _, Line, Refusal, SignIn};
 use co_messages::answer::{Asking, Identify};
 use co_messages::door::{
     BringRoute, Brings, BroughtBy, Company, DoorNews, EnrollRoute, EntryCode, Errand, Holds, Joined, Joins, JoinsRoute,
-    Knock, Made, Pass, Passkeys, ProveRoute, ProvenWith, Proves, SignInDesk, SignIns, SignOut, SignOutRoute,
-    SignedInRoute, SignsOut, StartRoute, Stood, TakeNewRoute,
+    Knock, Look, LookRoute, Made, Pass, Passkeys, ProveRoute, ProvenWith, Proves, SignInDesk, SignIns, SignOut,
+    SignOutRoute, SignedInRoute, SignsOut, StartRoute, Stood, TakeNewRoute,
 };
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::room::Room;
@@ -68,7 +68,7 @@ impl Desk {
         let page = SignIns::open(folder.path().join(SignIns::FILE), asks, passkeys, company);
         let identify: Arc<dyn Identify> = Arc::new(ByPid);
         Desk {
-            handlers: SignInDesk::of(page, providers, news).handlers(&identify),
+            handlers: SignInDesk::of(Arc::new(page), providers, news).handlers(&identify),
             office,
             clock,
             room,
@@ -165,7 +165,13 @@ fn the_owner_joins_two_proofs_signs_in_with_them_and_the_managers_hear_of_both()
     };
     let start = desk.asks::<StartRoute>(2, &Errand::SignIn).expect("a start");
     let stood = desk.proves(holds, ProvenWith::Passkey(Phone::new().signs(&start.challenge)));
-    assert!(matches!(stood, Stood::In { .. }), "{stood:?}");
+    let Stood::In { passes, .. } = stood else {
+        panic!("two kinds are enough: {stood:?}");
+    };
+    for (pass, name) in [(passes.look, Some(label("Safari, iPhone"))), (passes.press, None)] {
+        let look = Look { pass, uses: true };
+        assert_eq!(desk.asks::<LookRoute>(2, &look).expect("an answer"), name);
+    }
 
     let told = desk.told();
     let browser = "a browser that says it is Safari, iPhone at 100.64.0.7";
