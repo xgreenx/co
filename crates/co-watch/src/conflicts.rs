@@ -19,6 +19,7 @@ use co_github::{Act, GitHub, GitHubError, Head, Landed, Merging, Mirror, Mirrors
 use co_messages::members::{KeptStaff, Staff as _};
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::{Mending, Room};
+use co_store::called::called;
 use co_store::index::Index;
 use co_store::raised::TaskQuestions;
 use jiff::{SignedDuration, Timestamp};
@@ -244,7 +245,8 @@ impl fmt::Display for Told<'_> {
             write!(
                 f,
                 "\nItem {n} of {OWNER}'s list merges one head alone. Once the approvals stand at your new one, ask the \
-                 manager to put it there anew."
+                 {} to put it there anew.",
+                called(MANAGER)
             )?;
         }
         Ok(())

@@ -7,6 +7,7 @@ use std::iter;
 use co_core::company::{OWNER, OWNER_WORD};
 use co_core::{At, MANAGER, PullRequestRef, Refusal, WATCHER};
 use co_github::{Act, Before, Seen};
+use co_store::called::called;
 use co_store::roster::Directory;
 use jiff::civil::Date;
 use thiserror::Error;
@@ -219,7 +220,10 @@ impl Answer<SelfMergeSwitchRoute> for Sending {
         let directory = &reach.directory;
         let member = asking.member.as_str();
         if switch == SelfMergeSwitch::On && !directory.is_manager(member) {
-            return Err(Refusal::new("a manager alone lets merge lines merge by themselves"));
+            return Err(Refusal::new(format!(
+                "a {} alone lets merge lines merge by themselves",
+                called(MANAGER)
+            )));
         }
         let by = Switch {
             by: member.to_owned(),
@@ -279,7 +283,7 @@ impl Mailroom {
         let left = self.left_to_managers(None)?;
         let who = match by == OWNER_WORD {
             true => OWNER.to_string(),
-            false => staff.label(by).to_owned(),
+            false => called(staff.label(by)).to_string(),
         };
         let text = format!("{who} turned merging by itself off.\n{left}");
         let notice = WatcherNotice::to_managers(staff, text, at, Wake::Now).ok()?;

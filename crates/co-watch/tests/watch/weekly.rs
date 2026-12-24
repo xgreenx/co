@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use co_core::Build;
 use co_messages::members::KeptStaff;
+use co_store::called::called;
 use co_watch::duty::{Duty, Passed};
 use co_watch::weekly::{WeeklyError, WeeklyRuns};
 
@@ -42,7 +43,9 @@ impl Desk {
             .map(|sent| {
                 assert!(sent.notice, "a run's notice asks no answer");
                 let covers = sent.text.strip_prefix("Weekly run due: cover ").expect("a run");
-                let covers = covers.strip_suffix(" UTC; report to the manager.").expect("a run");
+                let covers = covers
+                    .strip_suffix(&format!(" UTC; report to the {}.", called("manager")))
+                    .expect("a run");
                 (sent.to.join(" "), covers.to_owned())
             })
             .collect()

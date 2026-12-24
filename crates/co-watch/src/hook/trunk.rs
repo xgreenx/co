@@ -11,10 +11,11 @@ use crate::hook::notices::{Linked, Present, Untold};
 use crate::hook::reach::Reach;
 use crate::listed::Listed;
 use crate::runwatch::{Failure, JobLog};
-use co_core::{MainRow, PullRequestRef, Repo, Sha, StaffLimits};
+use co_core::{MANAGER, MainRow, PullRequestRef, Repo, Sha, StaffLimits, TEAM_LEAD};
 use co_github::{Conclusion, Ended, Gate, GitHub, GitHubError, JobAttempt, Landed, WorkflowRun};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
+use co_store::called::called;
 use co_store::roster::Directory;
 use jiff::{SignedDuration, Timestamp};
 use lru::LruCache;
@@ -380,13 +381,13 @@ impl<G: GitHub> Trunk<G> {
                     .map(|manager| Hearers {
                         author: manager.clone(),
                         lead: manager,
-                        name: "The manager".to_owned(),
+                        name: format!("The {}", called(MANAGER)),
                     })
                     .collect();
             };
             let directory = Directory::of(index.tasks(), roster);
             vec![Hearers {
-                name: directory.label(&author.to).to_owned(),
+                name: called(directory.label(&author.to)).to_string(),
                 author: author.to,
                 lead: lead.to,
             }]
@@ -445,7 +446,7 @@ impl Red<'_> {
         if !flaky.shown.is_empty() {
             told += &format!(" Likely flaky, for {branch} passed between: {flaky}.");
         }
-        told + " Repair it, or tell your team lead whose it is."
+        told + &format!(" Repair it, or tell your {:#} whose it is.", called(TEAM_LEAD))
     }
 }
 

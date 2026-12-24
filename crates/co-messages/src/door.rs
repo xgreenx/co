@@ -6,8 +6,9 @@ use std::net::IpAddr;
 use std::path::PathBuf;
 
 use co_core::daemon::Route;
-use co_core::{At, Refusal, Way};
+use co_core::{At, MANAGER, Refusal, Way};
 use co_session::prompt::Prompted;
+use co_store::called::called;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -137,7 +138,7 @@ impl Route for LookRoute {
 #[derive(Debug, Error)]
 pub enum DoorError {
     /// The caller is no manager.
-    #[error("the door of the owner's page is a manager's")]
+    #[error("the door of the owner's page is a {}'s", called(MANAGER))]
     NotManager,
     /// No browser shows that code now.
     #[error("no browser waits with the code {0}: a code lasts ten minutes and lets in one browser")]

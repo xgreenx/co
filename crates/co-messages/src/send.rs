@@ -9,6 +9,7 @@ use co_core::{
     REVIEWER, Refusal, RunRef, Sha, StaffLimits, WordId, Work,
 };
 use co_github::Seen;
+use co_store::called::called;
 
 use crate::answer::{Answer, Asking};
 use crate::envelope::{Kind, MergeAsk, Outgoing, Recipient, SendRoute, SentTo};
@@ -138,9 +139,10 @@ impl Sending {
             return Err(Refusal::new("a merge line is an ask: send it without --notice."));
         }
         if ask.address == OWNER_WORD && resolves.is_none() {
-            return Err(Refusal::new(
-                "the owner reads only an answer to his word: name that message with --re, or ask the manager.",
-            ));
+            return Err(Refusal::new(format!(
+                "the owner reads only an answer to his word: name that message with --re, or ask the {}.",
+                called(MANAGER)
+            )));
         }
         let at: At = self.clock.now().into();
         let reach = self.staff.reach()?;
@@ -381,7 +383,8 @@ impl Reach {
             if able.is_empty() {
                 let kept: Vec<String> = passed_over.iter().map(PassedOver::to_string).collect();
                 return Err(Refusal::new(format!(
-                    "no standing {address} takes this: {}; send it to a member by name.",
+                    "no standing {} takes this: {}; send it to a member by name.",
+                    called(address),
                     kept.join("; ")
                 )));
             }

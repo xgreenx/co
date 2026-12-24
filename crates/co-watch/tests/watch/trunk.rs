@@ -7,6 +7,7 @@ use co_fixtures::github::FakeGitHub;
 use co_fixtures::tasks::{REPO, TaskFolder, session};
 use co_github::{Conclusion, JobAttempt, Landed, RunStatus, WorkflowRun};
 use co_messages::messages::record::Wake;
+use co_store::called::called;
 use jiff::SignedDuration;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -244,10 +245,11 @@ fn a_red_main_is_told_once_to_who_broke_it_and_the_lead_and_so_is_its_repair() {
 
     let red = format!(
         "`ci` is red on main of {REPO}, {}: co-web::web every_file_is_served. {} brought it. Also merged since the last \
-         pass: {}. Repair it, or tell your team lead whose it is.",
+         pass: {}. Repair it, or tell your {:#} whose it is.",
         link(9),
         pr(9),
-        pr(8)
+        pr(8),
+        called("team-lead")
     );
     assert_eq!(daemon.next_to(2), told(&["developer", "team-lead"], &red, Wake::Now));
 
@@ -349,10 +351,11 @@ fn a_red_run_with_a_flaky_test_asks_its_author_for_the_other_alone() {
     let branch = Branch::of(&runs, REPAIR);
     let red = format!(
         "`ci` is red on main of {REPO}, {}: co-web::web second. {} brought it. Likely flaky, for main passed between: \
-         co-web::web flaky (red in {} too). Repair it, or tell your team lead whose it is.",
+         co-web::web flaky (red in {} too). Repair it, or tell your {:#} whose it is.",
         link(9),
         pr(9),
-        link(6)
+        link(6),
+        called("team-lead")
     );
     assert_eq!(
         branch.daemon().next_to(2),

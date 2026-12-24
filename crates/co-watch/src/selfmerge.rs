@@ -14,6 +14,7 @@ use co_messages::messages::record::{MergeLine, Wake};
 use co_messages::messages::self_merges::StartedMerge;
 use co_messages::msg::self_merge::{Complete, MergeEnd, NotStarted, Standing};
 use co_messages::send::Sending;
+use co_store::called::called;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
@@ -31,8 +32,6 @@ const RETRY: SignedDuration = SignedDuration::from_mins(5);
 const TRIES: u32 = 3;
 /// How long after a read a line is read again whose change no event tells.
 const AGAIN: SignedDuration = SignedDuration::from_mins(10);
-/// What is told of a line in a repository that merges none by itself: it rang nobody.
-const BY_HAND: &str = "its repository is not in `[gate.merge.self]` (a manager merges it)";
 /// What is told of a head whose checks run for longer than [`WHOLE`].
 const UNENDED: &str = "its checks have not ended for 6 hours (its author looks why)";
 
@@ -222,7 +221,11 @@ impl<G, J, A> SelfMerging<G, J, A> {
         let why = match looked {
             Ok(Standing::ByHand) => {
                 read.events = false;
-                vec![BY_HAND.to_owned()]
+                // Told, since the line itself rang nobody.
+                vec![format!(
+                    "its repository is not in `[gate.merge.self]` (a {} merges it)",
+                    called(MANAGER)
+                )]
             }
             Ok(Standing::Waits | Standing::Merges(_)) => Vec::new(),
             Ok(Standing::Runs) => {

@@ -6,8 +6,9 @@ use std::str::FromStr;
 
 use co_core::daemon::Route;
 use co_core::details::{Choice, Draft, Hold, Say};
-use co_core::{At, DecisionId, MemberName, QuestionId, TaskId};
+use co_core::{At, DecisionId, MemberName, QuestionId, REVIEWER, TaskId};
 use co_ledger::decisions::{RowName, RowNameError};
+use co_store::called::{called, names};
 use co_store::raised::TaskQuestions;
 use serde::{Deserialize, Serialize};
 
@@ -78,7 +79,10 @@ impl Whom {
 
 /// A text that names nobody to give an answer to.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("{0:?} names nobody: a member such as `ada`, `role:reviewer`, or `row:Menu` for who owns that row")]
+#[error(
+    "{0:?} names nobody: a member such as `ada`, `role:{reviewer}`, or `row:Menu` for who owns that row",
+    reviewer = called(REVIEWER)
+)]
 pub struct WhomError(String);
 
 impl FromStr for Whom {
@@ -87,7 +91,10 @@ impl FromStr for Whom {
     fn from_str(text: &str) -> Result<Whom, WhomError> {
         let refused = || WhomError(text.to_owned());
         match text.split_once(':') {
-            Some(("role", role)) if !role.is_empty() => Ok(Whom::Role(role.to_owned())),
+            Some(("role", role)) if !role.is_empty() => {
+                let key = names().ok().and_then(|names| names.key(role));
+                Ok(Whom::Role(key.unwrap_or(role).to_owned()))
+            }
             Some(("row", row)) => row.parse().map(Whom::Row).map_err(|_| refused()),
             Some(_) => Err(refused()),
             None => text.parse().map(Whom::Member).map_err(|_| refused()),
@@ -100,7 +107,7 @@ impl fmt::Display for Whom {
         match self {
             Whom::Member(name) => name.fmt(f),
             Whom::Row(row) => write!(f, "row:{row}"),
-            Whom::Role(role) => write!(f, "role:{role}"),
+            Whom::Role(role) => write!(f, "role:{}", called(role)),
         }
     }
 }
@@ -282,7 +289,8 @@ impl fmt::Display for Waiting {
             ),
             false => write!(
                 f,
-                "question: {id} of {about}, yours, with the {to} since {since}: {what}"
+                "question: {id} of {about}, yours, with the {} since {since}: {what}",
+                called(to)
             ),
         }
     }

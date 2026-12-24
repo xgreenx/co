@@ -11,6 +11,7 @@ mod knowledge;
 mod personality;
 mod pinned;
 mod release;
+mod renamed;
 mod staffed;
 mod superior;
 mod work;

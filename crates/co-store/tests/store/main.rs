@@ -14,6 +14,7 @@ mod owners;
 mod plan;
 mod query;
 mod queue;
+mod renamed;
 mod roster;
 mod snapshot;
 mod tasks;

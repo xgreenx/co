@@ -18,6 +18,7 @@ use co_messages::messages::room::Room;
 use co_messages::msg::self_merge::{Complete, Standing};
 use co_messages::msg::wait::{Heard, Hearing};
 use co_messages::send::{Secrets, Sending, Settlements};
+use co_store::called::called;
 use co_watch::duty::{Duty as _, Tell};
 use co_watch::event::GitHubEvent;
 use co_watch::hook::Kind;
@@ -778,7 +779,10 @@ fn a_line_is_judged_again_when_something_moved() {
 fn a_line_whose_repository_merges_none_by_itself_is_told_once() {
     let mut desk = Desk::open();
     desk.says(URL, Ok(Standing::ByHand));
-    let why = "its repository is not in `[gate.merge.self]` (a manager merges it)";
+    let why = format!(
+        "its repository is not in `[gate.merge.self]` (a {} merges it)",
+        called("manager")
+    );
     assert_eq!(desk.passes(0), [format!("- {URL} at {HEAD}: {why}")]);
     assert_eq!(desk.passes(360), Vec::<String>::new());
     assert_eq!((desk.judged(), desk.started()), (2, vec![]));

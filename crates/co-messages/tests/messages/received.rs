@@ -7,7 +7,9 @@ use co_fixtures::logs::Warnings;
 use co_fixtures::member_name;
 use co_messages::envelope::{Envelope, Kind, Message, MessageId, Received, Sender};
 use co_messages::messages::record::{MeetingId, Sent};
-use co_messages::msg::shown::{Footer, Shown};
+use co_messages::msg::shown::{Footer, Header, Shown};
+use co_messages::question::Whom;
+use co_store::called::called;
 
 #[test]
 fn a_received_message_carries_its_meeting_and_its_recipients_names() {
@@ -193,4 +195,43 @@ fn a_recipient_by_no_session_is_told_once_for_each_message() {
         line.contains(id) && line.contains(&format!("member=\"{member}\""))
     };
     assert!(told.iter().zip(&expected).all(named), "{said}");
+}
+
+/// The member that opened a task has its role's key for a name. Breaks: print the sender's name or the address as it is
+/// logged; or keep a role as the company's word.
+#[test]
+fn a_header_and_a_question_name_a_role_as_the_company_does() {
+    let lead = called("team-lead").to_string();
+    let received = Received {
+        at: "2026-12-17T16:00:00+00:00".parse().unwrap_or_else(|e| panic!("{e}")),
+        message: Message {
+            envelope: Envelope {
+                id: id("M-0001"),
+                sender: Sender::Member("local_lead".parse().unwrap_or_else(|e| panic!("{e}"))),
+                name: member_name("manager"),
+                to: Vec::new(),
+                address: "team-lead".into(),
+                kind: Kind::Ask,
+                no_deadline: false,
+                re: None,
+                answer: false,
+                meeting: None,
+            },
+            text: "main".into(),
+        },
+        labels: Vec::new(),
+        moved_from: None,
+    };
+    let header = Header(&received).to_string();
+    assert_eq!(
+        header,
+        format!(
+            "M-0001 from {} to {lead} at 2026-12-17T16:00:00+00:00",
+            called("manager")
+        )
+    );
+
+    let whom = Whom::Role("team-lead".to_owned());
+    assert_eq!(whom.to_string(), format!("role:{lead}"));
+    assert_eq!(whom.to_string().parse(), Ok(whom));
 }

@@ -13,6 +13,7 @@ use std::os::unix::fs::PermissionsExt;
 use co_core::Sha;
 use co_fixtures::github::Repo;
 use co_roles::roles::{Committed, EXPORT, KEEP, PROMPTS, PersonalityError, Pins, Roles, TaskPin};
+use co_store::called::called;
 use co_store::task::Task;
 use regex::Regex;
 
@@ -104,7 +105,8 @@ fn hook_tells_the_session_and_removes_a_stale_export_when_the_pin_cannot_be_fetc
     company.set_pin(&"d".repeat(40))?;
     let out = company.hook();
     let stale = Regex::new(&format!(
-        r"^co roles check: {EXPORT}/d{{40}}/ is not at its pin and was removed: .*Stop and tell the manager\.\n$"
+        r"^co roles check: {EXPORT}/d{{40}}/ is not at its pin and was removed: .*Stop and tell the {}\.\n$",
+        called("manager")
     ))?;
     assert!(stale.is_match(&out), "{out}");
     assert_eq!(company.exports()?, Vec::<String>::new());
@@ -301,7 +303,10 @@ fn a_symlinked_export_folder_is_refused_and_its_target_untouched() -> Outcome {
     fs::write(victim.join("precious.txt"), "keep me\n")?;
     company.root.join(EXPORT).link_to(&victim)?;
     let out = company.hook();
-    let refused = Regex::new(r"^co roles hook: .*is a symlink or a file.*Stop and tell the manager\.\n$")?;
+    let refused = Regex::new(&format!(
+        r"^co roles hook: .*is a symlink or a file.*Stop and tell the {}\.\n$",
+        called("manager")
+    ))?;
     assert!(refused.is_match(&out), "{out}");
     assert_eq!(victim.names()?, ["precious.txt", "work"]);
     Ok(())
