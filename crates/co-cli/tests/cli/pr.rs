@@ -520,6 +520,7 @@ fn line(id: &str, url: &str, sha: &str, joint: bool) -> MergeLine {
         tested_on: None,
         joint,
         unnamed: None,
+        by_itself: None,
     }
 }
 

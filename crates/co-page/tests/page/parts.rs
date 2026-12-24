@@ -35,6 +35,11 @@ fn held(task: &str, rows: &[&str]) -> Reach {
 
 impl Page {
     fn decide(&self, said: &str, settles: &str, reach: Reach) {
+        self.record(None, said, settles, Some(reach));
+    }
+
+    /// A decision recorded in `task`, whose reach nobody has said where `reach` is none.
+    fn record(&self, task: Option<&str>, said: &str, settles: &str, reach: Option<Reach>) {
         let folder = self.home.path().join("tasks").join(LOG.folder);
         fs::create_dir_all(&folder).expect("a folder");
         let log = folder.join(CURRENT);
@@ -43,10 +48,10 @@ impl Page {
             said: said.parse().expect("a day"),
             words: "Yes.".into(),
             settles: settles.into(),
-            task: None,
+            task: task.map(Into::into),
             source: "chat:1".parse().expect("a source"),
             supersedes: None,
-            reach: Some(reach),
+            reach,
             word: None,
         };
         let approvals = Config::load(&Build::compiled()).expect("the settings").approvals;
@@ -200,6 +205,30 @@ fn a_task_lists_the_decisions_that_hold_for_it() {
     assert_eq!(other.decisions, []);
 }
 
+/// What was decided in a task stands in it also where it holds for more, or where nobody has said for whom. Break: list
+/// those alone that hold for the task and nothing else.
+#[test]
+fn a_task_lists_what_was_decided_in_it() {
+    let page = Page::open();
+    let company = || Reach::of(Level::Company, Ends::Replaced).expect("a reach");
+    page.record(Some("T-0001"), "2026-12-17", "Everybody writes tests.", Some(company()));
+    page.record(Some("T-0001"), "2026-12-16", "The sign is blue.", None);
+    page.decide("2026-12-18", "Prices are round.", company());
+    page.record(
+        Some("T-0001"),
+        "2026-12-15",
+        "The cart is red.",
+        Some(held("T-0001", &[])),
+    );
+
+    let task = page.first();
+
+    assert_eq!(
+        texts(task.decisions.iter().map(|decision| &decision.text)),
+        ["Everybody writes tests.", "The sign is blue.", "The cart is red."]
+    );
+}
+
 /// The event that ends a decision is one of its texts. Break: leave it out of what is judged.
 #[test]
 fn a_decision_that_ends_with_a_listed_thing_is_missing() {
@@ -241,6 +270,20 @@ fn a_task_whose_plan_cannot_be_read_comes_without_rows() {
         (texts([&task.goal]), task.filled, unread),
         (vec!["Sell cards."], None, 1)
     );
+}
+
+/// The projects say which repositories a decision's texts may name: without them each task lacks its decisions. Break:
+/// refuse the answer.
+#[test]
+fn tasks_come_without_decisions_when_the_projects_cannot_be_read() {
+    let page = Page::open();
+    page.decide("2026-12-17", "The cart is red.", held("T-0001", &[]));
+    fs::remove_file(page.home.path().join("build").join("projects.toml")).expect("the projects");
+
+    let Standing { tasks, unread } = page.whole();
+
+    assert_eq!((tasks.len(), unread), (1, 1));
+    assert_eq!(tasks[0].decisions, []);
 }
 
 /// The same for the decisions: each task then lacks them. Break: count none of them.

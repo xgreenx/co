@@ -109,6 +109,7 @@ fn a_merge_line_stands_until_its_merge_and_takes_no_mark() {
             tested_on: "2".repeat(40),
             joint: false,
             unnamed: None,
+            by_itself: None,
         }),
     };
     let line = Desk::ask::<SendRoute, _>(desk.sending.clone(), LEAD, &line)

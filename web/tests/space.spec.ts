@@ -392,20 +392,26 @@ test('a member flies to the task whose row it takes', async ({ company, page }) 
 })
 
 test('the members start at their tasks also when their answer comes first', async ({ company, page }) => {
+  test.slow()
   await company.open()
   const { 'page.tasks': tasks, 'page.members': members } = company.answers
   const states = await page.evaluate(async ({ tasks, members }) => {
     const files = ['/space/space.js', '/space/look/plain.js', '/three/three.js']
     const [{ space }, { plain }, { Group }] = await Promise.all(files.map((file) => import(file)))
     const seen = new Set<string>()
-    const flock = () => ({ object: new Group(), frame: (fliers: { state: string }[]) => fliers.map(({ state }) => (seen.add(state), 0)), close() {} })
+    let pictures = 0
+    const frame = (fliers: { state: string }[]) => (pictures++, fliers.map(({ state }) => (seen.add(state), 0)))
+    const flock = () => ({ object: new Group(), frame, close() {} })
+    const more = async (from = pictures) => {
+      while (pictures < from + 3) await new Promise((done) => setTimeout(done, 20))
+    }
     const place = document.body.appendChild(document.createElement('div'))
     place.style.cssText = 'position:fixed;inset:0'
     const shape = space(place, () => {}, { bar: place, over: [] }, () => {}, { ...plain, flock })
     shape.update({ members })
-    await new Promise((done) => setTimeout(done, 300))
+    await more()
     shape.update({ members, tasks })
-    await new Promise((done) => setTimeout(done, 1000))
+    await more()
     shape.close()
     return [...seen]
   }, { tasks, members })
@@ -558,7 +564,8 @@ async function hue(page: Page) {
   const [side, off] = [8, 19]
   const from = { x: x - off - side, y: y - off - side }
   const [w, h] = [width + 2 * (off + side), height + 2 * (off + side)]
-  const picture = await page.screenshot({ clip: { ...from, width: w, height: h } })
+  // One pixel for each point, also where the window has more.
+  const picture = await page.screenshot({ clip: { ...from, width: w, height: h }, scale: 'css' })
   const places = [[w / 2, side], [w / 2, h - side], [side, h / 2], [w - side, h / 2]].map(([x, y]) => [x! - side / 2, y! - side / 2])
   return page.evaluate(async ({ from, places, side }) => {
     const image = await createImageBitmap(new Blob([Uint8Array.from(atob(from), (one) => one.charCodeAt(0))]))
@@ -580,6 +587,8 @@ for (const { kept, gold } of [
   { kept: { sun: 'no such sun' }, gold: false },
 ]) {
   test(`the sun for a kept ${kept.sun} is ${gold ? 'gold' : 'the usual blue'}`, async ({ company, page }) => {
+    // WebKit takes seconds for a picture on a machine without a graphics chip.
+    test.slow()
     await page.addInitScript((colours) => localStorage.setItem('space-colours', JSON.stringify(colours)), kept)
     await company.open()
     await enter(page)
@@ -587,7 +596,7 @@ for (const { kept, gold } of [
       const { red, blue, light } = await hue(page)
       // The sky is far darker.
       return light > 300 && (gold ? red > 1.1 && blue < 1 : blue > 1.1 && red < 1)
-    }).toBe(true)
+    }, { timeout: 30_000 }).toBe(true)
   })
 }
 

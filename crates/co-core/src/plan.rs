@@ -1,11 +1,15 @@
 //! The rows of a task's `plan.md` tables: each row's label, owner cell and state.
 
+mod label;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::sync::LazyLock;
 
 use jiff::civil::Date;
 use regex::{Captures, Regex};
+
+pub use label::Label;
 
 use crate::pattern;
 use crate::text::word;

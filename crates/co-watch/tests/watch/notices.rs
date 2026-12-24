@@ -3378,6 +3378,7 @@ fn merge_line(pr: &str, sha: &str) -> [Record; 2] {
         tested_on: None,
         joint: false,
         unnamed: None,
+        by_itself: None,
     };
     [Record::Sent(ask), Record::MergeLine(line)]
 }

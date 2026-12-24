@@ -141,7 +141,7 @@ const LATER = {
       show: list.show,
     }
   },
-  priorities: async (place) => (await import('./priorities.js')).priorities(place, open),
+  priorities: async (place) => (await import('./priorities.js')).priorities(place, open, says.send),
   ring: async (place) => (await import('./ring/ring.js')).ring(place, open),
   versions: async (place) => (await import('./versions.js')).versions(place),
   missed: async (place) =>
@@ -196,7 +196,7 @@ function draw() {
       : waits === null
         ? ['What waits on you has no answer now']
         : []),
-    ...(waits?.hidden ? [el('small', 'quiet', `${waits.hidden} of them not shown here`)] : []),
+    ...(waits?.hidden ? [el('small', 'quiet', `${waits.hidden} of them kept off this page; ask in the chat`)] : []),
   )
   byId('count').hidden = !!waits && !all
   needs.hidden = !all

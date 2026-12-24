@@ -29,6 +29,7 @@ use crate::send::Secrets;
 pub mod judged;
 mod list;
 pub mod routes;
+pub mod words_alone;
 
 use list::Moved;
 
