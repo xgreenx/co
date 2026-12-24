@@ -38,7 +38,7 @@ use crate::index::Index;
 use crate::publish::Spawn;
 use crate::task::{Task, TaskFile};
 
-pub use journal::{JOURNAL, JOURNAL_LIMIT, JournalPlace, Journaled};
+pub use journal::{JOURNAL, JOURNAL_LIMIT};
 pub use live::LiveStore;
 pub use snapshot::Snapshot;
 pub use tasks::Writer;

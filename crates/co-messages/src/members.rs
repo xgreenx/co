@@ -11,7 +11,7 @@ use co_core::daemon::Caller;
 use co_core::{Build, Callers, CompanySession, FileStamp, Pid, Refusal, Repo, RoleNames, TaskId, Whole as _};
 use co_store::index::Index;
 use co_store::roster::{Directory, FOLDER as ROSTER, Roster, Session};
-use co_store::store::{CURRENT, JournalPlace, Journaled, Store};
+use co_store::store::{CURRENT, Store};
 use co_store::task::{Task, Tasks};
 use co_sys::Process;
 
@@ -45,8 +45,8 @@ impl Staff for Store {
     }
 }
 
-/// The store's staff kept between asks: an ask takes the store's index anew once the store's journal names a write, and
-/// the roster when its file changed, so it counts a member hired a moment ago, as a read of the whole store would, at
+/// The store's staff kept between asks: an ask takes the store's index anew once the store's journal changed, and the
+/// roster when its file changed, so it counts a member hired a moment ago, as a read of the whole store would, at
 /// the cost of a look at the journal. A log changed outside the store's writes counts at the first ask after the next
 /// write. An ask of the members while another ask reads the store takes what the last finished members ask found, with
 /// no wait for that one. [`KeptStaff::read`] lends the same tasks and roster to any other reader; the tasks are those
@@ -73,8 +73,8 @@ pub struct Members {
 struct Kept {
     /// The store's own index, as the last look took it.
     index: Arc<Index>,
-    /// Where the last refresh stood in the store's journal; none before the first.
-    place: Option<JournalPlace>,
+    /// How the store's journal stood at the last look; none before the first.
+    written: Option<Option<FileStamp>>,
     roster: Option<(Option<FileStamp>, Arc<Roster>)>,
     /// The members the index and the roster name; none once either changed.
     directory: Option<Arc<Directory>>,
@@ -101,8 +101,8 @@ impl KeptStaff {
         self.store.root()
     }
 
-    /// The members and the roster as the store holds them now: the store's index taken anew when the journal names a
-    /// write since the last look, the roster read again when its file changed. The journal and a file are
+    /// The members and the roster as the store holds them now: the store's index taken anew when the journal
+    /// changed since the last look, the roster read again when its file changed. The journal and a file are
     /// looked at before what they name is read. While another ask reads the store, the members and the roster the last
     /// finished members ask found, with no wait for that ask: a write is in the answer to every ask that starts after a
     /// members ask that read it finished. A write that [`KeptStaff::read`] took in reaches such an answer once a
@@ -185,14 +185,18 @@ impl Blockers for KeptBlockers {
 }
 
 impl Kept {
-    /// Takes the index of `store` as it is now when the journal names a write since the last look.
+    /// Takes the index of `store` as it is now when the journal changed since the last look.
     fn refresh(&mut self, store: &Store) -> Result<(), Refusal> {
-        let (journaled, place) = store.journaled(self.place).map_err(Reach::unread)?;
-        if journaled != Journaled::Nothing {
-            self.index = store.index().map_err(Reach::unread)?;
+        let written = store.written().map_err(Reach::unread)?;
+        if self.written.as_ref() == Some(&written) {
+            return Ok(());
+        }
+        let index = store.index().map_err(Reach::unread)?;
+        if !Arc::ptr_eq(&index, &self.index) {
+            self.index = index;
             self.directory = None;
         }
-        self.place = Some(place);
+        self.written = Some(written);
         Ok(())
     }
 

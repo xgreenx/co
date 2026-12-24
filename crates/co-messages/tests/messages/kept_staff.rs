@@ -281,7 +281,7 @@ fn an_open_blocker_to_the_owner_is_read_until_it_is_resolved_or_its_task_closes(
     assert_eq!(read(), ["T-0001 B3"]);
 }
 
-/// Break: `KeptStaff::members` that reads no task the journal names; the member the write to T-0001 assigns is missed.
+/// Break: `KeptStaff::members` that looks at no journal; the member the write to T-0001 assigns is missed.
 #[test]
 fn a_member_any_write_adds_after_an_ask_counts_at_the_next() {
     let logs = Logs::open();
