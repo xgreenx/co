@@ -198,7 +198,7 @@ impl Company<'_> {
     /// the internet where the settings name an address there.
     fn page(&self) -> Result<ExitCode, Refusal> {
         let refused = |why: &dyn fmt::Display| Refusal::new(format!("co page: {why}"));
-        let site = Site::of(&self.build())
+        let site = Site::of(self.build())
             .map_err(|e| refused(&e))?
             .ok_or_else(|| refused(&"page.toml has no [site], so nobody is the page's owner"))?;
         let (hosts, sockets) = (site.hosts(), self.page_sockets()?);
