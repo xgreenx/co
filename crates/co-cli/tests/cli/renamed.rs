@@ -1,0 +1,242 @@
+//! A company that calls all its roles otherwise and has three of them on its staff.
+
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+
+use co_core::company::APP_LOGIN;
+use co_core::daemon::{Request, Route as _};
+use co_fixtures::github::Repo as _;
+use co_fixtures::{Program as _, account, name};
+use co_messages::envelope::{Outgoing, SendRoute, SentTo};
+use co_messages::queue::Item;
+use tempfile::TempDir;
+
+use crate::stand_in::{Answer, StandIn};
+
+/// The repository its tasks work on.
+const REPO: &str = concat!(account!(), "/", name!());
+/// The pull request of its first task.
+const PR: &str = concat!("https://github.com/", account!(), "/", name!(), "/pull/9");
+/// Its branch, and that of the clone it is written in.
+const BRANCH: &str = "a-dish";
+/// Each role's key, and what this company calls it.
+const CALLED: [(&str, &str); 9] = [
+    ("manager", "chef"),
+    ("team-lead", "captain"),
+    ("developer", "cook"),
+    ("reviewer", "taster"),
+    ("architect", "menu-maker"),
+    ("security-auditor", "doorkeeper"),
+    ("performance-engineer", "timekeeper"),
+    ("code-owner", "cellarer"),
+    ("release-operator", "waiter"),
+];
+
+/// The company: its program beside its settings and tables, its store, and the messages its members got.
+struct Company {
+    folder: TempDir,
+    /// Short enough for the daemon's socket.
+    home: TempDir,
+    sent: Arc<Mutex<Vec<Outgoing>>>,
+    /// What went wrong on the way: a command that failed, or a role's key in what one said.
+    faults: Vec<String>,
+}
+
+impl Company {
+    fn open() -> Company {
+        let folder = TempDir::new().expect("a folder");
+        let company = Company {
+            home: tempfile::Builder::new()
+                .prefix("co")
+                .tempdir_in("/tmp")
+                .expect("a short home"),
+            sent: Arc::default(),
+            faults: Vec::new(),
+            folder,
+        };
+        let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("../co-fixtures");
+        for tables in ["build", "docs"] {
+            company.copy(&sample.join(tables), &company.at(tables));
+        }
+        for folder in ["bin", "tasks"] {
+            fs::create_dir(company.at(folder)).expect("a folder");
+        }
+        company
+            .at("bin/co")
+            .copy_of(Path::new(env!("CARGO_BIN_EXE_co")))
+            .expect("the program");
+        let settings = fs::read_to_string(company.at("build/company.toml")).expect("the settings");
+        fs::write(company.at("bin/co.toml"), settings.replacen("sample = true\n", "", 1)).expect("its settings");
+        let roles = fs::read_to_string(company.at("build/roles.toml")).expect("the roles");
+        let roles = CALLED.iter().fold(roles, |roles, (key, called)| {
+            let row = format!("[role.{key}]\n");
+            assert!(roles.contains(&row), "no {row}");
+            roles.replacen(&row, &format!("{row}called = {called:?}\n"), 1)
+        });
+        fs::write(company.at("build/roles.toml"), roles).expect("its roles");
+        let checkout = company.folder.path();
+        checkout.init("main");
+        checkout.run(&["add", "--all"]);
+        checkout.run(&["commit", "-q", "-m", "The company"]);
+        checkout.run(&["remote", "add", "origin", &checkout.display().to_string()]);
+        company.daemon();
+        company
+    }
+
+    /// `name` in the company's folder.
+    fn at(&self, name: &str) -> PathBuf {
+        self.folder.path().join(name)
+    }
+
+    /// Puts a `gh` on the members' PATH that shows [`PR`] at `head`, and fails on what it does not know.
+    fn gh(&self, head: &str) {
+        let base = "b".repeat(40);
+        let viewed = format!(
+            r#"{{"url":"{PR}","headRefOid":"{head}","baseRefName":"main","baseRefOid":"{base}","author":{{"login":"{}"}},"changedFiles":1,"state":"OPEN","headRefName":"{BRANCH}","isCrossRepository":false,"isDraft":false,"maintainerCanModify":false}}"#,
+            &*APP_LOGIN
+        );
+        let compared = format!(
+            r#"{{"status":"ahead","files":[{{"filename":"docs/flow.md","status":"modified","patch":"@@ -1 +1 @@","changes":2}}],"merge_base_commit":{{"sha":"{base}"}}}}"#
+        );
+        let script = format!(
+            "#!/bin/sh\ncase \"$*\" in\n\"pr view {PR} \"*) echo '{viewed}' ;;\n\"api repos/{REPO}/compare/\"*) echo '{compared}' ;;\n\
+             \"api repos/{REPO}\") echo '{{\"default_branch\":\"main\"}}' ;;\n*) echo \"no stand-in for gh $*\" >&2; exit 1 ;;\nesac\n"
+        );
+        let tools = self.at("tools");
+        fs::create_dir(&tools).expect("a folder");
+        tools.join("gh").script(&script).expect("the stand-in gh");
+    }
+
+    fn copy(&self, from: &Path, to: &Path) {
+        fs::create_dir_all(to).expect("a folder");
+        for entry in fs::read_dir(from).expect("the sample reads") {
+            let entry = entry.expect("an entry").path();
+            let to = to.join(entry.file_name().expect("a name"));
+            match entry.is_dir() {
+                true => self.copy(&entry, &to),
+                false => drop(fs::copy(&entry, &to).expect("it copies")),
+            }
+        }
+    }
+
+    /// Takes each message, and names an empty queue to every other ask.
+    fn daemon(&self) {
+        let (home, tasks) = (self.home.path(), self.at("tasks"));
+        let sent = Arc::clone(&self.sent);
+        StandIn { home, tasks: &tasks }.serve(move |asked: Request<Option<Outgoing>>| {
+            match asked.ask.filter(|_| asked.route == SendRoute::NAME) {
+                Some(outgoing) => {
+                    sent.lock().expect("the messages").push(outgoing);
+                    Answer::of(&SentTo {
+                        id: "M-0001".parse().expect("an id"),
+                        to: Vec::new(),
+                        unopened: Vec::new(),
+                        passed_over: Vec::new(),
+                        question: None,
+                    })
+                }
+                None => Answer::of(&Vec::<Item>::new()),
+            }
+        });
+    }
+
+    /// `co <args>` run by the member `local_<who>` from `cwd`, its faults kept: what it printed.
+    fn co(&mut self, who: &str, args: &[&str], cwd: &Path) -> String {
+        let mut paths = vec![self.at("tools")];
+        paths.extend(env::split_paths(&env::var_os("PATH").unwrap_or_default()));
+        let done = Command::new(self.at("bin/co"))
+            .args(args)
+            .current_dir(cwd)
+            .env_clear()
+            .env("PATH", env::join_paths(paths).expect("a PATH"))
+            .env("HOME", self.home.path())
+            .env("CO_STORE", self.at("tasks"))
+            .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{who}"))
+            .env("CLAUDE_CODE_SESSION_ID", format!("claude-{who}"))
+            .output()
+            .expect("co runs");
+        let [out, err] = [done.stdout, done.stderr].map(|text| String::from_utf8(text).expect("text"));
+        let command = format!("co {}", args.join(" "));
+        if !done.status.success() {
+            self.faults.push(format!("{command}: refused: {err}"));
+        }
+        self.read(&command, &out);
+        self.read(&command, &err);
+        out
+    }
+
+    /// Keeps each role's key that stands as a word in `text`, which `place` said.
+    fn read(&mut self, place: &str, text: &str) {
+        let words: Vec<&str> = text.split(|c: char| !c.is_ascii_alphanumeric() && c != '-').collect();
+        for (key, _) in CALLED.iter().filter(|(key, _)| words.contains(key)) {
+            let line = text.lines().find(|line| line.contains(key)).unwrap_or_default();
+            self.faults.push(format!("{place}: {key:?} in {line:?}"));
+        }
+    }
+}
+
+/// From an opened task to its pull request's reviews, each member and command uses the company's own names for its
+/// roles, and nothing a member reads holds a role's key.
+#[test]
+fn a_company_that_calls_its_roles_otherwise_never_reads_their_keys() {
+    let mut company = Company::open();
+    let checkout = company.at("clone");
+    fs::create_dir(&checkout).expect("a clone");
+    let clone = checkout.as_path();
+    clone.init(BRANCH);
+    fs::write(clone.join("dish.md"), "Soup\n").expect("a dish");
+    clone.run(&["add", "dish.md"]);
+    clone.run(&["commit", "-q", "-m", "Soup"]);
+    let head = clone.run(&["rev-parse", "HEAD"]).trim().to_owned();
+    company.gh(&head);
+    let pin = company.folder.path().run(&["rev-parse", "HEAD"]).trim().to_owned();
+    let opened = company.co(
+        "chef",
+        &["task", "new", "A new dish", "--repo", REPO, "--pin", &pin],
+        &checkout,
+    );
+    let task = opened
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+        .find(|word| word.starts_with("T-"))
+        .unwrap_or_else(|| panic!("no task: {opened}{:#?}", company.faults))
+        .to_owned();
+    for (who, role) in [("captain", "captain"), ("cook-1", "cook"), ("cook-2", "cook")] {
+        let session = format!("local_{who}");
+        company.co("chef", &["staff", "hire", &session, role, "--name", who], &checkout);
+        company.co("chef", &["assign", &task, role, &session, "--name", who], &checkout);
+    }
+    company.co("chef", &["step", &task, "triage"], &checkout);
+    company.co("chef", &["route", &task], &checkout);
+    company.co("chef", &["step", &task, "execution"], &checkout);
+
+    let plan = company.at("tasks").join(&task).join("plan.md");
+    let base = company.at("base.md");
+    fs::write(&base, fs::read(&plan).unwrap_or_default()).expect("the plan it had");
+    let body = company.at("plan.md");
+    let rows =
+        format!("| row | owner | files | state |\n|---|---|---|---|\n| A. the dish | free (cook) | {REPO} | open |\n");
+    fs::write(&body, rows).expect("a plan");
+    let [base, body] = [base, body].map(|file| file.display().to_string());
+    let args = ["plan", &task, "plan.md", "--body-file", &body, "--base-file", &base];
+    company.co("captain", &args, &checkout);
+    company.co("cook-1", &["take", &task, "A."], &checkout);
+    company.co("cook-1", &["pr", "link", &task, PR], &checkout);
+    for who in ["cook-2", "captain"] {
+        company.co(who, &["verdict", &task, PR, "approve", "--sha", &head], &checkout);
+    }
+    company.co("chef", &["task", "show", &task], &checkout);
+    company.co("chef", &["task", "list"], &checkout);
+    for who in ["chef", "captain", "cook-1"] {
+        company.co(who, &["staff", "card"], &checkout);
+    }
+
+    let sent: Vec<Outgoing> = company.sent.lock().expect("the messages").clone();
+    for Outgoing { address, text, .. } in &sent {
+        company.read(&format!("a message to {address}"), &format!("{address}\n{text}"));
+    }
+    let faults = &company.faults;
+    assert!(faults.is_empty(), "{} faults:\n{}", faults.len(), faults.join("\n"));
+}
