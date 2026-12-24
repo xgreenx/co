@@ -462,7 +462,7 @@ impl Tell for CompanyDaemon {
 }
 
 /// What stopped an update, and the line it writes for it.
-struct Stop {
+pub(crate) struct Stop {
     /// What the managers are told.
     failed: Failed,
     /// The line, after `co update: `.
@@ -499,7 +499,7 @@ enum Unfit {
 }
 
 /// What a main checkout's HEAD says to build.
-struct Sources {
+pub(crate) struct Sources {
     /// The commit HEAD named, which all of this is read from.
     commit: Sha,
     /// The name of its binary.
