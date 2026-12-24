@@ -1,0 +1,62 @@
+//! The owner's words over a copy of a store, where no press starts anything.
+
+use std::sync::Arc;
+
+use co_core::Way;
+use co_core::daemon::Serves;
+
+use super::judged::Judges;
+use super::routes::{Became, FromBrowser, PressRoute};
+use crate::button::Sent;
+use crate::door::{Browser, SignInError, SignIns, Through};
+use crate::word::{Came, WordMail, Worded};
+
+/// What each press is refused with.
+const A_COPY: &str = "This is a copy of the store: it takes words, and no press starts anything.";
+
+/// What takes the owner's words into a copy of a store. It holds nothing that could start an act or free the disk.
+#[derive(Clone)]
+pub struct WordsAlone {
+    /// Who may say one.
+    pub door: Arc<SignIns>,
+    /// Where they go.
+    pub words: Arc<WordMail>,
+    /// What judges each answer before it leaves.
+    pub judges: Judges,
+}
+
+impl WordsAlone {
+    /// What `sent` of `browser`, which came by `way`, became.
+    fn take(&self, way: Way, browser: &Browser, sent: &Sent) -> Worded {
+        match sent {
+            Sent::Ask { word, files } => self.words.ask(word, files),
+            Sent::Word(form) => {
+                let came = Came {
+                    browser: &browser.name.to_string(),
+                    way,
+                };
+                self.words.say(came, form)
+            }
+            Sent::Press(_)
+            | Sent::PressList(_)
+            | Sent::GoOn { .. }
+            | Sent::Skip { .. }
+            | Sent::FreeDisk { .. }
+            | Sent::End { .. } => Worded::Refused(A_COPY.to_owned()),
+        }
+    }
+}
+
+/// Any peer of the socket may ask: the pass says whose word it is.
+impl Serves for WordsAlone {
+    type Route = PressRoute;
+    type Error = SignInError;
+
+    fn serve(&self, Through { way, ask }: Through<FromBrowser>) -> Result<Option<Became>, SignInError> {
+        let Some(browser) = self.door.press(way, &ask.pass)? else {
+            return Ok(None);
+        };
+        let worded = self.take(way, &browser, &ask.sent);
+        Ok(Some(Became::Word(self.judges.now(&self.words.room).word(worded))))
+    }
+}

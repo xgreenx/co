@@ -551,6 +551,11 @@ impl Daemon {
         self.company && !AppConfig::named(&self.build)
     }
 
+    /// Whether it serves a copy of a store, which takes the owner's words and starts nothing.
+    pub(crate) fn is_copy(&self) -> bool {
+        !self.company
+    }
+
     /// The task that reviews the PRs requesting the owner's review, over the accounts the App is installed on, for the
     /// company's daemon alone: a test's copy of a store must search no account. None where `reviews.toml` names no
     /// task or the company has no App; where it or `app.toml` does not read, the log says why.
