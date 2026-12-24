@@ -117,7 +117,7 @@ impl From<&str> for Login {
 
 /// The first line of a post, which carries an agent's signature and reads as a verdict or not.
 #[derive(Debug, Clone, Copy)]
-pub struct FirstLine<'a>(&'a str);
+pub(crate) struct FirstLine<'a>(&'a str);
 
 impl<'a> FirstLine<'a> {
     /// The first line of `body`.

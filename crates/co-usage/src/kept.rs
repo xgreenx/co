@@ -6,12 +6,13 @@
 //! answer that had read every log, until it has read them all again.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, ErrorKind, Read as _, Seek as _, SeekFrom, Write as _};
-use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
 use co_core::Replace as _;
+use co_sys::OwnFolder as _;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -123,7 +124,7 @@ impl Kept {
     /// Checks the folder's `code`, whether this build kept its reads: another build's reads go and this build's code is
     /// written.
     fn code(&self) -> io::Result<bool> {
-        DirBuilder::new().recursive(true).mode(0o700).create(self.logs())?;
+        self.logs().make_own()?;
         let file = self.folder.join("code");
         match fs::read_to_string(&file) {
             Ok(code) if code == READS => return Ok(true),
@@ -231,7 +232,7 @@ impl Kept {
 
     /// Keeps each app id's Claude ids.
     pub fn keep_seen(&self, seen: &BTreeMap<String, BTreeSet<String>>) -> io::Result<()> {
-        DirBuilder::new().recursive(true).mode(0o700).create(&self.folder)?;
+        self.folder.make_own()?;
         self.folder.join(SEEN).replace_with(&serde_json::to_vec(seen)?)
     }
 
@@ -263,7 +264,7 @@ impl Kept {
 
     /// Keeps `document`, an answer at `at` that had read every log.
     pub fn keep_answered(&self, document: &Document, at: Timestamp) -> io::Result<()> {
-        DirBuilder::new().recursive(true).mode(0o700).create(&self.folder)?;
+        self.folder.make_own()?;
         self.folder
             .join(ANSWERED)
             .replace_with(&serde_json::to_vec(&AnsweredFile { at, document })?)
