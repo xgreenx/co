@@ -1,5 +1,6 @@
 //! What the daemon asks of a word before it writes it down, and the words it wrote.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -53,6 +54,17 @@ pub trait Company: Send + Sync {
 
     /// The session of the team lead at work on the task; none without one, and none for a closed task.
     fn lead(&self, task: &TaskId) -> Result<Option<String>, Refusal>;
+}
+
+/// What the owner answered to an item of the list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Answered {
+    /// The mark of the item as the owner read it.
+    pub mark: Mark,
+    /// The answer.
+    pub text: String,
+    /// When.
+    pub at: At,
 }
 
 /// Why a word was not written down. None of these repeats what the owner typed.
@@ -175,6 +187,23 @@ impl Words {
     /// Every word, oldest first.
     pub fn all(&self) -> Result<Vec<Said>, NotSaid> {
         Ok(self.log()?.said().to_vec())
+    }
+
+    /// The last answer to each item of the owner's list, by the item's number.
+    pub fn answers(&self) -> Result<HashMap<u32, Answered>, NotSaid> {
+        let log = self.log()?;
+        let answers = log.said().iter().filter_map(|said| match &said.word {
+            Some(Word::Answer { item, mark, text }) => Some((
+                *item,
+                Answered {
+                    mark: mark.clone(),
+                    text: text.clone(),
+                    at: said.at,
+                },
+            )),
+            _ => None,
+        });
+        Ok(answers.collect())
     }
 
     /// The sentence `word` makes now, with its mark; refused for a word that can't be said.

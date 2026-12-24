@@ -4,7 +4,7 @@ use std::slice;
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{Line, MemberName, Refusal, Repo, Row, Screens, TaskId};
+use co_core::{At, Line, MemberName, Refusal, Repo, Row, Screens, TaskId};
 use co_messages::members::KeptStaff;
 use co_store::store::Store;
 use co_store::task::Task;
@@ -47,6 +47,8 @@ pub struct PlanRow {
     pub label: Option<Line>,
     /// The standing members that own it.
     pub owners: Vec<MemberName>,
+    /// Since when the member that took it holds it; none where the plan names its owner itself.
+    pub taken: Option<At>,
     /// How far it is.
     pub state: RowState,
     /// The ids of the rows of this plan that come first.
@@ -91,9 +93,15 @@ impl Serves for TaskPlan {
             .ok_or_else(|| Refusal::new(format!("page.rows: the plan of {task} cannot be read")))?;
         let clauses = plan.rows.iter().flat_map(|row| &row.after);
         let plans = Plans::of(&self.store, clauses.flat_map(|clause| tasks(&clause.text)));
+        let taken = self.staff.read(|index, _| {
+            let known = index.tasks().find(|known: &&Task| known.id == task.as_str());
+            let since = |row| known.and_then(|known| known.take_of(row)).map(|take| take.at);
+            plan.rows.iter().map(since).collect()
+        })?;
         let sources = Sources {
             task: &task,
             plan,
+            taken,
             plans: &plans,
             places: &places,
         };
@@ -107,30 +115,49 @@ impl Serves for TaskPlan {
 struct Sources<'s> {
     task: &'s TaskId,
     plan: &'s Planned,
+    /// Since when the taker of each of its rows holds it, in their order.
+    taken: Vec<Option<At>>,
     /// The plans of the tasks its clauses name.
     plans: &'s Plans,
     places: &'s Places,
 }
 
+/// A row the page may show.
+struct Shown<'s> {
+    row: &'s Row,
+    /// The id the page gives it.
+    id: String,
+    taken: Option<At>,
+    /// The repositories a bare `#7` in it may mean.
+    repos: Vec<Repo>,
+}
+
 impl Reader {
     fn plan_rows(&self, sources: &Sources<'_>) -> Vec<PlanRow> {
-        let shown = |(row, id): (_, String)| {
+        let shown = |((row, id), taken): ((_, String), &_)| {
             let repos = sources.repos(row);
             let names = self.screen.names([sources.task.as_str(), &row.line], &repos);
-            (!names).then_some((row, id, repos))
+            (!names).then_some(Shown {
+                row,
+                id,
+                taken: *taken,
+                repos,
+            })
         };
         let rows = &sources.plan.rows;
-        let shown: Vec<(&Row, String, Vec<Repo>)> = rows.iter().zip(ids(rows)).filter_map(shown).collect();
-        let row = |(row, id, repos): &(&Row, String, Vec<Repo>)| {
+        let taken = &sources.taken;
+        let shown: Vec<Shown<'_>> = rows.iter().zip(ids(rows)).zip(taken).filter_map(shown).collect();
+        let row = |Shown { row, id, taken, repos }: &Shown<'_>| {
             let first = shown
                 .iter()
-                .filter(|(other, ..)| !row.first_of(slice::from_ref(*other)).is_empty());
+                .filter(|other| !row.first_of(slice::from_ref(other.row)).is_empty());
             PlanRow {
                 id: self.line(id, repos),
                 label: self.line(&row.label, repos),
                 owners: self.owners(row),
+                taken: *taken,
                 state: self.row_state(row, &sources.plan.open),
-                after: first.filter_map(|(_, id, repos)| self.line(id, repos)).collect(),
+                after: first.filter_map(|first| self.line(&first.id, &first.repos)).collect(),
                 elsewhere: self.elsewhere(row, sources),
                 words: row
                     .after

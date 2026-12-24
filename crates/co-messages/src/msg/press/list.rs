@@ -17,6 +17,7 @@ use crate::messages::lists::{KeptList, ListLine};
 use crate::messages::mailroom::Mailroom;
 use crate::messages::presses::PressedAct;
 use crate::messages::record::Record;
+use crate::queue::HeldPr;
 
 /// A list before and after one of its steps. The step is written only while the log still holds the list as it was
 /// before.
@@ -99,9 +100,10 @@ impl Pressing {
     }
 
     /// Runs list `list` from the item whose turn it is, until one runs on, stops it or was the last. It is for every step
-    /// that lets a list go on: its press, an end told of by [`Pressing::read_again`], a skip, the daemon's start.
-    pub fn run_list(&self, list: u32) {
-        while let Some(begun) = self.next_of_list(list) {
+    /// that lets a list go on: its press, an end told of by [`Pressing::read_again`], a skip, the daemon's start. `may` is
+    /// asked before each item, and none starts once it says no.
+    pub fn run_list(&self, list: u32, may: impl Fn() -> bool) {
+        while let Some(begun) = may().then(|| self.next_of_list(list)).flatten() {
             begun.finish();
         }
     }
@@ -148,7 +150,7 @@ impl Pressing {
         for kept in self.open_lists().into_iter().filter(|kept| is(&kept.browser)) {
             match self.end_list(kept.list.list) {
                 Ok(()) | Err(NotPressed::NotNow(NotNow::Ended)) => {}
-                Err(error) => tracing::error!(%error, "the list of a browser that was taken out goes on"),
+                Err(error) => tracing::error!(%error, "the list of a browser whose sign-in ended goes on"),
             }
         }
     }
@@ -240,7 +242,9 @@ impl Pressing {
                     Err(why) => Self::stopped(&why),
                 }
             }
-            (_, now @ (Stand::Stopped { .. } | Stand::Failed { .. })) => self.done_by_another(&from, n).unwrap_or(now),
+            (_, now @ (Stand::Stopped { .. } | Stand::Held { .. } | Stand::Failed { .. })) => {
+                self.done_by_another(&from, n).unwrap_or(now)
+            }
             (_, now) => now,
         };
         let now = match self.secrets.secret(&serde_json::to_string(&now)?) {
@@ -318,6 +322,7 @@ impl Pressing {
         {
             Stand::Ready(ready) | Stand::Failed { next: Some(ready), .. } => Ok(ready),
             Stand::Stopped { why } => Err(NotPressed::Stopped(n, why.join(" "))),
+            Stand::Held { by, .. } => Err(NotPressed::OnHold(n, HeldPr::closes(&by))),
             Stand::Failed { why, next: None, .. } => Err(NotPressed::Stopped(n, why)),
             Stand::Listed { .. } => Err(NotPressed::InList(n)),
             Stand::Pressed { .. } | Stand::Done { .. } | Stand::Unanswered { .. } => Err(NotPressed::Already(n)),

@@ -167,7 +167,7 @@ impl Drop for Held {
 
 /// Where a press comes from.
 struct Origin<'a> {
-    /// The browser that sent it, by the name it was let in under.
+    /// The browser that sent it, by the name it gave itself.
     browser: &'a str,
     /// The step of the pressed list that takes it; none for a press on its button alone.
     moved: Option<Moved>,
@@ -223,33 +223,28 @@ impl Pressing {
         }
         let names = self.staff.reach();
         let held = self.room.read(|mailroom| Self::held(mailroom, &names, item))?;
-        Ok(match self.ready_or_not(item, look)? {
-            Some(Stand::Ready(_)) if !held.is_empty() => Some(Stand::Stopped { why: held }),
-            Some(Stand::Stopped { why }) => Some(Stand::Stopped {
-                why: held.into_iter().chain(why).collect(),
+        let stand = self.ready_or_not(item, look)?;
+        if held.is_empty() {
+            return Ok(stand);
+        }
+        Ok(match stand {
+            Some(Stand::Ready(_)) => Some(Stand::Held {
+                by: held,
+                why: Vec::new(),
             }),
-            Some(Stand::Failed {
-                at,
-                why,
-                link,
-                next: Some(_),
-            }) if !held.is_empty() => {
-                let why = iter::once(why).chain(held).collect::<Vec<_>>().join(" ");
-                Some(Stand::Failed {
-                    at,
-                    why,
-                    link,
-                    next: None,
-                })
-            }
+            Some(Stand::Stopped { why }) => Some(Stand::Held { by: held, why }),
+            Some(Stand::Failed { why, next: Some(_), .. }) => Some(Stand::Held {
+                by: held,
+                why: vec![format!("Its last press failed: {why}")],
+            }),
             stand => stand,
         })
     }
 
-    /// Why the members' holds keep `item` from being pressed, one line for each hold of what it merges. `names` were read
+    /// The members' holds of what `item` merges, which keep it from being pressed. `names` were read
     /// before the log was locked: every message waits for that lock, and the names may come from files. Where they don't
     /// read, only a held item is refused.
-    fn held(mailroom: &Mailroom, names: &Result<Reach, Refusal>, item: &Item) -> Result<Vec<String>, NotPressed> {
+    fn held(mailroom: &Mailroom, names: &Result<Reach, Refusal>, item: &Item) -> Result<Vec<HeldPr>, NotPressed> {
         let Some(Act::Merge { pr, .. }) = &item.button else {
             return Ok(Vec::new());
         };
@@ -257,7 +252,7 @@ impl Pressing {
             return Ok(Vec::new());
         }
         let Reach { directory } = names.as_ref().map_err(|unread| NotPressed::Unnamed(unread.clone()))?;
-        Ok(HeldPr::closes(&mailroom.held(directory, slice::from_ref(pr))))
+        Ok(mailroom.held(directory, slice::from_ref(pr)))
     }
 
     /// The same without a look at the holds, and whether or not it waits for its turn in a list.
@@ -333,7 +328,7 @@ impl Pressing {
         Self::stays(mailroom, item)?;
         let held = Self::held(mailroom, names, item)?;
         if !held.is_empty() {
-            return Err(NotPressed::OnHold(n, held));
+            return Err(NotPressed::OnHold(n, HeldPr::closes(&held)));
         }
         Self::not_pressed(mailroom, n)
     }

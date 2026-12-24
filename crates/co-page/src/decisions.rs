@@ -171,7 +171,7 @@ impl Places {
 }
 
 /// Whether `decision` was recorded in `task` or holds for it alone.
-fn concerns(decision: &Decision, task: &TaskId) -> bool {
+pub(crate) fn concerns(decision: &Decision, task: &TaskId) -> bool {
     decision.task.as_deref() == Some(task.as_str()) || decision.reaches_only() == Some(task.as_str())
 }
 
@@ -186,6 +186,13 @@ impl Reader {
             settles: self.line(&decision.settles, repos),
             replaced_by: by.map(|by| by.id),
         }
+    }
+
+    /// The repositories of `decision`; none where the page may not show it, or the log of a task it names does not read.
+    pub(crate) fn repos_of(&self, decision: &Decision, places: &Places) -> Option<Vec<Repo>> {
+        let repos = places.of_decision(decision)?;
+        let hides = self.hides(decision, decision.reach.as_ref(), &repos);
+        (!hides).then_some(repos)
     }
 
     /// Whether any text of `decision`, which holds as `reach` says, names what the page never shows.

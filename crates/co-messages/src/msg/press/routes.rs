@@ -4,17 +4,16 @@
 use std::sync::Arc;
 use std::thread;
 
+use co_core::Way;
 use co_core::daemon::{Route, Serves};
-use co_core::{Refusal, Way};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use super::judged::Judges;
 use super::{Begun, NotPressed, Pressing};
-use crate::answer::{Answer, Asking};
 use crate::button::list::{NotNow, PressedList};
 use crate::button::{Sent, Stand};
-use crate::door::{Browser, BrowserIn, BrowserLabel, Door, DoorError, Pass, PutOutRoute};
+use crate::door::{Browser, Pass, SignInError, SignIns};
 use crate::msg::buttons::KeptButtons;
 use crate::word::{Came, WordMail, Worded};
 
@@ -49,11 +48,11 @@ impl Route for PressRoute {
     type Answer = Option<Became>;
 }
 
-/// The presses of the browsers that the door let in.
+/// The presses of the browsers that signed in.
 #[derive(Clone)]
 pub struct Presses {
-    /// Who may press.
-    pub door: Arc<Door>,
+    /// Who may press; nobody where the settings give the page no sign-in, and then each list waits.
+    pub door: Option<Arc<SignIns>>,
     /// What a press does.
     pub pressing: Pressing,
     /// Where each button stands between two presses.
@@ -69,7 +68,7 @@ pub struct Presses {
 pub enum Unanswered {
     /// The door does not say whose press it is.
     #[error(transparent)]
-    Door(#[from] DoorError),
+    Door(#[from] SignInError),
     /// It was taken, and where it stands names what the page never shows.
     #[error("the press was taken, and its answer holds what the page does not show")]
     Unshown,
@@ -88,15 +87,23 @@ impl Presses {
         }
     }
 
-    /// Runs list `list`, or ends that of a browser that was taken out since it pressed.
-    fn run_list(&self, list: u32) {
-        let Some(kept) = self.pressing.list(list) else { return };
-        match self.door.holds(&kept.browser) {
-            Ok(true) => {}
-            Ok(false) => self.pressing.end_lists_of(|browser| *browser == kept.browser),
-            Err(error) => return tracing::error!(%error, "a list waits: nobody can tell whether its browser is let in"),
+    /// Whether the next item of list `list` may start: its browser is signed in. Where that ended since it pressed, its lists
+    /// end.
+    fn may_run(&self, list: u32) -> bool {
+        let (Some(kept), Some(door)) = (self.pressing.list(list), &self.door) else {
+            return false;
+        };
+        match door.holds(&kept.browser) {
+            Ok(true) => true,
+            Ok(false) => {
+                self.pressing.end_lists_of(|browser| *browser == kept.browser);
+                false
+            }
+            Err(error) => {
+                tracing::error!(%error, "a list waits: nobody can tell whether its browser is signed in");
+                false
+            }
         }
-        self.pressing.run_list(list);
     }
 
     /// Writes down what `sent` of `browser` asks for and starts it.
@@ -140,7 +147,7 @@ impl Presses {
                 begun.finish();
             }
             if let Some(list) = list {
-                presses.run_list(list);
+                presses.pressing.run_list(list, || presses.may_run(list));
             }
         };
         if let Err(error) = thread::Builder::new().name("press".to_owned()).spawn(run) {
@@ -156,7 +163,8 @@ impl Serves for Presses {
     type Error = Unanswered;
 
     fn serve(&self, FromBrowser { pass, sent }: FromBrowser) -> Result<Option<Became>, Unanswered> {
-        let Some(browser) = self.door.press(&pass)? else {
+        let Some(door) = &self.door else { return Ok(None) };
+        let Some(browser) = door.press(&pass)? else {
             return Ok(None);
         };
         let became = self.take(&browser, &sent).unwrap_or_else(|why| {
@@ -165,14 +173,5 @@ impl Serves for Presses {
         });
         let shown = self.judges.now(&self.pressing.room).passes(became);
         shown.map(Some).ok_or(Unanswered::Unshown)
-    }
-}
-
-/// A browser that is taken out ends the lists that it pressed.
-impl Answer<PutOutRoute> for Presses {
-    fn answer(&self, asking: &Asking, name: BrowserLabel) -> Result<BrowserIn, Refusal> {
-        let out = self.door.put_out(asking, &name)?;
-        self.pressing.end_lists_of(|browser| *browser == Browser::from(&out));
-        Ok(out)
     }
 }

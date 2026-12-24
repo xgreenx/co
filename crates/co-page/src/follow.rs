@@ -60,7 +60,7 @@ pub struct Marks {
     pub store: u64,
     /// The members' sessions: one that starts, ends, begins a turn or ends one.
     pub staff: u64,
-    /// The items on the owner's list and where their buttons stand. A blocker stands in its task, so it moves `store`.
+    /// The items on the owner's list, the answers to them and where their buttons stand. A blocker stands in its task, so it moves `store`.
     pub waits: u64,
     /// The pull requests, by GitHub's events.
     pub prs: u64,
@@ -68,6 +68,8 @@ pub struct Marks {
     pub unnamed: u64,
     /// Whether this machine builds quietly.
     pub quiet: u64,
+    /// The last look at the machine's disk.
+    pub disk: u64,
     /// The deployments that go on. One that ends stands in its task, so it moves `store` too.
     pub deploys: u64,
 }
@@ -95,10 +97,11 @@ impl Follows {
             mail: mailroom.seq(),
             store: self.room.moves(Part::Store),
             staff: self.room.moves(Part::Staff),
-            waits: mailroom.list_changes() + self.room.moves(Part::Buttons),
+            waits: mailroom.list_changes() + self.room.moves(Part::Buttons) + self.room.moves(Part::Answers),
             prs: self.room.moves(Part::Prs),
             unnamed: self.room.moves(Part::Unnamed),
             quiet: self.room.moves(Part::Quiet),
+            disk: self.room.moves(Part::Disk),
             deploys: self.room.moves(Part::Deploys),
         }
     }
