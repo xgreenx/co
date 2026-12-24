@@ -18,7 +18,7 @@ use co_core::daemon::Serves;
 use co_core::{Build, Home, SessionRecords, Sessions, Whole as _};
 use co_store::store::Store;
 use co_store::task::TaskFile;
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 
 use crate::document::{Ask, Document, UsageRoute};
 use crate::job::Jobs;
@@ -29,6 +29,16 @@ use crate::log::{Cursor, Entry, Grown, Kind, Log, PIECE};
 use crate::mail::Mail;
 use crate::refs::Words;
 use listing::Listing;
+
+/// How long one answer serves every ask equal to its own: each session that draws the board asks once a minute.
+const SERVED_FOR: SignedDuration = SignedDuration::from_secs(60);
+
+/// The last answer the route gave, what it was asked and when.
+struct Served {
+    ask: Ask,
+    at: Timestamp,
+    document: Document,
+}
 
 /// Where the tally reads and keeps.
 #[derive(Clone, Debug)]
@@ -123,6 +133,8 @@ pub struct Tally {
     piece: u64,
     inner: Mutex<Inner>,
     reader: Mutex<Reader>,
+    /// Taken before the state's lock, so that an ask arriving during a read waits for its answer.
+    served: Mutex<Option<Served>>,
     #[cfg(feature = "test-helpers")]
     opened: AtomicUsize,
 }
@@ -142,6 +154,7 @@ impl Tally {
             piece,
             inner: Mutex::new(Inner::default()),
             reader: Mutex::new(Reader::default()),
+            served: Mutex::new(None),
             #[cfg(feature = "test-helpers")]
             opened: AtomicUsize::new(0),
         }
@@ -238,6 +251,25 @@ impl Tally {
             document.days = kept.days.clone();
             document.kept = kept.kept;
         }
+        document
+    }
+
+    /// [`Tally::answer`], or the last answer while it is younger than a minute and was asked the same: every board asks
+    /// with the same tasks and staff, so one read of the logs serves them all.
+    pub fn served(&self, ask: &Ask, now: Timestamp) -> Document {
+        let mut served = self.served.lock().whole();
+        let fresh = |last: &&Served| {
+            last.ask == *ask && (SignedDuration::ZERO..SERVED_FOR).contains(&now.duration_since(last.at))
+        };
+        if let Some(last) = served.as_ref().filter(fresh) {
+            return last.document.clone();
+        }
+        let document = self.answer(ask, now);
+        *served = Some(Served {
+            ask: ask.clone(),
+            at: now,
+            document: document.clone(),
+        });
         document
     }
 
@@ -398,6 +430,6 @@ impl Serves for Tally {
     type Error = Infallible;
 
     fn serve(&self, ask: Ask) -> Result<Document, Infallible> {
-        Ok(self.answer(&ask, Timestamp::now()))
+        Ok(self.served(&ask, Timestamp::now()))
     }
 }

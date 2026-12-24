@@ -5,7 +5,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
 use co_usage::{Ask, Document};
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 
 use crate::fixture::{Company, Counts, Line, Tool, co, job};
 
@@ -53,6 +53,63 @@ fn an_answer_reads_on_only_the_log_that_grew() {
     let after = tally.answer(&co(), Timestamp::UNIX_EPOCH);
     assert_eq!(tally.opened(), read + 1);
     assert_eq!(after.input("T-0001") - before.input("T-0001"), 99);
+}
+
+/// Break: compare the ask's time alone, or keep the answer past its minute.
+#[test]
+fn an_equal_ask_within_a_minute_takes_the_last_answer_and_reads_no_log() {
+    let company = company();
+    let tally = company.tally();
+    tally.first_pass();
+    let before = tally.served(&co(), Timestamp::UNIX_EPOCH);
+    let read = tally.opened();
+
+    company.transcript("cd").append(&[
+        Line::user("Work on T-0001", "13:00"),
+        Line::assistant("d99", 99, vec![], ""),
+    ]);
+    let within = Timestamp::UNIX_EPOCH + SignedDuration::from_secs(59);
+    assert_eq!(tally.served(&co(), within), before);
+    assert_eq!(tally.opened(), read);
+
+    let after = tally.served(&co(), Timestamp::UNIX_EPOCH + SignedDuration::from_secs(60));
+    assert_eq!(after.input("T-0001") - before.input("T-0001"), 99);
+}
+
+/// Break: serve the last answer to any ask.
+#[test]
+fn another_ask_within_the_minute_is_answered_anew() {
+    let company = company();
+    let tally = company.tally();
+    tally.first_pass();
+    let all = tally.served(&co(), Timestamp::UNIX_EPOCH);
+    let none = Ask {
+        tasks: Vec::new(),
+        ..co()
+    };
+
+    assert_ne!(tally.served(&none, Timestamp::UNIX_EPOCH), all);
+    assert_eq!(
+        tally.served(&none, Timestamp::UNIX_EPOCH),
+        tally.answer(&none, Timestamp::UNIX_EPOCH)
+    );
+}
+
+/// Break: take the clock's going back for a young answer.
+#[test]
+fn an_answer_from_a_later_clock_serves_no_earlier_ask() {
+    let company = company();
+    let tally = company.tally();
+    tally.first_pass();
+    let later = Timestamp::UNIX_EPOCH + SignedDuration::from_secs(3600);
+    let before = tally.served(&co(), later);
+
+    company.transcript("cd").append(&[
+        Line::user("Work on T-0001", "13:00"),
+        Line::assistant("d99", 99, vec![], ""),
+    ]);
+    let earlier = tally.served(&co(), Timestamp::UNIX_EPOCH);
+    assert_eq!(earlier.input("T-0001") - before.input("T-0001"), 99);
 }
 
 /// Break: count each turn whatever its day, and an old task leads the week; or keep a week's answer, and the next whole
