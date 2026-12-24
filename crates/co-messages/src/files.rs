@@ -172,9 +172,10 @@ impl FileKind {
         }
     }
 
-    /// Whether a browser shows it; any other is only saved.
+    /// Whether a browser shows it under a policy that lets it do nothing; any other is only saved. Chrome opens no PDF
+    /// there.
     pub fn shows(self) -> bool {
-        self != FileKind::Other
+        !matches!(self, FileKind::Pdf | FileKind::Other)
     }
 
     /// The kind whose files begin as `head` does.

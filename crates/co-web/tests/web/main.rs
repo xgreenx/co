@@ -1177,9 +1177,11 @@ fn a_file_comes_back_as_what_it_is_and_may_do_nothing() {
     let html = "<script>alert(1)</script>";
     let text = page.store(html);
     assert_eq!((text.kind, text.size), (FileKind::Text, 25));
+    let pdf = page.store("%PDF-1.7");
     let other = page.store("\u{1}");
     for (stored, kind, saved, body) in [
         (&text, "text/plain; charset=utf-8", None, html),
+        (&pdf, "application/pdf", Some("attachment"), "%PDF-1.7"),
         (&other, "application/octet-stream", Some("attachment"), "\u{1}"),
     ] {
         let answer = page.file(&stored.sum.to_string(), "same-origin");

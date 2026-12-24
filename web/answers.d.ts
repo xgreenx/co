@@ -206,7 +206,7 @@ export interface Picked {
  */
 export interface Stored {
   sum: string
-  /** By its bytes: only `other` is not shown by a browser. */
+  /** By its bytes: a browser saves `pdf` and `other` and shows the rest. */
   kind: 'png' | 'jpeg' | 'webp' | 'gif' | 'pdf' | 'text' | 'other'
   size: number
 }
