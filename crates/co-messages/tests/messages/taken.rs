@@ -1,7 +1,7 @@
 //! `msg.taken` through its served route: a mark ends the ask its member has open and reaches the sender in no message.
 
-use co_core::PullRequestRef;
 use co_core::company::OWNER_WORD;
+use co_core::{Never, PullRequestRef};
 use co_fixtures::member_name;
 use co_messages::envelope::{Kind, MergeAsk, MessageId, Outgoing, SendRoute};
 use co_messages::messages::mailroom::Mailroom;
@@ -128,6 +128,38 @@ fn a_merge_line_stands_until_its_merge_and_takes_no_mark() {
     };
     refused(OTHER, desk.resolved(ME, hand).id);
     assert!(desk.room.read(|mailroom| mailroom.waits_on(&pr)));
+}
+
+/// Break: look for the chat's number among the members, and its reader is told that nobody has that name.
+#[test]
+fn a_mark_alone_ends_the_ask_of_a_chat() {
+    let desk = Desk::new();
+    desk.gate(BOSS, Gate::On).expect("the manager's gate");
+    let like = desk.logged(desk.send(LEAD, "me", "Paint the door"));
+    let chat = Sent {
+        id: like.id.next(),
+        sender: "S-0007".to_owned(),
+        name: "chat".to_owned(),
+        ..like
+    };
+    let ask = chat.id;
+    desk.room
+        .append(|_| Ok::<_, Never>((vec![Record::Sent(chat)], ())), |_, ()| ())
+        .expect("the chat's ask");
+    let answer = |to: &str| Resolve::Re {
+        item: ask,
+        to: to.to_owned(),
+        text: "Which door?".to_owned(),
+        notice: false,
+        ask: false,
+    };
+    let whole = "S-0007 is a task from a chat, and nobody there reads a message: `co msg taken <id>` ends its ask.";
+    for to in ["S-0007", "chat"] {
+        assert_eq!(desk.resolve(ME, answer(to)), Err(whole.to_owned()));
+    }
+    assert_eq!(desk.open(ME).len(), 2);
+    desk.taken(ME, ask).expect("marked");
+    assert_eq!(desk.open(ME).len(), 1);
 }
 
 /// Break: answer the last line that is still open, and the one a later line of its author took back counts again.

@@ -66,6 +66,8 @@ pub enum Part {
     Deploys,
     /// The test runs: this machine's queue, and GitHub's checks as last read.
     Runs,
+    /// What the threads of a chat are to hear.
+    Chat,
 }
 
 /// How often each part changed since the daemon started.
@@ -82,6 +84,7 @@ struct Moves {
     disk: AtomicU64,
     deploys: AtomicU64,
     runs: AtomicU64,
+    chat: AtomicU64,
 }
 
 impl Moves {
@@ -98,6 +101,7 @@ impl Moves {
             Part::Disk => &self.disk,
             Part::Deploys => &self.deploys,
             Part::Runs => &self.runs,
+            Part::Chat => &self.chat,
         }
     }
 }

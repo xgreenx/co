@@ -253,7 +253,7 @@ fn a_reply_in_a_tasks_thread_goes_to_that_task() {
     let task = heard("U0ADA", "Task: paint the door", 0);
     settle(&attendant(&slack, &office), &task, 1).expect("settled");
     office.handover = Handover::Added {
-        id: "T-0071".parse().expect("a task"),
+        id: Some("T-0071".parse().expect("a task")),
     };
     let reply = Heard {
         thread: task.time,
@@ -479,8 +479,14 @@ fn a_members_words_with_a_link_stay() {
 /// The door's two sides are two programs.
 #[test]
 fn what_passes_the_door_reads_as_it_was_written() -> serde_json::Result<()> {
-    let id = "T-0071".parse().expect("a task");
-    for handover in [Handover::Taken, Handover::Added { id }, Handover::TooLong { most: 9 }] {
+    let id = Some("T-0071".parse().expect("a task"));
+    for handover in [
+        Handover::Taken,
+        Handover::Added { id },
+        Handover::Added { id: None },
+        Handover::Credential,
+        Handover::TooLong { most: 9 },
+    ] {
         assert_eq!(
             serde_json::from_str::<Handover>(&serde_json::to_string(&handover)?)?,
             handover

@@ -260,6 +260,8 @@ pub enum Job {
     Ring,
     /// `co page`, the server of the owner's page.
     Page,
+    /// `co slack`, the company's application in Slack.
+    Slack,
     /// `co daemon`.
     Daemon,
 }
@@ -267,7 +269,7 @@ pub enum Job {
 impl Job {
     /// Every job, in restart order. The daemon answers only a client of its own tree, so it restarts last: the
     /// managers hear of another job's failed restart through the daemon the update started with.
-    const ALL: [Job; 4] = [Job::Webhook, Job::Ring, Job::Page, Job::Daemon];
+    const ALL: [Job; 5] = [Job::Webhook, Job::Ring, Job::Page, Job::Slack, Job::Daemon];
 
     /// Its launchd label.
     fn label(self) -> String {
@@ -275,6 +277,7 @@ impl Job {
             Job::Webhook => "webhook",
             Job::Ring => "ring",
             Job::Page => "page",
+            Job::Slack => "slack",
             Job::Daemon => "daemon",
         };
         format!("{LAUNCHD_PREFIX}.{job}")
@@ -288,6 +291,7 @@ impl Job {
             Job::Webhook => ".co-restart-webhook",
             Job::Ring => ".co-restart-ring",
             Job::Page => ".co-restart-page",
+            Job::Slack => ".co-restart-slack",
             Job::Daemon => ".co-restart-daemon",
         }
     }

@@ -16,7 +16,7 @@ use crate::text::OneLine as _;
 
 mod id;
 
-pub use id::{SlackChannel, SlackConversation, SlackIdError, SlackPerson, SlackTime, SlackWorkspace};
+pub use id::{SlackChannel, SlackConversation, SlackIdError, SlackLink, SlackPerson, SlackTime, SlackWorkspace};
 
 /// What somebody may do, each with what stands before it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
@@ -389,6 +389,11 @@ impl FromStr for SlackSettings {
 }
 
 impl SlackSettings {
+    /// The workspaces it is for.
+    pub fn workspaces(&self) -> impl Iterator<Item = &SlackWorkspace> {
+        self.workspaces.iter()
+    }
+
     /// What `person` gets in `place`: their own line, else their group's, else the default. A channel only lowers it,
     /// one without a line to what the default says of channels, and one of a workspace that is not listed gives
     /// nothing. Nothing lifts an outsider above what outsiders may, and a direct message is for those who give tasks.

@@ -9,7 +9,7 @@ use co_core::company::{APP_LOGIN, OWNER};
 use co_core::{Body, PrLinked, PrState, PullRequestRef, Repo, Sha};
 use co_fixtures::github::{Batch, FakeGitHub, Repo as _};
 use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, blocker, commit_id, resolved, session};
-use co_github::{Act, Head, Login, MergeMethod, Mirrors, Source};
+use co_github::{Act, FetchLogin, Head, Login, MergeMethod, Mirrors, Source};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::{Awaited, Record, Wake};
 use co_messages::messages::room::Room;
@@ -76,7 +76,7 @@ impl Desk {
             source: Source {
                 address: format!("file://{}/", root.join("origin").display()),
                 protocol: "file",
-                helper: None,
+                login: FetchLogin::Nobody,
             },
         };
         let staff = Arc::new(KeptStaff::of(Arc::clone(tasks.shared().reading())));

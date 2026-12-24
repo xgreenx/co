@@ -91,7 +91,7 @@ fi
 "#;
 
 /// The jobs of this company that launchd may have, in the order they restart.
-const EVERY_JOB: [Job; 4] = [Job::Webhook, Job::Ring, Job::Page, Job::Daemon];
+const EVERY_JOB: [Job; 5] = [Job::Webhook, Job::Ring, Job::Page, Job::Slack, Job::Daemon];
 
 /// A stand-in for launchctl: it logs each call; every job but the one ABSENT names is loaded when LOADED is set, the job
 /// STALE names prints a stale code requirement and its plist path, the kickstart of the job KICK_FAILS names fails, and so
@@ -1610,7 +1610,7 @@ fn a_machine_without_the_page_s_service_restarts_the_others_and_the_update_stand
     assert_eq!(ran.stopped(), None, "{}", ran.err);
     assert_eq!(
         checkout.kicks(),
-        [Job::Webhook, Job::Ring, Job::Daemon].map(Kickstart::kickstart)
+        [Job::Webhook, Job::Ring, Job::Slack, Job::Daemon].map(Kickstart::kickstart)
     );
     assert_eq!(checkout.markers(), BTreeSet::new());
 }
@@ -1869,7 +1869,7 @@ fn a_job_with_a_stale_code_requirement_is_loaded_again_from_its_plist() {
     );
     assert_eq!(
         checkout.kicks(),
-        [Job::Webhook, Job::Page, Job::Daemon].map(Kickstart::kickstart),
+        [Job::Webhook, Job::Page, Job::Slack, Job::Daemon].map(Kickstart::kickstart),
         "the other jobs are kickstarted"
     );
     assert_eq!(checkout.markers(), BTreeSet::new());

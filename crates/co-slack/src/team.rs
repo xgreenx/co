@@ -3,7 +3,10 @@
 use std::fmt;
 use std::sync::Arc;
 
-use co_core::{ChatMessage, ChatPerson, ChatWords, PullRequestRef, SlackPlace, SlackSettings, SlackStanding, TaskId};
+use co_core::{
+    ChatMessage, ChatPerson, ChatWords, PullRequestRef, SlackGrant, SlackPlace, SlackRight, SlackSettings,
+    SlackStanding, TaskId,
+};
 use co_reader::Shelf;
 use serde::{Deserialize, Serialize};
 
@@ -17,6 +20,17 @@ pub struct ChatAsker {
     pub place: SlackPlace,
     /// How Slack lists them.
     pub standing: SlackStanding,
+}
+
+impl ChatAsker {
+    /// Whether they may give tasks where they wrote.
+    pub fn gives_tasks(&self, settings: &SlackSettings) -> bool {
+        let ChatPerson::Slack { person } = &self.person;
+        matches!(
+            settings.grant(person, self.standing, &self.place),
+            SlackRight::May(SlackGrant { tasks: true, .. })
+        )
+    }
 }
 
 /// Somebody's words for the team.
@@ -39,15 +53,17 @@ pub struct ChatTask {
 pub enum Handover {
     /// They are a task now.
     Taken,
-    /// They went to the open task of their thread.
+    /// They went to the task of their thread.
     Added {
-        /// That task.
-        id: TaskId,
+        /// That task; none while it is not open yet.
+        id: Option<TaskId>,
     },
     /// The task of their thread is over, and no other starts there.
     Over,
     /// Whoever wrote them may give no task there.
     NoRight,
+    /// They hold a credential, so none of them is kept.
+    Credential,
     /// They are too long for a task.
     TooLong {
         /// The most characters of one.
@@ -145,6 +161,17 @@ pub enum TaskNewsKind {
         /// Their words, which no check has read yet.
         words: String,
     },
+}
+
+impl TaskNewsKind {
+    /// Whether the thread of a task kept back hears it only once the task is released. That the task is open or over it
+    /// hears all the same.
+    pub fn waits_for_release(&self) -> bool {
+        match self {
+            TaskNewsKind::RequestOpened { .. } | TaskNewsKind::RequestMerged { .. } | TaskNewsKind::Says { .. } => true,
+            TaskNewsKind::Opened { .. } | TaskNewsKind::Done | TaskNewsKind::Dropped => false,
+        }
+    }
 }
 
 /// Why the team did not answer. Whatever was asked is asked again.

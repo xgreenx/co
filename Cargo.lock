@@ -454,6 +454,7 @@ dependencies = [
  "co-run",
  "co-session",
  "co-shown",
+ "co-slack",
  "co-staff",
  "co-store",
  "co-sys",
