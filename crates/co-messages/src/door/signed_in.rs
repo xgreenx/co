@@ -6,9 +6,9 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::{fs, io};
+use std::{fmt, fs, io};
 
-use co_core::{At, Clock, Identity, ProviderId, Replace as _, SignIn};
+use co_core::{At, Clock, Identity, Line, ProviderId, Refusal, Replace as _, SignIn};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -16,7 +16,7 @@ use thiserror::Error;
 use crate::answer::Asking;
 use crate::door::{
     Browser, Chats, DoorError, Encoded, EntryCode, Knock, Made, Pass, PassDigest, Passkey, PasskeyError, Passkeys,
-    Purpose, Signed,
+    Purpose, Signed, Vouched,
 };
 use crate::members::Staff;
 
@@ -70,12 +70,37 @@ pub struct Listed {
     pub since: At,
 }
 
+impl fmt::Display for ProofKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ProofKind::Account(provider) => write!(f, "the account at {}", provider.as_str()),
+            ProofKind::Passkey => f.write_str("a passkey"),
+        }
+    }
+}
+
+impl fmt::Display for Listed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} ({})", self.kind, self.n)
+    }
+}
+
+/// A proof that is not on the list yet, as the owner reads it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Brought {
+    /// Its kind.
+    pub kind: ProofKind,
+    /// What its provider calls the account, for the owner to know it by. It is kept in no file.
+    pub called: Option<Line>,
+}
+
 /// A proof that is to join the list.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NewProof {
-    /// An account, as its provider named it to this program.
-    Account(Identity),
+    /// An account, as its provider vouched for it to this program.
+    Account(Vouched),
     /// A passkey the browser has just made.
     Passkey(Made),
 }
@@ -83,7 +108,7 @@ pub enum NewProof {
 /// A proof that a browser shows to sign in.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Brought {
+pub enum Proven {
     /// An account, as its provider named it to this program.
     Account(Identity),
     /// What a passkey signed.
@@ -129,6 +154,8 @@ pub enum Stood {
     In {
         /// What it was given.
         passes: Let,
+        /// The kinds it showed.
+        shown: BTreeSet<ProofKind>,
     },
 }
 
@@ -136,12 +163,12 @@ pub enum Stood {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Joined {
-    /// The code for exactly the proofs in `kinds`, for the owner to type.
+    /// The code for exactly the proofs in `brought`, for the owner to type.
     pub code: EntryCode,
     /// What the browser alone holds, to add another proof and to come in with.
     pub pass: Pass,
-    /// The kinds it brought.
-    pub kinds: BTreeSet<ProofKind>,
+    /// The proofs it brought.
+    pub brought: Vec<Brought>,
     /// Until when the code can be typed.
     pub until: At,
 }
@@ -168,8 +195,8 @@ pub enum Joins {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Enrolled {
-    /// The proofs that are new on the list.
-    pub added: Vec<Listed>,
+    /// The proofs that are new on the list, each with what its account is called.
+    pub added: Vec<(Listed, Option<Line>)>,
     /// The browser that brought them.
     pub knock: Knock,
 }
@@ -210,6 +237,15 @@ pub struct SignedIn {
     pub browsers: Vec<BrowserHere>,
     /// How the page is closed to the internet; none while it is not.
     pub closed: Option<Closed>,
+}
+
+impl From<SignInError> for Refusal {
+    fn from(error: SignInError) -> Refusal {
+        match error {
+            SignInError::Door(error) => error.into(),
+            other => Refusal::new(other.to_string()),
+        }
+    }
 }
 
 /// Why nobody signs in, joins or opens.
@@ -289,7 +325,8 @@ struct Joining {
     pass: PassDigest,
     code: EntryCode,
     knock: Knock,
-    proofs: Vec<Proof>,
+    /// Its proofs, each with what its account is called.
+    proofs: Vec<(Proof, Option<Line>)>,
     since: Timestamp,
     until: Timestamp,
     /// The numbers its proofs got on the list, once the owner typed the code.
@@ -352,7 +389,23 @@ impl From<&Kept> for Listed {
     }
 }
 
+impl From<&(Proof, Option<Line>)> for Brought {
+    fn from((proof, called): &(Proof, Option<Line>)) -> Brought {
+        Brought {
+            kind: proof.kind(),
+            called: called.clone(),
+        }
+    }
+}
+
 impl State {
+    fn takes_new(&self, now: Timestamp) -> Result<(), SignInError> {
+        match self.joins_until {
+            Some(until) if now < until => Ok(()),
+            _ => Err(SignInError::NotJoining),
+        }
+    }
+
     /// Forgets every browser that is on its way in, one whose code was typed too.
     fn lets_nobody_in(&mut self) {
         self.halfway.clear();
@@ -434,8 +487,16 @@ impl SignIns {
         Ok(())
     }
 
-    /// What a passkey signs for `purpose`.
+    /// Whether new proofs are taken now.
+    pub fn takes_new(&self) -> Result<(), SignInError> {
+        self.state()?.takes_new(self.company.clock.now())
+    }
+
+    /// What a passkey signs for `purpose`; none for a new one while new proofs are not taken.
     pub fn challenge(&self, purpose: &Purpose) -> Result<Encoded, SignInError> {
+        if *purpose == Purpose::Join {
+            self.takes_new()?;
+        }
         Ok(self.passkeys.challenge(purpose).map_err(DoorError::undrawn)?)
     }
 
@@ -454,11 +515,9 @@ impl SignIns {
     pub fn join(&self, knock: Knock, pass: Option<&Pass>, new: NewProof) -> Result<Joined, SignInError> {
         let now = self.company.clock.now();
         let mut state = self.state()?;
-        if state.joins_until.is_none_or(|until| now >= until) {
-            return Err(SignInError::NotJoining);
-        }
-        let proof = match new {
-            NewProof::Account(identity) => Proof::Account(identity),
+        state.takes_new(now)?;
+        let new = match new {
+            NewProof::Account(Vouched { account, called }) => (Proof::Account(account), called),
             NewProof::Passkey(made) => {
                 let passkey = self.passkeys.join(made)?;
                 let mut kept = state.file.proofs.iter();
@@ -466,7 +525,7 @@ impl SignIns {
                 if let Some(kept) = kept.find(same) {
                     return Err(SignInError::Listed(kept.n));
                 }
-                Proof::Passkey(passkey)
+                (Proof::Passkey(passkey), None)
             }
         };
         let own = Pass::draw().map_err(DoorError::undrawn)?;
@@ -480,12 +539,12 @@ impl SignIns {
             })
             .next();
         let mut proofs = before.map(|joining| joining.proofs).unwrap_or_default();
-        proofs.retain(|brought| brought.kind() != proof.kind());
-        proofs.push(proof);
+        proofs.retain(|(proof, _)| proof.kind() != new.0.kind());
+        proofs.push(new);
         let until = now + JOINING;
         let joined = Joined {
             code: code.clone(),
-            kinds: proofs.iter().map(Proof::kind).collect(),
+            brought: proofs.iter().map(Brought::from).collect(),
             until: until.into(),
             pass: own,
         };
@@ -523,7 +582,7 @@ impl SignIns {
         let mut file = state.file.clone();
         let mut numbers = BTreeSet::new();
         let mut added = Vec::new();
-        for proof in &state.joining[at].proofs {
+        for (proof, called) in &state.joining[at].proofs {
             if let Some(kept) = file.proofs.iter().find(|kept| kept.proof == *proof) {
                 numbers.insert(kept.n);
                 continue;
@@ -536,7 +595,7 @@ impl SignIns {
             };
             file.next += 1;
             numbers.insert(kept.n);
-            added.push(Listed::from(&kept));
+            added.push((Listed::from(&kept), called.clone()));
             file.proofs.push(kept);
         }
         self.keep(&mut state, file)?;
@@ -571,16 +630,16 @@ impl SignIns {
 
     /// Signs the browser of `knock` in, once it showed proofs of as many kinds as the settings ask for. A proof that is
     /// on no list leaves no trace.
-    pub fn sign_in(&self, knock: Knock, holds: &Holds, brought: Brought) -> Result<Stood, SignInError> {
+    pub fn sign_in(&self, knock: Knock, holds: &Holds, shown: Proven) -> Result<Stood, SignInError> {
         let now = self.company.clock.now();
         let mut state = self.state()?;
-        let brings = |kept: &&Kept| match (&kept.proof, &brought) {
-            (Proof::Account(own), Brought::Account(shown)) => own == shown,
-            (Proof::Passkey(own), Brought::Passkey(signed)) => own.number == signed.number,
+        let shows = |kept: &&Kept| match (&kept.proof, &shown) {
+            (Proof::Account(own), Proven::Account(account)) => own == account,
+            (Proof::Passkey(own), Proven::Passkey(signed)) => own.number == signed.number,
             _ => false,
         };
-        let kept = state.file.proofs.iter().find(brings).ok_or(SignInError::Unlisted)?;
-        if let (Proof::Passkey(own), Brought::Passkey(signed)) = (&kept.proof, &brought) {
+        let kept = state.file.proofs.iter().find(shows).ok_or(SignInError::Unlisted)?;
+        if let (Proof::Passkey(own), Proven::Passkey(signed)) = (&kept.proof, &shown) {
             self.passkeys.show(signed, own, &Purpose::SignIn)?;
         }
         let mut showed = BTreeSet::from([kept.n]);
@@ -616,7 +675,7 @@ impl SignIns {
             file.browsers.swap_remove(at);
         }
         let passes = self.admit(&mut state, file, knock, showed)?;
-        Ok(Stood::In { passes })
+        Ok(Stood::In { passes, shown })
     }
 
     /// Lets the browser of `knock` in, beside those of `file` that are still known.

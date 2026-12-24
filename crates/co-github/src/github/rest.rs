@@ -90,6 +90,9 @@ pub(crate) struct Pulled {
     pub(crate) merged_by: Option<Author>,
     /// What GitHub says of its merge; `unknown` while it works that out.
     pub(crate) mergeable_state: String,
+    pub(crate) draft: bool,
+    /// Its id for GraphQL.
+    pub(crate) node_id: String,
     pub(crate) head: CommitName,
     pub(crate) base: BaseName,
 }
@@ -324,7 +327,10 @@ pub(crate) struct Jobs {
 pub(crate) struct RunJob {
     pub(crate) id: u64,
     name: String,
+    status: RunStatus,
     conclusion: Option<Conclusion>,
+    started_at: Option<Stamp>,
+    completed_at: Option<Stamp>,
     run_attempt: u64,
     /// None or 0 until a machine takes it.
     runner_id: Option<u64>,
@@ -337,7 +343,10 @@ impl From<RunJob> for JobAttempt {
             name: job.name,
             attempt: job.run_attempt,
             machine: job.runner_id.is_some_and(|runner| runner != 0),
+            status: job.status,
             conclusion: job.conclusion,
+            started: job.started_at.map(|at| at.0),
+            ended: job.completed_at.map(|at| at.0),
         }
     }
 }

@@ -38,7 +38,7 @@ mod wake;
 pub use acts::{Acts, ActsError, Doer, Kind, NoDoer, NoProgramFile, ProgramFile};
 use approvals::ApprovalsFile;
 pub use approvals::{Approvals, Gate, GateName};
-pub use buttons::{Buttons, Doing, Meaning};
+pub use buttons::{Buttons, Doing};
 pub use disk::{Cache, DiskRules};
 pub use guides::Guide;
 use guides::RecallFile;
@@ -351,6 +351,25 @@ impl Build {
         Ok(self.toml::<PageFile>(PAGE)?.site)
     }
 
+    /// [`Build::site`] as origin's main last held `page.toml`: a line of the working tree alone names nobody who vouches
+    /// for the owner.
+    pub fn site_on_main(&self, runner: &dyn CommandRunner) -> Result<Option<Site>, Refusal> {
+        Ok(self.on_main::<PageFile>(PAGE, runner)?.site)
+    }
+
+    /// The build file `name` as origin's main last held it.
+    fn on_main<T: DeserializeOwned>(&self, name: &str, runner: &dyn CommandRunner) -> Result<T, Refusal> {
+        let argv = ["git", "show", &format!("refs/remotes/origin/main:./{name}")].map(String::from);
+        let command = Command::new(argv, GIT_DEADLINE)
+            .cwd(&self.root)
+            .env(Env::current().real().for_repo());
+        let shown = runner
+            .run(&command)
+            .and_then(Done::checked)
+            .map_err(|error| Refusal::new(format!("{name} on origin's main is not read: {error}")))?;
+        Ok(Build::parse(name, &String::from_utf8_lossy(&shown.stdout))?)
+    }
+
     /// The company's own texts that `co recall` searches, as `recall.toml` lists them; none without the file.
     pub fn guides(&self) -> Result<Vec<Guide>, ConfigError> {
         let listed: RecallFile = match self.toml(RECALL) {
@@ -368,15 +387,7 @@ impl Build {
     /// What may go from the machine's disk, as origin's main last held `disk.toml`: a line of the working tree alone
     /// lets nothing go.
     pub fn disk_on_main(&self, runner: &dyn CommandRunner) -> Result<DiskRules, Refusal> {
-        let argv = ["git", "show", &format!("refs/remotes/origin/main:./{DISK}")].map(String::from);
-        let command = Command::new(argv, GIT_DEADLINE)
-            .cwd(&self.root)
-            .env(Env::current().real().for_repo());
-        let shown = runner
-            .run(&command)
-            .and_then(Done::checked)
-            .map_err(|error| Refusal::new(format!("{DISK} on origin's main is not read: {error}")))?;
-        Ok(Build::parse(DISK, &String::from_utf8_lossy(&shown.stdout))?)
+        self.on_main(DISK, runner)
     }
 
     /// What the machine's queue of builds and tests may start, as `lanes.toml` lists it.

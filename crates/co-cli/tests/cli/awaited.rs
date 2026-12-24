@@ -96,15 +96,30 @@ impl Acts for Seen {
                 head,
             },
             Wanted::Rerun(run) => Act::Rerun { run, attempt: 2, head },
+            Wanted::StartWorkflow {
+                workflow,
+                branch,
+                inputs,
+            } => Act::StartWorkflow {
+                repo: workflow.repo,
+                workflow: workflow.file,
+                branch: branch.unwrap_or_else(|| "main".to_owned()),
+                head,
+                inputs,
+            },
         })
     }
 
     fn look(&self, act: &Act) -> Result<Look, Refusal> {
         let notes = vec!["checks still running".to_owned()];
-        let again = Some("It can't be taken back. Go on?".to_owned());
         Ok(match self.stopped {
             Some(why) => Look::Stopped(vec![why.to_owned()]),
-            None => Look::Ready(Box::new(Shown::of(act.clone(), Vec::new(), notes, again))),
+            None => Look::Ready(Box::new(Shown::of(
+                act.clone(),
+                Vec::new(),
+                Some("The site gets it.".to_owned()),
+                notes,
+            ))),
         })
     }
 }
@@ -424,6 +439,37 @@ fn a_button_is_named_by_one_word_and_read_from_github() {
     assert_eq!(asked_act(&pr, &[]), Ok(None));
 }
 
+/// A workflow's start is about no pull request and no run. Break: split an input at its last `=`, or keep the later of
+/// two with one name.
+#[test]
+fn a_button_starts_a_workflow_with_its_inputs() {
+    let start = ["--button", "start-workflow"];
+    let workflow = [
+        "--workflow",
+        "https://github.com/ada/company/actions/workflows/roll.yml",
+    ];
+    let typed = |more: &[&str]| asked_act(&[], &[&start, &workflow, more].concat());
+    let act = typed(&["--input", "network=testnet", "--input", "note=a=b", "--branch", "next"]);
+    let inputs = [("network", "testnet"), ("note", "a=b")];
+    let started = Act::StartWorkflow {
+        repo: "ada/company".parse().expect("a repository"),
+        workflow: "roll.yml".parse().expect("a workflow's file"),
+        branch: "next".to_owned(),
+        head: HEAD.parse().expect("a sha"),
+        inputs: inputs.map(|(name, value)| (name.to_owned(), value.to_owned())).into(),
+    };
+    assert_eq!(act, Ok(Some(started)));
+
+    let refused = |act: Result<Option<Act>, String>| act.expect_err("no such button");
+    assert!(refused(typed(&["--input", "network=a", "--input", "network=b"])).contains("`network` twice"));
+    assert!(refused(typed(&["--input", "network"])).contains("name=value"));
+    assert!(refused(asked_act(&[], &start)).contains("--workflow <link>"));
+    let elsewhere = ["--button", "merge", "--input", "network=a"];
+    assert!(refused(asked_act(&["--pr", PR], &elsewhere)).contains("start-workflow"));
+    let file = ["--button", "start-workflow", "--workflow", "roll.yml"];
+    assert!(refused(asked_act(&[], &file)).contains("not a workflow's link"));
+}
+
 /// Break: drop the environment without a word, and its writer believes that it was taken.
 #[test]
 fn a_button_that_does_not_go_with_its_item_is_refused() {
@@ -477,8 +523,8 @@ fn an_item_is_shown_with_what_its_button_does_now() {
         String::from_utf8(out).expect("UTF-8")
     };
     let open = format!(
-        "\nbutton: Approve\n  Pull request: {PR}\n  Commit: {HEAD}\n  to read: checks still running\n  asked once more: \
-         It can't be taken back. Go on?\n"
+        "\nbutton: Approve\n  Pull request: {PR}\n  Commit: {HEAD}\n  What it does: The site gets it.\n  \
+         to read: checks still running\n"
     );
     assert!(show(None).ends_with(&open), "{}", show(None));
     let closed = show(Some("the pull request is at another commit"));

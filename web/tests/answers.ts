@@ -3,6 +3,7 @@
 import type { Marks, Routes } from '../answers.js'
 import { traffic } from './answers/msg.traffic.js'
 import { day } from './answers/page.day.js'
+import { deploys } from './answers/page.deploys.js'
 import { members } from './answers/page.members.js'
 import { notes } from './answers/page.notes.js'
 import { roles } from './answers/page.roles.js'
@@ -13,7 +14,7 @@ import { waits } from './answers/page.waits.js'
 import { wishes } from './answers/page.wishes.js'
 
 /** The routes that answer with a sample; the test speaks for the others. */
-export type Answers = Omit<Routes, 'page.follow' | 'press.ask'>
+export type Answers = Omit<Routes, 'page.follow'>
 
 export const sample = (): Answers =>
   structuredClone({
@@ -28,6 +29,7 @@ export const sample = (): Answers =>
     'page.look': { creatures: { developer: 'dart', reviewer: 'eye' } },
     'msg.traffic': traffic,
     'page.wishes': wishes,
+    'page.deploys': deploys,
   })
 
 export const marks: Marks = {
@@ -39,4 +41,5 @@ export const marks: Marks = {
   prs: 1,
   unnamed: 1,
   quiet: 1,
+  deploys: 1,
 }
