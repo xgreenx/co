@@ -536,10 +536,9 @@ fn a_member_of_the_task_alone_asks_the_question_that_holds_it() {
 fn a_closed_tasks_question_tells_its_texts_to_the_tasks_members_alone() {
     let kitchen = Kitchen::new();
     let manager = session(MANAGER);
-    let closed = (0..7)
-        .map(|_| kitchen.folder.create("Another menu", &manager).id)
-        .next_back();
-    let closed: TaskId = closed.expect("a task").parse().expect("a task's id");
+    let ids = (0..7).map(|_| kitchen.folder.create("Another menu", &manager).id);
+    let ids: Vec<String> = ids.collect();
+    let closed: TaskId = ids[6].parse().expect("a task's id");
     assert_eq!(closed.as_str(), "T-0008");
     let question = Asking {
         about: closed.as_str().parse().expect("a task"),
