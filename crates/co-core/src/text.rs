@@ -54,6 +54,18 @@ impl OneLine for str {
     }
 }
 
+/// A text of hex digits, as a digest or an id is written.
+pub trait Hex {
+    /// Whether each character is `0` to `9` or `a` to `f`; a capital is none. How many there are, its caller asks.
+    fn is_hex(&self) -> bool;
+}
+
+impl Hex for str {
+    fn is_hex(&self) -> bool {
+        self.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    }
+}
+
 /// A letter, digit or `_`, as a regex's `\w` reads one.
 pub(crate) fn word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'

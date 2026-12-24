@@ -1,8 +1,6 @@
 //! `[site]` of `page.toml`: the address of the owner's page, its owner, and how the proxy before it names both.
 
-use std::fmt;
 use std::ops::Deref;
-use std::str::FromStr;
 
 use serde::Deserialize;
 
@@ -77,45 +75,22 @@ pub enum SiteError {
     },
 }
 
-impl FromStr for SiteName {
-    type Err = SiteError;
+crate::checked_text!(
+    SiteName,
+    |text| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_graphic() && byte != b'/'),
+    SiteError,
+    SiteError::Name
+);
 
-    fn from_str(text: &str) -> Result<SiteName, SiteError> {
-        let fits = !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_graphic() && byte != b'/');
-        match fits {
-            true => Ok(SiteName(text.to_owned())),
-            false => Err(SiteError::Name(text.to_owned())),
-        }
-    }
-}
-
-impl FromStr for HeaderName {
-    type Err = SiteError;
-
-    fn from_str(text: &str) -> Result<HeaderName, SiteError> {
+crate::checked_text!(
+    HeaderName,
+    |text| {
         let token = |byte: u8| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte);
-        match !text.is_empty() && text.bytes().all(token) {
-            true => Ok(HeaderName(text.to_owned())),
-            false => Err(SiteError::Header(text.to_owned())),
-        }
-    }
-}
-
-impl TryFrom<String> for SiteName {
-    type Error = SiteError;
-
-    fn try_from(text: String) -> Result<SiteName, SiteError> {
-        text.parse()
-    }
-}
-
-impl TryFrom<String> for HeaderName {
-    type Error = SiteError;
-
-    fn try_from(text: String) -> Result<HeaderName, SiteError> {
-        text.parse()
-    }
-}
+        !text.is_empty() && text.bytes().all(token)
+    },
+    SiteError,
+    SiteError::Header
+);
 
 impl Deref for SiteName {
     type Target = str;
@@ -130,11 +105,5 @@ impl Deref for HeaderName {
 
     fn deref(&self) -> &str {
         &self.0
-    }
-}
-
-impl fmt::Display for SiteName {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
     }
 }
