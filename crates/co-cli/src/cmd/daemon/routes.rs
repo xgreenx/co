@@ -201,9 +201,7 @@ impl<'d> Routes<'d> {
             screens: self.screens.clone(),
             works: self.staff.clone(),
         };
-        let presses = self
-            .daemon
-            .presses(&self.room, &self.github, &door, self.word_mail(), judges);
+        let presses = self.daemon.presses(&self.github, &door, self.word_mail(), judges);
         let buttons = presses.as_ref().map(|presses| Arc::clone(&presses.buttons));
         let mut handlers = self.events(arrived, Arc::new(news), buttons.clone())?;
         handlers.extend(self.sign_in());

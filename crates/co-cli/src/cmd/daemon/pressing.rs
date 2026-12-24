@@ -138,18 +138,11 @@ impl Looks for LiveLooks {
 impl Daemon {
     /// What takes the presses and the words of the browsers that `door` let in, for the company's daemon alone: one over
     /// a copy of the store must start nothing on GitHub. None, with an error in the log, where nobody can tell who does an act.
-    pub fn presses(
-        &self,
-        room: &Arc<Room>,
-        github: &Arc<Gh>,
-        door: &Arc<Door>,
-        words: WordMail,
-        judges: Judges,
-    ) -> Option<Presses> {
+    pub fn presses(&self, github: &Arc<Gh>, door: &Arc<Door>, words: WordMail, judges: Judges) -> Option<Presses> {
         if !self.company {
             return None;
         }
-        let pressing = self.pressing(room, github, &words.staff);
+        let pressing = self.pressing(&words.room, github, &words.staff);
         let pressing =
             pressing.inspect_err(|error| tracing::error!(%error, "co daemon: the page's buttons take no press"));
         let pressing = pressing.ok()?;
