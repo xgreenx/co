@@ -23,7 +23,7 @@ use co_core::{Acts, ActsError, Command, CommandRunner, Done, Env, Repo, RunError
 use thiserror::Error;
 
 use crate::ghapp::AppError;
-use co_core::shlex::LexError;
+use co_shlex::LexError;
 
 pub use env::{NESTED, ShimEnv};
 pub use gh::{CredentialCall, Expanded, GhAlias, GhCall};

@@ -25,7 +25,6 @@ mod refusal;
 mod replace;
 mod ruling;
 mod sessions;
-mod shlex;
 mod slack;
 mod subject;
 mod text;

@@ -55,6 +55,8 @@ struct Mac {
     /// The file of the holds, and what it held as the machine was started.
     file: PathBuf,
     written: Mutex<Option<Vec<u8>>>,
+    /// The release of its kernel.
+    kernel: Mutex<&'static str>,
 }
 
 impl Mac {
@@ -132,6 +134,9 @@ impl CommandRunner for Mac {
                          {\"Id\":\"c2\",\"Name\":\"/mine\",\"State\":{\"StartedAt\":\"2100-01-01T10:05:00Z\"}}]"
                     .to_owned();
             }
+            _ if docker && argv.iter().any(|arg| arg == "info") => {
+                said = format!("{}\n", self.kernel.lock().expect("the kernel"));
+            }
             _ if docker => "c1\nc2\n".clone_into(&mut said),
             Some("list") if self.fault(Fault::List) => code = 1,
             _ => {
@@ -184,6 +189,7 @@ impl Bench {
             amid: Mutex::default(),
             file: home.path().join("holds.json"),
             written: Mutex::default(),
+            kernel: Mutex::new("6.8.0-1"),
         });
         let keep = Some(Bench::keeper(&desk, &mac, &home));
         let bench = Bench {
@@ -734,4 +740,34 @@ fn holds_that_do_not_read_count_as_none_and_the_manager_hears() {
     assert_eq!(bench.told("local_manager").len(), 1);
     bench.at("10:05");
     assert_eq!(bench.power(), Power::Off);
+}
+
+/// Breaks: count a kernel's days anew with each hold or each daemon; tell of it at every hold; or go on counting the
+/// days of the one before it.
+#[test]
+fn a_kernel_that_stays_the_same_for_45_days_is_told_of_once() {
+    let mut bench = Bench::new();
+    let hold_on = |bench: &Bench, day: &str| {
+        bench.desk.at(&format!("{day}T10:00:00Z"));
+        bench.settle();
+        bench.hold("dry-developer").expect("the machine");
+        let kernel = bench.asks().stands().kernel.expect("a kernel");
+        let now = format!("{day}T10:00:00Z").parse().expect("a moment");
+        (kernel.old(now).is_some(), bench.told("local_team-lead").len())
+    };
+    assert_eq!(hold_on(&bench, "2100-01-01"), (false, 0));
+    assert_eq!(hold_on(&bench, "2100-02-15"), (false, 0));
+    bench.restart();
+    assert_eq!(hold_on(&bench, "2100-02-16"), (true, 1));
+    let told = bench.told("local_team-lead");
+    assert_eq!(
+        told,
+        ["The kernel of Docker's machine is old: 6.8.0-1 for 46 days, since 2100-01-01. Nothing renews it by itself."]
+    );
+    bench.restart();
+    assert_eq!(hold_on(&bench, "2100-02-17"), (true, 1));
+
+    *bench.mac.kernel.lock().expect("the kernel") = "6.8.0-2";
+    assert_eq!(hold_on(&bench, "2100-02-18"), (false, 1));
+    assert_eq!(hold_on(&bench, "2100-04-05"), (true, 2));
 }
