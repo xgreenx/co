@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use co_core::{Config, Decision, GateName, Group, PrSettled, PrState, PullRequestRef, Refusal};
+use co_core::{Config, Decision, GateName, Group, PrSettled, PrState, PullRequestRef, Refusal, ShortSha as _};
 use co_github::GitHub;
 use co_store::task::Task;
 
@@ -114,13 +114,12 @@ impl<'a> OnPr<'a> {
                 Decision::Approve => "an approve",
                 Decision::Changes => "a changes",
             };
-            let short = |sha: &str| sha.chars().take(12).collect::<String>();
             Refusal::new(format!(
                 "{} is at {}, so {noun} at {sha} is not recorded: read {}..{} first, then {decision} with --sha {}",
                 self.url,
                 live.head,
-                short(sha),
-                short(&live.head),
+                sha.short_sha(),
+                live.head.short_sha(),
                 live.head
             ))
         })

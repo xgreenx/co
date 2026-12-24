@@ -36,7 +36,7 @@ impl OnDisk<'_> {
 
     /// The file's content; none unless it is a regular file, since git lists no named pipe and a link's target is not
     /// ours.
-    pub(super) fn read(&self) -> io::Result<Option<Vec<u8>>> {
+    pub(crate) fn read(&self) -> io::Result<Option<Vec<u8>>> {
         let Some(mut file) = self.open()? else {
             return Ok(None);
         };
@@ -47,7 +47,7 @@ impl OnDisk<'_> {
 
     /// Appends `data` with one system call where the system takes it whole, so a reader without the lock sees all of it
     /// or nothing. A link is refused, and a named pipe nobody reads is refused rather than waited on.
-    pub(super) fn append(&self, data: &[u8]) -> io::Result<()> {
+    pub(crate) fn append(&self, data: &[u8]) -> io::Result<()> {
         if let Some(folder) = self.0.parent() {
             fs::create_dir_all(folder)?;
         }
@@ -61,7 +61,7 @@ impl OnDisk<'_> {
     }
 
     /// Removes the file, then the folder and the folder above it that it was the last file of, below `root`.
-    pub(super) fn remove(&self, root: &Path) -> io::Result<()> {
+    pub(crate) fn remove(&self, root: &Path) -> io::Result<()> {
         fs::remove_file(self.0)?;
         for folder in self.0.ancestors().skip(1).take(2) {
             if folder != root && folder.is_dir() && fs::read_dir(folder)?.next().is_none() {
@@ -73,7 +73,7 @@ impl OnDisk<'_> {
 
     /// Writes `data` to a temporary file beside the file, named `.status-…`, then renames it over the file: a reader
     /// sees the old content or the new, and a cut leaves at most the temporary file, which only co writes.
-    pub(super) fn replace(&self, data: &[u8]) -> io::Result<()> {
+    pub(crate) fn replace(&self, data: &[u8]) -> io::Result<()> {
         let path = self.0;
         let folder = path.parent().unwrap_or(Path::new("."));
         fs::create_dir_all(folder)?;
@@ -97,11 +97,11 @@ impl OnDisk<'_> {
 
 /// The id git gives a file's content.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Blob(String);
+pub(crate) struct Blob(String);
 
 impl Blob {
     /// The id of `data`; of a missing file, the zero id.
-    pub(super) fn of(data: Option<&[u8]>) -> Blob {
+    pub(crate) fn of(data: Option<&[u8]>) -> Blob {
         let Some(data) = data else {
             return Blob("0".repeat(40));
         };

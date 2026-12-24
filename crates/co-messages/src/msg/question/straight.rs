@@ -12,7 +12,7 @@ use super::{QuestionError, Questioning, Scene};
 use crate::question::Asking;
 
 /// Whose a question is to answer.
-pub(super) enum Answerer {
+pub(crate) enum Answerer {
     /// The next role of its asker's chain, or its topic's owner.
     Member,
     /// The owner, with what makes it so where that is not one of its answers.
@@ -21,7 +21,7 @@ pub(super) enum Answerer {
 
 impl Questioning {
     /// Whose `ask` is to answer by what it names; refused where it names a decision that keeps nothing there.
-    pub(super) fn answerer(&self, scene: &Scene, ask: &Asking) -> Result<Answerer, Refusal> {
+    pub(crate) fn answerer(&self, scene: &Scene, ask: &Asking) -> Result<Answerer, Refusal> {
         if let Some(id) = ask.kept_by {
             self.kept(scene, ask, id)?;
             return Ok(Answerer::Owner(Some(His::Decision(id))));

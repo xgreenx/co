@@ -36,7 +36,7 @@ pub struct WaitingTurn {
 
 impl Reader {
     /// `kept` as the page shows it. `now` tells where the button of an item stands that is still on the owner's list.
-    pub(super) fn pressed<'s>(
+    pub(crate) fn pressed<'s>(
         &self,
         kept: &KeptList,
         now: impl Fn(u32) -> Option<&'s Stand>,

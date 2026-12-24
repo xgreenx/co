@@ -15,7 +15,7 @@ use crate::task::TaskFile;
 /// One write in progress, under the store lock. Each method that adds to the store takes it, so nothing writes
 /// outside a write, and reads through it see what it added.
 pub struct Write<'s> {
-    pub(super) store: &'s Store,
+    pub(crate) store: &'s Store,
     /// Each file only co writes, as the write first read it; none when it was missing.
     base: RefCell<Vec<(String, Option<Vec<u8>>)>>,
     /// What the write appends to each file, in the order it first added to it.
@@ -23,16 +23,16 @@ pub struct Write<'s> {
     /// Each hand file written whole: its content as the write read it, and the new one.
     replaced: Vec<(String, Option<Vec<u8>>, Vec<u8>)>,
     /// Each task's `status.md` as the write leaves it, by task id.
-    pub(super) status: IndexMap<String, Vec<u8>>,
+    pub(crate) status: IndexMap<String, Vec<u8>>,
     /// What each part of the write did, for its commit's subject.
-    pub(super) kinds: Vec<String>,
+    pub(crate) kinds: Vec<String>,
 }
 
 /// What a write changes in a file: its content before and after, none when missing.
-pub(super) type Change = (String, Option<Vec<u8>>, Option<Vec<u8>>);
+pub(crate) type Change = (String, Option<Vec<u8>>, Option<Vec<u8>>);
 
 impl<'s> Write<'s> {
-    pub(super) fn new(store: &'s Store) -> Write<'s> {
+    pub(crate) fn new(store: &'s Store) -> Write<'s> {
         Write {
             store,
             base: RefCell::default(),
@@ -124,7 +124,7 @@ impl<'s> Write<'s> {
     }
 
     /// Adds `text` to the end of `path`, after what this write added to it before, or to the text that replaces it.
-    pub(super) fn add(&mut self, path: &str, text: &str) -> Result<(), StoreError> {
+    pub(crate) fn add(&mut self, path: &str, text: &str) -> Result<(), StoreError> {
         if let Some((.., new)) = self.replaced.iter_mut().find(|(p, ..)| p == path) {
             new.extend_from_slice(text.as_bytes());
             return Ok(());
@@ -152,12 +152,12 @@ impl<'s> Write<'s> {
     }
 
     /// Each file this write appends to, in the order it first added to it.
-    pub(super) fn added_paths(&self) -> impl Iterator<Item = &str> {
+    pub(crate) fn added_paths(&self) -> impl Iterator<Item = &str> {
         self.added.iter().map(|(path, _)| path.as_str())
     }
 
     /// What this write added to `path`.
-    pub(super) fn added(&self, path: &str) -> Option<&[u8]> {
+    pub(crate) fn added(&self, path: &str) -> Option<&[u8]> {
         self.added
             .iter()
             .find(|(p, _)| p == path)
@@ -190,7 +190,7 @@ impl<'s> Write<'s> {
     }
 
     /// The message log's current file as this write has it, which the rotation after the write reads.
-    pub(super) fn message_log(&self) -> Result<Option<Vec<u8>>, StoreError> {
+    pub(crate) fn message_log(&self) -> Result<Option<Vec<u8>>, StoreError> {
         self.read(&format!("{MESSAGES}/{CURRENT}"))
     }
 
@@ -198,7 +198,7 @@ impl<'s> Write<'s> {
     /// writes each `status.md`, then the hand files, then the hand files replaced whole, and commits them. A cut before
     /// the commit leaves nothing of the first, which the next write restores; what was written to a hand file stays
     /// there. On an error all of it is taken back, unless git committed it before it failed.
-    pub(super) fn land(self) -> Result<(), StoreError> {
+    pub(crate) fn land(self) -> Result<(), StoreError> {
         let store = self.store;
         for (path, old, _) in &self.replaced {
             if store.disk(path)? != *old {

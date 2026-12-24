@@ -11,10 +11,10 @@ use co_messages::word::Said;
 use crate::place::{Number, Place};
 
 /// A decision and the one that replaced it.
-pub(super) type Recorded<'p> = (&'p Decision, Option<&'p Decision>);
+pub(crate) type Recorded<'p> = (&'p Decision, Option<&'p Decision>);
 
 /// One piece of a talk, before anybody judged it.
-pub(super) enum Piece<'p> {
+pub(crate) enum Piece<'p> {
     /// A word of the owner's from the page.
     Word {
         said: &'p Said,
@@ -36,7 +36,7 @@ pub(super) enum Piece<'p> {
 
 impl<'p> Piece<'p> {
     /// The owner's word it is.
-    pub(super) fn word(&self) -> Option<&'p Said> {
+    pub(crate) fn word(&self) -> Option<&'p Said> {
         match self {
             Piece::Word { said, .. } => Some(said),
             Piece::Saying { .. } | Piece::Decided { .. } | Piece::Answer { .. } => None,
@@ -54,22 +54,22 @@ impl<'p> Piece<'p> {
 }
 
 /// What one talk is read from.
-pub(super) struct Pieces<'p> {
+pub(crate) struct Pieces<'p> {
     /// The task; none for the general talk.
-    pub(super) task: Option<&'p TaskId>,
+    pub(crate) task: Option<&'p TaskId>,
     /// What its `intake.md` quotes.
-    pub(super) sayings: &'p [Saying],
+    pub(crate) sayings: &'p [Saying],
     /// The owner's words that belong to it.
-    pub(super) words: Vec<&'p Said>,
+    pub(crate) words: Vec<&'p Said>,
     /// Every decision, the last recorded first.
-    pub(super) history: Vec<Recorded<'p>>,
+    pub(crate) history: Vec<Recorded<'p>>,
 }
 
 impl<'p> Pieces<'p> {
     /// Each piece at its place, with the decisions that stand on it. A decision goes to the word it was recorded from,
     /// else, in the task it was recorded in, to the saying that holds its words, else to a piece of its own with every
     /// other of the same words and moment.
-    pub(super) fn placed(self) -> BTreeMap<Place, Piece<'p>> {
+    pub(crate) fn placed(self) -> BTreeMap<Place, Piece<'p>> {
         let of_word = |said: &Said| Place::logged(said.at, Number::Word(said.id));
         let of_saying = |saying: &Saying| Place::new(saying.said.civil(), Number::Line(saying.number));
         let words: HashMap<WordId, Place> = self.words.iter().map(|said| (said.id, of_word(said))).collect();

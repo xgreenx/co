@@ -107,7 +107,7 @@ fn each_reviewers_last_verdict_names_the_head_it_judged() -> Outcome {
     let printed = Answers::passing().state(&desk, URL)?;
     let task = &desk.task;
     let verdicts = format!(
-        "\nverdicts in {task}:\n- security-auditor dry-security-auditor: approve at bbbbbbbbbbbb, not this head\n\
+        "\nverdicts in {task}:\n- security-auditor dry-security-auditor: approve at bbbbbbb, not this head\n\
          - developer dry-peer: approve at this head\nmissing: no approve that counts at its head\npeople"
     );
     assert!(printed.contains(&verdicts), "{printed}");

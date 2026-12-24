@@ -223,11 +223,11 @@ impl Acts for crate::Company<'_> {
 }
 
 /// How an item's button stands now, each line with its newline; nothing for an item without one.
-pub(super) struct Now(Option<Result<Look, Refusal>>);
+pub(crate) struct Now(Option<Result<Look, Refusal>>);
 
 impl Now {
     /// `button` as `acts` reads it now.
-    pub(super) fn of(acts: &impl Acts, button: Option<&Act>) -> Now {
+    pub(crate) fn of(acts: &impl Acts, button: Option<&Act>) -> Now {
         Now(button.map(|act| acts.look(act)))
     }
 }

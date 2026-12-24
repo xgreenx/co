@@ -192,7 +192,7 @@ impl From<QuestionError> for Refusal {
 }
 
 /// A task as the daemon finds it, with the members it can reach.
-struct Scene {
+pub(crate) struct Scene {
     task: Task,
     plan: Plan,
     reach: Reach,
