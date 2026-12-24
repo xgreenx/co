@@ -199,13 +199,13 @@ impl Desk {
         Desk::limited(StaffLimits::default())
     }
 
-    /// The desk of a company that has `roles` alone.
+    /// The desk of a company that has `roles` alone, each held by nobody yet.
     fn with_roles(roles: &[&str]) -> Desk {
         let company = CompanyRoles::of(roles.iter().map(|role| (*role, false)));
         let desk = Desk::of(StaffLimits::default(), company);
         let mut reach = desk.staff.0.lock().unwrap_or_else(|e| panic!("{e}"));
         let directory = Arc::make_mut(&mut reach.directory);
-        directory.roles.retain(|role, _| roles.contains(&role.as_str()));
+        directory.roles.clear();
         drop(reach);
         desk
     }
