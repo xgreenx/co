@@ -44,7 +44,7 @@ The first version with a number of its own. "Before" means a program built from 
   - `platforms`: sites and words beside which a person's name stands; a text with one stays off the page
   - `wishes`: the file among your tasks that lists the owner's wishes
   - `quiet`: the file that keeps this Mac's builds quiet while it stands
-  - `[creatures]` and `[orbits]`: how each role looks on the page, and what each orbit is called
+  - `[creatures]`, `[sigils]` and `[orbits]`: the creature and the emblem of each role on the page, and what each orbit is called
   - `[versions]`: the check that reports the versions pinned for testnet and mainnet
   - `[site]`: the page's address, its owner's login and the headers of the proxy before it; `co page` serves the page there
   - `[site.sign_in]`: how many proofs open that page and who vouches for the owner's accounts; `co page take-new` and `co page add` put the first ones on its list, by the code the page shows; with `internet`, the page's address there, `co page` also serves whoever comes over the open internet, on a socket of its own and only once signed in

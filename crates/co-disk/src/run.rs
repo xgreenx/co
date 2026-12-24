@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use co_core::Clock;
 
+use crate::docker::DockerDisk;
 use crate::log::{Record, RunLog, Take};
 use crate::look::{Disk, Examined, Goods, Kind, KindName, Stay};
 use crate::size::Size;
@@ -31,8 +32,8 @@ pub struct Run<'a> {
 }
 
 impl Run<'_> {
-    /// Deletes what `chosen` names and may still go, one thing after the other, until the owner stops all work. What
-    /// `chosen` doesn't name stays.
+    /// Deletes what `chosen` names and may still go, one thing after the other, until the owner stops all work, and has
+    /// Docker give back what it no longer uses. What `chosen` doesn't name stays.
     pub fn free(&self, chosen: &[Kind]) -> io::Result<()> {
         if let Some(keep) = self.disk.lost_keep() {
             let why = format!("the settings keep {}, which is not there: nothing goes", keep.display());
@@ -57,6 +58,10 @@ impl Run<'_> {
                     stay: Stay { name, why },
                 })?;
             }
+        }
+        if !(self.stopped)() {
+            let gave = DockerDisk(self.disk.runner).give_back();
+            self.log.add(&Record::Docker(gave.into()))?;
         }
         self.log.add(&Record::Ended {
             at: self.clock.now().into(),

@@ -342,6 +342,7 @@ impl Queues {
                 | Record::Merged(_)
                 | Record::Meeting(_)
                 | Record::Decided(_)
+                | Record::DecisionsShown(_)
                 | Record::Genesis(_)
                 | Record::Imported(_)
                 | Record::Unknown

@@ -29,6 +29,7 @@ use co_messages::envelope::{
     StandsRoute,
 };
 use co_messages::messages::record::Wake;
+use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute};
 use co_messages::question;
 use co_messages::queue::{Item, QueueCheck, Resolve, ResolveRoute, Resolved, ReviewAsk, Stop};
 use co_store::roster::{Change, FOLDER};
@@ -85,12 +86,15 @@ struct Queue {
     open: Vec<Item>,
     /// Each resolution the daemon took.
     resolved: Vec<Resolve>,
+    /// Whether the caller asked for the owner's decisions new to it.
+    decided: bool,
 }
 
 /// What a route is asked: a message, a resolution of an ask, the id of a message to show, or a task.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Written {
+    Decisions(DecisionsAsk),
     Message(Outgoing),
     Resolution(Resolve),
     Shown(MessageId),
@@ -226,6 +230,10 @@ impl Case {
                 (ResolveRoute::NAME, Some(Written::Resolution(resolve)), None) => Answer::of(&taken.resolve(resolve)),
                 (question::OpenRoute::NAME, Some(Written::Task(task)), _) if tasks.join(task.as_str()).is_dir() => {
                     Answer::of(&Vec::<QuestionId>::new())
+                }
+                (DecisionsRoute::NAME, Some(Written::Decisions(DecisionsAsk::New)), _) => {
+                    taken.1.lock().expect("the queue").decided = true;
+                    Answer::of(&None::<String>)
                 }
                 (ShowRoute::NAME, Some(Written::Shown(id)), _) => Answer::of(&word(id, "local_team-lead")),
                 (ReadRoute::NAME, Some(Written::Read(ids)), _) => {
@@ -382,7 +390,8 @@ impl Case {
 }
 
 /// Breaks: print nothing on a take, and the taker reads neither its row nor who agrees the route; write no name in the
-/// owner cell, and the row stays free; print no open question, and the taker codes past what waits on the owner; tell
+/// owner cell, and the row stays free; print no open question, and the taker codes past what waits on the owner; ask for
+/// no decision, and it codes past what holds for the row; tell
 /// nobody, and the team lead does not learn who took the row; hold the take on an ask its taker has not answered, and
 /// the free row waits; let an unread message past too, and the taker goes on without reading what may stop it.
 #[test]
@@ -435,6 +444,10 @@ fn a_take_names_its_taker_in_the_row_prints_what_to_read_before_code_and_tells_t
     assert!(case.file("plan.md").contains(taken));
     assert_eq!(post.inbox("team-lead"), [format!("{}: dev-9 took row A.", case.task)]);
     assert_eq!(post.waiting(), 0, "only the team lead hears");
+    assert!(
+        post.1.lock().expect("the queue").decided,
+        "it asks for the row's decisions"
+    );
     assert!(
         post.1.lock().expect("the queue").resolved.is_empty(),
         "the ask stays open"

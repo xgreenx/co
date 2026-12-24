@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::rc::Rc;
 use std::str::FromStr;
+use std::sync::Arc;
 
 use co_core::{DecisionId, Plan, ProjectName, Projects, Refusal, Repo, Row, TaskId};
 use co_store::task::{LoadError, Task, TaskFile, Tasks};
@@ -152,7 +153,7 @@ pub struct Moment<'t, T: Tasks + ?Sized> {
 /// A task as an end asks for it.
 struct State {
     open: bool,
-    rows: Vec<Row>,
+    rows: Arc<[Row]>,
 }
 
 impl Reach {
@@ -352,9 +353,18 @@ impl<'t, T: Tasks + ?Sized> Moment<'t, T> {
     pub fn with(self, task: &Task, plan: &Plan) -> Moment<'t, T> {
         let state = State {
             open: task.open(),
-            rows: plan.rows(),
+            rows: plan.rows().into(),
         };
         self.read.borrow_mut().insert(task.id.clone(), Some(Rc::new(state)));
+        self
+    }
+
+    /// The moment with `task` open and its plan's `rows` as its caller keeps them, read from no file.
+    pub fn open(self, task: &TaskId, rows: Arc<[Row]>) -> Moment<'t, T> {
+        let state = State { open: true, rows };
+        self.read
+            .borrow_mut()
+            .insert(task.as_str().to_owned(), Some(Rc::new(state)));
         self
     }
 
@@ -396,7 +406,9 @@ impl State {
     fn of(tasks: &(impl Tasks + ?Sized), task: &TaskId) -> Result<State, LoadError> {
         Ok(State {
             open: tasks.load(task.as_str())?.open(),
-            rows: Plan::from(tasks.text(task.as_str(), TaskFile::Plan)?.as_str()).rows(),
+            rows: Plan::from(tasks.text(task.as_str(), TaskFile::Plan)?.as_str())
+                .rows()
+                .into(),
         })
     }
 
