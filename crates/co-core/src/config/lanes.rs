@@ -68,6 +68,7 @@ pub struct Ci {
     pub check: String,
     /// The job whose log lists each test with its result. Without it no command that names tests has an answer.
     pub tests: Option<String>,
+    /// The commands whose runs the jobs answer. One with options answers those that begin with the same words.
     covers: Vec<Program>,
 }
 
@@ -96,7 +97,7 @@ impl fmt::Display for Lane {
     }
 }
 
-/// The options of `cargo test` and of a test program whose value is the next word.
+/// The options of `cargo` and of a test program whose value is the next word.
 const VALUED: &[&str] = &[
     "--manifest-path",
     "--target-dir",
@@ -121,6 +122,7 @@ const VALUED: &[&str] = &[
     "--logfile",
     "--config",
     "-Z",
+    "-D",
 ];
 
 /// The options of `cargo test` that change neither which tests run nor what they do.
@@ -210,11 +212,12 @@ impl<'c> Cargo<'c> {
         one && !self.options.iter().any(|(option, _)| WIDER.contains(option))
     }
 
-    /// Whether no option changes which tests run or how.
-    fn plain(&self) -> bool {
-        self.options
-            .iter()
-            .all(|(option, value)| QUIET.contains(option) || *option == "--test" && value.is_some())
+    /// Whether no option but those of `known` changes which tests run or how.
+    fn plain_beside(&self, known: &[(&str, Option<&str>)]) -> bool {
+        self.options.iter().all(|option| {
+            let (name, value) = option;
+            QUIET.contains(name) || *name == "--test" && value.is_some() || known.contains(option)
+        })
     }
 }
 
@@ -299,8 +302,11 @@ impl Lanes {
     /// The jobs on GitHub that answer `command` for `repo`; none where only a run does.
     pub fn ci(&self, repo: &Repo, command: &[String]) -> Option<&Ci> {
         let ci = self.repo.get(repo)?.ci.as_ref()?;
-        let covers = ci.covers.iter().any(|program| program.starts(command))
-            && Cargo::of(command).is_none_or(|cargo| cargo.plain());
-        covers.then_some(ci)
+        let cargo = Cargo::of(command);
+        let covers = |program: &Program| {
+            let known = Cargo::of(&program.0).map_or_else(Vec::new, |known| known.options);
+            program.starts(command) && cargo.as_ref().is_none_or(|cargo| cargo.plain_beside(&known))
+        };
+        ci.covers.iter().any(covers).then_some(ci)
     }
 }

@@ -6,10 +6,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use co_core::{Command, CommandRunner, Env, RunError};
+use co_usage::{Headless, HeadlessEnd};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::session::{ApiKey, Ending, input};
+use crate::session::{ApiKey, Bounds, input};
 
 /// The session's whole system prompt, and its answer's schema.
 const PROMPT: &str = include_str!("asks.md");
@@ -35,6 +36,14 @@ pub enum Ask {
     Cancel,
     /// It could be either, or is neither: its writer is asked.
     Unclear,
+}
+
+impl Ask {
+    /// What `message` wants, where its first word says so and no session has to read it: one that begins with "Task:".
+    pub fn plain(message: &str) -> Option<Ask> {
+        let start = message.trim_start().get(..TASK.len())?;
+        start.eq_ignore_ascii_case(TASK).then_some(Ask::Task)
+    }
 }
 
 /// The session's answer.
@@ -80,24 +89,20 @@ pub struct Answerer {
 }
 
 impl Answerer {
-    /// What `message`, the writer's own words, wants. One that begins with "Task:" is a task without a session.
+    /// What `message`, the writer's own words, wants. [`Ask::plain`] costs no session.
     pub fn sort(&self, message: &str) -> Result<Ask, AskError> {
-        let message = message.trim();
-        if message
-            .get(..TASK.len())
-            .is_some_and(|start| start.eq_ignore_ascii_case(TASK))
-        {
-            return Ok(Ask::Task);
+        if let Some(ask) = Ask::plain(message) {
+            return Ok(ask);
         }
         let given = Given {
-            message: message.chars().take(GIVEN).collect(),
+            message: message.trim().chars().take(GIVEN).collect(),
         };
         let command = Command::new(self.sorting(), DEADLINE)
             .env(self.key.session(&self.env, &self.home))
             .cwd(&self.home)
             .input(input(&given)?);
         let done = self.runner.run(&command)?;
-        let ending: Ending<Sorted> =
+        let ending: HeadlessEnd<Sorted> =
             serde_json::from_slice(&done.stdout).map_err(|_| AskError::Unanswered(done.code))?;
         tracing::info!(usd = ending.spent().usd, "co answerer: sorted a message");
         match ending.structured_output {
@@ -109,30 +114,22 @@ impl Answerer {
     /// The sorting's command line, which every process of this user can read: it holds neither the message nor the
     /// key.
     fn sorting(&self) -> Vec<String> {
-        let program = self.program.display().to_string();
-        [
-            program.as_str(),
-            "-p",
-            "--bare",
-            "--model",
-            &self.model,
-            "--system-prompt",
-            PROMPT,
-            "--tools",
-            "",
-            "--setting-sources",
-            "",
-            "--strict-mcp-config",
-            "--disable-slash-commands",
-            "--no-session-persistence",
-            "--max-budget-usd",
-            DOLLARS,
-            "--json-schema",
-            SCHEMA,
-            "--output-format",
-            "json",
-        ]
-        .map(str::to_owned)
-        .to_vec()
+        let bounds = Bounds {
+            schema: SCHEMA,
+            dollars: DOLLARS,
+            looks: None,
+        };
+        self.paid(PROMPT, &bounds)
+    }
+
+    /// The command line of a session that the key pays for: with `--bare` claude takes no sign-in but the key.
+    pub(crate) fn paid(&self, prompt: &str, bounds: &Bounds<'_>) -> Vec<String> {
+        let session = Headless {
+            program: &self.program,
+            model: &self.model,
+            prompt,
+            tools: "",
+        };
+        session.argv(&[&["--bare"], &bounds.flags()[..]].concat())
     }
 }

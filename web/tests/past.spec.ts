@@ -6,6 +6,9 @@ const status = (page: Page) => page.getByRole('button', { name: 'Open Status' })
 
 // Breaks: read the history when the card opens; or forget the parts that stand when an earlier one comes.
 test('the page of the status ends with what was done, a part at a time', async ({ company, page }, info) => {
+  const newest = company.answers['page.history']!
+  const place = newest.entries.at(-1)!.place
+  newest.next = place
   await company.open('/#task/T-0001')
   await expect(page.locator('#card .status .road')).toBeVisible()
   expect(company.reads()).not.toContain('page.history')
@@ -28,7 +31,7 @@ test('the page of the status ends with what was done, a part at a time', async (
   await past(page).getByRole('button', { name: 'Earlier' }).click()
   await expect(lines).toHaveCount(4)
   await expect(lines.last()).toHaveText('Item 2, not shown hereasked of you: its run ended: failure2 May')
-  expect(new URLSearchParams(company.queries['page.history']).get('before')).toBe('2026-05-04/1')
+  expect(new URLSearchParams(company.queries['page.history']).get('before')).toBe(place)
   await expect(past(page).getByRole('button', { name: 'Earlier' })).toBeHidden()
 })
 

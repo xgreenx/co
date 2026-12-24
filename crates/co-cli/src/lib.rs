@@ -17,6 +17,7 @@ pub mod cmd {
     pub mod company;
     pub mod daemon;
     pub mod disk;
+    pub mod docker;
     mod doers;
     pub mod env_file;
     pub mod hook;
@@ -35,6 +36,7 @@ pub mod cmd {
     pub mod run;
     pub mod settings;
     pub mod shims;
+    pub mod slack;
     pub mod staff;
     pub mod task;
     pub mod timeout;
@@ -64,11 +66,12 @@ use clap::{Parser, Subcommand};
 use cmd::daemon::hearing::StoreHearing;
 use cmd::msg::Desk;
 use cmd::{
-    agent::AgentArgs, awaited::WaitCommand, company::CompanyArgs, daemon::DaemonArgs, disk::DiskArgs, hook::HookArgs,
-    knowledge::KnowledgeArgs, ledger::LedgerArgs, limits::LimitsArgs, memory::MemoryArgs, msg::MsgArgs, page::PageArgs,
-    prs::PrsArgs, question::AnswerArgs, question::AskArgs, roles::RolesArgs, run::RunCommand, settings::SettingsArgs,
-    shims::ShimsArgs, staff::StaffArgs, task::TaskArgs, timeout::TimeoutArgs, update::CommandsArgs, update::UpdateArgs,
-    usage::UsageArgs, watch::WatchArgs, word::WordCommand,
+    agent::AgentArgs, awaited::WaitCommand, company::CompanyArgs, daemon::DaemonArgs, disk::DiskArgs,
+    docker::DockerArgs, hook::HookArgs, knowledge::KnowledgeArgs, ledger::LedgerArgs, limits::LimitsArgs,
+    memory::MemoryArgs, msg::MsgArgs, page::PageArgs, prs::PrsArgs, question::AnswerArgs, question::AskArgs,
+    roles::RolesArgs, run::RunCommand, settings::SettingsArgs, shims::ShimsArgs, slack::SlackCommand, staff::StaffArgs,
+    task::TaskArgs, timeout::TimeoutArgs, update::CommandsArgs, update::UpdateArgs, usage::UsageArgs, watch::WatchArgs,
+    word::WordCommand,
 };
 use co_core::company::{Settings, SettingsError};
 use co_core::daemon::{self, Daemon, NoSocket, Socket, StoreId, StoreKind};
@@ -754,6 +757,9 @@ pub enum Area {
     /// The owner's words from the page, looked up by their number.
     #[command(subcommand)]
     Word(WordCommand),
+    /// `slack`: the company's application in Slack.
+    #[command(subcommand, hide = true)]
+    Slack(SlackCommand),
     /// `next` and `webhook`: what waits on the caller, and GitHub's webhook deliveries.
     #[command(flatten)]
     Watch(WatchArgs),
@@ -792,6 +798,8 @@ pub enum Area {
     /// What could go from this machine's disk because it can be built or fetched again: old build folders and caches.
     /// It deletes nothing.
     Disk(DiskArgs),
+    /// The virtual machine Docker runs in: whether it is on, and who holds it until when. It runs only while held.
+    Docker(DockerArgs),
     /// The machine's one queue of builds and tests.
     #[command(subcommand)]
     Run(RunCommand),
@@ -817,6 +825,7 @@ impl Command for Area {
             Area::Ask(args) => args.queue(),
             Area::Answer(args) => args.queue(),
             Area::Word(args) => args.queue(),
+            Area::Slack(args) => args.queue(),
             Area::Watch(args) => args.queue(),
             Area::Company(args) => args.queue(),
             Area::Daemon(args) => args.queue(),
@@ -830,6 +839,7 @@ impl Command for Area {
             Area::Usage(args) => args.queue(),
             Area::Prs(args) => args.queue(),
             Area::Disk(args) => args.queue(),
+            Area::Docker(args) => args.queue(),
             Area::Run(args) => args.queue(),
             Area::Agent(args) => args.queue(),
             Area::Memory(args) => args.queue(),
@@ -856,6 +866,7 @@ impl Command for Area {
             Area::Ask(args) => checked.hand(ctx, args),
             Area::Answer(args) => checked.hand(ctx, args),
             Area::Word(args) => checked.hand(ctx, args),
+            Area::Slack(args) => checked.hand(ctx, args),
             Area::Watch(args) => checked.hand(ctx, args),
             Area::Company(args) => checked.hand(ctx, args),
             Area::Daemon(args) => checked.hand(ctx, args),
@@ -869,6 +880,7 @@ impl Command for Area {
             Area::Usage(args) => checked.hand(ctx, args),
             Area::Prs(args) => checked.hand(ctx, args),
             Area::Disk(args) => checked.hand(ctx, args),
+            Area::Docker(args) => checked.hand(ctx, args),
             Area::Run(args) => checked.hand(ctx, args),
             Area::Agent(args) => checked.hand(ctx, args),
             Area::Memory(args) => checked.hand(ctx, args),

@@ -29,7 +29,7 @@ use co_messages::msg::press::judged::Judges;
 use co_messages::msg::press::routes::{Challenges, Presses};
 use co_messages::msg::press::words_alone::WordsAlone;
 use co_messages::msg::prompt::Prompting;
-use co_messages::msg::question::Questioning;
+use co_messages::msg::question::{Deciding, Questioning};
 use co_messages::msg::reads::Reading;
 use co_messages::msg::stands::Standing;
 use co_messages::msg::taken::TakenRoute;
@@ -70,6 +70,7 @@ use co_usage::Tally;
 use co_watch::conflicts::ConflictNews;
 use co_watch::conflicts::given::{GivenRoute, Givens};
 use co_watch::deploys::RunNews;
+use co_watch::dockerkeep::DockerDesk;
 use co_watch::duty::Records;
 use co_watch::headchecks::HeadChecks;
 use co_watch::hook::{Arrivals, GitHubSettlements, Misses};
@@ -78,6 +79,7 @@ use co_watch::prs::{Hears, Prs};
 use co_watch::unnamed::StoreScreens;
 use co_watch::versions::Versions;
 
+use super::deciding::LedgerDecides;
 use super::hearing::StoreHearing;
 use super::managers::Managers;
 use super::now::Now;
@@ -117,6 +119,8 @@ pub struct Followed {
     pub underway: Arc<Underway>,
     /// What hears of a push to a base and of a pull request.
     pub conflicts: Arc<ConflictNews>,
+    /// Where members ask for Docker's machine; none where no settings describe one.
+    pub docker: Option<DockerDesk>,
 }
 
 impl<'d> Routes<'d> {
@@ -170,6 +174,34 @@ impl<'d> Routes<'d> {
         Arc::clone(&self.begun)
     }
 
+    /// What answers on the tasks' questions, by the members and by the owner.
+    fn questioning(&self) -> Questioning {
+        let decides = LedgerDecides {
+            store: Arc::clone(&self.daemon.store),
+            config: self.daemon.config.clone(),
+            build: self.daemon.build.clone(),
+        };
+        Questioning {
+            sending: self.sending(),
+            store: Arc::clone(&self.daemon.store),
+            routing: self.daemon.config.routing.clone(),
+            deciding: Arc::new(Deciding::by(Arc::new(decides))),
+        }
+    }
+
+    /// What sends the members' messages.
+    fn sending(&self) -> Sending {
+        Sending {
+            room: self.room.clone(),
+            staff: self.staff.clone(),
+            secrets: Arc::new(self.daemon.config.approvals.clone()),
+            settlements: Arc::new(GitHubSettlements(self.github.clone())),
+            hearing: self.hearing.clone(),
+            clock: self.clock.clone(),
+            limits: self.limits.clone(),
+        }
+    }
+
     /// What carries out the owner's words and sends them to who reads them.
     pub fn word_mail(&self) -> WordMail {
         WordMail {
@@ -184,6 +216,7 @@ impl<'d> Routes<'d> {
                 clock: self.clock.clone(),
                 turn: Mutex::default(),
             },
+            questions: self.questioning(),
             routing: self.daemon.config.routing.clone(),
             clock: self.clock.clone(),
         }
@@ -352,15 +385,7 @@ impl<'d> Routes<'d> {
             clock: self.clock.clone(),
             turn: Mutex::new(()),
         };
-        let sending = Sending {
-            room: self.room.clone(),
-            staff: self.staff.clone(),
-            secrets: Arc::new(self.daemon.config.approvals.clone()),
-            settlements: Arc::new(GitHubSettlements(self.github.clone())),
-            hearing: self.hearing.clone(),
-            clock: self.clock.clone(),
-            limits: self.limits.clone(),
-        };
+        let sending = self.sending();
         let carried = Carried {
             room: self.room.clone(),
             staff: self.staff.clone(),
@@ -392,11 +417,7 @@ impl<'d> Routes<'d> {
             staff: self.staff.clone(),
             clock: self.clock.clone(),
         };
-        let questioning = Questioning {
-            sending: sending.clone(),
-            store: store.clone(),
-            routing: self.daemon.config.routing.clone(),
-        };
+        let questioning = self.questioning();
         let nexts = Nexts {
             store: store.clone(),
             merge: self.daemon.config.approvals.merge.clone(),
@@ -459,8 +480,19 @@ impl<'d> Routes<'d> {
             )),
             Arc::new(Served::<question::OpenRoute, _>::of(questioning, identify.clone())),
             Arc::new(Served::<GivenRoute, _>::of(givens, identify.clone())),
-            Arc::new(Served::<NextRoute, _>::of(nexts, identify)),
+            Arc::new(Served::<NextRoute, _>::of(nexts, identify.clone())),
         ];
+        if let Some(docker) = &self.followed.docker {
+            handlers.extend::<Handlers>(vec![
+                Arc::new(Served::<co_docker::HoldRoute, _>::of(docker.clone(), identify.clone())),
+                Arc::new(Served::<co_docker::ExtendRoute, _>::of(
+                    docker.clone(),
+                    identify.clone(),
+                )),
+                Arc::new(Served::<co_docker::DoneRoute, _>::of(docker.clone(), identify.clone())),
+                Arc::new(Served::<co_docker::LookRoute, _>::of(docker.clone(), identify)),
+            ]);
+        }
         handlers.extend(through);
         handlers
     }

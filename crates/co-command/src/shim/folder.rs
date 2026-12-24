@@ -1,16 +1,8 @@
 //! The repository of the folder a gh call runs in: what git's remotes there name for a read, what gh answers for a write.
 
-use std::sync::LazyLock;
-
-use co_core::{Repo, pattern};
-use regex::Regex;
+use co_core::Repo;
 
 use super::{Shim, ShimEnv, ShimError};
-
-/// A remote's URL of a repository on GitHub, in each form git takes.
-static REMOTE: LazyLock<Regex> = pattern!(
-    r"^(?i:https://(?:[^/@]*@)?github\.com/|ssh://git@github\.com(?::22)?/|git@github\.com:)([\w.-]+/[\w.-]+?)(?:\.git)?/?$"
-);
 
 /// What git's config says of a folder's remotes: the lines of `git config --get-regexp`, each a key and its value.
 struct Remotes<'a>(&'a str);
@@ -33,7 +25,7 @@ impl Remotes<'_> {
                 }
                 continue;
             }
-            let named: Repo = REMOTE.captures(value)?[1].parse().ok()?;
+            let named = Repo::of_remote(value)?;
             if one.as_ref().is_some_and(|one| *one != named) {
                 return None;
             }

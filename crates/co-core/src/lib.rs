@@ -53,7 +53,7 @@ mod verdict;
 mod way;
 
 pub use at::{At, AtError};
-pub use chat::ChatWords;
+pub use chat::{ChatMessage, ChatPerson, ChatRecord, ChatRecordError, ChatStep, ChatWords};
 pub use clock::{Clock, SystemClock};
 pub use conclusion::{Conclusion, Unconcluded};
 pub use config::*;
@@ -77,7 +77,7 @@ pub use line::{Held, Line, WrittenOut};
 pub use okapi::Okapi;
 pub use orbit::Orbit;
 pub use passage::Passage;
-pub use plan::{Label, Plan, Row, TableLine};
+pub use plan::{Label, Plan, Row, TableLine, unmarked};
 pub use pr_state::{PrState, PrStateError};
 pub use process::{
     Attendance, Callers, Command, CommandRunner, Done, Env, Exited, FormerName, HOST_SESSION, HoldError,

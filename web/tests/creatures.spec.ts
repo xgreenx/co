@@ -120,7 +120,7 @@ test('small ones circle a large member near by and never touch it', async () => 
 
 // Breaks: give each role a kind of the page's own; or leave out what `frame` answers.
 test('a role is drawn as the creature the company gives it, and its name knows how far down that reaches', async () => {
-  const spot = (task: string | null) => ({ at: { x: 0, y: task === 'T-0001' ? 200 : 0, z: 0 }, radius: 10 })
+  const spot = (task: string | null) => ({ at: { x: 0, y: task === 'T-0001' ? 220 * MEMBER : 0, z: 0 }, radius: 11 * MEMBER })
   const look = await flock()
   const all = crowd(look, pods(), spot)
   // One waits for the other, far below it, and so looks straight down.

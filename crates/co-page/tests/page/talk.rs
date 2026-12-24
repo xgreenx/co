@@ -4,12 +4,19 @@ use std::sync::{Arc, Mutex};
 
 use co_core::company::OWNER;
 use co_core::daemon::Serves as _;
-use co_core::{Build, Config, MemberName, Refusal, StaffLimits, SystemClock, TaskId, Way, WordId};
+use co_core::{
+    Build, Config, DecisionId, MemberName, PullRequestRef, Refusal, RunRef, StaffLimits, SystemClock, TaskId, Way,
+    WordId,
+};
 use co_ledger::decisions::{Draft, Spoken};
 use co_messages::awaited::Item;
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Awaited, AwaitedDone, Ending, MessageId, Parked, Record, Sent, Until};
+use co_messages::messages::record::{Awaited, AwaitedDone, Ending, MessageId, Parked, Record, RunNow, Sent, Until};
 use co_messages::messages::room::{Part, Room};
+use co_messages::msg::question::{Decides, Deciding, OwnersAnswer, Questioning};
+use co_messages::msg::wait::{Heard, Hearing};
+
+use co_messages::send::{Sending, Settlements};
 use co_messages::word::{Came, Company, Form, PauseNotices, Word, WordMail, Worded, Words};
 use co_page::talk::{Ask, Entry, Settled, Talk, TalkRoute, TaskTalk, What, WordReader};
 use co_store::store::Store;
@@ -57,6 +64,37 @@ impl Company for Everybody {
     }
 }
 
+/// GitHub where every pull request is open.
+struct OpenPrs;
+
+impl Settlements for OpenPrs {
+    fn settled(&self, _: &PullRequestRef) -> Result<Option<Ending>, Refusal> {
+        Ok(None)
+    }
+
+    fn run(&self, _: &RunRef) -> Result<RunNow, Refusal> {
+        Ok(RunNow::default())
+    }
+}
+
+/// No test here parks a wait, so no send asks what keeps one.
+struct Unasked;
+
+impl Hearing for Unasked {
+    fn look(&self) -> Box<dyn Heard + '_> {
+        panic!("a send asked for a look with no wait parked")
+    }
+}
+
+/// No test here answers a question of a task.
+struct Unwritten;
+
+impl Decides for Unwritten {
+    fn decide(&self, _: &OwnersAnswer<'_>) -> Result<DecisionId, Refusal> {
+        Err(Refusal::new("no ledger"))
+    }
+}
+
 /// The owner's words, their messages, the tasks' files and the route over them.
 struct Said {
     page: Page,
@@ -81,7 +119,7 @@ impl Said {
         let words = Words::open(
             &folder,
             Arc::new(Everybody(question())),
-            approvals,
+            approvals.clone(),
             Arc::new(SystemClock),
         );
         let history = History {
@@ -90,18 +128,35 @@ impl Said {
         };
         let folder = page.home.path().join("messages");
         let room = Arc::new(Room::of(Mailroom::start(&folder, &history, at(0)).expect("a start")));
+        let store = Arc::new(Store::folder(page.home.path().join("tasks")));
+        let limits = Arc::new(StaffLimits::default());
+        let questions = Questioning {
+            sending: Sending {
+                room: Arc::clone(&room),
+                staff: page.days.staff.clone(),
+                secrets: Arc::new(approvals.clone()),
+                settlements: Arc::new(OpenPrs),
+                hearing: Arc::new(Unasked),
+                clock: Arc::new(SystemClock),
+                limits: Arc::clone(&limits),
+            },
+            store: Arc::clone(&store),
+            routing: routing.clone(),
+            deciding: Arc::new(Deciding::by(Arc::new(Unwritten))),
+        };
         let mail = WordMail {
             words: Arc::new(words),
             room: Arc::clone(&room),
             staff: page.days.staff.clone(),
-            limits: Arc::new(StaffLimits::default()),
+            limits,
             pause: PauseNotices {
                 room,
                 staff: page.days.staff.clone(),
-                store: Arc::new(Store::folder(page.home.path().join("tasks"))),
+                store,
                 clock: Arc::new(SystemClock),
                 turn: Mutex::default(),
             },
+            questions,
             routing,
             clock: Arc::new(SystemClock),
         };
@@ -492,8 +547,8 @@ fn what_the_page_never_shows_is_counted_or_empty() {
     assert!(matches!(&talk.entries[0].what, What::Answer { to, text: None, .. } if *to == shown));
 }
 
-/// Break: put a word in the general talk that is about a task or changes one, answers an item of one that is on the list or off it, or
-/// takes such a word back, or leave the decision on it at a saying with the same words.
+/// Break: put a word in the general talk that is about a task or changes one, answers an item of one or asks back about it, on
+/// the list or off it, or takes such a word back, or leave the decision on it at a saying with the same words.
 #[test]
 fn a_word_stands_in_the_talk_of_its_task_with_its_decision() {
     let said = Said::open();
@@ -508,17 +563,24 @@ fn a_word_stands_in_the_talk_of_its_task_with_its_decision() {
         .room
         .add(vec![Record::Awaited(question())])
         .expect("an item of the list");
+    let mark = Item::from(&question()).mark().expect("a mark");
+    let back = Word::AskBack {
+        item: 1,
+        mark: mark.clone(),
+        text: "Which blue?".into(),
+    };
+    said.say(4, back);
     let blue = Word::Answer {
         item: 1,
-        mark: Item::from(&question()).mark().expect("a mark"),
+        mark,
         text: "Blue.".into(),
     };
-    said.say(4, blue);
+    said.say(5, blue);
     let about = Word::About {
         task: task("T-0001"),
         text: "Is it dry?".into(),
     };
-    said.say(5, about);
+    said.say(6, about);
     said.page
         .write("T-0001", "intake.md", &saying("2026-12-17T09:30Z", "Yes, red."));
     said.page.says([Draft {
@@ -537,7 +599,7 @@ fn a_word_stands_in_the_talk_of_its_task_with_its_decision() {
         };
         talk.entries.iter().filter_map(word).collect()
     };
-    assert_eq!(ids(&said.of("T-0001")), [5, 4, 2, 1]);
+    assert_eq!(ids(&said.of("T-0001")), [6, 5, 4, 2, 1]);
     let done = AwaitedDone {
         n: 1,
         at: at(30),
@@ -547,7 +609,7 @@ fn a_word_stands_in_the_talk_of_its_task_with_its_decision() {
         .room
         .add(vec![Record::AwaitedDone(done)])
         .expect("the item's end");
-    assert_eq!(ids(&said.of("T-0001")), [5, 4, 2, 1], "off the list");
+    assert_eq!(ids(&said.of("T-0001")), [6, 5, 4, 2, 1], "off the list");
     let general = said.general();
     assert_eq!(ids(&general), [3]);
     assert_eq!(heard(&general.entries[0]), ("Yes, red.", vec!["P-0001".to_owned()]));

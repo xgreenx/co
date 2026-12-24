@@ -199,9 +199,10 @@
 .log { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-right: 1rem; }
 .log > .button { display: block; margin: 0 auto 0.8rem; }
 .log > h3 { margin: 1rem 0 0.6rem; text-align: center; }
-.log ul { display: grid; gap: 0.8rem; }
-.log li { display: grid; gap: 0.3rem; max-width: 88%; }
-.log li > p:first-child { padding: 0.6rem 0.9rem; border-radius: 1.1rem; white-space: pre-wrap; unicode-bidi: isolate; }
+.log > ul { display: grid; gap: 0.8rem; }
+.log > ul > li { display: grid; gap: 0.3rem; max-width: 88%; }
+.log > ul > .asked { display: block; max-width: none; }
+.log > ul > li > p:first-child { padding: 0.6rem 0.9rem; border-radius: 1.1rem; white-space: pre-wrap; unicode-bidi: isolate; }
 .log .theirs { justify-self: start; justify-items: start; }
 .log .theirs > p { background: var(--soft); }
 .log .yours { justify-self: end; justify-items: end; }

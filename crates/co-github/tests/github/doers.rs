@@ -3,6 +3,7 @@
 use std::fs::{self, File, Permissions};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
+use std::process::Command;
 use std::time::Duration;
 
 use co_core::company::{APP_LOGIN, OWNER_LOGIN};
@@ -284,19 +285,22 @@ fn a_draft_that_a_rule_holds_back_is_marked_ready_and_not_merged() {
     assert_eq!(writes(&script), 1);
 }
 
-/// Its author holds it back that way. Break: mark ready whatever is a draft at the start, and it merges.
+/// Its author holds it back that way, before the start's own look or right after it. Break: mark ready whatever is a
+/// draft at the start, and it merges.
 #[test]
 fn a_pull_request_made_a_draft_since_the_look_stays_one() {
-    let script = ScriptedGh::new(&[open(), draft()]);
-    let company = Company::new(script.gh());
-    let (doers, owner) = (company.doers(), doer("owner"));
-    let before = doers.before(&merge(), &owner).expect("it can start");
-    let seen = doers.start(&merge(), &owner, &before);
-    assert!(
-        matches!(&seen, Seen::NotDone { why } if why.contains("made a draft since")),
-        "{seen:?}"
-    );
-    assert_eq!(writes(&script), 0);
+    for answers in [&[open(), draft()][..], &[open(), open(), draft()]] {
+        let script = ScriptedGh::new(answers);
+        let company = Company::new(script.gh());
+        let (doers, owner) = (company.doers(), doer("owner"));
+        let before = doers.before(&merge(), &owner).expect("it can start");
+        let seen = doers.start(&merge(), &owner, &before);
+        assert!(
+            matches!(&seen, Seen::NotDone { why } if why.contains("made a draft since")),
+            "{seen:?}"
+        );
+        assert_eq!(writes(&script), 0);
+    }
 }
 
 /// Break: hand a program a draft, which nobody marked ready for it.
@@ -504,6 +508,32 @@ fn a_page_has_one_start_at_a_time() {
     drop(held);
     let seen = start();
     assert!(matches!(seen, Seen::Done { .. }), "{seen:?}");
+}
+
+/// Any child holds a copy of the lock's file for a moment as it is started; here one holds it for good. Break: close the
+/// lock's file without an unlock, and the second start is refused though none runs.
+#[test]
+fn a_page_is_free_once_its_start_ended_whoever_holds_a_copy_of_its_lock() {
+    let script = ScriptedGh::new(&[open()]);
+    let company = Company::new(script.gh());
+    // In a process group of its own it outlives the program.
+    company.program(
+        "perl -e 'if (fork) { wait; exit } setpgrp; if ($holder = fork) { print $holder; exit } exec \"sleep\", \"600\"' \
+         > \"$HOME/holder\" 2> /dev/null; exit 1",
+    );
+    let start = || company.doers().start(&merge(), &doer("program:deploy"), &before("ada"));
+    let first = start();
+    let holder = fs::read_to_string(company.home.path().join("holder")).expect("the program ran");
+    let second = start();
+    let ended = Command::new("kill").arg(holder.trim()).status().expect("kill runs");
+    let last = fs::read_to_string(company.home.path().join("holder")).expect("the program ran");
+    if last != holder {
+        Command::new("kill").arg(last.trim()).status().expect("kill runs");
+    }
+    assert!(ended.success(), "nothing held a copy");
+    for seen in [first, second] {
+        assert!(matches!(seen, Seen::Unknown { until: Some(_), .. }), "{seen:?}");
+    }
 }
 
 /// Break: follow a link, or run what another account can write.

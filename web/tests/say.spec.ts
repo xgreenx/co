@@ -37,6 +37,33 @@ test('a ready answer goes out with one click, and a typed one with one press of 
   expect(words(company)[1]?.word).toEqual({ ...word, text: 'yes, from July' })
 })
 
+/** Break: give the card and the list a set of forms each. */
+test('an answer given on the card stands in the list that is opened after it', async ({ company, page }) => {
+  writes(company, 'Item 1: yes')
+  await company.open('/#task/T-0001')
+  await page.locator('#card .tile.needs').getByRole('button', { name: /^yes/ }).click()
+  await expect.poll(() => words(company)).toHaveLength(1)
+  await page.evaluate(() => { location.hash = 'waits/1' })
+  await expect(page.locator('#waits details[open]')).toContainText('You answered: yes')
+})
+
+/** Breaks: send it as an answer; show the item as answered; keep what was typed for the next answer. */
+test('a question back goes to who asked, and the item still waits', async ({ company, page }) => {
+  writes(company, 'Item 1, asks back: When is it due?')
+  await company.open('/#waits/1')
+  const item = page.locator('#waits details[open]')
+  await item.getByRole('button', { name: 'Another answer' }).click()
+  await expect(dialog(page).getByRole('button', { name: 'Ask back' })).toBeDisabled()
+  await dialog(page).getByRole('textbox').fill('When is it due?')
+  await press(page, 'Ask back')
+  await expect(dialog(page)).toContainText('Written down as W-0001.')
+  expect(words(company).map(({ word }) => word)).toMatchObject([{ says: 'ask_back', item: 1, text: 'When is it due?' }])
+  await press(page, 'Close')
+  await expect(item.getByRole('button', { name: 'Answer: yes' })).toBeVisible()
+  await item.getByRole('button', { name: 'Another answer' }).click()
+  await expect(dialog(page).getByRole('textbox')).toHaveValue('')
+})
+
 test('two quick clicks stop all work once', async ({ company, page }) => {
   writes(company, 'Stop all work.')
   await company.open()

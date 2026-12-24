@@ -505,7 +505,7 @@ impl Http for Curl {
 const HTTP_ERROR: i32 = 22;
 
 /// A value in curl's config syntax: in double quotes, its backslashes and quotes escaped.
-struct CurlQuoted<'a>(&'a str);
+pub struct CurlQuoted<'a>(pub &'a str);
 
 impl fmt::Display for CurlQuoted<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
