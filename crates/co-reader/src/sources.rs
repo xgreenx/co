@@ -7,12 +7,13 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use co_core::{
-    Approvals, At, Command, CommandRunner, Env, OneLine as _, PrState, Proof, PullRequestRef, Sha, SlackLevel,
-    SlackSource, pattern,
+    Approvals, At, Command, CommandRunner, Env, OneLine as _, PrState, PullRequestRef, Sha, SlackLevel, SlackSource,
+    pattern,
 };
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
+use crate::leaving::Proof;
 use crate::look::{ANSWER, FOUND, LINES, Lines, LookError, World};
 use crate::server::Looks;
 
