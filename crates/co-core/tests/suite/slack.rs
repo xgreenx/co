@@ -12,6 +12,7 @@ const SETTINGS: &str = r#"
 [default]
 company = "read"
 outside = "none"
+channels = "write"
 
 [[workspace]]
 id = "T0EXAMPLE"
@@ -130,9 +131,8 @@ fn an_outsider_may_nothing_whatever_their_line_says() {
 }
 
 #[test]
-fn a_channel_only_lowers_a_right_and_a_list_of_channels_closes_the_others() {
-    let settings = with(
-        r#"
+fn a_channel_only_lowers_a_right_and_one_without_a_line_to_what_the_default_says() {
+    let lines = r#"
 [[channel]]
 id = "T0EXAMPLE/C0SHOP"
 may = "read"
@@ -140,15 +140,25 @@ may = "read"
 [[channel]]
 id = "T0EXAMPLE/C0LEADS"
 may = "write"
-"#,
-    );
-    let grant = |id, place: &SlackPlace| settings.grant(&person(id), SlackStanding::Member, place);
-    let (ada, dan) = ("T0EXAMPLE/U0ADA", "T0EXAMPLE/U0DAN");
-    assert_eq!(grant(ada, &channel("T0EXAMPLE/C0SHOP")), ASKS);
-    assert_eq!(grant(ada, &channel("T0EXAMPLE/C0LEADS")), GIVES);
-    assert_eq!(grant(dan, &channel("T0EXAMPLE/C0LEADS")), ASKS);
-    assert_eq!(grant(ada, &channel("T0EXAMPLE/C0YARD")), SlackRight::Nothing);
-    assert_eq!(grant(ada, &SlackPlace::Direct), ALONE);
+"#;
+    let settings = |channels: &str, lines: &str| -> SlackSettings {
+        let default = SETTINGS.replace(r#"channels = "write""#, &format!("channels = \"{channels}\""));
+        format!("{default}{lines}").parse().expect("the settings read")
+    };
+    let (ada, dan) = (person("T0EXAMPLE/U0ADA"), person("T0EXAMPLE/U0DAN"));
+    let yard = channel("T0EXAMPLE/C0YARD");
+    let member = SlackStanding::Member;
+    for (default, unlisted) in [("none", SlackRight::Nothing), ("read", ASKS), ("write", GIVES)] {
+        let listed = settings(default, lines);
+        assert_eq!(listed.grant(&ada, member, &channel("T0EXAMPLE/C0SHOP")), ASKS);
+        assert_eq!(listed.grant(&ada, member, &channel("T0EXAMPLE/C0LEADS")), GIVES);
+        assert_eq!(listed.grant(&dan, member, &channel("T0EXAMPLE/C0LEADS")), ASKS);
+        assert_eq!(listed.grant(&ada, member, &SlackPlace::Direct), ALONE);
+        // Without any line, a channel gives no more than with some.
+        for settings in [listed, settings(default, "")] {
+            assert_eq!(settings.grant(&ada, member, &yard), unlisted, "{default}");
+        }
+    }
 }
 
 #[test]

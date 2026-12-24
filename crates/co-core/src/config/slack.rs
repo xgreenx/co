@@ -116,6 +116,8 @@ struct Named {
 struct Defaults {
     company: Unnamed,
     outside: Unnamed,
+    /// The most a channel without a line of its own allows.
+    channels: Right,
 }
 
 /// Files of one repository that an answer may draw on.
@@ -385,9 +387,9 @@ impl FromStr for SlackSettings {
 }
 
 impl SlackSettings {
-    /// What `person` gets in `place`: their own line, else their group's, else the default. A
-    /// channel only lowers it, one of a workspace that is not listed gives nothing, nothing lifts an outsider above
-    /// what outsiders may, and a direct message is for those who give tasks.
+    /// What `person` gets in `place`: their own line, else their group's, else the default. A channel only lowers it,
+    /// one without a line to what the default says of channels, and one of a workspace that is not listed gives
+    /// nothing. Nothing lifts an outsider above what outsiders may, and a direct message is for those who give tasks.
     pub fn grant(&self, person: &SlackPerson, standing: SlackStanding, place: &SlackPlace) -> SlackRight {
         let member = standing == SlackStanding::Member && self.workspaces.contains(person.workspace());
         let default = Right::from(match member {
@@ -403,9 +405,8 @@ impl SlackSettings {
             SlackPlace::Channel(channel) if !self.workspaces.contains(channel.workspace()) => {
                 return SlackRight::Nothing;
             }
-            SlackPlace::Channel(_) if self.channels.is_empty() => (right, SlackLevel::Company),
             SlackPlace::Channel(channel) => {
-                let most = self.channels.get(channel).copied().unwrap_or(Right::None);
+                let most = self.channels.get(channel).copied().unwrap_or(self.default.channels);
                 (right.min(most), SlackLevel::Company)
             }
             SlackPlace::Direct if right == Right::Write => (right, SlackLevel::Work),
