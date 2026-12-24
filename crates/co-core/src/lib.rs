@@ -86,7 +86,7 @@ pub use process::{
     SessionRecord, SessionRecords, Sessions, System, Unwound, Waiting, Wakes,
 };
 pub use realpath::Realpath;
-pub use refusal::Refusal;
+pub use refusal::{Refusal, Refuses};
 #[doc(hidden)]
 pub use regex;
 pub use replace::Replace;

@@ -7,7 +7,7 @@ use std::{io, iter};
 
 use co_core::company::OWNER;
 use co_core::daemon::Serves;
-use co_core::{Approvals, At, Clock, MemberName, Refusal, TaskId, Way, WordId};
+use co_core::{Approvals, At, Clock, MemberName, Refusal, Refuses, TaskId, Way, WordId};
 use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
 
@@ -159,6 +159,8 @@ pub enum NotSaid {
     #[error(transparent)]
     Log(#[from] LogError),
 }
+
+impl Refuses for NotSaid {}
 
 impl From<Refusal> for NotSaid {
     fn from(refusal: Refusal) -> NotSaid {
@@ -412,7 +414,7 @@ impl Words {
 
 impl Answer<ShowRoute> for Arc<Words> {
     fn answer(&self, _: &Asking, id: WordId) -> Result<Said, Refusal> {
-        self.get(id).map_err(|e| Refusal::new(e.to_string()))
+        self.get(id).map_err(Refusal::from)
     }
 }
 
@@ -435,7 +437,7 @@ impl Serves for FileRooms {
         if door.press(way, &pass)?.is_none() {
             return Ok(FileRoom::Stranger);
         }
-        let room = self.words.room().map_err(|e| Refusal::new(e.to_string()))?;
+        let room = self.words.room()?;
         Ok(if room { FileRoom::Free } else { FileRoom::Full })
     }
 }

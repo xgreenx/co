@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-use crate::{Hex as _, Refusal};
+use crate::{Hex as _, Refuses};
 
 /// A store's id: 32 lowercase hex digits, the first half of the SHA-256 of the store folder's real path. The id is
 /// the path's, never a file in the store: the store's folder is a published branch, so a file there would travel to
@@ -34,11 +34,7 @@ pub struct NoStoreId {
     pub source: io::Error,
 }
 
-impl From<NoStoreId> for Refusal {
-    fn from(no: NoStoreId) -> Refusal {
-        Refusal::new(no.to_string())
-    }
-}
+impl Refuses for NoStoreId {}
 
 impl StoreId {
     /// The number of hex digits in an id.

@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use clap::Args;
 use co_command::shim::{Limit, LimitError};
-use co_core::{Build, ConfigError, Refusal, pattern};
+use co_core::{Build, ConfigError, Refusal, Refuses, pattern};
 use co_session::Content;
 use co_sys::{Bytes, FreeSpace as _};
 use jiff::Timestamp;
@@ -131,11 +131,7 @@ pub enum TableError {
     Unheard(String),
 }
 
-impl From<TableError> for Refusal {
-    fn from(error: TableError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for TableError {}
 
 /// `build/triggers.toml`: the plain trigger rules.
 #[derive(Debug, Deserialize)]

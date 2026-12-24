@@ -2,7 +2,8 @@
 //! also use the test drivers of a crate marked `harness`. Every crate takes the workspace's lints, which forbid
 //! `unsafe`, but the one marked `unsafe_allowed`. A library or binary that builds no test program holds no test. No
 //! two test programs share a name, and a crate's tests are one program but for those in [`APART`]. The crate below all
-//! others names the most lines its source may have. No item is shown to some modules of its crate alone.
+//! others names the most lines its source may have. No item is shown to some modules of its crate alone,
+//! and an error becomes a refusal in one way.
 
 use cargo_metadata::{DependencyKind, Metadata, MetadataCommand, Package, Target};
 use serde::Deserialize;
@@ -324,6 +325,29 @@ impl Workspace {
         }
         Ok(found)
     }
+
+    /// What stands before the bracket that closes the call `given` goes on with; the whole line where it closes later.
+    fn argument(given: &str) -> &str {
+        let mut open = 0;
+        let end = given.find(|letter| {
+            open += i32::from(letter == '(') - i32::from(letter == ')');
+            open < 0
+        });
+        &given[..end.unwrap_or(given.len())]
+    }
+
+    /// Each line of a crate's source that makes a refusal of the bare words of a value by hand.
+    fn refused_by_hand(&self) -> Result<Vec<String>, Box<dyn Error>> {
+        let mut found = Vec::new();
+        for package in self.0.workspace_packages() {
+            found.extend(self.lines_where(package, |line| {
+                let bare = |given: &str| Workspace::argument(given).ends_with(".to_string()");
+                let hands_on = line.contains("| Refusal::of(") && !line.contains("|| Refusal::of(");
+                hands_on || line.split("Refusal::new(").skip(1).any(bare)
+            })?);
+        }
+        Ok(found)
+    }
 }
 
 #[test]
@@ -431,6 +455,17 @@ fn a_target_that_builds_no_test_program_holds_no_test() -> Result<(), Box<dyn Er
 #[test]
 fn an_item_is_shown_to_its_whole_crate_or_to_nobody() -> Result<(), Box<dyn Error>> {
     assert_eq!(Workspace::read()?.half_shown()?, Vec::<String>::new());
+    Ok(())
+}
+
+/// Break: write `.map_err(|error| Refusal::new(error.to_string()))` before a `?` of any crate.
+#[test]
+fn an_error_becomes_a_refusal_in_one_way() -> Result<(), Box<dyn Error>> {
+    assert_eq!(
+        Workspace::read()?.refused_by_hand()?,
+        Vec::<String>::new(),
+        "write `impl Refuses for` the error where its words say enough, else a refusal that names what failed",
+    );
     Ok(())
 }
 

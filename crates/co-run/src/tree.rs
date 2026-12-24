@@ -6,7 +6,7 @@ use std::time::Duration;
 use std::{fs, io};
 
 use crate::entry::What;
-use co_core::{Command, CommandRunner, Env, GitDir, NotASha, Refusal, Repo, RunError, Sha, System};
+use co_core::{Command, CommandRunner, Env, GitDir, NotASha, Refuses, Repo, RunError, Sha, System};
 
 /// How long git has for each step.
 const DEADLINE: Duration = Duration::from_secs(120);
@@ -43,11 +43,7 @@ pub enum TreeError {
     Io(#[from] io::Error),
 }
 
-impl From<TreeError> for Refusal {
-    fn from(error: TreeError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for TreeError {}
 
 impl What {
     /// The commit whose files these are; none when some are not committed.

@@ -1,6 +1,7 @@
 //! acts.toml: who does each kind of act on GitHub, for the members and for the buttons of the owner's page. It stands in
 //! one folder with the company's own programs that do some.
 
+use crate::Refuses;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
@@ -187,6 +188,8 @@ pub enum ActsError {
         source: ByRepoError,
     },
 }
+
+impl Refuses for ActsError {}
 
 /// A doer for each repository, or a table by repository with a `*`.
 #[derive(Default, Deserialize)]

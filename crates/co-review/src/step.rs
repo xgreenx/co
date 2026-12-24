@@ -2,11 +2,8 @@
 //! as its own events and its PRs' states on GitHub decide them.
 
 use std::collections::{BTreeSet, HashMap};
-use std::str::FromStr;
 
-use co_core::{
-    Body, LearnedOwed, MANAGER, Plan, PrSettled, PrState, Refusal, RouteName, Routed, StepTaken, TEAM_LEAD, TaskId,
-};
+use co_core::{Body, LearnedOwed, MANAGER, Plan, PrSettled, PrState, Refusal, RouteName, Routed, StepTaken, TEAM_LEAD};
 use co_store::raised::{RaisedId, TaskQuestions};
 use co_store::roster::{FOLDER, Roster};
 use co_store::store::{Write, Writer};
@@ -175,9 +172,7 @@ impl Company<'_> {
 
     /// The questions asked in the task.
     fn asked(&self, task_id: &str) -> Result<TaskQuestions, Refusal> {
-        let task = task_id
-            .parse()
-            .map_err(|e: <TaskId as FromStr>::Err| Refusal::new(e.to_string()))?;
+        let task = task_id.parse()?;
         self.questions.of(&[task])
     }
 

@@ -176,7 +176,8 @@ impl DecisionSort {
             .enumerate()
             .filter(|(_, line)| !line.trim().is_empty())
         {
-            let read = serde_json::from_str::<FileLine>(line).map_err(|e| Refusal::new(e.to_string()));
+            let read = serde_json::from_str::<FileLine>(line)
+                .map_err(|error| Refusal::new(format!("it does not read: {error}")));
             match read.and_then(Sorted::try_from) {
                 Ok(one) => sorted.push(one),
                 Err(error) => refused.push(format!("line {}: {error}", at + 1)),

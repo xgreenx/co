@@ -319,7 +319,7 @@ impl<G: GitHub + Send + Sync> Serves for Versions<G> {
     /// Refused where the page's settings do not read, or name no report.
     fn serve(&self, (): ()) -> Result<Document, Refusal> {
         let screen = self.screens.screen()?;
-        let source = VersionsReport::of(&self.build).map_err(|error| Refusal::new(error.to_string()))?;
+        let source = VersionsReport::of(&self.build)?;
         let source = source.ok_or_else(|| Refusal::new("versions.read: page.toml names no report of versions"))?;
         let mut held = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         let last = held.take();
