@@ -37,6 +37,13 @@ The first version with a number of its own. "Before" means a program built from 
 - `[[gate.merge.marked]]`, `[[gate.merge.asked]]` and `[[gate.merge.reasons]]` in `approvals.toml`: which files the owner merges and which the company does, after whose check.
 - `[gate.merge.self]` in `approvals.toml`: which merge lines could merge by themselves, and which importances and paths stay a person's. `co self-merge try <link>` says what keeps a pull request from it, and merges nothing. `co self-merge on` and `off` keep the switch: a manager turns it on, any member off, and no version merges by it yet. A pull request goes to a person while a check on the default branch is red, and where no `[[main]]` row of `runs.toml` names those checks. A row of `after_merge` in it names jobs that run on the default branch alone, with the files they test: red, they keep only a pull request of these files. A `co` from before this version leaves every merge to the owner while the table stands: update each first.
 - `[gate.merge.own_checks]` in `approvals.toml`: the tasks in which an author's own approve is enough where no path and no tag asks for more.
+- In `build/co/Cargo.toml`, the program GitHub built, which `co update` then installs with no build. Without the last line, or on another platform, it builds here, as it does where the file cannot be fetched. A program of another checksum is never installed: the update stops, and the running program stays.
+
+  ```toml
+  [package.metadata.co]
+  version = "0.2.0"
+  sha256.aarch64-apple-darwin = "<the 64 characters>"
+  ```
 - `wake.toml`: the MCP servers a woken session starts with.
 - `budget.toml`: where `co` reads how much of the weekly budget is used, so that the manager hears when it runs out early.
 - `deploys.toml`: the workflows whose runs deploy something. `co` writes how each run ended into its task's log.
