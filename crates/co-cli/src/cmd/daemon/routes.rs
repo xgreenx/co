@@ -615,6 +615,7 @@ impl<'d> Routes<'d> {
             build: self.daemon.build.clone(),
         };
         let waits = OwnerWaits {
+            store: store.clone(),
             room: self.room.clone(),
             words: self.words.clone(),
             buttons,

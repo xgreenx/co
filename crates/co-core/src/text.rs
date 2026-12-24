@@ -54,6 +54,21 @@ impl OneLine for str {
     }
 }
 
+/// A text whose file may open with a head: the `---` block that names and describes it for a listing.
+pub trait Headed {
+    /// The text without its head, if it has one, and without the empty lines before its first.
+    fn past_head(&self) -> &str;
+}
+
+impl Headed for str {
+    fn past_head(&self) -> &str {
+        self.strip_prefix("---\n")
+            .and_then(|rest| rest.split_once("\n---\n"))
+            .map_or(self, |(_, body)| body)
+            .trim_start_matches('\n')
+    }
+}
+
 /// A letter, digit or `_`, as a regex's `\w` reads one.
 pub(crate) fn word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'

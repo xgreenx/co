@@ -19,6 +19,7 @@ use sha2::{Digest as _, Sha256};
 
 use crate::document::{Document, VERSION};
 use crate::log::{Cursor, Entry, Log};
+use crate::refs::Words;
 
 /// The name of what a log is read to: kept reads are read back only by a build that has the same. A change of a
 /// [`Cursor`], of an [`Entry`] or of what they count of a line takes a new name, and every log is read again.
@@ -85,8 +86,8 @@ impl Kept {
     }
 
     /// Every log kept by a build that reads logs as this one does; dropped when another build kept them, whose files
-    /// go.
-    pub fn load(&self) -> Loaded {
+    /// go. The refs their turns name are held in `words`.
+    pub fn load(&self, words: &mut Words) -> Loaded {
         let mut found = BTreeMap::new();
         match self.code() {
             Ok(true) => {}
@@ -109,7 +110,7 @@ impl Kept {
             if file.extension().is_none_or(|extension| extension != CURSOR) {
                 continue;
             }
-            match Kept::kept(&file) {
+            match Kept::kept(&file, words) {
                 Ok((path, kept)) => {
                     found.insert(path, kept);
                 }
@@ -140,7 +141,7 @@ impl Kept {
     }
 
     /// A cursor file's log, with the entries its entries file holds.
-    fn kept(file: &Path) -> io::Result<(PathBuf, KeptLog)> {
+    fn kept(file: &Path, words: &mut Words) -> io::Result<(PathBuf, KeptLog)> {
         let cursor: CursorFile = serde_json::from_slice(&fs::read(file)?)?;
         let mut log = Log::new(cursor.cursor.kind());
         log.cursor = cursor.cursor;
@@ -158,7 +159,8 @@ impl Kept {
             .filter(|line| !line.is_empty())
             .map(serde_json::from_slice::<Entry>)
             .collect::<Result<Vec<_>, _>>()?;
-        log.add(&entries);
+        log.add(&entries, words);
+        log.trim();
         Ok((
             cursor.path,
             KeptLog {
