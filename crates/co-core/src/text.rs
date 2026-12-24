@@ -47,7 +47,8 @@ pub trait OneLine {
     /// Whether no reader starts a new line in it, and no terminal reads a command.
     fn is_one_line(&self) -> bool;
 
-    /// Its words on one line, a space between each two.
+    /// Its words on one line, a space between each two. A control character that is no whitespace stays, so the result
+    /// may still fail [`OneLine::is_one_line`].
     fn one_line(&self) -> String;
 }
 

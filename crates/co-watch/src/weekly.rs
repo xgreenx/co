@@ -22,7 +22,6 @@ use crate::duty::{Duty, Tell};
 
 /// How `every` is written: a weekday's full name in any case, then the time.
 const EVERY: &str = "%A %H:%M";
-/// How a notice names a due time.
 /// The time between two runs of a role.
 const WEEK: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
