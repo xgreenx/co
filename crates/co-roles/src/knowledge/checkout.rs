@@ -194,7 +194,7 @@ impl Checkout {
     pub(crate) fn answer(&self, args: &[&str]) -> Result<String, CheckoutError> {
         let done = self.run(args)?;
         if !done.succeeded() {
-            return Err(self.unanswered(args, String::from_utf8_lossy(&done.stderr).trim().to_owned()));
+            return Err(self.unanswered(args, done.said()));
         }
         Ok(String::from_utf8_lossy(&done.stdout).into_owned())
     }

@@ -1,10 +1,9 @@
 //! The publication of a release's draft.
 
-use co_core::{Repo, Sha};
+use co_core::{Repo, Sha, UrlPath};
 use serde::Serialize;
 
 use crate::act::{Act, ActError, Before, OnGitHub, Stood};
-use crate::github::api::quoted_path;
 use crate::github::error::GitHubError;
 use crate::github::gh::Sign;
 use crate::{AskAgain, Gh, Publication, Release};
@@ -89,7 +88,7 @@ impl OnGitHub for OnRelease<'_> {
                 link: format!(
                     "https://github.com/{}/releases/tag/{}",
                     self.repo,
-                    quoted_path(self.publication.tag)
+                    UrlPath(self.publication.tag)
                 ),
                 by: None,
             },

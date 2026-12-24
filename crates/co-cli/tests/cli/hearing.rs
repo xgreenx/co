@@ -16,7 +16,8 @@ use co_cli::cmd::daemon::hearing::StoreHearing;
 use co_cli::cmd::daemon::staffed::StoreStaffed;
 use co_cli::cmd::msg::ANSWER;
 use co_core::company::OWNER;
-use co_core::{CompanySession, Home, Pid, SessionRecord, SystemClock};
+use co_core::{Home, Pid, SessionRecord, SystemClock};
+use co_fixtures::company_session;
 use co_fixtures::tasks::TaskFolder;
 use co_fixtures::transcript::StopMark;
 use co_messages::members::KeptStaff;
@@ -65,11 +66,6 @@ impl Company {
         let company = Company { home };
         company.roster(&HIRED);
         company
-    }
-
-    /// A member of the company, by its session.
-    fn session(id: &str) -> CompanySession {
-        id.parse().unwrap_or_else(|e| panic!("{e}"))
     }
 
     /// A message from `sender` to the developer, as the log holds it.
@@ -293,10 +289,10 @@ fn a_manager_waits_out_its_quiet_window_and_every_other_member_none() {
     let company = Company::new();
     let hearing = company.hearing();
     assert_eq!(
-        hearing.look().quiet(&Company::session(MANAGER)),
+        hearing.look().quiet(&company_session(MANAGER)),
         Duration::from_secs(300)
     );
-    assert_eq!(hearing.look().quiet(&Company::session(DEV)), Duration::ZERO);
+    assert_eq!(hearing.look().quiet(&company_session(DEV)), Duration::ZERO);
 }
 
 #[test]
@@ -328,9 +324,9 @@ fn a_managers_line_the_owners_an_answer_and_the_word_of_a_hold_end_the_window_at
 #[test]
 fn a_persons_stop_in_the_members_conversation_keeps_it() {
     let company = Company::new();
-    assert!(!company.hearing().look().kept(&Company::session(DEV)));
+    assert!(!company.hearing().look().kept(&company_session(DEV)));
     company.stop(Duration::from_secs(120));
-    assert!(company.hearing().look().kept(&Company::session(DEV)));
+    assert!(company.hearing().look().kept(&company_session(DEV)));
 }
 
 #[test]
@@ -342,13 +338,13 @@ fn a_members_stop_is_judged_while_another_members_transcript_read_is_held() {
     let hearing = Arc::new(company.hearing());
     let judging = thread::spawn({
         let hearing = Arc::clone(&hearing);
-        move || hearing.look().stopped(&Company::session(DEV))
+        move || hearing.look().stopped(&company_session(DEV))
     });
     held.entered();
     let (answers, answer) = mpsc::channel();
     let asking = thread::spawn({
         let hearing = Arc::clone(&hearing);
-        move || answers.send(hearing.look().stopped(&Company::session(MANAGER)))
+        move || answers.send(hearing.look().stopped(&company_session(MANAGER)))
     });
     let answered = answer.recv_timeout(ANSWER);
     held.release();
@@ -378,10 +374,7 @@ fn a_kept_hearing_reads_no_byte_before_the_saved_place() {
     let transcript = company.conversation(&format!("{filler}\n{TURN}\n"));
     let saved = company.path("transcript-reads");
     let before = company.hearing();
-    assert!(
-        !before.look().stopped(&Company::session(DEV)),
-        "no stop before the save"
-    );
+    assert!(!before.look().stopped(&company_session(DEV)), "no stop before the save");
     before.save(&saved).unwrap_or_else(|e| panic!("{e}"));
 
     let file = OpenOptions::new()
@@ -404,11 +397,11 @@ fn a_kept_hearing_reads_no_byte_before_the_saved_place() {
         .hearing()
         .keeping(Reads::saved(&saved).unwrap_or_else(|e| panic!("{e}")));
     assert!(
-        !kept.look().stopped(&Company::session(DEV)),
+        !kept.look().stopped(&company_session(DEV)),
         "the restarted hearing read the stop written before its saved place"
     );
     assert!(
-        company.hearing().look().stopped(&Company::session(DEV)),
+        company.hearing().look().stopped(&company_session(DEV)),
         "a hearing with no reads finds the stop"
     );
 }
@@ -416,9 +409,9 @@ fn a_kept_hearing_reads_no_byte_before_the_saved_place() {
 #[test]
 fn msg_stands_reads_a_persons_stop_as_its_line() {
     let company = Company::new();
-    assert_eq!(company.hearing().stop_line(&Company::session(DEV)), None);
+    assert_eq!(company.hearing().stop_line(&company_session(DEV)), None);
     company.stop(Duration::from_secs(120));
-    let line = company.hearing().stop_line(&Company::session(DEV)).unwrap_or_default();
+    let line = company.hearing().stop_line(&company_session(DEV)).unwrap_or_default();
     assert!(line.starts_with("a stop of yours at "), "{line}");
     assert!(line.ends_with(&format!(" stands (alone): wait for {OWNER}")), "{line}");
 }
@@ -427,8 +420,8 @@ fn msg_stands_reads_a_persons_stop_as_its_line() {
 fn a_watchers_wake_of_the_member_keeps_it() {
     let company = Company::new();
     let _wake = company.claude(&[("CO_WATCHER_WAKE", "1"), ("CLAUDE_CODE_HOST_SESSION_ID", DEV)]);
-    assert!(company.hearing().look().kept(&Company::session(DEV)));
-    assert!(!company.hearing().look().kept(&Company::session(MANAGER)));
+    assert!(company.hearing().look().kept(&company_session(DEV)));
+    assert!(!company.hearing().look().kept(&company_session(MANAGER)));
 }
 
 #[test]
@@ -439,7 +432,7 @@ fn a_claude_started_inside_a_wake_is_no_wake() {
         ("CLAUDE_CODE_HOST_SESSION_ID", DEV),
         ("CLAUDECODE", "1"),
     ]);
-    assert!(!company.hearing().look().kept(&Company::session(DEV)));
+    assert!(!company.hearing().look().kept(&company_session(DEV)));
 }
 
 #[test]
@@ -448,12 +441,12 @@ fn a_store_that_does_not_read_hears_nothing_and_keeps_the_member() {
     company.roster(&["{\"v\": 1, \"kind\": \"hired\", \"at\": \"no time\"}"]);
     let hearing = company.hearing();
     assert!(!hearing.look().heard(&Company::sent(MANAGER, "merge it")));
-    assert!(hearing.look().kept(&Company::session(DEV)));
+    assert!(hearing.look().kept(&company_session(DEV)));
     assert!(
-        hearing.look().stopped(&Company::session(DEV)),
+        hearing.look().stopped(&company_session(DEV)),
         "a prompt fails closed (aud-1, M-78340)"
     );
-    let line = hearing.stop_line(&Company::session(DEV)).unwrap_or_default();
+    let line = hearing.stop_line(&company_session(DEV)).unwrap_or_default();
     assert!(
         line.starts_with("cannot tell whether a stop of yours stands: the store "),
         "{line}"

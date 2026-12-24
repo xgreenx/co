@@ -509,6 +509,7 @@ dependencies = [
  "jiff",
  "kqueue",
  "nix",
+ "percent-encoding",
  "regex",
  "rustix",
  "serde",

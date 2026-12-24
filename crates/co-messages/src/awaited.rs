@@ -14,6 +14,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::button::{Act, Mark};
+use crate::envelope::WaitRoute;
 use crate::messages::record::Awaited;
 
 /// The version of the list's JSON line.
@@ -305,7 +306,7 @@ pub struct FollowRoute;
 
 impl FollowRoute {
     /// The longest one ask waits, so a caller that went away holds the daemon's thread no longer.
-    pub const POLL: Duration = Duration::from_secs(60);
+    pub const POLL: Duration = WaitRoute::POLL;
 }
 
 impl Route for FollowRoute {

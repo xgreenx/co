@@ -5,6 +5,7 @@ use std::sync::Arc;
 use co_core::{MemberName, Refusal, Repo, TaskId};
 use co_messages::members::{KeptStaff, Members};
 use co_shown::{Line, PageScreen, Screens};
+use co_store::index::Index;
 use co_store::roster::Directory;
 use co_store::task::Task;
 
@@ -38,6 +39,12 @@ impl Reader {
             Some(title) if !self.screen.names([task.as_str(), title], repos) => Ok(()),
             Some(_) | None => Err(Refusal::new(format!("{route}: no task {task}"))),
         }
+    }
+
+    /// Each task whose log does not load, by its id, but those the page never names.
+    pub(crate) fn unread<'i>(&self, index: &'i Index) -> impl Iterator<Item = &'i str> {
+        let broken = index.broken().keys().map(String::as_str);
+        broken.filter(|id| !self.screen.names([*id], &[]))
     }
 
     /// The name of the member with session `session`, one that left too.

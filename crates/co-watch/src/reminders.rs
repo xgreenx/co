@@ -8,10 +8,11 @@ use co_core::MANAGER;
 use co_ledger::{LogError, Reminder, Reminders};
 use co_messages::messages::record::Wake;
 use co_store::store::Store;
+use co_usage::stamp::UtcDay as _;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::day::UtcDay as _;
+use crate::day::NextDay as _;
 use crate::duty::{Duty, Tell};
 
 /// The due reminders duty: one pass as each UTC day starts. A reminder added or moved to a day already told of is
@@ -34,7 +35,7 @@ impl DueReminders {
     /// The notice's line of a reminder: its day, when the manager set it, how often it
     /// was postponed, and what it is for.
     fn line(text: &mut String, reminder: &Reminder) {
-        let set = Timestamp::from(reminder.at).day();
+        let set = Timestamp::from(reminder.at).utc_day();
         let _ = write!(text, "\n- {}, due {}, set by you on {set}", reminder.id, reminder.due);
         if reminder.postponed > 0 {
             let _ = write!(text, ", postponed {}", reminder.postponed);
@@ -57,7 +58,7 @@ impl Duty for DueReminders {
     }
 
     fn pass(&mut self, told: &mut RemindersTold, now: Timestamp) -> Result<Vec<Tell>, LogError> {
-        let (today, last) = (now.day(), told.at.map(|at| at.day()));
+        let (today, last) = (now.utc_day(), told.at.map(|at| at.utc_day()));
         let reminders = Reminders::of(&*self.store)?;
         let mut text = String::new();
         for reminder in reminders.by_due() {
