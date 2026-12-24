@@ -11,6 +11,7 @@ mod command;
 mod company;
 mod cut;
 mod desk;
+mod hangs;
 mod heard;
 mod hold;
 mod hook;
