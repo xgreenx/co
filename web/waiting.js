@@ -42,7 +42,7 @@ function held(hold, tasks) {
   if ('member' in hold) return hold.member
   if ('wait' in hold) return `another question here, number ${hold.wait}`
   const task = tasks.find((one) => one.id === hold.row.task)
-  return `${hold.row.row} of ${task ? called(task) : hold.row.task}`
+  return task ? called(task) : hold.row.task
 }
 
 /**
@@ -78,7 +78,7 @@ export function whole({ by: asker, recommend, link, since, details }, { tasks },
     ...ends,
     part(advice, line(because)),
     ...choices.map(({ say, then }) => part(`With \u201c${say}\u201d`, line(then))),
-    ...(holds?.length ? [part('What stands still', line(`${holds.map((hold) => held(hold, tasks?.tasks ?? [])).join(', ')}.`))] : []),
+    ...(holds?.length ? [part('What stands still', line(`${[...new Set(holds.map((hold) => held(hold, tasks?.tasks ?? [])))].join(', ')}.`))] : []),
     part('To take it back', line(undo)),
     el('p', 'quiet', `${asked}${by ? `. An answer helps: ${by}` : ''}`),
   ]

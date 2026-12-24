@@ -24,9 +24,10 @@ test('versions are read when their view opens, and again while it is open', asyn
   await page.getByRole('link', { name: 'Versions' }).click()
   await expect(page.locator('#versions table')).toBeVisible()
   expect(company.reads()).toEqual(['versions.read'])
-  company.answers['versions.read']!.failed = { why: 'the run found no report' }
+  company.answers['versions.read']!.failed = { why: '/usr/bin/gh run list: no such run' }
   company.move('store')
-  await expect(page.locator('#versions')).toContainText('The last look failed: the run found no report')
+  await expect(page.locator('#versions')).toContainText('The versions could not be read. These are from 4 May, ')
+  await expect(page.locator('#versions')).not.toContainText('gh run')
   await expect(page.locator('#versions table')).toBeVisible()
 })
 
