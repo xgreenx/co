@@ -47,6 +47,9 @@ vec2 cells(vec3 p) {
 }
 vec3 spun(vec3 p, float a) { float c = cos(a), s = sin(a); return vec3(c * p.x - s * p.z, p.y, s * p.x + c * p.z); }`
 
+/** What the clouds of all planets are torn from: three that bend a place, and the cloud itself. Painted once, like a ground. */
+export const MIST = 'return vec4(layers(p * 3.6, 2), layers(p * 3.6 + 9., 2), layers(p * 3.6 + 17., 2), layers(p * 4.4 + 31., 6));'
+
 /**
  * @typedef {object} Ground
  * @property {number} radius

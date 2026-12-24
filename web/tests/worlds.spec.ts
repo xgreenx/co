@@ -60,7 +60,7 @@ test('a planet of each kind is seen, whether its task is begun or done', async (
 })
 
 // Break: let a planet go of its ground at once, also while the ground is being painted.
-test('planets of a kind share one ground, and the last one takes it along', async ({ company, page }) => {
+test('planets of a kind share one ground and one mist, and the last one takes both along', async ({ company, page }) => {
   await company.open()
   const left = await page.evaluate(async (id) => {
     const files = ['/space/look/worlds.js', '/three/three.js']
@@ -82,5 +82,5 @@ test('planets of a kind share one ground, and the last one takes it along', asyn
     await new Promise((next) => setTimeout(next))
     return { both, second, none, early: kept() }
   }, one('ocean'))
-  expect(left).toEqual({ both: 1, second: 1, none: 0, early: 0 })
+  expect(left).toEqual({ both: 2, second: 2, none: 0, early: 0 })
 })

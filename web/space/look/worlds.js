@@ -18,7 +18,7 @@ import {
 import { COLOURS, kind as kindOf } from '../../planets.js'
 import { chipless } from './chip.js'
 import { chosen, SUNS } from './colours.js'
-import { GROUNDS, NOISE } from './grounds.js'
+import { GROUNDS, MIST, NOISE } from './grounds.js'
 import { MIXED, square, unstretch } from './square.js'
 
 /** @import { WebGLRenderer } from 'three' */
@@ -108,16 +108,17 @@ const AROUND = `
   float loose = 1. - firm, wide = min(reach, 1.14);
   if (loose > .01 && off < wide) {
     float deep = sqrt(wide * wide - off * off), sum = 0., solid = cover > .5 ? hit : 1e9, jump = dice(ivec3(gl_FragCoord.xy, 7)) - .5;
-    vec3 light = vec3(0.);
+    vec3 light = vec3(0.), from = 1.6 * normalize(torn - vec3(.5, .2, .4));
     for (int i = 0; i < steps; i++) {
       float t = near + deep * ((float(i) + jump * .35) * 2. / float(steps) - .89);
       if (t > solid) break;
       vec3 p = o + d * t;
       float r = length(p) / wide;
-      vec3 q = spun(p, spin * .4 + twist * r) * (1. + .5 * abs(torn.y - .5)) + torn * 31.;
-      vec3 bend = vec3(noise(q * 2.1), noise(q * 2.1 + 9.), noise(q * 2.1 + 17.));
-      float full = layers(q * mix(vec3(1.5, 3.2, 1.5), vec3(2.3, 1.5, 2.3), torn.x) + bend * (1. + 1.4 * torn.z), 4);
-      float a = smoothstep(.36, .74, full + .22 - r * r * (.30 + .5 * noise(q * 1.1 + 37.9))) * smoothstep(1., .72, r) * min(1., loose * 1.6);
+      vec3 q = spun(p, spin * .4 + twist * r);
+      // Seen from two points outside the ball, a side of the mist for each planet: from its middle it would run out in rays.
+      vec3 bend = textureCube(mist, q + from.yzx).rgb;
+      float full = textureCube(mist, q * mix(vec3(.8, 1.5, .8), vec3(1.2, .8, 1.2), torn.x) + from + (bend - .5) * (1. + 1.4 * torn.z)).a;
+      float a = smoothstep(.36, .74, full + .22 - r * r * (.30 + .5 * bend.g)) * smoothstep(1., .72, r) * min(1., loose * 1.6);
       // Where it looks less often, each look counts for more.
       a = 1. - pow(1. - .52 * a, 9. / float(steps));
       float shone = .10 + .90 * smoothstep(-.65, .75, dot(p, l) / wide + (full - .5));
@@ -151,7 +152,7 @@ function drawn(kind) {
   return `
 #define AIR ${air}
 #define HAZE vec3(${haze.map((one) => one.toFixed(3)).join()})
-uniform samplerCube skin;
+uniform samplerCube skin, mist;
 uniform float time, size, reach, firm, spin, twist, awake;
 uniform int steps;
 uniform vec3 torn, white, mid;
@@ -187,10 +188,10 @@ void main() {
 
 /** @typedef {{ cube: WebGLCubeRenderTarget, users: number, painted: Promise<void> }} Skin */
 
-/** A kind is painted once for all its planets. @type {WeakMap<WebGLRenderer, Map<Kind, Skin>>} */
+/** A kind is painted once for all its planets, the mist once for all. @type {WeakMap<WebGLRenderer, Map<Kind | 'mist', Skin>>} */
 const skins = new WeakMap()
 
-/** @param {WebGLRenderer} renderer @param {Kind} kind @returns {Skin} */
+/** @param {WebGLRenderer} renderer @param {Kind | 'mist'} kind @returns {Skin} */
 function skin(renderer, kind) {
   const all = skins.get(renderer) ?? new Map()
   skins.set(renderer, all)
@@ -207,7 +208,7 @@ function skin(renderer, kind) {
   return made
 }
 
-/** @param {WebGLRenderer} renderer @param {Kind} kind @param {WebGLCubeRenderTarget} cube */
+/** @param {WebGLRenderer} renderer @param {Kind | 'mist'} kind @param {WebGLCubeRenderTarget} cube */
 async function paint(renderer, kind, cube) {
   const brush = new ShaderMaterial({
     depthTest: false,
@@ -218,7 +219,7 @@ async function paint(renderer, kind, cube) {
 varying vec2 v;
 uniform int side;
 ${NOISE}
-vec4 painted(vec3 p) { ${GROUNDS[kind].paint} }
+vec4 painted(vec3 p) { ${kind === 'mist' ? MIST : GROUNDS[kind].paint} }
 void main() {
   vec3 p = side == 0 ? vec3(1., -v.y, -v.x) : side == 1 ? vec3(-1., -v.y, v.x) : side == 2 ? vec3(v.x, 1., v.y)
     : side == 3 ? vec3(v.x, -1., -v.y) : side == 4 ? vec3(v.x, -v.y, 1.) : vec3(-v.x, -v.y, -1.);
@@ -248,6 +249,7 @@ export function worlds({ id, seed }) {
   const own = (nth) => (Math.sin(seed * 12.71 + nth * 4.13) * 9341.7) % 1 * 0.5 + 0.5
   const uniforms = {
     skin: { value: /** @type {WebGLCubeRenderTarget['texture'] | null} */ (null) },
+    mist: { value: /** @type {WebGLCubeRenderTarget['texture'] | null} */ (null) },
     time: { value: 0 },
     mid: { value: new Vector3() },
     size: { value: radius },
@@ -290,17 +292,22 @@ export function worlds({ id, seed }) {
     async paint(renderer) {
       if (closed) return
       const mine = skin(renderer, kind)
-      mine.users++
+      const mist = skin(renderer, 'mist')
+      const both = /** @type {const} */ ([[kind, mine], ['mist', mist]])
+      for (const [, one] of both) one.users++
       // A painting that still runs would fill the picture again.
       letGo = async () => {
-        await mine.painted
-        if (--mine.users) return
-        mine.cube.dispose()
-        skins.get(renderer)?.delete(kind)
+        for (const [name, one] of both) {
+          await one.painted
+          if (--one.users) continue
+          one.cube.dispose()
+          skins.get(renderer)?.delete(name)
+        }
       }
       uniforms.skin.value = mine.cube.texture
+      uniforms.mist.value = mist.cube.texture
       if (chipless(renderer)) uniforms.steps.value = 3
-      await mine.painted
+      await Promise.all([mine.painted, mist.painted])
     },
     move(touch) {
       const dt = touch.time - (before ?? touch.time)
