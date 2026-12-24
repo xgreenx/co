@@ -712,6 +712,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "daemon",
                 "page",
                 "page list",
+                "page secret mail",
                 "update",
                 "commands",
                 "settings",
