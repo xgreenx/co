@@ -135,7 +135,7 @@ fn a_merge_line_stands_until_its_merge_and_takes_no_mark() {
 fn a_mark_alone_ends_the_ask_of_a_chat() {
     let desk = Desk::new();
     desk.gate(BOSS, Gate::On).expect("the manager's gate");
-    let like = desk.logged(desk.send(LEAD, "me", "Paint the door"));
+    let like = desk.room.logged(desk.send(LEAD, "me", "Paint the door"));
     let chat = Sent {
         id: like.id.next(),
         sender: "S-0007".to_owned(),
