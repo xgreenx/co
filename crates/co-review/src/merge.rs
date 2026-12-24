@@ -18,7 +18,7 @@ use co_github::{
 use co_ledger::needs::Blocked;
 use co_messages::queue::HeldPr;
 use co_store::called::called;
-use co_store::task::{Judge, Tasks};
+use co_store::task::{Judge, Listing, Task, Tasks};
 
 use crate::company::{Company, CompanyError};
 use crate::decided::Yes;
@@ -770,11 +770,14 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             .into());
         };
         let listing = self.store.as_ref().tasks()?;
-        let task = listing.task_of(&(&request.pr).into());
-        if let Some(task) = task {
-            self.member(task, &[MANAGER])?;
-        }
+        self.member(self.linking(&listing, &request.pr)?, &[MANAGER])?;
         self.yes_to(id, pr)
+    }
+
+    /// The task of `listing` that links `pr`; refused where none does.
+    fn linking<'t>(&self, listing: &'t Listing, pr: &PullRequestRef) -> Result<&'t Task, CompanyError> {
+        let task = listing.task_of(&pr.into());
+        Ok(task.ok_or_else(|| Refusal::new(format!("no task links {pr}; its author links it first: co pr link.")))?)
     }
 
     /// Whose merge `pr` is by the merge table, with what the approves in `state` say.
@@ -799,9 +802,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             return Err(Refusal::new(format!("{pr} is not merged, all work is {hold}.")).into());
         }
         let listing = self.store.as_ref().tasks()?;
-        let Some(task) = listing.task_of(&pr.into()) else {
-            return Err(Refusal::new(format!("no task links {pr}; its author links it first: co pr link.")).into());
-        };
+        let task = self.linking(&listing, pr)?;
         let owners = self
             .config
             .approvals
