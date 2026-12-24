@@ -12,6 +12,7 @@ pub mod record;
 pub mod room;
 pub mod self_merges;
 pub mod shown;
+pub mod stops;
 pub mod taken;
 pub mod traffic;
 

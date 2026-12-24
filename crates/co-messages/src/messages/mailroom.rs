@@ -14,11 +14,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use crate::messages::WatcherNotice;
-use crate::queue::SelfMergeSwitch;
 use co_core::details::Details;
 use co_core::{At, PullRequestRef, QuestionId, Refuses, Repo, RunRef, Sha, TaskId, WATCHER, WordId};
 use co_github::Act;
-use co_store::roster::Directory;
 use co_store::store::CURRENT;
 use co_sys::{FileLock, OwnFolder as _};
 use sha2::{Digest, Sha256};
@@ -33,11 +31,11 @@ use super::questions::{Open, Questions};
 use super::recent::Recent;
 use super::record::{
     Awaited, AwaitedDone, AwaitedLater, AwaitedRunDone, Ending, Genesis, Imported, KindOf, Merge, MergeLine, Merged,
-    MessageId, Parked, PrHold, PrUnhold, Read, Record, RunEnded, RunEnding, RunNow, SelfMergeOff, Sent, Settled,
-    Switch, Until, Wake,
+    MessageId, Parked, Read, Record, RunEnded, RunEnding, RunNow, Sent, Settled, Switch, Until, Wake,
 };
 use super::self_merges::{SelfMerges, StartedMerge};
 use super::shown::DecisionsShown;
+use super::stops::Stops;
 use super::taken::{Marks, Taken};
 use super::traffic::Traffic;
 use crate::awaited::{Item, NotListed};
@@ -552,63 +550,14 @@ impl Mailroom {
         self.index.offered.get(pr).is_some_and(|heads| heads.contains(head))
     }
 
-    /// The holds that stand on `pr`, one a member, in the order set.
-    pub fn pr_holds(&self, pr: &PullRequestRef) -> &[PrHold] {
-        self.index.holds.get(pr).map(Vec::as_slice).unwrap_or_default()
-    }
-
-    /// The holds that stand on the pull requests of `repo`, by pull request, each one's in the order set.
-    pub fn repo_holds(&self, repo: &Repo) -> Vec<PrHold> {
-        let mut holds: Vec<_> = self.index.holds.iter().filter(|(pr, _)| pr.repo == *repo).collect();
-        holds.sort_by_key(|(pr, _)| pr.number);
-        holds.into_iter().flat_map(|(_, holds)| holds.clone()).collect()
-    }
-
-    /// Every hold that stands, the oldest first.
-    pub fn holds_by_age(&self) -> Vec<&PrHold> {
-        let mut holds: Vec<_> = self.index.holds.values().flatten().collect();
-        holds.sort_by_key(|hold| (hold.at, hold.pr.number));
-        holds
-    }
-
-    /// Whether a hold stands on any pull request.
-    pub fn holds_any(&self) -> bool {
-        self.index.holds.values().any(|holds| !holds.is_empty())
-    }
-
-    /// The switch that lets merge lines merge by themselves, while it stands. Off without one, and from a line of a
-    /// kind this co does not know on, which may be a stop.
-    pub fn self_merge(&self) -> Option<&Switch> {
-        self.last_self_merge()
-            .filter(|last| last.to == SelfMergeSwitch::On)
-            .map(|last| &last.switch)
-    }
-
-    /// The last switch of that, whichever way it went; none before the first, and from a line of a kind this co does not
-    /// know on.
-    pub fn last_self_merge(&self) -> Option<&SelfMergeSwitched> {
-        self.index.self_merge.as_ref()
+    /// What keeps pull requests from merging.
+    pub(crate) fn stops(&self) -> &Stops {
+        &self.index.stops
     }
 
     /// The merges the daemon started by itself, in that order.
     pub fn self_merges(&self) -> impl Iterator<Item = &StartedMerge> {
         self.index.self_merges.iter()
-    }
-
-    /// The records by which `switch` turns merging by itself `to`: none where it stands so already. An off tells the
-    /// managers in `staff` of the lines left to them, and stands without that where no staff reads or no manager is on
-    /// it.
-    pub(crate) fn self_merge_to(&self, to: SelfMergeSwitch, switch: Switch, staff: Option<&Directory>) -> Vec<Record> {
-        match (to, self.self_merge()) {
-            (SelfMergeSwitch::On, None) => vec![Record::SelfMergeOn(switch)],
-            (SelfMergeSwitch::Off, Some(_)) => {
-                let Switch { by, at } = switch;
-                let told = staff.and_then(|staff| self.told_at_off(&by, at, staff));
-                let off = Record::SelfMergeOff(SelfMergeOff { by, at, pr: None });
-                iter::once(off).chain(told).collect()
-            }
-            (SelfMergeSwitch::On, Some(_)) | (SelfMergeSwitch::Off, None) => Vec::new(),
-        }
     }
 
     /// The merges the daemon started by itself whose end nobody knows yet.
@@ -1174,17 +1123,6 @@ struct AskGate {
     asks: HashSet<MessageId>,
 }
 
-/// A switch of whether complete merge lines merge by themselves.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SelfMergeSwitched {
-    /// Which way.
-    pub to: SelfMergeSwitch,
-    /// By whom and when.
-    pub switch: Switch,
-    /// The pull request whose merge ended otherwise than the watcher started it; none for anybody's word.
-    pub pr: Option<PullRequestRef>,
-}
-
 /// What the log folds to: the last messages sent, and the inbox of each member it names.
 #[derive(Debug, Default)]
 struct Index {
@@ -1209,12 +1147,10 @@ struct Index {
     merging: HashMap<PullRequestRef, Vec<MergeLine>>,
     /// The heads whose merge or approval the owner's list ever had a button for, by their pull request, until it merged.
     offered: HashMap<PullRequestRef, BTreeSet<Sha>>,
-    /// The holds that stand, by their pull request.
-    holds: HashMap<PullRequestRef, Vec<PrHold>>,
+    /// What keeps pull requests from merging.
+    stops: Stops,
     /// The ask gate, while it stands.
     gate: Option<AskGate>,
-    /// The last switch of whether merge lines merge by themselves.
-    self_merge: Option<SelfMergeSwitched>,
     /// The merges the daemon started by itself.
     self_merges: SelfMerges,
     /// The items on the owner's list, by their numbers.
@@ -1352,33 +1288,12 @@ impl Index {
                 })
             }
             Record::Ungated(_) => self.gate = None,
-            Record::SelfMergeOn(switch) => self.switches(SelfMergeSwitched {
-                to: SelfMergeSwitch::On,
-                switch: switch.clone(),
-                pr: None,
-            }),
-            Record::SelfMergeOff(SelfMergeOff { by, at, pr }) => self.switches(SelfMergeSwitched {
-                to: SelfMergeSwitch::Off,
-                switch: Switch {
-                    by: by.clone(),
-                    at: *at,
-                },
-                pr: pr.clone(),
-            }),
+            Record::SelfMergeOn(_) | Record::SelfMergeOff(_) | Record::PrHeld(_) | Record::PrUnheld(_) => {
+                self.list_changes += 1;
+                self.stops.add(record);
+            }
             Record::SelfMergeStarted(start) => self.self_merges.started(start),
             Record::SelfMergeEnded(ended) => self.self_merges.ended(ended),
-            Record::PrHeld(hold) => {
-                self.list_changes += 1;
-                let holds = self.holds.entry(hold.pr.clone()).or_default();
-                holds.retain(|held| held.by != hold.by);
-                holds.push(hold.clone());
-            }
-            Record::PrUnheld(PrUnhold { pr, holder, .. }) => {
-                self.list_changes += 1;
-                if let Some(holds) = self.holds.get_mut(pr) {
-                    holds.retain(|held| held.by != *holder);
-                }
-            }
             Record::Awaited(item) | Record::AwaitedChoice(item) => {
                 self.last_item = self.last_item.max(item.n);
                 self.list_changes += 1;
@@ -1559,12 +1474,6 @@ impl Index {
         Some(item)
     }
 
-    /// Notes that merging by itself was `switched`.
-    fn switches(&mut self, switched: SelfMergeSwitched) {
-        self.list_changes += 1;
-        self.self_merge = Some(switched);
-    }
-
     /// Notes the head that `button` merges or approves.
     fn offers(&mut self, button: Option<&Act>) {
         if let Some(Act::Merge { pr, head, .. } | Act::Approve { pr, head }) = button {
@@ -1619,7 +1528,7 @@ impl Index {
     /// Passes over a line of `kind`, which this co does not know: nothing merges by itself after it.
     fn skips(&mut self, kind: String) {
         self.unknown.count(kind);
-        self.self_merge = None;
+        self.stops.skipped();
     }
 }
 
