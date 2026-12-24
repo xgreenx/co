@@ -29,6 +29,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
 
+use crate::alerts::source;
 use crate::runs::{Actions, REPO, row};
 
 /// `build/alerts.toml`'s shape, with two clusters and two names.
@@ -268,7 +269,7 @@ impl Desk {
             clusters,
             now,
             duties,
-            source: Arc::new(alerts.parse().unwrap()),
+            source: Arc::new(source(alerts).unwrap()),
             started,
         }
     }
@@ -507,7 +508,7 @@ fn a_message_that_does_not_go_out_leaves_the_record_so_the_next_turn_tells_again
     assert!(desk.record::<AlertsTold>("alerts").is_none());
 
     let mut alerts = SiteAlerts {
-        source: Arc::new(ALERTS.parse().unwrap()),
+        source: Arc::new(source(ALERTS).unwrap()),
         kube: desk.clusters.clone(),
     };
     assert_eq!(desk.texts(desk.duties.turn(&mut alerts)), vec![fires()]);

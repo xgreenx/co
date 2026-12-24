@@ -99,6 +99,11 @@ impl Room {
     pub fn held(&self, directory: &Directory, prs: &[PullRequestRef]) -> Vec<HeldPr> {
         self.read(|mailroom| mailroom.held(directory, prs))
     }
+
+    /// Whether a hold stands on any pull request.
+    pub fn holds_any(&self) -> bool {
+        self.read(Mailroom::holds_any)
+    }
 }
 
 impl Mailroom {

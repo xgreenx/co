@@ -20,7 +20,7 @@ use co_messages::msg::press::routes::{Became, FromBrowser, Presses};
 use co_messages::word::Worded;
 use jiff::Timestamp;
 
-use crate::press::{HEAD, PR, Page, hold, lifted, merge, runs};
+use crate::press::{HEAD, PART, PR, Page, hold, lifted, merge, runs};
 use crate::press_routes::Disk;
 use crate::signed_in::Desk;
 use crate::traffic::Screened;
@@ -428,7 +428,8 @@ fn a_conflict_greys_its_button_with_who_fixes_it_until_it_is_gone() {
 }
 
 /// Break: leave the holds out of what a stand was read for, or out of what counts as a change of the list, and a button
-/// whose merge a member holds looks as if it could be pressed until GitHub is read again.
+/// whose merge a member holds looks as if it could be pressed until GitHub is read again; keep there the holds of its own
+/// request alone, and it stays closed after the hold of one it joins ended.
 #[test]
 fn a_hold_closes_its_button_at_once_and_its_end_opens_it() {
     let list = List::open();
@@ -458,4 +459,12 @@ fn a_hold_closes_its_button_at_once_and_its_end_opens_it() {
     assert!(changes() > before);
     list.after(Duration::ZERO);
     assert!(list.is_ready(1));
+
+    let looked = list.looked();
+    room.add(vec![hold(PART)]).expect("the hold of a request it may join");
+    list.after(Duration::ZERO);
+    assert_eq!(list.looked(), looked + 1);
+    room.add(vec![lifted(PART)]).expect("the end of that hold");
+    list.after(Duration::ZERO);
+    assert_eq!(list.looked(), looked + 2);
 }

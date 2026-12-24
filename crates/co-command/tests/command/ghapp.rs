@@ -41,8 +41,10 @@ const SYSTEM_PATH: &str = "/bin:/usr/bin";
 
 /// An App installed on three accounts.
 static CONFIG: LazyLock<AppConfig> = LazyLock::new(|| {
-    AppConfig::of("id = 7\nkey = \"/none/app.pem\"\n[installations]\nada = 11\nacme = 22\nacme-labs = 33\n")
-        .expect("the App's config")
+    let build = tempfile::tempdir().expect("a build folder");
+    let app = "id = 7\nkey = \"/none/app.pem\"\n[installations]\nada = 11\nacme = 22\nacme-labs = 33\n";
+    fs::write(build.path().join("app.toml"), app).expect("the App's settings");
+    AppConfig::load(&Build::at(build.path())).expect("the App's config")
 });
 
 /// One request the App made: its method, URL and body.

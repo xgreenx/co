@@ -10,6 +10,11 @@ use co_store::raised::{TaskQuestions, TellsQuestions};
 pub trait Holds {
     /// The holds on `pr`. An error where nobody tells them, and then nothing merges.
     fn on(&self, pr: &PullRequestRef) -> Result<Vec<HeldPr>, Refusal>;
+
+    /// Whether a hold may stand on any pull request: no is sure, yes is not.
+    fn may_be(&self) -> bool {
+        true
+    }
 }
 
 /// The holds and the questions of a company that judges no merge and closes no task: it tells none, so nothing merges

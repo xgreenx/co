@@ -34,7 +34,7 @@ struct Subject {
     press: Option<PressedAct>,
     /// The pressed list it waits for its turn in.
     list: Option<u32>,
-    /// The members' holds of the pull request it merges.
+    /// The members' holds in the repository of the pull request it merges: only GitHub tells which others that one joins.
     holds: Vec<PrHold>,
     /// Who mends the conflict of that pull request.
     conflict: Option<String>,
@@ -44,7 +44,7 @@ impl Subject {
     /// `item` as `mailroom`, that of `room`, holds its press; none for one without a button.
     fn of(room: &Room, mailroom: &Mailroom, item: Item) -> Option<Subject> {
         let holds = match item.button.as_ref()? {
-            Act::Merge { pr, .. } => mailroom.pr_holds(pr).to_vec(),
+            Act::Merge { pr, .. } => mailroom.repo_holds(&pr.repo),
             _ => Vec::new(),
         };
         let press = mailroom.press(item.n).cloned();

@@ -333,7 +333,7 @@ impl Run<'_, '_> {
                 Ok(ExitCode::from(NO))
             }
             CatalogAction::Show { path, personality } => {
-                let other = personality.map(|commit| self.personality.at(commit.as_str()));
+                let other = personality.map(|commit| self.personality.at(commit));
                 let at = other.as_ref().unwrap_or(self.personality);
                 at.sync().map_err(Run::refuse)?;
                 out.print(at.read(&path).map_err(Run::refuse)?)?;
@@ -395,7 +395,7 @@ impl Run<'_, '_> {
                     manager: &manager,
                     runs: session.runs,
                     pin: &pin.commit,
-                    personality: &personality,
+                    personality: personality.as_str(),
                 };
                 out.print(self.compose().review(role, &reviewer).map_err(Run::refuse)?)?;
                 Ok(ExitCode::SUCCESS)
@@ -428,7 +428,7 @@ impl Run<'_, '_> {
         let mut lines: Vec<String> = served.changed.iter().chain(&served.problems).cloned().collect();
         let kept = Checkout(self.root.clone()).kept().map_err(Run::refuse)?;
         lines.extend(kept.keys().filter_map(|commit| {
-            let pin = TaskPin::new(self.root, commit);
+            let pin = TaskPin::new(self.root, commit.as_str());
             pin.written().then(|| {
                 format!(
                     "{EXPORT}/{commit}.agents/ holds the prompts of task pin {}",
