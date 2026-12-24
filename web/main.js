@@ -8,7 +8,7 @@ import { askWord, expectMerges, expectPress, follow, freeDisk, lately, press, pr
 import { arrive, leave, readTo } from './visit.js'
 import { waiting } from './waiting.js'
 
-/** @import { DockerWish, Life, Marks, Parts, Routes } from './answers.js' */
+/** @import { DockerWish, Life, Marks, Parts, Routes, Switching } from './answers.js' */
 
 /** Each part, its route and the marks that move with it; the first is read first. */
 const PARTS = /** @type {const} */ ([
@@ -99,7 +99,7 @@ async function wishMachine(wish) {
   }
 }
 
-/** Turns merging by itself on or off. @param {import('./answers.js').Switching['switch']} to */
+/** Turns merging by itself on or off. @param {Switching['switch']} to */
 async function switchSelf(to) {
   try {
     return await switchMerges(to)
