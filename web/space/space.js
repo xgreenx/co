@@ -67,7 +67,7 @@ const GONE_MS = 1_200_000
 /** Behind another window it goes on this long. */
 const BEHIND_MS = 5000
 const SLOW_PICTURE_MS = 20
-/** A flight into a task or out of it takes at most this long. */
+/** A flight into a task or out of it takes this long, a little longer than the parts and the rest of the space take. */
 const IN_MS = 900
 /** The words of a star clear this many of its radii, for its parts, and he leaves a task once he is this many times as far away as its whole takes. */
 const ROUND_STAR = 2.7
@@ -176,7 +176,7 @@ export function space(place, open, { bar, over, beside = [], put }, lost, look =
   function fly(thing, far = close(thing)) {
     if (task.in() && !here().some((one) => one === thing)) {
       task.leave()
-      return afterLeaving(() => V.fly(thing.at, { far, still: still.matches, most: IN_MS }))
+      return afterLeaving(() => V.fly(thing.at, { far, still: still.matches, ms: IN_MS }))
     }
     V.fly(thing.at, { far, still: still.matches })
     moved()
@@ -191,7 +191,7 @@ export function space(place, open, { bar, over, beside = [], put }, lost, look =
   /** @param {Body} one */
   function enter(one) {
     task.enter(one)
-    V.fly(one.at, { ...V.whole(REACH, edges()), usual: true, still: still.matches, most: IN_MS })
+    V.fly(one.at, { ...V.whole(REACH, edges()), usual: true, still: still.matches, ms: IN_MS })
     moved()
   }
   /** @param {Thing} thing */
@@ -214,9 +214,9 @@ export function space(place, open, { bar, over, beside = [], put }, lost, look =
     return { top: Math.max(0, ...high.map(({ bottom }) => bottom)), foot: Math.max(0, ...low.map(({ y }) => V.size.h - y)) }
   }
   function whole(quick = false) {
-    const most = task.in() && IN_MS
+    const ms = task.in() ? IN_MS : undefined
     task.leave()
-    V.fly(null, { ...V.whole(outer, edges()), usual: true, still: quick || still.matches, ...(most && { most }) })
+    V.fly(null, { ...V.whole(outer, edges()), usual: true, still: quick || still.matches, ms })
     moved()
   }
   /** Whether a thing stands in the last picture with room for its words. @param {Thing} thing */
@@ -245,7 +245,7 @@ export function space(place, open, { bar, over, beside = [], put }, lost, look =
       back() {
         const one = near()
         const star = task.in()
-        if (star && one && one !== star) V.fly(star.at, { ...V.whole(REACH, edges()), usual: true, still: still.matches, most: IN_MS })
+        if (star && one && one !== star) V.fly(star.at, { ...V.whole(REACH, edges()), usual: true, still: still.matches, ms: IN_MS })
         else if (one && !star) fly(one, V.from(one.radius, STEP_OUT))
         else whole()
       },
@@ -331,7 +331,7 @@ export function space(place, open, { bar, over, beside = [], put }, lost, look =
     }
     travel(travels() ? dt : 0)
     const between = task.step(dt, still.matches, order)
-    const flies = V.step(now, dt) || between
+    const flies = V.step(dt) || between
     if (task.in() && !flies && V.at.far > V.whole(REACH, edges()).far * LEAVES) whole()
     const all = [...order, ...task.bodies()]
     const recolours = chooser?.step(dt, still.matches)

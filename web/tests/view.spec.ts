@@ -10,7 +10,7 @@ function flight(slant = 0.92) {
   V.resize(900, 600)
   V.limit.outer = 1000
   V.at.slant = slant
-  V.step(0, 0)
+  V.step(0)
   return V
 }
 
@@ -30,10 +30,10 @@ for (const [from, slant] of [['above', 0.92], ['below', -0.92]] as const) {
     const high = { ...planet, y: 1000 }
     V.at.y = high.y
     V.at.far = 1000
-    V.step(0, 0)
+    V.step(0)
     const { x, y } = V.seen(high)
     V.zoom(3, { x, y, to: null, least: 100 })
-    for (let i = 1; i < 200; i++) V.step(i * 16, 0.016)
+    for (let i = 1; i < 200; i++) V.step(0.016)
     const now = V.seen(high)
     expect(V.at.far).toBeLessThan(1000 / 2.9)
     expect(Math.hypot(now.x - x, now.y - y)).toBeLessThan(1)
@@ -47,7 +47,7 @@ test('a zoom comes as close to a planet that travels on as to one that stands', 
     V.zoom(20, { ...V.seen(spot), to: spot, least: 60 })
     for (let i = 1; i < 200; i++) {
       spot.x += way
-      V.step(i * 16, 0.016)
+      V.step(0.016)
     }
     return V.seen(spot)
   })
@@ -58,10 +58,10 @@ test('a zoom comes as close to a planet that travels on as to one that stands', 
 test('a flight takes over from a key', () => {
   const V = flight()
   V.keys([1, 0, 0], true)
-  V.step(0, 0.1)
+  V.step(0.1)
   V.fly(null, { far: 3000, usual: true, still: false })
   let now = 1
-  while (V.step((now += 16), 0.016)) if (now > 6000) break
+  while (V.step(0.016)) if ((now += 16) > 6000) break
   expect(V.at.x).toBe(0)
   expect(now).toBeLessThan(3000)
 })
@@ -70,11 +70,11 @@ test('a key carries as far at 30 pictures a second as at 120, and stops when it 
   const ways = [30, 120].map((pictures) => {
     const V = flight()
     V.keys([1, 0, 0], true)
-    for (let i = 0; i < pictures; i++) V.step(0, 1 / pictures)
+    for (let i = 0; i < pictures; i++) V.step(1 / pictures)
     const way = V.at.x
     V.keys([0, 0, 0], false)
     let more = 0
-    while (V.step(0, 1 / pictures)) more++
+    while (V.step(1 / pictures)) more++
     expect(more).toBeLessThan(pictures * 1.5)
     return way
   })
@@ -86,14 +86,14 @@ test('a key that is only tapped moves the view too', () => {
   const V = flight()
   V.keys([0, 0, 1], true)
   V.keys([0, 0, 0], false)
-  for (let i = 0; i < 60; i++) V.step(0, 1 / 60)
+  for (let i = 0; i < 60; i++) V.step(1 / 60)
   expect(V.at.z).toBeLessThan(-50)
 })
 
 test('the space is never lost', () => {
   const V = flight()
   V.keys([1, 1, 0], true)
-  for (let i = 0; i < 2000; i++) V.step(0, 1 / 60)
+  for (let i = 0; i < 2000; i++) V.step(1 / 60)
   expect(Math.hypot(V.at.x, V.at.z)).toBeCloseTo(3000)
   expect(V.at.y).toBeCloseTo(1500)
   V.fly(null, { far: 3000, usual: true, still: true })
