@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use co_core::daemon::Serves as _;
 use co_core::{Body, Build, MergesWithoutOwner, Moved, Orbit, Paused, Resumed};
+use co_fixtures::tasks::step;
 use co_page::tasks::{Filled, OpenTask, OpenTasks};
 use co_shown::Line;
 use co_store::log::LogRow as _;
@@ -12,7 +13,7 @@ use co_store::roster::{Change, FOLDER as STAFF};
 use co_store::store::{CURRENT, Store};
 use co_store::task::Step;
 
-use crate::day::{Page, at, created, step};
+use crate::day::{Page, at, created};
 
 /// A plan of `rows`, each `task | owner | state`.
 pub(crate) fn plan(rows: &[&str]) -> String {
@@ -161,7 +162,7 @@ fn the_open_tasks_come_by_orbit() {
     for task in ["T-0002", "T-0003"] {
         page.log(task, 0, "local_manager", created());
     }
-    page.log("T-0002", 1, "local_manager", step("done", "stopped: test"));
+    page.log("T-0002", 1, "local_manager", step(Step::Done, "stopped: test"));
     page.log("T-0003", 1, "local_manager", moved(Orbit::Later));
 
     let tasks = page.standing();

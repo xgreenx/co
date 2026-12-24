@@ -10,14 +10,15 @@ use std::io;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
+use std::thread;
 use std::time::{Duration, Instant};
 
-use co_core::{Home, NotASha, PullRequestRef, Refuses, Replace as _, Repo, Sha, Verdict, Whole as _};
+use co_core::{Home, NotASha, PullRequestRef, Refuses, Replace as _, Repo, ScopedAnswer, Sha, Verdict, Whole as _};
 use lru::LruCache;
 use thiserror::Error;
 
 use crate::github::error::GitHubError;
-use crate::github::pull_request::{Base, Compare};
+use crate::github::pull_request::{Base, Compare, Tips};
 use crate::github::{GitHub, Result};
 
 /// How long a PR's base branch and a head's answer are reused: a PR can be retargeted, and a read that failed is asked
@@ -219,8 +220,8 @@ type Answers<Q, A> = Mutex<HashMap<Q, (Duration, A)>>;
 struct Read {
     /// The look at each PR that is under way, one at a time: the next finds what it read, a failure too.
     looks: Mutex<HashMap<PullRequestRef, Arc<Mutex<()>>>>,
-    /// Each PR's base branch and that branch's tip, from one read, or why that read did not tell them. Its lock is held
-    /// through the read, which is one for all the PRs a caller expects.
+    /// Each PR's [`Base`], from one read, or why that read did not tell it. Its lock is held through the read, which is
+    /// one for all the PRs a caller expects.
     bases: Answers<PullRequestRef, Result<Base, Arc<GitHubError>>>,
     heads: Answers<(PullRequestRef, Sha), Vec<Sha>>,
     /// The last failed read of each PR at a commit: until it is asked again, both questions there fail with it.
@@ -257,6 +258,24 @@ struct Below {
     landed: Sha,
     /// The base's tip it was merged on.
     onto: Sha,
+}
+
+impl Read {
+    /// The compare of `pair`, a base and a head: one between two commits never changes, so it is kept, and so is the
+    /// answer that its list of files is cut short.
+    fn compare(&self, github: &dyn GitHub, repo: &Repo, (base, head): (&Sha, &Sha)) -> Result<Compared> {
+        let key = (repo.clone(), base.clone(), head.clone());
+        if let Some(kept) = self.compares.enter().get(&key) {
+            return Ok(kept.clone());
+        }
+        let compared = match github.compare(repo, base.as_str(), head.as_str()) {
+            Ok(compare) => Ok(Arc::new(compare)),
+            Err(cut @ GitHubError::Capped { .. }) => Err(Arc::new(cut)),
+            Err(error) => return Err(error),
+        };
+        self.compares.enter().put(key, compared.clone());
+        Ok(compared)
+    }
 }
 
 impl Default for Read {
@@ -351,6 +370,33 @@ impl<'a> Carry<'a> {
     /// the bases of all in one query, and none is read before one is needed.
     pub fn expect(&mut self, prs: &[&PullRequestRef]) {
         self.expected = prs.iter().copied().cloned().collect();
+    }
+
+    /// Keeps what an answer asked for `age` ago tells of `pr`: the parents of its head, and its base where none is kept
+    /// that is still reused, so that every comparison of a pass uses one commit. A base of another branch replaces one
+    /// read before the question at once, and what was read of the PR's earlier heads goes with it.
+    pub fn told(&mut self, pr: &PullRequestRef, tips: &Tips, age: Duration) {
+        let asked = (self.clock)().saturating_sub(age);
+        self.alone(pr, |carry| {
+            if carry.known.parents(&pr.repo, &tips.head).is_none() {
+                carry.known.keep_parents(&pr.repo, &tips.head, &tips.parents);
+            }
+            let now = (carry.clock)();
+            let mut bases = carry.read.bases.enter();
+            let kept = bases.get(pr);
+            let named = kept.and_then(|(_, kept)| kept.as_ref().ok()).map(|kept| &kept.branch);
+            let same = named == Some(&tips.base.branch);
+            let moved = named.is_some() && !same;
+            if kept.is_some_and(|(at, _)| carry.fresh(*at, now) && !(moved && *at <= asked)) {
+                return;
+            }
+            bases.insert(pr.clone(), (asked, Ok(tips.base.clone())));
+            drop(bases);
+            if !same {
+                carry.read.heads.enter().retain(|(of, _), _| of != pr);
+                carry.read.failed.enter().retain(|(of, _), _| of != pr);
+            }
+        });
     }
 
     /// Whether an answer read at `at` is reused at `now`.
@@ -554,16 +600,17 @@ impl<'a> Carry<'a> {
         if !self.github.contains(repo, merged, &format!("refs/heads/{base}"))? {
             return Ok(None);
         }
-        let kept = self.lines(repo, merged, merge, false)? == self.lines(repo, merged, head, false)?
-            && self.lines(repo, head, merge, false)? == self.lines(repo, head, merged, false)?;
+        let kept = self.alike(repo, [(merged, merge), (merged, head)], false)?
+            && self.alike(repo, [(head, merge), (head, merged)], false)?;
         let judged = kept.then(|| head.clone());
         JUDGED.enter().insert(key, judged.clone());
         Ok(judged)
     }
 
-    /// Whether a verdict given at another commit read the PR's own lines as they are at `sha`, against the tip its base
-    /// branch has now: against the base it was given on (`same`), or against a PR below that has merged since
-    /// (`landed`). A verdict with no recorded base tip, or an answer without those lines, is no.
+    /// Whether a verdict given at another commit read the PR's own lines as they are at `sha`, against the base GitHub
+    /// compares it with now, which can lag behind the branch's tip ([`Base::tip`]): against the base it was given on
+    /// (`same`), or against a PR below that has merged since (`landed`). A verdict with no recorded base tip, or an
+    /// answer without those lines, is no.
     pub fn kept(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<bool, CarryError> {
         let Some(given) = &verdict.sha else {
             return Ok(false);
@@ -604,13 +651,13 @@ impl<'a> Carry<'a> {
         let (Some(given), Some(base)) = (&verdict.sha, &verdict.base_sha) else {
             return Ok(false);
         };
-        let now = self.lines(repo, tip, head, true)?;
-        if now != self.lines(repo, base, given, true)? {
+        if !self.alike(repo, [(tip, head), (base, given)], true)? {
             return Ok(false);
         }
         if base == tip {
             return Ok(true);
         }
+        let now = self.lines(repo, tip, head, true)?;
         let moved = self.compare(repo, base, tip)?;
         Ok(moved.paths().is_disjoint(&now.paths()))
     }
@@ -687,7 +734,7 @@ impl<'a> Carry<'a> {
         Ok(parents)
     }
 
-    /// The PR's base branch and its tip, read once per `FRESH` unless held, so every comparison of a pass uses one tip.
+    /// The PR's [`Base`], read once per `FRESH` unless held, so every comparison of a pass uses one tip.
     /// The read takes the bases of the expected PRs along, and one that fails or leaves a PR out is kept as an answer is,
     /// so a pass asks a GitHub that refuses once and not for each PR.
     fn base(&mut self, pr: &PullRequestRef) -> Result<Base> {
@@ -720,25 +767,31 @@ impl<'a> Carry<'a> {
         told(pr).map_err(GitHubError::Kept)
     }
 
+    /// Whether the two compares of `pairs`, each from a base to a head, hold the same lines. GitHub is asked for both at
+    /// once.
+    fn alike(&self, repo: &Repo, pairs: [(&Sha, &Sha); 2], whole: bool) -> Result<bool> {
+        let (github, read) = (self.github, &*self.read);
+        let [one, other] = pairs;
+        let (one, other) = thread::scope(|scope| {
+            // The same pair twice is one question.
+            let ahead = (one != other).then(|| scope.spawn(|| read.compare(github, repo, other)));
+            let one = read.compare(github, repo, one);
+            let other = ahead.map_or_else(|| read.compare(github, repo, other), ScopedAnswer::joined);
+            (one, other)
+        });
+        let lines = |compared: Compared| Lines::of(&*compared.map_err(GitHubError::Kept)?, whole);
+        Ok(lines(one?)? == lines(other?)?)
+    }
+
     fn lines(&mut self, repo: &Repo, base: &Sha, head: &Sha, whole: bool) -> Result<Lines> {
         let compare = self.compare(repo, base, head)?;
         Lines::of(&compare, whole)
     }
 
-    /// A compare between two commits never changes, so it is kept, and so is the answer that its list of files is cut
-    /// short.
     fn compare(&mut self, repo: &Repo, base: &Sha, head: &Sha) -> Result<Arc<Compare>> {
-        let key = (repo.clone(), base.clone(), head.clone());
-        if let Some(kept) = self.read.compares.enter().get(&key) {
-            return kept.clone().map_err(GitHubError::Kept);
-        }
-        let compared = match self.github.compare(repo, base.as_str(), head.as_str()) {
-            Ok(compare) => Ok(Arc::new(compare)),
-            Err(cut @ GitHubError::Capped { .. }) => Err(Arc::new(cut)),
-            Err(error) => return Err(error),
-        };
-        self.read.compares.enter().put(key, compared.clone());
-        compared.map_err(GitHubError::Kept)
+        self.read
+            .compare(self.github, repo, (base, head))?
+            .map_err(GitHubError::Kept)
     }
 }
 
@@ -775,6 +828,8 @@ pub trait Carries {
     fn hold(&mut self, held: bool);
     /// Names `prs` as the ones asked about next, so that one query can answer for all.
     fn expect(&mut self, prs: &[&PullRequestRef]);
+    /// Takes what an answer of GitHub asked for `age` ago tells of `pr`, so that it is not asked again.
+    fn told(&mut self, pr: &PullRequestRef, tips: &Tips, age: Duration);
 }
 
 impl Carries for Carry<'_> {
@@ -802,6 +857,10 @@ impl Carries for Carry<'_> {
 
     fn expect(&mut self, prs: &[&PullRequestRef]) {
         Carry::expect(self, prs);
+    }
+
+    fn told(&mut self, pr: &PullRequestRef, tips: &Tips, age: Duration) {
+        Carry::told(self, pr, tips, age);
     }
 }
 
@@ -834,6 +893,9 @@ impl Carries for NoCarry {
 
     /// It asks GitHub nothing.
     fn expect(&mut self, _prs: &[&PullRequestRef]) {}
+
+    /// It compares nothing.
+    fn told(&mut self, _pr: &PullRequestRef, _tips: &Tips, _age: Duration) {}
 }
 
 impl<C: Carries + ?Sized> Carries for Box<C> {
@@ -861,6 +923,10 @@ impl<C: Carries + ?Sized> Carries for Box<C> {
 
     fn expect(&mut self, prs: &[&PullRequestRef]) {
         (**self).expect(prs);
+    }
+
+    fn told(&mut self, pr: &PullRequestRef, tips: &Tips, age: Duration) {
+        (**self).told(pr, tips, age);
     }
 }
 
@@ -894,6 +960,12 @@ impl<C: Carries> Carries for Option<C> {
     fn expect(&mut self, prs: &[&PullRequestRef]) {
         if let Some(carry) = self {
             carry.expect(prs);
+        }
+    }
+
+    fn told(&mut self, pr: &PullRequestRef, tips: &Tips, age: Duration) {
+        if let Some(carry) = self {
+            carry.told(pr, tips, age);
         }
     }
 }

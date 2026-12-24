@@ -1,12 +1,14 @@
 //! `co pr state`: where a PR stands, in one short block: its state, head and base, whether it merges now and who holds
 //! it, its checks, each reviewer's last verdict with the head it judged, and what people wrote since the last push.
 
-use std::fmt;
+use std::time::Instant;
+use std::{fmt, slice, thread};
 
 use co_core::{
-    At, Beginning as _, Decision, Group, MANAGER, PrState, PullRequestRef, Refusal, RoleKey, Sha, ShortSha, Verdict,
+    At, Beginning as _, Decision, Group, MANAGER, PrState, PullRequestRef, Refusal, RoleKey, ScopedAnswer as _, Sha,
+    ShortSha, Verdict,
 };
-use co_github::{Activity, Ci, GitHub, MergeState, MergeStatus, Note, RequiredChecks, RollupState};
+use co_github::{Activity, Ci, GitHub, Look, MergeState, MergeStatus, Note, RequiredChecks, RollupState, Tips};
 use co_ledger::needs::Blocked;
 use co_messages::queue::HeldPr;
 use co_store::called::called;
@@ -98,16 +100,38 @@ impl Standing {
     /// The most characters of a note's first line a line quotes; its link holds the rest.
     const QUOTED: usize = 200;
 
-    /// `pr` as `github` answers it now.
-    pub fn read(github: &impl GitHub, pr: &PullRequestRef) -> Result<Standing, Refusal> {
-        let unread = || Refusal::new(format!("GitHub shows no {pr}."));
-        let asked = [pr.clone()];
-        Ok(Standing {
+    /// `pr` as `github` answers it now, with where its two ends stood in that answer. Its checks and all else are asked
+    /// together, so a push can fall between the two answers: where they name two heads both are asked once more, and
+    /// refused if they still do.
+    pub fn read(github: &impl GitHub, pr: &PullRequestRef) -> Result<(Standing, Tips), Refusal> {
+        let (mut ci, mut look) = Self::ask(github, pr)?;
+        if ci.head != look.tips.head {
+            (ci, look) = Self::ask(github, pr)?;
+        }
+        let Look { merge, activity, tips } = look;
+        if ci.head != tips.head {
+            return Err(Refusal::new(format!(
+                "The head of {pr} moved while GitHub was asked. Run it again."
+            )));
+        }
+        let standing = Standing {
             pr: pr.clone(),
-            ci: github.checks(&asked)?.remove(pr).ok_or_else(unread)?,
-            merge: github.merge_states(&asked)?.remove(pr).ok_or_else(unread)?,
-            activity: github.activity(&asked)?.remove(pr).ok_or_else(unread)?,
-        })
+            ci,
+            merge,
+            activity,
+        };
+        Ok((standing, tips))
+    }
+
+    /// The checks of `pr` and the rest of it, asked together.
+    fn ask(github: &impl GitHub, pr: &PullRequestRef) -> Result<(Ci, Look), Refusal> {
+        let (look, checks) = thread::scope(|scope| {
+            let look = scope.spawn(|| github.look(pr));
+            let checks = github.checks(slice::from_ref(pr));
+            (look.joined(), checks)
+        });
+        let unread = || Refusal::new(format!("GitHub shows no {pr}."));
+        Ok((checks?.remove(pr).ok_or_else(unread)?, look?.ok_or_else(unread)?))
     }
 
     /// What people of the repo said since the last push, oldest first; all of it where the newest commits hold no push.
@@ -232,7 +256,9 @@ impl Company<'_> {
     /// Where `pr` stands: as `github` has it, with the verdicts of the task that links it.
     pub fn state(&mut self, github: &impl GitHub, pr: &PullRequestRef) -> Result<State, CompanyError> {
         let at = At::from(self.store.now());
-        let standing = Standing::read(github, pr)?;
+        let asked = Instant::now();
+        let (standing, tips) = Standing::read(github, pr)?;
+        self.carry.told(pr, &tips, asked.elapsed());
         Ok(State {
             at,
             approved: self.approved(github, pr, &standing.ci.head)?,

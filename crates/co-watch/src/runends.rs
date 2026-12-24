@@ -75,15 +75,15 @@ impl Duty for RunEnds {
     }
 
     fn pass(&mut self, told: &mut RunEndsTold, _: Timestamp) -> Result<Vec<Tell>, Refusal> {
-        let (open, over): (Vec<_>, Vec<_>) = self.runs.all()?.into_iter().partition(|seen| seen.state.open());
-        let news = |seen: &&Seen| {
-            let id = seen.entry.id;
-            told.open.contains(&id) || told.last.is_some_and(|last| id > last)
-        };
+        // A run that was over at the last pass is over for good.
+        let news = |id| told.open.contains(&id) || told.last.is_none_or(|last| id > last);
+        let (open, over): (Vec<_>, Vec<_>) = self.runs.only(news)?.into_iter().partition(|seen| seen.state.open());
+        // The first pass tells of nothing: what is over then ended before anybody asked.
+        let ended = if told.last.is_some() { over.as_slice() } else { &[] };
         // Whoever is no member has no address.
         let tells = self.staff.read(|_, roster| {
-            over.iter()
-                .filter(news)
+            ended
+                .iter()
                 .filter(|seen| roster.member(&seen.entry.what.owner).is_some())
                 .filter_map(|seen| Some(Tell::notice(&seen.entry.what.owner, self.told(seen)?, Wake::Now)))
                 .collect()

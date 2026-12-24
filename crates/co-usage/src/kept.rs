@@ -49,12 +49,12 @@ struct CursorFile {
 
 /// The folder the tally keeps its reads in.
 #[derive(Clone, Debug)]
-pub struct Kept {
+pub(crate) struct Kept {
     folder: PathBuf,
 }
 
 /// What a start finds kept.
-pub enum Loaded {
+pub(crate) enum Loaded {
     /// This build's reads, by log.
     Reads(BTreeMap<PathBuf, KeptLog>),
     /// None: another build kept them, and they went, or they did not load. Every log is read from its start.
@@ -62,7 +62,7 @@ pub enum Loaded {
 }
 
 /// A log as kept: its cursor and entries, and the length of its entries file.
-pub struct KeptLog {
+pub(crate) struct KeptLog {
     /// The log.
     pub log: Log,
     /// The bytes of its entries file that hold entries.
@@ -71,7 +71,7 @@ pub struct KeptLog {
 
 impl Kept {
     /// The reads kept in `folder`.
-    pub fn at(folder: PathBuf) -> Kept {
+    pub(crate) fn at(folder: PathBuf) -> Kept {
         Kept { folder }
     }
 
@@ -87,7 +87,7 @@ impl Kept {
 
     /// Every log kept by a build that reads logs as this one does; dropped when another build kept them, whose files
     /// go. The refs their turns name are held in `words`.
-    pub fn load(&self, words: &mut Words) -> Loaded {
+    pub(crate) fn load(&self, words: &mut Words) -> Loaded {
         let mut found = BTreeMap::new();
         match self.code() {
             Ok(true) => {}
@@ -168,7 +168,7 @@ impl Kept {
     }
 
     /// Appends `added` to the log's entries file, then replaces its cursor; returns the entries file's new length.
-    pub fn save(&self, path: &Path, log: &Log, kept: u64, added: &[Entry]) -> io::Result<u64> {
+    pub(crate) fn save(&self, path: &Path, log: &Log, kept: u64, added: &[Entry]) -> io::Result<u64> {
         let name = self.name(path);
         let mut length = kept;
         if !added.is_empty() {
@@ -201,7 +201,7 @@ impl Kept {
     }
 
     /// Removes the files of a log that is gone.
-    pub fn forget(&self, path: &Path) {
+    pub(crate) fn forget(&self, path: &Path) {
         let name = self.name(path);
         for file in [name.with_extension(CURSOR), name.with_extension(ENTRIES)] {
             if let Err(error) = fs::remove_file(&file).if_there() {
@@ -211,7 +211,7 @@ impl Kept {
     }
 
     /// Each app id's Claude ids as process records showed them, kept for good; none when nothing was kept.
-    pub fn seen(&self) -> BTreeMap<String, BTreeSet<String>> {
+    pub(crate) fn seen(&self) -> BTreeMap<String, BTreeSet<String>> {
         let file = self.folder.join(SEEN);
         match fs::read(&file).if_there() {
             Ok(Some(text)) => serde_json::from_slice(&text).unwrap_or_else(|error| {
@@ -227,14 +227,14 @@ impl Kept {
     }
 
     /// Keeps each app id's Claude ids.
-    pub fn keep_seen(&self, seen: &BTreeMap<String, BTreeSet<String>>) -> io::Result<()> {
+    pub(crate) fn keep_seen(&self, seen: &BTreeMap<String, BTreeSet<String>>) -> io::Result<()> {
         self.folder.make_own()?;
         self.folder.join(SEEN).replace_with(&serde_json::to_vec(seen)?)
     }
 
     /// The last answer that had read every log, as kept, with `kept` saying when it was answered: any build reads it,
     /// where another build's reads do not load. None when none was kept, or it is of another version.
-    pub fn answered(&self) -> Option<Document> {
+    pub(crate) fn answered(&self) -> Option<Document> {
         let file = self.folder.join(ANSWERED);
         let text = match fs::read(&file).if_there() {
             Ok(Some(text)) => text,
@@ -258,7 +258,7 @@ impl Kept {
     }
 
     /// Keeps `document`, an answer at `at` that had read every log.
-    pub fn keep_answered(&self, document: &Document, at: Timestamp) -> io::Result<()> {
+    pub(crate) fn keep_answered(&self, document: &Document, at: Timestamp) -> io::Result<()> {
         self.folder.make_own()?;
         self.folder
             .join(ANSWERED)

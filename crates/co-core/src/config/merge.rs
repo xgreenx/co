@@ -14,7 +14,8 @@ use crate::company::OWNER_WORD;
 use crate::globs::Globs;
 use crate::subject::{Repo, RepoError};
 
-pub use by_itself::{ByHand, SelfMerges};
+pub use by_itself::ByHand;
+use by_itself::SelfMerges;
 use ruling::Rulings;
 pub use ruling::{Changed, Critical, HeldBy, Ruling};
 

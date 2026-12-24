@@ -4,6 +4,7 @@
 use std::convert::Infallible;
 use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt;
+use std::time::Duration;
 
 use co_core::{
     Assigned, Body, Build, Config, Decision, Event, Message, Pinned, PrLinked, PullRequestRef, ReposAdded,
@@ -14,7 +15,7 @@ use co_fixtures::store::GitStore;
 use co_fixtures::tasks::{
     AT, HEAD, REPO, Stopped, TaskFolder, URL, commit_id, pull, session, step, subject, verdict_of,
 };
-use co_github::{Carry, Known};
+use co_github::{Carry, Known, Tips};
 use co_store::store::{CURRENT, StoreError, Write, Writer};
 use co_store::task::{Carries, LoadError, NoCarry, Step, Task, TaskFile, Tasks};
 
@@ -543,6 +544,8 @@ impl Carries for Asked {
     fn hold(&mut self, _held: bool) {}
 
     fn expect(&mut self, _: &[&PullRequestRef]) {}
+
+    fn told(&mut self, _: &PullRequestRef, _: &Tips, _: Duration) {}
 }
 
 /// A write re-renders `status.md` with the writer's carry for the PR its verdict judges and none for the task's other

@@ -177,7 +177,7 @@ pub struct Since<'a> {
     pub role: &'a RoleKey,
     /// The PR's head now.
     pub head: &'a Sha,
-    /// The base branch's tip, as GitHub read it with the head.
+    /// The commit of the base branch GitHub last compared the PR with, read with the head; it can lag behind the tip.
     pub base_sha: &'a Sha,
 }
 

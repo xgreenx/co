@@ -334,7 +334,7 @@ pub(crate) struct LastPlanned<'a> {
 
 impl<'a> LastPlanned<'a> {
     /// The plan of `task_id` as `store`'s last commit holds it from `co plan`.
-    pub fn of(store: &Store, task_id: &'a str) -> Result<LastPlanned<'a>, StoreError> {
+    pub(crate) fn of(store: &Store, task_id: &'a str) -> Result<LastPlanned<'a>, StoreError> {
         Ok(LastPlanned {
             task_id,
             text: store.snapshot()?.planned(task_id)?,
@@ -342,7 +342,7 @@ impl<'a> LastPlanned<'a> {
     }
 
     /// Why a write over `held` is refused: rows, or else the header, read otherwise than `co plan` last wrote them.
-    pub fn refusal(&self, held: &str) -> Option<Refusal> {
+    pub(crate) fn refusal(&self, held: &str) -> Option<Refusal> {
         if held == self.text {
             return None;
         }

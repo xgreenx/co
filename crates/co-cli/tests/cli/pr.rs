@@ -461,8 +461,8 @@ fn a_diff_prints_the_prs_change_from_its_clone() {
     assert!(ran.out.contains("-one\n+two\n"), "{}", ran.out);
 }
 
-/// `check` is another name of `state`: the same answer from the same calls. Break: drop the alias, and it asks GitHub
-/// nothing.
+/// `check` is another name of `state`: the same answer from the same calls, in any order: two go out at once. Break: drop
+/// the alias, and it asks GitHub nothing.
 #[test]
 fn a_check_answers_as_state_does() {
     let case = Case::new();
@@ -475,7 +475,10 @@ fn a_check_answers_as_state_does() {
     let calls = case.gh_calls();
     assert!(!calls.is_empty(), "{state:?}");
     assert_eq!(asked("check"), state);
-    assert_eq!(case.gh_calls(), [calls.clone(), calls].concat());
+    let (mut twice, mut all) = ([calls.clone(), calls].concat(), case.gh_calls());
+    twice.sort_unstable();
+    all.sort_unstable();
+    assert_eq!(all, twice);
 }
 
 /// The stand-in `gh` writes each call it gets, and a refused merge makes none.

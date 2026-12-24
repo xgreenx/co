@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { expect, test } from './open.js'
+import { expect, tab, test } from './open.js'
 
 const planet = (page: Page, id: string) => page.locator(`.map-planet[data-task="${id}"]`)
 
@@ -177,7 +177,7 @@ test('the keyboard walks over the map and opens a planet that was outside', asyn
   await expect(page.locator('#read')).toContainText('Read at')
   await planet(page, 'T-0002').focus()
   for (const id of ['T-0003', 'T-0004', 'T-0005']) {
-    await page.keyboard.press('Tab')
+    await tab(page)
     await expect(planet(page, id)).toBeFocused()
     await expect.poll(() => free(page, id)).toBe(true)
   }
@@ -226,7 +226,7 @@ test('a task that comes to another orbit is reached there by the keyboard, and k
   company.move('prs')
   await expect(planet(page, 'T-0005')).toHaveAccessibleName(/on Now/)
   await expect(planet(page, 'T-0005')).toBeFocused()
-  await page.keyboard.press('Tab')
+  await tab(page)
   await expect(planet(page, 'T-0001')).toBeFocused()
 })
 

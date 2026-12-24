@@ -15,6 +15,7 @@ mod waits;
 mod wishes;
 
 use co_fixtures::tasks::{commit_id, pull, subject};
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -151,7 +152,7 @@ impl Screens for Open {
         let approvals = Config::load(&Build::compiled())
             .map_err(|error| Refusal::new(error.to_string()))?
             .approvals;
-        let stored = std::collections::BTreeMap::<TaskId, Stored>::new();
+        let stored = BTreeMap::<TaskId, Stored>::new();
         Ok(Arc::new(PageList::of(&self.0)?.screen(&stored, approvals)?))
     }
 }
