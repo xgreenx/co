@@ -203,6 +203,8 @@
 /* Many answers stand whole before the steps do, which are on the page of the status too. */
 @container deck (max-height: 46rem) and (max-width: 40rem) {
   .home { gap: 0.5rem; padding: 0.625rem 0.75rem; }
+  /* The ring says it too, so it takes no second line. */
+  .top > div:not(.ring) > :last-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .home:has(.needs .says > :nth-child(5), .needs :disabled) { --status: 5.4rem; }
   .home:has(.needs .says > :nth-child(5), .needs :disabled) .steps { display: none; }
 }
