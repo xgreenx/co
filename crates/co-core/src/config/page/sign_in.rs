@@ -23,6 +23,8 @@ pub struct SignIn {
     pub known: usize,
     /// Who vouches for an account, by the name that the page's addresses and the list of proofs use.
     pub providers: BTreeMap<ProviderId, Provider>,
+    /// The page's host for whoever comes over the internet, with its port; without one, nobody comes in that way.
+    pub internet: Option<SiteName>,
 }
 
 /// `[site.sign_in]` as it is written.
@@ -33,6 +35,7 @@ struct Written {
     known: usize,
     #[serde(default)]
     providers: BTreeMap<ProviderId, Provider>,
+    internet: Option<SiteName>,
 }
 
 /// Who vouches for an account, over OpenID Connect.
@@ -101,10 +104,21 @@ impl TryFrom<Written> for SignIn {
     type Error = SiteError;
 
     /// Without a proof each browser would come in, and with more than there are kinds none would.
-    fn try_from(Written { new, known, providers }: Written) -> Result<SignIn, SiteError> {
+    fn try_from(written: Written) -> Result<SignIn, SiteError> {
+        let Written {
+            new,
+            known,
+            providers,
+            internet,
+        } = written;
         let kinds = providers.len() + 1;
         match 1 <= known && known <= new && new <= kinds {
-            true => Ok(SignIn { new, known, providers }),
+            true => Ok(SignIn {
+                new,
+                known,
+                providers,
+                internet,
+            }),
             false => Err(SiteError::Proofs { new, known, kinds }),
         }
     }
