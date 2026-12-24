@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use std::str::{self, FromStr};
 
 use co_core::WrittenOut;
+use co_sys::{Bytes, FreeSpace as _};
 use jiff::{SignedDuration, Timestamp};
-use rustix::fs::statvfs;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
@@ -203,19 +203,6 @@ impl fmt::Display for FileKind {
     }
 }
 
-/// A size as a person reads it: `340 KB`.
-struct Size(u64);
-
-impl fmt::Display for Size {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.0 {
-            bytes @ ..1_000 => write!(f, "{bytes} bytes"),
-            bytes @ ..1_000_000 => write!(f, "{} KB", bytes.div_ceil(1_000)),
-            bytes => write!(f, "{} MB", bytes.div_ceil(1_000_000)),
-        }
-    }
-}
-
 /// A file the owner picked for a word, once it is stored.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -248,7 +235,7 @@ impl Attached {
 
 impl fmt::Display for Attached {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} ({}, {})", self.kind, self.name, Size(self.size))
+        write!(f, "{} ({}, {})", self.kind, self.name, Bytes(self.size))
     }
 }
 
@@ -356,8 +343,7 @@ impl Files {
             }
             fs::remove_file(entry.path())?;
         }
-        let disk = statvfs(&self.folder)?;
-        Ok(waiting + LARGEST <= WAITING && disk.f_bavail * disk.f_frsize >= LARGEST + SPARE)
+        Ok(waiting + LARGEST <= WAITING && self.folder.free_space()? >= LARGEST + SPARE)
     }
 }
 
