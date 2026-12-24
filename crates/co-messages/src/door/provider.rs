@@ -2,10 +2,10 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::fs::{DirBuilder, File};
+use std::fs::File;
 use std::io::{self, Read as _};
 use std::net::IpAddr;
-use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Arc;
@@ -17,6 +17,7 @@ use co_core::{
     AccountNumber, Clock, Command, CommandRunner, EachWay, Env, Identity, Lenient, Line, Provider, ProviderId,
     Replace as _, RunError, SiteName, Way,
 };
+use co_sys::OwnFolder as _;
 use jiff::Timestamp;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::{Deserialize, Serialize};
@@ -265,7 +266,7 @@ impl FromStr for PageSecret {
 impl PageSecret {
     /// Keeps it in `folder` as the page's secret at `provider`, where this account alone reads it.
     pub fn keep(&self, folder: &Path, provider: &ProviderId) -> io::Result<()> {
-        DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
+        folder.make_own()?;
         folder.join(provider.as_str()).replace_with(self.0.as_bytes())
     }
 

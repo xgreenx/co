@@ -62,11 +62,11 @@ impl<'c> ManagerCard<'c> {
         };
         let mut blocks: Vec<(At, String)> = Vec::new();
         for task in &tasks {
-            for (id, blocker) in &task.blockers {
-                if blocker.body.to == MANAGER && !task.resolutions.contains_key(id) {
-                    blocks.push((blocker.at, format!("{} {id}: {}", task.id, blocker.body.what)));
-                }
-            }
+            let raised = task.open_blockers().into_iter();
+            blocks.extend(raised.filter(|raised| raised.body.to == MANAGER).map(|raised| {
+                let blocker = &raised.body;
+                (raised.at, format!("{} {}: {}", task.id, blocker.id, blocker.what))
+            }));
         }
         let asked = Question::open(store, &tasks)?
             .into_iter()

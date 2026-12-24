@@ -1,20 +1,16 @@
 //! The roster as its log writes it: members by hire and fire, their personas, the owner's holds, lifts and
-//! revokes, and the watcher's revoke mark.
+//! revokes.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::path::PathBuf;
 use std::time::SystemTime;
 
-use co_core::company::{OWNER, OWNER_LOGIN, OWNER_WORD, WORK};
+use co_core::company::{OWNER, OWNER_LOGIN, OWNER_WORD};
 use co_core::{At, Build, Env, Home, PANEL, Refusal, WATCHER};
 use co_fixtures::Suite;
 use co_fixtures::store::GitStore;
-use co_session::place::Place;
 use co_session::prompt::Prompted;
 use co_store::roster::{
-    CLAUDE, Change, FOLDER, Hire, Hold, Mark, Member, Proof, RevokesMark, Roster, RosterError, Session, SessionError,
-    Stops,
+    CLAUDE, Change, FOLDER, Hire, Hold, Member, Proof, Roster, RosterError, Session, SessionError, Stops,
 };
 use co_store::store::StoreError;
 use jiff::Timestamp;
@@ -431,58 +427,6 @@ fn the_roster_of_a_store_is_its_staff_log() {
         roster.member("dev-9").map(|m| m.persona.as_str()),
         Some("You test first.")
     );
-}
-
-#[test]
-fn no_mark_is_read_before_the_first_pass_or_from_a_file_that_is_none() {
-    let suite = Suite::open().expect("a folder");
-    let mark = RevokesMark::of(&Home::at(suite.root()));
-    assert_eq!(mark.path(), suite.root().join(&*WORK).join("watcher/revokes-read"));
-    assert!(mark.load().is_none());
-    fs::create_dir_all(mark.path().parent().expect("its folder")).expect("the watcher's folder");
-    for text in [
-        "yesterday",
-        r#"{"at": "2026-12-17T10:00:00+00:00"}"#,
-        r#"{"at": "2026-12-17T10:00:00+00:00", "places": [], "more": 1}"#,
-        r#"{"at": "2026-12-17T10:00:00+00:00", "places": [{"path": "/a", "ino": 1, "offset": 2, "seal": "zz"}]}"#,
-    ] {
-        fs::write(mark.path(), text).expect("the mark");
-        assert!(mark.load().is_none(), "{text}");
-    }
-}
-
-#[test]
-fn a_mark_reads_back_as_it_was_written() {
-    let suite = Suite::open().expect("a folder");
-    let mark = RevokesMark::of(&Home::at(suite.root()));
-    let bare = Mark {
-        at: at("2026-12-17T10:00:00.250000+00:00"),
-        places: None,
-    };
-    mark.mark(&bare).expect("the mark");
-    assert_eq!(
-        fs::read_to_string(mark.path()).expect("the file"),
-        "2026-12-17T10:00:00.250000+00:00"
-    );
-    assert!(mark.load() == Some(bare));
-    let place = |ino: u64, offset: u64, seal: &[u8]| Place {
-        ino,
-        offset,
-        seal: seal.to_vec(),
-    };
-    let placed = Mark {
-        at: at("2026-12-17T10:00:00.250000+00:00"),
-        places: Some(BTreeMap::from([
-            (PathBuf::from("/h/bé.jsonl"), place(8, 0, b"")),
-            (PathBuf::from("/h/a.jsonl"), place(7, 120, b"hi")),
-        ])),
-    };
-    mark.mark(&placed).expect("the mark");
-    assert_eq!(
-        fs::read_to_string(mark.path()).expect("the file"),
-        r#"{"at": "2026-12-17T10:00:00.250000+00:00", "places": [{"path": "/h/a.jsonl", "ino": 7, "offset": 120, "seal": "6869"}, {"path": "/h/b\u00e9.jsonl", "ino": 8, "offset": 0, "seal": ""}]}"#
-    );
-    assert!(mark.load() == Some(placed));
 }
 
 #[test]

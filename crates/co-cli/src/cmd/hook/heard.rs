@@ -748,11 +748,6 @@ impl Firings {
         firings.places = fired.into_iter().step_by(apart).collect();
         Ok(firings)
     }
-
-    /// How often it happened in 100 calls.
-    pub fn in_a_hundred(&self) -> f64 {
-        100.0 * self.count as f64 / self.steps.max(1) as f64
-    }
 }
 
 impl Tail {

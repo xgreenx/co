@@ -1556,11 +1556,8 @@ fn a_message_that_fails_leaves_the_verdict_and_names_whom_to_wake() {
         "{out}"
     );
     let task = desk.case.folder.store().load(&desk.case.task).expect("the task");
-    let last = task.verdicts.last().expect("a verdict");
-    assert_eq!(
-        (last.session.as_str(), last.body.role.as_str()),
-        ("local_peer", "developer")
-    );
+    let last = task.verdicts().next_back().expect("a verdict");
+    assert_eq!((last.session, last.body.role.as_str()), ("local_peer", "developer"));
 }
 
 /// A verdict whose PR's carry GitHub does not tell is recorded and exits well, naming nobody's turn; a `changes` says
@@ -1585,7 +1582,7 @@ fn a_carry_github_does_not_tell_leaves_the_verdict() {
                   local_developer --body-file -`\n";
     assert_eq!(recorded(&out, "changes").as_deref(), Some(untold), "{out}");
     let task = desk.case.folder.store().load(&desk.case.task).expect("the task");
-    let last = task.verdicts.last().expect("a verdict");
+    let last = task.verdicts().next_back().expect("a verdict");
     assert_eq!(last.session, "local_peer");
 }
 

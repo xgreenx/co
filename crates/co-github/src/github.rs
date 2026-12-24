@@ -4,6 +4,7 @@
 pub mod actions;
 pub mod acts;
 pub mod again;
+pub mod ancestry;
 pub(crate) mod api;
 pub mod checkout;
 pub mod error;
@@ -21,6 +22,7 @@ pub mod reader;
 pub(crate) mod rest;
 mod stamp;
 pub mod state;
+pub mod touched;
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -33,6 +35,7 @@ use crate::github::pull_request::{
     Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeState, Merged, Note, PostId, PrText,
     PullRequest, SearchHit, SearchKind, Settlement,
 };
+use crate::github::touched::Touched;
 
 /// A result of a GitHub or git read.
 pub type Result<T, E = GitHubError> = std::result::Result<T, E>;
@@ -49,6 +52,8 @@ pub trait GitHub {
     fn search(&self, kind: SearchKind, owners: &[&str], flags: &[&str]) -> Result<Vec<SearchHit>>;
     /// Each PR's newest commits, comments and reviews.
     fn activity(&self, prs: &[PullRequestRef]) -> Result<ByPr<Activity>>;
+    /// Everybody who touched `pr`. An error where GitHub lists only some of them.
+    fn touched(&self, pr: &PullRequestRef) -> Result<Touched>;
     /// How CI stands on each PR's head; a PR with no commit is left out.
     fn checks(&self, prs: &[PullRequestRef]) -> Result<ByPr<Ci>>;
     /// Each PR's merge state.

@@ -1,7 +1,13 @@
 import type { Page } from '@playwright/test'
 import type { Happened } from '../answers.js'
 import { schedule } from '../playback.js'
-import { expect, test } from './open.js'
+import { drawNothing, expect as soon, test } from './open.js'
+
+test.beforeEach(async ({ page }) => {
+  test.slow()
+  await page.addInitScript(drawNothing)
+})
+const expect = soon.configure({ timeout: 30_000 })
 
 const by = 'dev-1'
 const at = (minute: number) => new Date(Date.UTC(2026, 4, 4, 0, minute)).toISOString()

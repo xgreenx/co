@@ -8,8 +8,8 @@ use std::slice;
 
 use co_core::company::{OWNER_NAME_WORD, OWNER_WORD};
 use co_core::{
-    Account, AskedMethod, Build, Changed, Config, Critical, GateName, Group, Groups, MergeTable, ProjectName, PushRef,
-    Repo, RouteName, Ruling, System,
+    Account, AskedMethod, Build, ByHand, Changed, Config, Critical, GateName, Group, Groups, MergeTable, ProjectName,
+    PushRef, Repo, RouteName, Ruling, System,
 };
 use tempfile::TempDir;
 
@@ -687,5 +687,74 @@ fn a_missing_or_empty_list_of_credentials_is_refused() {
         fs::write(folder.path().join("approvals.toml"), format!("{before}{list}{rest}")).expect("the approvals");
         let refused = Config::load(&Build::at(folder.path())).expect_err(list).to_string();
         assert!(refused.contains("notes"), "{refused}");
+    }
+}
+
+/// Break: leave out the tags, the old name of a renamed file or the paths, and a change a person merges goes in by itself.
+#[test]
+fn a_change_merges_by_itself_only_where_the_table_leaves_it_to_nobody() {
+    let sample = build();
+    let loaded = Config::load(&sample).expect("the fixture loads");
+    let text = |file: &str| sample.text(file).expect("the file reads");
+    let (approvals, routing) = (text("approvals.toml"), text("routing.toml"));
+    let with = |table: &str| loaded.with_merge_gate(&format!("{approvals}\n{table}"), &routing);
+    let table =
+        "[gate.merge.self]\nrepos = [\"acme/app\"]\nby_hand = [\"gate\"]\nby_hand_paths = [\"**/Cargo.lock\"]\n";
+    let (app, site): (Repo, Repo) = (
+        "acme/app".parse().expect("a repo"),
+        "acme/site".parse().expect("a repo"),
+    );
+    let by_hand = |config: &Config, repo: &Repo, files: &[(&str, Option<&str>)], tags: &[&str]| {
+        let files: Vec<Changed<'_>> = files
+            .iter()
+            .map(|&(path, previous)| Changed {
+                path,
+                previous,
+                lines: None,
+            })
+            .collect();
+        config.approvals.merge.by_hand(repo, &files, tags.iter().copied())
+    };
+    let readme = [("README.md", None)];
+
+    let config = with(table).expect("the table loads");
+    assert_eq!(by_hand(&config, &app, &readme, &["design"]), None);
+    assert_eq!(by_hand(&config, &app, &[], &[]), Some(ByHand::Unlisted));
+    assert_eq!(by_hand(&config, &site, &readme, &[]), Some(ByHand::Repo(site)));
+    assert_eq!(
+        by_hand(&config, &app, &readme, &["gate"]),
+        Some(ByHand::Tagged("gate".to_owned()))
+    );
+    let gate = Some(ByHand::Importance {
+        path: "src/login.rs".to_owned(),
+        importance: "gate".to_owned(),
+    });
+    assert_eq!(
+        by_hand(&config, &app, &[("README.md", None), ("src/login.rs", None)], &[]),
+        gate
+    );
+    assert_eq!(
+        by_hand(&config, &app, &[("src/other.rs", Some("src/login.rs"))], &[]),
+        gate
+    );
+    for lock in ["Cargo.lock", "web/Cargo.lock"] {
+        assert_eq!(
+            by_hand(&config, &app, &[(lock, None)], &[]),
+            Some(ByHand::Path(lock.to_owned()))
+        );
+    }
+
+    assert_eq!(by_hand(&loaded, &app, &readme, &[]), Some(ByHand::Repo(app)));
+    for (wrong, why) in [
+        (table.replace("by_hand = [\"gate\"]\n", ""), "missing field `by_hand`"),
+        (
+            table.replace("by_hand_paths = [\"**/Cargo.lock\"]\n", ""),
+            "missing field `by_hand_paths`",
+        ),
+        (table.replace("\"gate\"", "\"gates\""), "gates"),
+        (format!("{table}by_hands = []\n"), "unknown field"),
+    ] {
+        let refused = with(&wrong).expect_err(why).to_string();
+        assert!(refused.contains(why), "{refused}");
     }
 }

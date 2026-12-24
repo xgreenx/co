@@ -542,6 +542,24 @@ impl Ledger {
         moment.over(reach).map_or(Hold::Holds, Hold::Over)
     }
 
+    /// Refused unless the decision `id` holds at `moment` for the whole of `task` and for nothing else.
+    pub fn whole_task(
+        &self,
+        id: DecisionId,
+        task: &TaskId,
+        moment: &Moment<'_, impl Tasks + ?Sized>,
+    ) -> Result<&Decision, Refusal> {
+        let decision = self.known(id)?;
+        let level = decision.reach.as_ref().map(Reach::level);
+        if !matches!(level, Some(Level::Task { task: named, rows }) if named == task && rows.is_empty()) {
+            return Err(Refusal::new(format!("{id} is no decision for the whole of {task}")));
+        }
+        match self.hold(decision, moment) {
+            Hold::Over(over) => Err(Refusal::new(format!("{id} is over: {over}"))),
+            Hold::Holds | Hold::Unsorted => Ok(decision),
+        }
+    }
+
     /// The newest decision that stands on the word `id` of the owner's page.
     pub fn on_word(&self, id: WordId) -> Option<DecisionId> {
         let stands = |decision: &&Decision| decision.word.as_ref().is_some_and(|word| word.id == id);

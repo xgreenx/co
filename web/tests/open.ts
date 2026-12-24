@@ -3,13 +3,13 @@
 import { readFile } from 'node:fs/promises'
 import { extname } from 'node:path'
 import { test as base, type Page } from '@playwright/test'
-import type { AskedWord, AtDoor, Freeing, PressedList, Refused, SaidWord, Sent, SignInStart, Stand, Stored } from '../answers.js'
+import type { AskedWord, AtDoor, DockerAsked, Freeing, PressedList, Refused, SaidWord, Sent, SignInStart, Stand, Stored } from '../answers.js'
 import { type Answers, marks, sample } from './answers.js'
 
 const TYPES: Record<string, string> = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.webp': 'image/webp' }
 
 /** What a press is answered. */
-type Answer = Stand | PressedList | Freeing | Refused | AskedWord | SaidWord | undefined
+type Answer = Stand | PressedList | Freeing | DockerAsked | Refused | AskedWord | SaidWord | undefined
 
 export class Company {
   answers: Partial<Answers> = sample()
@@ -132,5 +132,13 @@ export const test = base.extend<{ company: Company }>({
     await use(new Company(page))
   },
 })
+
+/**
+ * Has the browser draw nothing in 3D, for a test that reads words alone: where a processor draws, a picture takes
+ * seconds, and the space moves on by a picture at a time. Runs in the page, before the space opens.
+ */
+export const drawNothing = () => {
+  for (const draw of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced'] as const) WebGL2RenderingContext.prototype[draw] = () => {}
+}
 
 export { expect } from '@playwright/test'

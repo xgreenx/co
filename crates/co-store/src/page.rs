@@ -33,6 +33,9 @@ impl Page {
         let directory = Directory::load(store)?;
         let plan = Plan::from(store.snapshot()?.planned(&task.id)?.as_str());
         let mut page = format!("{}  {}  {}\n", task.id, task.step(), task.title);
+        if let Some(telling) = task.telling {
+            page += &format!("in a chat: {telling}\n");
+        }
         let mut roles: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
         for (member, role) in &task.members {
             roles.entry(role).or_default().insert(directory.label(member));
@@ -49,7 +52,7 @@ impl Page {
         if !blockers.is_empty() {
             page += "open blockers\n";
         }
-        for blocker in blockers {
+        for blocker in blockers.into_iter().map(|raised| &raised.body) {
             page += &format!(
                 "  {} to {}: {}\n",
                 blocker.id,

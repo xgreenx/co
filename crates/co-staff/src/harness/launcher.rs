@@ -6,9 +6,8 @@
 //! thread that runs [`Launcher::run`], so the launcher's state has one writer.
 
 use std::collections::{BTreeSet, VecDeque};
-use std::fs::{self, DirBuilder, File};
+use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
@@ -23,7 +22,7 @@ use co_core::daemon::Unanswered;
 use co_core::{CompanySession, LauncherRecord, MemberName, Pid, ProcessStart};
 use co_messages::envelope::MessageId;
 use co_session::summon::Summon;
-use co_sys::NewSession;
+use co_sys::{FileLock, NewSession, OwnFolder as _};
 use jiff::Timestamp;
 use rustix::io::Errno;
 use rustix::process::{Pid as RawPid, Signal, kill_process_group};
@@ -218,7 +217,7 @@ struct Running {
 pub struct Launcher<'m> {
     launch: Launch<'m>,
     /// The member's lock, held until the launcher ends: while it is, no second launcher of the member opens.
-    lock: File,
+    lock: FileLock,
     socket: Option<PathBuf>,
     events: Receiver<Event>,
     sender: Sender<Event>,
@@ -287,24 +286,11 @@ impl<'m> Launch<'m> {
     }
 
     /// Makes the launcher's folder and takes the member's lock in it.
-    fn lock(&self) -> Result<File, LaunchError> {
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&self.folder)
-            .map_err(LaunchError::io(&self.folder))?;
+    fn lock(&self) -> Result<FileLock, LaunchError> {
+        self.folder.make_own().map_err(LaunchError::io(&self.folder))?;
         let path = self.folder.join(LOCK);
-        let lock = File::options()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&path)
-            .map_err(LaunchError::io(&path))?;
-        match lock.try_lock() {
-            Ok(()) => Ok(lock),
-            Err(fs::TryLockError::WouldBlock) => Err(LaunchError::Held(path)),
-            Err(fs::TryLockError::Error(source)) => Err(LaunchError::Io { path, source }),
-        }
+        let lock = FileLock::try_open(&path).map_err(LaunchError::io(&path))?;
+        lock.ok_or(LaunchError::Held(path))
     }
 
     /// Records this process as the member's launcher, with no CLI running: one a former launcher left is stopped.

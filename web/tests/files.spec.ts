@@ -74,6 +74,8 @@ test('a sent picture stands in the talk, and any other file by its name', async 
   await page.evaluate(() => (location.hash = '#task/T-0001'))
   await page.getByRole('button', { name: /^Chat/ }).click()
   const shown = page.locator('#card .talk .files')
+  // The chat opens at the oldest question, and a picture is read once it comes into sight.
+  await shown.getByRole('link', { name: 'button.png' }).scrollIntoViewIfNeeded()
   await expect.poll(() => shown.locator('img').evaluate((one: HTMLImageElement) => one.naturalWidth)).toBeGreaterThan(0)
   await expect(shown.getByRole('link', { name: 'plan.pdf 2 MB' })).toHaveAttribute('download', 'plan.pdf')
   await expect(shown.getByRole('link', { name: 'notes.txt 6 bytes' })).toHaveAttribute('href', '/files/s3')

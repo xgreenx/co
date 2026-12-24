@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use co_fixtures::github::Repo;
 use co_fixtures::{Prepared, Suite};
-use co_github::{Git, GitReads, PinState};
+use co_github::{Git, GitHubError, GitReads, PinState};
 
 use crate::sha;
 
@@ -85,4 +85,12 @@ fn a_tag_named_main_on_origin_keeps_no_merged_commit_from_being_one() {
     merge();
     let later = merge();
     assert_eq!(pin.state(&later), PinState::Merged);
+}
+
+/// Break: read a git that failed as a commit it does not know.
+#[test]
+fn a_folder_without_a_repository_tells_of_no_commit() {
+    let pin = MergedPin::new();
+    let told = Git::new("git").commit(&pin.dir, &pin.merged);
+    assert!(matches!(told, Err(GitHubError::Run { .. })), "{told:?}");
 }

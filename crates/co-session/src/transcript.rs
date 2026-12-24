@@ -6,17 +6,11 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use jiff::Timestamp;
-use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 
-use crate::backwards::Backwards;
-use crate::dates::Dates;
 use crate::place::{Forward, Place};
 use crate::prompt::{Prompted, Said, Unparsed};
 use crate::session::SessionId;
-
-/// The text a line marking a compaction holds: the context after it starts there.
-const COMPACTED: [&[u8]; 1] = [br#""subtype":"compact_boundary""#];
 
 /// What a read of a transcript's prompts found, in its order, its unfinished last line read too.
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -105,15 +99,6 @@ impl Transcript {
     /// Where the transcript is.
     pub fn path(&self) -> &Path {
         &self.path
-    }
-
-    /// Where the context that holds `since` starts: the last compaction before the first line dated at or after
-    /// `since`, else the transcript's start. With no line dated so late, the context the transcript ends in.
-    pub fn context(&self, since: Timestamp) -> io::Result<u64> {
-        let file = File::open(&self.path)?;
-        let first = Dates::of(file.try_clone()?)?.first_from(since)?;
-        let compacted = Backwards::<IgnoredAny>::before(file, first, &COMPACTED)?.start()?;
-        Ok(compacted.unwrap_or(0))
     }
 
     /// The markers and prompts past `after`, or all of them when `after` is none or no longer holds: the file was
