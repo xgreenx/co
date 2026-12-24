@@ -21,7 +21,7 @@ impl Task {
     }
 
     /// `status.md`: its step, route, repos, pin, steps, members, triage answers, verdicts by subject with each PR's
-    /// turn as `carry` decides which verdicts count, and blockers. A turn the carry cannot tell reads as not known.
+    /// turn as `carry` decides which verdicts count. A turn the carry cannot tell reads as not known.
     pub fn status<C: Carries + ?Sized>(&self, routing: &Routing, carry: &mut C) -> String {
         let mut page = Page {
             task: self,

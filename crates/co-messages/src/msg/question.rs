@@ -106,6 +106,11 @@ pub enum QuestionError {
         "item {0} asks {1}: the owner's answer takes it off, and so do its asker with `co answer {1} --take-back` and a decision the owner took elsewhere with `co answer {1} --decision P-…`"
     )]
     Asks(u32, QuestionId),
+    /// An edit gives an item that asks a question another end, or another task, than its question has.
+    #[error(
+        "item {0} asks {1}, which {2} would leave open: take it back with `co answer {1} --take-back`, and add it anew with `co wait add`"
+    )]
+    Strays(u32, QuestionId, &'static str),
     /// Somebody else than a manager names the owner's decision.
     #[error("only a manager ends a question with a decision of the owner's")]
     ManagersDecide,

@@ -7,9 +7,10 @@ use std::sync::{Arc, Mutex};
 use co_core::company::OWNER;
 use co_core::details::{Belongs, Choice, Draft, His, Hold};
 use co_core::{Build, Config, DecisionId, MemberName, QuestionId, Refusal, TaskId, WordId};
-use co_fixtures::tasks::{TaskFolder, URL, session, step};
+use co_fixtures::tasks::{HEAD, TaskFolder, URL, session, step};
 use co_ledger::decisions::{self, Ends, LOG, Ledger, Level, Reach, RowName};
 use co_messages::awaited::{Add, AddRoute, DoneRoute, Edit, EditRoute, Item, Link};
+use co_messages::button::Act;
 use co_messages::messages::questions::{Asked, Question};
 use co_messages::messages::record::{Record, Sent, Wake};
 use co_messages::messages::room::Room;
@@ -885,7 +886,8 @@ fn a_decision_taken_elsewhere_tells_what_the_owner_read() {
 }
 
 /// Breaks, each in `Add::question()`: take one with a link or of a closed task for a question; leave out whom it holds
-/// up; hold the task's other moves with it. And: let `co wait done` take it off.
+/// up; hold the task's other moves with it. And: let `co wait done` take it off, or let an edit give it a button or
+/// another task.
 #[test]
 fn a_managers_item_of_an_open_task_is_a_question_unless_its_link_ends_it() {
     let office = Office::new();
@@ -930,6 +932,34 @@ fn a_managers_item_of_an_open_task_is_a_question_unless_its_link_ends_it() {
     assert_eq!(office.kitchen.raised().holding(&held), []);
     let done = Desk::ask::<DoneRoute, _>(questioning.sending.clone(), MANAGER, &item.n).expect_err("it asks");
     assert!(done.contains("--take-back"), "{done}");
+    let start = Act::StartWorkflow {
+        repo: "ada/company".parse().expect("a repository"),
+        workflow: "release.yml".parse().expect("a workflow's file"),
+        branch: "main".to_owned(),
+        head: HEAD.parse().expect("a sha"),
+        inputs: [].into(),
+    };
+    for (button, task, stray) in [
+        (Some(start), None, "a press of its button"),
+        (None, Some(Belongs::None), "another task"),
+    ] {
+        let edit = Edit {
+            n: item.n,
+            what: None,
+            recommend: None,
+            details: Draft {
+                task,
+                ..Draft::default()
+            },
+            button,
+            no_button: false,
+        };
+        let refused = Desk::ask::<EditRoute, _>(questioning.sending.clone(), MANAGER, &edit).expect_err(stray);
+        assert!(
+            refused.contains(&format!("{id}, which {stray} would leave open")),
+            "{refused}"
+        );
+    }
 
     let said = office.answers(1, &item, "yes");
     assert!(office.last(DEVELOPER).text.contains("The menu goes live."));

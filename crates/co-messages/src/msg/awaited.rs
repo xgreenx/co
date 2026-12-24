@@ -5,7 +5,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Instant;
 
-use co_core::details::Draft;
+use co_core::details::{Belongs, Draft};
 use co_core::{At, OneLine as _, PullRequestRef, Refusal, TooLong};
 
 use crate::answer::{Answer, Asking};
@@ -162,8 +162,8 @@ impl Answer<AddRoute> for Sending {
 
 impl Answer<EditRoute> for Sending {
     /// Writes the item anew for a manager, what the edit leaves out as it stood; refused for a number that names none
-    /// on the list, for an item that would wait on itself, for a button about something else than the item, and while
-    /// its details are not whole.
+    /// on the list, for an item that would wait on itself, for a button about something else than the item, for a
+    /// button or another task on an item that asks a question, and while its details are not whole.
     fn answer(&self, asking: &Asking, edit: Edit) -> Result<Item, Refusal> {
         self.managers_alone(asking)?;
         let what = edit.what.as_deref().map(str::trim);
@@ -190,6 +190,17 @@ impl Answer<EditRoute> for Sending {
                     "the owner pressed the button of item {}, and its act runs: write the item anew once that ended",
                     edit.n
                 )));
+            }
+            if let Some(open) = mailroom.questions().on_item(edit.n) {
+                let own = Belongs::Task(open.question.about.task.clone());
+                let stray = match (&edit.button, &edit.details.task) {
+                    (Some(_), _) => Some("a press of its button"),
+                    (None, Some(task)) if *task != own => Some("another task"),
+                    (None, _) => None,
+                };
+                if let Some(stray) = stray {
+                    return Err(QuestionError::Strays(edit.n, open.question.id, stray).into());
+                }
             }
             if let Some(button) = &edit.button {
                 Link::fits(Item::from(&item).link.as_ref(), button)?;
