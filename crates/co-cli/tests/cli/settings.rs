@@ -231,9 +231,7 @@ fn co_s_repository_is_public_without_a_word_of_the_settings() -> Outcome {
             .output()?;
         assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
         let out = String::from_utf8(ran.stdout)?;
-        let repos = out
-            .lines()
-            .filter_map(|line| line.split_once("url:**/")?.1.strip_suffix(".git\"]"));
+        let repos = out.lines().skip(1).filter_map(|line| line.strip_prefix("# "));
         Ok(repos.map(str::to_owned).collect())
     };
     assert_eq!(clones(&text)?, ["ada/co"]);

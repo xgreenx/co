@@ -45,7 +45,8 @@ fn the_settings_send_github_s_credentials_to_the_app_alone_and_refuse_ssh() {
 }
 
 /// git itself reads the file, through the one setting a session has for it. Break: end a pattern in `*`, and the private
-/// repository beside the public one gets the settings.
+/// repository beside the public one gets the settings. GitHub takes a name in any case and with more slashes
+/// than one.
 #[test]
 fn a_clone_of_each_public_repository_gets_the_settings_and_no_other_does() -> Result<(), Box<dyn Error>> {
     let home = tempfile::tempdir()?;
@@ -77,12 +78,18 @@ fn a_clone_of_each_public_repository_gets_the_settings_and_no_other_does() -> Re
     for (repo, expected) in [
         ("ada/co", "public\n"),
         ("ada/co-page", "public\n"),
+        ("Ada//CO", "public\n"),
         ("ada/co-private", ""),
         ("ada/other", ""),
         ("eve/co-x", ""),
     ] {
-        for before in ["https://github.com/", "ssh://git@github.com/", "git@github.com:"] {
-            for after in ["", ".git"] {
+        for before in [
+            "https://github.com/",
+            "ssh://git@github.com/",
+            "git@github.com:",
+            "GitHub.com:",
+        ] {
+            for after in ["", ".git", "//", ".git/"] {
                 let address = format!("{before}{repo}{after}");
                 assert_eq!(email(&address)?, expected, "{address}");
             }

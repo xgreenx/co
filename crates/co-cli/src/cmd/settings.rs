@@ -21,6 +21,7 @@ use co_messages::queue::QueueCheck;
 use co_reader::ReaderToml;
 use co_review::outside::OutsideCalls;
 use co_review::scope::Scopes;
+use co_review::sets::Questions;
 use co_run::Lanes;
 use co_shown::{PageList, PageLook};
 use co_staff::servers::WakeServers;
@@ -163,6 +164,8 @@ pub enum Setting {
     Page,
     /// The repositories of each project.
     Projects,
+    /// The questions about a whole change.
+    Questions,
     /// The model that reads a report.
     Reader,
     /// The company's own texts that `co recall` searches.
@@ -189,7 +192,7 @@ pub enum Setting {
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 30] = [
+    pub const ALL: [Setting; 31] = [
         Setting::Acts,
         Setting::Alerts,
         Setting::App,
@@ -209,6 +212,7 @@ impl Setting {
         Setting::Outside,
         Setting::Page,
         Setting::Projects,
+        Setting::Questions,
         Setting::Reader,
         Setting::Recall,
         Setting::Reviews,
@@ -244,6 +248,7 @@ impl Setting {
             Setting::Outside => "outside.toml",
             Setting::Page => "page.toml",
             Setting::Projects => "projects.toml",
+            Setting::Questions => "questions.toml",
             Setting::Reader => "reader.toml",
             Setting::Recall => "recall.toml",
             Setting::Reviews => "reviews.toml",
@@ -271,6 +276,7 @@ impl Setting {
                 | Setting::Notes
                 | Setting::Outside
                 | Setting::Projects
+                | Setting::Questions
                 | Setting::Recall
                 | Setting::Scopes
                 | Setting::Shell
@@ -344,6 +350,7 @@ impl Setting {
                 PageLook::of(build)?;
             }
             Setting::Projects => drop(Projects::of(build)?),
+            Setting::Questions => drop(Questions::of(build)?),
             Setting::Reader => drop(ReaderToml::of(build)?),
             Setting::Recall => drop(Guide::all(build)?),
             Setting::Reviews => drop(build.review_task()?),

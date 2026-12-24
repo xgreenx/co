@@ -1856,6 +1856,7 @@ fn only_the_files_the_services_read_once_restart_them() {
             "notes.toml",
             "outside.toml",
             "projects.toml",
+            "questions.toml",
             "recall.toml",
             "scopes.toml",
             "shell.toml",
