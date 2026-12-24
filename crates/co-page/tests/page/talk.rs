@@ -351,24 +351,12 @@ fn an_answer_moves_the_owners_list() {
 /// Break: leave the question out of the item that the page marks.
 #[test]
 fn what_the_page_marks_can_be_answered_and_asked_back() {
-    let answer = |text: &str| {
-        let text = text.to_owned();
-        move |mark| Word::Answer { item: 1, mark, text }
-    };
-    let back = |mark| Word::AskBack {
-        item: 1,
-        mark,
-        text: "Which blue?".into(),
-    };
-    let words: [(&str, Box<dyn Fn(Mark) -> Word>); 3] = [
-        ("yes: the first opens", Box::new(answer("yes"))),
-        (
-            "Blue, but only on Monday.",
-            Box::new(answer("Blue, but only on Monday.")),
-        ),
-        ("Which blue?", Box::new(back)),
+    let words = [
+        ("yes", false, "yes: the first opens"),
+        ("Blue, but only on Monday.", false, "Blue, but only on Monday."),
+        ("Which blue?", true, "Which blue?"),
     ];
-    for (heard, word) in words {
+    for (text, back, heard) in words {
         for asked in [true, false] {
             let said = Said::open();
             match asked {
@@ -379,7 +367,11 @@ fn what_the_page_marks_can_be_answered_and_asked_back() {
                     .add(vec![Record::Awaited(question())])
                     .expect("an item of the list"),
             }
-            let word = word(said.mark(1));
+            let (item, mark, text) = (1, said.mark(1), text.to_owned());
+            let word = match back {
+                true => Word::AskBack { item, mark, text },
+                false => Word::Answer { item, mark, text },
+            };
             let form = Form {
                 form: format!("{:032x}", 1).parse().expect("a form's number"),
                 mark: said
