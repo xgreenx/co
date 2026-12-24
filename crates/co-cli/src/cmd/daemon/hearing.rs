@@ -127,12 +127,10 @@ pub struct StoreHearing {
 impl StoreHearing {
     /// The hearing of the company whose members `staff` keeps, for the user whose home is `home`.
     pub fn of(home: &Home, staff: Arc<KeptStaff>, clock: Arc<dyn Clock + Send + Sync>) -> StoreHearing {
-        let records = home.claude_sessions();
-        let projects = records.with_file_name("projects");
         StoreHearing {
             staff,
-            records: SessionRecords(records),
-            projects,
+            records: SessionRecords(home.claude_sessions()),
+            projects: home.claude_projects(),
             ringer: RingState::file(home),
             co: home.co().to_string_lossy().into_owned(),
             clock,

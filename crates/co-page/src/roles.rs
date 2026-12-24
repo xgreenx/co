@@ -4,12 +4,11 @@ mod parts;
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Build, Effort, GitDir, MemberName, Refusal, Repo, RoleSettings, Routing};
+use co_core::{At, Build, Effort, GitDir, IfThere as _, MemberName, ORIGIN_MAIN, Refusal, Repo, RoleSettings, Routing};
 use co_messages::members::KeptStaff;
 use co_roles::roles::{Catalog, Change, Checkout, Committed, PersonalityError, Read, Role, TaskPin};
 use co_shown::{Line, Screens};
@@ -19,9 +18,6 @@ pub use parts::PromptPart;
 
 use crate::link::PrLink;
 use crate::reader::Reader;
-
-/// The branch whose prompts the page shows: what merged, not what the checkout's files say.
-const MAIN: &str = "refs/remotes/origin/main";
 
 /// `page.roles`: each role's setup, in the order of the company's list.
 pub struct RolesRoute;
@@ -191,8 +187,8 @@ impl RoleSetups {
         let git = GitDir::of(&self.main)
             .ok_or_else(|| Refusal::new(format!("page.roles: {} is no checkout", self.main.display())))?;
         let commit = git
-            .commit(MAIN)
-            .ok_or_else(|| Refusal::new(format!("page.roles: {} has no {MAIN}", self.main.display())))?;
+            .commit(ORIGIN_MAIN)
+            .ok_or_else(|| Refusal::new(format!("page.roles: {} has no {ORIGIN_MAIN}", self.main.display())))?;
         let main = TaskPin::new(&self.main, commit.as_str());
         let refused = |e| Refusal::new(format!("page.roles: {e}"));
         let holders = self.staff.read(|_, roster| {
@@ -238,16 +234,13 @@ impl RoleSetups {
 
     /// The names of the account's skills, sorted; none where it has no folder of them.
     fn skills(&self) -> Vec<String> {
-        let folders = match fs::read_dir(&self.skills) {
-            Ok(folders) => folders,
-            Err(error) => {
-                if error.kind() != ErrorKind::NotFound {
-                    tracing::warn!(%error, "co-page: the page shows no skill");
-                }
-                return Vec::new();
-            }
-        };
+        let folders = fs::read_dir(&self.skills).if_there().unwrap_or_else(|error| {
+            tracing::warn!(%error, "co-page: the page shows no skill");
+            None
+        });
         let names = folders
+            .into_iter()
+            .flatten()
             .flatten()
             .filter_map(|folder| folder.file_name().into_string().ok());
         let mut names: Vec<String> = names.filter(|name| !name.starts_with('.')).collect();
