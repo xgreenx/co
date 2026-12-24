@@ -1,6 +1,6 @@
 //! What `git cat-file --batch` prints, read object by object.
 
-use co_core::{GitObject, GitObjectError, GitObjects};
+use co_github::{GitObject, GitObjectError, GitObjects};
 
 /// The blob `data` with the id `id`.
 fn blob(id: &str, data: &str) -> GitObject {

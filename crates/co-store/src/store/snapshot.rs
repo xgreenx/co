@@ -3,7 +3,8 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-use co_core::{GitObjects, ShortSha as _};
+use co_core::ShortSha as _;
+use co_github::GitObjects;
 
 use super::{BRANCH, CURRENT, HEADS, Store, StoreError};
 use crate::task::{Task, TaskFile, Tasks};
