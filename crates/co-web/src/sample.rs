@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
 use std::io;
+use std::mem;
 use std::path::{Path, PathBuf};
 
 use co_core::IfThere as _;
@@ -12,6 +13,10 @@ use thiserror::Error;
 
 /// Where a page keeps its copy of the samples it was built with.
 const COPY: &str = "answers";
+
+/// Each table whose keys are data, such as a task's id, by its route and its field: any key fits there, and all values
+/// are one place, as the items of a list are.
+const KEYED: &[(&str, &str)] = &[("page.day", "titles")];
 
 /// Each route with a sample of its answer, written by `cargo run -p co-web --example samples`.
 pub const SAMPLES: &[(&str, &str)] = &[
@@ -108,6 +113,18 @@ impl Shape {
         }
     }
 
+    /// The shape of `route`'s answer: each table of [`KEYED`] there holds one kind of item.
+    fn of(route: &str, mut whole: Shape) -> Shape {
+        for (_, field) in KEYED.iter().filter(|(of, _)| *of == route) {
+            if let Some(table) = whole.fields.get_mut(*field) {
+                for value in mem::take(&mut table.fields).into_values() {
+                    table.items.get_or_insert_default().merge(value);
+                }
+            }
+        }
+        whole
+    }
+
     /// The first place `at` or below it where `read` has what this shape hasn't, and what this one does there instead.
     fn lacks(&self, read: &Shape, at: &str) -> Option<(String, &'static str)> {
         // Only `null`, or an empty list: the sample doesn't say what else can stand there.
@@ -196,7 +213,8 @@ impl<'de> Visitor<'de> for Reader {
 }
 
 /// How many answers of the page in `folder` were compared with this program's, every one of which has what the page
-/// reads of it: none for a page without a copy of the samples.
+/// reads of it: none for a page without a copy of the samples. It compares fields and kinds of values, so a word that
+/// this program writes otherwise, such as a state's name, passes.
 pub fn compared(folder: &Path) -> Result<usize, Misfit> {
     let copy = folder.join(COPY);
     let unread = |path: &Path| {
@@ -227,7 +245,7 @@ pub fn compared(folder: &Path) -> Result<usize, Misfit> {
         let read = fs::read(&path).map_err(unread(&path))?;
         let read: Shape = serde_json::from_slice(&read).map_err(|e| why(e.to_string()))?;
         let own: Shape = serde_json::from_str(own).map_err(|e| why(e.to_string()))?;
-        if let Some((field, instead)) = own.lacks(&read, "") {
+        if let Some((field, instead)) = Shape::of(route, own).lacks(&Shape::of(route, read), "") {
             return Err(Misfit::Field {
                 route: route.to_owned(),
                 field,

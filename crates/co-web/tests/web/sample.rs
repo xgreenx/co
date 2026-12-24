@@ -40,6 +40,18 @@ fn a_page_built_for_a_field_that_is_gone_does_not_fit() {
     assert!(refused("page.none", "{}").contains("page.none, of which this co has no sample"));
 }
 
+/// Break: take the task ids of the day's titles for fields.
+#[test]
+fn a_table_keyed_by_task_takes_any_key_and_one_kind_of_value() {
+    let read = |titles: &str| compared(built_for("page.day", &format!(r#"{{"titles": {titles}}}"#)).path());
+    assert_eq!(read(r#"{"T-0009": "Another"}"#).expect("another task"), 1);
+    let why = read(r#"{"T-0009": 1}"#).expect_err("a number").to_string();
+    assert!(
+        why.contains("`titles[]` of page.day, which this co answers with another kind"),
+        "{why}"
+    );
+}
+
 /// Break: ask that both sides hold the same fields.
 #[test]
 fn a_page_built_for_fewer_fields_or_for_the_same_fits() {
