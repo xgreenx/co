@@ -312,16 +312,19 @@ impl KeptCarry {
         })
     }
 
-    /// Runs `read`, which reads what a pass goes on to ask, once in [`FRESH`]: whoever comes while it runs waits for it.
-    /// The time counts from its start, as each answer ages from its own read, so whoever skips it finds them fresh.
-    pub fn ahead(&self, read: impl FnOnce()) {
+    /// `read`'s answer, which reads what a pass goes on to ask, once in [`FRESH`] and none in between: whoever comes
+    /// while it runs waits for it. The time counts from its start, as each answer ages from its own read, so whoever
+    /// skips it finds them fresh.
+    pub fn ahead<T>(&self, read: impl FnOnce() -> T) -> Option<T> {
         let mut began = self.ahead.enter();
         let now = (self.clock)();
-        if began.is_none_or(|at| now.saturating_sub(at) >= FRESH) {
+        let due = began.is_none_or(|at| now.saturating_sub(at) >= FRESH);
+        let answer = due.then(|| {
             *began = Some(now);
-            read();
-        }
+            read()
+        });
         drop(began);
+        answer
     }
 }
 
