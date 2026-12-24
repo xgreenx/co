@@ -14,7 +14,7 @@ use thiserror::Error;
 const OUTSIDE: &str = "outside.toml";
 
 /// A kind of call, as the settings name it: `chain-read`.
-#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct CallKind(String);
 
@@ -23,7 +23,7 @@ checked_text!(CallKind, is_name, String, |text| format!(
 ));
 
 /// A question about a call, as the settings name it: `silent`.
-#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct QuestionName(String);
 
@@ -187,14 +187,14 @@ impl Refuses for OutsideCallsError {}
 pub struct ChangedFile<'f> {
     /// Its path at the head.
     pub path: &'f str,
-    /// Its patch as GitHub gives it; none where GitHub leaves it out, and then every line counts as changed.
-    pub patch: Option<&'f str>,
+    /// Its patch, as GitHub gives it.
+    pub patch: &'f str,
     /// Its whole text at the head.
     pub text: &'f str,
 }
 
 /// What a call is known by at a later head: its line's number may move.
-#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct CallId {
     /// The file.
     pub file: String,
@@ -259,7 +259,7 @@ impl OutsideCalls {
             return Vec::new();
         };
         let lines: Vec<&str> = file.text.lines().collect();
-        let changed = file.patch.map(|patch| Patch(patch).added());
+        let changed = Patch(file.patch).added();
         let tests = language.only_tests(&lines);
         let mut seen: HashMap<&str, usize> = HashMap::new();
         let mut statement = Statement::default();
@@ -271,7 +271,7 @@ impl OutsideCalls {
                 continue;
             }
             statement.goes_to(line);
-            let new = changed.as_ref().is_none_or(|changed| changed.contains(&(at + 1)));
+            let new = changed.contains(&(at + 1));
             if !new || statement.called || tests.iter().any(|tests| tests.contains(&at)) {
                 continue;
             }
@@ -290,6 +290,11 @@ impl OutsideCalls {
             }
         }
         calls
+    }
+
+    /// The questions the author of a call of `kind` answers; none for a kind the settings no longer hold.
+    pub fn asks(&self, kind: &CallKind) -> &[QuestionName] {
+        self.kind.get(kind).map_or(&[], |kind| &kind.asks)
     }
 
     fn language_of(&self, path: &str) -> Option<&Language> {
