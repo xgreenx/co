@@ -37,14 +37,20 @@ function changed(company: Company) {
   return { is: 'ready' as const, ...now }
 }
 
-test('what changed while it was open is marked, and a press carries what stands there now', async ({ company, page }) => {
+test('what changed while it was open is marked and takes no press for a moment; a later one carries what stands there', async ({ company, page }) => {
+  await page.clock.install({ time: new Date(AT) })
   company.press = () => pressed
   await company.open('/#waits/2')
   await expect(button(page)).toHaveText('Merge')
+  await page.clock.pauseAt(new Date('2026-05-04T11:01:00Z'))
   stand(company, changed(company))
   await expect(open(page)).toContainText('This changed while it was open: Commit.')
   await expect(open(page).locator('dt.changed')).toHaveText(['Commit'])
   await expect(button(page)).toHaveText('Merge')
+  await button(page).click()
+  await expect(open(page)).not.toContainText('Sent.')
+  expect(company.sent).toEqual([])
+  await page.clock.runFor(500)
   await button(page).click()
   await expect(open(page)).toContainText('It runs.')
   expect(company.sent).toEqual([{ send: 'press', item: 2, mark: 'a902' }])
