@@ -210,7 +210,8 @@ impl<G: GitHub + Send + Sync> Serves for TellsShelf<G> {
     type Route = ShelfRoute;
     type Error = Refusal;
 
-    /// The last shelf while its settings stand and it is younger than [`PERIOD`], or [`LACKING`], else one gathered now.
+    /// The last shelf while its settings stand and it is younger than [`PERIOD`], or than [`LACKING`], else one gathered
+    /// now.
     fn serve(&self, (): ()) -> Result<Shelf, Refusal> {
         let settings = self.settings.now()?;
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
