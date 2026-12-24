@@ -48,6 +48,7 @@ export function names(view) {
     /**
      * @param {(Point & { radius: number })[]} round the sun and the planets, on the screen
      * @param {Box[]} covered what lies over the map
+     * @returns {Box[]} where the names stand, and what was covered
      */
     draw(round, covered) {
       const taken = [...covered]
@@ -91,6 +92,7 @@ export function names(view) {
         taken.push({ x: found.x, y: found.y, width, height })
         one.name.style.transform = `translate(${Math.round(found.x - width)}px, ${Math.round(found.y - height)}px)`
       }
+      return taken
     },
   }
 }

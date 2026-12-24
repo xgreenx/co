@@ -33,6 +33,7 @@ main:has(> .map:not([hidden])) { display: grid; flex: 1; padding: 0; }
 .map-planet > .sign { position: absolute; top: 14.6%; left: 85.4%; transform: translate(-50%, -50%); }
 .map-planet b { font-size: calc(var(--size) * 0.29); font-weight: 700; letter-spacing: -0.045em; line-height: 1; }
 .map-planet strong { padding: 0.15rem 0.7rem 0; font-size: max(0.8rem, calc(var(--size) * 0.08 + 0.15rem)); font-weight: 600; line-height: 1.12; overflow-wrap: anywhere; }
+.map-planet strong { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 .map-planet.stale, .map-planet.pending { --tone: var(--quiet); }
 .map-on { padding: 0 1.2rem; font-size: 0.8125rem; font-weight: 600; line-height: 1.2; }
 .map-quiet .map-on { display: none; }
@@ -60,13 +61,18 @@ main:has(> .map:not([hidden])) { display: grid; flex: 1; padding: 0; }
 .map-sun b { font-size: 5.6rem; font-weight: 700; letter-spacing: -0.05em; line-height: 0.95; }
 .map-sun span { color: var(--sun-ink); font-size: 1.125rem; font-weight: 600; }
 
-/* From far the names grow and the small print goes; from farther still the names go too */
-.map-far :is(.map-on, .map-sun span) { display: none; }
-.map-far .map-planet strong { padding: 0.2rem 0.3rem 0; font-size: calc(var(--size) * 0.145); letter-spacing: -0.02em; line-height: 1.02; }
+/* The names under the planets, while a planet is too small for its own */
+.map-labels { position: absolute; inset: 0; pointer-events: none; }
+.map:not(.map-small) > .map-sky > .map-labels { display: none; }
+.map-label { position: absolute; top: 0; left: 0; display: -webkit-box; overflow: hidden; width: max-content; max-width: 7.5rem; padding: 0 0.15rem; font-size: 0.8125rem; font-weight: 600; line-height: 1.15; text-align: center; overflow-wrap: anywhere; text-shadow: 0 0 0.3rem var(--ground), 0 0 0.1rem var(--ground); -webkit-box-orient: vertical; -webkit-line-clamp: 2; cursor: pointer; pointer-events: auto; }
+.map-unseen { visibility: hidden; }
+
+/* From far the signs grow */
+.map-small .map-planet > :is(.map-on, strong), .map-far .map-sun span { display: none; }
+.map-small .map-planet b { font-size: calc(var(--size) * 0.34); }
 .map-far .map-planet > .sign { min-width: 4rem; height: 4rem; font-size: 2.4rem; }
 .map-far .map-sun b { font-size: 8.5rem; }
 .map-farthest .map-planet b { font-size: calc(var(--size) * 0.42); }
-.map-farthest .map-planet b:not([hidden]) + strong { display: none; }
 .map-farthest .map-planet > .sign { min-width: 6rem; height: 6rem; border-radius: 3rem; font-size: 4rem; }
 
 /* What stays on the screen */
@@ -88,8 +94,9 @@ main:has(> .map:not([hidden])) { display: grid; flex: 1; padding: 0; }
 @media (max-width: 37.5rem) {
   /* the buttons stand under the sky, where they cover no planet */
   .map-sky { inset: 2.8rem 2.6rem 6.2rem; }
-  .map-corner { right: 2.6rem; bottom: 0; padding: 0; border: 0; background: none; }
+  .map-corner { right: 2.6rem; bottom: max(0.75rem, env(safe-area-inset-bottom)); padding: 0; border: 0; background: none; }
   .map-corner svg { display: none; }
   .map-edge .quiet { display: none; }
+  .map-label { max-width: 6.5rem; }
 }
 @media (forced-colors: active) { .map-planet, .map-edge { border: 1px solid; } }

@@ -37,7 +37,7 @@ const byId = (id) => /** @type {HTMLElement} */ (document.getElementById(id))
 const dialog = /** @type {HTMLDialogElement} */ (byId('card'))
 /** The button at the edge, with how many things wait. */
 const needs = byId('needs')
-let shape = map(byId('shape'), open)
+let shape = map(byId('shape'), open, [needs])
 /** Reads anew what waits. An old list shows no press, so without an answer none stays. */
 const look = () =>
   take('waits', 'page.waits', AbortSignal.timeout(LOOK_MS)).catch(() => {
@@ -209,7 +209,7 @@ async function choose(name) {
   shape.close()
   try {
     if (name === 'space' && !next) throw new Error('the space did not load')
-    shape = next ? next.space(byId('shape'), open, { bar: byId('rest'), over: head, beside: [needs] }, stand) : map(byId('shape'), open)
+    shape = next ? next.space(byId('shape'), open, { bar: byId('rest'), over: head, beside: [needs] }, stand) : map(byId('shape'), open, [needs])
   } catch {
     return flat()
   }
@@ -225,7 +225,7 @@ async function choose(name) {
 /** Where 3D fails, the flat map stands in. */
 function flat() {
   shape.close()
-  shape = map(byId('shape'), open)
+  shape = map(byId('shape'), open, [needs])
   depth.textContent = 'In 3D'
   shape.update(parts)
 }

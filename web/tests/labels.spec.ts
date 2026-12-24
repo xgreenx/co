@@ -1,0 +1,103 @@
+import type { Page } from '@playwright/test'
+import { type Company, expect, test } from './open.js'
+
+const LONG = 'Phone testing of the summer market stalls on this street: every size of screen, in sun and in rain'
+const TITLES = ['Garden shop', LONG, 'Autumn letter to all members', 'The bakery opens its second oven', 'Trains', 'A calendar for the whole village', 'Water for the upper fields', 'Library cards', 'Repair of the long bridge', 'Five new boats', 'Lasting permits for the market', 'School kitchen', 'Night bus', 'Old mill']
+
+/** Fourteen tasks, seven of them on now, the second one with a title that no planet holds, the sixth without a plan. */
+function many(company: Company) {
+  const answer = company.answers['page.tasks']!
+  const [one] = answer.tasks
+  answer.tasks = TITLES.map((title, i) => ({
+    ...one!, id: `T-${1001 + i}`, title, orbit: i < 7 ? ('now' as const) : i < 10 ? ('next' as const) : ('later' as const), filled: i === 5 ? null : { all: 9, done: i % 9 },
+  }))
+}
+const names = (page: Page) => page.locator('.map-label:not(.map-unseen):visible')
+
+/** Which names, red signs, planets and names of orbits lie on a name, and which name leaves the sky. */
+const faults = (page: Page) =>
+  page.evaluate(() => {
+    const box = (one: Element) => one.getBoundingClientRect()
+    const sky = box(document.querySelector('.map-sky')!)
+    const seen = (all: string) => [...document.querySelectorAll(all)].filter((one) => box(one).width)
+    const labels = seen('.map-label:not(.map-unseen)')
+    const meet = (a: DOMRect, b: DOMRect) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+    const round = (a: DOMRect, b: DOMRect) => {
+      const [x, y] = [b.left + b.width / 2, b.top + b.height / 2]
+      return Math.hypot(Math.max(a.left, Math.min(x, a.right)) - x, Math.max(a.top, Math.min(y, a.bottom)) - y) < b.width / 2 - 1
+    }
+    return labels.flatMap((one, i) => {
+      const at = box(one)
+      return [
+        ...labels.slice(i + 1).filter((other) => meet(at, box(other))),
+        ...seen('.map-name').filter((other) => meet(at, box(other))),
+        ...seen('.map-planet, .map-sun').filter((other) => round(at, box(other))),
+        ...(at.left < sky.left - 1 || at.right > sky.right + 1 || at.top < sky.top - 1 || at.bottom > sky.bottom + 1 ? [one] : []),
+      ].map((other) => `${one.textContent} / ${other.textContent}`)
+    })
+  })
+
+// Breaks: leave out the walls round the sky, the discs or what is covered; or draw no names below a zoom.
+for (const [size, width, height] of [['phone', 390, 844], ['laptop', 1280, 800]] as const)
+  test(`the first view on a ${size} names the nearest tasks, and no name lies on another`, async ({ company, page }, info) => {
+    await page.setViewportSize({ width, height })
+    many(company)
+    await company.open()
+    await expect.poll(() => names(page).count()).toBeGreaterThan(5)
+    expect(await names(page).first().evaluate((one) => one.getBoundingClientRect().height)).toBeGreaterThan(12)
+    expect(await faults(page)).toEqual([])
+    await page.screenshot({ path: info.outputPath('names.png') })
+    await page.getByRole('button', { name: 'Whole map' }).click()
+    await expect.poll(() => faults(page)).toEqual([])
+    expect(await names(page).count()).toBeGreaterThan(5)
+  })
+
+// Break: do not listen for a click on the name.
+test('a press on the name of a task opens it', async ({ company, page }) => {
+  many(company)
+  await company.open()
+  await names(page).filter({ hasText: 'Garden shop' }).click()
+  await expect(page.getByRole('dialog', { name: 'Garden shop' })).toBeVisible()
+})
+
+// Break: let the title of a planet run on over three lines.
+test('close by, a long title stands inside its planet', async ({ company, page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  many(company)
+  await company.open()
+  const planet = page.locator('.map-planet[data-task="T-1002"]')
+  await planet.focus()
+  await page.keyboard.press('Shift+Tab')
+  await page.keyboard.press('Tab')
+  for (let i = 0; i < 2; i++) await page.getByRole('button', { name: 'Larger' }).click()
+  await expect(planet.locator('strong')).toBeVisible()
+  await expect(names(page)).toHaveCount(0)
+  const out = await planet.evaluate((ball) => {
+    const { bottom, height } = ball.getBoundingClientRect()
+    const words = ball.querySelector('strong')!.getBoundingClientRect()
+    return { below: words.bottom - (bottom - height * 0.04), lines: words.height > 0 }
+  })
+  expect(out.lines).toBe(true)
+  expect(out.below).toBeLessThanOrEqual(0)
+})
+
+// Break: place the arrow without a look at what stands over the page.
+test('no arrow at the edge lies under the button of what waits', async ({ company, page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  many(company)
+  await company.open()
+  const needs = page.locator('#needs')
+  await expect(needs).toBeVisible()
+  for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Larger' }).click()
+  await expect(page.locator('.map-right')).toBeVisible()
+  const { y } = (await page.locator('.map-right').boundingBox())!
+  await needs.evaluate((button, top) => { button.style.top = `${top}px`; button.style.transform = 'none' }, y + 10)
+  await page.getByRole('button', { name: 'Smaller' }).click()
+  await page.getByRole('button', { name: 'Larger' }).click()
+  const under = () => page.evaluate(() => {
+    const [a, b] = ['.map-right', '#needs'].map((one) => document.querySelector(one)!.getBoundingClientRect()) as [DOMRect, DOMRect]
+    return a.width > 0 && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+  })
+  await expect.poll(under).toBe(false)
+  await expect(page.locator('.map-right')).toBeVisible()
+})
