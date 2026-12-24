@@ -6,7 +6,7 @@ use std::sync::Arc;
 use co_cli::cmd::slack::released::ReleasedTasks;
 use co_cli::cmd::slack::shelf::Pages as _;
 use co_core::{Build, Config, KeptBack, PrLinked, Released, SlackLevel};
-use co_fixtures::tasks::URL;
+use co_fixtures::tasks::{URL, session};
 use co_page::tasks::OpenTasks;
 use co_watch::unnamed::StoreScreens;
 
@@ -66,5 +66,33 @@ fn a_task_is_told_of_while_it_is_released() -> Outcome {
 
     office.writes(&id.to_string(), KeptBack::default())?;
     assert_eq!(released.pages()?, []);
+    Ok(())
+}
+
+/// Break: tell a goal or a title as it stands, and it says that a task nobody released is there.
+#[test]
+fn a_text_that_names_a_task_nobody_released_is_not_told() -> Outcome {
+    let office = Office::open()?;
+    let manager = session("local_manager");
+    let (goal, title) = (
+        office.company.create("Paint the door", &manager).id,
+        office.company.create("Paint what T-0001 built", &manager).id,
+    );
+    let intake = office.company.root().join(&goal).join("intake.md");
+    fs::write(intake, "- **Goal**: A red door once t-0001 is done.\n")?;
+    for task in [&goal, &title] {
+        office.writes(task, Released {})?;
+    }
+    let released = office.released()?;
+    let told = || -> Outcome<Vec<String>> { Ok(released.pages()?.into_iter().map(|page| page.text).collect()) };
+    assert_eq!(told()?, [format!("{goal}: Paint the door\nstep: intake\n")]);
+
+    office.writes("T-0001", Released {})?;
+    let told = told()?;
+    let whole = [
+        format!("{goal}: Paint the door\ngoal: A red door once t-0001 is done.\nstep: intake\n"),
+        format!("{title}: Paint what T-0001 built\nstep: intake\n"),
+    ];
+    assert!(whole.iter().all(|page| told.contains(page)), "{told:?}");
     Ok(())
 }

@@ -15,7 +15,8 @@ use super::shelf::Pages;
 pub struct ReleasedTasks(pub OpenTasks);
 
 impl Pages for ReleasedTasks {
-    /// A task whose title the owner's page holds back has none.
+    /// A task whose title the owner's page holds back has none, nor one whose title names a task that is not released. A
+    /// goal that names such a task stays out of its page.
     fn pages(&self) -> Result<Vec<Page>, Refusal> {
         let standing = self.0.serve(())?;
         // Read after the rest, so that a task kept back meanwhile is gone.
@@ -23,30 +24,38 @@ impl Pages for ReleasedTasks {
             let released = index.tasks().filter(|task| task.telling == Some(Telling::Released));
             released.filter_map(|task| task.id.parse().ok()).collect()
         })?;
-        let told = standing
-            .tasks
-            .iter()
-            .filter(|task| released.contains(&task.id) && task.title.is_some());
+        // Whoever reads `t-0007` knows which task is meant.
+        let tells = |text: &&String| TaskId::named_in(&text.to_ascii_uppercase()).all(|id| released.contains(&id));
+        let told = standing.tasks.iter().filter(|task| released.contains(&task.id));
         Ok(told
-            .map(|task| Page {
-                name: format!("tasks/{}", task.id),
-                text: Told(task).to_string(),
-                level: SlackLevel::Work,
+            .filter_map(|task| {
+                let told = Told {
+                    task,
+                    title: task.title.as_ref().filter(tells)?,
+                    goal: task.goal.as_ref().filter(tells),
+                };
+                Some(Page {
+                    name: format!("tasks/{}", task.id),
+                    text: told.to_string(),
+                    level: SlackLevel::Work,
+                })
             })
             .collect())
     }
 }
 
 /// What is told of a task, a line for each thing.
-struct Told<'t>(&'t OpenTask);
+struct Told<'t> {
+    task: &'t OpenTask,
+    title: &'t String,
+    goal: Option<&'t String>,
+}
 
 impl fmt::Display for Told<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Told(task) = self;
-        if let Some(title) = &task.title {
-            writeln!(f, "{}: {title}", task.id)?;
-        }
-        if let Some(goal) = &task.goal {
+        let Told { task, title, goal } = self;
+        writeln!(f, "{}: {title}", task.id)?;
+        if let Some(goal) = goal {
             writeln!(f, "goal: {goal}")?;
         }
         writeln!(f, "step: {}", task.step)?;
