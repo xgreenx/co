@@ -654,6 +654,8 @@ fn docker_s_machine_is_held_for_the_owner_s_browser_alone() {
     let Let { look, press, .. } = office.desk.inside("Safari");
     let wish = |wish: Wish| Sent::Docker { wish };
     let held = Became::Docker { docker: Wish::Hold };
+    let line = serde_json::to_string(&held).expect("its line");
+    assert_eq!(line, r#"{"docker":"hold"}"#, "the page reads this field");
     assert_eq!(office.takes(&press, wish(Wish::Hold)), Some(held));
     let why = Became::Word(Worded::Refused("the keeper has ended".to_owned()));
     assert_eq!(office.takes(&press, wish(Wish::Done)), Some(why));
@@ -679,7 +681,6 @@ fn a_word_and_its_answers_have_the_page_s_shape() {
         format!(r#"{{"ask":{{"sentence":"To me: hello","mark":"{mark}"}}}}"#),
         r#"{"said":{"id":"W-0001","sentence":"To me: hello","undoable":false}}"#.to_owned(),
         r#"{"refused":"the text is empty"}"#.to_owned(),
-        r#"{"docker":"hold"}"#.to_owned(),
     ] {
         let read: Became = serde_json::from_str(&became).expect("an answer");
         assert!(matches!(read, Became::Word(_)), "{read:?}");
