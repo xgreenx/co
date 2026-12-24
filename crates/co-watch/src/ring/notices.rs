@@ -8,7 +8,7 @@ use std::time::Duration;
 use co_core::daemon;
 use co_core::{At, CompanySession};
 use co_messages::envelope::{
-    CONTEXT_NOTICE, HandoverAsk, HandoverRoute, LimitedAsk, LimitedRoute, SizedAsk, SizedRoute, UnheardAsk,
+    COMPACT_WINDOW, HandoverAsk, HandoverRoute, LimitedAsk, LimitedRoute, SizedAsk, SizedRoute, UnheardAsk,
     UnheardRoute, WOKEN_LIMIT,
 };
 use jiff::Timestamp;
@@ -49,7 +49,7 @@ impl Ringer {
         }
     }
 
-    /// Tells the managers once when `member`'s wake read more than [`CONTEXT_NOTICE`] tokens in its
+    /// Tells the managers once when `member`'s wake read more than [`COMPACT_WINDOW`] tokens in its
     /// last call, and again only after a wake of it read no more. A notice the daemon did not answer is asked again
     /// after the member's next wake past it.
     pub(crate) fn sized(&self, member: &CompanySession) {
@@ -57,7 +57,7 @@ impl Ringer {
             return;
         };
         let mut kept = self.kept();
-        if tokens <= CONTEXT_NOTICE {
+        if tokens <= COMPACT_WINDOW {
             if kept.state.large.remove(member).is_some()
                 && let Err(error) = kept.save()
             {

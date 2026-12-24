@@ -195,8 +195,8 @@ pub struct RingState {
     /// process ends, so this is all that names a down member's conversation.
     #[serde(default)]
     pub resumed: BTreeMap<CompanySession, SessionId>,
-    /// By member's session, the context in tokens its wake read in its last call past `CONTEXT_NOTICE`
-    /// ([`co_messages::envelope::CONTEXT_NOTICE`]), which the managers were told of: they are told again only after a
+    /// By member's session, the context in tokens its wake read in its last call past `COMPACT_WINDOW`
+    /// ([`co_messages::envelope::COMPACT_WINDOW`]), which the managers were told of: they are told again only after a
     /// wake of the member read no more.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub large: BTreeMap<CompanySession, u64>,
@@ -638,7 +638,7 @@ impl Ringer {
     /// again whether the member's session came up and whether the owner's hold stands, and launches nothing if so. A
     /// failed wake forgets its messages, which wake the member again after [`RETRY`], a cut one at once. A wake that
     /// launched is handed over to its member's session that runs now, if one does, however it ended; one that answered
-    /// tells the managers of a context past `CONTEXT_NOTICE`. `saved` is called once the launched claude's pid is saved:
+    /// tells the managers of a context past `COMPACT_WINDOW`. `saved` is called once the launched claude's pid is saved:
     /// a tick from then on finds it, so one must follow for a hold that came before.
     pub fn run(&self, wake: &Wake, saved: &dyn Fn()) -> Result<Ran, StateError> {
         if let Some(why) = self.left(wake) {

@@ -66,7 +66,6 @@ use co_page::wishes::WishList;
 use co_review::company::CompanyError;
 use co_review::decided::holding_counts;
 use co_shown::{PageFile, Site};
-use co_staff::wake::COMPACT_WINDOW;
 use co_store::board::Boards;
 use co_store::publish::LOG;
 use co_store::queue::Queues;
@@ -546,7 +545,6 @@ impl<'d> Routes<'d> {
             room: self.room.clone(),
             staff,
             clock: self.clock.clone(),
-            compact: COMPACT_WINDOW,
             store: store.clone(),
             publish_log: home.state_dir(id).join(LOG),
             told: Arc::default(),

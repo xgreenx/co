@@ -17,7 +17,7 @@ use serde_json::value::RawValue;
 use thiserror::Error;
 
 use crate::envelope::{
-    CONTEXT_NOTICE, HandedOver, HandoverAsk, HandoverRoute, LimitedAsk, LimitedRoute, Recipient, SentTo, SizedAsk,
+    COMPACT_WINDOW, HandedOver, HandoverAsk, HandoverRoute, LimitedAsk, LimitedRoute, Recipient, SentTo, SizedAsk,
     SizedRoute, UnheardAsk, UnheardRoute, UnpublishedAsk, UnpublishedRoute, WOKEN_LIMIT,
 };
 use crate::members::{Reach, Staff};
@@ -38,8 +38,6 @@ pub struct WakeNotices {
     pub staff: Arc<dyn Staff>,
     /// The daemon's clock, which a wake's start is read against.
     pub clock: Arc<dyn Clock + Send + Sync>,
-    /// The context a woken claude compacts at, which the large-context notice names (co-staff's `COMPACT_WINDOW`).
-    pub compact: u32,
     /// The task store, whose unpublished commits the publisher's notice names.
     pub store: Arc<Store>,
     /// The log the publisher's output goes to, which a failing publish's notice names.
@@ -106,7 +104,7 @@ pub enum NoticeError {
     #[error("the task store did not read: {0}")]
     Store(#[from] StoreError),
     /// The context is no more than a compacted wake reads.
-    #[error("{tokens} tokens is no large context: the notice is for more than {CONTEXT_NOTICE}")]
+    #[error("{tokens} tokens is no large context: the notice is for more than {COMPACT_WINDOW}")]
     Small {
         /// The tokens asked.
         tokens: u64,
@@ -183,7 +181,7 @@ impl WakeNotices {
 
     /// Tells the managers that `ask.member`'s wake read `ask.tokens` of context in its last call.
     pub fn sized(&self, ask: SizedAsk) -> Result<SentTo, NoticeError> {
-        if ask.tokens <= CONTEXT_NOTICE {
+        if ask.tokens <= COMPACT_WINDOW {
             return Err(NoticeError::Small { tokens: ask.tokens });
         }
         let now: At = self.clock.now().into();
@@ -192,7 +190,6 @@ impl WakeNotices {
             name: reach.directory.label(ask.member.as_str()),
             member: &ask.member,
             tokens: ask.tokens,
-            compact: self.compact,
         }
         .to_string();
         let managers = reach.directory.resolve(MANAGER)?;
@@ -458,21 +455,18 @@ struct Large<'a> {
     name: &'a str,
     member: &'a CompanySession,
     tokens: u64,
-    compact: u32,
 }
 
 impl fmt::Display for Large<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{} ({})'s wake read {} tokens of context in its last call, past {}: claude did not compact it at \
-             CLAUDE_CODE_AUTO_COMPACT_WINDOW={}, so each cold wake writes that history to the cache again. A claude \
-             release may have dropped the variable.",
+            "{} ({})'s wake read {} tokens of context in its last call, past \
+             CLAUDE_CODE_AUTO_COMPACT_WINDOW={COMPACT_WINDOW}, so claude did not compact it, and each cold wake writes \
+             that history to the cache again. A claude release may have dropped the variable.",
             self.name,
             self.member,
             Grouped(self.tokens),
-            Grouped(CONTEXT_NOTICE),
-            self.compact,
         )
     }
 }
