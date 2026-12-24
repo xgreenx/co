@@ -1,7 +1,7 @@
-//! The gh shim: the real gh with its arguments, run on the owner's login for a read and for a write acts.toml
-//! gives the owner, such as a merge, and on the App's token for every other. Aliases and extensions are resolved first; a shell alias keeps the owner's login, as its own
-//! gh calls meet the shim. The text a call writes to a PR, an issue or a release is read first, and its writer told
-//! what in it a reader cannot follow. Beside it, the timeout shim.
+//! The gh shim: the real gh with its arguments, run on the owner's login for a read and for a write acts.toml gives the
+//! owner, such as a merge, and on the App's token for every other. Aliases and extensions are resolved first; a shell
+//! alias keeps the owner's login, as its own gh calls meet the shim. The text a call writes to a PR, an issue or a
+//! release is read first, and its writer told what in it a reader cannot follow. Beside it, the timeout shim.
 
 mod env;
 mod folder;

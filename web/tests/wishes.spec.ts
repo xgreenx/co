@@ -49,8 +49,9 @@ test('what a wish does ends before its count, right under its name however long 
   await company.open('/#wishes')
   const line = page.locator('#wishes li', { hasText: 'A calendar of the days' })
   await expect(line).toContainText('The calendar shows it grey. 1 of 2 pieces done.')
-  const [name, words] = [await line.locator('strong').boundingBox(), await line.locator('p').boundingBox()]
-  expect(words!.y - (name!.y + name!.height)).toBeLessThan(8)
+  // Both at once: a list drawn anew in between takes one of them away.
+  const between = await line.evaluate((one) => one.querySelector('p')!.getBoundingClientRect().top - one.querySelector('strong')!.getBoundingClientRect().bottom)
+  expect(between).toBeLessThan(8)
 })
 
 for (const width of [390, 768]) test(`the tabs stay on one row inside a window ${width} wide, with the open one in sight`, async ({ company, page }) => {

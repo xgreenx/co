@@ -9,6 +9,7 @@
 use crate::hook::logged::Logged;
 use crate::hook::notices::{Linked, Present, Untold};
 use crate::hook::reach::Reach;
+use crate::listed::Listed;
 use crate::runwatch::{Failure, JobLog};
 use co_core::{MainRow, PullRequestRef, Repo, Sha, StaffLimits};
 use co_github::{Conclusion, Ended, Gate, GitHub, GitHubError, JobAttempt, Landed, WorkflowRun};
@@ -18,7 +19,6 @@ use co_store::roster::Directory;
 use jiff::{SignedDuration, Timestamp};
 use lru::LruCache;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
@@ -416,7 +416,7 @@ impl Red<'_> {
 
     /// What its notice says after the opening, where `landed` came to `branch` since the last pass, its own change first.
     fn told(&self, branch: &str, landed: &[Landed]) -> String {
-        let flaky = Listed::of(
+        let flaky = Listed::<NAMED>::of(
             self.seen
                 .iter()
                 .map(|(name, run)| format!("{name} (red in {} too)", run.url)),
@@ -424,7 +424,7 @@ impl Red<'_> {
         let own = landed
             .first()
             .map_or_else(|| self.run.head.to_string(), Landed::to_string);
-        let brought = Listed::of(self.brought().map(Failure::to_string));
+        let brought = Listed::<NAMED>::of(self.brought().map(Failure::to_string));
         if brought.shown.is_empty() {
             return format!("{flaky}. {branch} passed between, so likely flaky. {own} is not blamed.");
         }
@@ -433,7 +433,7 @@ impl Red<'_> {
             _ => ", without a pull request",
         };
         let mut named = BTreeSet::from([own.clone()]);
-        let also = Listed::of(
+        let also = Listed::<NAMED>::of(
             landed
                 .iter()
                 .map(Landed::to_string)
@@ -474,30 +474,5 @@ impl<'r> Blamed<'r> {
             }
         }
         Blamed(blamed)
-    }
-}
-
-/// The first [`NAMED`] of a list, and how many more it has.
-struct Listed {
-    shown: Vec<String>,
-    more: usize,
-}
-
-impl Listed {
-    fn of(all: impl Iterator<Item = String>) -> Listed {
-        let mut shown: Vec<String> = all.collect();
-        let more = shown.len().saturating_sub(NAMED);
-        shown.truncate(NAMED);
-        Listed { shown, more }
-    }
-}
-
-impl fmt::Display for Listed {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.shown.join(", "))?;
-        match self.more {
-            0 => Ok(()),
-            more => write!(f, " and {more} more"),
-        }
     }
 }

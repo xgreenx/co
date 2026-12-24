@@ -177,6 +177,7 @@ test('the machine of Docker says who holds it, and the owner holds it too', asyn
   expect(company.sent).toEqual([{ send: 'docker', wish: 'hold' }, { send: 'docker', wish: 'done' }])
 })
 
+// Break: end the note in docker.js at each newer answer, or once anything about the machine changes.
 test('a start that failed and a machine that nobody holds are told', async ({ company, page }) => {
   look(company).docker = { ...machine, refused: 'Docker does not answer' }
   await company.open('/#disk')
@@ -188,6 +189,10 @@ test('a start that failed and a machine that nobody holds are told', async ({ co
 
   company.press = () => undefined
   await button(page, 'Hold it for 30 minutes').click()
+  // Another's hold says nothing of the owner's press.
+  look(company).docker = { ...machine, power: 'on', holds: [{ by: { name: 'Mason', task: null }, because: null, until: '2026-05-04T10:20:00Z' }] }
+  company.move('disk')
+  await expect(view(page).getByRole('listitem').filter({ hasText: 'Mason, until ' })).toBeVisible()
   await expect(view(page)).toContainText('No answer came.')
   look(company).docker = { ...machine, power: 'on', holds: [{ by: null, because: null, until: '2026-05-04T10:30:00Z' }] }
   company.move('disk')

@@ -1,9 +1,9 @@
-//! `question.ask`, `question.answer` and `question.open` through their served routes, on co-fixtures' staffed task: a
+//! `question.ask`, `question.answer` and `question.raised` through their served routes, on co-fixtures' staffed task: a
 //! question goes up its asker's chain until somebody answers it, its asker and who it holds up are woken with the
 //! answer, and a question that ended or went on takes no second word.
 
-use std::fs;
 use std::sync::Arc;
+use std::{fs, slice};
 
 use co_core::{Assigned, Limit, Never, QuestionId, StaffLimits, TaskId};
 use co_fixtures::tasks::{TaskFolder, session};
@@ -14,9 +14,10 @@ use co_messages::messages::record::{Sent, Wake};
 use co_messages::msg::question::Questioning;
 use co_messages::msg::taken::TakenRoute;
 use co_messages::question::{
-    AnswerRoute, Answered, Answering, AskRoute, Asking, OpenRoute, Placed, Reply, Waits as _, Whom,
+    AnswerRoute, Answered, Answering, AskRoute, Asking, Placed, RaisedRoute, Reply, Waits as _, Whom,
 };
 use co_messages::queue::{Resolve, ResolveRoute};
+use co_store::raised::{RaisedId, Stands, TaskQuestions};
 use co_store::store::CURRENT;
 use jiff::SignedDuration;
 use serde::Deserialize;
@@ -86,7 +87,17 @@ impl Kitchen {
     }
 
     pub(crate) fn open(&self) -> Vec<QuestionId> {
-        Desk::ask::<OpenRoute, _>(self.questioning.clone(), PEER, &self.task).expect("the open questions")
+        let told = self.raised();
+        let open = told.open(self.task.as_str()).into_iter().map(|id| match id {
+            RaisedId::Question(id) => *id,
+            RaisedId::Blocker(id) => panic!("{id} is no question"),
+        });
+        open.collect()
+    }
+
+    /// The task's questions, the ended ones too.
+    pub(crate) fn raised(&self) -> TaskQuestions {
+        Desk::ask::<RaisedRoute, _>(self.questioning.clone(), PEER, &vec![self.task.clone()]).expect("the questions")
     }
 
     /// Each message `member` has not read.
@@ -334,6 +345,12 @@ fn only_who_has_a_question_answers_it_only_its_asker_takes_it_back_and_it_ends_o
 
     kitchen.act(DEVELOPER, id, Reply::TakeBack).expect("its own question");
     assert_eq!(kitchen.open(), []);
+    let told = kitchen.raised();
+    let ended: Vec<_> = told.asked(kitchen.task.as_str()).collect();
+    assert!(
+        matches!(&ended[..], [one] if one.to == "team-lead" && !one.blocks && matches!(one.stands, Stands::Ended(_))),
+        "{ended:?}"
+    );
     assert_eq!(kitchen.queued(LEAD), []);
     let refused = kitchen.act(LEAD, id, answer("yes")).expect_err("it ended");
     assert!(refused.contains("has ended"), "{refused}");
@@ -477,7 +494,8 @@ fn a_reader_without_questions_reads_past_each_of_their_lines_and_a_start_finds_t
         fs::copy(file.path(), again.path().join(file.file_name())).expect("a copy");
     }
     let started = Mailroom::open(again.path()).expect("a start");
-    assert_eq!(started.questions().of(&kitchen.task), [open]);
+    assert_eq!(started.questions().of(slice::from_ref(&kitchen.task)), kitchen.raised());
+    assert_eq!(kitchen.open(), [open]);
     assert_eq!(
         started.questions().get(open).map(|open| open.to.as_str()),
         Some("manager")

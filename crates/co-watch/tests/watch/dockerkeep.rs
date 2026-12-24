@@ -8,8 +8,8 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use co_core::{At, Command, CommandRunner, DockerRules, Done, Home, MANAGER, Refusal, RunError};
-use co_docker::{AskExtend, AskHold, DoneRoute, ExtendRoute, Holder, OwnersMachine as _, Power, Wish};
+use co_core::{At, Command, CommandRunner, Done, Home, MANAGER, Refusal, RunError};
+use co_docker::{AskExtend, AskHold, DockerRules, DoneRoute, ExtendRoute, Holder, OwnersMachine as _, Power, Wish};
 use co_messages::answer::Answer;
 use co_messages::envelope::Asking;
 use co_messages::messages::room::Part;

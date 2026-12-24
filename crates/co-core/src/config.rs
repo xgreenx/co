@@ -22,7 +22,6 @@ use crate::subject::Repo;
 
 mod acts;
 mod approvals;
-mod docker;
 mod limits;
 mod merge;
 mod notes;
@@ -35,7 +34,6 @@ mod slack;
 pub use acts::{Acts, ActsError, Doer, Kind, NoDoer, NoProgramFile, ProgramFile};
 use approvals::ApprovalsFile;
 pub use approvals::{Approvals, Gate, GateName};
-pub use docker::{DockerRules, Mount, MountError, MountPath};
 pub use limits::{Limit, Never, PassedOver, StaffLimits, Work};
 use merge::MergeFile;
 pub use merge::{
@@ -77,8 +75,6 @@ const REVIEWS: &str = "reviews.toml";
 const NOTES: &str = "notes.toml";
 /// What the owner's page never shows, and its look.
 const PAGE: &str = "page.toml";
-/// The virtual machine Docker runs in.
-const DOCKER: &str = "docker.toml";
 /// What the members never take.
 const LIMITS: &str = "limits.toml";
 /// The roles and gates.
@@ -357,12 +353,6 @@ impl Build {
             .and_then(Done::checked)
             .map_err(|error| Refusal::new(format!("{name} on origin's main is not read: {error}")))?;
         Ok(Build::parse(name, &String::from_utf8_lossy(&shown.stdout))?)
-    }
-
-    /// The virtual machine Docker runs in, as `docker.toml` describes it; none without the file, and then co neither
-    /// starts nor stops one.
-    pub fn docker(&self) -> Result<Option<DockerRules>, ConfigError> {
-        self.read_if_there(DOCKER)
     }
 
     /// What the members never take, as `limits.toml` lists it.

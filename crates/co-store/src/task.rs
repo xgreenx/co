@@ -16,8 +16,8 @@ use std::str::FromStr;
 
 use co_core::company::{OWNER, PROGRAM_REPOSITORY, REPOSITORY};
 use co_core::{
-    At, Blocker, Body, Decision, Event, Group, MANAGER, Minute, NoteId, Orbit, PrSettled, PrState, PullRequestRef,
-    Refusal, Resolved, Route, RouteName, Row, RunRef, TEAM_LEAD, Verdict, WordId,
+    At, Blocker, Body, Event, Group, MANAGER, Minute, NoteId, Orbit, PrSettled, PrState, Refusal, Resolved, Route,
+    RouteName, Row, RunRef, TEAM_LEAD, Verdict, WordId,
 };
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -582,9 +582,16 @@ impl Task {
         self.without_owner.unwrap_or(Task::MERGES_WITHOUT_OWNER)
     }
 
+    /// The link of the PR `url`, in any case, as the task spells it, and who linked it.
+    pub fn linked(&self, url: &str) -> Option<(&str, &str)> {
+        let mut links = self.prs.iter();
+        let (linked, by) = links.find(|(linked, _)| linked.eq_ignore_ascii_case(url))?;
+        Some((linked, by))
+    }
+
     /// Whether it links the PR `url`, in any case, and asks the owner about each of its merges.
     pub fn asks_owner(&self, url: &str) -> bool {
-        !self.merges_without_owner() && self.prs.keys().any(|linked| linked.eq_ignore_ascii_case(url))
+        !self.merges_without_owner() && self.linked(url).is_some()
     }
 
     /// Since when it asks the owner about each merge; none while it does not.
@@ -797,12 +804,6 @@ impl Task {
         })
     }
 
-    /// Whether a PR is linked, no verdict was `changes` and nobody was blocked.
-    pub fn quiet(&self) -> bool {
-        let changes = self.verdicts().any(|v| v.body.decision == Decision::Changes);
-        !self.prs.is_empty() && self.blockers.is_empty() && !changes
-    }
-
     /// The blockers no resolution answered, in the order raised, each with who raised it and when.
     pub fn open_blockers(&self) -> Vec<&Recorded<Blocker>> {
         self.blockers
@@ -810,15 +811,6 @@ impl Task {
             .filter(|(id, _)| !self.resolutions.contains_key(*id))
             .map(|(_, raised)| raised)
             .collect()
-    }
-
-    /// Whether an open blocker links `pr`, which waits on that blocker's word.
-    pub fn blocks(&self, pr: &PullRequestRef) -> bool {
-        let blockers = self.open_blockers();
-        let mut linked = blockers
-            .iter()
-            .flat_map(|raised| PullRequestRef::linked(&raised.body.what));
-        linked.any(|other| other == *pr)
     }
 
     /// Every subject the task links or holds a verdict on.
