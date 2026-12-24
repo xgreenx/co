@@ -16,7 +16,7 @@ alone = true
 
 [repo."ada/engine"]
 run = "build/run.sh"
-ci = { check = "ci", covers = ["cargo test"] }
+ci = { check = "ci", covers = ["cargo test", "cargo clippy --locked -- -D warnings"] }
 "#;
 
 fn lanes() -> Lanes {
@@ -124,6 +124,16 @@ fn a_check_answers_the_programs_it_covers_in_its_repository_alone() {
         "--manifest-path other/Cargo.toml",
     ] {
         assert_eq!(check("ada/engine", &format!("cargo test {changed}")), None, "{changed}");
+    }
+    // Breaks: take no option of the command that the settings name for known; or take a lint for a word of no account.
+    let lints = "cargo clippy --locked -- -D warnings";
+    assert_eq!(check("ada/engine", lints), Some("ci".to_owned()));
+    for other in [
+        "cargo clippy --locked".to_owned(),
+        format!("{lints} -D clippy::pedantic"),
+        format!("{lints} -W clippy::pedantic"),
+    ] {
+        assert_eq!(check("ada/engine", &other), None, "{other}");
     }
     assert_eq!(check("ada/engine", "cargo check"), None);
     assert_eq!(check("ada/other", "cargo test -p engine"), None);

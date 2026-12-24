@@ -752,6 +752,15 @@ impl Task {
             .collect()
     }
 
+    /// Whether an open blocker links `pr`, which waits on that blocker's word.
+    pub fn blocks(&self, pr: &PullRequestRef) -> bool {
+        let blockers = self.open_blockers();
+        let mut linked = blockers
+            .iter()
+            .flat_map(|blocker| PullRequestRef::linked(&blocker.what));
+        linked.any(|other| other == *pr)
+    }
+
     /// Every subject the task links or holds a verdict on.
     pub fn subjects(&self) -> BTreeSet<&str> {
         let verdicts = self.verdicts.iter().map(|v| v.body.subject.as_str());

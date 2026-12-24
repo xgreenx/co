@@ -6,9 +6,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use co_core::company::{APP_LOGIN, OWNER};
-use co_core::{PrLinked, PrState, PullRequestRef, Repo, Sha};
+use co_core::{Body, PrLinked, PrState, PullRequestRef, Repo, Sha};
 use co_fixtures::github::{Batch, FakeGitHub, Repo as _};
-use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, session};
+use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, blocker, resolved, session};
 use co_github::{Act, Head, Login, MergeMethod, Mirrors, Source};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::{Awaited, Record, Wake};
@@ -313,6 +313,42 @@ fn a_draft_s_author_gets_a_notice_and_the_message_once_it_is_ready() {
         desk.news.hear(&event(Kind::PullRequest, Some(9), None));
         assert_eq!(desk.look(), told);
     }
+}
+
+/// Breaks: tell while the block stands; forget the conflict that nobody heard of; read the blocks again only with the next
+/// look at every request; or tell a conflict that was mended before the block ended.
+#[test]
+fn a_conflict_of_a_blocked_request_is_told_once_the_block_has_ended() {
+    let mut desk = Desk::open();
+    let by = URL.replace("/9", "/11");
+    let writes = |desk: &Desk, body: Body| {
+        let written = desk.tasks.append("T-0001", &session("local_team-lead"), body, None);
+        written.expect("a write");
+    };
+    writes(
+        &desk,
+        blocker("B1", &format!("{URL} waits on its outside author.")).into(),
+    );
+    desk.put(FILE, "the base\ntwo\n");
+    desk.lands("The first line (#11)");
+    assert_eq!(desk.look(), []);
+    assert_eq!(desk.files(), Some(&[FILE.to_owned()][..]));
+    assert_eq!(desk.duty.every(now()), Duration::from_secs(3_600));
+    writes(&desk, resolved("B1").into());
+    assert_eq!(desk.look(), [conflict(&format!("{by} merged"))]);
+    assert_eq!(desk.look(), []);
+
+    writes(&desk, blocker("B2", &format!("{URL} waits again.")).into());
+    desk.put(FILE, "both\ntwo\n");
+    desk.pushes();
+    assert_eq!(desk.look(), []);
+    desk.put(FILE, "the base again\ntwo\n");
+    desk.lands("The first line once more (#12)");
+    assert_eq!(desk.look(), []);
+    desk.put(FILE, "both again\ntwo\n");
+    desk.pushes();
+    writes(&desk, resolved("B2").into());
+    assert_eq!(desk.look(), [], "it is mended");
 }
 
 /// Break: take a failure of git for a conflict, or forget what was not looked at.

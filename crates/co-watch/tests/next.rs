@@ -13,7 +13,7 @@ use co_core::{
 };
 use co_fixtures::github::{ALL_METHODS, Asked, Batch, FakeGitHub, ci_at};
 use co_fixtures::member_name;
-use co_fixtures::tasks::{AT, HEAD, Stopped, TaskFolder, URL, session, verdict_of};
+use co_fixtures::tasks::{AT, HEAD, Stopped, TaskFolder, URL, blocker, resolved, session, verdict_of};
 use co_github::{Carry, Ci, Compare, GitHub, KeptCarry, Known, MergeMethods, MergeState, MergeStatus, RollupState};
 use co_messages::answer::{Answer, Asking};
 use co_messages::envelope::MessageId;
@@ -752,7 +752,7 @@ fn only_the_queues_asks_and_owed_answers_print() {
 }
 
 /// Breaks: show them to the author alone, or to every member of the task; or take a record that does not read for one
-/// without a conflict.
+/// without a conflict; or list one whose request an open block links, or none once the block has ended.
 #[test]
 fn a_conflict_waits_on_the_author_and_on_the_team_lead() {
     let conflict = Conflict {
@@ -761,6 +761,7 @@ fn a_conflict_waits_on_the_author_and_on_the_team_lead() {
         cause: None,
         since: "2026-12-17T10:00:00Z".parse().expect("a moment"),
         noticed: false,
+        untold: false,
     };
     let request = Request {
         base: "main".to_owned(),
@@ -788,6 +789,13 @@ fn a_conflict_waits_on_the_author_and_on_the_team_lead() {
     );
     assert_eq!(shown("team-lead"), shown("developer"));
     assert_eq!(shown("security-auditor"), []);
+    desk.write(
+        "team-lead",
+        blocker("B1", &format!("{URL} waits on its outside author.")),
+    );
+    assert_eq!((shown("developer"), shown("team-lead")), (Vec::new(), Vec::new()));
+    desk.write("manager", resolved("B1"));
+    assert_eq!(shown("developer").len(), 1);
     desk.conflicts = None;
     let unread = desk.next("developer", None, &mut NoCarry).expect("the moves");
     assert_eq!((unread.conflicts.len(), unread.conflicts_unread), (0, true));

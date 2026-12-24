@@ -1,11 +1,13 @@
 //! The open pull requests that no longer merge into their base. GitHub sends no event of a new conflict, so git alone
 //! tries each merge at a push to a base and at each event of a request. The request's author hears once of a new
-//! conflict: the files, and what brought it. One that is gone is told to nobody.
+//! conflict: the files, and what brought it. One that is gone is told to nobody, and one of a request that an open
+//! block of its task links only once the block has ended.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io;
 use std::mem;
+use std::ops::Not;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -33,6 +35,8 @@ const WHOLE: SignedDuration = SignedDuration::from_hours(6);
 /// How long after a repository did not read it is tried again; twice as long each time that ran out and the same ones
 /// still do not.
 const AGAIN: Duration = Duration::from_secs(300);
+/// How long until the blocks are read again while one keeps a conflict back.
+const BLOCKED: Duration = Duration::from_secs(60 * 60);
 /// The most files a message names.
 const NAMED: usize = 10;
 /// The most commits of a base tried for the one that brought a conflict.
@@ -159,6 +163,9 @@ pub struct Conflict {
     pub since: Timestamp,
     /// Whether its author has only the notice a draft's author gets.
     pub noticed: bool,
+    /// Whether its author has not heard of it, since a block keeps it back.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub untold: bool,
 }
 
 /// What brought a conflict.
@@ -180,6 +187,12 @@ impl ConflictsTold {
     /// The conflict of the request at `url`.
     pub fn of(&self, url: &str) -> Option<&Conflict> {
         self.0.get(&url.parse().ok()?)?.conflict.as_ref()
+    }
+
+    /// Whether a block keeps any conflict back.
+    fn untold(&self) -> bool {
+        let mut conflicts = self.0.values().filter_map(|request| request.conflict.as_ref());
+        conflicts.any(|conflict| conflict.untold)
     }
 }
 
@@ -252,6 +265,8 @@ struct Owned {
     task: String,
     /// The member who linked it, else the task's lead.
     to: String,
+    /// Whether an open block of the task links it.
+    blocked: bool,
 }
 
 impl Owned {
@@ -264,8 +279,10 @@ impl Owned {
                 let Some(pr) = url.parse().ok().filter(|_| ours) else {
                     continue;
                 };
+                let blocked = task.blocks(&pr);
                 owned.entry(pr).or_insert_with(|| Owned {
                     task: task.id.clone(),
+                    blocked,
                     to: task.developer(url, gone).unwrap_or(MANAGER).to_owned(),
                 });
             }
@@ -412,10 +429,10 @@ impl<G: GitHub> Conflicts<G> {
             }
         }
         *due = Due::default();
-        let mut tells = Vec::new();
+        let mut found = BTreeSet::new();
         for (repo, mut requests) in looked {
             match self.look(&repo, &mut requests, told, now) {
-                Ok(found) => tells.extend(found),
+                Ok(conflicts) => found.extend(conflicts),
                 Err(error) => {
                     tracing::warn!(%error, %repo, "co daemon: the requests of a repository were not tried");
                     // One whose base is deleted fails the fetch of all, so GitHub is asked anew where each stands.
@@ -424,6 +441,17 @@ impl<G: GitHub> Conflicts<G> {
                 }
             }
             due.requests.extend(requests);
+        }
+        let mut tells = Vec::new();
+        for (pr, request) in told.0.iter_mut().filter(|(pr, _)| !due.requests.contains(*pr)) {
+            let Some(conflict) = &mut request.conflict else {
+                continue;
+            };
+            let news = conflict.untold || found.contains(pr);
+            conflict.untold = news && owned.get(pr).is_some_and(|owned| owned.blocked);
+            if news && !conflict.untold {
+                tells.push(pr.clone());
+            }
         }
         // The conflict of one that was not tried may be another head's.
         let tried = told.0.iter().filter(|(pr, _)| !due.requests.contains(*pr));
@@ -497,6 +525,7 @@ impl Request {
             cause,
             since: now,
             noticed: self.draft,
+            untold: false,
         });
         Ok(true)
     }
@@ -562,7 +591,8 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Conflicts<G> {
         // Overdue only where no pass could run, which is no reason to turn without a pause.
         let whole =
             whole.map(|whole| Duration::try_from(whole.duration_since(now)).map_or(AGAIN, |left| left.max(AGAIN)));
-        again.into_iter().chain(whole).min().unwrap_or(AGAIN)
+        let blocked = self.left.as_ref().filter(|(left, _)| left.untold()).map(|_| BLOCKED);
+        again.into_iter().chain(whole).chain(blocked).min().unwrap_or(AGAIN)
     }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
