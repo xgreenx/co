@@ -371,7 +371,7 @@ fn text_for_a_reader_and_a_path_beside_a_closed_one_run() -> Outcome {
         "cd /open && ls | rg key",
         "find ~ -name notes.md",
         "find ~ \\( -name .vault -o -name .keyrc \\) -prune -o -exec cat {} +",
-        "find ~ -path ~/.vault -prune -o -not -name .keyrc -exec cat {} +",
+        "find ~ -path '*/.vault' -prune -o -not -name .keyrc -exec cat {} +",
         "find /open -not -path '*/safe/*' -exec cat {} +",
         "find /open -name safe -prune -o -name '*.md' -exec cat {} +",
         "ls ~",
