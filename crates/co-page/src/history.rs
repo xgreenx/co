@@ -116,6 +116,8 @@ pub enum Outcome {
     Removed,
     /// The workflow it was about was started.
     Started,
+    /// The release it was about was published.
+    Published,
     /// Its workflow run ended.
     Ran {
         /// So, in GitHub's word.
@@ -241,7 +243,7 @@ impl Reader {
             }
             Piece::Asked(ended) => {
                 let mut repos = repos.to_vec();
-                self.item(&ended.item, ended.conclusion(), &mut repos).ok()?;
+                self.item(&ended.item, ended.conclusion().as_slice(), &mut repos).ok()?;
                 let what = What::Asked {
                     n: ended.item.n,
                     text: self.line(&ended.item.what, &repos),
@@ -262,6 +264,7 @@ impl Reader {
             EndedBy::Run(RunEnding::Rejected(_)) => Outcome::Rejected,
             EndedBy::Item(Ending::Removed(_)) => Outcome::Removed,
             EndedBy::Press(Act::StartWorkflow { .. } | Act::Rerun { .. }) => Outcome::Started,
+            EndedBy::Press(Act::PublishRelease { .. }) => Outcome::Published,
             EndedBy::Run(RunEnding::Ended(how)) => Outcome::Ran {
                 conclusion: self.line(how, repos),
             },

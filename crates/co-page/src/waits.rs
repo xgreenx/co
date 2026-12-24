@@ -333,12 +333,7 @@ impl Reader {
 
     /// Held where `item`, or one of the texts `more` beside it, names what the page never shows. What it links and what its
     /// button is about join `repos`.
-    pub(crate) fn item<'t>(
-        &self,
-        item: &'t Awaited,
-        more: impl IntoIterator<Item = &'t str>,
-        repos: &mut Vec<Repo>,
-    ) -> Result<(), Held> {
+    pub(crate) fn item(&self, item: &Awaited, more: &[&str], repos: &mut Vec<Repo>) -> Result<(), Held> {
         let by = self.member(&item.by);
         let link = Item::from(item).link;
         let linked = link.as_ref().map(Link::to_string);
@@ -352,7 +347,7 @@ impl Reader {
             .chain(linked.as_deref())
             .chain(by.as_ref().map(MemberName::as_str))
             .chain(item.details.iter().flat_map(Details::texts))
-            .chain(more);
+            .chain(more.iter().copied());
         self.nameless(texts, repos)
     }
 
@@ -367,7 +362,8 @@ impl Reader {
         } = marked;
         let by = self.member(&item.by);
         let link = Item::from(item).link;
-        self.item(item, stand.iter().flat_map(|now| now.stand.texts()), &mut repos)?;
+        let stands: Vec<&str> = stand.iter().flat_map(|now| now.stand.texts()).collect();
+        self.item(item, &stands, &mut repos)?;
         let details = item.details.as_ref().map(|details| self.details(details, &repos));
         let button = stand.as_ref().zip(item.button.as_ref());
         Ok(WaitingItem {
