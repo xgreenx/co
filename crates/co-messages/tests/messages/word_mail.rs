@@ -23,6 +23,9 @@ use crate::word::{Press as _, sent};
 
 const SAFARI: &str = "this Mac, Safari";
 
+/// What stands above a word in the managers' copy, when `me` answers it.
+const COPY: &str = "From co: me answers this, and you read along.\n";
+
 /// A company that has every member, kind of worker and task a word names.
 struct Everybody;
 
@@ -199,9 +202,10 @@ fn a_line_asks_its_member_once_and_the_managers_get_a_copy() {
     for message in [ask, copy] {
         assert_eq!(message.sender, "W-0001");
         assert_eq!(message.sender_name(), "owner");
-        assert_eq!(message.text, "To me: is the oven off?");
         assert!(message.prompts());
     }
+    assert_eq!(ask.text, "To me: is the oven off?");
+    assert_eq!(copy.text, format!("{COPY}{}", ask.text));
     assert_eq!((ask.to.as_slice(), ask.notice), ([ME.to_owned()].as_slice(), false));
     assert_eq!((copy.to.as_slice(), copy.notice), ([BOSS.to_owned()].as_slice(), true));
     assert_eq!(post.asked(ME), [ask.id]);
@@ -281,7 +285,11 @@ fn a_sentence_about_a_task_asks_its_team_lead_or_else_the_managers() {
         .collect();
     let (lead, boss) = ([ME.to_owned()], [BOSS.to_owned()]);
     assert_eq!(to, [("me", lead.as_slice(), false), ("manager", boss.as_slice(), true)]);
-    assert!(sent.iter().all(|sent| sent.text == "About T-0001: is the oven off?"));
+    let told = "About T-0001: is the oven off?";
+    assert_eq!(
+        (sent[0].text.as_str(), sent[1].text.as_str()),
+        (told, format!("{COPY}{told}").as_str())
+    );
     let sent = post.say(2, about("T-0002", "is the oven off?"));
     assert_eq!(sent.len(), 1, "{sent:?}");
     assert_eq!((sent[0].to.as_slice(), sent[0].notice), (boss.as_slice(), false));
@@ -304,7 +312,7 @@ fn a_word_from_the_internet_says_so_to_its_reader() {
     assert_eq!(sent.len(), 2, "{sent:?}");
     assert!(
         sent.iter()
-            .all(|sent| sent.text == "Over the internet: To me: yes, open the shop"),
+            .all(|sent| sent.text.trim_start_matches(COPY) == "Over the internet: To me: yes, open the shop"),
         "{sent:?}"
     );
 }
@@ -344,19 +352,34 @@ fn an_answer_goes_to_its_word_and_rings_nobody() {
     );
     assert_eq!(answer.address, "owner");
     assert_eq!(post.asked(ME), []);
-    // More to say, and the manager's word on its copy.
-    for (who, item) in [(ME, &sent[0]), (BOSS, &sent[1])] {
-        let Ok(Resolved::Sent(more)) = post.answer(who, item.id, "And it is clean.", false) else {
-            panic!("{who} may not answer")
-        };
-        let more = post.desk.room.logged(more.id);
-        assert_eq!(
-            (more.to.as_slice(), more.follows),
-            (["W-0001".to_owned()].as_slice(), Some(item.id))
-        );
-    }
+    let Ok(Resolved::Sent(more)) = post.answer(ME, sent[0].id, "And it is clean.", false) else {
+        panic!("more to say did not go")
+    };
+    let more = post.desk.room.logged(more.id);
+    assert_eq!(
+        (more.to.as_slice(), more.follows),
+        (["W-0001".to_owned()].as_slice(), Some(sent[0].id))
+    );
     let due = post.desk.room.read(|mailroom| mailroom.due());
     assert!(due.iter().all(|(member, _)| !member.starts_with("W-")), "{due:?}");
+}
+
+/// Breaks: let the managers answer on their copy, and the owner reads two answers; or keep the one it asks from
+/// answering.
+#[test]
+fn only_the_member_a_word_asks_answers_it() {
+    let post = Post::new();
+    let sent = post.say(1, about("T-0001", "is the oven off?"));
+    let refused = || {
+        let why = "me answers W-0001, and the owner gets one answer: write to me what it should say";
+        Err::<Resolved, _>(why.to_owned())
+    };
+    let answer = |who, item: &Sent| post.answer(who, item.id, "It is.", false);
+    assert_eq!(answer(BOSS, &sent[1]), refused(), "before the team lead's answer");
+    assert!(answer(ME, &sent[0]).is_ok());
+    assert_eq!(answer(BOSS, &sent[1]), refused(), "after it");
+    let sent = post.say(2, about("T-0002", "is the oven off?"));
+    assert!(answer(BOSS, &sent[0]).is_ok(), "nobody leads the task");
 }
 
 /// Break: take the owner's name as any address, or an item that is no word of his to the caller, and a member writes to
@@ -443,7 +466,7 @@ fn each_file_of_a_word_is_a_line_with_its_path() {
     );
     let sent = post.messages(said.id);
     assert!(
-        !sent.is_empty() && sent.iter().all(|sent| sent.text == told),
+        !sent.is_empty() && sent.iter().all(|sent| sent.text.trim_start_matches(COPY) == told),
         "{sent:?}"
     );
 }

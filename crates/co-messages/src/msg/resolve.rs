@@ -10,7 +10,7 @@ use co_store::roster::Directory;
 use crate::answer::{Answer, Asking};
 use crate::envelope::{Kind, MessageId, Outgoing, SentTo};
 use crate::members::Reach;
-use crate::messages::mailroom::Mailroom;
+use crate::messages::mailroom::{Line, Mailroom};
 use crate::messages::record::{Ending, Parked, Record, Sent, Settling, Until};
 use crate::queue::{Resolve, ResolveRoute, Resolved};
 use crate::send::{Resolves, Sending};
@@ -98,7 +98,8 @@ impl Sending {
         })
     }
 
-    /// `answer` to the owner's word that reached the caller as `item`, which the page shows beside the word.
+    /// `answer` to the owner's word that reached the caller as `item`, which the page shows beside the word. Refused
+    /// where the word asks another member, so that it gets one answer.
     fn to_owner(&self, asking: &Asking, item: MessageId, answer: Outgoing) -> Result<Resolved, Refusal> {
         if matches!(answer.kind, Kind::Ask) {
             return Err(Refusal::new(
@@ -115,6 +116,11 @@ impl Sending {
                     "{item} is no word of the owner's to you, and he reads nothing else"
                 ))
             })?;
+        if let Some(name) = self.answers_instead(asking.member.as_str(), word)? {
+            return Err(Refusal::new(format!(
+                "{name} answers {word}, and the owner gets one answer: write to {name} what it should say"
+            )));
+        }
         let resolves = Resolves {
             id: item,
             answers: Some(word.to_string()),
@@ -122,6 +128,28 @@ impl Sending {
         };
         self.send(asking, answer, Some(resolves))
             .map(|logged| Resolved::Sent(logged.sent))
+    }
+
+    /// The name of the member whom `word` asks in `member`'s place; none where it asks `member` or nobody, or where
+    /// whom it asks left the staff or is off.
+    fn answers_instead(&self, member: &str, word: WordId) -> Result<Option<String>, Refusal> {
+        let (sent, _) = self.room.read(|mailroom| mailroom.word_lines(word));
+        let sent = sent.iter().map(Line::message).collect::<Result<Vec<Sent>, _>>()?;
+        let asked: Vec<&str> = sent
+            .iter()
+            .filter(|sent| !sent.notice)
+            .flat_map(|sent| sent.to.iter().map(String::as_str))
+            .collect();
+        if asked.contains(&member) {
+            return Ok(None);
+        }
+        let directory = self.staff.reach()?.directory;
+        let answers =
+            |asked: &&str| directory.left(asked).is_none() && self.limits.off(directory.label(asked)).is_none();
+        Ok(asked
+            .into_iter()
+            .find(answers)
+            .map(|asked| directory.label(asked).to_owned()))
     }
 
     /// Whether `item` is a message of `asker`'s, or of the member it stands for, that reached `member`.
