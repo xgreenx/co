@@ -30,6 +30,15 @@ impl Tool {
         }
     }
 
+    /// git under the settings of the repository it runs in alone ([`Env::own_git`]).
+    pub(crate) fn own_git() -> Tool {
+        let git = Tool::new("git");
+        Tool {
+            env: git.env.own_git(),
+            ..git
+        }
+    }
+
     /// The same, with each call bounded by `deadline` instead.
     pub(crate) fn with_deadline(self, deadline: Duration) -> Tool {
         Tool { deadline, ..self }

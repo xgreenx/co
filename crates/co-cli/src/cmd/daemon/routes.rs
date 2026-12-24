@@ -5,12 +5,12 @@ use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
 
 use co_core::daemon::Handler;
-use co_core::{Build, Clock, LauncherRoots, Refusal, SessionRecords, Site, StaffLimits, System, SystemClock};
+use co_core::{Build, Clock, LauncherRoots, Refusal, SessionRecords, StaffLimits, System, SystemClock};
 use co_disk::RunLog;
 use co_github::{Gh, KeptCarry, Known};
 use co_messages::answer::{Identify, Served};
 use co_messages::awaited;
-use co_messages::door::{Company as SignInCompany, DoorNews, Passkeys, Providers, SignInDesk, SignIns};
+use co_messages::door::{Company as SignInCompany, DoorNews, Passkeys, Providers, SignInDesk, SignIns, Turns};
 use co_messages::envelope::{
     EndedRoute, HeldRoute, InboxRoute, PostRoute, PromptRoute, ReadRoute, SendRoute, ShowRoute, StandsRoute,
     UnreadRoute, WaitRoute, WhoamiRoute,
@@ -61,7 +61,9 @@ use co_store::publish::LOG;
 use co_store::queue::Queues;
 use co_store::task::KeptFiles;
 use co_usage::Tally;
+use co_watch::conflicts::ConflictNews;
 use co_watch::deploys::RunNews;
+use co_watch::duty::Records;
 use co_watch::headchecks::HeadChecks;
 use co_watch::hook::{Arrivals, GitHubSettlements, Misses};
 use co_watch::next::{NextRoute, Nexts};
@@ -99,16 +101,18 @@ pub struct Routes<'d> {
     begun: Arc<Begun>,
     /// The owner's words from the page.
     words: Arc<Words>,
-    /// The runs of the workflows that deploy something.
-    runs: Deploying,
+    /// What the routes hear for the duties and show of theirs.
+    followed: Followed,
 }
 
-/// What the routes hear and show of the runs of the workflows that deploy something.
-pub struct Deploying {
-    /// What hears of them.
-    pub news: Arc<RunNews>,
+/// What the routes hear for the duties that follow GitHub, and show of theirs.
+pub struct Followed {
+    /// What hears of the runs of the workflows that deploy something.
+    pub runs: Arc<RunNews>,
     /// Those that go on.
     pub underway: Arc<Underway>,
+    /// What hears of a push to a base and of a pull request.
+    pub conflicts: Arc<ConflictNews>,
 }
 
 impl<'d> Routes<'d> {
@@ -119,7 +123,7 @@ impl<'d> Routes<'d> {
         room: Arc<Room>,
         staff: Arc<KeptStaff>,
         screens: Arc<StoreScreens>,
-        runs: Deploying,
+        followed: Followed,
     ) -> Result<Routes<'d>, Refusal> {
         let clock = Arc::new(SystemClock);
         let hearing = StoreHearing::of(&daemon.home, Arc::clone(&staff), clock.clone()).keeping(daemon.saved_reads());
@@ -147,7 +151,7 @@ impl<'d> Routes<'d> {
             limits,
             screens,
             begun: Arc::default(),
-            runs,
+            followed,
             daemon,
         })
     }
@@ -242,17 +246,20 @@ impl<'d> Routes<'d> {
             return Ok(None);
         }
         let runner = Arc::new(System::default());
-        let Some(Site { host, sign_in, .. }) = build.site_on_main(&*runner)? else {
+        let Some(site) = build.site_on_main(&*runner)? else {
             return Ok(None);
         };
-        let Some(sign_in) = sign_in else { return Ok(None) };
-        let passkeys = Passkeys::new(&host, self.clock.clone())
+        let hosts = site.hosts();
+        let Some(sign_in) = site.sign_in else { return Ok(None) };
+        let passkeys = hosts
+            .try_map(|host| Passkeys::new(host, self.clock.clone()))
             .map_err(|error| Refusal::new(format!("no random bytes: {error}")))?;
         let providers = Providers {
             all: sign_in.providers.clone(),
-            host,
+            hosts,
             secrets: home.provider_secrets(),
             runner,
+            turns: Turns::default(),
             clock: self.clock.clone(),
         };
         let company = SignInCompany {
@@ -279,7 +286,7 @@ impl<'d> Routes<'d> {
 
     /// The handlers of `co msg`, the ringer, the managers' notice of a failed update, and of the page's `presses`.
     fn messages(&self, presses: Option<Presses>) -> Handlers {
-        let Daemon { home, store, .. } = self.daemon;
+        let Daemon { home, store, id, .. } = self.daemon;
         let state = home.state_dir(&self.daemon.id);
         let deliveries = Arc::new(Deliveries::open(state.join(Deliveries::FILE), home.claude_projects()));
         let identify = self.identify();
@@ -295,7 +302,7 @@ impl<'d> Routes<'d> {
             hearing: self.hearing.clone(),
             deliveries: Arc::clone(&deliveries),
             begun: self.begun(),
-            starts: self.runs.news.clone(),
+            starts: self.followed.runs.clone(),
             clock: self.clock.clone(),
         };
         let reading = Reading {
@@ -359,6 +366,7 @@ impl<'d> Routes<'d> {
             holds: Arc::new(sending.clone()),
             items: Arc::new(reading.clone()),
             taken: Arc::new(reading.clone()),
+            records: Records::of(home, id),
         };
         let mut handlers: Handlers = vec![
             Arc::new(Managers::of(&sending, home, &state)),
@@ -437,7 +445,12 @@ impl<'d> Routes<'d> {
             publish_log: home.state_dir(id).join(LOG),
             told: Arc::default(),
         };
-        let mut hears: Vec<Arc<dyn Hears>> = vec![prs.clone(), presses, self.runs.news.clone()];
+        let mut hears: Vec<Arc<dyn Hears>> = vec![
+            prs.clone(),
+            presses,
+            self.followed.runs.clone(),
+            self.followed.conflicts.clone(),
+        ];
         hears.extend(buttons.map(|buttons| buttons as Arc<dyn Hears>));
         let arrivals = Arrivals { route, hears, arrived };
         Ok(vec![Arc::new(arrivals), prs, versions, Arc::new(wakes)])
@@ -529,7 +542,7 @@ impl<'d> Routes<'d> {
             build: self.daemon.build.clone(),
         };
         let deploys = TaskDeploys {
-            underway: self.runs.underway.clone(),
+            underway: self.followed.underway.clone(),
             staff: self.staff.clone(),
             screens: self.screens.clone(),
         };

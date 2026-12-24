@@ -240,6 +240,10 @@ pub struct MergeAsk {
     /// `--joint`: a joint request, which merges by a merge commit whatever the repository's method.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub joint: bool,
+    /// The test runs `build/approvals.toml` asks for the files it changes that its author's words leave out; none where
+    /// the table asks none of the repository, or GitHub did not list the files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unnamed: Option<Vec<String>>,
 }
 
 /// One recipient of a sent message.

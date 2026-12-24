@@ -9,8 +9,25 @@ import { called, el, moment, once } from '../dom.js'
 /** @type {[Orbit, string][]} */
 const ORBITS = [['now', 'Now'], ['next', 'Next'], ['later', 'Later']]
 
-/** @param {Parameters<typeof fields>} way */
-export function forms(...way) {
+/**
+ * @param {Parameters<typeof fields>[0]} ask the sentence of a word
+ * @param {Parameters<typeof fields>[1]} send
+ * @param {() => void} draw draws what waits again
+ */
+export function forms(ask, send, draw) {
+  /** What was answered here, by the question as it was read: the list keeps one until somebody acted on its answer. @type {Map<string, string>} */
+  const given = new Map()
+  /** @param {Wait} wait */
+  const read = ({ n, mark }) => `${n} ${mark}`
+  /** What he answered: here, until the list has it itself; null where its words are not shown. @param {Wait} wait */
+  const told = (wait) => {
+    const here = given.get(read(wait))
+    const { answered } = wait
+    if (here === undefined) return answered?.words
+    // Asked anew, it is open again.
+    if (answered && (answered.words ?? here) === here) given.delete(read(wait))
+    return here
+  }
   /** The files of the forms, fetched with the first one that opens. @type {Promise<ReturnType<typeof fields>> | undefined} */
   let made
   let opening = false
@@ -24,7 +41,7 @@ export function forms(...way) {
       // The click acts, so the second of two quick ones must not act once more.
       if (detail > 1 || opening) return
       opening = true
-      made ??= import('./fields.js').then(({ fields }) => fields(...way))
+      made ??= import('./fields.js').then(({ fields }) => fields(ask, send))
       const all = await made.catch(() => null)
       opening = false
       if (all) return press(all)
@@ -70,16 +87,38 @@ export function forms(...way) {
           : turn('Build slowly', 'One build at a time, on the slow cores. Nothing that runs stops.', { says: 'quiet', on: true }),
       )
     },
-    /** The forms at one that waits; none for one that is off the list. @param {Wait} wait */
-    wait(wait) {
-      const { n, mark, details } = wait
+    /** Whether it was answered, here or before. @param {Wait} wait */
+    answered: (wait) => told(wait) !== undefined,
+    /**
+     * The forms at one that waits; none for one that is off the list.
+     * @param {Wait} wait @param {'list' | 'tile'} where a tile says itself that an answer was written down
+     */
+    wait(wait, where = 'list') {
+      const { n, mark, details, recommend } = wait
       if (n === undefined || !mark) return []
-      const choices = details?.choices.map(({ say }) => button(`Answer: ${say}`, ({ answer }) => answer(n, mark, wait, say))) ?? []
-      const own = button(choices.length ? 'Another answer' : 'Answer', ({ answer }) => answer(n, mark, wait))
+      const brief = where === 'tile'
+      /** @param {string} text */
+      const keep = (text) => {
+        given.set(read(wait), text)
+        draw()
+      }
+      const choices = (details?.choices ?? []).map(({ say }) => {
+        const one = button(brief ? say : `Answer: ${say}`, ({ answer }) => answer(n, mark, wait, keep, brief, say))
+        if (say === recommend) {
+          one.classList.add('advise')
+          if (brief) one.append(el('small', '', 'advised'))
+        }
+        return one
+      })
+      const own = button(choices.length ? 'Another answer' : 'Answer', ({ answer }) => answer(n, mark, wait, keep, brief))
+      const answer = told(wait)
       const all = el('div', 'buttons says', ...choices, own, button('Later', ({ later }) => later(n, wait)))
       // An item whose question alone was edited has another mark behind the same buttons.
       all.dataset.mark = mark
-      return [all]
+      const line = el('p', 'given', answer ? `You answered: ${answer}` : 'You answered.')
+      if (brief) return answer === undefined ? [all] : [line]
+      // The list says it itself, with its time.
+      return answer === undefined || wait.answered ? [all] : [line, all]
     },
     /** The forms at a role. @param {RoleSetup} role */
     role({ id, title, members }) {
@@ -106,7 +145,10 @@ export function forms(...way) {
       const own = task.merges_without_owner
         ? turn('Show me every request first', 'Nothing of it merges without your yes.', { says: 'free', task: task.id, on: false })
         : turn('Only critical requests need me', 'The others merge once their checks and reviews are done.', { says: 'free', task: task.id, on: true })
-      return el('div', 'buttons says', ...moves, ...people, pause, own)
+      const all = el('div', 'buttons says', ...moves, ...people, pause, own)
+      // Their forms name the task and the members, which the buttons don't show.
+      all.dataset.about = [called(task), ...near].join(', ')
+      return all
     },
   }
 }

@@ -1259,3 +1259,27 @@ fn an_approve_since_a_verdict_on_another_base_does_not_count_until_the_whole_is_
     case.typed("peer", SECOND, Decision::Approve, Some((SECOND, 1)));
     assert_eq!(standing(&case), [Decision::Approve]);
 }
+
+/// A pull request's thread holds its own verdicts in the order written, whatever stands between them and even from
+/// before its link; one nobody linked or wrote on has none.
+#[test]
+fn a_thread_holds_the_entries_of_its_own_pull_request() {
+    const OTHER: &str = "https://github.com/ada/company/pull/10";
+    let mut case = Case::new();
+    case.verdict("peer", Decision::Changes, On::pr(OLD, &[]));
+    case.verdict("architect", Decision::Approve, On::of(OTHER, OLD, &[]));
+    case.verdict("team-lead", Decision::Approve, On::pr(HEAD, &[]));
+    case.link("architect", OTHER);
+    case.verdict("security-auditor", Decision::Approve, On::of(OTHER, HEAD, &[]));
+    case.verdict("peer", Decision::Approve, On::pr(HEAD, &[]));
+    let task = case.task();
+    let writers = |url| -> Vec<&str> {
+        task.thread(url)
+            .iter()
+            .map(|entry| entry.event.session.as_str())
+            .collect()
+    };
+    assert_eq!(writers(URL), ["local_peer", "local_team-lead", "local_peer"]);
+    assert_eq!(writers(OTHER), ["local_architect", "local_security-auditor"]);
+    assert!(writers("https://github.com/ada/company/pull/11").is_empty());
+}

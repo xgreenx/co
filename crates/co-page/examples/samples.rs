@@ -22,6 +22,7 @@ use co_ledger::notes::{
 use co_messages::members::KeptStaff;
 use co_page::members::{Crew, Crews, MembersRoute};
 use co_page::notes::{Learned, LiveNotes, NotesRoute};
+use co_page::rows::{Ask, Rows, RowsRoute, TaskPlan};
 use co_page::tasks::{OpenTasks, Standing, TasksRoute};
 use co_store::roster::{Change, FOLDER as STAFF};
 use co_store::store::{CURRENT, Store};
@@ -55,6 +56,7 @@ fn main() -> Outcome<ExitCode> {
     for (route, sample) in [
         (MembersRoute::NAME, typescript("members", "Members", &company.crew()?)?),
         (TasksRoute::NAME, typescript("tasks", "Tasks", &company.standing()?)?),
+        (RowsRoute::NAME, typescript("rows", "Rows", &company.plan()?)?),
         (NotesRoute::NAME, typescript("notes", "Notes", &company.learned()?)?),
     ] {
         let file = answers.join(format!("{route}.ts"));
@@ -542,6 +544,19 @@ impl Company {
             store,
         };
         Ok(route.serve(())?)
+    }
+
+    /// What `page.rows` answers of its first task.
+    fn plan(&self) -> Outcome<Rows> {
+        let store = Arc::new(Store::folder(self.tasks()));
+        let route = TaskPlan {
+            staff: Arc::new(KeptStaff::of(Arc::clone(&store))),
+            screens: Arc::new(Open(Build::at(self.home.path().join("build")))),
+            store,
+        };
+        Ok(route.serve(Ask {
+            task: "T-0001".parse()?,
+        })?)
     }
 }
 
