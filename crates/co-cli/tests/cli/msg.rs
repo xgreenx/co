@@ -4,6 +4,7 @@
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::error::Error;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::fs::symlink;
@@ -18,7 +19,8 @@ use std::time::Duration;
 use clap::Parser;
 use co_cli::NO;
 use co_cli::cmd::msg::{
-    BodyFile, EmptyPlaces, Inbox, Mail, MarkRead, Msg, Opener, Prompt, Send, Show, Since, Take, Timeout, Unread, Wait,
+    BodyFile, EmptyPlaces, Inbox, Mail, MarkRead, MergeFolder, Msg, Opener, Prompt, Send, Show, Since, Take, Timeout,
+    Unread, Wait,
 };
 use co_core::company::OWNER;
 use co_core::daemon::{Daemon, Reply, Request, Route, Stamp, StoreId, Unanswered};
@@ -35,6 +37,7 @@ use co_messages::envelope::{
 };
 use co_messages::msg::taken::Marked;
 use co_messages::queue::{Resolve, ResolveRoute, Resolved};
+use co_roles::knowledge::Checkout;
 use co_sys::Process;
 use serde::Serialize;
 use serde::de::IgnoredAny;
@@ -126,6 +129,8 @@ struct Member {
     session: CompanySession,
     github: Box<Opener<'static>>,
     places: Box<EmptyPlaces<'static>>,
+    /// The folder its merge lines are sent from.
+    from: MergeFolder,
     /// Whether its command's output runs through a filter.
     filtered: bool,
 }
@@ -152,6 +157,10 @@ impl Member {
                 Err(Refusal::new("this member reads no GitHub"))
             }),
             places: Box::new(|_, _| Ok(Some(Vec::new()))),
+            from: MergeFolder {
+                folder: Checkout::on_disk("/"),
+                company: Checkout::on_disk("/"),
+            },
             filtered: false,
         }
     }
@@ -195,6 +204,7 @@ impl Member {
             daemon,
             github: &*self.github,
             merges: &merges,
+            from: &self.from,
             places: &*self.places,
             home: &self.home,
             session: &self.session,
@@ -714,7 +724,7 @@ fn a_merge_line_says_how_the_required_checks_stand() {
             github.ci.insert(url.to_owned(), ci);
         })
     };
-    let cases: [(&str, Change, &str, &str); 5] = [
+    let cases: [(&str, Change, &str, &str); 6] = [
         (
             "checks-red",
             |ci| ci.failing = vec!["ci".to_owned()],
@@ -731,6 +741,15 @@ fn a_merge_line_says_how_the_required_checks_stand() {
             "checks-absent",
             |ci| (ci.state, ci.required) = (None, vec!["ci".to_owned()]),
             "none at this head",
+            HELD,
+        ),
+        (
+            "checks-untested",
+            |ci| {
+                ci.state = Some(RollupState::Success);
+                (ci.passed, ci.tests) = (vec!["DCO".to_owned()], vec!["ci".to_owned()]);
+            },
+            "not tested yet: ci",
             HELD,
         ),
         ("checks-unasked", |ci| ci.state = None, "none at this head", ""),
@@ -820,6 +839,68 @@ fn a_merge_line_whose_files_do_not_read_is_sent_and_says_so() {
     let start = "may lack a run approvals.toml asks for: cannot read the files it changes: ";
     assert!(author.starts_with(start), "{author}");
     assert_eq!(manager, format!("{author}Checks pass.\n"));
+}
+
+/// A line on the company's own repository names each settings file it changes that does not read at its head, and one the
+/// sender's folder holds otherwise; for another repository it names none. Breaks: read the folder's file whatever the head
+/// holds; read a file the request leaves alone; or take any repository's `build/` for the company's.
+#[test]
+fn a_merge_line_names_the_changed_settings_that_do_not_read() -> Result<(), Box<dyn Error>> {
+    let folder = tempfile::tempdir()?;
+    let (repo, build) = (folder.path(), folder.path().join("build"));
+    repo.init("main");
+    repo.run(&["remote", "add", "origin", &format!("https://github.com/{REPO}.git")]);
+    fs::create_dir(&build)?;
+    fs::write(build.join("triggers.toml"), "rule = []")?;
+    fs::write(build.join("notes.toml"), "not a table")?;
+    repo.commit_all("main");
+    repo.run(&["checkout", "-q", "-b", "feature"]);
+    fs::write(build.join("triggers.toml"), "rule = 1")?;
+    let head = repo.commit_all("a rule");
+    let told = |company: &Path| -> Result<String, Refusal> {
+        let (clone, head) = (repo.to_owned(), head.clone());
+        let line = Merging::of("settings", "Reviewed.\n");
+        let pr = part(7);
+        let asked = line.send(pr.clone(), &head);
+        let sent = SentTo {
+            id: id("M-74012"),
+            to: vec![recipient("manager", false)],
+            unopened: Vec::new(),
+            passed_over: Vec::new(),
+            question: None,
+            line: None,
+        };
+        let member = Member {
+            from: MergeFolder {
+                folder: Checkout::on_disk(&build),
+                company: Checkout::on_disk(company),
+            },
+            ..Member::with(Scripted::new().then(&sent)).reading(move || {
+                let mut github = FakeGitHub::cloned(&clone);
+                github.add(&pr.to_string(), "", &["build/triggers.toml", "src/main.rs"]);
+                let ci = ci_at(&head, Some(RollupState::Success), "feature", "main");
+                github.ci.insert(pr.to_string(), ci);
+                github
+            })
+        };
+        let out = member.run(asked)?.out;
+        let (outgoing, _) = member.daemon.asked::<SendRoute>(0);
+        let settings = |text: &str| -> String { text.lines().filter(|line| line.starts_with("build/")).collect() };
+        assert_eq!(settings(&outgoing.text), settings(&out));
+        Ok(settings(&out))
+    };
+    let broken = told(repo)?;
+    assert!(
+        broken.starts_with("build/triggers.toml does not read with this co: "),
+        "{broken}"
+    );
+    assert_eq!(told(Path::new("/"))?, "");
+    fs::write(build.join("triggers.toml"), "rule = []")?;
+    assert_eq!(
+        told(repo)?,
+        "build/triggers.toml was not read: the sender's folder does not hold it as it is at this head"
+    );
+    Ok(())
 }
 
 /// A head GitHub does not hold has no main it was tested on, so its merge line goes nowhere. Break: send the line

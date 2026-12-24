@@ -23,7 +23,7 @@ use crate::files::{Attached, FileName, Files, MOST as MOST_FILES, Picked, Stored
 pub const LONGEST: usize = 4_000;
 
 /// How many words one browser says within [`WINDOW`]. A stop is written whatever their number.
-const MOST: usize = 10;
+const MOST: usize = 60;
 
 /// The time the words of a browser are counted over.
 const WINDOW: SignedDuration = SignedDuration::from_mins(1);
@@ -99,14 +99,14 @@ pub enum NotSaid {
     /// The text holds a credential.
     #[error("the text holds what looks like a credential, so it was written nowhere")]
     Secret,
-    /// The browser said too much at once.
-    #[error("{MOST} words a minute from one browser; wait a little")]
-    Often,
+    /// The browser said too much at once: its next word is taken in so many seconds.
+    #[error("{MOST} words a minute from one browser: the next one goes in {0} s")]
+    Often(i64),
     /// The item was written anew since the owner read it.
     #[error("item {0} has changed since you read it")]
     Changed(u32),
     /// The item is off the list.
-    #[error(transparent)]
+    #[error("item {} is not on your list any more", .0.0)]
     Gone(#[from] NotListed),
     /// No such member is at work.
     #[error("no member {0} is at work")]
@@ -275,8 +275,10 @@ impl Words {
             };
         }
         let now = self.clock.now();
-        if word != Word::Stop && log.lately(came.browser, now) >= MOST {
-            return Err(NotSaid::Often);
+        if word != Word::Stop
+            && let Some(wait) = log.wait(came.browser, now)
+        {
+            return Err(NotSaid::Often(wait));
         }
         let attached = self.attached(&files)?;
         let asked = self.asked(&word, &files, &log, now)?;
@@ -454,14 +456,18 @@ impl Log {
         place.map(|place| &self.said()[place]).map_err(|_| NotSaid::NoWord(id))
     }
 
-    /// How many words `browser` said within the last [`WINDOW`].
-    fn lately(&self, browser: &str, now: Timestamp) -> usize {
-        self.said()
+    /// In how many seconds `browser` may say its next word; none where it may now. It says [`MOST`] within [`WINDOW`].
+    fn wait(&self, browser: &str, now: Timestamp) -> Option<i64> {
+        let ago = self
+            .said()
             .iter()
             .rev()
-            .take_while(|said| now.duration_since(said.at.into()) < WINDOW)
-            .filter(|said| said.browser == browser)
-            .count()
+            .map(|said| (said, now.duration_since(said.at.into())));
+        let within = ago.take_while(|(_, ago)| *ago < WINDOW);
+        let (_, ago) = within.filter(|(said, _)| said.browser == browser).nth(MOST - 1)?;
+        let left = WINDOW - ago;
+        // A part of a second is one more to wait.
+        Some(left.as_secs() + i64::from(left.subsec_nanos() > 0))
     }
 }
 

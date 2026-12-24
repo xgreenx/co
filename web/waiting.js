@@ -5,7 +5,7 @@ import { nameOf } from './named.js'
 
 /** @import { Details, Ended, Hold, Item, Owned, Parts, Stand, Task, Waits } from './answers.js' */
 
-/** @typedef {{ key: string, n?: number, by: string | null, what: string, recommend: string | null, since: string, task?: string, link?: string, mark?: string | null, details?: Details, stand?: Stand | null, answered?: Item['answered'] }} Wait */
+/** @typedef {{ key: string, n?: number, by: string | null, what: string, recommend: string | null, since: string, task?: string, link?: string, mark?: string | null, details?: Details, stand?: Stand | null, answered?: Item['answered'], question?: boolean }} Wait */
 
 /**
  * What waits on him, without what he answered.

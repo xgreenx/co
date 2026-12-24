@@ -78,8 +78,8 @@ impl Desk {
     fn turn(&self, now: &str) -> Passed {
         self.at(now);
         self.duties.turn(&mut DueRows {
-            staff: Arc::new(KeptStaff::of(Arc::clone(&self.store))),
-            store: Arc::clone(&self.store),
+            staff: Arc::new(KeptStaff::of(Arc::clone(self.store.reading()))),
+            store: Arc::clone(self.store.reading()),
         })
     }
 
@@ -241,8 +241,8 @@ fn a_pass_whose_message_fails_tells_the_rest_at_the_next_once() {
 fn the_next_pass_is_at_the_start_of_the_next_utc_day() {
     let desk = Desk::planned(&[]);
     let duty = DueRows {
-        staff: Arc::new(KeptStaff::of(Arc::clone(&desk.store))),
-        store: Arc::clone(&desk.store),
+        staff: Arc::new(KeptStaff::of(Arc::clone(desk.store.reading()))),
+        store: Arc::clone(desk.store.reading()),
     };
     let every = |now: &str| duty.every(now.parse().unwrap());
     assert_eq!(every("2026-12-18T21:30:00Z"), Duration::from_secs(9_000));

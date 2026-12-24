@@ -16,7 +16,7 @@ use co_messages::messages::record::{Sent, Until};
 use co_messages::messages::room::Room;
 use co_messages::word::{Said, Word, Words};
 use co_shown::{Line, Passage, Screens};
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use co_store::task::{TaskFile, Tasks as _};
 use serde::{Deserialize, Serialize};
 
@@ -140,7 +140,7 @@ pub struct WordReader {
 /// The `page.talk` route's handler.
 pub struct TaskTalk {
     /// The store, for the sayings and the decisions.
-    pub store: Arc<Store>,
+    pub store: Arc<ReadStore>,
     /// The owner's words.
     pub words: Arc<Words>,
     /// The mailroom that holds their messages and the answers.

@@ -79,7 +79,7 @@ impl Desk {
                 helper: None,
             },
         };
-        let staff = Arc::new(KeptStaff::of(Arc::clone(tasks.shared())));
+        let staff = Arc::new(KeptStaff::of(Arc::clone(tasks.shared().reading())));
         let room = room(&root.join("messages"));
         let mut desk = Desk {
             tasks,

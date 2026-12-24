@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use co_core::{MANAGER, MemberName, RoleNames, Sha};
 use co_store::roster::{Directory, Roster};
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use co_store::task::Task;
 use co_store::task::{LoadError, TaskFile, Tasks};
 
@@ -50,7 +50,7 @@ impl Pins<'_> {
 #[derive(Clone)]
 pub struct Members<'m> {
     /// The task store, with the roster.
-    pub store: &'m Store,
+    pub store: &'m ReadStore,
     /// The roles and the positions they hold.
     pub catalog: &'m Catalog,
     /// What the company calls its roles.
@@ -88,7 +88,7 @@ impl Members<'_> {
     pub fn alive(&self) -> Result<BTreeSet<String>, PersonalityError> {
         let listing = self.store.tasks()?;
         let roster = Roster::of(self.store)?;
-        let open = listing.tasks.iter().filter(|t| t.open());
+        let open = listing.iter().filter(|t| t.open());
         let tasks = open.flat_map(|t| iter::once(t.id.clone()).chain(t.names.values().cloned()));
         let staff = roster.members().iter().map(|m| m.name.clone());
         Ok(tasks.chain(staff).filter(|name| !name.is_empty()).collect())

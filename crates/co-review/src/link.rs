@@ -9,7 +9,7 @@ use co_core::{
 use co_github::PullRequest;
 use co_store::called::called;
 use co_store::roster::Roster;
-use co_store::store::Write;
+use co_store::store::{ReadStore, Write};
 use co_store::task::{Listing, Task, Tasks};
 
 use crate::company::{Company, CompanyError};
@@ -140,14 +140,16 @@ impl Company<'_> {
             })
         })
     }
+}
 
+impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// Refused, from the store alone, where `link` would refuse `pr` whatever GitHub answers for it: this session's
     /// position links no PR, `task_id` is closed or holds no repo of `pr`, or an open task links `pr` already, but
     /// `task_id` by this session's member or in the place of one who linked it wrongly. `co pr link` asks before it
     /// reads the PR, and `link` asks again inside its write.
     pub fn may_link(&self, task_id: &str, pr: &PullRequestRef) -> Result<Linking, CompanyError> {
-        let task = self.store.load(task_id)?;
-        self.linkable(&task, &self.store.tasks()?, pr)
+        let task = self.store.as_ref().load(task_id)?;
+        self.linkable(&task, &self.store.as_ref().tasks()?, pr)
     }
 
     /// Whether `pr` needs its repo's default branch read for `link`: a PR the repo's opener account opened, in a repo
@@ -230,7 +232,7 @@ impl Company<'_> {
         task: Task,
         pr: &PullRequestRef,
     ) -> Result<Task, CompanyError> {
-        let staff = Roster::of(self.store)?;
+        let staff = Roster::of(self.store.as_ref())?;
         let left = task.self_reviewer(pr).and_then(|author| staff.left(author));
         if left.and_then(|left| left.heir) != Some(self.session.id.as_str()) {
             return Ok(task);
@@ -256,7 +258,9 @@ impl Company<'_> {
         }
         Ok(())
     }
+}
 
+impl Company<'_> {
     /// Tags an open PR with an importance of routing.toml, for its task's team lead: that importance's review groups
     /// join the ones its paths name, refused where only the PR's author could give one. A tag it carries
     /// writes nothing.
@@ -313,7 +317,9 @@ impl Company<'_> {
             self.append(write, &task.id, untagged.into(), None)
         })
     }
+}
 
+impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// The open task an open PR belongs to, for its team lead.
     fn taggable(&self, write: &Write<'_>, pr: &PullRequestRef) -> Result<Task, CompanyError> {
         let listing = write.tasks()?;

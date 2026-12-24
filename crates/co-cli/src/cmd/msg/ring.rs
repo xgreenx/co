@@ -25,7 +25,7 @@ use co_staff::doorbell::Doorbell;
 use co_staff::servers::WakeServers;
 use co_staff::wake::{Resume, WAKE_DEADLINE};
 use co_store::roster::{self, Directory, Roster};
-use co_store::store::{CURRENT, Store};
+use co_store::store::{CURRENT, ReadStore, Store};
 use co_sys::FileLock;
 use co_watch::ring::{Cuts, Ports, Processes, RingState, Ringer, Staff, Staffed};
 use co_watch::ringing::Ringing;
@@ -77,16 +77,16 @@ impl Ring {
         };
         // One kept read of the store's tasks and roster serves the staff's questions and the cuts', each pass
         // reading again only the logs that changed.
-        let kept = Arc::new(KeptStaff::of(store.clone()));
+        let kept = Arc::new(KeptStaff::of(Arc::clone(store.reading())));
         let limits = build.limits().map_err(|e| refused(&e))?;
-        let company = Company::of(store.clone(), kept.clone(), limits);
+        let company = Company::of(Arc::clone(store.reading()), kept.clone(), limits);
         // The owner's hold is appended to the staff log and sends the daemon nothing, so the loop hears that file
         // itself.
         let follow = [company.log()];
         let ports = Ports {
             staff: Arc::new(company),
             processes: Arc::new(Machine::of(home.clone(), kept, clock.clone())),
-            waker: Arc::new(Resumer::new(resume, store.clone())),
+            waker: Arc::new(Resumer::new(resume, Arc::clone(store.reading()))),
             doorbell: Arc::new(Doorbell::of(&home)),
             clock: clock.clone(),
             daemon: daemon.clone(),
@@ -125,14 +125,14 @@ impl Ring {
 
 /// The staff as the store's roster and tasks say now, read again at each [`Staff::read`].
 pub struct Company {
-    store: Arc<Store>,
+    store: Arc<ReadStore>,
     kept: Arc<KeptStaff>,
     limits: StaffLimits,
 }
 
 impl Company {
     /// The staff of `store`, whose tasks and roster `kept` reads and whose members never take what `limits` list.
-    pub fn of(store: Arc<Store>, kept: Arc<KeptStaff>, limits: StaffLimits) -> Company {
+    pub fn of(store: Arc<ReadStore>, kept: Arc<KeptStaff>, limits: StaffLimits) -> Company {
         Company { store, kept, limits }
     }
 

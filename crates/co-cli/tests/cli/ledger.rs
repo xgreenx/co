@@ -12,7 +12,7 @@ use co_cli::cmd::ledger::decision::{
     Added, DecisionAdd, DecisionEnd, DecisionFix, DecisionList, DecisionShow, DecisionSort, ReachFlags, Recorded,
     Replaces,
 };
-use co_cli::cmd::ledger::{NeedsArgs, Office, RecallArgs, RemindAdd, RemindCommand, RemindDone, RemindMove};
+use co_cli::cmd::ledger::{NeedsArgs, Office, Pen, RecallArgs, RemindAdd, RemindCommand, RemindDone, RemindMove};
 use co_cli::cmd::msg::BodyFile;
 use co_cli::cmd::note::{NoteCommand, NoteEnd, NoteRecheck, Over};
 use co_core::NoteId;
@@ -124,18 +124,22 @@ impl Desk {
     }
 
     /// What `run` prints as the member `key` is, or co's refusal.
-    fn by<T>(&self, key: &str, run: impl FnOnce(&Office<'_>) -> Result<T, Refusal>) -> Result<T, Refusal> {
+    fn by<T>(&self, key: &str, run: impl FnOnce(&Pen<'_>) -> Result<T, Refusal>) -> Result<T, Refusal> {
         let session = session(&format!("local_{key}"));
-        let office = Office {
-            store: self.folder.store(),
-            session: &session,
-            home: &self.home,
+        let store = self.folder.store();
+        let pen = Pen {
+            office: Office {
+                store: store.reading(),
+                session: &session,
+                home: &self.home,
+                build: self.folder.build(),
+                decisions_md: self.decisions_md.clone(),
+                now: NOW.parse().expect("a moment"),
+            },
+            store,
             config: &self.config,
-            build: self.folder.build(),
-            decisions_md: self.decisions_md.clone(),
-            now: NOW.parse().expect("a moment"),
         };
-        run(&office)
+        run(&pen)
     }
 
     /// What `co decision add` recorded for `add` as the member `key`, or co's refusal.
@@ -197,7 +201,7 @@ impl Desk {
 
     fn needs(&self, json: bool) -> Result<String, Refusal> {
         self.by("developer", |office| {
-            NeedsArgs { json }.run(office, &self.github, &self.mail)
+            NeedsArgs { json }.run(office, &self.config.approvals.merge, &self.github, &self.mail)
         })
     }
 
@@ -919,7 +923,7 @@ fn needs_tells_a_closed_tasks_blocker_by_its_number_to_who_is_no_member() -> Out
     desk.folder.append("T-0008", &manager, blocker.into(), None)?;
     let read = |key: &str| {
         desk.by(key, |office| {
-            NeedsArgs { json: true }.run(office, &desk.github, &desk.mail)
+            NeedsArgs { json: true }.run(office, &desk.config.approvals.merge, &desk.github, &desk.mail)
         })
     };
     let told = read("manager")?;

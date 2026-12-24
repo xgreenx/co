@@ -11,6 +11,7 @@ use crate::hook::secret::{Secret, Signature};
 use crate::request::{Bodies, Connection, RequestHead};
 use crate::slots::Slots;
 use co_core::daemon::{Daemon, ask};
+use co_messages::unaccepted::Unaccepted;
 use lru::LruCache;
 use std::io;
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
@@ -104,7 +105,7 @@ impl<D: Daemon + Sync> Listener<D> {
         }
     }
 
-    /// Serves `listener` until accepting fails, each connection on its own thread, at most [`CONNECTIONS`] at once.
+    /// Serves `listener` until the listener fails, each connection on its own thread, at most [`CONNECTIONS`] at once.
     pub fn serve(&self, listener: &TcpListener) -> io::Error {
         // One place: what comes while the daemon is told is told it once more.
         let (missing, missed) = mpsc::sync_channel(1);
@@ -124,8 +125,14 @@ impl<D: Daemon + Sync> Listener<D> {
                             drop(slot);
                         });
                     }
-                    Err(e) if e.kind() == io::ErrorKind::ConnectionAborted => drop(slot),
-                    Err(e) => break e,
+                    Err(error) => {
+                        drop(slot);
+                        if let Err(error) = Unaccepted::outlast(error) {
+                            break error;
+                        }
+                        // macOS drops the connection, and what GitHub delivered by it.
+                        let _ = missing.try_send(());
+                    }
                 }
             };
             drop(missing);

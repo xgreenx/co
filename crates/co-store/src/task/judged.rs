@@ -1,6 +1,9 @@
 //! The carry a write renders `status.md` with.
 
+use std::time::Duration;
+
 use co_core::{Body, PullRequestRef, Sha, Verdict};
+use co_github::Tips;
 
 use super::Carries;
 
@@ -68,4 +71,8 @@ impl<C: Carries + ?Sized> Carries for Judged<'_, C> {
 
     /// It asks about one PR at most.
     fn expect(&mut self, _prs: &[&PullRequestRef]) {}
+
+    fn told(&mut self, pr: &PullRequestRef, tips: &Tips, age: Duration) {
+        self.carry.told(pr, tips, age);
+    }
 }

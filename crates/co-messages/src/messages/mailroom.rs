@@ -478,6 +478,12 @@ impl Mailroom {
         })
     }
 
+    /// The lines of what the watcher sent at `since` or later, each read once the mailroom's lock is let go.
+    pub fn watcher_lines(&self, since: At) -> WatcherLines {
+        let sent = self.index.traffic.sent_since(WATCHER, since);
+        WatcherLines(sent.into_iter().filter_map(|id| self.line(id)).collect())
+    }
+
     /// Whether an answer to `id` is logged, or to the ask a hand passed it on as: a park until one would wait for
     /// nothing.
     pub fn answered(&self, id: MessageId) -> bool {
@@ -670,12 +676,19 @@ impl Mailroom {
         self.awaited_items().map(|item| self.item(item))
     }
 
-    /// `item` as it is read, with the time it comes back at, where the owner put it off, and the question it asks.
+    /// `item` as it is read, with the time it comes back at, where the owner put it off, and the question it asks. Every
+    /// [`Item`] of a log is made here, so its mark is the same for whoever asks for it.
     pub fn item(&self, item: &Awaited) -> Item {
         Item {
+            n: item.n,
+            what: item.what.clone(),
+            recommend: item.recommend.clone(),
+            link: item.ends(),
+            since: item.at,
+            details: item.details.clone(),
+            button: item.button.clone(),
             until: self.put_off(item.n).last().and_then(|later| later.until),
             question: self.questions().on_item(item.n).map(|open| open.question.id),
-            ..Item::from(item)
         }
     }
 
@@ -976,12 +989,11 @@ impl Written {
         Ok(found)
     }
 
-    /// Who heard each of the watcher's texts at `since` or later: whether the owner's hold or its lift was told, and to
-    /// whom.
-    pub fn told(&self, since: At) -> Result<HashMap<String, HashSet<String>>, MailroomError> {
+    /// Who heard each text the watcher ever sent, from the whole log; [`Mailroom::watcher_lines`] has those of late.
+    pub fn told(&self) -> Result<HashMap<String, HashSet<String>>, MailroomError> {
         let mut told: HashMap<String, HashSet<String>> = HashMap::new();
         self.sent(|sent| {
-            if sent.sender == WATCHER && sent.at >= since {
+            if sent.sender == WATCHER {
                 told.entry(sent.text).or_default().extend(sent.to);
             }
         })?;
@@ -1084,6 +1096,22 @@ impl Line {
             Record::Sent(sent) if sent.id == self.id => Ok(sent),
             _ => Err(rewritten()),
         }
+    }
+}
+
+/// The lines of what the watcher sent since a moment, each read alone, whatever the log's length.
+#[derive(Debug)]
+pub struct WatcherLines(Vec<Line>);
+
+impl WatcherLines {
+    /// Who heard each text: whether a word of the owner was told, and to whom.
+    pub fn heard(&self) -> Result<HashMap<String, HashSet<String>>, MailroomError> {
+        let mut heard: HashMap<String, HashSet<String>> = HashMap::new();
+        for line in &self.0 {
+            let sent = line.message()?;
+            heard.entry(sent.text).or_default().extend(sent.to);
+        }
+        Ok(heard)
     }
 }
 

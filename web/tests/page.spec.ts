@@ -30,7 +30,7 @@ test('the card opens by a press, tells the task, and closes by "back"', async ({
   await expect(card.locator('.status li')).toHaveText(['Calendar: days without deliverydev-1'])
   await page.screenshot({ path: info.outputPath('card.png') })
   await card.getByRole('button', { name: 'Open Team' }).click({ position: { x: 20, y: 12 } })
-  await expect(card.locator('.page .mates li')).toHaveText(['developer, dev-1Calendar: days without delivery', 'developer, dev-2At resthas Basket: seeds by weight', 'reviewer, rev-1Wakes for messageshas Basket: seeds by weight'])
+  await expect(card.locator('.page .mates li')).toHaveText([/^developer, dev-1Calendar: days without deliverysince [\d:]+2 h 25 min$/, 'developer, dev-2At resthas Basket: seeds by weight', 'reviewer, rev-1Wakes for messageshas Basket: seeds by weight'])
   await card.getByRole('button', { name: 'Back' }).click()
   await card.getByRole('button', { name: 'Open Status' }).click({ position: { x: 20, y: 12 } })
   await expect(card.locator('.prs').getByRole('link').first()).toHaveAttribute('href', 'https://github.com/acme/site/pull/12')
@@ -250,7 +250,7 @@ test('the finished pieces are read once their line is opened, and again when one
 test('a task shows its open pieces, and its id where the title may not be shown', async ({ company, page }) => {
   const [, , , maps] = company.answers['page.tasks']!.tasks
   maps.title = null
-  maps.rows.push({ id: null, label: null, says: null, owners: [], free_for: null, on_hold: 'the museum' })
+  maps.rows.push({ id: null, label: null, says: null, owners: [], taken: null, written: null, free_for: null, on_hold: 'the museum' })
   await company.open('/#task/T-0004')
   const card = page.getByRole('dialog', { name: 'T-0004' })
   await card.getByRole('button', { name: 'Open Pieces' }).click({ position: { x: 20, y: 12 } })

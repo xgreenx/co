@@ -55,7 +55,7 @@ use co_staff::staff::Standings;
 use co_store::called;
 use co_store::publish::{LOG, Spawn};
 use co_store::roster::Session;
-use co_store::store::{Store, Writers};
+use co_store::store::{ReadStore, Store, Writers};
 use co_store::task::Task;
 use co_sys::ThisThread;
 use co_usage::{Places, Tally};
@@ -424,7 +424,7 @@ impl Daemon {
             &self.home.state_dir(&self.id),
         )));
         let called = called::names().map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
-        let kept = Arc::new(KeptStaff::of(self.store.clone()).calling(called.clone()));
+        let kept = Arc::new(KeptStaff::of(Arc::clone(self.store.reading())).calling(called.clone()));
         let (arriving, arrived) = mpsc::sync_channel(1);
         let (missing, missed) = mpsc::sync_channel(1);
         let screens = self.screens(Arc::clone(&kept), Arc::clone(&room));
@@ -646,7 +646,7 @@ impl Daemon {
             runner: Arc::new(System::default()),
             home: self.home.clone(),
             file: self.home.state_dir(&self.id).join(dockerkeep::FILE),
-            store: self.store.clone(),
+            store: Arc::clone(self.store.reading()),
             sends: self.sends(room, staff, clock.clone())?,
             secrets: Arc::new(self.config.approvals.clone()),
             clock,
@@ -679,7 +679,7 @@ impl Daemon {
     /// The standing members with their state, their unread messages counted in `room`.
     fn standings(&self, room: &Arc<Room>, limits: StaffLimits) -> Standings {
         Standings {
-            store: self.store.clone(),
+            store: Arc::clone(self.store.reading()),
             room: Arc::clone(room),
             records: SessionRecords(self.home.claude_sessions()),
             wakes: Wakes::of(&self.home),
@@ -750,7 +750,7 @@ impl Daemon {
         let runner: Arc<dyn CommandRunner + Send + Sync> = Arc::new(System::default());
         let clock = Arc::new(SystemClock);
         let duties = Arc::new(Duties {
-            store: self.store.clone(),
+            store: Arc::clone(self.store.reading()),
             sends: self.sends(room, &kept, clock.clone())?,
             records: Records::of(&self.home, &self.id),
             clock,
@@ -814,11 +814,16 @@ impl Daemon {
             clocks: Clocks::default(),
         };
         running.start(&duties, unbegun).map_err(started)?;
-        let staff = StoreStaffed::of(&self.home, Arc::clone(&kept), self.store.clone());
+        let staff = StoreStaffed::of(&self.home, Arc::clone(&kept), Arc::clone(self.store.reading()));
         running.start(&duties, Safeguards { staff }).map_err(started)?;
         let store = self.store.clone();
         running
-            .start(&duties, StoreLink { store: store.clone() })
+            .start(
+                &duties,
+                StoreLink {
+                    store: Arc::clone(store.reading()),
+                },
+            )
             .map_err(started)?;
         let approved = Approved {
             staff: Arc::clone(&kept),
@@ -833,7 +838,7 @@ impl Daemon {
             let deploys = Deploys {
                 rows: deploys,
                 github: self.github(),
-                staffed: StoreStaffed::of(&self.home, Arc::clone(&kept), store.clone()),
+                staffed: StoreStaffed::of(&self.home, Arc::clone(&kept), Arc::clone(store.reading())),
                 staff: Arc::clone(&kept),
                 store: store.clone(),
                 routing: self.config.routing.clone(),
@@ -861,7 +866,12 @@ impl Daemon {
         let offers = Offers::of(Arc::clone(&kept), sending, self.github(), judge, offers);
         running.start(&duties, offers).map_err(started)?;
         running
-            .start(&duties, DueReminders { store: store.clone() })
+            .start(
+                &duties,
+                DueReminders {
+                    store: Arc::clone(store.reading()),
+                },
+            )
             .map_err(started)?;
         running
             .start(
@@ -876,19 +886,34 @@ impl Daemon {
         match Queue::home(&self.home) {
             Ok(runs) => {
                 let staff = Arc::clone(&kept);
-                running.start(&duties, RunEnds { runs, staff }).map_err(started)?;
+                let room = Arc::clone(room);
+                running.start(&duties, RunEnds { runs, staff, room }).map_err(started)?;
             }
             Err(error) => tracing::error!(%error, "co daemon: no member is told how its run ended"),
         }
         running
-            .start(&duties, DueRows { staff: kept, store })
+            .start(
+                &duties,
+                DueRows {
+                    staff: kept,
+                    store: Arc::clone(store.reading()),
+                },
+            )
             .map_err(started)?;
         let work = self.home.work();
         let disk = DiskOf(work.clone());
         running.start(&duties, DiskSpace { disk, work }).map_err(started)?;
         if let Some(file) = self.quiet_file() {
             let store = self.store.clone();
-            running.start(&duties, SlowBuilds { store, file }).map_err(started)?;
+            running
+                .start(
+                    &duties,
+                    SlowBuilds {
+                        store: Arc::clone(store.reading()),
+                        file,
+                    },
+                )
+                .map_err(started)?;
         }
         if cfg!(target_os = "macos") {
             let supply = Pmset {
@@ -924,7 +949,13 @@ impl Daemon {
     fn screens(&self, staff: Arc<KeptStaff>, room: Arc<Room>) -> Arc<StoreScreens> {
         let build = Build::at(self.main.join(BUILD));
         let approvals = self.config.approvals.clone();
-        Arc::new(StoreScreens::of(build, approvals, staff, self.store.clone(), room))
+        Arc::new(StoreScreens::of(
+            build,
+            approvals,
+            staff,
+            Arc::clone(self.store.reading()),
+            room,
+        ))
     }
 
     /// GitHub through the main checkout's real `gh`, past the shims, read as the App where it is installed.
@@ -967,7 +998,7 @@ impl Log {
 
     /// The tasks branch's commit `store`'s work tree is at; refused for a store that is not the top of its own work
     /// tree.
-    fn commit(store: &Store) -> Result<String, Refusal> {
+    fn commit(store: &ReadStore) -> Result<String, Refusal> {
         let root = store.root();
         let refused = |e: &dyn fmt::Display| Refusal::new(format!("co daemon: the tasks branch's commit: {e}"));
         let argv = ["git", "rev-parse", "--show-toplevel", "HEAD"].map(String::from);

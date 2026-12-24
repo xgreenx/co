@@ -10,7 +10,7 @@ use std::sync::Mutex;
 #[cfg(feature = "test-helpers")]
 use std::time::Duration;
 
-use co_core::{PrState, PullRequestRef, Repo, RunRef, Sha, UrlWord, Whole as _};
+use co_core::{MainRow, PrState, PullRequestRef, Repo, RunRef, Sha, UrlWord, Whole as _};
 use serde::Serialize;
 use serde::de::IgnoredAny;
 use tempfile::TempDir;
@@ -19,15 +19,15 @@ use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttemp
 use crate::github::api::Api;
 use crate::github::error::GitHubError;
 use crate::github::graphql::{
-    ActivityRaw, BaseRaw, ChecksRaw, FILE, FileAt, HeadRaw, HistoryAt, MERGED, MergeStateRaw, MergedBelowRaw,
+    ActivityRaw, BaseRaw, ChecksRaw, FILE, FileAt, HeadRaw, HistoryAt, LookRaw, MERGED, MergeStateRaw, MergedBelowRaw,
     SettledRaw, StateRaw,
 };
 use crate::github::listed::ViewedPr;
 use crate::github::pause::{Pauses, Quota};
 use crate::github::process::{Run, Tool};
 use crate::github::pull_request::{
-    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeState, Merged, Note, PostId, PrText,
-    PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
+    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, Look, MergeState, Merged, Note, PostId,
+    PrText, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
 };
 use crate::github::reader::ReadTokens;
 use crate::github::rest::{
@@ -51,6 +51,8 @@ const RUNS: usize = 30;
 pub struct Gh {
     pub(crate) api: Api,
     files: Mutex<HashMap<String, KeptFiles>>,
+    /// What tests each main branch.
+    mains: Vec<MainRow>,
 }
 
 /// An open PR's paths, with the base and head they were read at.
@@ -76,6 +78,7 @@ impl Gh {
                 reserve: false,
             },
             files: Mutex::new(HashMap::new()),
+            mains: Vec::new(),
         }
     }
 
@@ -114,6 +117,11 @@ impl Gh {
         }
     }
 
+    /// The same, a head counting as tested only once each job that `mains` names for its base branch has run there.
+    pub fn testing_by(self, mains: Vec<MainRow>) -> Self {
+        Self { mains, ..self }
+    }
+
     /// The same, reading on the login `gh` holds once the App's limit is used up: for a verdict and a merge, which
     /// wait for no limit.
     pub fn with_reserve(self) -> Self {
@@ -124,6 +132,15 @@ impl Gh {
             },
             ..self
         }
+    }
+
+    /// The jobs that test what goes into `branch` of `repo`.
+    fn tests(&self, repo: &Repo, branch: &str) -> Vec<String> {
+        let rows = self
+            .mains
+            .iter()
+            .filter(|row| row.repo == *repo && row.branch == branch);
+        rows.flat_map(|row| row.workflows.values().cloned()).collect()
     }
 
     /// How the PR stands now, in one read.
@@ -231,7 +248,11 @@ impl GitHub for Gh {
         let refused = self.api.holder().refused_runs(&failed)?;
         Ok(read
             .into_iter()
-            .filter_map(|(pr, raw)| Some((pr, Ci::of(raw, &refused)?)))
+            .filter_map(|(pr, raw)| {
+                let mut ci = Ci::of(raw, &refused)?;
+                ci.tests = self.tests(&pr.repo, &ci.base);
+                Some((pr, ci))
+            })
             .collect())
     }
 
@@ -257,6 +278,11 @@ impl GitHub for Gh {
 
     fn bases(&self, prs: &[PullRequestRef]) -> Result<ByPr<Base>> {
         self.api.each::<BaseRaw, _>(prs)
+    }
+
+    fn look(&self, pr: &PullRequestRef) -> Result<Option<Look>> {
+        let read = self.api.pull_requests::<LookRaw>(slice::from_ref(pr))?.remove(pr);
+        Ok(read.and_then(Look::of))
     }
 
     fn settlements(&self, prs: &[PullRequestRef]) -> Result<ByPr<Settlement>> {

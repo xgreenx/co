@@ -4,7 +4,7 @@
  * @typedef {readonly [number, number, number]} Colour
  * @typedef {{ name: string, tones: readonly Colour[], second: readonly [number, number] }} SkyColours tones: the ground, thin
  *   haze, the body of a cloud, its bright edge, a neighbouring hue and a second one; second: how much of the last, far and near
- * @typedef {{ sky: keyof typeof SKIES, sun: keyof typeof SUNS, self: boolean }} Colours self: they change by themselves
+ * @typedef {{ sky: keyof typeof SKIES, sun: keyof typeof SUNS, self: boolean, decisions: boolean }} Colours self: they change by themselves; decisions: whether each shows as a star
  */
 
 export const SKIES = /** @satisfies {Record<string, SkyColours>} */ ({
@@ -56,14 +56,14 @@ const known = (all, id, usual) => (typeof id === 'string' && Object.hasOwn(all, 
 
 /** What this browser keeps as the owner's choice. @returns {Colours} */
 export function chosen() {
-  /** @type {{ sky?: unknown, sun?: unknown, self?: unknown } | null} */
+  /** @type {{ sky?: unknown, sun?: unknown, self?: unknown, decisions?: unknown } | null} */
   let kept = null
   try {
     kept = JSON.parse(localStorage.getItem(KEY) ?? 'null')
   } catch {
     // A browser that keeps nothing shows the usual colours.
   }
-  return { sky: known(SKIES, kept?.sky, 'blue'), sun: known(SUNS, kept?.sun, 'blue'), self: kept?.self === true }
+  return { sky: known(SKIES, kept?.sky, 'blue'), sun: known(SUNS, kept?.sun, 'blue'), self: kept?.self === true, decisions: kept?.decisions !== false }
 }
 
 /** @param {Colours} colours */

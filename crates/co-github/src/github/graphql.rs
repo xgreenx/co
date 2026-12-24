@@ -9,10 +9,11 @@ use indexmap::{IndexMap, IndexSet};
 use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::{Deserialize, Deserializer};
 
-use crate::github::actions::Annotation;
+use crate::github::actions::{Annotation, RunStatus};
 use crate::github::login::{FirstLine, Login};
 use crate::github::pull_request::{
-    Activity, Asked, Association, Base, Ci, Head, LinkState, MergeMethods, MergeState, Merged, Note, Settlement, Title,
+    Activity, Asked, Association, Base, CheckStands, Ci, Head, HeadCheck, LinkState, Look, MergeMethods, MergeState,
+    Merged, Note, Outcome, Settlement, Tips, Title,
 };
 use crate::github::reader::Reader;
 use crate::github::stamp::Stamp;
@@ -312,6 +313,7 @@ impl From<ActivityRaw> for Activity {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ChecksRaw {
+    title: String,
     head_ref_name: String,
     base_ref_name: String,
     #[serde(default)]
@@ -379,6 +381,12 @@ struct Rollup {
 fn uppercase<'de, D: Deserializer<'de>>(found: D) -> Result<Option<Conclusion>, D::Error> {
     let text = Option::<String>::deserialize(found)?;
     Ok(text.and_then(|text| text.to_lowercase().parse().ok()))
+}
+
+/// How far a check run got, in the same spelling.
+fn status<'de, D: Deserializer<'de>>(found: D) -> Result<Option<RunStatus>, D::Error> {
+    let text = Option::<String>::deserialize(found)?;
+    Ok(text.map(|text| RunStatus::from(text.to_lowercase())))
 }
 
 impl Rollup {
@@ -475,6 +483,8 @@ enum Context {
     CheckRun {
         id: String,
         name: String,
+        #[serde(default, deserialize_with = "status")]
+        status: Option<RunStatus>,
         #[serde(default, deserialize_with = "uppercase")]
         conclusion: Option<Conclusion>,
         started_at: Option<Stamp>,
@@ -558,6 +568,42 @@ impl Context {
             Self::StatusContext { created_at, .. } => created_at,
         };
         ended.map(|stamp| stamp.0)
+    }
+
+    /// How it ended; none where it said nothing of the commit, as a skipped one.
+    fn outcome(&self) -> Option<Outcome> {
+        match self {
+            _ if self.failed() => Some(Outcome::Failed),
+            Self::CheckRun { conclusion, .. } => (*conclusion == Some(Conclusion::Success)).then_some(Outcome::Passed),
+            Self::StatusContext { .. } => self.passed().then_some(Outcome::Passed),
+        }
+    }
+
+    /// How it stands, and since when. GitHub sets `startedAt` of a check run that waits to when its wait began.
+    fn stands(&self) -> CheckStands {
+        let (Self::CheckRun { started_at: set, .. } | Self::StatusContext { created_at: set, .. }) = self;
+        let since = set.map(|stamp| stamp.0);
+        match self {
+            _ if self.passed() || self.failed() => CheckStands::Ended {
+                outcome: self.outcome(),
+                started: self.run().and(since),
+                ended: self.ended(),
+            },
+            // One that GitHub gave up.
+            Self::CheckRun {
+                status: Some(RunStatus::Completed),
+                ..
+            } => CheckStands::Ended {
+                outcome: None,
+                started: since,
+                ended: self.ended(),
+            },
+            Self::CheckRun {
+                status: Some(RunStatus::Waiting | RunStatus::Other(_)),
+                ..
+            } => CheckStands::Waits(since),
+            _ => CheckStands::Runs(since),
+        }
     }
 
     /// Since when it is owed: a check that failed since it ended, one that runs since it started; none for one that
@@ -661,11 +707,19 @@ impl Ci {
             ),
             running: first_of_each(runs().filter(|c| !c.failed() && !c.passed()).map(Context::name)),
             required: raw.base_ref.map(RuledRef::required).unwrap_or_default(),
+            tests: Vec::new(),
             opener: raw.author.map_or_else(Login::ghost, |a| a.login),
+            title: raw.title,
             branch: raw.head_ref_name,
             base: raw.base_ref_name,
             cross: raw.is_cross_repository,
             passed: first_of_each(runs().filter(|c| c.passed()).map(Context::name)),
+            checks: runs()
+                .map(|c| HeadCheck {
+                    name: c.name().to_owned(),
+                    stands: c.stands(),
+                })
+                .collect(),
         })
     }
 }
@@ -764,6 +818,68 @@ impl Fragment for MergeStateRaw {
     const NAME: &'static str = "MergeState";
     const TEXT: &'static str = include_str!("../../graphql/merge_state.graphql");
     const BATCH: usize = MERGE_BATCH;
+}
+
+/// One PR of `look.graphql`.
+#[derive(Debug, Deserialize)]
+pub(crate) struct LookRaw {
+    #[serde(flatten)]
+    merge: MergeStateRaw,
+    #[serde(flatten)]
+    activity: ActivityRaw,
+    #[serde(rename = "baseRefOid")]
+    base_tip: Sha,
+    newest: Nodes<Newest>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Newest {
+    commit: NewestCommit,
+}
+
+#[derive(Debug, Deserialize)]
+struct NewestCommit {
+    oid: Sha,
+    parents: Nodes<Parent>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Parent {
+    oid: Sha,
+}
+
+impl Fragment for LookRaw {
+    const NAME: &'static str = "Look";
+    const TEXT: &'static str = concat!(
+        include_str!("../../graphql/merge_state.graphql"),
+        include_str!("../../graphql/activity.graphql"),
+        include_str!("../../graphql/look.graphql")
+    );
+    const BATCH: usize = 1;
+
+    fn whole(&self) -> bool {
+        self.activity.whole()
+    }
+}
+
+impl Look {
+    /// From one PR of the Look fragment; None for a PR with no commit.
+    pub(crate) fn of(raw: LookRaw) -> Option<Look> {
+        let newest = raw.newest.nodes.into_iter().next()?.commit;
+        let base = Base {
+            branch: raw.merge.base_ref_name.clone(),
+            tip: raw.base_tip,
+        };
+        Some(Look {
+            merge: raw.merge.into(),
+            activity: raw.activity.into(),
+            tips: Tips {
+                base,
+                head: newest.oid,
+                parents: newest.parents.nodes.into_iter().map(|parent| parent.oid).collect(),
+            },
+        })
+    }
 }
 
 /// One PR of `base.graphql`.

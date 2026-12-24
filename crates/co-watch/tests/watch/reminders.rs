@@ -36,7 +36,7 @@ impl Desk {
     fn reminded(&self, now: &str) -> Option<String> {
         self.at(now);
         let duty = &mut DueReminders {
-            store: Arc::clone(&self.store),
+            store: Arc::clone(self.store.reading()),
         };
         let Passed::Told(ids) = self.duties.turn(duty) else {
             panic!("the turn did not run")
@@ -104,7 +104,9 @@ fn a_postponed_reminder_comes_again_on_its_new_day_and_a_done_one_never() {
 
 #[test]
 fn the_next_pass_is_as_the_next_day_starts() {
-    let duty = DueReminders { store: desk().store };
+    let duty = DueReminders {
+        store: Arc::clone(desk().store.reading()),
+    };
     let minute = "2026-12-22T23:59:00Z".parse().unwrap();
     assert_eq!(duty.every(minute), Duration::from_secs(60));
 }

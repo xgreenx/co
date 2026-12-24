@@ -8,6 +8,7 @@ mod disk;
 mod history;
 mod merges;
 mod roles;
+mod runs;
 mod talk;
 mod traffic;
 mod versions;
@@ -25,7 +26,7 @@ use std::sync::{Arc, Mutex};
 use co_core::daemon::{Route as _, Serves};
 use co_core::{
     Assigned, At, AtError, Blocker, Body, Build, Clock, Config, Created, Decision, Event, Moved, NoteId, Orbit,
-    PrLinked, Presence, Refusal, StaffList, StaffRoute, StaffRow, StepTaken, TaskId, Verdict, Whole as _,
+    PrLinked, Presence, Refusal, StaffList, StaffRoute, StaffRow, StepTaken, Taken, TaskId, Verdict, Whole as _,
 };
 use co_ledger::Signature;
 use co_ledger::decisions::{Draft, Ends, Ledger, Level, Line, Reach};
@@ -47,11 +48,13 @@ use co_page::merges::{MergeTitlesRoute, MergesRoute};
 use co_page::notes::{Learned, LiveNotes, NotesRoute};
 use co_page::roles::RolesRoute;
 use co_page::rows::{Ask, Rows, RowsRoute, TaskPlan};
+use co_page::runs::RunsRoute;
 use co_page::switches::{Switched, Switches, SwitchesRoute};
 use co_page::talk::TalkRoute;
 use co_page::tasks::{OpenTasks, Standing, TasksRoute};
 use co_page::waits::WaitsRoute;
 use co_page::wishes::WishesRoute;
+use co_page::written::Written;
 use co_shown::{PageList, PageScreen, Screens, Stored};
 use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER as STAFF};
@@ -98,6 +101,7 @@ fn main() -> Outcome<ExitCode> {
             MergeTitlesRoute::NAME,
             typescript("titles", "MergeTitles", &merges::titles()?)?,
         ),
+        (RunsRoute::NAME, typescript("runs", "TestRuns", &runs::sample()?)?),
         (NotesRoute::NAME, typescript("notes", "Notes", &company.learned()?)?),
         (DayRoute::NAME, typescript("day", "Day", &day::sample()?)?),
         (HistoryRoute::NAME, typescript("past", "Past", &history::sample()?)?),
@@ -253,7 +257,7 @@ const TASKS: [Sample; 5] = [
         step: "execution",
         done: 18,
         open: &[
-            ("Calendar: days without delivery", "dev-1"),
+            ("Calendar: days without delivery", "dev-1 (took; was free (developer))"),
             ("Basket: seeds by weight", "dev-2, rev-1"),
             ("Receipt", "free (developer)"),
             ("Search", "free (developer)"),
@@ -386,7 +390,7 @@ impl Company {
     }
 
     fn staff(&self) -> Arc<KeptStaff> {
-        Arc::new(KeptStaff::of(self.store()))
+        Arc::new(KeptStaff::of(Arc::clone(self.store().reading())))
     }
 
     fn screens(&self) -> Arc<dyn Screens> {
@@ -450,6 +454,16 @@ impl Company {
             note: String::new(),
         };
         self.log(task.id, at, LEAD, step.into())?;
+        for (row, _) in task.open.iter().filter(|(_, owner)| owner.contains("(took")) {
+            let taken = Taken {
+                role: "developer".into(),
+                member: "local_dev".into(),
+                name: "dev-1".into(),
+                row: row.split(' ').next().unwrap_or_default().into(),
+                repos: Vec::new(),
+            };
+            self.log(task.id, "2026-05-04T09:35:00+00:00", "local_dev", taken.into())?;
+        }
         if let Some(to) = task.orbit {
             let placed = format!("2026-05-0{}T08:00:00+00:00", nth + 1);
             self.log(task.id, &placed, LEAD, Moved { to, word: None }.into())?;
@@ -652,7 +666,7 @@ impl Company {
         let route = LiveNotes {
             staff: self.staff(),
             screens: self.screens(),
-            store: self.store(),
+            store: Arc::clone(self.store().reading()),
             shown: self.shown(),
         };
         Ok(route.serve(())?)
@@ -674,7 +688,8 @@ impl Company {
             staff: self.staff(),
             screens: self.screens(),
             build: self.build(),
-            store: self.store(),
+            written: Written::default(),
+            store: Arc::clone(self.store().reading()),
         };
         Ok(route.serve(())?)
     }
@@ -684,7 +699,7 @@ impl Company {
         let route = TaskPlan {
             staff: self.staff(),
             screens: self.screens(),
-            store: self.store(),
+            store: Arc::clone(self.store().reading()),
         };
         Ok(route.serve(Ask {
             task: "T-0001".parse()?,

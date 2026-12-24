@@ -27,7 +27,7 @@ impl Page {
         let store = Arc::new(Store::folder(self.home.path().join("tasks")));
         let route = TaskSteps {
             questions: self.questions.clone(),
-            staff: Arc::new(KeptStaff::of(store)),
+            staff: Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
             screens: self.days.screens.clone(),
         };
         let task = task.parse().expect("a task");

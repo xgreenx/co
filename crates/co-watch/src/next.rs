@@ -14,9 +14,10 @@ use co_messages::question::{RaisedRoute, Waiting, Waits};
 use co_messages::queue::{HeldPr, HoldsRoute, Item, OpenRoute};
 use co_store::raised::TaskQuestions;
 use co_store::roster::{Roster, RosterError};
-use co_store::store::{Snapshot, Store, StoreError};
+use co_store::store::{ReadStore, Snapshot, StoreError};
 use co_store::task::{
-    Ahead as _, Carries, Judge, KeptFiles, MergeState, Merger, Merges, Moves, Step, Task, TaskFile, Tasks as _, Who,
+    Ahead as _, Carries, Judge, KeptFiles, Listing, MergeState, Merger, Merges, Moves, Step, Task, TaskFile,
+    Tasks as _, Who,
 };
 use co_store::{Plan, Row};
 use jiff::Timestamp;
@@ -39,7 +40,7 @@ impl Route for NextRoute {
 /// The daemon's answer to [`NextRoute`]: its store folded at each ask, with the daemon's one carry.
 pub struct Nexts {
     /// The store.
-    pub store: Arc<Store>,
+    pub store: Arc<ReadStore>,
     /// Who merges each repo's PRs.
     pub merge: MergeTable,
     /// Where the merge states and CI of the caller's PRs are read.
@@ -271,7 +272,7 @@ impl Refuses for NextError {}
 /// none for a store whose PRs GitHub does not hold.
 pub struct Reads<'r> {
     /// The company's store.
-    pub store: &'r Store,
+    pub store: &'r ReadStore,
     /// Who merges each repo's PRs.
     pub merge: &'r MergeTable,
     /// GitHub.
@@ -326,13 +327,13 @@ impl Next {
             snapshot: reads.store.snapshot()?,
         };
         let listing = around.snapshot.tasks()?;
-        let open: Vec<&Task> = listing.tasks.iter().filter(|task| task.open()).collect();
+        let open: Vec<&Task> = listing.iter().filter(|task| task.open()).collect();
         let joined = |task: &&Task| task.members.contains_key(member);
         if around.roster.by_session(member).is_none() && !open.iter().any(joined) {
             return Err(NextError::Stranger(member.to_owned()));
         }
         carry.expect(&open.iter().flat_map(|task| task.unsettled()).collect::<Vec<_>>());
-        let merging = Merging::read(reads, member, &listing.tasks, carry);
+        let merging = Merging::read(reads, member, &listing, carry);
         let mut next = Next {
             conflicts_unread: reads.conflicts.is_none(),
             ..Next::default()
@@ -534,7 +535,7 @@ impl Merging {
     /// The merge states of the open `tasks`' PRs at their merge turn, as `reads.github` tells them; none without GitHub. A PR
     /// whose turn the carry cannot tell is not at it: its task's owners tell it unread. Whose merge one is moves only
     /// its task's managers, so its files are read where `member` is one.
-    fn read<C: Carries + ?Sized>(reads: &Reads<'_>, member: &str, tasks: &[Task], carry: &mut C) -> Merging {
+    fn read<C: Carries + ?Sized>(reads: &Reads<'_>, member: &str, tasks: &Listing, carry: &mut C) -> Merging {
         let mut merging = Merging::default();
         let mut at_merge = Vec::new();
         for task in tasks.iter().filter(|task| task.open()) {
@@ -543,7 +544,7 @@ impl Merging {
             for pr in task.unsettled() {
                 let Ok(Some(turn)) = turns.turn(pr) else { continue };
                 if turn.who == Who::Merge
-                    && let Ok(said) = turns.said(pr, turn.sha.as_ref(), tasks)
+                    && let Ok(said) = turns.said(pr, turn.sha.as_ref(), tasks.iter())
                 {
                     at_merge.push((pr.clone(), turn.sha, managed.then_some(said)));
                 }

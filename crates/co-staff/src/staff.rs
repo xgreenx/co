@@ -9,7 +9,7 @@ use co_core::{
 };
 use co_messages::messages::room::Room;
 use co_store::roster::{CLAUDE, Member, Roster, RosterError};
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use thiserror::Error;
 
 use crate::harness::Launchers;
@@ -32,7 +32,7 @@ impl Refuses for StandingsError {}
 /// harness. A member its limits keep off is `off`, and nothing waits on it: its unread count is 0.
 pub struct Standings {
     /// The store whose roster names the staff.
-    pub store: Arc<Store>,
+    pub store: Arc<ReadStore>,
     /// The mailroom the unread counts come from.
     pub room: Arc<Room>,
     /// Claude Code's record of each session.

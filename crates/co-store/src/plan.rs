@@ -7,10 +7,13 @@ use std::fmt;
 use std::sync::LazyLock;
 
 use co_core::{Beginning as _, Cell as _, pattern};
+use indexmap::IndexMap;
 use jiff::civil::Date;
 use regex::{Captures, Regex};
 
 pub use label::{Label, unmarked};
+
+use crate::task::Take;
 
 /// The `state` of a plan row whose work is over; any other value, an empty cell included, leaves it open.
 const CLOSED: [&str; 2] = [DONE, DROPPED];
@@ -242,6 +245,12 @@ impl Row {
     /// The name of the member whose take wrote the owner cell, while it reads as a take.
     pub fn taker(&self) -> Option<&str> {
         TOOK.captures(&self.owner).and_then(|c| c.get(1)).map(|m| m.as_str())
+    }
+
+    /// The one of its task's `takes` that wrote the owner cell; none where the plan names its owner itself.
+    pub fn taken_in<'a>(&self, takes: &'a IndexMap<String, Take>) -> Option<&'a Take> {
+        let take = takes.get(self.id())?;
+        (self.taker() == Some(take.name.as_str())).then_some(take)
     }
 
     /// The file paths and globs the files cell names, links left out, as review rules match them.

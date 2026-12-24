@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::raised::{RaisedId, Stands, TaskQuestions, TellsQuestions};
 use crate::roster::{Roster, RosterError, Seating};
-use crate::store::{Store, StoreError};
+use crate::store::{ReadStore, StoreError};
 use crate::task::{NoCarry, Round, Seat, Seated, Step, Stepped, Task, Tasks, Turn};
 
 /// The version of the board's document.
@@ -50,13 +50,13 @@ pub enum Form {
 pub struct Printed(pub String);
 
 /// How many of the owner's decisions hold in each open task of a store that has one, which co-store cannot read itself.
-pub type DecisionCounts = dyn Fn(&Store) -> BTreeMap<String, usize> + Send + Sync;
+pub type DecisionCounts = dyn Fn(&ReadStore) -> BTreeMap<String, usize> + Send + Sync;
 
 /// The daemon's answer to [`BoardRoute`]: its store folded from every task's log at each ask, and for the table, each
 /// open task's PR states from GitHub.
 pub struct Boards {
     /// The store.
-    pub store: Arc<Store>,
+    pub store: Arc<ReadStore>,
     /// Where the table reads PR states.
     pub github: Arc<dyn GitHub + Send + Sync>,
     /// The log `co publish` writes, which the table names while commits wait.
@@ -276,16 +276,16 @@ impl Refuses for BoardError {}
 /// The store's tasks in the order `co task list` prints them: the open ones by orbit, then the closed ones by id.
 struct Lineup {
     /// Each task that loads.
-    tasks: Vec<Task>,
+    tasks: Vec<Arc<Task>>,
     /// Each task whose log does not load, with why.
     broken: BTreeMap<String, String>,
 }
 
 impl Lineup {
     /// The tasks of `store`, read without its lock.
-    fn of(store: &Store) -> Result<Lineup, BoardError> {
+    fn of(store: &ReadStore) -> Result<Lineup, BoardError> {
         let mut listing = store.tasks()?;
-        listing.tasks.sort_by(Task::by_orbit);
+        listing.tasks.sort_by(|a, b| a.by_orbit(b));
         Ok(Lineup {
             tasks: listing.tasks,
             broken: listing.broken,
@@ -296,13 +296,13 @@ impl Lineup {
 impl Board {
     /// The board of `store`, read without its lock; `limits` keep a standing member from the seats it never takes. Its
     /// open blockers are those of the tasks' own logs.
-    pub fn of(store: &Store, limits: &StaffLimits) -> Result<Board, BoardError> {
+    pub fn of(store: &ReadStore, limits: &StaffLimits) -> Result<Board, BoardError> {
         Board::asked(store, limits, |_| Ok(TaskQuestions::default()))
     }
 
     /// The board as [`Board::of`] reads it, with the `questions` that hold a task's moves among its blockers.
     fn asked(
-        store: &Store,
+        store: &ReadStore,
         limits: &StaffLimits,
         questions: impl FnOnce(&[TaskId]) -> Result<TaskQuestions, Refusal>,
     ) -> Result<Board, BoardError> {
@@ -404,13 +404,13 @@ impl Table {
     /// read from `github` in one question; with no answer, those PRs print their move. A line for unpublished commits
     /// names `publish_log`, and `decisions` counts those that hold in a task.
     pub fn of(
-        store: &Store,
+        store: &ReadStore,
         github: &dyn GitHub,
         publish_log: &Path,
         decisions: &BTreeMap<String, usize>,
     ) -> Result<Table, BoardError> {
         let lineup = Lineup::of(store)?;
-        let open = lineup.tasks.iter().filter(|task| task.open());
+        let open = lineup.tasks.iter().map(|task| &**task).filter(|task| task.open());
         let links = Links::of(github, open);
         let mut table = String::new();
         for task in &lineup.tasks {

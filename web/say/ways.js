@@ -72,6 +72,7 @@ export function ways({ send, button, turn }, draw) {
       const line = el('p', 'given', answer ? `You answered: ${answer}` : 'You answered.')
       // On its page the list says it itself, with its time.
       const said = brief || !wait.answered ? [line] : []
+      if (answer !== undefined && wait.question) return said
       if (answer !== undefined && !changing.has(read(wait))) {
         return [...said, at(el('div', 'buttons', plain('Change it', () => { changing.add(read(wait)); draw() })))]
       }

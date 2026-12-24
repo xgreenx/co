@@ -16,7 +16,7 @@ use co_messages::messages::room::Room;
 use co_messages::msg::buttons::{KeptButtons, Standing};
 use co_messages::word::{Answered, Words};
 use co_shown::{Held, Line, Screens};
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use co_store::task::{Recorded, Task};
 use serde::{Deserialize, Serialize};
 
@@ -88,6 +88,9 @@ pub struct WaitingItem {
     /// What the owner answered to it; none while it is open, as it is again once a manager writes it anew.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answered: Option<WaitingAnswer>,
+    /// Whether it asks a question of a task, which the owner's first answer ends: nothing is left to change then.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub question: bool,
 }
 
 /// What the owner answered to an item.
@@ -236,7 +239,7 @@ pub enum WaitingHold {
 /// The `page.waits` route's handler.
 pub struct OwnerWaits {
     /// The store, for the decisions that an answer ends.
-    pub store: Arc<Store>,
+    pub store: Arc<ReadStore>,
     /// The mailroom that holds the owner's list.
     pub room: Arc<Room>,
     /// The owner's words, for the answers to the items.
@@ -288,7 +291,10 @@ impl Serves for OwnerWaits {
         let mut answers = self.words.answers().unwrap_or_default();
         let (awaited, mut off, pressed) = self.room.read(|mailroom| {
             answers.retain(|n, answer| mailroom.asked_at(*n).is_some_and(|asked| asked <= answer.at));
-            let awaited: Vec<Awaited> = mailroom.awaited_items().cloned().collect();
+            let awaited: Vec<(Awaited, Item)> = mailroom
+                .awaited_items()
+                .map(|awaited| (awaited.clone(), mailroom.item(awaited)))
+                .collect();
             let off = mailroom.items().filter(|item| !item.waits(now));
             let off: Vec<(At, u32)> = off.filter_map(|item| Some((item.until?, item.n))).collect();
             let pressed: Vec<_> = mailroom.lists().cloned().collect();
@@ -300,7 +306,7 @@ impl Serves for OwnerWaits {
         // Outside a read of the staff, as each looks into the mailroom.
         let awaited: Vec<Marked> = awaited
             .into_iter()
-            .map(|awaited| Marked::of(awaited, self.buttons.as_deref(), &mut answers))
+            .map(|(awaited, item)| Marked::of(awaited, &item, self.buttons.as_deref(), &mut answers))
             .collect::<Result<_, _>>()
             .map_err(|error| Refusal::new(format!("an item gives no mark: {error}")))?;
         let ended = self.ended(&awaited)?;
@@ -354,6 +360,8 @@ impl Serves for OwnerWaits {
 /// An item of the owner's list with what an answer or a press needs.
 struct Marked {
     awaited: Awaited,
+    /// Whether it asks a question of a task.
+    question: bool,
     mark: Mark,
     /// Where its button stands; none without one.
     stand: Option<Standing>,
@@ -362,18 +370,19 @@ struct Marked {
 }
 
 impl Marked {
-    /// `awaited` with its answer of `answers`, each given since its item was last written.
+    /// `awaited`, which reads as `item`, with its answer of `answers`, each given since its item was last written.
     fn of(
         awaited: Awaited,
+        item: &Item,
         buttons: Option<&KeptButtons>,
         answers: &mut HashMap<u32, Answered>,
     ) -> Result<Marked, serde_json::Error> {
-        let item = Item::from(&awaited);
         let mark = item.mark()?;
         Ok(Marked {
+            question: item.question.is_some(),
             answered: answers.remove(&awaited.n).filter(|answer| answer.mark == mark),
             mark,
-            stand: buttons.and_then(|buttons| buttons.stand(&item)),
+            stand: buttons.and_then(|buttons| buttons.stand(item)),
             awaited,
         })
     }
@@ -410,7 +419,7 @@ impl Reader {
     /// button is about join `repos`.
     pub(crate) fn item(&self, item: &Awaited, more: &[&str], repos: &mut Vec<Repo>) -> Result<(), Held> {
         let by = self.member(&item.by);
-        let link = Item::from(item).link;
+        let link = item.ends();
         let linked = link.as_ref().map(Link::to_string);
         repos.extend(link.as_ref().map(|link| match link {
             Link::PullRequest(pr) => pr.repo.clone(),
@@ -431,12 +440,13 @@ impl Reader {
     fn awaited(&self, marked: &Marked, mut repos: Vec<Repo>, ended: &Settled) -> Result<WaitingItem, Held> {
         let Marked {
             awaited: item,
+            question,
             mark,
             stand,
             answered,
         } = marked;
         let by = self.member(&item.by);
-        let link = Item::from(item).link;
+        let link = item.ends();
         let stands: Vec<&str> = stand.iter().flat_map(|now| now.stand.texts()).collect();
         self.item(item, &stands, &mut repos)?;
         let details = item
@@ -461,6 +471,7 @@ impl Reader {
                 at: answer.at,
                 words: self.words(&answer.text, &repos),
             }),
+            question: *question,
         })
     }
 

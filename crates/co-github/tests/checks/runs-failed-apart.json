@@ -5,6 +5,7 @@
                 "url": "https://github.com/acme/tools/pull/48",
                 "headRefName": "new-linter",
                 "baseRefName": "main",
+                "title": "Keep a deal",
                 "isCrossRepository": true,
                 "author": {
                     "login": "bo",

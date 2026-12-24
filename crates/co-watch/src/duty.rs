@@ -19,7 +19,7 @@ use co_messages::envelope::MessageId;
 use co_messages::messages::record::Wake;
 use co_messages::msg::notices::WatcherSends;
 use co_store::roster::Roster;
-use co_store::store::Store;
+use co_store::store::ReadStore;
 #[cfg(target_os = "macos")]
 use co_sys::Notifications;
 use jiff::Timestamp;
@@ -249,7 +249,7 @@ impl Passed {
 /// and the clock.
 pub struct Duties {
     /// The store, whose roster holds the owner's hold.
-    pub store: Arc<Store>,
+    pub store: Arc<ReadStore>,
     /// The mailroom the messages go to.
     pub sends: WatcherSends,
     /// The duties' records.

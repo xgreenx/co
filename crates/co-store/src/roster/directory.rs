@@ -12,7 +12,7 @@ use indexmap::IndexMap;
 use thiserror::Error;
 
 use super::{Hire, Left, Roster, RosterError, Session};
-use crate::store::{Store, StoreError};
+use crate::store::{ReadStore, StoreError};
 use crate::task::{Task, Tasks};
 
 /// How long a member of each role stays quiet after its first unread line, so a burst of lines is one delivery. A line
@@ -112,10 +112,10 @@ impl Directory {
     }
 
     /// The store's members: its readable tasks' and its roster's.
-    pub fn load(store: &Store) -> Result<Directory, DirectoryError> {
+    pub fn load(store: &ReadStore) -> Result<Directory, DirectoryError> {
         let listing = store.tasks()?;
         let roster = Roster::of(store)?;
-        Ok(Directory::of(&listing.tasks, &roster))
+        Ok(Directory::of(listing.iter(), &roster))
     }
 
     /// These members, in a company that calls its roles as `called` says.

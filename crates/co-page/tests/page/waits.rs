@@ -8,7 +8,6 @@ use co_core::details::{Details, His};
 use co_core::{Blocker, Build, Clock, Config, Created, DecisionId, Way};
 use co_fixtures::tasks::{assigned, linked, step};
 use co_ledger::decisions::Draft;
-use co_messages::awaited::Item;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Awaited, AwaitedEdited, AwaitedLater, Record};
 use co_messages::messages::room::Room;
@@ -16,7 +15,7 @@ use co_messages::msg::buttons::KeptButtons;
 use co_messages::word::{Came, Form, Word, Words};
 use co_page::waits::{Ended, OnOwner, Owned, OwnerWaits, WaitingHold, WaitingItem};
 use co_shown::Line;
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use co_store::task::Step;
 use jiff::Timestamp;
 
@@ -133,29 +132,35 @@ impl Page {
 
     /// The messages' log once it holds `records`.
     pub(crate) fn room(&self, records: Vec<Record>) -> Arc<Room> {
+        self.room_in("messages", records)
+    }
+
+    /// The same in the folder `name`.
+    fn room_in(&self, name: &str, records: Vec<Record>) -> Arc<Room> {
         let history = History {
             tasks: "0f1e2d".into(),
             log: Vec::new(),
         };
-        let folder = self.home.path().join("messages");
+        let folder = self.home.path().join(name);
         let room = Room::of(Mailroom::start(&folder, &history, at(0)).expect("a start"));
         room.add(records).expect("the list");
         Arc::new(room)
     }
 
-    /// The owner's words as their log holds them, for a company with `item` on the owner's list.
-    fn words(&self, item: Awaited) -> Words {
+    /// The owner's words as their log holds them, for a company with the owner's list of `room`.
+    fn words(&self, room: &Arc<Room>) -> Words {
         let Config { approvals, .. } = Config::load(&Build::compiled()).expect("the settings");
         let folder = self.home.path().join("words");
-        Words::open(&folder, Arc::new(Everybody(item)), approvals, Arc::new(Now))
+        Words::open(&folder, Arc::new(Everybody(Arc::clone(room))), approvals, Arc::new(Now))
     }
 
     /// Has the owner answer `text` to `item` at [`NOW`].
     fn answer(&self, item: &Awaited, text: &str) {
-        let words = self.words(item.clone());
+        let room = self.room_in(&format!("answered-{}", item.n), vec![item.clone().into()]);
+        let words = self.words(&room);
         let word = Word::Answer {
             item: item.n,
-            mark: Item::from(item).mark().expect("a mark"),
+            mark: room.read(|mailroom| mailroom.item(item)).mark().expect("a mark"),
             text: text.to_owned(),
         };
         let form = Form {
@@ -181,9 +186,9 @@ impl Page {
             Arc::new(buttons)
         });
         OwnerWaits {
-            store: Arc::new(Store::folder(self.home.path().join("tasks"))),
+            store: Arc::new(ReadStore::folder(self.home.path().join("tasks"))),
+            words: Arc::new(self.words(&room)),
             room,
-            words: Arc::new(self.words(item(1, "Pick a name"))),
             buttons,
             staff: Arc::clone(&self.days.staff),
             screens: Arc::clone(&self.days.screens),

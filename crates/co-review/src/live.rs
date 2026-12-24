@@ -34,7 +34,8 @@ pub struct AtHead {
     /// The review groups it requires, by its paths and the gate's own; the turn adds the team lead's tags standing
     /// when it is read.
     pub required: Vec<Group>,
-    /// The base branch's tip; none where GitHub does not say it.
+    /// The commit of the base branch GitHub last compared the PR with, which can lag behind the tip; none where GitHub
+    /// does not say it.
     pub base_sha: Option<Sha>,
     /// Every path it changes.
     pub files: Vec<String>,

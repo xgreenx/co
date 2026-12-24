@@ -33,8 +33,8 @@ use co_core::{PrState, PullRequestRef, Repo, RunRef, Sha};
 use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, Landed, RunStand, WorkflowRun};
 use crate::github::error::GitHubError;
 use crate::github::pull_request::{
-    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeState, Merged, Note, PostId, PrText,
-    PullRequest, SearchHit, SearchKind, Settlement,
+    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, Look, MergeState, Merged, Note, PostId,
+    PrText, PullRequest, SearchHit, SearchKind, Settlement,
 };
 use crate::github::touched::Touched;
 
@@ -46,7 +46,7 @@ pub type ByPr<T> = BTreeMap<PullRequestRef, T>;
 
 /// GitHub's pull requests, repositories, checks and runs. Each read answers now; an
 /// open PR's file list may be kept for its last base and head.
-pub trait GitHub {
+pub trait GitHub: Sync {
     /// The PR `pr` names (a link, a number, a branch, or the checkout's own where None), in `repo` where named.
     fn pull_request(&self, pr: Option<&str>, repo: Option<&Repo>, cwd: &Path) -> Result<PullRequest>;
     /// Open PRs or issues on `owners` that match `flags`, as `gh search` lists them; at most 100.
@@ -65,8 +65,10 @@ pub trait GitHub {
     fn pr_states(&self, prs: &[PullRequestRef]) -> Result<ByPr<PrState>>;
     /// Each PR's state and opener.
     fn links(&self, prs: &[PullRequestRef]) -> Result<ByPr<LinkState>>;
-    /// The base branch of each PR, with its tip.
+    /// The base branch of each PR, with the commit GitHub compares it with.
     fn bases(&self, prs: &[PullRequestRef]) -> Result<ByPr<Base>>;
+    /// `pr` as one answer shows it; none where GitHub does not show it, or it has no commit.
+    fn look(&self, pr: &PullRequestRef) -> Result<Option<Look>>;
     /// How each PR merged or closed.
     fn settlements(&self, prs: &[PullRequestRef]) -> Result<ByPr<Settlement>>;
     /// Every path the PR changes at its head, with the old path of each rename.

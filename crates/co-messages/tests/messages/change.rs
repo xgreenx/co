@@ -144,8 +144,8 @@ impl Desk {
     fn tell(&self, said: &Said) -> Vec<(String, Vec<String>)> {
         let notices = PauseNotices {
             room: Arc::clone(&self.room),
-            staff: self.tasks.shared().clone(),
-            store: self.tasks.shared().clone(),
+            staff: Arc::clone(self.tasks.shared().reading()) as Arc<_>,
+            store: Arc::clone(self.tasks.shared().reading()),
             clock: Arc::new(Stopped),
             turn: Mutex::new(()),
         };

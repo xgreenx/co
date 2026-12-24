@@ -9,7 +9,7 @@ use co_core::{
 use co_store::Plan;
 use co_store::raised::{RaisedId, TaskQuestions};
 use co_store::roster::Roster;
-use co_store::store::{Write, Writer};
+use co_store::store::{ReadStore, Write, Writer};
 use co_store::task::{NoCarry, Step, Task, TaskFile, Tasks};
 
 use crate::company::{Company, CompanyError};
@@ -172,7 +172,9 @@ impl Company<'_> {
             Ok(task)
         })
     }
+}
 
+impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// The questions asked in the task.
     fn asked(&self, task_id: &str) -> Result<TaskQuestions, Refusal> {
         let task = task_id.parse()?;
@@ -185,14 +187,18 @@ impl Company<'_> {
         let asked = asked.inspect_err(|error| tracing::warn!(%error, %task_id, "the task stays open"));
         asked.ok().filter(|asked| asked.open(task_id).is_empty())
     }
+}
 
+impl Company<'_> {
     /// Takes, as this session, each step the task's events already decided, with an `auto:` note; with `seen`, each
     /// linked PR merged or closed on GitHub is recorded settled, and a settled one open again reopened
     /// (`decided`). Any session may take these steps; a manager's `co step` still moves the task.
     pub fn advance(&self, task_id: &str, seen: &Seen) -> Result<Task, CompanyError> {
         self.store.write(|write| self.advanced(write, task_id, seen))
     }
+}
 
+impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// `advance` inside `write`, so a command's own writes and the steps they decide land in one commit.
     pub(crate) fn advanced(&self, write: &mut Write<'_>, task_id: &str, seen: &Seen) -> Result<Task, CompanyError> {
         // An advance writes no verdict, so the status each step leaves asks the carry about no PR.

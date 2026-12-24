@@ -20,6 +20,7 @@ use co_fixtures::tasks::{AT, HEAD, URL, commit_id, pull, step, subject, verdict_
 use co_github::{
     Act, ActError, Acting, Activity, AskAgain, Association, Before, Ci, GitHubReview, Head, IssueText, Login,
     MergeMethod, MergeMethods, MergeState, MergeStatus, Note, PR_FILES, ReviewDecision, ReviewState, RollupState, Seen,
+    Tips,
 };
 use co_messages::queue::HeldPr;
 use co_review::merge::{Attempt, MergeRequest, Merging, StopKind};
@@ -609,6 +610,38 @@ fn a_failed_or_running_check_stops_the_merge_until_read_and_one_billing_refused_
     Ok(())
 }
 
+/// Break: merge a head on which every check passed, though the one that tests it has not started; let the merger's
+/// read lift that; or say nothing of it beside a check that failed.
+#[test]
+fn a_head_whose_tests_have_not_started_does_not_merge() -> Outcome {
+    let desk = Desk::open()?.approved(URL)?.later();
+    let checks = |passed: &[&str]| {
+        let passed: Vec<String> = passed.iter().map(ToString::to_string).collect();
+        with(|ci, _, _| (ci.passed, ci.tests) = (passed, vec!["ci".to_owned()]))
+    };
+    let merge = |github: &FakeGitHub, read| {
+        Merge {
+            desk: &desk,
+            github,
+            read,
+        }
+        .by("manager")
+    };
+    let untested = checks(&["DCO"])?;
+    for read in [None, Some(LATER.parse()?)] {
+        let why = merge(&untested, read)?.unwrap_err();
+        assert!(why.contains("is not tested yet: ci."), "{why}");
+    }
+    let red = with(|ci, _, _| {
+        ci.state = Some(RollupState::Failure);
+        (ci.failing, ci.tests) = (vec!["format".to_owned()], vec!["ci".to_owned()]);
+    })?;
+    let why = merge(&red, Some(LATER.parse()?))?.unwrap_err();
+    assert!(why.contains("is not tested yet: ci."), "{why}");
+    assert!(merge(&checks(&["DCO", "ci"])?, None)?.is_ok());
+    Ok(())
+}
+
 #[test]
 fn red_checks_github_names_none_of_stop_the_merge_until_read() -> Outcome {
     let desk = Desk::open()?.approved(URL)?.later();
@@ -712,6 +745,8 @@ impl Carries for MainMerge {
     fn hold(&mut self, _held: bool) {}
 
     fn expect(&mut self, _urls: &[&PullRequestRef]) {}
+
+    fn told(&mut self, _: &PullRequestRef, _: &Tips, _: Duration) {}
 }
 
 /// Why PR 9 stops for the approves of `positions`.
@@ -1196,7 +1231,7 @@ fn prs_github_works_out_merge_once_it_answers() -> Outcome {
 fn a_push_while_github_works_it_out_stops_the_merge() -> Outcome {
     let mut unsettled = Unsettled::open(3)?;
     let github = &mut unsettled.github;
-    *github.ci_first.get_mut().map_err(|_| "the first checks")? = Some(github.ci.clone());
+    github.ci_first = Some(github.ci.clone());
     github.ci.get_mut(URL).ok_or("PR 9's checks")?.head = commit_id(OLD);
     let refusals = unsettled.refusals()?;
     let [Some(why), None] = refusals.as_slice() else {

@@ -57,6 +57,10 @@ export interface Row {
   /** The first sentence on it, where that is short. */
   says: string | null
   owners: string[]
+  /** Since when the member that took it holds it; none where the plan names its owner itself. */
+  taken: string | null
+  /** When its line in the plan was last written, a take of it included; none where the store cannot tell. */
+  written: string | null
   /** The role it is free for. */
   free_for: string | null
   /** What it waits for. */
@@ -106,6 +110,25 @@ export interface Decision {
   text: string | null
 }
 
+/** `page.decisions`: what the owner decided, the last recorded first. */
+export interface Decisions {
+  decisions: OwnerSaid[]
+  /** Where the rest goes on; none where this is all. */
+  next: string | null
+  /** How many are missing, since a log cannot be read. */
+  unread: number
+}
+
+/** One decision of the owner. */
+export interface OwnerSaid {
+  id: string
+  day: string
+  task: string | null
+  words: string | null
+  settles: string | null
+  replaced_by: string | null
+}
+
 /** An open blocker of a task. */
 export interface Blocker {
   id: string | null
@@ -151,6 +174,8 @@ export interface Item {
   unread?: boolean
   /** What the owner answered to it, null for words the page may not show; none while it is open, as it is again once it is written anew. */
   answered?: { at: string; words: string | null }
+  /** Set where it asks a question of a task, which the first answer ends: nothing is left to change then. */
+  question?: boolean
 }
 
 /** Where a button stands. */
@@ -384,6 +409,47 @@ export interface Switches {
   stopped: string | null
   /** Since when this machine builds one thing at a time; none at all where it can't. */
   quiet: { since: string | null } | null
+}
+
+/** `page.runs`: GitHub's checks of the open requests, and the queue of the machine that the company runs on. */
+export interface TestRuns {
+  /** How far back it goes. */
+  since: string
+  requests: TestedRequest[]
+  /** By number; `null` where the queue does not read. */
+  here: QueuedRun[] | null
+}
+
+export interface TestedRequest {
+  pr: PrLink
+  /** `null` where the page may not show it. */
+  title: string | null
+  owner: string | null
+  task: string | null
+  /** When GitHub was last asked: what came after that is not known here. */
+  read: string
+  /** Whether each check that a merge needs passed, so that what still goes holds nothing up. */
+  through: boolean
+  checks: TestCheck[]
+}
+
+export interface TestCheck {
+  name: string | null
+  stands: 'waits' | 'runs' | 'passed' | 'failed'
+  /** Since when it waits or runs, or when one that ended started. */
+  since: string | null
+  ended: string | null
+}
+
+export interface QueuedRun {
+  id: number
+  owner: string | null
+  /** `null` for a run of a task that the page never shows. One that `holds` the queue has no command to run. */
+  what: { task: string | null; repo: string | null; holds: boolean; command: string | null; front: string | null } | null
+  added: string
+  /** When its turn came. */
+  started: string | null
+  ended: { at: string; how: 'passed' | 'failed' | 'answered' | 'not_run' } | null
 }
 
 /** `page.merges`: whether complete requests merge by themselves, and the requests on hold. */
@@ -623,6 +689,8 @@ export interface Marks {
   /** A look at the disk is ready, or a run that deletes began, got on or ended. */
   disk: number
   deploys: number
+  /** A run of this machine came, began or ended, or GitHub told of new checks. */
+  runs: number
 }
 
 /**
@@ -638,6 +706,7 @@ export interface Routes {
   'page.rows': Rows
   'page.talk': Talk
   'page.history': Past
+  'page.decisions': Decisions
   'page.switches': Switches
   'page.wishes': Wishes
   'page.look': PageLook
@@ -647,6 +716,7 @@ export interface Routes {
   'page.follow': Marks
   'disk.look': DiskLook
   'page.merges': Merges
+  'page.runs': TestRuns
   'page.merge_titles': MergeTitles
   'page.deploys': Deploys
 }
@@ -667,6 +737,7 @@ export interface Parts {
   wishes?: Wishes | null
   disk?: DiskLook | null
   merges?: Merges | null
+  runs?: TestRuns | null
   titles?: MergeTitles | null
   look?: PageLook | null
 }
@@ -960,4 +1031,5 @@ export type AtDoor =
   /** What goes with each press; cookies that no script reads go with the rest. */
   | { is: 'in'; press: string }
   | { is: 'gone' }
-  | { is: 'out' }
+  /** Whether a restart keeps what it ended. */
+  | { is: 'out'; written: boolean }

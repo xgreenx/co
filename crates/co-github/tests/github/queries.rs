@@ -8,12 +8,12 @@ use std::slice;
 use std::time::Duration;
 
 use co_core::company::{APP_LOGIN, BOT_LOGIN, OWNER_LOGIN};
-use co_core::{At, PrState, PullRequestRef};
+use co_core::{At, MainRow, PrState, PullRequestRef};
 use co_fixtures::Program as _;
 use co_fixtures::github::{Answer, ScriptedGh, ci_at, opened};
 use co_github::{
-    Asked, Association, Base, ByPr, Ci, Gh, GitHub, GitHubError, GitHubReview, Head, Login, MergeStatus, Merged, Note,
-    Outcome, PostId, PullRequest, RequiredChecks, ReviewDecision, ReviewState, RollupState,
+    Asked, Association, Base, ByPr, CheckStands, Ci, Gh, GitHub, GitHubError, GitHubReview, Head, Login, MergeStatus,
+    Merged, Note, Outcome, PostId, PullRequest, RequiredChecks, ReviewDecision, ReviewState, RollupState, Tips,
 };
 use tempfile::TempDir;
 
@@ -253,6 +253,34 @@ echo '{"data": {}}'
         .collect();
     let states = Gh::new(gh).with_deadline(Duration::from_secs(5)).merge_states(&prs);
     assert!(states.expect("both answers").is_empty());
+}
+
+/// One query answers for the merge, the notes, the base's tip and the last commit with its parents; a PR with no commit
+/// shows nothing. Break: read the parents from the commits that tell of a push.
+#[test]
+fn a_look_reads_a_pr_from_one_answer() {
+    let look = |newest: &str| {
+        let raw = format!(
+            r#"{{"data": {{"p0": {{"pullRequest": {{"mergeStateStatus": "CLEAN", "reviewDecision": null, "canBeRebased": true, "state": "OPEN", "baseRefName": "main", "baseRepository": {{"defaultBranchRef": {{"name": "main"}}, "rebaseMergeAllowed": true, "mergeCommitAllowed": true, "squashMergeAllowed": true}}, "author": {{"login": "ada", "__typename": "User"}}, "authorAssociation": "MEMBER", "commits": {{"nodes": [{{"commit": {{"committedDate": "2026-12-03T08:00:00Z", "url": "https://github.com/acme/tools/commit/1", "message": "one", "author": null, "parents": {{"totalCount": 1}}}}}}]}}, "comments": {{"nodes": []}}, "reviews": {{"nodes": []}}, "baseRefOid": "{OLD}", "newest": {{"nodes": [{newest}]}}}}}}}}}}"#
+        );
+        let script = ScriptedGh::new(&[Answer::ok(raw)]);
+        let look = script.gh().look(&reference(READABLE)).expect("the answer");
+        assert_eq!(script.calls().len(), 1);
+        look
+    };
+    let merged = format!(
+        r#"{{"commit": {{"oid": "{HEAD}", "parents": {{"nodes": [{{"oid": "{OLD}"}}, {{"oid": "{HEAD}"}}]}}}}}}"#
+    );
+    let shown = look(&merged).expect("a PR with a commit");
+    assert_eq!(shown.merge.status, MergeStatus::Clean);
+    assert!(shown.activity.pushed.is_some());
+    let base = Base {
+        branch: "main".to_owned(),
+        tip: sha(OLD),
+    };
+    let (head, parents) = (sha(HEAD), vec![sha(OLD), sha(HEAD)]);
+    assert_eq!(shown.tips, Tips { base, head, parents });
+    assert_eq!(look(""), None);
 }
 
 /// Each setting on alone. Break: read one of the three from another's field.
@@ -883,12 +911,35 @@ fn ci_is_red_since_the_first_check_that_ran_and_failed() {
 }
 
 /// A made-up answer for PR 31: one machine's first try was cancelled, `lints` was cancelled once and failed once, `docs`
-/// runs, and the base's rules require `ci` and `sign-off`.
+/// runs, `tests on windows` waits for a machine, GitHub gave `nightly` up, and the base's rules require `ci` and `sign-off`.
 const CANCELLED: &str = include_str!("../checks/cancelled-try.json");
+
+/// The settings name what tests a head by its repository and its base branch. Break: name it for every branch, or for
+/// every repository.
+#[test]
+fn a_head_is_tested_by_the_jobs_the_settings_name_for_its_base() {
+    let pr = reference("https://github.com/acme/site/pull/31");
+    let row = |repo: &str, branch: &str, job: &str| {
+        let row =
+            "[[main]]\nrepo = \"REPO\"\nbranch = \"BRANCH\"\nworkflows = { \"ci.yml\" = \"JOB\" }\nrepair = \"30m\"\n";
+        row.replace("REPO", repo).replace("BRANCH", branch).replace("JOB", job)
+    };
+    let rows = [
+        row("acme/site", "main", "whole"),
+        row("acme/site", "next", "other"),
+        row("acme/tools", "main", "tools"),
+    ];
+    let mains = MainRow::read(&rows.concat()).expect("the rows");
+    let script = ScriptedGh::new(&[Answer::ok(CANCELLED), annotated(&[])]);
+    let checks = script.gh().testing_by(mains).checks(slice::from_ref(&pr));
+    assert_eq!(checks.expect("the checks")[&pr].tests, ["whole"]);
+}
 
 /// A cancelled check is told from a failed one, one that runs from both, and the rules' checks are named whether they
 /// run or not. One that started after the last failure is owed since its start. Break: drop `baseRef` from
-/// checks.graphql; count a check that also failed as cancelled; or take the time of the failed ones alone.
+/// checks.graphql; count a check that also failed as cancelled; take the time of the failed ones alone; or drop `status`
+/// from the query, and a check that waits seems to run; or count a completed status alone as no end, and one that GitHub
+/// gave up seems to run.
 #[test]
 fn a_heads_checks_tell_the_cancelled_the_running_and_the_required() {
     let pr = reference("https://github.com/acme/site/pull/31");
@@ -896,12 +947,36 @@ fn a_heads_checks_tell_the_cancelled_the_running_and_the_required() {
     let ci = script.gh().checks(slice::from_ref(&pr)).expect("the checks")[&pr].clone();
     assert_eq!(ci.failing, ["tests on macos", "lints"]);
     assert_eq!(ci.cancelled, ["tests on macos"]);
-    assert_eq!(ci.running, ["docs"]);
-    let started = "2026-12-02T07:33:10+00:00".parse().expect("co's form of a time");
-    assert_eq!(ci.last_owed, Some(started));
+    // One that GitHub gave up told nothing, so a merge still waits for it.
+    assert_eq!(ci.running, ["nightly", "tests on windows", "docs"]);
+    let at = |time: &str| -> Option<At> { Some(time.parse().expect("co's form of a time")) };
+    let stands = |name: &str| {
+        ci.checks
+            .iter()
+            .rfind(|check| check.name == name)
+            .map(|check| check.stands)
+    };
+    assert_eq!(
+        stands("tests on windows"),
+        Some(CheckStands::Waits(at("2026-12-02T07:31:20+00:00")))
+    );
+    assert_eq!(stands("docs"), Some(CheckStands::Runs(at("2026-12-02T07:33:10+00:00"))));
+    let (started, ended) = (at("2026-12-02T07:30:05+00:00"), at("2026-12-02T07:32:40+00:00"));
+    let over = |outcome, started, ended| {
+        Some(CheckStands::Ended {
+            outcome,
+            started,
+            ended,
+        })
+    };
+    assert_eq!(stands("lints"), over(Some(Outcome::Failed), started, ended));
+    let (started, ended) = (at("2026-12-01T07:31:20+00:00"), at("2026-12-02T07:31:20+00:00"));
+    assert_eq!(stands("nightly"), over(None, started, ended));
+    assert_eq!(ci.last_owed, at("2026-12-02T07:33:10+00:00"));
     assert_eq!(ci.required, ["ci", "sign-off"]);
     let query = script.calls()[0].last().cloned().expect("the query");
     assert!(query.contains("requiredStatusChecks { context }"), "{query}");
+    assert!(query.split_whitespace().any(|field| field == "status"), "{query}");
 }
 
 /// A made-up answer for PRs 51 to 56, whose heads each ran their checks twice; on the last two, `tests` runs anew and
@@ -938,8 +1013,9 @@ fn the_newest_run_of_a_check_speaks_for_it() {
 }
 
 /// The required checks alone say how a head stands: the ones the rules require; without rules `ci`, or every check of
-/// a head that runs no `ci`. Break: read the rollup's own state, or count a required check the head does not run yet
-/// as passed.
+/// a head that runs no `ci`; and beside them the ones that test the change. Break: read the rollup's own state; count a
+/// check the head does not run yet as passed, a required one or one that tests the change; or let those that test the
+/// change stand in place of the others.
 #[test]
 fn the_required_checks_of_a_head_decide_how_it_stands() {
     let names = |names: &[&str]| -> Vec<String> { names.iter().map(ToString::to_string).collect() };
@@ -988,6 +1064,55 @@ fn the_required_checks_of_a_head_decide_how_it_stands() {
             },
             RequiredChecks::Failed(names(&["ci"])),
             "FAILED: ci",
+        ),
+        (
+            Ci {
+                tests: names(&["ci"]),
+                ..head(&[], &[], &[], &["DCO"])
+            },
+            RequiredChecks::Untested(names(&["ci"])),
+            "not tested yet: ci",
+        ),
+        (
+            Ci {
+                tests: names(&["ci"]),
+                state: None,
+                ..head(&[], &[], &[], &[])
+            },
+            RequiredChecks::Untested(names(&["ci"])),
+            "not tested yet: ci",
+        ),
+        (
+            Ci {
+                tests: names(&["ci"]),
+                ..head(&[], &[], &["ci"], &["DCO"])
+            },
+            RequiredChecks::Running(names(&["ci"])),
+            "still running: ci",
+        ),
+        (
+            Ci {
+                tests: names(&["ci"]),
+                ..head(&[], &["site"], &[], &["DCO", "ci"])
+            },
+            RequiredChecks::Passed,
+            "passed",
+        ),
+        (
+            Ci {
+                tests: names(&["whole"]),
+                ..head(&[], &["format"], &[], &["DCO", "whole"])
+            },
+            RequiredChecks::Failed(names(&["format"])),
+            "FAILED: format",
+        ),
+        (
+            Ci {
+                tests: names(&["whole"]),
+                ..head(&["DCO"], &[], &["whole"], &["DCO"])
+            },
+            RequiredChecks::Running(names(&["whole"])),
+            "still running: whole",
         ),
     ] {
         assert_eq!(ci.required_checks(), stands, "{ci:?}");

@@ -7,7 +7,7 @@ use co_core::company::OWNER;
 use co_ledger::Projects;
 use co_ledger::decisions::{Holding, Ledger, Level, Line, Moment, PAGE};
 use co_store::log::LogRow as _;
-use co_store::store::{Store, Write};
+use co_store::store::{ReadStore, Write};
 use co_store::task::{Task, Tasks};
 use jiff::Timestamp;
 use jiff::civil::Date;
@@ -26,13 +26,13 @@ pub trait Holdings {
     fn holding_counts(&self, projects: &Projects) -> Result<BTreeMap<String, usize>, CompanyError>;
 }
 
-impl Holdings for Store {
+impl Holdings for ReadStore {
     fn holding_counts(&self, projects: &Projects) -> Result<BTreeMap<String, usize>, CompanyError> {
         let ledger = Ledger::of(self)?;
         let moment = Moment::at(self, day(self.now()));
         let listing = self.tasks()?;
         let mut counts = BTreeMap::new();
-        for task in listing.tasks.iter().filter(|task| task.open()) {
+        for task in listing.iter().filter(|task| task.open()) {
             let held = ledger.holding(task, projects, &moment).own.len();
             if held > 0 {
                 counts.insert(task.id.clone(), held);
@@ -42,7 +42,7 @@ impl Holdings for Store {
     }
 }
 
-impl Company<'_> {
+impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// Prints the page of `task_id`'s decisions as `write` leaves its plan, its log and the ledger, in that write. A
     /// task no decision touches gets none, and a decision log that does not read leaves
     /// the page as it stands: the write
@@ -81,13 +81,17 @@ impl Company<'_> {
             ));
         };
         let projects = Projects::of(self.build)?;
-        let holding = ledger.holding(task, &projects, &Moment::at(self.store, day(self.store.now())));
+        let holding = ledger.holding(
+            task,
+            &projects,
+            &Moment::at(self.store.as_ref(), day(self.store.as_ref().now())),
+        );
         Ok(Wider(&holding).to_string())
     }
 
     /// The decisions as the store holds them now, and none, with a warning, when their log does not read.
     fn ledger(&self) -> Option<Ledger> {
-        Ledger::of(self.store)
+        Ledger::of(self.store.as_ref())
             .inspect_err(|error| tracing::warn!(%error, "co-review: the decision log does not read"))
             .ok()
     }

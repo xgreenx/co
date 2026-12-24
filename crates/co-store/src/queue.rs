@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::roster::{Roster, RosterError, Seating};
-use crate::store::{Store, StoreError};
+use crate::store::{ReadStore, StoreError};
 use crate::task::{Ahead as _, Carries, Seated, Task, Tasks};
 
 /// `store.queue`: `co queue` in either form.
@@ -69,7 +69,11 @@ pub enum QueueError {
 impl Queue {
     /// The queue of `store`, its seats held by each task's members or else the standing staff, with the earlier heads
     /// `carry` hands to each PR's head; `limits` keep a standing member from the seats it never takes.
-    pub fn read<C: Carries + ?Sized>(store: &Store, limits: &StaffLimits, carry: &mut C) -> Result<Queue, QueueError> {
+    pub fn read<C: Carries + ?Sized>(
+        store: &ReadStore,
+        limits: &StaffLimits,
+        carry: &mut C,
+    ) -> Result<Queue, QueueError> {
         let standing = Roster::of(store)?.seating(limits);
         Queue::of(store, &standing, carry)
     }
@@ -78,11 +82,11 @@ impl Queue {
     /// the standing members in `standing`, with the earlier heads `carry` hands to each PR's
     /// head. A done task's PRs wait on no one, as the board lists open tasks alone. A PR the carry cannot tell of is
     /// `unread`, never waiting on a seat that may have answered.
-    pub fn of<C: Carries + ?Sized>(store: &Store, standing: &Seating, carry: &mut C) -> Result<Queue, QueueError> {
+    pub fn of<C: Carries + ?Sized>(store: &ReadStore, standing: &Seating, carry: &mut C) -> Result<Queue, QueueError> {
         let listing = store.tasks()?;
         let mut lines: IndexMap<Group, Line> = IndexMap::new();
         let mut unread = Vec::new();
-        let open = || listing.tasks.iter().filter(|task| task.open());
+        let open = || listing.iter().filter(|task| task.open());
         carry.expect(&open().flat_map(Task::unsettled).collect::<Vec<_>>());
         for task in open() {
             let mut turns = task.turns(carry);
@@ -148,7 +152,7 @@ impl fmt::Display for Queue {
 /// The daemon's answer to [`QueueRoute`]: its store folded at each ask, with the daemon's one carry.
 pub struct Queues {
     /// The store.
-    pub store: Arc<Store>,
+    pub store: Arc<ReadStore>,
     /// What the daemon has read of GitHub to tell which earlier verdicts count.
     pub carry: Arc<KeptCarry>,
     /// What the standing members never take.

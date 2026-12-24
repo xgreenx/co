@@ -14,7 +14,9 @@ use co_core::{
 use co_fixtures::github::{ALL_METHODS, Asked, Batch, FakeGitHub, ci_at};
 use co_fixtures::member_name;
 use co_fixtures::tasks::{AT, HEAD, Stopped, TaskFolder, URL, commit_id, pull, session, verdict_of};
-use co_github::{Carry, Ci, Compare, GitHub, KeptCarry, Known, MergeMethods, MergeState, MergeStatus, RollupState};
+use co_github::{
+    Carry, Ci, Compare, GitHub, KeptCarry, Known, MergeMethods, MergeState, MergeStatus, RollupState, Tips,
+};
 use co_messages::answer::{Answer, Asking};
 use co_messages::envelope::MessageId;
 use co_messages::messages::record::Wake;
@@ -192,6 +194,8 @@ impl Carries for MainMerged {
     fn hold(&mut self, _held: bool) {}
 
     fn expect(&mut self, _: &[&PullRequestRef]) {}
+
+    fn told(&mut self, _: &PullRequestRef, _: &Tips, _: Duration) {}
 }
 
 /// An ask, or an unread message, from dev-4, `id`.
@@ -628,7 +632,7 @@ fn a_second_ask_makes_no_compare() {
     };
     let carry = Arc::new(KeptCarry::new(github.clone(), known, Carry::monotonic()));
     let mut nexts = Nexts {
-        store: desk.folder.shared().clone(),
+        store: Arc::clone(desk.folder.shared().reading()),
         merge: desk.config.approvals.merge.clone(),
         github: github.clone(),
         carry: carry.clone(),
@@ -643,7 +647,7 @@ fn a_second_ask_makes_no_compare() {
         },
     };
     let queues = Queues {
-        store: desk.folder.shared().clone(),
+        store: Arc::clone(desk.folder.shared().reading()),
         carry,
         limits: StaffLimits::default(),
     };

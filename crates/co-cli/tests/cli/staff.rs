@@ -1,8 +1,8 @@
 //! `co staff card` over a task folder: the manager's whole text, kept in `tests/staff/` with `OWNER` for the owner's
 //! name, and the lines a member's card starts with.
 
-use co_cli::cmd::ledger::Office;
 use co_cli::cmd::ledger::decision::{Added, DecisionAdd, ReachFlags, Replaces};
+use co_cli::cmd::ledger::{Office, Pen};
 use co_cli::cmd::staff::{CardArgs, CardText, Desk, Stands};
 use co_core::company::{OWNER, OWNER_WORD};
 use co_core::{At, Blocker, Config, Home, HookRoom, Joined, MANAGER, Refusal, TaskId};
@@ -126,7 +126,7 @@ impl Hall {
     /// What `co staff card` prints for `session` and whether it is a standing member's, or its refusal.
     fn card_of(&self, session: &Session, hook: bool) -> Result<CardText, Refusal> {
         let desk = Desk {
-            store: self.folder.shared(),
+            store: self.folder.shared().reading(),
             session,
             build: self.folder.build(),
             home: &self.home,
@@ -165,16 +165,20 @@ impl Hall {
     /// `add` run by the manager.
     fn record(&self, add: DecisionAdd) -> Outcome {
         let manager = session("local_manager");
-        let office = Office {
-            store: self.folder.store(),
-            session: &manager,
-            home: &Home::of_env()?,
+        let store = self.folder.store();
+        let pen = Pen {
+            office: Office {
+                store: store.reading(),
+                session: &manager,
+                home: &Home::of_env()?,
+                build: self.folder.build(),
+                decisions_md: self.folder.root().join("decisions.md"),
+                now: NOW.parse::<At>()?,
+            },
+            store,
             config: &Config::load(self.folder.build())?,
-            build: self.folder.build(),
-            decisions_md: self.folder.root().join("decisions.md"),
-            now: NOW.parse::<At>()?,
         };
-        match add.run(&office, &Scripted::new())? {
+        match add.run(&pen, &Scripted::new())? {
             Added::Recorded(_) => Ok(()),
             Added::Asked(asked) => Err(asked.to_string().into()),
         }

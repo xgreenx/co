@@ -15,10 +15,10 @@ use co_fixtures::clock::Hands;
 use co_fixtures::github::{Asked, FakeGitHub, Read, TRUNK, Together};
 use co_fixtures::tasks::{commit_id, pull, subject};
 use co_github::carry::FRESH;
-use co_github::{Carry, Compare, KeptCarry, Known};
+use co_github::{Carry, Compare, KeptCarry, Known, Tips};
 use co_store::queue::{Line, Queue, Queues, Wait};
 use co_store::roster::{Seating, Session, Sitter};
-use co_store::store::{Store, Writer};
+use co_store::store::{ReadStore, Store, Writer};
 use co_store::task::{Ahead as _, Carries, LoadError, NoCarry, Tasks as _};
 use jiff::Timestamp;
 
@@ -76,6 +76,8 @@ impl Carries for MainMerge {
     fn hold(&mut self, _held: bool) {}
 
     fn expect(&mut self, _: &[&PullRequestRef]) {}
+
+    fn told(&mut self, _: &PullRequestRef, _: &Tips, _: Duration) {}
 }
 
 /// A task in a plain folder, written by the company's sessions at the times the test sets.
@@ -343,7 +345,7 @@ fn a_queue_reads_several_prs_at_once() {
     }
     let github = Arc::new(github);
     let queues = Queues {
-        store: Arc::new(Store::folder(case.suite.root().join("tasks"))),
+        store: Arc::new(ReadStore::folder(case.suite.root().join("tasks"))),
         carry: Arc::new(KeptCarry::new(
             github.clone(),
             Known::new(case.suite.root().join("known")),

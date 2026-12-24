@@ -117,7 +117,7 @@ impl Merges {
     fn told(&self, now: &str) -> Vec<(String, String)> {
         self.desk.at(now);
         let passed = self.desk.duties.turn(&mut Approved {
-            staff: Arc::new(KeptStaff::of(Arc::clone(&self.desk.store))),
+            staff: Arc::new(KeptStaff::of(Arc::clone(self.desk.store.reading()))),
             room: Arc::clone(&self.desk.room),
             config: Config::load(&Build::compiled()).unwrap(),
             github: Arc::clone(&self.github),
