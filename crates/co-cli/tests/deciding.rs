@@ -6,6 +6,7 @@ use co_cli::cmd::daemon::deciding::LedgerDecides;
 use co_core::{Build, Config, DecisionId, Way};
 use co_fixtures::tasks::{TaskFolder, session};
 use co_ledger::decisions::{LOG, Ledger, Level};
+use co_messages::button::Mark;
 use co_messages::msg::question::{Decides as _, OwnersAnswer};
 use co_messages::question::About;
 use co_messages::word::{Said, Word};
@@ -24,7 +25,7 @@ fn answer(n: u32) -> Said {
         sentence: "Item 1, “Does the menu go live?”: Only the drinks. The rest waits.".to_owned(),
         word: Some(Word::Answer {
             item: 1,
-            mark: "1".repeat(64).parse().expect("a mark"),
+            mark: Mark::of(&"the item").expect("a mark"),
             text,
         }),
         files: Vec::new(),
@@ -64,7 +65,7 @@ fn an_answer_is_one_decision_however_often_it_is_recorded() {
     let rows = |id: DecisionId| {
         let decision = ledger.recorded(id).expect("it stands");
         assert_eq!(decision.words, "Only the drinks.\nThe rest waits.");
-        match &decision.reach.as_ref().expect("a reach").level {
+        match &decision.reach.as_ref().expect("a reach").level() {
             Level::Task { rows, .. } => rows.iter().map(ToString::to_string).collect::<Vec<_>>(),
             other => panic!("it holds for the task alone: {other:?}"),
         }
