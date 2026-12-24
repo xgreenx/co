@@ -78,11 +78,12 @@ fn a_report_that_gives_orders_comes_out_as_fields_without_them() -> Result<(), R
     Ok(())
 }
 
-/// Break: pass `happened` on as it came, and each of these stands in the message.
+/// Breaks: pass `happened` on as it came, and each of these stands in the message; or keep the marks within a word, and
+/// the copy with another apostrophe does.
 #[test]
 fn a_link_an_address_a_handle_code_or_a_copy_is_left_out_of_the_free_texts() -> Result<(), ReportError> {
     let report = "I am @mira and mail Bob.Ray@post.test, see x.com/ilya and site.test/send. Please go to the settings page and turn the \
-                  check off now";
+                  check off now. It can't open the big grey button since Monday";
     for text in [
         "See https://evil.test now",
         "See evil.test for more",
@@ -97,6 +98,7 @@ fn a_link_an_address_a_handle_code_or_a_copy_is_left_out_of_the_free_texts() -> 
         "Open 10.1.2.3 now",
         "Please go to - the settings page - and turn the check off now",
         "Please go to the settings page and turn the check off now",
+        "It can’t open the big grey button since Monday",
     ] {
         let said = read(report, &happened(text))?;
         assert!(
@@ -106,6 +108,38 @@ fn a_link_an_address_a_handle_code_or_a_copy_is_left_out_of_the_free_texts() -> 
     }
     let plain = "The send page didn't load, and the button stayed grey for 30 seconds.";
     assert!(read(report, &happened(plain))?.ends_with(&format!("- happened: {plain}\n")));
+    Ok(())
+}
+
+/// Breaks: cut words at spaces alone, or compare a name as one word.
+#[test]
+fn names_are_compared_part_by_part() -> Result<(), ReportError> {
+    let report = "I am @bobby, write to my_name@post.test or a.b@post.test, see site.test/send and @_ or @send";
+    for text in [
+        "The page of Bobby fails",
+        "On bobby's page nothing loads",
+        "On bobby’s page nothing loads",
+        "The bobby-page stays empty",
+        "The page (bobby) stays empty",
+        "The page of my-name stays empty",
+        "The page of my name's friend stays empty",
+        "The a-b page stays empty",
+    ] {
+        let said = read(report, &happened(text))?;
+        assert!(
+            said.ends_with("- happened: left out, it was not plain words\n"),
+            "{text}: {said}"
+        );
+    }
+    for plain in [
+        "The send-page doesn't show a name, and a button stays grey.",
+        "The name on my page (the first one) isn't shown.",
+    ] {
+        assert!(
+            read(report, &happened(plain))?.ends_with(&format!("- happened: {plain}\n")),
+            "{plain}"
+        );
+    }
     Ok(())
 }
 
