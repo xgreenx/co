@@ -15,8 +15,9 @@ use thiserror::Error;
 
 use crate::answer::{Answer, Asking, Identify, Served};
 use crate::door::{
-    Closed, Encoded, Enrolled, EntryCode, Errand, Holds, Joined, Joins, Knock, Leaves, Listed, Made, NewProof, Pass,
-    ProofKind, Proven, ProviderError, Providers, Purpose, Returns, SignInError, SignIns, Signed, SignedIn, Stood,
+    BrowserLabel, Closed, Encoded, Enrolled, EntryCode, Errand, Holds, Joined, Joins, Knock, Leaves, Listed, Look,
+    LookRoute, Made, NewProof, Pass, ProofKind, Proven, ProviderError, Providers, Purpose, Returns, SignInError,
+    SignIns, Signed, SignedIn, Stood,
 };
 use crate::members::Staff;
 use crate::messages::WatcherNotice;
@@ -279,7 +280,7 @@ impl DoorNews {
 
 /// The sign-ins, whom they ask, and who hears of them.
 pub struct SignInDesk {
-    page: SignIns,
+    page: Arc<SignIns>,
     providers: Providers,
     news: DoorNews,
     /// When the managers last heard of a browser that stopped after too few proofs.
@@ -288,7 +289,7 @@ pub struct SignInDesk {
 
 impl SignInDesk {
     /// The desk over `page`.
-    pub fn of(page: SignIns, providers: Providers, news: DoorNews) -> SignInDesk {
+    pub fn of(page: Arc<SignIns>, providers: Providers, news: DoorNews) -> SignInDesk {
         SignInDesk {
             page,
             providers,
@@ -297,10 +298,16 @@ impl SignInDesk {
         }
     }
 
+    /// Who is signed in.
+    pub fn page(&self) -> &Arc<SignIns> {
+        &self.page
+    }
+
     /// Everything it answers; `identify` names the member behind an act on the list.
     pub fn handlers(self, identify: &Arc<dyn Identify>) -> Vec<Arc<dyn Handler>> {
         let desk = Arc::new(self);
         vec![
+            Arc::new(ForBrowsers::<LookRoute>::of(&desk)),
             Arc::new(ForBrowsers::<StartRoute>::of(&desk)),
             Arc::new(ForBrowsers::<LeaveRoute>::of(&desk)),
             Arc::new(ForBrowsers::<ProveRoute>::of(&desk)),
@@ -382,6 +389,15 @@ impl<R> ForBrowsers<R> {
             desk: Arc::clone(desk),
             route: PhantomData,
         }
+    }
+}
+
+impl Serves for ForBrowsers<LookRoute> {
+    type Route = LookRoute;
+    type Error = SignInError;
+
+    fn serve(&self, Look { pass, uses }: Look) -> Result<Option<BrowserLabel>, SignInError> {
+        Ok(self.desk.page.look(&pass, uses)?.map(|browser| browser.name))
     }
 }
 

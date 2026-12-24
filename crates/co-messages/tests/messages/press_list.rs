@@ -100,6 +100,7 @@ pub(crate) struct World {
     reads: Mutex<BTreeMap<String, Seen>>,
     started: Mutex<Vec<String>>,
     begins: Condvar,
+    during: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl World {
@@ -108,6 +109,11 @@ impl World {
         let started = self.started.lock().expect("the starts");
         let few = |started: &mut Vec<String>| started.len() < many;
         self.begins.wait_while(started, few).expect("the starts").clone()
+    }
+
+    /// `happens` while the next act starts.
+    pub(crate) fn during(&self, happens: impl FnOnce() + Send + 'static) {
+        *self.during.lock().expect("what happens") = Some(Box::new(happens));
     }
 
     fn look_at(&self, act: &Act) -> Look {
@@ -143,6 +149,9 @@ impl Acting for World {
     fn start(&self, act: &Act, _: &Doer, _: &Before) -> Seen {
         self.started.lock().expect("the starts").push(act.page());
         self.begins.notify_all();
+        if let Some(happens) = self.during.lock().expect("what happens").take() {
+            happens();
+        }
         let mut starts = self.starts.lock().expect("the answers");
         starts
             .get_mut(&act.page())
@@ -267,7 +276,7 @@ impl Page {
             open.map(|kept| kept.list.list).collect()
         };
         for list in self.pressing.room.read(open) {
-            self.pressing.run_list(list);
+            self.pressing.run_list(list, || true);
         }
     }
 
@@ -668,7 +677,7 @@ fn a_stop_of_all_work_ends_the_turns_of_a_list_pressed_before_it() {
     };
     let begun = later.go_on(1, &list.alone(2), &laptop()).expect("a press");
     begun.finish();
-    later.run_list(1);
+    later.run_list(1, || true);
     assert_eq!(list.started(), pages(&[1, 2, 3]));
 }
 
