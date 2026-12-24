@@ -68,7 +68,7 @@ impl Source {
         let Some(cited) = self.cited()? else {
             return Ok(());
         };
-        if !tasks.listed(cited) {
+        if !tasks.listed(cited)? {
             let refusal = format!("{self}: the store holds no file spelt {}", cited);
             return Err(Refusal::new(refusal).into());
         }

@@ -582,7 +582,7 @@ impl UsageArgs {
             .iter()
             .filter_map(|member| {
                 let vendor: Vendor = member.harness.parse().ok()?;
-                let record = LauncherRecord::read(&home.launchers().join(&member.name));
+                let record = LauncherRecord::look(&home.launchers().join(&member.name));
                 Some(HarnessUsage {
                     member: &member.name,
                     vendor: vendor.plan(),
@@ -926,6 +926,15 @@ impl Desk<'_> {
 
     /// Whether a watcher's wake of `member` runs now; never inside a wake, whose own claude is no wake.
     fn waking(&self, member: &str) -> bool {
-        !self.in_wake && Wakes::default().runs(member, &SessionRecords(self.home.claude_sessions()).all())
+        if self.in_wake {
+            return false;
+        }
+        match SessionRecords(self.home.claude_sessions()).all() {
+            Ok(records) => Wakes::default().runs(member, &records),
+            Err(error) => {
+                tracing::warn!(%member, %error, "co staff card: whether a wake runs beside is not told");
+                false
+            }
+        }
     }
 }

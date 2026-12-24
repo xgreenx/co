@@ -26,7 +26,18 @@ impl Ringer {
         let Some(since) = since else {
             return;
         };
-        if !self.live(&self.processes.records(), &wake.member, Some(&wake.claude)) {
+        let records = match self.processes.records() {
+            Ok(records) => records,
+            Err(error) => {
+                tracing::warn!(
+                    member = wake.member.as_str(),
+                    %error,
+                    "co_watch::ring: the ended wake was not handed over"
+                );
+                return;
+            }
+        };
+        if !self.live(&records, &wake.member, Some(&wake.claude)) {
             return;
         }
         let ask = HandoverAsk {

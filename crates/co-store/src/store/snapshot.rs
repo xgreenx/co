@@ -221,11 +221,11 @@ impl Tasks for Snapshot<'_> {
         }
     }
 
-    fn listed(&self, path: &str) -> bool {
+    fn listed(&self, path: &str) -> Result<bool, StoreError> {
         match &self.record {
             Record::Folder => self.store.listed(path),
-            Record::Empty => false,
-            Record::Commit(commit) => commit.blobs.contains_key(path),
+            Record::Empty => Ok(false),
+            Record::Commit(commit) => Ok(commit.blobs.contains_key(path)),
         }
     }
 }

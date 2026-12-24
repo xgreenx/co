@@ -691,7 +691,7 @@ impl Transcripts {
         let directory = Directory::load(store).map_err(|e| Refusal::new(format!("the members: {e}")))?;
         Ok(Transcripts {
             projects: home.claude_projects(),
-            members: directory.conversations(&SessionRecords(home.claude_sessions())),
+            members: directory.conversations(&SessionRecords(home.claude_sessions()))?,
         })
     }
 

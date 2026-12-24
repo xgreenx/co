@@ -216,15 +216,29 @@ fn a_member_s_conversations_are_every_one_its_processes_ran() {
         fs::write(dir.path().join(format!("{pid}.json")), record).expect("a record");
     }
 
-    let of = |member| records.conversations_of(member).into_iter().collect::<Vec<_>>();
+    let of = |member| Vec::from_iter(records.conversations_of(member).expect("the records"));
 
     assert_eq!(of("local_dev-1"), ["c-first", "c-now", "c-other"]);
     assert_eq!(of("headless"), ["headless"]);
     assert_eq!(of("local_dev-3"), Vec::<String>::new());
 }
 
-/// A wake's result file gives when it ended; a failed wake answered nothing and reads as none, and an empty result is
-/// a wake still running.
+/// A folder of records that is gone holds none, and one that does not list is an error naming it. Break: answer no
+/// record for both, and every session counts as ended.
+#[test]
+fn records_that_do_not_list_are_an_error_and_a_folder_that_is_gone_holds_none() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let records = SessionRecords(dir.path().join("sessions"));
+    assert_eq!(records.all().expect("no folder"), Sessions::default());
+    fs::write(&records.0, "").expect("a file in the folder's place");
+    let error = records.all().expect_err("no folder to list").to_string();
+    let told = format!("the session records in {} do not read: ", records.0.display());
+    assert!(error.starts_with(&told), "{error}");
+}
+
+/// A wake's result file gives when it ended; a failed wake answered nothing and reads as none, as one whose
+/// result does not parse does, and an empty result is a wake still running. Break: take a result that does not parse
+/// for a wake that answered.
 #[test]
 fn the_last_wake_ended_at_its_result_s_time_unless_it_failed() {
     let dir = tempfile::tempdir().expect("a folder");
@@ -241,6 +255,7 @@ fn the_last_wake_ended_at_its_result_s_time_unless_it_failed() {
     )
     .expect("written");
     fs::write(dir.path().join("local_dev-1.json"), "").expect("written");
+    fs::write(dir.path().join("local_dev-2.json"), r#"{"is_error": tr"#).expect("written");
     let wakes = Wakes(dir.path().to_owned());
     assert_eq!(
         wakes.woken_at("local_rev-1").map(|at| at.to_string()).as_deref(),
@@ -248,6 +263,7 @@ fn the_last_wake_ended_at_its_result_s_time_unless_it_failed() {
     );
     assert_eq!(wakes.woken_at("local_lead-1"), None);
     assert!(wakes.woken_at("local_dev-1").is_some());
+    assert_eq!(wakes.woken_at("local_dev-2"), None);
     assert_eq!(wakes.woken_at("local_never"), None);
 }
 

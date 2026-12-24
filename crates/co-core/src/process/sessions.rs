@@ -1,15 +1,28 @@
 //! What the session records say of the members: which Claude conversations are a member's, which one a wake
 //! continues, and whether a member's session works, idles or runs only in the watcher's wakes.
 
-use std::fs;
-use std::iter;
 use std::path::PathBuf;
+use std::{fs, io, iter};
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
+use thiserror::Error;
 
 use super::{Pid, SessionRecord, SessionRecords, lstart};
-use crate::{At, Home, LastChange as _};
+use crate::there::IfThere as _;
+use crate::{At, Home, LastChange as _, Refuses};
+
+/// Claude Code's folder of session records does not list, so nobody can tell which sessions run.
+#[derive(Debug, Error)]
+#[error("the session records in {} do not read: {source}", folder.display())]
+pub struct SessionsError {
+    /// The folder.
+    folder: PathBuf,
+    /// Why.
+    source: io::Error,
+}
+
+impl Refuses for SessionsError {}
 
 /// The session records read at one moment, live or not.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -105,22 +118,24 @@ impl SessionRecord {
 }
 
 impl SessionRecords {
-    /// Every record in the folder, live or not; one that does not read is skipped.
-    pub fn all(&self) -> Sessions {
-        let Ok(entries) = fs::read_dir(&self.0) else {
-            return Sessions::default();
+    /// Every record in the folder, live or not; one that does not read is skipped, and a folder that is not there holds
+    /// none.
+    pub fn all(&self) -> Result<Sessions, SessionsError> {
+        let unread = |source| SessionsError {
+            folder: self.0.clone(),
+            source,
         };
-        Sessions(
-            entries
-                .filter_map(|entry| {
-                    let path = entry.ok()?.path();
-                    if path.extension()? != "json" {
-                        return None;
-                    }
-                    serde_json::from_slice(&fs::read(path).ok()?).ok()
-                })
-                .collect(),
-        )
+        let Some(entries) = fs::read_dir(&self.0).if_there().map_err(unread)? else {
+            return Ok(Sessions::default());
+        };
+        let mut records = Vec::new();
+        for entry in entries {
+            let path = entry.map_err(unread)?.path();
+            if path.extension().is_some_and(|extension| extension == "json") {
+                records.extend(fs::read(path).ok().and_then(|raw| serde_json::from_slice(&raw).ok()));
+            }
+        }
+        Ok(Sessions(records))
     }
 }
 
@@ -183,14 +198,13 @@ impl Wakes {
     }
 
     /// When the member's last wake ended, by its result file's time; none for one never woken or whose last wake
-    /// failed, which answered none of its messages. An empty result is a wake still running.
+    /// failed, which answered none of its messages, or left a result that does not parse. An empty result is a wake
+    /// still running.
     pub fn woken_at(&self, member: &str) -> Option<At> {
         let path = self.0.join(format!("{member}.json"));
         let ended = fs::metadata(&path).ok()?.changed()?;
-        let result: WakeResult = fs::read(&path)
-            .ok()
-            .and_then(|raw| serde_json::from_slice(&raw).ok())
-            .unwrap_or_default();
-        (!result.is_error).then(|| At::from(ended))
+        let raw = fs::read(&path).ok()?;
+        let answered = raw.is_empty() || serde_json::from_slice(&raw).is_ok_and(|result: WakeResult| !result.is_error);
+        answered.then(|| At::from(ended))
     }
 }
