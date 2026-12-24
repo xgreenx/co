@@ -36,7 +36,12 @@ pub(crate) enum Number {
     Message(MessageId),
     /// A pull request.
     PullRequest(PullRequestRef),
+    /// An item that left the owner's list.
+    Item(u32),
 }
+
+/// What stands before an item's number, which a line's has not.
+const ITEM: &str = "item-";
 
 /// A part of a talk or history, cut by [`Place::part`].
 pub(crate) struct Part<E> {
@@ -112,6 +117,7 @@ impl fmt::Display for Place {
             Number::Word(id) => write!(f, "{id}"),
             Number::Message(id) => write!(f, "{id}"),
             Number::PullRequest(pr) => write!(f, "{pr}"),
+            Number::Item(n) => write!(f, "{ITEM}{n}"),
         }
     }
 }
@@ -127,7 +133,9 @@ impl FromStr for Place {
             let word = || number.parse().ok().map(Number::Word);
             let message = || number.parse().ok().map(Number::Message);
             let pull = || number.parse().ok().map(Number::PullRequest);
-            let number = line().or_else(decision).or_else(word).or_else(message).or_else(pull)?;
+            let item = || number.strip_prefix(ITEM)?.parse().ok().map(Number::Item);
+            let logged = line().or_else(decision).or_else(word).or_else(message);
+            let number = logged.or_else(pull).or_else(item)?;
             Some(Place::new(at.parse().ok()?, number))
         };
         read().ok_or_else(|| PlaceError(text.to_owned()))

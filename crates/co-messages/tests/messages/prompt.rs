@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, mpsc};
 use std::thread;
 use std::time::Duration;
@@ -24,6 +24,7 @@ use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Record, Sent, Switch};
 use co_messages::messages::room::Room;
 use co_messages::msg::begun::Begun;
+use co_messages::msg::decisions::{Decisions, LogEnd};
 use co_messages::msg::delivered::{Delivered, Deliveries, Underway};
 use co_messages::msg::prompt::{DELIVERED, Prompting, Starts, WAKE_HOLD};
 use co_messages::msg::reads::Reading;
@@ -134,6 +135,22 @@ struct OwesNone;
 impl Owing for OwesNone {
     fn learned(&self, _: &str) -> Result<Vec<TaskId>, Refusal> {
         Ok(Vec::new())
+    }
+}
+
+/// Counts the looks for new decisions of the developer.
+#[derive(Clone, Default)]
+struct Looks(Arc<AtomicUsize>);
+
+impl Decisions for Looks {
+    fn tell(&self, member: &CompanySession) -> Result<Option<LogEnd>, Refusal> {
+        assert_eq!(member.as_str(), DEV);
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Ok(None)
+    }
+
+    fn in_force(&self, _: &CompanySession, _: HookRoom) -> Result<Option<String>, Refusal> {
+        Err(Refusal::new("a post asks for the new ones alone"))
     }
 }
 
@@ -268,6 +285,7 @@ struct Desk {
     deliveries: Arc<Deliveries>,
     begun: Arc<Begun>,
     ear: Ear,
+    decisions: Looks,
 }
 
 impl Desk {
@@ -294,6 +312,7 @@ impl Desk {
                 stopped: false,
                 waking: false,
             },
+            decisions: Looks::default(),
             folder,
         }
     }
@@ -333,6 +352,7 @@ impl Desk {
             hearing,
             deliveries: Arc::clone(&self.deliveries),
             begun: Arc::clone(&self.begun),
+            decisions: Arc::new(self.decisions.clone()),
             starts: Arc::new(Untold),
             clock: Arc::new(Stopped(at)),
         }
@@ -1414,4 +1434,12 @@ fn a_delivery_to_a_conversation_with_no_transcript_goes_again_after_a_while() {
     assert_eq!(desk.post(), []);
     let past = now() + SignedDuration::try_from(Deliveries::UNSEEN).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(desk.post_as(As(JOINED), past), [id(1)]);
+}
+
+/// A post looks for the member's new decisions once, also under a stop, where their notice waits unread.
+#[test]
+fn a_post_looks_for_the_new_decisions() {
+    let desk = Desk::new(&[]);
+    desk.posted_now();
+    assert_eq!(desk.decisions.0.load(Ordering::SeqCst), 1);
 }

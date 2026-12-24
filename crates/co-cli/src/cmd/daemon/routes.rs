@@ -20,10 +20,12 @@ use co_messages::messages::room::Room;
 use co_messages::msg::awaited::Following;
 use co_messages::msg::begun::Begun;
 use co_messages::msg::buttons::KeptButtons;
+use co_messages::msg::decisions::{DecisionsRoute, StoreDecisions};
 use co_messages::msg::delivered::Deliveries;
 use co_messages::msg::due::Ringing;
 use co_messages::msg::held::HoldNotices;
 use co_messages::msg::notices::WakeNotices;
+use co_messages::msg::press::judged::Judges;
 use co_messages::msg::press::routes::Presses;
 use co_messages::msg::prompt::Prompting;
 use co_messages::msg::reads::Reading;
@@ -206,6 +208,10 @@ impl<'d> Routes<'d> {
         missing: SyncSender<()>,
     ) -> Result<(Server, Option<Tended>), Refusal> {
         let (news, heard) = PressNews::of(Arc::clone(&self.room));
+        let judges = Judges {
+            screens: self.screens.clone(),
+            works: self.staff.clone(),
+        };
         let desk = self.sign_in();
         let door = desk.as_ref().map(SignInDesk::page);
         let disk = self.disk();
@@ -216,6 +222,7 @@ impl<'d> Routes<'d> {
             pressing,
             words: Arc::new(self.word_mail()),
             disk: Arc::new(disk.clone()),
+            judges,
         });
         let buttons = presses.as_ref().map(|presses| Arc::clone(&presses.buttons));
         let mut handlers = self.events(arrived, Arc::new(news), buttons.clone())?;
@@ -293,12 +300,19 @@ impl<'d> Routes<'d> {
             Arc::clone(&deliveries),
             self.clock.clone(),
         );
+        let decisions = Arc::new(StoreDecisions::of(
+            self.daemon.store.clone(),
+            self.staff.clone(),
+            self.room.clone(),
+            self.clock.clone(),
+        ));
         let prompting = Prompting {
             room: self.room.clone(),
             staff: self.staff.clone(),
             hearing: self.hearing.clone(),
             deliveries: Arc::clone(&deliveries),
             begun: self.begun(),
+            decisions: decisions.clone(),
             starts: self.followed.runs.clone(),
             clock: self.clock.clone(),
         };
@@ -378,6 +392,7 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<WaitRoute, _>::of(wait, identify.clone())),
             Arc::new(Served::<PromptRoute, _>::of(prompting.clone(), identify.clone())),
             Arc::new(Served::<PostRoute, _>::of(prompting, identify.clone())),
+            Arc::new(Served::<DecisionsRoute, _>::of(decisions, identify.clone())),
             Arc::new(Served::<StandsRoute, _>::of(standing, identify.clone())),
             Arc::new(Served::<HeldRoute, _>::of(held, identify.clone())),
             Arc::new(Served::<SendRoute, _>::of(sending.clone(), identify.clone())),
@@ -540,6 +555,7 @@ impl<'d> Routes<'d> {
         };
         let history = TaskHistory {
             store: store.clone(),
+            room: self.room.clone(),
             staff: self.staff.clone(),
             screens: self.screens.clone(),
             build: self.daemon.build.clone(),

@@ -217,7 +217,7 @@ impl Shown {
     }
 
     /// Each text of it.
-    fn texts(&self) -> impl Iterator<Item = &str> {
+    pub fn texts(&self) -> impl Iterator<Item = &str> {
         let facts = self.facts.iter().flat_map(|part| [part.name.as_str(), &part.text]);
         let notes = self.notes.iter().map(String::as_str);
         [self.words.as_str()].into_iter().chain(facts).chain(notes)
