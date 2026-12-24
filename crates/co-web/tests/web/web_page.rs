@@ -20,7 +20,7 @@ const FILES: [(&str, &str); 7] = [
     ("hello.js", "open"),
     ("main.js", "shut"),
     ("deep/er/look.css", "far down"),
-    ("answers/tasks.ts", "a sample"),
+    ("answers/page.tasks.json", "{}"),
 ];
 
 /// A folder that holds the small page.
@@ -62,7 +62,7 @@ fn a_laid_page_is_served_as_its_list_says() {
         ("/door/new", "a stranger's"),
         ("/start.html", ""),
         ("/page.json", ""),
-        ("/answers/tasks.ts", ""),
+        ("/answers/page.tasks.json", ""),
         ("/look.css", ""),
     ] {
         assert_eq!(inside(path), text, "signed in: {path}");
@@ -85,8 +85,12 @@ fn a_folder_with_anything_wrong_in_it_is_no_page() {
     type Spoils = fn(&Laid);
     let link = |laid: &Laid| symlink("main.js", laid.0.path().join("other.js")).expect("a link");
     let named = |from: &str, to: &str| LIST.replace(from, to);
-    assert!(Laid::small().read().is_ok());
-    let spoilt: [(Spoils, &str); 6] = [
+    let commit = "a".repeat(40);
+    let laid = Laid::small();
+    laid.put("page.json", &named("1,", &format!(r#"1, "answers": "{commit}","#)));
+    let answers = laid.read().expect("a page").answers().map(ToString::to_string);
+    assert_eq!(answers, Some(commit));
+    let spoilt: [(Spoils, &str); 7] = [
         (|laid| laid.put("notes.txt", ""), "notes.txt: a page holds"),
         (|laid| laid.put("deep/page.json", ""), "deep/page.json: a page holds"),
         (
@@ -95,6 +99,10 @@ fn a_folder_with_anything_wrong_in_it_is_no_page() {
         ),
         (|laid| laid.put("answers/a.js", ""), "answers/a.js stands at an address"),
         (|laid| laid.put("a b.js", ""), "a b.js: a name holds"),
+        (
+            |laid| laid.put("big.js", &"x".repeat(16_000_000)),
+            "more than 16000000 bytes",
+        ),
         (link, "other.js is neither a file nor a folder"),
     ];
     for (spoils, why) in spoilt {
@@ -109,7 +117,10 @@ fn a_folder_with_anything_wrong_in_it_is_no_page() {
         (named("hello.html", "main.js"), "main.js to be opened"),
         (named("hello.js", "none.js"), "names none.js"),
         (named("hello.js", "start.html"), "names start.html"),
+        (named("hello.js", "../main.js"), "names ../main.js"),
+        (named("hello.js", "/hello.js"), "names /hello.js"),
         (named("\"open\"", "\"shut\""), "unknown field"),
+        (named("1,", r#"1, "answers": "main","#), "page.json"),
     ] {
         let laid = Laid::small();
         laid.put("page.json", &list);

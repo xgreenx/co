@@ -83,7 +83,11 @@ impl Command for SettingsArgs {
                 return Ok(ExitCode::SUCCESS);
             }
             Some(Alone::Web { folder }) => {
-                WebPage::read(&folder).map_err(|e| Refusal::new(format!("co settings web: {e}")))?;
+                let page = WebPage::read(&folder).map_err(|e| Refusal::new(format!("co settings web: {e}")))?;
+                if let Some(commit) = page.answers() {
+                    ctx.out
+                        .print(format_args!("the page was built for the answers of {commit}\n"))?;
+                }
                 return Ok(ExitCode::SUCCESS);
             }
             None => {}

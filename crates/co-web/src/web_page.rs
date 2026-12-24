@@ -8,7 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use co_core::IfThere as _;
+use co_core::{IfThere as _, Sha};
 use serde::Deserialize;
 use thiserror::Error;
 
@@ -16,6 +16,10 @@ use thiserror::Error;
 const LIST: &str = "page.json";
 /// What the link to a program's page adds to the program's name.
 const BESIDE: &str = ".web";
+/// Where a page keeps the samples of the answers it was built for, which no browser gets.
+const SAMPLES: &str = "answers/";
+/// The most bytes that the files of a page have together.
+const LARGEST: u64 = 16_000_000;
 /// The version of the list that this server reads.
 const VERSION: u32 = 1;
 /// The first parts of the addresses that the server answers itself.
@@ -62,6 +66,8 @@ struct List {
     stranger: String,
     /// The files that load without a sign-in.
     open: Vec<String>,
+    /// The commit of co whose samples the page keeps.
+    answers: Option<Sha>,
 }
 
 /// Why a folder is no page.
@@ -88,8 +94,11 @@ pub enum WebPageError {
     #[error("{0}: a name holds letters without accents, digits, `-`, `_` and `.` alone")]
     Name(String),
     /// An ending of which a browser would be told nothing true.
-    #[error("{0}: a page holds html, css, js and webp, and beside them only .ts and {LIST}")]
+    #[error("{0}: a page holds html, css, js and webp, and beside them only .ts, {LIST} and {SAMPLES}*.json")]
     Kind(String),
+    /// More than a browser should ever load.
+    #[error("its files have more than {LARGEST} bytes")]
+    Large,
     /// A file at an address that the server answers itself.
     #[error("{0} stands at an address of co")]
     Taken(String),
@@ -109,6 +118,7 @@ pub struct WebPage {
     owner: Arc<File>,
     stranger: Arc<File>,
     open: HashSet<String>,
+    answers: Option<Sha>,
 }
 
 /// The files compiled in: `build.rs` writes the list from the folder `web`.
@@ -128,6 +138,7 @@ impl WebPage {
             open: ["door.js", "passkey.js", "door.css", "look.css", "dom.js"]
                 .map(str::to_owned)
                 .to_vec(),
+            answers: None,
         };
         WebPage::of(files.collect(), list)
     }
@@ -159,6 +170,7 @@ impl WebPage {
         let list = folder.join(LIST);
         let list = serde_json::from_slice(&fs::read(&list).map_err(unread(&list))?)?;
         let mut files = BTreeMap::new();
+        let mut size = 0;
         let mut folders = vec![(folder.to_owned(), String::new())];
         while let Some((folder, within)) = folders.pop() {
             for found in fs::read_dir(&folder).map_err(unread(&folder))? {
@@ -175,6 +187,10 @@ impl WebPage {
                 } else if !kind.is_file() {
                     return Err(WebPageError::NotPlain(served));
                 } else if let Some(kind) = WebPage::kind(&served)? {
+                    size += found.metadata().map_err(unread(&path))?.len();
+                    if size > LARGEST {
+                        return Err(WebPageError::Large);
+                    }
                     let body = Cow::Owned(fs::read(&path).map_err(unread(&path))?);
                     files.insert(served, File { kind, body });
                 }
@@ -191,7 +207,7 @@ impl WebPage {
             Some("js") => Ok(Some(Kind::Js)),
             Some("webp") => Ok(Some(Kind::Webp)),
             Some("ts") => Ok(None),
-            _ if path == LIST => Ok(None),
+            Some("json") if path == LIST || path.starts_with(SAMPLES) => Ok(None),
             _ => Err(WebPageError::Kind(path.to_owned())),
         }
     }
@@ -222,7 +238,13 @@ impl WebPage {
             owner,
             stranger,
             open: list.open.into_iter().collect(),
+            answers: list.answers,
         })
+    }
+
+    /// The commit of co whose samples the page keeps, as its list names it.
+    pub fn answers(&self) -> Option<&Sha> {
+        self.answers.as_ref()
     }
 
     /// What a browser gets that is not signed in, at every address but those of the open files.
