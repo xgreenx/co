@@ -1,8 +1,8 @@
 //! What Slack pushes, read as somebody's message to the application.
 
 use co_core::{ChatMessage, SlackConversation, SlackIdError, SlackPerson, SlackPlace, SlackTime, SlackWorkspace};
-use serde::Deserialize;
 use serde::de::IgnoredAny;
+use serde::{Deserialize, Serialize};
 
 use crate::book::Noted;
 use crate::call::SlackSelf;
@@ -78,16 +78,17 @@ struct Payload {
     event: Event,
 }
 
+/// A message, as Slack pushes it and as its lists hold it.
 #[derive(Deserialize)]
-struct Event {
+pub(crate) struct Event {
     #[serde(rename = "type")]
     kind: String,
     subtype: Option<String>,
     channel_type: Option<String>,
     channel: Option<String>,
-    user: Option<String>,
-    text: Option<String>,
-    ts: Option<SlackTime>,
+    pub(crate) user: Option<String>,
+    pub(crate) text: Option<String>,
+    pub(crate) ts: Option<SlackTime>,
     thread_ts: Option<SlackTime>,
     edited: Option<IgnoredAny>,
     bot_id: Option<IgnoredAny>,
@@ -95,25 +96,46 @@ struct Event {
     app_id: Option<IgnoredAny>,
     #[serde(default)]
     files: Vec<IgnoredAny>,
+    /// What the program that posted it put beside it.
+    metadata: Option<Beside>,
+}
+
+/// What stands unseen beside a post.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Beside {
+    Mark(Mark),
+    /// Another program's.
+    Other(IgnoredAny),
+}
+
+/// What a post of the application carries unseen, so that it finds its own answer again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Mark {
+    event_type: String,
+    event_payload: Marked,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Marked {
+    mark: String,
+}
+
+impl Mark {
+    /// The one of `mark`.
+    pub(crate) fn of(mark: &str) -> Mark {
+        Mark {
+            event_type: "company_answer".to_owned(),
+            event_payload: Marked { mark: mark.to_owned() },
+        }
+    }
 }
 
 impl Heard {
     /// The message in the event `text`, to the application that is `own`.
     pub(crate) fn of(text: &str, own: &SlackSelf) -> Result<Heard, Ignored> {
         let Payload { team_id, event } = serde_json::from_str(text)?;
-        if event.bot_id.is_some() || event.bot_profile.is_some() || event.app_id.is_some() {
-            return Err(Ignored::Program);
-        }
-        if event.edited.is_some() {
-            return Err(Ignored::Edit);
-        }
-        match event.subtype.as_deref() {
-            None | Some("file_share" | "thread_broadcast") => {}
-            Some("bot_message") => return Err(Ignored::Program),
-            Some("message_changed") => return Err(Ignored::Edit),
-            Some(_) => return Err(Ignored::Other),
-        }
-        let (Some(channel), Some(user), Some(time)) = (event.channel, event.user, event.ts) else {
+        let Some(channel) = &event.channel else {
             return Err(Ignored::Other);
         };
         let conversation: SlackConversation = format!("{team_id}/{channel}").parse()?;
@@ -123,24 +145,57 @@ impl Heard {
             ("message", SlackPlace::Direct) if direct => {}
             _ => return Err(Ignored::Other),
         }
-        let from = SlackPerson::of(&team_id, &user)?;
+        event.heard(&conversation, own)
+    }
+}
+
+impl Event {
+    /// Whether it is a message to the application that is `own`, in `conversation`.
+    pub(crate) fn is_to(&self, own: &SlackSelf, conversation: &SlackConversation) -> bool {
+        let mentions = |text: &String| text.contains(&own.mention());
+        conversation.place() == SlackPlace::Direct || self.text.as_ref().is_some_and(mentions)
+    }
+
+    /// Whether the application that is `own` posted it with `mark`.
+    pub(crate) fn is_marked(&self, own: &SlackSelf, mark: &Mark) -> bool {
+        self.user.as_deref() == Some(own.user.user())
+            && matches!(&self.metadata, Some(Beside::Mark(beside)) if beside == mark)
+    }
+
+    /// What a person says in it, in `conversation`.
+    pub(crate) fn heard(self, conversation: &SlackConversation, own: &SlackSelf) -> Result<Heard, Ignored> {
+        if self.bot_id.is_some() || self.bot_profile.is_some() || self.app_id.is_some() {
+            return Err(Ignored::Program);
+        }
+        if self.edited.is_some() {
+            return Err(Ignored::Edit);
+        }
+        match self.subtype.as_deref() {
+            None | Some("file_share" | "thread_broadcast") => {}
+            Some("bot_message") => return Err(Ignored::Program),
+            Some("message_changed") => return Err(Ignored::Edit),
+            Some(_) => return Err(Ignored::Other),
+        }
+        let (Some(user), Some(time)) = (self.user, self.ts) else {
+            return Err(Ignored::Other);
+        };
+        let from = SlackPerson::of(conversation.workspace(), &user)?;
         if from == own.user {
             return Err(Ignored::Program);
         }
-        let mention = format!("<@{}>", own.user.user());
         Ok(Heard {
-            conversation,
+            conversation: conversation.clone(),
             time,
-            thread: event.thread_ts.unwrap_or(time),
+            thread: self.thread_ts.unwrap_or(time),
             from,
-            words: written(&event.text.unwrap_or_default().replace(&mention, "")),
-            files: !event.files.is_empty(),
+            words: written(&self.text.unwrap_or_default().replace(&own.mention(), "")),
+            files: !self.files.is_empty(),
         })
     }
 }
 
 /// `text` as its writer typed it: Slack writes three characters as entities.
-fn written(text: &str) -> String {
+pub(crate) fn written(text: &str) -> String {
     text.replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&amp;", "&")

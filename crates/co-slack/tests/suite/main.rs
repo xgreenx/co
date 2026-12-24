@@ -5,3 +5,5 @@ mod call;
 mod connection;
 mod made_up;
 mod room;
+mod say;
+mod thread;

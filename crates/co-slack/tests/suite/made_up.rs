@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{BufRead as _, BufReader, Write as _};
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -29,6 +29,8 @@ pub struct Request {
     pub line: String,
     /// The `Authorization` header.
     pub bearer: String,
+    /// What it sends.
+    pub body: String,
 }
 
 /// An answer: the status, a header, and the body.
@@ -81,12 +83,26 @@ impl MadeUp {
             opens.send(tungstenite::accept(stream).expect("a WebSocket")).ok();
             return;
         }
-        let mut lines = BufReader::new(&stream).lines().map(|line| line.expect("a line"));
-        let line = lines.next().expect("a request line");
-        let line = line.trim_end_matches(" HTTP/1.1").to_owned();
-        let bearer = lines
-            .take_while(|line| !line.is_empty())
-            .find_map(|line| line.strip_prefix("Authorization: ").map(str::to_owned));
+        let mut reader = BufReader::new(&stream);
+        let mut next = || {
+            let mut line = String::new();
+            reader.read_line(&mut line).expect("a line");
+            line.trim_end().to_owned()
+        };
+        let line = next().trim_end_matches(" HTTP/1.1").to_owned();
+        let (mut bearer, mut length) = (String::new(), 0);
+        loop {
+            let header = next();
+            match header.split_once(": ") {
+                None => break,
+                Some(("Authorization", value)) => value.clone_into(&mut bearer),
+                Some(("Content-Length", value)) => length = value.parse().expect("a length"),
+                Some(_) => {}
+            }
+        }
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body).expect("a body");
+        let sent = String::from_utf8(body).expect("UTF-8");
         let asked = line.split_once("/api/").expect("a method").1.to_owned();
         let Reply(status, header, body) = {
             let mut replies = replies.lock().expect("the replies");
@@ -98,8 +114,13 @@ impl MadeUp {
                 _ => left.remove(0),
             }
         };
-        let bearer = bearer.unwrap_or_default();
-        hears.send(Request { line, bearer }).ok();
+        hears
+            .send(Request {
+                line,
+                bearer,
+                body: sent,
+            })
+            .ok();
         let body = body.replace("PORT", &port.to_string());
         let length = body.len();
         write!(

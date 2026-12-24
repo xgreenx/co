@@ -2,14 +2,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use co_core::{SlackConversation, SlackPerson, SlackPlace, SlackStanding};
+use co_core::{SlackConversation, SlackPerson, SlackPlace, SlackStanding, SlackWorkspace};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 use crate::call::{Slack, SlackCallError};
 
 /// How many people one page of Slack's lists holds, as Slack advises.
-const PAGE: &str = "200";
+pub(crate) const PAGE: &str = "200";
 /// The most pages of one list: a company of ten thousand.
 const PAGES: usize = 50;
 
@@ -29,6 +29,16 @@ enum Kind {
     Member,
     Program,
     Outside,
+}
+
+impl Kind {
+    /// Whether somebody of this kind, or of none that could be read, is a member.
+    fn standing(kind: Option<&Kind>) -> SlackStanding {
+        match kind {
+            Some(Kind::Member) => SlackStanding::Member,
+            Some(Kind::Program | Kind::Outside) | None => SlackStanding::Outside,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -64,13 +74,13 @@ impl Conversation {
 }
 
 #[derive(Default, Deserialize)]
-struct Paging {
+pub(crate) struct Paging {
     #[serde(default)]
     next_cursor: String,
 }
 
 /// A page of one of Slack's lists.
-trait Page {
+pub(crate) trait Page {
     type Item;
 
     fn parts(self) -> (Vec<Self::Item>, Paging);
@@ -157,10 +167,7 @@ impl Room {
 
     /// How Slack lists `person`.
     pub fn standing(&self, person: &SlackPerson) -> SlackStanding {
-        match self.people.get(person.user()) {
-            Some(Kind::Member) => SlackStanding::Member,
-            Some(Kind::Program | Kind::Outside) | None => SlackStanding::Outside,
-        }
+        Kind::standing(self.people.get(person.user()))
     }
 }
 
@@ -170,13 +177,7 @@ impl Slack {
         let asked = [("channel", conversation.id())];
         let Info { channel } = self.read("conversations.info", &asked)?;
         let place = conversation.place();
-        let workspace = conversation.workspace().to_string();
-        let users = self.all::<Users>("users.list", &[("limit", PAGE)])?;
-        let people: BTreeMap<String, Kind> = users
-            .iter()
-            .flatten()
-            .map(|user| (user.id.clone(), user.kind(&workspace)))
-            .collect();
+        let people = self.people(conversation.workspace())?;
         let present: Option<BTreeSet<String>> = match place {
             SlackPlace::Direct => channel.user.clone().map(|user| BTreeSet::from([user])),
             SlackPlace::Channel(_) => {
@@ -194,8 +195,22 @@ impl Slack {
         Ok(Room { place, people, closed })
     }
 
+    /// How Slack lists `person` now.
+    pub(crate) fn standing(&self, person: &SlackPerson) -> Result<SlackStanding, SlackCallError> {
+        let people = self.people(person.workspace())?;
+        Ok(Kind::standing(people.get(person.user())))
+    }
+
+    /// Everybody in `workspace`, by their ids. It is empty where the list has no end.
+    fn people(&self, workspace: &SlackWorkspace) -> Result<BTreeMap<String, Kind>, SlackCallError> {
+        let workspace = workspace.to_string();
+        let users = self.all::<Users>("users.list", &[("limit", PAGE)])?;
+        let people = users.into_iter().flatten().map(|user| (user.kind(&workspace), user.id));
+        Ok(people.map(|(kind, id)| (id, kind)).collect())
+    }
+
     /// Every page of a list; none where it does not end within [`PAGES`].
-    fn all<P: Page + DeserializeOwned>(
+    pub(crate) fn all<P: Page + DeserializeOwned>(
         &self,
         method: &'static str,
         asked: &[(&str, &str)],
