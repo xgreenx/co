@@ -515,6 +515,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]
@@ -622,6 +623,7 @@ name = "co-page"
 version = "0.1.0"
 dependencies = [
  "co-core",
+ "co-disk",
  "co-fixtures",
  "co-github",
  "co-ledger",

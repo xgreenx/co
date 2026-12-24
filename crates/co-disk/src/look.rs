@@ -5,12 +5,13 @@ use std::io;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Component, Path, PathBuf};
 
-use co_core::{At, CommandRunner, DiskRules};
+use co_core::{At, Cache, CommandRunner, DiskRules};
 use rustix::fs::statvfs;
 use serde::{Deserialize, Serialize};
 
-use crate::builds::{BuildFolder, Found};
+use crate::builds::{BuildFolder, Found, Held};
 use crate::clone::Clone;
+use crate::run::ASIDE;
 use crate::size::Size;
 use crate::users::{Users, UsersError};
 
@@ -77,15 +78,23 @@ pub struct Stay {
     pub why: String,
 }
 
-/// What a folder's look came to.
-enum Fate {
-    Goes {
-        bytes: u64,
-        others: Vec<PathBuf>,
-    },
+/// What a folder is at one moment.
+pub(crate) enum Examined {
+    /// Some of it may go.
+    Goes(Goods),
+    /// It stays whole, and why.
     Stays(String),
     /// There is nothing to say about it.
     Nothing,
+}
+
+/// What may go of a folder.
+pub(crate) struct Goods {
+    pub(crate) paths: Vec<PathBuf>,
+    /// What stays in it.
+    pub(crate) others: Vec<PathBuf>,
+    /// What keeps its program from working in it.
+    pub(crate) held: Held,
 }
 
 impl Kind {
@@ -104,17 +113,22 @@ impl Kind {
 }
 
 impl Disk<'_> {
+    /// The free bytes of the disk `folder` stands on.
+    pub fn free(folder: &Path) -> io::Result<u64> {
+        let space = statvfs(folder)?;
+        Ok(space.f_bavail * space.f_frsize)
+    }
+
     /// What would go now. Where nobody knows who uses what, everything stays.
     pub fn look(&self, now: At, users: &Result<Users, UsersError>) -> io::Result<Look> {
-        let space = statvfs(self.home)?;
         let mut builds = Kind::new(KindName::Builds);
         for folder in self.build_folders() {
-            self.sort(&mut builds, &folder, self.build(&folder, users));
+            self.sort(&mut builds, &folder, users);
         }
         let mut caches = Kind::new(KindName::Caches);
         for cache in &self.rules.caches {
             let folder = self.home.join(&cache.path);
-            self.sort(&mut caches, &folder, self.cache(&folder, users));
+            self.sort(&mut caches, &folder, users);
         }
         let mut kinds = vec![builds, caches];
         for kind in &mut kinds {
@@ -124,7 +138,7 @@ impl Disk<'_> {
         }
         Ok(Look {
             looked_at: now,
-            free: space.f_bavail * space.f_frsize,
+            free: Disk::free(self.home)?,
             kinds,
         })
     }
@@ -141,83 +155,108 @@ impl Disk<'_> {
         folders
     }
 
-    fn sort(&self, kind: &mut Kind, folder: &Path, fate: io::Result<Fate>) {
-        match fate {
-            Ok(Fate::Nothing) => {}
-            Ok(Fate::Goes { bytes, others }) => {
-                kind.goes.push(Thing {
-                    name: self.name(folder),
-                    bytes,
-                });
-                kind.stays.extend(others.iter().map(|other| Stay {
-                    name: self.name(other),
-                    why: "cargo did not write it".to_owned(),
-                }));
-            }
-            Ok(Fate::Stays(why)) => kind.stays.push(Stay {
+    fn sort(&self, kind: &mut Kind, folder: &Path, users: &Result<Users, UsersError>) {
+        let examined = self.examine(kind.kind, folder, &|folder| Disk::used(folder, users));
+        let stays = |why| Stay {
+            name: self.name(folder),
+            why,
+        };
+        let goods = match examined {
+            Ok(Examined::Nothing) => return,
+            Ok(Examined::Stays(why)) => return kind.stays.push(stays(why)),
+            Err(error) => return kind.stays.push(stays(format!("it does not read: {error}"))),
+            Ok(Examined::Goes(goods)) => goods,
+        };
+        // Counting takes long, and no build waits for it.
+        drop(goods.held);
+        match Size::of(&goods.paths) {
+            Ok(bytes) => kind.goes.push(Thing {
                 name: self.name(folder),
-                why,
+                bytes,
             }),
-            Err(error) => kind.stays.push(Stay {
-                name: self.name(folder),
-                why: format!("it does not read: {error}"),
-            }),
+            Err(error) => return kind.stays.push(stays(format!("it does not read: {error}"))),
         }
+        kind.stays.extend(goods.others.iter().map(|other| Stay {
+            name: self.name(other),
+            why: "cargo did not write it".to_owned(),
+        }));
     }
 
     fn name(&self, path: &Path) -> String {
         path.strip_prefix(self.home).unwrap_or(path).display().to_string()
     }
 
-    fn build(&self, folder: &Path, users: &Result<Users, UsersError>) -> io::Result<Fate> {
-        let build = BuildFolder(folder);
+    /// What `folder` is now. `used` says who uses it, asked once its locks are held.
+    pub(crate) fn examine(
+        &self,
+        kind: KindName,
+        folder: &Path,
+        used: &dyn Fn(&Path) -> Option<String>,
+    ) -> io::Result<Examined> {
+        if fs::symlink_metadata(folder).is_err_and(|error| error.kind() == io::ErrorKind::NotFound) {
+            return Ok(Examined::Nothing);
+        }
         if let Some(why) = self.fenced(folder)? {
-            return Ok(Fate::Stays(why));
+            return Ok(Examined::Stays(why));
         }
-        if !build.is_cargos() {
-            return Ok(Fate::Stays("it is no build folder of cargo's".to_owned()));
-        }
-        let named = self.rules.builds.iter().any(|path| self.home.join(path) == folder);
-        if !named && let Some(why) = self.clone_keeps(folder)? {
-            return Ok(Fate::Stays(why));
-        }
-        let Found {
-            cargos,
-            others,
-            building,
-        } = build.found()?;
-        if building {
-            return Ok(Fate::Stays("a build runs in it".to_owned()));
-        }
-        if let Some(why) = Disk::used(folder, users) {
-            return Ok(Fate::Stays(why));
-        }
-        let mut size = Size::default();
-        for path in &cargos {
-            size.add(path)?;
-        }
-        Ok(match cargos.is_empty() && others.is_empty() {
-            true => Fate::Nothing,
-            false => Fate::Goes {
-                bytes: size.bytes,
-                others,
-            },
+        let goods = match kind {
+            KindName::Builds => self.build(folder)?,
+            KindName::Caches => self.cache(folder)?,
+        };
+        Ok(match goods {
+            Examined::Goes(_) => used(folder).map_or(goods, Examined::Stays),
+            stays => stays,
         })
     }
 
-    fn cache(&self, folder: &Path, users: &Result<Users, UsersError>) -> io::Result<Fate> {
-        if fs::symlink_metadata(folder).is_err_and(|error| error.kind() == io::ErrorKind::NotFound) {
-            return Ok(Fate::Nothing);
+    fn build(&self, folder: &Path) -> io::Result<Examined> {
+        let build = BuildFolder(folder);
+        if !build.is_cargos() {
+            return Ok(Examined::Stays("it is no build folder of cargo's".to_owned()));
         }
-        if let Some(why) = self.fenced(folder)?.or_else(|| Disk::used(folder, users)) {
-            return Ok(Fate::Stays(why));
+        let named = self.rules.builds.iter().any(|path| self.home.join(path) == folder);
+        let beside =
+            |clones: &PathBuf| folder.parent().and_then(Path::parent) == Some(self.home.join(clones).as_path());
+        if !named && !self.rules.clones.iter().any(beside) {
+            return Ok(Examined::Stays("the settings do not name it".to_owned()));
         }
-        let mut size = Size::default();
-        size.add(folder)?;
-        Ok(Fate::Goes {
-            bytes: size.bytes,
-            others: Vec::new(),
+        if !named && let Some(why) = self.clone_keeps(folder)? {
+            return Ok(Examined::Stays(why));
+        }
+        let found = build.found()?;
+        let Some(held) = found.hold()? else {
+            return Ok(Examined::Stays("a build runs in it".to_owned()));
+        };
+        // Listed again: a build that ended before the locks were taken may have left more.
+        let Found { cargos, others, .. } = build.found()?;
+        Ok(match cargos.is_empty() && others.is_empty() {
+            true => Examined::Nothing,
+            false => Examined::Goes(Goods {
+                paths: cargos,
+                others,
+                held,
+            }),
         })
+    }
+
+    /// A folder that is no cache of the rules stays.
+    fn cache(&self, folder: &Path) -> io::Result<Examined> {
+        let named = |cache: &&Cache| self.home.join(&cache.path) == folder;
+        let Some(cache) = self.rules.caches.iter().find(named) else {
+            return Ok(Examined::Stays("the settings do not name it".to_owned()));
+        };
+        let Some(held) = Held::of(cache.locks.iter().map(|lock| self.home.join(lock)))? else {
+            return Ok(Examined::Stays("a program fetches into it".to_owned()));
+        };
+        let entries = fs::read_dir(folder)?.map(|entry| entry.map(|entry| entry.path()));
+        let mut paths = entries.collect::<io::Result<Vec<_>>>()?;
+        // The folder of a run that died is no part of the cache.
+        paths.retain(|path| path.file_name().is_none_or(|name| name != ASIDE));
+        Ok(Examined::Goes(Goods {
+            paths,
+            others: Vec::new(),
+            held,
+        }))
     }
 
     /// Why nothing in `folder` may go, whatever it holds.
@@ -234,9 +273,12 @@ impl Disk<'_> {
         if !held.is_dir() || held.dev() != fs::metadata(self.home)?.dev() {
             return Ok(Some("it is no folder of this disk".to_owned()));
         }
+        let folder = fs::canonicalize(folder)?;
         let kept = |keep: &PathBuf| {
             let keep = self.home.join(keep);
-            folder.starts_with(&keep) || keep.starts_with(folder)
+            // One folder has more than one spelling on a disk that takes `Ada` for `ada`.
+            let keep = fs::canonicalize(&keep).unwrap_or(keep);
+            folder.starts_with(&keep) || keep.starts_with(&folder)
         };
         Ok(self
             .rules
@@ -244,6 +286,11 @@ impl Disk<'_> {
             .iter()
             .any(kept)
             .then(|| "the settings keep it".to_owned()))
+    }
+
+    /// A folder the settings keep that is not there: a word that holds nothing, such as a misspelt one.
+    pub(crate) fn lost_keep(&self) -> Option<&PathBuf> {
+        self.rules.keep.iter().find(|keep| !self.home.join(keep).exists())
     }
 
     /// Why the clone that `folder` stands in keeps it; none for a clone of ours that another place holds whole.
@@ -272,7 +319,7 @@ impl Disk<'_> {
     }
 
     /// Who uses `folder` now, in words.
-    fn used(folder: &Path, users: &Result<Users, UsersError>) -> Option<String> {
+    pub(crate) fn used(folder: &Path, users: &Result<Users, UsersError>) -> Option<String> {
         let users = match users {
             Ok(users) => users,
             Err(error) => return Some(format!("nobody knows who uses it: {error}")),

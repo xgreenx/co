@@ -19,6 +19,7 @@
 //! while telling drops the news it held, and the worker goes on to the next.
 
 use crate::event::{By, GitHubEvent, GitHubRoute, OutsidePost, PrChange};
+use crate::headchecks::HeadChecks;
 use crate::hook::delivery::Kind;
 use crate::hook::logged::Logged;
 use crate::hook::pushed::Pushed;
@@ -27,6 +28,7 @@ use crate::hook::released::{Approved, Ended};
 use crate::hook::reports::{Reports, Watch};
 use crate::hook::requests::{Requests, Reviews};
 use crate::hook::trunk::Trunk;
+use crate::prs::Hears;
 use crate::runwatch::MainRow;
 use co_core::company::OWNER_LOGIN;
 use co_core::daemon::Serves;
@@ -268,6 +270,8 @@ impl Notify for RoomNotices {
 /// The `watch.github` route's handler: it queues each event's news for the worker and answers at once.
 pub struct Notices {
     waiting: Arc<Waiting>,
+    /// The checks an event moves, before its news is queued.
+    checks: Arc<dyn Hears>,
 }
 
 /// What the route's worker reads and writes through.
@@ -276,8 +280,8 @@ pub struct GitHubPorts<G> {
     pub staff: Arc<KeptStaff>,
     /// The members these keep off get no notice.
     pub limits: StaffLimits,
-    /// GitHub, re-read for each event.
-    pub github: Arc<G>,
+    /// The checks of the PRs, and the GitHub all else is read from, again for each event.
+    pub checks: Arc<HeadChecks<G>>,
     /// Who merges each repo's PRs: the managers hear of the owner's merges where he alone merges.
     pub merges: MergeTable,
     /// What it writes to.
@@ -317,7 +321,7 @@ impl Notices {
         let GitHubPorts {
             staff,
             limits,
-            github,
+            checks,
             merges,
             ledgers: Ledgers {
                 notices,
@@ -328,6 +332,8 @@ impl Notices {
             reach,
             clock,
         } = ports;
+        let github = checks.github();
+        let heard: Arc<dyn Hears> = checks.clone();
         let waiting = Arc::new(Waiting::default());
         let queue = Arc::clone(&waiting);
         let reports = unlinked.reports.map(|reports| Watch::of(reports, Arc::clone(&github)));
@@ -345,6 +351,7 @@ impl Notices {
             staff,
             limits,
             github,
+            checks,
             merges,
             log: Logged::of(notices),
             reach,
@@ -379,7 +386,7 @@ impl Notices {
                     });
                 }
             })?;
-        Ok(Notices { waiting })
+        Ok(Notices { waiting, checks: heard })
     }
 
     /// Queues the news `event` may bring: of the PR it names, else, for a workflow's run alone, of its commit's runs;
@@ -430,6 +437,7 @@ impl Serves for Notices {
     type Error = Full;
 
     fn serve(&self, event: GitHubEvent) -> Result<(), Full> {
+        self.checks.hear(&event);
         self.take(&event)
     }
 }
@@ -556,6 +564,7 @@ struct Teller<G> {
     staff: Arc<KeptStaff>,
     limits: StaffLimits,
     github: Arc<G>,
+    checks: Arc<HeadChecks<G>>,
     merges: MergeTable,
     reach: Arc<dyn Reach>,
     known: Known,
@@ -1269,7 +1278,11 @@ impl<G: GitHub> Teller<G> {
     /// How CI ended on the head of a PR the company opened; none while it runs, or when every failing check is a run
     /// GitHub refused for the account's billing.
     fn ci(&self, pr: &PullRequestRef) -> Result<Option<Told>, GitHubError> {
-        let ci = self.github.checks(slice::from_ref(pr))?.into_values().next();
+        let ci = self
+            .checks
+            .read(slice::from_ref(pr), self.clock.now())?
+            .into_values()
+            .next();
         Ok(ci.filter(Ci::ours).and_then(|ci| {
             let outcome = ci.outcome().filter(|outcome| *outcome == Outcome::Passed || ci.red())?;
             Some(Told::Ci {

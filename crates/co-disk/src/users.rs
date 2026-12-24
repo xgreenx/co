@@ -1,9 +1,10 @@
 //! Who uses a folder now: a process with a file open in it, or a container that mounts it.
 
 use std::path::{Path, PathBuf};
+use std::process;
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Env, RunError};
+use co_core::{Command, CommandRunner, Done, Env, RunError};
 use serde::Deserialize;
 
 /// How long each program has to answer.
@@ -32,9 +33,15 @@ pub struct Users {
 /// Why nobody knows who uses what.
 #[derive(Debug, thiserror::Error)]
 pub enum UsersError {
-    /// A program did not answer.
+    /// `lsof` did not answer.
     #[error(transparent)]
-    Run(#[from] RunError),
+    Files(RunError),
+    /// `lsof` ended before it had named all.
+    #[error("lsof did not end its list of open files")]
+    CutOff,
+    /// Docker did not answer.
+    #[error(transparent)]
+    Docker(RunError),
     /// The list of open files was empty.
     #[error("lsof named no open file")]
     NoFiles,
@@ -57,20 +64,24 @@ impl Users {
             let argv = argv.iter().map(|word| (*word).to_owned());
             runner.run(&Command::new(argv, DEADLINE).env(Env::current().real()))
         };
+        let docker = |argv: &[&str]| run(argv).and_then(Done::checked).map_err(UsersError::Docker);
         // It exits with 1 where one process of many could not be read.
-        let files = run(&["lsof", "-nP", "-w", "-Fpcn"])?;
+        let files = run(&["lsof", "-nP", "-w", "-Fpcn"]).map_err(UsersError::Files)?;
+        if !matches!(files.code, Some(0 | 1)) {
+            return Err(UsersError::CutOff);
+        }
         let open = Users::files(&String::from_utf8_lossy(&files.stdout));
         if open.is_empty() {
             return Err(UsersError::NoFiles);
         }
-        let ids = run(&["docker", "ps", "--all", "--quiet", "--no-trunc"])?.checked()?;
+        let ids = docker(&["docker", "ps", "--all", "--quiet", "--no-trunc"])?;
         let ids = String::from_utf8_lossy(&ids.stdout).into_owned();
         let ids: Vec<&str> = ids.split_whitespace().collect();
         let mounted = match ids.is_empty() {
             true => Vec::new(),
             false => {
                 let asked = [&["docker", "inspect", "--format", "{{json .Mounts}}"], ids.as_slice()].concat();
-                Users::mounts(&String::from_utf8_lossy(&run(&asked)?.checked()?.stdout))?
+                Users::mounts(&String::from_utf8_lossy(&docker(&asked)?.stdout))?
             }
         };
         Ok(Users { open, mounted })
@@ -112,9 +123,11 @@ impl Users {
         Ok(mounted)
     }
 
-    /// The first process that uses something in `folder`.
+    /// The first process that uses something in `folder`, this one aside, which holds its locks.
     pub(crate) fn process_in(&self, folder: &Path) -> Option<&Open> {
-        self.open.iter().find(|open| open.path.starts_with(folder))
+        self.open
+            .iter()
+            .find(|open| open.pid != process::id() && open.path.starts_with(folder))
     }
 
     /// Whether a container mounts `folder`, something in it, or a folder above it.

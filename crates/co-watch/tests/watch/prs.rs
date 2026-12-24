@@ -8,8 +8,9 @@ use co_github::{Ci, RollupState, Settlement, Title};
 use co_messages::members::KeptStaff;
 use co_messages::messages::room::{Part, Room};
 use co_watch::event::GitHubEvent;
+use co_watch::headchecks::{HeadChecks, PERIOD};
 use co_watch::hook::Kind;
-use co_watch::prs::{Ask, Checks, Document, Hears as _, PERIOD, Prs, Standing, TITLES, Titled, VERSION};
+use co_watch::prs::{Ask, Checks, Document, Hears as _, Prs, Standing, TITLES, Titled, VERSION};
 use jiff::Timestamp;
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
@@ -106,7 +107,7 @@ impl Board {
         Board {
             prs: Arc::new(Prs::of(
                 staff,
-                Arc::clone(&github),
+                Arc::new(HeadChecks::of(Arc::clone(&github))),
                 judge.clone(),
                 clock.clone(),
                 Arc::clone(&room),
@@ -398,7 +399,7 @@ fn an_open_pr_is_read_again_after_the_period() {
     assert_eq!(board.asked(Batch::Settlements), set(&[URL]));
 }
 
-/// An event on a PR has the next ask read that PR alone, by its number or, for a run no PR is named of, by its head.
+/// An event on a PR has the next ask read that PR alone, by its number or, for a check no PR is named of, by its head.
 /// Only the PR's own event has its state read, one of CI has the checks alone. Each such event moves the room's mark of
 /// the PRs once. Break: drop either from `Prs::hear`, or read all of the PR at each event.
 #[test]
@@ -409,7 +410,6 @@ fn an_event_has_the_next_ask_read_the_pr_it_names() {
     for (kind, number, head, state) in [
         (Kind::PullRequest, number, None, set(&[URL])),
         (Kind::CheckSuite, number, None, None),
-        (Kind::WorkflowRun, None, Some(HEAD), None),
         (Kind::CheckRun, None, Some(HEAD), None),
     ] {
         board.asked(Batch::Settlements);
@@ -452,8 +452,8 @@ fn ci_that_goes_on_has_only_ended_checks_read_again() {
     assert_eq!(board.asked(Batch::Checks), set(&[URL]));
 }
 
-/// An event that moves neither a PR's state nor its checks, or names another PR, a head of another repository or
-/// nothing, reads nothing. Break: mark every PR on any event.
+/// An event that moves neither a PR's state nor its checks, a workflow's run among them, or names another PR, a head of
+/// another repository or nothing, reads nothing. Break: mark every PR on any event.
 #[test]
 fn an_event_that_moves_no_pr_of_the_board_reads_nothing() {
     let board = Board::open();
@@ -462,7 +462,8 @@ fn an_event_that_moves_no_pr_of_the_board_reads_nothing() {
     board.hears(Kind::IssueComment, Some(pr(URL).number), None);
     board.hears(Kind::PullRequestReview, Some(pr(URL).number), Some(HEAD));
     board.hears(Kind::PullRequest, Some(pr(OPEN).number), None);
-    board.hears(Kind::WorkflowRun, None, Some(OTHER));
+    board.hears(Kind::WorkflowRun, None, Some(HEAD));
+    board.hears(Kind::CheckSuite, None, Some(OTHER));
     board.hears(Kind::WorkflowRun, None, None);
     assert_eq!(board.room.moves(Part::Prs), 0);
     board.draw(&[URL, OPEN]);
@@ -508,11 +509,12 @@ fn a_failed_read_keeps_the_last_answer_with_its_time() {
 fn a_failed_read_names_no_hidden_pr_to_the_page() {
     let folder = TaskFolder::open();
     let script = ScriptedGh::new(&[Answer::hung(30)]);
-    let github = Arc::new(script.gh().with_deadline(Duration::from_millis(300)));
+    let gh = script.gh().with_deadline(Duration::from_millis(300));
+    let checks = Arc::new(HeadChecks::of(Arc::new(gh)));
     let clock = Arc::new(Hands(Mutex::new(AT.parse().expect("a moment"))));
     let staff = Arc::new(KeptStaff::of(Arc::clone(folder.shared())));
     let messages = tempfile::tempdir().expect("a folder");
-    let prs = Prs::of(staff, github, Arc::new(Judge::sample()), clock, room(messages.path()));
+    let prs = Prs::of(staff, checks, Arc::new(Judge::sample()), clock, room(messages.path()));
     let board = Ask {
         prs: vec![pr(OPEN), pr(HIDDEN)],
         titles: false,
