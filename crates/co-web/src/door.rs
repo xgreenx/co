@@ -11,7 +11,7 @@ use co_core::{At, Way};
 use co_messages::door::{
     AnswersRoute, BringRoute, Brings, Brought, BroughtBy, BrowserLabel, Code, EntryCode, Errand, Holds, Joins,
     JoinsRoute, Knock, LeaveRoute, Let, Look, LookRoute, Pass, ProofKind, ProveRoute, ProvenWith, Proves, Returns,
-    SignOut, SignOutRoute, StartRoute, Stood, Through, Trip,
+    SignOut, SignOutRoute, SignsOut, StartRoute, Stood, Through, Trip,
 };
 use co_messages::msg::press::routes::{ChallengeRoute, FromBrowser, PressRoute};
 use co_messages::word::{FileRoom, FileRoomRoute};
@@ -103,7 +103,7 @@ pub enum AtDoor {
         /// What it presses with.
         press: Pass,
     },
-    /// Its code has run out, or it brought nothing.
+    /// Its code has run out, it brought nothing, or it is signed in no more and ended nothing.
     Gone,
     /// It is signed in no more.
     Out,
@@ -383,11 +383,15 @@ impl Door<'_> {
         })
     }
 
-    /// Ends what the owner chose. A browser that is signed in no more gets the same answer.
+    /// Ends what the owner chose. A browser that is signed in no more is out by itself, and ends nothing beyond that.
     fn out(&self, body: &[u8]) -> Result<Answer, Stopped> {
         let ends = sent(body)?;
-        if let Some(pass) = self.pass(Cookie::Look)? {
-            self.ask::<SignOutRoute, _>(SignOut { pass, ends })?;
+        let ended = match self.pass(Cookie::Look)? {
+            Some(pass) => self.ask::<SignOutRoute, _>(SignOut { pass, ends })?,
+            None => false,
+        };
+        if !ended && ends != SignsOut::Here {
+            return Ok(Answer::at_door(&AtDoor::Gone, Vec::new()));
         }
         let cookies = [Cookie::Look, Cookie::Known].map(|cookie| cookie.unset(self.way));
         Ok(Answer::at_door(&AtDoor::Out, cookies.into()))

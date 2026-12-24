@@ -657,8 +657,8 @@ fn keeps(name: &str, value: &str, seconds: u32) -> String {
     format!("__Host-{name}={value}; Path=/; Max-Age={seconds}; Secure; HttpOnly; SameSite=Lax")
 }
 
-/// Breaks: leave a cookie in the browser that signed out, and its next sign-in takes one proof less; or refuse one whose
-/// sign-in has ended, and its page never says that it is out.
+/// Breaks: leave a cookie in the browser that signed out, and its next sign-in takes one proof less; or tell one that is
+/// signed in no more that it ended what still stands.
 #[test]
 fn a_browser_signs_out_and_keeps_nothing() {
     let look = format!("Cookie: __Host-look={}\r\n", "b".repeat(64));
@@ -671,14 +671,25 @@ fn a_browser_signs_out_and_keeps_nothing() {
         for was_in in [true, false] {
             let company = Company::default().replies::<SignOutRoute>(&Reply::Answer(was_in));
             let answer = Page::of(company.clone()).post("/door/out", &look, body);
-            assert_eq!(at_door(&answer), AtDoor::Out);
-            assert_eq!(answer.cookies, gone);
+            if was_in || ends == SignsOut::Here {
+                assert_eq!(at_door(&answer), AtDoor::Out);
+                assert_eq!(answer.cookies, gone);
+            } else {
+                assert_eq!(at_door(&answer), AtDoor::Gone);
+                assert_eq!(answer.cookies, [""; 0]);
+            }
             let asked = company.asked_by::<SignOutRoute, _>(Way::Inside);
             assert_eq!(asked, [SignOut { pass: pass("b"), ends }]);
         }
     }
-    let answer = Page::of(Company::default()).post("/door/out", "", "\"here\"");
-    assert_eq!(at_door(&answer), AtDoor::Out);
+    for (body, at) in [
+        ("\"here\"", AtDoor::Out),
+        ("\"all\"", AtDoor::Gone),
+        ("\"page\"", AtDoor::Gone),
+    ] {
+        let answer = Page::of(Company::default()).post("/door/out", "", body);
+        assert_eq!(at_door(&answer), at);
+    }
 }
 
 /// Break: take the browser's name from `User-Agent` alone, and Brave passes for Chrome, or Chrome for Safari.

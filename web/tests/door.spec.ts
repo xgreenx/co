@@ -222,3 +222,13 @@ test('the owner signs out here, everywhere, or closes the page', async ({ compan
   await expect(page.getByRole('heading', { name: 'The page is closed' })).toBeVisible()
   expect(steps).toEqual([['out', 'here'], ['out', 'all'], ['out', 'page']])
 })
+
+test('a browser that is signed in no more is told that nothing was ended', async ({ company, page }) => {
+  company.inside = false
+  company.door = (step) => (step === 'out' ? { is: 'gone' } : undefined)
+  await company.open('/door/out')
+  await shows(page, 'Close the page').click()
+  await expect(page.getByRole('heading', { name: 'Nothing was ended' })).toBeVisible()
+  await expect(page.locator('main')).toContainText('Sign in, then do it again.')
+  await expect(page.getByRole('link', { name: 'Sign in again' })).toBeVisible()
+})

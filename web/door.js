@@ -242,10 +242,14 @@ function out(words) {
 /** @param {typeof ENDS[number][0]} ends */
 async function end(ends) {
   const at = /** @type {AtDoor | null} */ (await send('out', ends))
-  if (at?.is !== 'out') return out('That did not work.')
+  if (at?.is !== 'out' && at?.is !== 'gone') return out('That did not work.')
   localStorage.removeItem(PRESS)
   const again = el('a', '', 'Sign in again')
   again.href = '/'
+  if (at.is === 'gone') {
+    const why = 'This browser is signed in no more, so nothing was ended now. Sign in, then do it again.'
+    return place.replaceChildren(el('h1', '', 'Nothing was ended'), el('p', 'quiet', why), again)
+  }
   place.replaceChildren(el('h1', '', ends === 'page' ? 'The page is closed' : 'Signed out'), again)
 }
 
