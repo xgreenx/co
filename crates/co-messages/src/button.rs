@@ -210,13 +210,15 @@ impl Shown {
         }
     }
 
-    /// `act` in words before GitHub said anything of it. Its mark is the one it has after.
+    /// `act` in words before GitHub said anything of it. Its mark is the one it has after. What it reaches is not known yet, so
+    /// it takes the passkey.
     pub fn unread(act: Act) -> Shown {
         Shown {
             words: act.words().to_owned(),
             facts: act.facts(),
             act,
             notes: vec!["GitHub has not said yet how it stands. A press asks it first.".to_owned()],
+            passkey: true,
             failed: None,
         }
     }
