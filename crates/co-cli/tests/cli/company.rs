@@ -1323,7 +1323,7 @@ fn a_subagents_changes_is_one_event_that_tells_the_developer_and_wakes_no_one_el
     assert!(
         thread.contains(&format!(
             "· team-lead (arch-58) at {} · changes\n\n## Finding\nThe lock leaks.\n",
-            &HEAD[..12]
+            &HEAD[..7]
         )),
         "{thread}"
     );

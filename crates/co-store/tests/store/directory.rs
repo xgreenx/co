@@ -2,12 +2,14 @@
 //! a task no answer on what they learned, and who a task's moves skip or add.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::time::Duration;
 
 use co_core::{
     Assigned, At, Blocker, Body, Build, CompanySession, Created, Decision, Event, Joined, PrLinked, Resolved,
     StepTaken, Verdict,
 };
+use co_fixtures::Suite;
 use co_store::raised::{Raised, RaisedId, Stands, TaskQuestions};
 use co_store::roster::{CLAUDE, Change, Directory, Roster, Session};
 use co_store::task::Task;
@@ -469,4 +471,30 @@ fn an_address_that_is_a_member_id_or_a_session_name_is_no_role() {
         ..Directory::default()
     };
     assert!(!directory.is_role("developer"));
+}
+
+/// A message to a role goes to its holders by its key and by what the company calls it, and is kept under the key; a
+/// name that a member has and a role is called reaches neither, and the refusal names both. Break: keep the address as
+/// it was typed, look a role up by its key alone, or leave out the look for both.
+#[test]
+fn a_role_called_otherwise_is_addressed_by_both_names_unless_a_member_has_one() {
+    let suite = Suite::open().expect("a folder");
+    let roles = "[role.manager]\ncalled = \"chef\"\n[role.developer]\ncalled = \"engineer\"\n\
+                 [role.architect]\ncalled = \"ruby-1\"\n";
+    fs::write(suite.root().join("roles.toml"), roles).expect("the roles are written");
+    let called = Build::at(suite.root()).role_names().expect("the names read");
+    let directory = directory().calling(called);
+    for typed in ["chef", "manager"] {
+        assert_eq!(directory.address(typed), "manager");
+        assert_eq!(directory.resolve(typed).expect("the role"), [MGR]);
+    }
+    assert!(directory.is_role("engineer"), "by what it is called");
+    assert_eq!(
+        directory.resolve("ruby-1").expect_err("both have it").to_string(),
+        format!(
+            "ruby-1 names the member {RED} and is what role.architect is called: call the role otherwise in roles.toml, \
+             or write to {RED} or architect"
+        )
+    );
+    assert_eq!(directory.resolve(RED).expect("the member"), [RED]);
 }

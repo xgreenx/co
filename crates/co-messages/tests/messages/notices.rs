@@ -83,6 +83,7 @@ fn directory() -> Directory {
         aliases: Default::default(),
         former: Default::default(),
         staff: [ME, LEAD, BOSS].map(str::to_owned).into_iter().collect::<BTreeSet<_>>(),
+        ..Directory::default()
     }
 }
 

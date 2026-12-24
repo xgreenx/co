@@ -1,12 +1,11 @@
 //! `page.switches`: whether all work stands still, and whether this machine builds quietly.
 
 use std::fs;
-use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Refusal};
+use co_core::{At, IfThere as _, Refusal};
 use co_messages::members::KeptStaff;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -63,14 +62,12 @@ impl Switched {
         let Some(file) = &self.quiet else {
             return Ok(None);
         };
-        let written = match fs::metadata(file).and_then(|file| file.modified()) {
-            Ok(written) => written,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Some(Quiet { since: None })),
-            Err(error) => {
-                return Err(Refusal::new(format!(
-                    "whether the builds go quietly is not read: {error}"
-                )));
-            }
+        let written = fs::metadata(file)
+            .and_then(|file| file.modified())
+            .if_there()
+            .map_err(|error| Refusal::new(format!("whether the builds go quietly is not read: {error}")))?;
+        let Some(written) = written else {
+            return Ok(Some(Quiet { since: None }));
         };
         let since = Timestamp::try_from(written)
             .map_err(|error| Refusal::new(format!("since when the builds go quietly is not read: {error}")))?;

@@ -20,6 +20,7 @@ use std::time::Duration;
 use clap::Args;
 use co_command::shim::{Limit, LimitError};
 use co_core::{Build, ConfigError, Refusal, pattern};
+use co_session::Content;
 use co_sys::{Bytes, FreeSpace as _};
 use jiff::Timestamp;
 use regex::Regex;
@@ -1139,17 +1140,7 @@ struct Origin {
 #[derive(Deserialize)]
 struct Message {
     /// Its words or its blocks.
-    content: Content,
-}
-
-/// A message's content: plain words, or blocks.
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum Content {
-    /// Plain words.
-    Text(String),
-    /// Blocks of text, calls and results.
-    Blocks(Vec<Block>),
+    content: Content<Block>,
 }
 
 /// A block of a message.

@@ -6,7 +6,7 @@ use std::io;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
-use co_core::Clock;
+use co_core::{Clock, IfThere as _};
 use co_sys::FreeSpace as _;
 
 use crate::log::{Record, RunLog, Take};
@@ -77,10 +77,12 @@ impl Run<'_> {
     /// Deletes what an earlier run moved aside and did not delete: only the very folder its log names.
     fn finish(&self) -> io::Result<()> {
         for take in self.log.unfinished()? {
-            let left = match fs::symlink_metadata(&take.aside) {
-                Ok(held) if held.is_dir() && (held.dev(), held.ino()) == (take.dev, take.ino) => self.delete(&take),
-                Ok(_) => Err(io::Error::other("another folder stands there")),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => self.log.add(&Record::Went {
+            let left = match fs::symlink_metadata(&take.aside).if_there() {
+                Ok(Some(held)) if held.is_dir() && (held.dev(), held.ino()) == (take.dev, take.ino) => {
+                    self.delete(&take)
+                }
+                Ok(Some(_)) => Err(io::Error::other("another folder stands there")),
+                Ok(None) => self.log.add(&Record::Went {
                     aside: take.aside.clone(),
                     bytes: 0,
                 }),

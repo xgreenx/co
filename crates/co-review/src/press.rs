@@ -80,7 +80,7 @@ impl<'a> Company<'a> {
     }
 
     /// `why` in the words written for its path, where somebody wrote some.
-    fn plain(why: Critical) -> String {
+    pub(crate) fn plain(why: Critical) -> String {
         match why {
             Critical::Path {
                 path,

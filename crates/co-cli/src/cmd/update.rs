@@ -779,8 +779,7 @@ impl Update<'_> {
         };
         // Of two commits of one repository cargo takes the crates its target folder already holds for both.
         if sources.pin.is_some()
-            && let Err(e) = fs::remove_dir_all(&target)
-            && e.kind() != io::ErrorKind::NotFound
+            && let Err(e) = fs::remove_dir_all(&target).if_there()
         {
             let why = format!("{} was not emptied: {e}; {CURRENT} still serves", target.display());
             return Err(Stop::new(Some(tree), Step::Other, why));

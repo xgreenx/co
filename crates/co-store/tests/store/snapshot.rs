@@ -68,7 +68,7 @@ impl Branch {
     /// The branch's last commit, as a snapshot names it.
     fn place(&self) -> String {
         let head = git(&self.root, &["rev-parse", "HEAD"]);
-        format!("tasks at {}", &head[..12])
+        format!("tasks at {}", &head[..7])
     }
 }
 

@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 use co_core::company::OWNER_WORD;
@@ -92,7 +93,7 @@ impl Holds for &Told {
     }
 
     fn may_be(&self) -> bool {
-        self.0.borrow().as_ref().is_some_and(|told| !told.is_empty())
+        self.0.borrow().as_ref().is_none_or(|told| !told.is_empty())
     }
 }
 
@@ -182,7 +183,7 @@ impl Desk {
     fn at(place: Place, task: String) -> Outcome<Desk> {
         let build = Build::compiled();
         let mut config = Config::load(&build)?;
-        config.approvals.merge = merges(BTreeMap::new())?;
+        config.approvals.merge = merges(BTreeMap::new(), vec![Tested::build()])?;
         Ok(Desk {
             place,
             build,
@@ -257,7 +258,13 @@ impl Desk {
 
     /// The same desk where the authors of `tasks` stand for the reviews every PR of the company's repo needs.
     pub(crate) fn on_own_checks(mut self, tasks: Vec<&str>) -> Outcome<Desk> {
-        self.config.approvals.merge = merges(BTreeMap::from([(REPO, tasks)]))?;
+        self.config.approvals.merge = merges(BTreeMap::from([(REPO, tasks)]), vec![Tested::build()])?;
+        Ok(self)
+    }
+
+    /// The same desk where no change asks for a test run.
+    pub(crate) fn asking_no_run(mut self) -> Outcome<Desk> {
+        self.config.approvals.merge = merges(BTreeMap::new(), Vec::new())?;
         Ok(self)
     }
 
@@ -266,6 +273,21 @@ impl Desk {
         let security = self.config.routing.importance.entry("security".to_owned()).or_default();
         security.push(roles.iter().map(|role| (*role).to_owned()).collect());
         self
+    }
+
+    /// The company calls `role` as `called` says, in a settings folder `at` that has every other file of the build.
+    pub(crate) fn calling(mut self, at: &Path, role: &str, called: &str) -> Outcome<Desk> {
+        for file in fs::read_dir(self.build.path())? {
+            let file = file?;
+            symlink(file.path(), at.join(file.file_name()))?;
+        }
+        let row = format!("[role.{role}]\n");
+        let roles = self.build.text("roles.toml")?;
+        let roles = roles.replacen(&row, &format!("{row}called = {called:?}\n"), 1);
+        fs::remove_file(at.join("roles.toml"))?;
+        fs::write(at.join("roles.toml"), roles)?;
+        self.build = Build::at(at);
+        Ok(self)
     }
 
     /// The merge gate with `table` added to its approvals.toml.
@@ -387,6 +409,17 @@ struct Tested {
     run: &'static str,
 }
 
+impl Tested {
+    /// A change of `build/` in [`REPO`] asks for [`RUN`].
+    fn build() -> Tested {
+        Tested {
+            repo: REPO,
+            globs: vec!["build/**"],
+            run: RUN,
+        }
+    }
+}
+
 /// `[gate.merge]`, as approvals.toml writes it.
 #[derive(Serialize)]
 struct Table<'t> {
@@ -402,8 +435,8 @@ struct Table<'t> {
 
 /// The merge table the cases read: the company merges and moves bases, except in [`SECOND_REPO`], where the owner does.
 /// There the company merges `docs/`, and `live/` once a team lead's approve says `on-testnet`. The authors of the tasks
-/// `own_checks` names in a repo stand for the reviews every PR needs. A change of `build/` in [`REPO`] asks for [`RUN`].
-fn merges(own_checks: BTreeMap<&str, Vec<&str>>) -> Outcome<MergeTable> {
+/// `own_checks` names in a repo stand for the reviews every PR needs. `tested` are the runs that changes ask for.
+fn merges(own_checks: BTreeMap<&str, Vec<&str>>, tested: Vec<Tested>) -> Outcome<MergeTable> {
     let table = Table {
         opener: BTreeMap::from([("*", "app")]),
         merger: BTreeMap::from([("*", "company"), (SECOND_REPO, OWNER_WORD)]),
@@ -416,11 +449,7 @@ fn merges(own_checks: BTreeMap<&str, Vec<&str>>) -> Outcome<MergeTable> {
             role: "team-lead",
             check: "on-testnet",
         }],
-        tested: vec![Tested {
-            repo: REPO,
-            globs: vec!["build/**"],
-            run: RUN,
-        }],
+        tested,
         own_checks,
     };
     Ok(serde_json::from_str(&serde_json::to_string(&table)?)?)

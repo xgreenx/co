@@ -13,6 +13,7 @@ use thiserror::Error;
 use toml::de::Error as TomlError;
 use toml::value::Datetime;
 
+use crate::IfThere as _;
 use crate::text::Hex as _;
 
 /// The settings this program was built with.
@@ -112,8 +113,8 @@ impl Here {
     fn of(program: &Path) -> Result<Here, SettingsError> {
         let build = Here::build(program);
         let file = Settings::beside(program);
-        let (settings, tables) = match fs::read_to_string(&file) {
-            Ok(text) => {
+        let (settings, tables) = match fs::read_to_string(&file).if_there() {
+            Ok(Some(text)) => {
                 let settings = Settings::read(&file, &text)?;
                 if settings.sample {
                     return Err(SettingsError::Sample(file));
@@ -121,7 +122,7 @@ impl Here {
                 let folder = program.parent().and_then(Path::parent).unwrap_or(program);
                 (settings, folder.join("build"))
             }
-            Err(source) if source.kind() == io::ErrorKind::NotFound => {
+            Ok(None) => {
                 let settings = Settings::read(Path::new(env!("CO_SETTINGS")), BUILT_IN)?;
                 if settings.sample && build.is_some() {
                     return Err(SettingsError::Missing(file));
