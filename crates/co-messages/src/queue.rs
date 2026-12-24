@@ -147,7 +147,7 @@ pub enum Resolved {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Stop {
-    /// `co staff hold`, and `co pr hold` of one pull request.
+    /// `co staff hold`, `co pr hold` of one pull request, and `co task keep-back`.
     Hold,
     /// A `changes` verdict.
     Changes,
@@ -189,6 +189,16 @@ pub struct MergeLinesRoute;
 impl Route for MergeLinesRoute {
     const NAME: &'static str = "queue.merge_lines";
     type Ask = Vec<MessageId>;
+    type Answer = Vec<MergeLine>;
+    const WRITES: bool = false;
+}
+
+/// `queue.last_merge_lines`: each member's last merge line on the pull request asked, but for an answered one.
+pub struct LastMergeLinesRoute;
+
+impl Route for LastMergeLinesRoute {
+    const NAME: &'static str = "queue.last_merge_lines";
+    type Ask = PullRequestRef;
     type Answer = Vec<MergeLine>;
     const WRITES: bool = false;
 }

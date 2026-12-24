@@ -322,11 +322,20 @@ impl Acts {
     /// The tables of the installed `co` that runs, from the folder beside it that carries its name; without the folder
     /// or the file, who does each act where nobody says otherwise.
     pub fn installed(build: &Build) -> Result<Acts, ActsError> {
+        Acts::read(&Acts::folder()?, Acts::app_named(build)?)
+    }
+
+    /// Whether the company the installed `co` serves has an App, `build` its settings' folder.
+    pub fn app_named(build: &Build) -> Result<bool, ActsError> {
+        Acts::has_app(&Acts::folder()?, build.path())
+    }
+
+    /// The folder beside the program that runs.
+    fn folder() -> Result<PathBuf, ActsError> {
         let program = env::current_exe()
             .and_then(fs::canonicalize)
             .map_err(ActsError::Program)?;
-        let folder = Acts::beside(&program);
-        Acts::read(&folder, Acts::has_app(&folder, build.path())?)
+        Ok(Acts::beside(&program))
     }
 
     /// Whether the company has an App: its settings stand in `folder`, beside the tables, or in `build`. Where one of

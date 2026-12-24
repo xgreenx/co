@@ -315,7 +315,7 @@ impl Compose<'_> {
     }
 
     /// The position's name as the merge gate reads it: the key of the role holding its row's first card.
-    pub fn position_name(&self, role: &Role) -> Result<&str, PersonalityError> {
+    pub(crate) fn position_name(&self, role: &Role) -> Result<&str, PersonalityError> {
         let first = role.position.cards.first();
         self.catalog
             .roles

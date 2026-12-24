@@ -27,6 +27,9 @@ pub type QuestionId = RowId<'Q'>;
 /// The id of the owner's word from the page.
 pub type WordId = RowId<'W'>;
 
+/// The id of a task as somebody gave it in a chat, before the store has it.
+pub type ChatTaskId = RowId<'S'>;
+
 /// A text that is no id of its log.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 #[error("{text:?} is no {kind}-… id: {kind}-0001 or later")]

@@ -529,6 +529,7 @@ version = "0.1.0"
 dependencies = [
  "co-core",
  "co-docker",
+ "co-sys",
  "rustix",
  "serde",
  "serde_json",
@@ -575,6 +576,7 @@ version = "0.1.0"
 dependencies = [
  "co-core",
  "co-fixtures",
+ "co-sys",
  "indexmap",
  "jiff",
  "lru",
@@ -643,7 +645,6 @@ dependencies = [
  "p256",
  "percent-encoding",
  "rand 0.10.5",
- "rustix",
  "serde",
  "serde_json",
  "sha2",
@@ -666,6 +667,7 @@ dependencies = [
  "co-messages",
  "co-roles",
  "co-store",
+ "co-sys",
  "jiff",
  "serde",
  "serde_json",
@@ -723,6 +725,7 @@ dependencies = [
  "co-fixtures",
  "co-github",
  "co-store",
+ "co-sys",
  "globset",
  "hex",
  "indexmap",
@@ -779,6 +782,7 @@ dependencies = [
  "co-core",
  "co-reader",
  "co-slack",
+ "co-sys",
  "jiff",
  "percent-encoding",
  "rustls",
@@ -839,6 +843,7 @@ name = "co-sys"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "rustix",
  "tempfile",
 ]
 
@@ -904,6 +909,8 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "co-core",
+ "co-fixtures",
+ "co-github",
  "co-ledger",
  "co-messages",
  "co-page",

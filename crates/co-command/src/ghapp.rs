@@ -332,10 +332,10 @@ impl AppConfig {
         })
     }
 
-    /// Whether the company of `build` has an App: only a folder without `app.toml` says no, one that does not read
-    /// stays a company with an App.
+    /// Whether the company of `build` has an App, as who does each act goes by it; where that does not read, it stays
+    /// a company with an App.
     pub fn named(build: &Build) -> bool {
-        !matches!(build.path().join("app.toml").try_exists(), Ok(false))
+        Acts::app_named(build).unwrap_or(true)
     }
 
     /// The config in `build`'s `app.toml`, as pinned where it pinned it.

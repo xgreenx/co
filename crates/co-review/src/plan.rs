@@ -589,10 +589,7 @@ impl Company<'_> {
         let snapshot = self.store.snapshot()?;
         let listing = snapshot.tasks()?;
         let open: Vec<&Task> = listing.tasks.iter().filter(|task| task.open()).collect();
-        let linked: Vec<(&String, &String)> = open
-            .iter()
-            .flat_map(|task| task.prs.iter().filter(|(url, _)| !task.settled.contains_key(*url)))
-            .collect();
+        let linked: Vec<(&str, &str)> = open.iter().flat_map(|task| task.unsettled_links()).collect();
         let links = github.and_then(|github| {
             let prs: Vec<PullRequestRef> = linked.iter().filter_map(|(url, _)| url.parse().ok()).collect();
             github
@@ -611,7 +608,7 @@ impl Company<'_> {
         let mut busy: BTreeSet<String> = linked
             .iter()
             .filter(|(url, _)| !parked(url))
-            .map(|(_, by)| (*by).clone())
+            .map(|(_, by)| (*by).to_owned())
             .collect();
         for task in open {
             let plan = Plan::from(snapshot.planned(&task.id)?.as_str());

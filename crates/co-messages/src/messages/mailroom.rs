@@ -17,6 +17,7 @@ use co_core::details::Details;
 use co_core::{At, PullRequestRef, QuestionId, RunRef, TaskId, WATCHER, WordId};
 use co_github::Act;
 use co_store::store::CURRENT;
+use co_sys::FileLock;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
@@ -204,8 +205,7 @@ impl Mailroom {
             .mode(0o700)
             .create(folder)
             .map_err(in_folder)?;
-        let turn = File::create(folder.join(START_LOCK)).map_err(in_folder)?;
-        turn.lock().map_err(in_folder)?;
+        let turn = FileLock::open(&folder.join(START_LOCK)).map_err(in_folder)?;
         let own = LogFile::of(folder, CURRENT);
         if own.path.exists() {
             return Err(started());
@@ -516,6 +516,15 @@ impl Mailroom {
     pub fn merge_lines(&self, pr: &PullRequestRef) -> impl Iterator<Item = &MergeLine> {
         let lines = self.index.merging.get(pr).map(Vec::as_slice).unwrap_or_default();
         lines.iter().filter(|line| !self.answered(line.id))
+    }
+
+    /// The last merge line of each member naming `pr`, in the order sent, but for an answered one: its author's line
+    /// before it does not count again.
+    pub fn last_merge_lines(&self, pr: &PullRequestRef) -> impl Iterator<Item = &MergeLine> {
+        let lines = self.index.merging.get(pr).map(Vec::as_slice).unwrap_or_default();
+        let last = |at: usize, line: &MergeLine| lines.iter().skip(at + 1).all(|later| later.by != line.by);
+        let lasts = lines.iter().enumerate().filter(move |&(at, line)| last(at, line));
+        lasts.map(|(_, line)| line).filter(|line| !self.answered(line.id))
     }
 
     /// The holds that stand on `pr`, one a member, in the order set.
@@ -886,7 +895,7 @@ impl Mailroom {
 /// mailroom opens, let go when dropped or when the process ends.
 #[derive(Debug)]
 pub struct Writer {
-    _lock: File,
+    _lock: FileLock,
 }
 
 impl Writer {
@@ -905,16 +914,9 @@ impl Writer {
             .mode(0o700)
             .create(folder)
             .map_err(io)?;
-        let lock = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&path)
-            .map_err(io)?;
-        match lock.try_lock() {
-            Ok(()) => Ok(Writer { _lock: lock }),
-            Err(fs::TryLockError::WouldBlock) => Err(MailroomError::Held { path }),
-            Err(fs::TryLockError::Error(source)) => Err(io(source)),
+        match FileLock::try_open(&path).map_err(io)? {
+            Some(lock) => Ok(Writer { _lock: lock }),
+            None => Err(MailroomError::Held { path }),
         }
     }
 }
@@ -936,7 +938,6 @@ impl Written {
             if sent.sender == member || sent.to.iter().any(|to| to == member) {
                 found.push(sent);
             }
-            true
         })?;
         Ok(found)
     }
@@ -949,33 +950,28 @@ impl Written {
             if sent.sender == WATCHER && sent.at >= since {
                 told.entry(sent.text).or_default().extend(sent.to);
             }
-            true
         })?;
         Ok(told)
     }
 
-    /// Runs `each` on every message of the history, then of the daemon's own file up to `end`, until it returns false.
+    /// Runs `each` on every message of the history, then of the daemon's own file up to `end`.
     /// Both files are checked as a start checks them before any message is read: the own file's chain line by line,
     /// and the history against the hash its genesis line names, so a line rewritten in place refuses the read. Each
     /// file is read a line at a time, once to check it and once for its messages.
-    fn sent(&self, mut each: impl FnMut(Sent) -> bool) -> Result<(), MailroomError> {
+    fn sent(&self, mut each: impl FnMut(Sent)) -> Result<(), MailroomError> {
         self.check()?;
         for (file, end) in [(&self.history, None), (&self.own, Some(self.end))] {
             let mut number = 0;
-            let mut more = true;
             file.scan(end, |line| {
                 number += 1;
                 let line = line.strip_suffix(b"\n").unwrap_or(line);
                 if !line.trim_ascii().is_empty()
                     && let Record::Sent(sent) = file.logged(line, number)?
                 {
-                    more = each(sent);
+                    each(sent);
                 }
-                Ok(more)
+                Ok(true)
             })?;
-            if !more {
-                return Ok(());
-            }
         }
         Ok(())
     }
