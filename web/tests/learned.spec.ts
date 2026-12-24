@@ -38,7 +38,7 @@ test('a press on a crystal opens what we know, and the look has a switch for the
   if (await page.locator('#under').isVisible()) await page.keyboard.press('Escape')
   await expect.poll(() => crystal(page)).not.toBeNull()
   await page.getByRole('button', { name: 'Look' }).click()
-  const pressed = page.getByRole('button', { name: 'What members learned as crystals' })
+  const pressed = page.getByRole('button', { name: 'Notes as crystals' })
   await pressed.click()
   await expect(pressed).toHaveAttribute('aria-pressed', 'false')
   await page.keyboard.press('Escape')

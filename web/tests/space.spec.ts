@@ -344,14 +344,14 @@ test('no mark stands over the number that waits', async ({ company, page }) => {
   expect(top).toBe(true)
 })
 
-test('what happened to the tasks and what was decided is read in 3D alone, and only as it moved', async ({ company, page }) => {
+test('what happened to the tasks, what was decided and what was learned is read in 3D alone, and only as it moved', async ({ company, page }) => {
   await company.open()
   await expect(page.locator('#read')).toContainText('Read at')
   const before = company.reads()
-  for (const read of ['page.day', 'page.decisions']) expect(before).not.toContain(read)
+  for (const read of ['page.day', 'page.decisions', 'page.notes']) expect(before).not.toContain(read)
   await enter(page)
   const all: string[] = []
-  await expect.poll(() => (all.push(...company.reads()), all.toSorted())).toEqual(['page.day', 'page.decisions'])
+  await expect.poll(() => (all.push(...company.reads()), all.toSorted())).toEqual(['page.day', 'page.decisions', 'page.notes'])
   // The only form of a moment that the server reads.
   expect(company.queries['page.day']).toMatch(/^\?since=\d{4}-\d\d-\d\dT\d\d%3A\d\d%3A\d\d%2B00%3A00$/)
   company.move('mail')

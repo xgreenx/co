@@ -79,8 +79,12 @@ export function chooser(bar, changed) {
     row('Sky', SKIES, (id) => `linear-gradient(135deg, ${[3, 2, 5].map((i) => css(SKIES[id].tones[i])).join(', ')})`, 'sky'),
     row('Sun', SUNS, (id) => `radial-gradient(#fff 10%, ${css(deep(SUNS[id].light))} 80%)`, 'sun'),
     el('div', 'buttons', button('Surprise me', () => surprise()), button('Change by itself', () => choose({ self: !now.self }, QUICK), () => now.self)),
-    el('div', 'buttons', button('Your decisions as stars', () => { choose({ decisions: !now.decisions }, QUICK); changed() }, () => now.decisions)),
-    el('div', 'buttons', button('What members learned as crystals', () => { choose({ notes: !now.notes }, QUICK); changed() }, () => now.notes)),
+    el(
+      'div',
+      'buttons',
+      button('Decisions as stars', () => { choose({ decisions: !now.decisions }, QUICK); changed() }, () => now.decisions),
+      button('Notes as crystals', () => { choose({ notes: !now.notes }, QUICK); changed() }, () => now.notes),
+    ),
   )
   panel.popover = 'auto'
   const opener = button('Look', () => {})
