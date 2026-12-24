@@ -417,12 +417,15 @@ fn a_stop_lifted_answers_within_a_look() {
     assert!(took < BOUND, "{took:?}");
 }
 
+/// Break: look at the company though no message that prompts is unread, and each idle member's wait reads its stop and
+/// its wake every [`LOOK`].
 #[test]
 fn a_notice_alone_never_answers_and_rides_with_a_message_that_does() {
     let notice = Message::due(1).notice();
     let desk = Desk::new(Ear::default(), &[Message::due(1).notice()]);
     let (answer, _) = desk.poll(Duration::from_millis(300));
     assert_eq!(answer, None);
+    assert_eq!(desk.looks(), 0);
     let message = Message::due(2).from("local_dev-2");
     desk.append(&Message::due(2).from("local_dev-2"));
     let (answer, _) = desk.poll(Duration::from_millis(300));

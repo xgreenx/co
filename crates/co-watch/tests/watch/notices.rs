@@ -1381,8 +1381,10 @@ fn a_linker_told_of_the_merge_before_its_freed_prs_were_read_is_asked_the_clean_
     assert_eq!(watched.next(), watched.reviewed());
 }
 
-/// Break: key what was told by the PR and the head alone, and the second reviewer hears nothing; drop the look at the
-/// log, and the next daemon tells both again; tell the PR's author, and its notice comes between them.
+/// The word that CI passed at the head reaches the author, riding, and wakes each reviewer it left behind. Break: key
+/// what was told by the PR and the head alone, and the second reviewer hears nothing; drop the look at the log, and the
+/// next daemon tells both again; tell the PR's author, and its notice comes between them; tell the author alone that
+/// CI passed, and no reviewer hears it.
 #[test]
 fn a_push_tells_each_reviewer_it_left_behind_how_to_read_what_changed_once() {
     let judged = |folder: &TaskFolder, task: &Task| {
@@ -1406,8 +1408,46 @@ fn a_push_tells_each_reviewer_it_left_behind_how_to_read_what_changed_once() {
     let again = watched.again();
     again.event(Kind::PullRequest, Some(9));
     again.event(Kind::CheckSuite, Some(9));
-    let (_, passed, _) = again.next();
-    assert_eq!(passed, format!("{}: {URL}: CI passed at 0123456", watched.task));
+    let passed = format!("{}: {URL}: CI passed at 0123456", watched.task);
+    assert_eq!(again.next(), ("local_developer".to_owned(), passed.clone(), Wake::Ride));
+    for reviewer in ["local_architect", "local_peer"] {
+        let waited = format!("{passed}, past your verdict");
+        assert_eq!(again.next(), (reviewer.to_owned(), waited, Wake::Now));
+    }
+}
+
+/// Break: tell the reviewers of a draft, or of a PR its task records as merged, that CI passed.
+#[test]
+fn passed_ci_of_a_draft_or_a_merged_pr_wakes_no_reviewer() {
+    for (draft, state) in [(true, PrState::Open), (false, PrState::Merged)] {
+        let github = FakeGitHub {
+            ci: [(
+                URL.to_owned(),
+                Ci {
+                    draft,
+                    ..ci(RollupState::Success, &[])
+                },
+            )]
+            .into(),
+            ..open_at(HEAD)
+        };
+        let judged = |folder: &TaskFolder, task: &Task| {
+            folder.approve(&task.id, "local_peer", BEFORE);
+            let settled = PrSettled {
+                url: URL.to_owned(),
+                state,
+            };
+            let settled = folder.append(&task.id, &session("co-watch"), settled.into(), None);
+            settled.expect("a settle");
+        };
+        let watched = Watched::with(github, false, judged);
+
+        watched.event(Kind::CheckSuite, Some(9));
+        watched.event(Kind::PullRequestReview, Some(9));
+
+        assert_eq!(watched.next().0, "local_developer");
+        assert_eq!(watched.next(), watched.reviewed());
+    }
 }
 
 /// Break: take a label, or a push of a PR nobody judged, for news of any kind, and GitHub is asked for its state.
