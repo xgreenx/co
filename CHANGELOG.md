@@ -16,6 +16,8 @@ What `main` has and no version yet.
 
 - `public` under `[company]` in `company.toml`: your repositories that strangers read. What is sent there with `gh` is searched first, as for `co`'s own repository, and their clones take the same git settings. After a change, write `build/git-hooks/public.config` anew.
 
+- `cargo build --profile work`: an optimised build for working on `co`, which after a changed line compiles again only what it reaches.
+
 **Changed**
 
 - The machine of `docker.toml`: nothing renews its kernel by itself. Once Docker has named the same one for more than 45 days, `co docker` says so and the team lead hears it once.
