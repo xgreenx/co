@@ -705,7 +705,6 @@ dependencies = [
  "co-core",
  "co-fixtures",
  "co-github",
- "co-ledger",
  "co-store",
  "globset",
  "hex",
@@ -841,7 +840,6 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
- "toml",
  "tracing",
 ]
 
