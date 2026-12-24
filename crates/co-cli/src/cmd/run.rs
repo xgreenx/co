@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::mpsc;
 
 use clap::{Args, Subcommand};
-use co_core::{At, Clock, Refusal, Repo, Sha, SystemClock, TEAM_LEAD, TaskId};
+use co_core::{At, Clock, Refusal, Repo, Sha, ShortSha as _, SystemClock, TEAM_LEAD, TaskId};
 use co_messages::queue::QueueCheck;
 use co_run::{End, Entry, Files, GRACE, Lane, Lanes, Out, Place, Runs, Seen, State, Stop, Turn, What};
 use co_store::roster::{Directory, FOLDER, Roster};
@@ -370,8 +370,8 @@ impl fmt::Display for Listed<'_> {
         }
         let place = what.clone.file_name().map(Path::new).unwrap_or(&what.clone);
         write!(f, ", {}", place.display())?;
-        if let Some(commit) = what.commit.as_ref().map(Sha::as_str) {
-            write!(f, " at {}", &commit[..commit.len().min(8)])?;
+        if let Some(commit) = &what.commit {
+            write!(f, " at {}", commit.as_str().short_sha())?;
         }
         write!(f, ": {}", what.command.join(" "))?;
         if !matches!(

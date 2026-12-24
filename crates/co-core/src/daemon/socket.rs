@@ -11,7 +11,7 @@ use rustix::io::Errno;
 use serde_json::value::RawValue;
 
 use super::{Daemon, RESTART, Request, Restart, Stamped, StoreId, Unanswered};
-use crate::{Home, Refusal};
+use crate::{Home, IfThere as _, Refusal};
 
 /// The longest path a socket address holds without its closing NUL: `sun_path` is 104 bytes on macOS and 108 on
 /// Linux.
@@ -133,15 +133,10 @@ impl Daemon for Socket {
     /// The socket's folder, watched for the daemon's bind. A folder no daemon ever made has none coming.
     fn restart(&self) -> Option<Restart> {
         let folder = self.path.parent()?;
-        match Restart::of(folder, self.restart) {
-            Ok(restart) => Some(restart),
-            Err(error) => {
-                if error.kind() != ErrorKind::NotFound {
-                    tracing::warn!(folder = %folder.display(), %error, "the co daemon's socket folder cannot be watched");
-                }
-                None
-            }
-        }
+        Restart::of(folder, self.restart).if_there().unwrap_or_else(|error| {
+            tracing::warn!(folder = %folder.display(), %error, "the co daemon's socket folder cannot be watched");
+            None
+        })
     }
 }
 

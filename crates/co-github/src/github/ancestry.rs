@@ -13,6 +13,17 @@ pub enum Holds {
     NotHere,
 }
 
+/// Where git tells that two commits of a repository part.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Fork {
+    /// At the commit of this id, the last both hold.
+    At(String),
+    /// They hold no commit in common.
+    Apart,
+    /// The repository has no commit by one of the two names.
+    NotHere,
+}
+
 /// A repository that tells which of its commits holds which.
 pub trait Ancestry {
     /// git with `args` in the repository, however it ended.
@@ -34,16 +45,32 @@ pub trait Ancestry {
     fn holds(&self, newer: &str, older: &str) -> Result<Holds, RunError> {
         let done = self.ran(&["merge-base", "--is-ancestor", "--end-of-options", older, newer])?;
         match done.code {
-            Some(1) => return Ok(Holds::No),
-            // For a name it does not know and for a failure of its own alike.
-            Some(128) => {}
-            _ => return done.checked().map(|_| Holds::Yes),
+            Some(0) => Ok(Holds::Yes),
+            Some(1) => Ok(Holds::No),
+            _ => self.lacks([older, newer], done).map(|()| Holds::NotHere),
         }
-        for name in [older, newer] {
-            if self.named(name)?.is_none() {
-                return Ok(Holds::NotHere);
+    }
+
+    /// Where `head` left `base`; an error when git could not tell.
+    fn fork(&self, base: &str, head: &str) -> Result<Fork, RunError> {
+        let done = self.ran(&["merge-base", "--end-of-options", base, head])?;
+        match done.code {
+            Some(0) => Ok(Fork::At(String::from_utf8_lossy(&done.stdout).trim().to_owned())),
+            Some(1) => Ok(Fork::Apart),
+            _ => self.lacks([base, head], done).map(|()| Fork::NotHere),
+        }
+    }
+
+    /// That the repository has no commit by one of `names`, over which git `failed`; else that failure.
+    fn lacks(&self, names: [&str; 2], failed: Done) -> Result<(), RunError> {
+        // git exits 128 for a name it does not know and for a failure of its own alike.
+        if failed.code == Some(128) {
+            for name in names {
+                if self.named(name)?.is_none() {
+                    return Ok(());
+                }
             }
         }
-        done.checked().map(|_| Holds::Yes)
+        failed.checked().map(drop)
     }
 }

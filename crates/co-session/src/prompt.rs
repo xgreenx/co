@@ -14,6 +14,7 @@ use regex::bytes::Regex as BytesRegex;
 use serde::{Deserialize, Serialize};
 
 use crate::backwards::Backwards;
+use crate::content::Content;
 use crate::loose::JsonLine;
 use crate::summon::Summon;
 use crate::transcript::Transcript;
@@ -221,7 +222,7 @@ enum Attachment {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Queued {
-    prompt: Option<Content>,
+    prompt: Option<Content<Block>>,
     is_meta: Option<bool>,
     is_compact_summary: Option<bool>,
     origin: Option<Origin>,
@@ -229,21 +230,13 @@ struct Queued {
 
 #[derive(Deserialize)]
 struct Message {
-    content: Option<Content>,
+    content: Option<Content<Block>>,
 }
 
 /// Who or what sent a prompt.
 #[derive(Deserialize)]
 struct Origin {
     kind: Option<String>,
-}
-
-/// A message's content: a text, or a list of blocks.
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum Content {
-    Text(String),
-    Blocks(Vec<Block>),
 }
 
 /// A block of a message's content: a text, or another kind.
@@ -257,7 +250,7 @@ enum Block {
     Other,
 }
 
-impl Content {
+impl Content<Block> {
     /// Whether the content is one text block whose text is a cut marker.
     fn marks(&self) -> bool {
         match self {

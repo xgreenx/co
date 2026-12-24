@@ -2,10 +2,10 @@
 
 use std::fmt;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// Whether GitHub merges a PR now: its `mergeStateStatus`, displayed in GitHub's word.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum MergeStatus {
     /// It merges.
@@ -25,19 +25,7 @@ pub enum MergeStatus {
     Unknown,
 }
 
-impl fmt::Display for MergeStatus {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Clean => "CLEAN",
-            Self::Unstable => "UNSTABLE",
-            Self::Dirty => "DIRTY",
-            Self::Behind => "BEHIND",
-            Self::Blocked => "BLOCKED",
-            Self::Draft => "DRAFT",
-            Self::Unknown => "UNKNOWN",
-        })
-    }
-}
+co_core::named!(MergeStatus, ReviewState);
 
 /// What a base branch's review rules say of a PR: its `reviewDecision`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -52,7 +40,7 @@ pub enum ReviewDecision {
 }
 
 /// What a review says, its `state`, displayed in GitHub's word.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ReviewState {
     /// An approval.
@@ -65,18 +53,6 @@ pub enum ReviewState {
     Dismissed,
     /// Written and not yet submitted.
     Pending,
-}
-
-impl fmt::Display for ReviewState {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Approved => "APPROVED",
-            Self::ChangesRequested => "CHANGES_REQUESTED",
-            Self::Commented => "COMMENTED",
-            Self::Dismissed => "DISMISSED",
-            Self::Pending => "PENDING",
-        })
-    }
 }
 
 /// How a head's checks stand together, the `state` of its rollup, displayed in lowercase.

@@ -4,15 +4,13 @@ use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::iter;
 use std::ptr;
-use std::str::FromStr;
 
 use co_core::{
     ARCHITECT, At, Body, DEVELOPER, Decision, Event, Group, Groups as _, MANAGER, Message, PrState, PrStateError,
-    PullRequestRef, Refusal, SECURITY_AUDITOR, Scope, Subject, TEAM_LEAD, Tags, Verdict,
+    PullRequestRef, Refusal, SECURITY_AUDITOR, Scope, ShortSha as _, Subject, TEAM_LEAD, Tags, Verdict,
 };
 use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
 
 use super::{Carries, NoCarry, Task};
 use crate::roster::Seating;
@@ -264,7 +262,7 @@ impl Turn {
 
 /// How a required review group stands at a PR's head.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
+#[serde(rename_all = "lowercase")]
 pub enum Seated {
     /// A member's latest verdict there approves, and none asks for changes.
     Approved,
@@ -274,33 +272,7 @@ pub enum Seated {
     Waiting,
 }
 
-impl fmt::Display for Seated {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Seated::Approved => "approved",
-            Seated::Changes => "changes",
-            Seated::Waiting => "waiting",
-        })
-    }
-}
-
-/// A text that names no standing of a review group.
-#[derive(Debug, Error, PartialEq, Eq)]
-#[error("no seat state {0:?}")]
-pub struct SeatedError(String);
-
-impl FromStr for Seated {
-    type Err = SeatedError;
-
-    fn from_str(text: &str) -> Result<Seated, SeatedError> {
-        [Seated::Approved, Seated::Changes, Seated::Waiting]
-            .into_iter()
-            .find(|seated| seated.to_string() == text)
-            .ok_or_else(|| SeatedError(text.to_owned()))
-    }
-}
-
-co_core::as_text!(Seated);
+co_core::named!(Seated);
 
 /// A review group a PR requires at its latest head, approved there, sent back or waiting, and who holds it: the
 /// members whose verdict there counts for it, else the members it falls to.
@@ -437,7 +409,7 @@ impl Task {
                 .map_or(session.as_str(), String::as_str),
             name => name,
         };
-        let sha: String = entry.sha().unwrap_or_default().chars().take(12).collect();
+        let sha = entry.sha().unwrap_or_default().short_sha();
         let verdict = entry
             .verdict()
             .map(|v| format!(" · {}", v.decision))

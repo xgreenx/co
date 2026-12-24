@@ -4,12 +4,11 @@ mod parts;
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Build, Effort, GitDir, MemberName, Refusal, Repo, RoleSettings, Routing};
+use co_core::{At, Build, Effort, GitDir, IfThere as _, MemberName, Refusal, Repo, RoleSettings, Routing};
 use co_messages::members::KeptStaff;
 use co_roles::roles::{Catalog, Change, Checkout, Committed, PersonalityError, Read, Role, TaskPin};
 use co_shown::{Line, Screens};
@@ -238,16 +237,13 @@ impl RoleSetups {
 
     /// The names of the account's skills, sorted; none where it has no folder of them.
     fn skills(&self) -> Vec<String> {
-        let folders = match fs::read_dir(&self.skills) {
-            Ok(folders) => folders,
-            Err(error) => {
-                if error.kind() != ErrorKind::NotFound {
-                    tracing::warn!(%error, "co-page: the page shows no skill");
-                }
-                return Vec::new();
-            }
-        };
+        let folders = fs::read_dir(&self.skills).if_there().unwrap_or_else(|error| {
+            tracing::warn!(%error, "co-page: the page shows no skill");
+            None
+        });
         let names = folders
+            .into_iter()
+            .flatten()
             .flatten()
             .filter_map(|folder| folder.file_name().into_string().ok());
         let mut names: Vec<String> = names.filter(|name| !name.starts_with('.')).collect();

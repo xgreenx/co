@@ -412,9 +412,7 @@ impl<'s> Publisher<'s> {
 
     /// The folder holding the branch's ref, which changes at each commit and at a hand merge.
     pub fn ref_folder(&self) -> Result<PathBuf, PublishError> {
-        let common = self.git(&["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
-        let common = String::from_utf8_lossy(&common.checked()?.stdout).trim().to_owned();
-        Ok(Path::new(&common).join("refs").join("heads"))
+        Ok(self.store.shared_git_folder()?.join("refs").join("heads"))
     }
 
     /// Lets `held` go, and takes the lock again when a write landed meanwhile: that write's own publisher found the

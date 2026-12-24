@@ -89,7 +89,7 @@ impl Holds for &Told {
     }
 
     fn may_be(&self) -> bool {
-        self.0.borrow().as_ref().is_some_and(|told| !told.is_empty())
+        self.0.borrow().as_ref().is_none_or(|told| !told.is_empty())
     }
 }
 

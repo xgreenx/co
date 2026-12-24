@@ -28,7 +28,7 @@ use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
 use co_core::{
-    Approvals, Clock, CommandRunner, Done, Env, Fold as _, IfThere as _, Refusal, RunError, System, SystemClock,
+    Approvals, Clock, CommandRunner, Done, Env, Fold as _, GitDir, IfThere as _, Refusal, RunError, System, SystemClock,
 };
 use co_sys::FileLock;
 use jiff::Timestamp;
@@ -823,6 +823,11 @@ impl Store {
         self.git_in(&self.root).with_env(env).ask(args)
     }
 
+    /// The git folder the store's work tree shares with the main checkout, where the branch's ref is.
+    pub(crate) fn shared_git_folder(&self) -> Result<PathBuf, StoreError> {
+        Ok(GitDir::shared(&self.root, &*self.process)?)
+    }
+
     /// The store's own git folder, where the publishers' lock is.
     pub(crate) fn own_git_folder(&self) -> Result<PathBuf, StoreError> {
         self.git_folder()
@@ -1033,10 +1038,7 @@ impl Store {
 
     /// The main checkout's git folder, shared by its work trees.
     fn common_dir(&self) -> Result<PathBuf, StoreError> {
-        let common = self
-            .git_in(&self.checkout())
-            .run(&["rev-parse", "--path-format=absolute", "--git-common-dir"], None)?;
-        Ok(PathBuf::from(common.trim()))
+        Ok(GitDir::shared(&self.checkout(), &*self.process)?)
     }
 
     /// The lock a writer holds while it makes the store's work tree: a `flock` in the main checkout's git folder, since
