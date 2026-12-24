@@ -199,6 +199,41 @@ test('each stand says itself, and a failed one can be pressed again', async ({ c
   await expect(open(page)).toContainText('It runs.')
 })
 
+test('a held merge has its button, grey, with who holds it and why, until the hold is lifted', async ({ company, page }, info) => {
+  const free = ready(company)
+  const by = [{ by: 'lead-1', since: AT, reason: ['The index is missing.', 'It comes today.'] }]
+  stand(company, { is: 'held', by, why: [] })
+  await company.open('/#waits/2')
+  const grey = open(page).getByRole('button', { name: 'On hold' })
+  await expect(grey).toBeDisabled()
+  await expect(button(page)).toHaveCount(0)
+  await expect(open(page)).toContainText(/lead-1 holds it since .*The index is missing\.It comes today\./)
+  await expect(open(page)).not.toContainText('This stops it too')
+  await page.screenshot({ path: info.outputPath('held.png') })
+  stand(company, { is: 'held', by, why: ['A check is red.'] })
+  await expect(open(page)).toContainText('This stops it tooA check is red.')
+  stand(company, { is: 'ready', ...free })
+  await expect(button(page)).toBeEnabled()
+  await expect(grey).toHaveCount(0)
+})
+
+test('a held merge stands on the card with its grey button and why, and a line without room is left out whole', async ({ company, page }, info) => {
+  await page.setViewportSize({ width: 360, height: 560 })
+  const { first } = two(company)
+  first.stand = { is: 'held', by: [{ by: 'lead-1', since: AT, reason: ['The index is missing, so the first read of each shop would take minutes.', 'It comes today.'] }], why: [] }
+  await company.open('/#task/T-0001')
+  const card = page.locator('#card')
+  await expect(card.locator('.needs').getByRole('button', { name: 'On hold' })).toBeDisabled()
+  await expect(card.locator('.needs')).toContainText('It comes today.')
+  await expect(card.locator('.needs').getByRole('link', { name: 'acme/site#12' })).toBeInViewport({ ratio: 1 })
+  await page.screenshot({ path: info.outputPath('held.png') })
+  const cut = await card.locator('.status .some').evaluate((list) => [...list.children].some((line) => {
+    const [all, one] = [list.getBoundingClientRect(), line.getBoundingClientRect()]
+    return one.left < all.right && one.bottom > all.bottom + 1
+  }))
+  expect(cut).toBe(false)
+})
+
 test('a button on the page of what waits acts at once and tells there what became of it', async ({ company, page }, info) => {
   company.press = () => pressed
   await company.open('/#task/T-0001')

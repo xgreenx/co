@@ -85,6 +85,9 @@
 .acts .says { position: static; gap: 0.5rem; margin-top: 0.6rem; }
 .acts .says .button { flex: 1 0 8rem; min-height: 2.75rem; padding: 0.3rem 0.8rem; font-size: 0.9375rem; overflow-wrap: anywhere; }
 .status .some li > span { -webkit-line-clamp: 1; }
+.status .some li { padding: 0.1rem 0; }
+/* The empty first one lets a line that has no room wrap out of sight too. */
+.status .some::before { content: ''; width: 100%; }
 .says .button small { display: block; font-size: 0.75rem; font-weight: 500; line-height: 1.1; color: inherit; opacity: 0.75; }
 .given { font-weight: 600; }
 .acts .button { flex: 1; }
