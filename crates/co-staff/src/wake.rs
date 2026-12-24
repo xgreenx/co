@@ -12,6 +12,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use co_core::{Build, Exited, HOST_SESSION, Home};
+use co_messages::envelope::COMPACT_WINDOW;
 use co_session::summon::Summon;
 use co_store::store::Store;
 use co_sys::{NewSession, OwnFolder as _};
@@ -24,9 +25,6 @@ use thiserror::Error;
 use crate::profile::Profile;
 use crate::servers::WakeServers;
 
-/// The context a woken claude compacts itself at, claude 2.1.341's least: a resumed history past it would be written to
-/// the cache again on every cold wake.
-pub const COMPACT_WINDOW: u32 = 100_000;
 /// The variables a woken claude keeps from the watcher's environment, which launchd gives it: where it runs, who for,
 /// and its locale. Nothing else passes, so no token or API key of the watcher's reaches a woken session, which signs in
 /// as the user.
