@@ -705,7 +705,7 @@ fn a_finding_the_lead_leaves_open_is_approved_over_in_the_lead_s_own_word() -> O
     assert_eq!(
         approve("peer", &word("architect")?).refused(),
         format!(
-            "M-0007 is no word of the team lead of {}: only the lead leaves a finding open",
+            "M-0007 is no word of the team lead of {}: only the team lead leaves a finding open",
             bench.task
         )
     );

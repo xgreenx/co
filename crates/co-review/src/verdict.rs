@@ -133,11 +133,10 @@ impl Word {
         let from = task.member_id(self.from.as_str());
         if task.members.get(from).map(String::as_str) != Some(lead) {
             return Some(Refusal::new(format!(
-                "{} is no word of the {:#} of {}: only the {} leaves a finding open",
+                "{} is no word of the {lead:#} of {}: only the {lead:#} leaves a finding open",
                 self.id,
-                called(lead),
                 task.id,
-                called(if lead == TEAM_LEAD { "lead" } else { lead }),
+                lead = called(lead),
             )));
         }
         (task.self_reviewer(url) == Some(from)).then(|| {
