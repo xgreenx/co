@@ -257,23 +257,20 @@ fn a_persons_changes_request_is_one_stop_and_names_them() -> Outcome {
 }
 
 /// Break: tell nothing of the run, and a change of these files merges with no word that nobody ran its tests; take the
-/// missing run or an unread list of files for a stop that stands, and it does not merge.
+/// missing run or a list of files GitHub cuts for a stop that stands, and it does not merge.
 #[test]
 fn a_merge_tells_the_run_no_line_names_and_goes_on() -> Outcome {
     let desk = Desk::open()?.approved(URL)?;
     let cases = [
-        (Some("build/checks.toml"), None, Some(RUN)),
-        (Some("build/checks.toml"), Some(vec![RUN.to_owned()]), Some(RUN)),
-        (Some("build/checks.toml"), Some(Vec::new()), None),
-        (Some("docs/flow.md"), None, None),
-        (None, None, Some("cannot read the files it changes")),
+        ("build/checks.toml", 1, None, Some(RUN)),
+        ("build/checks.toml", 1, Some(vec![RUN.to_owned()]), Some(RUN)),
+        ("build/checks.toml", 1, Some(Vec::new()), None),
+        ("docs/flow.md", 1, None, None),
+        ("docs/flow.md", PR_FILES, None, Some("cannot read the files it changes")),
     ];
-    for (file, unnamed, told) in cases {
+    for (file, listed, unnamed, told) in cases {
         let mut github = github();
-        github.files.clear();
-        if let Some(file) = file {
-            github.files.insert(URL.to_owned(), vec![file.to_owned()]);
-        }
+        github.files.insert(URL.to_owned(), vec![file.to_owned(); listed]);
         let request = MergeRequest {
             pr: URL.parse()?,
             sha: HEAD.parse()?,
@@ -287,7 +284,7 @@ fn a_merge_tells_the_run_no_line_names_and_goes_on() -> Outcome {
         match (merged.unnamed.as_slice(), told) {
             ([], None) => {}
             ([line], Some(told)) => assert!(line.contains(told), "{line}"),
-            (lines, _) => return Err(format!("{file:?} {unnamed:?}: {lines:?}").into()),
+            (lines, _) => return Err(format!("{listed} {file} {unnamed:?}: {lines:?}").into()),
         }
     }
     Ok(())
