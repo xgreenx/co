@@ -16,7 +16,9 @@ use co_sys::OwnFolder as _;
 use serde::Deserialize;
 
 use crate::usage::ReadUsage;
-use crate::{Adapter, AdapterError, Card, Conversation, Ended, Heard, Install, Output, Turn, Vendor, Written};
+use crate::{
+    Adapter, AdapterError, Card, Conversation, Ended, Heard, Install, MemberEnv as _, Output, Turn, Vendor, Written,
+};
 
 mod usage;
 
@@ -209,10 +211,6 @@ impl Codex {
     /// Whether Codex holds a sign-in, by `codex login status` run as the summons run it; with none, the member halts
     /// on the owner's step.
     fn signed_in(&self, card: &Card, home: &Path) -> Result<(), AdapterError> {
-        let mut env = Env::current();
-        env.0.insert("HOME".into(), home.into());
-        env.0
-            .extend(self.env().into_iter().map(|(name, value)| (name.into(), value.into())));
         let mut argv = vec![self.executable.clone(), "login".to_owned(), "status".to_owned()];
         argv.extend(Switch::of(STORE).args());
         let ran = |source| AdapterError::Run {
@@ -220,7 +218,7 @@ impl Codex {
             source,
         };
         let done = System::default()
-            .run(&Command::new(argv, STATUS_WITHIN).env(env))
+            .run(&Command::new(argv, STATUS_WITHIN).env(Env::of_member(home, &self.env())))
             .map_err(ran)?;
         if done.code == Some(1) {
             return Err(AdapterError::SignIn {
@@ -294,7 +292,7 @@ impl Adapter for Codex {
             Output::Stderr => line.contains(NO_THREAD).then_some(Heard::Lost),
             Output::Stdout => match serde_json::from_str::<Event>(line) {
                 Ok(event) => event.heard(line),
-                Err(_) => (!line.trim().is_empty()).then(|| Heard::Unread(line.to_owned())),
+                Err(_) => Heard::unread(line),
             },
         }
     }
