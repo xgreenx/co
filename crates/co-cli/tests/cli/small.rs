@@ -262,13 +262,18 @@ fn github() -> Outcome<FakeGitHub> {
 }
 
 /// Breaks, each in turn, in `sample`: empty `always` in `routing.toml`, and no review is missing;
-/// take `agents/reviewer.md` away, and no prompt is written.
+/// take `agents/reviewer.md` away, and no prompt is written; take `sample = true` out of `company.toml`, and an untouched
+/// copy is served.
 #[test]
 fn a_copy_of_the_small_company_takes_a_request_to_its_merge() -> Outcome {
     let small = Small::open()?;
     let commit = small.push(&["build", "docs", "agents"], "The company");
     let roles = small.root().join("build/roles.toml");
     fs::write(&roles, fs::read_to_string(&roles)?.replace(NO_COMMIT, &commit))?;
+    let refused = small.co(&["settings"]).expect_err("nobody filled it in").to_string();
+    assert!(refused.contains("holds the sample's settings"), "{refused}");
+    let settings = small.root().join("build/company.toml");
+    fs::write(&settings, fs::read_to_string(&settings)?.replace("sample = true\n", ""))?;
     small.co(&["settings"])?;
     small.co(&["roles", "gen"])?;
     small.co(&["roles", "check"])?;

@@ -1,4 +1,6 @@
 # The company this folder becomes. `your-login` and `your-company` stand for your GitHub login and your repository's name.
+# `co` refuses these settings while this line stands: take it out once your own values are written.
+sample = true
 
 [company]
 # The repository that holds this file and the company's records.

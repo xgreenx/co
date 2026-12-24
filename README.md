@@ -114,11 +114,11 @@ Every file of the settings, those it leaves out too, has an example in `crates/c
 | `wake.toml` | the MCP servers a woken session starts with, beside those its role loads; without the file, none |
 | `harness.toml` | the members that run another vendor's program |
 
-1. **Settings:** write your GitHub login for `your-login`, your repository's name for `your-company`, and your own name for `Owner` in `company.toml`. `grep -rnE 'your-|"Owner"' build` finds them.
+1. **Settings:** write your GitHub login for `your-login`, your repository's name for `your-company`, and your own name for `Owner` in `company.toml`. `grep -rnE 'your-|"Owner"' build` finds them. Then take out the line `sample = true`: `co` refuses the settings while it stands.
    - **The folders:** `checkout` in `company.toml` is where the repository stands under `$HOME`; every hook looks for `co` there. `work` is where the members' clones go: make that folder. In `approvals.toml`, `[store] writer` and `clones` are the same two, written with `~/`.
    - **Without an App,** `[app]` in `company.toml` stays: its `login` is the App's name, and any name stands in for it. `since` is the moment from which a comment under your own login counts as yours, not as a member's.
    - **More of the settings:** copy the file from `crates/co-fixtures/build` and replace what is the example's: `grep -rnwiE 'ada|acme' build` finds it. An `alerts.toml` without a cluster says `cluster = []`. A member that runs another vendor's program (`harness.toml`) does not start without an App.
-   - **More roles:** `co` knows nine by name: `manager`, `team-lead`, `developer`, `reviewer`, `architect`, `security-auditor`, `performance-engineer`, `code-owner` and `release-operator`. Any other role is yours to name. Each stands in `roles.toml`, in `roles` of `approvals.toml` where it reviews or merges, and in `docs/org.md`, and has a text of its own.
+   - **More roles:** `co` knows nine by name: `manager`, `team-lead`, `developer`, `reviewer`, `architect`, `security-auditor`, `performance-engineer`, `code-owner` and `release-operator`. Any other role is yours to name. Each stands in `roles.toml`, in `approvals.toml` where a rule of that file names it, and in `docs/org.md`, and has a text of its own.
 2. **Program:** build it in your clone of `co` and put it into the company's `bin`, where the members' texts name it. The link beside it gives it your settings; it finds the other files in the company's `build`.
    ```sh
    cargo build --release --locked -p co-cli
