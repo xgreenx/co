@@ -288,7 +288,7 @@ export function talk(send) {
         const stood = lines.get(entry.place)
         const one = stood?.from === from ? stood : { from, line: 'since' in entry ? waits(entry) : line(entry) }
         // A question grows, and a picture that does not come leaves its name alone.
-        if (one !== stood) grows.observe(one.line)
+        if (one !== stood) grows.observe(one.line, { box: 'border-box' })
         drawn.set(entry.place, one)
         return one.line
       })

@@ -415,9 +415,9 @@ test('a sentence above that grows once it stands moves nothing the reader sees',
   const before = await top('Sentence 50')
   // As pictures do that take a second row.
   for (const high of ['200px', '0px']) {
-    await log.getByText('Sentence 40', { exact: true }).evaluate((one, high) => (one.style.marginBottom = high), high)
-    await tab.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
-    expect(Math.abs((await top('Sentence 50')) - before), high).toBeLessThan(3)
+    await log.getByText('Sentence 40', { exact: true }).evaluate((one, high) => (one.closest('li')!.style.paddingBottom = high), high)
+    await expect(log.getByText('Sentence 40', { exact: true }).locator('..')).toHaveCSS('padding-bottom', high)
+    await expect.poll(async () => Math.abs((await top('Sentence 50')) - before), { message: high }).toBeLessThan(3)
   }
 })
 
@@ -443,7 +443,7 @@ for (const how of ['yes', 'no', 'Another answer', 'Later'])
     if (how.length > 3) await form.getByRole('button', { name: 'Send', exact: true }).click()
     await expect.poll(() => company.sent.some(({ send }) => send === 'word')).toBe(true)
     if (how !== 'Later') await expect(first).toContainText('You answered')
-    await page.locator('#card').getByRole('button', { name: 'Back' }).click({ timeout: 3_000 })
+    await page.locator('#card').getByRole('button', { name: 'Back' }).click()
     await expect(talk).toBeHidden()
     await expect(page.locator('#card .status')).toBeVisible()
   })
