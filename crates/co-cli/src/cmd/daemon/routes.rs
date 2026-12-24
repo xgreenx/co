@@ -45,6 +45,7 @@ use co_page::decisions::EveryDecision;
 use co_page::deploys::TaskDeploys;
 use co_page::disk::{DiskLooker, DiskLooks};
 use co_page::follow::Follows;
+use co_page::history::TaskHistory;
 use co_page::look::Looks;
 use co_page::members::Crews;
 use co_page::notes::LiveNotes;
@@ -366,6 +367,7 @@ impl<'d> Routes<'d> {
             github: self.github.clone(),
             carry: self.carry.clone(),
             files: KeptFiles::default(),
+            holds: Arc::new(sending.clone()),
             items: Arc::new(reading.clone()),
             taken: Arc::new(reading.clone()),
         };
@@ -534,6 +536,12 @@ impl<'d> Routes<'d> {
             build: self.daemon.build.clone(),
             clock: self.clock.clone(),
         };
+        let history = TaskHistory {
+            store: store.clone(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+            build: self.daemon.build.clone(),
+        };
         let deploys = TaskDeploys {
             underway: self.runs.underway.clone(),
             staff: self.staff.clone(),
@@ -572,6 +580,7 @@ impl<'d> Routes<'d> {
             Arc::new(switched),
             Arc::new(waits),
             Arc::new(talk),
+            Arc::new(history),
         ]
     }
 }

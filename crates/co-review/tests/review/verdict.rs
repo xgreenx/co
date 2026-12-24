@@ -33,7 +33,7 @@ use co_store::store::StoreError;
 use co_store::task::{Carries, NoCarry, Task, Tasks};
 
 use crate::findings::{Doc, FIXED, Found, Judged, KEPT};
-use crate::fixture::{Outcome, Refused, Tree, member};
+use crate::fixture::{HOLDS_TOKEN, Outcome, Refused, Tree, member, token};
 
 mod lock;
 
@@ -316,6 +316,34 @@ fn a_seat_records_typed_fields_with_no_run_file() -> Outcome {
     .to_json()?;
     let back = Event::from_json(&line)?.ok_or("a verdict line")?;
     assert_eq!(back.body, verdict.into());
+    Ok(())
+}
+
+/// A verdict whose note, message or finding holds a credential records nothing. Breaks, each red on its own: drop the
+/// check of the note, of the message, or of the text the findings render to.
+#[test]
+fn a_verdict_that_holds_a_credential_is_refused_wherever_it_stands() -> Outcome {
+    let bench = Bench::seated(&["developer"])?;
+    let told = format!("read with {}", token());
+    let noted = Judgment {
+        note: &told,
+        ..bench.approve()
+    };
+    assert_eq!(bench.verdict("peer", noted).refused(), HOLDS_TOKEN, "in the note");
+    let messaged = Judgment {
+        text: Some(&told),
+        ..bench.approve()
+    };
+    assert_eq!(bench.verdict("peer", messaged).refused(), HOLDS_TOKEN, "in the message");
+    let found = Found { text: &told, ..KEPT };
+    let typed = bench.typed(&Doc::of("changes", &[found]))?;
+    let reviewed = Judgment {
+        typed: Some(&typed),
+        ..bench.ask()
+    };
+    assert_eq!(bench.verdict("peer", reviewed).refused(), HOLDS_TOKEN, "in a finding");
+    assert!(bench.load()?.on_pr().is_empty());
+    assert_eq!(bench.thread(), "");
     Ok(())
 }
 

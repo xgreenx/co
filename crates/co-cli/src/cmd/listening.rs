@@ -43,7 +43,8 @@ impl Listening {
                 socket.display()
             )));
         }
-        let staged = socket.with_extension(format!("sock.{}", process::id()));
+        // The number alone is no longer than the socket's own name, so where the socket's path fits an address, this fits.
+        let staged = socket.with_file_name(process::id().to_string());
         match fs::remove_file(&staged) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(self.refused(&e)),
             _ => {}
