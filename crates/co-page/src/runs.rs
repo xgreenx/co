@@ -43,8 +43,8 @@ impl TestRuns {
     pub const HOURS: i64 = 3;
 
     /// The moment it goes back to at `now`.
-    fn since(now: Timestamp) -> Timestamp {
-        now.checked_sub(Span::new().hours(Self::HOURS)).unwrap_or(now)
+    fn since(now: Timestamp) -> At {
+        now.checked_sub(Span::new().hours(Self::HOURS)).unwrap_or(now).into()
     }
 }
 
@@ -161,13 +161,17 @@ pub trait KnownChecks: Send + Sync {
 
 /// The queue of this machine's runs.
 pub trait RunQueue: Send + Sync {
-    /// Its runs whose number `asked` names.
-    fn runs(&self, asked: &dyn Fn(u64) -> bool) -> Result<Vec<Seen>, Refusal>;
+    /// Its runs whose number `asked` names, each with where it stands.
+    fn runs(&self, asked: &dyn Fn(u64) -> bool) -> Result<Vec<(Entry, State)>, Refusal>;
 }
 
 impl RunQueue for Runs {
-    fn runs(&self, asked: &dyn Fn(u64) -> bool) -> Result<Vec<Seen>, Refusal> {
-        self.only(asked).map_err(Refusal::of)
+    fn runs(&self, asked: &dyn Fn(u64) -> bool) -> Result<Vec<(Entry, State)>, Refusal> {
+        let seen = self.only(asked).map_err(Refusal::of)?;
+        Ok(seen
+            .into_iter()
+            .map(|Seen { entry, state, .. }| (entry, state))
+            .collect())
     }
 }
 
@@ -215,11 +219,11 @@ impl RecentRuns {
     }
 
     /// Each run that waits, runs or ended after `since`, by number, with its end.
-    fn queued(&self, since: Timestamp) -> Result<Vec<(Entry, Option<RunEnd>)>, Refusal> {
+    fn queued(&self, since: At) -> Result<Vec<(Entry, Option<RunEnd>)>, Refusal> {
         let mut over = self.over.lock().whole();
         let seen = self.queue.runs(&|id| !over.ids.contains(&id))?;
         let mut open = Vec::new();
-        for Seen { entry, state, .. } in seen {
+        for (entry, state) in seen {
             if state.open() {
                 open.push((entry, None));
                 continue;
@@ -229,7 +233,7 @@ impl RecentRuns {
                 over.recent.insert(entry.id, (entry, end));
             }
         }
-        over.recent.retain(|_, (_, end)| *end.at >= since);
+        over.recent.retain(|_, (_, end)| end.at >= since);
         let ended = over
             .recent
             .values()
@@ -264,20 +268,20 @@ impl Serves for RecentRuns {
                 .map(|(pr, _)| pr.clone())
                 .collect();
             let titled = asked.iter().filter_map(|id| index.task(id));
-            let titles: BTreeMap<TaskId, String> = titled.map(|task| (task.id.clone(), task.title.clone())).collect();
+            let titles: BTreeMap<String, String> = titled.map(|task| (task.id.clone(), task.title.clone())).collect();
             (settled, titles)
         })?;
         let mut requests: Vec<TestedRequest> = self
             .checks
             .told()
             .into_iter()
-            .filter(|told| *told.read >= since && !settled.contains(&told.pr))
+            .filter(|told| told.read >= since && !settled.contains(&told.pr))
             .filter_map(|told| reader.tested(told))
             .filter(|request| {
                 request
                     .checks
                     .iter()
-                    .any(|check| check.ended.is_none_or(|at| *at >= since))
+                    .any(|check| check.ended.is_none_or(|at| at >= since))
             })
             .collect();
         requests.sort_unstable_by(|a, b| {
@@ -285,16 +289,12 @@ impl Serves for RecentRuns {
         });
         let here = queued.map(|queued| {
             let shown = queued.into_iter().map(|(entry, end)| {
-                let title = entry.what.task.as_ref().and_then(|task| titles.get(task));
+                let title = entry.what.task.as_ref().and_then(|task| titles.get(task.as_str()));
                 reader.queued(entry, end, title.map(String::as_str))
             });
             shown.collect()
         });
-        Ok(TestRuns {
-            since: since.into(),
-            requests,
-            here,
-        })
+        Ok(TestRuns { since, requests, here })
     }
 }
 

@@ -8,7 +8,7 @@ use co_fixtures::github::ci_at;
 use co_fixtures::tasks::{HEAD, Stopped, linked};
 use co_github::{CheckStands, HeadCheck, Login, Outcome};
 use co_page::runs::{How, KnownChecks, QueuedRun, RecentRuns, RunEnd, RunQueue, Stands, TestRuns, ToldChecks};
-use co_run::{End, Entry, Lane, Out, Seen, State, What};
+use co_run::{End, Entry, Lane, Out, State, What};
 use jiff::SignedDuration;
 
 use crate::day::{HIDDEN, OPEN, Page, settled};
@@ -48,24 +48,24 @@ impl KnownChecks for Github {
 
 /// The queue's runs, and the number of each one that was read.
 struct Queue {
-    runs: Vec<Seen>,
+    runs: Vec<(Entry, State)>,
     read: Mutex<Vec<u64>>,
 }
 
 impl RunQueue for Queue {
-    fn runs(&self, asked: &dyn Fn(u64) -> bool) -> Result<Vec<Seen>, Refusal> {
-        let runs: Vec<Seen> = self.runs.iter().filter(|run| asked(run.entry.id)).cloned().collect();
+    fn runs(&self, asked: &dyn Fn(u64) -> bool) -> Result<Vec<(Entry, State)>, Refusal> {
+        let runs: Vec<(Entry, State)> = self.runs.iter().filter(|run| asked(run.0.id)).cloned().collect();
         self.read
             .lock()
             .expect("the numbers")
-            .extend(runs.iter().map(|run| run.entry.id));
+            .extend(runs.iter().map(|run| run.0.id));
         Ok(runs)
     }
 }
 
 /// The run `id` of dev-1 for `task`, which `state` tells of, asked for an hour ago; it had its turn, and an end by
 /// itself, at `started` and `ended`.
-fn run(id: u64, task: &str, state: State, started: Option<At>, ended: Option<At>) -> Seen {
+fn run(id: u64, task: &str, state: State, started: Option<At>, ended: Option<At>) -> (Entry, State) {
     let end = match &state {
         State::Ended(end) => Some(end.clone()),
         _ => None,
@@ -85,26 +85,23 @@ fn run(id: u64, task: &str, state: State, started: Option<At>, ended: Option<At>
         mac: None,
         until: None,
     };
-    Seen {
-        entry: Entry {
-            v: 1,
-            id,
-            what,
-            added: ago(60),
-            process: None,
-            started,
-            place: None,
-            ended,
-            end,
-        },
-        alive: state.open(),
-        state,
-    }
+    let entry = Entry {
+        v: 1,
+        id,
+        what,
+        added: ago(60),
+        process: None,
+        started,
+        place: None,
+        ended,
+        end,
+    };
+    (entry, state)
 }
 
 impl Page {
     /// The route over what GitHub `told` and the `runs` of the queue.
-    fn tests(&self, told: Vec<ToldChecks>, runs: Vec<Seen>) -> (RecentRuns, Arc<Queue>) {
+    fn tests(&self, told: Vec<ToldChecks>, runs: Vec<(Entry, State)>) -> (RecentRuns, Arc<Queue>) {
         let queue = Arc::new(Queue {
             runs,
             read: Mutex::default(),
@@ -172,7 +169,7 @@ fn an_open_request_shows_its_checks_as_last_read() {
     );
     let shown = request.checks.iter().map(|check| {
         let name = check.name.as_ref().map(|name| name.as_str());
-        (name, check.stands, check.since.clone(), check.ended.clone())
+        (name, check.stands, check.since, check.ended)
     });
     assert_eq!(
         Vec::from_iter(shown),

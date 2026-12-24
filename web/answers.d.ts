@@ -386,27 +386,43 @@ export interface Switches {
   quiet: { since: string | null } | null
 }
 
-/** `page.runs`: the test runs that go, those that wait in the order of their turns, and the last that ended. */
+/** `page.runs`: GitHub's checks of the open requests, and the queue of the machine that the company runs on. */
 export interface TestRuns {
-  runs: TestRun[]
+  /** How far back it goes. */
+  since: string
+  requests: TestedRequest[]
+  /** By number; `null` where the queue does not read. */
+  here: QueuedRun[] | null
 }
 
-export interface TestRun {
+export interface TestedRequest {
+  pr: PrLink
+  /** `null` where the page may not show it. */
+  title: string | null
+  /** When GitHub was last asked: what came after that is not known here. */
+  read: string
+  /** Whether each check that a merge needs passed, so that what still goes holds nothing up. */
+  through: boolean
+  checks: TestCheck[]
+}
+
+export interface TestCheck {
+  name: string | null
+  stands: 'waits' | 'runs' | 'passed' | 'failed'
+  /** Since when it waits or runs, or when one that ended started. */
+  since: string | null
+  ended: string | null
+}
+
+export interface QueuedRun {
   id: number
-  /** The member who asked for it. */
-  owner: string
-  task: string | null
-  repo: string | null
-  command: string
+  owner: string | null
+  /** `null` for a run of a task that the page never shows. */
+  what: { task: string | null; repo: string | null; command: string | null; front: string | null } | null
   added: string
   /** When its turn came. */
   started: string | null
-  ended: string | null
-  end: 'passed' | 'failed' | 'answered' | 'not_run' | null
-  /** What GitHub answered, or why it did not run. */
-  why: string | null
-  /** Why it goes before the others that wait. */
-  front: string | null
+  ended: { at: string; how: 'passed' | 'failed' | 'answered' | 'not_run' } | null
 }
 
 /** `page.merges`: whether complete requests merge by themselves, and the requests on hold. */

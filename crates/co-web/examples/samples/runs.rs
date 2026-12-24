@@ -8,7 +8,7 @@ use co_core::{At, Refusal};
 use co_fixtures::github::ci_at;
 use co_github::{CheckStands, HeadCheck, Outcome as Ends};
 use co_page::runs::{KnownChecks, RecentRuns, RunQueue, TestRuns, ToldChecks};
-use co_run::{End, Entry, Lane, Seen, State, What};
+use co_run::{End, Entry, Lane, State, What};
 
 use crate::{Company, Hand, NOW, Outcome};
 
@@ -61,11 +61,11 @@ impl KnownChecks for Told {
 }
 
 /// The queue.
-struct Queue(Vec<Seen>);
+struct Queue(Vec<(Entry, State)>);
 
 impl RunQueue for Queue {
-    fn runs(&self, asked: &dyn Fn(u64) -> bool) -> Result<Vec<Seen>, Refusal> {
-        Ok(self.0.iter().filter(|run| asked(run.entry.id)).cloned().collect())
+    fn runs(&self, asked: &dyn Fn(u64) -> bool) -> Result<Vec<(Entry, State)>, Refusal> {
+        Ok(self.0.iter().filter(|run| asked(run.0.id)).cloned().collect())
     }
 }
 
@@ -85,37 +85,34 @@ impl Queue {
             (None, None) => State::Waiting,
         };
         let id = u64::try_from(self.0.len())? + 40;
-        self.0.push(Seen {
-            entry: Entry {
-                v: 1,
-                id,
-                what: What {
-                    owner: owner.into(),
-                    task: Some(task.parse()?),
-                    repo: Some("acme/site".parse()?),
-                    clone: "/work/site".into(),
-                    folder: "".into(),
-                    commit: None,
-                    tree: None,
-                    command: command.split(' ').map(Into::into).collect(),
-                    lane: Lane::Main,
-                    front: None,
-                    alone: false,
-                    mac: None,
-                    until: None,
-                },
-                added: at(added)?,
-                process: None,
-                started: started.map(at).transpose()?,
-                place: None,
-                ended: ended.map(at).transpose()?,
-                end,
+        let entry = Entry {
+            v: 1,
+            id,
+            what: What {
+                owner: owner.into(),
+                task: Some(task.parse()?),
+                repo: Some("acme/site".parse()?),
+                clone: "/work/site".into(),
+                folder: "".into(),
+                commit: None,
+                tree: None,
+                command: command.split(' ').map(Into::into).collect(),
+                lane: Lane::Main,
+                front: None,
+                alone: false,
+                mac: None,
+                until: None,
             },
-            alive: state.open(),
-            state,
-        });
+            added: at(added)?,
+            process: None,
+            started: started.map(at).transpose()?,
+            place: None,
+            ended: ended.map(at).transpose()?,
+            end,
+        };
+        self.0.push((entry, state));
         let last = self.0.last_mut().ok_or("a run was added")?;
-        Ok(&mut last.entry.what)
+        Ok(&mut last.0.what)
     }
 }
 

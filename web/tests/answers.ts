@@ -12,6 +12,7 @@ import { merges } from './answers/page.merges.js'
 import { notes } from './answers/page.notes.js'
 import { roles } from './answers/page.roles.js'
 import { rows } from './answers/page.rows.js'
+import { runs } from './answers/page.runs.js'
 import { talk } from './answers/page.talk.js'
 import { switches } from './answers/page.switches.js'
 import { tasks } from './answers/page.tasks.js'
@@ -30,6 +31,7 @@ export const sample = (): Answers =>
     'page.members': members,
     'page.merges': merges,
     'page.merge_titles': titles,
+    'page.runs': runs,
     'page.notes': notes,
     'versions.read': versions,
     'page.roles': roles,
