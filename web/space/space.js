@@ -52,7 +52,7 @@ const STEP_OUT = 34
 /** What a planet from far takes up at least, px of radius. */
 const LIGHT = 5
 /** Dots a point, each way: at most, and where a processor draws. */
-const SHARPEST = 1.5
+const SHARPEST = 1.35
 const COARSE = 0.5
 /** Pictures a second: at rest from `rest` to `close`, and `close` with a planet close by; `touched` to `most` just after a touch or while a member flies; `away` once he has been away for a while. */
 const PICTURES = { rest: 12, close: 20, touched: 30, away: 5, most: 60 }
