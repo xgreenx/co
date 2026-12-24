@@ -8,6 +8,7 @@ pub mod delivered;
 pub mod due;
 pub mod gate;
 pub mod held;
+pub mod merge;
 pub mod moved;
 pub mod notices;
 pub mod pr_hold;

@@ -352,8 +352,8 @@ fn a_verdict_on_a_linked_pr_appends_its_thread() {
         .append(&task.id, &manager, message.into(), None)
         .expect("a message");
     let expected = format!(
-        "# {URL}\n\n## {AT} · developer (local_dev) at aaaaaaaaaaaa · approve\n\nSelf-review: clean.\n\n## {AT} · \
-         team-lead (lead-1) at aaaaaaaaaaaa\n"
+        "# {URL}\n\n## {AT} · developer (local_dev) at aaaaaaa · approve\n\nSelf-review: clean.\n\n## {AT} · \
+         team-lead (lead-1) at aaaaaaa\n"
     );
     assert_eq!(fs::read_to_string(&thread).expect("the thread"), expected);
 }

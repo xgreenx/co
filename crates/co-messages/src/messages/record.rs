@@ -155,7 +155,8 @@ pub struct Sent {
     /// An answer whose sender asks for one back: it waits in the recipient's queue as any ask.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub asks_back: bool,
-    /// The recipient's own message it answers, which was no open ask of the sender's: it asks nothing back.
+    /// The recipient's own message it answers, which was no open ask of the sender's, or a merge line that a notice
+    /// leaves open: it asks nothing back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub follows: Option<MessageId>,
     /// An offer of a free plan row to one free member of its role: it prompts, and asks no answer.
@@ -335,6 +336,13 @@ pub struct MergeLine {
     /// Its author's word that nothing else has to happen before the merge; none where they gave none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by_itself: Option<ByItself>,
+}
+
+impl MergeLine {
+    /// The pull requests that merge before its own.
+    pub fn first(&self) -> impl Iterator<Item = &PullRequestRef> {
+        self.by_itself.iter().flat_map(|word| &word.after)
+    }
 }
 
 /// The author's word on a merge line that nothing else has to happen before its merge, but for the merges it names.

@@ -897,9 +897,13 @@ fn a_forward_step_runs_only_once_its_caller_read_its_messages() {
     co(&forward).refused_over(first.id);
     let recall = co(&["recall", "queue"]);
     assert_eq!((recall.code, recall.err.as_str()), (Some(0), ""));
-    let block = co(&["block", "T-9999", "a block", "--recommend", "wait"]);
-    let no_task = format!("co: no task T-9999 in {}\n", lab.store.root().display());
-    assert_eq!((block.code, block.err), (Some(1), no_task));
+    let block = co(&["block", "T-9999", "a block", "--why", "the oven is cold"]);
+    assert_eq!(block.code, Some(1));
+    assert!(
+        block.err.contains("T-9999") && !block.err.contains("unread"),
+        "{}",
+        block.err
+    );
     let read = co(&["msg", "read", &first.id.to_string()]);
     assert_eq!((read.code, read.out), (Some(0), format!("marked read: {}\n", first.id)));
     let runs = || {

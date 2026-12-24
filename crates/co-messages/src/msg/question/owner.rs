@@ -452,15 +452,11 @@ impl Questioning {
             return Ok(());
         }
         let Undecided { id, word, .. } = one;
-        let notice = WatcherNotice {
-            address: MANAGER.to_owned(),
-            to: self.sending.staff.reach()?.directory.resolve(MANAGER)?,
-            text: format!(
-                "{OWNER} answered {id} with {word}, and its decision does not record: {why}. co tries again each minute; `co decision add --word {word}` records it by hand."
-            ),
-            at: self.now(),
-            wake: Wake::Now,
-        };
+        let text = format!(
+            "{OWNER} answered {id} with {word}, and its decision does not record: {why}. co tries again each minute; `co decision add --word {word}` records it by hand."
+        );
+        let reach = self.sending.staff.reach()?;
+        let notice = WatcherNotice::to_managers(&reach.directory, text, self.now(), Wake::Now)?;
         self.append(|mailroom| Ok((vec![Record::Sent(notice.sent(mailroom.next_id()))], ())))?;
         told.insert(*id);
         Ok(())

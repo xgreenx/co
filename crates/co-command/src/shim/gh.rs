@@ -523,9 +523,8 @@ impl Shim<'_> {
 
     /// gh's aliases, from the settings the call itself runs with.
     fn gh_aliases(&self) -> Result<BTreeMap<String, String>, ShimError> {
-        let owner = self.env.clone().for_gh(None);
         let argv = [self.real, "alias", "list"].map(str::to_owned);
-        let done = Shim { env: &owner, ..*self }.run(argv, Some(self.cwd))?;
+        let done = self.run_as_owner(argv)?;
         let mut aliases = BTreeMap::new();
         for line in String::from_utf8_lossy(&done.stdout).lines() {
             let Some((name, value)) = line.split_once(": ") else {

@@ -4,7 +4,8 @@
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::ffi::OsString;
-use std::fs;
+use std::fs::{self, Permissions};
+use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -131,6 +132,9 @@ struct Given {
 #[test]
 fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
     let desk = Desk::open(SETTINGS)?;
+    // A wildcard is judged by what the disk holds.
+    fs::create_dir(desk.home.path().join(".vault"))?;
+    fs::write(desk.home.path().join(".vault/a"), "made up")?;
     let whole = format!("cat {}/.vault/a", desk.home.path().display());
     for line in [
         whole.as_str(),
@@ -258,11 +262,9 @@ fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
         "cat ~/.v*/a",
         "cat ~/.vaul?/a",
         "cat ~/.[v]ault/a",
-        "cat /op*/safe/a",
         "cat /open/*",
         "ls /open/* | xargs cat",
         "ls /open/* | while read a; do cat $a; done",
-        "for a in /open/*/a; do cat $a; done",
         "cat /**/a",
         "grep -r --include='*.md' key /open",
         "grep -r --include='.key*' key ~",
@@ -326,6 +328,22 @@ fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
         // What `find` prints goes on to a command that opens it.
         "find /open -type f | xargs cat",
         "find /open -not -name '*.png' | xargs cat",
+        "f=$(find /open -type f | head -1); cat $f",
+        "find /open -name '*' -type f | xargs cat",
+        "find ~ -name .keyrc | xargs cat",
+        "find ~ -name '.key*' | xargs cat",
+        "find /open -type f | while read test; do cat $test; done",
+        "find /open -not -type d | xargs cat",
+        "find /open ! -type d | xargs cat",
+        "find /open ! \\( -type d \\) | xargs cat",
+        "find /open -type d -o -type f | xargs cat",
+        "find /open -name a -o -type f | xargs cat",
+        "cat $(find /open -path '*notes/a.md')",
+        "find /open \\( -name a -o -type f \\) | xargs cat",
+        "find /open \\( -type d -o -type f \\) | xargs cat",
+        "find /open -type l | xargs cat",
+        "find -L /open -type f | xargs cat",
+        "find /open -path '*/o*' | xargs cat",
         "find /open -type f | while read a; do cat $a; done",
         "cat $(find /open -type f)",
         "find /open -type f -ok cat {} \\;",
@@ -441,6 +459,8 @@ fn text_for_a_reader_and_a_path_beside_a_closed_one_run() -> Outcome {
         "find /open -type f | head",
         "find /open -type d | xargs cat",
         "find /open -name a.md | xargs cat",
+        "f=$(find /open -name a.md | head -1); cat $f",
+        "find /open -type l | xargs -n 1 readlink",
         "find /open -type f | xargs -n 1 basename",
         "cd /open; grep -r --exclude-dir=safe key .",
         "cd /; tar czf a.tgz --exclude=open/safe open",
@@ -571,6 +591,122 @@ fn the_member_reads_the_path_its_rule_and_what_to_do_instead() -> Outcome {
     desk.switch("closed = true\n[instead]\n\"Read(~/.vault/**)\" = \"A copy is in ~/notes.\"\n")?;
     let expected = refused(format!("{text} A copy is in ~/notes."));
     assert_eq!(desk.answer("cat ~/.vault/a")?, Some(expected));
+    Ok(())
+}
+
+/// Break: name one closed path alone, or show a line that would be refused again.
+#[test]
+fn a_refused_search_is_shown_with_the_closed_path_left_out() -> Outcome {
+    let desk = Desk::open(SETTINGS)?;
+    let shown = |line: &str| -> Result<Option<String>, Box<dyn Error>> {
+        let answer = desk.answer(line)?.ok_or(format!("runs: {line}"))?;
+        let why = answer.permission_decision_reason.ok_or("no reason")?;
+        let shown = why.split_once("This line leaves it out and runs:\n");
+        Ok(shown.and_then(|(_, rest)| Some(rest.split_once("\nWhat you need")?.0.to_owned())))
+    };
+    for (line, runs) in [
+        ("grep -rn key ~", "grep --exclude=.keyrc --exclude-dir=.vault -rn key ~"),
+        ("cd /; rg key open | head", "cd /; rg -g '!safe' key open | head"),
+        (
+            "find /open -type f -exec cat {} +",
+            "find /open -not -path '*/safe/*' -type f -exec cat {} +",
+        ),
+        ("find /open | xargs cat", "find /open -not -path '*/safe/*' | xargs cat"),
+    ] {
+        assert_eq!(shown(line)?.as_deref(), Some(runs), "{line}");
+        assert!(!desk.refuses(runs)?, "is refused again: {runs}");
+    }
+    assert_eq!(
+        shown("find -L /open -type f | xargs cat")?.as_deref(),
+        Some("find -L /open -not -path '*/safe/*' -type f | xargs cat")
+    );
+    for line in [
+        "cat ~/.vault/a",
+        "cp -r /open /tmp/x",
+        "grep -r key /open; grep -r lock /open",
+        "find /open -name a -o -type f -exec cat {} +",
+        "grep -r key /open /open/safe/a",
+    ] {
+        assert_eq!(shown(line)?, None, "{line}");
+    }
+    Ok(())
+}
+
+/// Breaks: ask the disk for a path whose rest holds another wildcard, a variable, a list, `..` or nothing; take a name
+/// that cannot be read for a missing one; ask from a folder that the line may have left; or let a `find` by name go on
+/// without a look.
+#[test]
+fn a_wildcard_is_refused_where_the_disk_holds_the_closed_path_it_can_stand_for() -> Outcome {
+    let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/team/vault/**)","Read(~/team/deep/a/b/**)"]}}"#)?;
+    let team = desk.home.path().join("team");
+    for folder in ["vault/shut", "deep/a/b", "notes"] {
+        fs::create_dir_all(team.join(folder))?;
+    }
+    fs::write(team.join("vault/app"), "made up")?;
+    fs::write(team.join("vault/Key.pem"), "made up")?;
+    fs::write(team.join("vault/shut/a"), "made up")?;
+    symlink("/nowhere/at/all", team.join("vault/gone"))?;
+    let shut = team.join("vault/shut");
+    fs::set_permissions(&shut, Permissions::from_mode(0o000))?;
+    let refused = [
+        "cat ~/team/*/app",
+        "cat ~/t*/vault/app",
+        "cat $(readlink -f ~/team/*/app)",
+        "find ~ -name app | xargs cat",
+        "find ~/team -type f -path '*/vault/*p' | xargs cat",
+        "cat $(find ~/team -path '*app')",
+        "find ~/team -path '*/vault/shut/a' | xargs cat",
+        "cat $(find ~/team -name app -type f)",
+        "find ~ -name Key.pem | xargs cat",
+        "for a in ~/team/*/app; do cat $a; done",
+        "cat ~/team/*/gone",
+        "cat ~/team/*/shut/a",
+        "cat ~/team/*/none ~/team/*/app",
+        "grep -r key ~/team/*/a",
+        // What the disk is not asked for.
+        "cat ~/team/*",
+        "ls ~/team/*/. | xargs cat",
+        "cat ~/team/*/no*",
+        "cat ~/team/**/none",
+        "cat ~/team/*/{none,nil}",
+        "cat ~/team/*/../vault/none",
+        "D=none; cat ~/team/*/$D",
+        "D=none; for D in app; do cat ~/team/*/$D ~/team/*/none; done",
+        "cat \"$HOME/team/\"*/none",
+        "HOME=/tmp; cat ~/team/*/none",
+        "cd ~/team; pushd /tmp; popd; cat */none",
+        "(cd ~/team; cat */none)",
+        "tar czf /tmp/a.tgz ~/team/*/none",
+    ];
+    let runs = [
+        "cat ~/team/*/none",
+        "cat ${HOME}/team/v*/none",
+        "cat ~/team/*/none/at/all",
+        "find ~ -name none | xargs cat",
+        "find ~ -name app",
+        "find ~ -type l | xargs readlink",
+        "find ~ -type d | xargs ls",
+        "find ~ -name none -o -name lost | xargs cat",
+        "find ~ -type d \\( -name a -o -name b \\) -prune -o -type d -name c | while read d; do du $d; done",
+        "cat ~/team/*/app/none",
+        "cd ~/team && cat */none",
+        "grep -r key ~/team/*/none",
+    ];
+    let judged = |lines: &[&str]| {
+        lines
+            .iter()
+            .map(|line| desk.refuses(line))
+            .collect::<Result<Vec<_>, _>>()
+    };
+    let (refused_all, runs_all) = (judged(&refused), judged(&runs));
+    // The home goes with the test.
+    fs::set_permissions(&shut, Permissions::from_mode(0o700))?;
+    for (line, refuses) in refused.iter().zip(refused_all?) {
+        assert!(refuses, "runs: {line}");
+    }
+    for (line, refuses) in runs.iter().zip(runs_all?) {
+        assert!(!refuses, "refused: {line}");
+    }
     Ok(())
 }
 

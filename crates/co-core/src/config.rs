@@ -17,7 +17,8 @@ use crate::home::Home;
 use crate::process::{Command, CommandRunner, Done, Env, RunError};
 use crate::realpath::Realpath;
 use crate::refusal::Refusal;
-use crate::role::MANAGER;
+use crate::role::{MANAGER, RoleNames};
+use crate::sha::ORIGIN_MAIN;
 use crate::subject::Repo;
 
 mod acts;
@@ -27,6 +28,7 @@ mod merge;
 mod notes;
 mod roles;
 mod routing;
+mod runs;
 mod slack;
 
 pub use acts::{Acts, ActsError, Doer, Kind, NoDoer, NoProgramFile, ProgramFile};
@@ -43,6 +45,7 @@ use roles::Roles;
 pub use roles::{Effort, RoleSettings};
 use routing::RoutingFile;
 pub use routing::{PathRule, Question, Route, Routing};
+pub use runs::MainRow;
 pub use slack::{
     SlackAnswers, SlackChannel, SlackConversation, SlackGrant, SlackIdError, SlackLevel, SlackLimits, SlackPerson,
     SlackPlace, SlackRevision, SlackRight, SlackSettings, SlackSource, SlackStanding, SlackTime, SlackWorkspace,
@@ -52,15 +55,9 @@ pub use slack::{
 pub type Group = Vec<String>;
 
 /// The files a harness launcher reads, from the build folder; the watcher's own are left live.
-const LAUNCHER_FILES: [&str; 7] = [
-    "app.toml",
-    APPROVALS,
-    "harness.toml",
-    REVIEWS,
-    "roles.toml",
-    ROUTING,
-    ORG,
-];
+const LAUNCHER_FILES: [&str; 7] = ["app.toml", APPROVALS, "harness.toml", REVIEWS, ROLES, ROUTING, ORG];
+/// The role catalog: each role's prompt and settings.
+const ROLES: &str = "roles.toml";
 /// The review seats and the standing review task.
 const REVIEWS: &str = "reviews.toml";
 /// The task whose plan takes the notes a program could replace, and the tasks whose texts stay with their members.
@@ -71,6 +68,8 @@ const LIMITS: &str = "limits.toml";
 const APPROVALS: &str = "approvals.toml";
 /// The table of who reviews which path.
 const ROUTING: &str = "routing.toml";
+/// The workflow runs and the main branches that are watched.
+const RUNS: &str = "runs.toml";
 /// The positions roles.toml's roles take, read with it, so the two never pair across a merge.
 const ORG: &str = "../docs/org.md";
 /// How long git has to name the main checkout.
@@ -217,12 +216,20 @@ impl Build {
 
     /// This build with each launcher file and `docs/org.md` kept as it is now: a launcher reads the config its code
     /// was loaded with, whatever a merge writes, until it reloads. A file missing or not parsing refuses, so launchd
-    /// starts the launcher again rather than keep one git was writing.
+    /// starts the launcher again rather than keep one git was writing; `reviews.toml` alone may be missing, and is then
+    /// read as it is at each use.
     pub fn pinned(&self) -> Result<Build, ConfigError> {
         let mut pinned = BTreeMap::new();
         for name in LAUNCHER_FILES {
             let path = self.root.join(name);
-            let text = Build::on_disk(name, &path)?;
+            let text = match Build::on_disk(name, &path) {
+                Err(ConfigError::Read { source, .. })
+                    if name == REVIEWS && source.kind() == io::ErrorKind::NotFound =>
+                {
+                    continue;
+                }
+                text => text?,
+            };
             if name != ORG {
                 Build::parse::<toml::Table>(name, &text)?;
             }
@@ -256,15 +263,15 @@ impl Build {
         }
     }
 
-    /// The roles whose review is a `co pr review` run, as `reviews.toml` lists them, developer first.
+    /// The roles whose review is a `co pr review` run, as `reviews.toml` lists them, developer first; none without it.
     pub fn seats(&self) -> Result<Vec<String>, ConfigError> {
-        Ok(self.read::<Reviews>(REVIEWS)?.roles)
+        Ok(self.read_if_there::<Reviews>(REVIEWS)?.unwrap_or_default().roles)
     }
 
     /// The standing task that reviews the PRs requesting the owner's review, as `reviews.toml` names it; none when
-    /// empty.
+    /// empty or without the file.
     pub fn review_task(&self) -> Result<Option<String>, ConfigError> {
-        let task = self.read::<Reviews>(REVIEWS)?.task;
+        let task = self.read_if_there::<Reviews>(REVIEWS)?.unwrap_or_default().task;
         Ok((!task.is_empty()).then_some(task))
     }
 
@@ -286,7 +293,7 @@ impl Build {
 
     /// The build file `name` as origin's main last held it.
     pub fn read_on_main<T: DeserializeOwned>(&self, name: &str, runner: &dyn CommandRunner) -> Result<T, Refusal> {
-        let argv = ["git", "show", &format!("refs/remotes/origin/main:./{name}")].map(String::from);
+        let argv = ["git", "show", &format!("{ORIGIN_MAIN}:./{name}")].map(String::from);
         let command = Command::new(argv, GIT_DEADLINE)
             .cwd(&self.root)
             .env(Env::current().real().for_repo());
@@ -304,16 +311,21 @@ impl Build {
 
     /// The roles a standing member can hold: every role prompt in `roles.toml` but the manager's.
     pub fn staff_roles(&self) -> Result<BTreeSet<String>, ConfigError> {
-        let mut roles: BTreeSet<String> = self.read::<Roles>("roles.toml")?.role.into_keys().collect();
+        let mut roles: BTreeSet<String> = self.read::<Roles>(ROLES)?.role.into_keys().collect();
         roles.remove(MANAGER);
         Ok(roles)
+    }
+
+    /// What the company calls its roles.
+    pub fn role_names(&self) -> Result<RoleNames, ConfigError> {
+        Ok(self.read::<Roles>(ROLES)?.names)
     }
 
     /// When each role's weekly run falls due, by role, as `roles.toml` writes it (`tuesday 06:45`, UTC); a role that
     /// names no `every` has none.
     pub fn schedules(&self) -> Result<BTreeMap<String, String>, ConfigError> {
         Ok(self
-            .read::<Roles>("roles.toml")?
+            .read::<Roles>(ROLES)?
             .role
             .into_iter()
             .filter_map(|(role, prompt)| prompt.every.map(|every| (role, every)))
@@ -322,7 +334,7 @@ impl Build {
 
     /// The settings of each role, the manager's too, by role.
     pub fn role_settings(&self) -> Result<BTreeMap<String, RoleSettings>, ConfigError> {
-        let roles = self.read::<Roles>("roles.toml")?.role;
+        let roles = self.read::<Roles>(ROLES)?.role;
         Ok(roles
             .into_iter()
             .map(|(role, prompt)| (role, prompt.settings))
@@ -332,25 +344,16 @@ impl Build {
     /// Whether the role's prompt is a company brief, not the owner's card: its member is no copy of the owner and
     /// records nothing on a PR. A role `roles.toml` lacks has none.
     pub fn briefed(&self, role: &str) -> Result<bool, ConfigError> {
-        let roles = self.read::<Roles>("roles.toml")?.role;
+        let roles = self.read::<Roles>(ROLES)?.role;
         Ok(roles
             .get(role)
             .and_then(|prompt| prompt.brief.as_deref())
             .is_some_and(|brief| !brief.is_empty()))
     }
 
-    /// The company's main checkout, shared by every worktree of it: read from the checkout's git files, and asked of
-    /// git only in a layout they do not answer.
+    /// The company's main checkout, shared by every worktree of it: the folder that holds their git folder.
     pub fn main_checkout(&self, runner: &impl CommandRunner) -> Result<PathBuf, RunError> {
-        if let Some(git) = GitDir::of(&self.root) {
-            return Ok(git.main_checkout());
-        }
-        let argv = ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"].map(String::from);
-        let command = Command::new(argv, GIT_DEADLINE)
-            .cwd(&self.root)
-            .env(Env::current().real().for_repo());
-        let done = runner.run(&command)?.checked()?;
-        let common = PathBuf::from(String::from_utf8_lossy(&done.stdout).trim());
+        let common = GitDir::shared(&self.root, runner)?;
         Ok(common.parent().map_or(common.clone(), Path::to_path_buf))
     }
 }
@@ -491,7 +494,7 @@ impl Config {
 }
 
 /// `reviews.toml`: the roles that review and the standing review task.
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct Reviews {
     #[serde(default)]

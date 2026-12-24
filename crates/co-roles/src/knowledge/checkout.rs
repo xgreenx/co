@@ -6,8 +6,10 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Done, Env, Home, IfThere as _, OneLine as _, Repo, RunError, System};
-use co_github::{Ancestry, Holds};
+use co_core::{
+    Command, CommandRunner, Done, Env, Home, IfThere as _, OneLine as _, Repo, RunError, ShortSha as _, System,
+};
+use co_github::{Ancestry, Fork, Holds};
 use indexmap::IndexMap;
 use thiserror::Error;
 
@@ -194,7 +196,7 @@ impl Checkout {
     pub(crate) fn answer(&self, args: &[&str]) -> Result<String, CheckoutError> {
         let done = self.run(args)?;
         if !done.succeeded() {
-            return Err(self.unanswered(args, String::from_utf8_lossy(&done.stderr).trim().to_owned()));
+            return Err(self.unanswered(args, done.said()));
         }
         Ok(String::from_utf8_lossy(&done.stdout).into_owned())
     }
@@ -307,9 +309,15 @@ impl Checkout {
 
     /// The commit `base` and `HEAD` share.
     pub(crate) fn merge_base(&self, base: &str) -> Result<String, CheckoutError> {
-        self.git(&["merge-base", base, "HEAD"])
-            .map(|out| out.trim().to_owned())
-            .ok_or_else(|| CheckoutError::NoBase { base: base.to_owned() })
+        match self.fork(base, "HEAD") {
+            Ok(Fork::At(commit)) => Ok(commit),
+            Ok(Fork::Apart | Fork::NotHere) => Err(CheckoutError::NoBase { base: base.to_owned() }),
+            Err(e) => Err(CheckoutError::Unanswered {
+                path: self.path.clone(),
+                command: "merge-base".to_owned(),
+                why: e.to_string(),
+            }),
+        }
     }
 
     /// Whether `commit` is on the branch this checkout reads.
@@ -319,8 +327,7 @@ impl Checkout {
             Ok(Holds::No | Holds::NotHere) => {}
             Err(e) => return Verdict::Unverified(format!("{}: {e}", self.path.display())),
         }
-        let short: String = commit.chars().take(10).collect();
-        Verdict::Stale(format!("commit {short} is not on {}", self.rev()))
+        Verdict::Stale(format!("commit {} is not on {}", commit.short_sha(), self.rev()))
     }
 
     /// Where `quote` stands now: on its line, on the nearest other line holding it, or nowhere. Whitespace runs read

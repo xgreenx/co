@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -104,14 +105,18 @@ impl GhFolder {
             .map(|(name, value)| (OsString::from(name), OsString::from(value)))
             .collect::<BTreeMap<_, _>>());
         let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
-        Shim {
+        let shim = Shim {
             real: &real,
             env: &env,
             cwd: &cwd,
             public: None,
             acts,
-        }
-        .gh_env(&args, app)
+        };
+        let gh = shim.gh(&args, None, &mut io::empty(), app)?;
+        let given = gh
+            .get_envs()
+            .filter_map(|(name, value)| Some((name.to_owned(), value?.to_owned())));
+        Ok(Env(given.collect()))
     }
 }
 

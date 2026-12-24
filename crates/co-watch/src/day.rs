@@ -1,27 +1,20 @@
-//! The UTC day a duty's pass runs on.
+//! When the UTC day a duty's pass runs on ends.
 
 use std::time::Duration;
 
 use jiff::Timestamp;
-use jiff::civil::Date;
 use jiff::tz::TimeZone;
 
 /// How long until the next day if the calendar cannot say when it starts.
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// A time's day in UTC.
-pub(crate) trait UtcDay {
-    /// The day.
-    fn day(self) -> Date;
-    /// How long until the next one starts.
+/// A time's distance to the next day in UTC.
+pub(crate) trait NextDay {
+    /// How long until the next day starts.
     fn until_next_day(self) -> Duration;
 }
 
-impl UtcDay for Timestamp {
-    fn day(self) -> Date {
-        self.to_zoned(TimeZone::UTC).date()
-    }
-
+impl NextDay for Timestamp {
     fn until_next_day(self) -> Duration {
         let now = self.to_zoned(TimeZone::UTC);
         let next = now.tomorrow().and_then(|day| day.start_of_day());

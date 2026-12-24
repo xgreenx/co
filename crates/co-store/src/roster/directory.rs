@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use co_core::{ClosedTasks, CompanySession, MANAGER, MemberName, Refusal, SessionRecord, SessionRecords};
+use co_core::{ClosedTasks, CompanySession, MANAGER, MemberName, Refusal, RoleNames, SessionRecord, SessionRecords};
 use indexmap::IndexMap;
 use thiserror::Error;
 
@@ -33,6 +33,8 @@ pub struct Directory {
     pub staff: BTreeSet<String>,
     /// The sessions that left the staff, each by the name it was last hired under.
     pub former: BTreeMap<String, String>,
+    /// What the company calls its roles.
+    pub called: RoleNames,
 }
 
 /// The store could not say who the members are.
@@ -117,8 +119,20 @@ impl Directory {
         Ok(Directory::of(&listing.tasks, &roster))
     }
 
-    /// Whether `address` names a role, and no member or session name.
+    /// These members, in a company that calls its roles as `called` says.
+    pub fn calling(self, called: RoleNames) -> Directory {
+        Directory { called, ..self }
+    }
+
+    /// `typed` as a message keeps it: the key of the role it names, whatever the company calls that one; any other
+    /// address as it is.
+    pub fn address<'a>(&'a self, typed: &'a str) -> &'a str {
+        self.called.key(typed).unwrap_or(typed)
+    }
+
+    /// Whether `address` names a role, by its key or by what it is called, and the key is no member or session name.
     pub fn is_role(&self, address: &str) -> bool {
+        let address = self.address(address);
         self.roles.contains_key(address)
             && !self.names.contains_key(address)
             && !self.names.values().any(|name| name == address)
@@ -194,10 +208,16 @@ impl Directory {
     }
 
     /// The members an address names: a standing member's name, a session id, a session name, a role or `manager`;
-    /// refused when none, and for a session that left the staff. The staff's names come
-    /// first, since an old task row may
-    /// hold a name as its session id.
+    /// refused when none, for a session that left the staff, and for a member's name that a role is called too. The
+    /// staff's names come first, since an old task row may hold a name as its session id.
     pub fn resolve(&self, address: &str) -> Result<Vec<String>, Refusal> {
+        let named = self.names.iter().find(|(_, name)| *name == address);
+        if let (Some((member, _)), Some(role)) = (named, self.called.key(address).filter(|role| *role != address)) {
+            return Err(Refusal::new(format!(
+                "{address} names the member {member} and is what role.{role} is called: call the role otherwise in \
+                 roles.toml, or write to {member} or {role}"
+            )));
+        }
         if let Some(member) = self.standing(address) {
             return Ok(vec![member.to_owned()]);
         }
@@ -216,15 +236,19 @@ impl Directory {
         if !by_name.is_empty() {
             return Ok(by_name);
         }
-        if let Some(members) = self.roles.get(address).filter(|members| !members.is_empty()) {
+        if let Some(members) = self
+            .roles
+            .get(self.address(address))
+            .filter(|members| !members.is_empty())
+        {
             return Ok(members.iter().cloned().collect());
         }
         let known: BTreeSet<&str> = self
             .names
             .values()
             .filter(|name| !name.is_empty())
-            .chain(self.roles.keys())
             .map(String::as_str)
+            .chain(self.roles.keys().map(|role| self.called.called(role)))
             .collect();
         let known: Vec<&str> = known.into_iter().collect();
         Err(Refusal::new(format!(

@@ -364,7 +364,8 @@ test('the red tile takes one answer after the other, and asks none again', async
   await page.clock.pauseAt('2026-05-04T12:01:00Z')
   await expect(tile.locator('.advise')).toHaveText('yesadvised')
   await page.screenshot({ path: info.outputPath('question.png') })
-  await tile.locator('.advise').click()
+  // By the keyboard: Safari on a Mac gives a button that the mouse presses no focus.
+  await tile.locator('.advise').press('Enter')
   await expect(tile).toContainText('You answered: yes')
   await expect(dialog(page)).toBeHidden()
   await expect(tile.getByRole('button', { name: 'Open Needs you' })).toBeFocused()

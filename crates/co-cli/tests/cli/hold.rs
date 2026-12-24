@@ -348,6 +348,7 @@ fn a_lift_clears_the_hold() {
             unopened: Vec::new(),
             passed_over: Vec::new(),
             question: None,
+            line: None,
         },
     };
     case.daemon(Some(told));

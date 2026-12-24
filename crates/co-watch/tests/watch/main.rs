@@ -23,6 +23,7 @@ mod moves;
 mod next;
 mod notesources;
 mod notices;
+mod offers;
 mod opening;
 mod pace;
 mod power;

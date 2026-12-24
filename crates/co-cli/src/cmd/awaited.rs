@@ -27,7 +27,9 @@ pub mod button;
 /// `co wait`'s subcommands.
 #[derive(Debug, Subcommand)]
 pub enum WaitCommand {
-    /// Put an item on the owner's list; a manager's alone.
+    /// Put an item on the owner's list; a manager's alone. With an open task and neither a link nor a button it is a
+    /// question of that task: the task doesn't close before the answer, which goes to whom `--holds` names too, and
+    /// `co answer` takes it off in place of `co wait done`.
     Add(WaitAdd),
     /// Write an item on the owner's list anew, what you leave out as it stands; a manager's alone.
     Edit(WaitEdit),
@@ -264,14 +266,18 @@ impl WaitAdd {
                     .any(|account| account.eq_ignore_ascii_case(repo.owner()))
             })
         };
-        let ends = match &item.link {
-            Some(Link::PullRequest(pr)) if heard(&pr.repo) => {
-                "it ends with the pull request's merge, close or approval by the owner"
+        let ends = match (&item.link, item.question) {
+            (Some(Link::PullRequest(pr)), _) if heard(&pr.repo) => {
+                "it ends with the pull request's merge, close or approval by the owner".to_owned()
             }
-            Some(Link::Run(run)) if heard(&run.repo) => {
-                "it ends once the run is approved and waits for no other approval, or with the run"
+            (Some(Link::Run(run)), _) if heard(&run.repo) => {
+                "it ends once the run is approved and waits for no other approval, or with the run".to_owned()
             }
-            _ => "nothing tells when it is done: take it off with `co wait done`",
+            (_, Some(id)) => format!(
+                "it is the question {id} of its task, which doesn't close before the owner's answer: `co answer {id} \
+                 --take-back` takes it off, `co answer {id} --decision P-…` ends it with what the owner said elsewhere"
+            ),
+            _ => "nothing tells when it is done: take it off with `co wait done`".to_owned(),
         };
         Ok(format!(
             "on the owner's list: {}\n{ends}\n{}{}",
@@ -377,6 +383,7 @@ impl fmt::Display for Shown<'_> {
             details: _,
             button: _,
             until,
+            question: _,
         } = self.0;
         write!(f, "{n}. {what} Recommended: {recommend}.")?;
         if let Some(link) = link {
@@ -456,6 +463,7 @@ impl fmt::Display for Whole<'_> {
         match his {
             Some(His::Topic(topic)) => write!(f, "\nThe owner decides on: {topic}")?,
             Some(His::Decision(id)) => write!(f, "\nKept for the owner by: {id}")?,
+            Some(His::Act(why)) => write!(f, "\nThe owner's to do for: {why}")?,
             None => {}
         }
         write!(f, "\nStep: {step}\nSituation: {why}\nWhat to do, {takes}:")?;

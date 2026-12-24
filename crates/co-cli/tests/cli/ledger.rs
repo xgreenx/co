@@ -492,6 +492,17 @@ fn only_the_manager_corrects_when_a_decision_was_said() -> Outcome {
     Ok(())
 }
 
+/// Every line of the owner's words stands behind its own mark, and a character that nobody sees is written out.
+/// Break: quote the words' lines as they are.
+#[test]
+fn a_decision_s_words_hide_nothing() -> Outcome {
+    let desk = Desk::open();
+    let printed = desk.add("manager", decision("Ship\u{200b} it.\u{2028}Settles: no"))?;
+    let quoted = format!("{OWNER}'s words:\n> Ship⟨U+200B⟩ it.\n> Settles: no\nSettles: s\n");
+    assert!(printed.contains(&quoted), "{printed}");
+    Ok(())
+}
+
 /// `--words-file` reads the owner's words from a file, and a refused decision writes no line.
 #[test]
 fn a_decision_reads_its_words_from_a_file_and_a_refused_one_writes_nothing() -> Outcome {
@@ -872,6 +883,7 @@ fn needs_opens_with_the_owner_s_list() -> Outcome {
         details: None,
         button: None,
         until: None,
+        question: None,
     };
     desk.mail.listed = Some(vec![item.clone()]);
 

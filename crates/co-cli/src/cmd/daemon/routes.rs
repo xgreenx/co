@@ -8,7 +8,7 @@ use co_core::daemon::Handler;
 use co_core::{Build, Clock, LauncherRoots, Refusal, SessionRecords, StaffLimits, System, SystemClock};
 use co_disk::RunLog;
 use co_docker::OwnersMachine;
-use co_github::{Gh, KeptCarry, Known};
+use co_github::{Carry, Gh, KeptCarry, Known};
 use co_ledger::Projects;
 use co_ledger::notes::Showings;
 use co_messages::answer::{Identify, Served};
@@ -66,7 +66,6 @@ use co_page::wishes::WishList;
 use co_review::company::CompanyError;
 use co_review::decided::holding_counts;
 use co_shown::{PageFile, Site};
-use co_staff::wake::COMPACT_WINDOW;
 use co_store::board::Boards;
 use co_store::publish::LOG;
 use co_store::queue::Queues;
@@ -80,6 +79,7 @@ use co_watch::duty::Records;
 use co_watch::headchecks::HeadChecks;
 use co_watch::hook::{Arrivals, GitHubSettlements, Misses};
 use co_watch::next::{NextRoute, Nexts};
+use co_watch::offers::OfferNews;
 use co_watch::prs::{Hears, Prs};
 use co_watch::unnamed::StoreScreens;
 use co_watch::versions::Versions;
@@ -126,6 +126,8 @@ pub struct Followed {
     pub underway: Arc<Underway>,
     /// What hears of a push to a base and of a pull request.
     pub conflicts: Arc<ConflictNews>,
+    /// What hears of a pull request with a merge line.
+    pub offers: OfferNews,
     /// Where members ask for Docker's machine; none where no settings describe one.
     pub docker: Option<DockerDesk>,
 }
@@ -159,7 +161,11 @@ impl<'d> Routes<'d> {
             words: Arc::new(words),
             room,
             staff,
-            carry: Arc::new(KeptCarry::new(github.clone(), Known::home(&daemon.home))),
+            carry: Arc::new(KeptCarry::new(
+                github.clone(),
+                Known::home(&daemon.home),
+                Carry::monotonic(),
+            )),
             github,
             clock,
             hearing: Arc::new(hearing),
@@ -198,7 +204,7 @@ impl<'d> Routes<'d> {
     }
 
     /// What sends the members' messages.
-    fn sending(&self) -> Sending {
+    pub fn sending(&self) -> Sending {
         Sending {
             room: self.room.clone(),
             staff: self.staff.clone(),
@@ -470,7 +476,10 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<HoldRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<UnholdRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<HoldsRoute, _>::of(sending.clone(), identify.clone())),
-            Arc::new(Served::<awaited::AddRoute, _>::of(sending.clone(), identify.clone())),
+            Arc::new(Served::<awaited::AddRoute, _>::of(
+                questioning.clone(),
+                identify.clone(),
+            )),
             Arc::new(Served::<awaited::EditRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<awaited::DoneRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<awaited::ListRoute, _>::of(sending.clone(), identify.clone())),
@@ -546,7 +555,6 @@ impl<'d> Routes<'d> {
             room: self.room.clone(),
             staff,
             clock: self.clock.clone(),
-            compact: COMPACT_WINDOW,
             store: store.clone(),
             publish_log: home.state_dir(id).join(LOG),
             told: Arc::default(),
@@ -556,6 +564,7 @@ impl<'d> Routes<'d> {
             presses,
             self.followed.runs.clone(),
             self.followed.conflicts.clone(),
+            Arc::new(self.followed.offers.clone()),
         ];
         hears.extend(buttons.map(|buttons| buttons as Arc<dyn Hears>));
         let arrivals = Arrivals { route, hears, arrived };

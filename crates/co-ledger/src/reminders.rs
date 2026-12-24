@@ -110,6 +110,14 @@ impl From<Added> for Reminder {
     }
 }
 
+impl Reminder {
+    /// Moves it to `due`, once more postponed.
+    fn postpone(&mut self, due: Day) {
+        self.due = due;
+        self.postponed += 1;
+    }
+}
+
 impl FromStr for Reminders {
     type Err = LogError;
 
@@ -124,8 +132,7 @@ impl FromStr for Reminders {
                 }
                 Row::Moved { id, due, .. } => {
                     if let Some(reminder) = reminders.open.get_mut(&id) {
-                        reminder.due = due;
-                        reminder.postponed += 1;
+                        reminder.postpone(due);
                     }
                 }
                 Row::Done { id, .. } => {
@@ -183,8 +190,7 @@ impl Reminders {
     /// it was postponed.
     pub fn postpone(&self, id: ReminderId, due: Day, now: At) -> Result<(Reminder, String), Refusal> {
         let mut moved = self.open(id)?.clone();
-        moved.due = due;
-        moved.postponed += 1;
+        moved.postpone(due);
         let line = LOG.line(&Line {
             v: Version,
             row: Row::Moved { at: now, id, due },

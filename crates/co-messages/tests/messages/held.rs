@@ -66,6 +66,7 @@ fn directory() -> Directory {
         aliases: Default::default(),
         former: Default::default(),
         staff: BTreeSet::new(),
+        ..Directory::default()
     }
 }
 

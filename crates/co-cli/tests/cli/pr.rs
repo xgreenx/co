@@ -113,6 +113,7 @@ impl Case {
                         unopened: Vec::new(),
                         passed_over: Vec::new(),
                         question: None,
+                        line: None,
                     })
                 }
                 None => Answer::of(&Vec::<Item>::new()),
@@ -596,17 +597,34 @@ fn a_joint_flag_beside_a_merge_line_is_refused_with_where_the_mark_goes() {
     );
 }
 
+/// Break: leave it to the parser, and it names two arguments that don't go together but not which of them to leave out.
+#[test]
+fn a_link_beside_a_merge_line_is_refused_with_what_to_leave_out() {
+    let head = "a".repeat(40);
+    let says = "Leave out the link and --at, or leave out --re";
+    for words in [
+        &[URL, "--re", "M-0001"][..],
+        &[URL, "--at", &head, "--re", "M-0001"],
+        &["--re", "M-0001", "--at", &head],
+    ] {
+        let args = Merging::of(words).expect("words that parse");
+        let (requests, refused) = args.requests(&[line("M-0001", URL, &head, false)]);
+        assert_eq!(requests, [], "{words:?}");
+        let refused: Vec<String> = refused.iter().map(ToString::to_string).collect();
+        assert!(
+            matches!(refused.as_slice(), [why] if why.contains(says)),
+            "{words:?}: {refused:?}"
+        );
+    }
+    let refused = Merging::of(&["--re", "M-0001", URL]).expect_err("a link for a line");
+    assert!(refused.to_string().contains(says), "{refused}");
+}
+
 /// Break: drop a `requires`, and a call without a head reaches GitHub.
 #[test]
 fn a_merge_names_its_lines_or_one_pr_at_its_head() {
     let head = "a".repeat(40);
-    for words in [
-        &[][..],
-        &[URL],
-        &["--at", &head],
-        &["--joint"],
-        &["--re", "M-0001", "--at", &head],
-    ] {
+    for words in [&[][..], &[URL], &["--at", &head], &["--joint"], &["--re", "no-line"]] {
         assert!(Merging::of(words).is_err(), "{words:?}");
     }
 }

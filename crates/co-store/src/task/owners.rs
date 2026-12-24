@@ -161,16 +161,16 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         let to_owner: Vec<String> = blockers
             .iter()
             .filter(|b| b.to == OWNER_WORD)
-            .map(|b| b.id.to_string())
+            .map(|b| b.id.named())
             .collect();
         if !to_owner.is_empty() {
-            return Owners::held(format!("blocker {} to {OWNER}", to_owner.join(", ")));
+            return Owners::held(format!("{} to {OWNER}", to_owner.join(", ")));
         }
         let managers = task.holding(&[MANAGER], gone);
         if !blockers.is_empty() {
             let found = blockers.iter().map(|b| {
                 let holders = task.holding(&[b.to.as_str()], gone);
-                Found::new(&holders, format!("answer blocker {}", b.id), "")
+                Found::new(&holders, format!("answer {}", b.id.named()), "")
             });
             return Owners::of(found, &managers);
         }

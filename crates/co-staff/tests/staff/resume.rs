@@ -208,7 +208,7 @@ fn a_wake_continues_its_conversation_with_its_profile_and_its_prompt_last_in_its
     env.sort();
     let path = format!("PATH={}:/usr/bin:/bin", fake.path("bin").display());
     let mut expected = vec![
-        "CLAUDE_CODE_AUTO_COMPACT_WINDOW=100000".to_owned(),
+        "CLAUDE_CODE_AUTO_COMPACT_WINDOW=350000".to_owned(),
         "CLAUDE_CODE_HOST_SESSION_ID=local_peer".to_owned(),
         "CO_WATCHER_WAKE=1".to_owned(),
         "HOME=/Users/someone".to_owned(),

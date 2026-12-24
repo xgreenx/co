@@ -64,6 +64,7 @@ export const ended = (ends) => (ends === 'earlier' ? 'an earlier decision.' : `$
 /** Why it is the owner's to decide, as a sentence. @param {Owned} his */
 export function owned(his) {
   if (his === 'earlier') return 'An earlier decision keeps this for you.'
+  if ('act' in his) return `This is yours to do: ${his.act}`
   return 'topic' in his ? `You decide on ${his.topic}.` : `${his.decision.id} keeps this for you: ${his.decision.keeps}`
 }
 

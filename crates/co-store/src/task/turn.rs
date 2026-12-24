@@ -4,15 +4,13 @@ use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::iter;
 use std::ptr;
-use std::str::FromStr;
 
 use co_core::{
     ARCHITECT, At, Body, DEVELOPER, Decision, Event, Group, Groups as _, MANAGER, Message, PrState, PrStateError,
-    PullRequestRef, Refusal, SECURITY_AUDITOR, Scope, Subject, TEAM_LEAD, Tags, Verdict,
+    PullRequestRef, Refusal, SECURITY_AUDITOR, Scope, ShortSha as _, Subject, TEAM_LEAD, Tags, Verdict,
 };
 use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
 
 use super::{Carries, NoCarry, Task};
 use crate::roster::Seating;
@@ -59,6 +57,11 @@ impl<'t> Entry<'t> {
             Body::PrLinked(linked) => Some(&linked.url),
             _ => Entry::of(event).map(|entry| entry.subject()),
         }
+    }
+
+    /// Whether it is the entry that recorded `verdict`, and not one that says the same.
+    fn records(&self, verdict: &Verdict) -> bool {
+        self.verdict().is_some_and(|own| ptr::eq(own, verdict))
     }
 
     /// The PR or other subject it is on.
@@ -264,7 +267,7 @@ impl Turn {
 
 /// How a required review group stands at a PR's head.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
+#[serde(rename_all = "lowercase")]
 pub enum Seated {
     /// A member's latest verdict there approves, and none asks for changes.
     Approved,
@@ -274,33 +277,7 @@ pub enum Seated {
     Waiting,
 }
 
-impl fmt::Display for Seated {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Seated::Approved => "approved",
-            Seated::Changes => "changes",
-            Seated::Waiting => "waiting",
-        })
-    }
-}
-
-/// A text that names no standing of a review group.
-#[derive(Debug, Error, PartialEq, Eq)]
-#[error("no seat state {0:?}")]
-pub struct SeatedError(String);
-
-impl FromStr for Seated {
-    type Err = SeatedError;
-
-    fn from_str(text: &str) -> Result<Seated, SeatedError> {
-        [Seated::Approved, Seated::Changes, Seated::Waiting]
-            .into_iter()
-            .find(|seated| seated.to_string() == text)
-            .ok_or_else(|| SeatedError(text.to_owned()))
-    }
-}
-
-co_core::as_text!(Seated);
+co_core::named!(Seated);
 
 /// A review group a PR requires at its latest head, approved there, sent back or waiting, and who holds it: the
 /// members whose verdict there counts for it, else the members it falls to.
@@ -437,7 +414,7 @@ impl Task {
                 .map_or(session.as_str(), String::as_str),
             name => name,
         };
-        let sha: String = entry.sha().unwrap_or_default().chars().take(12).collect();
+        let sha = entry.sha().unwrap_or_default().short_sha();
         let verdict = entry
             .verdict()
             .map(|v| format!(" · {}", v.decision))
@@ -505,22 +482,20 @@ impl Task {
 
     /// `member`'s own verdicts in `role` on a PR, oldest first.
     pub fn verdicts_of(&self, url: &str, member: &str, role: &str) -> Vec<&Verdict> {
-        self.thread(url)
-            .into_iter()
-            .filter(|entry| self.member_id(&entry.event.session) == member)
-            .filter_map(|entry| entry.verdict())
-            .filter(|v| v.role == role)
-            .collect()
+        self.given(url, member, role).map(|(_, verdict)| verdict).collect()
     }
 
     /// When `member` gave each verdict in `role` on a PR, in the order they were recorded.
     pub fn verdict_times(&self, url: &str, member: &str, role: &str) -> Vec<At> {
-        self.thread(url)
-            .into_iter()
-            .filter(|entry| self.member_id(&entry.event.session) == member)
-            .filter(|entry| entry.verdict().is_some_and(|v| v.role == role))
-            .map(|entry| entry.event.at)
-            .collect()
+        self.given(url, member, role).map(|(at, _)| at).collect()
+    }
+
+    /// Each verdict `member` gave in `role` on a PR, with when, oldest first.
+    fn given(&self, url: &str, member: &str, role: &str) -> impl Iterator<Item = (At, &Verdict)> {
+        let own = self.thread(url).into_iter();
+        own.filter(move |entry| self.member_id(&entry.event.session) == member)
+            .filter_map(|entry| Some((entry.event.at, entry.verdict()?)))
+            .filter(move |(_, verdict)| verdict.role == role)
     }
 
     /// The typed findings of `member`'s own last verdict in `role` on a PR when it was a `changes`, which its next
@@ -763,10 +738,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         }
         let task = self.task;
         let thread = task.thread(url);
-        let Some(at) = thread
-            .iter()
-            .rposition(|entry| entry.verdict().is_some_and(|v| ptr::eq(v, lead)))
-        else {
+        let Some(at) = thread.iter().rposition(|entry| entry.records(lead)) else {
             // A review from another thread decided none of these.
             return Ok(objectors.clone());
         };
@@ -817,7 +789,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         if lead.decision != Decision::Approve || lead.read_since() || Some(member) == task.self_reviewer(url) {
             return Ok(None);
         }
-        let Some(at) = task.thread(url).iter().rposition(|entry| entry.verdict() == Some(lead)) else {
+        let Some(at) = task.thread(url).iter().rposition(|entry| entry.records(lead)) else {
             return Ok(None);
         };
         let changes =

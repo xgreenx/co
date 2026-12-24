@@ -17,10 +17,12 @@ pub mod company;
 mod conclusion;
 mod config;
 pub mod daemon;
+mod deadline;
 pub mod details;
 mod event;
 mod file_stamp;
 mod git_dir;
+mod git_object;
 mod globs;
 mod home;
 mod hook_room;
@@ -50,6 +52,7 @@ mod template;
 mod text;
 mod there;
 mod tool_use;
+mod url_path;
 mod verdict;
 mod way;
 mod written;
@@ -59,6 +62,7 @@ pub use chat::{ChatMessage, ChatPerson, ChatRecord, ChatRecordError, ChatStep, C
 pub use clock::{Clock, SystemClock};
 pub use conclusion::{Conclusion, Unconcluded};
 pub use config::*;
+pub use deadline::Deadline;
 pub use event::{
     ActGranted, Assigned, Blocker, Body, Created, Decision, Deployed, DispatchStarted, Dispatched, Event, EventError,
     Fix, Granted, Joined, KeptBack, LastRows, Learned, LearnedError, LearnedOwed, Merged, MergesWithoutOwner, Message,
@@ -66,8 +70,9 @@ pub use event::{
     ReposRemoved, Resolved, Resumed, RouteName, Routed, RunGranted, Scope, Standing, StepTaken, Tags, Taken, Trigger,
     Unassigned, Unplaced, Verdict, WindowGranted, json_lines,
 };
-pub use file_stamp::FileStamp;
+pub use file_stamp::{FileStamp, LastChange};
 pub use git_dir::GitDir;
+pub use git_object::{GitObject, GitObjectError, GitObjects, TreeEntry};
 pub use globs::Globs;
 pub use home::Home;
 pub use hook_room::HookRoom;
@@ -91,18 +96,19 @@ pub use refusal::Refusal;
 pub use regex;
 pub use replace::Replace;
 pub use role::{
-    ARCHITECT, CODE_OWNER, DEVELOPER, MANAGER, PANEL, PERFORMANCE_ENGINEER, RELEASE_OPERATOR, REVIEWER,
+    ARCHITECT, CODE_OWNER, DEVELOPER, MANAGER, PANEL, PERFORMANCE_ENGINEER, RELEASE_OPERATOR, REVIEWER, RoleNames,
     SECURITY_AUDITOR, TEAM_LEAD, WATCHER,
 };
 pub use row_id::{ChatTaskId, DecisionId, NoteId, QuestionId, ReminderId, RowId, RowIdError, WordId};
 pub use seen::{AsSeen, WrittenOut};
-pub use sha::{NotASha, Sha, ShortSha};
+pub use sha::{NotASha, ORIGIN_MAIN, Sha, ShortSha};
 pub use staff::{StaffList, StaffRoute, StaffRow};
 pub use subject::{PullRequestRef, PushRef, ReleaseRef, Repo, RepoError, RunRef, Subject, SubjectError};
 pub use template::{Template, TemplateError};
-pub use text::{Beginning, EveryLine, Fold, Headed, Hex, LONGEST_TEXT, OneLine, STOPWORDS, TooLong};
+pub use text::{Beginning, Cell, EveryLine, Fold, Headed, Hex, LONGEST_TEXT, OneLine, STOPWORDS, TooLong};
 pub use there::IfThere;
 pub use tool_use::ToolUseId;
+pub use url_path::UrlPath;
 pub use verdict::VerdictText;
 pub use way::{EachWay, Way};
 pub use written::named;
