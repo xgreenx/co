@@ -141,6 +141,18 @@ impl Page {
         self.home.path().join("cache/package").exists()
     }
 
+    /// The owner stops all work at `at`.
+    fn stops(&self, at: &str) {
+        let hold = Hold {
+            at: at.parse().expect("a moment"),
+            entry: "W-0001".to_owned(),
+            words: "Stop all work.".to_owned(),
+        };
+        let line = Change::from(hold).line().expect("a line");
+        let held = self.store.write(|write| write.add_lines(FOLDER, &[line], "held"));
+        held.expect("a hold");
+    }
+
     /// Asserts that a press on `marks` is refused with `why`, and deletes nothing.
     fn refuses(&self, marks: &[Mark], why: &str) {
         let refused = self.looks.free(marks).expect_err("a refusal");
@@ -239,10 +251,9 @@ fn a_press_deletes_what_was_read_once_and_a_new_look_follows() {
     assert_eq!((run.went[0].kind, run.went[0].things), (KindName::Caches, 1));
 }
 
-/// Breaks: go by a mark of other names than the last look's; have the mark cover a size; or delete while all work is
-/// stopped.
+/// Breaks: go by a mark of other names than the last look's; or have the mark cover a size.
 #[test]
-fn a_press_on_other_things_or_under_a_stop_deletes_nothing() {
+fn a_press_on_other_things_deletes_nothing() {
     let page = Page::open(CACHE, CACHE, 0);
     let marks = [page.looked().kinds[1].mark.clone()];
     fs::write(page.home.path().join("cache/another"), "x".repeat(9000)).expect("a package");
@@ -250,15 +261,29 @@ fn a_press_on_other_things_or_under_a_stop_deletes_nothing() {
     let other = Mark::of(&(KindName::Caches, ["another cache"])).expect("a mark");
     page.refuses(&[other], "something else");
     page.refuses(&[], "nothing is chosen");
-    let hold = Hold {
-        at: "2026-12-18T09:00:00+00:00".parse().expect("a moment"),
-        entry: "W-0001".to_owned(),
-        words: "Stop all work.".to_owned(),
-    };
-    let line = Change::from(hold).line().expect("a line");
-    let held = page.store.write(|write| write.add_lines(FOLDER, &[line], "held"));
-    held.expect("a hold");
-    page.refuses(&marks, "stopped");
+}
+
+/// Breaks: count a stop from before the press, or none that comes after it.
+#[test]
+fn a_press_is_the_later_word_than_a_stop_before_it_and_a_stop_after_it_ends_the_run() {
+    let two = format!("{CACHE}\n[[caches]]\npath = \"smaller\"\n");
+    let page = Page::open(&two, &two, 0);
+    fs::create_dir(page.home.path().join("smaller")).expect("a cache");
+    let smaller = page.home.path().join("smaller/package");
+    fs::write(&smaller, "a package").expect("a package");
+    page.stops("2026-12-18T09:00:00+00:00");
+    let marks = [page.looked().kinds[1].mark.clone()];
+    page.looks.free(&marks).expect("a run");
+
+    // The larger one waits for its go meanwhile, where the run came to it already.
+    page.stops("2100-01-01T00:00:00+00:00");
+    page.go.send(()).expect("a machine");
+    page.go.send(()).expect("a machine");
+    let after = page.settled();
+    assert!(after.run.expect("a run").ended.is_some());
+    assert!(smaller.exists());
+    let refused = page.looks.free(&[after.kinds[1].mark.clone()]).expect_err("a refusal");
+    assert!(refused.to_string().contains("stopped"), "{refused}");
 }
 
 /// Breaks: send a folder's name as it stands, or Docker's words.
