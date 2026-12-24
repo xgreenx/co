@@ -33,7 +33,7 @@ impl Daemon for Down {
 fn a_thousand_unsigned_requests_are_one_line_a_minute_with_their_count() {
     if env::var_os(CHILD).is_none() {
         let ran = Command::new(env::current_exe().expect("this program"))
-            .args(["--exact", TEST, "--nocapture"])
+            .args(["--exact", TEST])
             .env(CHILD, "1")
             .output()
             .expect("the test in its own process");

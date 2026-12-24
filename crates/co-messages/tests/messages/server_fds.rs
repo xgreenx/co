@@ -59,7 +59,7 @@ fn a_server_out_of_descriptors_answers_the_next_connection_once_some_close() {
     if std::env::var_os(CHILD).is_none() {
         let test = std::env::current_exe().unwrap_or_else(|e| panic!("{e}"));
         let ran = Command::new("/bin/sh")
-            .args(["-c", "ulimit -n 64 && exec \"$0\" --exact \"$1\" --nocapture"])
+            .args(["-c", "ulimit -n 64 && exec \"$0\" --exact \"$1\""])
             .arg(test)
             .arg("server_fds::a_server_out_of_descriptors_answers_the_next_connection_once_some_close")
             .env(CHILD, "1")
