@@ -267,3 +267,51 @@ fn a_named_folder_without_cargos_marks_stays() {
     );
     assert_eq!(builds.stays[0].why, "it is no build folder of cargo's");
 }
+
+/// Breaks: go by the folder's name alone, by a lockfile that git does not hold as it stands, by who uses the packages and
+/// not the clone; or count a folder once for each of its lockfiles.
+#[test]
+fn packages_go_only_where_a_committed_lockfile_installs_them_again() {
+    let home = Home::new();
+    home.write("work/ada/engine/.gitignore", "target\nnode_modules\n");
+    home.write("work/ada/engine/web/node_modules/left/index.js", &"x".repeat(5000));
+    home.write("work/ada/engine/web/package-lock.json", "{}");
+    let stays = |why: &str| {
+        let packages = home.kind(KindName::Packages);
+        assert_eq!((packages.goes.len(), packages.stays[0].why.as_str()), (0, why));
+    };
+    let packages = home.kind(KindName::Packages);
+    assert_eq!(
+        (packages.goes, packages.stays),
+        (Vec::new(), Vec::new()),
+        "git tracks no lockfile"
+    );
+
+    home.git(&["add", "web/package-lock.json", ".gitignore"]);
+    stays("no committed lockfile installs the same again");
+    home.commit();
+    // git lists the inner lockfile between the two of `web`.
+    home.write("work/ada/engine/web/bun.lock", "{}");
+    home.write("work/ada/engine/web/inner/yarn.lock", "");
+    home.git(&["add", "web/bun.lock", "web/inner/yarn.lock"]);
+    home.commit();
+    let packages = home.kind(KindName::Packages);
+    assert_eq!(packages.goes.len(), 1);
+    assert_eq!(packages.goes[0].name, "work/ada/engine/web/node_modules");
+    assert!(packages.goes[0].bytes >= 5000);
+
+    let works = Open {
+        pid: 7,
+        program: "node".to_owned(),
+        path: fs::canonicalize(home.path("work/ada/engine")).expect("the clone"),
+    };
+    let users = Users {
+        open: vec![works],
+        mounted: Vec::new(),
+    };
+    let packages = home.look(&Ok(users)).kinds.swap_remove(2);
+    assert_eq!(packages.stays[0].why, "node uses it (process 7)");
+
+    home.write("work/ada/engine/web/package-lock.json", "{ }");
+    stays("no committed lockfile installs the same again");
+}

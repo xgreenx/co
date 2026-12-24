@@ -1,16 +1,18 @@
 //! Who uses a folder now: a process with a file open in it, or a container that mounts it.
 
 use std::path::{Path, PathBuf};
-use std::process;
 use std::time::Duration;
+use std::{fs, process};
 
 use co_core::{Command, CommandRunner, Done, Env, RunError};
 use serde::Deserialize;
 
+use crate::look::PACKAGES;
+
 /// How long each program has to answer.
 const DEADLINE: Duration = Duration::from_secs(60);
 
-/// A file a process has open, runs from or works in.
+/// A file a process has open, runs from or works in, or the packages it reads through a link.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Open {
     /// The process.
@@ -57,6 +59,17 @@ struct Mount {
     source: PathBuf,
 }
 
+impl Open {
+    /// The packages that a process which works in this folder reads through a link in it or in a folder above it.
+    fn packages(&self) -> impl Iterator<Item = Open> {
+        let links = self.path.ancestors().map(|folder| folder.join(PACKAGES));
+        links
+            .filter(|packages| packages.is_symlink())
+            .filter_map(|link| fs::canonicalize(link).ok())
+            .map(|path| Open { path, ..self.clone() })
+    }
+}
+
 impl Users {
     /// Who uses what now, as `lsof` and Docker say through `runner`.
     pub fn now(runner: &dyn CommandRunner) -> Result<Users, UsersError> {
@@ -66,7 +79,7 @@ impl Users {
         };
         let docker = |argv: &[&str]| run(argv).and_then(Done::checked).map_err(UsersError::Docker);
         // It exits with 1 where one process of many could not be read.
-        let files = run(&["lsof", "-nP", "-w", "-Fpcn"]).map_err(UsersError::Files)?;
+        let files = run(&["lsof", "-nP", "-w", "-Fpcfn"]).map_err(UsersError::Files)?;
         if !matches!(files.code, Some(0 | 1)) {
             return Err(UsersError::CutOff);
         }
@@ -87,23 +100,30 @@ impl Users {
         Ok(Users { open, mounted })
     }
 
-    /// The open files of `lsof -Fpcn`: a line per field, its first letter naming it.
+    /// The open files of `lsof -Fpcfn`: a line per field, its first letter naming it; and the packages that each process
+    /// finds from the folder it works in, which it opens only while it loads one.
     fn files(printed: &str) -> Vec<Open> {
-        let (mut pid, mut program) = (None, "");
+        let (mut pid, mut program, mut works) = (None, "", false);
         let mut open = Vec::new();
         for line in printed.lines() {
             if let Some(id) = line.strip_prefix('p') {
                 pid = id.parse().ok();
             } else if let Some(name) = line.strip_prefix('c') {
                 program = name;
+            } else if let Some(file) = line.strip_prefix('f') {
+                works = file == "cwd";
             } else if let (Some(path), Some(pid)) = (line.strip_prefix('n'), pid)
                 && path.starts_with('/')
             {
-                open.push(Open {
+                let file = Open {
                     pid,
                     program: program.to_owned(),
                     path: PathBuf::from(path),
-                });
+                };
+                if works {
+                    open.extend(file.packages());
+                }
+                open.push(file);
             }
         }
         open
