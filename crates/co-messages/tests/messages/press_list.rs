@@ -691,7 +691,7 @@ fn a_stop_of_all_work_ends_the_turns_of_a_list_pressed_before_it() {
         clock: Arc::new(Hour),
         ..list.pressing.clone()
     };
-    let begun = later.go_on(1, &list.alone(2), &laptop()).expect("a press");
+    let begun = later.go_on(1, &list.alone(2), &laptop(), Grade::Full).expect("a press");
     begun.finish();
     later.run_list(1, || true);
     assert_eq!(list.started(), pages(&[1, 2, 3]));
