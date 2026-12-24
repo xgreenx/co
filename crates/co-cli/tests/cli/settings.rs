@@ -289,7 +289,7 @@ impl Unread {
             session: "local_developer".to_owned(),
             name: "dry-developer".to_owned(),
             role: "developer".to_owned(),
-            harness: "agy".to_owned(),
+            harness: "antigravity".to_owned(),
         };
         let staff = company.tasks().join(FOLDER);
         fs::create_dir_all(&staff)?;
