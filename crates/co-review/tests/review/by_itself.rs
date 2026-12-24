@@ -608,10 +608,13 @@ fn a_line_merges_waits_for_time_or_for_somebody_or_is_merged_by_hand() -> Outcom
     let merge = conflict.github.merge_state.get_mut(URL).ok_or("PR 9's merge state")?;
     merge.status = MergeStatus::Dirty;
     let left = Standing::Left {
-        why: vec![format!("{URL} does not merge: conflicts. (its author clears it)")],
+        why: vec![
+            format!("{URL} does not merge: conflicts. (its author clears it)"),
+            "checks still running (read it, then merge by hand or have it cleared)".to_owned(),
+        ],
         base: false,
     };
-    assert_eq!(conflict.found()?.standing(), left, "no check comes for it");
+    assert_eq!(conflict.found()?.standing(), left, "it does not wait for those checks");
 
     let mut unlisted = Complete::open()?;
     unlisted.desk = Desk::open()?.approved(URL)?;
