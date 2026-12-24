@@ -42,7 +42,7 @@ tracing.workspace = true
 
 [features]
 # test-helpers: what only the suites call: a mailroom whose sync a test holds, a room open from its first moment, and a
-# plain append of records.
+# plain append of records, one member's texts, and the doubles of what a send asks.
 test-helpers = []
 
 [dev-dependencies]

@@ -1,16 +1,17 @@
 //! Whose move a task waits on: at intake, at triage after its PR merged, at planning, at execution with no PR, and with
 //! a PR that waits on the manager alone.
 
-use co_fixtures::tasks::{commit_id, pull, subject};
 use std::collections::BTreeSet;
 
 use co_core::company::{OWNER, OWNER_WORD};
 use co_core::{
-    Assigned, Blocker, Body, Created, Decision, Dispatched, Event, Group, MANAGER, PrLinked, PrOutside, PrSettled,
-    PrState, PullRequestRef, Resolved, RouteName, Routed, Standing, StepTaken, Verdict,
+    Blocker, Body, Created, Decision, Dispatched, Event, Group, MANAGER, PrLinked, PrOutside, PrSettled, PrState,
+    PullRequestRef, Resolved, RouteName, Routed, Standing, StepTaken, Verdict,
 };
 use co_fixtures::Suite;
 use co_fixtures::github::{ALL_METHODS, Batch, FakeGitHub};
+use co_fixtures::tasks::assigned;
+use co_fixtures::tasks::{commit_id, pull, subject};
 use co_github::{Carries, Carry, Known, MergeMethods, MergeStatus, ReviewDecision};
 use co_store::called::called;
 use co_store::raised::{Raised, RaisedId, Stands, TaskQuestions};
@@ -64,17 +65,6 @@ fn verdict(url: &str, role: &str, decision: Decision) -> Verdict {
         since_bytes: 0,
         unled: false,
     }
-}
-
-fn assigned(role: &str, member: &str, name: &str) -> Body {
-    Assigned {
-        role: role.into(),
-        member: member.into(),
-        name: name.into(),
-        repo: None,
-        reviews: String::new(),
-    }
-    .into()
 }
 
 fn steps(steps: &[Step]) -> Vec<(&'static str, Body)> {

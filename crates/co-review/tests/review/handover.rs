@@ -6,6 +6,7 @@ use std::fs;
 
 use co_core::company::OWNER;
 use co_core::{Assigned, Body, Event, Joined, Learned, LearnedOwed, MANAGER, SessionRecords, StepTaken};
+use co_core::{FormerName, SessionRecord};
 use co_review::company::CompanyError;
 use co_store::task::{Step, Tasks};
 
@@ -42,11 +43,22 @@ impl Moved {
         )?;
         let records = SessionRecords(desk.outside()?.join("sessions"));
         fs::create_dir_all(&records.0)?;
-        fs::write(
-            records.0.join("1.json"),
-            r#"{"pid": 1, "hostSessionId": "local_manager", "sessionId": "c-old"}"#,
-        )?;
-        Ok(Moved { desk, records })
+        let moved = Moved { desk, records };
+        moved.record(1, OLD, "c-old", Vec::new())?;
+        Ok(moved)
+    }
+
+    /// Records process `pid` as `member`'s, which runs `conversation` and had a name in each of `before`.
+    fn record(&self, pid: i32, member: &str, conversation: &str, before: Vec<FormerName>) -> Outcome {
+        let record = SessionRecord {
+            pid: Some(pid),
+            host_session_id: Some(member.to_owned()),
+            session_id: Some(conversation.to_owned()),
+            former_names: before,
+            ..SessionRecord::default()
+        };
+        fs::write(self.records.0.join(format!("{pid}.json")), serde_json::to_vec(&record)?)?;
+        Ok(())
     }
 
     fn handover(&self, old: &str, new: &str, key: &str) -> Result<Vec<String>, CompanyError> {
@@ -302,10 +314,10 @@ fn a_handover_keeps_the_conversations_the_old_manager_ran_before() -> Outcome {
             reviews: String::new(),
         },
     )?;
-    fs::write(
-        moved.records.0.join("2.json"),
-        r#"{"pid": 2, "hostSessionId": "local_successor", "sessionId": "c-now", "formerNames": [{"sessionId": "c-before"}]}"#,
-    )?;
+    let before = FormerName {
+        session_id: Some("c-before".to_owned()),
+    };
+    moved.record(2, NEW, "c-now", vec![before])?;
     let task = &moved.desk.task;
     assert_eq!(
         moved.handover(NEW, third, "manager")?,
@@ -325,10 +337,7 @@ fn a_handover_keeps_the_conversations_the_old_manager_ran_before() -> Outcome {
 #[test]
 fn a_conversation_already_joined_is_not_recorded_twice() -> Outcome {
     let moved = Moved::open()?;
-    fs::write(
-        moved.records.0.join("2.json"),
-        r#"{"pid": 2, "hostSessionId": "local_manager", "sessionId": "claude-manager"}"#,
-    )?;
+    moved.record(2, OLD, "claude-manager", Vec::new())?;
     moved.handover(OLD, NEW, "manager")?;
     assert_eq!(moved.joined()?, ["c-old", "claude-manager"]);
     Ok(())

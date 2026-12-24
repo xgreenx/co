@@ -5,6 +5,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
+use std::time::Duration;
 
 use co_fixtures::store::GitStore;
 use co_fixtures::{Prepared, Suite};
@@ -42,7 +43,7 @@ fn a_folder_is_filled_once_and_each_copy_is_its_own() -> Result<(), Box<dyn Erro
 fn a_folder_being_filled_is_never_copied_half() -> Result<(), Box<dyn Error>> {
     static FOLDER: Prepared = Prepared::new("slow", |folder| {
         #[expect(clippy::disallowed_methods, reason = "the folder fills slowly")]
-        thread::sleep(std::time::Duration::from_millis(200));
+        thread::sleep(Duration::from_millis(200));
         fs::write(folder.join("last"), "whole")?;
         Ok(())
     });

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::process::Stdio;
 use std::sync::mpsc;
 use std::thread;
@@ -485,10 +486,7 @@ fn a_started_publisher_is_detached_and_logs_to_its_file() {
     let main = Main::open();
     let dir = main.clones.dir();
     let done = dir.join("done");
-    let made = std::process::Command::new("mkfifo")
-        .arg(&done)
-        .status()
-        .expect("mkfifo runs");
+    let made = Command::new("mkfifo").arg(&done).status().expect("mkfifo runs");
     assert!(made.success());
     let program = dir.join("co");
     program.script(

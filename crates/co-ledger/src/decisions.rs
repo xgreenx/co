@@ -30,16 +30,17 @@ pub use source::{Source, SourceError};
 pub use spoken::Spoken;
 pub use unseen::{OwnRows, Since};
 
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::mem;
+use std::str::FromStr;
+
 use co_core::company::OWNER;
 use co_core::{Approvals, At, ClosedTasks, DecisionId, OneLine as _, Refusal, Refuses, TaskId, WordId, blank};
 use co_store::store::StoreError;
 use co_store::task::{Task, Tasks};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::mem;
-use std::str::FromStr;
 use thiserror::Error;
 
 use crate::log::{Log, LogError, Version};
@@ -188,6 +189,14 @@ pub enum CheckError {
 impl Refuses for CheckError {}
 
 impl Decision {
+    /// The log's line that records it.
+    pub fn log_line(&self) -> String {
+        LOG.line(&Line {
+            v: Version,
+            row: Row::Added(self.clone()),
+        })
+    }
+
     /// The one task it holds for, which is the one that records it until somebody sorts it; none for one that reaches
     /// further.
     pub fn reaches_only(&self) -> Option<&str> {
@@ -445,10 +454,7 @@ impl Ledger {
             word: draft.word,
             asked: None,
         };
-        let line = LOG.line(&Line {
-            v: Version,
-            row: Row::Added(decision.clone()),
-        });
+        let line = decision.log_line();
         Ok((decision, line))
     }
 

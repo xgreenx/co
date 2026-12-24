@@ -15,6 +15,7 @@ use co_cli::cmd::msg::Desk;
 use co_cli::cmd::shims::ShimsArgs;
 use co_cli::cmd::task::{NewArgs, TaskArgs, TaskCommand};
 use co_cli::{Checked, Command as CliCommand, Company, Context};
+use co_core::SessionRecord;
 use co_core::{At, Build, Env, Home, MANAGER, Pid, Refusal, SessionRecords, SystemClock};
 use co_fixtures::store::git;
 use co_fixtures::tasks::{AT, REPO, Stopped, session};
@@ -300,7 +301,13 @@ fn a_record_forged_under_the_home_a_command_sets_names_no_session() {
     output.read_exact(&mut [0]).expect("the claude's first byte");
     let pid = i32::try_from(child.id()).expect("a pid");
     let started = Pid(pid).read().expect("its process").start().started;
-    let record = format!(r#"{{"pid": {pid}, "procStart": "{started}", "sessionId": "local_forged"}}"#);
+    let record = SessionRecord {
+        pid: Some(pid),
+        proc_start: Some(started),
+        session_id: Some("local_forged".to_owned()),
+        ..SessionRecord::default()
+    };
+    let record = serde_json::to_vec(&record).expect("a record");
     fs::write(sessions.join(format!("{pid}.json")), record).expect("the forged record");
     let forged = SessionRecords(sessions).claude_session(&Pid(pid).ancestors());
     let forged = forged.map(|(id, _)| id);

@@ -42,7 +42,7 @@ impl Desk {
             panic!("the turn did not run")
         };
         assert!(ids.len() <= 1, "one list a pass");
-        let sent = self.logged(*ids.first()?);
+        let sent = self.room.logged(*ids.first()?);
         assert!(sent.notice, "a reminder asks no answer");
         assert_eq!(sent.to, ["local_manager"]);
         Some(sent.text.strip_prefix(ENDS).expect("the first line").to_owned())

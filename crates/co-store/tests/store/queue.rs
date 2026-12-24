@@ -1,18 +1,19 @@
 //! `co queue`'s fold over the task store: each review seat type PRs wait on, the PRs waiting on it oldest first, and
 //! how many no member holds. The command's own cases are co-cli's.
 
-use co_fixtures::tasks::{commit_id, pull, subject};
 use std::convert::Infallible;
 use std::fs;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use co_core::{
-    Assigned, At, Body, Build, Clock, Config, Decision, PrLinked, PrSettled, PrState, PullRequestRef, Routing, Sha,
-    StaffLimits, StepTaken, Verdict, Whole as _,
+    Assigned, At, Body, Build, Config, Decision, PrLinked, PrSettled, PrState, PullRequestRef, Routing, Sha,
+    StaffLimits, StepTaken, Verdict,
 };
 use co_fixtures::Suite;
+use co_fixtures::clock::Hands;
 use co_fixtures::github::{Asked, FakeGitHub, Read, TRUNK, Together};
+use co_fixtures::tasks::{commit_id, pull, subject};
 use co_github::carry::FRESH;
 use co_github::{Carry, Compare, KeptCarry, Known};
 use co_store::queue::{Line, Queue, Queues, Wait};
@@ -44,23 +45,6 @@ fn id(who: &str) -> String {
 fn at(time: &str) -> At {
     let moment: Timestamp = format!("2026-12-17T{time}:00Z").parse().expect("a moment");
     At::from(moment)
-}
-
-/// A clock the test sets, which each write after reads.
-#[derive(Clone)]
-struct Wall(Arc<Mutex<Timestamp>>);
-
-impl Wall {
-    fn set(&self, time: &str) {
-        let moment = format!("2026-12-17T{time}:00Z").parse().expect("a moment");
-        *self.0.lock().whole() = moment;
-    }
-}
-
-impl Clock for Wall {
-    fn now(&self) -> Timestamp {
-        *self.0.lock().whole()
-    }
 }
 
 /// The carry of a merge of main: [`MERGED`] of PR 9 carries [`OLD`], and no other head carries any.
@@ -97,7 +81,7 @@ impl Carries for MainMerge {
 /// A task in a plain folder, written by the company's sessions at the times the test sets.
 struct Case {
     store: Store,
-    wall: Wall,
+    wall: Hands,
     routing: Routing,
     task: String,
     suite: Suite,
@@ -108,8 +92,7 @@ impl Case {
     /// PR 9 at 10:00.
     fn new() -> Case {
         let suite = Suite::open().expect("a temporary folder");
-        let wall = Wall(Arc::new(Mutex::new(Timestamp::UNIX_EPOCH)));
-        wall.set("10:00");
+        let wall = Hands::at(at("10:00").into());
         let store = Store::folder(suite.root().join("tasks")).with_clock(wall.clone());
         let build = Build::compiled();
         let routing = Config::load(&build).expect("the build's config").routing;
@@ -149,7 +132,7 @@ impl Case {
 
     /// The writes after this happen at `time`.
     fn at(&self, time: &str) -> &Case {
-        self.wall.set(time);
+        self.wall.set(at(time).into());
         self
     }
 

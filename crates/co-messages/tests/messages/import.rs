@@ -13,6 +13,8 @@ use co_messages::messages::room::Room;
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 
+use crate::messages::numbered as id;
+
 const AT: &str = "2026-12-17T16:00:00+00:00";
 const DEV: &str = "local_dev";
 const LEAD: &str = "local_lead";
@@ -22,10 +24,6 @@ const PYTHON: &str = include_str!("../data/python-lines.jsonl");
 
 fn at() -> At {
     AT.parse().expect("a moment")
-}
-
-fn id(n: u32) -> MessageId {
-    format!("M-{n:04}").parse().expect("an id")
 }
 
 fn sent(n: u32, sender: &str, to: &str, text: &str) -> Record {

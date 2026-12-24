@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use co_core::daemon::Serves as _;
 use co_core::{Build, PrState, Refusal};
+use co_fixtures::tasks::linked;
 use co_ledger::decisions::Draft;
 use co_messages::button::Act;
 use co_messages::messages::mailroom::{History, Mailroom};
@@ -14,7 +15,7 @@ use co_page::history::{Ask, Done, HistoryRoute, Past, TaskHistory, What};
 use co_store::store::Store;
 
 use crate::button::HEAD;
-use crate::day::{Page, at, created, linked, settled};
+use crate::day::{Page, at, created, settled};
 use crate::decisions::cart;
 use crate::waits::{details, item};
 

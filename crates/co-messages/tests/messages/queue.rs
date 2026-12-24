@@ -11,6 +11,8 @@ use co_messages::messages::record::{MessageId, Parked, Read, Record, Sent, Until
 use co_messages::messages::room::Room;
 use tempfile::TempDir;
 
+use crate::mailroom::id;
+
 const DEV: &str = "local_dev";
 const LEAD: &str = "local_lead";
 const ARCH: &str = "local_arch";
@@ -20,11 +22,6 @@ const PR: &str = "https://github.com/o/r/pull/7";
 fn at(s: u64) -> At {
     let start: At = "2026-12-17T16:00:00+00:00".parse().expect("a moment");
     start + Duration::from_secs(s)
-}
-
-/// Ids in the daemon's range, as the mailroom appends them.
-fn id(n: u32) -> MessageId {
-    format!("M-{}", 200_000 + n).parse().expect("an id")
 }
 
 /// Message `n` from `sender` to `to`, asking.
