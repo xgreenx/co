@@ -676,8 +676,8 @@ pub enum PrArgs {
     /// that is not the default branch, while that file or build/routing.toml does not read there, or for a change it
     /// leaves to the owner, while a member holds it or a request that its description links and its head joins, and for
     /// every PR while the owner's stop of all work stands. It names the reviews the change needs and lacks, and each test
-    /// run build/approvals.toml asks for its files that no merge line given names, and merges. An unread message holds it,
-    /// unless it is a notice.
+    /// run build/approvals.toml asks for its files whose words no merge line given holds, and merges. An unread message
+    /// holds it, unless it is a notice.
     Merge(MergeArgs),
     /// Link a PR to a task as its author, from the checkout of its branch; on the task that links it already, in the
     /// place of a member who linked it wrongly. An outside author's PR links from a detached checkout at its head too.
@@ -744,16 +744,16 @@ pub struct DiffArgs {
 #[derive(Debug, Args)]
 pub struct MergeArgs {
     /// https://github.com/<owner>/<repo>/pull/<n>, for a PR without a merge line.
-    #[arg(required_unless_present = "re", requires = "at")]
+    #[arg(required_unless_present = "re")]
     url: Option<PullRequestRef>,
     /// With a link: the head to merge, in full.
-    #[arg(long, requires = "url")]
+    #[arg(long, required_unless_present = "re")]
     at: Option<Sha>,
     /// With a link: it is a joint request, which merges by a merge commit. A merge line says so itself.
     #[arg(long)]
     joint: bool,
     /// The merge lines, `M-…`, whose PRs merge at the heads they name.
-    #[arg(long, num_args = 1.., conflicts_with_all = ["url", "at"])]
+    #[arg(long, num_args = 1.., value_parser = MergeArgs::line)]
     re: Vec<MessageId>,
     /// You read what an earlier call stopped on: the moment that call printed, for one PR a call. What came since stops
     /// the merge again.
@@ -762,6 +762,19 @@ pub struct MergeArgs {
 }
 
 impl MergeArgs {
+    /// Which of a merge line and a link to leave out.
+    const EITHER: &str = "a merge line names its pull request and head itself. Leave out the link and --at, or leave out \
+                          --re and merge `co pr merge <PR link> --at <head>`";
+
+    /// The merge line `word` names; a link is refused with what to leave out.
+    fn line(word: &str) -> Result<MessageId, String> {
+        word.parse::<MessageId>()
+            .map_err(|why| match word.parse::<PullRequestRef>() {
+                Ok(_) => MergeArgs::EITHER.to_owned(),
+                Err(_) => why.to_string(),
+            })
+    }
+
     /// The merges asked, each once, `lines` holding the merge lines of the ids named; and why an id gives none.
     pub fn requests(&self, lines: &[MergeLine]) -> (Vec<MergeRequest>, Vec<Refusal>) {
         let MergeArgs {
@@ -771,6 +784,9 @@ impl MergeArgs {
             re,
             read,
         } = self;
+        if !re.is_empty() && (url.is_some() || at.is_some()) {
+            return (Vec::new(), vec![Refusal::new(format!("{}.", MergeArgs::EITHER))]);
+        }
         if *joint && !re.is_empty() {
             let refusal = Refusal::new(
                 "--joint goes with a PR link: a merge line carries the mark itself, sent as `co msg send <manager> \

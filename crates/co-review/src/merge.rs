@@ -235,9 +235,11 @@ impl Mergeable<'_> {
             Seen::Unknown { why, .. } | Seen::Runs { link: why, .. } => {
                 // What the start itself met, which no later look tells.
                 let first = first.filter(|first| *first != why);
-                let first = first.map(|first| format!("{first}\n")).unwrap_or_default();
+                let met = first.map(|first| format!("{first}; then: {why}")).unwrap_or(why);
+                let met: Vec<&str> = met.split_whitespace().collect();
                 Err(Refusal::new(format!(
-                    "{first}{why}\nWhether it merged is not known: `co pr state {pr}` tells."
+                    "whether {pr} merged is not known: {}. `co pr state {pr}` tells.",
+                    met.join(" ").trim_end_matches('.')
                 )))
             }
         }
@@ -260,7 +262,7 @@ pub struct Merged {
 pub struct Attempt<'a> {
     /// The request.
     pub request: &'a MergeRequest,
-    /// Where its PR stood before any request merged; none when it did not read.
+    /// Where its PR stood at the look that judged it; none when it did not read.
     pub state: Option<State>,
     /// How it merged, or why it did not.
     pub merged: Result<Merged, Refusal>,
@@ -361,30 +363,26 @@ impl State {
 impl Company<'_> {
     /// Merges each of `requests` on its own as the answer is iterated, in their order: one refused stops no other. Every
     /// PR is read before the first merges. While GitHub works out whether one of them merges it is asked again, and after
-    /// that wait every PR is read anew. Each is read on GitHub once more ahead of its own merge, which the one before it
-    /// may have given a conflict, and what the company's store holds against it is read last. `before` hears of each
-    /// that can merge, and how, ahead of that last look at the store.
+    /// that wait every PR is read anew. One that could not merge is read anew once another merged, which may have lifted
+    /// what stopped it. Each is read on GitHub once more ahead of its own merge, which the one before it may have given a
+    /// conflict, and what the company's store holds against it is read last. `before` hears of each that can merge, and
+    /// how, ahead of that last look at the store.
     pub fn merge<'r>(
         &mut self,
         by: Merging<'_, impl GitHub, impl Acting>,
         requests: &'r [MergeRequest],
         before: impl Fn(&MergeRequest, MergeMethod),
     ) -> impl Iterator<Item = Attempt<'r>> {
-        let github = by.github;
-        let mut looked = self.look(github, requests);
-        let unsettled: Vec<PullRequestRef> = looked
-            .iter()
-            .filter(|looked| matches!(looked.mergeable, Err(CompanyError::Unsettled(_))))
-            .map(|looked| looked.request.pr.clone())
-            .collect();
-        if !unsettled.is_empty() {
-            by.again.until(|| {
-                let states = github.merge_states(&unsettled);
-                states.is_ok_and(|states| states.values().all(|merge| merge.status != MergeStatus::Unknown))
-            });
-            looked = self.look(github, requests);
-        }
+        let looked = self.settled(&by, requests);
+        let mut moved = false;
         looked.into_iter().map(move |looked| {
+            let looked = match looked.mergeable {
+                Err(_) if moved => self
+                    .settled(&by, slice::from_ref(looked.request))
+                    .pop()
+                    .unwrap_or(looked),
+                _ => looked,
+            };
             let Looked {
                 request,
                 state,
@@ -394,11 +392,36 @@ impl Company<'_> {
                 mergeable.merge(&by, |method| {
                     // It may take seconds, in which a stop can come.
                     before(request, method);
-                    Ok(self.unstopped(github, request)?)
+                    Ok(self.unstopped(by.github, request)?)
                 })
             });
+            moved |= merged.is_ok();
             Attempt { request, state, merged }
         })
+    }
+
+    /// [`Company::look`] at each of `requests`, all of them anew once GitHub worked out whether each merges, or the asks
+    /// for that are spent.
+    fn settled<'r>(
+        &mut self,
+        by: &Merging<'_, impl GitHub, impl Acting>,
+        requests: &'r [MergeRequest],
+    ) -> Vec<Looked<'r>> {
+        let github = by.github;
+        let looked = self.look(github, requests);
+        let unsettled: Vec<PullRequestRef> = looked
+            .iter()
+            .filter(|looked| matches!(looked.mergeable, Err(CompanyError::Unsettled(_))))
+            .map(|looked| looked.request.pr.clone())
+            .collect();
+        if unsettled.is_empty() {
+            return looked;
+        }
+        by.again.until(|| {
+            let states = github.merge_states(&unsettled);
+            states.is_ok_and(|states| states.values().all(|merge| merge.status != MergeStatus::Unknown))
+        });
+        self.look(github, requests)
     }
 
     /// Where the PR of each of `requests` stands now, and whether it may merge.
@@ -623,7 +646,7 @@ impl Company<'_> {
         };
         let line = |run| {
             format!(
-                "no merge line given names a run of `{run}`, which build/approvals.toml asks for the files {pr} changes."
+                "no merge line given holds the words `{run}`, the run build/approvals.toml asks for the files {pr} changes."
             )
         };
         Ok(runs.into_iter().map(line).collect())

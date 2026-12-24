@@ -285,6 +285,9 @@ pub struct SentTo {
     /// The open question whose ask it answers. A message ends no question, so it stays open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub question: Option<QuestionId>,
+    /// The merge line it answers as a notice, which stays open until its pull request merges.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<MessageId>,
 }
 
 /// What `co msg wait` answers once messages are due: ids, senders and a count, never a body.
