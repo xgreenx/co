@@ -49,7 +49,7 @@ pub(crate) fn typed(what: &dyn Display, out: &mut dyn Write) -> Result<String, R
         ));
     }
     out.print(format_args!("{what}, which does not show as you paste it: "))?;
-    let line = unshown().map_err(|error| Refusal::new(error.to_string()))?;
+    let line = unshown().map_err(|error| Refusal::new(format!("the terminal: {error}")))?;
     out.print("\n")?;
     Ok(line)
 }
