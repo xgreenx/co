@@ -14,13 +14,22 @@ use rustix::fs::statvfs;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Bytes(pub u64);
 
+impl Bytes {
+    /// The bytes of one GB.
+    pub const GB: u64 = 1_000_000_000;
+}
+
 impl fmt::Display for Bytes {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let told = match self.0 {
             bytes @ ..1_000 => format!("{bytes} bytes"),
-            bytes @ ..1_000_000 => format!("{} KB", bytes.div_ceil(1_000)),
-            bytes @ ..1_000_000_000 => format!("{} MB", bytes.div_ceil(1_000_000)),
-            bytes => format!("{}.{} GB", bytes / 1_000_000_000, bytes / 100_000_000 % 10),
+            // The unit is the rounded number's: past 999 KB comes 1 MB, past 999 MB comes 1.0 GB.
+            bytes @ ..=999_000 => format!("{} KB", bytes.div_ceil(1_000)),
+            bytes @ ..=999_000_000 => format!("{} MB", bytes.div_ceil(1_000_000)),
+            bytes => {
+                let tenths = bytes.max(Bytes::GB) / (Bytes::GB / 10);
+                format!("{}.{} GB", tenths / 10, tenths % 10)
+            }
         };
         f.pad(&told)
     }

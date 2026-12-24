@@ -17,10 +17,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::duty::{Duty, Tell};
 
-/// One GB, the unit a person is told.
-const GB: u64 = 1_000_000_000;
 /// How much is free once what was told is forgotten, so a disk that hovers at a mark is told once.
-const ROOMY: u64 = 59 * GB;
+const ROOMY: u64 = 59 * Bytes::GB;
 /// How long after a pass the next one looks.
 const EVERY: Duration = Duration::from_secs(300);
 /// How far back a folder's writes count.
@@ -49,8 +47,8 @@ impl Mark {
     /// The bytes under which it is reached.
     pub fn bytes(self) -> u64 {
         match self {
-            Mark::Low => 54 * GB,
-            Mark::Lower => 48 * GB,
+            Mark::Low => 54 * Bytes::GB,
+            Mark::Lower => 48 * Bytes::GB,
         }
     }
 }
