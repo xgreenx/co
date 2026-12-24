@@ -222,7 +222,7 @@ impl Command for ForwardArgs {
                 reviews,
             } => {
                 let assignment = Assignment {
-                    task_id: id.as_str(),
+                    task_id: &id,
                     role: &role,
                     member: &session,
                     name: &name,
@@ -237,7 +237,7 @@ impl Command for ForwardArgs {
                     return Err(Refusal::new(format!("a stopped member takes no row: {stands}")));
                 }
                 let roster = Roster::of(&**store)?;
-                let (task, row) = co.take(id.as_str(), &row.join(" "))?;
+                let (task, row) = co.take(&id, &row.join(" "))?;
                 let questions = Question::open(store, &[&task])?;
                 let taker = task.member_of(&co.session).unwrap_or(&co.session.id);
                 out.print(BeforeCode {
@@ -268,7 +268,7 @@ impl Command for ForwardArgs {
                 let gone = named
                     .map_or(member.as_str(), |(session, _)| session.as_str())
                     .to_owned();
-                let (said, planned) = co.unassign(id.as_str(), &member)?;
+                let (said, planned) = co.unassign(&id, &member)?;
                 out.print(format_args!("{said}\n"))?;
                 Post { place, out }.offer_freed(&co, id.as_str(), &planned, Some(&gone));
             }
@@ -289,7 +289,7 @@ impl Command for ForwardArgs {
             } => {
                 let (text, base) = (body_file.read()?, base_file.read()?);
                 let rewrite = Rewrite {
-                    task_id: id.as_str(),
+                    task_id: &id,
                     file,
                     text: &text,
                     base: Some(&base),
@@ -317,7 +317,7 @@ impl Command for ForwardArgs {
                     let undone = planned.undone(&task, &roster);
                     out.print(undone.iter().map(|line| format!("{id}: {line}\n")).collect::<String>())?;
                     let mut post = Post { place, out };
-                    post.brief_changed(&co, id.as_str(), &planned)?;
+                    post.brief_changed(&co, &id, &planned)?;
                     post.offer_freed(&co, id.as_str(), &planned, None);
                     let ended = post.rows_ended(&mut co, &id, &planned);
                     Post::landed(ended, format!("the messages that rows of {id} are done"));
@@ -360,7 +360,7 @@ impl Command for ResolveArgs {
     fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
         let place = &ctx.company;
         let mut co = place.acting(place.store(&checked)?)?;
-        co.resolve(self.id.as_str(), &self.blocker, &self.decision)?;
+        co.resolve(&self.id, &self.blocker, &self.decision)?;
         Ok(ExitCode::SUCCESS)
     }
 }
@@ -1201,10 +1201,11 @@ impl crate::Company<'_> {
         let Some(id) = co.build.notes_task()? else {
             return Ok(());
         };
-        let planned = co.note_tasks(&id)?;
+        let id: TaskId = id.parse().map_err(Refusal::from)?;
+        let planned = co.note_tasks(id.as_str())?;
         out.print(planned.diff())?;
         let mut post = Post { place: self, out };
-        post.brief_changed(&co, id.as_str(), &planned)?;
+        post.brief_changed(&co, &id, &planned)?;
         post.offer_freed(&co, id.as_str(), &planned, None);
         Ok(())
     }
@@ -1277,9 +1278,11 @@ impl Post<'_, '_> {
     /// Briefs the member who joined `task` by `assignment` with an ask, and tells each other team lead of the task in a
     /// notice. The assignment has landed, so a message that fails is only said.
     fn joined(&mut self, co: &Company<'_>, task: &Task, assignment: &Assignment<'_>) {
-        let Assignment { member, name, .. } = *assignment;
+        let Assignment {
+            task_id, member, name, ..
+        } = *assignment;
         let briefed = co
-            .brief(&task.id, member, None)
+            .brief(task_id, member, None)
             .map_err(Refusal::from)
             .and_then(|text| self.tell(member, text, Kind::Ask));
         Post::landed(briefed, format!("the brief to {member} on {}", task.id));
@@ -1407,8 +1410,8 @@ impl Post<'_, '_> {
 
     /// Tells each member of the task `id` but the writer that a row the `plan.md` write added or changed names, with
     /// those rows: its brief, an ask, when a row is new to it, else a notice. A brief that fails is only said.
-    fn brief_changed(&mut self, co: &Company<'_>, id: &str, planned: &Planned) -> Result<(), Refusal> {
-        let task = co.store.load(id)?;
+    fn brief_changed(&mut self, co: &Company<'_>, id: &TaskId, planned: &Planned) -> Result<(), Refusal> {
+        let task = co.store.load(id.as_str())?;
         for changed in planned.changed(&task, task.member_of(&co.session)) {
             let sent = match changed.new {
                 true => co

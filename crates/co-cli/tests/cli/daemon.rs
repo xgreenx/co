@@ -1631,7 +1631,7 @@ fn co_prs_prints_the_daemons_document_for_the_links_on_its_input() {
 fn a_page_without_a_sign_in_takes_no_browser_and_no_press() {
     let lab = Lab::open();
     let serving = lab.serving_by_home();
-    let socket = Socket::at(lab.socket.clone()).unwrap_or_else(|e| panic!("{e}"));
+    let socket = Socket::at(lab.socket).unwrap_or_else(|e| panic!("{e}"));
     let start = ask::<StartRoute>(
         &socket,
         &Through {

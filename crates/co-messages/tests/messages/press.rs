@@ -559,7 +559,7 @@ fn two_presses_start_an_act_once() {
         mark: Shown::of(merge(true), Vec::new(), None, Vec::new())
             .mark()
             .expect("a mark"),
-        ..press.clone()
+        ..press
     };
     let begun = page.pressing.press(&press, BROWSER, Grade::Full).expect("a press");
     for second in [&press, &other] {

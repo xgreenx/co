@@ -11,7 +11,7 @@ use super::msg::ANSWER;
 use super::note::NoteCommand;
 use clap::{Args, Subcommand};
 use co_core::company::{BOARD_ACCOUNTS, OWNER};
-use co_core::daemon::{self, Daemon, ask};
+use co_core::daemon::{Daemon, ask};
 use co_core::{
     At, Build, ClosedTasks, Config, Home, IfThere as _, MANAGER, Refusal, ReminderId, Repo, Ruling, StoreJson, TaskId,
 };
@@ -395,7 +395,7 @@ impl RecallArgs {
         let every = InboxAsk { all: true, after: None };
         let mail = self
             .all
-            .then(|| daemon::ask::<InboxRoute>(daemon, &every, ANSWER))
+            .then(|| ask::<InboxRoute>(daemon, &every, ANSWER))
             .transpose()?;
         let staffed = Staffed::of(office.store, office.build)?;
         let units = office.units(&staffed, mail.as_deref())?;

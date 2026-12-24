@@ -331,7 +331,7 @@ fn a_failing_call_is_an_error_with_its_stderr() {
 /// GitHub writes its times with a `Z` and co keeps them as `At`, which writes `+00:00`.
 mod times {
     use super::*;
-    use co_core::{At, PrState, PullRequestRef};
+    use co_core::PullRequestRef;
     use co_github::{Login, Note, Settlement, Title};
 
     fn at(text: &str) -> At {

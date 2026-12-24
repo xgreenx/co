@@ -325,7 +325,7 @@ fn the_last_sorting_counts_and_takes_back_an_end() -> Outcome {
     let mut office = Office::open()?;
     let old = office.add("is the front door's lock changed, or kept", "keep", None)?;
     let task = office.reach(&[], Ends::Task)?;
-    office.sort(&old, task.clone(), Some("the front door's lock is kept"))?;
+    office.sort(&old, task, Some("the front door's lock is kept"))?;
     office.end(&old, "written on the wrong one")?;
     let company = Reach::of(Level::Company, Ends::Replaced)?;
     office.sort(&old, company.clone(), None)?;

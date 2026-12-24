@@ -228,7 +228,7 @@ fn a_launcher_reads_idle_between_summons_and_working_during_one() -> Outcome {
     LauncherRecord {
         harness: Some(me.clone()),
         busy: true,
-        ..between.clone()
+        ..between
     }
     .save(&folder)?;
     assert_eq!(launchers.state("kimi-1"), Presence::Working);

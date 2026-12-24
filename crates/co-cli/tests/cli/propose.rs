@@ -110,7 +110,7 @@ impl Member {
             told: self.told.clone(),
         };
         let transcripts = Transcripts {
-            projects: projects.clone(),
+            projects,
             members: BTreeSet::from([ID.to_owned()]),
         };
         let desk = Desk {

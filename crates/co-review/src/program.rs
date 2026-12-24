@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
 use co_core::company::PROGRAM_REPOSITORY;
-use co_core::{Cell as _, NoteId, OneLine as _, pattern};
+use co_core::{Cell as _, NoteId, OneLine as _, TaskId, pattern};
 use co_ledger::Signature;
 use co_ledger::notes::{Ending, Move, Moving, Note, Notes, Program, State, Without};
 use co_store::store::Write;
@@ -193,7 +193,7 @@ impl Company<'_> {
     pub(crate) fn end_built(
         &self,
         write: &mut Write<'_>,
-        task_id: &str,
+        task_id: &TaskId,
         by: &str,
         (before, after): (&str, &str),
     ) -> Result<(), CompanyError> {
