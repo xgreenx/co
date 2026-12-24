@@ -12,8 +12,10 @@ const isOn = ({ switched }) => switched?.to === 'on'
 /** Who switched it last, and when. @param {NonNullable<Merges['switched']>} switched */
 function last({ to, by, at }) {
   const when = moment(at)
-  if (by === 'co') return `co turned it ${to} itself, ${when}: a merge didn’t end as it was started.`
-  return `${by === 'owner' ? 'You' : (by.member ?? 'A member')} turned it ${to}, ${when}.`
+  if (by === 'owner') return [`You turned it ${to}, ${when}.`]
+  if ('member' in by) return [`${by.member ?? 'A member'} turned it ${to}, ${when}.`]
+  const which = by.co ? prLink(by.co) : 'one that is kept off this page'
+  return [`co turned it ${to} itself, ${when}: a merge didn’t end as it was started, `, which, '.']
 }
 
 /** @param {Merges['repos']} repos */
@@ -29,7 +31,7 @@ function head(merges) {
     el('h2', '', isOn(merges) ? 'Complete requests merge by themselves' : 'Requests don’t merge by themselves'),
     ...(isOn(merges) ? [el('p', 'quiet', 'Checks passed, every review in, nothing on hold.')] : []),
     el('p', 'quiet', reach(repos)),
-    el('p', 'quiet', switched ? last(switched) : 'Somebody merges each one.'),
+    el('p', 'quiet', ...(switched ? last(switched) : ['Somebody merges each one.'])),
   ]
 }
 
@@ -105,6 +107,8 @@ export function merges(place, press, expect) {
   return {
     /** @param {Parts} parts */
     update({ merges }) {
+      // The switch itself answers a press whose answer was lost.
+      if (merges?.switched?.at !== now?.switched?.at) note = ''
       now = merges
       draw()
     },

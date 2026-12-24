@@ -388,8 +388,11 @@ export interface Switches {
 
 /** `page.merges`: whether complete requests merge by themselves, and the requests on hold. */
 export interface Merges {
-  /** The last switch, by whom and when; none before the first, and then it is off. A member without a name is `null`. */
-  switched: { to: Switching['switch']; by: 'owner' | 'co' | { member: string | null }; at: string } | null
+  /**
+   * The last switch, by whom and when; none before the first, and then it is off. A member without a name is `null`. `co`
+   * is the request whose merge didn't end as it was started; `null` for one the page never shows.
+   */
+  switched: { to: Switching['switch']; by: 'owner' | { co: PrLink | null } | { member: string | null }; at: string } | null
   /** The repositories it works for; `null` where the settings do not read. */
   repos: string[] | null
   /** Each hold of an open request, the oldest first. */

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use co_core::company::OWNER_WORD;
 use co_core::daemon::Serves as _;
 use co_core::{PrState, PullRequestRef, Refusal, Repo, WATCHER};
-use co_messages::messages::record::{PrHold, Record, Switch};
+use co_messages::messages::record::{PrHold, Record, SelfMergeOff, Switch};
 use co_messages::queue::SelfMergeSwitch;
 use co_page::link::PrLink;
 use co_page::merges::{By, HeldRequest, Merges, MergesAlone, RequestMerges, Switched};
@@ -53,17 +53,27 @@ fn switch(by: &str, second: u32) -> Switch {
     }
 }
 
-/// Break: answer the switch only while it is on, and nobody reads who ended it.
+/// Breaks: answer the switch only while it is on, and nobody reads who ended it; or name a request that the page never
+/// shows.
 #[test]
 fn the_last_switch_says_who_and_when_whichever_way_it_went() {
     let last = |records| Page::open().alone_says(records, Alone(Some("acme/shop"))).switched;
     let on = Record::SelfMergeOn(switch(OWNER_WORD, 10));
-    let off = Record::SelfMergeOff(switch(WATCHER, 20));
+    let off = |url: &str| {
+        Record::SelfMergeOff(SelfMergeOff {
+            by: WATCHER.into(),
+            at: at(20),
+            pr: Some(url.parse().expect("a link")),
+        })
+    };
     let switched = |to, by, second| Some(Switched { to, by, at: at(second) });
 
     assert_eq!(last(Vec::new()), None);
     assert_eq!(last(vec![on.clone()]), switched(SelfMergeSwitch::On, By::Owner, 10));
-    assert_eq!(last(vec![on, off]), switched(SelfMergeSwitch::Off, By::Co, 20));
+    let shown = PrLink::from(OPEN.parse::<PullRequestRef>().expect("a link"));
+    let ended = |pr| switched(SelfMergeSwitch::Off, By::Co(pr), 20);
+    assert_eq!(last(vec![on.clone(), off(OPEN)]), ended(Some(shown)));
+    assert_eq!(last(vec![on, off(HIDDEN)]), ended(None));
 }
 
 /// Break: take settings that do not read for ones that name none.

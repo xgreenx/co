@@ -33,9 +33,14 @@ test('while it is off it says who ended it, or that nobody ever began', async ({
   await expect(view(page).getByRole('heading').first()).toHaveText('Requests don’t merge by themselves')
   await expect(view(page)).toContainText('You turned it off, ')
   await expect(view(page)).not.toContainText('Somebody merges each one.')
-  says(company, off('co'))
+  says(company, off({ co: { owner: 'acme', repo: 'site', number: 31 } }))
   company.move('waits')
   await expect(view(page)).toContainText('co turned it off itself, ')
+  const ended = view(page).getByText('a merge didn’t end as it was started').getByRole('link')
+  await expect(ended).toHaveAttribute('href', 'https://github.com/acme/site/pull/31')
+  says(company, off({ co: null }))
+  company.move('waits')
+  await expect(view(page)).toContainText('as it was started, one that is kept off this page.')
   says(company, { switched: null })
   company.move('waits')
   await expect(view(page)).toContainText('Somebody merges each one.')
@@ -72,6 +77,20 @@ test('a press acts at once, and only the one that begins it asks for the passkey
   await button(page, 'Turn it off').click()
   await expect(view(page)).toContainText('Nothing changed: it did not switch')
   await expect(button(page, 'Turn it off')).toBeEnabled()
+})
+
+// Break: keep the line until the next press.
+test('what it says of a press goes once the switch moved', async ({ company, page }) => {
+  company.press = () => ({ refused: 'it did not switch' })
+  await company.open('/#merges')
+  await button(page, 'Turn it off').click()
+  await expect(view(page)).toContainText('Nothing changed: ')
+  company.move('waits')
+  await expect(view(page)).toContainText('Nothing changed: ')
+  says(company, { switched: { to: 'off', by: 'owner', at } })
+  company.move('waits')
+  await expect(view(page)).toContainText('You turned it off, ')
+  await expect(view(page)).not.toContainText('Nothing changed: ')
 })
 
 // Break: leave the bar where it stands, and the open view's name is cut on a machine with wide letters.

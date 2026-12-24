@@ -59,8 +59,8 @@ pub struct Switched {
 pub enum By {
     /// The owner.
     Owner,
-    /// co itself.
-    Co,
+    /// co itself, as the merge of this request ended otherwise than co started it; none where the page never shows it.
+    Co(Option<PrLink>),
     /// A member, by its name; none for one the staff has no name for.
     Member(Option<MemberName>),
 }
@@ -131,12 +131,17 @@ impl Serves for RequestMerges {
 }
 
 impl Reader {
+    /// Whether the page may show `pr`.
+    fn may_link(&self, pr: &PullRequestRef) -> bool {
+        !self.screen.names([pr.to_string().as_str()], slice::from_ref(&pr.repo))
+    }
+
     /// `hold` as the page shows it; none where it never shows the request.
     fn held(&self, PrHold { pr, by, at, reason }: PrHold) -> Option<HeldRequest> {
-        let repos = slice::from_ref(&pr.repo);
-        if self.screen.names([pr.to_string().as_str()], repos) {
+        if !self.may_link(&pr) {
             return None;
         }
+        let repos = slice::from_ref(&pr.repo);
         Some(HeldRequest {
             by: self.member(&by),
             since: at,
@@ -146,10 +151,10 @@ impl Reader {
     }
 
     /// `switched` with its member's name.
-    fn switched(&self, SelfMergeSwitched { to, switch }: SelfMergeSwitched) -> Switched {
+    fn switched(&self, SelfMergeSwitched { to, switch, pr }: SelfMergeSwitched) -> Switched {
         let by = match switch.by.as_str() {
             OWNER_WORD => By::Owner,
-            WATCHER => By::Co,
+            WATCHER => By::Co(pr.filter(|pr| self.may_link(pr)).map(PrLink::from)),
             session => By::Member(self.member(session)),
         };
         Switched { to, by, at: switch.at }
