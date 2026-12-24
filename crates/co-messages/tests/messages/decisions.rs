@@ -14,7 +14,7 @@ use co_messages::members::KeptStaff;
 use co_messages::messages::WATCHER;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Record, Sent, Wake};
-use co_messages::messages::room::Room;
+use co_messages::messages::room::{Part, Room};
 use co_messages::msg::decisions::{Decisions as _, StoreDecisions};
 use co_store::store::CURRENT;
 use jiff::Timestamp;
@@ -112,8 +112,14 @@ struct Daemon {
 }
 
 impl Daemon {
-    /// The notice that a post of `local_<key>` finds sent to it; none when nothing is new.
+    /// The notice that a post of `local_<key>` finds sent to it after a change of the store; none when nothing is new.
     fn told(&self, key: &str) -> Result<Option<Sent>, Box<dyn Error>> {
+        self.room.moved(Part::Store);
+        self.told_now(key)
+    }
+
+    /// The same, with no change told since.
+    fn told_now(&self, key: &str) -> Result<Option<Sent>, Box<dyn Error>> {
         let member: CompanySession = format!("local_{key}").parse()?;
         let unread = |mailroom: &Mailroom| mailroom.inbox(member.as_str()).unread().cloned().collect::<Vec<_>>();
         let before = self.room.read(unread).len();
@@ -175,7 +181,7 @@ fn a_row_the_plan_gives_brings_what_holds_for_it() -> Outcome {
 }
 
 /// A session that starts reads all that holds for its open rows, each time, and is not shown it again. Break: read
-/// `Which::InForce` as `Which::New`, and a session after a compaction works without them.
+/// `DecisionsAsk::InForce` as `DecisionsAsk::New`, and a session after a compaction works without them.
 #[test]
 fn a_session_that_starts_reads_all_that_holds() -> Outcome {
     let company = Company::open()?;
@@ -248,6 +254,22 @@ fn a_new_decision_comes_as_a_notice_of_the_watcher() -> Outcome {
         unread.map(|sent| sent.id).collect::<Vec<_>>()
     });
     assert_eq!(kept, [told.id]);
+    Ok(())
+}
+
+/// Nothing is read while the store stands, and all of it where the daemon hears of no change. Break: look at each post,
+/// or go by the store's marks after they stopped.
+#[test]
+fn a_look_reads_nothing_until_the_store_changed() -> Outcome {
+    let company = Company::open()?;
+    let daemon = company.daemon()?;
+    assert!(daemon.told("developer")?.is_none());
+    company.decide("the page is blue", &["A"])?;
+    assert!(daemon.told_now("developer")?.is_none());
+    assert!(daemon.told("developer")?.is_some());
+    company.decide("the log is short", &["A"])?;
+    daemon.room.deafen();
+    assert!(daemon.told_now("developer")?.is_some());
     Ok(())
 }
 

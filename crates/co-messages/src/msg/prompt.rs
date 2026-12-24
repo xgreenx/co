@@ -193,9 +193,9 @@ impl Prompting {
         let reach = self.staff.reach()?;
         let received = Reading::received(&reach, &fresh)?;
         let (shown, left) = Shown::fitting(received, ask.room, HookRoom::hook());
-        parts.shaped = parts.lap();
         posted.pending |= left > 0 || !shown.is_empty();
         posted.shown = shown;
+        parts.shaped = parts.lap();
         if posted.shown.is_empty() {
             return Ok(posted);
         }

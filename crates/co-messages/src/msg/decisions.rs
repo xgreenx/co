@@ -23,7 +23,7 @@ use crate::answer::{Answer, Asking};
 use crate::members::KeptStaff;
 use crate::messages::WatcherNotice;
 use crate::messages::record::{Record, Wake};
-use crate::messages::room::Room;
+use crate::messages::room::{Part, Room};
 use crate::messages::shown::DecisionsShown;
 
 /// `msg.decisions`: the text of the decisions that hold for the caller's open rows, which counts as shown; none when
@@ -76,6 +76,15 @@ pub struct StoreDecisions {
     read: Mutex<Option<Read>>,
     /// The plans of the open tasks as last read.
     plans: Mutex<HashMap<TaskId, KeptPlan>>,
+    /// Each member's last look for new ones.
+    looked: Mutex<HashMap<CompanySession, Looked>>,
+}
+
+/// A look that told a member all there was.
+struct Looked {
+    /// How often the store had changed before it.
+    moves: u64,
+    log: Option<LogEnd>,
 }
 
 /// The log as one read found it.
@@ -136,6 +145,7 @@ impl StoreDecisions {
             clock,
             read: Mutex::default(),
             plans: Mutex::default(),
+            looked: Mutex::default(),
         }
     }
 
@@ -260,8 +270,18 @@ impl StoreDecisions {
 }
 
 impl Decisions for StoreDecisions {
-    /// Of two looks at one moment only one sends the notice.
+    /// Of two looks at one moment only one sends the notice. While the store stands as at the member's last look, as at
+    /// most commands it runs, nothing is read. A room that hears no change of the store looks each time.
     fn tell(&self, member: &CompanySession) -> Result<Option<LogEnd>, Refusal> {
+        let moves = self.room.moves(Part::Store);
+        let looked = self.looked.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(looked) = looked
+            .get(member)
+            .filter(|last| last.moves == moves && !self.room.deaf())
+        {
+            return Ok(looked.log.clone());
+        }
+        drop(looked);
         let now = self.clock.now();
         let look = self.look(member, now)?;
         let held = self.held(&look, look.last.as_ref().map(DecisionsShown::since), now);
@@ -275,6 +295,14 @@ impl Decisions for StoreDecisions {
         if text.is_some() || !rows_kept {
             self.record(look.shown, look.last.as_ref(), text)?;
         }
+        let looked = Looked {
+            moves,
+            log: look.log.clone(),
+        };
+        self.looked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(member.clone(), looked);
         Ok(look.log)
     }
 
