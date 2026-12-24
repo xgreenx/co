@@ -10,6 +10,7 @@
     clippy::unwrap_used
 )]
 
+pub mod answers;
 pub mod block;
 pub mod by_itself;
 pub mod change;
@@ -22,13 +23,17 @@ pub mod free;
 pub mod holds;
 pub mod last_row;
 pub mod learned;
+mod lines;
 pub mod link;
 pub mod live;
 pub mod merge;
 pub mod offer;
+pub mod outside;
 pub mod plan;
 pub mod press;
 pub mod program;
+pub mod scope;
+pub mod sets;
 pub mod state;
 pub mod step;
 pub mod take;

@@ -710,7 +710,8 @@ fn a_session_no_longer_on_the_staff_is_named_stranded() {
     assert_eq!(tick.stranded, [(member_name("peer"), "it has no session on the staff")]);
 }
 
-/// `test_a_claimed_wake_whose_session_came_up_before_it_ran_launches_nothing`.
+/// `test_a_claimed_wake_whose_session_came_up_before_it_ran_launches_nothing`. Break: count its messages as woken for,
+/// and a session that ends before it reads them leaves them unread for good.
 #[test]
 fn a_claimed_wake_whose_session_came_up_before_it_ran_launches_nothing() {
     let bench = Bench::peer();
@@ -720,11 +721,13 @@ fn a_claimed_wake_whose_session_came_up_before_it_ran_launches_nothing() {
     bench.machine.runs(77, Some(PEER), CONVERSATION);
     assert_eq!(ringer.run(&tick.wakes[0], &|| ()).unwrap(), Ran::Left(LIVE));
     assert_eq!(bench.launched(), []);
-    assert_eq!(
-        bench.ring().woken[&member(PEER)],
-        [id("M-200001")],
-        "the live session reads it"
-    );
+    bench.machine.records.lock().unwrap().clear();
+    bench.machine.left(PEER, CONVERSATION);
+    let tick = ringer.tick(bench.mail.due().as_deref()).unwrap();
+    let [wake] = tick.wakes.as_slice() else {
+        panic!("the session ended before it read the message: {tick:?}");
+    };
+    assert_eq!(wake.unread, [id("M-200001")]);
 }
 
 /// A claude with no host id that runs the member's kept conversation, such as a wake another ringer started, is a live

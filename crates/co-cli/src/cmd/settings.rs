@@ -10,7 +10,7 @@ use std::process::ExitCode;
 use clap::{Args, Subcommand};
 use co_adapters::config::HarnessToml;
 use co_command::ghapp::AppConfig;
-use co_core::{Acts, Build, Config, MainRow, Refusal};
+use co_core::{Acts, Build, Config, MainRow, Refusal, SlackSettings};
 use co_disk::DiskRules;
 use co_docker::DockerRules;
 use co_github::Runnable as _;
@@ -19,6 +19,9 @@ use co_memory::config::MemoryToml;
 use co_messages::button::Buttons;
 use co_messages::queue::QueueCheck;
 use co_reader::ReaderToml;
+use co_review::outside::OutsideCalls;
+use co_review::scope::Scopes;
+use co_review::sets::Questions;
 use co_run::Lanes;
 use co_shown::{PageList, PageLook};
 use co_staff::servers::WakeServers;
@@ -29,6 +32,7 @@ use co_watch::hook::IssueWatch;
 use co_watch::pace::Budget;
 use co_watch::runwatch::Watched;
 use co_watch::weekly::WeeklyRuns;
+use co_web::{WebPage, sample};
 use serde::de::IgnoredAny;
 
 use crate::cmd::hook::repaired::ShellToml;
@@ -53,6 +57,12 @@ enum Alone {
         /// The folder of `acts.toml`.
         folder: PathBuf,
     },
+    /// Read the owner's page from a folder, whole, as `co page` does at its start, and compare the answers it was built
+    /// for with this program's.
+    Web {
+        /// The folder of `page.json`.
+        folder: PathBuf,
+    },
 }
 
 impl Command for SettingsArgs {
@@ -67,13 +77,29 @@ impl Command for SettingsArgs {
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
         let main = ctx.company.main_checkout()?;
         let build = Build::at(main.join("build"));
-        if let Some(Alone::Acts { folder }) = self.alone {
-            let refused = |e: &dyn Error| Refusal::new(format!("co settings acts: {e}"));
-            let acts = Acts::of(&folder, &build).map_err(|e| refused(&e))?;
-            for program in acts.programs() {
-                program.ready(&folder).map_err(|e| refused(&e))?;
+        match self.alone {
+            Some(Alone::Acts { folder }) => {
+                let refused = |e: &dyn Error| Refusal::new(format!("co settings acts: {e}"));
+                let acts = Acts::of(&folder, &build).map_err(|e| refused(&e))?;
+                for program in acts.programs() {
+                    program.ready(&folder).map_err(|e| refused(&e))?;
+                }
+                return Ok(ExitCode::SUCCESS);
             }
-            return Ok(ExitCode::SUCCESS);
+            Some(Alone::Web { folder }) => {
+                let refused = |e: &dyn Error| Refusal::new(format!("co settings web: {e}"));
+                WebPage::read(&folder).map_err(|e| refused(&e))?;
+                match sample::compared(&folder).map_err(|e| refused(&e))? {
+                    0 => ctx
+                        .out
+                        .print("the page keeps no copy of the samples, so no answer was compared\n")?,
+                    answers => ctx
+                        .out
+                        .print(format_args!("{answers} answers have every field that the page reads\n"))?,
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
+            None => {}
         }
         for setting in Setting::ALL {
             setting
@@ -132,10 +158,14 @@ pub enum Setting {
     Memory,
     /// Where the notes' small tasks go, and the tasks whose texts stay with their members.
     Notes,
+    /// The questions about calls to other services.
+    Outside,
     /// What the owner's page never shows.
     Page,
     /// The repositories of each project.
     Projects,
+    /// The questions about a whole change.
+    Questions,
     /// The model that reads a report.
     Reader,
     /// The company's own texts that `co recall` searches.
@@ -148,8 +178,12 @@ pub enum Setting {
     Routing,
     /// The workflows whose runs are watched.
     Runs,
+    /// What a change touches, by its lines.
+    Scopes,
     /// The members whose Bash lines are put right where zsh would misread them.
     Shell,
+    /// Who may ask and give tasks through the application in Slack, and what an answer may draw on and cost.
+    Slack,
     /// The hints a session gets at a certain command or output.
     Triggers,
     /// The tool servers of a woken member.
@@ -158,7 +192,7 @@ pub enum Setting {
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 27] = [
+    pub const ALL: [Setting; 31] = [
         Setting::Acts,
         Setting::Alerts,
         Setting::App,
@@ -175,15 +209,19 @@ impl Setting {
         Setting::Limits,
         Setting::Memory,
         Setting::Notes,
+        Setting::Outside,
         Setting::Page,
         Setting::Projects,
+        Setting::Questions,
         Setting::Reader,
         Setting::Recall,
         Setting::Reviews,
         Setting::Roles,
         Setting::Routing,
         Setting::Runs,
+        Setting::Scopes,
         Setting::Shell,
+        Setting::Slack,
         Setting::Triggers,
         Setting::Wake,
     ];
@@ -207,15 +245,19 @@ impl Setting {
             Setting::Limits => "limits.toml",
             Setting::Memory => "memory.toml",
             Setting::Notes => "notes.toml",
+            Setting::Outside => "outside.toml",
             Setting::Page => "page.toml",
             Setting::Projects => "projects.toml",
+            Setting::Questions => "questions.toml",
             Setting::Reader => "reader.toml",
             Setting::Recall => "recall.toml",
             Setting::Reviews => "reviews.toml",
             Setting::Roles => "roles.toml",
             Setting::Routing => "routing.toml",
             Setting::Runs => "runs.toml",
+            Setting::Scopes => "scopes.toml",
             Setting::Shell => "shell.toml",
+            Setting::Slack => "slack.toml",
             Setting::Triggers => "triggers.toml",
             Setting::Wake => "wake.toml",
         }
@@ -232,9 +274,13 @@ impl Setting {
                 | Setting::Lanes
                 | Setting::Memory
                 | Setting::Notes
+                | Setting::Outside
                 | Setting::Projects
+                | Setting::Questions
                 | Setting::Recall
+                | Setting::Scopes
                 | Setting::Shell
+                | Setting::Slack
                 | Setting::Triggers
         )
     }
@@ -297,17 +343,21 @@ impl Setting {
             Setting::Limits => drop(build.limits()?),
             Setting::Memory => MemoryToml::of(build).map(|_| ())?,
             Setting::Notes => drop(build.closed_tasks()?),
+            Setting::Outside => drop(OutsideCalls::of(build)?),
+            Setting::Scopes => drop(Scopes::of(build)?),
             Setting::Page => {
                 PageList::of(build)?;
                 PageLook::of(build)?;
             }
             Setting::Projects => drop(Projects::of(build)?),
+            Setting::Questions => drop(Questions::of(build)?),
             Setting::Reader => drop(ReaderToml::of(build)?),
             Setting::Recall => drop(Guide::all(build)?),
             Setting::Reviews => drop(build.review_task()?),
             Setting::Roles => drop(WeeklyRuns::schedules(build)?),
             Setting::Runs => drop((Watched::all(build)?, MainRow::all(build)?)),
             Setting::Shell => drop(ShellToml::of(build)?),
+            Setting::Slack => drop(build.read::<SlackSettings>(self.file())?),
             Setting::Triggers => drop(Table::of(build)?),
             Setting::Wake => drop(WakeServers::of(build)?),
         }

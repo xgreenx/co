@@ -6,7 +6,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Build, Clock, DecisionId, MemberName, Refusal, Repo, TaskId, WordId};
+use co_core::{
+    At, Build, Clock, DecisionId, MemberName, Presence, Refusal, Repo, StaffRoute, StaffRow, TaskId, WordId,
+};
 use co_ledger::decisions::{Decision, Ledger, Saying};
 use co_ledger::{Day, Projects};
 use co_messages::files::Attached;
@@ -92,6 +94,9 @@ pub enum What {
         task: Option<TaskId>,
         /// Who got it as a message; empty until it goes out.
         readers: Vec<WordReader>,
+        /// How far it is; none once it is answered, and for one that asks nobody.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stands: Option<Stands>,
         /// The decisions that stand on it, the first recorded first.
         settled: Vec<Settled>,
     },
@@ -137,8 +142,56 @@ pub struct WordReader {
     pub until: Option<Line>,
 }
 
-/// The `page.talk` route's handler.
-pub struct TaskTalk {
+/// How far a word is that waits for its answer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum Stands {
+    /// It has gone to nobody yet.
+    Unsent {
+        /// When it was said.
+        since: At,
+    },
+    /// Nobody it waits for has read it.
+    Sent {
+        /// The member it waits for; none for one without a name.
+        to: Option<MemberName>,
+        /// Since when it waits there.
+        since: At,
+    },
+    /// A member has it.
+    Taken {
+        /// The member; none for one without a name.
+        by: Option<MemberName>,
+        /// The member's role; none where the page may not show it.
+        role: Option<Line>,
+        /// When the member read it; none for one the member put aside without an answer.
+        since: Option<At>,
+    },
+    /// The member that has it is still in the turn in which it read it.
+    Writing {
+        /// The member; none for one without a name.
+        by: Option<MemberName>,
+        /// The member's role; none where the page may not show it.
+        role: Option<Line>,
+        /// When the member read it.
+        since: At,
+    },
+}
+
+impl Stands {
+    /// Its place on the way to an answer: of several members the furthest one counts.
+    fn step(&self) -> u8 {
+        match self {
+            Stands::Unsent { .. } => 0,
+            Stands::Sent { .. } => 1,
+            Stands::Taken { .. } => 2,
+            Stands::Writing { .. } => 3,
+        }
+    }
+}
+
+/// The `page.talk` route's handler, over the handler of the staff list.
+pub struct TaskTalk<S> {
     /// The store, for the sayings and the decisions.
     pub store: Arc<ReadStore>,
     /// The owner's words.
@@ -147,6 +200,8 @@ pub struct TaskTalk {
     pub room: Arc<Room>,
     /// The tasks and the members.
     pub staff: Arc<KeptStaff>,
+    /// Where the staff list comes from, which says who is at work.
+    pub at_work: S,
     /// Where each ask gets the judge of what it answers.
     pub screens: Arc<dyn Screens>,
     /// The company's settings, for the repositories of a project.
@@ -155,7 +210,7 @@ pub struct TaskTalk {
     pub clock: Arc<dyn Clock + Send + Sync>,
 }
 
-impl Serves for TaskTalk {
+impl<S: Serves<Route = StaffRoute>> Serves for TaskTalk<S> {
     type Route = TalkRoute;
     type Error = Refusal;
 
@@ -190,8 +245,10 @@ impl Serves for TaskTalk {
         let mut all = pieces.placed();
         self.add_answers(&mut all)?;
 
+        let list = self.at_work.serve(()).map_err(Refusal::of)?;
         let judge = Judge {
             reader: &reader,
+            staff: &list.staff,
             places: &places,
             repos,
             task: task.as_ref(),
@@ -207,7 +264,7 @@ impl Serves for TaskTalk {
     }
 }
 
-impl TaskTalk {
+impl<S> TaskTalk<S> {
     /// The words of `all` that belong to `task`, or to no task.
     fn of_task<'w>(&self, task: Option<&TaskId>, all: &'w [Said]) -> Vec<&'w Said> {
         let mut tasks: BTreeMap<WordId, TaskId> = BTreeMap::new();
@@ -234,7 +291,7 @@ impl TaskTalk {
             // The lines are found under the mailroom's lock and read off the disk without it.
             let (_, answers) = self.room.read(|mailroom| mailroom.word_lines(word.id));
             for line in answers {
-                let message = line.message().map_err(|error| TaskTalk::unread(word, &error))?;
+                let message = line.message().map_err(|error| Self::unread(word, &error))?;
                 let place = Place::logged(message.at, Number::Message(message.id));
                 pieces.entry(place).or_insert(Piece::Answer { to: word, message });
             }
@@ -249,12 +306,14 @@ impl TaskTalk {
                 let (Some(text), Some(settled)) = (judge.word(said), judge.settled(recorded)) else {
                     return Ok(None);
                 };
+                let (readers, stands) = self.readers(said, judge)?;
                 let what = What::Word {
                     id: said.id,
                     text,
                     files: said.files.clone(),
                     task: judge.task.cloned(),
-                    readers: self.readers(said, judge)?,
+                    readers,
+                    stands,
                     settled,
                 };
                 (Some(said.at), Some(what))
@@ -276,39 +335,49 @@ impl TaskTalk {
         Refusal::new(format!("the messages of {} do not read: {error}", word.id))
     }
 
-    /// Who got `word`, and how far each of them is.
-    fn readers(&self, word: &Said, judge: &Judge<'_>) -> Result<Vec<WordReader>, Refusal> {
+    /// Who got `word` and how far each of them is, and how far the word itself.
+    fn readers(&self, word: &Said, judge: &Judge<'_>) -> Result<(Vec<WordReader>, Option<Stands>), Refusal> {
         let now = self.clock.now().into();
         // The lines are found under the mailroom's lock and read off the disk without it.
-        let (sent, _) = self.room.read(|mailroom| mailroom.word_lines(word.id));
+        let (sent, answers) = self.room.read(|mailroom| mailroom.word_lines(word.id));
         let mut readers = Vec::new();
+        let mut stands = sent.is_empty().then_some(Stands::Unsent { since: word.at });
         for line in sent {
-            let mut message = line.message().map_err(|error| TaskTalk::unread(word, &error))?;
+            let mut message = line.message().map_err(|error| Self::unread(word, &error))?;
             if !message.notice {
                 let held = self.room.read(|mailroom| mailroom.line(mailroom.awaited(message.id)));
                 if let Some(line) = held {
-                    message = line.message().map_err(|error| TaskTalk::unread(word, &error))?;
+                    message = line.message().map_err(|error| Self::unread(word, &error))?;
                 }
             }
             self.room.read(|mailroom| {
-                readers.extend(message.to.iter().map(|to| {
+                for to in &message.to {
                     let inbox = mailroom.inbox(to);
-                    WordReader {
+                    let reader = WordReader {
                         member: judge.reader.member(to),
                         asked: !message.notice,
                         read: !inbox.waits(message.id),
                         until: inbox.parked(message.id, now).and_then(|until| judge.until(until)),
+                    };
+                    if reader.asked {
+                        let stand = judge.stands(&reader, to, message.at, inbox.read_at(message.id));
+                        if stands.as_ref().is_none_or(|further| further.step() < stand.step()) {
+                            stands = Some(stand);
+                        }
                     }
-                }));
+                    readers.push(reader);
+                }
             });
         }
-        Ok(readers)
+        Ok((readers, stands.filter(|_| answers.is_empty())))
     }
 }
 
 /// Judges what the page may show of the entries of one talk.
 struct Judge<'j> {
     reader: &'j Reader,
+    /// The members and what each does now.
+    staff: &'j [StaffRow],
     places: &'j Places,
     /// The repositories of the talk's task.
     repos: &'j [Repo],
@@ -370,6 +439,24 @@ impl Judge<'_> {
             }
         }
         Some(settled)
+    }
+
+    /// How far a word is with `reader`, the member with session `session`, which it reached at `came` and who read it at
+    /// `read`.
+    fn stands(&self, reader: &WordReader, session: &str, came: At, read: Option<At>) -> Stands {
+        let by = reader.member.clone();
+        if !reader.read {
+            return Stands::Sent { to: by, since: came };
+        }
+        let row = self.staff.iter().find(|row| row.session == session);
+        let role = row.and_then(|row| self.reader.line(&row.role, &[]));
+        let turn = row
+            .filter(|row| row.state == Presence::Working)
+            .and_then(|row| row.since);
+        match read {
+            Some(since) if turn.is_some_and(|began| began <= since) => Stands::Writing { by, role, since },
+            since => Stands::Taken { by, role, since },
+        }
     }
 
     fn until(&self, until: &Until) -> Option<Line> {

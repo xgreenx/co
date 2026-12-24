@@ -4,6 +4,11 @@
 
 mod agent;
 mod awaited;
+mod chat_answers;
+mod chat_members;
+mod chat_news;
+mod chat_released;
+mod chat_tasks;
 mod cli;
 mod closed;
 mod command;
@@ -26,6 +31,7 @@ mod layers;
 mod ledger;
 mod lines;
 mod listening;
+mod merged;
 mod misread;
 mod msg;
 mod note_reader;
@@ -43,6 +49,7 @@ mod ring;
 mod roles;
 mod run;
 mod settings;
+mod shelf;
 mod shims;
 mod slack;
 mod small;

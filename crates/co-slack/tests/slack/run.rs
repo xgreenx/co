@@ -13,7 +13,7 @@ use jiff::{SignedDuration, Timestamp};
 use tungstenite::Message;
 
 use crate::made_up::{MadeUp, Reply};
-use crate::office::{FAILED, Office, POSTED, Post, attendant, heard, slack};
+use crate::office::{FAILED, Office, POSTED, Post, UNREADABLE, attendant, heard, slack};
 
 const EMPTY: Reply = Reply(200, "", r#"{"ok":true,"messages":[]}"#);
 /// What was said in the channel after its first and its second message.
@@ -92,10 +92,15 @@ fn said(time: &str, thread: &str) -> Reply {
 
 /// What stands in the channel, or in its thread that began at `thread`, after `last`.
 fn since(thread: Option<&str>, last: &str) -> &'static str {
+    since_in("C0SHOP", thread, last)
+}
+
+/// What stands in `place`, or in its thread that began at `thread`, after `last`.
+fn since_in(place: &str, thread: Option<&str>, last: &str) -> &'static str {
     let asked = match thread {
-        None => format!("conversations.history?channel=C0SHOP&oldest={last}&limit=200"),
+        None => format!("conversations.history?channel={place}&oldest={last}&limit=200"),
         Some(thread) => format!(
-            "conversations.replies?channel=C0SHOP&ts={thread}&limit=200&include_all_metadata=true&oldest={last}"
+            "conversations.replies?channel={place}&ts={thread}&limit=200&include_all_metadata=true&oldest={last}"
         ),
     };
     asked
@@ -106,8 +111,14 @@ fn since(thread: Option<&str>, last: &str) -> &'static str {
 
 /// Has `desk` hear a task at `time`, and answer it or not.
 fn hear(desk: &Desk, time: &str, is_answered: bool) {
+    hear_in(desk, "C0SHOP", time, is_answered);
+}
+
+/// Has `desk` hear a task at `time` in `place`, and answer it or not.
+fn hear_in(desk: &Desk, place: &str, time: &str, is_answered: bool) {
     let time = time.parse().expect("a time");
     let before = Heard {
+        conversation: format!("T0EXAMPLE/{place}").parse().expect("a place"),
         time,
         thread: time,
         ..heard("U0ADA", "Task: paint", 0)
@@ -165,6 +176,61 @@ fn a_limit_of_slacks_makes_nothing_be_looked_through_twice() {
     assert_eq!(posts, times);
     // The channel, each thread, and one of them again.
     assert_eq!(looks, 5);
+}
+
+/// Break: count a right the application lacks as what every call meets, and try the place again first.
+#[test]
+fn a_place_the_application_may_not_read_holds_no_other_up() {
+    let (first, second, third) = (ago(60), ago(50), ago(40));
+    let slack = slack(&[
+        (since_in("C0GROUP", None, &first), &[UNREADABLE]),
+        (since_in("C0GROUP", Some(&first), &first), &[UNREADABLE]),
+        (since(None, &second), &[said(&third, &third)]),
+        (since(Some(&second), &second), &[EMPTY]),
+    ]);
+    let desk = desk(&slack, Office::that_reads(Ask::Task));
+    hear_in(&desk, "C0GROUP", &first, true);
+    hear(&desk, &second, true);
+    start(&slack, &desk);
+    let (mut looks, mut posts) = (Vec::new(), Vec::new());
+    while looks.len() < 4 || posts.is_empty() {
+        let call = slack.heard();
+        if call.line.contains("&oldest=") {
+            looks.push(call.line.contains("channel=C0GROUP"));
+            assert!(looks.len() <= 4, "a place is asked again and holds the others up");
+        }
+        if call.line == "POST /api/chat.postMessage" {
+            let post: Post = serde_json::from_str(&call.body).expect("a post");
+            posts.push(post.thread_ts);
+        }
+    }
+    // Four looks for two places and two threads: none was asked for twice.
+    looks.sort_unstable();
+    assert_eq!(looks, [false, false, true, true]);
+    assert_eq!(posts, [Some(third)]);
+}
+
+/// Break: pass a place over for a word that every call meets, and what was missed there is lost.
+#[test]
+fn a_token_that_expired_drops_nothing_that_was_missed() {
+    const EXPIRED: Reply = Reply(200, "", r#"{"ok":false,"error":"token_expired"}"#);
+    let (first, second) = (ago(60), ago(50));
+    // More refusals than an answer that does not read is given.
+    let answers = [
+        EXPIRED,
+        EXPIRED,
+        EXPIRED,
+        EXPIRED,
+        EXPIRED,
+        EXPIRED,
+        EXPIRED,
+        said(&second, &second),
+    ];
+    let slack = slack(&[(since(None, &first), &answers), (since(Some(&first), &first), &[EMPTY])]);
+    let desk = desk(&slack, Office::that_reads(Ask::Task));
+    hear(&desk, &first, true);
+    start(&slack, &desk);
+    assert_eq!(post(&slack).thread_ts, Some(second));
 }
 
 /// Break: listen only once all is looked through, or forget in a death what was not.

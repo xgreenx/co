@@ -12,8 +12,8 @@ use co_slack::{
 
 use crate::made_up::{MadeUp, Reply};
 use crate::office::{
-    ANSWERED, ASKED, DELETED, Did, FAILED, MEMBERS, Office, POSTED, Post, REPLIES, WITH_A_GUEST, at, attendant, heard,
-    slack,
+    ANSWERED, ASKED, DELETED, Did, FAILED, MEMBERS, Office, POSTED, Post, REPLIES, UNREADABLE, WITH_A_GUEST, at,
+    attendant, heard, slack,
 };
 
 fn asker(user: &str) -> ChatAsker {
@@ -253,7 +253,7 @@ fn a_reply_in_a_tasks_thread_goes_to_that_task() {
     let task = heard("U0ADA", "Task: paint the door", 0);
     settle(&attendant(&slack, &office), &task, 1).expect("settled");
     office.handover = Handover::Added {
-        id: "T-0071".parse().expect("a task"),
+        id: Some("T-0071".parse().expect("a task")),
     };
     let reply = Heard {
         thread: task.time,
@@ -383,12 +383,14 @@ fn a_message_is_forgotten_once_its_answer_is_gone() {
     assert_eq!(unsaid(&slack), 0);
 }
 
-/// Break: look at the record alone, which a death kept from naming the post; or keep the words where the place is gone.
+/// Break: look at the record alone, which a death kept from naming the post; or keep the words where the place is gone
+/// or may not be read.
 #[test]
 fn an_answer_the_record_does_not_name_is_forgotten_too() {
     const GONE: Reply = Reply(200, "", r#"{"ok":false,"error":"channel_not_found"}"#);
     assert_eq!(unsaid_after_a_death(ANSWERED), 1);
     assert_eq!(unsaid_after_a_death(GONE), 0);
+    assert_eq!(unsaid_after_a_death(UNREADABLE), 0);
 }
 
 /// How often an answer is taken out where the record names none and the thread is `thread`.
@@ -432,11 +434,16 @@ fn news_of_a_task_stands_in_its_thread_once() {
     assert_eq!(said(&slack), ["It is done."]);
 }
 
-/// Break: count a place that is gone as one that doesn't answer, and later news waits behind it for ever.
+/// Break: count a place that is gone, or may not be read, as one that doesn't answer, and later news waits behind it for
+/// ever.
 #[test]
 fn news_whose_thread_a_guest_reads_or_nobody_goes_to_whoever_gave_the_task() {
     const GONE: Reply = Reply(200, "", r#"{"ok":false,"error":"channel_not_found"}"#);
-    for reply in [(MEMBERS, &[WITH_A_GUEST][..]), (REPLIES, &[GONE][..])] {
+    for reply in [
+        (MEMBERS, &[WITH_A_GUEST][..]),
+        (REPLIES, &[GONE][..]),
+        (REPLIES, &[UNREADABLE][..]),
+    ] {
         let slack = slack(&[reply]);
         let office = Office::that_reads(Ask::Question);
         let told = attendant(&slack, &office).tell(&news(TaskNewsKind::Done));
@@ -479,8 +486,14 @@ fn a_members_words_with_a_link_stay() {
 /// The door's two sides are two programs.
 #[test]
 fn what_passes_the_door_reads_as_it_was_written() -> serde_json::Result<()> {
-    let id = "T-0071".parse().expect("a task");
-    for handover in [Handover::Taken, Handover::Added { id }, Handover::TooLong { most: 9 }] {
+    let id = Some("T-0071".parse().expect("a task"));
+    for handover in [
+        Handover::Taken,
+        Handover::Added { id },
+        Handover::Added { id: None },
+        Handover::Credential,
+        Handover::TooLong { most: 9 },
+    ] {
         assert_eq!(
             serde_json::from_str::<Handover>(&serde_json::to_string(&handover)?)?,
             handover

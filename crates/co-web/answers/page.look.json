@@ -1,0 +1,14 @@
+{
+  "creatures": {
+    "developer": "dart",
+    "reviewer": "eye"
+  },
+  "sigils": {
+    "developer": "code",
+    "reviewer": "eye"
+  },
+  "orbits": {
+    "now": "Now"
+  },
+  "names": {}
+}

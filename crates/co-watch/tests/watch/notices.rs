@@ -29,7 +29,7 @@ use co_messages::members::KeptStaff;
 use co_messages::messages::WATCHER;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{
-    Answers, Awaited, AwaitedDone, AwaitedRun, Ending, Merge, MergeLine, Parked, Record, RunNow, Sent, Until, Wake,
+    Answers, Awaited, AwaitedDone, AwaitedRun, Ending, MergeLine, Parked, Record, RunNow, Sent, Settling, Until, Wake,
 };
 use co_messages::messages::room::Room;
 use co_reader::{FieldList, ReportReader};
@@ -202,7 +202,7 @@ impl Settles for NoParks {
         Vec::new()
     }
 
-    fn settled(&self, pr: &PullRequestRef, _: Option<At>, _: Option<Merge>) -> Result<Vec<String>, Refusal> {
+    fn settled(&self, pr: &PullRequestRef, _: Option<At>, _: Settling) -> Result<Vec<String>, Refusal> {
         Err(Refusal::new(format!("no ask waits on {pr}")))
     }
 
@@ -368,6 +368,7 @@ impl Worker {
                 notices: notify,
                 settles,
                 records,
+                untold: on.home.path().with_file_name("news.json"),
             },
             unlinked,
         };
@@ -430,6 +431,7 @@ fn event_as(kind: Kind, number: Option<u64>, going: bool) -> Box<RawValue> {
         going,
         change: None,
         branch: None,
+        workflow: None,
     };
     to_raw_value(&event).expect("an event's JSON")
 }
@@ -446,6 +448,7 @@ fn changed(number: u64, change: PrChange, head: &str) -> Box<RawValue> {
         going: false,
         change: Some(change),
         branch: None,
+        workflow: None,
     };
     to_raw_value(&event).expect("an event's JSON")
 }
@@ -465,6 +468,7 @@ fn outside(by: By, id: u64) -> Box<RawValue> {
         going: false,
         change: None,
         branch: None,
+        workflow: None,
     };
     to_raw_value(&event).expect("an event's JSON")
 }
@@ -481,6 +485,7 @@ pub(crate) fn run_ended(sha: &str) -> Box<RawValue> {
         going: false,
         change: None,
         branch: None,
+        workflow: None,
     };
     to_raw_value(&event).expect("an event's JSON")
 }
@@ -2024,6 +2029,7 @@ fn a_pr_that_is_linked_or_waits_on_no_review_of_the_owner_s_tells_no_lead() {
         going: false,
         change: None,
         branch: None,
+        workflow: None,
     };
     let taken = watched.ask(&to_raw_value(&event).expect("an event's JSON"));
     assert_eq!(taken, Reply::Answer(()));
@@ -2731,6 +2737,61 @@ fn a_notice_told_before_a_restart_is_not_told_again() {
     assert_eq!(again.next(), watched.commented("bo", 2));
 }
 
+/// Break: keep the news in memory alone, and the comment, taken before the restart, is told to nobody.
+#[test]
+fn news_taken_and_not_told_before_a_restart_is_told_after_it() {
+    let github = FakeGitHub {
+        conversations: conversation(vec![comment("bo", 1)]),
+        ..open_at(HEAD)
+    };
+    let watched = Watched::with(github, true, |_, _| {});
+    watched.event(Kind::PullRequestReview, Some(9));
+    assert_eq!(watched.next(), watched.reviewed());
+    // The worker stands in that notice, so this waits.
+    watched.event(Kind::IssueComment, Some(9));
+
+    let again = watched.again();
+    assert_eq!(again.next(), watched.commented("bo", 1));
+}
+
+/// Break: leave the file that does not read where it is, and no news outlives a restart from then on.
+#[test]
+fn news_is_kept_over_a_restart_again_after_a_file_that_does_not_read() {
+    let github = FakeGitHub {
+        conversations: conversation(vec![comment("bo", 1)]),
+        ..open_at(HEAD)
+    };
+    let watched = Watched::of(github);
+    let file = watched.ground.home.path().with_file_name("news.json");
+    fs::write(&file, r#"[{"a-kind-no-program-knows":1}]"#).expect("a file that does not read");
+    let first = Worker::start(&watched.ground, watched.folder.routing(), true, Arc::new(NoParks));
+    first.event(Kind::PullRequestReview, Some(9));
+    assert_eq!(first.next(), watched.reviewed());
+    first.event(Kind::IssueComment, Some(9));
+
+    let again = watched.again();
+    assert_eq!(again.next(), watched.commented("bo", 1));
+    assert!(file.with_extension("unread").exists());
+}
+
+/// Break: write down what waits alone, and a comment whose notice failed is told to nobody after a restart.
+#[test]
+fn news_whose_notice_failed_before_a_restart_is_told_after_it() {
+    let github = FakeGitHub {
+        conversations: conversation(vec![comment("bo", 1)]),
+        ..open_at(HEAD)
+    };
+    let watched = Watched::with(github, true, |_, _| {});
+    watched.refusing.store(2, Ordering::SeqCst);
+    watched.event(Kind::IssueComment, Some(9));
+    watched.event(Kind::PullRequestReview, Some(9));
+    // The comment failed for its own event and again before the review.
+    assert_eq!(watched.next(), watched.reviewed());
+
+    let again = watched.again();
+    assert_eq!(again.next(), watched.commented("bo", 1));
+}
+
 /// Break: drop the guard around each news, and the worker's thread ends at the panic, so the review is never told.
 #[test]
 fn a_panic_while_telling_drops_that_news_and_the_next_is_told() {
@@ -3405,6 +3466,7 @@ fn merge_line(pr: &str, sha: &str) -> [Record; 2] {
         joint: false,
         unnamed: None,
         by_itself: None,
+        what: None,
     };
     [Record::Sent(ask), Record::MergeLine(line)]
 }
@@ -3528,12 +3590,19 @@ fn a_merge_of_another_head_answers_the_line_and_prompts_its_author_naming_both()
     assert_eq!(notice.wakes(), Wake::Now);
 }
 
-/// Break: answer the line on any settle, and a PR closed unmerged leaves its author's work unasked.
+/// Break: end the line at a merge alone, and the manager owes a merge that nobody can make, unknown to its author.
 #[test]
-fn a_pr_closed_unmerged_leaves_its_merge_line_with_the_manager() {
+fn a_pr_closed_unmerged_ends_its_merge_line_and_tells_its_author() {
     let (queue, told) = merge_settled(&merge_line(&pr(12), HEAD), twelve_settled(PrState::Closed));
-    assert_eq!(queue, ["M-200000"]);
-    assert_eq!(told, Vec::<Sent>::new());
+    assert_eq!(queue, Vec::<String>::new());
+    let [notice] = told.as_slice() else {
+        panic!("one notice to the author: {told:?}");
+    };
+    assert_eq!(
+        notice.text,
+        format!("{} was closed unmerged, which ends your merge line.", pr(12))
+    );
+    assert_eq!(notice.wakes(), Wake::Now);
 }
 
 /// Break: leave merge lines out of `waited`, and a merge while no daemon ran leaves the manager owing the line.
@@ -3825,6 +3894,7 @@ impl Merges for Watched {
             going: false,
             change: None,
             branch: None,
+            workflow: None,
         };
         let event = to_raw_value(&event).expect("an event's JSON");
         assert_eq!(self.notices.asked(&event), Reply::Answer(()));

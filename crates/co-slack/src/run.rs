@@ -67,6 +67,11 @@ impl Unsettled {
         };
         error.is_final() || (!error.is_general() && tries >= UNREAD)
     }
+
+    /// Whether the application may not read the one place it asked for.
+    fn is_places_own(&self) -> bool {
+        matches!(self, Unsettled::Slack(error) if error.is_places_own())
+    }
 }
 
 fn now() -> At {
@@ -168,8 +173,11 @@ impl<T: Team + 'static, M: Mind + 'static> Attendant<T, M> {
             let look = missed.first();
             match self.look(&look, dues) {
                 Ok(()) => {}
-                Err(error) if error.is_over(tries) => {
-                    tracing::warn!(%error, "slack: what was missed in one place stays unheard");
+                // The next connection asks for it again, from the newest message heard there: a right given meanwhile
+                // brings back what was missed after that one alone.
+                Err(error) if error.is_places_own() || error.is_over(tries) => {
+                    let place = &look.conversation;
+                    tracing::warn!(%place, %error, "slack: what was missed in one place stays unheard");
                 }
                 Err(error) => {
                     tracing::warn!(%error, "slack: what was missed waits");

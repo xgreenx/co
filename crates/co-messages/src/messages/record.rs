@@ -301,18 +301,30 @@ pub struct Parked {
     pub reason: String,
 }
 
-/// The daemon's word that a pull request an ask is parked until merged or closed, read from GitHub after
-/// `watch.github` reported it: each ask parked until it returns to its member's queue.
+/// The daemon's word that a pull request an ask waits for merged or closed, read from GitHub after `watch.github`
+/// reported it: each ask parked until it returns to its member's queue.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settled {
     /// The pull request.
     pub pr: PullRequestRef,
     /// When GitHub read it settled.
     pub at: At,
+    /// Whether it closed unmerged, which ends each open merge line naming it.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub closed: bool,
+}
+
+/// How GitHub read a pull request settled.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Settling {
+    /// It merged; none where GitHub names no commit yet.
+    Merged(Option<Merge>),
+    /// It closed unmerged.
+    Closed,
 }
 
 /// An ask sent as a merge line (`co msg send --merge`): the pull request its author asks to have merged and the head
-/// it names. That pull request's merge answers it; a close unmerged leaves it open.
+/// it names. That pull request's merge answers it, and its close unmerged ends it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MergeLine {
     /// The ask.
@@ -336,12 +348,43 @@ pub struct MergeLine {
     /// Its author's word that nothing else has to happen before the merge; none where they gave none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by_itself: Option<ByItself>,
+    /// What the merge is good for; none where its author's words don't say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub what: Option<What>,
 }
 
 impl MergeLine {
     /// The pull requests that merge before its own.
     pub fn first(&self) -> impl Iterator<Item = &PullRequestRef> {
         self.by_itself.iter().flat_map(|word| &word.after)
+    }
+}
+
+/// What a merge is good for, in one sentence of its author's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct What(String);
+
+impl What {
+    /// What a line of `text` has to open with, a list's mark and bold letters aside.
+    pub const OPENS: &str = "What:";
+
+    /// The first sentence behind [`What::OPENS`]; none where no line opens with it, or nothing follows it there.
+    pub fn said(text: &str) -> Option<What> {
+        let line = text.lines().find_map(|line| {
+            let line = line.replace("**", "");
+            let line = line.trim_start_matches(['-', '*', ' ']).strip_prefix(What::OPENS)?;
+            Some(line.trim().to_owned())
+        })?;
+        let ends = [". ", "! ", "? "].iter().filter_map(|end| line.find(end)).min();
+        let sentence = ends.map_or(&*line, |end| &line[..=end]);
+        (!sentence.is_empty()).then(|| What(sentence.to_owned()))
+    }
+}
+
+impl fmt::Display for What {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
     }
 }
 

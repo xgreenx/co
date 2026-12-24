@@ -50,7 +50,7 @@ test('a run for a hidden task says only that it goes, and the button covers no t
   const times = view(page).locator('.runs, .waits, .ends')
   for (const time of await times.all()) {
     const box = (await time.boundingBox())!
-    expect(box.x + box.width).toBeLessThanOrEqual(button.x)
+    expect(box.x + box.width <= button.x || box.y >= button.y + button.height).toBe(true)
   }
 })
 

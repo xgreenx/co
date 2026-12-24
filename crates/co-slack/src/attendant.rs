@@ -5,10 +5,10 @@ use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard};
 
 use co_core::{
-    Approvals, At, Beginning as _, ChatMessage, ChatPerson, ChatRecord, ChatStep, ChatWords, Leaving, Proof,
-    SlackGrant, SlackPerson, SlackPlace, SlackRight, SlackSettings, Whole as _,
+    Approvals, At, Beginning as _, ChatMessage, ChatPerson, ChatRecord, ChatStep, ChatWords, SlackGrant, SlackPerson,
+    SlackPlace, SlackRight, SlackSettings, Whole as _,
 };
-use co_reader::{Ask, Earlier, Reply};
+use co_reader::{Ask, Earlier, Leaving, Proof, Reply};
 use jiff::{SignedDuration, Timestamp};
 
 use crate::book::{Book, BookError};
@@ -36,7 +36,9 @@ const STALE: &str = "I was away. Is this task still wanted? Then please send it 
 const HOURLY: &str = "That was the last question of yours for this hour. Please ask again later.";
 const DAILY: &str = "I have no more answers today. Please ask again tomorrow.";
 const TAKEN: &str = "Taken as a task.";
+const PASSED_ON: &str = "Passed on.";
 const NO_MORE_TASKS: &str = "I can take no more tasks today. Please send it again tomorrow.";
+const CREDENTIAL: &str = "This holds a credential, so I passed nothing on. Please send it again without it.";
 const OVER: &str = "The task of this thread is over. Please give a new one outside the thread.";
 const NO_TASK: &str = "I know no open task in this thread.";
 const NOT_THEIRS: &str = "Only who gave this task, or who may give one here, can cancel it.";
@@ -225,7 +227,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
             match self.posted(&heard.spot()) {
                 Ok(None) => {}
                 Ok(Some(post)) => self.unsay(&post)?,
-                Err(error) if !error.is_general() => {
+                Err(error) if error.is_places_own() || !error.is_general() => {
                     tracing::warn!(%error, "slack: whether a forgotten message has an answer is not known");
                 }
                 Err(error) => return Err(error.into()),
@@ -402,9 +404,11 @@ impl<T: Team, M: Mind> Attendant<T, M> {
                 self.step(&message, ChatStep::Tasked, now)?;
                 self.taken(&heard.words)
             }
-            Handover::Added { id } => self.told(&format!("Passed on to {id}."), Vec::new(), "Passed on."),
+            Handover::Added { id: Some(id) } => self.told(&format!("Passed on to {id}."), Vec::new(), PASSED_ON),
+            Handover::Added { id: None } => line(PASSED_ON),
             Handover::Over => line(OVER),
             Handover::NoRight => line(NO_TASKS),
+            Handover::Credential => line(CREDENTIAL),
             Handover::TooLong { most } => {
                 let text = format!("A task has {most} characters at most. Please send it again, shorter.");
                 self.told(&text, Vec::new(), "This is too long for a task.")
@@ -480,7 +484,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
     }
 
     /// Says `news`, the piece `id`, in its task's thread. Where somebody from outside reads along now, it
-    /// goes to whoever gave the task, alone; so it does where Slack takes nothing there.
+    /// goes to whoever gave the task, alone; so it does where Slack takes nothing there or the thread may not be read.
     fn say(&self, id: NewsId, news: &TaskNews) -> Result<(), Unsettled> {
         let ChatMessage::Slack { conversation, time } = &news.thread;
         let spot = Spot {
@@ -499,7 +503,9 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         };
         let said = match said {
             Err(Unsaid::Overheard) => self.slack.tell(person, &spot.mark, &utterance),
-            Err(Unsaid::Call(error)) if error.is_final() => self.slack.tell(person, &spot.mark, &utterance),
+            Err(Unsaid::Call(error)) if error.is_final() || error.is_places_own() => {
+                self.slack.tell(person, &spot.mark, &utterance)
+            }
             said => said,
         };
         match said {

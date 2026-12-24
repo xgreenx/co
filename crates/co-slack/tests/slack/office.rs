@@ -3,8 +3,8 @@
 use std::sync::mpsc::{Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
 
-use co_core::{Approvals, At, Build, ChatMessage, Config, Leaving, SlackSettings};
-use co_reader::{Ask, AskError, Replied, Reply as Answer, ReplyError, Shelf};
+use co_core::{Approvals, At, Build, ChatMessage, Config, SlackSettings};
+use co_reader::{Ask, AskError, Leaving, Replied, Reply as Answer, ReplyError, Shelf};
 use co_slack::{
     Attendant, Book, Cancelled, ChatAsker, ChatQuestion, ChatTask, Handover, Heard, Mind, News, NewsId, Team, TeamShut,
 };
@@ -13,7 +13,7 @@ use serde::Deserialize;
 
 use crate::made_up::{MadeUp, Reply};
 
-const SETTINGS: &str = r#"
+pub(crate) const SETTINGS: &str = r#"
 [default]
 company = "read"
 outside = "none"
@@ -67,6 +67,12 @@ const USERS: Reply = Reply(
 );
 pub(crate) const POSTED: Reply = Reply(200, "", r#"{"ok":true,"channel":"C0SHOP","ts":"1760000005.000100"}"#);
 pub(crate) const FAILED: Reply = Reply(500, "", "");
+/// A place whose history the application may not read.
+pub(crate) const UNREADABLE: Reply = Reply(
+    200,
+    "",
+    r#"{"ok":false,"error":"missing_scope","needed":"mpim:history"}"#,
+);
 pub(crate) const DELETED: Reply = Reply(200, "", r#"{"ok":true}"#);
 pub(crate) const MEMBERS: &str = "conversations.members?channel=C0SHOP&limit=200";
 pub(crate) const REPLIES: &str =

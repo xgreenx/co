@@ -1,6 +1,7 @@
 // A task as a planet: how large it is, what it says, and its button.
 
 import { called, el } from '../dom.js'
+import { nameOf } from '../named.js'
 import { ORBITS } from '../orbits.js'
 
 /** @import { Task } from '../answers.js' */
@@ -58,7 +59,7 @@ export function spoken(task, asks) {
     called(task),
     share === undefined ? 'no plan to count' : `${Math.floor(share * 100)} percent done`,
     orbit ? `on ${orbit}` : 'not placed yet',
-    ...(names.length ? [`on it: ${names.join(', ')}`] : []),
+    ...(names.length ? [`on it: ${names.map(nameOf).join(', ')}`] : []),
     ...(asks ? [`${asks} ${asks === 1 ? 'waits' : 'wait'} on you`] : []),
   ].join(', ')
 }
@@ -67,7 +68,7 @@ export function spoken(task, asks) {
 const few = (names) => {
   const shown = names.length > 3 ? names.slice(0, 2) : names
   const words = shown.flatMap((name, i) => {
-    const word = el('span', 'map-who', name)
+    const word = el('span', 'map-who', nameOf(name))
     word.dataset.member = name
     return i ? [', ', word] : [word]
   })

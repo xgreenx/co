@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use co_core::company::OWNER_WORD;
 use co_core::{
-    Approvals, At, Clock, CompanyRoles, CompanySession, MANAGER, PERFORMANCE_ENGINEER, PassedOver, PullRequestRef,
-    REVIEWER, Refusal, RunRef, Sha, StaffLimits, WordId, Work,
+    Approvals, At, ChatTaskId, Clock, CompanyRoles, CompanySession, MANAGER, PERFORMANCE_ENGINEER, PassedOver,
+    PullRequestRef, REVIEWER, Refusal, RunRef, Sha, StaffLimits, WordId, Work,
 };
 use co_github::Seen;
 use co_store::called::called;
@@ -16,7 +16,7 @@ use crate::answer::{Answer, Asking};
 use crate::envelope::{Kind, MergeAsk, Outgoing, Recipient, SendRoute, SentTo};
 use crate::members::{Reach, Staff};
 use crate::messages::mailroom::Mailroom;
-use crate::messages::record::{Ending, MergeLine, MessageId, Record, RunNow, Sent, Wake};
+use crate::messages::record::{Ending, MergeLine, MessageId, Record, RunNow, Sent, Wake, What};
 use crate::messages::room::Room;
 use crate::msg::wait::Hearing;
 use crate::msg::window::Window;
@@ -159,6 +159,7 @@ impl Sending {
                 called(MANAGER)
             )));
         }
+        Reach::reads(&ask.address)?;
         let at: At = self.clock.now().into();
         let reach = self.staff.reach()?;
         let answers = resolves.as_ref().and_then(|resolves| resolves.answers.clone());
@@ -256,6 +257,7 @@ impl Sending {
                                 joint: merge.joint,
                                 unnamed: merge.unnamed,
                                 by_itself: merge.by_itself,
+                                what: What::said(&sent.text),
                             })
                         });
                         let records = [Record::Sent(sent.clone())].into_iter().chain(line).collect();
@@ -356,6 +358,16 @@ pub(crate) struct Dispatched {
 }
 
 impl Reach {
+    /// Refuses `address` where it is a task from a chat: whoever gave it reads no message.
+    pub(crate) fn reads(address: &str) -> Result<(), Refusal> {
+        match address.parse::<ChatTaskId>() {
+            Ok(task) => Err(Refusal::new(format!(
+                "{task} is a task from a chat, and nobody there reads a message: `co msg taken <id>` ends its ask."
+            ))),
+            Err(_) => Ok(()),
+        }
+    }
+
     /// Each recipient's session id, or a refusal naming the first that has none, such as a task row's member written
     /// by name before members had ids: the daemon's inboxes are keyed by session, so it could never be read. The owner,
     /// whom an answer goes to by the word it answers, has none.
@@ -425,7 +437,7 @@ impl Reach {
     }
 
     /// Those of `to` that `limits` do not keep off; refused when that leaves none.
-    pub(crate) fn but_off(&self, to: Vec<String>, limits: &StaffLimits) -> Result<Vec<String>, Refusal> {
+    pub fn but_off(&self, to: Vec<String>, limits: &StaffLimits) -> Result<Vec<String>, Refusal> {
         let off = |member: &String| limits.off(self.directory.label(member));
         let refused = to.iter().find_map(off).map(|limit| {
             Refusal::new(format!(

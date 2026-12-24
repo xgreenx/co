@@ -5,10 +5,10 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 
-use co_core::{Approvals, Build, Config, Env, Leaving, PrState, SlackLevel, Stays, System};
+use co_core::{Approvals, Build, Config, Env, PrState, SlackLevel, System};
 use co_fixtures::Suite;
 use co_fixtures::github::Repo as _;
-use co_reader::{Files, Page, Request, Server, Shelf, ShelfLooks};
+use co_reader::{Files, Leaving, Page, Request, Server, Shelf, ShelfLooks, Stays};
 use serde::Deserialize;
 
 use crate::look::{Asked, Response};
