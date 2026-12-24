@@ -9,13 +9,14 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use co_core::{At, Command, CommandRunner, DockerRules, Done, Home, MANAGER, Refusal, RunError};
-use co_docker::{AskExtend, AskHold, DoneRoute, ExtendRoute, Power};
+use co_docker::{AskExtend, AskHold, DoneRoute, ExtendRoute, Holder, OwnersMachine as _, Power, Wish};
 use co_messages::answer::Answer;
 use co_messages::envelope::Asking;
+use co_messages::messages::room::Part;
 use co_messages::send::Secrets;
 use co_store::roster::Change;
 use co_watch::dockerkeep::{Coming, DockerDesk, DockerKeep, Keeping};
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 
 use crate::duties::Desk;
 
@@ -112,6 +113,7 @@ impl CommandRunner for Mac {
             self.calls.lock().expect("the calls").push(verb.to_owned());
         }
         let mut said = String::new();
+        let mut told = "";
         let mut code = 0;
         match verb {
             _ if docker && (!*self.on() || self.fault(Fault::Silent)) => code = 1,
@@ -119,7 +121,10 @@ impl CommandRunner for Mac {
                 *self.written.lock().expect("the file") = fs::read(&self.file).ok();
                 *self.on() = true;
                 fs::create_dir_all(self.folder()).expect("the machine's folder");
-                code = i32::from(self.fault(Fault::Start));
+                if self.fault(Fault::Start) {
+                    code = 1;
+                    told = "level=info msg=\"starting colima\"\nlevel=fatal msg=\"no memory for it\"\n\n";
+                }
             }
             Some("stop") => *self.on() = self.fault(Fault::Stop),
             Some("force") => *self.on() = self.fault(Fault::Force),
@@ -152,7 +157,7 @@ impl CommandRunner for Mac {
             code: Some(code),
             signal: None,
             stdout: said.into_bytes(),
-            stderr: Vec::new(),
+            stderr: told.into(),
         })
     }
 }
@@ -446,6 +451,77 @@ fn under_the_owner_s_stop_it_starts_for_nobody_and_still_goes_off() {
     );
     bench.at("10:35");
     assert_eq!(bench.power(), Power::Off);
+}
+
+/// Break: leave what it is given out until the first look.
+#[test]
+fn what_it_is_given_is_known_before_the_first_look() {
+    let bench = Bench::new();
+    let unseen = bench.mac.on();
+    let next = Bench::keeper(&bench.desk, &bench.mac, &bench.home);
+    let given = next.desk().stands().given;
+    drop(unseen);
+    assert_eq!((given.cores, given.memory_gib), (4, 8));
+    assert_eq!(given.longest, SignedDuration::from_mins(30));
+}
+
+/// Breaks: refuse the owner under the owner's own stop; keep a start that failed from the page, or tell all that
+/// `colima` wrote of it; or tell the page nothing of a change.
+#[test]
+fn the_owner_holds_it_and_reads_what_became_of_it() {
+    let bench = Bench::new();
+    let room = &bench.desk.duties.sends.room;
+    let wish = |wish: Wish| {
+        bench.asks().wish(wish).expect("the keeper hears it");
+        bench.settle();
+        bench.asks().stands()
+    };
+    let at: At = moment("10:00").into();
+    let (entry, words) = ("u-1".into(), "stop all".into());
+    bench.desk.roster(Change::Held { at, entry, words }, "staff hold");
+
+    bench.mac.break_at(&[Fault::Start]);
+    let failed = wish(Wish::Hold);
+    assert_eq!((failed.power, failed.holds), (Power::Off, vec![]));
+    let why = failed.refused.expect("a reason");
+    assert!(
+        why.contains("Docker does not answer") && why.contains("no memory for it"),
+        "{why}"
+    );
+    assert!(!why.contains("starting colima"), "{why}");
+
+    bench.mac.break_at(&[]);
+    let moves = room.moves(Part::Disk);
+    let held = wish(Wish::Hold);
+    assert!(room.moves(Part::Disk) > moves);
+    assert_eq!((held.power, held.refused), (Power::On, None));
+    let holds: Vec<(Holder, Timestamp)> = held.holds.into_iter().map(|hold| (hold.holder, hold.until)).collect();
+    assert_eq!(holds, [(Holder::Owner, moment("10:30"))]);
+    let moves = room.moves(Part::Disk);
+    bench.settle();
+    assert_eq!(room.moves(Part::Disk), moves, "nothing changed");
+
+    bench.at("10:20");
+    assert_eq!(wish(Wish::Hold).holds[0].until, moment("10:50"));
+    let done = wish(Wish::Done);
+    assert_eq!((done.holds, done.off_at), (vec![], Some(moment("10:25"))));
+    bench.at("10:25");
+    assert_eq!(bench.power(), Power::Off);
+}
+
+/// Break: keep a wish's failure once the machine runs for somebody else.
+#[test]
+fn a_wish_that_failed_is_told_until_the_machine_runs() {
+    let bench = Bench::new();
+    bench.mac.break_at(&[Fault::Start]);
+    bench.asks().wish(Wish::Hold).expect("the keeper hears it");
+    bench.settle();
+    assert!(bench.asks().stands().refused.is_some());
+
+    bench.mac.break_at(&[]);
+    bench.hold("dry-developer").expect("a hold");
+    let stands = bench.asks().stands();
+    assert_eq!((stands.power, stands.refused), (Power::On, None));
 }
 
 /// Break: give up after the first stop; or tell the manager at each try.

@@ -59,6 +59,24 @@ pub enum Step {
     Done,
 }
 
+/// Whether a task may be told of in a chat with people outside this tool.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Telling {
+    /// It may.
+    Released,
+    /// It may not, its pull requests least of all.
+    KeptBack,
+}
+
+impl fmt::Display for Telling {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Telling::Released => "released",
+            Telling::KeptBack => "kept back",
+        })
+    }
+}
+
 /// The steps of a direct route: triage straight to execution.
 const DIRECT: [Step; 6] = [
     Step::Intake,
@@ -172,6 +190,17 @@ impl<B: Clone> Recorded<B> {
     }
 }
 
+/// A verdict as its event recorded it: when, by which session, and the verdict.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Given<'t> {
+    /// When.
+    pub at: At,
+    /// The session that gave it.
+    pub session: &'t str,
+    /// The verdict.
+    pub body: &'t Verdict,
+}
+
 /// A log that folds to no task.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum TaskError {
@@ -274,8 +303,8 @@ pub struct Task {
     /// Each tagged PR's review groups by importance, as routing.toml gave them at the tag: the turn adds those of the
     /// tags standing, since a write records the groups without them.
     pub tagged: IndexMap<String, IndexMap<String, Vec<Group>>>,
-    /// Every verdict.
-    pub verdicts: Vec<Recorded<Verdict>>,
+    /// Where in `events` the verdicts stand, in order.
+    pub judged: Vec<usize>,
     /// Each blocker, by its id.
     pub blockers: IndexMap<String, Recorded<Blocker>>,
     /// Each resolution, by the id of the blocker it resolves.
@@ -286,6 +315,10 @@ pub struct Task {
     pub paused: Option<Pause>,
     /// The last setting of whether its pull requests merge without the owner; none before the first.
     pub without_owner: Option<bool>,
+    /// Whether it may be told of in a chat, as somebody said last; none before anybody did, and then it may not.
+    pub telling: Option<Telling>,
+    /// The security auditor who kept it back since it was released last.
+    pub kept_by: Option<String>,
     /// Every event, in order.
     pub events: Vec<Event>,
     /// Where in `events` the links, messages and verdicts on each PR or other subject stand, in order.
@@ -448,7 +481,7 @@ impl Task {
                     groups.shift_remove(&untagged.importance);
                 }
             }
-            Body::Verdict(verdict) => self.verdicts.push(Recorded::of(&event, verdict)),
+            Body::Verdict(_) => self.judged.push(self.events.len()),
             Body::Blocker(blocker) => {
                 self.blockers.insert(blocker.id.clone(), Recorded::of(&event, blocker));
             }
@@ -475,6 +508,14 @@ impl Task {
             }
             Body::Resumed(_) => self.paused = None,
             Body::MergesWithoutOwner(set) => self.without_owner = Some(set.on),
+            Body::Released(_) => {
+                self.telling = Some(Telling::Released);
+                self.kept_by = None;
+            }
+            Body::KeptBack(kept) => {
+                self.telling = Some(Telling::KeptBack);
+                self.kept_by = kept.auditor.clone().or(self.kept_by.take());
+            }
             Body::ReposAdded(added) => self.repos.extend(added.repos.iter().cloned()),
             Body::ReposRemoved(removed) => self.repos.retain(|r| !removed.repos.contains(r)),
             // A grant, a window, what they ran, what its leads heard and an old landing order stay in `events`; the
@@ -638,12 +679,6 @@ impl Task {
         self.members.get_key_value(member).map(|(member, _)| member.as_str())
     }
 
-    /// The task's managers, in the order assigned.
-    pub fn managers(&self) -> Vec<&str> {
-        let managers = self.members.iter().filter(|(_, role)| *role == MANAGER);
-        managers.map(|(member, _)| member.as_str()).collect()
-    }
-
     /// The role `session` holds.
     pub fn role_of(&self, session: &Session) -> Option<&str> {
         self.members.get(self.member_of(session)?).map(String::as_str)
@@ -756,9 +791,22 @@ impl Task {
         self.prs.get(url).map(String::as_str)
     }
 
+    /// Every verdict, in the order given.
+    pub fn verdicts(&self) -> impl DoubleEndedIterator<Item = Given<'_>> {
+        let events = self.judged.iter().filter_map(|&at| self.events.get(at));
+        events.filter_map(|event| match &event.body {
+            Body::Verdict(body) => Some(Given {
+                at: event.at,
+                session: &event.session,
+                body,
+            }),
+            _ => None,
+        })
+    }
+
     /// Whether a PR is linked, no verdict was `changes` and nobody was blocked.
     pub fn quiet(&self) -> bool {
-        let changes = self.verdicts.iter().any(|v| v.body.decision == Decision::Changes);
+        let changes = self.verdicts().any(|v| v.body.decision == Decision::Changes);
         !self.prs.is_empty() && self.blockers.is_empty() && !changes
     }
 
@@ -782,7 +830,7 @@ impl Task {
 
     /// Every subject the task links or holds a verdict on.
     pub fn subjects(&self) -> BTreeSet<&str> {
-        let verdicts = self.verdicts.iter().map(|v| v.body.subject.as_str());
+        let verdicts = self.verdicts().map(|v| v.body.subject.as_str());
         self.prs.keys().map(String::as_str).chain(verdicts).collect()
     }
 }

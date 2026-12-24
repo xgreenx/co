@@ -21,5 +21,4 @@ pub mod stands;
 pub mod taken;
 pub mod traffic;
 pub mod wait;
-pub mod whoami;
 pub mod window;

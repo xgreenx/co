@@ -379,9 +379,7 @@ impl Daemon {
             .home()
             .map_err(|e| Refusal::new(format!("co daemon: no home: {e}")))?;
         let config = Config::load(build).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
-        let main = build
-            .main_checkout(&System::default())
-            .map_err(|e| Refusal::new(format!("co daemon: no main checkout: {e}")))?;
+        let main = crate::Company::main_checkout_of(build)?;
         let store = match tasks {
             Some(tasks) => Store::branch(tasks, Writers::Any, System::default()),
             None => Store::company(&main, &config.approvals, System::default()),
@@ -557,7 +555,7 @@ impl Daemon {
             .map_err(|e| Refusal::new(format!("co daemon: the watch.github worker did not start: {e}")))
     }
 
-    /// Whether it serves a company that has no GitHub App: its `build` holds no `app.toml`.
+    /// Whether it serves a company that has no GitHub App.
     pub fn lacks_app(&self) -> bool {
         self.company && !AppConfig::named(&self.build)
     }
@@ -925,10 +923,8 @@ impl Daemon {
 
     /// GitHub through the main checkout's real `gh`, past the shims, read as the App where it is installed.
     fn github(&self) -> Arc<Gh> {
-        let real = Env::current().real();
-        let tool = |name: &str| real.which_real(name, &self.main).unwrap_or_else(|| PathBuf::from(name));
-        let build = Build::at(self.main.join(BUILD));
-        Arc::new(Gh::new(tool("gh")).reading_with(AppReads(build)))
+        let gh = Env::current().real_tool("gh", &self.main);
+        Arc::new(Gh::new(gh).reading_with(AppReads(Build::at(self.main.join(BUILD)))))
     }
 
     /// The tasks branch's commit the store's work tree is at. A store that is not the top of its own work tree, such

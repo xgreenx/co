@@ -40,6 +40,30 @@ test('the space shows every task and counts what waits', async ({ company, page 
   await page.screenshot({ path: info.outputPath('space.png') })
 })
 
+// Break: let `marked()` in marks.js look at `asks` alone, or `past()` answer 0: a mark then takes its planet's name away.
+test('a red mark stands beside what waits on the owner and what is blocked', async ({ company, page }, info) => {
+  const [, , , fourth] = company.answers['page.tasks']!.tasks
+  fourth!.blockers = [{ id: 'B1', by: 'dev-1', what: 'The key', to: 'dev-2', since: '2026-05-04T10:35:00Z' }]
+  await company.open()
+  await enter(page)
+  await expect(page.getByRole('img', { name: 'Waits on you' })).toHaveCount(2)
+  const mark = page.getByRole('img', { name: 'Blocked' })
+  await expect(mark).toBeVisible()
+  await expect(mark).not.toHaveClass(/space-unseen/)
+  for (const { id } of company.answers['page.tasks']!.tasks) await expect(seen(page, id)).toBeVisible()
+  // It is nearer to its own planet's words than to any other's.
+  const at = (await mark.boundingBox())!
+  const nearest = await page.locator('.space-title[data-task]').evaluateAll((all, { x, y }) => {
+    const away = (one: Element) => {
+      const box = one.getBoundingClientRect()
+      return Math.hypot(Math.max(box.left - x, x - box.right, 0), Math.max(box.top - y, y - box.bottom, 0))
+    }
+    return (all as HTMLElement[]).sort((a, b) => away(a) - away(b))[0]!.dataset.task
+  }, { x: at.x + at.width / 2, y: at.y + at.height / 2 })
+  expect(nearest).toBe(fourth!.id)
+  await page.screenshot({ path: info.outputPath('marks.png') })
+})
+
 test('the head lies over the space, its buttons in one bar at the bottom left', async ({ company, page }) => {
   await company.open()
   const { width, height } = page.viewportSize()!
@@ -108,7 +132,8 @@ for (const id of ['T-0001', 'T-0002', 'T-0003', 'T-0004', 'T-0005']) {
   })
 }
 
-test('no program is new to the browser at the first way to a planet', async ({ company, page }) => {
+// Break: draw all at once in `warm`, or don't wait for the chip after a painted piece.
+test('the chip gets one new program at a time, and none at the first way to a planet', async ({ company, page }) => {
   await page.addInitScript(() => {
     // What is painted once, into a picture of its own, uses programs too: only those that draw on the screen count.
     let screen = true
@@ -118,22 +143,35 @@ test('no program is new to the browser at the first way to a planet', async ({ c
       bind.call(this, kind, picture)
     }
     const used = new Set<WebGLProgram>()
+    const drawn = new Set<WebGLProgram>()
+    // The new ones since the page last waited until the chip was done, and the most there ever were.
+    let [fresh, most, whole] = [0, 0, false]
     const use = WebGL2RenderingContext.prototype.useProgram
     WebGL2RenderingContext.prototype.useProgram = function (program) {
       if (program && screen) used.add(program)
+      // What is drawn ahead goes into one dot.
+      if (program && screen && !this.isEnabled(this.SCISSOR_TEST)) whole = true
+      if (program && !drawn.has(program)) most = Math.max(most, ++fresh)
+      if (program) drawn.add(program)
       use.call(this, program)
     }
-    Object.assign(window, { programs: () => used.size })
+    const mark = WebGL2RenderingContext.prototype.fenceSync
+    WebGL2RenderingContext.prototype.fenceSync = function (...how) {
+      fresh = 0
+      return mark.apply(this, how)
+    }
+    Object.assign(window, { programs: () => used.size, most: () => most, whole: () => whole })
   })
   const programs = () => page.evaluate(() => (window as unknown as { programs(): number }).programs())
   await company.open()
   await enter(page, true)
-  await expect.poll(programs).toBeGreaterThan(1)
+  await page.waitForFunction(() => (window as unknown as { whole(): boolean }).whole())
   const before = await programs()
   const words = await middle(page, '.space-title[data-task="T-0001"]')
   await page.mouse.click(words.x, (await title(page, 'T-0001').boundingBox())!.y - OVER)
   await expect(page.locator('.space-arrow:visible')).toHaveCount(5)
   expect(await programs()).toBe(before)
+  expect(await page.evaluate(() => (window as unknown as { most(): number }).most())).toBe(1)
 })
 
 test('after a pause the wheel goes on to the same planet', async ({ company, page }) => {
@@ -452,7 +490,9 @@ test('at rest members circle in at most 20 pictures a second, and a touch brings
     }) as typeof window.setTimeout
     const place = document.body.appendChild(document.createElement('div'))
     place.style.cssText = 'position:fixed;inset:0;width:1600px;height:1000px'
-    const shape = space(place, () => {}, { bar: place, over: [] }, () => {}, plain)
+    // Painting waits too, so nothing is painted.
+    const sky = (of: { radius: number }) => ({ ...plain.sky(of), paint: () => new Promise(() => {}) })
+    const shape = space(place, () => {}, { bar: place, over: [] }, () => {}, { ...plain, sky })
     shape.update(parts)
     shape.live({ day: { events: [], next: null, unread: 0 }, moves: { asks: [], messages: [], more: false } })
     const quickest = async (seconds: number) => {
@@ -687,6 +727,93 @@ for (const { kept, gold } of [
     }).toBe(true)
   })
 }
+
+// Breaks: have `passes()` in tint.js make new uniforms in place of the old: the shaders keep the old ones. Leave out the
+// line on `:popover-open` in hands.js: in Safari the panel stays.
+test('a press in the look changes the sun at once, and the choice stays', async ({ company, page }, info) => {
+  await company.open()
+  await enter(page, true)
+  await page.getByRole('button', { name: 'Look', exact: true }).click()
+  const suns = page.getByRole('group', { name: 'Sun' })
+  await expect(suns.getByRole('button', { name: 'Blue' })).toHaveAttribute('aria-pressed', 'true')
+  await suns.getByRole('button', { name: 'Gold' }).click()
+  await page.screenshot({ path: info.outputPath('look.png') })
+  await page.keyboard.press('Escape')
+  await expect(suns).toBeHidden()
+  await expect.poll(async () => {
+    const { red, blue, light } = await hue(page)
+    return light > 300 && red > 1.1 && blue < 1
+  }).toBe(true)
+  await page.reload()
+  await page.getByRole('button', { name: 'Look', exact: true }).click()
+  await expect(suns.getByRole('button', { name: 'Gold' })).toHaveAttribute('aria-pressed', 'true')
+})
+
+// Breaks: leave `now.self` out of `step()` in chooser.js, or `still`; or call `changed()` there each time: an open page
+// that nobody looks at then never comes to rest.
+test('colours change by themselves only once asked, and never where less motion is wanted', async ({ company, page }) => {
+  await company.open()
+  const kept = await page.evaluate(async () => {
+    const file = '/space/look/chooser.js'
+    const { chooser }: typeof import('../space/look/chooser.js') = await import(file)
+    const bar = document.body.appendChild(document.createElement('div'))
+    let touches = 0
+    const one = chooser(bar, () => touches++)
+    const now = () => {
+      const { sky, sun } = JSON.parse(localStorage.getItem('space-colours') ?? '{"sky":"blue","sun":"blue"}')
+      return `${sky} ${sun}`
+    }
+    one.step(500, false)
+    const unasked = now()
+    ;[...document.querySelectorAll('button')].find((button) => button.textContent === 'Change by itself')!.click()
+    one.step(500, true)
+    const calm = now()
+    one.step(1, false)
+    return { unasked, calm, asked: now(), touches }
+  })
+  expect(kept).toMatchObject({ unasked: 'blue blue', calm: 'blue blue', touches: 0 })
+  expect(kept.asked).not.toContain('blue')
+})
+
+// Break: leave `pass?.to(1)` out of `close()` in chooser.js: the light stops half way.
+test('a space closed while its colours change keeps the ones chosen', async ({ company, page }) => {
+  await company.open()
+  const { closed, chosen } = await page.evaluate(async () => {
+    const files = ['chooser', 'tint', 'colours'].map((name) => import(`/space/look/${name}.js`))
+    const [{ chooser }, { tint }, { SUNS }] = await Promise.all(files)
+    const one = chooser(document.body.appendChild(document.createElement('div')), () => {})
+    document.querySelector<HTMLElement>('[aria-label=Sun] button:nth-of-type(2)')!.click()
+    one.step(0.4, false)
+    one.close()
+    const { sun } = JSON.parse(localStorage.getItem('space-colours')!)
+    return { closed: tint.light.value.toArray() as number[], chosen: SUNS[sun].light as number[] }
+  })
+  chosen.forEach((part, i) => expect(closed[i]).toBeCloseTo(part))
+})
+
+// Break: give the bar's buttons their wide ends again in space.css.
+test('the bar with the look in it stays one row', async ({ company, page }) => {
+  await company.open()
+  await enter(page)
+  await expect(page.locator('#rest')).toContainText('Read at')
+  const bar = (await page.locator('#rest').boundingBox())!
+  const button = (await page.getByRole('button', { name: 'Look', exact: true }).boundingBox())!
+  expect(bar.height).toBeLessThan(button.height * 1.5)
+})
+
+// Break: leave out the listener for a click on `opener` in chooser.js: the menu stays over the space.
+test('in a narrow window the look leaves two thirds of the space to see', async ({ company, page }, info) => {
+  await page.setViewportSize({ width: 390, height: 700 })
+  await company.open()
+  await page.locator('#more').click()
+  await page.getByRole('button', { name: 'In 3D' }).click()
+  await page.getByRole('button', { name: 'Look', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Whole space' })).toBeHidden()
+  for (const name of ['Emerald', 'Jade', 'Change by itself']) await expect(page.getByRole('button', { name })).toBeInViewport({ ratio: 1 })
+  expect((await page.locator('.space-look').boundingBox())!.height).toBeLessThan(700 / 3)
+  await page.getByRole('button', { name: 'Emerald' }).click()
+  await page.screenshot({ path: info.outputPath('phone.png') })
+})
 
 test('the words are read over the brightest cloud', async ({ company, page }) => {
   await company.open()

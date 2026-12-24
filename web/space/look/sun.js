@@ -15,13 +15,13 @@ import {
   Scene,
   ShaderMaterial,
   SphereGeometry,
-  Vector3,
   WebGLRenderTarget,
 } from '../../three/three.js'
 import { CHANCE } from './chance.js'
+import { rested } from './chip.js'
+import { tint } from './tint.js'
 
 /** @import { WebGLRenderer } from 'three' */
-/** @import { Colour } from './colours.js' */
 
 /** How far the glow reaches, in radii. */
 const GLOW = 3.6
@@ -219,8 +219,8 @@ function ribbons() {
   return geometry
 }
 
-/** @param {{ radius: number, time: { value: number }, light: Colour }} of */
-export function sun({ radius, time, light }) {
+/** @param {{ radius: number, time: { value: number } }} of */
+export function sun({ radius, time }) {
   const fire = new WebGLRenderTarget(1, 1, {
     depthBuffer: false,
     generateMipmaps: true,
@@ -233,7 +233,7 @@ export function sun({ radius, time, light }) {
   const uniforms = {
     fire: { value: fire.texture },
     time,
-    light: { value: new Vector3(...light) },
+    light: tint.light,
     radius: { value: radius },
     size: { value: radius * GLOW },
   }
@@ -247,7 +247,7 @@ export function sun({ radius, time, light }) {
   return {
     object: new Group().add(...parts),
     /** @param {WebGLRenderer} renderer @param {number} side of the painted picture, px */
-    paint(renderer, side) {
+    async paint(renderer, side) {
       fire.setSize(side, side)
       const paint = new ShaderMaterial({
         vertexShader: 'varying vec2 v; void main() { v = uv; gl_Position = vec4(position.xy, 0., 1.); }',
@@ -260,6 +260,7 @@ export function sun({ radius, time, light }) {
       renderer.setRenderTarget(fire)
       renderer.render(new Scene().add(wall), new Camera())
       renderer.setRenderTarget(null)
+      await rested(renderer)
       wall.geometry.dispose()
       paint.dispose()
     },

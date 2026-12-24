@@ -16,10 +16,10 @@ import {
   WebGLCubeRenderTarget,
 } from '../../three/three.js'
 import { COLOURS, kind as kindOf } from '../../planets.js'
-import { chipless } from './chip.js'
-import { chosen, SUNS } from './colours.js'
+import { chipless, rested } from './chip.js'
 import { GROUNDS, MIST, NOISE } from './grounds.js'
 import { MIXED, square, unstretch } from './square.js'
+import { tint } from './tint.js'
 
 /** @import { WebGLRenderer } from 'three' */
 /** @import { Kind } from '../../planets.js' */
@@ -241,13 +241,17 @@ void main() {
   wall.frustumCulled = false
   const scene = new Scene().add(wall)
   const eye = new Camera()
+  renderer.setRenderTarget(cube)
+  const compiled = renderer.compileAsync(scene, eye)
+  renderer.setRenderTarget(null)
+  await compiled
   for (let side = 0; side < 6; side++) {
     brush.uniforms.side.value = side
     renderer.setRenderTarget(cube, side)
     renderer.render(scene, eye)
     renderer.setRenderTarget(null)
     // One side a turn, so that the page answers in between.
-    await new Promise((next) => setTimeout(next))
+    await rested(renderer)
   }
   brush.dispose()
 }
@@ -269,7 +273,7 @@ export function worlds({ id, seed }) {
     spin: { value: 0 },
     twist: { value: (own(0) < 0.5 ? -1 : 1) * (0.3 + 1.5 * own(1)) },
     torn: { value: new Vector3(own(2), own(3), own(4)) },
-    white: { value: new Vector3(...SUNS[chosen().sun].light).lerp(new Vector3(1, 1, 1), 0.6) },
+    white: tint.white,
     steps: { value: STEPS },
     awake: { value: 1 },
     turned: { value: new Matrix3() },

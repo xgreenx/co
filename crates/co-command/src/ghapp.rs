@@ -21,7 +21,7 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use co_core::company::OWNER;
-use co_core::{Build, Clock, Command, CommandRunner, ConfigError, Env, RunError, System, SystemClock};
+use co_core::{Acts, Build, Clock, Command, CommandRunner, ConfigError, Env, RunError, System, SystemClock};
 use indexmap::IndexMap;
 use jiff::{SignedDuration, Timestamp};
 use nix::errno::Errno;
@@ -31,6 +31,7 @@ use regex::Regex;
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+use toml::de::Error as TomlError;
 
 use crate::path::PosixPath;
 use crate::python::Pattern;
@@ -63,7 +64,7 @@ pub enum AppError {
     Config(#[from] ConfigError),
     /// `app.toml` does not parse.
     #[error("app.toml does not parse: {0}")]
-    Toml(#[from] toml::de::Error),
+    Toml(#[from] TomlError),
     /// `app.toml`'s key starts with a `~` that names no home.
     #[error("app.toml's key {key} names no home: {source}")]
     Home {
@@ -326,10 +327,10 @@ impl AppConfig {
         })
     }
 
-    /// Whether the company of `build` has an App: only a folder without `app.toml` says no, one that does not read
-    /// stays a company with an App.
+    /// Whether the company of `build` has an App, as who does each act goes by it; where that does not read, it stays
+    /// a company with an App.
     pub fn named(build: &Build) -> bool {
-        !matches!(build.path().join("app.toml").try_exists(), Ok(false))
+        Acts::app_named(build).unwrap_or(true)
     }
 
     /// The config in `build`'s `app.toml`, as pinned where it pinned it.

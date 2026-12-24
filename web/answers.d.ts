@@ -201,6 +201,7 @@ export type Sent =
   | ({ send: 'press' } & Press)
   | ListSent
   | ({ send: 'free_disk' } & FreeDisk)
+  | ({ send: 'docker' } & DockerWish)
 
 export type ListSent =
   /** Several at once, in this order, each at the mark of what was read. */
@@ -308,6 +309,9 @@ export interface OwnersBlocker {
   details?: Details
 }
 
+/** A decision that an answer ends; `earlier` where the page may not name it. */
+export type Ended = 'earlier' | { decision: { id: string; settles: string } }
+
 /** All the owner needs to decide. */
 export interface Details {
   task?: string
@@ -319,7 +323,8 @@ export interface Details {
   act: string[]
   /** Why it is advised. */
   because: string
-  choices: { say: string; then: string }[]
+  /** `ends`: the decision the answer ends. */
+  choices: { say: string; then: string; ends?: Ended }[]
   /** What it takes of the owner. */
   takes: string
   /** Until when an answer helps. */
@@ -602,6 +607,38 @@ export interface Freeing {
   freeing: string
 }
 
+/** The owner holds the machine that Docker runs in, or needs it no more. */
+export interface DockerWish {
+  wish: 'hold' | 'done'
+}
+
+/** The machine was asked for it; `disk.look` says what became of it. */
+export interface DockerAsked {
+  docker: DockerWish['wish']
+}
+
+/** The machine that Docker runs in: it is on only while somebody holds it. */
+export interface DockerMachine {
+  power: 'unknown' | 'off' | 'starting' | 'on' | 'stopping'
+  on_since: string | null
+  holds: DockerHold[]
+  /** When it goes off unless somebody holds it before. */
+  off_at: string | null
+  /** Why the owner's last wish came to nothing. */
+  refused: string | null
+  cores: number
+  memory_gib: number
+  /** How long one hold lasts. */
+  minutes: number
+}
+
+export interface DockerHold {
+  /** The member and its task, each null where the page does not show it; none for the owner. */
+  by: { name: string | null; task: string | null } | null
+  because: string | null
+  until: string
+}
+
 /** `disk.look`: what a press would delete, and what the last one did. */
 export interface DiskLook {
   /** When the disk was last measured; before the first time nothing else is known. */
@@ -621,6 +658,8 @@ export interface DiskLook {
   run?: DiskRun | null
   /** Why the last run came to nothing. */
   run_failed?: string | null
+  /** Missing from a daemon that knows no such machine. */
+  docker?: DockerMachine | null
 }
 
 export interface DiskKind {

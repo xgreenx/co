@@ -3,21 +3,18 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::fs;
-use std::io;
 use std::mem;
-use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::SystemTime;
 
 use co_core::company::OWNER;
 use co_core::{
-    At, Build, ConfigError, DEVELOPER, Home, MANAGER, REVIEWER, Refusal, Replace as _, StaffLimits, StoreJson,
-    TEAM_LEAD, WordId, json_lines,
+    At, Build, ConfigError, DEVELOPER, MANAGER, REVIEWER, Refusal, StaffLimits, StoreJson, TEAM_LEAD, WordId,
+    json_lines,
 };
-use co_session::place::Place;
 use co_session::prompt::Prompted;
 use jiff::Timestamp;
+use serde::de::Error as SerdeError;
 use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
@@ -43,9 +40,6 @@ pub const FOLDER: &str = "staff";
 pub const VERSION: u32 = 1;
 /// The harness of a member in Claude Code; a member in any other runs under `co harness run`.
 pub const CLAUDE: &str = "claude";
-/// The watcher's revoke mark in its folder.
-const REVOKES_READ: &str = "revokes-read";
-
 /// One change to the roster: a line of its log.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -159,7 +153,7 @@ impl Stops {
         match (line.members, line.said) {
             (None, _) => Ok(None),
             (Some(members), Some(said)) => Ok(Some(Stops { said, members })),
-            (Some(_), None) => Err(serde::de::Error::missing_field("said")),
+            (Some(_), None) => Err(SerdeError::missing_field("said")),
         }
     }
 
@@ -600,103 +594,5 @@ impl Roster {
             }
         }
         Ok(none)
-    }
-}
-
-/// When the watcher's last revoke pass began, and where it stopped reading each member's conversation: every revoke
-/// before those places is in the roster log, and a conversation with none is read whole. A mark with no places has its
-/// reader take each conversation whole.
-#[derive(Clone, PartialEq)]
-pub struct Mark {
-    /// When the pass began.
-    pub at: At,
-    /// Where it stopped in each conversation, by its transcript's path.
-    pub places: Option<BTreeMap<PathBuf, Place>>,
-}
-
-/// The mark file as JSON.
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Marked {
-    at: At,
-    places: Vec<Placed>,
-}
-
-/// A place as the mark file holds it, its seal in hex.
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Placed {
-    path: PathBuf,
-    ino: u64,
-    offset: u64,
-    seal: String,
-}
-
-/// The file holding when the watcher last read the members' conversations for revokes, and how far.
-pub struct RevokesMark(PathBuf);
-
-impl RevokesMark {
-    /// The watcher's mark under `home`.
-    pub fn of(home: &Home) -> RevokesMark {
-        RevokesMark(home.watcher().join(REVOKES_READ))
-    }
-
-    /// The file.
-    pub fn path(&self) -> &Path {
-        &self.0
-    }
-
-    /// The last pass's mark; none before the first, or when the file reads as no mark.
-    pub fn load(&self) -> Option<Mark> {
-        let text = fs::read_to_string(&self.0).ok()?;
-        let text = text.trim();
-        if !text.starts_with('{') {
-            return Some(Mark {
-                at: text.parse().ok()?,
-                places: None,
-            });
-        }
-        let marked: Marked = serde_json::from_str(text).ok()?;
-        let mut places = BTreeMap::new();
-        for placed in marked.places {
-            let seal = hex::decode(&placed.seal).ok()?;
-            let place = Place {
-                ino: placed.ino,
-                offset: placed.offset,
-                seal,
-            };
-            places.insert(placed.path, place);
-        }
-        Some(Mark {
-            at: marked.at,
-            places: Some(places),
-        })
-    }
-
-    /// Records that every revoke typed before the mark's time, or before its place in a conversation it names, is in
-    /// the roster log; replaced whole, so a reader never sees half.
-    pub fn mark(&self, mark: &Mark) -> io::Result<()> {
-        let text = match &mark.places {
-            None => mark.at.to_string(),
-            Some(places) => {
-                let placed = places
-                    .iter()
-                    .map(|(path, place)| Placed {
-                        path: path.clone(),
-                        ino: place.ino,
-                        offset: place.offset,
-                        seal: hex::encode(&place.seal),
-                    })
-                    .collect();
-                StoreJson { ascii: true }.write(&Marked {
-                    at: mark.at,
-                    places: placed,
-                })?
-            }
-        };
-        if let Some(folder) = self.0.parent() {
-            fs::create_dir_all(folder)?;
-        }
-        self.0.replace_with(text.as_bytes())
     }
 }

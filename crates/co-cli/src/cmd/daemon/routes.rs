@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use co_core::daemon::Handler;
 use co_core::{Build, Clock, LauncherRoots, Refusal, SessionRecords, StaffLimits, System, SystemClock};
 use co_disk::RunLog;
+use co_docker::OwnersMachine;
 use co_github::{Gh, KeptCarry, Known};
 use co_ledger::Projects;
 use co_ledger::notes::Showings;
@@ -14,8 +15,7 @@ use co_messages::answer::{Identify, Served};
 use co_messages::awaited;
 use co_messages::door::{Company as SignInCompany, DoorNews, Passkeys, Providers, SignInDesk, SignIns, Turns};
 use co_messages::envelope::{
-    EndedRoute, HeldRoute, InboxRoute, PostRoute, PromptRoute, ReadRoute, SendRoute, ShowRoute, StandsRoute,
-    UnreadRoute, WaitRoute, WhoamiRoute,
+    EndedRoute, HeldRoute, InboxRoute, PostRoute, PromptRoute, ReadRoute, SendRoute, ShowRoute, StandsRoute, WaitRoute,
 };
 use co_messages::members::{KeptBlockers, KeptStaff, Walk};
 use co_messages::messages::room::Room;
@@ -37,9 +37,10 @@ use co_messages::msg::stands::Standing;
 use co_messages::msg::taken::TakenRoute;
 use co_messages::msg::traffic::Carried;
 use co_messages::msg::wait::Wait;
-use co_messages::msg::whoami::Whoami;
 use co_messages::question;
-use co_messages::queue::{GateRoute, HoldRoute, HoldsRoute, MergeLinesRoute, OpenRoute, ResolveRoute, UnholdRoute};
+use co_messages::queue::{
+    GateRoute, HoldRoute, HoldsRoute, LastMergeLinesRoute, MergeLinesRoute, OpenRoute, ResolveRoute, UnholdRoute,
+};
 use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
 use co_messages::underway::Underway;
@@ -237,7 +238,14 @@ impl<'d> Routes<'d> {
             store: Arc::clone(&self.daemon.store),
             log: self.daemon.home.state_dir(&self.daemon.id).join(RunLog::FILE),
             screens: self.screens.clone(),
+            docker: self.docker(),
         })
+    }
+
+    /// The machine that Docker runs in, for the owner's page.
+    fn docker(&self) -> Option<Arc<dyn OwnersMachine>> {
+        let desk = self.followed.docker.clone();
+        desk.map(|desk| Arc::new(desk) as Arc<dyn OwnersMachine>)
     }
 
     /// The server of every route: the messages', the company's views', GitHub's events', which tells `arrived` of
@@ -267,6 +275,7 @@ impl<'d> Routes<'d> {
                 pressing,
                 words,
                 disk: Arc::new(disk.clone()),
+                docker: self.docker(),
                 judges,
             })),
             (None, Some(door)) if self.daemon.is_copy() => Some(Takes::Words(WordsAlone {
@@ -441,7 +450,6 @@ impl<'d> Routes<'d> {
         let mut handlers: Handlers = vec![
             Arc::new(Managers::of(&sending, home, &state)),
             Arc::new(ringing),
-            Arc::new(Served::<WhoamiRoute, _>::of(Whoami, identify.clone())),
             Arc::new(Served::<WaitRoute, _>::of(wait, identify.clone())),
             Arc::new(Served::<PromptRoute, _>::of(prompting.clone(), identify.clone())),
             Arc::new(Served::<PostRoute, _>::of(prompting, identify.clone())),
@@ -465,14 +473,13 @@ impl<'d> Routes<'d> {
             )),
             Arc::new(Served::<awaited::FollowRoute, _>::of(following, identify.clone())),
             Arc::new(carried),
-            Arc::new(Served::<word::AskRoute, _>::of(self.words.clone(), identify.clone())),
             Arc::new(Served::<word::ShowRoute, _>::of(self.words.clone(), identify.clone())),
             Arc::new(Served::<InboxRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<ShowRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<ReadRoute, _>::of(reading.clone(), identify.clone())),
-            Arc::new(Served::<UnreadRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<EndedRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<MergeLinesRoute, _>::of(reading.clone(), identify.clone())),
+            Arc::new(Served::<LastMergeLinesRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<OpenRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<question::AskRoute, _>::of(
                 questioning.clone(),
@@ -612,6 +619,7 @@ impl<'d> Routes<'d> {
             build: self.daemon.build.clone(),
         };
         let waits = OwnerWaits {
+            store: store.clone(),
             room: self.room.clone(),
             words: self.words.clone(),
             buttons,

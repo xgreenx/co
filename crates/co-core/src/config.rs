@@ -37,7 +37,9 @@ pub use approvals::{Approvals, Gate, GateName};
 pub use docker::{DockerRules, Mount, MountError, MountPath};
 pub use limits::{Limit, Never, PassedOver, StaffLimits, Work};
 use merge::MergeFile;
-pub use merge::{Account, AskedMethod, ByRepoError, Changed, Critical, HeldBy, MergeTable, Ruling, UnknownWord};
+pub use merge::{
+    Account, AskedMethod, ByHand, ByRepoError, Changed, Critical, HeldBy, MergeTable, Ruling, UnknownWord,
+};
 pub use notes::ClosedTasks;
 use notes::NotesFile;
 use page::PageFile;

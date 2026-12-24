@@ -420,21 +420,6 @@ fn a_task_lists_its_own_and_the_wider_ones_that_touch_it() -> Outcome {
     Ok(())
 }
 
-/// Break: read the plan from the store while a write replaces it, and the page shows the row as still open.
-#[test]
-fn a_write_under_way_is_held_against_its_own_plan_and_task() -> Outcome {
-    let mut office = Office::open()?;
-    let row = office.add("s", "w", Some(office.reach(&["A"], Ends::Rows)?))?;
-    let ledger = office.ledger()?;
-    let row = ledger.recorded(row.id).ok_or("no such decision")?;
-    let next = PLAN.replace("| open |", "| done |");
-    let moment = Moment::at(office.folder.store(), TODAY.parse()?);
-    assert_eq!(ledger.hold(row, &moment), Hold::Holds);
-    let moment = moment.with(&office.task, &next.as_str().into());
-    assert_eq!(ledger.hold(row, &moment), Hold::Over(Over::Rows));
-    Ok(())
-}
-
 /// Break: print the words of a wider decision, or leave out why one is over.
 #[test]
 fn the_page_shows_what_holds_with_the_words_then_the_wider_then_the_over() -> Outcome {

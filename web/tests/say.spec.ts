@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test'
 import type { Sent } from '../answers.js'
+import { sample } from './answers.js'
 import { type Company, expect, test } from './open.js'
 
 const dialog = (page: Page) => page.locator('dialog.say')
@@ -24,7 +25,7 @@ test('a ready answer goes out with one click, and a typed one with one press of 
   await expect(dialog(page)).toContainText(sentence)
   await expect(dialog(page)).toContainText('Written down as W-0001.')
   await page.screenshot({ path: info.outputPath('written.png') })
-  const word = { says: 'answer' as const, item: 1, mark: '1111111111111111111111111111111111111111111111111111111111111111', text: 'yes' }
+  const word = { says: 'answer' as const, item: 1, mark: sample()['page.waits']!.items[0]!.mark, text: 'yes' }
   const form = expect.stringMatching(/^[0-9a-f]{32}$/)
   expect(company.sent).toEqual([{ send: 'ask', word }, { send: 'word', form, word, mark: 'c4' }])
   await press(page, 'Close')
@@ -387,6 +388,21 @@ test('what blocks a task is answered on the card as advised, by a word about the
   await tile.locator('.advise').click()
   await expect(tile).toContainText('You answered: the one by the sea')
   expect(words(company).map(({ word }) => word)).toEqual([{ says: 'about', task: 'T-0002', text: '“Which town comes second?”: the one by the sea' }])
+})
+
+// Breaks: leave it to the list alone, or cut what the decision says.
+test('the card says above the buttons which decision an answer ends', async ({ company, page }, info) => {
+  await page.setViewportSize({ width: 360, height: 560 })
+  const settles = 'No delivery on Sundays, in no town, until the second van is there and somebody drives it.'
+  company.answers['page.waits']!.items[0].details!.choices[0]!.ends = { decision: { id: 'P-0007', settles } }
+  await company.open('/#task/T-0001')
+  const tile = page.locator('#card .tile.needs')
+  const over = tile.getByText(`\u201cyes\u201d ends P-0007: ${settles}`, { exact: true })
+  const yes = tile.getByRole('button', { name: /^yes/ })
+  await expect(over).toBeInViewport({ ratio: 1 })
+  await expect(yes).toBeInViewport({ ratio: 1 })
+  expect((await over.boundingBox())!.y).toBeLessThan((await yes.boundingBox())!.y)
+  await page.screenshot({ path: info.outputPath('ends.png') })
 })
 
 // Break: cut the advice after three lines.

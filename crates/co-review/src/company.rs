@@ -7,8 +7,8 @@ use std::str::FromStr;
 use co_core::company::OWNER;
 use co_core::{
     Assigned, At, Body, Build, CODE_OWNER, Config, ConfigError, DEVELOPER, DecisionId, Event, GateName, Joined,
-    LearnedOwed, MANAGER, MergesWithoutOwner, Moved, Orbit, Pinned, Plan, PullRequestRef, Refusal, Repo, ReposAdded,
-    ReposRemoved, Row, SessionRecords, Sha, Taken, TaskId, Unassigned,
+    KeptBack, LearnedOwed, MANAGER, MergesWithoutOwner, Moved, Orbit, Pinned, Plan, PullRequestRef, Refusal, Released,
+    Repo, ReposAdded, ReposRemoved, Row, SECURITY_AUDITOR, SessionRecords, Sha, TEAM_LEAD, Taken, TaskId, Unassigned,
 };
 use co_github::{GitHubError, GitReads, PinState};
 use co_ledger::LogError;
@@ -16,7 +16,7 @@ use co_ledger::decisions::{LOG, Ledger, Moment};
 use co_messages::button::fixed::FixedError;
 use co_store::roster::{Directory, DirectoryError, Roster, RosterError, Session};
 use co_store::store::{Store, StoreError, Write, Writer};
-use co_store::task::{Carries, CarryError, LoadError, MissingError, Task, TaskFile, Tasks};
+use co_store::task::{Carries, CarryError, LoadError, MissingError, Task, TaskFile, Tasks, Telling};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
@@ -326,22 +326,6 @@ impl Company<'_> {
             carry: self.carry.as_mut(),
         };
         Ok(write.append(task_id, body, writer, text)?)
-    }
-
-    /// The task and this session's role in it, its conversation joined as an alias of it first when the task holds
-    /// none for it.
-    pub fn join(&mut self, task_id: &str) -> Result<(Task, String), CompanyError> {
-        let store = self.store;
-        store.write(|write| {
-            let mut task = write.load(task_id)?;
-            let role = self.member(&task, &[])?.to_owned();
-            if let Some(claude) = self.session.claude.clone()
-                && !task.aliases.contains_key(&claude)
-            {
-                task = self.append(write, task_id, Joined { claude_session: claude }.into(), None)?;
-            }
-            Ok((task, role))
-        })
     }
 
     /// Ends `old`'s place on each open task it manages once `new` manages it too, as
@@ -789,6 +773,49 @@ impl Company<'_> {
                 word: None,
             };
             self.append(write, task_id.as_str(), set.into(), None)
+        })
+    }
+
+    /// Sets whether a task may be told of in a chat with people outside this tool, closed ones too. Its manager and its
+    /// team lead release it; a security auditor keeps it back as well, on the task or not, since a pull request's title
+    /// can name an open hole, and then the manager alone releases it. Anybody else is refused.
+    pub fn tell(&mut self, task_id: &str, telling: Telling) -> Result<Task, CompanyError> {
+        let store = self.store;
+        store.write(|write| {
+            let task = write.load(task_id)?;
+            let staff = self.staff()?;
+            let standing = staff.by_session(&self.session.id);
+            let roles = [self.role(&task, &staff), standing.map(|member| member.role.as_str())];
+            let has = |role: &str| roles.contains(&Some(role));
+            let manages = has(MANAGER);
+            let leads = roles[0] == Some(TEAM_LEAD);
+            let body = match (telling, &task.kept_by) {
+                (Telling::Released, Some(auditor)) if leads && !manages => {
+                    return Err(Refusal::new(format!(
+                        "{auditor}, a security auditor, keeps {task_id} back: its manager releases it."
+                    ))
+                    .into());
+                }
+                (Telling::Released, _) if manages || leads => Released {}.into(),
+                (Telling::Released, _) => {
+                    return Err(Refusal::new(format!("its manager or its team lead releases {task_id}.")).into());
+                }
+                (Telling::KeptBack, _) if manages || leads => KeptBack::default().into(),
+                (Telling::KeptBack, _) if has(SECURITY_AUDITOR) => {
+                    let name = standing.map(|member| &member.name).or(task.names.get(&self.session.id));
+                    KeptBack {
+                        auditor: Some(name.unwrap_or(&self.session.id).clone()),
+                    }
+                    .into()
+                }
+                (Telling::KeptBack, _) => {
+                    return Err(Refusal::new(format!(
+                        "its manager, its team lead or a security auditor keeps back {task_id}."
+                    ))
+                    .into());
+                }
+            };
+            self.append(write, task_id, body, None)
         })
     }
 

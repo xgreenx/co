@@ -888,6 +888,18 @@ fn a_row_of_another_version_is_refused() {
     );
 }
 
+/// Break: read the row through a map, where the later of two ids wins.
+#[test]
+fn a_row_that_names_its_id_twice_is_refused() {
+    let refused = "{\"v\": 1, \"kind\": \"added\", \"id\": \"P-0001\", \"id\": \"P-0002\"}\n"
+        .parse::<Ledger>()
+        .map(|_| ());
+    assert!(
+        matches!(&refused, Err(LogError::Unread { line: 1, source, .. }) if source.to_string().contains("duplicate field `id`")),
+        "{refused:?}"
+    );
+}
+
 /// test_a_task_id_spelt_unlike_its_folder_is_refused
 ///
 /// Break: check `--task` by its folder alone, and the ledger keeps `t-0014`, which no task's id equals. A task spelt
