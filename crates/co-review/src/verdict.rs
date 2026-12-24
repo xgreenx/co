@@ -2,11 +2,12 @@
 //! a seat's review is typed fields (`co verdict --findings`), with a read since its own last one measured and capped.
 
 use std::collections::BTreeSet;
+use std::fmt;
 use std::path::Path;
 
 use co_core::{
-    CompanySession, DEVELOPER, Decision, Plan, PushRef, Refusal, SECURITY_AUDITOR, Scope, Sha, Subject, SubjectError,
-    System, TEAM_LEAD, Tags, Verdict,
+    At, CompanySession, DEVELOPER, Decision, Plan, PullRequestRef, PushRef, Refusal, SECURITY_AUDITOR, Scope, Sha,
+    Subject, SubjectError, System, TEAM_LEAD, Tags, TaskId, Verdict,
 };
 use co_store::roster::Roster;
 use co_store::store::Write;
@@ -57,9 +58,62 @@ pub struct Word {
     pub id: String,
     /// The member that sent it.
     pub from: CompanySession,
+    /// When it was sent.
+    pub at: At,
+    /// What it says.
+    pub text: String,
+}
+
+/// A team lead's word beside the finding it leaves open: its id, when it was sent and its first line, then a warning for
+/// each sign that it speaks of something else.
+#[derive(Clone, Debug)]
+pub struct Said<'w> {
+    word: &'w Word,
+    doubts: Vec<String>,
+}
+
+impl Said<'_> {
+    /// The most characters of the first line that are shown.
+    const SHOWN: usize = 200;
+
+    /// The message's id, as the review writes it.
+    pub(crate) fn id(&self) -> &str {
+        &self.word.id
+    }
+}
+
+impl fmt::Display for Said<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Word { id, at, text, .. } = self.word;
+        let line = text
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .unwrap_or_default();
+        let shown: String = line.chars().take(Said::SHOWN).collect();
+        let more = if shown.len() < line.len() { "…" } else { "" };
+        write!(f, "{id}, sent {at}: {shown:?}{more}")?;
+        self.doubts
+            .iter()
+            .try_for_each(|doubt| write!(f, "\n  Warning: {doubt}"))
+    }
 }
 
 impl Word {
+    /// The word as it stands beside a finding on the PR at `url`, made at `found`.
+    pub fn said(&self, task: &Task, url: &str, found: At) -> Said<'_> {
+        let named = PullRequestRef::linked(&self.text).any(|pr| pr.to_string() == url)
+            || TaskId::named_in(&self.text).any(|id| id.to_string() == task.id);
+        let mut doubts = Vec::new();
+        if self.at < found {
+            doubts.push(format!("it is older than the finding, made at {found}"));
+        }
+        if !named {
+            doubts.push(format!("it names neither {url} nor {}", task.id));
+        }
+        Said { word: self, doubts }
+    }
+
     /// Why the word is no decision of `task`'s team lead on a finding of the PR at `url`, or none. A lead that wrote
     /// the change decides none of its findings.
     fn refusal(&self, task: &Task, url: &str) -> Option<Refusal> {
@@ -398,6 +452,8 @@ impl Company<'_> {
             if let Some(why) = typed.refusal(&head.files, task.prior(&key, &member, &role)) {
                 return Err(why.into());
             }
+            let found = task.verdict_times(&key, &member, &role).last().copied();
+            let mut said = Vec::new();
             for id in typed.decided() {
                 if role == SECURITY_AUDITOR {
                     return Err(Refusal::new(format!(
@@ -411,6 +467,7 @@ impl Company<'_> {
                 if let Some(why) = word.refusal(&task, &key) {
                     return Err(why.into());
                 }
+                said.extend(found.map(|found| word.said(&task, &key, found)));
             }
             if typed.read() == Scope::Since {
                 let Some(clone) = asked.clone else {
@@ -437,7 +494,7 @@ impl Company<'_> {
             }
             tags = typed.tags();
             read = Some(typed.read());
-            let rendered = typed.text(since.as_ref().map(|base| base.sha.as_str()));
+            let rendered = typed.text(since.as_ref().map(|base| base.sha.as_str()), &said);
             self.clean(&rendered)?;
             text = Some(rendered);
         }

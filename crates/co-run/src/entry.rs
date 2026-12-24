@@ -57,6 +57,9 @@ pub struct Entry {
     pub process: Option<ProcessStart>,
     /// When its turn came.
     pub started: Option<At>,
+    /// Which of its lane's places it took then, from 1 on.
+    #[serde(default)]
+    pub place: Option<usize>,
     /// When it ended.
     pub ended: Option<At>,
     /// How it ended.
@@ -68,11 +71,6 @@ impl Entry {
     pub fn precedes(&self, other: &Entry) -> bool {
         let place = |entry: &Entry| (entry.what.front.is_none(), entry.id);
         place(self) < place(other)
-    }
-
-    /// Whether the two never run at once.
-    pub fn excludes(&self, other: &Entry) -> bool {
-        self.what.alone || other.what.alone || self.what.lane == other.what.lane
     }
 }
 

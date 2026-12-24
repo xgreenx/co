@@ -112,6 +112,7 @@ impl Case {
                         to: Vec::new(),
                         unopened: Vec::new(),
                         passed_over: Vec::new(),
+                        question: None,
                     })
                 }
                 None => Answer::of(&Vec::<Item>::new()),

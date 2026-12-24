@@ -5,10 +5,10 @@ use std::collections::BTreeSet;
 use clap::Args;
 use co_core::{DecisionId, Refusal};
 use co_ledger::Signature;
-use co_ledger::decisions::{self, Ends, Ledger, Level, Reach, Sorting};
+use co_ledger::decisions::{self, Ends, Ledger, Level, Reach, Settles as _, Sorting};
 use serde::Deserialize;
 
-use super::{ForRows, ReachFlags, Settles as _, Until, Whom};
+use super::{ForRows, ReachFlags, Until, Whom};
 use crate::cmd::ledger::{LedgerError, Office};
 use crate::cmd::msg::BodyFile;
 

@@ -5,13 +5,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use co_core::company::APP_LOGIN;
-use co_core::{PrLinked, PrState, PullRequestRef, Repo};
+use co_core::company::{APP_LOGIN, OWNER};
+use co_core::{PrLinked, PrState, PullRequestRef, Repo, Sha};
 use co_fixtures::github::{Batch, FakeGitHub, Repo as _};
 use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, session};
-use co_github::{Head, Login, MergeMethod, Mirrors, Source};
+use co_github::{Act, Head, Login, MergeMethod, Mirrors, Source};
 use co_messages::members::KeptStaff;
-use co_messages::messages::record::Wake;
+use co_messages::messages::record::{Awaited, Record, Wake};
 use co_messages::messages::room::Room;
 use co_watch::conflicts::given::Landed;
 use co_watch::conflicts::{ConflictNews, Conflicts, ConflictsTold};
@@ -233,6 +233,49 @@ fn the_merge_that_breaks_a_request_is_told_to_its_author_once() {
     desk.pushes();
     assert_eq!(desk.look(), [], "nobody is told that it is gone");
     assert_eq!(desk.files(), None);
+}
+
+/// Break: leave the item out, and the author gets approvals at a head that no button merges; or name one whose button
+/// does something else.
+#[test]
+fn the_author_of_a_request_on_the_owner_s_list_hears_what_its_new_head_needs() {
+    let mut desk = Desk::open();
+    let head: Sha = desk.head().sha.parse().expect("a commit");
+    let item = |n, button| {
+        Record::Awaited(Awaited {
+            n,
+            by: "local_manager".to_owned(),
+            at: now().into(),
+            what: "Merge the shop".to_owned(),
+            recommend: "merge".parse().expect("an answer"),
+            link: Some(pull(9)),
+            run: None,
+            details: None,
+            button: Some(button),
+        })
+    };
+    let approve = Act::Approve {
+        pr: pull(9),
+        head: head.clone(),
+    };
+    let merge = Act::Merge {
+        pr: pull(9),
+        head,
+        base: "main".to_owned(),
+        how: MergeMethod::Squash,
+        approves: false,
+    };
+    desk.room
+        .add(vec![item(1, approve), item(2, merge)])
+        .expect("the items");
+    desk.put(FILE, "the base\ntwo\n");
+    desk.lands("The first line (#11)");
+    let mut told = conflict(&format!("{} merged", URL.replace("/9", "/11")));
+    told.text += &format!(
+        "\nItem 2 of {OWNER}'s list merges one head alone. Once the approvals stand at your new one, ask the manager to \
+         put it there anew."
+    );
+    assert_eq!(desk.look(), [told]);
 }
 
 /// Break: name the base's newest commit whatever brought it.

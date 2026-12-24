@@ -5,11 +5,9 @@ import { map } from './map/map.js'
 import { opens, REST, stops, walk } from './needs.js'
 import { buttons } from './press.js'
 import { forms } from './say/say.js'
-import { askWord, expectPress, follow, lately, press, pressList, read, say } from './source.js'
+import { askWord, expectPress, follow, freeDisk, lately, press, pressList, read, say } from './source.js'
 import { arrive, leave, readTo } from './visit.js'
-import { together } from './together.js'
 import { waiting } from './waiting.js'
-import { waits as waitsPage } from './waits.js'
 
 /** @import { Life, Marks, Parts, Routes } from './answers.js' */
 
@@ -72,13 +70,34 @@ const acts = buttons(
   draw,
   sending,
 )
-const several = el('div', 'several')
-const lists = together(several, { press: (sent, passkey) => answered(pressList(sent, passkey)), expect: expectPress }, look, draw, sending, acts.stand)
 const says = forms(askWord, (sent) => answered(say(sent)), draw)
 byId('say').append(...says.company)
-const list = waitsPage(byId('waits'), acts, several, says)
 
-/** A view draws the answers, and the roles' view the one that the address names. @typedef {{ update(parts: Parts, role?: string): void }} View */
+/** Has the disk measured anew; its mark tells when that is done. */
+function measure() {
+  if (asked?.part === 'disk') asked.stop.abort()
+  readBeside('disk', 'disk.look', { again: 'true' })
+}
+
+/** Deletes from the disk. A look that began before the press doesn't know of it. @param {string[]} marks */
+async function free(marks) {
+  if (asked?.part === 'disk') asked.stop.abort()
+  try {
+    const answer = await freeDisk(marks)
+    if ('freeing' in answer && parts.disk) parts = { ...parts, disk: { ...parts.disk, ...answer } }
+    draw()
+    return answer
+  } finally {
+    // The run may be further than its answer, or have begun without one.
+    diskAsked = undefined
+    readOpened()
+  }
+}
+
+/**
+ * A view draws the answers, and the roles' view the one that the address names. One that holds a list can show an entry.
+ * @typedef {{ update(parts: Parts, role?: string): void, show?(key: string): void }} View
+ */
 
 /** Each view's place and its link; the address names it, and the first where it names none. */
 const VIEWS = /** @type {const} */ ([
@@ -91,13 +110,34 @@ const VIEWS = /** @type {const} */ ([
   ['notes', 'to-notes'],
   ['roles', 'to-roles'],
   ['wishes', 'to-wishes'],
+  ['disk', 'to-disk'],
 ])
 /**
- * The views whose scripts load when they are opened. Their styles stand in the page: a sheet that comes later makes
- * Safari scroll to the view that the address names, whenever the page grows.
+ * The views whose scripts load when they are opened. One with a large style brings it along; the others' stand in the
+ * page.
  * @type {Partial<Record<typeof VIEWS[number][0], (place: HTMLElement) => Promise<View>>>}
  */
 const LATER = {
+  waits: async (place) => {
+    const [{ waits }, { together }] = await Promise.all([import('./waits.js'), import('./together.js')])
+    const several = el('div', 'several')
+    const lists = together(
+      several,
+      { press: (sent, passkey) => answered(pressList(sent, passkey)), expect: expectPress },
+      look,
+      draw,
+      sending,
+      acts.stand,
+    )
+    const list = waits(place, acts, several, says)
+    return {
+      update(parts) {
+        lists.update(parts.waits)
+        list.update(parts, named())
+      },
+      show: list.show,
+    }
+  },
   priorities: async (place) => (await import('./priorities.js')).priorities(place, open),
   ring: async (place) => (await import('./ring/ring.js')).ring(place, open),
   versions: async (place) => (await import('./versions.js')).versions(place),
@@ -106,6 +146,7 @@ const LATER = {
   notes: async (place) => (await import('./notes.js')).notes(place),
   roles: async (place) => (await import('./roles.js')).roles(place, says),
   wishes: async (place) => (await import('./wishes.js')).wishes(place),
+  disk: async (place) => (await import('./disk.js')).disk(place, measure, free),
 }
 /** Those of them that were opened, `null` until their files are there. @type {Map<string, View | null>} */
 const opened = new Map()
@@ -119,6 +160,7 @@ async function load(name) {
   const one = await later(place).catch(() => null)
   opened.set(name, one)
   one?.update(parts, role)
+  if (name === 'waits') showNamed()
   if (!one) {
     const again = el('button', 'button', 'Load the page again')
     again.addEventListener('click', () => location.reload())
@@ -147,7 +189,7 @@ function draw() {
   byId('unread').textContent = unread ? `${unread} ${unread === 1 ? 'task' : 'tasks'} not read whole` : ''
   byId('count').replaceChildren(
     ...(all
-      ? [el('b', '', `${all}`), all === 1 ? 'thing waits on you' : 'things wait on you']
+      ? [el('b', '', `${all}`), el('span', '', all === 1 ? 'thing waits on you' : 'things wait on you')]
       : waits === null
         ? ['What waits on you has no answer now']
         : []),
@@ -157,11 +199,12 @@ function draw() {
   needs.hidden = !all
   needs.textContent = `${all}`
   needs.ariaLabel = `${all} ${all === 1 ? 'thing waits' : 'things wait'} for you: open`
+  const stopped = !!parts.switches?.stopped
+  document.body.classList.toggle('stopped', stopped)
+  byId('more').ariaLabel = stopped ? 'More: all work stands still' : 'More'
   shape.update(parts)
   says.update(parts)
   acts.update(waits?.items ?? [])
-  lists.update(waits)
-  list.update(parts, named())
   for (const one of opened.values()) one?.update(parts, role)
   drawRole()
   drawView()
@@ -184,6 +227,8 @@ const depth = byId('depth')
 const CHOICE = 'shape'
 /** The canvas whose 3D the browser took away. @type {HTMLCanvasElement | undefined} */
 let taken
+/** The parts of the head, which lie over the space. */
+const head = /** @type {HTMLElement[]} */ ([...(document.querySelector('header')?.children ?? [])])
 /** Whether this browser draws in 3D. */
 const deep = !!document.createElement('canvas').getContext('webgl2')
 
@@ -194,12 +239,16 @@ async function choose(name) {
   shape.close()
   try {
     if (name === 'space' && !next) throw new Error('the space did not load')
-    shape = next ? next.space(byId('shape'), open, stand) : map(byId('shape'), open)
+    shape = next ? next.space(byId('shape'), open, { bar: byId('rest'), over: head }, stand) : map(byId('shape'), open)
   } catch {
     return flat()
   }
   depth.textContent = next ? 'Flat map' : 'In 3D'
   shape.update(parts)
+  // The new shape has not heard of the card that stands.
+  stood = ''
+  side?.again()
+  void drawCard()
   if (running) void takeDay(running.signal)
 }
 
@@ -227,6 +276,10 @@ depth.addEventListener('click', () => {
 
 /** The question that the address names. */
 const named = () => location.hash.match(/^#waits\/(.+)$/)?.[1]
+function showNamed() {
+  const key = named()
+  if (key) opened.get('waits')?.show?.(key)
+}
 
 /** Shows the view that the address names; a card opens over the view that stands. */
 function drawView() {
@@ -253,6 +306,15 @@ const stage = el('div', 'stage')
 /** The cards of the tasks that wait, one after another, while the address was reached by their button. */
 const round = walk((task) => turn(task))
 dialog.append(stage, round.place)
+/** Where the card stands: beside the space, or over the view. @type {ReturnType<typeof import('./card.js').beside> | undefined} */
+let side
+/** Shows the card's place, beside the space where the card's script is there. */
+function showCard() {
+  if (side) side.show(view === 'shape' && !!shape.cover)
+  else if (!dialog.open) dialog.showModal()
+}
+/** The address of the card that stands, once the page it names was opened. */
+let stood = ''
 const inRound = () => !!history.state?.round
 const waits = () => stops(parts, opens(acts, says))
 /** When the card where nothing waits any more makes room for the next. @type {ReturnType<typeof setTimeout> | undefined} */
@@ -344,7 +406,7 @@ let rests
 /** Shows the card of the task that the address names. */
 async function drawCard() {
   const named = () => {
-    const id = location.hash.match(/^#task\/(.+)$/)?.[1]
+    const id = location.hash.match(/^#task\/([^/]+)/)?.[1]
     return parts.tasks?.tasks.find((one) => one.id === id)
   }
   /** Whether the address is that of the last stop. */
@@ -355,10 +417,14 @@ async function drawCard() {
       const again = el('button', 'button', 'Load the page again')
       again.addEventListener('click', () => location.reload())
       stage.replaceChildren(el('div', 'failed', el('p', '', 'The card did not load.'), again))
-      if (!dialog.open) dialog.showModal()
+      showCard()
     }
-    if (!loaded) return
+    if (!loaded || made) return
     made = loaded
+    if (dialog.open) dialog.close()
+    const under = /** @type {HTMLElement} */ (byId('to-tasks').parentElement)
+    side = made.beside(dialog, under, (covers, held) => shape.cover?.(covers, held), close)
+    side.turns(() => void drawCard())
   }
   const task = named()
   if (!task) {
@@ -380,14 +446,26 @@ async function drawCard() {
   } else {
     stay()
     round.hide()
-    return dialog.close()
+    stood = ''
+    if (side) side.hide()
+    else dialog.close()
+    shape.card?.()
+    return
   }
-  if (!dialog.open) dialog.showModal()
+  showCard()
+  if (stood === location.hash) return
+  stood = location.hash
+  if (task) shape.card?.(task.id)
+  if (stood.endsWith('/needs')) shown?.needs()
 }
 
-/** Opens a card over the view. @param {string} task */
-function open(task) {
-  history.pushState({ card: true }, '', `#task/${task}`)
+/** Opens a card, at its question where that is asked for. @param {string} task @param {'needs'} [page] */
+function open(task, page) {
+  const address = `#task/${task}${page ? `/${page}` : ''}`
+  // One card takes the place of another, so that one step back leaves both.
+  if (history.state?.card) history.replaceState({ card: true }, '', address)
+  else history.pushState({ card: true }, '', address)
+  stood = ''
   void drawCard()
 }
 
@@ -398,6 +476,18 @@ function close() {
   void drawCard()
 }
 
+// Beside the space the key is the card's too while the space has the focus.
+addEventListener(
+  'keydown',
+  (event) => {
+    if (event.key !== 'Escape' || !side?.on() || document.querySelector('dialog:modal')) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (!shown?.back()) close()
+    else void drawCard()
+  },
+  { capture: true },
+)
 // A page of the card closes first. The key is taken before it cancels the dialog: a browser lets a page stop only the
 // first `cancel` after a press.
 dialog.addEventListener('keydown', (event) => {
@@ -412,7 +502,7 @@ dialog.addEventListener('cancel', (event) => {
   if (!event.cancelable || !shown?.back()) close()
 })
 dialog.addEventListener('click', (event) => {
-  if (event.target === dialog) close()
+  if (event.target === dialog && !side?.on()) close()
   // He may have closed the page that kept the next card waiting.
   else if (inRound() && shown) void drawCard()
 })
@@ -422,8 +512,7 @@ addEventListener('popstate', () => {
   drawRole()
   readOpened(view !== before)
   void drawCard()
-  const key = named()
-  if (key) list.show(key)
+  showNamed()
 })
 
 /**
@@ -431,13 +520,14 @@ addEventListener('popstate', () => {
  * @param {keyof Parts} part
  * @param {keyof Routes} route
  * @param {AbortSignal} signal
+ * @param {Record<string, string>} [fields] of its ask
  */
-async function take(part, route, signal) {
+async function take(part, route, signal, fields) {
   const mine = ++began
-  const answer = await (part === 'traffic' ? lately(signal) : read(route, signal)).catch(() => null)
+  const answer = await (part === 'traffic' ? lately(signal) : read(route, signal, fields)).catch(() => null)
   signal.throwIfAborted()
   if (part === 'waits') {
-    if (mine <= old) return take(part, route, signal)
+    if (mine <= old) return take(part, route, signal, fields)
     old = mine
     awaitNext(/** @type {Parts['waits']} */ (answer))
   }
@@ -481,6 +571,7 @@ function readOpened(opens = false) {
   if (view === 'versions') readBeside('versions', 'versions.read')
   if (view === 'notes') readBeside('notes', 'page.notes')
   if (view === 'wishes') readBeside('wishes', 'page.wishes')
+  if (view === 'disk' && (opens || !parts.disk || told?.disk !== diskAsked)) readBeside('disk', 'disk.look')
   if (view === 'roles' && (opens || !parts.roles || told?.staff !== staffAsked)) readBeside('roles', 'page.roles')
   if (view === 'missed' && !parts.missed) void readMissed()
 }
@@ -489,6 +580,8 @@ function readOpened(opens = false) {
 let told
 /** The staff's mark when the roles were last asked. @type {Marks['staff'] | undefined} */
 let staffAsked
+/** The disk's mark when the disk was last asked. @type {Marks['disk'] | undefined} */
+let diskAsked
 /** The ask under way beside the others. @type {{ part: keyof Parts, stop: AbortController, signal: AbortSignal } | undefined} */
 let asked
 
@@ -497,8 +590,9 @@ let asked
  * view asks along with the others, and the daemon keeps its answer. An ask for the same part that is under way stays.
  * @param {keyof Parts} part
  * @param {keyof Routes} route
+ * @param {Record<string, string>} [fields] of its ask
  */
-function readBeside(part, route) {
+function readBeside(part, route, fields) {
   if (!running || (asked?.part === part && !asked.signal.aborted)) return
   asked?.stop.abort()
   const stop = new AbortController()
@@ -506,7 +600,8 @@ function readBeside(part, route) {
   const then = told
   asked = mine
   if (part === 'roles') staffAsked = told?.staff
-  take(part, route, mine.signal)
+  if (part === 'disk') diskAsked = told?.disk
+  take(part, route, mine.signal, fields)
     .catch(() => {})
     .finally(() => {
       if (asked !== mine) return
@@ -618,6 +713,7 @@ async function live(signal) {
       const now = PARTS.filter((one) => (changed && one[0] === 'tasks' ? !late : moved.includes(one)))
       readOpened()
       if (marks?.store !== next.store || marks?.mail !== next.mail) shown?.again()
+      if (marks?.deploys !== next.deploys) shown?.deployed()
       await Promise.all([
         ...now.map(([part, route]) => take(part, route, signal)),
         takeDay(signal, marks?.store !== next.store),

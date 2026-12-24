@@ -664,6 +664,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "msg park M-0001 --until M-0002 --reason later",
                 "msg taken M-0001",
                 "resolve T-0001 B-1 done",
+                "answer Q-0001 yes",
                 "memory learned T-0001 nothing",
                 "memory read N-0001",
                 "memory propose --body-file -",
@@ -788,7 +789,10 @@ fn each_command_meets_the_queue_as_it_says() {
             ][..],
         ),
         (QueueCheck::Stop(Stop::Gate), &["msg gate on"][..]),
-        (QueueCheck::Stop(Stop::Block), &["block T-0001 w --recommend r"][..]),
+        (
+            QueueCheck::Stop(Stop::Block),
+            &["block T-0001 w --recommend r", "ask T-0001 w --why r"][..],
+        ),
         (
             QueueCheck::Stop(Stop::Changes),
             &["verdict T-0001 https://github.com/ada/company/pull/9 changes --body-file -"][..],

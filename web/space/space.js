@@ -1,7 +1,7 @@
 // The tasks as planets in a wide space round what waits on the owner: far away small lights, close by each with its
 // inside moving. A picture is drawn only while something moves.
 
-import { called, el } from '../dom.js'
+import { called, el, style } from '../dom.js'
 import { turnTo, within } from '../map/camera.js'
 import { places } from '../map/places.js'
 import { awake, spoken } from '../map/planet.js'
@@ -19,6 +19,9 @@ import { ring } from './ring.js'
 import { titles } from './titles.js'
 import { touch } from './touch.js'
 import { view } from './view.js'
+
+// The style comes with the script.
+await style('space.css')
 
 /** @import { Object3D } from 'three' */
 /** @import { Parts, Shape, Task } from '../answers.js' */
@@ -63,12 +66,13 @@ const SLOW_PICTURE_MS = 20
 /**
  * It throws where the browser has no 3D.
  * @param {HTMLElement} place
- * @param {(task: string) => void} open
+ * @param {(task: string, page?: 'needs') => void} open
+ * @param {{ bar: HTMLElement, over: HTMLElement[] }} head the bar its button stands in, and what lies over it
  * @param {(canvas: HTMLCanvasElement) => void} lost the browser took its 3D away; the canvas hears when it is back
  * @param {Look} [look]
  * @returns {Shape}
  */
-export function space(place, open, lost, look = plain) {
+export function space(place, open, { bar, over }, lost, look = plain) {
   const renderer = new WebGLRenderer({ powerPreference: 'low-power' })
   const off = new AbortController()
   const { signal } = off
@@ -100,7 +104,8 @@ export function space(place, open, lost, look = plain) {
   const sky = el('div', 'space-sky', renderer.domElement, layer)
   sky.tabIndex = -1
   place.classList.add('space')
-  place.append(sky, outside.layer, home, none)
+  place.append(sky, outside.layer, none)
+  bar.prepend(home)
   const setTitles = titles()
   const named = names(layer)
 
@@ -128,6 +133,8 @@ export function space(place, open, lost, look = plain) {
   let behind = 0
   let ready = false
   let begun = false
+  /** The task whose card is open. @type {string | undefined} */
+  let carded
   let sharp = SHARPEST
   let blunt = false
   /** @type {number[]} */
@@ -135,20 +142,32 @@ export function space(place, open, lost, look = plain) {
 
   /** @param {Thing} thing */
   const close = ({ radius }) =>
-    V.from(radius, radius === SUN ? V.size.h * 0.2 : Math.min(V.size.h * 0.29, V.size.w * 0.29, 420))
+    V.from(radius, radius === SUN ? V.size.h * 0.2 : Math.min(V.size.h * 0.29, V.wide() * 0.29, 420))
   /** @param {Thing} thing @param {number} [far] */
   function fly(thing, far = close(thing)) {
     V.fly(thing.at, { far, still: still.matches })
     moved()
   }
+  const covers = () => over.filter((one) => one.offsetWidth).map(box)
+  /** How far what lies over the space reaches down from its top, and up from its foot. */
+  function edges(boxes = covers()) {
+    const high = boxes.filter(({ y, bottom }) => y + bottom < V.size.h)
+    const low = boxes.filter((one) => !high.includes(one))
+    return { top: Math.max(0, ...high.map(({ bottom }) => bottom)), foot: Math.max(0, ...low.map(({ y }) => V.size.h - y)) }
+  }
   function whole(quick = false) {
-    V.fly(null, { z: outer * 0.1, far: V.whole(outer), usual: true, still: quick || still.matches })
+    V.fly(null, { ...V.whole(outer, edges()), usual: true, still: quick || still.matches })
     moved()
   }
   /** Whether a thing stands in the last picture with room for its words. @param {Thing} thing */
-  const stands = ({ x, y, seen }) =>
-    seen && x > STEP_OUT && y > STEP_OUT && x < V.size.w - STEP_OUT && y < V.size.h - 2 * STEP_OUT
-  const near = () => order.find((one) => one.px > NEAR && Math.hypot(one.x - V.size.w / 2, one.y - V.size.h / 2) < one.px)
+  function stands({ x, y, seen }) {
+    const { top, foot } = edges()
+    const { left, right } = V.room
+    return seen && x > left + STEP_OUT && y > top + STEP_OUT && x < V.size.w - right - STEP_OUT && y < V.size.h - foot - STEP_OUT
+  }
+  /** How far it stands from the middle, px. @param {Thing} one */
+  const away = (one) => Math.hypot(one.x - V.middle().x, one.y - V.middle().y)
+  const near = () => order.find((one) => one.px > NEAR && away(one) < one.px)
 
   const hand = hands(
     sky,
@@ -157,7 +176,7 @@ export function space(place, open, lost, look = plain) {
       things: () => [sun, ...order],
       press(thing) {
         if (thing === sun && thing.px > NEAR) location.hash = '#waits'
-        else if ('task' in thing && thing.px > NEAR) open(/** @type {Body} */ (thing).id)
+        else if ('task' in thing) open(/** @type {Body} */ (thing).id)
         else fly(thing)
       },
       fly,
@@ -204,8 +223,6 @@ export function space(place, open, lost, look = plain) {
 
   /** What he is close to, he travels with. */
   function join() {
-    /** @param {Body} one */
-    const away = (one) => Math.hypot(one.x - V.size.w / 2, one.y - V.size.h / 2)
     company = order.filter((one) => one.seen && one.px > COMPANY).sort((a, b) => away(a) - away(b))[0]
     V.follow(company?.at ?? null)
   }
@@ -326,7 +343,7 @@ export function space(place, open, lost, look = plain) {
       ...byDepth.toSorted((a, b) => rank(b) - rank(a)).map(title),
       ...named(fliers, V),
     ]
-    const covered = [homeBox()]
+    const covered = covers()
     const written = setTitles(shown, covered)
 
     const turn = { cos: Math.cos(V.at.turn), sin: Math.sin(V.at.turn), slant: Math.sin(V.at.slant), flat: Math.cos(V.at.slant) }
@@ -342,11 +359,15 @@ export function space(place, open, lost, look = plain) {
       .sort((a, b) => Number(!!b.one.asks) - Number(!!a.one.asks) || Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y))
       .map(({ one, x, y }) => ({ words: one.asks ? `${called(one.task)} · ${one.asks}` : called(one.task), asks: !!one.asks, x, y, go: () => fly(one) }))
     if (!inside(sun)) out.unshift({ words: `${count.textContent} ${words.textContent}`.trim() || 'Sun', asks: asksAll > 0, ...way(sun), go: () => fly(sun) })
-    outside.draw(out, V.size, [...covered, ...written])
+    // The arrows stand in what the card leaves.
+    const { left } = V.room
+    const taken = [...covered, ...written].map((one) => ({ ...one, x: one.x - left, right: one.right - left }))
+    outside.draw(out, { w: V.wide(), h, ...edges(covered) }, taken)
   }
 
-  function homeBox() {
-    const { offsetLeft: x, offsetTop: y, offsetWidth, offsetHeight } = home
+  /** The room that one over the space takes. @param {HTMLElement} one */
+  function box(one) {
+    const { offsetLeft: x, offsetTop: y, offsetWidth, offsetHeight } = one
     return { x: x - 6, y: y - 6, right: x + offsetWidth + 6, bottom: y + offsetHeight + 6 }
   }
 
@@ -357,7 +378,7 @@ export function space(place, open, lost, look = plain) {
     const title = el('button', 'space-title')
     title.type = 'button'
     title.dataset.task = task.id
-    title.addEventListener('click', () => open(task.id))
+    title.addEventListener('click', ({ target }) => open(task.id, target instanceof Element && target.closest('em') ? 'needs' : undefined))
     layer.append(title)
     const line = ring(PLANET)
     scene.add(planet.group, line.mesh)
@@ -428,11 +449,13 @@ export function space(place, open, lost, look = plain) {
   }
 
   function limits() {
-    V.limit.far = Math.max(V.whole(outer || 1) * 1.2, outer * 4.5)
+    V.limit.far = Math.max(V.whole(outer || 1, edges()).far * 1.2, outer * 4.5)
   }
   function begin() {
     begun = true
     whole(true)
+    const one = order.find(({ id }) => id === carded)
+    if (one) fly(one)
   }
 
   /** Paints and compiles what is new before it is drawn. */
@@ -541,6 +564,18 @@ export function space(place, open, lost, look = plain) {
       // Else the next picture comes by itself, or none is wanted.
       if (still.matches) ask()
     },
+    cover(covers, held) {
+      if (held) V.stop()
+      V.cover(covers, held)
+      Object.assign(outside.layer.style, { left: `${covers.left}px`, right: `${covers.right}px` })
+      limits()
+      moved()
+    },
+    card(id) {
+      carded = id
+      const one = begun && order.find((one) => one.id === id)
+      if (one) fly(one)
+    },
     tell(beat) {
       const first = told === undefined
       told = beat?.task
@@ -571,6 +606,7 @@ export function space(place, open, lost, look = plain) {
       if (!renderer.getContext().isContextLost()) renderer.forceContextLoss()
       place.classList.remove('space')
       place.replaceChildren()
+      home.remove()
     },
   }
 }

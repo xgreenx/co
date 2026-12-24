@@ -737,7 +737,8 @@ impl SignIns {
         }
         let mut file = state.file.clone();
         if let Some(at) = at {
-            file.browsers.swap_remove(at);
+            // A sign-in keeps its earlier proofs.
+            showed.extend(file.browsers.swap_remove(at).showed);
         }
         let passes = self.admit(&mut state, file, (way, knock), showed)?;
         Ok(Stood::In { passes, shown })

@@ -555,6 +555,16 @@ impl Task {
             .collect()
     }
 
+    /// When `member` gave each verdict in `role` on a PR, in the order they were recorded.
+    pub fn verdict_times(&self, url: &str, member: &str, role: &str) -> Vec<At> {
+        self.thread(url)
+            .into_iter()
+            .filter(|entry| self.member_id(&entry.event.session) == member)
+            .filter(|entry| entry.verdict().is_some_and(|v| v.role == role))
+            .map(|entry| entry.event.at)
+            .collect()
+    }
+
     /// The typed findings of `member`'s own last verdict in `role` on a PR when it was a `changes`, which its next
     /// typed verdict judges; none otherwise.
     pub fn prior(&self, url: &str, member: &str, role: &str) -> &[Tags] {

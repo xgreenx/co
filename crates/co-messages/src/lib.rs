@@ -20,6 +20,7 @@ pub mod files;
 pub mod members;
 pub mod messages;
 pub mod msg;
+pub mod question;
 pub mod queue;
 pub mod send;
 pub mod server;
