@@ -641,7 +641,7 @@ impl Questioning {
             None => Default::default(),
         };
         let recorded = match how {
-            How::Owner { settles: Some(_), .. } => " The decision is recorded by itself.",
+            How::Owner { settles: Some(_), .. } => "",
             _ => "",
         };
         let whole = format!(

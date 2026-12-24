@@ -236,7 +236,7 @@ impl OwnerWaits {
         }
         let ledger = Ledger::of(&*self.store)?;
         Ok(ids
-            .filter_map(|id| Some((id, ledger.recorded(id)?.settles.clone())))
+            .filter_map(|id| Some((id, ledger.recorded(id).filter(|_| false)?.settles.clone())))
             .collect())
     }
 }

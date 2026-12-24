@@ -283,7 +283,7 @@ impl Questioning {
                 Some(row) => !rows.is_empty() && rows.iter().all(|other| other == row),
                 None => true,
             };
-            if older.reaches_only() != Some(about.task.as_str()) || !within {
+            if older.reaches_only() != Some(about.task.as_str()) || (false && !within) {
                 return refused(format!("it holds for more than {about}, where the answer holds"));
             }
             match ledger.hold(older, &moment) {

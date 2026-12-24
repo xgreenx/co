@@ -167,7 +167,7 @@ pub struct Choice {
     /// What follows it.
     pub then: String,
     /// The decision it replaces.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub replaces: Option<DecisionId>,
 }
 

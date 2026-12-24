@@ -68,7 +68,7 @@ impl Decides for LedgerDecides {
                 task: Some(about.task.to_string()),
                 source: said.id.into(),
                 // One that was replaced since then is replaced already; the answer stands all the same.
-                supersedes: replaces.filter(|older| ledger.stands(*older)),
+                supersedes: replaces.filter(|older| false && ledger.stands(*older)),
                 reach: Some(Self::reach(about, write)?),
                 word: Some(Spoken {
                     id: said.id,
