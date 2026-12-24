@@ -33,6 +33,7 @@ use regex::Regex;
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+use toml::de::Error as TomlError;
 
 use crate::path::PosixPath;
 use crate::python::Pattern;
@@ -65,7 +66,7 @@ pub enum AppError {
     Config(#[from] ConfigError),
     /// `app.toml` does not parse.
     #[error("app.toml does not parse: {0}")]
-    Toml(#[from] toml::de::Error),
+    Toml(#[from] TomlError),
     /// `app.toml`'s key starts with a `~` that names no home.
     #[error("app.toml's key {key} names no home: {source}")]
     Home {

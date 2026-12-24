@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use co_core::{At, Build, Clock as _, ConfigError, IfThere as _, Refusal, SystemClock, ToolUseId};
+use co_core::{At, Build, Clock as _, ConfigError, Refusal, SystemClock, ToolUseId};
 use serde::{Deserialize, Serialize};
 
 use crate::Company;
@@ -38,13 +38,7 @@ pub struct ShellToml {
 impl ShellToml {
     /// The table in `build`, read live, so a change holds from the next command on.
     pub fn of(build: &Build) -> Result<ShellToml, ConfigError> {
-        let Some(text) = build.text(FILE).if_there()? else {
-            return Ok(ShellToml::default());
-        };
-        toml::from_str(&text).map_err(|source| ConfigError::Toml {
-            name: FILE.to_owned(),
-            source: Box::new(source),
-        })
+        Ok(build.read_if_there(FILE)?.unwrap_or_default())
     }
 }
 

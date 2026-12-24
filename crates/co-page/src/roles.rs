@@ -11,7 +11,7 @@ use std::sync::Arc;
 use co_core::daemon::{Route, Serves};
 use co_core::{At, Build, Effort, GitDir, Line, MemberName, Refusal, Repo, RoleSettings, Routing, Screens};
 use co_messages::members::KeptStaff;
-use co_roles::roles::{Catalog, Change, Checkout, Committed, Read, Role, TaskPin};
+use co_roles::roles::{Catalog, Change, Checkout, Committed, PersonalityError, Read, Role, TaskPin};
 use serde::{Deserialize, Serialize};
 
 pub use parts::PromptPart;
@@ -220,7 +220,7 @@ impl RoleSetups {
 
     /// What `main` commits, and what the pin of each member the checkout keeps one for does.
     fn pinned(&self, main: &TaskPin) -> Result<(Option<Committed>, BTreeMap<String, Committed>), Refusal> {
-        let refused = |e: co_roles::roles::PersonalityError| Refusal::new(e.to_string());
+        let refused = |e: PersonalityError| Refusal::new(e.to_string());
         let kept = Checkout(self.main.clone()).kept().map_err(refused)?;
         let pins = kept.keys().map(|commit| TaskPin::new(&self.main, commit));
         let pins: Vec<TaskPin> = [main.clone()].into_iter().chain(pins).collect();

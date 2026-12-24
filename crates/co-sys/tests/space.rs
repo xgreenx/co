@@ -1,6 +1,7 @@
 //! What a disk has free, and how a person is told of bytes.
 
 use co_sys::{Bytes, FreeSpace as _};
+use rustix::fs::statvfs;
 use tempfile::TempDir;
 
 /// Breaks: count 1024 in a unit, and the last rows change; choose the unit before the rounding, and one reads "1000 MB".
@@ -38,7 +39,7 @@ fn bytes_fill_the_width_they_are_given() {
 #[test]
 fn a_folder_tells_what_its_disk_has_free_and_a_lost_one_an_error() {
     let folder = TempDir::new().expect("a folder");
-    let disk = rustix::fs::statvfs(folder.path()).expect("the disk");
+    let disk = statvfs(folder.path()).expect("the disk");
     let free = folder.path().free_space().expect("its free space");
     assert!(free > 0 && free < disk.f_blocks * disk.f_frsize, "{free}");
     assert!(folder.path().join("gone").free_space().is_err());

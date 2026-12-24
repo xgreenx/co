@@ -8,6 +8,7 @@ use co_core::company::PROGRAM_REPOSITORY;
 use co_core::{Repo, Sha};
 use co_github::{ActionsRun, Gate, GitHub, GitHubError, NO_MACHINE, RunEvent, Tested};
 use serde::Deserialize;
+use toml::de::Error as TomlError;
 
 /// The folder whose crate names the commit, with the toolchain that builds it.
 pub(super) const FOLDER: &str = "build/co";
@@ -31,7 +32,7 @@ const MACOS: Checks = Checks {
 pub enum PinError {
     /// The manifest is no manifest, or has no `co-cli`.
     #[error("{PIN} names no co-cli: {0}")]
-    Manifest(#[from] toml::de::Error),
+    Manifest(#[from] TomlError),
     /// The line names neither a commit of a GitHub repository nor a folder.
     #[error(
         "{PIN}: co-cli has a git address `https://github.com/<owner>/<repo>` and a rev of 40 characters, or a path"

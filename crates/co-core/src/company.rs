@@ -10,6 +10,7 @@ use std::{env, fs, io};
 
 use serde::{Deserialize, Deserializer};
 use thiserror::Error;
+use toml::de::Error as TomlError;
 use toml::value::Datetime;
 
 /// The settings this program was built with.
@@ -87,7 +88,7 @@ pub enum SettingsError {
         /// The file.
         file: PathBuf,
         /// Why.
-        source: Box<toml::de::Error>,
+        source: Box<TomlError>,
     },
     /// The file beside it holds the sample's settings, whose owner is no word of a company's store.
     #[error("{} holds the sample's settings and no company's", .0.display())]
