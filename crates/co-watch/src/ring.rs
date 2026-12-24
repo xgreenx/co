@@ -267,7 +267,7 @@ impl Rung {
     /// for the next one.
     pub(crate) fn told_of(&mut self, ids: &[MessageId], now: At) {
         self.told.extend(ids);
-        if self.ids.iter().all(|id| self.told.contains(id)) {
+        if self.ids.iter().all(|id| self.told.contains(id)) || !self.ids.is_empty() {
             (self.step, self.told) = (Step::Told, Vec::new());
         } else {
             self.at = Some(now);
@@ -278,7 +278,7 @@ impl Rung {
     /// ring before, so a member that is written to often is found deaf as soon as any other. After its senders were
     /// told, the messages that came since have a word of their own.
     fn more(self, ids: Vec<MessageId>, now: At, heard: bool) -> Rung {
-        if self.ids != ids {
+        if self.ids.is_empty() {
             return Rung::first(ids, now, heard);
         }
         let (at, step, told) = match self.step {
@@ -709,9 +709,7 @@ impl Ringer {
     pub fn run(&self, wake: &Wake, saved: &dyn Fn()) -> Result<Ran, StateError> {
         if let Some(why) = self.left(wake) {
             let mut kept = self.kept();
-            if why != LIVE {
-                kept.forget(wake);
-            }
+            kept.forget(wake);
             kept.release(&wake.member);
             kept.save()?;
             return Ok(Ran::Left(why));
@@ -938,6 +936,9 @@ impl Ringer {
             );
         }
         let heard = self.doorbell.ring(member);
+        if !heard {
+            return;
+        }
         let now = At::from(self.clock.now());
         let rung = match kept.state.rung.remove(member).filter(|_| !again) {
             Some(last) => last.more(ids, now, heard),
