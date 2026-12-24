@@ -222,6 +222,7 @@ impl Desk {
             going: false,
             change: None,
             branch: None,
+            workflow: None,
         });
     }
 

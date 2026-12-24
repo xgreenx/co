@@ -1,7 +1,7 @@
 //! A member's next moves on open tasks, the asks it owes an answer, the closed tasks it owes its answer on and its
 //! move PRs red at their head: what `co next` prints, each task read as the owner watch reads it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 
@@ -333,7 +333,8 @@ impl Next {
             return Err(NextError::Stranger(member.to_owned()));
         }
         carry.expect(&open.iter().flat_map(|task| task.unsettled()).collect::<Vec<_>>());
-        let merging = Merging::read(reads, member, &listing, carry);
+        let staffing = around.roster.staffing();
+        let merging = Merging::read(reads, member, staffing.gone, &listing, carry);
         let mut next = Next {
             conflicts_unread: reads.conflicts.is_none(),
             ..Next::default()
@@ -345,7 +346,6 @@ impl Next {
                 Item::Unread { .. } => {}
             }
         }
-        let staffing = around.roster.staffing();
         let ids: Vec<TaskId> = open.iter().filter_map(|task| task.id.parse().ok()).collect();
         let questions = (reads.questions)(ids)?;
         let planned = open.iter().filter(|task| task.step() == Step::Execution);
@@ -533,15 +533,25 @@ struct Merging {
 
 impl Merging {
     /// The merge states of the open `tasks`' PRs at their merge turn, as `reads.github` tells them; none without GitHub. A PR
-    /// whose turn the carry cannot tell is not at it: its task's owners tell it unread. Whose merge one is moves only
-    /// its task's managers, so its files are read where `member` is one.
-    fn read<C: Carries + ?Sized>(reads: &Reads<'_>, member: &str, tasks: &Listing, carry: &mut C) -> Merging {
+    /// whose turn the carry cannot tell is not at it: its task's owners tell it unread. A PR's state moves its developer
+    /// and its task's managers alone, so it is read where `member`, with the staff but `gone`, is one of them, and its
+    /// files, which tell whose merge it is, where it manages the task.
+    fn read<C: Carries + ?Sized>(
+        reads: &Reads<'_>,
+        member: &str,
+        gone: &BTreeSet<String>,
+        tasks: &Listing,
+        carry: &mut C,
+    ) -> Merging {
         let mut merging = Merging::default();
         let mut at_merge = Vec::new();
         for task in tasks.iter().filter(|task| task.open()) {
             let managed = task.managed_by(member);
             let mut turns = task.turns(carry);
             for pr in task.unsettled() {
+                if !managed && task.developer(pr, gone) != Some(member) {
+                    continue;
+                }
                 let Ok(Some(turn)) = turns.turn(pr) else { continue };
                 if turn.who == Who::Merge
                     && let Ok(said) = turns.said(pr, turn.sha.as_ref(), tasks.iter())

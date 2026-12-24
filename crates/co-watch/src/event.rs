@@ -35,6 +35,9 @@ pub struct GitHubEvent {
     /// The branch a push moved; none for a tag.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
+    /// The file of the workflow a run is of, such as `ci.yml`; none for any other event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<String>,
 }
 
 /// What an event of a pull request did to it.
@@ -95,6 +98,7 @@ impl GitHubEvent {
             going: false,
             change: None,
             branch: None,
+            workflow: None,
         }
     }
 }

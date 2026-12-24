@@ -188,6 +188,7 @@ fn event(kind: Kind, repo: &str, head: &str) -> GitHubEvent {
         going: true,
         change: None,
         branch: None,
+        workflow: None,
     }
 }
 
@@ -350,14 +351,23 @@ fn a_merged_pull_request_s_run_is_told_in_each_open_task_that_links_it() {
     assert_eq!(desk.told(SECOND).len(), 1);
 }
 
-/// Break: ring for another repository's run.
+/// An event that names no workflow may be of a followed one. Break: ring for another repository's run, or for each
+/// run of a followed repository.
 #[test]
-fn a_run_of_a_followed_repository_alone_brings_a_look() {
+fn a_run_of_a_followed_workflow_alone_brings_a_look() {
     let desk = Desk::with_rows(&[]);
     let mut news = desk.duty.news().expect("the news").expect("a bell");
-    desk.news.hear(&event(Kind::WorkflowRun, REPO, "a"));
-    news.wait().expect("a ring");
-    desk.news.hear(&event(Kind::WorkflowRun, "acme/other", "a"));
+    let run_of = |repo, workflow: &str| GitHubEvent {
+        workflow: Some(workflow.to_owned()),
+        ..event(Kind::WorkflowRun, repo, "a")
+    };
+    let followed = desk.duty.rows[0].workflow.clone();
+    for ours in [run_of(REPO, &followed), event(Kind::WorkflowRun, REPO, "a")] {
+        desk.news.hear(&ours);
+        news.wait().expect("a ring");
+    }
+    desk.news.hear(&run_of(REPO, "check.yml"));
+    desk.news.hear(&run_of("acme/other", &followed));
     drop(desk);
     assert!(news.wait().is_err(), "nothing rang");
 }
