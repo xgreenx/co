@@ -261,7 +261,7 @@ fn a_daemon_that_starts_runs_the_list_of_a_browser_that_is_still_in() {
         if out {
             let door = &office.desk.page;
             let browser = door.press(Way::Inside, &press).expect("an answer").expect("it is in");
-            door.end(&browser).expect("ended");
+            door.end(&browser).expect("ended").kept.expect("written");
             office.desk.wind(SignedDuration::from_mins(1));
             office.desk.inside("Safari");
         }

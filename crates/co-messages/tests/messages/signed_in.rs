@@ -656,7 +656,11 @@ fn a_sign_in_keeps_its_earlier_proofs() {
         panic!("one browser: {:?}", list.browsers);
     };
     assert_eq!(browser.showed, [kind("mail"), ProofKind::Passkey].into());
-    desk.page.take_off(&asking(BOSS), 2).expect("off");
+    desk.page
+        .take_off(&asking(BOSS), 2)
+        .expect("off")
+        .kept
+        .expect("written");
     assert!(!desk.looks(&passes.look, true));
     assert!(
         desk.page
