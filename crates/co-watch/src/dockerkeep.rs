@@ -361,6 +361,7 @@ impl Keeper {
 
     fn run(mut self, heard: &Receiver<Input>) {
         self.look();
+        self.go_on();
         loop {
             self.serve(true);
             let due = self.due();
@@ -380,6 +381,15 @@ impl Keeper {
             if changed {
                 self.look();
             }
+        }
+    }
+
+    /// Tells of Docker where this daemon starts amid a hold: the one before it told only its own checks.
+    fn go_on(&self) {
+        let now = self.now();
+        let held = self.kept.holds.all().iter().any(|hold| hold.until > now);
+        if held && self.power == Power::On && Docker::of_machine(&self.machine()).running().is_ok() {
+            self.news.answered();
         }
     }
 
