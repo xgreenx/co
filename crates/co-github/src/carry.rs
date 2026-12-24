@@ -210,8 +210,8 @@ pub struct Carry<'a> {
     held: bool,
 }
 
-/// When an answer was read, and the answer.
-type Timed<T> = (Duration, T);
+/// Each answer by what was asked, with when it was read.
+type Answers<Q, A> = Mutex<HashMap<Q, (Duration, A)>>;
 
 /// What a carry has read of GitHub, by the clock it was read on. Each lock but [`Read::looks`]' and [`Read::bases`]' is
 /// held for no read of GitHub.
@@ -220,10 +220,10 @@ struct Read {
     looks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     /// Each PR's base branch and that branch's tip, from one read, or why that read did not tell them. Its lock is held
     /// through the read, which is one for all the PRs a caller expects.
-    bases: Mutex<HashMap<PullRequestRef, Timed<Result<Base, Arc<GitHubError>>>>>,
-    heads: Mutex<HashMap<(String, String), Timed<Vec<String>>>>,
+    bases: Answers<PullRequestRef, Result<Base, Arc<GitHubError>>>,
+    heads: Answers<(String, String), Vec<String>>,
     /// The last failed read of each PR at a commit: until it is asked again, both questions there fail with it.
-    failed: Mutex<HashMap<(String, String), Timed<CarryError>>>,
+    failed: Answers<(String, String), CarryError>,
     /// Each compare of two commits, or why GitHub's list of its files is no whole one.
     compares: Mutex<LruCache<(Repo, String, String), Compared>>,
     /// The merged PRs a PR stood on, by the PR, its head and its base's tip: a PR merges only as the tip moves.
