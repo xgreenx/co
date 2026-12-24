@@ -109,7 +109,10 @@ impl Sending {
             let past = mailroom.offers().filter(|item| {
                 let moved =
                     item.link.as_ref() == Some(pr) && item.button.as_ref().is_some_and(|act| act.head() != head);
-                moved && !mailroom.press(item.n).is_some_and(PressedAct::is_open)
+                moved
+                    && !mailroom
+                        .press(item.n)
+                        .is_some_and(|press| press.is_open() && item.n == 0)
             });
             let done = past.map(|item| {
                 Record::AwaitedDone(AwaitedDone {

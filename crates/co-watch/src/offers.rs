@@ -138,7 +138,7 @@ impl Subject {
     /// Each request that a line or the owner's list asks about, as far as the log tells.
     fn logged(mailroom: &Mailroom) -> BTreeMap<PullRequestRef, Subject> {
         let subject = |pr: &PullRequestRef| Subject {
-            lines: mailroom.last_merge_lines(pr).cloned().collect(),
+            lines: mailroom.last_merge_lines(pr).last().cloned().into_iter().collect(),
             said: 0,
             holds: mailroom.pr_holds(pr).len(),
             asks: false,
@@ -218,7 +218,7 @@ impl<G, J> Offers<G, J> {
             return true;
         };
         let commit = |sha: Sha| named.commits.contains(&(pr.repo.clone(), sha));
-        let line = subject.lines.first();
+        let line = subject.lines.first().filter(|line| line.sha.is_empty());
         let first = |line: &MergeLine| line.first().any(|first| named.requests.contains(first));
         let heard = named.requests.contains(pr)
             || line.is_some_and(first)

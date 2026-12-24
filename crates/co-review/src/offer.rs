@@ -59,9 +59,7 @@ impl Company<'_> {
         let checks = standing.ci.required_checks();
         // Where GitHub runs no check, the runs that the line names stand for them, and `stops` tells one left out.
         let unchecked = match &checks {
-            RequiredChecks::Absent(required) => {
-                !required.is_empty() || !self.config.approvals.merge.asks_runs(&pr.repo)
-            }
+            RequiredChecks::Absent(required) => !required.is_empty(),
             _ => false,
         };
         if unchecked || stops.iter().any(|stop| stop.kind != StopKind::Approval) {
