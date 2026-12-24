@@ -22,7 +22,7 @@ impl Page {
     }
 
     fn walked(&self, task: &str) -> Result<Walked, Refusal> {
-        // A kept index reads only what the store's journal names, which these lines are not in.
+        // The test's lines stand in no journal, so a kept index would miss them.
         let store = Arc::new(Store::folder(self.home.path().join("tasks")));
         let route = TaskSteps {
             questions: self.questions.clone(),
@@ -104,8 +104,8 @@ fn each_step_stands_with_its_time() {
     assert_eq!(serde_json::from_str::<Walk>(&wire).expect("it reads"), walks[4]);
 }
 
-/// Breaks, each in turn: count a blocker for a member; count a question that blocks nothing; count two that overlap twice; or leave a wait whole in each step
-/// it reaches into.
+/// Breaks, each in turn: count a blocker for a member; count a question that blocks nothing; count an overlap twice; or
+/// count a wait whole in each step it reaches.
 #[test]
 fn a_blocker_for_the_owner_is_a_wait_of_the_steps_it_stood_in() {
     let page = Page::open();

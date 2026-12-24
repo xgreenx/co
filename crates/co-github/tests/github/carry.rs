@@ -372,8 +372,6 @@ mod restacked {
     }
 }
 
-/// The PR stands on another one, `below`, whose head the verdict's commit A holds; both have trunk as their base. The
-/// other one is squashed onto trunk, and B merges trunk in.
 mod on_base {
     use super::*;
 
@@ -453,6 +451,8 @@ mod on_base {
     }
 }
 
+/// The PR stands on another one, `below`, whose head the verdict's commit A holds; both have trunk as their base. The
+/// other one is squashed onto trunk, and B merges trunk in.
 mod landed {
     use super::*;
 
