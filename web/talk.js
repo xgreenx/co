@@ -70,7 +70,7 @@ export function talk(send) {
     go.ariaLabel = go.title = 'Send'
     const inputs = el('fieldset', '', own.tools, own.place, go)
     inputs.ariaLabel = 'Write in this talk'
-    const told = el('p', 'told')
+    const told = el('p', 'going')
     told.role = 'status'
     const check = () => {
       go.disabled = !own.ready()

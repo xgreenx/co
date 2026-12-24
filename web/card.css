@@ -167,8 +167,8 @@
 .write textarea { box-sizing: border-box; width: 100%; min-height: var(--touch); max-height: 9rem; padding: 0.6rem 0.9rem; border: 1px solid var(--line); border-radius: 1.4rem; background: var(--soft); color: inherit; font: inherit; line-height: 1.4; resize: none; field-sizing: content; }
 .write .advise { grid-area: send; display: grid; place-content: center; width: var(--touch); padding: 0; }
 .write .advise svg { width: 1.4rem; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
-.write .told { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0 0 0.5rem; }
-.write .told:empty { display: none; }
+.write .going { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0 0 0.5rem; }
+.write .going:empty { display: none; }
 .log .settled { justify-self: stretch; padding: 0.5rem 0.8rem; border-left: 3px solid var(--bright); border-radius: 0.3rem 0.8rem 0.8rem 0.3rem; background: var(--soft); font-weight: 600; }
 .log .settled small { display: block; color: var(--quiet); font-weight: 400; }
 .log .over { border-color: var(--line); color: var(--quiet); font-weight: 400; }
