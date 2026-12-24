@@ -6,7 +6,7 @@ use std::path::{Component, Path, PathBuf};
 
 use co_core::{Build, ConfigError};
 use jiff::SignedDuration;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// The file's name in the build folder.
 const FILE: &str = "docker.toml";
@@ -38,7 +38,7 @@ impl DockerRules {
 }
 
 /// A folder the machine sees.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Mount {
     /// Where it stands.
@@ -59,7 +59,7 @@ impl fmt::Display for Mount {
 }
 
 /// A folder below the account's home, never the home itself.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "PathBuf")]
 pub struct MountPath(PathBuf);
 
