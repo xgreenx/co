@@ -388,7 +388,7 @@ impl Keeper {
     fn go_on(&self) {
         let now = self.now();
         let held = self.kept.holds.all().iter().any(|hold| hold.until > now);
-        if held && self.power == Power::On && Docker::of_machine(&self.machine()).running().is_ok() {
+        if held && Docker::of_machine(&self.machine()).running().is_ok() {
             self.news.answered();
         }
     }
