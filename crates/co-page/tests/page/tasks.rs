@@ -54,6 +54,7 @@ impl Page {
     /// The route over this company.
     pub(crate) fn tasks(&self) -> OpenTasks {
         OpenTasks {
+            questions: self.questions.clone(),
             store: self.store(),
             staff: Arc::clone(&self.days.staff),
             screens: Arc::clone(&self.days.screens),

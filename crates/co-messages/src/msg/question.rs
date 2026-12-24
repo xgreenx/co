@@ -1,4 +1,4 @@
-//! `question.ask`, `question.answer` and `question.open`: the daemon's answers on the questions of a task. A question,
+//! `question.ask`, `question.answer` and `question.raised`: the daemon's answers on the questions of a task. A question,
 //! what becomes of it and the messages that say so are one write. Who asks, who may answer and whom an answer goes to
 //! are read from the task and the staff at that moment, never taken from the caller.
 
@@ -12,6 +12,7 @@ use co_core::{
     At, DecisionId, MANAGER, MemberName, OneLine as _, Plan, QuestionId, Refusal, Routing, TEAM_LEAD, TaskId, TooLong,
 };
 use co_ledger::decisions::Settles as _;
+use co_store::raised::TaskQuestions;
 use co_store::roster::Directory;
 use co_store::store::Store;
 use co_store::task::{Task, TaskFile, Tasks as _};
@@ -24,7 +25,7 @@ use crate::messages::mailroom::Mailroom;
 use crate::messages::questions::{Asked, Ended, How, Open, Passed, Question};
 use crate::messages::record::{AwaitedDone, Ending, MessageId, Record, Sent, Wake};
 use crate::question::{
-    About, AnswerRoute, Answered, Answering, AskRoute, Asking, OpenRoute, Placed, Reply, Waiting, Waits, Whom,
+    About, AnswerRoute, Answered, Answering, AskRoute, Asking, Placed, RaisedRoute, Reply, Waiting, Waits, Whom,
 };
 use crate::send::{Dispatched, Sending};
 
@@ -448,6 +449,7 @@ impl Asking {
             choices: self.choices,
             recommend: self.recommend,
             because: self.because.map(trimmed).unwrap_or_default(),
+            blocks: false,
             needs: self.needs,
             told: self.told,
         }
@@ -975,8 +977,8 @@ impl Answer<AnswerRoute> for Questioning {
     }
 }
 
-impl Answer<OpenRoute> for Questioning {
-    fn answer(&self, _: &answer::Asking, task: TaskId) -> Result<Vec<QuestionId>, Refusal> {
-        Ok(self.sending.room.read(|mailroom| mailroom.questions().of(&task)))
+impl Answer<RaisedRoute> for Questioning {
+    fn answer(&self, _: &answer::Asking, tasks: Vec<TaskId>) -> Result<TaskQuestions, Refusal> {
+        Ok(self.sending.room.read(|mailroom| mailroom.questions().of(&tasks)))
     }
 }
