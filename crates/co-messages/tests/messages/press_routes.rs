@@ -5,7 +5,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use co_core::daemon::Serves as _;
-use co_messages::button::list::ListStand;
 use co_messages::button::{Sent, Stand};
 use co_messages::door::{Let, Pass};
 use co_messages::messages::mailroom::Mailroom;
@@ -66,10 +65,6 @@ impl Office {
             "{became:?}"
         );
         assert_eq!(self.page.world.await_started(1), pages(&[1]));
-    }
-
-    fn has_ended(&self) -> bool {
-        matches!(self.page.list().stand, ListStand::Ended { .. })
     }
 }
 
