@@ -355,7 +355,7 @@ impl<'a> Carry<'a> {
         Self {
             github,
             clock,
-            known,
+            known: Known::new(known.root),
             expected: Vec::new(),
             read: Arc::default(),
             held: false,

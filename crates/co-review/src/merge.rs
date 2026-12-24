@@ -869,7 +869,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             table: &self.config.approvals.merge,
             github,
         };
-        Ok(judge.over(pr, &state.approved.said, state.files(github)?))
+        Ok(judge.ruling(pr, &state.approved.said)?)
     }
 
     /// Refused while the owner's stop of all work stands, and unless this session holds a position in the PR's task that
