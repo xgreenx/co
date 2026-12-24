@@ -63,7 +63,7 @@ const SLOW_PICTURE_MS = 20
 /**
  * It throws where the browser has no 3D.
  * @param {HTMLElement} place
- * @param {(task: string) => void} open
+ * @param {(task: string, page?: 'needs') => void} open
  * @param {(canvas: HTMLCanvasElement) => void} lost the browser took its 3D away; the canvas hears when it is back
  * @param {Look} [look]
  * @returns {Shape}
@@ -128,6 +128,8 @@ export function space(place, open, lost, look = plain) {
   let behind = 0
   let ready = false
   let begun = false
+  /** The task whose card is open. @type {string | undefined} */
+  let carded
   let sharp = SHARPEST
   let blunt = false
   /** @type {number[]} */
@@ -157,7 +159,7 @@ export function space(place, open, lost, look = plain) {
       things: () => [sun, ...order],
       press(thing) {
         if (thing === sun && thing.px > NEAR) location.hash = '#waits'
-        else if ('task' in thing && thing.px > NEAR) open(/** @type {Body} */ (thing).id)
+        else if ('task' in thing) open(/** @type {Body} */ (thing).id)
         else fly(thing)
       },
       fly,
@@ -357,7 +359,7 @@ export function space(place, open, lost, look = plain) {
     const title = el('button', 'space-title')
     title.type = 'button'
     title.dataset.task = task.id
-    title.addEventListener('click', () => open(task.id))
+    title.addEventListener('click', ({ target }) => open(task.id, target instanceof Element && target.closest('em') ? 'needs' : undefined))
     layer.append(title)
     const line = ring(PLANET)
     scene.add(planet.group, line.mesh)
@@ -433,6 +435,8 @@ export function space(place, open, lost, look = plain) {
   function begin() {
     begun = true
     whole(true)
+    const one = order.find(({ id }) => id === carded)
+    if (one) fly(one)
   }
 
   /** Paints and compiles what is new before it is drawn. */
@@ -478,6 +482,20 @@ export function space(place, open, lost, look = plain) {
     renderer.setSize(w, h)
     limits()
   }
+  /** Where the middle of the space is in the window. */
+  const middle = () => {
+    const { left, width } = sky.getBoundingClientRect()
+    return left + width / 2
+  }
+  let stood = 0
+  /** Takes a new size at once, so that no empty picture is seen. */
+  function fit() {
+    if (sky.clientWidth === V.size.w && sky.clientHeight === V.size.h) return
+    resize()
+    stood = middle()
+    cancelAnimationFrame(frame)
+    draw(performance.now())
+  }
   // Another view hides the space, which then draws nothing.
   const sized = new ResizeObserver(() => {
     if (!sky.clientWidth) {
@@ -486,7 +504,7 @@ export function space(place, open, lost, look = plain) {
       frame = timer = 0
       return
     }
-    resize()
+    fit()
     if (order.length && !begun) begin()
     last = performance.now()
     ask()
@@ -540,6 +558,18 @@ export function space(place, open, lost, look = plain) {
       crew.live(life, travels() && performance.now() - touched < GONE_MS)
       // Else the next picture comes by itself, or none is wanted.
       if (still.matches) ask()
+    },
+    beside(id) {
+      carded = id
+      if (!sky.clientWidth || !begun) return
+      // What he sees stays where it is, and then he flies.
+      const moved = stood - middle()
+      V.stop()
+      if (moved) V.pull(moved, 0)
+      fit()
+      const one = order.find((one) => one.id === id)
+      if (one) fly(one)
+      ask()
     },
     tell(beat) {
       const first = told === undefined

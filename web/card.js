@@ -529,6 +529,10 @@ export function card(place, acts, says, close) {
     /** Reads what was said since. */
     again: words.again,
     back: shut,
+    /** Opens what waits on the owner, where something does. */
+    needs() {
+      if (first.left()) open('needs')
+    },
     /** Whether a page of it is open. */
     reads: () => !!at,
     /** No text of a task that may no longer be shown stays in the page. */

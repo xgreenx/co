@@ -672,6 +672,8 @@ export interface Shape {
   update(parts: Parts): void
   /** Where it shows the members, each new answer on what they do. */
   live?(life: Life): void
+  /** Where a card may stand beside it: that the card of a task came, or without one, that it went. */
+  beside?(task?: string): void
   /** Shows what one task did in a playback; without a beat, that none is told. */
   tell?(beat?: { task: string; acts: Act[] }): void
   close(): void
