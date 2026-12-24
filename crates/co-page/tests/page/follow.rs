@@ -12,7 +12,7 @@ use co_page::follow::{Follow, FollowRoute, Followed, Follows, Marks};
 use tempfile::TempDir;
 
 /// The parts that change outside the mailroom.
-const PARTS: [Part; 7] = [
+const PARTS: [Part; 8] = [
     Part::Store,
     Part::Staff,
     Part::Prs,
