@@ -6,7 +6,7 @@ import { COUNTS, deployments } from './deploys.js'
 import { slider } from './glass.js'
 import { held } from './held.js'
 import { crew, everyone, mates } from './team.js'
-import { called, day, el, ending, linked, moment, prLink, swap } from './dom.js'
+import { SETTLES, called, day, el, ending, linked, moment, prLink, swap } from './dom.js'
 import { settled } from './press.js'
 import { plan, said } from './source.js'
 import { svg } from './svg.js'
@@ -39,8 +39,6 @@ const MOVES = { author: 'its author goes on', reviewers: 'waits for its reviewer
 const SHOWN = 6
 /** How long an answered question shows what became of it before the next one comes, ms. */
 const STAYS = 1_600
-/** How long the next one takes no press, which was meant for the one before it, ms. */
-const SETTLES = 500
 
 const ICONS = {
   drop: 'M12 3.5s6.2 6.6 6.2 10.8a6.2 6.2 0 0 1-12.4 0C5.8 10.1 12 3.5 12 3.5zM12 17.2a3 3 0 0 0 3-3',
@@ -504,7 +502,7 @@ export function card(place, acts, says, close) {
     // The last question was answered elsewhere while its page was open.
     if (at === 'needs' && !own.length) shut()
 
-    team.more.replaceChildren(...(on.length ? [el('span', '', `${on.length}`)] : []), ...(on.length > 2 ? [el('span', 'rest', `${on.length - 2} more`)] : []))
+    team.more.textContent = on.length ? `${on.length}` : ''
     takes.show(task.id)
     minutes ??= setInterval(() => drawTeam(), COUNTS)
     drawTeam = () => {

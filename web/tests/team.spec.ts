@@ -1,5 +1,6 @@
 import type { Company } from './open.js'
 import { expect, test } from './open.js'
+import { SIGILS } from '../sigils.js'
 
 const NOW = '2026-05-04T12:00:00Z'
 
@@ -23,20 +24,20 @@ function three(company: Company) {
 }
 
 // Breaks: take the row that comes first for the one in hand; or leave who waits in the order of the plan.
-test('the team shows who has what in hand and since when, and who waits for whom', async ({ company, page }, info) => {
+test('the team is an emblem and a number for each kind, and its page says who has what and since when', async ({ company, page }, info) => {
   three(company)
   await company.open('/#task/T-0001')
   const tile = page.locator('#card .team')
-  await expect(tile.locator('li').first()).toHaveText('developer22 min')
-  await expect(tile.locator('li')).toHaveText(['developer22 min', 'developerwaits', 'reviewerrests'])
-  await expect(tile.locator('li .sigil')).toHaveCount(3)
-  await page.clock.fastForward('02:00')
-  await expect(tile.locator('li').first()).toHaveText('developer24 min')
+  await expect(tile.getByRole('img', { name: '2 developers, 1 reviewer' })).toHaveText('21')
+  await expect(tile.locator('.sigil')).toHaveCount(2)
   await page.screenshot({ path: info.outputPath('tile.png') })
   await tile.getByRole('button', { name: 'Open Team' }).click({ position: { x: 20, y: 12 } })
   const all = page.locator('#card .mates li')
   await expect(all).toHaveCount(3)
   await expect(all.nth(0)).toContainText('developer, dev-1Basket: a piece')
+  await expect(all.nth(0)).toContainText('22 min')
+  await page.clock.fastForward('02:00')
+  await expect(all.nth(0)).toContainText('24 min')
   await expect(all.nth(1)).toHaveClass(/under/)
   await expect(all.nth(1)).toContainText('Waits for dev-1')
   await expect(all.nth(1)).toContainText('has Mail: a piece')
@@ -50,19 +51,36 @@ test('the team shows who has what in hand and since when, and who waits for whom
 test('a row that is taken while the card is open counts from then', async ({ company, page }) => {
   three(company)
   await company.open('/#task/T-0001')
-  const tile = page.locator('#card .team')
-  await expect(tile.locator('li').first()).toHaveText('developer22 min')
+  await page.locator('#card .team').getByRole('button', { name: 'Open Team' }).click({ position: { x: 20, y: 12 } })
+  const first = page.locator('#card .mates li').first()
+  await expect(first).toContainText('22 min')
   company.answers['page.rows']!.rows[0]!.taken = '2026-05-04T11:57:00Z'
   company.move('store')
-  await expect(tile.locator('li').first()).toHaveText('developer3 min')
+  await expect(first).toContainText('Calendar: a piece')
+  await expect(first).toContainText('3 min')
 })
 
-test('a member whose role has no emblem has its role alone, and one that nobody knows its name', async ({ company, page }) => {
+test('a kind without an emblem has its name, and so have those that nobody knows', async ({ company, page }) => {
   three(company)
   company.answers['page.look']!.sigils = {}
   company.answers['page.members']!.members.pop()
   await company.open('/#task/T-0001')
   const tile = page.locator('#card .team')
-  await expect(tile.locator('li')).toHaveText(['developer22 min', 'developerwaits', 'rev-1rests'])
+  await expect(tile.getByRole('img', { name: '2 developers, 1 not known here' })).toHaveText('developer2not known1')
   await expect(tile.locator('.sigil')).toHaveCount(0)
+})
+
+// Break: leave each emblem as large as beside few.
+test('eleven kinds stand whole on the smallest phone', async ({ company, page }, info) => {
+  await page.setViewportSize({ width: 360, height: 560 })
+  const { answers } = company
+  const roles = Object.keys(SIGILS)
+  answers['page.look']!.sigils = Object.fromEntries(roles.map((name) => [name, name]))
+  answers['page.members']!.members = roles.flatMap((role, i) => Array.from({ length: i ? 1 : 12 }, (_, n) => ({ name: `${role}-${n}`, role, state: 'idle' as const, since: NOW })))
+  answers['page.tasks']!.tasks[0].rows = answers['page.members']!.members.map(({ name }) => ({ id: name, label: null, owners: [name], free_for: null, on_hold: null }))
+  await company.open('/#task/T-0001')
+  const tile = page.locator('#card .team')
+  await expect(tile.locator('.sigil')).toHaveCount(11)
+  await page.screenshot({ path: info.outputPath('eleven.png') })
+  for (const one of await tile.locator('.kinds > span').all()) await expect(one).toBeInViewport({ ratio: 0.95 })
 })

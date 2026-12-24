@@ -43,17 +43,18 @@ const long = ({ since }) => (since ? lasted(Math.max(60_000, Date.now() - Date.p
 /** The emblem of their role, if it has one. @param {Mate} mate @param {Parts} parts @param {number} size */
 const emblem = ({ member }, { look }, size) => sigil(member && look?.sigils[member.role ?? ''], size) ?? ''
 
-/** The tile: each by their role, with how long they have had what is in hand. @param {Mate[]} all @param {Parts} parts */
-export const crew = (all, parts) =>
-  all.length
-    ? el('ul', 'some', ...all.map((mate) => {
-      const { name, member, row, works, waits } = mate
-      const has = row?.label ?? row?.id ?? ''
-      const one = el('li', state(mate), emblem(mate, parts, 20), el('span', '', role(mate) || name), ...(has ? [el('span', 'has', has)] : []), el('small', '', works ? long(mate) || 'at work' : waits ? 'waits' : 'rests'))
-      one.title = name
-      return one
-    }))
-    : el('p', 'quiet', 'nobody')
+/** The tile: the emblem of each kind of worker with how many there are, the most first. @param {Mate[]} all @param {Parts} parts */
+export function crew(all, parts) {
+  if (!all.length) return el('p', 'quiet', 'nobody')
+  /** @type {Map<string, Mate[]>} */
+  const kinds = new Map()
+  for (const mate of all) kinds.set(role(mate), [...(kinds.get(role(mate)) ?? []), mate])
+  const list = [...kinds].sort(([a, some], [b, more]) => more.length - some.length || a.localeCompare(b))
+  const one = el('div', 'kinds', ...list.map(([name, some]) => el('span', '', emblem(some[0], parts, 32) || el('small', '', name || 'not known'), el('b', '', `${some.length}`))))
+  one.role = 'img'
+  one.ariaLabel = list.map(([name, { length }]) => `${length} ${name ? `${name}${length > 1 ? 's' : ''}` : 'not known here'}`).join(', ')
+  return one
+}
 
 /** The page of the tile: who waits for another hangs below them. @param {Mate[]} all @param {Parts} parts */
 export function everyone(all, parts) {

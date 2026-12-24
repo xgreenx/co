@@ -167,16 +167,10 @@
 .page .ask details section { margin-bottom: 0.9rem; }
 /* Who works on it */
 .deck .sigil { flex: none; stroke: none; }
-.team .sigil { width: 1.125rem; height: 1.125rem; }
-.team .some li { justify-content: flex-start; align-items: center; gap: 0.4rem; height: 1.25rem; padding: 0; border: 0; font-size: 0.875rem; line-height: 1; }
-.team .some span { overflow: hidden; flex: 1; display: block; text-overflow: ellipsis; white-space: nowrap; }
-.team .some small { font-size: 0.75rem; white-space: nowrap; }
+.kinds { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.8rem; }
+.kinds > span { display: flex; align-items: center; gap: 0.3rem; font-size: 1.125rem; font-weight: 650; }
+.kinds .sigil { width: 1.75rem; height: 1.75rem; }
 :is(.waits, .rests) > .sigil { opacity: 0.55; }
-.team .some :is(.waits, .rests) span { color: var(--quiet); }
-.team .has { display: none; }
-/* A phone has room for two. */
-.team .rest { display: none; }
-@container deck (max-width: 35rem) and (min-height: 40rem) { .team em:has(.rest) > :first-child { display: none; } .team .rest { display: inline; } }
 
 .mates .sigil { width: 2.5rem; height: 2.5rem; }
 .mates { display: grid; gap: 0.625rem; }
@@ -227,29 +221,35 @@
   .acts .says { gap: 0.35rem; margin-top: 0.3rem; }
   .acts .says .button { min-height: 2.5rem; padding: 0.2rem 0.6rem; font-size: 0.875rem; line-height: 1.2; }
   .home.calm { grid-template-rows: minmax(3.25rem, auto) minmax(0, 1.5fr) minmax(0, 1.4fr) 4.1rem; }
-  .parts .quiet, .team .some small { display: none; }
-  .team .some { flex-flow: row; gap: 0.35rem; }
-  .team .some li:has(.sigil) { flex: none; width: auto; }
-  .team .some .sigil { width: 1.35rem; height: 1.35rem; }
-  .team .some .sigil + span { position: absolute; clip-path: inset(50%); }
+  .parts .quiet { display: none; }
   .tile { padding: 0.5rem 0.75rem 0.55rem; }
   .aim, .why { display: none; }
   .now { font-size: 1.35rem; }
   .some li > span { -webkit-line-clamp: 1; }
   .say { font-size: 1.0625rem; -webkit-line-clamp: 2; }
 }
+/* Many kinds stand smaller, more than five in two rows. */
+@container deck (max-width: 35rem) {
+  .home:has(.kinds > :nth-child(3)) { grid-template-columns: minmax(0, 1fr) minmax(0, 1.75fr); }
+  .kinds:has(> :nth-child(3)) { gap: 0.2rem 0.6rem; }
+  .kinds:has(> :nth-child(3)) .sigil { width: 1.25rem; height: 1.25rem; }
+  .kinds:has(> :nth-child(3)) > span { gap: 0.2rem; font-size: 0.9375rem; }
+  .home:has(.kinds > :nth-child(5)) { grid-template-columns: minmax(0, 1fr) minmax(0, 2.1fr); }
+  .kinds:has(> :nth-child(5)) { gap: 0.25rem clamp(0.25rem, 10cqw - 2rem, 0.6rem); }
+  .kinds:has(> :nth-child(5)) .sigil { width: 1.0625rem; height: 1.0625rem; }
+  .kinds:has(> :nth-child(5)) > span { gap: 0.1rem; font-size: 0.875rem; line-height: 1.1; }
+}
+@container deck (max-height: 40rem) and (max-width: 35rem) {
+  .home:has(.kinds > :nth-child(6)) { grid-template-rows: minmax(3.25rem, auto) minmax(var(--status, 4.5rem), 1fr) minmax(0, max-content) minmax(4rem, 0.8fr) 5.25rem; }
+}
 /* Half a laptop's screen */
 @container deck (min-width: 35rem) {
-  /* Each row is as high as what it holds; the rest goes to the decisions, and to the team beside them. */
-  .home { grid-template: "top top" 3.25rem "status needs" minmax(0, max-content) "decisions team" minmax(5.5rem, 1fr) "parts team" 5.4rem / minmax(0, 1fr) minmax(0, 1.35fr); }
-  .home.calm { grid-template: "top top" 3.25rem "status team" minmax(0, max-content) "decisions team" minmax(5.5rem, 1fr) "parts team" 5.4rem / minmax(0, 1.35fr) minmax(0, 1fr); }
+  /* Each row is as high as what it holds; the rest goes to the decisions. */
+  .home { grid-template: "top top" 3.25rem "status needs" minmax(0, max-content) "decisions decisions" minmax(5.5rem, 1fr) "parts team" 5.6rem / minmax(0, 1fr) minmax(0, 1.35fr); }
+  .home.calm { grid-template: "top top" 3.25rem "status status" minmax(0, max-content) "decisions decisions" minmax(5.5rem, 1fr) "parts team" 5.6rem / minmax(0, 1fr) minmax(0, 1.35fr); }
   .tile { padding: 1rem 1.1rem; }
   .now { font-size: 2rem; }
   .some li { padding: 0.5rem 0; }
-  .team .some li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0.2rem 0.6rem; height: auto; padding: 0.35rem 0; font-size: 1rem; }
-  .team .some .sigil { grid-row: span 2; width: 2rem; height: 2rem; }
-  .team .some li:not(:has(.has)) .sigil { grid-row: auto; }
-  .team .has { display: block; grid-area: 2 / 2 / auto / -1; color: var(--quiet); font-size: 0.875rem; }
   .home .road:not(.many) { grid-auto-flow: row; gap: 0.7rem; }
   .home .road:not(.many) li { grid-template-columns: 1.5rem minmax(0, 1fr) auto; justify-items: start; align-items: center; gap: 0.7rem; font-size: 1rem; text-align: left; }
   .home .road:not(.many) li::before { display: none; }
