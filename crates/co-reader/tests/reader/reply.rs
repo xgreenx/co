@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use co_core::{
     Approvals, Build, Command, CommandRunner, Config, Done, Env, PrState, Proof, RunError, SlackLevel, SlackRevision,
@@ -161,6 +162,8 @@ impl Desk {
             shelf: &self.shelf,
             level,
             rules: "Call the product the shop.",
+            dollars: 0.05,
+            within: Duration::from_secs(90),
             server: &["co".to_owned(), "look".to_owned()],
             approvals: &self.approvals,
         });
@@ -266,6 +269,7 @@ fn the_session_can_look_and_do_nothing_else() {
         ["--tools", ""],
         ["--allowedTools", "mcp__look"],
         ["--setting-sources", ""],
+        ["--max-budget-usd", "0.05"],
     ] {
         assert!(
             seen.argv.windows(2).any(|words| words == pair),
