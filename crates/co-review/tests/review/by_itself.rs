@@ -215,6 +215,16 @@ fn each_reason_alone_keeps_a_complete_request_from_merging_by_itself() -> Outcom
             merge.status = MergeStatus::Unknown;
             Ok(())
         }),
+        ("not the repo's default branch", |request| {
+            let merge = request.github.merge_state.get_mut(URL).ok_or("PR 9's merge state")?;
+            merge.into_default = false;
+            Ok(())
+        }),
+        ("its base", |request| {
+            let merge = request.github.merge_state.get_mut(URL).ok_or("PR 9's merge state")?;
+            merge.stacked_on = Some(SECOND.parse()?);
+            Ok(())
+        }),
         ("allows no squash", |request| {
             let merge = request.github.merge_state.get_mut(URL).ok_or("PR 9's merge state")?;
             merge.methods.squash = false;
@@ -531,7 +541,7 @@ fn a_line_merges_waits_for_time_or_for_somebody_or_is_merged_by_hand() -> Outcom
     assert_eq!(complete.line, line(URL, &[])?);
     assert!(
         matches!(&complete.act, Act::Merge { pr, head, base, approves: false, .. }
-            if pr.to_string() == URL && head.as_str() == HEAD && base == TRUNK),
+            if pr.to_string() == URL && head.as_str() == HEAD && base == "main"),
         "{:?}",
         complete.act
     );

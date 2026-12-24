@@ -269,13 +269,13 @@ where
 
     fn pass(&mut self, told: &mut Self::Told, now: Timestamp) -> Result<Vec<Tell>, Refusal> {
         self.read_back()?;
+        let lines = self.lines()?;
         let named = mem::take(&mut *self.news.named());
         if !self.is_on() {
             self.judged.reads.clear();
             told.clear();
             return Ok(Vec::new());
         }
-        let lines = self.lines()?;
         let stands = |pr: &PullRequestRef| lines.iter().any(|(line, _)| line.pr == *pr);
         self.judged.reads.retain(|pr, _| stands(pr));
         told.retain(|pr, _| stands(pr));
@@ -296,6 +296,7 @@ where
             }
             let why = self.keep(&line, subject, looked, now);
             for why in Told::news(told, &line, why) {
+                let why = why.trim_end().replace('\n', "\n  ");
                 left.push(format!("- {} at {}: {why}", line.pr, line.sha));
             }
         }
@@ -308,21 +309,30 @@ where
 }
 
 impl<G, J, A> SelfMerging<G, J, A> {
-    /// The authors' lines that say they may merge by themselves and were not started at their heads, the oldest first.
+    /// The lines that say they may merge by themselves and were not started at their heads, the oldest first: of each
+    /// request its author's, and where that has none another member's, whom the judgement tells so.
     fn lines(&self) -> Result<Vec<(MergeLine, Subject)>, Refusal> {
         let room = &self.sending.room;
-        let mut lines: Vec<(MergeLine, Subject)> = Subject::followed(room, &self.staff)?
-            .into_values()
-            .filter_map(|subject| Some((subject.line()?.clone(), subject)))
-            .filter(|(line, _)| line.by_itself.is_some())
-            .collect();
-        room.read(|mailroom| {
-            lines.retain(|(line, _)| {
+        let mut asked: Vec<MergeLine> = room.read(|mailroom| {
+            let started = |line: &MergeLine| {
                 let head = line.sha.parse();
-                !head.is_ok_and(|head| mailroom.was_self_merged(&line.pr, &head))
-            });
+                head.is_ok_and(|head| mailroom.was_self_merged(&line.pr, &head))
+            };
+            let lines = mailroom.last_lines();
+            let lines = lines.filter(|line| line.by_itself.is_some() && !started(line));
+            lines.cloned().collect()
         });
-        lines.sort_by_key(|(line, _)| line.id);
+        asked.sort_by_key(|line| line.id);
+        let mut followed = Subject::followed(room, &self.staff)?;
+        let mut lines = Vec::new();
+        for line in asked {
+            let authors = followed.get(&line.pr).and_then(Subject::line);
+            if authors.is_none_or(|authors| authors.id == line.id)
+                && let Some(subject) = followed.remove(&line.pr)
+            {
+                lines.push((line, subject));
+            }
+        }
         Ok(lines)
     }
 

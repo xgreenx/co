@@ -11,7 +11,7 @@ use thiserror::Error;
 use crate::answer::{Answer, Asking};
 use crate::messages::WatcherNotice;
 use crate::messages::mailroom::{Mailroom, MailroomError};
-use crate::messages::record::{MergeLine, Record, SelfMergeEnded, SelfMergeStarted, Switch, Wake};
+use crate::messages::record::{MergeLine, Record, SelfMergeEnded, SelfMergeOff, SelfMergeStarted, Switch, Wake};
 use crate::queue::{SelfMerge, SelfMergeRoute, SelfMergeSwitch, SelfMergeSwitchRoute};
 use crate::send::Sending;
 
@@ -139,9 +139,10 @@ impl Sending {
             ),
         };
         let off = (end == MergeEnd::Otherwise).then(|| {
-            Record::SelfMergeOff(Switch {
+            Record::SelfMergeOff(SelfMergeOff {
                 by: WATCHER.to_owned(),
                 at,
+                pr: Some(pr.clone()),
             })
         });
         let ended = Record::SelfMergeEnded(SelfMergeEnded {
@@ -176,15 +177,12 @@ impl Answer<SelfMergeSwitchRoute> for Sending {
         if switch == SelfMergeSwitch::On && !directory.is_manager(member) {
             return Err(Refusal::new("a manager alone lets merge lines merge by themselves"));
         }
-        let by = Switch {
-            by: member.to_owned(),
-            at: self.clock.now().into(),
-        };
+        let (by, at) = (member.to_owned(), self.clock.now().into());
         let staged = |mailroom: &Mailroom| {
             Ok::<_, Refusal>((
                 match (switch, mailroom.self_merge()) {
-                    (SelfMergeSwitch::On, None) => vec![Record::SelfMergeOn(by)],
-                    (SelfMergeSwitch::Off, Some(_)) => vec![Record::SelfMergeOff(by)],
+                    (SelfMergeSwitch::On, None) => vec![Record::SelfMergeOn(Switch { by, at })],
+                    (SelfMergeSwitch::Off, Some(_)) => vec![Record::SelfMergeOff(SelfMergeOff { by, at, pr: None })],
                     (SelfMergeSwitch::On, Some(_)) | (SelfMergeSwitch::Off, None) => Vec::new(),
                 },
                 (),

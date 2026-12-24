@@ -396,6 +396,18 @@ pub struct Switch {
     pub at: At,
 }
 
+/// Who ended that complete merge lines merge by themselves, and when.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SelfMergeOff {
+    /// The member's session, or the watcher.
+    pub by: String,
+    /// When.
+    pub at: At,
+    /// The pull request whose merge ended otherwise than the watcher started it; none for a member's word.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr: Option<PullRequestRef>,
+}
+
 /// A member's stop of one pull request's merge, at whatever head it is, until a `pr_unheld` line ends it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrHold {
@@ -751,7 +763,7 @@ pub enum Record {
     SelfMergeOn(Switch),
     /// None does from here.
     #[serde(rename = "self_merge_off")]
-    SelfMergeOff(Switch),
+    SelfMergeOff(SelfMergeOff),
     /// A merge the daemon starts by itself, before it starts.
     #[serde(rename = "self_merge_started")]
     SelfMergeStarted(SelfMergeStarted),

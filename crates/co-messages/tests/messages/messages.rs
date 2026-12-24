@@ -73,7 +73,7 @@ fn a_line_of_each_kind_comes_out_byte_equal() {
         assert_eq!(record.line().unwrap(), line);
         kinds.insert(mem::discriminant(&record));
     }
-    assert_eq!(kinds.len(), 19, "a line of each kind");
+    assert_eq!(kinds.len(), 21, "a line of each kind");
 }
 
 #[test]

@@ -12,7 +12,7 @@ use co_fixtures::tasks::{HEAD, TaskFolder, URL, session, verdict_of};
 use co_github::{Act, ActError, Acting, AskAgain, Before, MergeMethod, Seen};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::{
-    ByItself, Ending, MergeLine, PrHold, Record, RunNow, SelfMergeStarted, Sent, Switch, Wake,
+    ByItself, Ending, MergeLine, PrHold, Record, RunNow, SelfMergeOff, SelfMergeStarted, Sent, Switch, Wake,
 };
 use co_messages::messages::room::Room;
 use co_messages::msg::self_merge::{Complete, Standing};
@@ -28,7 +28,7 @@ use jiff::Timestamp;
 
 use crate::moves::room;
 
-const NOW: &str = "2026-12-20T10:00:00Z";
+const NOW: &str = "2026-12-20T10:00:00+00:00";
 const LATER: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const SECOND: &str = pr!(10);
 const AUTHOR: &str = "local_developer";
@@ -174,7 +174,7 @@ fn not_done() -> Seen {
 fn unknown(worth: bool) -> Seen {
     Seen::Unknown {
         why: "GitHub gave no answer".to_owned(),
-        until: worth.then(|| "2026-12-20T10:20:00Z".parse().expect("a moment")),
+        until: worth.then(|| "2026-12-20T10:20:00+00:00".parse().expect("a moment")),
     }
 }
 
@@ -286,10 +286,12 @@ impl Desk {
     }
 
     fn switches(&self, on: bool) {
-        let switch = switch();
         self.add(match on {
-            true => Record::SelfMergeOn(switch),
-            false => Record::SelfMergeOff(switch),
+            true => Record::SelfMergeOn(Switch {
+                by: MANAGER.to_owned(),
+                at: NOW.parse().expect("a moment"),
+            }),
+            false => Record::SelfMergeOff(goes_off()),
         });
     }
 
@@ -399,10 +401,11 @@ impl Desk {
     }
 }
 
-fn switch() -> Switch {
-    Switch {
+fn goes_off() -> SelfMergeOff {
+    SelfMergeOff {
         by: MANAGER.to_owned(),
         at: NOW.parse().expect("a moment"),
+        pr: None,
     }
 }
 
@@ -490,14 +493,14 @@ fn a_word_against_it_while_it_is_judged_keeps_it_from_starting() {
     type Word = fn(&Room);
     let words: [(&str, Word); 4] = [
         ("the switch goes off", |room| {
-            room.add(vec![Record::SelfMergeOff(switch())]).expect("a record");
+            room.add(vec![Record::SelfMergeOff(goes_off())]).expect("a record");
         }),
         ("a hold set on it", |room| {
             let hold = Record::PrHeld(PrHold {
                 pr: URL.parse().expect("a pull request"),
                 by: "local_architect".to_owned(),
                 at: NOW.parse().expect("a moment"),
-                why: "I look into it".to_owned(),
+                reason: "I look into it".to_owned(),
             });
             room.add(vec![hold]).expect("a record");
         }),
