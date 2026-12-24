@@ -337,6 +337,7 @@ depth.textContent = 'In 3D'
 depth.addEventListener('click', () => {
   const name = depth.textContent === 'In 3D' ? 'space' : 'map'
   localStorage.setItem(CHOICE, name)
+  panel.hidePopover()
   void choose(name)
 })
 

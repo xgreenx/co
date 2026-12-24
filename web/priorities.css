@@ -6,16 +6,19 @@
 .orbits li { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 1rem; align-items: center; padding: 0.35rem 0; border-top: 1px solid var(--line); }
 .orbits .name { min-height: var(--touch); padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
 .orbits small { grid-row: 2; }
-.orbits select { grid-area: 1 / 2 / span 2; min-height: var(--touch); padding: 0 0.2rem 0 0.8rem; border: solid transparent; border-width: 0 0.6rem 0 0; border-radius: 2rem; background: var(--soft); color: var(--ink); font: inherit; }
+.orbits select { grid-area: 1 / 2 / span 2; }
 .orbits .moved select { outline: 2px solid var(--ink); }
 .follows { position: sticky; top: 1rem; padding: 1.1rem; border-radius: var(--r-card); background: var(--panel); overflow-wrap: anywhere; }
 .follows h3, .follows p, .follows ul { margin: 0; }
-.follows h4 { margin: 0.9rem 0 0.2rem; color: var(--quiet); font-size: var(--t-small); font-weight: 600; }
+.follows summary { color: var(--quiet); font-size: var(--t-small); font-weight: 600; text-decoration: underline; }
 .follows ul { padding-left: 1.1rem; }
 .follows .quiet, .follows .button { margin-top: 0.9rem; }
 @media (max-width: 37.5rem) {
   #priorities { grid-template-columns: minmax(0, 1fr); }
-  .follows { top: auto; bottom: max(0.75rem, env(safe-area-inset-bottom)); max-height: 45dvh; overflow: auto; }
-  /* It ends above the button at the edge. */
-  body:has(.needs-me:not([hidden])) .follows { bottom: calc(5rem + env(safe-area-inset-bottom)); }
+  .follows { top: auto; bottom: max(0.75rem, env(safe-area-inset-bottom)); box-sizing: border-box; max-height: 45dvh; }
+  .follows:not([hidden]) { display: grid; grid-template-rows: minmax(0, 1fr) auto; }
+  .follows > div { overflow: auto; }
+  .follows.calm { order: -1; padding: 0; background: none; }
+  .follows.calm h3 { color: var(--quiet); font-size: 1em; font-weight: 400; }
+  .follows.calm p { display: none; }
 }

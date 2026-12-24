@@ -20,8 +20,6 @@ async function enter(company: Company, page: Page) {
   await company.unfold()
   await page.getByRole('button', { name: 'In 3D' }).click()
   await expect(page.locator('.space-title[data-task="T-0001"]:not(.space-unseen)')).toBeVisible()
-  // A phone's menu still lies over the sky.
-  if (await page.locator('#under').isVisible()) await page.keyboard.press('Escape')
 }
 
 /** Goes over the whole sky with the pointer until it means a star. */
