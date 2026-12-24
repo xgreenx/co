@@ -173,7 +173,8 @@ impl<T: Team + 'static, M: Mind + 'static> Attendant<T, M> {
             let look = missed.first();
             match self.look(&look, dues) {
                 Ok(()) => {}
-                // The next connection asks for it again, so a right given meanwhile counts.
+                // The next connection asks for it again, from the newest message heard there: a right given meanwhile
+                // brings back what was missed after that one alone.
                 Err(error) if error.is_places_own() || error.is_over(tries) => {
                     let place = &look.conversation;
                     tracing::warn!(%place, %error, "slack: what was missed in one place stays unheard");
