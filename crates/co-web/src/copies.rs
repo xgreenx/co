@@ -7,14 +7,14 @@ use std::time::{Duration, Instant};
 use co_page::follow::Marks;
 
 use crate::follow::Follower;
-use crate::question::{NoAnswer, Question};
+use crate::question::NoAnswer;
 use crate::text::Text;
 
 /// How long a copy serves. An answer may name the time, so it grows old without a change too.
 const AGE: Duration = Duration::from_secs(2);
 
-/// A question and its query.
-type Asked = (Question, String);
+/// A question's route and its query.
+type Asked = (&'static str, String);
 /// Where the copy of one ask lies. Whoever reads it at the daemon holds the lock, and the others wait there.
 type Place = Arc<Mutex<Option<Kept>>>;
 
