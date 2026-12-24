@@ -12,9 +12,9 @@ use co_core::{Doer, PrState, PullRequestRef, Repo as RepoName, RunRef, Sha};
 use co_github::github::Result;
 use co_github::{
     Act, ActError, Acting, ActionsRun, Activity, Annotation, Base, Before, ByPr, Ci, Compare, FileDiff, Gh, GitHub,
-    GitHubError, GitHubReview, GitReads, Head, Issue, IssueText, JobAttempt, Landed, LinkState, Login, MergeMethod,
-    MergeMethods, MergeState, Merged, Note, PR_FILES, PinState, PostId, PrText, PullRequest, RollupState, RunStand,
-    SearchHit, SearchKind, Seen, Settlement, WorkflowRun,
+    GitHubError, GitHubReview, GitReads, Head, Headline, Issue, IssueText, JobAttempt, Landed, LinkState, Login,
+    MergeMethod, MergeMethods, MergeState, Merged, Note, PR_FILES, PinState, PostId, PrText, PullRequest, RollupState,
+    RunStand, SearchHit, SearchKind, Seen, Settlement, WorkflowRun,
 };
 use tempfile::TempDir;
 
@@ -147,6 +147,8 @@ pub struct FakeGitHub {
     pub logs: BTreeMap<(String, u64), String>,
     /// A branch's commits, newest first, by repository.
     pub merged_in: BTreeMap<String, Vec<Landed>>,
+    /// The open and merged pull requests of each repository, the newest first.
+    pub newest_in: BTreeMap<String, Vec<Headline>>,
     /// GitHub's compares by base and head.
     pub compares: BTreeMap<(String, String), Compare>,
     /// The compare every pair answers with where `compares` names none.
@@ -890,6 +892,10 @@ impl GitHub for FakeGitHub {
             .get(&(run.id, name.to_owned()))
             .cloned()
             .ok_or_else(|| Self::none(format!("no artifact {name} of run {}", run.id)))
+    }
+
+    fn newest(&self, repo: &RepoName) -> Result<Vec<Headline>> {
+        Ok(self.newest_in.get(&repo.to_string()).cloned().unwrap_or_default())
     }
 
     fn merged(&self, repo: &RepoName, head: &Sha, after: Option<&Sha>) -> Result<Vec<Landed>> {

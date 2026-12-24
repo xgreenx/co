@@ -34,7 +34,7 @@ pub use github::login::{FirstLine, Login};
 pub use github::merging::Merging;
 pub use github::mirror::{Landing, Mirror, Mirrors, Source};
 pub use github::pull_request::{
-    Activity, Asked, Association, Base, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeMethod,
+    Activity, Asked, Association, Base, Ci, Compare, FileDiff, GitHubReview, Head, Headline, LinkState, MergeMethod,
     MergeMethods, MergeState, Merged, Note, Outcome, PinState, PostId, PrText, PullRequest, RequiredChecks, SearchHit,
     SearchKind, Settlement, Title, WrittenBy,
 };

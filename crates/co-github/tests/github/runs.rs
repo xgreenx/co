@@ -2,7 +2,8 @@
 
 use co_fixtures::github::{Answer, ScriptedGh};
 use co_github::{
-    ActionsRun, Conclusion, Gate, GitHub, GitHubError, JobAttempt, Landed, RunEvent, RunStand, RunStatus, Tested,
+    ActionsRun, Conclusion, Gate, GitHub, GitHubError, Headline, JobAttempt, Landed, RunEvent, RunStand, RunStatus,
+    Tested,
 };
 
 use crate::{repo, sha};
@@ -275,6 +276,25 @@ mod jobs {
         let (newest, own) = ("https://github.com/o/r/pull/12", "c".repeat(40));
         assert_eq!(merged(Some("b")), [newest, &own]);
         assert_eq!(merged(None), [newest, &own, "https://github.com/o/r/pull/10"]);
+    }
+
+    /// Break: date a merged one by its opening, or take a contributor for one of the repository's people.
+    #[test]
+    fn the_newest_pull_requests_say_their_state_and_who_opened_them() {
+        let script = ScriptedGh::new(&[Answer::ok(include_str!("fixtures/newest.json"))]);
+        let newest = script.gh().newest(&repo("o/r")).expect("the headlines");
+        let told = |one: &Headline| {
+            let inside = one.opened_inside();
+            format!("{} {} {} {} {inside}", one.pr, one.title, one.state, one.since)
+        };
+        assert_eq!(
+            newest.iter().map(told).collect::<Vec<_>>(),
+            [
+                "https://github.com/o/r/pull/12 Pay twice at most open 2026-12-20T10:00:00+00:00 true",
+                "https://github.com/o/r/pull/11 Name the fee merged 2026-12-19T10:00:00+00:00 false",
+                "https://github.com/o/r/pull/10 Old account merged 2026-12-02T10:00:00+00:00 false",
+            ]
+        );
     }
 
     #[test]

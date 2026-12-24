@@ -18,8 +18,8 @@ use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttemp
 use crate::github::api::{Api, quoted};
 use crate::github::error::GitHubError;
 use crate::github::graphql::{
-    ActivityRaw, BaseRaw, ChecksRaw, FILE, FileAt, HeadRaw, HistoryAt, MERGED, MergeStateRaw, MergedBelowRaw,
-    SettledRaw, StateRaw,
+    ActivityRaw, BaseRaw, ChecksRaw, FILE, FileAt, HeadRaw, HistoryAt, MERGED, MergeStateRaw, MergedBelowRaw, NEWEST,
+    NewestRaw, SettledRaw, StateRaw,
 };
 use crate::github::listed::{Listed, ViewedPr};
 use crate::github::pause::{Pauses, Quota};
@@ -526,6 +526,11 @@ impl GitHub for Gh {
     fn workflow_run(&self, run: &RunRef, workflow: &str) -> Result<WorkflowRun> {
         let route = format!("repos/{}/actions/runs/{}", run.repo, run.id);
         Ok(self.api.of(&run.repo).rest::<rest::Run>(&route)?.of(workflow))
+    }
+
+    fn newest(&self, repo: &Repo) -> Result<Vec<Headline>> {
+        let found: NewestRaw = self.api.repository(repo, NEWEST, &[])?;
+        Ok(found.of(repo))
     }
 
     fn merged(&self, repo: &Repo, head: &Sha, after: Option<&Sha>) -> Result<Vec<Landed>> {

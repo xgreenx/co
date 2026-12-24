@@ -30,8 +30,8 @@ use co_core::{PrState, PullRequestRef, Repo, RunRef, Sha};
 use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, Landed, RunStand, WorkflowRun};
 use crate::github::error::GitHubError;
 use crate::github::pull_request::{
-    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeState, Merged, Note, PostId, PrText,
-    PullRequest, SearchHit, SearchKind, Settlement,
+    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, Headline, LinkState, MergeState, Merged, Note, PostId,
+    PrText, PullRequest, SearchHit, SearchKind, Settlement,
 };
 
 /// A result of a GitHub or git read.
@@ -106,6 +106,8 @@ pub trait GitHub {
     fn workflow_run(&self, run: &RunRef, workflow: &str) -> Result<WorkflowRun>;
     /// The newest commits of a branch from `head` back to before `after`, newest first, at most 100.
     fn merged(&self, repo: &Repo, head: &Sha, after: Option<&Sha>) -> Result<Vec<Landed>>;
+    /// The open and merged pull requests of `repo` that changed last, up to a hundred.
+    fn newest(&self, repo: &Repo) -> Result<Vec<Headline>>;
     /// The text of the one file a run kept as its artifact `name`; one of more than `most` bytes is an error.
     fn run_file(&self, run: &RunRef, name: &str, most: u64) -> Result<String>;
     /// The annotations of a check run.

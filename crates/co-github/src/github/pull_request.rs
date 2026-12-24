@@ -770,6 +770,30 @@ impl SearchHit {
     }
 }
 
+/// An open or merged pull request in one line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Headline {
+    /// The pull request.
+    pub pr: PullRequestRef,
+    /// Its title.
+    pub title: String,
+    /// Its state.
+    pub state: PrState,
+    /// Since when it is in that state.
+    pub since: At,
+    /// Who opened it.
+    pub author: Login,
+    /// The opener's tie to the repository.
+    pub association: Association,
+}
+
+impl Headline {
+    /// Whether one of the repository's own people, the App or the owner opened it.
+    pub fn opened_inside(&self) -> bool {
+        self.association.inside() || self.author.opened_by_us()
+    }
+}
+
 /// An account as gh's JSON names it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Account {

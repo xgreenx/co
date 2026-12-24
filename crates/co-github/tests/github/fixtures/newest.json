@@ -1,0 +1,9 @@
+{"data": {"repository": {"pullRequests": {"nodes": [
+  {"number": 12, "title": "Pay twice at most", "state": "OPEN", "createdAt": "2026-12-20T10:00:00Z", "mergedAt": null,
+   "authorAssociation": "MEMBER", "author": {"__typename": "User", "login": "ada"}},
+  {"number": 11, "title": "Name the fee", "state": "MERGED", "createdAt": "2026-12-18T10:00:00Z",
+   "mergedAt": "2026-12-19T10:00:00Z", "authorAssociation": "CONTRIBUTOR",
+   "author": {"__typename": "User", "login": "eve"}},
+  {"number": 10, "title": "Old account", "state": "MERGED", "createdAt": "2026-12-01T10:00:00Z",
+   "mergedAt": "2026-12-02T10:00:00Z", "authorAssociation": "NONE", "author": null}
+]}}}}

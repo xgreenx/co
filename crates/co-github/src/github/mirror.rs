@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, DirBuilder};
 use std::io;
 use std::os::unix::fs::DirBuilderExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use co_core::{Command, PullRequestRef, Repo, Sha};
@@ -144,6 +144,11 @@ impl Mirror<'_> {
             fs::write(&first, self.size()?.to_string()).map_err(|error| self.unmade(&error))?;
         }
         Ok(())
+    }
+
+    /// The git folder that holds it.
+    pub fn git_dir(&self) -> &Path {
+        &self.path
     }
 
     /// The commit `base` stood at when it was fetched last.
