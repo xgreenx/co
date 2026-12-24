@@ -40,6 +40,11 @@ function line(entry) {
   return el('li', 'yours', el('p', '', ...linked(entry.text)), ...attached((entry.kind === 'word' && entry.files) || []), words, ...outcome(entry.settled))
 }
 
+/** One that waits on the owner, with the buttons that answer it. @typedef {{ place: HTMLElement, since: string, open: boolean }} Asked */
+
+/** Whether a sentence was said after `since`; one without a time stands at the start of its day. @param {Said} entry @param {string} since */
+const after = (entry, since) => (entry.at ? Date.parse(entry.at) > Date.parse(since) : entry.day > since.slice(0, 10))
+
 /** The newest answer over what is held: what is older than its last entry stays. @param {Talk} fresh @param {Talk} held @returns {Talk} */
 export function joined(fresh, held) {
   const last = fresh.entries.at(-1)?.place
@@ -136,6 +141,10 @@ export function talk(send) {
   let held
   /** The lines that stand in the log, each by what it was drawn from, so that a link in one keeps the keyboard. @type {Map<string, HTMLElement>} */
   let lines = new Map()
+  /** What waits on the owner in it, the oldest first. @type {Asked[]} */
+  let asks = []
+  /** Whether it was just opened, so that its first answer still says where it stands. */
+  let opens = false
   const earlier = el('button', 'button')
   earlier.addEventListener('click', () => void older())
   /** The read of the newest entries that is on its way, and that of older ones. @type {AbortController | undefined} */
@@ -148,13 +157,19 @@ export function talk(send) {
     const down = scrollHeight - scrollTop - clientHeight < 40
     const { activeElement } = document
     const inside = log !== activeElement && log.contains(activeElement)
+    const refocus = () => {
+      if (inside && activeElement instanceof HTMLElement) (activeElement.isConnected ? activeElement : log).focus({ preventScroll: true })
+    }
     if (!held) {
       const again = el('button', 'button', 'Read again')
       again.addEventListener('click', () => void newest())
-      return log.replaceChildren(
+      log.replaceChildren(
         el('p', 'none quiet', held === null ? 'The talk has no answer now.' : 'Reading the talk…'),
         ...(held === null ? [again] : []),
+        ...(asks.length ? [el('ul', '', ...asks.map(waits))] : []),
       )
+      refocus()
+      return stand()
     }
     const { entries, next, hidden } = held
     /** @type {HTMLElement[]} */
@@ -162,8 +177,15 @@ export function talk(send) {
     /** @type {typeof lines} */
     const drawn = new Map()
     // The day beside a time is the reader's own, as the time is.
-    for (const [date, own] of Map.groupBy(entries.toReversed(), (entry) => day(entry.at ?? entry.day))) {
+    /** All that stands here in the order of its time: each question before the first sentence that is newer. @type {(Said | Asked)[]} */
+    const all = entries.toReversed()
+    for (const one of asks) {
+      const at = all.findIndex((other) => !('since' in other) && after(other, one.since))
+      all.splice(at < 0 ? all.length : at, 0, one)
+    }
+    for (const [date, own] of Map.groupBy(all, (one) => day('since' in one ? one.since : (one.at ?? one.day)))) {
       const list = own.map((entry) => {
+        if ('since' in entry) return waits(entry)
         const key = JSON.stringify(entry)
         const item = lines.get(key) ?? line(entry)
         drawn.set(key, item)
@@ -179,9 +201,30 @@ export function talk(send) {
       ...(hidden ? [el('p', 'none quiet', 'Some of what was said is not shown here.')] : []),
       ...(days.length ? days : [el('p', 'none quiet', 'Nothing said here yet.')]),
     )
-    if (inside && activeElement instanceof HTMLElement) (activeElement.isConnected ? activeElement : log).focus({ preventScroll: true })
+    refocus()
+    if (opens) return stand()
     if (down) log.scrollTop = log.scrollHeight
     else log.scrollTop = scrollTop
+  }
+
+  /** @param {Asked} one */
+  const waits = ({ place }) => {
+    const line = place.parentElement ?? el('li', 'asked')
+    line.replaceChildren(place)
+    return line
+  }
+
+  /** Goes to the oldest question that is open, else to the newest sentence. */
+  function stand() {
+    const first = asks.find(({ open }) => open)?.place
+    if (first) {
+      const box = log.getBoundingClientRect()
+      // The page may still grow into its place, and is measured smaller than it is.
+      log.scrollTop += ((first.getBoundingClientRect().top - box.top) * log.offsetHeight) / (box.height || 1)
+    }
+    else log.scrollTop = log.scrollHeight
+    // What comes with the first answer moves it once more.
+    if (held !== undefined) opens = false
   }
 
   async function newest() {
@@ -218,11 +261,18 @@ export function talk(send) {
     place,
     /**
      * Shows the talk named `name`, which `reader` reads; what is typed below it goes out as `word`.
-     * @param {string} name @param {Read} reader @param {(text: string) => Word} word
+     * What waits on the owner in it stands among the sentences, by its time.
+     * @param {string} name @param {Read} reader @param {(text: string) => Word} word @param {Asked[]} asked
      */
-    show(name, reader, word) {
-      if (name === id) return
+    show(name, reader, word, asked) {
+      const sorted = asked.toSorted((a, b) => Date.parse(a.since) - Date.parse(b.since))
+      const same = sorted.length === asks.length && sorted.every(({ place }, i) => place === asks[i]?.place)
+      if (name === id) {
+        asks = sorted
+        return same ? undefined : draw()
+      }
       this.clear()
+      asks = sorted
       id = name
       read = reader
       const draft = drafts.get(name) ?? writes(word)
@@ -231,9 +281,10 @@ export function talk(send) {
       draw()
       void newest()
     },
-    /** Goes to the newest sentence. */
-    end() {
-      log.scrollTop = log.scrollHeight
+    /** Stands at what waits longest on the owner, else at the newest sentence. */
+    opened() {
+      opens = true
+      stand()
     },
     /** Reads what was said since. */
     again: () => void newest(),
@@ -242,6 +293,8 @@ export function talk(send) {
       reads?.abort()
       digs?.abort()
       reads = digs = id = read = held = undefined
+      asks = []
+      opens = false
       lines = new Map()
       log.replaceChildren()
       foot.replaceChildren()
