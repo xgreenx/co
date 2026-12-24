@@ -231,18 +231,10 @@ impl Checkout {
 
     /// The full sha `commit` names; refused when the clone lacks it.
     pub fn resolve(&self, commit: &str) -> Result<String, ChangeError> {
-        let named = format!("{commit}^{{commit}}");
-        let done = self.git(
-            &["rev-parse", "--verify", "--end-of-options", &named],
-            Env::current().real().for_repo(),
-        )?;
-        if !done.succeeded() {
-            return Err(ChangeError::Missing {
-                clone: self.path.clone(),
-                commit: commit.to_owned(),
-            });
-        }
-        Ok(String::from_utf8_lossy(&done.stdout).trim().to_owned())
+        self.named(commit)?.ok_or_else(|| ChangeError::Missing {
+            clone: self.path.clone(),
+            commit: commit.to_owned(),
+        })
     }
 
     /// Where `head` left `base`'s branch, as GitHub diffs a PR: a base tip ahead of it shows none of its own commits.
@@ -440,7 +432,7 @@ impl Ancestry for Checkout {
     }
 }
 
-/// A bare repository that borrows a clone's objects and whose `info/attributes` is [`Merging::ATTRIBUTES`]: no attribute or
+/// A bare repository that borrows a clone's objects and that is [prepared](Merging::prepare) for merges: no attribute or
 /// setting of the clone or the caller changes what git makes there. What git writes there goes with its folder.
 struct Borrowed {
     root: TempDir,
