@@ -872,6 +872,7 @@ fn needs_opens_with_the_owner_s_list() -> Outcome {
         details: None,
         button: None,
         until: None,
+        question: None,
     };
     desk.mail.listed = Some(vec![item.clone()]);
 

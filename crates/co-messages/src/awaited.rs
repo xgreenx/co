@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use co_core::daemon::Route;
 use co_core::details::{Details, Draft, Say};
-use co_core::{At, PullRequestRef, Refusal, RunRef, TaskId};
+use co_core::{At, PullRequestRef, QuestionId, Refusal, RunRef, TaskId};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
@@ -43,6 +43,9 @@ pub struct Item {
     /// compares it with the time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub until: Option<At>,
+    /// The question of a task it asks, which the owner's answer ends; none for an item alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<QuestionId>,
 }
 
 /// Which blocker: its number counts within its task alone.
@@ -186,6 +189,7 @@ impl From<&Awaited> for Item {
             details: item.details.clone(),
             button: item.button.clone(),
             until: None,
+            question: None,
         }
     }
 }
