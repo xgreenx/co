@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
 use co_slack::{APP_TOKEN, BOT_TOKEN, Slack, SlackHost, SlackSelf};
 use tempfile::TempDir;
@@ -36,6 +37,9 @@ pub struct Request {
 /// An answer: the status, a header, and the body.
 #[derive(Clone, Copy)]
 pub struct Reply(pub u16, pub &'static str, pub &'static str);
+
+/// How long a test waits for the application before it fails.
+const LONG: Duration = Duration::from_secs(30);
 
 /// The answers left for each method and its query, the last one again and again.
 type Replies = Arc<Mutex<BTreeMap<&'static str, Vec<Reply>>>>;
@@ -143,7 +147,7 @@ impl MadeUp {
 
     /// The call that came next.
     pub fn heard(&self) -> Request {
-        self.heard.recv().expect("a call")
+        self.heard.recv_timeout(LONG).expect("a call")
     }
 
     /// The calls that came since the last look, without waiting for one.
@@ -153,7 +157,7 @@ impl MadeUp {
 
     /// The other end of the connection that came next.
     pub fn socket(&self) -> WebSocket<TcpStream> {
-        self.sockets.recv().expect("a connection")
+        self.sockets.recv_timeout(LONG).expect("a connection")
     }
 }
 

@@ -204,7 +204,13 @@ fn a_message_forgotten_while_its_answer_is_written_gets_none() {
 /// Break: count the messages, not those a model read; or tell of the limit each time.
 #[test]
 fn past_a_limit_one_line_an_hour_says_so_and_a_named_task_still_arrives() {
-    let (slack, office) = (slack(&[]), Office::that_reads(Ask::Question));
+    let threads = [1, 2].map(|seconds| {
+        let thread = format!(
+            "conversations.replies?channel=C0SHOP&ts=176000000{seconds}%2E000100&limit=200&include_all_metadata=true"
+        );
+        (&*thread.leak(), &[ASKED][..])
+    });
+    let (slack, office) = (slack(&threads), Office::that_reads(Ask::Question));
     let attendant = attendant(&slack, &office);
     let ask = |user, words, seconds| {
         settle(&attendant, &heard(user, words, seconds), seconds).expect("settled");
@@ -377,10 +383,17 @@ fn a_message_is_forgotten_once_its_answer_is_gone() {
     assert_eq!(unsaid(&slack), 0);
 }
 
-/// Break: look at the record alone, which a death kept from naming the post.
+/// Break: look at the record alone, which a death kept from naming the post; or keep the words where the place is gone.
 #[test]
 fn an_answer_the_record_does_not_name_is_forgotten_too() {
-    let slack = slack(&[(REPLIES, &[ANSWERED])]);
+    const GONE: Reply = Reply(200, "", r#"{"ok":false,"error":"channel_not_found"}"#);
+    assert_eq!(unsaid_after_a_death(ANSWERED), 1);
+    assert_eq!(unsaid_after_a_death(GONE), 0);
+}
+
+/// How often an answer is taken out where the record names none and the thread is `thread`.
+fn unsaid_after_a_death(thread: Reply) -> usize {
+    let slack = slack(&[(REPLIES, &[thread])]);
     let office = Office::that_reads(Ask::Question);
     let attendant = attendant(&slack, &office);
     let question = heard("U0ADA", "When is it shut?", 0);
@@ -391,7 +404,13 @@ fn an_answer_the_record_does_not_name_is_forgotten_too() {
         .step(&question.message(), ChatStep::Says { words }, at(1))
         .expect("a step");
     attendant.tell(&forget(&question)).expect("forgotten");
-    assert_eq!(unsaid(&slack), 1);
+    let last = attendant
+        .book()
+        .steps(&question.message())
+        .last()
+        .map(|last| last.step.clone());
+    assert_eq!(last, Some(ChatStep::Forgotten));
+    unsaid(&slack)
 }
 
 /// Break: name the post by the task, and only its first news is told.

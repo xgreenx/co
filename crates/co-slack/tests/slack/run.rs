@@ -35,7 +35,11 @@ fn start(slack: &MadeUp, desk: &Desk) {
         most: Duration::from_millis(50),
     };
     let (desk, folder) = (Arc::clone(desk), slack.folder().to_owned());
-    thread::spawn(move || desk.run(&folder, patience));
+    tracing_subscriber::fmt().with_test_writer().try_init().ok();
+    thread::spawn(move || {
+        let Err(error) = desk.run(&folder, patience);
+        tracing::error!(%error, "it ended");
+    });
 }
 
 /// The next post.

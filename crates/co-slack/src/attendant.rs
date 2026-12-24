@@ -199,11 +199,11 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         Ok(())
     }
 
-    /// Takes `answer` out of the chat. One that Slack keeps for good stays there.
+    /// Takes `answer` out of the chat. One that Slack keeps stays there.
     fn unsay(&self, answer: &ChatMessage) -> Result<(), SlackCallError> {
         let ChatMessage::Slack { conversation, time } = answer;
         match self.slack.unsay(conversation, *time) {
-            Err(error) if error.is_final() => {
+            Err(error) if !error.is_general() => {
                 tracing::warn!(%error, "slack: an answer to a forgotten message stays");
                 Ok(())
             }
@@ -219,12 +219,19 @@ impl<T: Team, M: Mind> Attendant<T, M> {
 
     /// Forgets `message`: its answer first, so that a failure leaves something to try again.
     fn forget(&self, message: &ChatMessage) -> Result<(), Unsettled> {
+        held(&self.read).remove(message);
         let steps = self.book().steps(message).to_vec();
         if Self::may_stand(&steps)
             && let Some(heard) = Heard::again(&steps)
-            && let Some(post) = self.posted(&heard.spot())?
         {
-            self.unsay(&post)?;
+            match self.posted(&heard.spot()) {
+                Ok(None) => {}
+                Ok(Some(post)) => self.unsay(&post)?,
+                Err(error) if !error.is_general() => {
+                    tracing::warn!(%error, "slack: whether a forgotten message has an answer is not known");
+                }
+                Err(error) => return Err(error.into()),
+            }
         }
         let mut unsaid = None;
         loop {
