@@ -29,6 +29,7 @@ use co_watch::hook::IssueWatch;
 use co_watch::pace::Budget;
 use co_watch::runwatch::Watched;
 use co_watch::weekly::WeeklyRuns;
+use co_web::WebPage;
 use serde::de::IgnoredAny;
 
 use crate::cmd::hook::repaired::ShellToml;
@@ -53,6 +54,11 @@ enum Alone {
         /// The folder of `acts.toml`.
         folder: PathBuf,
     },
+    /// Read the owner's page from a folder, whole, as `co page` does at its start.
+    Web {
+        /// The folder of `page.json`.
+        folder: PathBuf,
+    },
 }
 
 impl Command for SettingsArgs {
@@ -67,13 +73,20 @@ impl Command for SettingsArgs {
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
         let main = ctx.company.main_checkout()?;
         let build = Build::at(main.join("build"));
-        if let Some(Alone::Acts { folder }) = self.alone {
-            let refused = |e: &dyn Error| Refusal::new(format!("co settings acts: {e}"));
-            let acts = Acts::of(&folder, &build).map_err(|e| refused(&e))?;
-            for program in acts.programs() {
-                program.ready(&folder).map_err(|e| refused(&e))?;
+        match self.alone {
+            Some(Alone::Acts { folder }) => {
+                let refused = |e: &dyn Error| Refusal::new(format!("co settings acts: {e}"));
+                let acts = Acts::of(&folder, &build).map_err(|e| refused(&e))?;
+                for program in acts.programs() {
+                    program.ready(&folder).map_err(|e| refused(&e))?;
+                }
+                return Ok(ExitCode::SUCCESS);
             }
-            return Ok(ExitCode::SUCCESS);
+            Some(Alone::Web { folder }) => {
+                WebPage::read(&folder).map_err(|e| Refusal::new(format!("co settings web: {e}")))?;
+                return Ok(ExitCode::SUCCESS);
+            }
+            None => {}
         }
         for setting in Setting::ALL {
             setting

@@ -23,10 +23,7 @@ use serde::{Deserialize, Serialize};
 use crate::answer::Answer;
 use crate::question::{DEADLINE, GITHUB_DEADLINE, NoAnswer};
 
-/// The page of a browser that is not signed in.
-pub(crate) const PAGE: &str = "/door.html";
-
-/// The addresses that show it to every browser: the one for new proofs, and those a browser comes back to from a
+/// The addresses that show every browser the page of one that is not signed in: the one for new proofs, and those a browser comes back to from a
 /// provider. The code that a provider gives stands in such an address. This server reads none of it: the page sends it on.
 pub(crate) const STEPS: &str = "/door/";
 

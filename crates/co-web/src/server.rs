@@ -18,10 +18,10 @@ use co_watch::request::{Bodies, Connection, RequestError, RequestHead};
 use co_watch::slots::Slots;
 
 use crate::answer::{Answer, Answers as _};
-use crate::door::{Door, PAGE, STEPS};
-use crate::files::File as PageFile;
+use crate::door::{Door, STEPS};
 use crate::question::{NoAnswer, Question, Shared};
 use crate::site::Admits as _;
+use crate::web_page::WebPage;
 
 /// The most connections served at once at each door; past them the next waits in the kernel's queue until one ends.
 pub const CONNECTIONS: usize = 16;
@@ -50,6 +50,7 @@ const FILES: &str = "/files";
 /// The server of the owner's page.
 pub struct Server<D> {
     site: Site,
+    page: WebPage,
     daemon: D,
     shared: Shared,
     files: Files,
@@ -79,10 +80,11 @@ struct Doorway<'s, D> {
 }
 
 impl<D: Daemon + Sync> Server<D> {
-    /// The server of the page at `site`, which asks `daemon` and keeps what the owner sends in `files`.
-    pub fn new(site: Site, daemon: D, files: Files) -> Server<D> {
+    /// The server of `page` at `site`, which asks `daemon` and keeps what the owner sends in `files`.
+    pub fn new(site: Site, page: WebPage, daemon: D, files: Files) -> Server<D> {
         Server {
             site,
+            page,
             daemon,
             shared: Shared::default(),
             files,
@@ -248,18 +250,19 @@ impl<D: Daemon + Sync> Doorway<'_, D> {
         let door = self.door(head);
         let (path, query) = head.path().split_once('?').unwrap_or((head.path(), ""));
         let Some(name) = path.strip_prefix(ANSWERS) else {
-            let path = if path.starts_with(STEPS) {
-                PAGE
-            } else if PageFile::is_at_the_door(path) {
-                path
+            let page = &self.server.page;
+            let file = if path.starts_with(STEPS) {
+                Some(page.stranger())
+            } else if let Some(open) = page.open(path) {
+                Some(open)
             } else {
                 match door.lets(path == "/")? {
-                    Ok(true) => path,
-                    Ok(false) => PAGE,
+                    Ok(true) => page.at(path),
+                    Ok(false) => Some(page.stranger()),
                     Err(reason) => return Ok(Answer::Without(reason)),
                 }
             };
-            return Ok(PageFile::at(path).map_or(Answer::NotFound, Answer::File));
+            return Ok(file.map_or(Answer::NotFound, Answer::File));
         };
         if head.one("sec-fetch-site")?.is_some_and(|site| site != "same-origin") {
             return Ok(Answer::Forbidden);
