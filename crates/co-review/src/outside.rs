@@ -2,13 +2,13 @@
 //! author is asked. A call is a statement with an added or changed line that one of its language's patterns matches.
 
 use std::collections::{HashMap, HashSet};
-use std::ops::Range;
 
 use co_core::{Build, ConfigError, Refuses, checked_text};
 use indexmap::IndexMap;
-use regex::{Regex, RegexSet};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+
+use crate::lines::{AnyOf, Line, Regexp, indent};
 
 /// The settings' name in the build folder.
 const OUTSIDE: &str = "outside.toml";
@@ -130,32 +130,6 @@ struct CallPattern {
     unless: AnyOf,
 }
 
-/// A regular expression.
-#[derive(Debug, Deserialize)]
-#[serde(try_from = "String")]
-struct Regexp(Regex);
-
-impl TryFrom<String> for Regexp {
-    type Error = regex::Error;
-
-    fn try_from(text: String) -> Result<Regexp, regex::Error> {
-        Regex::new(&text).map(Regexp)
-    }
-}
-
-/// Regular expressions of which one match is enough; none matches nothing.
-#[derive(Debug, Default, Deserialize)]
-#[serde(try_from = "Vec<String>")]
-struct AnyOf(RegexSet);
-
-impl TryFrom<Vec<String>> for AnyOf {
-    type Error = regex::Error;
-
-    fn try_from(texts: Vec<String>) -> Result<AnyOf, regex::Error> {
-        RegexSet::new(texts).map(AnyOf)
-    }
-}
-
 /// Settings that are no table of kinds, questions and patterns, or that name one they don't hold.
 #[derive(Debug, Error)]
 pub enum OutsideCallsError {
@@ -260,8 +234,9 @@ impl OutsideCalls {
             return Vec::new();
         };
         let lines: Vec<&str> = file.text.lines().collect();
-        let changed = Patch(file.patch).added();
-        let tests = language.only_tests(&lines);
+        let changed = Line::of([file.patch]);
+        let changed: HashSet<usize> = changed.iter().filter(|line| line.added).map(|line| line.at).collect();
+        let tests = language.tests.items(&lines);
         let mut seen: HashMap<&str, usize> = HashMap::new();
         let mut statement = Statement::default();
         let mut calls = Vec::new();
@@ -320,21 +295,6 @@ impl Language {
             .position(calls)
             .filter(|_| !self.names.0.is_match(line))
     }
-
-    /// The lines, from 0, of the items that only tests hold: each from its mark to the line that closes it, no deeper
-    /// than the mark.
-    fn only_tests(&self, lines: &[&str]) -> Vec<Range<usize>> {
-        let mut items: Vec<Range<usize>> = Vec::new();
-        for (at, mark) in lines.iter().enumerate().filter(|(_, line)| self.tests.0.is_match(line)) {
-            if items.last().is_some_and(|item| item.contains(&at)) {
-                continue;
-            }
-            let closes = |line: &&str| indent(line) == indent(mark) && line.trim_end().ends_with(['}', ';', ',']);
-            let length = lines.iter().skip(at).position(closes).unwrap_or(lines.len());
-            items.push(at..at + length + 1);
-        }
-        items
-    }
 }
 
 /// The statement that a file's lines are read in.
@@ -364,45 +324,5 @@ impl Statement {
         // An object or a struct among a call's arguments goes on with the call.
         let opens_argument = |before: &str| before.trim_end().ends_with(['(', ',', ':', '=']);
         self.ended = text.ends_with([';', '}']) || text.strip_suffix('{').is_some_and(|before| !opens_argument(before));
-    }
-}
-
-/// How many characters of white space `line` opens with.
-fn indent(line: &str) -> usize {
-    line.chars().take_while(|c| c.is_whitespace()).count()
-}
-
-/// A file's hunks, as GitHub gives them.
-struct Patch<'p>(&'p str);
-
-impl Patch<'_> {
-    /// The numbers at the head, from 1, of the lines it adds. A line that it only moves or indents is none.
-    fn added(&self) -> HashSet<usize> {
-        let mut removed: HashMap<&str, usize> = HashMap::new();
-        for text in self.0.lines().filter_map(|line| line.strip_prefix('-')) {
-            *removed.entry(text.trim()).or_default() += 1;
-        }
-        let mut added = HashSet::new();
-        let mut next = 0;
-        for line in self.0.lines() {
-            if let Some(hunk) = line.strip_prefix("@@ ") {
-                next = Patch::head_start(hunk).unwrap_or(next);
-            } else if let Some(text) = line.strip_prefix('+') {
-                match removed.get_mut(text.trim()).filter(|left| **left > 0) {
-                    Some(left) => *left -= 1,
-                    None => _ = added.insert(next),
-                }
-                next += 1;
-            } else if !line.starts_with(['-', '\\']) {
-                next += 1;
-            }
-        }
-        added
-    }
-
-    /// Where a hunk starts at the head, by its header without the leading `@@`: `-1,4 +1,6 @@`.
-    fn head_start(hunk: &str) -> Option<usize> {
-        let (_, head) = hunk.split_once('+')?;
-        head.split([',', ' ']).next()?.parse().ok()
     }
 }
