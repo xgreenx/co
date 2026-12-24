@@ -168,7 +168,7 @@ pub struct Since<'a> {
 
 /// Why a reviewer reads no change since its own last verdict.
 #[derive(Debug, Error)]
-pub(crate) enum Unmeasured {
+pub enum Unmeasured {
     /// It has no typed verdict on the PR to read on from.
     #[error("you have no typed {role} verdict on {url}: read the whole change")]
     NoVerdict {
@@ -200,7 +200,7 @@ impl From<Unmeasured> for Refusal {
 
 /// Where a since-read starts and the change it reads from there.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct SinceBase {
+pub struct SinceBase {
     /// The head of the reviewer's own last typed verdict.
     pub sha: String,
     /// The change since, without what the PR only merged from its base.
