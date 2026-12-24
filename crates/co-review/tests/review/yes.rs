@@ -37,22 +37,22 @@ fn asks() -> MergesWithoutOwner {
     }
 }
 
-impl Desk {
-    /// PR 9 approved, in a task that asks the owner about each merge.
-    fn asking() -> Outcome<Desk> {
-        let desk = Desk::open()?.approved(URL)?;
-        desk.write_as("manager", asks())?;
-        Ok(desk)
-    }
+/// PR 9 approved, in a task that asks the owner about each merge.
+fn asking() -> Outcome<Desk> {
+    let desk = Desk::open()?.approved(URL)?;
+    desk.write_as("manager", asks())?;
+    Ok(desk)
+}
 
+impl Desk {
     /// The id of a yes for the whole of its task.
-    fn yes(&self) -> Outcome<DecisionId> {
+    fn say_yes(&self) -> Outcome<DecisionId> {
         let task = self.id().clone();
         self.decision(TODAY, Level::Task { task, rows: Vec::new() }, Ends::Task)
     }
 
     /// The decision `key` merged `request` by, or why it did not merge.
-    fn merges(
+    fn merge_with(
         &self,
         key: &str,
         github: &FakeGitHub,
@@ -72,14 +72,19 @@ impl Desk {
 /// and nobody learns how to give it.
 #[test]
 fn a_manager_merges_what_the_owner_merges_by_their_recorded_yes() -> Outcome {
-    let desk = Desk::asking()?;
-    let refused = desk.merges("manager", &github(), &request(None)?)?.unwrap_err();
+    let desk = asking()?;
+    let refused = desk.merge_with("manager", &github(), &request(None)?)?.unwrap_err();
     assert!(refused.starts_with(&format!("{OWNER} merges {URL}: ")), "{refused}");
     assert!(refused.contains("--decision P-…"), "{refused}");
-    let yes = desk.yes()?;
-    let refused = desk.merges("team-lead", &github(), &request(Some(yes))?)?.unwrap_err();
+    let yes = desk.say_yes()?;
+    let refused = desk
+        .merge_with("team-lead", &github(), &request(Some(yes))?)?
+        .unwrap_err();
     assert!(refused.starts_with("this belongs to manager"), "{refused}");
-    assert_eq!(desk.merges("manager", &github(), &request(Some(yes))?)?, Ok(Some(yes)));
+    assert_eq!(
+        desk.merge_with("manager", &github(), &request(Some(yes))?)?,
+        Ok(Some(yes))
+    );
     Ok(())
 }
 
@@ -108,9 +113,9 @@ fn it_passes_a_path_of_the_owners_too() -> Outcome {
             ..request(decision)?
         })
     };
-    assert!(desk.merges("manager", &github, &asked(None)?)?.is_err());
-    let yes = desk.yes()?;
-    assert_eq!(desk.merges("manager", &github, &asked(Some(yes))?)?, Ok(Some(yes)));
+    assert!(desk.merge_with("manager", &github, &asked(None)?)?.is_err());
+    let yes = desk.say_yes()?;
+    assert_eq!(desk.merge_with("manager", &github, &asked(Some(yes))?)?, Ok(Some(yes)));
     Ok(())
 }
 
@@ -118,8 +123,8 @@ fn it_passes_a_path_of_the_owners_too() -> Outcome {
 /// refuse one for a single act, which the ledger calls used.
 #[test]
 fn only_a_decision_that_holds_for_the_request_says_yes() -> Outcome {
-    let desk = Desk::asking()?;
-    let tried = |id| desk.merges("manager", &github(), &request(Some(id))?);
+    let desk = asking()?;
+    let tried = |id| desk.merge_with("manager", &github(), &request(Some(id))?);
     let pr: PullRequestRef = URL.parse()?;
     let whole = |task: &str| -> Outcome<Level> {
         Ok(Level::Task {
@@ -130,7 +135,7 @@ fn only_a_decision_that_holds_for_the_request_says_yes() -> Outcome {
     let refused = tried("P-0009".parse()?)?.unwrap_err();
     assert!(refused.contains("nobody recorded it"), "{refused}");
 
-    let ended = desk.yes()?;
+    let ended = desk.say_yes()?;
     let store = desk.store();
     let by = Signature {
         by: "manager",
@@ -169,10 +174,10 @@ fn only_a_decision_that_holds_for_the_request_says_yes() -> Outcome {
 /// Break: return the yes before the request's own stops are read, and each of these merges.
 #[test]
 fn a_yes_lifts_no_other_stop() -> Outcome {
-    let desk = Desk::asking()?;
+    let desk = asking()?;
     let asked = MergeRequest {
         read: None,
-        ..request(Some(desk.yes()?))?
+        ..request(Some(desk.say_yes()?))?
     };
     for (github, says) in [
         (with(|ci, _, _| ci.draft = true)?, "is a draft"),
@@ -182,11 +187,11 @@ fn a_yes_lifts_no_other_stop() -> Outcome {
             "failed checks: lint",
         ),
     ] {
-        let refused = desk.merges("manager", &github, &asked)?.unwrap_err();
+        let refused = desk.merge_with("manager", &github, &asked)?.unwrap_err();
         assert!(refused.contains(says), "{refused}");
     }
     desk.holds.0.replace(Some(vec![Told::hold()?]));
-    let refused = desk.merges("manager", &github(), &asked)?.unwrap_err();
+    let refused = desk.merge_with("manager", &github(), &asked)?.unwrap_err();
     assert!(refused.contains("holds"), "{refused}");
     desk.holds.0.replace(Some(Vec::new()));
     let changes = Verdict {
@@ -195,7 +200,7 @@ fn a_yes_lifts_no_other_stop() -> Outcome {
         ..verdict_of("manager", Decision::Changes)
     };
     desk.write_as("manager", changes)?;
-    let refused = desk.merges("manager", &github(), &asked)?.unwrap_err();
+    let refused = desk.merge_with("manager", &github(), &asked)?.unwrap_err();
     assert!(refused.contains("their changes stand at its head"), "{refused}");
     Ok(())
 }
@@ -204,8 +209,8 @@ fn a_yes_lifts_no_other_stop() -> Outcome {
 /// the next; refuse a task that asks the owner by then, though the yes is named.
 #[test]
 fn a_yes_is_read_again_right_before_the_merge() -> Outcome {
-    let desk = Desk::asking()?;
-    let yes = desk.yes()?;
+    let desk = asking()?;
+    let yes = desk.say_yes()?;
     let github = github();
     let requests = [request(Some(yes))?, request(Some(yes))?];
     let mut co = desk.co("manager");
@@ -226,7 +231,7 @@ fn a_yes_is_read_again_right_before_the_merge() -> Outcome {
     assert!(refused.to_string().contains("it is over"), "{refused}");
 
     let desk = Desk::open()?.approved(URL)?;
-    let yes = desk.yes()?;
+    let yes = desk.say_yes()?;
     let requests = [request(Some(yes))?, request(Some(yes))?];
     let mut co = desk.co("manager");
     let mut attempts = co.merge(github.merging(), &requests, |_, _| ());
@@ -262,12 +267,12 @@ fn a_joint_request_merges_by_a_yes_that_holds_for_the_part_of_the_owners() -> Ou
             ..request(decision)?
         })
     };
-    let refused = desk.merges("manager", &github, &asked(None)?)?.unwrap_err();
+    let refused = desk.merge_with("manager", &github, &asked(None)?)?.unwrap_err();
     assert!(refused.contains("--decision P-…"), "{refused}");
     desk.holds.0.replace(Some(vec![Told::hold_on(part)?]));
-    let refused = desk.merges("manager", &github, &asked(Some(yes))?)?.unwrap_err();
+    let refused = desk.merge_with("manager", &github, &asked(Some(yes))?)?.unwrap_err();
     assert!(refused.contains("joins a held request"), "{refused}");
     desk.holds.0.replace(Some(Vec::new()));
-    assert_eq!(desk.merges("manager", &github, &asked(Some(yes))?)?, Ok(Some(yes)));
+    assert_eq!(desk.merge_with("manager", &github, &asked(Some(yes))?)?, Ok(Some(yes)));
     Ok(())
 }
