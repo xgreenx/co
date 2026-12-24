@@ -68,7 +68,7 @@ impl fmt::Display for PublicClones {
         writeln!(f, "# Written by `co hook clones` from `public` in company.toml.")?;
         for repo in PUBLIC_REPOSITORIES.iter() {
             writeln!(f, "# {repo}")?;
-            let slashes = repo.as_str().replace('/', "/**/");
+            let slashes = repo.replace('/', "/**/");
             for before in ["**/", "*:"] {
                 for after in ["", "/**", ".git", ".git/**"] {
                     let name = PublicClones::in_any_case(&format!("{slashes}{after}"));
