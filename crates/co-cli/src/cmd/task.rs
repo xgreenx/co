@@ -400,7 +400,7 @@ impl Command for TaskArgs {
             TaskArgs::Task(TaskCommand::Move(moved)) => {
                 moved.write(&ctx.company, ctx.company.store(&checked)?)?;
                 ctx.out
-                    .write_all(format!("{:<5}  {}\n", moved.to.to_string(), moved.id.as_str()).as_bytes())
+                    .write_all(format!("{:<5}  {}\n", moved.to, moved.id.as_str()).as_bytes())
                     .map_err(|e| Refusal::new(format!("co task move: {e}")))?;
                 Ok(ExitCode::SUCCESS)
             }
