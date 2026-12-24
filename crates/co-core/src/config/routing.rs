@@ -14,6 +14,7 @@ use super::{ConfigError, Group};
 
 /// A triage question.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Question {
     /// Its key.
     pub key: String,
@@ -164,6 +165,7 @@ impl Routing {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct RoutingFile {
     /// Off where the file does not hold it.
     #[serde(default)]
@@ -174,11 +176,13 @@ pub(crate) struct RoutingFile {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Triage {
     question: Vec<Question>,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Review {
     always: Vec<Group>,
     importance: IndexMap<String, Vec<Group>>,
@@ -187,6 +191,7 @@ struct Review {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct PathRow {
     repo: String,
     globs: Vec<String>,
@@ -194,6 +199,7 @@ struct PathRow {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Escalation {
     rounds: u32,
     next: IndexMap<String, String>,

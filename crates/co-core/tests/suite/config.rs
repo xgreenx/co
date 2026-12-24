@@ -66,7 +66,7 @@ impl Rewritten {
     }
 }
 
-/// Break: default to on, or need the line.
+/// Break: read the switch as on whatever it says.
 #[test]
 fn a_plan_s_save_asks_about_waits_only_where_the_routing_table_says_so() {
     let company = Rewritten::new();
@@ -77,7 +77,7 @@ fn a_plan_s_save_asks_about_waits_only_where_the_routing_table_says_so() {
             .ask_waits
     };
     assert!(!asks());
-    company.rewrite("routing.toml", "", "ask_waits = true\n");
+    company.rewrite("routing.toml", "ask_waits = false", "ask_waits = true");
     assert!(asks());
 }
 
