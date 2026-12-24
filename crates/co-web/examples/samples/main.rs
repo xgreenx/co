@@ -3,12 +3,16 @@
 //! With `--check` it writes nothing and fails when one of either is not what the routes answer now.
 
 mod day;
+mod decisions;
 mod deploys;
 mod disk;
+mod follow;
 mod history;
+mod look;
 mod merges;
 mod roles;
 mod runs;
+mod steps;
 mod talk;
 mod traffic;
 mod versions;
@@ -16,9 +20,10 @@ mod waits;
 mod wishes;
 
 use co_fixtures::tasks::{commit_id, pull, subject};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fs;
+use std::iter;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
@@ -40,15 +45,19 @@ use co_messages::messages::record::{MessageId, Record, Sent};
 use co_messages::messages::room::Room;
 use co_messages::traffic::TrafficRoute;
 use co_page::day::DayRoute;
+use co_page::decisions::DecisionsRoute;
 use co_page::deploys::DeploysRoute;
 use co_page::disk::DiskRoute;
+use co_page::follow::FollowRoute;
 use co_page::history::HistoryRoute;
+use co_page::look::LookRoute;
 use co_page::members::{Crew, Crews, MembersRoute};
 use co_page::merges::{MergeTitlesRoute, MergesRoute};
 use co_page::notes::{Learned, LiveNotes, NotesRoute};
 use co_page::roles::RolesRoute;
 use co_page::rows::{Ask, Rows, RowsRoute, TaskPlan};
 use co_page::runs::RunsRoute;
+use co_page::steps::StepsRoute;
 use co_page::switches::{Switched, Switches, SwitchesRoute};
 use co_page::talk::TalkRoute;
 use co_page::tasks::{OpenTasks, Standing, TasksRoute};
@@ -60,7 +69,7 @@ use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER as STAFF};
 use co_store::store::{CURRENT, Store};
 use co_watch::versions::VersionsRoute;
-use co_web::sample::SAMPLES;
+use co_web::sample::samples;
 use jiff::Timestamp;
 use serde::Serialize;
 use tempfile::TempDir;
@@ -94,7 +103,7 @@ fn main() -> Outcome<ExitCode> {
     let company = Company::sample()?;
     let empty = Company::of(&[])?;
     let mut stale = false;
-    for (route, sample) in [
+    let answers = [
         (MembersRoute::NAME, Answer::of("members", "Members", &company.crew()?)?),
         (TasksRoute::NAME, Answer::of("tasks", "Tasks", &company.standing()?)?),
         (RowsRoute::NAME, Answer::of("rows", "Rows", &company.plan()?)?),
@@ -125,14 +134,27 @@ fn main() -> Outcome<ExitCode> {
             SwitchesRoute::NAME,
             Answer::of("switches", "Switches", &empty.switches()?)?,
         ),
-    ] {
-        for (file, text) in [
-            (own.join(format!("{route}.json")), &sample.json),
-            (page.join(format!("{route}.ts")), &sample.typescript()),
-        ] {
+        (
+            DecisionsRoute::NAME,
+            Answer::of("decisions", "Decisions", &decisions::sample()?)?,
+        ),
+        (LookRoute::NAME, Answer::of("look", "PageLook", &look::sample()?)?),
+        (FollowRoute::NAME, Answer::of("marks", "Marks", &follow::sample()?)?),
+        (StepsRoute::NAME, Answer::unread(&steps::sample()?)?),
+    ];
+    let asked: BTreeSet<&str> = samples().map(|(route, _)| route).collect();
+    let answered: BTreeSet<&str> = answers.iter().map(|(route, _)| *route).collect();
+    for route in asked.symmetric_difference(&answered) {
+        stale = true;
+        eprintln!("`{route}` stands in one list alone: that of co-web's questions, or that of the samples");
+    }
+    for (route, sample) in answers {
+        let typed = sample.typescript().map(|text| (page.join(format!("{route}.ts")), text));
+        let json = (own.join(format!("{route}.json")), sample.json);
+        for (file, text) in iter::once(json).chain(typed) {
             if !check {
                 fs::write(&file, text)?;
-            } else if fs::read_to_string(&file)? != *text {
+            } else if fs::read_to_string(&file)? != text {
                 stale = true;
                 eprintln!(
                     "{} is not what `{route}` answers: run `cargo run -p co-web --example samples`",
@@ -140,36 +162,42 @@ fn main() -> Outcome<ExitCode> {
                 );
             }
         }
-        if !SAMPLES.iter().any(|(name, _)| *name == route) {
-            stale = true;
-            eprintln!("`{route}` stands not in `SAMPLES` of co-web, so no page is compared with it");
-        }
     }
     Ok(if stale { ExitCode::FAILURE } else { ExitCode::SUCCESS })
 }
 
 /// An answer, as JSON and as the page's tests take it.
 struct Answer {
-    name: &'static str,
-    kind: &'static str,
+    /// The constant of the page's tests that holds it, and its type there; none where the page never asks for it.
+    constant: Option<(&'static str, &'static str)>,
     json: String,
 }
 
 impl Answer {
     /// `answer`, which the page's tests call `name`, of the type `kind` there.
     fn of(name: &'static str, kind: &'static str, answer: &impl Serialize) -> Outcome<Answer> {
+        let constant = Some((name, kind));
+        Ok(Answer {
+            constant,
+            ..Answer::unread(answer)?
+        })
+    }
+
+    /// `answer`, which the page in `web` never asks for.
+    fn unread(answer: &impl Serialize) -> Outcome<Answer> {
         let json = serde_json::to_string_pretty(answer)? + "\n";
-        Ok(Answer { name, kind, json })
+        Ok(Answer { constant: None, json })
     }
 
     /// The answer as a constant of its type, so that the page's type check compares each value.
-    fn typescript(&self) -> String {
-        let Answer { name, kind, json } = self;
-        format!(
+    fn typescript(&self) -> Option<String> {
+        let (name, kind) = self.constant?;
+        let json = &self.json;
+        Some(format!(
             "// `cargo run -p co-web --example samples` writes this file.\n\n\
              import type {{ {kind} }} from '../../answers.js'\n\n\
              export const {name}: {kind} = {json}"
-        )
+        ))
     }
 }
 
