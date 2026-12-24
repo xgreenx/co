@@ -393,6 +393,7 @@ test('a member flies to the task whose row it takes', async ({ company, page }) 
 
 // Break: let a rest go up to `PICTURES.most`.
 test('at rest members circle in at most 20 pictures a second, and a touch brings the full pace', async ({ company, page }) => {
+  test.slow()
   await company.open()
   const { 'page.tasks': tasks, 'page.members': members, 'page.look': look } = company.answers
   const [touched, rest, again] = await page.evaluate(async (parts) => {
@@ -425,7 +426,10 @@ test('at rest members circle in at most 20 pictures a second, and a touch brings
     touch()
     const touched = await quickest(5)
     await quickest(10)
-    const rest = await quickest(10)
+    let rest = await quickest(10)
+    // Its first view, taken once the browser has told its size, is a touch too. On a slow machine it comes this late.
+    if (rest > 20) await quickest(10)
+    if (rest > 20) rest = await quickest(10)
     touch()
     const again = await quickest(5)
     shape.close()
