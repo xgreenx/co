@@ -177,6 +177,7 @@ fn the_last_merge_line_of_a_member_takes_the_place_of_those_before_it() {
 #[test]
 fn a_notice_leaves_a_merge_line_open_and_an_answer_ends_it() {
     let desk = Desk::new();
+    desk.gate(BOSS, Gate::On).expect("the manager's gate");
     let pr: PullRequestRef = "https://github.com/ada/company/pull/12".parse().expect("a PR");
     let line = Outgoing {
         address: "me".to_owned(),
