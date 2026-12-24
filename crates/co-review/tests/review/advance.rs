@@ -493,3 +493,23 @@ fn a_settled_pr_open_again_counts_again() -> Outcome {
     }
     Ok(())
 }
+
+/// Break: close the task at learning by its events alone, and the question's answer finds it closed.
+#[test]
+fn a_task_at_learning_stays_there_until_its_question_ended() -> Outcome {
+    let desk = Desk::open()?;
+    desk.write_as("architect", verdict_of("architect", Decision::Changes))?;
+    desk.nothing_from(&["manager", "developer", "peer", "security-auditor"])?;
+    for step in [Step::Knowledge, Step::Learning] {
+        desk.co("manager").step(&desk.task, step, "")?;
+    }
+    for told in [Some(vec!["Q-0007".parse()?]), None] {
+        desk.questions.0.replace(told);
+        let task = desk.co("manager").advance(&desk.task, &Seen::default())?;
+        assert_eq!(task.step(), Step::Learning);
+    }
+    desk.questions.0.replace(Some(Vec::new()));
+    let task = desk.co("manager").advance(&desk.task, &Seen::default())?;
+    assert_eq!(task.step(), Step::Done);
+    Ok(())
+}

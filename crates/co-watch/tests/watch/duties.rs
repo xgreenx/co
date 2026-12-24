@@ -216,7 +216,7 @@ pub(crate) struct Desk {
     pub(crate) tasks: TaskFolder,
     pub(crate) store: Arc<Store>,
     state: TempDir,
-    room: Arc<Room>,
+    pub(crate) room: Arc<Room>,
     clusters: Clusters,
     now: Moved,
     pub(crate) duties: Arc<Duties>,

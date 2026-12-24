@@ -554,3 +554,29 @@ fn new_proofs_come_from_the_owner_s_own_network_alone() {
         assert!(matches!(error, Some(SignInError::NotJoining)), "{error:?}");
     }
 }
+
+/// Each sign-in of a known browser adds its proof to those before.
+#[test]
+fn a_sign_in_keeps_its_earlier_proofs() {
+    let (desk, first) = Desk::with_two();
+    let Stood::In { passes, .. } = desk.shows(&knows(&first.known), desk.mail()) else {
+        panic!("a known one shows one");
+    };
+    let list = desk.page.list(&asking(BOSS)).expect("the list");
+    let [browser] = &list.browsers[..] else {
+        panic!("one browser: {:?}", list.browsers);
+    };
+    assert_eq!(browser.showed, [kind("mail"), ProofKind::Passkey].into());
+    desk.page.take_off(&asking(BOSS), 2).expect("off");
+    assert!(!desk.looks(&passes.look, true));
+    assert!(
+        desk.page
+            .press(Way::Inside, &passes.press)
+            .expect("an answer")
+            .is_none()
+    );
+    assert!(matches!(
+        desk.shows(&knows(&passes.known), desk.mail()),
+        Stood::OneMore { .. }
+    ));
+}

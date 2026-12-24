@@ -33,6 +33,12 @@ export function buttons(sends, look, draw, sending) {
     return press?.answer && same(now, press.at) ? press.answer : now
   }
 
+  /** Gets ready for a press of the button that the owner has before him. @param {number} n */
+  function opened(n) {
+    const now = next(standOf(n))
+    if (now?.shown.passkey) sends.expect({ item: n, mark: now.mark })
+  }
+
   /** @param {number} n @param {Ready} ready */
   async function go(n, { shown, mark }) {
     if (sending.has(n)) return
@@ -77,6 +83,7 @@ export function buttons(sends, look, draw, sending) {
 
   return {
     stand: standOf,
+    opened,
     /** All that a press does now; nothing where there is none. @param {number} n */
     facts(n) {
       const now = next(standOf(n))
@@ -108,7 +115,7 @@ export function buttons(sends, look, draw, sending) {
       }
       const card = where === 'card'
       // On the card the button stands before him from the first draw.
-      if (now?.shown.passkey && (open || card)) sends.expect({ item: n, mark: now.mark })
+      if (open || card) opened(n)
       const way = item.link ? onGitHub(item.link, card ? short(item.link) : undefined) : []
       const beside = card && now && !sending.has(n) ? way : []
       const drawn = [...(stand.is === 'ready' ? [] : said(stand)), ...(now ? ready(item, now, where, beside) : [])]
