@@ -282,19 +282,6 @@ impl Book {
         matches!(steps, [record] if record.step == ChatStep::Forgotten)
     }
 
-    /// The last message heard in `conversation`.
-    pub fn last_heard(&self, conversation: &SlackConversation) -> Option<SlackTime> {
-        self.messages
-            .keys()
-            .filter_map(|message| match message {
-                ChatMessage::Slack {
-                    conversation: there,
-                    time,
-                } => (there == conversation).then_some(*time),
-            })
-            .max()
-    }
-
     /// Deletes who wrote `message`, what it says and what became of it. That it was heard stays as long as it would
     /// have. Answers whether there was anything to delete.
     pub fn forget(&mut self, message: &ChatMessage) -> Result<bool, BookError> {
