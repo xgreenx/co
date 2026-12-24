@@ -8,13 +8,14 @@ use co_cli::cmd::daemon::parts::Parts;
 use co_core::Build;
 use co_fixtures::logs::Warnings;
 
-/// Each file with what the log says where it does not read.
-const FILES: [(&str, &str); 5] = [
+/// Each file with a thing the log says where it does not read.
+const FILES: [(&str, &str); 6] = [
     ("alerts.toml", "the site alerts and the daily line do not run"),
     ("budget.toml", "the weekly budget's pace is not told"),
     ("checks.toml", "the company's own checks do not run"),
     ("issues.toml", "no watched issue is told"),
     ("runs.toml", "no main branch is watched"),
+    ("runs.toml", "the run watch does not run"),
 ];
 
 /// The small company leaves out every file of an optional part: its daemon logs no error at its start, and one line
