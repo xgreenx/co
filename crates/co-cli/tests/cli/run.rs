@@ -8,6 +8,7 @@ use std::process::{Command, Output};
 
 use co_core::{At, Home};
 use co_fixtures::Program as _;
+use co_fixtures::github::Repo;
 use co_fixtures::tasks::{TaskFolder, session};
 use co_store::roster::{Change, FOLDER};
 use co_store::store::StoreError;
@@ -43,11 +44,7 @@ impl Case {
         for folder in ["bin", "clone"] {
             fs::create_dir(case.path(folder)).expect("a folder");
         }
-        let init = Command::new("git")
-            .args(["init", "-q"])
-            .current_dir(case.path("clone"))
-            .status();
-        assert!(init.expect("git runs").success());
+        case.path("clone").init("main");
         let cargo = format!("#!/bin/sh\necho \"cargo $*\" >> '{}'\n", case.path("journal").display());
         case.path("bin/cargo").script(&cargo).expect("a program");
         case
@@ -105,14 +102,7 @@ impl Case {
     }
 
     fn git(&self, args: &[&str]) -> String {
-        let ran = Command::new("git").args(args).current_dir(self.path("clone")).output();
-        let ran = ran.expect("git runs");
-        assert!(
-            ran.status.success(),
-            "git {args:?}: {}",
-            String::from_utf8_lossy(&ran.stderr)
-        );
-        String::from_utf8(ran.stdout).expect("text").trim().to_owned()
+        Repo::run(self.path("clone").as_path(), args)
     }
 
     /// Commits the clone's files as ada/engine's, and has GitHub's check of that commit end with `conclusion`.
@@ -120,8 +110,7 @@ impl Case {
         fs::write(self.path("clone/engine.rs"), "fn main() {}\n").expect("a file");
         self.git(&["remote", "add", "origin", "https://github.com/ada/engine.git"]);
         self.git(&["add", "engine.rs"]);
-        let author = ["-c", "user.name=ada", "-c", "user.email=ada@example.com"];
-        self.git(&[&author[..], &["commit", "-q", "-m", "engine"]].concat());
+        self.git(&["commit", "-q", "-m", "engine"]);
         let commit = self.git(&["rev-parse", "HEAD"]);
         let runs = format!(
             r#"{{"workflow_runs":[{{"id":7,"html_url":"https://github.com/ada/engine/actions/runs/7","path":".github/workflows/ci.yml","head_repository":{{"full_name":"ada/engine"}},"head_branch":"brakes","head_sha":"{commit}","event":"pull_request","status":"completed","conclusion":"{conclusion}","run_attempt":1,"run_started_at":"2026-12-17T10:00:00Z","updated_at":"2026-12-17T10:00:00Z"}}]}}"#

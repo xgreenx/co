@@ -10,8 +10,8 @@ use co_store::called::called;
 use co_store::roster::{Directory, Roster, Session};
 use co_store::store::Store;
 
-/// The folder that keeps the notes' vectors, under a home.
-const VECTORS: &str = ".cache/co/notes";
+/// The folder that keeps the notes' vectors, in the home's cache.
+const VECTORS: &str = "co/notes";
 /// What a member does next where no note shares enough words with a question.
 const AGAIN: &str = "Ask it in other words, or see `co recall --topics`.";
 /// How a member sends back a note of the answer, once below them all.
@@ -67,7 +67,7 @@ impl<'k> Known<'k> {
             |standing: &&Standing| repo.is_none_or(|repo| standing.note.places().any(|place| place == repo.as_str()));
         let mut seen = self.notes.answering(question);
         seen.retain(about);
-        let files = SearchFiles::of(self.home, &self.home.path().join(VECTORS));
+        let files = SearchFiles::of(self.home, &self.home.cache(VECTORS));
         let meant = (!seen.is_empty() && files.model.is_dir()).then(|| Self::meant(&seen, question, limit, &files));
         let near = match meant {
             Some(Ok(near)) => near,
