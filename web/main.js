@@ -1,6 +1,6 @@
 // The page: it holds the answers, reads again what changed, and shows what the address names.
 
-import { SETTLES, called, clock, el } from './dom.js'
+import { called, clock, el, SETTLES, style } from './dom.js'
 import { map } from './map/map.js'
 import { opens, REST, stops, walk } from './needs.js'
 import { buttons } from './press.js'
@@ -37,7 +37,7 @@ const byId = (id) => /** @type {HTMLElement} */ (document.getElementById(id))
 const dialog = /** @type {HTMLDialogElement} */ (byId('card'))
 /** The button at the edge, with how many things wait. */
 const needs = byId('needs')
-let shape = map(byId('shape'), open)
+let shape = map(byId('shape'), open, [needs])
 /** Reads anew what waits. An old list shows no press, so without an answer none stays. */
 const look = () =>
   take('waits', 'page.waits', AbortSignal.timeout(LOOK_MS)).catch(() => {
@@ -112,6 +112,9 @@ const VIEWS = /** @type {const} */ ([
   ['wishes', 'to-wishes'],
   ['disk', 'to-disk'],
 ])
+/** A script whose style comes beside it. @template T @param {Promise<T>} script @param {string} href */
+const styled = async (script, href) => (await Promise.all([script, style(href)]))[0]
+
 /**
  * The views whose scripts load when they are opened. One with a large style brings it along; the others' stand in the
  * page.
@@ -138,11 +141,11 @@ const LATER = {
       show: list.show,
     }
   },
-  priorities: async (place) => (await import('./priorities.js')).priorities(place, open),
+  priorities: async (place) => (await import('./priorities.js')).priorities(place, open, says.send),
   ring: async (place) => (await import('./ring/ring.js')).ring(place, open),
   versions: async (place) => (await import('./versions.js')).versions(place),
   missed: async (place) =>
-    (await import('./missed.js')).missed(place, open, () => since, () => void readMissed(), () => void playBack()),
+    (await styled(import('./missed.js'), 'missed.css')).missed(place, open, () => since, () => void readMissed(), () => void playBack()),
   notes: async (place) => (await import('./notes.js')).notes(place),
   roles: async (place) => (await import('./roles.js')).roles(place, says),
   wishes: async (place) => (await import('./wishes.js')).wishes(place),
@@ -193,7 +196,7 @@ function draw() {
       : waits === null
         ? ['What waits on you has no answer now']
         : []),
-    ...(waits?.hidden ? [el('small', 'quiet', `${waits.hidden} of them not shown here`)] : []),
+    ...(waits?.hidden ? [el('small', 'quiet', `${waits.hidden} of them kept off this page; ask in the chat`)] : []),
   )
   byId('count').hidden = !!waits && !all
   needs.hidden = !all
@@ -239,7 +242,7 @@ async function choose(name) {
   shape.close()
   try {
     if (name === 'space' && !next) throw new Error('the space did not load')
-    shape = next ? next.space(byId('shape'), open, { bar: byId('rest'), over: head, beside: [needs] }, stand) : map(byId('shape'), open)
+    shape = next ? next.space(byId('shape'), open, { bar: byId('rest'), over: head, beside: [needs] }, stand) : map(byId('shape'), open, [needs])
   } catch {
     return flat()
   }
@@ -255,7 +258,7 @@ async function choose(name) {
 /** Where 3D fails, the flat map stands in. */
 function flat() {
   shape.close()
-  shape = map(byId('shape'), open)
+  shape = map(byId('shape'), open, [needs])
   depth.textContent = 'In 3D'
   shape.update(parts)
 }
@@ -664,7 +667,7 @@ async function playBack() {
   location.hash = '#shape'
   playing?.abort()
   const { signal } = (playing = new AbortController())
-  const { playback } = await import('./playback.js')
+  const { playback } = await styled(import('./playback.js'), 'playback.css')
   // On a phone the flat map tells it.
   if (deep && !shape.live && matchMedia('(pointer: fine)').matches) await choose('space')
   const names = new Map(tasks?.tasks.map((task) => [task.id, called(task)]))

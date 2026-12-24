@@ -77,7 +77,8 @@ for (const late of ['page.tasks', 'page.waits'] as const)
     }
   })
 
-test('the orbit of now keeps its name on a phone, also over its planets when it is full', async ({ company, page }) => {
+// Break: place the names of the orbits without those of the tasks and the planets.
+test('the orbit of now has its name on a phone, and gives way to the names of its tasks when it is full', async ({ company, page }) => {
   await page.setViewportSize({ width: 393, height: 659 })
   await company.open()
   const name = page.locator('.map-name', { hasText: 'Now' })
@@ -88,14 +89,8 @@ test('the orbit of now keeps its name on a phone, also over its planets when it 
   for (let i = 10; i < 18; i++) tasks.push({ ...one, id: `T-00${i}` })
   company.move('prs')
   await expect(name).toHaveText('Now · 10')
-  await expect(name).toBeInViewport({ ratio: 1 })
-  const onTop = await name.evaluate((words) => {
-    words.style.pointerEvents = 'auto'
-    const { left, right, top, bottom } = words.getBoundingClientRect()
-    const middle = (top + bottom) / 2
-    return [left + 12, (left + right) / 2, right - 12].every((x) => document.elementFromPoint(x, middle) === words)
-  })
-  expect(onTop).toBe(true)
+  await expect(name).toBeHidden()
+  expect(await page.locator('.map-label:not(.map-unseen):visible').count()).toBeGreaterThan(3)
 })
 
 test('the tasks come into view after a drag of the empty sky', async ({ company, page }) => {

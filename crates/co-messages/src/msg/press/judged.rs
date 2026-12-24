@@ -84,7 +84,8 @@ impl Judge {
         })
     }
 
-    fn word(&self, word: Worded) -> Worded {
+    /// `word` as the page may read it.
+    pub(crate) fn word(&self, word: Worded) -> Worded {
         match word {
             Worded::Ask(Asked { sentence, mark }) => Worded::Ask(Asked {
                 sentence: self.text(sentence, NO_SENTENCE),

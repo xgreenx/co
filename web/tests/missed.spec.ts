@@ -118,7 +118,7 @@ test('the list is read again up to now, and an answer that changes none of it le
   const first = await view.locator('li').first().elementHandle()
   company.answers['page.waits']!.hidden = 2
   company.move('waits')
-  await expect(page.locator('#count')).toContainText('2 of them not shown here')
+  await expect(page.locator('#count')).toContainText('2 of them kept off this page; ask in the chat')
   expect(await first!.evaluate((row) => row.isConnected)).toBe(true)
   const later: Happened = { at: '2026-05-04T08:00:00+00:00', task: 'T-0007', by: null, kind: 'created' }
   company.answers['page.day']!.events.push(later)

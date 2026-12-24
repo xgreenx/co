@@ -1099,6 +1099,7 @@ fn an_open_ask_names_the_review_that_answers_it() {
             tested_on: "2".repeat(40),
             joint: false,
             unnamed: None,
+            by_itself: None,
         }),
     };
     Desk::ask::<SendRoute, _>(desk.sending.clone(), LEAD, &line).expect("a merge line");

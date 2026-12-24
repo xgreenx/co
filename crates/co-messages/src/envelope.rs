@@ -18,7 +18,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-pub use crate::messages::record::MessageId;
+pub use crate::messages::record::{ByItself, MessageId};
 use crate::messages::record::{MeetingId, Sent};
 use crate::msg::decisions::LogEnd;
 use crate::msg::shown::Shown;
@@ -247,6 +247,9 @@ pub struct MergeAsk {
     /// the table asks none of the repository, or GitHub did not list the files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unnamed: Option<Vec<String>>,
+    /// `--by-itself`, with each `--after`: nothing else has to happen before the merge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by_itself: Option<ByItself>,
 }
 
 /// One recipient of a sent message.

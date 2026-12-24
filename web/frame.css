@@ -24,6 +24,8 @@ header p { margin: 0; }
   .rest:popover-open { position: fixed; inset: calc(max(0.75rem, env(safe-area-inset-top)) + 4rem) max(0.75rem, env(safe-area-inset-right)) auto auto; display: grid; gap: 0.75rem; justify-items: start; max-width: calc(100% - 1.5rem); margin: 0; padding: 1rem; border: 0; border-radius: 1.25rem; background: var(--panel); box-shadow: 0 0.6rem 2.4rem var(--shade); }
 }
 main { padding: 0 1.25rem 3rem; }
+/* The browser goes to the view that the address names: to the top of the page, not past its head. */
+main > section { scroll-margin-top: 100vh; }
 .none { width: 100%; text-align: center; }
 /* Over the roles alone: in the first view it would take room from the map once it is read. */
 #machine:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; max-width: 61.5rem; margin: 0 auto 1.5rem; }
@@ -66,23 +68,16 @@ details.ask:is(:not([open]), .answered) { border-color: var(--line); background:
 .follows ul { padding-left: 1.1rem; }
 .follows .quiet, .follows .button { margin-top: 0.9rem; }
 
-#versions { max-width: 44rem; margin: 0 auto; }
-#versions h2 { margin: 0 0 0.6rem; font-size: var(--t-ask); }
-#versions table { width: 100%; border-collapse: collapse; }
-#versions th, #versions td { padding: 0.7rem 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
-#versions tbody th { overflow-wrap: anywhere; }
-#versions td, #versions thead th:not(:first-child) { padding-left: 1rem; text-align: right; font-variant-numeric: tabular-nums; }
-#versions small { display: block; font-weight: 400; }
-#versions .apart td { font-weight: 700; }
-#versions a { color: inherit; }
-
 /* The wishes, each with its state first */
 #wishes { max-width: 52rem; margin: 0 auto; }
 #wishes h2 { margin: 0 0 1rem; font-size: var(--t-ask); }
 #wishes h3 { margin: 1.8rem 0 0.2rem; font-size: 1rem; }
 #wishes ul { margin: 0; padding: 0; list-style: none; }
 #wishes li { display: grid; grid-template-columns: 9rem minmax(0, 1fr) max-content; gap: 0 1rem; padding: 0.7rem 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
-#wishes li > :nth-child(1) { color: var(--quiet); }
+#wishes li { grid-template-rows: repeat(3, auto) 1fr; }
+#wishes li > :nth-child(1) { grid-row: 1 / -1; color: var(--quiet); }
+#wishes .kinds { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0 0 1rem; }
+#wishes .kinds [aria-pressed=true] { background: var(--press); color: var(--on-press); }
 #wishes li p { grid-column: 2 / -1; margin: 0.2rem 0 0; }
 #wishes li :is(.built, .live, .done) { color: var(--ink); }
 #wishes li .in-work { color: var(--ink); font-weight: 600; }
@@ -90,66 +85,9 @@ details.ask:is(:not([open]), .answered) { border-color: var(--line); background:
 #wishes a { color: inherit; }
 @media (max-width: 37.5rem) {
   #wishes li { grid-template-columns: minmax(0, 1fr); }
+  #wishes li { grid-template-rows: none; }
+  #wishes li > :nth-child(1) { grid-row: auto; }
   #wishes li p { grid-column: 1; }
-}
-
-#missed { max-width: 44rem; margin: 0 auto; }
-#missed h2 { margin: 0; font-size: var(--t-ask); }
-#missed p { margin: 0.2rem 0 0.6rem; }
-#missed ul { margin: 0; padding: 0; list-style: none; }
-#missed li { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 1rem; align-items: baseline; padding: 0.45rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
-#missed .name { min-height: var(--touch); padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; line-height: var(--touch); text-align: left; }
-#missed button.name { cursor: pointer; }
-#missed li > :last-child { grid-column: 1 / -1; }
-#missed .you > :last-child { color: var(--you); font-weight: 600; }
-#notes { max-width: 44rem; margin: 0 auto; }
-#notes h2 { margin: 0; font-size: var(--t-ask); }
-#notes .way { margin-top: 1.2rem; }
-#notes code { padding: 0 0.25em; border-radius: 0.3em; background: var(--soft); font-size: 0.93em; }
-#notes h3 { margin: 1.1rem 0 0; font-size: var(--t-body); overflow-wrap: anywhere; }
-#notes ul { margin: 0; padding: 0; list-style: none; }
-#notes li { padding: 0.5rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
-#notes p { margin: 0.2rem 0; }
-#notes a { color: inherit; }
-#notes summary { display: flex; align-items: center; gap: 0.4rem; }
-#notes summary::before { content: "\25b8" / ""; }
-#notes [open] > summary::before { content: "\25be" / ""; }
-#notes select { max-width: 100%; min-height: var(--touch); padding: 0 0.8rem; border: 0; border-radius: 2rem; background: var(--soft); color: var(--ink); font: inherit; }
-
-/* The disk: each kind with its box, its size and its lists */
-#disk { max-width: 44rem; margin: 0 auto; }
-#disk h2 { margin: 0; font-size: var(--t-ask); }
-#disk h3 { margin: 1.6rem 0 0.2rem; font-size: 1rem; }
-#disk p { margin: 0.2rem 0 0.6rem; }
-#disk ul { margin: 0; padding: 0; list-style: none; }
-#disk > ul > li { padding: 0.3rem 0; border-top: 1px solid var(--line); }
-#disk li { overflow-wrap: anywhere; }
-#disk label { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0.7rem; min-height: var(--touch); cursor: pointer; }
-#disk summary { display: flex; align-items: center; gap: 0.4rem; color: var(--quiet); }
-#disk summary::before { content: "\25b8" / ""; }
-#disk [open] > summary::before { content: "\25be" / ""; }
-#disk details li { padding: 0.2rem 0 0.2rem 1rem; }
-#disk .buttons { margin-top: 1.4rem; }
-
-/* The roles beside the one that is read */
-#roles:not([hidden]) { display: grid; grid-template-columns: 13rem minmax(0, 46rem); justify-content: center; gap: 0 2.5rem; }
-#roles > .none { grid-column: 1 / -1; }
-#roles nav { position: sticky; top: 1rem; align-self: start; display: grid; gap: 0.2rem; }
-#roles nav a { display: flex; justify-content: space-between; gap: 0.6rem; padding: 0.45rem 0.8rem; border-radius: 0.8rem; color: inherit; text-decoration: none; }
-#roles nav [aria-current] { background: var(--soft); font-weight: 600; }
-#roles h2 { margin: 0; font-size: var(--t-title); }
-#roles dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.5rem 1.2rem; margin: 1rem 0 2rem; }
-#roles dt { color: var(--quiet); }
-#roles dd { margin: 0; overflow-wrap: anywhere; }
-#roles dd ul { margin: 0; padding: 0; list-style: none; }
-#roles li small { display: block; }
-#roles a { color: inherit; }
-#roles :is(h3, h4, h5, h6) { margin: 1.4rem 0 0.3rem; font-size: var(--t-ask); }
-#roles :is(h5, h6) { font-size: 1rem; }
-#roles .text { overflow-wrap: anywhere; white-space: pre-wrap; unicode-bidi: isolate; line-height: 1.5; }
-@media (max-width: 37.5rem) {
-  #roles:not([hidden]) { grid-template-columns: minmax(0, 1fr); }
-  #roles nav { position: static; margin-bottom: 1.2rem; }
 }
 
 /* What a button does, in full; a text keeps its lines, and its signs turn round nothing outside it */
@@ -160,53 +98,18 @@ details.ask:is(:not([open]), .answered) { border-color: var(--line); background:
 :is(.act, .chosen) ul { margin: 0.2rem 0 0; padding-left: 1.3rem; }
 :is(.act, .several) .changed { color: var(--you); font-weight: 600; }
 
-/* Several pressed at once, over the list */
 :is(.ask, .several) { overflow-wrap: anywhere; }
-.several:not(:empty) { margin-bottom: 1.6rem; }
-.several h2 { margin: 0 0 0.6rem; font-size: var(--t-ask); }
-.several label { display: flex; align-items: center; gap: 0.6rem; min-height: 2.2rem; cursor: pointer; }
-.several input { width: 1.15rem; height: 1.15rem; margin: 0; accent-color: var(--press); }
-.several .buttons { margin-top: 0.7rem; }
-.several .chosen { padding: 0 0 0.7rem 1.75rem; }
-.several .chosen label { margin-left: -1.75rem; }
-.several .list { margin: 0 0 1.4rem; border: 0; }
-.several .list li { margin-top: 0.7rem; }
-.several .list h4 { margin: 0.2rem 0 0; font-weight: 500; }
-.several .list p { margin: 0.1rem 0 0; }
-.several .here { padding: 0.7rem 1rem; border: 1.5px solid var(--you); border-radius: var(--r-ask); }
-.several a { color: inherit; }
 
 /* The dialog of the forms */
 .again { inset: 1rem 0; box-sizing: border-box; width: min(46rem, 100%); max-height: calc(100dvh - 2rem); margin: auto; overflow: auto; color: var(--ink); }
 .again .buttons { margin-top: 1rem; }
 .again h2 { margin: 0; font-size: var(--t-ask); line-height: 1.3; }
 .says { margin-top: 0.9rem; }
-#roles .says { margin: 0 0 2rem; }
 .say.calm { border-color: var(--rim); background: var(--panel); box-shadow: none; }
 .say.calm small { color: var(--quiet); }
 .say fieldset { display: grid; gap: 0.8rem; margin: 0.8rem 0 0; padding: 0; border: 0; }
 .say label { display: grid; gap: 0.3rem; }
 .say :is(textarea, select, input) { box-sizing: border-box; width: 100%; min-height: var(--touch); padding: 0.6rem 0.8rem; border: 1px solid var(--rim); border-radius: 0.8rem; background: var(--ground); color: var(--ink); font: inherit; }
-.field { display: grid; gap: 0.6rem; min-width: 0; }
-.field ul { display: flex; gap: 0.5rem; margin: 0; padding: 0; overflow-x: auto; overscroll-behavior-x: contain; list-style: none; }
-.field [hidden] { display: none; }
-.field li { position: relative; display: flex; flex: none; box-sizing: border-box; height: 4.5rem; border-radius: 0.9rem; background: var(--soft); overflow: hidden; }
-.field li img { width: 4.5rem; height: 100%; object-fit: cover; }
-.field .sent > :is(img, p) { opacity: 0.5; }
-.field li p { display: grid; align-content: center; justify-items: start; width: 8.5rem; box-sizing: border-box; margin: 0; padding: 0.3rem 2.2rem 0.3rem 0.7rem; font-size: var(--t-small); line-height: 1.25; }
-.field li:not(.stuck) img + p { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
-.field .stuck p { width: 13rem; }
-.field .name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; unicode-bidi: isolate; }
-.say .field small { margin: 0; color: var(--quiet); font-weight: 400; }
-.say .field .stuck small { color: var(--you); }
-.field li .button { min-height: 0; padding: 0; background: none; font-size: var(--t-small); text-decoration: underline; }
-.field li .gone { position: absolute; top: 0.25rem; right: 0.25rem; width: 1.6rem; height: 1.6rem; background: var(--panel); font-size: 1rem; line-height: 1; text-decoration: none; }
-.field li .gone::after { content: ""; position: absolute; inset: -0.3rem -0.3rem -0.8rem -0.8rem; }
-.field > p { margin: 0; }
-.field > p:empty { display: none; }
-.tools { display: flex; gap: 0.4rem; margin-right: auto; }
-.tools .button { display: grid; place-content: center; width: var(--touch); padding: 0; }
-.tools svg { width: 1.5rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .again .line { flex-wrap: nowrap; }
 .again .line .button { flex: none; min-height: var(--touch); font-size: 1rem; }
 .say small { display: block; margin-top: 0.9rem; }
@@ -219,13 +122,6 @@ dialog.card { width: min(46rem, 100% - 2rem); max-width: none; height: min(50rem
 dialog.card::backdrop { background: color-mix(in srgb, var(--ground) 70%, transparent); }
 
 dialog.card { touch-action: pan-y; }
-
-/* What happened, played back on the map: the map keeps the room above it. */
-.playback { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; gap: 1rem; padding: 0.7rem 1.2rem max(0.7rem, env(safe-area-inset-bottom)); background: var(--ground-lit); }
-.playback .beat { display: grid; flex: 1; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
-.playback strong { font-size: var(--t-ask); }
-.playback i { position: absolute; top: 0; left: 0; height: 3px; background: currentColor; transition: width 0.4s; }
-.map-telling :is([data-task], .map-sun):not([data-told]) { opacity: 0.4; }
 
 /* On a phone the card rises from the thumb's side. */
 @media (max-width: 37.5rem) {

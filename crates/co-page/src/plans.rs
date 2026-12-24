@@ -4,7 +4,7 @@ mod named;
 
 use std::collections::{BTreeMap, HashMap};
 
-use co_core::{Line, MemberName, Plan, Repo, Row, TaskId};
+use co_core::{Label, Line, MemberName, Plan, Repo, Row, TaskId};
 use co_store::index::Index;
 use co_store::store::Store;
 use co_store::task::{TaskFile, Tasks as _};
@@ -13,6 +13,9 @@ use serde::{Deserialize, Serialize};
 pub(crate) use named::{Named, named, tasks};
 
 use crate::reader::{Reader, repos};
+
+/// The states by which a plan says that somebody works on a row, beside `open`.
+const AT_WORK: [&str; 5] = ["working", "in work", "in progress", "review", "in review"];
 
 /// A row of a task's plan.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,7 +34,7 @@ pub struct TaskRow {
 pub enum RowState {
     /// Nobody works on it yet.
     Waiting,
-    /// It is begun: a standing member holds it and it waits for no other row, or part of it is done.
+    /// It is begun: a standing member holds it and it waits for no other row.
     Held,
     /// It is done.
     Done,
@@ -46,7 +49,7 @@ pub(crate) struct Plans(BTreeMap<TaskId, Option<Planned>>);
 pub(crate) struct Planned {
     /// They.
     pub(crate) rows: Vec<Row>,
-    /// The open ones among them.
+    /// Those with something left to do.
     pub(crate) open: Vec<Row>,
 }
 
@@ -87,9 +90,21 @@ impl From<&Plan> for Planned {
     fn from(plan: &Plan) -> Planned {
         Planned {
             rows: plan.rows(),
-            open: plan.open_rows(),
+            open: unfinished(plan),
         }
     }
+}
+
+/// The rows of `plan` with something left to do: one that is done with a note behind it has nothing.
+pub(crate) fn unfinished(plan: &Plan) -> Vec<Row> {
+    let open = plan.open_rows().into_iter();
+    open.filter(|row| !row.half_closed()).collect()
+}
+
+/// The state of `row` where that says it waits; none for one of [`AT_WORK`].
+pub(crate) fn on_hold(row: &Row) -> Option<&str> {
+    row.on_hold()
+        .filter(|state| !AT_WORK.iter().any(|work| state.trim().eq_ignore_ascii_case(work)))
 }
 
 /// The id the page gives each of `rows`, those of a plan: the first word of its label, with `~2` behind it for the second
@@ -124,18 +139,22 @@ impl Places {
 }
 
 impl Reader {
+    /// The parts of the label of `row`; none where the page may not show all of it.
+    pub(crate) fn label(&self, row: &Row, repos: &[Repo]) -> Option<Label> {
+        self.line(&row.label, repos)?;
+        Some(Label::from(row.label.as_str()))
+    }
+
     /// How far `row` is, `open` the open rows of its plan.
     pub(crate) fn row_state(&self, row: &Row, open: &[Row]) -> RowState {
-        if row.done() {
+        // Behind `done` the plan often writes how it went, which leaves nothing to do.
+        if row.done() || row.half_done() {
             return RowState::Done;
         }
-        if row.closed() {
+        if row.closed() || row.half_closed() {
             return RowState::Dropped;
         }
-        if row.half_done() {
-            return RowState::Held;
-        }
-        let waits = row.on_hold().is_some() || !row.first_of(open).is_empty();
+        let waits = on_hold(row).is_some() || !row.first_of(open).is_empty();
         match waits || self.owners(row).is_empty() {
             true => RowState::Waiting,
             false => RowState::Held,

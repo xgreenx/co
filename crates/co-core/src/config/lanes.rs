@@ -197,7 +197,7 @@ impl<'c> Cargo<'c> {
     }
 }
 
-/// The tests that a command picks by a part of their names or by their suite. A crate, a suite or a name that is mistyped,
+/// The tests that a command picks by their crate, their suite or a part of their names. A crate, a suite or a name that is mistyped,
 /// or whose tests only one system has, picks nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NamedTests {
@@ -210,7 +210,7 @@ pub struct NamedTests {
 }
 
 impl NamedTests {
-    /// The tests `command` picks; none when it picks none of a crate's, or is no run of tests.
+    /// The tests `command` picks; none when it runs all there are, or is no run of tests.
     pub fn of(command: &[String]) -> Option<NamedTests> {
         let cargo = Cargo::of(command)?;
         let names = match cargo.verb {
@@ -222,11 +222,17 @@ impl NamedTests {
         let owned = |words: &[&str]| words.iter().map(|&word| word.to_owned()).collect::<Vec<_>>();
         let suites = cargo.options.iter().filter(|(option, _)| *option == "--test");
         let named = NamedTests {
-            packages: owned(&cargo.crates),
+            // Beside `--workspace` a crate's name picks nothing.
+            packages: if cargo.whole { Vec::new() } else { owned(&cargo.crates) },
             suites: suites.filter_map(|(_, suite)| *suite).map(str::to_owned).collect(),
             names: owned(names),
         };
-        (!named.suites.is_empty() || !named.names.is_empty()).then_some(named)
+        (!named.packages.is_empty() || !named.whole_crates()).then_some(named)
+    }
+
+    /// Whether it picks every test of its crates.
+    pub fn whole_crates(&self) -> bool {
+        self.suites.is_empty() && self.names.is_empty()
     }
 }
 

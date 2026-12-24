@@ -85,6 +85,13 @@ impl WordMail {
         }
     }
 
+    /// [`WordMail::deliver`], with what fails in the log.
+    pub fn tend(&self) {
+        if let Err(error) = self.deliver() {
+            tracing::error!(%error, "a word of the owner's waits: it did not go out as a message");
+        }
+    }
+
     /// Carries out each word that has no message, such as one written down as the daemon ended, and logs its messages.
     /// One that fails holds up no other, and is tried again with the next call.
     pub fn deliver(&self) -> Result<(), Refusal> {

@@ -129,7 +129,7 @@ fn a_check_answers_the_programs_it_covers_in_its_repository_alone() {
     assert_eq!(check("ada/other", "cargo test -p engine"), None);
 }
 
-/// Break: read one crate or one suite alone, and `cargo test only_on_macos` counts as a run that names nothing.
+/// Breaks: read one crate or one suite alone; let a crate alone count as a run that picks nothing.
 #[test]
 fn a_command_that_picks_tests_says_which() {
     for (line, packages, suites, names) in [
@@ -144,6 +144,7 @@ fn a_command_that_picks_tests_says_which() {
         ("cargo test -p engine -p wheel turns", "engine wheel", "", "turns"),
         ("cargo test --test suite --test other turns", "", "suite other", "turns"),
         ("cargo test -p engine --test suite", "engine", "suite", ""),
+        ("cargo test --locked -p engine", "engine", "", ""),
         ("cargo nextest run -p engine turns", "engine", "", "turns"),
     ] {
         let named = NamedTests {
@@ -154,7 +155,7 @@ fn a_command_that_picks_tests_says_which() {
         assert_eq!(NamedTests::of(&words(line)), Some(named), "{line}");
     }
     for line in [
-        "cargo test -p engine",
+        "cargo test --workspace -p engine",
         "cargo test --locked",
         "cargo nextest run",
         "cargo check -p engine",

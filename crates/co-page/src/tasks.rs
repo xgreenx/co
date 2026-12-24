@@ -4,12 +4,11 @@ mod blockers;
 mod decisions;
 mod prs;
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Line, MemberName, Orbit, Plan, Refusal, Repo, Row, Screens, TaskId};
-use co_ledger::decisions::{Held, Ledger, Moment};
+use co_core::{At, Build, Line, MemberName, Orbit, Plan, Refusal, Repo, Row, Screens, TaskId};
+use co_ledger::decisions::{Ledger, Moment};
 use co_messages::members::KeptStaff;
 use co_store::store::Store;
 use co_store::task::{Place, Step, Task, TaskFile, Tasks as _};
@@ -20,7 +19,8 @@ pub use blockers::OpenBlocker;
 pub use decisions::Decided;
 pub use prs::{Next, OpenPr};
 
-use crate::plans::ids;
+use crate::decisions::Places;
+use crate::plans::{RowState, ids, on_hold, unfinished};
 use crate::reader::{Reader, repos};
 
 /// What the goal's item in an `intake.md` starts with; the item runs over the lines after it to the next item or heading.
@@ -70,7 +70,7 @@ pub struct OpenTask {
     pub filled: Option<Filled>,
     /// Its open pull requests, in the order linked.
     pub prs: Vec<OpenPr>,
-    /// The owner's decisions that hold for it or some of its rows, the last said first.
+    /// The owner's decisions recorded in it or holding for it, less those that are over, the last said first.
     pub decisions: Vec<Decided>,
     /// Its open blockers, in the order raised.
     pub blockers: Vec<OpenBlocker>,
@@ -83,8 +83,10 @@ pub struct OpenTask {
 pub struct OpenRow {
     /// The first word of its label, with `~2` behind it for the second row of that word.
     pub id: Option<Line>,
-    /// Its label.
+    /// Its name, as its label gives it.
     pub label: Option<Line>,
+    /// The first sentence on it, where that is short.
+    pub says: Option<Line>,
     /// The standing members that own it.
     pub owners: Vec<MemberName>,
     /// The role it is free for.
@@ -110,6 +112,8 @@ pub struct OpenTasks {
     pub staff: Arc<KeptStaff>,
     /// Where each ask gets the judge of what it answers.
     pub screens: Arc<dyn Screens>,
+    /// The company's settings, for the repositories of a project.
+    pub build: Build,
 }
 
 impl Serves for OpenTasks {
@@ -119,13 +123,23 @@ impl Serves for OpenTasks {
     /// The open tasks. One the list holds, or whose title names what it holds, is missing.
     fn serve(&self, (): ()) -> Result<Standing, Refusal> {
         let reader = Reader::of(&self.staff, &*self.screens)?;
-        let (heads, unread) = self.staff.read(|index, _| {
+        // Without the projects no decision can be judged; the tasks still can.
+        let projects = self
+            .build
+            .projects()
+            .inspect_err(|error| tracing::warn!(%error, "co-page: the page shows no decision"))
+            .ok();
+        let (heads, unread, places) = self.staff.read(|index, _| {
             let mut open: Vec<&Task> = index.tasks().filter(|task| task.open()).collect();
             open.sort_by(|a, b| a.by_orbit(b));
             let heads: Vec<Head> = open.into_iter().filter_map(|task| Head::of(task, &reader)).collect();
             let broken = index.broken().keys();
             let unread = broken.filter(|id| !reader.screen.names([id.as_str()], &[]));
-            (heads, unread.count())
+            (
+                heads,
+                unread.count(),
+                projects.map(|projects| Places::of(index, projects)),
+            )
         })?;
         // The files are read once the staff is free again.
         let shown = heads
@@ -135,8 +149,18 @@ impl Serves for OpenTasks {
             .inspect_err(|error| tracing::warn!(%error, "co-page: the page shows no decision"))
             .ok();
         let moment = Moment::at(&*self.store, self.store.now().to_zoned(TimeZone::UTC).date());
-        let held = ledger.as_ref().map(|ledger| ledger.held_by_task(&moment));
-        let read: Vec<(OpenTask, bool)> = shown.map(|head| self.open_task(head, held.as_ref(), &reader)).collect();
+        let standing = ledger
+            .as_ref()
+            .map(|ledger| ledger.standing_by_task(&moment))
+            .zip(places);
+        let read = shown.map(|head| {
+            let decided = standing.as_ref().map(|(standing, places)| {
+                let own = standing.get(head.id.as_str()).map_or(&[][..], Vec::as_slice);
+                reader.decided(own, places)
+            });
+            self.open_task(head, decided, &reader)
+        });
+        let read: Vec<(OpenTask, bool)> = read.collect();
         let lacking = read.iter().filter(|(_, whole)| !whole).count();
         Ok(Standing {
             tasks: read.into_iter().map(|(task, _)| task).collect(),
@@ -145,21 +169,17 @@ impl Serves for OpenTasks {
     }
 }
 
-/// The decisions that hold, by task; none when their log cannot be read.
-type HeldByTask<'h, 'l> = Option<&'h BTreeMap<&'l TaskId, Vec<Held<'l>>>>;
-
 impl OpenTasks {
-    /// The task of `head` with what its files and the decisions in `held` say, and whether each of them could be read.
-    fn open_task(&self, head: Head, held: HeldByTask<'_, '_>, reader: &Reader) -> (OpenTask, bool) {
+    /// The task of `head` with what its files say and what was `decided` in it, and whether each of them could be read.
+    fn open_task(&self, head: Head, decided: Option<Vec<Decided>>, reader: &Reader) -> (OpenTask, bool) {
         let text = |file| {
             let text = self.store.text(head.id.as_str(), file);
             text.inspect_err(|error| tracing::warn!(task = %head.id, %error, "co-page: a file of the task is not read"))
                 .ok()
         };
         let (plan, intake) = (text(TaskFile::Plan), text(TaskFile::Intake));
-        let whole = plan.is_some() && intake.is_some() && held.is_some();
+        let whole = plan.is_some() && intake.is_some() && decided.is_some();
         let (rows, filled) = reader.rows(&head, &Plan::from(plan.unwrap_or_default().as_str()));
-        let held = held.and_then(|held| held.get(&head.id)).map_or(&[][..], Vec::as_slice);
         let task = OpenTask {
             title: reader.line(&head.title, &head.repos),
             goal: intake.as_deref().and_then(|intake| reader.goal(&head, intake)),
@@ -170,7 +190,7 @@ impl OpenTasks {
             merges_without_owner: head.merges_without_owner,
             rows,
             filled,
-            decisions: reader.decided(held, &head.repos),
+            decisions: decided.unwrap_or_default(),
             prs: head.prs,
             blockers: head.blockers,
             last: head.last,
@@ -237,29 +257,32 @@ impl Reader {
         let mut open = Vec::new();
         let mut filled = Filled { done: 0, all: 0 };
         let rows = plan.rows();
+        let waiting = unfinished(plan);
         for (row, id) in rows.iter().zip(ids(&rows)) {
             let names = self.screen.names([head.id.as_str(), &row.line], &head.repos);
-            if names || !(row.open() || row.done()) {
+            if names {
                 continue;
             }
-            filled.all += 1;
-            if row.done() {
-                filled.done += 1;
-            } else {
-                open.push(self.row(row, &id, &head.repos));
+            match self.row_state(row, &waiting) {
+                RowState::Done => filled.done += 1,
+                RowState::Held | RowState::Waiting if row.open() => open.push(self.row(row, &id, &head.repos)),
+                RowState::Held | RowState::Waiting | RowState::Dropped => continue,
             }
+            filled.all += 1;
         }
         (open, (filled.all > 0).then_some(filled))
     }
 
     /// `row`, whose id on the page is `id`.
     fn row(&self, row: &Row, id: &str, repos: &[Repo]) -> OpenRow {
+        let label = self.label(row, repos);
         OpenRow {
             id: self.line(id, repos),
-            label: self.line(&row.label, repos),
+            label: label.as_ref().and_then(|label| self.line(&label.name, repos)),
+            says: label.and_then(|label| self.line(&label.says?, repos)),
             owners: self.owners(row),
             free_for: row.free_for().and_then(|role| self.line(role, repos)),
-            on_hold: row.on_hold().and_then(|state| self.line(state, repos)),
+            on_hold: on_hold(row).and_then(|state| self.line(state, repos)),
         }
     }
 }
