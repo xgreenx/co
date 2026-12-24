@@ -6,7 +6,7 @@ import { COUNTS, deployments } from './deploys.js'
 import { slider } from './glass.js'
 import { held } from './held.js'
 import { crew, everyone, mates } from './team.js'
-import { SETTLES, called, day, el, ending, linked, moment, prLink, styled, swap } from './dom.js'
+import { SETTLES, called, day, el, ending, linked, moment, prLink, style, swap } from './dom.js'
 import { loose, opens } from './needs.js'
 import { past } from './past.js'
 import { history, plan, said } from './source.js'
@@ -22,7 +22,7 @@ import { answer, listed, missing, whole } from './waiting.js'
 export { beside } from './beside.js'
 
 // The style comes with the script: a card is never drawn without it.
-await styled('/card.css')
+await style('card.css')
 
 /** Who has a piece, or what it waits for. @param {Row} row */
 const state = ({ owners, free_for, on_hold }) =>

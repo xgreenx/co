@@ -51,9 +51,9 @@ impl Answer {
         json(step).map_or_else(Answer::Without, |json| Answer::AtDoor { json, cookies })
     }
 
-    /// What became of what the owner sent, never packed.
-    pub(crate) fn became(became: &impl Serialize) -> Answer {
-        json(became).map_or_else(Answer::Without, |json| Answer::Json {
+    /// What the page needs to press, or what became of what the owner sent, never packed.
+    pub(crate) fn json(answer: &impl Serialize) -> Answer {
+        json(answer).map_or_else(Answer::Without, |json| Answer::Json {
             text: Arc::new(Text::from(json)),
             gzip: false,
         })

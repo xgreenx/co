@@ -36,7 +36,7 @@ pub(crate) struct File {
 const FILES: &[File] = include!(concat!(env!("OUT_DIR"), "/files.rs"));
 
 /// The files of the door's page, which a browser gets before it is signed in.
-const AT_THE_DOOR: [&str; 4] = ["/door.js", "/door.css", "/look.css", "/dom.js"];
+const AT_THE_DOOR: [&str; 5] = ["/door.js", "/passkey.js", "/door.css", "/look.css", "/dom.js"];
 
 impl File {
     /// Whether a browser gets it before it is signed in. At every other address such a browser finds the door's page.

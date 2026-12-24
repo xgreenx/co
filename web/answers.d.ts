@@ -166,6 +166,8 @@ export type Stand =
       /** How its last press failed. */
       failed?: { at: string; why: string; link: string | null }
     }
+  /** What it merges conflicts with its base, `by` mends that, and `why` is what else is known to stop it. */
+  | { is: 'conflict'; by: string; why: string[]; failed?: { at: string; why: string; link: string | null } }
   | { is: 'pressed'; at: string; link: string | null }
   | { is: 'done'; at: string; link: string }
   | { is: 'failed'; at: string; why: string; link: string | null; next: Ready | null }
@@ -187,6 +189,8 @@ export interface Shown {
   facts: { name: string; text: string }[]
   /** What is good to know before a press, as a red check. */
   notes: string[]
+  /** Whether a press takes the owner's passkey where it comes over the internet. */
+  passkey: boolean
   /** When its last press failed. */
   failed?: string | null
 }

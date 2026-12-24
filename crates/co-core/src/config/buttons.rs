@@ -1,4 +1,5 @@
-//! `buttons.toml`: what each act behind a button of the owner's page does, in a sentence of the company's own.
+//! `buttons.toml`: what each act behind a button of the owner's page does, in a sentence of the company's own, and which
+//! ones take the owner's passkey.
 
 use std::collections::BTreeMap;
 use std::slice;
@@ -19,7 +20,8 @@ pub struct Buttons {
     acts: Vec<Entry>,
 }
 
-/// What one kind of act does, in the sentence `says`.
+/// What one kind of act does, in the sentence `says`. A press that comes over the internet takes the owner's passkey unless
+/// `passkey` is false.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(tag = "does", rename_all = "snake_case", deny_unknown_fields)]
 enum Entry {
@@ -29,6 +31,8 @@ enum Entry {
         branch: String,
         paths: Globs,
         says: String,
+        #[serde(default = "Entry::unsaid")]
+        passkey: bool,
     },
     /// A workflow's start on `branch`. `inputs` names each input the start gives, with the values it may have.
     StartWorkflow {
@@ -38,6 +42,8 @@ enum Entry {
         #[serde(default)]
         inputs: BTreeMap<String, Vec<String>>,
         says: String,
+        #[serde(default = "Entry::unsaid")]
+        passkey: bool,
     },
     /// Another attempt of a run on `branch`.
     Rerun {
@@ -45,6 +51,8 @@ enum Entry {
         workflow: String,
         branch: String,
         says: String,
+        #[serde(default = "Entry::unsaid")]
+        passkey: bool,
     },
     /// The approval of a run on `branch` that waits for `environment`.
     ApproveRun {
@@ -53,7 +61,18 @@ enum Entry {
         branch: String,
         environment: String,
         says: String,
+        #[serde(default = "Entry::unsaid")]
+        passkey: bool,
     },
+}
+
+/// What an act does, as the entries that cover it tell.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Meaning {
+    /// Their sentences.
+    pub says: String,
+    /// Whether a press on it takes the owner's passkey where it comes over the internet: one of them says so.
+    pub passkey: bool,
 }
 
 /// An act, as far as an entry tells it from others.
@@ -109,6 +128,20 @@ impl Entry {
             | Entry::StartWorkflow { says, .. }
             | Entry::Rerun { says, .. }
             | Entry::ApproveRun { says, .. } => says,
+        }
+    }
+
+    /// Whether an entry that says nothing of the passkey takes it.
+    fn unsaid() -> bool {
+        true
+    }
+
+    fn passkey(&self) -> bool {
+        match self {
+            Entry::Merge { passkey, .. }
+            | Entry::StartWorkflow { passkey, .. }
+            | Entry::Rerun { passkey, .. }
+            | Entry::ApproveRun { passkey, .. } => *passkey,
         }
     }
 
@@ -184,7 +217,7 @@ impl Buttons {
 
     /// What `doing` does: the sentence of each entry that covers it, in the file's order. None where nobody wrote it
     /// down, as for a merge with a path that no entry holds.
-    pub fn meaning(&self, doing: Doing<'_>) -> Option<String> {
+    pub fn meaning(&self, doing: Doing<'_>) -> Option<Meaning> {
         let entries: Vec<&Entry> = self.acts.iter().filter(|entry| entry.covers(doing)).collect();
         let whole = match doing {
             Doing::Merge { repo, branch, paths } => paths.iter().all(|path| {
@@ -206,6 +239,9 @@ impl Buttons {
                 says.push(entry.says());
             }
         }
-        Some(says.join(" "))
+        Some(Meaning {
+            says: says.join(" "),
+            passkey: entries.iter().any(|entry| entry.passkey()),
+        })
     }
 }
