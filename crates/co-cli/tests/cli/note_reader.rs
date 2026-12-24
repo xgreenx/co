@@ -16,6 +16,8 @@ use co_ledger::notes::{
 use co_store::store::Store;
 use tempfile::TempDir;
 
+use crate::ran::short_home;
+
 /// The ledger's log, and the time of its lines.
 const LOG: &str = "tasks/notes/events.jsonl";
 const AT: &str = "2026-12-22T14:00:00+00:00";
@@ -51,7 +53,7 @@ impl Desk {
     /// One whose note names what a program would do in its place.
     fn with(program: Option<Program>) -> Outcome<Desk> {
         // Under `/tmp`, so the daemon's socket path in it fits a socket address.
-        let root = tempfile::Builder::new().prefix("co").tempdir_in("/tmp")?;
+        let root = short_home();
         for folder in ["home", "tasks/notes", "bin"] {
             fs::create_dir_all(root.path().join(folder))?;
         }

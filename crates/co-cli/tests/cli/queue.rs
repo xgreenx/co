@@ -8,29 +8,19 @@ use co_fixtures::tasks::{AT, TaskFolder, URL, pull, session, verdict_of};
 use co_store::queue::{Line, Queue, Wait};
 use tempfile::TempDir;
 
-/// What one `co queue` run ended in.
-struct Ran {
-    code: Option<i32>,
-    out: String,
-    err: String,
-}
+use crate::ran::Ran;
 
 /// `co queue <args>` on `folder`'s tasks, with a home of its own.
 fn queue(folder: &TaskFolder, args: &[&str]) -> Ran {
     let home = TempDir::new().expect("a home");
-    let done = Command::new(env!("CARGO_BIN_EXE_co"))
-        .arg("queue")
-        .args(args)
-        .env_clear()
-        .env("HOME", home.path())
-        .env("CO_STORE", folder.root())
-        .output()
-        .expect("co runs");
-    Ran {
-        code: done.status.code(),
-        out: String::from_utf8_lossy(&done.stdout).into_owned(),
-        err: String::from_utf8_lossy(&done.stderr).into_owned(),
-    }
+    Ran::of(
+        Command::new(env!("CARGO_BIN_EXE_co"))
+            .arg("queue")
+            .args(args)
+            .env_clear()
+            .env("HOME", home.path())
+            .env("CO_STORE", folder.root()),
+    )
 }
 
 /// co-fixtures' staffed task, its PR 9 waiting on the task's security auditor since its author's self-review.

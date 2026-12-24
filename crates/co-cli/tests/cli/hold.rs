@@ -5,9 +5,8 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
-use std::io::Write;
 use std::path::Path;
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{Command, ExitCode};
 use std::sync::{Arc, Mutex};
 
 use clap::Parser;
@@ -33,19 +32,13 @@ use jiff::{SignedDuration, Timestamp};
 use serde_json::value::RawValue;
 use tempfile::TempDir;
 
+use crate::ran::{Ran, short_home};
 use crate::stand_in::{Answer, StandIn};
 
 /// The manager's Claude conversation.
 const CLAUDE: &str = "5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b";
 /// The developer's Claude conversation.
 const DEV_CLAUDE: &str = "6f7a8b9c-0d1e-4f2a-8b3c-4d5e6f7a8b9c";
-
-/// What one `co` run ended in.
-struct Ran {
-    code: Option<i32>,
-    out: String,
-    err: String,
-}
 
 /// co-fixtures' staffed task, whose manager is `local_manager`, a home short enough for a socket, and the routes the
 /// stand-in daemon was asked.
@@ -59,10 +52,7 @@ impl Case {
     fn new() -> Case {
         let folder = TaskFolder::open();
         folder.staffed();
-        let home = tempfile::Builder::new()
-            .prefix("co")
-            .tempdir_in("/tmp")
-            .expect("a short home");
+        let home = short_home();
         Case {
             folder,
             home,
@@ -127,28 +117,17 @@ impl Case {
 
     /// `co <args>` run by the member `local_<key>`, `input` on its standard input.
     fn co(&self, key: &str, args: &[&str], input: &str) -> Ran {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_co"))
-            .args(args)
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("HOME", self.home.path())
-            .env("CO_STORE", self.folder.root())
-            .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{key}"))
-            .env("CLAUDE_CODE_SESSION_ID", CLAUDE)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("co starts");
-        let mut stdin = child.stdin.take().expect("its input");
-        stdin.write_all(input.as_bytes()).expect("the body is written");
-        drop(stdin);
-        let ran = child.wait_with_output().expect("co ends");
-        Ran {
-            code: ran.status.code(),
-            out: String::from_utf8(ran.stdout).expect("text"),
-            err: String::from_utf8(ran.stderr).expect("text"),
-        }
+        Ran::given(
+            Command::new(env!("CARGO_BIN_EXE_co"))
+                .args(args)
+                .env_clear()
+                .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+                .env("HOME", self.home.path())
+                .env("CO_STORE", self.folder.root())
+                .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{key}"))
+                .env("CLAUDE_CODE_SESSION_ID", CLAUDE),
+            input,
+        )
     }
 
     /// `local_developer` hired onto the staff as `dev-9`.

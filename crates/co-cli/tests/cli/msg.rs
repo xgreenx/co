@@ -39,6 +39,7 @@ use std::thread;
 use std::time::Duration;
 use tempfile::TempDir;
 
+use crate::ran::short_home;
 use crate::settings::settings;
 
 /// One request the daemon took.
@@ -1772,10 +1773,7 @@ impl Updated {
         let store = GitStore::open();
         let id = StoreId::of(store.root()).expect("a store id");
         // Under `/tmp`, so the socket under it fits a socket address.
-        let home = tempfile::Builder::new()
-            .prefix("co")
-            .tempdir_in("/tmp")
-            .expect("a short home");
+        let home = short_home();
         let socket = Home::at(home.path()).daemon_socket(&id);
         fs::create_dir_all(socket.parent().expect("the socket's folder")).expect("the socket's folder is made");
         let scratch = |prefix: &str| {

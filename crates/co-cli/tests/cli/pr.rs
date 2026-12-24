@@ -24,6 +24,7 @@ use co_store::task::{Task, Tasks};
 use serde::Serialize;
 use tempfile::TempDir;
 
+use crate::ran::{Ran, short_home};
 use crate::stand_in::{Answer, StandIn};
 
 /// A PR no task links yet.
@@ -58,13 +59,6 @@ struct Author<'a> {
     login: &'a str,
 }
 
-/// What one `co` run ended in.
-struct Ran {
-    code: Option<i32>,
-    out: String,
-    err: String,
-}
-
 /// co-fixtures' staffed task, a home short enough for the daemon's socket under it, a folder for stand-in tools, and
 /// the messages its daemon took.
 struct Case {
@@ -80,10 +74,7 @@ impl Case {
     fn new() -> Case {
         let folder = TaskFolder::open();
         let task = folder.staffed().id;
-        let home = tempfile::Builder::new()
-            .prefix("co")
-            .tempdir_in("/tmp")
-            .expect("a short home");
+        let home = short_home();
         let case = Case {
             folder,
             home,
@@ -153,22 +144,17 @@ impl Case {
         let path = std::env::var_os("PATH").unwrap_or_default();
         let mut paths = vec![self.tools.path().to_path_buf()];
         paths.extend(std::env::split_paths(&path));
-        let done = Command::new(env!("CARGO_BIN_EXE_co"))
-            .args(args)
-            .current_dir(cwd)
-            .env_clear()
-            .env("PATH", std::env::join_paths(paths).expect("a PATH"))
-            .env("HOME", self.home.path())
-            .env("CO_STORE", self.folder.root())
-            .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{key}"))
-            .env("CLAUDE_CODE_SESSION_ID", format!("claude-{key}"))
-            .output()
-            .expect("co runs");
-        Ran {
-            code: done.status.code(),
-            out: String::from_utf8_lossy(&done.stdout).into_owned(),
-            err: String::from_utf8_lossy(&done.stderr).into_owned(),
-        }
+        Ran::of(
+            Command::new(env!("CARGO_BIN_EXE_co"))
+                .args(args)
+                .current_dir(cwd)
+                .env_clear()
+                .env("PATH", std::env::join_paths(paths).expect("a PATH"))
+                .env("HOME", self.home.path())
+                .env("CO_STORE", self.folder.root())
+                .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{key}"))
+                .env("CLAUDE_CODE_SESSION_ID", format!("claude-{key}")),
+        )
     }
 
     /// The staffed task as the store holds it now.

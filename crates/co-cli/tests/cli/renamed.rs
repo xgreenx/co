@@ -20,6 +20,7 @@ use serde::Deserialize;
 use serde::de::IgnoredAny;
 use tempfile::TempDir;
 
+use crate::ran::short_home;
 use crate::small::{Office, github};
 use crate::stand_in::{Answer, StandIn};
 
@@ -54,10 +55,7 @@ impl Company {
     fn open() -> Company {
         let folder = Renamed::open().expect("the company");
         let company = Company {
-            home: tempfile::Builder::new()
-                .prefix("co")
-                .tempdir_in("/tmp")
-                .expect("a short home"),
+            home: short_home(),
             sent: Arc::default(),
             faults: Vec::new(),
             folder,

@@ -24,6 +24,7 @@ use serde::Deserialize;
 use serde::de::IgnoredAny;
 use tempfile::TempDir;
 
+use crate::ran::short_home;
 use crate::stand_in::{Answer, StandIn};
 
 /// How long a test waits for the fake daemon to be asked; a step that never asks fails the test rather than hang it.
@@ -110,10 +111,7 @@ impl Case {
         let folder = TaskFolder::open();
         // A store in use: the first write of an empty one asks no daemon.
         fs::create_dir_all(folder.root().join("T-0001")).expect("the store's folder");
-        let home = tempfile::Builder::new()
-            .prefix("co")
-            .tempdir_in("/tmp")
-            .expect("a short home");
+        let home = short_home();
         let env = Env(BTreeMap::from([
             (OsString::from("CO_STORE"), folder.root().as_os_str().to_owned()),
             (OsString::from("HOME"), home.path().as_os_str().to_owned()),

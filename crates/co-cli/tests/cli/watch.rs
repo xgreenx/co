@@ -12,14 +12,8 @@ use co_messages::queue::Item;
 use serde::de::IgnoredAny;
 use tempfile::TempDir;
 
+use crate::ran::{Ran, short_home};
 use crate::stand_in::{Answer, StandIn};
-
-/// What one `co` run ended in.
-struct Ran {
-    code: Option<i32>,
-    out: String,
-    err: String,
-}
 
 /// co-fixtures' staffed task and a home short enough for a socket.
 struct Case {
@@ -32,10 +26,7 @@ impl Case {
     fn new() -> Case {
         let folder = TaskFolder::open();
         let task = folder.staffed().id;
-        let home = tempfile::Builder::new()
-            .prefix("co")
-            .tempdir_in("/tmp")
-            .expect("a short home");
+        let home = short_home();
         Case { folder, task, home }
     }
 
@@ -50,20 +41,15 @@ impl Case {
 
     /// `co next` run by the member `local_<key>`.
     fn next(&self, key: &str) -> Ran {
-        let ran = Command::new(env!("CARGO_BIN_EXE_co"))
-            .arg("next")
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("HOME", self.home.path())
-            .env("CO_STORE", self.folder.root())
-            .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{key}"))
-            .output()
-            .expect("co runs");
-        Ran {
-            code: ran.status.code(),
-            out: String::from_utf8(ran.stdout).expect("text"),
-            err: String::from_utf8(ran.stderr).expect("text"),
-        }
+        Ran::of(
+            Command::new(env!("CARGO_BIN_EXE_co"))
+                .arg("next")
+                .env_clear()
+                .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+                .env("HOME", self.home.path())
+                .env("CO_STORE", self.folder.root())
+                .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{key}")),
+        )
     }
 }
 
