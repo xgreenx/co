@@ -225,7 +225,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
                 Err(error) => {
                     tracing::warn!(%error, "co_store::task::Turns::pr_owners: whose move the PR is is not known");
                     held.push(format!("{url}: GitHub did not tell which earlier verdicts count"));
-                    unread.push(url.clone());
+                    unread.push(url.to_owned());
                 }
             }
         }
