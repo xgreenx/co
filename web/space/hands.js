@@ -6,6 +6,7 @@ import { within } from '../map/camera.js'
 
 /** @import { Spot, view } from './view.js' */
 /** @import { touch } from './touch.js' */
+/** @import { carry } from './carry.js' */
 /**
  * @typedef {object} Thing the sun or a planet
  * @property {Vector3} at its place, without what the hand does to it
@@ -27,6 +28,7 @@ import { within } from '../map/camera.js'
  * @property {() => void} home
  * @property {() => void} back one step out
  * @property {() => void} moved something has to be drawn
+ * @property {ReturnType<typeof carry>} carry takes a member in the hand
  */
 
 const PRESS = 6
@@ -77,7 +79,7 @@ export function hands(sky, V, does, close, signal) {
   const grip = new Vector3()
   /** @type {{ x: number, y: number } | undefined} */
   let was
-  /** @type {{ q: { x: number, y: number }, last: { x: number, y: number }, thing: Thing | null, turn: boolean, moved: boolean } | undefined} */
+  /** @type {{ q: { x: number, y: number }, last: { x: number, y: number }, thing: Thing | null, member: string | undefined, turn: boolean, moved: boolean } | undefined} */
   let down
   /** @type {Thing | undefined} */
   let held
@@ -198,12 +200,14 @@ export function hands(sky, V, does, close, signal) {
         // The second finger takes the space, so the first lets its planet go.
         held?.touch?.free()
         held = undefined
+        void does.carry.end(false)
         if (down) down.moved = true
         return
       }
       const other = event.button === 2 || event.shiftKey || event.altKey
-      const turn = other !== (event.pointerType === 'touch')
-      down = { q, last: q, thing, turn, moved: false }
+      const finger = event.pointerType === 'touch'
+      const turn = other !== finger
+      down = { q, last: q, thing, member: other ? undefined : does.carry.under(q, finger), turn, moved: false }
       if (thing && beside(q, thing, grip)) grip.sub(thing.seenAt)
     },
     { signal },
@@ -221,10 +225,12 @@ export function hands(sky, V, does, close, signal) {
       }
       if (down && !down.moved && Math.hypot(q.x - down.q.x, q.y - down.q.y) >= PRESS) {
         down.moved = true
-        if (!down.turn && down.thing?.touch && down.thing.px > LARGE) held = down.thing
+        if (down.member) does.carry.take(down.member, event.pointerType === 'touch')
+        else if (!down.turn && down.thing?.touch && down.thing.px > LARGE) held = down.thing
         sky.classList.add('space-held')
       }
-      if (held) {
+      if (does.carry.busy()) does.carry.move(q)
+      else if (held) {
         if (beside(q, held, a)) {
           a.sub(grip).sub(held.at)
           const long = a.length()
@@ -239,6 +245,7 @@ export function hands(sky, V, does, close, signal) {
       }
       feel(q)
       sky.classList.toggle('space-over', !!(held ?? meant(q)))
+      sky.classList.toggle('space-take', !!does.carry.under(q, event.pointerType === 'touch'))
     },
     { signal },
   )
@@ -257,6 +264,7 @@ export function hands(sky, V, does, close, signal) {
         held?.touch?.free()
         held = undefined
         down = undefined
+        void does.carry.end(end === 'pointerup')
         sky.classList.remove('space-held')
         if (pressed) does.press(pressed)
         does.moved()
@@ -300,6 +308,13 @@ export function hands(sky, V, does, close, signal) {
       if (event.metaKey || event.ctrlKey || event.altKey || !sky.clientWidth) return
       // Escape closes an open panel first. In Safari a press there leaves the focus with the page.
       if (event.key === 'Escape' && document.querySelector(':popover-open')) return
+      if (event.key === 'Escape' && does.carry.busy()) {
+        void does.carry.end(false)
+        down = undefined
+        sky.classList.remove('space-held')
+        does.moved()
+        return
+      }
       // The keys are the space's while nothing else on the page has them.
       const { target } = event
       if (target !== document.body && !(target instanceof Node && sky.parentElement?.contains(target))) return
@@ -326,9 +341,10 @@ export function hands(sky, V, does, close, signal) {
 
   return {
     /** Whether a hand is on the space. */
-    busy: () => !!held || !!down?.moved,
+    busy: () => !!held || !!down?.moved || does.carry.busy(),
     /** A planet that goes takes the hand's hold with it. @param {Thing} thing */
     drop(thing) {
+      does.carry.drop(thing)
       if (held === thing) held = undefined
       if (down?.thing === thing) down.thing = null
       if (aimed?.thing === thing) aimed = undefined

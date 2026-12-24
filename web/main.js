@@ -276,7 +276,7 @@ async function choose(name) {
   shape.close()
   try {
     if (name === 'space' && !next) throw new Error('the space did not load')
-    shape = next ? next.space(byId('shape'), open, { bar: byId('rest'), over: head, beside: [needs] }, stand) : map(byId('shape'), open, [needs])
+    shape = next ? next.space(byId('shape'), open, { bar: byId('rest'), over: head, beside: [needs], put }, stand) : map(byId('shape'), open, [needs])
   } catch {
     return flat()
   }
@@ -288,6 +288,9 @@ async function choose(name) {
   void drawCard()
   if (running) void takeDay(running.signal)
 }
+
+/** Puts a member on a task, as the form of the task's card does. @type {import('./space/carry.js').Put} */
+const put = (member, task) => says.reach((form) => form.put(task, member))
 
 /** Where 3D fails, the flat map stands in. */
 function flat() {

@@ -890,3 +890,46 @@ test('the words are read over the brightest cloud', async ({ company, page }) =>
   })
   expect(faint).toEqual([])
 })
+
+/** Takes a member in the hand: they move, so where one was a moment ago nobody may be. */
+async function take(page: Page) {
+  const sky = page.locator('.space-sky')
+  await expect(async () => {
+    const box = (await page.locator('.space-sign').first().boundingBox())!
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await soon(sky).toHaveClass(/space-take/, { timeout: 200 })
+    await page.mouse.down()
+    await page.mouse.move(box.x + 30, box.y + 30, { steps: 3 })
+    if (await page.locator('.space-carry').isHidden()) await page.mouse.up()
+    await soon(page.locator('.space-carry')).toContainText('let go on a task', { timeout: 200 })
+  }).toPass()
+}
+
+// Break: send no word as the hand lets go, or send it wherever it does.
+test('a member pulled onto a task is put on it, and let go elsewhere it is not', async ({ company, page }, info) => {
+  company.press = (sent) => {
+    if (sent.send === 'ask') return { ask: { sentence: 'dev-2 for Oven', mark: 'c4' } }
+    if (sent.send === 'word') return { said: { id: 'W-0001', sentence: 'dev-2 for Oven', undoable: false } }
+  }
+  await company.open()
+  await enter(page)
+  const carry = page.locator('.space-carry')
+  await take(page)
+  await page.mouse.up()
+  await expect(carry).toBeHidden()
+  await take(page)
+  await page.keyboard.press('Escape')
+  await expect(carry).toBeHidden()
+  await page.mouse.up()
+  expect(company.sent).toEqual([])
+
+  await take(page)
+  const at = await middle(page, '.space-title[data-task="T-0004"]')
+  await page.mouse.move(at.x, at.y, { steps: 5 })
+  await expect(carry).toHaveText(/^Put .* on /)
+  await page.screenshot({ path: info.outputPath('carried.png') })
+  await page.mouse.up()
+  await expect(page.locator('dialog.say')).toContainText('Written down as W-0001.')
+  const words = company.sent.flatMap((sent) => (sent.send === 'word' ? [sent.word] : []))
+  expect(words).toEqual([{ says: 'assign', member: expect.any(String), task: 'T-0004' }])
+})

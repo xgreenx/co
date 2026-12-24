@@ -29,6 +29,8 @@ import { aligned, flown, long, ring, soft } from './way.js'
  * @property {string | undefined} visit the task a playback sends it to, until it sets out
  * @property {{ place: string | null, stood: { at: Spot, radius: number } | undefined, seat: number, close: number, since: number, takes: number, turn: number } | undefined} flight
  *   place, stood, seat, close: those it leaves; since: when it sets out, which may be a little later
+ * @property {Spot | undefined} hand where a hand holds it
+ * @property {{ from: Spot, since: number } | undefined} back it was let go there and flies home
  * @property {{ whom: string | null, until: number } | undefined} speech whom: null for the owner
  * @property {number} close how far it has come towards the sun with a question for the owner, 0 to 1
  * @property {number} worked the second it was last seen at work
@@ -43,6 +45,8 @@ const AT_ONCE = 6
 const LATE_MS = 30_000
 const SPEECH = 4
 const VISIT = 8
+/** The seconds in which one that was let go is back where it belongs. */
+const BACK = 1.4
 /** So long it stays at a task it no longer works on, so that a short rest sends nobody off. */
 const LINGERS = 120
 /** How far the rings round a place lean, each place its own way, so that those of two near ones meet nowhere. @param {string | null} place */
@@ -143,7 +147,7 @@ export function members(spot, far = usual) {
         /** @type {Member} */
         const fresh = {
           now, place, seat: free(place), at: { x: 0, y: 0, z: 0 }, to: { x: 1, y: 0, z: 0 },
-          stood: undefined, visit: undefined, flight: undefined, speech: undefined, until: 0, worked: clock, close: 0,
+          stood: undefined, visit: undefined, flight: undefined, hand: undefined, back: undefined, speech: undefined, until: 0, worked: clock, close: 0,
         }
         fresh.at = hover(fresh).at
         all.set(now.name, fresh)
@@ -171,12 +175,20 @@ export function members(spot, far = usual) {
       }
     },
 
+    /** A hand holds it there, or lets it go. @param {string} name @param {Spot | undefined} at */
+    hold(name, at) {
+      const one = all.get(name)
+      if (!one) return
+      if (at) Object.assign(one, { hand: at, back: undefined, flight: undefined })
+      else if (one.hand) Object.assign(one, { hand: undefined, back: { from: one.hand, since: clock } })
+    },
+
     /** @param {number} dt seconds @param {boolean} [still] each is where it belongs at once @returns {Flier[]} */
     step(dt, still = false) {
       clock += dt
       for (const one of all.values()) {
         if (one.now.state === 'work') one.worked = clock
-        if (one.flight || (!still && flying() >= AT_ONCE)) continue
+        if (one.flight || one.hand || one.back || (!still && flying() >= AT_ONCE)) continue
         if (one.visit && spot(one.visit)) {
           one.until = clock + FLIGHT.most + VISIT
           send(one, one.visit)
@@ -186,7 +198,18 @@ export function members(spot, far = usual) {
       return [...all.values()].map((one) => {
         const { name, role, state } = one.now
         const last = one.at
-        const { flight } = one
+        const { flight, hand, back } = one
+        if (hand) {
+          Object.assign(one, { at: hand, to: turned(last, hand, one.to) })
+          return { name, role, state: 'way', at: hand, to: one.to, place: one.place, close: 0, held: 0 }
+        }
+        const home = back && !still ? (clock - back.since) / BACK : 1
+        if (back && home < 1) {
+          const at = between(back.from, hover(one).at, soft(home))
+          Object.assign(one, { at, to: turned(last, at, one.to) })
+          return { name, role, state: 'way', at, to: one.to, place: one.place, close: 0, held: 0 }
+        }
+        one.back = undefined
         const share = flight && !still ? (clock - flight.since) / flight.takes : 1
         if (flight && share < 1) {
           const left = spot(flight.place)
@@ -216,6 +239,9 @@ export function members(spot, far = usual) {
     },
   }
 }
+
+/** @param {Spot} a @param {Spot} b @param {number} share */
+const between = (a, b, share) => ({ x: a.x + (b.x - a.x) * share, y: a.y + (b.y - a.y) * share, z: a.z + (b.z - a.z) * share })
 
 /** The way from `a` to `b`; the one before where they are the same place. @param {Spot} a @param {Spot} b @param {Spot} before */
 function turned(a, b, before) {
