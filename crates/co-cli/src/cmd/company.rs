@@ -1029,7 +1029,7 @@ impl PrArgs {
                             pr: &url,
                             sha: &sha,
                         };
-                        post.asked(co, github.as_ref(), at, answers.as_ref())?;
+                        post.ask_author(co, github.as_ref(), at, answers.as_ref())?;
                     }
                     return Ok(());
                 }
@@ -1090,7 +1090,7 @@ impl PrArgs {
                     pr: &url,
                     sha: &sha,
                 };
-                post.asked(co, github.as_ref(), at, answers.as_ref())?;
+                post.ask_author(co, github.as_ref(), at, answers.as_ref())?;
             }
             PrArgs::Hold { url, reason } => {
                 let hold = HoldPr { pr: url, reason };
@@ -1306,7 +1306,7 @@ impl Post<'_, '_> {
     }
 
     /// Records `given` as the author's answers and prints what the change at `at` still asks.
-    fn asked(
+    fn ask_author(
         &mut self,
         co: &Company<'_>,
         github: &impl GitHub,
