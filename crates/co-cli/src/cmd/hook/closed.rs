@@ -42,7 +42,7 @@ const SEARCHERS: [(&str, &str); 4] = [
 ];
 /// The short options of `git grep` that take a value.
 const GIT_GREP_VALUED: &str = "ABCOefm";
-/// Their long options that take a value.
+/// The long options of these searchers that take a value.
 const VALUED: [&str; 12] = [
     "--after-context",
     "--before-context",
