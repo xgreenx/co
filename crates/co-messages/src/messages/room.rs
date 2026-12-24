@@ -11,7 +11,7 @@ use co_core::{At, PullRequestRef, Refusal, RunRef, Sha, TaskId};
 use co_store::raised::{TaskQuestions, TellsQuestions};
 
 use super::mailroom::{Mailroom, MailroomError, Tail};
-use super::record::{Ending, Merge, MessageId, Record, RunNow};
+use super::record::{Ending, Merge, MessageId, Record, RunNow, Sent};
 
 /// The daemon's [`Mailroom`], shared by every `msg.*` answer.
 pub struct Room {
@@ -215,6 +215,14 @@ impl Room {
     /// `look` reads memory alone: no file, subprocess or network, and no formatting of the reply.
     pub fn read<T>(&self, look: impl FnOnce(&Mailroom) -> T) -> T {
         look(&self.lock())
+    }
+
+    /// The message `id`, read from the log; none where it holds none.
+    pub(crate) fn message(&self, id: MessageId) -> Result<Option<Sent>, Refusal> {
+        self.read(|mailroom| mailroom.line(id))
+            .map(|line| line.message())
+            .transpose()
+            .map_err(|e| Refusal::new(format!("the daemon's log cannot be read: {e}")))
     }
 
     /// What `publish` answers once the records `stage` picks are on disk and folded in. One append runs at a time,

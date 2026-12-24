@@ -68,13 +68,7 @@ impl Move<'_> {
         };
         let (first, second, pr) = (directory.label(self.from), directory.label(to), self.pr);
         let word = |member: &str, text: String, id: MessageId| {
-            let notice = WatcherNotice {
-                address: member.to_owned(),
-                to: vec![member.to_owned()],
-                text,
-                at,
-                wake: Wake::Ride,
-            };
+            let notice = WatcherNotice::to_member(member, text, at, Wake::Ride);
             Record::Sent(notice.sent(id))
         };
         let left = format!("{pr} moved to {second}, who reads it now: don't read it.");

@@ -111,7 +111,7 @@ impl PressedList {
     /// The item whose turn it is, while the list runs: `listed` until its act starts, then `pressed`.
     pub fn turn(&self) -> Option<&ListItem> {
         match self.stand {
-            ListStand::Runs { item } => self.items.iter().find(|listed| listed.item == item),
+            ListStand::Runs { item } => self.item(item),
             ListStand::Stopped { .. } | ListStand::Ended { .. } => None,
         }
     }

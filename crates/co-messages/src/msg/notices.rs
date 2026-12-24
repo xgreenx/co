@@ -152,17 +152,8 @@ impl WakeNotices {
             sent: &sent,
         }
         .to_string();
-        let notice = self.post(
-            &reach,
-            WatcherNotice {
-                address: member.to_owned(),
-                to: vec![member.to_owned()],
-                text,
-                at: now,
-                // The restarted session is waiting on it: what it missed is its next step.
-                wake: Wake::Now,
-            },
-        )?;
+        // The restarted session is waiting on it: what it missed is its next step.
+        let notice = self.post(&reach, WatcherNotice::to_member(member, text, now, Wake::Now))?;
         Ok(HandedOver { notice, sent })
     }
 
@@ -195,17 +186,8 @@ impl WakeNotices {
             compact: self.compact,
         }
         .to_string();
-        let managers = reach.directory.resolve(MANAGER)?;
-        self.post(
-            &reach,
-            WatcherNotice {
-                address: MANAGER.to_owned(),
-                to: managers,
-                text,
-                at: now,
-                wake: Wake::Now,
-            },
-        )
+        let notice = WatcherNotice::to_managers(&reach.directory, text, now, Wake::Now)?;
+        self.post(&reach, notice)
     }
 
     /// Tells `ask.member`, whose last turn its plan's limit ended, to go on.
@@ -215,13 +197,7 @@ impl WakeNotices {
         let member = ask.member.as_str();
         self.post(
             &reach,
-            WatcherNotice {
-                address: member.to_owned(),
-                to: vec![member.to_owned()],
-                text: LIMITED.to_owned(),
-                at: now,
-                wake: Wake::Now,
-            },
+            WatcherNotice::to_member(member, LIMITED.to_owned(), now, Wake::Now),
         )
     }
 
@@ -247,16 +223,7 @@ impl WakeNotices {
                     ids: &ids,
                 }
                 .to_string();
-                self.post(
-                    &reach,
-                    WatcherNotice {
-                        address: sender.clone(),
-                        to: vec![sender],
-                        text,
-                        at: now,
-                        wake: Wake::Now,
-                    },
-                )
+                self.post(&reach, WatcherNotice::to_member(&sender, text, now, Wake::Now))
             })
             .collect()
     }
@@ -269,27 +236,18 @@ impl WakeNotices {
             return Err(NoticeError::NotLate { waiting });
         }
         let reach = self.staff.reach()?;
-        let managers = reach.directory.resolve(MANAGER)?;
-        let key = (ask.stall, waiting.since);
-        if !self.told().insert(key) {
-            return Err(NoticeError::Told { waiting });
-        }
         let text = Stalled {
             stall: ask.stall,
             waiting,
             log: &self.publish_log,
         }
         .to_string();
-        let posted = self.post(
-            &reach,
-            WatcherNotice {
-                address: MANAGER.to_owned(),
-                to: managers,
-                text,
-                at: now,
-                wake: Wake::Now,
-            },
-        );
+        let notice = WatcherNotice::to_managers(&reach.directory, text, now, Wake::Now)?;
+        let key = (ask.stall, waiting.since);
+        if !self.told().insert(key) {
+            return Err(NoticeError::Told { waiting });
+        }
+        let posted = self.post(&reach, notice);
         if posted.is_err() {
             self.told().remove(&key);
         }
