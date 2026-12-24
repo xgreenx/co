@@ -234,8 +234,16 @@ struct Read {
     held: Mutex<LruCache<(Repo, String, Sha), ()>>,
     /// Each commit a branch or a head lacked, by repository and its last commit then: a commit's history never changes.
     lacked: Mutex<LruCache<(Repo, String, Sha), ()>>,
-    /// Each PR and the commits asked about whose answer the log was told of, by who told it: each look asks again.
-    told: Mutex<LruCache<(&'static str, String, Vec<String>), ()>>,
+    /// Each answer the log was told of: each look asks again.
+    told: Mutex<LruCache<Told, ()>>,
+}
+
+/// An answer that shows no carry: who tells of it, the PR's link and the commits asked about.
+#[derive(PartialEq, Eq, Hash)]
+struct Told {
+    teller: &'static str,
+    url: String,
+    commits: Vec<String>,
 }
 
 /// GitHub's answer about two commits, which stays as it is.
@@ -421,11 +429,11 @@ impl<'a> Carry<'a> {
 
     /// Whether `teller` tells the log of the PR at `url` and these `commits` for the first time.
     fn first(&self, teller: &'static str, url: &str, commits: &[&str]) -> bool {
-        let told = (
+        let told = Told {
             teller,
-            url.to_owned(),
-            commits.iter().copied().map(String::from).collect(),
-        );
+            url: url.to_owned(),
+            commits: commits.iter().copied().map(String::from).collect(),
+        };
         self.read.told.enter().put(told, ()).is_none()
     }
 
@@ -464,7 +472,7 @@ impl<'a> Carry<'a> {
         let (Ok(pr), Some(read_on)) = (url.parse::<PullRequestRef>(), read_on(verdict)) else {
             return Ok(false);
         };
-        self.shown(url, verdict, |carry| {
+        self.shown(url, verdict, &[read_on.as_str()], |carry| {
             let base = carry.base(&pr)?;
             carry.holds(&pr.repo, &base.branch, &base.tip, &read_on)
         })
@@ -476,16 +484,17 @@ impl<'a> Carry<'a> {
         let (Ok(pr), Some(old), Some(new)) = (url.parse::<PullRequestRef>(), read_on(before), read_on(after)) else {
             return Ok(false);
         };
-        self.shown(url, after, |carry| {
+        self.shown(url, after, &[old.as_str(), new.as_str()], |carry| {
             carry.holds(&pr.repo, new.as_str(), new.as_str(), &old)
         })
     }
 
-    /// `held` of the base `verdict` was given on; no where GitHub's answer does not show it.
+    /// `held` of the base `verdict` was given on, which looks at `bases`; no where GitHub's answer does not show it.
     fn shown(
         &mut self,
         url: &str,
         verdict: &Verdict,
+        bases: &[&str],
         held: impl FnOnce(&mut Self) -> Result<bool>,
     ) -> Result<bool, CarryError> {
         let given = verdict.sha.as_deref().unwrap_or_default();
@@ -494,7 +503,7 @@ impl<'a> Carry<'a> {
             match held(carry) {
                 Ok(held) => Ok(held),
                 Err(error) if error.answered() => {
-                    if carry.first("shown", url, &[given]) {
+                    if carry.first("shown", url, &[&[given], bases].concat()) {
                         tracing::warn!(
                             pr = url,
                             given,
@@ -563,9 +572,9 @@ impl<'a> Carry<'a> {
         let Ok(pr) = url.parse::<PullRequestRef>() else {
             return Ok(false);
         };
-        if verdict.base_sha.is_none() {
+        let Some(base_sha) = verdict.base_sha.as_deref() else {
             return Ok(false);
-        }
+        };
         self.alone(url, |carry| {
             carry.unfailed(url, sha)?;
             let kept = carry.base(&pr).and_then(|base| {
@@ -574,7 +583,7 @@ impl<'a> Carry<'a> {
             match kept {
                 Ok(same) => Ok(same),
                 Err(error) if error.answered() => {
-                    if carry.first("kept", url, &[sha, given]) {
+                    if carry.first("kept", url, &[sha, given, base_sha]) {
                         tracing::warn!(
                             pr = url,
                             sha,
