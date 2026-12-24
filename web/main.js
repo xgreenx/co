@@ -149,6 +149,9 @@ function draw() {
   const link = /** @type {HTMLAnchorElement} */ (byId('first'))
   link.href = first ? `#waits/${first.key}` : ''
   link.replaceChildren(...(first ? [el('small', '', `1 of ${all}`), el('strong', '', first.what)] : []))
+  const stopped = !!parts.switches?.stopped
+  document.body.classList.toggle('stopped', stopped)
+  byId('more').ariaLabel = stopped ? 'More: all work stands still' : 'More'
   shape.update(parts)
   says.update(parts)
   acts.update(waits?.items ?? [])
@@ -176,6 +179,8 @@ const depth = byId('depth')
 const CHOICE = 'shape'
 /** The canvas whose 3D the browser took away. @type {HTMLCanvasElement | undefined} */
 let taken
+/** The parts of the head, which lie over the space. */
+const over = /** @type {HTMLElement[]} */ ([...(document.querySelector('header')?.children ?? [])])
 /** Whether this browser draws in 3D. */
 const deep = !!document.createElement('canvas').getContext('webgl2')
 
@@ -186,7 +191,7 @@ async function choose(name) {
   shape.close()
   try {
     if (name === 'space' && !next) throw new Error('the space did not load')
-    shape = next ? next.space(byId('shape'), open, stand) : map(byId('shape'), open)
+    shape = next ? next.space(byId('shape'), open, { bar: byId('rest'), over }, stand) : map(byId('shape'), open)
   } catch {
     return flat()
   }

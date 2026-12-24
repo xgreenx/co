@@ -221,7 +221,7 @@ test('a planet that went and came back is painted again', async ({ company, page
     let count = 0
     const planet = (of: object) => ({ ...plain.planet(of), paint: async () => { count++ } })
     const place = document.body.appendChild(document.createElement('div'))
-    const shape = space(place, () => {}, () => {}, { ...plain, planet })
+    const shape = space(place, () => {}, { bar: place, over: [] }, () => {}, { ...plain, planet })
     const after: number[] = []
     for (const answer of [tasks, tasks, undefined, tasks]) {
       shape.update({ tasks: answer })
@@ -286,7 +286,7 @@ test('a member flies to the task whose row it takes', async ({ company, page }) 
     const flock = () => ({ object: new Group(), frame, close() {} })
     const place = document.body.appendChild(document.createElement('div'))
     place.style.cssText = 'position:fixed;inset:0'
-    const shape = space(place, () => {}, () => {}, { ...plain, flock })
+    const shape = space(place, () => {}, { bar: place, over: [] }, () => {}, { ...plain, flock })
     const moves = { asks: [], messages: [], more: false }
     const day = (...events: object[]) => ({ day: { events, next: null, unread: 0 }, moves })
     shape.update(parts)
@@ -311,7 +311,7 @@ test('the members start at their tasks also when their answer comes first', asyn
     const flock = () => ({ object: new Group(), frame: (fliers: { state: string }[]) => fliers.map(({ state }) => (seen.add(state), 0)), close() {} })
     const place = document.body.appendChild(document.createElement('div'))
     place.style.cssText = 'position:fixed;inset:0'
-    const shape = space(place, () => {}, () => {}, { ...plain, flock })
+    const shape = space(place, () => {}, { bar: place, over: [] }, () => {}, { ...plain, flock })
     shape.update({ members })
     await new Promise((done) => setTimeout(done, 300))
     shape.update({ members, tasks })
