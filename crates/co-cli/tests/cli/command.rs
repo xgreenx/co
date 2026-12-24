@@ -765,6 +765,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "task move T-0001 now",
                 "task release T-0001",
                 "task repos T-0001 add a/b",
+                "task merges T-0001 off",
                 "task new Postcards --repo a/b",
                 "task new Postcards --repo a/b --slack S-0007",
                 "assign T-0001 team-lead local_x --name x",

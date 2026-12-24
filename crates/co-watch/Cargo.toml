@@ -24,7 +24,7 @@ co-reader.workspace = true
 co-run.workspace = true
 co-session.workspace = true
 co-store.workspace = true
-# co-sys: the space a file has for itself; the notification macOS posts at a change of the power.
+# co-sys: the space a file has for itself and a disk has free; the notification macOS posts at a change of the power.
 co-sys.workspace = true
 co-usage.workspace = true
 # hex: the webhook secret and `X-Hub-Signature-256`, both hex.
@@ -43,7 +43,7 @@ lru.workspace = true
 percent-encoding.workspace = true
 # regex: a failed job's log lines, stripped of their timestamps and colour codes, and digit runs masked in its alert.
 regex.workspace = true
-# rustix: a disk's free space; inotify, pidfds and a timerfd on Linux.
+# rustix: inotify, pidfds and a timerfd on Linux.
 rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true

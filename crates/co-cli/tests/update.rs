@@ -1115,7 +1115,7 @@ fn builds_in_build_rust_target_whatever_cargo_target_dir_says() {
     assert!(!elsewhere.exists());
 }
 
-/// The tree's binary is built before, under no floor, so `co update`'s own floor, 40 GiB, asks nothing of this machine's
+/// The tree's binary is built before, under no floor, so `co update`'s own floor, 43 GB, asks nothing of this machine's
 /// disk.
 #[test]
 fn a_worktree_updates_the_main_checkout_even_with_a_test_store() {
@@ -1651,7 +1651,7 @@ fn too_little_free_space_builds_nothing_and_the_current_binary_keeps_serving() {
 
     assert_eq!(ran.result, Err(second.failed(Step::Disk)));
     assert!(
-        ran.err.contains("GiB a build needs; co-current still serves"),
+        ran.err.contains(" GB a build needs; co-current still serves"),
         "{}",
         ran.err
     );

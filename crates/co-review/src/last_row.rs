@@ -168,10 +168,7 @@ impl Company<'_> {
                     .iter()
                     .filter_map(|row| Some((row.id().to_owned(), Wait::of(row, rows)?)))
                     .collect();
-                let linked = task
-                    .prs
-                    .iter()
-                    .filter(|(url, by)| *by == session && !task.settled.contains_key(*url));
+                let linked = task.unsettled_links().filter(|(_, by)| *by == session);
                 let (free_to_start, prs) = (mine.len() - waits.len(), linked.count());
                 to_start += free_to_start.saturating_sub(prs);
                 had_one |= task.id == task_id && free_to_start + ended.len() > prs;

@@ -16,6 +16,7 @@ mod learned;
 mod left;
 mod link;
 mod merge;
+mod merges;
 mod new;
 mod orbit;
 mod plan;

@@ -54,7 +54,8 @@ for (const [size, width, height] of [['phone', 390, 844], ['laptop', 1280, 800]]
     await expect.poll(() => names(page).count()).toBeGreaterThan(5)
     await expect.poll(() => names(page).first().evaluate((one) => one.getBoundingClientRect().height)).toBeGreaterThan(12)
     await landed(page)
-    expect(await faults(page)).toEqual([])
+    // The head of the page grows by a line as its answers come, and the names follow the sky a picture later.
+    await expect.poll(() => faults(page), DRAWN).toEqual([])
     // One that is cut ends after a whole word.
     const cut = (await names(page).allTextContents()).filter((one) => one.endsWith('…')).map((one) => one.slice(0, -1))
     expect(cut).not.toEqual([])
