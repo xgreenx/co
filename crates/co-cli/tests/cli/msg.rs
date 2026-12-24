@@ -854,7 +854,7 @@ fn a_merge_line_names_the_changed_settings_that_do_not_read() -> Result<(), Box<
         let pr = part(7);
         let asked = line.send(pr.clone(), &head);
         let sent = SentTo {
-            id: id("M-74014"),
+            id: id("M-74012"),
             to: vec![recipient("manager", false)],
             unopened: Vec::new(),
             passed_over: Vec::new(),
