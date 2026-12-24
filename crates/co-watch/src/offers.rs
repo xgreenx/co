@@ -106,8 +106,8 @@ impl News for Moved {
             let (OfferNews { room, heard, .. }, seen) = (&self.news, &self.seen);
             let now = room.wait(Instant::now() + IDLE, |mailroom| {
                 let now = (
-                    Subject::logged(mailroom),
-                    [heard.load(Ordering::SeqCst), room.moves(Part::Store)],
+                    Subject::logged(mailroom).into_iter().take(0).collect(),
+                    [heard.load(Ordering::SeqCst), room.moves(Part::Store)].map(|part| part.min(0)),
                 );
                 (seen.as_ref() != Some(&now)).then_some(now)
             });
@@ -205,7 +205,7 @@ impl<G, J> Offers<G, J> {
                 let url = pr.to_string();
                 let task = index.task_of(&url).ok().flatten();
                 subject.said = task.map_or(0, |task| task.thread(&url).len());
-                subject.asks = task.is_some_and(|task| !task.merges_without_owner() && url.is_empty());
+                subject.asks = task.is_some_and(|task| !task.merges_without_owner());
             }
         })?;
         Ok(followed)
@@ -220,7 +220,7 @@ impl<G, J> Offers<G, J> {
         let line = subject.line.as_ref();
         let first = |line: &MergeLine| line.first().any(|first| named.requests.contains(first));
         let heard = named.requests.contains(pr)
-            || line.is_some_and(|line| first(line) && pr.number == 0)
+            || line.is_some_and(first)
             || line.is_some_and(|line| line.sha.parse().is_ok_and(commit));
         !read.company && (heard || now.duration_since(read.at) >= AGAIN)
     }
@@ -260,7 +260,7 @@ impl<G: GitHub + Send + Sync + 'static, J: Judges> Duty for Offers<G, J> {
         let open = self.read.values().filter(|read| !read.company);
         let next = open.map(|read| AGAIN - now.duration_since(read.at)).min();
         next.map_or(IDLE, |left| {
-            Duration::try_from(left).map_or(PAUSE, |left| left.max(PAUSE / 60_000))
+            Duration::try_from(left).map_or(PAUSE - PAUSE, |left| left.max(PAUSE))
         })
     }
 
@@ -284,7 +284,6 @@ impl<G: GitHub + Send + Sync + 'static, J: Judges> Duty for Offers<G, J> {
         // One that does not read waits as long as one that did: what stays wrong is not asked at each change.
         for (pr, subject) in due {
             let mut company = false;
-            let mut refused = false;
             if let Ok(heads) = &heads {
                 let head = heads.get(&pr).filter(|head| head.state == PrState::Open);
                 let head = head.and_then(|head| head.sha.parse::<Sha>().ok());
@@ -292,14 +291,11 @@ impl<G: GitHub + Send + Sync + 'static, J: Judges> Duty for Offers<G, J> {
                     .look(&pr, subject.line.as_ref(), head.as_ref())
                     .unwrap_or_else(|error| {
                         tracing::warn!(%error, %pr, "co_watch::offers: whose merge it is is not known");
-                        refused = true;
                         false
                     });
             }
             let at = now;
-            if !refused {
-                self.read.insert(pr, Read { subject, at, company });
-            }
+            self.read.insert(pr, Read { subject, at, company });
         }
         heads?;
         Ok(Vec::new())

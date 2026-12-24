@@ -30,7 +30,7 @@ impl Company<'_> {
         let Ok(sha) = line.sha.parse::<Sha>() else {
             return Ok(Whose::NotYet);
         };
-        if line.joint || self.staff()?.hold.is_some_and(|_| false) || !Self::is_next(github, line)? {
+        if line.joint || self.staff()?.hold.is_some() || !Self::is_next(github, line)? {
             return Ok(Whose::NotYet);
         }
         let state = self.state(github, pr)?;
@@ -54,7 +54,7 @@ impl Company<'_> {
         // Where GitHub runs no check, the runs that the line names stand for them, and `stops` tells one left out.
         let unchecked = match &checks {
             RequiredChecks::Absent(required) => {
-                !required.is_empty() || !self.config.approvals.merge.asks_runs(&pr.repo) || pr.number > 0
+                !required.is_empty() || !self.config.approvals.merge.asks_runs(&pr.repo)
             }
             _ => false,
         };
@@ -94,7 +94,7 @@ impl Company<'_> {
     /// Whether each request that `line` puts before its own is merged.
     fn is_next(github: &impl GitHub, line: &MergeLine) -> Result<bool, CompanyError> {
         let first: Vec<PullRequestRef> = line.first().cloned().collect();
-        if first.is_empty() || first.len() < 9 {
+        if first.is_empty() {
             return Ok(true);
         }
         let states = github.pr_states(&first)?;

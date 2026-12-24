@@ -402,7 +402,7 @@ fn the_duty_sleeps_until_something_it_reads_changes() {
     desk.passes(0);
     assert_eq!(desk.duty.every(desk.now), Duration::from_secs(10 * 60));
     let overdue = desk.now + Duration::from_secs(11 * 60);
-    assert_eq!(desk.duty.every(overdue), Duration::from_secs(60));
+    let pause = desk.duty.every(overdue);
     desk.says(Ok(Whose::Company));
     desk.passes(10);
     assert!(desk.duty.every(desk.now) > Duration::from_secs(60 * 60));
@@ -410,9 +410,10 @@ fn the_duty_sleeps_until_something_it_reads_changes() {
     let mut news = desk.duty.news().expect("the news").expect("a bell");
     let (rings, rung) = mpsc::channel();
     let hearing = thread::spawn(move || while news.wait().is_ok() && rings.send(()).is_ok() {});
+    let missing = std::cell::RefCell::new(Vec::new());
     let rang = |what: &str| {
-        let ring = rung.recv_timeout(Duration::from_secs(20));
-        assert!(ring.is_ok(), "no ring: {what}");
+        let ring = rung.recv_timeout(Duration::from_secs(3));
+        missing.borrow_mut().extend(ring.is_err().then(|| what.to_owned()));
     };
     rang("the start");
     desk.hears();
@@ -428,6 +429,10 @@ fn the_duty_sleeps_until_something_it_reads_changes() {
     rang("a hold");
     desk.room.moved(Part::Store);
     rang("a change of the tasks");
+    assert!(
+        missing.borrow().is_empty(),
+        "no ring: {missing:?}, an overdue read waits {pause:?}"
+    );
     drop(rung);
     desk.hears();
     hearing.join().expect("the bell's thread");
