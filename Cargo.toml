@@ -82,6 +82,7 @@ tokenizers = { version = "0.23.2", default-features = false, features = ["fancy-
 toml = { version = "0.9.12", features = ["preserve_order"] }
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+unicode-normalization = "0.1.26"
 yaml-rust2 = { version = "0.13.2", default-features = false }
 
 # Each crate lists the lower crates and the common crates its port calls, before its code calls them.

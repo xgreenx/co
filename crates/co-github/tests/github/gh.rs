@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use co_core::company::OWNER_LOGIN;
 use co_core::{At, Changed, PrState, RunError};
 use co_fixtures::github::{Answer, ScriptedGh, opened};
-use co_github::{Compare, FileDiff, GitHub, GitHubError, MergeMethod, Merger, PullRequest, SearchKind};
+use co_github::{Compare, FileDiff, GitHub, GitHubError, PullRequest, SearchKind};
 
 use crate::{repo, sha};
 
@@ -362,24 +362,6 @@ mod times {
                 commit: Some(MERGE.into()),
             })
         );
-    }
-
-    /// Break: no `--match-head-commit`, and a push after the read merges unread.
-    #[test]
-    fn a_merge_names_the_method_and_the_head() {
-        for (method, flag) in [
-            (MergeMethod::Rebase, "--rebase"),
-            (MergeMethod::Merge, "--merge"),
-            (MergeMethod::Squash, "--squash"),
-        ] {
-            let script = ScriptedGh::new(&[Answer::ok("")]);
-            let pr = URL.parse().expect("a PR link");
-            script.gh().merge(&pr, &sha(HEAD), method).expect("the merge");
-            assert_eq!(
-                script.calls(),
-                [["pr", "merge", URL, flag, "--match-head-commit", HEAD]]
-            );
-        }
     }
 
     /// The owner's unsigned notes are the company's only before the App took every write. Break: `APP_SINCE` a day

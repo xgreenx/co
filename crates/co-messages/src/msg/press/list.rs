@@ -320,6 +320,7 @@ impl Pressing {
             newest: None,
             approvals: Vec::new(),
             base: Some(base.clone()),
+            draft: false,
         };
         match self.acting.seen(&act, &before, None) {
             Seen::Done { link, .. } => Some(Stand::Done {
