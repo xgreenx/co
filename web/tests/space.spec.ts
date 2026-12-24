@@ -31,12 +31,15 @@ test('the space shows every task and counts what waits', async ({ company, page 
   await page.screenshot({ path: info.outputPath('space.png') })
 })
 
+/** So far over its words is the middle of a planet with members at work, px: the words keep off their ring. */
+const OVER = 37
+
 test('a press flies to a planet, a second one opens its task', async ({ company, page }, info) => {
   await company.open()
   await enter(page)
   const words = await middle(page, '.space-title[data-task="T-0001"]')
   const box = (await title(page, 'T-0001').boundingBox())!
-  await page.mouse.click(words.x, box.y - 12)
+  await page.mouse.click(words.x, box.y - OVER)
   // Close by, its name stays; the others and the sun lie outside, each with its arrow.
   await expect(page.locator('.space-arrow:visible')).toHaveCount(5)
   await expect(seen(page, 'T-0001')).toBeVisible()
@@ -79,7 +82,7 @@ test('no program is new to the browser at the first way to a planet', async ({ c
   await expect.poll(programs).toBeGreaterThan(1)
   const before = await programs()
   const words = await middle(page, '.space-title[data-task="T-0001"]')
-  await page.mouse.click(words.x, (await title(page, 'T-0001').boundingBox())!.y - 12)
+  await page.mouse.click(words.x, (await title(page, 'T-0001').boundingBox())!.y - OVER)
   await expect(page.locator('.space-arrow:visible')).toHaveCount(5)
   expect(await programs()).toBe(before)
 })
@@ -270,7 +273,9 @@ test('an emblem moves as its member does, behind the emblem of a nearer one', as
     const layer = document.body.appendChild(document.createElement('div'))
     const draw = signs(layer)
     const one = (name: string, x: number, z: number) => ({ name, at: { x, y: 400, z }, sign: 'crown', rests: false, close: 0 })
-    const left = () => Number(/translate\(([-\d.]+)px/.exec((layer.firstElementChild as HTMLElement).style.transform)![1])
+    draw([one('a', 400, 50)], V as never)
+    const moves = layer.firstElementChild as HTMLElement
+    const left = () => Number(/translate\(([-\d.]+)px/.exec(moves.style.transform)![1])
     const places = [400, 400.3, 400.6, 401.1].map((x) => {
       draw([one('a', x, 50), one('b', 410, 40)], V as never)
       return left() - x
@@ -302,23 +307,34 @@ test('a member flies to the task whose row it takes', async ({ company, page }) 
   const states = await page.evaluate(async (parts) => {
     const files = ['/space/space.js', '/space/look/plain.js', '/three/three.js']
     const [{ space }, { plain }, { Group }] = await Promise.all(files.map((file) => import(file)))
+    // A picture each tenth of a second of its own time, as fast as they are drawn: a member may wait 20 s for its ring to lead the right way.
+    let now = performance.now()
+    const later = window.setTimeout.bind(window)
+    window.requestAnimationFrame = (draw) => later(() => draw((now += 100)))
+    window.setTimeout = ((then: () => void) => later(then)) as typeof window.setTimeout
     const seen = new Set<string>()
+    let pictures = 0
     const frame = (fliers: { name: string, state: string }[]) => {
+      pictures++
       for (const { name, state } of fliers) if (name === 'dev-1') seen.add(state)
       return fliers.map(() => 0)
     }
     const flock = () => ({ object: new Group(), frame, close() {} })
     const place = document.body.appendChild(document.createElement('div'))
-    place.style.cssText = 'position:fixed;inset:0'
+    place.style.cssText = 'position:fixed;width:200px;height:120px'
     const shape = space(place, () => {}, () => {}, { ...plain, flock })
     const moves = { asks: [], messages: [], more: false }
     const day = (...events: object[]) => ({ day: { events, next: null, unread: 0 }, moves })
     shape.update(parts)
     shape.live(day())
-    await new Promise((done) => setTimeout(done, 300))
+    const until = async (over: () => boolean) => {
+      while (!over()) await new Promise((done) => later(done, 10))
+    }
+    await until(() => pictures > 5)
     const before = [...seen]
     shape.live(day({ kind: 'taken', row: 'Scans', at: new Date().toISOString(), task: 'T-0004', by: 'dev-1' }))
-    await new Promise((done) => setTimeout(done, 1000))
+    const from = pictures
+    await until(() => seen.has('way') || pictures > from + 250)
     shape.close()
     return [before, [...seen]]
   }, { tasks, members })

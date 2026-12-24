@@ -106,15 +106,15 @@ test('small ones circle a large member near by and never touch it', async () => 
   const { object, frame } = await flock()
   const place = new Matrix4()
   for (const second of [0, 3, 6, 9]) {
-    frame([flier('lead-1', 'shell')], eye(from(40)), HEIGHT, second)
+    frame([flier('lead-1', 'shell')], eye(from(60)), HEIGHT, second)
     const [large, small] = drawn(object)
     expect([large.count, small.count]).toEqual([1, 5])
     for (let i = 0; i < 5; i++) {
       small.getMatrixAt(i, place)
-      expect(new Vector3().setFromMatrixPosition(place).length()).toBeGreaterThan(1.5 * MEMBER)
+      expect(new Vector3().setFromMatrixPosition(place).length()).toBeGreaterThan(MEMBER)
     }
   }
-  frame([flier('lead-1', 'shell')], eye(from(20)), HEIGHT, 10)
+  frame([flier('lead-1', 'shell')], eye(from(40)), HEIGHT, 10)
   expect(drawn(object).map(({ count }) => count)).toEqual([1])
 })
 

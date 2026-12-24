@@ -34,13 +34,17 @@ const far = (one: { at: { x: number, z: number } }, task: string) => {
   return Math.hypot(one.at.x - x, one.at.z - z)
 }
 
+/** How wide the sun's ring is; it leans, so it is measured from above. */
+const SUNS = 90 * 2.2
+const wide = ({ x, z }: { x: number, z: number }) => Math.hypot(x, z)
+
 /** The longest wait for the right moment and the longest flight, seconds. */
 const LANDED = 40
 
 test('each is by its task from the first picture, and by the sun without one', () => {
   const { Ada, Bo, Cy } = after(crowd(stands('Ada', 'T-0001'), stands('Bo', null), stands('Cy', 'T-0009')), 0)
   expect(far(Ada!, 'T-0001')).toBeLessThan(30)
-  for (const one of [Bo!, Cy!]) expect(Math.hypot(one.at.x, one.at.y, one.at.z)).toBeCloseTo(90 * 2.2, 3)
+  for (const one of [Bo!, Cy!]) expect(wide(one.at)).toBeCloseTo(SUNS, 3)
 })
 
 // Break: leave `send` out of `step`.
@@ -77,7 +81,7 @@ test('who stops working stays for a short rest, and then flies to the sun', () =
   all.stand([stands('Ada', 'T-0001', { state: 'rest' })])
   expect(far(after(all, 110).Ada!, 'T-0001')).toBeLessThan(30)
   const { at } = after(all, 10 + LANDED).Ada!
-  expect(Math.hypot(at.x, at.y, at.z)).toBeCloseTo(90 * 2.2, 3)
+  expect(wide(at)).toBeCloseTo(SUNS, 3)
 })
 
 test('six fly at once, and the others follow', () => {
@@ -131,14 +135,14 @@ test('one whose planet goes flies on from where it was', () => {
   const [next] = all.step(1 / 20)
   expect(Math.hypot(next!.at.x - at.x, next!.at.z - at.z)).toBeLessThan(10)
   const home = after(all, LANDED).Ada!.at
-  expect(Math.hypot(home.x, home.y, home.z)).toBeCloseTo(90 * 2.2, 3)
+  expect(wide(home)).toBeCloseTo(SUNS, 3)
 })
 
 // Break: leave `close` out of `hover`, or out of the flight.
 test('who asks the owner comes closer to the sun, and leaves from there', () => {
   const all = crowd(stands('Bo', null, { state: 'wait' }))
   const { at } = after(all, 5).Bo!
-  expect(Math.hypot(at.x, at.y, at.z)).toBeCloseTo(90 * 2.2 * 0.7, 3)
+  expect(wide(at)).toBeCloseTo(SUNS * 0.7, 3)
   all.stand([stands('Bo', 'T-0001')])
   const [next] = all.step(1 / 20)
   expect(Math.hypot(next!.at.x - at.x, next!.at.y - at.y, next!.at.z - at.z)).toBeLessThan(5)
@@ -148,7 +152,8 @@ test('who waits looks at the one it waits for, and who speaks to the owner at th
   const all = crowd(stands('Ada', 'T-0001', { state: 'wait', to: 'Bo' }), stands('Bo', 'T-0002'))
   all.play([{ id: 'say', at: new Date(NOW).toISOString(), act: 'say', from: 'Bo', to: [null], what: 'ask', task: null }], NOW)
   const { Ada, Bo } = after(all, 0.1)
-  expect(Ada!.to.x).toBeLessThan(-500)
+  const way = (from: typeof Ada, to: typeof Bo) => new Vector3().subVectors(to!.at as Vector3, from!.at as Vector3)
+  expect(way(Ada, Bo).angleTo(Ada!.to as Vector3)).toBeLessThan(0.01)
   expect(Bo!.state).toBe('ask')
   expect(Bo!.to.x).toBeGreaterThan(250)
   expect(after(all, 5).Bo!.state).toBe('work')
