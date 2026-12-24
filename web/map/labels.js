@@ -28,11 +28,17 @@ function write(label, title) {
     label.textContent = text
     return label.scrollHeight <= label.clientHeight + 1 && label.scrollWidth <= label.clientWidth + 1
   }
-  if (fits(title)) return
   const words = title.split(' ')
-  for (let n = words.length - 1; n > 0; n--) if (fits(`${words.slice(0, n).join(' ').replace(/[\s,:;.–-]+$/, '')}…`)) return
   const letters = [...(words[0] ?? '')]
-  for (let n = letters.length - 1; n > 0; n--) if (fits(`${letters.slice(0, n).join('')}…`)) return
+  const shorter = [
+    ...words.slice(1).map((_, i) => words.slice(0, -1 - i).join(' ').replace(/[\s,:;.–-]+$/, '')),
+    ...letters.slice(1).map((_, i) => letters.slice(0, -1 - i).join('')),
+  ]
+  if (!fits(title)) shorter.some((one) => fits(`${one}…`))
+  // Wrapped lines leave the box wider than they are; the room beside them is for others.
+  const lines = document.createRange()
+  lines.selectNodeContents(label)
+  label.style.width = `${Math.ceil(lines.getBoundingClientRect().width) + 1}px`
 }
 
 /** @param {ReturnType<typeof camera>} view @param {(task: string) => void} open */
@@ -41,7 +47,7 @@ export function labels(view, open) {
   layer.ariaHidden = 'true'
   const narrow = matchMedia(NARROW)
   let was = narrow.matches
-  /** Each name with the title it was cut from. @type {Map<string, { label: HTMLElement, title: string }>} */
+  /** Each name, and whether it is cut to its size: only one in sight can be. @type {Map<string, { label: HTMLElement, title: string, cut: boolean }>} */
   const all = new Map()
   const put = titles('map-unseen')
 
@@ -50,14 +56,8 @@ export function labels(view, open) {
     const label = el('span', 'map-label')
     label.addEventListener('click', () => open(id))
     all.get(id)?.label.remove()
-    all.set(id, { label, title })
+    all.set(id, { label, title, cut: false })
     layer.append(label)
-    write(label, title)
-    // Wrapped lines leave the box wider than they are; the room beside them is for others.
-    const words = document.createRange()
-    words.selectNodeContents(label)
-    const { width } = words.getBoundingClientRect()
-    if (width) label.style.width = `${Math.ceil(width) + 1}px`
   }
 
   return {
@@ -65,10 +65,8 @@ export function labels(view, open) {
     /** @param {Task[]} tasks */
     update(tasks) {
       const ids = new Set(tasks.map(({ id }) => id))
-      const other = was !== narrow.matches
-      was = narrow.matches
       for (const [id, { label }] of all) {
-        if (ids.has(id) && !other) continue
+        if (ids.has(id)) continue
         label.remove()
         all.delete(id)
       }
@@ -83,6 +81,13 @@ export function labels(view, open) {
      */
     draw(planets, round, covered) {
       const { half, at } = view
+      if (was !== narrow.matches) for (const [id, { title }] of [...all]) make(id, title)
+      was = narrow.matches
+      for (const one of all.values()) {
+        if (one.cut) continue
+        write(one.label, one.title)
+        one.cut = true
+      }
       const [w, h] = [2 * half.x, 2 * half.y]
       const walls = [
         { x: -WALL, y: -WALL, right: 0, bottom: WALL },

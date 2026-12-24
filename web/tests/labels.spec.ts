@@ -70,7 +70,7 @@ test('close by, a long title stands inside its planet', async ({ company, page }
   await page.setViewportSize({ width: 1280, height: 800 })
   many(company)
   await company.open()
-  const planet = page.locator('.map-planet[data-task="T-0011"]')
+  const planet = page.locator('.map-planet', { hasText: LONG })
   await planet.focus()
   await page.keyboard.press('Shift+Tab')
   await page.keyboard.press('Tab')
@@ -105,4 +105,15 @@ test('no arrow at the edge lies under the button of what waits', async ({ compan
   })
   await expect.poll(under).toBe(false)
   await expect(page.locator('.map-right')).toBeVisible()
+})
+
+// Break: cut the names when their tasks come, not when the map is drawn.
+test('names are cut at a word on a map that is opened later', async ({ company, page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  many(company)
+  await company.open('/#priorities')
+  await expect(page.getByRole('heading', { name: 'Now' })).toBeVisible()
+  await page.getByRole('link', { name: 'Tasks' }).click()
+  await expect(names(page).filter({ hasText: /^Phone testing.*…$/ })).toHaveCount(1)
+  expect(await faults(page)).toEqual([])
 })

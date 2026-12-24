@@ -63,7 +63,7 @@ main:has(> .map:not([hidden])) { display: grid; flex: 1; padding: 0; }
 
 /* The names under the planets, while a planet is too small for its own */
 .map-labels { position: absolute; inset: 0; pointer-events: none; }
-.map:not(.map-small) > .map-sky > .map-labels { visibility: hidden; }
+.map:not(.map-small) > .map-sky > .map-labels { display: none; }
 .map-label { position: absolute; top: 0; left: 0; box-sizing: content-box; overflow: hidden; width: max-content; max-width: 7.2rem; max-height: 2.3em; padding: 0 0.15rem; font-size: 0.8125rem; font-weight: 600; line-height: 1.15; text-align: center; text-shadow: 0 0 0.3rem var(--ground), 0 0 0.1rem var(--ground); cursor: pointer; pointer-events: auto; }
 .map-unseen { visibility: hidden; }
 
