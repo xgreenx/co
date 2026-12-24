@@ -610,10 +610,11 @@ fn a_head_sent_too_slowly_is_refused_at_the_head_deadline() {
         read: Duration::from_secs(20),
     };
     let hook = Hook::within(deadlines);
+    // The listener counts from its accept, which comes after this.
+    let started = Instant::now();
     let mut stream = TcpStream::connect(hook.addr).unwrap();
     stream.set_read_timeout(Some(UNANSWERED)).unwrap();
     stream.write_all(b"POST /github HTTP/1.1\r\n").unwrap();
-    let started = Instant::now();
 
     let mut answer = String::new();
     stream.read_to_string(&mut answer).unwrap();
@@ -627,17 +628,17 @@ fn a_head_sent_too_slowly_is_refused_at_the_head_deadline() {
 
 #[test]
 fn a_body_sent_too_slowly_is_refused_at_the_read_deadline_and_handed_to_no_one() {
-    // The head keeps its deadline, so a slow machine refuses none.
     let deadlines = Deadlines {
+        head: Duration::from_secs(20),
         read: Duration::from_millis(300),
-        ..Deadlines::default()
     };
     let hook = Hook::within(deadlines);
     let request = Sent::github("pull_request", PULL_REQUEST).request();
+    // The listener counts from its accept, which comes after this.
+    let started = Instant::now();
     let mut stream = TcpStream::connect(hook.addr).unwrap();
     stream.set_read_timeout(Some(UNANSWERED)).unwrap();
     stream.write_all(&request.as_bytes()[..request.len() - 10]).unwrap();
-    let started = Instant::now();
 
     let mut answer = String::new();
     stream.read_to_string(&mut answer).unwrap();
