@@ -118,6 +118,7 @@ impl Desk {
             routing: tasks.routing().clone(),
             heard,
             underway,
+            tried: Vec::new(),
         };
         let mut desk = Desk {
             tasks,
@@ -272,6 +273,28 @@ fn what_ended_before_the_first_look_is_not_told() {
     desk.look();
     desk.look();
     assert_eq!(desk.told(FIRST), []);
+}
+
+/// Break: only log a workflow whose runs don't read, and a renamed file ends the following of its deployments unheard.
+#[test]
+fn a_workflow_whose_runs_do_not_read_is_tried_and_failed() {
+    let mut desk = Desk::with_rows(&[]);
+    let failed = |desk: &Desk| {
+        let tried = desk.duty.tried().iter();
+        tried
+            .map(|one| (one.what.clone(), one.failed.is_some()))
+            .collect::<Vec<_>>()
+    };
+    let both =
+        |ends| ["push", "workflow_dispatch"].map(|on| (format!("the {on} deployments of The site in {REPO}"), ends));
+    assert_eq!(failed(&desk), both(false));
+    desk.github
+        .gone_workflows
+        .lock()
+        .expect("them")
+        .insert("deploy.yml".to_owned());
+    desk.look();
+    assert_eq!(failed(&desk), both(true));
 }
 
 /// Break: keep one record for a workflow, whatever started its runs, and the old ones of another event are told as new.

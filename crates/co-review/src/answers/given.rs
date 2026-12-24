@@ -1,0 +1,168 @@
+//! The list both sides write: the author's answers to `co pr link --answers`, and the reviewer's judgements in the
+//! findings of `co verdict`.
+//!
+//! ```json
+//! {"answers": [{"set": "calls", "place": [1, 2], "question": "silent", "shown": "crates/x/src/net.rs:88",
+//!               "mended": "<commit>"},
+//!              {"set": "calls", "place": 1, "question": "refusing", "cannot": "the caller sends nothing"}]}
+//! {"answers": [{"set": "calls", "place": 1, "question": "silent", "held": true},
+//!              {"set": "calls", "place": 1, "question": "refusing", "finding": 2}]}
+//! ```
+//!
+//! An entry with several places speaks of each. `mended` names the commit an answer led to.
+
+use std::fmt;
+use std::str::FromStr;
+
+use co_core::Sha;
+use serde::{Deserialize, Deserializer};
+use thiserror::Error;
+
+use super::{Judgement, SetName};
+use crate::findings::Line;
+use crate::outside::QuestionName;
+
+/// Why a file of answers does not read.
+#[derive(Debug, Error)]
+#[error("{0}")]
+pub struct GivenAnswersError(#[from] serde_path_to_error::Error<serde_json::Error>);
+
+/// The author's file.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GivenAnswers {
+    #[serde(deserialize_with = "Entry::list")]
+    pub(crate) answers: Vec<Given>,
+}
+
+impl FromStr for GivenAnswers {
+    type Err = GivenAnswersError;
+
+    fn from_str(text: &str) -> Result<GivenAnswers, GivenAnswersError> {
+        let mut json = serde_json::Deserializer::from_str(text);
+        Ok(serde_path_to_error::deserialize(&mut json)?)
+    }
+}
+
+/// An entry of the list: one answer or judgement for each place it names.
+#[derive(Deserialize)]
+#[serde(try_from = "Fields")]
+pub(crate) struct Entry(Vec<Given>);
+
+impl Entry {
+    /// What the entries of a list say, place by place.
+    pub(crate) fn list<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<Given>, D::Error> {
+        let entries = Vec::<Entry>::deserialize(from)?;
+        Ok(entries.into_iter().flat_map(|Entry(given)| given).collect())
+    }
+}
+
+/// What is said of one question: by its set, the number of its place and its name.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Given {
+    pub(crate) set: SetName,
+    pub(crate) place: usize,
+    pub(crate) question: QuestionName,
+    pub(crate) says: Says,
+    /// The commit an answer led to.
+    pub(crate) mended: Option<Sha>,
+}
+
+/// What an entry says: an author's grounds, or a reviewer's judgement.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum Says {
+    Answer(GivenGrounds),
+    Judgement(Judgement),
+}
+
+/// An answer's grounds as they are written.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum GivenGrounds {
+    /// `file:line` at the head.
+    Shown {
+        /// The file.
+        file: String,
+        /// The line's number, from 1.
+        line: usize,
+    },
+    /// Why the question can't arise.
+    Cannot(Line),
+}
+
+/// An entry's fields as JSON holds them.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Fields {
+    set: SetName,
+    place: Places,
+    question: QuestionName,
+    shown: Option<Line>,
+    cannot: Option<Line>,
+    held: Option<bool>,
+    finding: Option<usize>,
+    mended: Option<Sha>,
+}
+
+/// The places of an entry, by their numbers.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Places {
+    One(usize),
+    Several(Vec<usize>),
+}
+
+impl TryFrom<Fields> for Entry {
+    type Error = String;
+
+    fn try_from(fields: Fields) -> Result<Entry, String> {
+        let says = match (fields.shown, fields.cannot, fields.held, fields.finding) {
+            (Some(shown), None, None, None) => Says::Answer(shown.to_string().parse()?),
+            (None, Some(why), None, None) => Says::Answer(GivenGrounds::Cannot(why)),
+            (None, None, Some(true), None) => Says::Judgement(Judgement::Held),
+            (None, None, None | Some(false), Some(finding)) => Says::Judgement(Judgement::Finding(finding)),
+            _ => {
+                return Err(
+                    "an entry holds one of shown, cannot, held (true) and finding (the number of your finding)"
+                        .to_owned(),
+                );
+            }
+        };
+        if fields.mended.is_some() && matches!(says, Says::Judgement(_)) {
+            return Err("mended goes with an answer, not with a judgement".to_owned());
+        }
+        let places = match fields.place {
+            Places::One(place) => vec![place],
+            Places::Several(places) if places.is_empty() => return Err("an entry names a place".to_owned()),
+            Places::Several(places) => places,
+        };
+        let of = |place| Given {
+            set: fields.set.clone(),
+            place,
+            question: fields.question.clone(),
+            says: says.clone(),
+            mended: fields.mended.clone(),
+        };
+        Ok(Entry(places.into_iter().map(of).collect()))
+    }
+}
+
+impl FromStr for GivenGrounds {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<GivenGrounds, String> {
+        let place = text.rsplit_once(':').and_then(|(file, line)| {
+            let line = line.parse().ok().filter(|line| *line > 0)?;
+            (!file.is_empty()).then(|| GivenGrounds::Shown {
+                file: file.to_owned(),
+                line,
+            })
+        });
+        place.ok_or_else(|| format!("shown is one `file:line`, not {text:?}"))
+    }
+}
+
+impl fmt::Display for Given {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "place {}, {} of {}", self.place, self.question, self.set)
+    }
+}

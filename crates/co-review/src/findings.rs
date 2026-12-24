@@ -2,7 +2,7 @@
 //! each finding with its trigger and fix tags, the components the diff can affect and, after the reviewer's own
 //! `changes`, its judgement of each finding there. co checks the fields, renders the thread text and keeps the tags
 //! on the verdict. `read` is the reviewer's own word on what it read: the whole change, or only the change since its
-//! own last verdict.
+//! own last verdict. `answers` judges the author's answers to the questions its change was asked ([`crate::answers`]).
 //!
 //! The file is one JSON object:
 //!
@@ -27,6 +27,7 @@ use serde::de::{DeserializeOwned, IntoDeserializer};
 use serde::{Deserialize, Deserializer};
 use thiserror::Error;
 
+use crate::answers::{Entry, Given};
 use crate::fence::VerdictText;
 use crate::verdict::Said;
 
@@ -269,6 +270,8 @@ pub struct Findings {
     components: Vec<Component>,
     #[serde(default)]
     prior: Vec<Prior>,
+    #[serde(default, deserialize_with = "Entry::list")]
+    answers: Vec<Given>,
 }
 
 impl Findings {
@@ -306,6 +309,11 @@ impl Findings {
     /// What the review read.
     pub fn read(&self) -> Scope {
         self.read.0
+    }
+
+    /// Its judgements of the author's answers.
+    pub(crate) fn answers(&self) -> &[Given] {
+        &self.answers
     }
 
     /// Each finding as the verdict's event keeps it, in the order the thread numbers them.

@@ -290,8 +290,8 @@ const depth = byId('depth')
 const CHOICE = 'shape'
 /** The canvas whose 3D the browser took away. @type {HTMLCanvasElement | undefined} */
 let taken
-/** The parts of the head, which lie over the space. */
-const head = /** @type {HTMLElement[]} */ ([...(document.querySelector('header')?.children ?? [])])
+/** The parts of the head, which lie over the space. The button of what waits stands at the window's side there. */
+const head = /** @type {HTMLElement[]} */ ([...(document.querySelector('header')?.children ?? [])].filter((one) => one !== needs))
 /** Whether this browser draws in 3D. */
 const deep = !!document.createElement('canvas').getContext('webgl2')
 
@@ -337,6 +337,7 @@ depth.textContent = 'In 3D'
 depth.addEventListener('click', () => {
   const name = depth.textContent === 'In 3D' ? 'space' : 'map'
   localStorage.setItem(CHOICE, name)
+  panel.hidePopover()
   void choose(name)
 })
 

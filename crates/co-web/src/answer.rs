@@ -5,9 +5,9 @@ use std::sync::Arc;
 use co_messages::files::Stored;
 use serde::Serialize;
 
-use crate::files::File;
 use crate::question::{NoAnswer, json};
 use crate::text::Text;
+use crate::web_page::File;
 
 /// What a page of this site may do: it loads from this server alone, draws the pictures it fetched itself, and stands in
 /// no frame.
@@ -29,7 +29,7 @@ Connection: close\r\n";
 /// One answer.
 pub(crate) enum Answer {
     /// 200: a file of the page.
-    File(&'static File),
+    File(Arc<File>),
     /// 200: the daemon's answer, as JSON, in gzip where the browser takes it so.
     Json { text: Arc<Text>, gzip: bool },
     /// 200: a step at the door, as JSON, and the cookies it sets.

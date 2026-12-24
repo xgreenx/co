@@ -149,8 +149,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
     /// another is its addressee's. Otherwise by step: intake and triage are the managers', or at triage the members whose route
     /// agreement is missing; discovery, planning and knowledge the team leads'; execution each open PR's turn, else
     /// with no open PR the team leads', naming each open plan row; learning the managers'. Clarification rests but
-    /// for its open PRs' turns, done rests, and so does a PR only the owner merges,
-    /// except a covered one whose manager approve naming the covers is missing, which is the managers' move. A PR rests
+    /// for its open PRs' turns, done rests, and so does a PR only the owner merges. A PR rests
     /// too while its base is another open PR's head, or, once
     /// reviewed or approved, on an outside author. A PR whose GitHub merge state conflicts, is behind or asks for
     /// changes is its author's. Fired members own nothing: a move only they held falls to the managers, and a team
@@ -275,13 +274,6 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
                     Some(Stop::Authors(fix)) => found.push(Found::new(&developer, fix, Some(pr))),
                     None => match moves.merges.owner(pr, state.as_ref()) {
                         None => held.push(format!("{pr}: whose merge it is is not read yet")),
-                        Some(Merger::Owner) if self.cover_waits_on_manager(pr, sha)? => {
-                            let why = format!(
-                                "your approve with `--checks covers:P-…`, naming the decision the other \
-                                 covering approves name, or {OWNER} merges it"
-                            );
-                            found.push(Found::new(managers, why, Some(pr)));
-                        }
                         Some(Merger::Owner) => held.push(format!("{pr} waits on {OWNER}'s merge")),
                         Some(Merger::Manager) => {
                             found.push(Found::new(

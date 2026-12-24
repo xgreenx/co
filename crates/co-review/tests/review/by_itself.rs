@@ -51,6 +51,7 @@ fn line(url: &str, after: &[&str]) -> Outcome<MergeLine> {
         by_itself: Some(ByItself {
             after: after.iter().map(|other| other.parse()).collect::<Result<_, _>>()?,
         }),
+        what: None,
     })
 }
 

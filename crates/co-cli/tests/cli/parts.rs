@@ -9,10 +9,11 @@ use co_core::Build;
 use co_fixtures::logs::Warnings;
 
 /// Each file with a thing the log says where it does not read.
-const FILES: [(&str, &str); 6] = [
+const FILES: [(&str, &str); 7] = [
     ("alerts.toml", "the site alerts and the daily line do not run"),
     ("budget.toml", "the weekly budget's pace is not told"),
     ("checks.toml", "the company's own checks do not run"),
+    ("docker.toml", "nobody can hold Docker's machine"),
     ("issues.toml", "no watched issue is told"),
     ("runs.toml", "no main branch is watched"),
     ("runs.toml", "the run watch does not run"),
@@ -44,6 +45,24 @@ fn an_optional_file_that_does_not_read_is_an_error() -> Result<(), Box<dyn Error
         assert!(log.lines().any(|line| told(&line)), "{file}: {log}");
         let missing = log.lines().filter(|line| line.contains("INFO"));
         assert_eq!(missing.filter(|line| line.contains(file)).count(), 0, "{file}: {log}");
+    }
+    Ok(())
+}
+
+/// Break: read the App's files without a word, and nobody hears that no review request is told.
+#[test]
+fn a_company_with_an_app_hears_which_of_its_files_does_not_read() -> Result<(), Box<dyn Error>> {
+    let folder = tempfile::tempdir()?;
+    let of = || {
+        let build = Build::at(folder.path());
+        Warnings::during(|| Parts::of(&build).with_app(&build))
+    };
+    for file in ["app.toml", "reviews.toml"] {
+        fs::write(folder.path().join(file), "no = [toml")?;
+        let (parts, log) = of();
+        assert!(parts.app.is_none() && parts.reviews.is_none());
+        let told = |line: &str| line.contains("no review request is told") && line.contains(file);
+        assert!(log.lines().any(told), "{file}: {log}");
     }
     Ok(())
 }

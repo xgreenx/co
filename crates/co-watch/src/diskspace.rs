@@ -34,12 +34,18 @@ pub enum Mark {
     Low,
     /// Under 48 GB.
     Lower,
+    /// Under 40 GB.
+    Scarce,
+    /// Under 20 GB.
+    Critical,
 }
 
 impl Mark {
     /// The mark `free` bytes are under; none while there is room.
     fn of(free: u64) -> Option<Mark> {
-        [Mark::Lower, Mark::Low].into_iter().find(|mark| free < mark.bytes())
+        [Mark::Critical, Mark::Scarce, Mark::Lower, Mark::Low]
+            .into_iter()
+            .find(|mark| free < mark.bytes())
     }
 
     /// The bytes under which it is reached.
@@ -47,6 +53,8 @@ impl Mark {
         match self {
             Mark::Low => 54 * Bytes::GB,
             Mark::Lower => 48 * Bytes::GB,
+            Mark::Scarce => 40 * Bytes::GB,
+            Mark::Critical => 20 * Bytes::GB,
         }
     }
 }

@@ -10,7 +10,7 @@ use co_core::{MANAGER, Refusal};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
 use co_store::roster::Roster;
-use co_store::store::{ReadStore, StoreError};
+use co_store::store::ReadStore;
 use co_store::task::{Task, TaskFile, Tasks as _};
 use co_store::{Plan, Row};
 use co_usage::stamp::UtcDay as _;
@@ -20,7 +20,8 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::day::NextDay as _;
-use crate::duty::{Duty, Tell};
+use crate::duty::{Duty, RETRY, Tell};
+use crate::tried::Tried;
 
 /// The due rows duty: one pass as each UTC day starts, over every task's plan, a closed one's too. A row written on the
 /// day it is due, after that day's pass, is not told: `co plan` says so to its writer.
@@ -29,6 +30,8 @@ pub struct DueRows {
     pub staff: Arc<KeptStaff>,
     /// The store, whose plans it reads.
     pub store: Arc<ReadStore>,
+    /// Each plan's read at the last pass.
+    pub tried: Vec<Tried>,
 }
 
 /// What the due rows duty keeps between passes.
@@ -38,6 +41,9 @@ pub struct DueTold {
     /// none, tells the rows of its own day alone.
     #[serde(default)]
     pub at: Option<Timestamp>,
+    /// The tasks whose plan did not read at that pass, each with the last pass that read it.
+    #[serde(default)]
+    pub unread: BTreeMap<String, Option<Timestamp>>,
 }
 
 /// Why a pass told nothing.
@@ -46,9 +52,6 @@ pub enum DueError {
     /// The tasks or the roster did not read.
     #[error(transparent)]
     Staff(#[from] Refusal),
-    /// A plan did not read.
-    #[error(transparent)]
-    Plan(#[from] StoreError),
 }
 
 /// A task as a pass reads it beside its plan.
@@ -102,23 +105,43 @@ impl Duty for DueRows {
     type Told = DueTold;
     type Error = DueError;
 
-    /// Until the next UTC day starts.
+    /// Until the next UTC day starts, or [`RETRY`] where a plan did not read.
     fn every(&self, now: Timestamp) -> Duration {
-        now.until_next_day()
+        let day = now.until_next_day();
+        if self.tried.iter().any(|plan| plan.failed.is_some()) {
+            day.min(RETRY)
+        } else {
+            day
+        }
     }
 
     fn pass(&mut self, told: &mut DueTold, now: Timestamp) -> Result<Vec<Tell>, DueError> {
         let today = now.utc_day();
-        let last = told.at;
-        let falls = |day: &Date| *day <= today && last.map_or(*day == today, |last| *day > last.utc_day());
         let (roster, tasks) = self.staff.read(|index, roster| {
             let tasks: Vec<Planned> = index.tasks().map(|task| Planned::of(task, roster)).collect();
             (roster.clone(), tasks)
         })?;
         let mut due: BTreeMap<String, String> = BTreeMap::new();
         let mut left = Vec::new();
+        let mut tried = Vec::with_capacity(tasks.len());
+        let mut unread = BTreeMap::new();
         for task in tasks {
-            let plan = Plan::from(self.store.text(&task.id, TaskFile::Plan)?.as_str());
+            let last = told.unread.get(&task.id).copied().unwrap_or(told.at);
+            let falls = |day: &Date| *day <= today && last.map_or(*day == today, |last| *day > last.utc_day());
+            let plan = self.store.text(&task.id, TaskFile::Plan);
+            tried.push(Tried {
+                what: format!("the read of {}'s {}, for its due rows", task.id, TaskFile::Plan),
+                to: task.lead.clone(),
+                failed: plan.as_ref().err().map(ToString::to_string),
+            });
+            let plan = match plan {
+                Ok(text) => Plan::from(text.as_str()),
+                Err(error) => {
+                    tracing::warn!(task = %task.id, %error, "due rows: a plan did not read");
+                    unread.insert(task.id, last);
+                    continue;
+                }
+            };
             let mut open = String::new();
             for row in plan.rows() {
                 if row.due().iter().any(falls) {
@@ -144,10 +167,16 @@ impl Duty for DueRows {
             }
         }
         told.at = Some(now);
+        told.unread = unread;
+        self.tried = tried;
         let due = due.into_iter().map(|(member, rows)| {
             let text = format!("Rows of each task's {} that fall due:\n{rows}", TaskFile::Plan);
             Tell::notice(member, text, Wake::Now)
         });
         Ok(due.chain(left).collect())
+    }
+
+    fn tried(&self) -> &[Tried] {
+        &self.tried
     }
 }

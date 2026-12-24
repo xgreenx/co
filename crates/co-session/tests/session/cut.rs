@@ -170,6 +170,20 @@ fn a_person_s_words_after_the_newest_stop_end_the_walk_there() {
     assert_eq!(cuts.spent().cuts, 1, "{}", cuts.spent());
 }
 
+/// A person's words after a cut answer it whoever else was cut, so nobody else's conversation is read. Break: ask first
+/// whether the staff was cut, and the judgement reads every member.
+#[test]
+fn a_person_s_words_after_a_stop_are_read_before_any_other_member() {
+    let company = Company::new();
+    company.stop("dev-1", T);
+    company.say("dev-1", &[Fields::typed("owner", "go on", T + 60.0)]);
+    let staff = company.staff(&[]);
+    let reads = Reads::default();
+    let cuts = staff.at(instant(LATER), &reads);
+    assert!(cuts.stopped("dev-1").is_none());
+    assert_eq!(cuts.spent().members, 1, "{}", cuts.spent());
+}
+
 /// A safeguard stop is no person's: its refused answer and Claude Code's line that the retry was refused too change
 /// neither the stop that stands nor what the member reads.
 #[test]

@@ -14,6 +14,7 @@ use co_messages::messages::record::Wake;
 use co_watch::checks::{Check, Checks, ChecksTold};
 use co_watch::dockerkeep::DockerNews;
 use co_watch::duty::{Duty, RETRY, Tell};
+use co_watch::tried::Tried;
 use jiff::Timestamp;
 use tempfile::TempDir;
 
@@ -190,7 +191,7 @@ fn a_check_that_docker_left_while_it_ran_stays_due() {
 
 /// Break: record a failed run, and the check is quiet for a day; or let it end the pass, and the next check waits.
 #[test]
-fn a_failed_check_is_told_nobody_stays_due_and_holds_up_no_other() {
+fn a_failed_check_is_known_as_failed_stays_due_and_holds_up_no_other() {
     let checkout = Checkout::new();
     checkout.program("disk", "echo half; exit 3");
     checkout.program("queue", "echo 'Four wait.'");
@@ -200,10 +201,18 @@ fn a_failed_check_is_told_nobody_stays_due_and_holds_up_no_other() {
     let told_first = duty.pass(&mut told, at(NOON)).expect("a pass");
     assert_eq!(told_first, [Tell::notice("team-lead", "Four wait.", Wake::Now)]);
     assert_eq!(duty.every(at(NOON)), RETRY);
+    let failed = |tried: &[Tried]| -> Vec<(String, String, bool)> {
+        let one = |one: &Tried| (one.what.clone(), one.to.clone(), one.failed.is_some());
+        tried.iter().map(one).collect()
+    };
+    let disk = |failed| ("the check `disk`".to_owned(), MANAGER.to_owned(), failed);
+    let queue = ("the check `queue`".to_owned(), "team-lead".to_owned(), false);
+    assert_eq!(failed(duty.tried()), [disk(true), queue]);
 
     checkout.program("disk", "echo whole");
     let told_next = duty.pass(&mut told, at("2026-12-08T12:05:00Z")).expect("a pass");
     assert_eq!(told_next, [Tell::notice(MANAGER, "whole", Wake::Now)]);
+    assert_eq!(failed(duty.tried()), [disk(false)], "the other wasn't due");
 }
 
 /// Break: hand the daemon's environment on, follow a link, or send all that is printed.

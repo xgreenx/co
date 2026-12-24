@@ -340,3 +340,120 @@ test('the chat opens at the question that waits longest, with its buttons', asyn
   company.move('mail')
   await expect(first.locator('.what')).toBeInViewport({ ratio: 1 })
 })
+
+/** A chat of many sentences with a question in the middle, and how far each stands from the top of the log. */
+async function long(company: Company, tab: Page) {
+  await tab.clock.setFixedTime('2026-05-04T12:00:00Z')
+  const at = (n: number, hour: string): Said => ({ ...said(n), day: '2026-05-04', at: `2026-05-04T${hour}:00Z` })
+  const talk: Talk = { entries: Array.from({ length: 60 }, (_, i) => at(60 - i, i < 30 ? '11:00' : '08:00')), next: null, hidden: 0 }
+  company.answers['page.talk'] = talk
+  const place = await opened(company, tab)
+  const log = place.locator('.log')
+  await expect(place.locator('.asked').first().locator('.what')).toBeInViewport({ ratio: 1 })
+  // The page grows into its place for a moment.
+  await tab.locator('#card .page').evaluate((one) => Promise.all(one.getAnimations().map(({ finished }) => finished)))
+  const top = (words: string) => log.getByText(words, { exact: true }).evaluate((one) => Math.round(one.getBoundingClientRect().top))
+  /** Another way to say the first question, of many lines. */
+  const grows = (words: string) => {
+    company.answers['page.waits']!.items[0].details!.because = words
+    company.answers['page.waits']!.items[0].what = words
+    company.move('waits')
+  }
+  return { place, log, top, grows, says: (n: number) => (talk.entries.unshift(at(n, '11:30')), company.move('mail')) }
+}
+
+/** Break: leave out what `keep` puts back; Safari does it by itself nowhere, and the page tells it to do nothing. */
+test('the reader keeps his place while the question above grows and sentences come', async ({ company, page: tab }) => {
+  const { log, top, grows, says, place } = await long(company, tab)
+  const frame = () => tab.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+  await log.hover()
+  for (const [to, words] of [['Sentence 50', 'Many lines. '.repeat(60)], ['Sentence 60', 'Short again?']] as const) {
+    await log.getByText(to, { exact: true }).evaluate((one) => one.scrollIntoView({ block: 'end' }))
+    // The page hears of a scroll with its next frame.
+    await frame()
+    const before = await top(to)
+    grows(words)
+    await expect(place.locator('.asked').first()).toContainText(words.trim())
+    await expect.poll(async () => Math.abs((await top(to)) - before), { message: to }).toBeLessThan(3)
+  }
+  await log.getByText('Sentence 45', { exact: true }).evaluate((one) => one.scrollIntoView({ block: 'center' }))
+  const before = await top('Sentence 45')
+  says(61)
+  says(62)
+  const sign = place.getByRole('button', { name: '2 new below' })
+  await expect(sign).toBeVisible()
+  expect(Math.abs((await top('Sentence 45')) - before)).toBeLessThan(3)
+  await sign.click()
+  await expect(log.getByText('Sentence 62', { exact: true })).toBeInViewport()
+  await expect(sign).toBeHidden()
+  await expect.poll(() => log.evaluate((one) => one.scrollHeight - one.clientHeight - one.scrollTop)).toBeLessThan(2)
+  // At the end the next one is seen at once.
+  says(63)
+  await expect(log.getByText('Sentence 63', { exact: true })).toBeInViewport()
+  await expect(place.getByRole('button', { name: /new below/ })).toBeHidden()
+})
+
+/** Break: count as seen only what stood in sight at some moment. */
+test('a jump to the end leaves nothing new below', async ({ company, page: tab }) => {
+  const { log, says, place } = await long(company, tab)
+  for (let n = 61; n <= 80; n++) says(n)
+  await expect(place.getByRole('button', { name: '20 new below' })).toBeVisible()
+  await log.evaluate((one) => (one.scrollTop = one.scrollHeight))
+  await expect(log.getByText('Sentence 80', { exact: true })).toBeInViewport()
+  await expect(place.getByRole('button', { name: /new below/ })).toBeHidden()
+})
+
+/** Break: draw the whole log anew for each sentence: a scroll that goes on is cut off. */
+test('a sentence that comes takes no line out of the page', async ({ company, page: tab }) => {
+  const { log, says } = await long(company, tab)
+  await log.evaluate((one) => {
+    const gone = (globalThis as unknown as { gone: number })
+    gone.gone = 0
+    const lines = new MutationObserver((all) => all.forEach(({ removedNodes }) => (gone.gone += removedNodes.length)))
+    for (const list of [one, ...one.querySelectorAll(':scope > ul')]) lines.observe(list, { childList: true })
+  })
+  says(61)
+  await expect(log.getByText('Sentence 61', { exact: true })).toBeAttached()
+  expect(await tab.evaluate(() => (globalThis as unknown as { gone: number }).gone)).toBe(0)
+})
+
+/** Break: watch the questions alone, and no sentence. */
+test('a sentence above that grows once it stands moves nothing the reader sees', async ({ company, page: tab }) => {
+  const { log, top } = await long(company, tab)
+  await log.getByText('Sentence 50', { exact: true }).evaluate((one) => one.scrollIntoView({ block: 'center' }))
+  await tab.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+  const before = await top('Sentence 50')
+  // As pictures do that take a second row.
+  for (const high of ['200px', '0px']) {
+    await log.getByText('Sentence 40', { exact: true }).evaluate((one, high) => (one.closest('li')!.style.paddingBottom = high), high)
+    await expect(log.getByText('Sentence 40', { exact: true }).locator('..')).toHaveCSS('padding-bottom', high)
+    await expect.poll(async () => Math.abs((await top('Sentence 50')) - before), { message: high }).toBeLessThan(3)
+  }
+})
+
+/** Break: leave out the listener for `click`. */
+test('what the reader unfolds in a question stays under his hand', async ({ company, page: tab }) => {
+  const { place } = await long(company, tab)
+  const all = place.locator('.asked').first().locator('summary').first()
+  await all.evaluate((one) => one.scrollIntoView({ block: 'center' }))
+  const before = (await all.boundingBox())!.y
+  await all.click()
+  await tab.waitForTimeout(200)
+  expect(Math.abs((await all.boundingBox())!.y - before)).toBeLessThan(3)
+})
+
+/** Break: let the window that says what was written down stand over the card. */
+for (const how of ['yes', 'no', 'Another answer', 'Later'])
+  test(`the arrow back works right after the answer: ${how}`, async ({ company, page }) => {
+    const { talk } = await writing(company, page)
+    const first = talk.locator('.asked').first()
+    await first.getByRole('button', { name: how.length < 4 ? `Answer: ${how}` : how, exact: true }).click()
+    const form = page.locator('dialog.say')
+    if (how === 'Another answer') await form.getByRole('textbox').fill('Only in June')
+    if (how.length > 3) await form.getByRole('button', { name: 'Send', exact: true }).click()
+    await expect.poll(() => company.sent.some(({ send }) => send === 'word')).toBe(true)
+    if (how !== 'Later') await expect(first).toContainText('You answered')
+    await page.locator('#card').getByRole('button', { name: 'Back' }).click()
+    await expect(talk).toBeHidden()
+    await expect(page.locator('#card .status')).toBeVisible()
+  })

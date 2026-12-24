@@ -5,12 +5,13 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::fs;
 
+use co_core::StoreJson;
 use indexmap::IndexMap;
 use jiff::Timestamp;
 
 use super::files::OnDisk;
 use super::{CURRENT, MESSAGES, Store, StoreError};
-use crate::log::LogRow;
+use crate::log::{LogRow, TaskRow};
 use crate::task::TaskFile;
 
 /// One write in progress, under the store lock. Each method that adds to the store takes it, so nothing writes
@@ -74,6 +75,24 @@ impl<'s> Write<'s> {
             source,
         })?;
         self.append_lines(R::FOLDER, &lines, kind)
+    }
+
+    /// Appends `rows` to their file in the folder of `task_id`, whose log must exist; `kind` names the part in the
+    /// commit. No row, no part.
+    pub fn add_task_rows<R: TaskRow>(&mut self, task_id: &str, rows: &[R], kind: &str) -> Result<(), StoreError> {
+        self.task_exists(task_id)?;
+        for row in rows {
+            let line = StoreJson { ascii: false }.write(row);
+            let line = line.map_err(|source| StoreError::Unwritten {
+                folder: R::FILE.name(),
+                source,
+            })?;
+            self.add(&format!("{task_id}/{}", R::FILE), &format!("{line}\n"))?;
+        }
+        if !rows.is_empty() {
+            self.kinds.push(format!("{task_id}: {kind}"));
+        }
+        Ok(())
     }
 
     /// Appends `lines` to `folder`'s log, damaged ones too.

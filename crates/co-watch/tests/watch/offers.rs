@@ -181,6 +181,7 @@ impl Desk {
             joint: false,
             unnamed: None,
             by_itself,
+            what: None,
         }));
     }
 

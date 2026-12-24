@@ -93,6 +93,11 @@ impl Inbox {
         self.unread_place(id).is_some()
     }
 
+    /// When the member first read its open ask `id`; none for one it has not read, answered, handed on or took.
+    pub fn read_at(&self, id: MessageId) -> Option<At> {
+        self.asks.iter().find(|ask| ask.sent.id == id)?.read
+    }
+
     /// The place in the log of the first unread message with id `id`.
     fn unread_place(&self, id: MessageId) -> Option<u64> {
         self.places
