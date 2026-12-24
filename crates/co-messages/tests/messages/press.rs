@@ -1,7 +1,7 @@
 //! A press on a button of the owner's list: what it checks, what stands in the log before its act starts, and what is
 //! told of its end.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
@@ -33,7 +33,7 @@ pub(crate) const PR: &str = "https://github.com/acme/site/pull/12";
 pub(crate) const PART: &str = "https://github.com/acme/site/pull/11";
 const RUN: &str = "https://github.com/acme/site/actions/runs/7";
 const BROWSER: &str = "the laptop";
-const BOSS: &str = "local_boss";
+pub(crate) const BOSS: &str = "local_boss";
 
 /// The merge of the pull request, with the owner's approval first or without.
 pub(crate) fn merge(approves: bool) -> Act {
@@ -115,6 +115,7 @@ impl Staff for Crew {
     fn reach(&self) -> Result<Reach, Refusal> {
         let directory = Directory {
             names: BTreeMap::from([("local_lead".to_owned(), "lead-1".to_owned())]),
+            roles: BTreeMap::from([("manager".to_owned(), BTreeSet::from([BOSS.to_owned()]))]),
             ..Directory::default()
         };
         Ok(Reach {

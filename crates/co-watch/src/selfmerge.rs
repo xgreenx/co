@@ -31,6 +31,8 @@ const RETRY: SignedDuration = SignedDuration::from_mins(5);
 const TRIES: u32 = 3;
 /// How long after a read a line is read again whose change no event tells.
 const AGAIN: SignedDuration = SignedDuration::from_mins(10);
+/// What is told of a line in a repository that merges none by itself: it rang nobody.
+const BY_HAND: &str = "its repository is not in `[gate.merge.self]` (a manager merges it)";
 /// What is told of a head whose checks run for longer than [`WHOLE`].
 const UNENDED: &str = "its checks have not ended for 6 hours (its author looks why)";
 
@@ -220,7 +222,7 @@ impl<G, J, A> SelfMerging<G, J, A> {
         let why = match looked {
             Ok(Standing::ByHand) => {
                 read.events = false;
-                Vec::new()
+                vec![BY_HAND.to_owned()]
             }
             Ok(Standing::Waits | Standing::Merges(_)) => Vec::new(),
             Ok(Standing::Runs) => {
@@ -257,6 +259,35 @@ impl<G, J, A> SelfMerging<G, J, A> {
         };
         self.judged.reads.insert(line.pr.clone(), read);
         why
+    }
+}
+
+/// The duty where the daemon can't merge: a line it let ride would wait for nobody.
+pub struct Unmerged {
+    /// What turns the switch off.
+    pub sending: Sending,
+    /// Why it can't.
+    pub why: String,
+    /// What the routes heard.
+    pub news: OfferNews,
+}
+
+impl Duty for Unmerged {
+    const NAME: &'static str = "unmerged";
+    type Told = ();
+    type Error = Refusal;
+
+    fn every(&self, _: Timestamp) -> Duration {
+        IDLE
+    }
+
+    fn news(&self) -> io::Result<Option<Box<dyn News>>> {
+        Ok(Some(Box::new(Moved::of(self.news.clone()))))
+    }
+
+    fn pass(&mut self, (): &mut (), _: Timestamp) -> Result<Vec<Tell>, Refusal> {
+        self.sending.self_merge_fails(&self.why)?;
+        Ok(Vec::new())
     }
 }
 

@@ -81,6 +81,7 @@ use co_watch::ring::RingState;
 use co_watch::runends::RunEnds;
 use co_watch::runwatch::Runs;
 use co_watch::safeguards::Safeguards;
+use co_watch::selfmerge::Unmerged;
 use co_watch::storelink::StoreLink;
 use co_watch::unbegun::{Clocks, Unbegun};
 use co_watch::unnamed::{LostEntries, StoreScreens};
@@ -842,9 +843,17 @@ impl Daemon {
         let mirrors = self.mirrors();
         let conflicts = Conflicts::of(self.github(), Arc::clone(&kept), mirrors, conflicts, Arc::clone(room));
         running.start(&duties, conflicts).map_err(started)?;
-        match self.self_merging(room, &kept, sending.clone(), merges) {
+        match self.self_merging(room, &kept, sending.clone(), merges.clone()) {
             Ok(merging) => running.start(&duties, merging).map_err(started)?,
-            Err(error) => tracing::error!(%error, "co daemon: no merge line merges by itself"),
+            Err(error) => {
+                tracing::error!(%error, "co daemon: no merge line merges by itself");
+                let unmerged = Unmerged {
+                    sending: sending.clone(),
+                    why: error.to_string(),
+                    news: merges,
+                };
+                running.start(&duties, unmerged).map_err(started)?;
+            }
         }
         let judge = self.looks(room, &self.github());
         let offers = Offers::of(Arc::clone(&kept), sending, self.github(), judge, offers);

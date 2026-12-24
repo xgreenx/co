@@ -40,7 +40,7 @@ use co_messages::msg::wait::{LOOK, Wait};
 use co_messages::question;
 use co_messages::queue::{
     GateRoute, HoldRoute, HoldsRoute, LastMergeLinesRoute, MergeLinesRoute, OpenRoute, ResolveRoute, SelfMergeRoute,
-    SelfMergeSwitchRoute, UnholdRoute,
+    SelfMergeSwitchRoute, SelfMergesRoute, UnholdRoute,
 };
 use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
@@ -478,6 +478,7 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<GateRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<SelfMergeSwitchRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<SelfMergeRoute, _>::of(sending.clone(), identify.clone())),
+            Arc::new(Served::<SelfMergesRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<HoldRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<UnholdRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<HoldsRoute, _>::of(sending.clone(), identify.clone())),

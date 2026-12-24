@@ -91,7 +91,7 @@ fn directory() -> Directory {
     }
 }
 
-struct Fixed(Reach);
+pub(crate) struct Fixed(pub(crate) Reach);
 
 impl Staff for Fixed {
     fn reach(&self) -> Result<Reach, Refusal> {

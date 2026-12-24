@@ -6,12 +6,12 @@ use std::sync::Arc;
 use co_core::company::OWNER_WORD;
 use co_core::{
     Approvals, At, Clock, CompanyRoles, CompanySession, MANAGER, PERFORMANCE_ENGINEER, PassedOver, PullRequestRef,
-    REVIEWER, Refusal, RunRef, StaffLimits, WordId, Work,
+    REVIEWER, Refusal, RunRef, Sha, StaffLimits, WordId, Work,
 };
 use co_github::Seen;
 
 use crate::answer::{Answer, Asking};
-use crate::envelope::{Kind, Outgoing, Recipient, SendRoute, SentTo};
+use crate::envelope::{Kind, MergeAsk, Outgoing, Recipient, SendRoute, SentTo};
 use crate::members::{Reach, Staff};
 use crate::messages::mailroom::Mailroom;
 use crate::messages::record::{Ending, MergeLine, MessageId, Record, RunNow, Sent, Wake};
@@ -199,6 +199,24 @@ impl Sending {
                     follows: None,
                     offer: matches!(ask.kind, Kind::Offer),
                     wake,
+                };
+                // At a head whose merge was started once, a person merges.
+                let is_new = |merge: &MergeAsk| {
+                    let head = merge.sha.parse::<Sha>();
+                    head.is_ok_and(|head| !mailroom.was_self_merged(&merge.pr, &head))
+                };
+                let linked = match merge
+                    .as_ref()
+                    .is_some_and(|merge| merge.by_itself.is_some() && is_new(merge))
+                    && mailroom.self_merge().is_some()
+                    && to.iter().all(|member| reach.directory.is_manager(member))
+                {
+                    // The daemon merges it, and tells the managers what is left to them.
+                    true => Sent {
+                        wake: Some(Wake::Ride),
+                        ..linked
+                    },
+                    false => linked,
                 };
                 let earlier = mailroom.repeated(&linked);
                 let draft = match holds {
