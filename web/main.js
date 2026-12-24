@@ -413,7 +413,7 @@ async function drawCard() {
     return parts.tasks?.tasks.find((one) => one.id === id)
   }
   // The card's own files load while the tasks are read, and its place says that it comes.
-  const comes = parts.tasks === undefined && /^#task\/T-/.test(location.hash)
+  const comes = parts.tasks === undefined && !!dialog.dataset.never && /^#task\/T-/.test(location.hash)
   if (comes) {
     void import('./card.js').catch(() => null)
     if (!dialog.open) {

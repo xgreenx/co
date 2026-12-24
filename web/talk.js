@@ -216,7 +216,7 @@ export function talk(send) {
 
   /** Goes to the oldest question that is open, else to the newest sentence. */
   function stand() {
-    const first = asks.find(({ open }) => open)?.place
+    const first = asks.find(({ open }) => open && !open)?.place
     if (first) {
       const box = log.getBoundingClientRect()
       // The page may still grow into its place, and is measured smaller than it is.

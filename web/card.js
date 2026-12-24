@@ -597,7 +597,7 @@ export function card(place, acts, says, close) {
     // Another plan may have pieces of the same names.
     if (takes.show(task.id)) {
       since = texts = new Map()
-      reading.textContent = 'Reading what each one says…'
+      reading.textContent = ''
     }
     minutes ??= setInterval(() => drawTeam(), COUNTS)
     drawTeam = () => {

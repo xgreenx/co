@@ -282,7 +282,7 @@ impl Reader {
             says: label.and_then(|label| self.line(&label.says?, repos)),
             owners: self.owners(row),
             free_for: row.free_for().and_then(|role| self.line(role, repos)),
-            on_hold: on_hold(row).and_then(|state| self.line(&unmarked(state), repos)),
+            on_hold: on_hold(row).and_then(|state| self.line(state, repos)),
         }
     }
 }

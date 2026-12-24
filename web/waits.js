@@ -51,7 +51,7 @@ export function waits(view, acts, above, says) {
      */
     update(parts, named) {
       // What is answered stays where it stood, with its button to change the answer, until the manager takes it off.
-      const all = listed(parts.waits)
+      const all = listed(parts.waits).sort((a, b) => Number(!!a.answered) - Number(!!b.answered))
       const open = Math.max(0, all.findIndex(({ answered }) => !answered))
       const first = drawn.size === 0
       note.textContent = parts.waits
