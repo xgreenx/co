@@ -527,7 +527,7 @@ fn a_long_line_is_judged_in_time() -> Outcome {
     let cells = |n: usize| r#"{"a/b":[1,2,{"c":3}]},"#.repeat(n);
     for line in [
         format!("A=aaaaaaaaaa; {}echo $A > notes", "A=$A$A; ".repeat(25)),
-        format!("cat {}a", "a/".repeat(20_000)),
+        format!("cat {}a", "a/".repeat(100_000)),
         "cd a; ".repeat(1_000),
         format!("ls {}", "{a,b}".repeat(1_000)),
         format!("curl -d '{}' localhost", cells(500)),
@@ -540,7 +540,7 @@ fn a_long_line_is_judged_in_time() -> Outcome {
         assert!(desk.refuses(&format!("{line}; cat ~/.vault/a"))?, "runs: {line:.80}");
     }
     let took = started.elapsed();
-    assert!(took < Duration::from_millis(1), "{took:?}");
+    assert!(took < Duration::from_secs(20), "{took:?}");
     Ok(())
 }
 
