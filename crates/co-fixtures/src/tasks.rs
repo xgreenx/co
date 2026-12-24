@@ -110,7 +110,13 @@ impl TaskFolder {
 
     /// Tasks `title` opened by `session` until one is `id`, which none may have yet.
     pub fn create_up_to(&self, id: &str, title: &str, session: &Session) {
-        while self.create(title, session).id != id {}
+        loop {
+            let made = self.create(title, session).id;
+            if made == id {
+                return;
+            }
+            assert!(*made < *id, "{id} is passed: {made}");
+        }
     }
 
     /// `body` appended to `task_id` by `session`, with `text` for its thread.
