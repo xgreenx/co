@@ -147,10 +147,10 @@ impl Subject {
         let subject = |pr: &PullRequestRef| Subject {
             lines: mailroom.last_merge_lines(pr).cloned().collect(),
             said: 0,
-            holds: mailroom.repo_holds(&pr.repo),
-            pressed: mailroom
-                .offers()
-                .any(|item| item.link.as_ref() == Some(pr) && mailroom.press(item.n).is_some_and(PressedAct::is_open)),
+            holds: mailroom.pr_holds(pr).to_vec(),
+            pressed: mailroom.offers().any(|item| {
+                item.link.as_ref() == Some(pr) && item.n == 0 && mailroom.press(item.n).is_some_and(PressedAct::is_open)
+            }),
             asks: false,
         };
         let listed = mailroom.offers().filter_map(|item| item.link.as_ref());
@@ -214,7 +214,7 @@ impl<G, J> Offers<G, J> {
                 let url = pr.to_string();
                 let task = index.task_of(&url).ok().flatten();
                 let author = task.and_then(|task| task.linked(&url)).map(|(_, by)| by);
-                subject.lines.retain(|line| author == Some(line.by.as_str()));
+                subject.lines.retain(|line| author.is_some() || line.by.is_empty());
                 subject.said = task.map_or(0, |task| task.thread(&url).len());
                 subject.asks = task.is_some_and(|task| !task.merges_without_owner());
             }
