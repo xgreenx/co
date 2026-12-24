@@ -106,9 +106,7 @@ impl Presses {
     /// Goes on with what came from the page: sends each word that has no message yet, reads again what became of each
     /// press that more is to come of, then runs each list as far as that lets it go, one beside the other.
     pub fn tend(&self) {
-        if let Err(error) = self.words.deliver() {
-            tracing::error!(%error, "a word of the owner's waits: it did not go out as a message");
-        }
+        self.words.tend();
         self.pressing.read_again();
         for kept in self.pressing.open_lists() {
             self.run(None, Some(kept.list.list));

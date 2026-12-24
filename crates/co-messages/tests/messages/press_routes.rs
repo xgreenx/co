@@ -10,12 +10,13 @@ use co_core::{At, Refusal, Way};
 use co_fixtures::tasks::AT;
 use co_github::Seen;
 use co_messages::button::list::ListStand;
-use co_messages::button::{Mark, Sent, Stand};
+use co_messages::button::{Mark, Press, Sent, Stand};
 use co_messages::door::{Encoded, Let, Pass, Signed, Through};
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::record::{PrHold, Record};
 use co_messages::msg::buttons::KeptButtons;
 use co_messages::msg::press::routes::{Became, Challenges, FreesDisk, FromBrowser, Presses, Unanswered};
+use co_messages::msg::press::words_alone::WordsAlone;
 use co_messages::word::{Asked, FileRoom, FileRooms, Form, Word, Worded};
 use co_store::roster::{FOLDER as STAFF, Roster};
 use co_store::store::CURRENT;
@@ -405,6 +406,68 @@ fn a_word_goes_out_from_the_pass_for_presses_alone() {
     // The network dropped the answer, and the page sends the same form again.
     assert_eq!(office.takes(&press, form(&asked, 1, word)), said);
     assert_eq!(office.post.messages(*id).len(), 2);
+}
+
+/// Breaks: hand a press over a copy on to what starts acts, or take a word there from the pass that looks.
+#[test]
+fn a_copy_takes_the_owner_s_words_and_starts_nothing() {
+    let office = Office::new();
+    let Let { look, press, .. } = office.desk.inside("Safari");
+    let copy = WordsAlone {
+        door: Arc::clone(&office.desk.page),
+        words: Arc::clone(&office.post.mail),
+        judges: office.screened.judges(),
+    };
+    let takes = |pass: &Pass, sent| {
+        let pass = pass.clone();
+        let ask = FromBrowser {
+            pass,
+            sent,
+            signed: None,
+        };
+        copy.serve(Through { way: Way::Inside, ask }).expect("an answer")
+    };
+
+    let word = line("me", "is the oven off?");
+    let ask = Sent::Ask {
+        word: word.clone(),
+        files: Vec::new(),
+    };
+    assert_eq!(takes(&look, ask.clone()), None);
+    let Some(Became::Word(Worded::Ask(asked))) = takes(&press, ask) else {
+        panic!("no sentence")
+    };
+    let said = takes(&press, form(&asked, 1, word));
+    let Some(Became::Word(Worded::Said { id, .. })) = said else {
+        panic!("not said: {said:?}")
+    };
+    assert_eq!(office.post.messages(id).len(), 2);
+
+    let free = Sent::FreeDisk {
+        marks: vec![Disk::mark()],
+    };
+    let one = Press {
+        item: 1,
+        mark: office.page.press(&[1]).items.remove(0).mark,
+        again: false,
+    };
+    let list = 1;
+    let presses = [
+        Sent::Press(one.clone()),
+        Sent::PressList(office.page.press(&[1, 2])),
+        Sent::GoOn { list, press: one },
+        Sent::Skip { list, item: 1 },
+        Sent::End { list },
+        free,
+    ];
+    for sent in presses {
+        let became = takes(&press, sent.clone());
+        assert!(
+            matches!(&became, Some(Became::Word(Worded::Refused(why))) if why.starts_with("This is a copy")),
+            "{sent:?}: {became:?}"
+        );
+    }
+    assert!(office.page.started().is_empty());
 }
 
 /// Break: send only as a word comes in, and one whose message failed waits for the next word or a restart.

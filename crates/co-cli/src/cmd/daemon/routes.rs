@@ -27,6 +27,7 @@ use co_messages::msg::held::HoldNotices;
 use co_messages::msg::notices::WakeNotices;
 use co_messages::msg::press::judged::Judges;
 use co_messages::msg::press::routes::{Challenges, Presses};
+use co_messages::msg::press::words_alone::WordsAlone;
 use co_messages::msg::prompt::Prompting;
 use co_messages::msg::question::Questioning;
 use co_messages::msg::reads::Reading;
@@ -80,7 +81,7 @@ use co_watch::versions::Versions;
 use super::hearing::StoreHearing;
 use super::managers::Managers;
 use super::now::Now;
-use super::pressing::{PressNews, Tended};
+use super::pressing::{PressNews, Takes, Tended};
 use super::{BUILD, Daemon};
 
 /// Handlers of the server's routes.
@@ -221,25 +222,34 @@ impl<'d> Routes<'d> {
         let challenges = door.map(|door| Arc::new(Challenges(Arc::clone(door))) as Arc<dyn Handler>);
         let disk = self.disk();
         let pressing = self.daemon.buttons(&self.room, &self.github, self.staff.clone());
-        let presses = pressing.map(|pressing| Presses {
-            door: door.map(Arc::clone),
-            buttons: Arc::new(KeptButtons::of(pressing.clone())),
-            pressing,
-            words: Arc::new(self.word_mail()),
-            disk: Arc::new(disk.clone()),
-            judges,
-        });
-        let buttons = presses.as_ref().map(|presses| Arc::clone(&presses.buttons));
+        let words = Arc::new(self.word_mail());
+        let takes = match (pressing, door) {
+            (Some(pressing), door) => Some(Takes::All(Presses {
+                door: door.map(Arc::clone),
+                buttons: Arc::new(KeptButtons::of(pressing.clone())),
+                pressing,
+                words,
+                disk: Arc::new(disk.clone()),
+                judges,
+            })),
+            (None, Some(door)) if self.daemon.is_copy() => Some(Takes::Words(WordsAlone {
+                door: Arc::clone(door),
+                words,
+                judges,
+            })),
+            (None, _) => None,
+        };
+        let buttons = takes.as_ref().and_then(Takes::buttons);
         let mut handlers = self.events(arrived, Arc::new(news), buttons.clone())?;
         handlers.extend(desk.map(|desk| desk.handlers(&self.identify())).unwrap_or_default());
         handlers.extend(challenges);
         handlers.push(Arc::new(Misses(missing)));
-        handlers.extend(self.messages(presses.clone()));
+        handlers.extend(self.messages(takes.clone()));
         handlers.extend(self.views(buttons));
         handlers.push(Arc::new(disk));
         handlers.push(tally);
         let server = Server::of(handlers, Limits::DAEMON).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
-        Ok((server, presses.map(|presses| Tended { presses, heard })))
+        Ok((server, takes.map(|takes| Tended { takes, heard })))
     }
 
     /// The owner's sign-in at the page, by the settings as origin's main holds them; none, with an error
@@ -294,8 +304,9 @@ impl<'d> Routes<'d> {
         Arc::new(Walk::of(callers, self.staff.clone()))
     }
 
-    /// The handlers of `co msg`, the ringer, the managers' notice of a failed update, and of the page's `presses`.
-    fn messages(&self, presses: Option<Presses>) -> Handlers {
+    /// The handlers of `co msg`, the ringer, the managers' notice of a failed update, and what `takes` the page's
+    /// presses and words.
+    fn messages(&self, takes: Option<Takes>) -> Handlers {
         let Daemon { home, store, id, .. } = self.daemon;
         let state = home.state_dir(&self.daemon.id);
         let deliveries = Arc::new(Deliveries::open(state.join(Deliveries::FILE), home.claude_projects()));
@@ -365,14 +376,15 @@ impl<'d> Routes<'d> {
                 build: self.daemon.build.clone(),
             }),
         };
-        let through: Handlers = match presses {
-            Some(presses) => vec![
+        let through: Handlers = match takes {
+            Some(Takes::All(presses)) => vec![
                 Arc::new(FileRooms {
                     door: presses.door.clone(),
                     words: Arc::clone(&presses.words.words),
                 }),
                 Arc::new(presses),
             ],
+            Some(Takes::Words(alone)) => vec![Arc::new(alone)],
             None => Vec::new(),
         };
         let ringing = Ringing {

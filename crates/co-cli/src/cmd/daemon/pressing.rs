@@ -14,7 +14,9 @@ use co_github::{Act, ActError, Acting, AppSignIn, AskAgain, Before, Carry, Doers
 use co_messages::button::fixed::Look;
 use co_messages::members::Staff;
 use co_messages::messages::room::Room;
+use co_messages::msg::buttons::KeptButtons;
 use co_messages::msg::press::routes::Presses;
+use co_messages::msg::press::words_alone::WordsAlone;
 use co_messages::msg::press::{Busy, Looks, Pressing};
 use co_messages::queue::HeldPr;
 use co_review::company::Company;
@@ -210,10 +212,37 @@ impl Hears for PressNews {
     }
 }
 
-/// The presses of a daemon and what tells of their acts.
+/// What takes what the owner sends from the page.
+#[derive(Clone)]
+pub enum Takes {
+    /// The company's daemon: words and presses.
+    All(Presses),
+    /// One over a copy of the store: words alone.
+    Words(WordsAlone),
+}
+
+impl Takes {
+    /// Goes on with what came from the page.
+    fn tend(&self) {
+        match self {
+            Takes::All(presses) => presses.tend(),
+            Takes::Words(alone) => alone.words.tend(),
+        }
+    }
+
+    /// Where each button stands; none over a copy, which has none.
+    pub fn buttons(&self) -> Option<Arc<KeptButtons>> {
+        match self {
+            Takes::All(presses) => Some(Arc::clone(&presses.buttons)),
+            Takes::Words(_) => None,
+        }
+    }
+}
+
+/// What takes the page's presses and words, and what tells of the acts.
 pub struct Tended {
-    /// The presses.
-    pub presses: Presses,
+    /// What takes them.
+    pub takes: Takes,
     /// What [`PressNews`] tells.
     pub heard: Receiver<()>,
 }
@@ -225,14 +254,15 @@ impl Tended {
     /// Goes on with what the last daemon left, then with each act as it ends, on a thread of its own; another one reads
     /// where the buttons stand. The log has to be open.
     pub fn follow(self) -> io::Result<()> {
-        let Tended { presses, heard } = self;
-        let buttons = Arc::clone(&presses.buttons);
-        thread::Builder::new()
-            .name("co buttons".to_owned())
-            .spawn(move || buttons.follow())?;
+        let Tended { takes, heard } = self;
+        if let Some(buttons) = takes.buttons() {
+            thread::Builder::new()
+                .name("co buttons".to_owned())
+                .spawn(move || buttons.follow())?;
+        }
         let follow = move || {
             loop {
-                presses.tend();
+                takes.tend();
                 if heard.recv_timeout(Self::PERIOD) == Err(mpsc::RecvTimeoutError::Disconnected) {
                     return;
                 }
