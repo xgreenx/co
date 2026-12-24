@@ -59,6 +59,47 @@ impl Desk {
         let merged = attempt.merged.map(|merged| merged.yes.map(|yes| yes.decision));
         Ok(merged.map_err(|why| why.to_string()))
     }
+
+    /// The desk, GitHub and an approved PR of the second repository on a path the merge table leaves to the owner.
+    fn path_of_the_owners() -> Outcome<(Desk, FakeGitHub, PullRequestRef)> {
+        let url = format!("https://github.com/{SECOND_REPO}/pull/4");
+        let desk = Desk::open()?.with_second_repo()?;
+        let linked = PrLinked {
+            url: pull(&url),
+            author: String::new(),
+        };
+        desk.write_as("developer", linked)?;
+        let desk = desk.approved(&url)?;
+        let mut github = github();
+        let ci = github.ci.remove(URL).ok_or("PR 9's checks")?;
+        let merge = github.merge_state.remove(URL).ok_or("PR 9's merge state")?;
+        let activity = github.activities.remove(URL).ok_or("PR 9's activity")?;
+        github.ci.insert(url.clone(), ci);
+        github.merge_state.insert(url.clone(), merge);
+        github.activities.insert(url.clone(), activity);
+        github.files.insert(url.clone(), vec!["alerts/a.yaml".to_owned()]);
+        Ok((desk, github, url.parse()?))
+    }
+
+    /// Why the second of two merges of `pr` by `yes` is refused, once the yes is taken back after the first.
+    fn taken_back(&self, github: &FakeGitHub, pr: &PullRequestRef, yes: DecisionId) -> Outcome<String> {
+        let asked = MergeRequest {
+            pr: pr.clone(),
+            ..request(Some(yes))?
+        };
+        let requests = [asked.clone(), asked];
+        let mut co = self.co("manager");
+        let mut attempts = co.merge(github.merging(), &requests, |_, _| ());
+        assert!(attempts.next().ok_or("the first")?.merged.is_ok());
+        let by = Signature {
+            by: "manager",
+            at: LATER.parse()?,
+        };
+        let line = Ledger::of(self.store())?.end(yes, "taken back", by, &self.config().approvals)?;
+        self.store().write(|write| write.add_rows(&[line], "ended"))?;
+        let second = attempts.next().ok_or("the second")?.merged;
+        Ok(second.expect_err("a yes taken back").to_string())
+    }
 }
 
 /// Breaks: leave out the ask for a manager, and a team lead merges by it; leave the decision's name out of the refusal,
@@ -84,25 +125,10 @@ fn a_manager_merges_what_the_owner_merges_by_their_recorded_yes() -> Outcome {
 /// Break: ask the yes only over a task's setting, and a path the merge table leaves to the owner stays refused.
 #[test]
 fn it_passes_a_path_of_the_owners_too() -> Outcome {
-    let url = format!("https://github.com/{SECOND_REPO}/pull/4");
-    let desk = Desk::open()?.with_second_repo()?;
-    let linked = PrLinked {
-        url: pull(&url),
-        author: String::new(),
-    };
-    desk.write_as("developer", linked)?;
-    let desk = desk.approved(&url)?;
-    let mut github = github();
-    let ci = github.ci.remove(URL).ok_or("PR 9's checks")?;
-    let merge = github.merge_state.remove(URL).ok_or("PR 9's merge state")?;
-    let activity = github.activities.remove(URL).ok_or("PR 9's activity")?;
-    github.ci.insert(url.clone(), ci);
-    github.merge_state.insert(url.clone(), merge);
-    github.activities.insert(url.clone(), activity);
-    github.files.insert(url.clone(), vec!["alerts/a.yaml".to_owned()]);
+    let (desk, github, pr) = Desk::path_of_the_owners()?;
     let asked = |decision| -> Outcome<MergeRequest> {
         Ok(MergeRequest {
-            pr: url.parse()?,
+            pr: pr.clone(),
             ..request(decision)?
         })
     };
@@ -198,29 +224,16 @@ fn a_yes_lifts_no_other_stop() -> Outcome {
 }
 
 /// Breaks: judge the yes only as the request is read, and one taken back while the first of several merges still merges
-/// the next; refuse a task that asks the owner by then, though the yes is named.
+/// the next on a path of the owner's; refuse a task that asks the owner by then, though the yes is named.
 #[test]
 fn a_yes_is_read_again_right_before_the_merge() -> Outcome {
-    let desk = Desk::asking()?;
-    let yes = desk.say_yes()?;
+    let (desk, there, path) = Desk::path_of_the_owners()?;
+    let refused = desk.taken_back(&there, &path, desk.say_yes()?)?;
+    assert!(refused.contains("it is over"), "{refused}");
     let github = github();
-    let requests = [request(Some(yes))?, request(Some(yes))?];
-    let mut co = desk.co("manager");
-    let mut attempts = co.merge(github.merging(), &requests, |_, _| ());
-    assert!(attempts.next().ok_or("the first")?.merged.is_ok());
-    let store = desk.store();
-    let by = Signature {
-        by: "manager",
-        at: LATER.parse()?,
-    };
-    let line = Ledger::of(store)?.end(yes, "taken back", by, &desk.config().approvals)?;
-    store.write(|write| write.add_rows(&[line], "ended"))?;
-    let refused = attempts
-        .next()
-        .ok_or("the second")?
-        .merged
-        .expect_err("a yes taken back");
-    assert!(refused.to_string().contains("it is over"), "{refused}");
+    let desk = Desk::asking()?;
+    let refused = desk.taken_back(&github, &URL.parse()?, desk.say_yes()?)?;
+    assert!(refused.contains("it is over"), "{refused}");
 
     let desk = Desk::open()?.approved(URL)?;
     let yes = desk.say_yes()?;
