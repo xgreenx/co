@@ -1,12 +1,12 @@
 //! The checks duty: when each check runs, what is told of it, and which rows `checks.toml` may hold.
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+use std::{fs, slice};
 
 use co_core::{Command, CommandRunner, Done, Env, MANAGER, RunError, System};
 use co_fixtures::Program as _;
@@ -128,7 +128,7 @@ fn a_check_that_needs_docker_waits_until_it_answers() {
     docker.answered();
     news.wait().expect("its ring");
     let later = at("2026-12-08T12:05:00Z");
-    assert_eq!(duty.pass(&mut told, later).expect("a pass"), [cleaned.clone()]);
+    assert_eq!(duty.pass(&mut told, later).expect("a pass"), slice::from_ref(&cleaned));
     assert!(duty.pass(&mut told, later).expect("a pass").is_empty(), "a day apart");
 
     docker.off();
