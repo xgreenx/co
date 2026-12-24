@@ -5,6 +5,21 @@ card = "project-manager"
 [role.developer]
 card = "developer"
 
+[role.team-lead]
+card = "team-lead"
+
+[role.architect]
+card = "architect"
+
+[role.code-owner]
+card = "code-owner"
+
+[role.security-auditor]
+card = "security-auditor"
+
+[role.release-operator]
+card = "release-operator"
+
 [role.auditor]
 brief = "Reads the week's changes."
 every = "Monday 09:30"

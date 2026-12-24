@@ -3,8 +3,8 @@
 
 use co_core::company::OWNER;
 use co_core::{
-    Account, DEVELOPER, GateName, Group, PrLinked, PrTagged, PrUntagged, PullRequestRef, Refusal, ShortSha as _,
-    TEAM_LEAD,
+    Account, CompanyRoles, DEVELOPER, GateName, Group, PrLinked, PrTagged, PrUntagged, PullRequestRef, Refusal,
+    ShortSha as _, TEAM_LEAD,
 };
 use co_github::PullRequest;
 use co_store::roster::{FOLDER, Roster};
@@ -307,7 +307,7 @@ impl Company<'_> {
             return Err(Refusal::new(format!("{url} is no open PR of an open task; link it first.")).into());
         };
         let task = write.load(&owner.id)?;
-        self.member(&task, &[TEAM_LEAD])?;
+        self.member(&task, &[self.config.roles.holder(TEAM_LEAD)])?;
         Ok((task, url))
     }
 
@@ -338,7 +338,7 @@ impl Company<'_> {
     fn only_reviewer(&self, write: &Write<'_>, url: &str, groups: &[Group], author: &str) -> Result<(), CompanyError> {
         let roster: Roster = write.read_log(FOLDER)?.parse()?;
         for group in groups {
-            let holds = |role: &str| group.iter().any(|position| position == Roster::position_of(role));
+            let holds = |role: &str| group.iter().any(|position| position == CompanyRoles::position_of(role));
             let holders: Vec<_> = roster.members().iter().filter(|member| holds(&member.role)).collect();
             if let Some(first) = holders.first()
                 && holders.iter().all(|member| member.session == author)

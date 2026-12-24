@@ -2,7 +2,7 @@
 //! their approvals in.
 
 use co_core::company::BOARD_ACCOUNTS;
-use co_core::{At, PullRequestRef, SubjectError, TEAM_LEAD, pattern};
+use co_core::{At, PullRequestRef, SubjectError, pattern};
 use co_store::roster::Roster;
 use co_store::store::Store;
 use co_store::task::{NoCarry, Task, TaskFile, Tasks, Who};
@@ -185,11 +185,10 @@ impl Approved {
                 let Some(turn) = turn.filter(|turn| turn.who == Who::Merge) else {
                     continue;
                 };
-                let Ok(ballots) = turns.ballots(url, turn.sha.as_deref(), None);
-                let leads = ballots
-                    .keys()
-                    .filter(|(_, role)| *role == TEAM_LEAD)
-                    .map(|(member, _)| Approved::name(task, roster, member))
+                let Ok(leads) = turns.leads(url);
+                let leads = leads
+                    .into_iter()
+                    .map(|member| Approved::name(task, roster, member))
                     .collect();
                 listed.push(Approved {
                     pr: url.parse()?,
