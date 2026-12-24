@@ -750,7 +750,7 @@ test('colours change by themselves only once asked, and never where less motion 
     }
     one.step(500, false)
     const unasked = now()
-    ;[...bar.querySelectorAll('button')].find((button) => button.textContent === 'Change by itself')!.click()
+    ;[...document.querySelectorAll('button')].find((button) => button.textContent === 'Change by itself')!.click()
     one.step(500, true)
     const calm = now()
     one.step(1, false)
@@ -760,15 +760,18 @@ test('colours change by themselves only once asked, and never where less motion 
   expect(kept.asked).not.toContain('blue')
 })
 
-// Break: put the panel under its button wherever that stands.
-test('in a small window the whole panel of the look is seen', async ({ company, page }) => {
+// Break: leave out `bar.hidePopover()` in chooser.js: the menu stays over the space.
+test('in a narrow window the look leaves two thirds of the space to see', async ({ company, page }, info) => {
   await page.setViewportSize({ width: 390, height: 700 })
   await company.open()
   await page.locator('#more').click()
   await page.getByRole('button', { name: 'In 3D' }).click()
   await page.getByRole('button', { name: 'Look', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Change by itself' })).toBeInViewport({ ratio: 1 })
-  await expect(page.getByRole('button', { name: 'Emerald' })).toBeInViewport({ ratio: 1 })
+  await expect(page.getByRole('button', { name: 'Whole space' })).toBeHidden()
+  for (const name of ['Emerald', 'Jade', 'Change by itself']) await expect(page.getByRole('button', { name })).toBeInViewport({ ratio: 1 })
+  expect((await page.locator('.space-look').boundingBox())!.height).toBeLessThan(700 / 3)
+  await page.getByRole('button', { name: 'Emerald' }).click()
+  await page.screenshot({ path: info.outputPath('phone.png') })
 })
 
 test('the words are read over the brightest cloud', async ({ company, page }) => {

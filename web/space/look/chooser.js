@@ -60,10 +60,10 @@ export function chooser(bar, changed) {
   /** @template {string} K @param {string} title @param {Record<K, { name: string }>} all @param {(id: K) => string} paint @param {'sky' | 'sun'} part */
   function row(title, all, paint, part) {
     const buttons = /** @type {K[]} */ (Object.keys(all)).map((id) => {
-      const one = button(all[id].name, () => choose({ [part]: id }, QUICK), () => now[part] === id)
+      const one = button('', () => choose({ [part]: id }, QUICK), () => now[part] === id)
       const dot = el('i', '')
       dot.style.background = paint(id)
-      one.prepend(dot)
+      one.append(dot, el('span', '', all[id].name))
       return one
     })
     const group = el('div', 'colours', el('h2', '', title), ...buttons)
@@ -82,14 +82,22 @@ export function chooser(bar, changed) {
   panel.popover = 'auto'
   const opener = button('Look', () => {})
   opener.popoverTargetElement = panel
+  // In a narrow window the bar is a menu over the space: it goes, so that the space is seen as its colours change.
+  opener.addEventListener('click', (press) => {
+    if (!bar.matches(':popover-open')) return
+    press.preventDefault()
+    bar.hidePopover()
+    panel.showPopover()
+  })
   panel.addEventListener('toggle', () => {
-    const { top, bottom } = opener.getBoundingClientRect()
-    // Over a bar at the foot, under one at the top, and whole in the window.
-    const wanted = top < innerHeight / 2 ? bottom + GAP : top - GAP - panel.offsetHeight
-    panel.style.top = `${Math.max(GAP, Math.min(wanted, innerHeight - GAP - panel.offsetHeight))}px`
+    const { top, height } = opener.getBoundingClientRect()
+    // Over the bar, or at the foot of the window where the menu went.
+    const foot = height ? top : innerHeight
+    panel.style.top = `${Math.max(GAP, foot - GAP - panel.offsetHeight)}px`
   })
   mark()
-  bar.prepend(opener, panel)
+  bar.prepend(opener)
+  bar.after(panel)
 
   return {
     step(dt, still) {
