@@ -22,17 +22,23 @@ const holder = ({ by, because, until }) =>
 export function docker(press, button, draw) {
   let busy = false
   let note = ''
+  /** Whether no answer came to the last press, so the next state tells. */
+  let unheard = false
+  /** @type {DockerMachine | undefined} */
+  let seen
 
   /** @param {DockerWish['wish']} wish */
   async function send(wish) {
     busy = true
     note = ''
+    unheard = false
     draw()
     try {
       const answer = await press(wish)
       if ('refused' in answer) note = `Nothing changed: ${answer.refused}`
     } catch {
       note = 'No answer came. Whether it was heard shows here soon.'
+      unheard = true
     }
     busy = false
     draw()
@@ -40,6 +46,11 @@ export function docker(press, button, draw) {
 
   /** @param {DockerMachine} machine */
   return (machine) => {
+    if (unheard && machine !== seen) {
+      note = ''
+      unheard = false
+    }
+    seen = machine
     const { power, holds, off_at, refused, cores, memory_gib, minutes } = machine
     const mine = holds.some(({ by }) => !by)
     const words = mine ? `Hold it ${minutes} minutes from now` : power === 'off' ? `Start it for ${minutes} minutes` : `Hold it for ${minutes} minutes`

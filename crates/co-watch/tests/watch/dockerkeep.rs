@@ -113,6 +113,7 @@ impl CommandRunner for Mac {
             self.calls.lock().expect("the calls").push(verb.to_owned());
         }
         let mut said = String::new();
+        let mut told = "";
         let mut code = 0;
         match verb {
             _ if docker && (!*self.on() || self.fault(Fault::Silent)) => code = 1,
@@ -120,7 +121,10 @@ impl CommandRunner for Mac {
                 *self.written.lock().expect("the file") = fs::read(&self.file).ok();
                 *self.on() = true;
                 fs::create_dir_all(self.folder()).expect("the machine's folder");
-                code = i32::from(self.fault(Fault::Start));
+                if self.fault(Fault::Start) {
+                    code = 1;
+                    told = "level=info msg=\"starting colima\"\nlevel=fatal msg=\"no memory for it\"\n\n";
+                }
             }
             Some("stop") => *self.on() = self.fault(Fault::Stop),
             Some("force") => *self.on() = self.fault(Fault::Force),
@@ -153,7 +157,7 @@ impl CommandRunner for Mac {
             code: Some(code),
             signal: None,
             stdout: said.into_bytes(),
-            stderr: Vec::new(),
+            stderr: told.into(),
         })
     }
 }
@@ -461,8 +465,8 @@ fn what_it_is_given_is_known_before_the_first_look() {
     assert_eq!(given.longest, SignedDuration::from_mins(30));
 }
 
-/// Breaks: refuse the owner under the owner's own stop; keep a start that failed from the page; or tell the page nothing
-/// of a change.
+/// Breaks: refuse the owner under the owner's own stop; keep a start that failed from the page, or tell all that
+/// `colima` wrote of it; or tell the page nothing of a change.
 #[test]
 fn the_owner_holds_it_and_reads_what_became_of_it() {
     let bench = Bench::new();
@@ -479,7 +483,12 @@ fn the_owner_holds_it_and_reads_what_became_of_it() {
     bench.mac.break_at(&[Fault::Start]);
     let failed = wish(Wish::Hold);
     assert_eq!((failed.power, failed.holds), (Power::Off, vec![]));
-    assert!(failed.refused.expect("a reason").contains("Docker does not answer"));
+    let why = failed.refused.expect("a reason");
+    assert!(
+        why.contains("Docker does not answer") && why.contains("no memory for it"),
+        "{why}"
+    );
+    assert!(!why.contains("starting colima"), "{why}");
 
     bench.mac.break_at(&[]);
     let moves = room.moves(Part::Disk);

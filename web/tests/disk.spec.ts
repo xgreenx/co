@@ -184,4 +184,12 @@ test('a start that failed and a machine that nobody holds are told', async ({ co
   company.move('disk')
   await expect(view(page)).toContainText('Nobody holds it: it goes off at ')
   await expect(button(page, 'Hold it for 30 minutes')).toBeEnabled()
+
+  company.press = () => undefined
+  await button(page, 'Hold it for 30 minutes').click()
+  await expect(view(page)).toContainText('No answer came.')
+  look(company).docker = { ...machine, power: 'on', holds: [{ by: null, because: null, until: '2026-05-04T10:30:00Z' }] }
+  company.move('disk')
+  await expect(view(page).getByRole('listitem').filter({ hasText: 'You, until ' })).toBeVisible()
+  await expect(view(page)).not.toContainText('No answer came.')
 })
