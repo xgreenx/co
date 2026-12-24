@@ -636,7 +636,8 @@ fn goes_on(code: &str) -> bool {
 fn kept_in<'r>(args: impl Iterator<Item = &'r str>) -> Vec<&'r str> {
     let mut before = ("", "");
     args.filter(|arg| {
-        let (not, option) = mem::replace(&mut before, (before.1, arg));
+        let (not, option) = before;
+        before = (option, arg);
         !(matches!(not, "-not" | "!") && matches!(option, "-ipath" | "-path" | "-wholename"))
     })
     .collect()
