@@ -88,8 +88,8 @@ const VIEWS = /** @type {const} */ ([
   ['wishes', 'to-wishes'],
 ])
 /**
- * The views whose scripts load when they are opened. Their styles stand in the page: a sheet that comes later makes
- * Safari scroll to the view that the address names, whenever the page grows.
+ * The views whose scripts load when they are opened. One with a large style brings it along; the others' stand in the
+ * page.
  * @type {Partial<Record<typeof VIEWS[number][0], (place: HTMLElement) => Promise<View>>>}
  */
 const LATER = {
