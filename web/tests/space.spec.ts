@@ -498,3 +498,28 @@ for (const { kept, gold } of [
     }).toBe(true)
   })
 }
+
+test('the words are read over the brightest cloud', async ({ company, page }) => {
+  await company.open()
+  await enter(page)
+  await page.keyboard.press('d')
+  const faint = await page.evaluate(() => {
+    const cloud = [134, 217, 202]
+    const parts = (colour: string) => (colour.match(/[\d.]+/g) ?? []).map(Number)
+    const light = (colour: number[]) => {
+      const [r, g, b] = colour.map((one) => (one / 255 <= 0.04045 ? one / 255 / 12.92 : ((one / 255 + 0.055) / 1.055) ** 2.4))
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b! + 0.05
+    }
+    const words = document.querySelectorAll('.space-title :is(strong, span, em, b), .space-name, .space-arrow')
+    return [...words].flatMap((one) => {
+      const under = getComputedStyle(one.closest('.space-title, .space-name, .space-arrow')!)
+      const [r = 0, g = 0, b = 0, much = 1] = parts(under.backgroundImage === 'none' ? under.backgroundColor : under.backgroundImage.match(/rgba?\([^)]*\)/)![0])
+      const ground = [r, g, b].map((one, i) => one * much + cloud[i]! * (1 - much))
+      const { color, fontSize } = getComputedStyle(one)
+      const apart = light(parts(color)) / light(ground)
+      // Large signs are read at less.
+      return apart < (parseFloat(fontSize) >= 24 ? 3 : 4.5) ? [`${one.textContent} ${apart.toFixed(2)}`] : []
+    })
+  })
+  expect(faint).toEqual([])
+})
