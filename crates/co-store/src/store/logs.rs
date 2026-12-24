@@ -87,7 +87,7 @@ pub(crate) struct Number<'a> {
 
 impl<'a> Number<'a> {
     /// Which of two files of a log is older: by number, then by name.
-    pub(super) fn oldest_first(a: &OsStr, b: &OsStr) -> Ordering {
+    pub(crate) fn oldest_first(a: &OsStr, b: &OsStr) -> Ordering {
         Number::of(a)
             .cmp(&Number::of(b))
             .then_with(|| a.as_bytes().cmp(b.as_bytes()))

@@ -45,13 +45,13 @@ impl Shim<'_> {
     }
 
     /// `argv` run in this folder with gh on the owner's login.
-    pub(super) fn run_as_owner(&self, argv: impl IntoIterator<Item = String>) -> Result<Done, ShimError> {
+    pub(crate) fn run_as_owner(&self, argv: impl IntoIterator<Item = String>) -> Result<Done, ShimError> {
         let owner = self.env.clone().for_gh(None);
         Shim { env: &owner, ..*self }.run(argv, Some(self.cwd))
     }
 
     /// The repository `call` is on: the one it names, else this folder's; none where neither tells.
-    pub(super) fn repo_of(&self, call: GhCall<'_>) -> Option<String> {
+    pub(crate) fn repo_of(&self, call: GhCall<'_>) -> Option<String> {
         call.repo(self.env).or_else(|| self.folder_repo().ok())
     }
 
