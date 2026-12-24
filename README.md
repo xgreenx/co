@@ -262,7 +262,7 @@ npx playwright install chromium webkit
 npm test
 ```
 
-The checks of a pull request leave the browsers out: `npm test` runs on `main`, after the merge.
+The checks of a pull request leave the browsers out: `npm test` runs on `main`, after the merge, once for each state of `web/`: `ci` names the run that passed it.
 
 ## Licence
 

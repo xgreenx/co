@@ -12,8 +12,8 @@ use super::note::NoteCommand;
 use clap::{Args, Subcommand};
 use co_core::company::{BOARD_ACCOUNTS, OWNER};
 use co_core::daemon::{self, Daemon, ask};
-use co_core::{At, Build, ClosedTasks, Config, Home, MANAGER, Refusal, ReminderId, Repo, Ruling, StoreJson, System};
-use co_github::{Gh, GitHub};
+use co_core::{At, Build, ClosedTasks, Config, Home, MANAGER, Refusal, ReminderId, Repo, Ruling, StoreJson};
+use co_github::GitHub;
 use co_ledger::Day;
 use co_ledger::decisions::{Asker, Ledger, Moment, Recall, Unit};
 use co_ledger::needs::{Needs, Reads};
@@ -35,7 +35,6 @@ use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use crate::cmd::reading::AppReads;
 use crate::{Checked, Command, Context};
 
 /// `decision`, `recall`, `needs`, `remind` and `note`.
@@ -208,19 +207,7 @@ impl Command for LedgerArgs {
             LedgerArgs::Decision(DecisionCommand::List(list)) => list.run(&office)?,
             LedgerArgs::Decision(DecisionCommand::Show(show)) => show.run(&office)?,
             LedgerArgs::Recall(recall) => recall.run(&office, company.daemon()?)?,
-            LedgerArgs::Needs(needs) => {
-                let main = company
-                    .build()
-                    .main_checkout(&System::default())
-                    .map_err(|e| Refusal::new(format!("no main checkout: {e}")))?;
-                let real = company.env().clone().real();
-                let tool = |name: &str| real.which_real(name, &main).unwrap_or_else(|| PathBuf::from(name));
-                needs.run(
-                    &office,
-                    &Gh::new(tool("gh")).reading_with(AppReads(company.build().clone())),
-                    company.daemon()?,
-                )?
-            }
+            LedgerArgs::Needs(needs) => needs.run(&office, &company.github()?, company.daemon()?)?,
             LedgerArgs::Remind(remind) => remind.run(&office)?,
             LedgerArgs::Note(note) => note.run(&office)?,
         };

@@ -38,6 +38,7 @@ use co_messages::messages::room::Room;
 use co_messages::msg::wait::{Heard as Hears, Hearing};
 use co_messages::send::{Secrets, Sending, Settlements};
 use co_store::store::Store;
+use rustix::process::getuid;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
@@ -463,7 +464,7 @@ trait Kickstart {
 
 impl Kickstart for Job {
     fn kickstart(self) -> String {
-        format!("kickstart -k gui/{}/{self}", rustix::process::getuid().as_raw())
+        format!("kickstart -k gui/{}/{self}", getuid().as_raw())
     }
 }
 
@@ -1567,7 +1568,7 @@ fn a_job_with_a_stale_code_requirement_is_loaded_again_from_its_plist() {
 
     checkout.update(&[("LOADED", "1"), ("STALE", &Job::Ring.to_string())]);
 
-    let uid = rustix::process::getuid().as_raw();
+    let uid = getuid().as_raw();
     let launches = checkout.launches();
     let job = Job::Ring.to_string();
     let ring: Vec<&String> = launches.iter().filter(|line| line.contains(&job)).collect();
@@ -1598,7 +1599,7 @@ fn a_job_an_update_left_unloaded_is_loaded_by_the_next() {
 
     checkout.update(&[]);
 
-    let uid = rustix::process::getuid().as_raw();
+    let uid = getuid().as_raw();
     let bootstrap = format!("bootstrap gui/{uid} /agents/{job}.plist");
     let loads: Vec<String> = checkout
         .launches()

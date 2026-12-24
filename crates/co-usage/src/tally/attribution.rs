@@ -131,8 +131,8 @@ impl Inner {
                 .log
                 .sent
                 .iter()
-                .filter_map(|id| self.mail.sender(id))
-                .chain(held.log.read.iter().filter_map(|id| self.mail.only_reader(id)))
+                .filter_map(|id| self.mail.sender(*id))
+                .chain(held.log.read.iter().filter_map(|id| self.mail.only_reader(*id)))
                 .collect();
             let mut counts: HashMap<&str, usize> = HashMap::new();
             for app in &named {

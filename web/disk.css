@@ -1,6 +1,7 @@
 /* The disk: each kind with its box, its size and its lists */
 #disk { max-width: 44rem; margin: 0 auto; }
 #disk h2 { margin: 0; font-size: var(--t-ask); }
+#disk .buttons ~ h2 { margin-top: 2.4rem; }
 #disk h3 { margin: 1.6rem 0 0.2rem; font-size: 1rem; }
 #disk p { margin: 0.2rem 0 0.6rem; }
 #disk ul { margin: 0; padding: 0; list-style: none; }

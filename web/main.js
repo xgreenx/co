@@ -4,11 +4,11 @@ import { called, clock, el, SETTLES, style } from './dom.js'
 import { map } from './map/map.js'
 import { opens, REST, stops, walk } from './needs.js'
 import { forms } from './say/say.js'
-import { askWord, expectPress, follow, freeDisk, lately, press, pressList, read, say } from './source.js'
+import { askWord, expectPress, follow, freeDisk, lately, press, pressList, read, say, wishDocker } from './source.js'
 import { arrive, leave, readTo } from './visit.js'
 import { waiting } from './waiting.js'
 
-/** @import { Life, Marks, Parts, Routes } from './answers.js' */
+/** @import { DockerWish, Life, Marks, Parts, Routes } from './answers.js' */
 
 /** Each part, its route and the marks that move with it; the first is read first. */
 const PARTS = /** @type {const} */ ([
@@ -89,6 +89,16 @@ function measure() {
   readBeside('disk', 'disk.look', { again: 'true' })
 }
 
+/** Asks for the machine that Docker runs in, or lets it go. @param {DockerWish['wish']} wish */
+async function wishMachine(wish) {
+  try {
+    return await wishDocker(wish)
+  } finally {
+    diskAsked = undefined
+    readOpened()
+  }
+}
+
 /** Deletes from the disk. A look that began before the press doesn't know of it. @param {string[]} marks */
 async function free(marks) {
   if (asked?.part === 'disk') asked.stop.abort()
@@ -162,7 +172,7 @@ const LATER = {
     return roles(place, says)
   },
   wishes: async (place) => (await import('./wishes.js')).wishes(place),
-  disk: async (place) => (await import('./disk.js')).disk(place, measure, free),
+  disk: async (place) => (await import('./disk.js')).disk(place, measure, free, wishMachine),
 }
 /** Those of them that were opened, `null` until their files are there. @type {Map<string, View | null>} */
 const opened = new Map()

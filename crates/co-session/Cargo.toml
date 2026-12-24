@@ -14,8 +14,9 @@ layer = 1
 test = false
 
 [dependencies]
-# co-core: the owner's name, which a stop's line prints.
+# co-core: the owner's name, which a stop's line prints. hex: a transcript entry's id as saved reads hold it.
 co-core.workspace = true
+hex.workspace = true
 memchr.workspace = true
 regex.workspace = true
 serde.workspace = true

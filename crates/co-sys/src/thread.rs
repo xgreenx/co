@@ -2,6 +2,9 @@
 
 use std::io;
 
+#[cfg(target_os = "macos")]
+use libc::qos_class_t;
+
 /// The niceness Linux gives a background thread: the lowest priority.
 #[cfg(target_os = "linux")]
 const NICEST: libc::c_int = 19;
@@ -16,7 +19,7 @@ impl ThisThread {
     #[cfg(target_os = "macos")]
     pub fn background() -> io::Result<()> {
         // SAFETY: the call takes a class and a plain integer and touches no memory of ours; it names the calling thread.
-        let set = unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_UTILITY, 0) };
+        let set = unsafe { libc::pthread_set_qos_class_self_np(qos_class_t::QOS_CLASS_UTILITY, 0) };
         if set == 0 {
             Ok(())
         } else {

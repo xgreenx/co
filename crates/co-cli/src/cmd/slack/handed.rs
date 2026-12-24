@@ -6,7 +6,8 @@ use std::sync::{Mutex, PoisonError};
 use std::{fs, mem};
 
 use co_core::{
-    At, ChatMessage, ChatPerson, ChatTaskId, ChatWords, Chatted, Refusal, Replace as _, SlackSettings, TaskId,
+    Approvals, At, ChatMessage, ChatPerson, ChatTaskId, ChatWords, Chatted, Refusal, Replace as _, SlackSettings,
+    TaskId,
 };
 use co_slack::{Cancelled, Cancels, ChatTask, Handover, News, NewsId, NewsKind, TaskNews, TaskNewsKind};
 use jiff::{SignedDuration, Timestamp};
@@ -20,6 +21,9 @@ const FILE: &str = "slack.json";
 const VERSION: u32 = 1;
 /// How long an entry is kept that nothing waits for.
 const KEPT: SignedDuration = SignedDuration::from_hours(30 * 24);
+/// The highest number the count goes on from. No company reaches it, and what counts on from it ends far below
+/// [`u32::MAX`].
+const HIGHEST: u32 = u32::MAX / 2;
 /// The span whose tasks count against a day's.
 const DAY: SignedDuration = SignedDuration::from_hours(24);
 
@@ -72,14 +76,33 @@ pub struct Cancel {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Told {
-    /// Its number, from the same count as the messages'.
-    pub id: NewsId,
+    /// Its number, from the same count as the messages'; none while its task is kept back and nobody heard it.
+    pub id: Option<NewsId>,
     /// When it happened.
     pub at: At,
     /// Where the store tells of it; none for what a member had told.
     pub place: Option<Place>,
     /// What is told.
     pub what: NewsKind,
+}
+
+impl Told {
+    /// Whether it waits for the release of a task whose thread is one of `held`.
+    fn is_withheld(&self, held: &[ChatMessage]) -> bool {
+        match &self.what {
+            NewsKind::Task(news) => news.kind.waits_for_release() && held.contains(&news.thread),
+            NewsKind::Forget { .. } => false,
+        }
+    }
+}
+
+/// What words are judged by.
+#[derive(Clone, Copy, Debug)]
+pub struct Terms<'t> {
+    /// Who may give tasks, how long one is, and how many a day has.
+    pub settings: &'t SlackSettings,
+    /// The patterns of a credential, which no task may hold.
+    pub approvals: &'t Approvals,
 }
 
 /// A task of the store that came from a chat.
@@ -130,10 +153,19 @@ impl Handed {
         &self.cancelled
     }
 
+    /// Gives no number up to `last` from now on.
+    pub fn count_from(&mut self, last: u32) {
+        self.last = self.last.max(last);
+    }
+
     fn next(&mut self) -> ChatTaskId {
         let id = ChatTaskId::after(self.last);
         self.last = id.number();
         id
+    }
+
+    fn next_news(&mut self) -> NewsId {
+        NewsId(self.next().number().into())
     }
 
     /// Whether somebody cancelled the task that `message` gave.
@@ -152,16 +184,16 @@ impl Handed {
         self.task_in(&given.thread).map(|task| task.id)
     }
 
-    /// Takes `task` at `now`, or refuses it, by `settings` and the tasks that are `opened`. A message that came before
-    /// is answered as it was.
-    pub fn take(&mut self, task: &ChatTask, settings: &SlackSettings, opened: &[Opened], now: At) -> Handover {
+    /// Takes `task` at `now`, or refuses it, by `terms` and the tasks that are `opened`. A message that came before is
+    /// answered as it was.
+    pub fn take(&mut self, task: &ChatTask, terms: Terms<'_>, opened: &[Opened], now: At) -> Handover {
         if let Some(given) = self.given.iter().find(|given| given.message == task.message) {
             return given.answer.clone();
         }
         if opened.iter().any(|opened| opened.chatted.message == task.message) {
             return Handover::Taken;
         }
-        let answer = self.judge(task, settings, opened, now);
+        let answer = self.judge(task, terms, opened, now);
         let is_kept = matches!(answer, Handover::Taken | Handover::Added { .. });
         let id = self.next();
         self.given.push(Given {
@@ -176,9 +208,13 @@ impl Handed {
         answer
     }
 
-    fn judge(&self, task: &ChatTask, settings: &SlackSettings, opened: &[Opened], now: At) -> Handover {
+    fn judge(&self, task: &ChatTask, terms: Terms<'_>, opened: &[Opened], now: At) -> Handover {
+        let Terms { settings, approvals } = terms;
         if !task.by.gives_tasks(settings) {
             return Handover::NoRight;
+        }
+        if task.words.hold_secret(approvals) {
+            return Handover::Credential;
         }
         let most = settings.limits.task_characters.get();
         if task.words.characters() > most {
@@ -290,18 +326,24 @@ impl Handed {
 
     /// Has the application told of `what`, which stands at `place` of the store or came from a member.
     pub fn announce(&mut self, what: NewsKind, place: Option<Place>, at: At) {
-        let id = NewsId(self.next().number().into());
+        let id = Some(self.next_news());
         self.told.push(Told { id, at, place, what });
     }
 
-    /// Lets go of the words of each of `messages` and has the application forget it.
-    pub fn forget(&mut self, messages: impl IntoIterator<Item = ChatMessage>, now: At) {
+    /// Lets go of the words of each of `messages` and has the application forget it. Answers the numbers of those whose
+    /// words went on to the team.
+    pub fn forget(&mut self, messages: impl IntoIterator<Item = ChatMessage>, now: At) -> Vec<ChatTaskId> {
+        let mut passed_on = Vec::new();
         for message in messages {
             for given in self.given.iter_mut().filter(|given| given.message == message) {
                 given.words = None;
+                if matches!(given.answer, Handover::Taken | Handover::Added { .. }) {
+                    passed_on.push(given.id);
+                }
             }
             self.announce(NewsKind::Forget { message }, None, now);
         }
+        passed_on
     }
 
     /// What `co task new` writes of the task `id`; refused for one that is no task, is cancelled or is unknown.
@@ -315,25 +357,38 @@ impl Handed {
     }
 
     /// The news after `after`, once each thing that `happened` within [`KEPT`] of `now` has its number. What is older has
-    /// none, so nothing that was let go is told again.
-    pub fn tell(&mut self, happened: &[Happened], after: Option<NewsId>, now: At) -> Vec<News> {
+    /// none, so nothing that was let go is told again. An `after` that was never given here comes from a file that is
+    /// gone: the count goes on from it, and what that file held is told once more rather than never. In a thread of
+    /// `held`, whose tasks are kept back, what waits for the release loses its number, and gets a new one after it.
+    pub fn tell(&mut self, happened: &[Happened], held: &[ChatMessage], after: Option<NewsId>, now: At) -> Vec<News> {
         let old = |at: At| Timestamp::from(at) + KEPT < Timestamp::from(now);
         self.told.retain(|told| !old(told.at));
+        let heard = after.and_then(|after| u32::try_from(after.0).ok());
+        if let Some(heard) = heard.filter(|heard| *heard <= HIGHEST) {
+            self.count_from(heard);
+        }
         for Happened { place, at, news } in happened.iter().filter(|happened| !old(happened.at)) {
             if self.told.iter().all(|told| told.place.as_ref() != Some(place)) {
                 self.announce(NewsKind::Task(news.clone()), Some(place.clone()), *at);
             }
         }
-        let later = self
-            .told
-            .iter()
-            .filter(|told| after.is_none_or(|after| told.id > after));
+        let is_heard = |id: NewsId| after.is_some_and(|after| id <= after);
+        let mut told = mem::take(&mut self.told);
+        for told in told.iter_mut().filter(|told| !told.id.is_some_and(is_heard)) {
+            told.id = match told.is_withheld(held) {
+                true => None,
+                false => told.id.or_else(|| Some(self.next_news())),
+            };
+        }
+        let news = |told: &Told| {
+            let id = told.id.filter(|id| !is_heard(*id))?;
+            let what = told.what.clone();
+            Some(News { id, what })
+        };
+        let mut later: Vec<News> = told.iter().filter_map(news).collect();
+        later.sort_by_key(|news| news.id);
+        self.told = told;
         later
-            .map(|told| News {
-                id: told.id,
-                what: told.what.clone(),
-            })
-            .collect()
     }
 
     /// Lets go what is older than [`KEPT`] and `is_done`: a task that is not open yet stays until it is, or until it
