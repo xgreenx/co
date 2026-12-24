@@ -1,21 +1,23 @@
 //! `page.waits`: what it says of an item's button.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use co_core::daemon::Serves as _;
 use co_core::{Acts, Clock, Doer, Line, Refusal};
-use co_github::{ActError, Acting, Before, Seen};
+use co_github::{ActError, Acting, Before, MergeMethod, Seen};
 use co_messages::awaited::Item;
 use co_messages::button::fixed::Look;
 use co_messages::button::{Act, Press, Shown, ShownPart};
 use co_messages::members::{Reach, Staff};
-use co_messages::messages::record::{Awaited, AwaitedEdited, PressSeen, Pressed, Record};
+use co_messages::messages::record::{Awaited, AwaitedEdited, PrHold, PressSeen, Pressed, Record};
 use co_messages::messages::room::Room;
 use co_messages::msg::press::{Busy, Looks, NotPressed, Pressing};
 use co_messages::send::Secrets;
 use co_page::waits::button::{WaitingPress, WaitingStand};
 use co_page::waits::{OnOwner, OwnerWaits, WaitingItem};
+use co_store::roster::Directory;
 use co_store::store::Store;
 use jiff::Timestamp;
 
@@ -104,7 +106,13 @@ impl Acting for Nobody {
 
 impl Staff for Nobody {
     fn reach(&self) -> Result<Reach, Refusal> {
-        Err(Refusal::new("nobody holds anything"))
+        let directory = Directory {
+            names: BTreeMap::from([("local_lead".to_owned(), "lead-1".to_owned())]),
+            ..Directory::default()
+        };
+        Ok(Reach {
+            directory: Arc::new(directory),
+        })
     }
 }
 
@@ -200,12 +208,6 @@ fn no_text_of_a_button_is_shortened() {
     let facts: Vec<&str> = facts.map(|fact| fact.text.as_str()).collect();
     assert_eq!(facts.join(" "), text.trim_end());
     assert_eq!(texts(&shown.notes).join(" "), text.trim_end());
-
-    let long = stand(ready(&[(&text, "yes")], &[]));
-    let WaitingStand::Stopped { why } = long else {
-        panic!("a name that does not fit takes no press: {long:?}");
-    };
-    assert!(why[0].as_str().contains("too long"), "{why:?}");
 }
 
 /// Break: leave out when the last press failed, and an item chosen with others looks as if it was never pressed.
@@ -290,15 +292,24 @@ fn a_part_that_may_not_leave_stops_the_button_alone() {
     );
 }
 
-/// Break: leave the field out without an answer, and the page draws an item with a button like one without.
+/// Break: keep the button back until GitHub answers, and the owner has nothing to press while GitHub is silent.
 #[test]
-fn a_button_nobody_has_read_yet_says_so_and_an_item_without_one_has_none() {
+fn a_button_stands_before_github_says_anything_and_an_item_without_one_has_none() {
     let waits = Page::open().waits_with(
         vec![button().into(), item(2, "Pick a name").into()],
         Some(Told::Nothing),
     );
-    let stands: Vec<Option<WaitingStand>> = waits.items.into_iter().map(|item| item.stand).collect();
-    assert_eq!(stands, [Some(WaitingStand::Unread), None]);
+    let [Some(WaitingStand::Ready(unread)), None] = [&waits.items[0].stand, &waits.items[1].stand] else {
+        panic!("the first alone has a button: {waits:?}");
+    };
+    assert_eq!(
+        texts(&unread.shown.notes),
+        ["GitHub has not said yet how it stands. A press asks it first."]
+    );
+    let WaitingStand::Ready(read) = stand(ready(&[], &[])) else {
+        panic!("it can be pressed");
+    };
+    assert_eq!(unread.mark, read.mark);
 
     let why = |stand: WaitingStand| match stand {
         WaitingStand::Stopped { why } => texts(&why).join(" "),
@@ -306,6 +317,63 @@ fn a_button_nobody_has_read_yet_says_so_and_an_item_without_one_has_none() {
     };
     let told = Told::Stopped(vec!["A check is red.".to_owned(), "A review is owed.".to_owned()]);
     assert_eq!(why(stand(told)), "A check is red. A review is owed.");
+}
+
+/// Break: show a hold as any other stop, and the owner can't tell that a member waits with it, nor who.
+#[test]
+fn a_held_merge_says_who_holds_it_and_why_apart_from_what_else_stops_it() {
+    let pr = "https://github.com/acme/shop/pull/9";
+    let merge = Act::Merge {
+        pr: pr.parse().expect("a pull request"),
+        head: HEAD.parse().expect("a commit"),
+        base: "main".to_owned(),
+        how: MergeMethod::Squash,
+        approves: false,
+    };
+    let held = |told: Told| {
+        let item = Awaited {
+            button: Some(merge.clone()),
+            ..item(1, "Merge the shop")
+        };
+        let hold = PrHold {
+            pr: pr.parse().expect("a pull request"),
+            by: "local_lead".to_owned(),
+            at: at(3),
+            reason: "The index is missing.".to_owned(),
+        };
+        let waits = Page::open().waits_with(vec![item.into(), Record::PrHeld(hold)], Some(told));
+        match waits.items[0].stand.clone() {
+            Some(WaitingStand::Held { by, why }) => {
+                let by = by
+                    .iter()
+                    .map(|hold| (hold.by.to_string(), hold.since, texts(&hold.reason).join(" ")));
+                (by.collect::<Vec<_>>(), texts(&why).join(" "))
+            }
+            stand => panic!("it is held: {stand:?}"),
+        }
+    };
+    let by = vec![("lead-1".to_owned(), at(3), "The index is missing.".to_owned())];
+    assert_eq!(held(ready(&[], &[])), (by.clone(), String::new()));
+    let red = Told::Stopped(vec!["A check is red.".to_owned()]);
+    assert_eq!(held(red), (by, "A check is red.".to_owned()));
+}
+
+/// Break: show the start of a long name alone, and the owner presses for a file he can't tell from another; stop the
+/// button for it, and he can't press at all.
+#[test]
+fn a_long_name_goes_on_in_lines_of_its_own() {
+    let name = "File ".to_owned() + &"a very long name ".repeat(60);
+    let WaitingStand::Ready(WaitingPress { shown, .. }) = stand(ready(&[(&name, "5f1c")], &[])) else {
+        panic!("it can be pressed");
+    };
+    let named = |wanted: &str| {
+        let facts = shown.facts.iter().filter(|fact| fact.name.as_str() == wanted);
+        facts.map(|fact| fact.text.to_string()).collect::<Vec<_>>()
+    };
+    let lines = named("A long name");
+    assert!(lines.len() > 1, "{lines:?}");
+    assert_eq!(lines.join(" "), name.trim_end());
+    assert_eq!(named("What has it"), ["5f1c"]);
 }
 
 /// Break: send another mark than a press or an answer is checked against, or keep the one of the words before.

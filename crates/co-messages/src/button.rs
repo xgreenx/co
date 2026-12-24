@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::button::list::ListPress;
+use crate::queue::HeldPr;
 use crate::word::{Form, Word};
 
 pub mod fixed;
@@ -203,6 +204,17 @@ impl Shown {
         }
     }
 
+    /// `act` in words before GitHub said anything of it. Its mark is the one it has after.
+    pub fn unread(act: Act) -> Shown {
+        Shown {
+            words: act.words().to_owned(),
+            facts: act.facts(),
+            act,
+            notes: vec!["GitHub has not said yet how it stands. A press asks it first.".to_owned()],
+            failed: None,
+        }
+    }
+
     /// Each text of it.
     fn texts(&self) -> impl Iterator<Item = &str> {
         let facts = self.facts.iter().flat_map(|part| [part.name.as_str(), &part.text]);
@@ -259,6 +271,11 @@ pub enum Sent {
         /// The item it stopped at.
         item: u32,
     },
+    /// Delete what the owner read of the kinds chosen, as far as it may still go.
+    FreeDisk {
+        /// The mark of each kind, as it was read.
+        marks: Vec<Mark>,
+    },
     /// Start no more of a list. What runs now runs to its end.
     End {
         /// The list's number.
@@ -273,7 +290,7 @@ impl Sent {
             Sent::Press(press) | Sent::GoOn { press, .. } => vec![press.item],
             Sent::PressList(press) => press.items.iter().map(|pick| pick.item).collect(),
             Sent::Skip { item, .. } => vec![*item],
-            Sent::Ask { .. } | Sent::Word(_) | Sent::End { .. } => Vec::new(),
+            Sent::Ask { .. } | Sent::Word(_) | Sent::FreeDisk { .. } | Sent::End { .. } => Vec::new(),
         }
     }
 }
@@ -297,6 +314,13 @@ pub enum Stand {
     /// It can't be pressed.
     Stopped {
         /// Why not, one reason each.
+        why: Vec<String>,
+    },
+    /// Members hold what it merges: it can be pressed once the last hold is lifted.
+    Held {
+        /// Each hold.
+        by: Vec<HeldPr>,
+        /// What else keeps it from being pressed, one reason each.
         why: Vec<String>,
     },
     /// It was pressed in a list and waits for its turn there.
@@ -344,6 +368,10 @@ impl Stand {
         match self {
             Stand::Ready(ready) => ready.shown.texts().collect(),
             Stand::Stopped { why } => why.iter().map(String::as_str).collect(),
+            Stand::Held { by, why } => {
+                let holds = by.iter().flat_map(|hold| [&hold.by, &hold.reason]);
+                holds.chain(why).map(String::as_str).collect()
+            }
             Stand::Listed { .. } => Vec::new(),
             Stand::Pressed { link, .. } => link.iter().map(String::as_str).collect(),
             Stand::Done { link, .. } | Stand::Unanswered { link, .. } => vec![link],

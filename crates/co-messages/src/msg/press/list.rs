@@ -17,6 +17,7 @@ use crate::messages::lists::{KeptList, ListLine};
 use crate::messages::mailroom::Mailroom;
 use crate::messages::presses::PressedAct;
 use crate::messages::record::Record;
+use crate::queue::HeldPr;
 
 /// A list before and after one of its steps. The step is written only while the log still holds the list as it was
 /// before.
@@ -99,9 +100,10 @@ impl Pressing {
     }
 
     /// Runs list `list` from the item whose turn it is, until one runs on, stops it or was the last. It is for every step
-    /// that lets a list go on: its press, an end told of by [`Pressing::read_again`], a skip, the daemon's start.
-    pub fn run_list(&self, list: u32) {
-        while let Some(begun) = self.next_of_list(list) {
+    /// that lets a list go on: its press, an end told of by [`Pressing::read_again`], a skip, the daemon's start. `may` is
+    /// asked before each item and again once GitHub was read for it, and none starts once it says no.
+    pub fn run_list(&self, list: u32, may: impl Fn() -> bool) {
+        while let Some(begun) = self.next_of_list(list, &may) {
             begun.finish();
         }
     }
@@ -126,6 +128,7 @@ impl Pressing {
         let origin = Origin {
             browser: &browser.name.to_string(),
             moved: Some(Moved { from, to }),
+            may: None,
         };
         self.begin(item, ready, origin, held)
     }
@@ -148,7 +151,7 @@ impl Pressing {
         for kept in self.open_lists().into_iter().filter(|kept| is(&kept.browser)) {
             match self.end_list(kept.list.list) {
                 Ok(()) | Err(NotPressed::NotNow(NotNow::Ended)) => {}
-                Err(error) => tracing::error!(%error, "the list of a browser that was taken out goes on"),
+                Err(error) => tracing::error!(%error, "the list of a browser whose sign-in ended goes on"),
             }
         }
     }
@@ -189,9 +192,10 @@ impl Pressing {
         })
     }
 
-    /// The act of the next item of `list`, written down and not started yet; none once the list waits, stopped or ended.
-    fn next_of_list(&self, list: u32) -> Option<Begun> {
-        loop {
+    /// The act of the next item of `list`, written down and not started yet; none once the list waits, stopped or ended, or
+    /// `may` says no.
+    fn next_of_list(&self, list: u32, may: &dyn Fn() -> bool) -> Option<Begun> {
+        while may() {
             let waits = |kept: &KeptList| Some(kept.list.turn()?.clone()).filter(|listed| listed.is_waiting());
             let n = waits(&self.list(list)?)?.item;
             let held = self.busy.wait(n);
@@ -200,7 +204,7 @@ impl Pressing {
             if waits(&from)?.item != n {
                 continue;
             }
-            match self.take_turn(from, n, held) {
+            match self.take_turn(from, n, held, may) {
                 Ok(Some(begun)) => return Some(begun),
                 Ok(None) | Err(NotPressed::ListMoved) => {}
                 Err(error) => {
@@ -210,11 +214,19 @@ impl Pressing {
                 }
             }
         }
+        None
     }
 
     /// Reads the item `n` anew at its turn in `from`: its act, written down, where its button still does what was pressed. None
-    /// where it is done already or can't be started, which is written down.
-    fn take_turn(&self, from: KeptList, n: u32, held: Held) -> Result<Option<Begun>, NotPressed> {
+    /// where it is done already or can't be started, which is written down. The read may take long, so `may` and the owner's
+    /// stop of all work are asked once more after it; a `may` that says no leaves the turn as it is.
+    fn take_turn(
+        &self,
+        from: KeptList,
+        n: u32,
+        held: Held,
+        may: &dyn Fn() -> bool,
+    ) -> Result<Option<Begun>, NotPressed> {
         let read_at = from.list.turn().map(|listed| listed.mark.clone());
         let item = self
             .may_start(&from)
@@ -233,6 +245,10 @@ impl Pressing {
                 let origin = Origin {
                     browser: &from.browser.name.to_string(),
                     moved: Some(Moved { from: from.clone(), to }),
+                    may: Some(&|| match may() {
+                        true => self.may_start(&from),
+                        false => Err(NotPressed::ListMoved),
+                    }),
                 };
                 match self.begin(item, ready, origin, held) {
                     Ok(begun) => return Ok(Some(begun)),
@@ -240,7 +256,9 @@ impl Pressing {
                     Err(why) => Self::stopped(&why),
                 }
             }
-            (_, now @ (Stand::Stopped { .. } | Stand::Failed { .. })) => self.done_by_another(&from, n).unwrap_or(now),
+            (_, now @ (Stand::Stopped { .. } | Stand::Held { .. } | Stand::Failed { .. })) => {
+                self.done_by_another(&from, n).unwrap_or(now)
+            }
             (_, now) => now,
         };
         let now = match self.secrets.secret(&serde_json::to_string(&now)?) {
@@ -272,7 +290,7 @@ impl Pressing {
 
     /// Where the button of `item` stands at its turn: one whose last press failed is ready where it can be pressed again.
     fn at_its_turn(&self, item: &Item) -> Stand {
-        match self.ready_or_not(item) {
+        match self.ready_or_not(item, |act| self.look(act)) {
             Ok(Some(Stand::Failed { next: Some(ready), .. })) => Stand::Ready(ready),
             Ok(Some(stand)) => stand,
             Ok(None) => Self::stopped(&NotPressed::NoButton(item.n)),
@@ -312,9 +330,13 @@ impl Pressing {
     /// What a press on `item` does now, where GitHub lets it. The write of the press looks for holds and lists.
     pub(crate) fn ready(&self, item: &Item) -> Result<Ready, NotPressed> {
         let n = item.n;
-        match self.ready_or_not(item)?.ok_or(NotPressed::NoButton(n))? {
+        match self
+            .ready_or_not(item, |act| self.look(act))?
+            .ok_or(NotPressed::NoButton(n))?
+        {
             Stand::Ready(ready) | Stand::Failed { next: Some(ready), .. } => Ok(ready),
             Stand::Stopped { why } => Err(NotPressed::Stopped(n, why.join(" "))),
+            Stand::Held { by, .. } => Err(NotPressed::OnHold(n, HeldPr::closes(&by))),
             Stand::Failed { why, next: None, .. } => Err(NotPressed::Stopped(n, why)),
             Stand::Listed { .. } => Err(NotPressed::InList(n)),
             Stand::Pressed { .. } | Stand::Done { .. } | Stand::Unanswered { .. } => Err(NotPressed::Already(n)),

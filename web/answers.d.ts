@@ -64,6 +64,27 @@ export interface Row {
   on_hold: string | null
 }
 
+/** `page.rows`: the rows of a task's plan, in its order. */
+export interface Rows {
+  rows: PlanRow[]
+}
+
+export interface PlanRow {
+  /** The first word of its label, with `~2` behind it for the second row of that word. */
+  id: string | null
+  label: string | null
+  owners: string[]
+  /** Since when the member that took it holds it; none where the plan names its owner itself. */
+  taken: string | null
+  state: 'waiting' | 'held' | 'done' | 'dropped'
+  /** The ids of the rows of this plan that come first. */
+  after: string[]
+  /** The rows of other tasks that come first. */
+  elsewhere: { task: string; row: string; state: PlanRow['state'] }[]
+  /** What it comes after in the plan's own words. */
+  words: string[]
+}
+
 /** An open pull request of a task. */
 export interface TaskPr {
   owner: string
@@ -125,16 +146,18 @@ export interface Item {
   mark: string
   /** Where its button stands; none for an item that no press ends. */
   stand: Stand | null
+  /** What the owner answered to it, null for words the page may not show; none while it is open, as it is again once it is written anew. */
+  answered?: { at: string; words: string | null }
 }
 
 /** Where a button stands. */
 export type Stand =
-  /** GitHub has not said yet, or not for long. */
-  | { is: 'unread' }
   | ({ is: 'ready' } & Ready)
   /** Pressed in a list, where it waits for its turn. */
   | { is: 'listed'; list: number }
   | { is: 'stopped'; why: string[] }
+  /** Members hold what it merges, and `why` is what else stops it. A press can be taken once the last hold is lifted. */
+  | { is: 'held'; by: { by: string; since: string; reason: string[] }[]; why: string[] }
   | { is: 'pressed'; at: string; link: string | null }
   | { is: 'done'; at: string; link: string }
   | { is: 'failed'; at: string; why: string; link: string | null; next: Ready | null }
@@ -425,6 +448,52 @@ export type Act = { id: string; at: string } & (
   | { act: 'moon'; task: string; pr: string; what: 'linked' | 'approved' | 'returned' | 'open' | 'merged' | 'closed' }
 )
 
+/** `page.deploys`: a task's deployments that go on, the one that started last first, then the last one that ended. */
+export interface Deploys {
+  deploys: Deploy[]
+}
+
+/** One deployment. */
+export interface Deploy {
+  /** The link of its run. */
+  run: string
+  name: string
+  started: string
+  stands:
+    | { kind: 'goes' }
+    /** For a person's approval. */
+    | { kind: 'waits'; step: string | null }
+    | { kind: 'ended'; how: Conclusion; at: string }
+  /** When it is expected to end; past once it takes longer. Null while it waits, or while too few like it passed. */
+  ends: string | null
+  /** How many steps it is expected to have: `steps` holds a step only once its turn came. */
+  of: number | null
+  /** Empty once it ended. */
+  steps: DeployStep[]
+}
+
+/** One step of a deployment. How long it took: from `started` to `ended`, without a wait for a person. */
+export interface DeployStep {
+  /** Null where the page may not show it. */
+  name: string | null
+  stands: { kind: 'queued' } | { kind: 'goes' } | { kind: 'waits' } | { kind: 'ended'; how: Conclusion }
+  started: string | null
+  ended: string | null
+  /** When it is expected to end, while it goes on; past once it takes longer. */
+  ends: string | null
+}
+
+/** How a run or a step ended, in GitHub's words. */
+export type Conclusion =
+  | 'success'
+  | 'failure'
+  | 'neutral'
+  | 'cancelled'
+  | 'skipped'
+  | 'timed_out'
+  | 'action_required'
+  | (string & {})
+
 /** `page.follow`: a mark for each part, which moves when the part does. */
 export interface Marks {
   started: string
@@ -437,6 +506,7 @@ export interface Marks {
   quiet: number
   /** A look at the disk is ready, or a run that deletes began, got on or ended. */
   disk: number
+  deploys: number
 }
 
 /**
@@ -449,6 +519,8 @@ export interface Routes {
   'page.members': Members
   'page.notes': Notes
   'page.roles': Roles
+  'page.rows': Rows
+  'page.talk': Talk
   'page.switches': Switches
   'page.wishes': Wishes
   'page.look': PageLook
@@ -457,6 +529,7 @@ export interface Routes {
   'page.day': Day
   'page.follow': Marks
   'disk.look': DiskLook
+  'page.deploys': Deploys
 }
 
 /** A part of the page: its answer, or none when its route gave none. */
@@ -565,6 +638,43 @@ export interface Wish {
 export interface PageLook {
   /** The kind of creature the members of a role are, by role. */
   creatures: Record<string, string>
+  /** The emblem that stands for a role where its members are small, by role: a name in `sigils.js`. */
+  sigils: Record<string, string>
+}
+
+/** `page.talk`: what was said about a task, the newest first. */
+export interface Talk {
+  entries: Said[]
+  /** The place to ask on from; none at the first entry. */
+  next: string | null
+  /** How many of these the page may not show. */
+  hidden: number
+}
+
+/** One thing said. `place` is its key in the order; `at` is none where only the day was written down. */
+export type Said = { place: string; day: string; at: string | null } & (
+  /** A sentence or a press of the owner's on the page. */
+  | { kind: 'word'; id: string; text: string; task: string | null; readers: WordReader[]; settled: Settled[] }
+  /** What the owner said elsewhere. */
+  | { kind: 'said'; text: string; settled: Settled[] }
+  /** An answer to a word. */
+  | { kind: 'answer'; to: string; by: string | null; text: string | null }
+)
+
+/** Who got a word: those `asked` answer it, the others got a copy. */
+export interface WordReader {
+  member: string | null
+  asked: boolean
+  read: boolean
+  /** What it waits for before it answers: a moment, a pull request's link or "an answer". */
+  until: string | null
+}
+
+/** A decision that stands on what was said. */
+export interface Settled {
+  id: string
+  text: string | null
+  replaced_by: string | null
 }
 
 /** `page.roles`: how each role is set up, in the company's order. */
@@ -634,11 +744,30 @@ export interface Shape {
   close(): void
 }
 
-/** Where a browser that is not let in stands: the answer to `/door/knock` and `/door/enter`. */
+/** A kind of proof by which the owner signs in. */
+export type ProofKind = 'passkey' | { account: string }
+
+/** What the page at the door needs to ask for proofs: the answer to `/door/start`. */
+export interface SignInStart {
+  /** What a passkey signs, in base64 for addresses. */
+  challenge: string
+  providers: { provider: string; name: string }[]
+}
+
+/** A new proof, and what its provider calls the account. */
+export interface Brought {
+  kind: ProofKind
+  called: string | null
+}
+
+/** Where a browser that is not signed in stands: the answer to every other step at `/door/`. */
 export type AtDoor =
-  /** The code to show, and the pass that asks whether it was typed. */
-  | { is: 'code'; code: string; pass: string; until: string }
+  | { is: 'leaves'; to: string }
+  /** The kinds it showed, and until when another counts beside them. */
+  | { is: 'one_more'; shown: ProofKind[]; until: string }
+  /** The code for exactly the new proofs beside it. */
+  | { is: 'code'; code: string; brought: Brought[]; until: string }
   | { is: 'waits'; until: string }
-  /** What goes with each press; a cookie that no script reads goes with the rest. */
-  | { is: 'in'; name: string; press: string }
+  /** What goes with each press; cookies that no script reads go with the rest. */
+  | { is: 'in'; press: string }
   | { is: 'gone' }

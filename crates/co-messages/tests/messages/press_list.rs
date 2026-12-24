@@ -3,6 +3,8 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fs;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
 use co_core::{Acts, Clock, Doer, Refusal};
@@ -100,6 +102,8 @@ pub(crate) struct World {
     reads: Mutex<BTreeMap<String, Seen>>,
     started: Mutex<Vec<String>>,
     begins: Condvar,
+    during: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    reading: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl World {
@@ -108,6 +112,16 @@ impl World {
         let started = self.started.lock().expect("the starts");
         let few = |started: &mut Vec<String>| started.len() < many;
         self.begins.wait_while(started, few).expect("the starts").clone()
+    }
+
+    /// `happens` while the next act starts.
+    pub(crate) fn during(&self, happens: impl FnOnce() + Send + 'static) {
+        *self.during.lock().expect("what happens") = Some(Box::new(happens));
+    }
+
+    /// `happens` while GitHub is read for the next act.
+    pub(crate) fn while_read(&self, happens: impl FnOnce() + Send + 'static) {
+        *self.reading.lock().expect("what happens") = Some(Box::new(happens));
     }
 
     fn look_at(&self, act: &Act) -> Look {
@@ -130,6 +144,9 @@ impl Looks for World {
 
 impl Acting for World {
     fn before(&self, _: &Act, _: &Doer) -> Result<Before, ActError> {
+        if let Some(happens) = self.reading.lock().expect("what happens").take() {
+            happens();
+        }
         Ok(Before {
             at: Noon.now().into(),
             by: None,
@@ -143,6 +160,9 @@ impl Acting for World {
     fn start(&self, act: &Act, _: &Doer, _: &Before) -> Seen {
         self.started.lock().expect("the starts").push(act.page());
         self.begins.notify_all();
+        if let Some(happens) = self.during.lock().expect("what happens").take() {
+            happens();
+        }
         let mut starts = self.starts.lock().expect("the answers");
         starts
             .get_mut(&act.page())
@@ -267,7 +287,7 @@ impl Page {
             open.map(|kept| kept.list.list).collect()
         };
         for list in self.pressing.room.read(open) {
-            self.pressing.run_list(list);
+            self.pressing.run_list(list, || true);
         }
     }
 
@@ -305,7 +325,12 @@ impl Page {
 
     /// The roster's log holds `lines`.
     fn roster(&self, lines: &[&str]) {
-        let staff = self.folder.path().join("store").join("staff");
+        Page::roster_in(self.folder.path(), lines);
+    }
+
+    /// The same for the page whose files lie in `folder`.
+    fn roster_in(folder: &Path, lines: &[&str]) {
+        let staff = folder.join("store").join("staff");
         fs::create_dir_all(&staff).expect("a folder");
         let log: String = lines.iter().map(|line| format!("{line}\n")).collect();
         fs::write(staff.join("events.jsonl"), log).expect("the roster");
@@ -668,8 +693,35 @@ fn a_stop_of_all_work_ends_the_turns_of_a_list_pressed_before_it() {
     };
     let begun = later.go_on(1, &list.alone(2), &laptop()).expect("a press");
     begun.finish();
-    later.run_list(1);
+    later.run_list(1, || true);
     assert_eq!(list.started(), pages(&[1, 2, 3]));
+}
+
+/// Break: ask for the stop only before GitHub is read, and the item whose turn it was merges after it.
+#[test]
+fn a_stop_of_all_work_while_github_is_read_starts_nothing_more() {
+    let list = Page::new();
+    let folder = list.folder.path().to_owned();
+    list.world.while_read(move || Page::roster_in(&folder, &[STOP_AFTER]));
+    list.pressed(&[1, 2]);
+    assert_eq!(list.started(), pages(&[]));
+    assert!(list.is_stopped_at(1));
+    assert!(matches!(list.in_list(1), Stand::Stopped { why } if why == ["all work is stopped"]));
+}
+
+/// Breaks, each in turn: ask whether the list may run only before GitHub is read, and its next item starts; or stop the
+/// list for the no, and it waits for a press where it would go on by itself.
+#[test]
+fn a_list_that_may_run_no_longer_once_github_is_read_keeps_its_turn() {
+    let list = Page::new();
+    list.takes(&[1, 2]);
+    let may = Arc::new(AtomicBool::new(true));
+    let read = Arc::clone(&may);
+    list.world.while_read(move || read.store(false, Ordering::SeqCst));
+    list.pressing.run_list(1, || may.load(Ordering::SeqCst));
+    assert_eq!(list.started(), pages(&[]));
+    list.runs();
+    assert_eq!(list.started(), pages(&[1, 2]));
 }
 
 /// Break: stop at any stop of all work, and the owner's press while one stands does nothing.

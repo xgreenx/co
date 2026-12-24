@@ -24,7 +24,7 @@ summary strong { font-size: var(--t-ask); line-height: 1.25; }
 .later summary { text-decoration: underline; }
 .later ul { margin: 0; padding: 0; list-style: none; }
 .later li { display: grid; padding: 0.5rem 0; overflow-wrap: anywhere; }
-details.ask:not([open]) { border-color: var(--line); background: none; box-shadow: none; }
+details.ask:is(:not([open]), .answered) { border-color: var(--line); background: none; box-shadow: none; }
 .ask section h4 { margin-top: 0.9rem; color: var(--quiet); font-size: var(--t-small); font-weight: 600; }
 .ask section p, .ask ol { margin: 0.2rem 0 0; }
 .ask ol { padding-left: 1.3rem; }
@@ -192,14 +192,9 @@ details.ask:not([open]) { border-color: var(--line); background: none; box-shado
 /* On a phone the first question lies under the thumb, over the tasks. */
 .first { display: none; }
 
-dialog.card { max-height: calc(100dvh - 2rem); overflow: auto; color: var(--ink); overflow-wrap: anywhere; }
+dialog.card { width: min(46rem, 100% - 2rem); max-width: none; height: min(50rem, 100dvh - 2rem); max-height: none; overflow: hidden; padding: 0; border: 0; border-radius: var(--r-card); background: none; color: var(--ink); box-shadow: 0 1.8rem 5.6rem var(--shade); }
+.failed { display: grid; place-content: center; justify-items: center; gap: 1rem; height: 100%; padding: 1.5rem; background: var(--panel); }
 dialog.card::backdrop { background: color-mix(in srgb, var(--ground) 70%, transparent); }
-.card .head { display: flex; align-items: start; justify-content: space-between; gap: 1rem; }
-.card a { color: inherit; }
-.card .ask li { display: list-item; }
-.card .ask li > :first-child { color: inherit; }
-.card .pieces li { grid-template-columns: minmax(0, 1fr) minmax(0, max-content); }
-.card .pieces li > :first-child { color: inherit; }
 
 /* What happened, played back on the map: the map keeps the room above it. */
 .playback { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; gap: 1rem; padding: 0.7rem 1.2rem max(0.7rem, env(safe-area-inset-bottom)); background: var(--ground-lit); }
@@ -217,5 +212,5 @@ body:has(.playback) .first { display: none; }
   .switch a { padding: 0 0.7rem; }
   #priorities { grid-template-columns: minmax(0, 1fr); }
   .follows { top: auto; bottom: max(0.75rem, env(safe-area-inset-bottom)); max-height: 45dvh; overflow: auto; }
-  dialog.card { width: 100%; max-width: none; margin: auto 0 0; padding-bottom: max(1.1rem, env(safe-area-inset-bottom)); border-radius: var(--r-card) var(--r-card) 0 0; }
+  dialog.card { width: 100%; height: 100dvh; margin: 0; border-radius: 0; }
 }
