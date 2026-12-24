@@ -56,7 +56,7 @@ test('a keyboard that lies over the window leaves the buttons in sight', async (
   await whole(dialog(page).getByRole('button'), TYPING.height)
 })
 
-// Breaks: let the note scroll as a whole, or open who switches.
+// Breaks: let the note scroll as a whole, open who switches, or lay the note over the list before a move.
 test('a move can be undone on a phone without a scroll', async ({ company, page }, info) => {
   company.press = (sent) => {
     if (sent.send === 'ask') return { ask: { sentence: 'Garden shop to Next', mark: 'c4' } }
@@ -66,8 +66,12 @@ test('a move can be undone on a phone without a scroll', async ({ company, page 
   await company.open('/#priorities')
   const choice = page.getByRole('combobox', { name: 'Orbit of Garden shop' })
   expect((await choice.boundingBox())!.height).toBeGreaterThanOrEqual(44)
-  await choice.selectOption('Next')
+  // Before the first move one line stands above the list.
   const note = page.locator('#priorities aside')
+  const line = (await note.boundingBox())!
+  expect(line.height).toBeLessThan(44)
+  expect(line.y + line.height).toBeLessThanOrEqual((await page.locator('#priorities .orbits').boundingBox())!.y)
+  await choice.selectOption('Next')
   await expect(note).toContainText('Moved.')
   await expect(note.getByRole('listitem')).toBeHidden()
   for (const window of [PHONE, TYPING]) {
@@ -75,12 +79,15 @@ test('a move can be undone on a phone without a scroll', async ({ company, page 
     await whole(note.getByRole('button', { name: 'Undo' }))
     await page.screenshot({ path: info.outputPath(`move-${window.height}.png`) })
   }
+  // The list ends above the note.
+  await page.evaluate(() => scrollTo(0, document.body.scrollHeight))
+  await whole(page.getByRole('combobox').last())
   await note.getByText('Who switches: 1').click()
   await expect(note.getByRole('listitem')).toHaveText(['rev-1 to Bus times'])
   await whole(note.getByRole('button', { name: 'Undo' }))
 })
 
-// Break: let the number stand over the lists.
+// Breaks: let the number stand over the lists, or the head scroll away with one.
 test('over a list on a phone the number of what waits stands in the head, and opens it', async ({ company, page }, info) => {
   await page.setViewportSize(PHONE)
   await company.open('/#priorities')
@@ -93,6 +100,22 @@ test('over a list on a phone the number of what waits stands in the head, and op
   expect(x + width).toBeLessThanOrEqual((await page.locator('#more').boundingBox())!.x)
   await expect(page.getByText('5', { exact: true }).filter({ visible: true })).toHaveCount(2)
   await page.screenshot({ path: info.outputPath('number.png') })
+  await page.setViewportSize(TYPING)
+  await page.evaluate(() => scrollTo(0, document.body.scrollHeight))
+  expect(await page.evaluate(() => scrollY)).toBeGreaterThan(100)
+  await whole(number)
+  await page.screenshot({ path: info.outputPath('scrolled.png') })
   await number.click()
   await expect(page.getByRole('dialog')).toBeVisible()
+})
+
+// Break: leave out the room that the head takes from what is scrolled to.
+test('an item that is opened by its link stands below the head on a phone', async ({ company, page }) => {
+  await page.setViewportSize(TYPING)
+  await company.open('/#waits/5')
+  const item = page.locator('#waits details[open]')
+  await expect(item).toBeVisible()
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(0)
+  const head = (await page.locator('header').boundingBox())!
+  expect((await item.boundingBox())!.y).toBeGreaterThanOrEqual(head.y + head.height)
 })

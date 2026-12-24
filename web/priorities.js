@@ -166,6 +166,8 @@ export function priorities(place, open, send) {
         ? 'The tasks have no answer now.'
         : 'Reading the tasks…'
     follows.hidden = !real.length
+    // Before the first move it only says what one can do here.
+    follows.classList.toggle('calm', !last)
     const words = real.length ? consequences() : []
     // Words that stay the same are not spoken again.
     if (words.map((one) => one.textContent).join() !== [...said.children].map((one) => one.textContent).join())

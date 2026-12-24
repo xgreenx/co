@@ -100,17 +100,22 @@ dialog.card { touch-action: pan-y; }
   .follows { top: auto; bottom: max(0.75rem, env(safe-area-inset-bottom)); box-sizing: border-box; max-height: 45dvh; }
   .follows:not([hidden]) { display: grid; grid-template-rows: minmax(0, 1fr) auto; }
   .follows > div { overflow: auto; }
+  .follows.calm { position: static; order: -1; padding: 0; background: none; }
+  .follows.calm h3 { color: var(--quiet); font-size: 1em; font-weight: 400; }
+  .follows.calm p { display: none; }
   dialog.card { width: 100%; height: 100dvh; margin: 0; border-radius: 0; }
 }
 
 /* The button at the edge: how many tasks wait for the owner. */
 .needs-me { position: fixed; z-index: 5; top: 50%; right: 0; min-width: 3.25rem; height: 3.75rem; padding: 0 0.6rem 0 0.8rem; border: 0; border-radius: 1.5rem 0 0 1.5rem; background: var(--you); color: var(--on-you); font-size: 1.5rem; font-weight: 800; box-shadow: 0 0 1.6rem var(--you); transform: translateY(-50%); cursor: pointer; }
 .needs-me[hidden] { display: none; }
-/* On a phone it stands under the thumb. The map and the space keep their size, and their own buttons make room. Over a list it stands in the head, in the count's place. */
+/* On a phone it stands under the thumb. The map and the space keep their size, and their own buttons make room. Over a list it stands in the head, in the count's place, and the head stays. */
 @media (max-width: 37.5rem) {
+  :root { scroll-padding-top: calc(4.5rem + env(safe-area-inset-top)); }
   .needs-me { top: auto; bottom: max(0.75rem, env(safe-area-inset-bottom)); transform: none; }
   body:has(.needs-me:not([hidden])) .map-corner { right: 4.25rem; }
   body:has(.playback) .needs-me { display: none; }
+  header:not(:has(~ main > :is(.map, .space):not([hidden]))) { position: sticky; z-index: 4; top: 0; background: color-mix(in srgb, var(--ground) 94%, transparent); }
   header:not(:has(~ main > :is(.map, .space):not([hidden]))) .needs-me { position: static; order: 1; min-width: 0; height: var(--touch); padding: 0 0.8rem; border-radius: 2rem; box-shadow: none; }
   header:not(:has(~ main > :is(.map, .space):not([hidden]))) #count:has(b) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
