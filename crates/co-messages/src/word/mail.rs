@@ -115,8 +115,10 @@ impl WordMail {
         self.room.read(|mailroom| ids.retain(|id| !mailroom.sent_word(*id)));
         let unsent = ids.into_iter().map(|id| self.words.get(id));
         let unsent = unsent.collect::<Result<Vec<Said>, _>>()?;
-        let finished = unsent.iter().map(|said| self.finish(said, self.changes().apply(said)));
-        let finished = finished.fold(Ok(()), |all, one| all.and(one.map(drop)));
+        let finished = unsent
+            .iter()
+            .map(|said| self.finish(said, self.changes().apply(said)).map(drop));
+        let finished = finished.fold(Ok(()), Result::and);
         self.questions.decide(&self.words);
         finished
     }
