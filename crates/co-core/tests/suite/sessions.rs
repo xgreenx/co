@@ -163,14 +163,16 @@ fn a_record_is_alive_only_with_its_process_s_start_time() {
     assert!(!SessionRecord::default().alive());
 }
 
-/// A record as claude writes it names its process, when that started, and the conversation it runs, then those its former names were given in; a `/clear`
-/// alone leaves no trace of the conversation before it. One whose former names have another shape still names the one
-/// it runs.
+/// A record as claude writes it names its process, when that started, and the conversation it runs, then those its former
+/// names were given in; a `/clear` alone leaves no trace of the conversation before it. One whose former names have
+/// another shape still names the one it runs.
 #[test]
 fn a_record_names_the_conversation_it_runs_then_those_of_its_former_names() {
     let cleared: SessionRecord =
-        serde_json::from_str(r#"{"pid": 7, "procStart": "Thu Dec 17 20:31:07 2026", "sessionId": "c-new", "name": "dev-1", "nameSource": "user"}"#)
-            .expect("a record");
+        serde_json::from_str(
+            r#"{"pid": 7, "procStart": "Thu Dec 17 20:31:07 2026", "sessionId": "c-new", "name": "dev-1", "nameSource": "user"}"#,
+        )
+        .expect("a record");
     assert_eq!(cleared.pid, Some(7));
     assert_eq!(cleared.proc_start.as_deref(), Some("Thu Dec 17 20:31:07 2026"));
     assert_eq!(cleared.conversations().collect::<Vec<_>>(), ["c-new"]);
