@@ -540,23 +540,24 @@ impl Checkout {
 /// A server that gives its answers in their order, one a connection, and then hears nobody any more.
 struct Releases {
     address: String,
-    asked: thread::JoinHandle<Vec<String>>,
+    asked: Arc<Mutex<Vec<String>>>,
 }
 
 impl Releases {
     fn open(answers: Vec<String>) -> Releases {
         let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
         let address = listener.local_addr().expect("its address").to_string();
-        let asked = thread::spawn(move || {
-            let answered = answers.into_iter().map(|answer| {
+        let asked = Arc::new(Mutex::default());
+        let log: Arc<Mutex<Vec<String>>> = Arc::clone(&asked);
+        thread::spawn(move || {
+            for answer in answers {
                 let (mut stream, _) = listener.accept().expect("curl connects");
                 let mut head = BufReader::new(stream.try_clone().expect("the stream")).lines();
-                let asked = head.next().expect("a request").expect("its line");
+                let request = head.next().expect("a request").expect("its line");
                 while head.next().is_some_and(|line| !line.expect("a header").is_empty()) {}
+                log.lock().expect("the log").push(request);
                 stream.write_all(answer.as_bytes()).expect("the answer is sent");
-                asked
-            });
-            answered.collect()
+            }
         });
         Releases { address, asked }
     }
@@ -567,9 +568,9 @@ impl Releases {
         format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{program}")
     }
 
-    /// Each request's first line, once every answer is given.
-    fn asked(self) -> Vec<String> {
-        self.asked.join().expect("the server")
+    /// The first line of each request until now.
+    fn asked(&self) -> Vec<String> {
+        self.asked.lock().expect("the log").clone()
     }
 }
 
