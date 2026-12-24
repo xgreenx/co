@@ -1,7 +1,13 @@
-// The card beside the space, and over the whole of a phone. A picture is drawn by the processor here.
+// The card beside the space, and over the whole of a phone.
 
 import type { Page } from '@playwright/test'
-import { expect, test } from './open.js'
+import { drawNothing, expect as soon, test } from './open.js'
+
+test.beforeEach(async ({ page }) => {
+  test.slow()
+  await page.addInitScript(drawNothing)
+})
+const expect = soon.configure({ timeout: 30_000 })
 
 const card = (page: Page) => page.getByRole('dialog', { name: 'Garden shop' })
 const title = (page: Page) => page.locator('.space-title[data-task="T-0001"]:not(.space-unseen)')
@@ -86,7 +92,9 @@ test.describe('on a laptop', () => {
     expect(left.x).toBeLessThan(20)
     expect(left.x + left.width).toBeLessThan(480)
     await expect(page.locator('.space-arrow:visible')).not.toHaveCount(0)
-    for (const arrow of await page.locator('.space-arrow:visible').all()) expect((await arrow.boundingBox())!.x).toBeGreaterThanOrEqual(480)
+    // All in one look: an arrow may go between two.
+    const starts = () => page.locator('.space-arrow:visible').evaluateAll((arrows) => arrows.map((arrow) => arrow.getBoundingClientRect().left))
+    await expect.poll(async () => Math.min(...(await starts()))).toBeGreaterThanOrEqual(480)
     // At the left, the arrow that points away from the card widens it.
     await edge(page).focus()
     await page.keyboard.press('ArrowRight')

@@ -105,7 +105,8 @@ fn a_piece_has_a_name_and_a_whole_sentence() {
     assert_eq!(texts(task.rows.iter().map(|row| &row.says)), ["Reads cart.md first."]);
 }
 
-/// Break: take the whole goal, count the dropped row, or give the second `Cart` the first one's id.
+/// Break: take the whole goal, count the dropped row, or give the second `Cart` the first one's id; leave
+/// the marks of bold or code in the goal or a state.
 #[test]
 fn a_task_says_what_it_is_for_and_how_full_it_is() {
     let page = Page::open();
@@ -113,13 +114,13 @@ fn a_task_says_what_it_is_for_and_how_full_it_is() {
     page.write(
         "T-0001",
         "intake.md",
-        "# Shop\n\n- **Goal**: Sell post cards. Later books.\n",
+        "# Shop\n\n- **Goal**: Sell `post` cards. Later books.\n",
     );
     let rows = [
         "Cart the first | dev-1 | done",
         "**Cart** again | dev-1 (reader: dev-2) | open",
         "Till | free (developer) | open",
-        "Sign | dev-10 | parked (until spring)",
+        "Sign | dev-10 | parked (until **spring** and `cart.md`)",
         "Attic | dev-1 | dropped",
     ];
     page.write("T-0001", "plan.md", &plan(&rows));
@@ -143,7 +144,7 @@ fn a_task_says_what_it_is_for_and_how_full_it_is() {
     );
     assert_eq!(
         texts(task.rows.iter().map(|row| &row.on_hold)),
-        ["-", "-", "parked (until spring)"]
+        ["-", "-", "parked (until spring and cart.md)"]
     );
     let owners: Vec<usize> = task.rows.iter().map(|row| row.owners.len()).collect();
     assert_eq!(owners, [1, 0, 0]);

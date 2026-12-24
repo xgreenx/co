@@ -22,7 +22,8 @@ use clap::{Args, CommandFactory};
 use co_core::company::{LAUNCHD_PREFIX, Settings, SettingsError};
 use co_core::daemon::{Route, Socket, StoreId, StoreKind, ask};
 use co_core::{Command, CommandRunner, Done, Env, Refusal, Replace, RunError, System};
-use co_github::GitHub;
+use co_github::github::checkout::ORIGIN_MAIN;
+use co_github::{Ancestry, GitHub, Holds};
 use co_messages::queue::QueueCheck;
 use co_store::store::Store;
 use serde::{Deserialize, Serialize};
@@ -610,12 +611,7 @@ impl Update<'_> {
 
     /// Runs git with `args` in the main checkout.
     fn git(&self, args: &[&str]) -> Result<Done, Stop> {
-        let argv = ["git"].iter().chain(args).map(|arg| (*arg).to_owned());
-        let command = Command::new(argv, GIT)
-            .cwd(&self.checkout)
-            .env(self.env.clone().real().for_repo());
-        System::default()
-            .run(&command)
+        self.ran(args)
             .map_err(|e| Stop::new(None, Step::Other, format!("git {} does not run: {e}", args.join(" "))))
     }
 
@@ -693,10 +689,11 @@ impl Update<'_> {
             ));
         }
         // Merged: what a member committed to main here alone is no reviewed code, nor are its settings.
-        if !self
-            .git(&["merge-base", "--is-ancestor", "HEAD", "refs/remotes/origin/main"])?
-            .succeeded()
-        {
+        let held = self.holds(ORIGIN_MAIN, "HEAD").map_err(|e| {
+            let reason = format!("git cannot tell whether HEAD is in origin/main: {e}");
+            Stop::new(Some(&tree), Step::Other, reason)
+        })?;
+        if held != Holds::Yes {
             return Err(Stop::new(
                 Some(&tree),
                 Step::OffMain,
@@ -1070,6 +1067,16 @@ impl Update<'_> {
         if let Err(e) = self.tell.tell(failed) {
             writeln!(err, "co update: the managers were not told ({e})").ok();
         }
+    }
+}
+
+impl Ancestry for Update<'_> {
+    fn ran(&self, args: &[&str]) -> Result<Done, RunError> {
+        let argv = ["git"].iter().chain(args).map(|arg| (*arg).to_owned());
+        let command = Command::new(argv, GIT)
+            .cwd(&self.checkout)
+            .env(self.env.clone().real().for_repo());
+        System::default().run(&command)
     }
 }
 

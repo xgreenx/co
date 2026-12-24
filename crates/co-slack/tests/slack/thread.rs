@@ -1,7 +1,7 @@
 //! What stands in Slack already: the talk before a question, the application's own post, and what was missed.
 
 use co_core::{ChatMessage, SlackConversation, SlackTime};
-use co_slack::{Heard, Remark, Speaker};
+use co_slack::{Heard, Remark, Speaker, Spot};
 
 use crate::made_up::{MadeUp, Reply, own};
 
@@ -62,8 +62,12 @@ fn a_question_comes_with_the_talk_before_it() {
 fn the_application_finds_its_own_post_by_its_mark() {
     let slack = MadeUp::with(&[(REPLIES, &[THREAD])]);
     let posted = |mark: &str| {
-        let found = slack.slack().posted((&shop(), time(0)), mark, &own());
-        found.expect("the thread")
+        let spot = Spot {
+            conversation: shop(),
+            thread: time(0),
+            mark: mark.to_owned(),
+        };
+        slack.slack().posted(&spot, &own()).expect("the thread")
     };
     let expected = ChatMessage::Slack {
         conversation: shop(),
@@ -73,13 +77,15 @@ fn the_application_finds_its_own_post_by_its_mark() {
     assert_eq!(posted("another"), None);
 }
 
+/// Break: refuse an edited message in a list too, and a question corrected meanwhile gets no answer.
 #[test]
 fn what_was_said_to_it_while_it_was_away_comes_the_oldest_first() {
     let page = Reply(
         200,
         "",
         r#"{"ok":true,"messages":[
-            {"type":"message","user":"U0ADA","text":"<@U0BOT> second","ts":"1760000005.000100"},
+            {"type":"message","user":"U0ADA","text":"<@U0BOT> second","ts":"1760000005.000100",
+             "edited":{"user":"U0ADA","ts":"1760000006.000000"}},
             {"type":"message","user":"U0EVE","text":"to the others","ts":"1760000004.000100"},
             {"type":"message","user":"U0ELSE","bot_id":"B0ELSE","text":"<@U0BOT> a program","ts":"1760000003.000100"},
             {"type":"message","user":"U0ADA","text":"<@U0BOT> first","ts":"1760000002.000100"}

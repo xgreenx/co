@@ -176,31 +176,29 @@ impl Questioning {
     /// Ends the question whose item `said` answers, with the messages that `told` makes of a text; false for a word
     /// that answers none.
     pub(crate) fn answered(&self, said: &Said, told: impl FnOnce(&str) -> String) -> Result<bool, Refusal> {
-        let Some(Word::Answer { item: n, text, .. }) = &said.word else {
+        let Some(Word::Answer { item: n, mark, text }) = &said.word else {
             return Ok(false);
         };
         let asked = self.sending.room.read(|mailroom| {
             let open = mailroom.questions().on_item(*n)?.clone();
-            let item = mailroom.awaited_items().find(|item| item.n == *n);
-            let details = item.and_then(|item| item.details.clone());
-            Some((open, details.map(|details| details.choices).unwrap_or_default()))
+            Some((open, mailroom.items().find(|item| item.n == *n)?))
         });
-        let Some((open, choices)) = asked else {
+        let Some((open, item)) = asked else {
             return Ok(false);
         };
         let scene = self.scene(&open.question.about.task)?;
+        // Written anew since the owner answered, the item no longer says what they read; their sentence does.
+        let read = item.mark().is_ok_and(|stands| stands == *mark);
+        let choices = item.details.map(|details| details.choices).unwrap_or_default();
         let settled = Settled::of(&choices, text);
         let settles = said.typed().map(|typed| match settled.then {
+            _ if !read => on_a_line(&said.sentence),
             Some(then) => then.to_owned(),
-            None => format!(
-                "{} {OWNER}: {}",
-                open.question.what,
-                typed.lines().next().unwrap_or_default()
-            ),
+            None => format!("{} {OWNER}: {}", item.what, typed.lines().next().unwrap_or_default()),
         });
         let text = match said.typed() {
-            Some(_) => settled.to_string(),
-            None => said.sentence.clone(),
+            Some(_) if read => settled.to_string(),
+            _ => said.sentence.clone(),
         };
         let word = said.id.to_string();
         let by = By {
@@ -210,6 +208,7 @@ impl Questioning {
         let given = Given {
             said: told(&text),
             struck: &[],
+            listed: read.then_some(item.what),
             how: How::Owner { word: said.id, settles },
         };
         self.settle(by, &scene, &open, given).map(|_| true)
@@ -263,9 +262,14 @@ impl Questioning {
                 return Err(refused("it does not hold".to_owned()).into());
             }
         }
+        let listed = self.sending.room.read(|mailroom| {
+            let item = mailroom.awaited_items().find(|item| Some(item.n) == open.item)?;
+            Some(item.what.clone())
+        });
         let given = Given {
             said: format!("{decision}, {}", taken.settles),
             struck: &[],
+            listed,
             how: How::Decision { decision },
         };
         self.settle(by.into(), scene, open, given)

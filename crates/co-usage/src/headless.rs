@@ -1,0 +1,118 @@
+//! One session of claude without a window: its command line, its environment, and the result it prints.
+
+use std::collections::BTreeMap;
+use std::ffi::OsStr;
+use std::path::Path;
+
+use co_core::Env;
+use serde::Deserialize;
+
+use crate::tokens::Tokens;
+
+/// The switches that keep the user's own context out of a session's first request, beside `--setting-sources ""`.
+const SWITCHES: [&str; 3] = [
+    "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
+    "CLAUDE_CODE_DISABLE_CLAUDE_MDS",
+    "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS",
+];
+
+/// A session that reads its input from stdin and ends with its answer. It loads no settings, hooks, CLAUDE.md,
+/// auto-memory, skills or tool servers but those its flags name, and no conversation of it is kept.
+#[derive(Clone, Copy, Debug)]
+pub struct Headless<'s> {
+    /// The program to run, `Home::claude`.
+    pub program: &'s Path,
+    /// The model, by its id in a model call.
+    pub model: &'s str,
+    /// Its whole system prompt.
+    pub prompt: &'s str,
+    /// claude's own tools it gets, joined by commas; empty for none.
+    pub tools: &'s str,
+}
+
+impl Headless<'_> {
+    /// Its command line, `flags` last: how it prints, and what this session has besides.
+    pub fn argv(&self, flags: &[&str]) -> Vec<String> {
+        let program = self.program.display().to_string();
+        let own = [
+            program.as_str(),
+            "-p",
+            "--model",
+            self.model,
+            "--system-prompt",
+            self.prompt,
+            "--tools",
+            self.tools,
+            "--setting-sources",
+            "",
+            "--strict-mcp-config",
+            "--disable-slash-commands",
+            "--no-session-persistence",
+        ];
+        own.iter().chain(flags).map(|word| (*word).to_owned()).collect()
+    }
+
+    /// Its environment: the variables of `caller` that `kept` names, and no other, with the switches that keep the
+    /// user's context and attachments out.
+    pub fn env(caller: &Env, kept: &[&str]) -> Env {
+        let kept = kept.iter().filter_map(|name| {
+            let (name, value) = caller.0.get_key_value(OsStr::new(name))?;
+            Some((name.clone(), value.clone()))
+        });
+        let switches = SWITCHES.map(|name| (name.into(), "1".into()));
+        Env(kept.chain(switches).collect()).attaching_nothing()
+    }
+}
+
+/// The result claude prints, whole with `--output-format json` and as the last line of `stream-json`. `A` is the answer
+/// in the session's `--json-schema`.
+#[derive(Debug, Deserialize)]
+pub struct HeadlessEnd<A> {
+    /// Whether the session failed; `result` says why.
+    #[serde(default)]
+    pub is_error: bool,
+    /// The answer's text.
+    #[serde(default)]
+    pub result: Option<String>,
+    /// The answer in its schema.
+    #[serde(default = "Option::default")]
+    pub structured_output: Option<A>,
+    #[serde(default)]
+    total_cost_usd: f64,
+    /// Every model's requests, a web search's included, where `usage` counts the main loop alone.
+    #[serde(rename = "modelUsage", default)]
+    models: BTreeMap<String, ModelUsage>,
+}
+
+/// One model's requests over a session.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ModelUsage {
+    input_tokens: u64,
+    output_tokens: u64,
+    cache_read_input_tokens: u64,
+    cache_creation_input_tokens: u64,
+    #[serde(default)]
+    web_search_requests: u64,
+}
+
+impl<A> HeadlessEnd<A> {
+    /// Every model's tokens, at the list price claude counted, its web searches' fee included.
+    pub fn spent(&self) -> Tokens {
+        let used = || self.models.values();
+        Tokens {
+            usd: self.total_cost_usd,
+            ..Tokens::counted(
+                used().map(|u| u.input_tokens).sum(),
+                used().map(|u| u.cache_creation_input_tokens).sum(),
+                used().map(|u| u.cache_read_input_tokens).sum(),
+                used().map(|u| u.output_tokens).sum(),
+            )
+        }
+    }
+
+    /// Its web searches.
+    pub fn searches(&self) -> u64 {
+        self.models.values().map(|used| used.web_search_requests).sum()
+    }
+}

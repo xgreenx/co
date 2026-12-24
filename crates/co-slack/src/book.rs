@@ -7,7 +7,9 @@ use std::io::{self, ErrorKind, Write as _};
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
-use co_core::{At, ChatMessage, ChatPerson, ChatRecord, ChatRecordError, ChatStep, SlackConversation, SlackTime};
+use co_core::{
+    At, ChatMessage, ChatPerson, ChatRecord, ChatRecordError, ChatStep, SlackConversation, SlackPerson, SlackTime,
+};
 use jiff::{SignedDuration, Timestamp};
 
 use crate::event::Heard;
@@ -190,6 +192,97 @@ impl Book {
     pub fn unfinished(&self) -> impl Iterator<Item = &[ChatRecord]> {
         let steps = self.messages.values().map(Vec::as_slice);
         steps.filter(|steps| !steps.last().is_some_and(|last| last.step.is_last()))
+    }
+
+    /// What is written of `message`, in its order.
+    pub fn steps(&self, message: &ChatMessage) -> &[ChatRecord] {
+        self.messages.get(message).map_or(&[], Vec::as_slice)
+    }
+
+    /// The answer that `message` got.
+    pub(crate) fn answer(&self, message: &ChatMessage) -> Option<&ChatMessage> {
+        match &self.steps(message).last()?.step {
+            ChatStep::Done { answer } => answer.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Each message that is not done yet, the oldest first.
+    pub(crate) fn waiting(&self) -> Vec<Heard> {
+        self.unfinished().filter_map(Heard::again).collect()
+    }
+
+    /// Each thread in which something was answered, or waits for it, since `since`, with the time of the newest message
+    /// heard there. A message outside every thread is the first of its own.
+    pub(crate) fn threads(&self, since: Timestamp) -> BTreeMap<(SlackConversation, SlackTime), SlackTime> {
+        let mut threads = BTreeMap::new();
+        for steps in self.messages.values() {
+            let is_silent = matches!(steps.last(), Some(last) if last.step == ChatStep::Done { answer: None });
+            if let Some(heard) = Heard::again(steps)
+                && Timestamp::from(heard.time) >= since
+            {
+                let (newest, is_ours) = threads
+                    .entry((heard.conversation, heard.thread))
+                    .or_insert((heard.time, false));
+                *newest = heard.time.max(*newest);
+                *is_ours |= !is_silent;
+            }
+        }
+        let ours = threads.into_iter().filter(|(_, (_, is_ours))| *is_ours);
+        ours.map(|(thread, (newest, _))| (thread, newest)).collect()
+    }
+
+    /// Each place in which something was heard, with the time of the newest message heard there.
+    pub(crate) fn places(&self) -> BTreeMap<SlackConversation, SlackTime> {
+        let mut places = BTreeMap::new();
+        for ChatMessage::Slack { conversation, time } in self.messages.keys() {
+            let newest = places.entry(conversation.clone()).or_insert(*time);
+            *newest = (*time).max(*newest);
+        }
+        places
+    }
+
+    /// How many messages `person` wrote within the `span` that ends with `last`, itself among them.
+    pub(crate) fn written_by(&self, person: &SlackPerson, last: SlackTime, span: SignedDuration) -> usize {
+        let since = Timestamp::from(last) - span;
+        let is_theirs =
+            |heard: &Heard| heard.from == *person && heard.time <= last && Timestamp::from(heard.time) > since;
+        let heard = self.messages.values().filter_map(|steps| Heard::again(steps));
+        heard.filter(is_theirs).count()
+    }
+
+    /// Each message a model has read since `since`, by who wrote it.
+    pub(crate) fn asked(&self, since: Timestamp) -> impl Iterator<Item = &ChatPerson> {
+        self.messages.values().filter_map(move |steps| {
+            let ChatStep::Taken { from, .. } = &steps.first()?.step else {
+                return None;
+            };
+            let asked = |record: &ChatRecord| record.step == ChatStep::Asked && Timestamp::from(record.at) >= since;
+            steps.iter().any(asked).then_some(from)
+        })
+    }
+
+    /// Whether something was answered in `conversation` since `since`.
+    pub(crate) fn answered(&self, conversation: &SlackConversation, since: Timestamp) -> bool {
+        self.messages.iter().any(|(message, steps)| {
+            let ChatMessage::Slack {
+                conversation: there, ..
+            } = message;
+            let is_answer = |record: &ChatRecord| {
+                matches!(record.step, ChatStep::Done { answer: Some(_) }) && Timestamp::from(record.at) >= since
+            };
+            there == conversation && steps.last().is_some_and(is_answer)
+        })
+    }
+
+    /// The message that gave the newest task in the thread that began with `thread`.
+    pub(crate) fn task_in(&self, thread: &ChatMessage) -> Option<&ChatMessage> {
+        let mut handed = self.messages.iter().rev().filter(|(_, steps)| {
+            let is_there =
+                |record: &ChatRecord| matches!(&record.step, ChatStep::Taken { thread: there, .. } if there == thread);
+            steps.first().is_some_and(is_there) && steps.iter().any(|record| record.step == ChatStep::Tasked)
+        });
+        handed.next().map(|(message, _)| message)
     }
 
     fn is_forgotten(steps: &[ChatRecord]) -> bool {

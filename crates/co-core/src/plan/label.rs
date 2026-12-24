@@ -75,7 +75,7 @@ fn short_id(word: &str) -> bool {
 }
 
 /// `text` without the marks of bold and code.
-fn unmarked(text: &str) -> String {
+pub fn unmarked(text: &str) -> String {
     text.replace("**", "").replace('`', "")
 }
 

@@ -7,7 +7,7 @@ mod prs;
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Build, Line, MemberName, Orbit, Plan, Refusal, Repo, Row, Screens, TaskId};
+use co_core::{At, Build, Line, MemberName, Orbit, Plan, Refusal, Repo, Row, Screens, TaskId, unmarked};
 use co_ledger::decisions::{Ledger, Moment};
 use co_messages::members::KeptStaff;
 use co_store::store::Store;
@@ -248,7 +248,7 @@ impl Reader {
         let paragraph: Vec<&str> = written.take_while(|line| !line.is_empty()).copied().collect();
         let paragraph = paragraph.join(" ");
         let end = paragraph.find(". ").map_or(paragraph.len(), |at| at + 1);
-        self.line(&paragraph[..end], &head.repos)
+        self.line(&unmarked(&paragraph[..end]), &head.repos)
     }
 
     /// The open rows of `plan`, the plan of the task of `head`, and how many of its rows are done. A row that names what
@@ -282,7 +282,7 @@ impl Reader {
             says: label.and_then(|label| self.line(&label.says?, repos)),
             owners: self.owners(row),
             free_for: row.free_for().and_then(|role| self.line(role, repos)),
-            on_hold: on_hold(row).and_then(|state| self.line(state, repos)),
+            on_hold: on_hold(row).and_then(|state| self.line(&unmarked(state), repos)),
         }
     }
 }
