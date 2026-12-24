@@ -1,4 +1,4 @@
-//! A pull request as `gh pr view` and `gh pr list` print it.
+//! A pull request as `gh pr view` prints it.
 
 use co_core::{PrState, Sha};
 use serde::Deserialize;
