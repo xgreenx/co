@@ -36,10 +36,11 @@ use co_messages::msg::reads::Reading;
 use co_messages::msg::stands::Standing;
 use co_messages::msg::taken::TakenRoute;
 use co_messages::msg::traffic::Carried;
-use co_messages::msg::wait::Wait;
+use co_messages::msg::wait::{LOOK, Wait};
 use co_messages::question;
 use co_messages::queue::{
-    GateRoute, HoldRoute, HoldsRoute, LastMergeLinesRoute, MergeLinesRoute, OpenRoute, ResolveRoute, UnholdRoute,
+    GateRoute, HoldRoute, HoldsRoute, LastMergeLinesRoute, MergeLinesRoute, OpenRoute, ResolveRoute, SelfMergeRoute,
+    SelfMergeSwitchRoute, UnholdRoute,
 };
 use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
@@ -362,6 +363,7 @@ impl<'d> Routes<'d> {
             self.hearing.clone(),
             Arc::clone(&deliveries),
             self.clock.clone(),
+            LOOK,
         );
         let decisions = Arc::new(StoreDecisions::of(
             self.daemon.store.clone(),
@@ -460,6 +462,8 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<ResolveRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<TakenRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<GateRoute, _>::of(sending.clone(), identify.clone())),
+            Arc::new(Served::<SelfMergeSwitchRoute, _>::of(sending.clone(), identify.clone())),
+            Arc::new(Served::<SelfMergeRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<HoldRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<UnholdRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<HoldsRoute, _>::of(sending.clone(), identify.clone())),

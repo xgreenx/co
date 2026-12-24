@@ -19,9 +19,8 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{At, CompanySession, MANAGER, MemberName, PullRequestRef, StoreJson, WordId};
+use co_core::{At, CompanySession, MANAGER, MemberName, Minute, PullRequestRef, StoreJson, WordId};
 use co_store::roster::Directory;
-use jiff::Timestamp;
 use serde::Serialize;
 
 use record::{Awaited, AwaitedLater, Ending, Merge, MergeLine, MessageId, Sent, Wake};
@@ -133,7 +132,7 @@ impl Awaited {
         let (n, word) = (self.n, later.word);
         let text = match later.until {
             Some(until) => {
-                let until = Timestamp::from(until).strftime("%Y-%m-%d %H:%M");
+                let until = Minute::from(until);
                 format!(
                     "{OWNER} put item {n} off ({word}): it comes back at {until} UTC. {}",
                     self.what

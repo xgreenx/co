@@ -34,8 +34,8 @@ use crate::runwatch::MainRow;
 use co_core::company::OWNER_LOGIN;
 use co_core::daemon::Serves;
 use co_core::{
-    At, Clock, Home, MANAGER, MergeTable, PrState, PullRequestRef, Refusal, Repo, Ruling, RunRef, Sha, StaffLimits,
-    TEAM_LEAD,
+    At, Clock, Home, MANAGER, MergeTable, PrState, PullRequestRef, Refusal, Repo, Ruling, RunRef, Sha, ShortSha as _,
+    StaffLimits, TEAM_LEAD,
 };
 use co_github::{Activity, Carry, Ci, GitHub, GitHubError, Known, Login, Outcome, ReviewState, RunStand, Settlement};
 use co_messages::members::KeptStaff;
@@ -1595,7 +1595,6 @@ impl Told {
     /// The notice on `url` of `task`: a comment's names its author and links it, without the text it quotes; CI's
     /// names the head and the failing checks.
     fn text(&self, task: &str, url: &str) -> String {
-        let short = |sha: &str| sha.get(..7).unwrap_or(sha).to_owned();
         match self {
             Told::OwnerMerged { by, at } => {
                 let at = at.map(|at| format!(" at {at}")).unwrap_or_default();
@@ -1628,7 +1627,7 @@ impl Told {
                 let at = if commit.is_empty() {
                     String::new()
                 } else {
-                    format!(" at {}", short(commit))
+                    format!(" at {}", commit.short_sha())
                 };
                 format!("{task}: {author} reviewed {url}{at}: {state}: {url}#pullrequestreview-{id}")
             }
@@ -1652,13 +1651,17 @@ impl Told {
                 } else {
                     failing.join(", ")
                 };
-                format!("{task}: {url}: CI red at {}{}: {failing}", short(head), since(*failed))
+                format!(
+                    "{task}: {url}: CI red at {}{}: {failing}",
+                    head.short_sha(),
+                    since(*failed)
+                )
             }
             Told::Ci {
                 head,
                 outcome: Outcome::Passed,
                 ..
-            } => format!("{task}: {url}: CI passed at {}", short(head)),
+            } => format!("{task}: {url}: CI passed at {}", head.short_sha()),
         }
     }
 }

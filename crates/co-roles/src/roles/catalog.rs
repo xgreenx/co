@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::LazyLock;
 
-use co_core::{Build, ConfigError, Effort, Refusal, pattern};
+use co_core::{Build, ConfigError, Effort, Refusal, ShortSha as _, pattern};
 use indexmap::IndexMap;
 use regex::Regex;
 use serde::Deserialize;
@@ -67,7 +67,7 @@ pub struct Pin {
 impl Pin {
     /// The commit's first seven characters.
     pub fn short(&self) -> &str {
-        self.commit.get(..7).unwrap_or(&self.commit)
+        self.commit.short_sha()
     }
 }
 

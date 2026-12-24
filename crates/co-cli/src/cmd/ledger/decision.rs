@@ -14,7 +14,7 @@ use std::fmt;
 use clap::{ArgGroup, Args, Subcommand};
 use co_core::company::OWNER;
 use co_core::daemon::{Daemon, ask};
-use co_core::{DecisionId, NoteId, Plan, Refusal, TaskId, WordId};
+use co_core::{DecisionId, NoteId, OneLine as _, Plan, Refusal, TaskId, WordId};
 use co_github::Carry;
 use co_ledger::decisions::{self, Decision, Draft, Ledger, Level, Said, Settles as _, Spoken};
 use co_ledger::notes::{self, Move, Moving, Notes, Source, State};
@@ -257,17 +257,7 @@ impl DecisionAdd {
                 .map(|near| &near.note.note)
                 .filter(|note| !rechecked.contains(&note.id))
                 .take(RECORDS)
-                .map(|note| {
-                    (
-                        note.id,
-                        note.form
-                            .text
-                            .to_string()
-                            .split_whitespace()
-                            .collect::<Vec<_>>()
-                            .join(" "),
-                    )
-                })
+                .map(|note| (note.id, note.form.text.to_string().one_line()))
                 .collect();
             let replaced = decision.supersedes.and_then(|old| ledger.recorded(old));
             office.print_pages(write, [Some(&decision), replaced].into_iter().flatten())?;

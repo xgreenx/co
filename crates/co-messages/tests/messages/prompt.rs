@@ -28,7 +28,7 @@ use co_messages::msg::decisions::{Decisions, LogEnd};
 use co_messages::msg::delivered::{Delivered, Deliveries, Underway};
 use co_messages::msg::prompt::{DELIVERED, Prompting, Starts, WAKE_HOLD};
 use co_messages::msg::reads::Reading;
-use co_messages::msg::wait::{GRACE, Heard, Hearing, Wait};
+use co_messages::msg::wait::{GRACE, Heard, Hearing, LOOK, Wait};
 use co_messages::queue::{Item, OpenRoute, Owing};
 use co_session::session::SessionId;
 use co_store::roster::Directory;
@@ -421,6 +421,7 @@ impl Desk {
             Arc::new(self.ear),
             Arc::clone(&self.deliveries),
             Arc::new(Stopped(at)),
+            LOOK,
         );
         let asking = As(JOINED).asking(&CALLER).unwrap_or_else(|e| panic!("{e}"));
         let ask = WaitAsk {
