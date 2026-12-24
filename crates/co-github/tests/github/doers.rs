@@ -123,6 +123,15 @@ fn before(by: &str) -> Before {
         newest: Some(40),
         approvals: Vec::new(),
         base: Some("main".into()),
+        draft: false,
+    }
+}
+
+/// [`before`] by the owner, on a draft.
+fn before_a_draft() -> Before {
+    Before {
+        draft: true,
+        ..before(&OWNER_LOGIN)
     }
 }
 
@@ -267,12 +276,27 @@ fn a_draft_is_marked_ready_and_then_merged() {
 fn a_draft_that_a_rule_holds_back_is_marked_ready_and_not_merged() {
     let script = ScriptedGh::new(&[draft(), draft(), Answer::ok("{}"), mergeable("blocked")]);
     let company = Company::new(script.gh());
-    let seen = company.doers().start(&merge(), &doer("owner"), &before(&OWNER_LOGIN));
+    let seen = company.doers().start(&merge(), &doer("owner"), &before_a_draft());
     let Seen::NotDone { why } = seen else {
         panic!("{seen:?}")
     };
     assert!(why.contains("marked ready") && why.contains("a rule of main"), "{why}");
     assert_eq!(writes(&script), 1);
+}
+
+/// Its author holds it back that way. Break: mark ready whatever is a draft at the start, and it merges.
+#[test]
+fn a_pull_request_made_a_draft_since_the_look_stays_one() {
+    let script = ScriptedGh::new(&[open(), draft()]);
+    let company = Company::new(script.gh());
+    let (doers, owner) = (company.doers(), doer("owner"));
+    let before = doers.before(&merge(), &owner).expect("it can start");
+    let seen = doers.start(&merge(), &owner, &before);
+    assert!(
+        matches!(&seen, Seen::NotDone { why } if why.contains("made a draft since")),
+        "{seen:?}"
+    );
+    assert_eq!(writes(&script), 0);
 }
 
 /// Break: hand a program a draft, which nobody marked ready for it.

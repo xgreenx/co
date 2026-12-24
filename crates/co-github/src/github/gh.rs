@@ -25,15 +25,15 @@ use crate::github::listed::{Listed, ViewedPr};
 use crate::github::pause::{Pauses, Quota};
 use crate::github::process::{Run, Tool};
 use crate::github::pull_request::{
-    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeMethod, MergeMethods, MergeState,
-    Merged, Note, PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
+    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeMethods, MergeState, Merged, Note,
+    PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
 };
 use crate::github::reader::ReadTokens;
 use crate::github::rest::{
     self, Approval, Comment, CommitName, Compared, GitCommit, ListedIssue, MergeBase, Pull, Pulled, Repository, Review,
     Runs, Side, Standing, Written,
 };
-use crate::github::{ByPr, GitHub, Merger, Result};
+use crate::github::{ByPr, GitHub, Result};
 
 /// The open issues one read of a watched label lists, newest first.
 const ISSUES: usize = 100;
@@ -187,29 +187,6 @@ impl Gh {
             }
             Err(e) => Err(e),
         }
-    }
-}
-
-impl Merger for Gh {
-    fn merge(&self, pr: &PullRequestRef, sha: &Sha, method: MergeMethod) -> Result<()> {
-        let method = match method {
-            MergeMethod::Rebase => "--rebase",
-            MergeMethod::Merge => "--merge",
-            MergeMethod::Squash => "--squash",
-        };
-        self.api
-            .tool
-            .command(&[
-                "pr",
-                "merge",
-                &pr.to_string(),
-                method,
-                "--match-head-commit",
-                sha.as_str(),
-            ])
-            .env(self.api.tool.env.clone().without_tokens())
-            .answer(&self.api.tool.process)?;
-        Ok(())
     }
 }
 

@@ -195,6 +195,7 @@ impl Acting for World {
             newest: None,
             approvals: Vec::new(),
             base: None,
+            draft: false,
         })
     }
 

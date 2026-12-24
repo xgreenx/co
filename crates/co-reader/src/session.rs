@@ -10,7 +10,7 @@ use std::time::Duration;
 use co_core::company::OWNER;
 use co_core::{Command, CommandRunner, Env, RunError};
 use co_usage::Tokens;
-use serde::de::IgnoredAny;
+use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -22,7 +22,7 @@ use crate::screen::Screen;
 const PROMPT: &str = include_str!("prompt.md");
 /// The tool server's name, and the rule that lets the session call each of its tools.
 const SERVER: &str = "look";
-const TOOLS: &str = "mcp__look";
+pub(crate) const TOOLS: &str = "mcp__look";
 /// How long one reading may take.
 const DEADLINE: Duration = Duration::from_secs(10 * 60);
 /// The caller's variables the session keeps: its PATH, home and user, so it signs in as the user does, and its locale.
@@ -212,6 +212,21 @@ struct Servers<'s> {
     mcp_servers: BTreeMap<&'static str, Served<'s>>,
 }
 
+/// The text of `--mcp-config` for the command line `server`, which serves the look-ups.
+pub(crate) fn served(server: &[String]) -> Result<String, serde_json::Error> {
+    let (command, args) = server.split_first().map_or(("", &[][..]), |(c, a)| (c.as_str(), a));
+    serde_json::to_string(&Servers {
+        mcp_servers: BTreeMap::from([(
+            SERVER,
+            Served {
+                command,
+                args,
+                always_load: true,
+            },
+        )]),
+    })
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Served<'s> {
@@ -224,7 +239,7 @@ struct Served<'s> {
 /// A line of `--output-format stream-json`.
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-enum Line {
+enum Line<A> {
     System {
         /// The model's tools, on the session's first line.
         #[serde(default)]
@@ -233,7 +248,7 @@ enum Line {
     User {
         message: Message,
     },
-    Result(Box<Ending<Answer>>),
+    Result(Box<Ending<A>>),
     #[serde(other)]
     Other,
 }
@@ -275,6 +290,40 @@ enum Parts {
 struct Part {
     #[serde(default)]
     text: String,
+}
+
+/// What a session with look-ups printed.
+pub(crate) struct Heard<A> {
+    /// What the look-ups answered, by number; one that was refused is not there.
+    pub(crate) answered: BTreeMap<u32, String>,
+    /// Whether the look-ups reached the model.
+    pub(crate) served: bool,
+    /// Its last line; none where it printed none.
+    pub(crate) ending: Option<Ending<A>>,
+}
+
+impl<A: DeserializeOwned> Heard<A> {
+    /// What `stdout`, a stream of JSON lines, says.
+    pub(crate) fn of(stdout: &[u8]) -> Result<Heard<A>, serde_json::Error> {
+        let mut heard = Heard {
+            answered: BTreeMap::new(),
+            served: false,
+            ending: None,
+        };
+        for line in stdout.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
+            match serde_json::from_slice::<Line<A>>(line)? {
+                Line::User {
+                    message: Message {
+                        content: Content::Blocks(blocks),
+                    },
+                } => heard.answered.extend(blocks.iter().filter_map(Block::answered)),
+                Line::System { tools } => heard.served |= tools.iter().any(|tool| tool.starts_with(TOOLS)),
+                Line::Result(last) => heard.ending = Some(*last),
+                Line::User { .. } | Line::Other => {}
+            }
+        }
+        Ok(heard)
+    }
 }
 
 /// claude's last line.
@@ -347,24 +396,11 @@ impl Reader<'_> {
             .cwd(&self.folder)
             .input(question);
         let done = self.runner.run(&command)?;
-        let mut answered = BTreeMap::new();
-        let mut ending = None;
-        let mut served = false;
-        for line in done.stdout.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
-            match serde_json::from_slice::<Line>(line) {
-                Ok(Line::User {
-                    message: Message {
-                        content: Content::Blocks(blocks),
-                    },
-                }) => answered.extend(blocks.iter().filter_map(Block::answered)),
-                Ok(Line::System { tools }) => served |= tools.iter().any(|tool| tool.starts_with(TOOLS)),
-                Ok(Line::Result(last)) => ending = Some(*last),
-                Ok(_) => {}
-                Err(source) => {
-                    return Err(ReadError::Json { what: "stream", source });
-                }
-            }
-        }
+        let Heard {
+            answered,
+            served,
+            ending,
+        } = Heard::<Answer>::of(&done.stdout).map_err(|source| ReadError::Json { what: "stream", source })?;
         let Some(ending) = ending else {
             done.checked()?;
             return Err(ReadError::Unanswered {
@@ -400,21 +436,7 @@ impl Reader<'_> {
     }
 
     fn argv(&self) -> Result<Vec<String>, ReadError> {
-        let (command, args) = self
-            .server
-            .split_first()
-            .map_or(("", &[][..]), |(c, a)| (c.as_str(), a));
-        let servers = Servers {
-            mcp_servers: BTreeMap::from([(
-                SERVER,
-                Served {
-                    command,
-                    args,
-                    always_load: true,
-                },
-            )]),
-        };
-        let servers = serde_json::to_string(&servers).map_err(|source| ReadError::Json {
+        let servers = served(&self.server).map_err(|source| ReadError::Json {
             what: "tool server",
             source,
         })?;

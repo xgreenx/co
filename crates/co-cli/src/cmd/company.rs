@@ -17,10 +17,10 @@ use co_core::company::{OWNER, OWNER_WORD};
 use co_core::daemon::ask;
 use co_core::details::Draft;
 use co_core::{
-    At, Body, CompanySession, Config, Decision, DecisionId, MANAGER, PullRequestRef, QuestionId, Refusal, Routing, Row,
-    SessionRecords, Sha, Subject, System, TEAM_LEAD, TaskId, Verdict,
+    Acts, ActsError, At, Body, CompanySession, Config, Decision, DecisionId, MANAGER, PullRequestRef, QuestionId,
+    Refusal, Routing, Row, SessionRecords, Sha, Subject, System, TEAM_LEAD, TaskId, Verdict,
 };
-use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known, Merger};
+use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known};
 use co_ledger::decisions::Ledger;
 use co_ledger::needs::Question;
 use co_messages::envelope::{Kind, MessageId, Outgoing, Received, SendRoute, Sender, SentTo, ShowRoute, StandsRoute};
@@ -40,7 +40,7 @@ use co_review::findings::Findings;
 use co_review::holds::Holds;
 use co_review::link::{Link, LinkedFrom, Linking};
 use co_review::live::Live;
-use co_review::merge::{Attempt, MergeRequest, Merged};
+use co_review::merge::{Attempt, MergeRequest, Merged, Merging};
 use co_review::plan::{Freed, HandFile, Planned, Rewrite};
 use co_review::questions::Questions;
 use co_review::verdict::{Judgment, Word};
@@ -55,6 +55,7 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 
 use crate::cmd::awaited::{DetailsArgs, Hinted};
+use crate::cmd::doers::CompanyDoers;
 use crate::cmd::msg::ring::Machine;
 use crate::cmd::msg::{ANSWER, BodyFile, Print, Sent};
 use crate::cmd::reading::AppReads;
@@ -885,7 +886,7 @@ impl MergeArgs {
 
     /// Merges each PR asked in `co`, printing where each stood and the merges through `post`; refused with why each of
     /// the others did not merge. The daemon hears of each merge at once and answers its line.
-    fn act(self, co: &mut Company<'_>, post: Post<'_, '_>, github: &(impl GitHub + Merger)) -> Result<(), Refusal> {
+    fn act(self, co: &mut Company<'_>, post: Post<'_, '_>, github: &Arc<Gh>) -> Result<(), Refusal> {
         if self.read.is_some() && self.re.len() > 1 {
             return Err(Refusal::new(
                 "--read is for what one PR stopped on: name its merge line alone.",
@@ -897,6 +898,16 @@ impl MergeArgs {
         };
         let (requests, mut refused) = self.requests(&lines);
         let Post { place, out } = post;
+        let approvals = &co.config.approvals;
+        let unread = |error: ActsError| Refusal::new(error.to_string());
+        let doers = CompanyDoers::installed(github, co.build, approvals, &place.records_home()?, &place.state_dir()?)
+            .map_err(unread)?;
+        let by = Merging {
+            github: &**github,
+            acting: &doers,
+            acts: Acts::installed(co.build).map_err(unread)?,
+            again: AskAgain::default(),
+        };
         let out = RefCell::new(out);
         // What it says stops no merge, nor does a line that can't be written.
         let before = |request: &MergeRequest, how| {
@@ -914,18 +925,19 @@ impl MergeArgs {
             );
             let _ = out.borrow_mut().print(said);
         };
-        for Attempt { request, state, merged } in co.merge(github, &requests, AskAgain::default(), before) {
+        for Attempt { request, state, merged } in co.merge(by, &requests, before) {
             let mut out = out.borrow_mut();
             if let Some(state) = state {
                 out.print(state)?;
             }
             let MergeRequest { pr, sha, .. } = request;
             match merged {
-                Ok(Merged { method, unnamed }) => {
+                Ok(Merged { method, by, unnamed }) => {
                     for line in unnamed {
                         out.print(format_args!("{line}\n"))?;
                     }
-                    out.print(format_args!("merged {pr} at {sha} by {method}\n"))?;
+                    let login = by.map(|login| format!(", as {login}")).unwrap_or_default();
+                    out.print(format_args!("merged {pr} at {sha} by {method}{login}\n"))?;
                 }
                 Err(why) => {
                     refused.push(why);
@@ -971,7 +983,7 @@ impl Command for PrArgs {
                 "a merge reads the company's own store, never a CO_STORE folder.",
             ));
         }
-        let github = place.github()?.with_reserve();
+        let github = Arc::new(place.github()?.with_reserve());
         let cwd = std::env::current_dir().map_err(|e| Refusal::new(format!("no working folder: {e}")))?;
         let merged = match self {
             PrArgs::Merge(_) => Some(place.gated()?),
@@ -983,7 +995,7 @@ impl Command for PrArgs {
         };
         let mut co = Company {
             config,
-            carry: Box::new(place.carry(&github)?),
+            carry: Box::new(place.carry(github.as_ref())?),
             ..place.acting(place.store(&checked)?)?
         };
         let out = &mut *ctx.out;
@@ -995,16 +1007,10 @@ impl Command for PrArgs {
 impl PrArgs {
     /// Runs it in `co`, reading the PR through `github` from the checkout in the folder `cwd`, and sending its messages
     /// through `post`, which prints too.
-    fn act(
-        self,
-        co: &mut Company<'_>,
-        mut post: Post<'_, '_>,
-        github: &(impl GitHub + Merger),
-        cwd: &Path,
-    ) -> Result<(), Refusal> {
+    fn act(self, co: &mut Company<'_>, mut post: Post<'_, '_>, github: &Arc<Gh>, cwd: &Path) -> Result<(), Refusal> {
         match self {
-            PrArgs::Diff(diff) => post.out.print(diff.diff(co, github, cwd)?)?,
-            PrArgs::State { url } => post.out.print(co.state(github, &url)?)?,
+            PrArgs::Diff(diff) => post.out.print(diff.diff(co, github.as_ref(), cwd)?)?,
+            PrArgs::State { url } => post.out.print(co.state(github.as_ref(), &url)?)?,
             PrArgs::Merge(merge) => merge.act(co, post, github)?,
             PrArgs::Link { id, url, head, branch } => {
                 let linking = co.may_link(id.as_str(), &url)?;
