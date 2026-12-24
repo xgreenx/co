@@ -11,6 +11,7 @@ use co_messages::traffic::TrafficRoute;
 use co_page::day::DayRoute;
 use co_page::decisions::DecisionsRoute;
 use co_page::deploys::DeploysRoute;
+use co_page::disk::{AskDisk, DiskRoute};
 use co_page::follow::{FollowRoute, Marks};
 use co_page::history::HistoryRoute;
 use co_page::look::LookRoute;
@@ -82,6 +83,8 @@ pub(crate) enum Question {
     Traffic,
     /// How the company's own switches stand.
     Switches,
+    /// What could go from the machine's disk.
+    Disk,
     /// What was said about a task.
     Talk,
     /// What was done in one task.
@@ -114,6 +117,7 @@ impl Question {
             DayRoute::NAME => Some(Question::Day),
             TrafficRoute::NAME => Some(Question::Traffic),
             SwitchesRoute::NAME => Some(Question::Switches),
+            DiskRoute::NAME => Some(Question::Disk),
             TalkRoute::NAME => Some(Question::Talk),
             HistoryRoute::NAME => Some(Question::History),
             NotesRoute::NAME => Some(Question::Notes),
@@ -135,7 +139,8 @@ impl Question {
             Ok(Arc::new(Text::from(json)))
         };
         match self {
-            Question::Follow => read(),
+            // A copy would begin no new look, and hold an old free space.
+            Question::Follow | Question::Disk => read(),
             _ => shared.copies.outcome((self, query.to_owned()), &shared.follower, read),
         }
     }
@@ -154,6 +159,7 @@ impl Question {
             Question::Day => fields.ask().and_then(|ask| answer::<DayRoute>(&ask, daemon)),
             Question::Traffic => fields.ask().and_then(|ask| answer::<TrafficRoute>(&ask, daemon)),
             Question::Switches => fields.none().and_then(|ask| answer::<SwitchesRoute>(&ask, daemon)),
+            Question::Disk => answer::<DiskRoute>(&fields.disk()?, daemon),
             Question::Talk => fields.ask().and_then(|ask| answer::<TalkRoute>(&ask, daemon)),
             Question::History => fields.ask().and_then(|ask| answer::<HistoryRoute>(&ask, daemon)),
             Question::Notes => fields.none().and_then(|ask| answer::<NotesRoute>(&ask, daemon)),
@@ -235,9 +241,16 @@ impl Fields {
             prs: self.take("prs")?,
             unnamed: self.take("unnamed")?,
             quiet: self.take("quiet")?,
+            disk: self.take("disk")?,
             deploys: self.take("deploys")?,
         };
         self.none().map(|()| Some(marks))
+    }
+
+    /// What a page asks of the disk: the last look, unless it asks for another.
+    fn disk(mut self) -> Result<AskDisk, NoAnswer> {
+        let again = !self.0.is_empty() && self.take("again")?;
+        self.none().map(|()| AskDisk { again })
     }
 
     /// Takes out the value of the field `name`, which has to be there.

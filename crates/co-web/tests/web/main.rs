@@ -20,6 +20,7 @@ use co_messages::traffic::{Moves, Start, TrafficRoute};
 use co_messages::word::LONGEST;
 use co_page::day::{Ask, Day, DayRoute};
 use co_page::decisions::{self, Decisions, DecisionsRoute};
+use co_page::disk::{AskDisk, DiskRoute, DiskStands};
 use co_page::follow::{Follow, FollowRoute, Followed, Marks};
 use co_page::history::{self, HistoryRoute, Past};
 use co_page::look;
@@ -187,6 +188,7 @@ fn marks(moves: u64) -> Marks {
         prs: 0,
         unnamed: 1,
         quiet: 0,
+        disk: 0,
         deploys: 0,
     }
 }
@@ -194,7 +196,7 @@ fn marks(moves: u64) -> Marks {
 /// The question of a page that holds the marks after `moves` changes.
 fn follows(moves: u64) -> String {
     format!(
-        "/answers/page.follow?started=2026-05-04T09%3A00%3A00%2B00%3A00&mail=7&store={moves}&staff=0&waits=3&prs=0&unnamed=1&quiet=0&deploys=0"
+        "/answers/page.follow?started=2026-05-04T09%3A00%3A00%2B00%3A00&mail=7&store={moves}&staff=0&waits=3&prs=0&unnamed=1&quiet=0&disk=0&deploys=0"
     )
 }
 
@@ -961,8 +963,8 @@ fn a_question_that_does_not_fit_its_route_is_refused_without_its_words() {
         "msg.traffic",
         "msg.traffic?since=2026-05-04T09:30:00%2B00:00&after=M-000001",
         "page.follow?store=1",
-        "page.follow?started=2026-05-04T09:00:00%2B00:00&mail=7&store=-1&staff=0&waits=3&prs=0&unnamed=1&quiet=0&deploys=0",
-        "page.follow?started=2026-05-04T09:00:00%2B00:00&mail=7&store=1&staff=0&waits=3&prs=0&unnamed=1&quiet=0&deploys=0&poll=9",
+        "page.follow?started=2026-05-04T09:00:00%2B00:00&mail=7&store=-1&staff=0&waits=3&prs=0&unnamed=1&quiet=0&disk=0&deploys=0",
+        "page.follow?started=2026-05-04T09:00:00%2B00:00&mail=7&store=1&staff=0&waits=3&prs=0&unnamed=1&quiet=0&disk=0&deploys=0&poll=9",
     ] {
         let answer = page.get(&format!("/answers/{question}"));
         assert_eq!(
@@ -1151,4 +1153,30 @@ fn an_ask_that_panics_gives_its_place_back() {
         assert_eq!(lost, "");
     }
     assert_eq!(page.get("/answers/page.follow").status, "HTTP/1.1 200 OK");
+}
+
+/// Break: keep a copy of the answer, and the second press on "Look again" begins no look.
+#[test]
+fn each_ask_for_a_new_look_at_the_disk_reaches_the_daemon() {
+    let stands = DiskStands {
+        looked_at: None,
+        looking: true,
+        failed: None,
+        free: 7,
+        kinds: Vec::new(),
+        docker_off: false,
+    };
+    let company = Company::default().replies::<DiskRoute>(&Reply::Answer(stands.clone()));
+    let page = Page::of(company.clone());
+
+    for _ in 0..2 {
+        let answer = page.get("/answers/disk.look?again=true");
+        assert_eq!(
+            serde_json::from_str::<DiskStands>(&answer.body).expect("the answer"),
+            stands
+        );
+        assert_eq!(company.asked::<DiskRoute>(), [AskDisk { again: true }]);
+    }
+    page.get("/answers/disk.look");
+    assert_eq!(company.asked::<DiskRoute>(), [AskDisk { again: false }]);
 }
