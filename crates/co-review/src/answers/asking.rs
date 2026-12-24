@@ -155,7 +155,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// Why the change at `at` can't merge yet: an answer its reviewer has not judged. None unless the settings hold
     /// approves back.
     pub(crate) fn unjudged(&self, github: &impl GitHub, at: AskedAt<'_>) -> Result<Option<String>, CompanyError> {
-        let Some(questions) = self.questions_asked()?.filter(Questions::held) else {
+        let (questions, unread) = Questions::of_approve(self.build)?;
+        if let Some(why) = unread {
+            tracing::warn!(%why, "the sets of questions do not read; a merge waits for none of them");
+        }
+        let Some(questions) = questions.filter(Questions::held) else {
             return Ok(None);
         };
         let (mut log, asked) = self.asked_at(&mut HeadTexts::new(github, at), &questions)?;
@@ -279,9 +283,24 @@ impl Company<'_, Store> {
     /// where a review group is the auditor's alone, else a developer that isn't the author. The verdict records its
     /// judgements. Nothing for any other verdict, and for one that does not stand at the live head.
     pub fn weigh(&self, github: &impl GitHub, asked: &Judgment<'_>) -> Result<Weighed, CompanyError> {
-        let Some(questions) = self.questions_asked()? else {
-            return Ok(Weighed::default());
+        let (questions, unread) = Questions::of_approve(self.build)?;
+        let mut weighed = match questions {
+            Some(questions) => self.weigh_by(github, asked, &questions)?,
+            None => Weighed::default(),
         };
+        if let Some(why) = unread {
+            weighed.said.push_str(&format!("no set of questions is read: {why}\n"));
+        }
+        Ok(weighed)
+    }
+
+    /// The same by `questions`.
+    fn weigh_by(
+        &self,
+        github: &impl GitHub,
+        asked: &Judgment<'_>,
+        questions: &Questions,
+    ) -> Result<Weighed, CompanyError> {
         let Some(calls) = &questions.calls else {
             return Ok(Weighed::default());
         };
@@ -315,7 +334,7 @@ impl Company<'_, Store> {
             pr,
             sha,
         };
-        let mut head = match self.ask(&mut HeadTexts::new(github, at), &questions) {
+        let mut head = match self.ask(&mut HeadTexts::new(github, at), questions) {
             Err(why) if !questions.held() => {
                 return Ok(Weighed {
                     said: NotAsked(&why).to_string(),
@@ -357,7 +376,19 @@ impl Company<'_, Store> {
             judged,
             ..Weighed::default()
         };
-        let Some(waits) = head.waits().filter(|_| decision == Some(Decision::Approve)) else {
+        if decision != Some(Decision::Approve) {
+            return Ok(weighed);
+        }
+        let unasked = head.unasked();
+        if !unasked.is_empty() {
+            let names: Vec<String> = unasked.iter().map(QuestionName::to_string).collect();
+            weighed.said.push_str(&format!(
+                "approved without {} question(s) about calls past the limit: {}\n",
+                names.len(),
+                names.join(", ")
+            ));
+        }
+        let Some(waits) = head.waits() else {
             return Ok(weighed);
         };
         let author = author.map(String::as_str).unwrap_or_default();
@@ -366,7 +397,7 @@ impl Company<'_, Store> {
             head: &head,
             waits: &waits,
             calls,
-            questions: &questions,
+            questions,
         };
         if !questions.held() {
             weighed.said = format!("{}not held up: {lists}", weighed.said);

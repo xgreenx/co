@@ -194,13 +194,17 @@ impl Case {
     /// The same, with sets of questions about the whole change.
     fn with_sets(mode: &str) -> Outcome<Case> {
         let case = Case::open(mode)?;
-        let at = case.suite.root().join("build");
-        for (name, text) in [("questions.toml", SETS), ("scopes.toml", SCOPES)] {
-            let file = at.join(name);
-            std::fs::remove_file(&file)?;
-            std::fs::write(file, text)?;
-        }
+        case.set("questions.toml", SETS)?;
+        case.set("scopes.toml", SCOPES)?;
         Ok(case)
+    }
+
+    /// The settings file `name` holds `text`, in place of the example's.
+    fn set(&self, name: &str, text: &str) -> Outcome {
+        let file = self.suite.root().join("build").join(name);
+        std::fs::remove_file(&file)?;
+        std::fs::write(file, text)?;
+        Ok(())
     }
 
     /// The change at `head` adds `src/net.rs` with `lines`.
@@ -580,6 +584,55 @@ fn a_merge_waits_for_a_call_nobody_judged() -> Outcome {
     case.link("developer", Some(&ANSWERS))?;
     assert_eq!(case.refused(&HELD)?, "");
     assert_eq!(stops(&case)?, Vec::<String>::new());
+    Ok(())
+}
+
+/// Breaks: end the approve, or the merge, with the error of the sets; let either through without the calls' answers.
+#[test]
+fn sets_that_do_not_read_are_told_of_and_the_calls_still_hold() -> Outcome {
+    let mut case = Case::with_sets("held")?;
+    case.github = merge::github();
+    case.push(HEAD, ONE);
+    case.desk = case.desk.approved(URL)?.later();
+    case.link("developer", None)?;
+    case.set("scopes.toml", "no scope")?;
+    let request = MergeRequest {
+        pr: pull(URL),
+        sha: case.head.clone(),
+        joint: false,
+        unnamed: None,
+        read: Some(LATER.parse()?),
+        decision: None,
+    };
+    let mut co = case.desk.co("manager");
+    let state = co.state(&case.github, &request.pr)?;
+    let stops = co.stops(&case.github, &request, &state)?;
+    assert!(
+        matches!(&stops[..], [stop] if stop.why.contains("wait for the author's answers")),
+        "{stops:?}"
+    );
+    assert!(case.refused(&[])?.starts_with("approve refused"));
+
+    case.set("scopes.toml", SCOPES)?;
+    case.link("developer", Some(&ANSWERS))?;
+    case.set("scopes.toml", "no scope")?;
+    let weighed = case.weigh("peer", &[], &HELD)?;
+    assert!(weighed.refused.is_none(), "{weighed:?}");
+    assert!(weighed.said.starts_with("no set of questions is read: "), "{weighed:?}");
+    Ok(())
+}
+
+/// Break: let the approve through in silence.
+#[test]
+fn an_approve_names_the_questions_about_calls_past_the_limit() -> Outcome {
+    let mut case = Case::with_sets("held")?;
+    case.set("questions.toml", &SETS.replace("small = 3", "small = 1"))?;
+    case.push(HEAD, ONE);
+    case.link("developer", Some(&ANSWERS[..1]))?;
+    let weighed = case.weigh("peer", &[], &HELD[..1])?;
+    assert!(weighed.refused.is_none(), "{weighed:?}");
+    let named = "approved without 1 question(s) about calls past the limit: refusing\n";
+    assert_eq!(weighed.said, named);
     Ok(())
 }
 
