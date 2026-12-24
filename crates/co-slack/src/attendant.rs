@@ -1,0 +1,431 @@
+//! What the application does with a message: it asks who wrote it and who reads along, and answers, hands a task to the
+//! team, or stays silent. Everything it did stands in the record, so that a death in between repeats nothing.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use co_core::{
+    Approvals, At, ChatMessage, ChatPerson, ChatRecord, ChatStep, ChatWords, Leaving, Proof, SlackConversation,
+    SlackGrant, SlackPlace, SlackRight, SlackSettings, SlackTime,
+};
+use co_reader::{Ask, Earlier, Reply};
+use jiff::{SignedDuration, Timestamp};
+
+use crate::book::{Book, BookError};
+use crate::call::{Slack, SlackCallError, SlackSelf};
+use crate::event::Heard;
+use crate::mind::{ChatQuestion, Mind};
+use crate::room::Room;
+use crate::say::{Spot, Unsaid, Utterance};
+use crate::team::{Cancelled, ChatAsker, ChatTask, Handover, TaskNews, TaskNewsKind, Team, TeamShut};
+use crate::thread::Speaker;
+
+const IN_CHANNEL: &str = "Please ask me in a channel.";
+const PICTURE: &str = "I can't see pictures or files. Please paste the text.";
+const EMPTY: &str = "Please write what you want in the same message as my name.";
+const WHICH: &str = "A task or a question? Please write it again, and begin a task with \"Task:\".";
+const NO_TASKS: &str = "I can answer questions here. Tasks come from the people named for that.";
+const UNKNOWN: &str = "I don't know that.";
+const SECURITY: &str = "I don't answer questions about how something could be broken into.";
+const UNREAD: &str = "I can't read messages right now. A message that begins with \"Task:\" still arrives as a task.";
+const AWAY: &str = "I was away. Please ask again if you still want to know.";
+const STALE: &str = "I was away. Is this task still wanted? Then please send it again.";
+const HOURLY: &str = "That was the last question of yours for this hour. Please ask again later.";
+const DAILY: &str = "I have no more answers today. Please ask again tomorrow.";
+const TAKEN: &str = "Taken as a task.";
+const NO_MORE_TASKS: &str = "I can take no more tasks today. Please send it again tomorrow.";
+const NO_TASK: &str = "I know no open task in this thread.";
+const NOT_THEIRS: &str = "Only who gave this task, or who may give one here, can cancel it.";
+const ENDED: &str = "This task was over already.";
+const CANCELLED: &str = "The task is cancelled.";
+
+const HOUR: SignedDuration = SignedDuration::from_hours(1);
+const DAY: SignedDuration = SignedDuration::from_hours(24);
+/// The most characters of a task's words that the answer repeats.
+const REPEATED: usize = 200;
+
+/// Why a message, or a piece of news, is not settled. It is taken up again.
+#[derive(Debug, thiserror::Error)]
+pub enum Unsettled {
+    /// Slack did not answer.
+    #[error(transparent)]
+    Slack(#[from] SlackCallError),
+    /// The record is not written.
+    #[error(transparent)]
+    Book(#[from] BookError),
+    /// The team did not answer.
+    #[error(transparent)]
+    Team(#[from] TeamShut),
+}
+
+/// The one who answers.
+pub struct Attendant<T, M> {
+    slack: Slack,
+    own: SlackSelf,
+    team: T,
+    mind: M,
+    approvals: Approvals,
+    book: Mutex<Book>,
+    /// What was decided and is not posted yet, so that a post that fails costs no second answer.
+    ready: Mutex<BTreeMap<ChatMessage, Utterance>>,
+    /// When somebody was told last that they reached a limit.
+    told: Mutex<BTreeMap<ChatPerson, Timestamp>>,
+}
+
+/// `mutex`'s value. What it guards is whole after each statement, so a panic elsewhere spoils nothing.
+fn held<V>(mutex: &Mutex<V>) -> MutexGuard<'_, V> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The program's own line.
+fn line(text: &'static str) -> Utterance {
+    Utterance::Line(Leaving::from(text))
+}
+
+impl<T: Team, M: Mind> Attendant<T, M> {
+    /// One for the application that `slack` calls as, with its record in `folder`.
+    pub fn open(
+        (slack, folder): (Slack, &Path),
+        team: T,
+        mind: M,
+        approvals: Approvals,
+        now: At,
+    ) -> Result<Attendant<T, M>, Unsettled> {
+        let own = slack.own()?;
+        Ok(Attendant {
+            slack,
+            own,
+            team,
+            mind,
+            approvals,
+            book: Mutex::new(Book::open(folder, now)?),
+            ready: Mutex::default(),
+            told: Mutex::default(),
+        })
+    }
+
+    /// The record.
+    pub fn book(&self) -> MutexGuard<'_, Book> {
+        held(&self.book)
+    }
+
+    /// Settles `heard`, which the record holds: it answers, or stays silent, and writes down that it is done.
+    pub fn settle(&self, heard: &Heard, now: At) -> Result<(), Unsettled> {
+        let message = heard.message();
+        let steps = self.book().steps(&message).to_vec();
+        if steps.last().is_none_or(|last| last.step.is_last()) {
+            return Ok(());
+        }
+        let spot = Spot {
+            conversation: heard.conversation.clone(),
+            thread: heard.thread,
+            mark: heard.time.to_string(),
+        };
+        if steps.iter().any(|record| matches!(record.step, ChatStep::Says { .. }))
+            && let Some(post) = self.posted(&spot)?
+        {
+            return self.done(&message, Some(post), now);
+        }
+        let ready = held(&self.ready).get(&message).cloned();
+        let utterance = match ready {
+            Some(utterance) => Some(utterance),
+            None => self.decide(heard, &steps, now)?,
+        };
+        let Some(utterance) = utterance else {
+            return self.done(&message, None, now);
+        };
+        held(&self.ready).insert(message.clone(), utterance.clone());
+        let words = utterance.leaving().text().to_owned();
+        // Forgotten in the meantime: nothing is said.
+        if !self.step(&message, ChatStep::Says { words }, now)? {
+            held(&self.ready).remove(&message);
+            return Ok(());
+        }
+        let post = match self.slack.say(&spot, &utterance) {
+            Ok(post) => post,
+            Err(Unsaid::Overheard) => self.slack.turn_away(&spot)?,
+            Err(Unsaid::Call(error)) => return Err(error.into()),
+        };
+        held(&self.ready).remove(&message);
+        self.done(&message, Some(post), now)
+    }
+
+    /// Writes down that `message` is done. An answer to a message forgotten while it was on its way is taken back.
+    fn done(&self, message: &ChatMessage, answer: Option<ChatMessage>, now: At) -> Result<(), Unsettled> {
+        let done = ChatStep::Done { answer: answer.clone() };
+        match (self.step(message, done, now)?, answer) {
+            (false, Some(ChatMessage::Slack { conversation, time })) => Ok(self.slack.unsay(&conversation, time)?),
+            (true, _) | (false, None) => Ok(()),
+        }
+    }
+
+    /// Writes down the next `step` of `message`. Answers whether the record still holds it.
+    fn step(&self, message: &ChatMessage, step: ChatStep, now: At) -> Result<bool, BookError> {
+        match self.book().step(message, step, now) {
+            Ok(()) => Ok(true),
+            Err(BookError::Unheard) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The application's own post at `spot`; none too where the thread is gone.
+    fn posted(&self, spot: &Spot) -> Result<Option<ChatMessage>, SlackCallError> {
+        match self
+            .slack
+            .posted((&spot.conversation, spot.thread), &spot.mark, &self.own)
+        {
+            Err(SlackCallError::Refused { error, .. }) if error == "thread_not_found" => Ok(None),
+            posted => posted,
+        }
+    }
+
+    /// What to say to `heard`; none for silence.
+    fn decide(&self, heard: &Heard, steps: &[ChatRecord], now: At) -> Result<Option<Utterance>, Unsettled> {
+        let room = self.slack.room(&heard.conversation)?;
+        if !room.is_closed() && *room.place() != SlackPlace::Direct {
+            // Once an hour in one place, else a stranger has it speak as often as they like. The post itself finds the
+            // place open again and says the one line for it.
+            return Ok(self.is_first_in(&heard.conversation, heard.time).then(|| line(UNKNOWN)));
+        }
+        let settings = self.team.settings()?;
+        let grant = match settings.grant(&heard.from, room.standing(&heard.from), room.place()) {
+            SlackRight::Nothing => return Ok(None),
+            SlackRight::InChannel => return Ok(Some(line(IN_CHANNEL))),
+            SlackRight::May(grant) => grant,
+        };
+        if heard.files {
+            return Ok(Some(line(PICTURE)));
+        }
+        if heard.words.is_empty() {
+            return Ok(Some(line(EMPTY)));
+        }
+        let ask = match Ask::plain(&heard.words) {
+            Some(ask) => ask,
+            None => {
+                let is_asked = steps.iter().any(|record| record.step == ChatStep::Asked);
+                if !is_asked {
+                    if let Some(limit) = self.over(heard, grant, &settings, now) {
+                        return Ok(limit);
+                    }
+                    self.step(&heard.message(), ChatStep::Asked, now)?;
+                }
+                match self.mind.sort(&heard.words, &settings) {
+                    Ok(ask) => ask,
+                    Err(error) => {
+                        tracing::warn!(%error, "slack: a message is not sorted");
+                        return Ok(Some(line(UNREAD)));
+                    }
+                }
+            }
+        };
+        let age = Timestamp::from(now).duration_since(heard.time.into());
+        let in_task = self.book().task_in(&heard.thread()).is_some();
+        match ask {
+            Ask::Task | Ask::Unclear if grant.tasks && (in_task || ask == Ask::Task) => match age > DAY {
+                true => Ok(Some(line(STALE))),
+                false => self.hand(heard, &room, now).map(Some),
+            },
+            Ask::Unclear if grant.tasks => Ok(Some(line(WHICH))),
+            Ask::Task => Ok(Some(line(NO_TASKS))),
+            Ask::Cancel => self.cancel(heard, &room).map(Some),
+            Ask::Question | Ask::Unclear if age > HOUR => Ok(Some(line(AWAY))),
+            Ask::Question | Ask::Unclear => self.reply(heard, grant, &settings).map(Some),
+        }
+    }
+
+    /// Whether nothing was said in `conversation` within the hour before `time`.
+    fn is_first_in(&self, conversation: &SlackConversation, time: SlackTime) -> bool {
+        let time = Timestamp::from(time);
+        !self
+            .book()
+            .answers_in(conversation)
+            .any(|at| at.duration_since(time).abs() < HOUR)
+    }
+
+    /// What somebody past a limit is told, once an hour; nothing within that hour, and none where no limit is reached.
+    fn over(
+        &self,
+        heard: &Heard,
+        grant: SlackGrant,
+        settings: &SlackSettings,
+        now: At,
+    ) -> Option<Option<Utterance>> {
+        let limits = &settings.limits;
+        let now = Timestamp::from(now);
+        let person = ChatPerson::Slack {
+            person: heard.from.clone(),
+        };
+        let (hour, day) = {
+            let book = self.book();
+            let hour = book.asked(now - HOUR).filter(|from| **from == person).count();
+            (hour, book.asked(now - DAY).count())
+        };
+        let (hourly, daily) = (limits.person_an_hour.get(), limits.day.get());
+        let kept = if grant.tasks { 0 } else { limits.kept_for_writers };
+        let reached = |count: usize, most: u32| u32::try_from(count).is_ok_and(|count| count < most);
+        let limit = match (reached(day, daily.saturating_sub(kept)), reached(hour, hourly)) {
+            (true, true) => return None,
+            (false, _) => DAILY,
+            (true, false) => HOURLY,
+        };
+        let mut told = held(&self.told);
+        let is_fresh = told.get(&person).is_none_or(|last| now.duration_since(*last) >= HOUR);
+        if is_fresh {
+            told.insert(person, now);
+        }
+        Some(is_fresh.then(|| line(limit)))
+    }
+
+    fn asker(heard: &Heard, room: &Room) -> ChatAsker {
+        ChatAsker {
+            person: ChatPerson::Slack {
+                person: heard.from.clone(),
+            },
+            place: room.place().clone(),
+            standing: room.standing(&heard.from),
+        }
+    }
+
+    /// Hands the words of `heard` to the team, and says what became of them.
+    fn hand(&self, heard: &Heard, room: &Room, now: At) -> Result<Utterance, Unsettled> {
+        let message = heard.message();
+        self.step(&message, ChatStep::Handed, now)?;
+        let handover = self.team.hand(&ChatTask {
+            message: message.clone(),
+            thread: heard.thread(),
+            by: Attendant::<T, M>::asker(heard, room),
+            words: ChatWords::from(heard.words.clone()),
+        })?;
+        match handover {
+            Handover::Taken => {
+                self.step(&message, ChatStep::Tasked, now)?;
+                Ok(self.taken(&heard.words))
+            }
+            Handover::Added { id } => Ok(self.told(&format!("Passed on to {id}."), Vec::new(), "Passed on.")),
+            Handover::NoRight => Ok(line(NO_TASKS)),
+            Handover::TooLong { most } => {
+                let text = format!("A task has {most} characters at most. Please send it again, shorter.");
+                Ok(self.told(&text, Vec::new(), "This is too long for a task."))
+            }
+            Handover::TooMany => Ok(line(NO_MORE_TASKS)),
+        }
+    }
+
+    /// That `words` are a task now, with their beginning where it may leave.
+    fn taken(&self, words: &str) -> Utterance {
+        let mut start: String = words.chars().take(REPEATED).collect();
+        if start.len() < words.len() {
+            start.push('…');
+        }
+        self.told(&format!("Taken as a task: “{start}”."), Vec::new(), TAKEN)
+    }
+
+    /// `text` with `proofs` where it may leave, else `plain`.
+    fn told(&self, text: &str, proofs: Vec<Proof>, plain: &'static str) -> Utterance {
+        Leaving::of(text, proofs, [], &self.approvals).map_or_else(|_| line(plain), Utterance::Line)
+    }
+
+    fn cancel(&self, heard: &Heard, room: &Room) -> Result<Utterance, Unsettled> {
+        let thread = heard.thread();
+        // The record forgets a task after thirty days; its thread most often began with it.
+        let task = self.book().task_in(&thread).cloned().unwrap_or(thread);
+        let cancelled = self.team.cancel(&task, &Attendant::<T, M>::asker(heard, room))?;
+        Ok(line(match cancelled {
+            Cancelled::Cancelled => CANCELLED,
+            Cancelled::NotTheirs => NOT_THEIRS,
+            Cancelled::Ended => ENDED,
+            Cancelled::Unknown => NO_TASK,
+        }))
+    }
+
+    /// The answer to the question `heard`.
+    fn reply(&self, heard: &Heard, grant: SlackGrant, settings: &SlackSettings) -> Result<Utterance, Unsettled> {
+        let before = self.slack.before(heard, &self.own)?;
+        let thread: Vec<Earlier> = before
+            .into_iter()
+            .map(|remark| Earlier {
+                by: match &remark.by {
+                    Speaker::Own => "you".to_owned(),
+                    Speaker::Other(person) => settings.name(person).unwrap_or("somebody").to_owned(),
+                    Speaker::Program => "a program".to_owned(),
+                },
+                text: remark.words,
+            })
+            .collect();
+        let shelf = self.team.shelf()?;
+        let replied = self.mind.reply(&ChatQuestion {
+            question: &heard.words,
+            thread: &thread,
+            shelf: &shelf,
+            level: grant.level,
+            settings,
+        });
+        Ok(match replied.map(|replied| replied.reply) {
+            Ok(Reply::Told(leaving)) => Utterance::Answer(leaving),
+            Ok(Reply::Unknown) => line(UNKNOWN),
+            Ok(Reply::Security) => line(SECURITY),
+            Err(error) => {
+                tracing::warn!(%error, "slack: a question has no answer");
+                line(UNKNOWN)
+            }
+        })
+    }
+
+    /// Says `news` in its task's thread, once however often it comes. Where somebody from outside reads along now, it
+    /// goes to whoever gave the task, alone.
+    pub fn tell(&self, news: &TaskNews) -> Result<(), Unsettled> {
+        let ChatMessage::Slack { conversation, time } = &news.thread;
+        let spot = Spot {
+            conversation: conversation.clone(),
+            thread: *time,
+            mark: news.id.to_string(),
+        };
+        if self.posted(&spot)?.is_some() {
+            return Ok(());
+        }
+        let Some(utterance) = self.news(&news.what) else {
+            return Ok(());
+        };
+        let ChatPerson::Slack { person } = &news.from;
+        let said = match self.slack.say(&spot, &utterance) {
+            Err(Unsaid::Overheard) => self.slack.tell(person, &spot.mark, &utterance),
+            said => said,
+        };
+        match said {
+            Ok(_) => Ok(()),
+            Err(Unsaid::Overheard) => {
+                tracing::warn!(news = %news.id, "slack: nobody may hear a task's news any more");
+                Ok(())
+            }
+            Err(Unsaid::Call(error)) => Err(error.into()),
+        }
+    }
+
+    /// `what` in words; none for a member's words that have to stay.
+    fn news(&self, what: &TaskNewsKind) -> Option<Utterance> {
+        Some(match what {
+            TaskNewsKind::Opened { id } => {
+                let text = format!("It is open as {id}. I tell you here what becomes of it.");
+                self.told(&text, Vec::new(), "It is open.")
+            }
+            TaskNewsKind::RequestOpened { request } => {
+                let proofs = vec![Proof::Request(request.clone())];
+                self.told("A pull request for it is open.", proofs, "A pull request for it is open.")
+            }
+            TaskNewsKind::RequestMerged { request } => {
+                let proofs = vec![Proof::Request(request.clone())];
+                self.told("A pull request of it is merged.", proofs, "A pull request of it is merged.")
+            }
+            TaskNewsKind::Done => line("It is done."),
+            TaskNewsKind::Dropped => line("It is closed and was not done."),
+            TaskNewsKind::Says { words } => match Leaving::of(words, Vec::new(), [], &self.approvals) {
+                Ok(leaving) => Utterance::Answer(leaving),
+                Err(why) => {
+                    tracing::warn!(%why, "slack: a member's words stay");
+                    return None;
+                }
+            },
+        })
+    }
+}

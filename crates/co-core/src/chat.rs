@@ -66,6 +66,8 @@ pub enum ChatStep {
         /// Whether a picture or a file came with it, which nobody reads.
         files: bool,
     },
+    /// A model reads it. It counts against what its writer, and everybody in a day, may ask.
+    Asked,
     /// Its words go to the team as a task; whether they arrived is not known yet.
     Handed,
     /// The team made it this task.

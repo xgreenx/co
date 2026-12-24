@@ -192,6 +192,33 @@ impl Book {
         steps.filter(|steps| !steps.last().is_some_and(|last| last.step.is_last()))
     }
 
+    /// What is written of `message`, in its order.
+    pub fn steps(&self, message: &ChatMessage) -> &[ChatRecord] {
+        self.messages.get(message).map_or(&[], Vec::as_slice)
+    }
+
+    /// Each message a model has read since `since`, by who wrote it.
+    pub(crate) fn asked(&self, since: Timestamp) -> impl Iterator<Item = &ChatPerson> {
+        self.messages.values().filter_map(move |steps| {
+            let ChatStep::Taken { from, .. } = &steps.first()?.step else {
+                return None;
+            };
+            let asked = |record: &ChatRecord| record.step == ChatStep::Asked && Timestamp::from(record.at) >= since;
+            steps.iter().any(asked).then_some(from)
+        })
+    }
+
+    /// The message that gave the newest task in the thread that began with `thread`.
+    pub(crate) fn task_in(&self, thread: &ChatMessage) -> Option<&ChatMessage> {
+        let mut handed = self.messages.iter().rev().filter(|(_, steps)| {
+            let is_there =
+                |record: &ChatRecord| matches!(&record.step, ChatStep::Taken { thread: there, .. } if there == thread);
+            let is_task = |record: &ChatRecord| matches!(record.step, ChatStep::Task { .. });
+            steps.first().is_some_and(is_there) && steps.iter().any(is_task)
+        });
+        handed.next().map(|(message, _)| message)
+    }
+
     fn is_forgotten(steps: &[ChatRecord]) -> bool {
         matches!(steps, [record] if record.step == ChatStep::Forgotten)
     }
