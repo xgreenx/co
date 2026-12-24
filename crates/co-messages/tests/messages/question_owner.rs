@@ -4,11 +4,12 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use co_core::company::OWNER;
 use co_core::details::{Draft, Hold};
 use co_core::{Build, Config, DecisionId, MemberName, QuestionId, Refusal, TaskId, WordId};
 use co_fixtures::tasks::TaskFolder;
 use co_ledger::decisions::{self, Ends, LOG, Ledger, Level, Reach, RowName};
-use co_messages::awaited::{DoneRoute, Item};
+use co_messages::awaited::{DoneRoute, Edit, EditRoute, Item};
 use co_messages::messages::record::{Sent, Wake};
 use co_messages::messages::room::Room;
 use co_messages::msg::question::{Decides, Deciding, OwnersAnswer, Questioning};
@@ -23,6 +24,8 @@ use crate::resolve::Desk;
 use crate::word::Press as _;
 
 const SAFARI: &str = "this Mac, Safari";
+/// Another question than the developer's.
+const TURNED: &str = "Does the menu stay hidden?";
 
 /// Puts each answer in a list, unless it is shut.
 #[derive(Default)]
@@ -165,6 +168,20 @@ impl Office {
                 text,
             },
         )
+    }
+
+    /// The item `n` with its question turned round, as a manager writes it anew.
+    fn turned(&self, n: u32) -> Item {
+        let edit = Edit {
+            n,
+            what: Some(TURNED.to_owned()),
+            recommend: None,
+            details: Draft::default(),
+            button: None,
+            no_button: false,
+        };
+        let sending = self.kitchen.questioning.sending.clone();
+        Desk::ask::<EditRoute, _>(sending, MANAGER, &edit).expect("an edit")
     }
 
     /// The last message `member` has not read.
@@ -452,4 +469,58 @@ fn a_decision_the_owner_took_elsewhere_ends_a_question_it_answers() {
     );
     assert_eq!(office.items(), []);
     assert_eq!(office.kept(), [], "it is on record already");
+}
+
+/// Breaks: record it under the question as its asker put it, or leave out what the owner read.
+#[test]
+fn an_answer_stands_under_the_question_that_the_owner_read() {
+    let office = Office::new();
+    let (_, item) = office.with_the_owner();
+    let turned = office.turned(item.n);
+    let said = office.answers(1, &turned, "Yes, for this week.");
+
+    let settles = format!("{TURNED} {OWNER}: Yes, for this week.");
+    assert_eq!(office.kept(), [(said.id, settles, None)]);
+    for member in [DEVELOPER, LEAD] {
+        let told = office.last(member).text;
+        let read = told.find(TURNED).expect("what the owner read");
+        let asked = told.find(&item.what).expect("what was asked");
+        assert!(read < asked, "{told}");
+    }
+}
+
+/// Break: take the item as it stands by then.
+#[test]
+fn an_answer_that_waits_keeps_the_question_it_was_given_to() {
+    let office = Office::new();
+    let (_, item) = office.with_the_owner();
+    let word = Word::Answer {
+        item: item.n,
+        mark: item.mark().expect("a mark"),
+        text: "Yes, for this week.".to_owned(),
+    };
+    let said = office.mail.words.press(SAFARI, 1, word).expect("the word is written");
+    office.turned(item.n);
+    office.mail.deliver().expect("it goes");
+
+    assert_eq!(office.kept(), [(said.id, said.sentence.clone(), None)]);
+    assert!(said.sentence.contains(&item.what), "{}", said.sentence);
+    let told = office.last(DEVELOPER).text;
+    assert!(told.contains(&said.sentence) && !told.contains(TURNED), "{told}");
+}
+
+/// Break: tell of a decision taken elsewhere without what stood on the owner's list.
+#[test]
+fn a_decision_taken_elsewhere_tells_what_the_owner_read() {
+    let office = Office::new();
+    let task = office.kitchen.task.clone();
+    let (id, item) = office.with_the_owner();
+    office.turned(item.n);
+    let decision = office.decided(&task, SignedDuration::ZERO);
+    office
+        .kitchen
+        .act(MANAGER, id, Reply::Decision { decision })
+        .expect("it answers");
+    let told = office.last(DEVELOPER).text;
+    assert!(told.contains(TURNED) && told.contains(&item.what), "{told}");
 }
