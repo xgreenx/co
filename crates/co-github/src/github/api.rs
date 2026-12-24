@@ -3,7 +3,6 @@
 use std::collections::{BTreeMap, HashSet};
 
 use co_core::{PullRequestRef, Repo, UrlPath};
-use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::de::DeserializeOwned;
 
 use crate::github::error::GitHubError;
@@ -13,14 +12,6 @@ use crate::github::process::{Done, Run, Tool};
 use crate::github::reader::{AppLogin, Calls, ReadTokens, Reader};
 use crate::github::rest::{Jobs, RunJob};
 use crate::github::{ByPr, Result};
-
-/// Every ASCII character but letters, digits and `-._~`.
-const ANY: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
-
-/// `text` percent-encoded whole.
-pub(crate) fn quoted(text: &str) -> String {
-    utf8_percent_encode(text, ANY).to_string()
-}
 
 /// `gh`, asked for text, JSON, REST routes and GraphQL.
 pub(crate) struct Api {

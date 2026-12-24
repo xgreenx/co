@@ -21,7 +21,6 @@ hex.workspace = true
 indexmap.workspace = true
 jiff.workspace = true
 lru.workspace = true
-percent-encoding.workspace = true
 regex.workspace = true
 # rustix: the account a program of the company's has to belong to.
 rustix.workspace = true
