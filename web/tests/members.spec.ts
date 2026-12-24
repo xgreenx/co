@@ -181,7 +181,7 @@ test('a trail fades where it was laid once its member rests, and the way at rest
   const lines = trails()
   const { geometry } = lines.object
   let second = 0
-  /** Flies on for some seconds, a unit in each, and answers from where to where light is seen. */
+  /** Flies on for some seconds, a unit in each, and answers each piece of the ribbon that has light: from where to where. */
   const seen = (seconds: number, rests: boolean) => {
     for (let i = 0; i < seconds * 10; i++) {
       second += 0.1
@@ -190,14 +190,14 @@ test('a trail fades where it was laid once its member rests, and the way at rest
     }
     const [position, left] = [geometry.getAttribute('position'), geometry.getAttribute('left')]
     const drawn = Array.from({ length: geometry.drawRange.count / 6 }, (_, i) => i * 2)
-    return drawn.flatMap((k) => (left.getX(k) + left.getX(k + 2) > 0 ? [position.getX(k), position.getX(k + 2)] : []))
+    return drawn.flatMap((k) => (left.getX(k) + left.getX(k + 2) > 0 ? [[position.getX(k), position.getX(k + 2)]] : []))
   }
-  expect(Math.max(...seen(5, false))).toBeCloseTo(5, 3)
+  expect(Math.max(...seen(5, false).flat())).toBeCloseTo(5, 3)
   const rested = seen(3, true)
   expect(rested.length).toBeGreaterThan(20)
-  expect(Math.max(...rested)).toBeLessThanOrEqual(5.001)
+  expect(Math.max(...rested.flat())).toBeLessThanOrEqual(5.001)
   const again = seen(1, false)
-  expect(again.filter((x) => x > 5.001 && x < 7.999)).toEqual([])
-  expect(Math.max(...again)).toBeCloseTo(9, 3)
+  expect(Math.max(...again.map(([from, to]) => Math.abs(from! - to!)))).toBeLessThan(0.5)
+  expect(Math.max(...again.flat())).toBeCloseTo(9, 3)
   expect(seen(LASTS + 1, true)).toEqual([])
 })
