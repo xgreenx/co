@@ -41,7 +41,11 @@ main:has(> .space:not([hidden])) { display: grid; grid-template-rows: minmax(0, 
 .space > .none { position: absolute; inset: auto 0 5rem; margin: 0; }
 .space-sky { position: absolute; inset: 0; overflow: hidden; outline: none; touch-action: none; user-select: none; -webkit-user-select: none; }
 .space-sky canvas { position: absolute; inset: 0; }
-.space-over { cursor: pointer; }
+.space-over, .space-star { cursor: pointer; }
+.space-said { position: absolute; top: 0; left: 0; display: grid; gap: 0.35rem; width: max-content; max-width: min(20rem, calc(100% - 1rem)); padding: 0.7rem 0.9rem; border-radius: 0.8rem; background: rgb(5 7 12 / 0.9); box-shadow: inset 0 0 0 1px rgb(255 192 97 / 0.35); color: #eaf1f8; pointer-events: auto; }
+.space-said[hidden] { display: none; }
+.space-said time { color: #ffd18a; font-size: 0.875rem; }
+.space-said p { margin: 0; overflow-wrap: anywhere; }
 .space-take { cursor: grab; }
 .space-held { cursor: grabbing; }
 /* A member in the hand: what letting go does, and the task it is held over. */

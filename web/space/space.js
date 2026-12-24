@@ -18,6 +18,7 @@ import { chipless, rested } from './look/chip.js'
 import { plain } from './look/plain.js'
 import { beat, mark, marked, past, spots } from './marks.js'
 import { names } from './names.js'
+import { said } from './said.js'
 import { signs } from './signs.js'
 import { titles } from './titles.js'
 import { touch } from './touch.js'
@@ -109,7 +110,10 @@ export function space(place, open, { bar, over, beside = [], put }, lost, look =
   sky.tabIndex = -1
   place.classList.add('space')
   place.append(sky, outside.layer, none)
-  const chooser = look.chooser?.(bar, () => moved())
+  const chooser = look.chooser?.(bar, () => {
+    decided.show(chooser?.decisions() ?? true)
+    moved()
+  })
   bar.prepend(home)
   const setTitles = titles()
   const named = names(layer)
@@ -203,6 +207,11 @@ export function space(place, open, { bar, over, beside = [], put }, lost, look =
     signal,
   )
 
+  const decided = said(sky, layer, V, (task) => bodies.get(task), (task) => called(/** @type {Body} */ (bodies.get(task)).task), moved)
+  decided.show(chooser?.decisions() ?? true)
+  scene.add(decided.object)
+  let saidOf = ''
+
   const travels = () => !still.matches && !document.hidden && (front || !!behind)
 
   /** He has done something. */
@@ -288,6 +297,7 @@ export function space(place, open, { bar, over, beside = [], put }, lost, look =
     const members = crew.frame(travels() ? dt : 0, still.matches, balls, V.eye, V.size.h, clock)
     const fastest = write(members.drawn)
     carried.frame()
+    if (decided.frame(clock, renderer.getPixelRatio())) lively = true
     if (ready) renderer.render(scene, V.eye)
     if (lively) {
       watch(gap)
@@ -590,6 +600,11 @@ export function space(place, open, { bar, over, beside = [], put }, lost, look =
       none.textContent = tasks ? 'No open task.' : tasks === null ? 'The tasks have no answer now.' : 'Reading the tasks…'
       lay(parts)
       crew.update(parts)
+      const now = JSON.stringify(tasks?.tasks.map(({ decisions }) => decisions.length))
+      if (tasks && now !== saidOf) {
+        saidOf = now
+        decided.ask()
+      }
       ask()
     },
     live(life) {
@@ -633,6 +648,7 @@ export function space(place, open, { bar, over, beside = [], put }, lost, look =
       for (const one of [...bodies.values()]) drop(one)
       heaven.close()
       small.close()
+      decided.close()
       carried.close()
       crew.close()
       floor.close()

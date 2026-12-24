@@ -110,6 +110,25 @@ export interface Decision {
   text: string | null
 }
 
+/** `page.decisions`: what the owner decided, the last recorded first. */
+export interface Decisions {
+  decisions: OwnerSaid[]
+  /** Where the rest goes on; none where this is all. */
+  next: string | null
+  /** How many are missing, since a log cannot be read. */
+  unread: number
+}
+
+/** One decision of the owner. */
+export interface OwnerSaid {
+  id: string
+  day: string
+  task: string | null
+  words: string | null
+  settles: string | null
+  replaced_by: string | null
+}
+
 /** An open blocker of a task. */
 export interface Blocker {
   id: string | null
@@ -685,6 +704,7 @@ export interface Routes {
   'page.rows': Rows
   'page.talk': Talk
   'page.history': Past
+  'page.decisions': Decisions
   'page.switches': Switches
   'page.wishes': Wishes
   'page.look': PageLook

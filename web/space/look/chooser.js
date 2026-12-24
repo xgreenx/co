@@ -79,6 +79,7 @@ export function chooser(bar, changed) {
     row('Sky', SKIES, (id) => `linear-gradient(135deg, ${[3, 2, 5].map((i) => css(SKIES[id].tones[i])).join(', ')})`, 'sky'),
     row('Sun', SUNS, (id) => `radial-gradient(#fff 10%, ${css(deep(SUNS[id].light))} 80%)`, 'sun'),
     el('div', 'buttons', button('Surprise me', () => surprise()), button('Change by itself', () => choose({ self: !now.self }, QUICK), () => now.self)),
+    el('div', 'buttons', button('Your decisions as stars', () => { choose({ decisions: !now.decisions }, QUICK); changed() }, () => now.decisions)),
   )
   panel.popover = 'auto'
   const opener = button('Look', () => {})
@@ -101,6 +102,7 @@ export function chooser(bar, changed) {
   bar.after(panel)
 
   return {
+    decisions: () => now.decisions,
     step(dt, still) {
       seconds += dt
       // Where the browser asks for less motion, colours change by a press alone.

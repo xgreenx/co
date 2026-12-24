@@ -6,6 +6,7 @@ import { traffic } from './answers/msg.traffic.js'
 import { day } from './answers/page.day.js'
 import { deploys } from './answers/page.deploys.js'
 import { past } from './answers/page.history.js'
+import { decisions } from './answers/page.decisions.js'
 import { members } from './answers/page.members.js'
 import { titles } from './answers/page.merge_titles.js'
 import { merges } from './answers/page.merges.js'
@@ -44,6 +45,7 @@ export const sample = (): Answers =>
     'disk.look': disk,
     'page.deploys': deploys,
     'page.history': past,
+    'page.decisions': decisions,
   })
 
 export const marks: Marks = {
