@@ -424,6 +424,13 @@ impl AskedHead {
         self.later.contains(&question.question)
     }
 
+    /// The open questions about calls that are past the limit: no approve waits for them.
+    fn unasked(&self) -> IndexSet<QuestionName> {
+        let mut open = self.questions(|standing| *standing == Standing::Open);
+        open.retain(|question| question.set == SetName::calls() && self.is_later(question));
+        open.into_iter().map(|question| question.question).collect()
+    }
+
     /// What an approve waits for, of the questions about calls within the limit: the author's answers first, then the
     /// reviewer's judgements; none where each is judged.
     fn waits(&self) -> Option<Waiting> {

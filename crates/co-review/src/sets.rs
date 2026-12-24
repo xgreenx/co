@@ -134,17 +134,25 @@ impl Questions {
     /// The settings of the build folder, each checked against the others; none where they ask nothing.
     pub fn of(build: &Build) -> Result<Option<Questions>, QuestionsError> {
         let calls = OutsideCalls::of(build)?;
-        let sets = build.read_if_there::<QuestionSets>(QUESTIONS)?;
-        let scopes = match &sets {
-            Some(_) => Scopes::of(build)?,
-            None => None,
+        let (sets, scopes) = QuestionSets::of(build, calls.as_ref())?;
+        Ok(Questions::on(calls, sets, scopes))
+    }
+
+    /// The same for an approve or a merge, which wait for no set: sets that do not read are left out, with why.
+    pub(crate) fn of_approve(build: &Build) -> Result<(Option<Questions>, Option<QuestionsError>), QuestionsError> {
+        let calls = OutsideCalls::of(build)?;
+        let ((sets, scopes), unread) = match QuestionSets::of(build, calls.as_ref()) {
+            Ok(read) => (read, None),
+            Err(why) => ((None, None), Some(why)),
         };
-        if let Some(sets) = &sets {
-            sets.check(calls.as_ref(), scopes.as_ref())?;
-        }
+        Ok((Questions::on(calls, sets, scopes), unread))
+    }
+
+    /// The settings that ask something.
+    fn on(calls: Option<OutsideCalls>, sets: Option<QuestionSets>, scopes: Option<Scopes>) -> Option<Questions> {
         let calls = calls.filter(|calls| calls.mode != Mode::Off);
         let sets = sets.filter(|sets| !sets.set.is_empty());
-        Ok((calls.is_some() || sets.is_some()).then_some(Questions { calls, sets, scopes }))
+        (calls.is_some() || sets.is_some()).then_some(Questions { calls, sets, scopes })
     }
 
     /// Whether an approve waits for the answers about calls.
@@ -214,6 +222,19 @@ impl Questions {
 }
 
 impl QuestionSets {
+    /// The sets of the build folder and the scopes they name, checked against each other and `calls`.
+    fn of(
+        build: &Build,
+        calls: Option<&OutsideCalls>,
+    ) -> Result<(Option<QuestionSets>, Option<Scopes>), QuestionsError> {
+        let Some(sets) = build.read_if_there::<QuestionSets>(QUESTIONS)? else {
+            return Ok((None, None));
+        };
+        let scopes = Scopes::of(build)?;
+        sets.check(calls, scopes.as_ref())?;
+        Ok((Some(sets), scopes))
+    }
+
     /// Refuses what a set can't mean beside the others, the questions of `calls` and `scopes`.
     fn check(&self, calls: Option<&OutsideCalls>, scopes: Option<&Scopes>) -> Result<(), QuestionsError> {
         let of_calls = calls.iter().flat_map(|calls| &calls.question);
