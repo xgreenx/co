@@ -16,6 +16,17 @@ export function el(tag, className, ...children) {
   return made
 }
 
+/** Loads the style of a script that the page starts without. @param {string} href @returns {Promise<void>} */
+export const style = (href) =>
+  new Promise((done, failed) => {
+    const sheet = el('link', '')
+    sheet.rel = 'stylesheet'
+    sheet.href = href
+    sheet.addEventListener('load', () => done())
+    sheet.addEventListener('error', failed)
+    document.head.append(sheet)
+  })
+
 /**
  * Draws a place anew. The keyboard stays at the button or link with the same words; where that is gone it goes to one
  * that starts nothing by itself, since the next key may fall on it.
