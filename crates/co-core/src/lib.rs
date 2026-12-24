@@ -59,10 +59,10 @@ pub use conclusion::{Conclusion, Unconcluded};
 pub use config::*;
 pub use event::{
     ActGranted, Assigned, Blocker, Body, Created, Decision, Deployed, DispatchStarted, Dispatched, Event, EventError,
-    Fix, Granted, Joined, LastRows, Learned, LearnedError, LearnedOwed, Merged, MergesWithoutOwner, Message, Moved,
-    Paused, Pinned, PrHeld, PrLinked, PrOutside, PrSettled, PrTagged, PrUntagged, Ran, ReposAdded, ReposRemoved,
-    Resolved, Resumed, RouteName, Routed, RunGranted, Scope, Standing, StepTaken, Tags, Taken, Trigger, Unassigned,
-    Unplaced, Verdict, WindowGranted, json_lines,
+    Fix, Granted, Joined, KeptBack, LastRows, Learned, LearnedError, LearnedOwed, Merged, MergesWithoutOwner, Message,
+    Moved, Paused, Pinned, PrHeld, PrLinked, PrOutside, PrSettled, PrTagged, PrUntagged, Ran, Released, ReposAdded,
+    ReposRemoved, Resolved, Resumed, RouteName, Routed, RunGranted, Scope, Standing, StepTaken, Tags, Taken, Trigger,
+    Unassigned, Unplaced, Verdict, WindowGranted, json_lines,
 };
 pub use git_dir::GitDir;
 pub use globs::Globs;
@@ -93,7 +93,7 @@ pub use role::{
     ARCHITECT, CODE_OWNER, DEVELOPER, MANAGER, PANEL, PERFORMANCE_ENGINEER, RELEASE_OPERATOR, REVIEWER,
     SECURITY_AUDITOR, TEAM_LEAD, WATCHER,
 };
-pub use row_id::{DecisionId, NoteId, QuestionId, ReminderId, RowId, RowIdError, WordId};
+pub use row_id::{ChatTaskId, DecisionId, NoteId, QuestionId, ReminderId, RowId, RowIdError, WordId};
 pub use sha::{NotASha, Sha};
 pub use staff::{StaffList, StaffRoute, StaffRow};
 pub use subject::{PullRequestRef, PushRef, ReleaseRef, Repo, RepoError, RunRef, Subject, SubjectError};

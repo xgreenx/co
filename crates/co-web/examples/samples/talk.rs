@@ -24,7 +24,7 @@ const MANAGER: &str = "local_manager";
 const MEMBERS: [Member; 2] = [("manager", MANAGER, "manager"), ("team-lead", LEAD, "lead-1")];
 
 /// Every task of the company is open and led by its one team lead.
-struct Led;
+pub(crate) struct Led;
 
 impl co_messages::word::Company for Led {
     fn item(&self, _: u32) -> Option<Item> {

@@ -1,9 +1,12 @@
 import type { Page } from '@playwright/test'
 import type { Ready, Stand } from '../answers.js'
+import { sample } from './answers.js'
 import { type Company, expect, test } from './open.js'
 
 const AT = '2026-05-04T11:00:00Z'
 const RUN = 'https://github.com/acme/site/actions/runs/7'
+/** The mark of the merge on the list. */
+const MARK = (sample()['page.waits']!.items[1]!.stand as Ready).mark
 const pressed: Stand = { is: 'pressed', at: AT, link: null }
 
 /** The merge on the list, as it can be pressed. */
@@ -24,7 +27,7 @@ test('a press sends the mark of what stands there in full, and says what became 
   await button(page).dblclick()
   await expect(open(page)).toContainText('It runs.')
   await expect(button(page)).toHaveCount(0)
-  expect(company.sent).toEqual([{ send: 'press', item: 2, mark: '5f1c' }])
+  expect(company.sent).toEqual([{ send: 'press', item: 2, mark: MARK }])
   stand(company, { is: 'done', at: AT, link: 'https://github.com/acme/site/pull/12' })
   await expect(open(page).getByRole('heading', { name: /^Done, / })).toBeVisible()
 })
@@ -102,7 +105,7 @@ test('a press on its way is the only one, though its item changes meanwhile', as
   answer.resolve(pressed)
   await expect(open(page)).toContainText('It runs.')
   await expect(button(page)).toHaveCount(0)
-  expect(company.sent).toEqual([{ send: 'press', item: 2, mark: '5f1c' }])
+  expect(company.sent).toEqual([{ send: 'press', item: 2, mark: MARK }])
 })
 
 test('a key held down presses once', async ({ company, page }) => {
@@ -159,7 +162,7 @@ test('a note that comes while it is open is marked, and a press goes at once', a
   await expect(open(page)).toContainText('This changed while it was open: a note.')
   await button(page).click()
   await expect(open(page)).toContainText('It runs.')
-  expect(company.sent).toEqual([{ send: 'press', item: 2, mark: '5f1c' }])
+  expect(company.sent).toEqual([{ send: 'press', item: 2, mark: MARK }])
 })
 
 test('a press without an answer asks the list, and only what did not start is offered again', async ({ company, page }) => {
@@ -324,7 +327,7 @@ test('a button on the page of what waits acts at once and tells there what becam
   await expect(ask).toContainText('It runs.')
   await expect(ask.locator('.press')).toHaveCount(0)
   await expect(all).toHaveAttribute('open')
-  expect(company.sent).toEqual([{ send: 'press', item: 2, mark: '5f1c' }])
+  expect(company.sent).toEqual([{ send: 'press', item: 2, mark: MARK }])
   stand(company, { is: 'done', at: AT, link: 'https://github.com/acme/site/pull/12' })
   await expect(ask.getByRole('heading', { name: /^Done, / })).toBeVisible()
 })
@@ -375,7 +378,7 @@ test('the red tile merges at once beside its link, then the next one takes its p
   await page.clock.runFor(500)
   await tile.locator('.press').click()
   await expect(tile).toContainText('It runs.')
-  expect(company.sent.map((sent) => sent.send === 'press' && [sent.item, sent.mark])).toEqual([[2, '5f1c'], [7, 'c3d4']])
+  expect(company.sent.map((sent) => sent.send === 'press' && [sent.item, sent.mark])).toEqual([[2, MARK], [7, 'c3d4']])
 })
 
 test('one that is answered elsewhere gives its place to the next, which takes no press at first', async ({ company, page }) => {

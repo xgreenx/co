@@ -725,6 +725,7 @@ dependencies = [
  "co-fixtures",
  "co-github",
  "co-store",
+ "co-sys",
  "globset",
  "hex",
  "indexmap",
@@ -908,6 +909,8 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "co-core",
+ "co-fixtures",
+ "co-github",
  "co-ledger",
  "co-messages",
  "co-page",

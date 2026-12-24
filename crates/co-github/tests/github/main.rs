@@ -15,6 +15,7 @@ mod pin;
 mod queries;
 mod reader;
 mod runs;
+mod touched;
 
 use co_core::{Repo, Sha};
 

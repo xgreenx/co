@@ -51,6 +51,16 @@ pub enum GitHubError {
         /// GitHub's cap.
         cap: usize,
     },
+    /// A list that holds more than one read of it shows.
+    #[error("GitHub shows {shown} of {all} in {what}.")]
+    Cut {
+        /// The list.
+        what: String,
+        /// How many it showed.
+        shown: usize,
+        /// How many there are.
+        all: usize,
+    },
     /// A merged PR's list whose length is not the count read with its head.
     #[error("{url} at {head} changes {counted} files as GitHub counts them, and {source_list} lists {listed}.")]
     Miscounted {

@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test'
 import type { DiskRun } from '../answers.js'
+import { sample } from './answers.js'
 import { type Company, expect, test } from './open.js'
 
 const view = (page: Page) => page.getByRole('region', { name: 'Disk' })
@@ -29,7 +30,7 @@ test('one press deletes, and only the kinds that are ticked', async ({ company, 
     return { freeing: run.began }
   }
   await company.open('/#disk')
-  await view(page).getByRole('checkbox', { name: 'Caches' }).uncheck()
+  await view(page).getByRole('checkbox', { name: 'Downloaded packages' }).uncheck()
   await view(page).getByRole('checkbox', { name: 'Installed packages' }).uncheck()
   await expect(view(page)).toContainText('One press deletes build folders (2).')
   await button(page, 'Free 52 GB').dblclick()
@@ -39,7 +40,7 @@ test('one press deletes, and only the kinds that are ticked', async ({ company, 
   company.move('disk')
   await expect(view(page)).toContainText('Done, ')
   await page.screenshot({ path: info.outputPath('disk-runs.png') })
-  expect(company.sent).toEqual([{ send: 'free_disk', marks: ['builds-1'] }])
+  expect(company.sent).toEqual([{ send: 'free_disk', marks: [sample()['disk.look']!.kinds[0]!.mark] }])
 })
 
 test('a run that ended says what went, what stayed and how much is free', async ({ company, page }) => {
@@ -64,7 +65,7 @@ test('a run that was cut off or came to nothing says so, and the next can begin'
   look(company).run = { ...run, went: [{ kind: 'caches', things: 1, bytes: 4_300_000_000 }, { kind: 'packages', things: 1, bytes: 12_400_000_000 }] }
   await company.open('/#disk')
   await expect(view(page)).toContainText('Cut off, begun ')
-  await expect(view(page)).toContainText('Gone: Caches, 4.3 GB; Installed packages, up to 12 GB.')
+  await expect(view(page)).toContainText('Gone: Downloaded packages, 4.3 GB; Installed packages, up to 12 GB.')
   await expect(button(page, /^Free up to 69 GB/)).toBeEnabled()
   Object.assign(look(company), { run: null, run_failed: 'the list of open files gave no answer' })
   company.move('disk')
