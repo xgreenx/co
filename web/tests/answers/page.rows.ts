@@ -10,6 +10,7 @@ export const rows: Rows = {
       "owners": [
         "dev-1"
       ],
+      "taken": null,
       "state": "done",
       "after": [],
       "elsewhere": [],
@@ -21,6 +22,7 @@ export const rows: Rows = {
       "owners": [
         "dev-1"
       ],
+      "taken": null,
       "state": "done",
       "after": [],
       "elsewhere": [],
@@ -32,6 +34,7 @@ export const rows: Rows = {
       "owners": [
         "dev-1"
       ],
+      "taken": null,
       "state": "done",
       "after": [],
       "elsewhere": [],
@@ -43,6 +46,7 @@ export const rows: Rows = {
       "owners": [
         "dev-1"
       ],
+      "taken": null,
       "state": "done",
       "after": [],
       "elsewhere": [],
@@ -54,6 +58,7 @@ export const rows: Rows = {
       "owners": [
         "dev-1"
       ],
+      "taken": null,
       "state": "done",
       "after": [],
       "elsewhere": [],
@@ -65,6 +70,7 @@ export const rows: Rows = {
       "owners": [
         "dev-1"
       ],
+      "taken": null,
       "state": "done",
       "after": [],
       "elsewhere": [],
@@ -76,6 +82,7 @@ export const rows: Rows = {
       "owners": [
         "dev-1"
       ],
+      "taken": null,
       "state": "done",
       "after": [],
       "elsewhere": [],
@@ -87,6 +94,7 @@ export const rows: Rows = {
       "owners": [
         "dev-1"
       ],
+      "taken": null,
       "state": "done",
       "after": [],
       "elsewhere": [],
@@ -98,6 +106,7 @@ export const rows: Rows = {
       "owners": [
         "dev-1"
       ],
+      "taken": null,
       "state": "done",
       "after": [],
       "elsewhere": [],
@@ -109,6 +118,7 @@ export const rows: Rows = {
       "owners": [
         "dev-1"
       ],
+      "taken": null,
       "state": "done",
       "after": [],
       "elsewhere": [],
@@ -120,6 +130,7 @@ export const rows: Rows = {
       "owners": [
         "dev-1"
       ],
+      "taken": null,
       "state": "done",
       "after": [],
       "elsewhere": [],
@@ -131,6 +142,7 @@ export const rows: Rows = {
       "owners": [
         "dev-1"
       ],
+      "taken": null,
       "state": "done",
       "after": [],
       "elsewhere": [],
@@ -142,6 +154,7 @@ export const rows: Rows = {
       "owners": [
         "dev-1"
       ],
+      "taken": null,
       "state": "done",
       "after": [],
       "elsewhere": [],
@@ -153,6 +166,7 @@ export const rows: Rows = {
       "owners": [
         "dev-1"
       ],
+      "taken": null,
       "state": "done",
       "after": [],
       "elsewhere": [],
@@ -164,6 +178,7 @@ export const rows: Rows = {
       "owners": [
         "dev-1"
       ],
+      "taken": null,
       "state": "done",
       "after": [],
       "elsewhere": [],
@@ -175,6 +190,7 @@ export const rows: Rows = {
       "owners": [
         "dev-1"
       ],
+      "taken": null,
       "state": "done",
       "after": [],
       "elsewhere": [],
@@ -186,6 +202,7 @@ export const rows: Rows = {
       "owners": [
         "dev-1"
       ],
+      "taken": null,
       "state": "done",
       "after": [],
       "elsewhere": [],
@@ -197,6 +214,7 @@ export const rows: Rows = {
       "owners": [
         "dev-1"
       ],
+      "taken": null,
       "state": "done",
       "after": [],
       "elsewhere": [],
@@ -208,6 +226,7 @@ export const rows: Rows = {
       "owners": [
         "dev-1"
       ],
+      "taken": null,
       "state": "held",
       "after": [],
       "elsewhere": [],
@@ -220,6 +239,7 @@ export const rows: Rows = {
         "dev-2",
         "rev-1"
       ],
+      "taken": null,
       "state": "held",
       "after": [],
       "elsewhere": [],
@@ -229,6 +249,7 @@ export const rows: Rows = {
       "id": "Receipt",
       "label": "Receipt",
       "owners": [],
+      "taken": null,
       "state": "waiting",
       "after": [],
       "elsewhere": [],
@@ -238,6 +259,7 @@ export const rows: Rows = {
       "id": "Search",
       "label": "Search",
       "owners": [],
+      "taken": null,
       "state": "waiting",
       "after": [],
       "elsewhere": [],
@@ -247,6 +269,7 @@ export const rows: Rows = {
       "id": "Labels",
       "label": "Labels",
       "owners": [],
+      "taken": null,
       "state": "waiting",
       "after": [],
       "elsewhere": [],
@@ -256,6 +279,7 @@ export const rows: Rows = {
       "id": "Opening",
       "label": "Opening",
       "owners": [],
+      "taken": null,
       "state": "waiting",
       "after": [],
       "elsewhere": [],
@@ -265,6 +289,7 @@ export const rows: Rows = {
       "id": "Stock",
       "label": "Stock",
       "owners": [],
+      "taken": null,
       "state": "waiting",
       "after": [],
       "elsewhere": [],
