@@ -18,22 +18,31 @@ pub trait Ancestry {
     /// git with `args` in the repository, however it ended.
     fn ran(&self, args: &[&str]) -> Result<Done, RunError>;
 
+    /// The full id of the commit `rev` names; none when the repository has no commit by that name.
+    fn named(&self, rev: &str) -> Result<Option<String>, RunError> {
+        let rev = format!("{rev}^{{commit}}");
+        let done = self.ran(&["rev-parse", "--verify", "--quiet", "--end-of-options", &rev])?;
+        // For an unknown name `--quiet` writes nothing; for an object it cannot read git exits 1 too, with its error.
+        if done.code == Some(1) && done.stderr.is_empty() {
+            return Ok(None);
+        }
+        let done = done.checked()?;
+        Ok(Some(String::from_utf8_lossy(&done.stdout).trim().to_owned()))
+    }
+
     /// Whether `newer` holds `older`; an error when git could not tell.
     fn holds(&self, newer: &str, older: &str) -> Result<Holds, RunError> {
         let done = self.ran(&["merge-base", "--is-ancestor", "--end-of-options", older, newer])?;
         match done.code {
             Some(1) => return Ok(Holds::No),
-            // For a name it does not know and for a failure of its own alike: `rev-parse` tells them apart.
+            // For a name it does not know and for a failure of its own alike.
             Some(128) => {}
             _ => return done.checked().map(|_| Holds::Yes),
         }
         for name in [older, newer] {
-            let named = format!("{name}^{{commit}}");
-            let known = self.ran(&["rev-parse", "--verify", "--quiet", "--end-of-options", &named])?;
-            if known.code == Some(1) {
+            if self.named(name)?.is_none() {
                 return Ok(Holds::NotHere);
             }
-            known.checked()?;
         }
         done.checked().map(|_| Holds::Yes)
     }

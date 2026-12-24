@@ -46,6 +46,11 @@ fn a_git_that_cannot_tell_is_no_answer() {
     fs::remove_file(clone.0.join(".git/objects").join(folder).join(file)).expect("the middle commit goes");
     let damaged = clone.holds(&last, &first);
     assert!(matches!(damaged, Err(RunError::Failed { .. })), "{damaged:?}");
+    let object = clone.0.join(".git/objects").join(&first[..2]).join(&first[2..]);
+    fs::remove_file(&object).expect("the first commit goes");
+    fs::write(&object, "").expect("an empty object in its place");
+    let emptied = clone.holds(&last, &first);
+    assert!(matches!(emptied, Err(RunError::Failed { .. })), "{emptied:?}");
     let bare = Folder(suite.root().to_path_buf()).holds("main", &first);
     assert!(matches!(bare, Err(RunError::Failed { .. })), "{bare:?}");
 }

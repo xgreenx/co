@@ -69,23 +69,16 @@ impl Ancestry for At<'_> {
 
 impl GitReads for Git {
     fn commit(&self, cwd: &Path, rev: &str) -> Result<Option<Sha>> {
-        let named = format!("{rev}^{{commit}}");
-        let command = self.command(cwd, &["rev-parse", "--verify", "--quiet", &named]);
-        let done = command.within(&self.git.process)?;
-        match done.code {
-            Some(0) => {}
-            Some(1) => return Ok(None),
-            _ => {
-                return Err(GitHubError::Failed {
-                    command: format!("{} in {}", command.line(), cwd.display()),
-                    stderr: done.stderr.trim().to_owned(),
-                });
-            }
-        }
-        let printed = done.stdout.trim();
+        let named = At { git: self, cwd }.named(rev).map_err(|source| GitHubError::Run {
+            command: format!("git rev-parse {rev} in {}", cwd.display()),
+            source,
+        })?;
+        let Some(printed) = named else {
+            return Ok(None);
+        };
         printed.parse().map(Some).map_err(|_| GitHubError::Shape {
             what: format!("the commit {rev} names in {}", cwd.display()),
-            answer: printed.to_owned(),
+            answer: printed,
         })
     }
 

@@ -92,5 +92,5 @@ fn a_tag_named_main_on_origin_keeps_no_merged_commit_from_being_one() {
 fn a_folder_without_a_repository_tells_of_no_commit() {
     let pin = MergedPin::new();
     let told = Git::new("git").commit(&pin.dir, &pin.merged);
-    assert!(matches!(told, Err(GitHubError::Failed { .. })), "{told:?}");
+    assert!(matches!(told, Err(GitHubError::Run { .. })), "{told:?}");
 }
