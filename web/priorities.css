@@ -18,7 +18,7 @@
   .follows { top: auto; bottom: max(0.75rem, env(safe-area-inset-bottom)); box-sizing: border-box; max-height: 45dvh; }
   .follows:not([hidden]) { display: grid; grid-template-rows: minmax(0, 1fr) auto; }
   .follows > div { overflow: auto; }
-  .follows.calm { position: static; order: -1; padding: 0; background: none; }
+  .follows.calm { order: -1; padding: 0; background: none; }
   .follows.calm h3 { color: var(--quiet); font-size: 1em; font-weight: 400; }
   .follows.calm p { display: none; }
 }

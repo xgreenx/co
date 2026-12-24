@@ -1095,6 +1095,8 @@ test('a member pulled onto a task is put on it, and let go elsewhere it is not',
 // under the menu.
 test('on a phone the space opens in the middle and closes the menu, and the whole space comes back there', async ({ company, page }) => {
   await page.setViewportSize({ width: 390, height: 760 })
+  // Without motion the view is there at once, so what the test reads is where it ends.
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await company.open()
   await company.unfold()
   await page.getByRole('button', { name: 'In 3D' }).click()
@@ -1103,11 +1105,12 @@ test('on a phone the space opens in the middle and closes the menu, and the whol
   const high = async () => (await words.boundingBox())?.y ?? 0
   await expect.poll(high, { message: 'the words at the sun, from the top' }).toBeGreaterThan(250)
   expect(await high()).toBeLessThan(480)
+  const whole = await high()
   await company.unfold()
   await page.getByRole('button', { name: 'Whole space' }).click()
   await expect(page.locator('#rest')).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(page.locator('#rest')).toBeHidden()
-  await expect.poll(high).toBeGreaterThan(250)
-  expect(await high()).toBeLessThan(480)
+  await page.evaluate(() => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))))
+  expect(Math.abs((await high()) - whole)).toBeLessThan(4)
 })

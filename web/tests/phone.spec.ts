@@ -27,22 +27,26 @@ async function writing(company: Company, page: Page) {
   await dialog(page).getByRole('textbox').fill('yes, from July')
 }
 
-// Breaks: keep the buttons in one row, or let them scroll away with the text.
+// Breaks: keep the buttons in one row at their full width, or let them scroll away with the text.
 test('every button of an answer can be pressed on a phone, with its keyboard too', async ({ company, page }, info) => {
   await writing(company, page)
   const buttons = dialog(page).getByRole('button')
   await expect(buttons.last()).toHaveText('Send')
   for (const window of [PHONE, TYPING]) {
     await page.setViewportSize(window)
+    await dialog(page).evaluate((one) => one.scrollTo(0, 0))
     await whole(buttons)
     await page.screenshot({ path: info.outputPath(`answer-${window.height}.png`) })
   }
-  // Wider letters take a second row.
+  // Wider letters take a second row, and on a lower window the text is longer than what a keyboard leaves.
+  await page.setViewportSize({ width: 393, height: 260 })
   await page.evaluate(() => {
     const wider = new CSSStyleSheet()
     wider.replaceSync('body, button { letter-spacing: 0.12em !important }')
     document.adoptedStyleSheets = [wider]
   })
+  await dialog(page).evaluate((one) => one.scrollTo(0, 0))
+  expect(await dialog(page).evaluate((one) => one.scrollHeight - one.clientHeight)).toBeGreaterThan(0)
   await whole(buttons)
   expect(await dialog(page).getByRole('textbox').evaluate((one) => getComputedStyle(one).fontSize)).toBe('16px')
 })
@@ -57,7 +61,7 @@ test('a keyboard that lies over the window leaves the buttons in sight', async (
   await whole(dialog(page).getByRole('button'), TYPING.height)
 })
 
-// Breaks: let the note scroll as a whole, open who switches, or lay the note over the list before a move.
+// Breaks: let the note scroll as a whole, open who switches, or leave the note below the list before a move.
 test('a move can be undone on a phone without a scroll', async ({ company, page }, info) => {
   company.press = (sent) => {
     if (sent.send === 'ask') return { ask: { sentence: 'Garden shop to Next', mark: 'c4' } }
