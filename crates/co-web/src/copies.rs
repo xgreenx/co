@@ -1,8 +1,10 @@
 //! One read at the daemon for all the pages that ask the same at once, as they do when a change wakes them.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+use co_core::Whole as _;
 
 use co_page::follow::Marks;
 
@@ -54,7 +56,7 @@ impl Copies {
             return read();
         }
         let place = self.place(asked);
-        let mut copy = place.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut copy = place.lock().whole();
         // Another page may have read, and the marks moved, while this one waited for the lock.
         let marks = follower.marks();
         if let Some(kept) = copy.as_ref().filter(|kept| kept.serves(marks)) {
@@ -71,17 +73,17 @@ impl Copies {
 
     /// Forgets every answer: something was written.
     pub(crate) fn forget(&self) {
-        self.places.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        self.places.lock().whole().clear();
     }
 
     /// Where the copy for `asked` lies. The places nobody uses and whose copy is too old go.
     fn place(&self, asked: Asked) -> Place {
-        let mut places = self.places.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut places = self.places.lock().whole();
         places.retain(|_, place| {
             Arc::strong_count(place) > 1
                 || place
                     .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
+                    .whole()
                     .as_ref()
                     .is_some_and(|copy| copy.ended.elapsed() < AGE)
         });

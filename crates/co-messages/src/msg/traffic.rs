@@ -1,10 +1,10 @@
 //! `msg.traffic`'s answer: each message judged by the page's judge, once for as long as the judge stays the same.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use co_core::daemon::Serves;
-use co_core::{At, Clock, CompanySession, MemberName, Refusal, Repo, TaskId, WordId};
+use co_core::{At, Clock, CompanySession, MemberName, Refusal, Repo, TaskId, Whole as _, WordId};
 use co_shown::{PageScreen, Screens};
 use co_store::roster::Directory;
 
@@ -215,7 +215,7 @@ impl Serves for Carried {
             ids.drain(..=at);
         }
 
-        let mut judged = self.judged.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut judged = self.judged.lock().whole();
         let same = judged.by.as_ref().is_some_and(|by| Arc::ptr_eq(by, &screen));
         let renamed = judged.called.iter().any(|(id, name)| directory.label(id) != name);
         if !same || renamed || judged.repos != repos {

@@ -1,6 +1,8 @@
 //! The connections a listener serves at once.
 
-use std::sync::{Condvar, Mutex, PoisonError};
+use std::sync::{Condvar, Mutex};
+
+use co_core::Whole as _;
 
 /// The connections being served, and the signal that one ended.
 pub struct Slots {
@@ -21,19 +23,16 @@ impl Slots {
 
     /// A slot, once one is free, and whether that took a wait.
     pub fn take(&self) -> (Slot<'_>, bool) {
-        let open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        let open = self.open.lock().whole();
         let waited = *open >= self.max;
-        let mut open = self
-            .freed
-            .wait_while(open, |open| *open >= self.max)
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut open = self.freed.wait_while(open, |open| *open >= self.max).whole();
         *open += 1;
         (Slot(self), waited)
     }
 
     /// A slot, where one is free now.
     pub fn free(&self) -> Option<Slot<'_>> {
-        let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut open = self.open.lock().whole();
         (*open < self.max).then(|| {
             *open += 1;
             Slot(self)
@@ -46,7 +45,7 @@ pub struct Slot<'s>(&'s Slots);
 
 impl Drop for Slot<'_> {
     fn drop(&mut self) {
-        *self.0.open.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
+        *self.0.open.lock().whole() -= 1;
         self.0.freed.notify_one();
     }
 }

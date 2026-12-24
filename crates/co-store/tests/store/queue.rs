@@ -4,12 +4,12 @@
 use co_fixtures::tasks::{commit_id, pull, subject};
 use std::convert::Infallible;
 use std::fs;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use co_core::{
     Assigned, At, Body, Build, Clock, Config, Decision, PrLinked, PrSettled, PrState, PullRequestRef, Routing, Sha,
-    StaffLimits, StepTaken, Verdict,
+    StaffLimits, StepTaken, Verdict, Whole as _,
 };
 use co_fixtures::Suite;
 use co_fixtures::github::{Asked, FakeGitHub, Read, TRUNK, Together};
@@ -53,13 +53,13 @@ struct Wall(Arc<Mutex<Timestamp>>);
 impl Wall {
     fn set(&self, time: &str) {
         let moment = format!("2026-12-17T{time}:00Z").parse().expect("a moment");
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = moment;
+        *self.0.lock().whole() = moment;
     }
 }
 
 impl Clock for Wall {
     fn now(&self) -> Timestamp {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        *self.0.lock().whole()
     }
 }
 

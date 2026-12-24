@@ -3,11 +3,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use std::{io, mem};
 
-use co_core::{PrState, PullRequestRef, Refusal, Repo, Sha};
+use co_core::{PrState, PullRequestRef, Refusal, Repo, Sha, Whole as _};
 use co_github::{GitHub, GitHubError};
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::Mailroom;
@@ -68,7 +68,7 @@ impl OfferNews {
     }
 
     pub(crate) fn named(&self) -> MutexGuard<'_, Named> {
-        self.named.lock().unwrap_or_else(PoisonError::into_inner)
+        self.named.lock().whole()
     }
 }
 

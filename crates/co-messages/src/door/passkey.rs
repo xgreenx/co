@@ -2,11 +2,11 @@
 
 use std::fmt;
 use std::io;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use co_core::Clock;
+use co_core::{Clock, Whole as _};
 use co_shown::SiteName;
 use hmac::{Hmac, KeyInit as _, Mac as _};
 use jiff::SignedDuration;
@@ -285,7 +285,7 @@ impl Passkeys {
     /// Counts `drawn` as answered: once, and in time.
     fn answer(&self, drawn: Drawn) -> Result<(), PasskeyError> {
         let now = self.clock.now().as_millisecond();
-        let mut answered = self.answered.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut answered = self.answered.lock().whole();
         answered.retain(|earlier| now < earlier.until);
         if now >= drawn.until || answered.contains(&drawn) {
             return Err(PasskeyError::Over);
