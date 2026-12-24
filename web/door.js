@@ -2,7 +2,7 @@
 // in ends that here.
 
 import { clock, el } from './dom.js'
-import { bytes, LASTS_MS, RENEW_MS, signed, text } from './passkey.js'
+import { bytes, given, LASTS_MS, RENEW_MS, signed, text } from './passkey.js'
 
 /** @import { AtDoor, Brought, ProofKind, SignInStart } from './answers.js' */
 
@@ -35,6 +35,10 @@ const MAKERS = new Map([
   ['ea9b8d664d011d213ce4b6b48cb575d4', 'in Google’s password manager. Whoever has your Google account has it too: make another in Apple’s Passwords'],
   ['adce000235bcc60a648b0b25f1f05503', 'in this Chrome alone'],
 ])
+/** Said where the browser has no passkeys at all, as one inside another app. */
+const NONE_HERE = 'This browser can’t use passkeys. Open the page in Safari.'
+/** Said at `/`, where only a passkey made before gets anybody in. */
+const FIRST = 'No passkey yet? Your manager opens the page for a first one.'
 /** Where that number stands in what a device says of itself. */
 const MAKER = [37, 53]
 
@@ -113,20 +117,22 @@ function kinds({ providers }, shown) {
  * Asks for a proof.
  * @param {string} words
  * @param {ProofKind[]} [shown] the kinds that count already
+ * @param {{ why?: string, next?: string }} [more] the browser's own reason, and what else helps
  * @returns {Promise<void>}
  */
-async function ask(words, shown = []) {
+async function ask(words, shown = [], { why = '', next = '' } = {}) {
   const mine = ++turn
   const from = await start()
   if (mine !== turn) return
   if (from) {
     const title = joins() ? 'New proofs' : shown.length ? 'One more' : 'Sign in'
-    return place.replaceChildren(el('h1', '', title), ...(words ? [el('p', 'quiet', words)] : []), kinds(from, shown))
+    const lines = [el('p', 'quiet', words), el('p', 'quiet why', why), el('p', 'quiet', next)].filter((line) => line.textContent)
+    return place.replaceChildren(el('h1', '', title), ...lines, kinds(from, shown))
   }
-  const why = joins()
+  const closed = joins()
     ? 'New proofs are taken for ten minutes after your manager opened the page for them.'
     : 'The page can’t sign anybody in right now.'
-  place.replaceChildren(el('h1', '', 'No answer now'), el('p', 'quiet', why), button('Ask again', () => ask(words, shown)))
+  place.replaceChildren(el('h1', '', 'No answer now'), el('p', 'quiet', closed), button('Ask again', () => ask(words, shown, { why, next })))
 }
 
 /** @param {string} provider @returns {Promise<void>} */
@@ -140,18 +146,20 @@ async function leave(provider) {
 
 /** Shows a passkey. @returns {Promise<void>} */
 async function show() {
+  if (!navigator.credentials) return ask(NONE_HERE)
   const from = await ready()
-  const said = from && (await signed(from.challenge))
-  if (!said) return ask('No passkey was shown.')
+  const { said, why } = from ? await signed(from.challenge) : { said: null, why: '' }
+  if (!said) return ask('No passkey was shown.', [], { why, next: FIRST })
   await go(await send('passkey', said))
 }
 
 /**
- * Makes a passkey. Each has a person's number of its own: one of the same number would take the
+ * Makes a passkey of this phone or Mac, never of another device or a security key. Each has a person's number of its own: one of the same number would take the
  * place of an earlier.
  * @returns {Promise<void>}
  */
 async function make() {
+  if (!navigator.credentials) return ask(NONE_HERE)
   const from = await ready()
   const user = { id: crypto.getRandomValues(new Uint8Array(16)), name: 'Tasks', displayName: 'Tasks' }
   /** @type {CredentialCreationOptions} */
@@ -162,14 +170,14 @@ async function make() {
           rp: { id: location.hostname, name: 'Tasks' },
           user,
           pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
-          authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
+          authenticatorSelection: { authenticatorAttachment: 'platform', residentKey: 'required', userVerification: 'required' },
         },
       }
     : {}
-  const made = from && /** @type {PublicKeyCredential | null} */ (await navigator.credentials.create(options).catch(() => null))
+  const { used: made, why } = from ? await given(() => navigator.credentials.create(options)) : { used: null, why: '' }
   const said = /** @type {AuthenticatorAttestationResponse | undefined} */ (made?.response)
   const key = said?.getPublicKey()
-  if (!made || !said || !key) return ask('No passkey was made.')
+  if (!made || !said || !key) return ask('No passkey was made.', [], { why })
   const device = said.getAuthenticatorData()
   const maker = [...new Uint8Array(device.slice(...MAKER))].map((byte) => byte.toString(16).padStart(2, '0')).join('')
   sessionStorage.setItem(LIES, MAKERS.get(maker) ?? 'of a program that this page does not know')
