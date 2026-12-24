@@ -302,7 +302,7 @@ fn a_record_forged_under_the_home_a_command_sets_names_no_session() {
     let started = Pid(pid).read().expect("its process").start().started;
     let record = format!(r#"{{"pid": {pid}, "procStart": "{started}", "sessionId": "local_forged"}}"#);
     fs::write(sessions.join(format!("{pid}.json")), record).expect("the forged record");
-    let forged = SessionRecords(sessions.clone()).claude_session(&Pid(pid).ancestors());
+    let forged = SessionRecords(sessions).claude_session(&Pid(pid).ancestors());
     let forged = forged.map(|(id, _)| id);
     assert_eq!(
         forged.as_deref(),

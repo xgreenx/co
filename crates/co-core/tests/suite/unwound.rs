@@ -74,7 +74,7 @@ fn unwinding_child() {
     let unwound = Unwound::hold().expect("the signals are held");
     let (send, heard) = mpsc::channel();
     let waiting = unwound.notify(move |signal| send.send(signal).expect("the block waits"));
-    writeln!(std::io::stdout(), "ready:").expect("the parent reads");
+    writeln!(io::stdout(), "ready:").expect("the parent reads");
     let signal = heard.recv_timeout(Duration::from_secs(30)).expect("a signal");
     drop(waiting);
     fs::write(&mark, signal.to_string()).expect("the teardown is recorded");
@@ -86,7 +86,7 @@ fn unwinding_child() {
 #[ignore = "the child the released case starts"]
 fn released_child() {
     drop(Unwound::hold().expect("the signals are held"));
-    writeln!(std::io::stdout(), "ready:").expect("the parent reads");
+    writeln!(io::stdout(), "ready:").expect("the parent reads");
     io::copy(&mut io::stdin(), &mut io::sink()).expect("its input reads");
 }
 

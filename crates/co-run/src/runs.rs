@@ -400,7 +400,7 @@ impl Runs {
         Runs::json(&self.file(id, "out"), out)?;
         drop(order);
         // A process that has not written its number yet finds the file at its turn.
-        let Some(process) = seen.entry.process.clone() else {
+        let Some(process) = seen.entry.process else {
             return Ok(true);
         };
         let Some(group) = Pid::from_raw(process.pid.0) else {

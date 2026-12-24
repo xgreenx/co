@@ -665,7 +665,7 @@ mod placed {
         "  tty: true",
     ];
 
-    fn stanzas(first_set: bool, second_set: bool) -> Vec<String> {
+    fn stanzas([first_set, second_set]: [bool; 2]) -> Vec<String> {
         let one = |set: bool| {
             let mut lines = lines(&STANZA[..3]);
             if set {
@@ -708,13 +708,13 @@ mod placed {
     fn a_push_that_moves_the_line_to_a_twin_stanza_carries_nothing() {
         let mut case = Case::new("a_push_that_moves_the_line_to_a_twin_stanza_carries_nothing");
         case.on(TRUNK);
-        case.write(GATE_PY, &stanzas(false, false));
+        case.write(GATE_PY, &stanzas([false, false]));
         let trunk = case.commit("two stanzas");
         case.on("feature");
         case.git(&["merge", "-q", "--ff-only", TRUNK]);
-        case.write(GATE_PY, &stanzas(true, false));
+        case.write(GATE_PY, &stanzas([true, false]));
         let a = case.commit("the PR's setting");
-        case.write(GATE_PY, &stanzas(false, true));
+        case.write(GATE_PY, &stanzas([false, true]));
         let c = case.commit("the setting moves");
         case.based(&c, &trunk);
         assert!(!case.kept(&c, &verdict(&a, Some(&trunk))));
@@ -726,16 +726,16 @@ mod placed {
     fn a_merge_of_main_that_moves_the_line_to_a_twin_stanza_carries_nothing() {
         let mut case = Case::new("a_merge_of_main_that_moves_the_line_to_a_twin_stanza_carries_nothing");
         case.on(TRUNK);
-        case.write(GATE_PY, &stanzas(false, false));
+        case.write(GATE_PY, &stanzas([false, false]));
         let trunk = case.commit("two stanzas");
         case.on("feature");
         case.git(&["merge", "-q", "--ff-only", TRUNK]);
-        case.write(GATE_PY, &stanzas(true, false));
+        case.write(GATE_PY, &stanzas([true, false]));
         let a = case.commit("the PR's setting");
         let tip = case.main_moves("main moved");
         case.on("feature");
         case.git(&["merge", "-q", "--no-edit", "--no-commit", TRUNK]);
-        case.write(GATE_PY, &stanzas(false, true));
+        case.write(GATE_PY, &stanzas([false, true]));
         case.git(&["add", "-A"]);
         case.git(&["-c", "core.editor=true", "commit", "-q", "--no-edit"]);
         let b = case.git(&["rev-parse", "HEAD"]);

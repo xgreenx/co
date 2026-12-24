@@ -906,10 +906,10 @@ fn a_repo_the_owner_merges_and_a_pr_no_task_links_are_refused() -> Outcome {
         let ci = github.ci.remove(URL).ok_or("PR 9's checks")?;
         let merge = github.merge_state.remove(URL).ok_or("PR 9's merge state")?;
         let activity = github.activities.remove(URL).ok_or("PR 9's activity")?;
-        github.ci.insert(url.to_owned(), ci);
-        github.merge_state.insert(url.to_owned(), merge);
-        github.activities.insert(url.to_owned(), activity);
-        github.files.insert(url.to_owned(), vec!["alerts/a.yaml".to_owned()]);
+        github.ci.insert(url.clone(), ci);
+        github.merge_state.insert(url.clone(), merge);
+        github.activities.insert(url.clone(), activity);
+        github.files.insert(url.clone(), vec!["alerts/a.yaml".to_owned()]);
         let pr: PullRequestRef = url.parse()?;
         let mut co = desk.co("manager");
         let state = co.state(&github, &pr)?;

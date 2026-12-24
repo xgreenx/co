@@ -300,7 +300,7 @@ fn what_is_not_read_says_so() {
         ),
         (not_parse.clone(), format!("{whole}{}{BROKEN}{whole}", later())),
         (
-            not_parse.clone(),
+            not_parse,
             format!(
                 "{whole}{}{{\"type\":\"user\",\"message\":{{\"content\":\"[Request interrupted by user",
                 later()

@@ -189,23 +189,36 @@ enum Waits<'p> {
     Line,
 }
 
-impl<'p> Waits<'p> {
-    /// Each thing the PR at `head` waits for: its missing verdicts, its conflict and the `holds` on it, else who merges
-    /// it.
-    fn of(head: &'p Head, missing: Vec<Group>, conflicts: bool, holds: Vec<HeldPr>, owned: bool) -> Vec<Waits<'p>> {
+/// An approved PR that is not merged.
+struct Unmerged<'p> {
+    /// Its head.
+    head: &'p Head,
+    /// The review groups whose verdicts it lacks.
+    missing: Vec<Group>,
+    /// Whether it conflicts with its base.
+    conflicts: bool,
+    /// The members' holds on it.
+    holds: Vec<HeldPr>,
+    /// Whether the table makes its merge the owner's.
+    owned: bool,
+}
+
+impl<'p> Unmerged<'p> {
+    /// Each thing it waits for: its missing verdicts, its conflict and the holds on it, else who merges it.
+    fn waits(self) -> Vec<Waits<'p>> {
         let mut waits = Vec::new();
-        if !missing.is_empty() {
-            waits.push(Waits::Verdicts(missing));
+        if !self.missing.is_empty() {
+            waits.push(Waits::Verdicts(self.missing));
         }
-        if conflicts {
-            waits.push(Waits::Conflict(&head.base));
+        if self.conflicts {
+            waits.push(Waits::Conflict(&self.head.base));
         }
-        waits.extend(holds.into_iter().map(Waits::Lift));
+        waits.extend(self.holds.into_iter().map(Waits::Lift));
         if waits.is_empty() {
-            waits.push(match head.author.opened_by_us() {
-                _ if owned => Waits::Owner,
+            waits.push(match self.head.author.opened_by_us() {
+                _ if self.owned => Waits::Owner,
                 true => Waits::Line,
-                false => Waits::Author(&head.author),
+                false => Waits::Author(&self.head.author),
             });
         }
         waits
@@ -303,12 +316,14 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
         let mut lines: BTreeMap<&str, String> = BTreeMap::new();
         for (one, head, Standing { at, missing, .. }, owned) in due {
             let state = states.get(&one.pr);
-            let conflicts = state.is_some_and(|state| state.status == MergeStatus::Dirty);
-            let holds = self.room.held(&directory, slice::from_ref(&one.pr));
-            let waits: Vec<String> = Waits::of(head, missing, conflicts, holds, owned)
-                .iter()
-                .map(Waits::to_string)
-                .collect();
+            let unmerged = Unmerged {
+                head,
+                missing,
+                conflicts: state.is_some_and(|state| state.status == MergeStatus::Dirty),
+                holds: self.room.held(&directory, slice::from_ref(&one.pr)),
+                owned,
+            };
+            let waits: Vec<String> = unmerged.waits().iter().map(Waits::to_string).collect();
             let to = if owned { MANAGER } else { one.lead.as_str() };
             *lines.entry(to).or_default() += &format!(
                 "- {} ({}), approved {}, waits for {}\n",

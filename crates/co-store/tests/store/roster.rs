@@ -721,7 +721,7 @@ fn a_lift_on_words_typed_after_the_hold_clears_it() {
         .roster()
         .lift_stops(&spoken("go on", &said), &stopped, moment("2026-12-17T11:00:00Z"))
         .expect("a stop lift");
-    let roster = [hold.clone(), stop_lift].roster();
+    let roster = [hold, stop_lift].roster();
     assert!(roster.hold.is_some());
     let again = roster.lift(&spoken("go on", &said), moment("2026-12-17T11:01:00Z"));
     assert_eq!(

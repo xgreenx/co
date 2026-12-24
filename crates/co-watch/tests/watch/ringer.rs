@@ -1740,14 +1740,11 @@ fn an_append_wakes_the_loop() {
     let bench = Bench::peer();
     let daemon = Arc::new(Appends::default());
     let mut ringing = bench.ringing(&daemon);
-    let appender = {
-        let daemon = daemon.clone();
-        thread::spawn(move || {
-            daemon.wait_for_asks(1);
-            daemon.append("peer", &["M-200001"]);
-            Instant::now()
-        })
-    };
+    let appender = thread::spawn(move || {
+        daemon.wait_for_asks(1);
+        daemon.append("peer", &["M-200001"]);
+        Instant::now()
+    });
     ringing.turn();
     let heard = Instant::now();
     assert!(heard.duration_since(appender.join().unwrap()) < HEARD_WITHIN);
@@ -1767,7 +1764,7 @@ fn a_staff_log_rename_wakes_the_loop() {
     ringing.turn();
     assert_eq!(bench.launched(), [], "held");
     let saver = {
-        let (daemon, staff, log) = (daemon.clone(), bench.staff.clone(), bench.staff_log());
+        let (staff, log) = (bench.staff.clone(), bench.staff_log());
         thread::spawn(move || {
             daemon.wait_for_asks(2);
             *staff.hold.lock().unwrap() = false;
@@ -1925,7 +1922,7 @@ fn a_hold_appended_while_a_wake_runs_ends_it() {
     ringing.turn();
     assert_eq!(bench.ring().wakes.len(), 1, "it runs");
     let holder = {
-        let (daemon, staff, log) = (daemon.clone(), bench.staff.clone(), bench.staff_log());
+        let (staff, log) = (bench.staff.clone(), bench.staff_log());
         thread::spawn(move || {
             daemon.wait_for_asks(2);
             *staff.hold.lock().unwrap() = true;
