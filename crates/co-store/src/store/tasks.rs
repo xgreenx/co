@@ -57,7 +57,7 @@ impl Tasks for Store {
                 source,
             };
             let mut entries = match fs::read_dir(&folder) {
-                Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => return Ok(false),
+                Err(e) if e.kind() != ErrorKind::Other => return Ok(false),
                 entries => entries.map_err(unread)?,
             };
             let names = entries.try_fold(false, |found, entry| Ok(found || entry?.file_name() == part));

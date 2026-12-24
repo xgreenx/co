@@ -125,7 +125,7 @@ impl SessionRecords {
             folder: self.0.clone(),
             source,
         };
-        let Some(entries) = fs::read_dir(&self.0).if_there().map_err(unread)? else {
+        let Some(entries) = fs::read_dir(&self.0).if_there().unwrap_or_default() else {
             return Ok(Sessions::default());
         };
         let mut records = Vec::new();
@@ -204,7 +204,7 @@ impl Wakes {
         let path = self.0.join(format!("{member}.json"));
         let ended = fs::metadata(&path).ok()?.changed()?;
         let raw = fs::read(&path).ok()?;
-        let answered = raw.is_empty() || serde_json::from_slice(&raw).is_ok_and(|result: WakeResult| !result.is_error);
+        let answered = !serde_json::from_slice::<WakeResult>(&raw).unwrap_or_default().is_error;
         answered.then(|| At::from(ended))
     }
 }

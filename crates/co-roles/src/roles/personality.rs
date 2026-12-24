@@ -560,10 +560,8 @@ impl Personality {
 
     /// Whether the commit holds `path`.
     pub fn has(&self, path: &str) -> Result<bool, PersonalityError> {
-        if let Some(file) = self.exported_file(path)?
-            && fs::symlink_metadata(file).is_ok_and(|meta| meta.is_file())
-        {
-            return Ok(true);
+        if let Some(file) = self.exported_file(path)? {
+            return Ok(fs::symlink_metadata(file).is_ok_and(|meta| meta.is_file()));
         }
         if self.paths.get().is_none() {
             let out = self.cache_git(&["ls-tree", "-r", "-z", "--name-only", self.pin.commit.as_str()])?;

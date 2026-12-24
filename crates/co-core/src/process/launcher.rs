@@ -157,7 +157,7 @@ impl LauncherRecord {
             Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
                 Ok(LauncherRecord::default())
             }
-            raw => Ok(serde_json::from_slice(&raw?)?),
+            raw => Ok(serde_json::from_slice(&raw?).unwrap_or_default()),
         }
     }
 

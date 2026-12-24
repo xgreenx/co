@@ -599,7 +599,7 @@ impl Store {
             path: folder.clone(),
             source,
         };
-        let Some(entries) = fs::read_dir(&folder).if_there().map_err(unread)? else {
+        let Some(entries) = fs::read_dir(&folder).if_there().unwrap_or_default() else {
             return Ok(0);
         };
         let mut bytes = 0;

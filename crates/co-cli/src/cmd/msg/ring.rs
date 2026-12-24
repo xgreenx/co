@@ -272,10 +272,7 @@ impl Machine {
                 .map(|project| Ok(project?.path().join(&name)))
                 .collect::<io::Result<Vec<PathBuf>>>()
         });
-        let mut paths = listed.unwrap_or_else(|error| {
-            tracing::warn!(path = %folder.display(), %error, "co_cli::cmd::msg::ring: the transcripts did not list");
-            Vec::new()
-        });
+        let mut paths = listed.unwrap_or_default();
         paths.retain(|path| path.is_file());
         paths
     }

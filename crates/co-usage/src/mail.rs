@@ -134,7 +134,7 @@ impl Mail {
     /// Folds every line the log's files hold past what was read, read with `reader`: the files sorted by name. Returns
     /// whether any grew; a folder that is not there holds none.
     pub fn grow(&mut self, folder: &Path, reader: &mut Reader) -> io::Result<bool> {
-        let Some(entries) = fs::read_dir(folder).if_there()? else {
+        let Some(entries) = fs::read_dir(folder).if_there().unwrap_or_default() else {
             return Ok(false);
         };
         let mut files = entries
