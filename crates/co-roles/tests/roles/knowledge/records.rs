@@ -10,7 +10,7 @@ use co_roles::knowledge::{
     PrVerdicts, Quote, Scope, Sentence, State, Verdict,
 };
 
-use crate::fixture::{
+use super::fixture::{
     Cite, Findings, LISTENS, OTHER, Opts, Outcome, PAGES, READS, READS_AGAIN, REPO, Repo, RuleLine, World, outside,
     record,
 };

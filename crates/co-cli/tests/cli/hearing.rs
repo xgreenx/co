@@ -42,7 +42,7 @@ const CLAUDE: &str = "7d0c1f9e-5b2a-4c3d-8e4f-a1b2c3d4e5f6";
 /// The Claude conversation the manager's session runs.
 const MANAGER_CLAUDE: &str = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
 /// The test that runs as a live claude: [`a_claude_asleep`].
-const ASLEEP: &str = "a_claude_asleep";
+const ASLEEP: &str = "hearing::a_claude_asleep";
 /// What [`a_claude_asleep`] prints once it runs.
 const RUNS: &str = "co-hearing-test: runs";
 /// A line of an ordinary turn, which holds no marker.
