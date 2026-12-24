@@ -156,13 +156,28 @@ test('inside, nobody can be taken in the hand, nor the task pulled away', async 
   await name(page, 'Garden shop').click()
   await expect(name(page, 'Photos')).toBeVisible()
   expect(await taken()).toBe(0)
-  const { x, y, width } = (await name(page, 'Garden shop').boundingBox())!
-  for (const up of [20, 40, 60]) {
-    await page.mouse.move(x + width / 2, y - up)
-    await page.mouse.down()
-    await page.mouse.move(x + 200, y + 150, { steps: 4 })
-    await soon(page.locator('.space-carry')).toBeHidden()
-    await page.mouse.up()
-  }
+  /** What the line says as a mouse pulls at each place where there is something to pull. */
+  const pulled = await page.evaluate(() => {
+    const sky = document.querySelector<HTMLElement>('.space-sky')!
+    const line = document.querySelector<HTMLElement>('.space-carry')!
+    const { width, height } = sky.getBoundingClientRect()
+    sky.setPointerCapture = () => {}
+    const send = (type: string, clientX: number, clientY: number) =>
+      sky.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 7, pointerType: 'mouse', clientX, clientY }))
+    const said: string[] = []
+    for (let x = 15; x < width; x += 15)
+      for (let y = 75; y < height; y += 15) {
+        send('pointermove', x, y)
+        if (!sky.classList.contains('space-over')) continue
+        send('pointerdown', x, y)
+        // Past the clear distance of the largest one on the screen.
+        send('pointermove', x + 900, y)
+        said.push(line.hidden ? '' : line.textContent)
+        send('pointercancel', x, y)
+      }
+    return said
+  })
+  expect(pulled.length).toBeGreaterThan(0)
+  expect(pulled.filter(Boolean)).toEqual([])
   expect(company.sent).toEqual([])
 })

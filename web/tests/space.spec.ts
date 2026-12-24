@@ -1175,9 +1175,12 @@ async function still(company: Company, page: Page) {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await company.open()
   await company.unfold()
-  await enter(page)
+  await page.evaluate(drawNothing)
+  await page.getByRole('button', { name: 'In 3D' }).click()
+  await expect(page.locator('.space-sky canvas')).toBeVisible()
   // The menu of a narrow window lies over the space until then.
   await page.keyboard.press('Escape')
+  await expect(seen(page, 'T-0001')).toBeVisible()
 }
 
 const written = (company: Company) => company.sent.flatMap((sent) => (sent.send === 'word' ? [sent.word] : []))
@@ -1200,6 +1203,9 @@ test('a planet pulled onto another orbit is moved there, and one that is only nu
   const at = await until(page, mouse, start, 'Move Garden shop to Next')
   await expect(lit).toHaveCount(1)
   await expect(title(page, 'T-0001')).toHaveCSS('opacity', '0')
+  // The line may lie clear of its mark, which goes all the same.
+  const marks = page.locator('.space-mark.space-covered')
+  await expect(marks).toHaveCount(1)
   expect(company.sent).toEqual([])
   await mouse.up(at)
   await expect(page.locator('dialog.say')).toContainText('Written down as W-0001.')
@@ -1207,6 +1213,7 @@ test('a planet pulled onto another orbit is moved there, and one that is only nu
   await expect(line).toBeHidden()
   await expect(lit).toHaveCount(0)
   await expect(title(page, 'T-0001')).toHaveCSS('opacity', '1')
+  await expect(marks).toHaveCount(0)
 })
 
 // Breaks, each alone: send its own orbit too; take the last orbit for a place far outside; or let Escape end the hold as letting go does.
