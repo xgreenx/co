@@ -92,6 +92,7 @@ impl Acting for Nobody {
             newest: None,
             approvals: Vec::new(),
             base: None,
+            draft: false,
         })
     }
 
@@ -219,6 +220,7 @@ fn failed(button: Option<Act>, why: &str) -> [Record; 2] {
         newest: None,
         approvals: Vec::new(),
         base: None,
+        draft: false,
     };
     let pressed = Pressed {
         n: 1,

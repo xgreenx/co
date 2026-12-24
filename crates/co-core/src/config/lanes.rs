@@ -81,7 +81,7 @@ impl Program {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Lane {
-    /// Tests of one crate called by name, or the check of one crate.
+    /// Tests called by name in one crate or in the test programs of one name, or the check of one crate.
     Short,
     /// Every other run.
     Main,
@@ -133,16 +133,30 @@ const QUIET: &[&str] = &[
     "--quiet",
 ];
 
+/// The options of `cargo test` that build other programs beside the one `--test` names.
+const WIDER: &[&str] = &[
+    "--all-targets",
+    "--benches",
+    "--bench",
+    "--bins",
+    "--bin",
+    "--doc",
+    "--examples",
+    "--example",
+    "--lib",
+    "--tests",
+];
+
 impl Lane {
     /// The lane of a command.
     pub fn of(command: &[String]) -> Lane {
-        match Cargo::of(command) {
-            Some(cargo) if cargo.whole => Lane::Main,
-            Some(Cargo {
-                verb, crates, names, ..
-            }) if crates.len() == 1 && (verb == "check" || verb == "test" && !names.is_empty()) => Lane::Short,
-            _ => Lane::Main,
-        }
+        let short = Cargo::of(command).is_some_and(|cargo| match cargo.verb {
+            "test" if cargo.names.is_empty() => false,
+            "test" if cargo.whole => cargo.crates.is_empty() && cargo.one_suite(),
+            "test" | "check" => !cargo.whole && cargo.crates.len() == 1,
+            _ => false,
+        });
+        if short { Lane::Short } else { Lane::Main }
     }
 }
 
@@ -187,6 +201,13 @@ impl<'c> Cargo<'c> {
             }
         }
         Some(cargo)
+    }
+
+    /// Whether it builds the test programs of one name alone. Cargo reads `*`, `?` and `[` in that name as a pattern.
+    fn one_suite(&self) -> bool {
+        let mut suites = self.options.iter().filter(|(option, _)| *option == "--test");
+        let one = matches!((suites.next(), suites.next()), (Some((_, Some(suite))), None) if !suite.contains(['*', '?', '[']));
+        one && !self.options.iter().any(|(option, _)| WIDER.contains(option))
     }
 
     /// Whether no option changes which tests run or how.
