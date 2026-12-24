@@ -229,3 +229,14 @@ test('a task that comes to another orbit is reached there by the keyboard, and k
   await page.keyboard.press('Tab')
   await expect(planet(page, 'T-0001')).toBeFocused()
 })
+
+/** Break: leave the note at the lower edge of a phone. */
+test('on a phone the note that the tasks are read stands over no button', async ({ company, page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  company.held['page.tasks'] = new Promise(() => {})
+  await company.open()
+  const note = page.locator('.map > .none')
+  await expect(note).toHaveText('Reading the tasks…')
+  const { y, height } = (await note.boundingBox())!
+  expect(y + height).toBeLessThanOrEqual((await page.locator('.map-corner').boundingBox())!.y)
+})

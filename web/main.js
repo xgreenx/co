@@ -412,6 +412,16 @@ async function drawCard() {
     const id = location.hash.match(/^#task\/([^/]+)/)?.[1]
     return parts.tasks?.tasks.find((one) => one.id === id)
   }
+  // The card's own files load while the tasks are read, and its place says that it comes.
+  const comes = parts.tasks === undefined && /^#task\/T-/.test(location.hash)
+  if (comes) {
+    void import('./card.js').catch(() => null)
+    if (!dialog.open) {
+      stage.replaceChildren(el('p', 'none quiet', 'Reading the task…'))
+      dialog.showModal()
+    }
+    return
+  }
   /** Whether the address is that of the last stop. */
   const last = () => inRound() && location.hash === `#task/${REST}`
   if ((named() || last()) && !made) {

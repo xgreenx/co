@@ -395,3 +395,58 @@ for (const view of ['/', '/#waits', '/#roles']) {
     await expect(page.locator('#read')).toBeVisible()
   })
 }
+
+/** Breaks: say nothing while the pieces are read; put the note on a line of its own; let a fold be higher than a plain piece. */
+test('the pieces say that more comes, and none moves when it is there', async ({ company, page }) => {
+  let come = () => {}
+  company.held['page.rows'] = new Promise((done) => { come = done })
+  const task = company.answers['page.tasks']!.tasks[0]!
+  company.answers['page.rows']!.rows.find((row) => row.id === task.rows[0]!.id)!.text = 'All that the plan says of this piece, which is far more than its name.'
+  await company.open('/#task/T-0001')
+  const card = page.getByRole('dialog')
+  await card.getByRole('button', { name: 'Open Pieces' }).click({ position: { x: 20, y: 12 } })
+  const note = card.getByText('Reading what each one says…')
+  await expect(note).toBeVisible()
+  const lines = card.locator('.rows .pieces li')
+  const places = () => lines.evaluateAll((all) => all.map((one) => Math.round(one.getBoundingClientRect().top)))
+  await expect.poll(async () => { const one = await places(); await page.waitForTimeout(100); return `${one}` === `${await places()}` }).toBe(true)
+  const before = await places()
+  come()
+  await expect(lines.first().locator('details')).toBeVisible()
+  await expect(note).toBeHidden()
+  expect(await places()).toEqual(before)
+})
+
+/** Break: open the card only once its task is there. */
+test('a card by its address says at once that it comes', async ({ company, page }) => {
+  let come = () => {}
+  company.held['page.tasks'] = new Promise((done) => { come = done })
+  await company.open('/#task/T-0001')
+  await expect(page.getByRole('dialog')).toContainText('Reading the task…')
+  come()
+  await expect(page.getByRole('dialog', { name: 'Garden shop' })).toBeVisible()
+  await expect(page.getByText('Reading the task…')).toHaveCount(0)
+})
+
+/** Break: leave the card of a task that is not there open. */
+test('an address of a task that is not there ends at the map', async ({ company, page }) => {
+  await company.open('/#task/T-9999')
+  await expect(page.locator('.map-planet').first()).toBeVisible()
+  await expect(page.getByRole('dialog')).toBeHidden()
+})
+
+/** Break: let the link stand as text in the red tile. */
+test('the link that ends a question is as high as a finger, with its words on one line', async ({ company, page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const { items } = company.answers['page.waits']!
+  items.splice(0, 1)
+  // Nothing on the page does it, so the tile leads to GitHub.
+  items[0]!.stand = null
+  await company.open('/#task/T-0001')
+  const link = page.locator('#card .needs .go')
+  await expect(link).toBeVisible()
+  expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+  const beside = page.locator('#card .needs .go + .quiet')
+  expect((await beside.boundingBox())!.height).toBeLessThan(30)
+  await page.screenshot({ path: info.outputPath('go.png') })
+})

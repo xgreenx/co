@@ -50,8 +50,9 @@ export function waits(view, acts, above, says) {
      * @param {string} [named] the one to open first
      */
     update(parts, named) {
-      // What is answered comes last, until the manager takes it off.
-      const all = listed(parts.waits).sort((a, b) => Number(!!a.answered) - Number(!!b.answered))
+      // What is answered stays where it stood, with its button to change the answer, until the manager takes it off.
+      const all = listed(parts.waits)
+      const open = Math.max(0, all.findIndex(({ answered }) => !answered))
       const first = drawn.size === 0
       note.textContent = parts.waits
         ? missing(parts.waits).join(' ') || (all.some(({ answered }) => !answered) ? '' : 'Nothing waits on you.')
@@ -76,7 +77,7 @@ export function waits(view, acts, above, says) {
         const fresh = el('div', '', ...answer(wait), ...whole(wait, parts, wait.n === undefined ? undefined : acts.of(wait.n, item.open)), ...says.wait(wait))
         swap(body, fresh, item.querySelector('summary'))
         if (place.children[i] !== item) place.insertBefore(item, place.children[i] ?? null)
-        if (first && (named && keys.has(named) ? wait.key === named : i === 0)) item.open = true
+        if (first && (named && keys.has(named) ? wait.key === named : i === open)) item.open = true
       })
       const { later: put = [], later_hidden: more = 0 } = parts.waits ?? {}
       if (!put.length && !more) return later.remove()
