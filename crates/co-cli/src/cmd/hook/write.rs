@@ -27,7 +27,7 @@ use crate::cmd::hook::call::ToolCall;
 use crate::cmd::hook::closed::Closed;
 use crate::cmd::hook::post::Event;
 use crate::cmd::hook::repaired::{self, Repaired, ShellToml};
-use co_core::shell::Ran;
+use co_usage::shell::Ran;
 
 /// The Claude projects' folder under a home.
 const PROJECTS: &str = ".claude/projects";

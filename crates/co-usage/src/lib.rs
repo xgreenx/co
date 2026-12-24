@@ -25,6 +25,7 @@ mod live;
 pub mod log;
 mod mail;
 pub mod refs;
+pub mod shell;
 mod spend;
 pub mod stamp;
 pub mod tally;
