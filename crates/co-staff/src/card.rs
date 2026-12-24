@@ -4,8 +4,9 @@
 use std::fmt;
 
 use co_core::company::OWNER;
-use co_core::{Build, CompanyRoles, ConfigError};
+use co_core::{Build, CompanyRoles, ConfigError, MANAGER};
 use co_roles::roles::{Part, Templates};
+use co_store::called::called;
 use co_store::roster::{CLAUDE, Member};
 
 /// The words a free row's offer opens with when it cites a decision the owner took within [`ASKED_HOURS`].
@@ -88,14 +89,16 @@ impl<'m> Card<'m> {
     /// alone.
     fn contractor(&self, pin: &str, co: &str, in_wake: bool) -> String {
         let act = format!(
-            "run what each ask names, and report with `{co} msg send manager --body-file <file>`; the manager is the \
-             only member you message"
+            "run what each ask names, and report with `{co} msg send {manager} --body-file <file>`; the {manager} is the \
+             only member you message",
+            manager = called(MANAGER)
         );
         let (run, idle) = self.waits(co, &act, in_wake);
         let read = self.read(pin, co);
+        let role = called(&self.member.role).to_string();
         let values = [
             ("name", self.member.name.as_str()),
-            ("role", &self.member.role),
+            ("role", &role),
             ("read", &read),
             ("run", &run),
             ("skills", &self.skills()),
@@ -115,9 +118,10 @@ impl<'m> Card<'m> {
         );
         let (run, idle) = self.waits(co, &act, in_wake);
         let read = self.read(pin, co);
+        let role = called(&self.member.role).to_string();
         let values = [
             ("name", self.member.name.as_str()),
-            ("role", &self.member.role),
+            ("role", &role),
             ("co", co),
             ("read", &read),
             ("run", &run),

@@ -6,10 +6,11 @@ use std::fmt;
 use std::path::Path;
 
 use co_core::{
-    At, CompanyRoles, CompanySession, DEVELOPER, Decision, PullRequestRef, PushRef, Refusal, Refuses, SECURITY_AUDITOR,
-    Scope, Sha, Subject, System, TEAM_LEAD, Tags, TaskId, Verdict,
+    At, CompanyRoles, CompanySession, DEVELOPER, Decision, MANAGER, PullRequestRef, PushRef, Refusal, Refuses,
+    SECURITY_AUDITOR, Scope, Sha, Subject, System, TEAM_LEAD, Tags, TaskId, Verdict,
 };
 use co_store::Plan;
+use co_store::called::{Called, called};
 use co_store::roster::Roster;
 use co_store::store::Write;
 use co_store::task::{SinceSize, Task, TaskFile, Tasks};
@@ -84,13 +85,8 @@ impl Said<'_> {
     }
 
     /// What the role that wrote it is called.
-    pub(crate) fn title(&self) -> &str {
-        Said::titled(self.lead)
-    }
-
-    /// What `lead`, a team lead or the manager in its place, is called.
-    fn titled(lead: &str) -> &str {
-        if lead == TEAM_LEAD { "team lead" } else { lead }
+    pub(crate) fn title(&self) -> Called<'_> {
+        called(self.lead)
     }
 }
 
@@ -137,11 +133,10 @@ impl Word {
         let from = task.member_id(self.from.as_str());
         if task.members.get(from).map(String::as_str) != Some(lead) {
             return Some(Refusal::new(format!(
-                "{} is no word of the {} of {}: only the {} leaves a finding open",
+                "{} is no word of the {lead:#} of {}: only the {lead:#} leaves a finding open",
                 self.id,
-                Said::titled(lead),
                 task.id,
-                if lead == TEAM_LEAD { "lead" } else { lead },
+                lead = called(lead),
             )));
         }
         (task.self_reviewer(pr) == Some(from)).then(|| {
@@ -190,7 +185,7 @@ pub struct Since<'a> {
 #[derive(Debug, Error)]
 pub enum Unmeasured {
     /// It has no typed verdict on the PR to read on from.
-    #[error("you have no typed {role} verdict on {url}: read the whole change")]
+    #[error("you have no typed {} verdict on {url}: read the whole change", called(.role))]
     NoVerdict {
         /// Its position.
         role: String,
@@ -434,7 +429,11 @@ impl Company<'_> {
                 }
             }
             Subject::Route if task.route.as_ref().is_none_or(|route| !route.agree.contains(&role)) => {
-                return Err(Refusal::new(format!("the route of {task_id} asks no agreement from {role}.")).into());
+                return Err(Refusal::new(format!(
+                    "the route of {task_id} asks no agreement from {}.",
+                    called(&role)
+                ))
+                .into());
             }
             _ => {}
         }
@@ -475,7 +474,8 @@ impl Company<'_> {
             let Some(typed) = asked.typed else {
                 return Err(Refusal::new(format!(
                     "the {role} review is typed fields: write them to a file and record `co verdict {task_id} {subject} \
-                     --sha {sha} --findings <file.json>` (`co pr diff {subject}` prints the change)"
+                     --sha {sha} --findings <file.json>` (`co pr diff {subject}` prints the change)",
+                    role = called(&role)
                 ))
                 .into());
             };
@@ -489,7 +489,8 @@ impl Company<'_> {
             for id in typed.decided() {
                 if role == SECURITY_AUDITOR {
                     return Err(Refusal::new(format!(
-                        "{id} leaves a finding of the {role} open: it is fixed, or carried on"
+                        "{id} leaves a finding of the {} open: it is fixed, or carried on",
+                        called(&role)
                     ))
                     .into());
                 }
@@ -637,8 +638,10 @@ impl Company<'_> {
         if let Some(staff) = standing {
             if self.build.briefed(&staff.role)? {
                 return Err(Refusal::new(format!(
-                    "{} is the {}: it proposes to the manager and records nothing on a PR",
-                    staff.name, staff.role
+                    "{} is the {}: it proposes to the {} and records nothing on a PR",
+                    staff.name,
+                    called(&staff.role),
+                    called(MANAGER)
                 ))
                 .into());
             }

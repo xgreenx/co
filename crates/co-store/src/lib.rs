@@ -13,6 +13,7 @@
 )]
 
 pub mod board;
+pub mod called;
 pub mod index;
 pub mod page;
 mod plan;

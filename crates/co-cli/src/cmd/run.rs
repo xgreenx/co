@@ -10,9 +10,10 @@ use std::sync::Arc;
 use std::sync::mpsc;
 
 use clap::{Args, Subcommand};
-use co_core::{At, Clock, Refusal, Repo, ShortSha as _, SystemClock, TEAM_LEAD, TaskId};
+use co_core::{At, Clock, MANAGER, Refusal, Repo, ShortSha as _, SystemClock, TEAM_LEAD, TaskId};
 use co_messages::queue::QueueCheck;
 use co_run::{End, Entry, Files, GRACE, Lane, Lanes, Out, Place, Runs, Seen, State, Stop, Turn, What};
+use co_store::called::called;
 use co_store::roster::{Directory, FOLDER, Roster};
 use co_store::store::Store;
 use co_watch::kernel::Kernel;
@@ -390,8 +391,10 @@ impl OutArgs {
         let owner = queue.runs.one(self.id)?.entry.what.owner;
         if owner != caller.name && !caller.leads {
             return Err(Refusal::new(format!(
-                "run {} is {owner}'s: they, the manager or a team lead take it out",
-                self.id
+                "run {} is {owner}'s: they, the {} or a {:#} take it out",
+                self.id,
+                called(MANAGER),
+                called(TEAM_LEAD)
             )));
         }
         let out = Out {
@@ -411,7 +414,11 @@ impl HoldArgs {
     fn run(self, queue: &Queue<'_, '_>) -> Result<String, Refusal> {
         let caller = Caller::of(queue.company)?;
         if !caller.leads {
-            return Err(Refusal::new("the manager or a team lead holds the queue"));
+            return Err(Refusal::new(format!(
+                "the {} or a {:#} holds the queue",
+                called(MANAGER),
+                called(TEAM_LEAD)
+            )));
         }
         let id = queue.start(What {
             owner: caller.name,

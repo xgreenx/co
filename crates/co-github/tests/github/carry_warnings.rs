@@ -82,7 +82,7 @@ fn an_answer_that_shows_no_lines_is_told_once_for_each_head_and_verdict() {
         }
     });
     let told: Vec<&str> = said.lines().filter(|line| line.contains("Carry::kept")).collect();
-    let of = |head: &str, given: &str| format!("sha=\"{head}\" given=\"{}\"", given.repeat(40));
+    let of = |head: &str, given: &str| format!("sha={head} given={} ", given.repeat(40));
     let expected = [of(HEAD, "a"), of(HEAD, "b"), of(HEAD, "a"), of(&next, "a")];
     assert_eq!(told.len(), expected.len(), "{said}");
     assert!(told.iter().zip(&expected).all(|(line, of)| line.contains(of)), "{said}");

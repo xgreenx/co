@@ -7,6 +7,7 @@ use co_core::{At, Beginning as _, Decision, Group, PrState, PullRequestRef, Refu
 use co_github::{Activity, Ci, GitHub, MergeState, MergeStatus, Note, RequiredChecks, RollupState};
 use co_ledger::needs::Blocked;
 use co_messages::queue::HeldPr;
+use co_store::called::called;
 use co_store::task::{OwnChecks, Said, Task, Tasks, Turn};
 use indexmap::{IndexMap, IndexSet};
 
@@ -317,7 +318,7 @@ impl fmt::Display for State {
                         sha,
                         ..
                     } = verdict;
-                    let sha = sha.as_ref();
+                    let (role, sha) = (called(role), sha.as_ref());
                     match sha == Some(&ci.head) {
                         true => writeln!(f, "- {role} {by}: {decision} at this head")?,
                         false => writeln!(

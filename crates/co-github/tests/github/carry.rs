@@ -1304,7 +1304,7 @@ mod no_carry {
     fn carries_no_head_and_keeps_no_verdict() {
         let url = "https://github.com/acme/site/pull/1";
         let Ok(heads) = NoCarry.heads(&pull(url), &commit_id("b"));
-        let Ok(kept) = NoCarry.kept(&pull(url), &commit_id("b"), &verdict("a", Some("m")));
+        let Ok(kept) = NoCarry.kept(&pull(url), &commit_id("b"), &verdict("a", Some("c")));
         assert!(heads.is_empty() && !kept);
     }
 }

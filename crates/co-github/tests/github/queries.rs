@@ -811,7 +811,7 @@ fn the_bases_of_many_prs_are_one_query() {
         reference("https://github.com/acme/site/pull/1"),
         reference("https://github.com/acme/site/pull/2"),
     ];
-    let answer = r#"{"data": {"p0": {"pullRequest": {"baseRefName": "main", "baseRefOid": "c0ffee"}}, "p1": null}}"#;
+    let answer = r#"{"data": {"p0": {"pullRequest": {"baseRefName": "main", "baseRefOid": "c0ffee0000000000000000000000000000000000"}}, "p1": null}}"#;
     let script = ScriptedGh::new(&[Answer::ok(answer)]);
     let bases = script.gh().bases(&[one.clone(), gone]).expect("the bases");
     let base = Base {

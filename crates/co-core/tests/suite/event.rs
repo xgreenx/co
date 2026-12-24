@@ -33,7 +33,7 @@ fn verdict(line: &str) -> Verdict {
 fn each_kind_comes_back_as_written() {
     let text = include_str!("../fixtures/event/every-kind.jsonl");
     let lines = json_lines(text);
-    assert_eq!(lines.len(), 42);
+    assert_eq!(lines.len(), 44);
     for line in lines {
         let event = Event::from_json(line).expect("reads").expect("a known kind");
         assert_eq!(event.to_json().expect("writes"), line);
@@ -248,7 +248,7 @@ fn only_a_crafted_finding_with_a_costly_fix_is_dropped() {
 /// A finding without `text` reads it empty.
 #[test]
 fn a_finding_without_its_text_reads_it_empty() {
-    let line = r#"{"v":1,"at":"2026-12-17T10:00:00+00:00","kind":"verdict","session":"local_s","subject":"https://github.com/o/r/pull/1","sha":"abc","role":"developer","decision":"approve","findings":[{"where":"src/a.rs:12","trigger":"crafted","fix":"costly","rule":"none"}],"read":"whole"}"#;
+    let line = r#"{"v":1,"at":"2026-12-17T10:00:00+00:00","kind":"verdict","session":"local_s","subject":"https://github.com/o/r/pull/1","sha":"abc0000000000000000000000000000000000000","role":"developer","decision":"approve","findings":[{"where":"src/a.rs:12","trigger":"crafted","fix":"costly","rule":"none"}],"read":"whole"}"#;
     assert_eq!(
         verdict(line)
             .findings

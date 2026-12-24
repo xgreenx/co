@@ -15,7 +15,7 @@ use co_messages::button::list::ListStand;
 use co_messages::button::{Mark, Press, Sent, Stand};
 use co_messages::door::{Encoded, Let, Pass, Signed, Through};
 use co_messages::messages::mailroom::Mailroom;
-use co_messages::messages::record::{PrHold, Record};
+use co_messages::messages::record::{ByItself, MergeLine, PrHold, Record, Sent as Message, Wake};
 use co_messages::msg::buttons::KeptButtons;
 use co_messages::msg::press::routes::{Became, Challenges, FreesDisk, FromBrowser, Presses, Unanswered};
 use co_messages::msg::press::words_alone::WordsAlone;
@@ -25,8 +25,9 @@ use co_store::roster::{FOLDER as STAFF, Roster};
 use co_store::store::CURRENT;
 use jiff::SignedDuration;
 
+use crate::messages::sent as message;
 use crate::passkey::Phone;
-use crate::press::hold;
+use crate::press::{BOSS, hold};
 use crate::press_list::{Page, done, pages, runs};
 use crate::signed_in::Desk;
 use crate::traffic::{HIDDEN, Screened};
@@ -667,7 +668,8 @@ fn docker_s_machine_is_held_for_the_owner_s_browser_alone() {
     assert_eq!(office.takes(&look, wish(Wish::Hold)), None);
 }
 
-/// Breaks: let a click alone turn it on from the internet; ask for the passkey to end it; or keep no word of who ended it.
+/// Breaks: let a click alone turn it on from the internet; ask for the passkey to end it; keep no word of who ended it; or
+/// leave the managers no word of the line that rang nobody.
 #[test]
 fn merging_by_itself_takes_the_passkey_to_begin_and_a_click_to_end() {
     let office = Office::new();
@@ -698,10 +700,32 @@ fn merging_by_itself_takes_the_passkey_to_begin_and_a_click_to_end() {
     assert_eq!(office.takes(&home.press, on), became(SelfMergeSwitch::On));
     assert_eq!(last(), Some(begun), "it stands since the first");
 
+    let quiet = Message {
+        wake: Some(Wake::Ride),
+        ..message(900_001, 0, "local_developer", &[BOSS])
+    };
+    let line = MergeLine {
+        id: quiet.id,
+        by: quiet.sender.clone(),
+        pr: "https://github.com/ada/company/pull/9".parse().expect("a pull request"),
+        sha: "abc".to_owned(),
+        tested_on: None,
+        joint: false,
+        unnamed: None,
+        by_itself: Some(ByItself { after: Vec::new() }),
+    };
+    let room = &office.page.pressing.room;
+    room.add(vec![Record::Sent(quiet), Record::MergeLine(line)])
+        .expect("a line");
     let off = sent(SelfMergeSwitch::Off);
     assert_eq!(office.asks(Way::Internet, &press, &off), None);
     let ended = office.takes_from(Way::Internet, &press, off, None);
     assert_eq!(ended, became(SelfMergeSwitch::Off));
+    let told = room
+        .read(|mailroom| mailroom.inbox(BOSS).unread().last().cloned())
+        .expect("a message");
+    let list = "- https://github.com/ada/company/pull/9 at abc, by M-900001";
+    assert!(told.prompts() && told.text.ends_with(list), "{}", told.text);
     let ended = last().expect("a switch");
     assert_eq!((ended.to, ended.switch.by.as_str()), (SelfMergeSwitch::Off, OWNER_WORD));
     let line = serde_json::to_string(&became(SelfMergeSwitch::Off)).expect("its line");

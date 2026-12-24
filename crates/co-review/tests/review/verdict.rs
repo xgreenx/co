@@ -711,7 +711,7 @@ fn a_finding_the_lead_leaves_open_is_approved_over_in_the_lead_s_own_word() -> O
     assert_eq!(
         approve("peer", &word("architect")?).refused(),
         format!(
-            "M-0007 is no word of the team lead of {}: only the lead leaves a finding open",
+            "M-0007 is no word of the team lead of {}: only the team lead leaves a finding open",
             bench.task
         )
     );
@@ -1058,11 +1058,11 @@ fn a_name_hired_again_over_a_reviewer_reviews_as_a_peer() -> Outcome {
 #[test]
 fn a_refused_verdict_of_a_name_hired_again_moves_no_link() -> Outcome {
     let bench = Bench::replaced(&[], "developer")?;
-    let short = Judgment {
-        sha: Some(&commit_id("abc1234")),
+    let unnamed = Judgment {
+        sha: None,
         ..bench.approve()
     };
-    let refused = bench.verdict("new", short).refused();
+    let refused = bench.verdict("new", unnamed).refused();
     assert!(refused.starts_with("name the judged commit"), "{refused}");
     assert_eq!(bench.load()?.self_reviewer(&pull(URL)), Some("local_developer"));
     Ok(())
