@@ -60,6 +60,24 @@ fn a_member_works_idles_or_is_down_by_its_live_records() {
     );
 }
 
+/// A record with the end of its longer former one behind it, as a running claude leaves it for an instant, is read by
+/// its pid and among all, so its member is not down. Break: read the file as one value.
+#[test]
+fn a_record_written_over_a_longer_one_still_counts() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let written = record("local_dev-1", "c-dev", "idle", 1);
+    let whole = serde_json::to_string(&written).expect("a record");
+    fs::write(
+        dir.path().join("7.json"),
+        format!(r#"{whole}ingFor": "a permission"}}"#),
+    )
+    .expect("a record");
+    let records = SessionRecords(dir.path().to_owned());
+    assert_eq!(records.record(Pid(7)), Some(written));
+    let sessions = records.all().expect("the records");
+    assert_eq!(sessions.presence("local_dev-1", |_| true, false), Presence::Idle);
+}
+
 /// A member works since the first of its busy sessions began to, and idles since the last of its sessions stopped, by
 /// the moment claude records for the status and not by the record's last write. A dead session's moment counts nowhere,
 /// and a member with no live session has none.
