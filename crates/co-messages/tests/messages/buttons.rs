@@ -382,12 +382,12 @@ fn a_hold_closes_its_button_at_once_and_its_end_opens_it() {
     room.add(vec![hold(PR)]).expect("the hold");
     assert!(changes() > before);
     let held = |list: &List| {
-        let Stand::Stopped { why } = list.stand(1) else {
+        let Stand::Held { by, .. } = list.stand(1) else {
             panic!("a member holds it");
         };
         assert!(
-            why[0].contains("lead-1") && why[0].contains("The index is missing."),
-            "{why:?}"
+            by[0].by == "lead-1" && by[0].reason.contains("The index is missing."),
+            "{by:?}"
         );
     };
     held(&list);
