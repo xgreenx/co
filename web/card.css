@@ -80,7 +80,7 @@
 /* What is left stands beside places that have no words yet. */
 .home .road small { font-size: 0.6875rem; } .home .road .goes small { overflow: visible; max-width: none; }
 /* Of five steps the first and the last have no room beside them for a longer line. */
-.home .road li:nth-child(5):last-child small { justify-self: end; } .home .road li:first-child:nth-last-child(5) small { justify-self: start; }
+.home .road .goes:nth-child(5):last-child small { justify-self: end; } .home .road .goes:first-child:nth-last-child(5) small { justify-self: start; }
 .home .road.many i { width: 1rem; height: 1rem; } .home .road.many svg { width: 0.75rem; }
 .home .road.many li + li::before { top: 0.45rem; right: calc(50% + 0.6rem); width: calc(100% - 1.2rem); }
 .home .road.many li:not(.goes) :is(b, small) { display: none; }
