@@ -8,7 +8,7 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use jiff::fmt::serde::unsigned_duration;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use toml::de::Error as TomlError;
 
 use crate::subject::Repo;
@@ -108,7 +108,7 @@ struct Defaults {
 }
 
 /// Files of one repository that an answer may draw on.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SlackSource {
     /// The repository.
@@ -144,7 +144,7 @@ fn inside(path: &Path) -> bool {
 }
 
 /// The version of a repository that is read.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SlackRevision {
     /// Its main branch.
@@ -154,7 +154,7 @@ pub enum SlackRevision {
 }
 
 /// Whose questions a source answers, each with what stands before it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SlackLevel {
     /// Everybody's in a channel of the company.
