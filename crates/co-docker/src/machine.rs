@@ -106,19 +106,20 @@ impl Machine<'_> {
             let writable = if mount.writable { ":w" } else { "" };
             argv.extend(["--mount".to_owned(), format!("{}{writable}", path.display())]);
         }
-        self.colima(argv, START).map(drop)
+        self.colima(argv, START)?;
+        Ok(())
     }
 
     /// Stops the machine `name`, the system within it first.
     pub fn stop(&self, name: &str) -> Result<(), MachineError> {
-        self.colima(["stop", "--profile", name].map(str::to_owned), STOP)
-            .map(drop)
+        self.colima(["stop", "--profile", name].map(str::to_owned), STOP)?;
+        Ok(())
     }
 
     /// Ends the machine `name` without waiting for the system within it.
     pub fn force(&self, name: &str) -> Result<(), MachineError> {
-        self.colima(["stop", "--force", "--profile", name].map(str::to_owned), FORCE)
-            .map(drop)
+        self.colima(["stop", "--force", "--profile", name].map(str::to_owned), FORCE)?;
+        Ok(())
     }
 
     /// The folder in which Docker's socket appears and goes.

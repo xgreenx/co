@@ -14,7 +14,7 @@ use std::time::Duration;
 use co_core::{Clock, CommandRunner, DockerRules, Home, MANAGER, MemberName, Refusal, TaskId};
 use co_docker::{
     AskExtend, AskHold, Container, Docker, DoneRoute, Due, ExtendRoute, Held, Hold, HoldRoute, Holder, Holds,
-    LookRoute, Machine, MachineError, NotHeld, Power, Stands,
+    LookRoute, Machine, NotHeld, Power, Stands,
 };
 use co_messages::answer::Answer;
 use co_messages::envelope::Asking;
@@ -23,6 +23,7 @@ use co_messages::msg::notices::WatcherSends;
 use co_messages::send::Secrets;
 use co_store::roster::Roster;
 use co_store::store::Store;
+use co_store::task::Tasks as _;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
@@ -526,13 +527,13 @@ impl Keeper {
 
     /// Stops each machine that runs, by force one that does not end, and looks what came of it.
     fn stop_all(&mut self) {
-        let ways: [fn(&Machine<'_>, &str) -> Result<(), MachineError>; 2] = [Machine::stop, Machine::force];
-        for stop in ways {
+        for force in [false, true] {
             let machine = self.machine();
             match machine.running() {
                 Ok(names) => {
                     for name in &names {
-                        if let Err(error) = stop(&machine, name) {
+                        let stopped = if force { machine.force(name) } else { machine.stop(name) };
+                        if let Err(error) = stopped {
                             tracing::error!(%error, name, "docker: the machine did not stop");
                         }
                     }
