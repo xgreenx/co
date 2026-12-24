@@ -84,14 +84,17 @@ const STARTERS: [(&str, &str); 18] = [
     ("xargs", "EIJLPRSadns"),
 ];
 /// Their long options that take a value; a number after any other is no program either.
-const HANDED: [&str; 7] = [
+const HANDED: [&str; 10] = [
     "--arg-file",
     "--chdir",
+    "--conflict-exit-code",
     "--delimiter",
     "--group",
     "--signal",
+    "--timeout",
     "--unset",
     "--user",
+    "--wait",
 ];
 /// Those that name a file of their own before the command.
 const FILE_FIRST: [&str; 2] = ["flock", "script"];
@@ -1252,7 +1255,10 @@ fn opens_named(ran: &Ran) -> bool {
 
 /// Whether `ran` counts all that is written to it: a `wc` that reads nothing else.
 fn tallies(ran: &Ran) -> bool {
-    let short = |arg: &String| arg.starts_with('-') && !arg.starts_with("--");
+    let short = |arg: &String| {
+        let letters = arg.strip_prefix('-');
+        letters.is_some_and(|letters| letters.chars().all(|c| c.is_ascii_alphabetic()))
+    };
     ran.program == "wc" && ran.from.is_empty() && ran.args.iter().all(short)
 }
 
