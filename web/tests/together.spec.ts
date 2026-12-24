@@ -15,6 +15,7 @@ const start = (network: string, mark: string): Ready => ({
       { name: 'Version', text: '1.4.0' },
     ],
     notes: [],
+    passkey: false,
   },
 })
 const READY: Record<number, Ready> = { 1: start('testnet', 'aa'), 2: start('mainnet', 'bb'), 3: start('backup', 'cc') }

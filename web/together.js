@@ -3,20 +3,21 @@
 import { el, moment, once } from './dom.js'
 import { next, parts, refusal, said, same } from './stands.js'
 
-/** @import { Item, PressedList, Ready, Refused, Sent, Stand, Waits } from './answers.js' */
+/** @import { Item, Press, PressedList, Ready, Refused, Sent, Stand, Waits } from './answers.js' */
 
 /** The most that one list takes. */
 const MOST = 32
 
 /**
  * @param {HTMLElement} place
- * @param {(sent: Exclude<Sent, { send: 'press' | 'ask' | 'word' }>) => Promise<PressedList | Refused>} send
+ * @param {{ press: (sent: Exclude<Sent, { send: 'press' | 'ask' | 'word' }>, passkey: boolean) => Promise<PressedList | Refused>, expect: (sent: Sent) => void }} sends
+ * presses, and gets ready for a press that takes the passkey over the internet
  * @param {() => Promise<void>} look reads the items anew
  * @param {() => void} redraw draws the items and this again
  * @param {Set<number>} sending the items with a press on its way
  * @param {(n: number) => Stand | null | undefined} standOf where an item stands, a press of it alone included
  */
-export function together(place, send, look, redraw, sending, standOf) {
+export function together(place, sends, look, redraw, sending, standOf) {
   /** @type {Item[]} */
   let items = []
   /** @type {PressedList[]} */
@@ -38,8 +39,8 @@ export function together(place, send, look, redraw, sending, standOf) {
     return gone
   }
 
-  /** Sends one press and shows its answer until the items have one of their own. @param {Exclude<Sent, { send: 'press' | 'ask' | 'word' }>} sent */
-  async function go(sent) {
+  /** Sends one press and shows its answer until the items have one of their own. @param {Exclude<Sent, { send: 'press' | 'ask' | 'word' }>} sent @param {boolean} [passkey] */
+  async function go(sent, passkey = false) {
     const held = sent.send === 'press_list' ? sent.items.map(({ item }) => item) : sent.send === 'go_on' ? [sent.press.item] : []
     if (busy || held.some((n) => sending.has(n))) return
     busy = true
@@ -47,7 +48,7 @@ export function together(place, send, look, redraw, sending, standOf) {
     for (const n of held) sending.add(n)
     const before = lists
     redraw()
-    const told = await send(sent).catch(() => null)
+    const told = await sends.press(sent, passkey).catch(() => null)
     const refused = told && 'refused' in told ? told.refused : ''
     const answer = told && 'list' in told ? told : null
     if (answer) {
@@ -68,14 +69,16 @@ export function together(place, send, look, redraw, sending, standOf) {
     redraw()
   }
 
-  /** Presses the chosen ones, each at the mark of what stands here in full. */
-  function pressAll() {
+  /** The press on the chosen ones, each at the mark of what stands here in full. @returns {{ send: 'press_list', items: Press[] }} */
+  function all() {
     const each = items.flatMap(({ n }) => {
       const mark = chosen.get(n)
       return mark ? [{ item: n, mark }] : []
     })
-    return go({ send: 'press_list', items: each })
+    return { send: 'press_list', items: each }
   }
+
+  const takesPasskey = () => [...chosen.keys()].some((n) => next(standOf(n))?.shown.passkey)
 
   /** @param {string} id @param {string} words @param {() => void} press @param {boolean} [advise] */
   function button(id, words, press, advise = false) {
@@ -108,7 +111,8 @@ export function together(place, send, look, redraw, sending, standOf) {
     /** @param {Item} item @param {boolean} on */
     const choose = ({ n }, on) => (on ? chosen.set(n, /** @type {string} */ (markOf(n))) : chosen.delete(n))
     const many = chosen.size
-    const press = button('press-chosen', many ? (many === 1 ? 'Run it' : `Run all ${many}`) : 'Choose some first', () => void pressAll(), true)
+    const press = button('press-chosen', many ? (many === 1 ? 'Run it' : `Run all ${many}`) : 'Choose some first', () => void go(all(), takesPasskey()), true)
+    if (many && takesPasskey() && !busy) sends.expect(all())
     press.disabled ||= !many || many > MOST || [...chosen.keys()].some((n) => sending.has(n))
     return [
       el('h2', '', 'Press several at once'),
@@ -153,15 +157,18 @@ export function together(place, send, look, redraw, sending, standOf) {
 
   /** How a stopped list goes on. @param {number} list @param {number} item @param {Ready | null} now */
   function ways(list, item, now) {
+    /** @type {Extract<Sent, { send: 'go_on' }> | null} */
+    const sent = now && { send: 'go_on', list, press: { item, mark: now.mark } }
+    if (sent && now?.shown.passkey && !busy) sends.expect(sent)
     // The id says what a button presses: the focus never passes to one for something else.
     const on = () =>
+      sent &&
       now &&
       button(
         `go-on-${list}-${item}-${now.mark}`,
         'Go on with it',
         () => {
-          const { mark } = now
-          void go({ send: 'go_on', list, press: { item, mark } })
+          void go(sent, now.shown.passkey)
         },
         true,
       )

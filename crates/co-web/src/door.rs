@@ -13,7 +13,7 @@ use co_messages::door::{
     JoinsRoute, Knock, LeaveRoute, Let, Look, LookRoute, Pass, ProofKind, ProveRoute, ProvenWith, Proves, Returns,
     StartRoute, Stood, Through, Trip,
 };
-use co_messages::msg::press::routes::{FromBrowser, PressRoute};
+use co_messages::msg::press::routes::{ChallengeRoute, FromBrowser, PressRoute};
 use co_watch::request::{RequestError, RequestHead};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -31,6 +31,8 @@ pub(crate) const STEPS: &str = "/door/";
 /// The header that carries the pass of a press. A browser adds it to no request by itself, and lets no other site's page
 /// send it here.
 const PRESS_PASS: &str = "press-pass";
+/// The header that carries what the owner's passkey signed for the press: JSON, in base64 for addresses.
+const PRESS_SIGNED: &str = "press-signed";
 
 /// How long a browser keeps the cookies of a sign-in: the longest that browsers allow. The daemon says how long they
 /// count.
@@ -376,22 +378,43 @@ impl Door<'_> {
         Answer::at_door(&AtDoor::In { press }, cookies)
     }
 
-    /// Hands on what the owner pressed, and answers where that stands then. The daemon says whether the pass is good.
-    pub(crate) fn press(&self, body: &[u8]) -> Result<Answer, RequestError> {
+    /// What the browser presses with and what it sends; else what it gets instead.
+    fn pressed(&self, body: &[u8]) -> Result<Result<FromBrowser, Answer>, RequestError> {
         let pass = self.head.one(PRESS_PASS)?.unwrap_or_default();
         let Ok(pass) = Pass::try_from(pass.to_owned()) else {
-            return Ok(Answer::Forbidden);
+            return Ok(Err(Answer::Forbidden));
+        };
+        let read = |text: &str| serde_json::from_slice(&URL_SAFE_NO_PAD.decode(text).ok()?).ok();
+        let signed = match self.head.one(PRESS_SIGNED)?.map(read) {
+            Some(None) => return Ok(Err(Answer::Without(NoAnswer::Unfit))),
+            signed => signed.flatten(),
         };
         let Ok(sent) = serde_json::from_slice(body) else {
-            return Ok(Answer::Without(NoAnswer::Unfit));
+            return Ok(Err(Answer::Without(NoAnswer::Unfit)));
         };
-        let ask = Through {
-            way: self.way,
-            ask: FromBrowser { pass, sent },
+        Ok(Ok(FromBrowser { pass, sent, signed }))
+    }
+
+    /// What the owner's passkey signs for the press that `body` holds, or that a click is enough.
+    pub(crate) fn challenge(&self, body: &[u8]) -> Result<Answer, RequestError> {
+        let ask = match self.pressed(body)? {
+            Ok(ask) => ask,
+            Err(answer) => return Ok(answer),
+        };
+        Ok(self
+            .ask::<ChallengeRoute, _>(ask)
+            .map_or_else(Answer::Without, |challenge| Answer::json(&challenge)))
+    }
+
+    /// Hands on what the owner pressed, and answers where that stands then. The daemon says whether the pass is good.
+    pub(crate) fn press(&self, body: &[u8]) -> Result<Answer, RequestError> {
+        let ask = match self.pressed(body)? {
+            Ok(ask) => Through { way: self.way, ask },
+            Err(answer) => return Ok(answer),
         };
         let became = daemon::ask::<PressRoute>(self.daemon, &ask, GITHUB_DEADLINE);
         Ok(match became {
-            Ok(Some(became)) => Answer::pressed(&became),
+            Ok(Some(became)) => Answer::json(&became),
             Ok(None) => Answer::Forbidden,
             Err(unanswered) => {
                 tracing::debug!(%unanswered, "co web: a press has no answer");

@@ -2,7 +2,6 @@
 
 use std::sync::Arc;
 
-use co_messages::msg::press::routes::Became;
 use serde::Serialize;
 
 use crate::files::File;
@@ -44,9 +43,9 @@ impl Answer {
         json(step).map_or_else(Answer::Without, |json| Answer::AtDoor { json, cookies })
     }
 
-    /// What became of what the owner pressed, never packed.
-    pub(crate) fn pressed(became: &Became) -> Answer {
-        json(became).map_or_else(Answer::Without, |json| Answer::Json {
+    /// What the page needs to press, or what became of a press, never packed.
+    pub(crate) fn json(answer: &impl Serialize) -> Answer {
+        json(answer).map_or_else(Answer::Without, |json| Answer::Json {
             text: Arc::new(Text::from(json)),
             gzip: false,
         })

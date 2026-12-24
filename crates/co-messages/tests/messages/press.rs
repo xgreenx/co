@@ -11,7 +11,7 @@ use co_core::{Acts, Clock, Doer, Refusal};
 use co_github::{Act, ActError, Acting, Before, MergeMethod, Seen};
 use co_messages::awaited::Item;
 use co_messages::button::fixed::Look;
-use co_messages::button::{Press, Ready, Shown, Stand};
+use co_messages::button::{Grade, Press, Ready, Shown, Stand};
 use co_messages::members::{Reach, Staff};
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Awaited, AwaitedDone, AwaitedEdited, Ending, PrHold, PrUnhold, PressSeen, Record};
@@ -330,7 +330,7 @@ impl Page {
 
     /// Why `press` starts nothing.
     fn refused(&self, press: &Press) -> NotPressed {
-        match self.pressing.press(press, BROWSER) {
+        match self.pressing.press(press, BROWSER, Grade::Full) {
             Err(why) => why,
             Ok(_) => panic!("the press was taken"),
         }
@@ -338,7 +338,10 @@ impl Page {
 
     /// Presses what the owner reads now, and lets the act run to its answer.
     pub(crate) fn press(&self) {
-        self.pressing.press(&self.read(), BROWSER).expect("a press").finish();
+        self.pressing
+            .press(&self.read(), BROWSER, Grade::Full)
+            .expect("a press")
+            .finish();
     }
 
     /// What was started, each with whether it stood in the log by then.
@@ -392,7 +395,10 @@ fn news_beside_the_act_refuses_no_press() {
     let old = page.read();
     page.is_edited(merge(false));
     page.reads(&["The check `test` failed."]);
-    page.pressing.press(&old, BROWSER).expect("a press").finish();
+    page.pressing
+        .press(&old, BROWSER, Grade::Full)
+        .expect("a press")
+        .finish();
     assert_eq!(page.started(), [(merge(false), true)]);
 }
 
@@ -401,7 +407,10 @@ fn news_beside_the_act_refuses_no_press() {
 fn a_press_that_failed_is_not_taken_twice() {
     let page = Page::with(merge(false), vec![not_done("A rule holds it back."), done()]);
     let first = page.read();
-    page.pressing.press(&first, BROWSER).expect("a press").finish();
+    page.pressing
+        .press(&first, BROWSER, Grade::Full)
+        .expect("a press")
+        .finish();
     assert!(matches!(page.refused(&first), NotPressed::Changed(1)));
     page.press();
     assert_eq!(page.started().len(), 2);
@@ -423,7 +432,10 @@ fn a_held_merge_says_who_holds_it_and_takes_no_press() {
     assert_eq!((page.started(), page.told()), (Vec::new(), Vec::new()));
 
     page.pressing.room.add(vec![lifted(PR)]).expect("the lift");
-    page.pressing.press(&press, BROWSER).expect("a press").finish();
+    page.pressing
+        .press(&press, BROWSER, Grade::Full)
+        .expect("a press")
+        .finish();
     assert_eq!(page.started(), [(merge(false), true)]);
 }
 
@@ -459,7 +471,10 @@ fn the_names_of_those_who_hold_are_read_while_the_log_is_free() {
 #[test]
 fn a_hold_that_comes_after_the_press_stops_nothing_of_it() {
     let page = Page::with(merge(true), vec![done(), done()]);
-    let begun = page.pressing.press(&page.read(), BROWSER).expect("a press");
+    let begun = page
+        .pressing
+        .press(&page.read(), BROWSER, Grade::Full)
+        .expect("a press");
     page.is_held();
     begun.finish();
     assert_eq!(page.started(), [(approval(), true), (merge(false), true)]);
@@ -477,7 +492,7 @@ fn two_presses_start_an_act_once() {
             .expect("a mark"),
         ..press.clone()
     };
-    let begun = page.pressing.press(&press, BROWSER).expect("a press");
+    let begun = page.pressing.press(&press, BROWSER, Grade::Full).expect("a press");
     for second in [&press, &other] {
         assert!(matches!(page.refused(second), NotPressed::Already(1)));
     }
@@ -493,7 +508,11 @@ fn two_presses_start_an_act_once() {
 #[test]
 fn after_a_stop_the_act_is_read_and_never_started_again() {
     let page = Page::with(merge(false), Vec::new());
-    drop(page.pressing.press(&page.read(), BROWSER).expect("a press"));
+    drop(
+        page.pressing
+            .press(&page.read(), BROWSER, Grade::Full)
+            .expect("a press"),
+    );
     *page.world.reads.lock().expect("the answers") = vec![runs(), not_done("It was closed.")];
     page.pressing.read_again();
     assert!(matches!(page.stand(), Stand::Pressed { link: Some(link), .. } if link == RUN));
@@ -508,7 +527,11 @@ fn after_a_stop_the_act_is_read_and_never_started_again() {
 #[test]
 fn a_stop_after_the_approval_leaves_the_merge_to_the_next_press() {
     let page = Page::with(merge(true), Vec::new());
-    drop(page.pressing.press(&page.read(), BROWSER).expect("a press"));
+    drop(
+        page.pressing
+            .press(&page.read(), BROWSER, Grade::Full)
+            .expect("a press"),
+    );
     *page.world.reads.lock().expect("the answers") = vec![done()];
     page.pressing.read_again();
     assert!(matches!(page.stand(), Stand::Failed { why, next: Some(_), .. } if why.contains("The approval is given")));
@@ -535,7 +558,10 @@ fn a_merge_after_an_approval_is_a_step_of_its_own() {
 #[test]
 fn what_the_owner_has_not_read_stops_no_merge_after_an_approval() {
     let page = Page::with(merge(true), vec![done(), done()]);
-    let begun = page.pressing.press(&page.read(), BROWSER).expect("a press");
+    let begun = page
+        .pressing
+        .press(&page.read(), BROWSER, Grade::Full)
+        .expect("a press");
     page.reads(&["The check `test` failed."]);
     begun.finish();
     assert_eq!(page.started(), [(approval(), true), (merge(false), true)]);
@@ -546,14 +572,20 @@ fn what_the_owner_has_not_read_stops_no_merge_after_an_approval() {
 #[test]
 fn a_button_changed_or_taken_off_after_the_approval_stops_the_merge() {
     let page = Page::with(merge(true), vec![done()]);
-    let begun = page.pressing.press(&page.read(), BROWSER).expect("a press");
+    let begun = page
+        .pressing
+        .press(&page.read(), BROWSER, Grade::Full)
+        .expect("a press");
     page.is_edited(merge_at(LATER, true));
     begun.finish();
     page.stops_at_the_merge("item 1 has changed");
     assert!(page.told()[1].contains("item 1 has changed"), "{:?}", page.told());
 
     let page = Page::with(merge(true), vec![done()]);
-    let begun = page.pressing.press(&page.read(), BROWSER).expect("a press");
+    let begun = page
+        .pressing
+        .press(&page.read(), BROWSER, Grade::Full)
+        .expect("a press");
     let done = AwaitedDone {
         n: 1,
         at: Noon.now().into(),

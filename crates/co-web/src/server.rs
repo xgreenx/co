@@ -187,7 +187,7 @@ impl<D: Daemon + Sync> Doorway<'_, D> {
     /// The answer to what a page of this site sends.
     fn post(&self, connection: &mut Connection<UnixStream>, mut head: RequestHead) -> Result<Answer, RequestError> {
         let length = head.length(match head.path() {
-            "/press" => PRESS_MAX,
+            "/press" | "/press/challenge" => PRESS_MAX,
             _ => BODY_MAX,
         })?;
         let mut reserved = self.bodies.reserve();
@@ -197,6 +197,7 @@ impl<D: Daemon + Sync> Doorway<'_, D> {
             return door.step(step, &body);
         }
         match head.path() {
+            "/press/challenge" => door.challenge(&body),
             "/press" => {
                 let answer = door.press(&body);
                 // Without an answer of the daemon too: it may have written it all the same.

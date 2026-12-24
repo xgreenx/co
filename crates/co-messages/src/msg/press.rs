@@ -16,7 +16,7 @@ use thiserror::Error;
 use crate::awaited::{Item, NotListed};
 use crate::button::fixed::Look;
 use crate::button::list::{NoList, NotNow};
-use crate::button::{Press, Ready, Shown, Stand};
+use crate::button::{Grade, Press, Ready, Shown, Stand};
 use crate::members::{Reach, Staff};
 use crate::messages::WatcherNotice;
 use crate::messages::mailroom::{Mailroom, MailroomError};
@@ -79,6 +79,12 @@ pub enum NotPressed {
     /// Something stops the act now.
     #[error("item {0} can't be pressed now: {1}")]
     Stopped(u32, String),
+    /// It takes the owner's passkey, and the press came over the internet without it.
+    #[error("item {0} takes your passkey")]
+    Passkey(u32),
+    /// What came with the press is not the word of the owner's passkey for it.
+    #[error("your passkey did not sign this press: press again")]
+    Unsigned,
     /// Its button does something else than when it was read.
     #[error("item {0} has changed since it was read")]
     Changed(u32),
@@ -168,6 +174,8 @@ impl Drop for Held {
 struct Origin<'a> {
     /// The browser that sent it, by the name it gave itself.
     browser: &'a str,
+    /// What it counts for.
+    grade: Grade,
     /// The step of the pressed list that takes it; none for a press on its button alone.
     moved: Option<Moved>,
 }
@@ -289,7 +297,7 @@ impl Pressing {
     }
 
     /// Checks a press that the owner's browser sent, and writes it down. Nothing starts before [`Begun::finish`].
-    pub fn press(&self, press: &Press, browser: &str) -> Result<Begun, NotPressed> {
+    pub fn press(&self, press: &Press, browser: &str, grade: Grade) -> Result<Begun, NotPressed> {
         let n = press.item;
         let item = self.room.read(|mailroom| Self::item(mailroom, n))?;
         let held = self.busy.hold(n).ok_or(NotPressed::Already(n))?;
@@ -297,11 +305,23 @@ impl Pressing {
         if ready.mark != press.mark {
             return Err(NotPressed::Changed(n));
         }
-        self.begin(item, ready, Origin { browser, moved: None }, held)
+        self.begin(
+            item,
+            ready,
+            Origin {
+                browser,
+                grade,
+                moved: None,
+            },
+            held,
+        )
     }
 
     /// Writes down the first step of what `ready` shows of `item`, as a press from `origin`.
     fn begin(&self, item: Item, ready: Ready, origin: Origin<'_>, held: Held) -> Result<Begun, NotPressed> {
+        if !origin.grade.is_enough_for(&ready.shown) {
+            return Err(NotPressed::Passkey(item.n));
+        }
         let first = ready.shown.act.steps().into_iter().next();
         let act = first.ok_or(NotPressed::NoButton(item.n))?;
         let step = self.write_down(&item, origin, 0, act)?;
@@ -389,7 +409,7 @@ impl Pressing {
     /// stands on the list with the same button. The manager who added it is told of the first step, but for one that a
     /// pressed list takes: of that list they were told whole.
     fn write_down(&self, item: &Item, origin: Origin<'_>, step: usize, act: Act) -> Result<Step, NotPressed> {
-        let Origin { browser, moved } = origin;
+        let Origin { browser, moved, .. } = origin;
         let doer = self.acts.of_press(act.kind(), act.repo()).clone();
         let before = self.acting.before(&act, &doer)?;
         let n = item.n;
@@ -594,8 +614,13 @@ impl Pressing {
             .read(|mailroom| mailroom.press(item.n).map(|press| press.step.browser.clone()));
         match self.looks.after_a_step(act).map_err(NotPressed::Unread)? {
             Look::Ready(_) => {
-                let browser = &browser.unwrap_or_default();
-                self.write_down(item, Origin { browser, moved: None }, step, act.clone())
+                let origin = Origin {
+                    browser: &browser.unwrap_or_default(),
+                    // The first step was taken, and this one belongs to it.
+                    grade: Grade::Full,
+                    moved: None,
+                };
+                self.write_down(item, origin, step, act.clone())
             }
             Look::Stopped(why) => Err(NotPressed::Stopped(item.n, why.join(" "))),
         }

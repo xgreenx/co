@@ -1655,6 +1655,7 @@ fn a_page_without_a_sign_in_takes_no_browser_and_no_press() {
         ask: FromBrowser {
             pass: "a".repeat(64).try_into().unwrap_or_else(|e| panic!("{e}")),
             sent: Sent::End { list: 1 },
+            signed: None,
         },
     };
     let pressed = ask::<PressRoute>(&socket, &press, DEADLINE).map(|_| ());

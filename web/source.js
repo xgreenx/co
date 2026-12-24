@@ -7,6 +7,8 @@ const PRESS_MS = 65_000
 /** Where the pass stays that goes with each press. */
 const PRESS = 'press'
 
+import { touches } from './passkey.js'
+
 /** @import { AskedWord, Marks, Moves, Press, PressedList, Refused, Routes, SaidWord, Sent, Stand, Word, WordSent } from './answers.js' */
 
 /**
@@ -54,13 +56,20 @@ export function follow(held, signal) {
 }
 
 /**
- * Presses, and gives the answer; it throws when there is none. A browser whose pass is gone signs in anew.
+ * Sends what the owner presses to `path`, and gives the answer; it throws when there is none. A browser whose pass is gone
+ * signs in anew.
+ * @param {string} path
  * @param {Sent} sent
+ * @param {string} [signed] what his passkey says to it
  */
-async function send(sent) {
-  const answer = await fetch('/press', {
+async function post(path, sent, signed) {
+  const answer = await fetch(path, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', 'press-pass': localStorage.getItem(PRESS) ?? '' },
+    headers: {
+      'content-type': 'application/json',
+      'press-pass': localStorage.getItem(PRESS) ?? '',
+      ...(signed ? { 'press-signed': signed } : {}),
+    },
     body: JSON.stringify(sent),
     signal: AbortSignal.timeout(PRESS_MS),
   })
@@ -69,15 +78,32 @@ async function send(sent) {
   return answer.json()
 }
 
-/** One button; the answer says where it stands then. @param {Press} press @returns {Promise<Stand | Refused>} */
-export const press = (press) => send({ send: 'press', ...press })
+const touch = touches((sent) => post('/press/challenge', sent))
+
+/** Gets ready for a press that takes the passkey over the internet. @param {Sent} sent */
+export const expectPress = (sent) => touch.expect(sent)
+
+/** @param {Sent} sent @param {boolean} [passkey] whether it takes the passkey over the internet */
+async function send(sent, passkey = false) {
+  const signed = passkey ? await touch.of(sent) : ''
+  return signed === null ? { refused: 'your passkey was not shown' } : post('/press', sent, signed)
+}
+
+/**
+ * One button; the answer says where it stands then.
+ * @param {Press} press
+ * @param {boolean} passkey
+ * @returns {Promise<Stand | Refused>}
+ */
+export const press = (press, passkey) => send({ send: 'press', ...press }, passkey)
 
 /**
  * Several at once, or how a list that stopped goes on.
  * @param {Exclude<Sent, { send: 'press' | 'ask' | 'word' }>} sent
+ * @param {boolean} passkey
  * @returns {Promise<PressedList | Refused>}
  */
-export const pressList = (sent) => send(sent)
+export const pressList = (sent, passkey) => send(sent, passkey)
 
 /**
  * The sentence of a word. It goes as a body: an address is kept in more places than the owner's words belong in.

@@ -38,7 +38,7 @@ mod wake;
 pub use acts::{Acts, ActsError, Doer, Kind, NoDoer, NoProgramFile, ProgramFile};
 use approvals::ApprovalsFile;
 pub use approvals::{Approvals, Gate, GateName};
-pub use buttons::{Buttons, Doing};
+pub use buttons::{Buttons, Doing, Meaning};
 pub use disk::{Cache, DiskRules};
 pub use guides::Guide;
 use guides::RecallFile;

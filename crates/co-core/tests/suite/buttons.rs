@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 
-use co_core::{Build, Buttons, ConfigError, Doing, Repo};
+use co_core::{Build, Buttons, ConfigError, Doing, Meaning, Repo};
 
 fn sample() -> Buttons {
     Build::compiled().buttons().expect("the sample reads")
@@ -14,7 +14,7 @@ fn repo(name: &str) -> Repo {
 }
 
 /// What the merge of a deployment request that changes `paths` does on `branch`.
-fn merged(branch: &str, paths: &[&str]) -> Option<String> {
+fn merged(branch: &str, paths: &[&str]) -> Option<Meaning> {
     let paths: Vec<String> = paths.iter().map(|path| (*path).to_owned()).collect();
     sample().meaning(Doing::Merge {
         repo: &repo("acme/deployment"),
@@ -24,12 +24,12 @@ fn merged(branch: &str, paths: &[&str]) -> Option<String> {
 }
 
 /// [`merged`] into `main`.
-fn merge(paths: &[&str]) -> Option<String> {
+fn merge(paths: &[&str]) -> Option<Meaning> {
     merged("main", paths)
 }
 
 /// What the start of the sample's workflow on `branch` with `inputs` does.
-fn start(branch: &str, inputs: &[(&str, &str)]) -> Option<String> {
+fn start(branch: &str, inputs: &[(&str, &str)]) -> Option<Meaning> {
     let inputs = inputs
         .iter()
         .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()));
@@ -46,10 +46,25 @@ fn start(branch: &str, inputs: &[(&str, &str)]) -> Option<String> {
 fn a_merge_says_what_each_of_its_paths_does() {
     let testnet = "Testnet runs this a few minutes later.";
     let mainnet = "Mainnet runs this a few minutes later.";
-    assert_eq!(merge(&["testnet/shop.yaml"]).as_deref(), Some(testnet));
-    assert_eq!(merge(&["mainnet/shop.yaml"]).as_deref(), Some(mainnet));
+    assert_eq!(
+        merge(&["testnet/shop.yaml"]).map(|meaning| meaning.says).as_deref(),
+        Some(testnet)
+    );
+    assert_eq!(
+        merge(&["mainnet/shop.yaml"]).map(|meaning| meaning.says).as_deref(),
+        Some(mainnet)
+    );
     let both = merge(&["testnet/shop.yaml", "mainnet/shop.yaml"]);
-    assert_eq!(both, Some(format!("{testnet} {mainnet}")));
+    assert_eq!(both.map(|meaning| meaning.says), Some(format!("{testnet} {mainnet}")));
+}
+
+/// Break: take the word of the first entry alone, and a merge that reaches mainnet through its second path asks for nothing.
+#[test]
+fn a_merge_takes_the_passkey_as_soon_as_one_of_its_paths_does() {
+    let takes = |paths: &[&str]| merge(paths).expect("an entry").passkey;
+    assert!(!takes(&["testnet/shop.yaml"]));
+    assert!(takes(&["mainnet/shop.yaml"]));
+    assert!(takes(&["testnet/shop.yaml", "mainnet/shop.yaml"]));
 }
 
 /// Break: ask for one covered path, and a key's change passes behind testnet's.
@@ -70,7 +85,12 @@ fn a_merge_is_known_for_the_branch_of_its_entry() {
 fn a_start_is_known_with_the_very_inputs_and_branch_of_its_entry() {
     let image = ("image", "shop");
     let known = "The network named above gets the image named above.";
-    assert_eq!(start("main", &[("network", "testnet"), image]).as_deref(), Some(known));
+    assert_eq!(
+        start("main", &[("network", "testnet"), image])
+            .map(|meaning| meaning.says)
+            .as_deref(),
+        Some(known)
+    );
     assert_eq!(start("main", &[image]), None);
     assert_eq!(start("main", &[("network", "testnet"), image, ("force", "yes")]), None);
     assert_eq!(start("fix", &[("network", "testnet"), image]), None);
@@ -87,7 +107,10 @@ fn an_approval_is_known_for_its_environment() {
             environment,
         })
     };
-    assert_eq!(into("testnet").as_deref(), Some("Testnet gets the image."));
+    assert_eq!(
+        into("testnet").map(|meaning| meaning.says).as_deref(),
+        Some("Testnet gets the image.")
+    );
     assert_eq!(into("mainnet"), None);
 }
 

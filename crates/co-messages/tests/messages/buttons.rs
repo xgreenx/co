@@ -9,7 +9,7 @@ use co_core::details::Details;
 use co_core::{Clock, Way};
 use co_messages::awaited::Item;
 use co_messages::button::list::{ListPress, Pick};
-use co_messages::button::{Act, Mark, Press, Ready, Sent, Shown, Stand};
+use co_messages::button::{Act, Grade, Mark, Press, Ready, Sent, Shown, Stand};
 use co_messages::door::{Browser, Through};
 use co_messages::messages::record::{Awaited, AwaitedEdited, Record};
 use co_messages::messages::room::Part;
@@ -179,7 +179,7 @@ fn an_item_that_waits_in_a_pressed_list_says_so_at_once() {
         since: list.clock.now().into(),
     };
     let looked = list.looked();
-    pressing.press_list(&press, &laptop).expect("a press");
+    pressing.press_list(&press, &laptop, Grade::Full).expect("a press");
     assert_eq!(list.stand(1), Stand::Listed { list: 1 });
     list.after(KeptButtons::PERIOD);
     assert_eq!(
@@ -295,7 +295,11 @@ fn a_refused_press_has_its_button_read_again_soon() {
     });
     let answer = presses.serve(Through {
         way: Way::Inside,
-        ask: FromBrowser { pass, sent },
+        ask: FromBrowser {
+            pass,
+            sent,
+            signed: None,
+        },
     });
     assert!(
         matches!(answer, Ok(Some(Became::Word(Worded::Refused(_))))),

@@ -4,8 +4,8 @@ use co_core::{At, Lenient};
 use co_github::Act;
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::button::Stand;
 use crate::button::list::{ListStand, PressedList};
+use crate::button::{Grade, Stand};
 use crate::door::Browser;
 use crate::messages::presses::PressedAct;
 
@@ -16,6 +16,9 @@ pub struct KeptList {
     pub list: PressedList,
     /// The browser that sent the press, or the last one that let it go on.
     pub browser: Browser,
+    /// What the press on it counts for.
+    #[serde(default, skip_serializing_if = "Grade::is_full")]
+    pub grade: Grade,
     /// When the owner last let it go on after it stopped; none for a list that never did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub went_on: Option<At>,

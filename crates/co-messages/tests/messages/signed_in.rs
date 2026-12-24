@@ -141,16 +141,26 @@ impl Desk {
     }
 
     fn passkey(&self) -> Proven {
-        Proven::Passkey(Phone::new().signs(&self.page.challenge(Way::Inside, &Purpose::SignIn).expect("a challenge")))
+        self.passkey_at(Way::Inside)
+    }
+
+    fn passkey_at(&self, way: Way) -> Proven {
+        let challenge = self.page.challenge(way, &Purpose::SignIn).expect("a challenge");
+        Proven::Passkey(Phone::at(way).signs(&challenge))
     }
 
     /// What a new browser is given that says it is `name`, once it showed both proofs.
     pub(crate) fn inside(&self, name: &str) -> Let {
+        self.lets(Way::Inside, name)
+    }
+
+    /// The same for one that comes by `way`.
+    pub(crate) fn lets(&self, way: Way, name: &str) -> Let {
         let knock = Knock {
             browser: label(name),
             ..safari()
         };
-        let sign_in = |holds: Holds, shown| self.page.sign_in(Way::Inside, knock.clone(), &holds, shown);
+        let sign_in = |holds: Holds, shown| self.page.sign_in(way, knock.clone(), &holds, shown);
         let first = sign_in(Holds::default(), self.mail()).expect("it is on the list");
         let Stood::OneMore { halfway, .. } = first else {
             panic!("one kind is not enough");
@@ -159,7 +169,7 @@ impl Desk {
             halfway: Some(halfway),
             known: None,
         };
-        let Stood::In { passes, .. } = sign_in(holds, self.passkey()).expect("it is on the list") else {
+        let Stood::In { passes, .. } = sign_in(holds, self.passkey_at(way)).expect("it is on the list") else {
             panic!("two kinds are enough");
         };
         passes
@@ -466,15 +476,6 @@ fn what_a_browser_got_at_one_door_is_worth_nothing_at_the_other() {
     let Stood::OneMore { halfway, .. } = sign_in(Way::Internet, &known, desk.mail()) else {
         panic!("it is known at the other door alone");
     };
-    let phone = || {
-        let challenge = desk
-            .page
-            .challenge(Way::Internet, &Purpose::SignIn)
-            .expect("a challenge");
-        let mut phone = Phone::new();
-        phone.page = AWAY;
-        Proven::Passkey(phone.signs(&challenge))
-    };
     let holds = Holds {
         halfway: Some(halfway),
         known: None,
@@ -482,7 +483,7 @@ fn what_a_browser_got_at_one_door_is_worth_nothing_at_the_other() {
     let Stood::OneMore { .. } = sign_in(Way::Inside, &holds, desk.passkey()) else {
         panic!("its first proof was shown at the other door");
     };
-    let Stood::In { passes: away, .. } = sign_in(Way::Internet, &holds, phone()) else {
+    let Stood::In { passes: away, .. } = sign_in(Way::Internet, &holds, desk.passkey_at(Way::Internet)) else {
         panic!("two kinds are enough");
     };
     let there = desk

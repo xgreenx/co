@@ -20,6 +20,7 @@ repository = "acme/deployment"
 branch = "main"
 paths = ["mainnet/**"]
 says = "Mainnet runs this a few minutes later."
+passkey = true
 
 [[act]]
 does = "start_workflow"

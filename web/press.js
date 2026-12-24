@@ -6,12 +6,13 @@ import { next, parts, refusal, said, same } from './stands.js'
 /** @import { Item, Press, Ready, Refused, Shown, Stand } from './answers.js' */
 
 /**
- * @param {(sent: Press) => Promise<Stand | Refused>} send
+ * @param {{ press: (sent: Press, passkey: boolean) => Promise<Stand | Refused>, expect: (sent: Press) => void }} sends presses,
+ * and gets ready for a press that takes the passkey over the internet
  * @param {() => Promise<void>} look reads the items anew
  * @param {() => void} draw draws the items again
  * @param {Set<number>} sending the items with a press on its way: none takes another, whatever the list says meanwhile
  */
-export function buttons(send, look, draw, sending) {
+export function buttons(sends, look, draw, sending) {
   /** @type {Map<number, Item>} */
   let items = new Map()
   /** What stood before the owner when he opened it. @type {Map<number, Ready>} */
@@ -31,12 +32,12 @@ export function buttons(send, look, draw, sending) {
   }
 
   /** @param {number} n @param {Ready} ready */
-  async function go(n, { mark }) {
+  async function go(n, { shown, mark }) {
     if (sending.has(n)) return
     sending.add(n)
     const before = items.get(n)?.stand
     draw()
-    const told = await send({ item: n, mark }).catch(() => null)
+    const told = await sends.press({ item: n, mark }, shown.passkey).catch(() => null)
     const refused = told && 'refused' in told ? told.refused : ''
     const answer = told && 'is' in told ? told : null
     // It may have started all the same, which the list says.
@@ -90,6 +91,7 @@ export function buttons(send, look, draw, sending) {
       if (!item || !stand) return undefined
       const now = next(stand)
       if (now && !(open && read.has(n))) read.set(n, now)
+      if (now?.shown.passkey && open) sends.expect({ item: n, mark: now.mark })
       const drawn = [...(stand.is === 'ready' ? [] : said(stand)), ...(now ? ready(item, now) : [])]
       return [el('section', 'act', ...drawn), ...(item.link ? onGitHub(item.link) : [])]
     },
