@@ -18,12 +18,13 @@ const VALUE: &[u8] = b"caf\xe9";
 /// `Env::current` from `std::env::vars()`, and it panics.
 #[test]
 fn a_variable_that_is_not_utf8_reaches_the_child_unchanged() {
-    let status = Spawn::new(std::env::current_exe().expect("this test binary"))
+    let ran = Spawn::new(std::env::current_exe().expect("this test binary"))
         .args(["env::inherited_by_the_child", "--exact", "--ignored"])
         .env(NAME, OsStr::from_bytes(VALUE))
-        .status()
+        .output()
         .expect("the test binary runs");
-    assert!(status.success(), "{status}");
+    let said = String::from_utf8_lossy(&ran.stdout);
+    assert!(ran.status.success() && said.contains("1 passed"), "{said}");
 }
 
 /// The half [`a_variable_that_is_not_utf8_reaches_the_child_unchanged`] runs with the variable set.

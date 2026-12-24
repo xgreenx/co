@@ -58,14 +58,18 @@ impl Write for Logged {
 fn a_server_out_of_descriptors_answers_the_next_connection_once_some_close() {
     if std::env::var_os(CHILD).is_none() {
         let test = std::env::current_exe().unwrap_or_else(|e| panic!("{e}"));
-        let status = Command::new("/bin/sh")
+        let ran = Command::new("/bin/sh")
             .args(["-c", "ulimit -n 64 && exec \"$0\" --exact \"$1\" --nocapture"])
             .arg(test)
             .arg("server_fds::a_server_out_of_descriptors_answers_the_next_connection_once_some_close")
             .env(CHILD, "1")
-            .status()
+            .output()
             .unwrap_or_else(|e| panic!("{e}"));
-        assert!(status.success(), "the child under 64 descriptors: {status}");
+        let said = String::from_utf8_lossy(&ran.stdout);
+        assert!(
+            ran.status.success() && said.contains("1 passed"),
+            "the child under 64 descriptors: {said}"
+        );
         return;
     }
 
