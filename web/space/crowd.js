@@ -105,9 +105,8 @@ export function crowd(flock, pods, spot) {
         const ball = spot(place)
         return ball && { at: ball.at, far: far(place, ball) }
       }
-      // Who rests leaves none, so each trail tells of work.
-      const flown = still ? [] : fliers.filter(({ state }) => state !== 'rest')
-      lines.frame(flown.map((one) => ({ ...one, colour: SIGILS[sign(one) ?? '']?.colour ?? PLAIN })), about, eye, height, seconds)
+      // Who rests lays none, so each trail tells of work.
+      lines.frame((still ? [] : fliers).map((one) => ({ ...one, rests: one.state === 'rest', colour: SIGILS[sign(one) ?? '']?.colour ?? PLAIN })), about, eye, height, seconds)
       flights = still ? [] : flights.filter(({ task, since }) => seconds - since < pods.lasts && spot(task))
       const round = flights.flatMap(({ task, since, seed }) => {
         const planet = spot(task)
