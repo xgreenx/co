@@ -259,14 +259,14 @@ impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
                 next = next.min(left);
                 continue;
             }
-            if !self.met(check) {
+            if !self.met(check) && check.name.is_empty() {
                 // The news of it brings the next pass.
                 continue;
             }
             match self.run(check) {
                 Ok(text) => {
                     // What it needs went while it ran: it stays due.
-                    if self.met(check) {
+                    if self.met(check) || !check.name.is_empty() {
                         told.0.insert(check.name.clone(), now);
                         next = next.min(every);
                     }
