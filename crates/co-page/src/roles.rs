@@ -223,7 +223,7 @@ impl RoleSetups {
     fn pinned(&self, main: &TaskPin) -> Result<(Option<Committed>, BTreeMap<String, Committed>), Refusal> {
         let refused = |e: PersonalityError| Refusal::new(e.to_string());
         let kept = Checkout(self.main.clone()).kept().map_err(refused)?;
-        let pins = kept.keys().map(|commit| TaskPin::new(&self.main, commit));
+        let pins = kept.keys().map(|commit| TaskPin::new(&self.main, commit.as_str()));
         let pins: Vec<TaskPin> = [main.clone()].into_iter().chain(pins).collect();
         let mut read = TaskPin::committed(&self.main, &pins).map_err(refused)?.into_iter();
         let committed = read.next().and_then(Result::ok);
