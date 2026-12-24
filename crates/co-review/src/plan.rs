@@ -620,7 +620,7 @@ impl Company<'_> {
                 .open_rows()
                 .into_iter()
                 .filter(|row| row.free_for().is_none())
-                .filter_map(|row| task.row_takes.get(row.id()).map(|(name, _)| name.clone()));
+                .filter_map(|row| task.row_takes.get(row.id()).map(|take| take.name.clone()));
             for name in takers {
                 let held = roster.members().iter().filter(|member| member.name == name);
                 busy.extend(held.map(|member| member.session.clone()));
