@@ -4,8 +4,9 @@
 use std::fmt;
 
 use co_core::company::OWNER;
-use co_core::{Build, ConfigError};
+use co_core::{Build, ConfigError, MANAGER};
 use co_roles::roles::{Part, Templates};
+use co_store::called::called;
 use co_store::roster::{CLAUDE, Member, Roster};
 
 /// The words a free row's offer opens with when it cites a decision the owner took within [`ASKED_HOURS`].

@@ -79,6 +79,7 @@ use co_watch::duty::Records;
 use co_watch::headchecks::HeadChecks;
 use co_watch::hook::{Arrivals, GitHubSettlements, Misses};
 use co_watch::next::{NextRoute, Nexts};
+use co_watch::offers::OfferNews;
 use co_watch::prs::{Hears, Prs};
 use co_watch::unnamed::StoreScreens;
 use co_watch::versions::Versions;
@@ -125,6 +126,8 @@ pub struct Followed {
     pub underway: Arc<Underway>,
     /// What hears of a push to a base and of a pull request.
     pub conflicts: Arc<ConflictNews>,
+    /// What hears of a pull request with a merge line.
+    pub offers: OfferNews,
     /// Where members ask for Docker's machine; none where no settings describe one.
     pub docker: Option<DockerDesk>,
 }
@@ -201,7 +204,7 @@ impl<'d> Routes<'d> {
     }
 
     /// What sends the members' messages.
-    fn sending(&self) -> Sending {
+    pub fn sending(&self) -> Sending {
         Sending {
             room: self.room.clone(),
             staff: self.staff.clone(),
@@ -561,6 +564,7 @@ impl<'d> Routes<'d> {
             presses,
             self.followed.runs.clone(),
             self.followed.conflicts.clone(),
+            Arc::new(self.followed.offers.clone()),
         ];
         hears.extend(buttons.map(|buttons| buttons as Arc<dyn Hears>));
         let arrivals = Arrivals { route, hears, arrived };

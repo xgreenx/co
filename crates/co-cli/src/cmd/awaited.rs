@@ -465,6 +465,7 @@ impl fmt::Display for Whole<'_> {
         match his {
             Some(His::Topic(topic)) => write!(f, "\nThe owner decides on: {topic}")?,
             Some(His::Decision(id)) => write!(f, "\nKept for the owner by: {id}")?,
+            Some(His::Act(why)) => write!(f, "\nThe owner's to do for: {why}")?,
             None => {}
         }
         write!(f, "\nStep: {step}\nSituation: {why}\nWhat to do, {takes}:")?;

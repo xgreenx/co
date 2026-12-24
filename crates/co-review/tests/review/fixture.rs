@@ -183,7 +183,7 @@ impl Desk {
     fn at(place: Place, task: String) -> Outcome<Desk> {
         let build = Build::compiled();
         let mut config = Config::load(&build)?;
-        config.approvals.merge = merges(BTreeMap::new())?;
+        config.approvals.merge = merges(BTreeMap::new(), vec![Tested::build()])?;
         Ok(Desk {
             place,
             build,
@@ -258,7 +258,13 @@ impl Desk {
 
     /// The same desk where the authors of `tasks` stand for the reviews every PR of the company's repo needs.
     pub(crate) fn on_own_checks(mut self, tasks: Vec<&str>) -> Outcome<Desk> {
-        self.config.approvals.merge = merges(BTreeMap::from([(REPO, tasks)]))?;
+        self.config.approvals.merge = merges(BTreeMap::from([(REPO, tasks)]), vec![Tested::build()])?;
+        Ok(self)
+    }
+
+    /// The same desk where no change asks for a test run.
+    pub(crate) fn asking_no_run(mut self) -> Outcome<Desk> {
+        self.config.approvals.merge = merges(BTreeMap::new(), Vec::new())?;
         Ok(self)
     }
 
@@ -403,6 +409,17 @@ struct Tested {
     run: &'static str,
 }
 
+impl Tested {
+    /// A change of `build/` in [`REPO`] asks for [`RUN`].
+    fn build() -> Tested {
+        Tested {
+            repo: REPO,
+            globs: vec!["build/**"],
+            run: RUN,
+        }
+    }
+}
+
 /// `[gate.merge]`, as approvals.toml writes it.
 #[derive(Serialize)]
 struct Table<'t> {
@@ -418,8 +435,8 @@ struct Table<'t> {
 
 /// The merge table the cases read: the company merges and moves bases, except in [`SECOND_REPO`], where the owner does.
 /// There the company merges `docs/`, and `live/` once a team lead's approve says `on-testnet`. The authors of the tasks
-/// `own_checks` names in a repo stand for the reviews every PR needs. A change of `build/` in [`REPO`] asks for [`RUN`].
-fn merges(own_checks: BTreeMap<&str, Vec<&str>>) -> Outcome<MergeTable> {
+/// `own_checks` names in a repo stand for the reviews every PR needs. `tested` are the runs that changes ask for.
+fn merges(own_checks: BTreeMap<&str, Vec<&str>>, tested: Vec<Tested>) -> Outcome<MergeTable> {
     let table = Table {
         opener: BTreeMap::from([("*", "app")]),
         merger: BTreeMap::from([("*", "company"), (SECOND_REPO, OWNER_WORD)]),
@@ -432,11 +449,7 @@ fn merges(own_checks: BTreeMap<&str, Vec<&str>>) -> Outcome<MergeTable> {
             role: "team-lead",
             check: "on-testnet",
         }],
-        tested: vec![Tested {
-            repo: REPO,
-            globs: vec!["build/**"],
-            run: RUN,
-        }],
+        tested,
         own_checks,
     };
     Ok(serde_json::from_str(&serde_json::to_string(&table)?)?)

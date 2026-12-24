@@ -49,6 +49,8 @@ pub enum His {
     Topic(String),
     /// A decision that keeps it for the owner.
     Decision(DecisionId),
+    /// Its act, which the merge table leaves to the owner for this reason.
+    Act(String),
 }
 
 impl His {
@@ -89,7 +91,7 @@ impl Details {
             his,
         } = self;
         let topic = his.iter().filter_map(|his| match his {
-            His::Topic(topic) => Some(topic.as_str()),
+            His::Topic(text) | His::Act(text) => Some(text.as_str()),
             His::Decision(_) => None,
         });
         let written = [step, why, because, takes, undo].into_iter().chain(by).chain(act);

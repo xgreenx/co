@@ -39,6 +39,7 @@ use co_messages::messages::room::Room;
 use co_messages::msg::begun::Begun;
 use co_messages::msg::notices::WatcherSends;
 use co_messages::queue::QueueCheck;
+use co_messages::send::Sending;
 use co_messages::server::Server;
 use co_messages::underway::Underway;
 use co_reader::{ReaderToml, ReportReader};
@@ -73,6 +74,7 @@ use co_watch::hook::{
 };
 use co_watch::moves::{Moves, Sources};
 use co_watch::notesources::NoteSources;
+use co_watch::offers::{OfferNews, Offers};
 use co_watch::pace::{Budget, Pace};
 use co_watch::power::{Pmset, Power};
 use co_watch::quiet::SlowBuilds;
@@ -315,6 +317,9 @@ struct Shared {
     underway: Arc<Underway>,
     /// What the routes heard of the requests and their bases.
     conflicts: ConflictsHeard,
+    /// What the routes heard of the pull requests with a merge line, and what puts a merge on the owner's list.
+    offers: OfferNews,
+    sending: Sending,
     /// What is heard of Docker; none without its keeper.
     docker: Option<DockerHeard>,
 }
@@ -415,11 +420,13 @@ impl Daemon {
         let underway = Arc::new(Underway::of(Arc::clone(&room)));
         let (news, runs) = RunNews::of(&deploys, Arc::clone(&underway));
         let (conflicts, conflicts_heard) = ConflictNews::of();
+        let offers = OfferNews::of(Arc::clone(&room));
         let docker = self.docker(&room, &kept)?;
         let followed = Followed {
             runs: Arc::new(news),
             underway: Arc::clone(&underway),
             conflicts: Arc::new(conflicts),
+            offers: offers.clone(),
             docker: docker.as_ref().map(DockerKeep::desk),
         };
         let staff = Arc::clone(&kept);
@@ -434,6 +441,8 @@ impl Daemon {
             runs,
             underway,
             conflicts: conflicts_heard,
+            offers,
+            sending: routes.sending(),
             docker: docker.as_ref().map(DockerKeep::heard),
         };
         let duties = self.duties(&room, shared)?;
@@ -738,6 +747,8 @@ impl Daemon {
             runs,
             underway,
             conflicts,
+            offers,
+            sending,
             docker,
         } = shared;
         let runner: Arc<dyn CommandRunner + Send + Sync> = Arc::new(System::default());
@@ -843,6 +854,9 @@ impl Daemon {
         let mirrors = self.mirrors();
         let conflicts = Conflicts::of(self.github(), Arc::clone(&kept), mirrors, conflicts, Arc::clone(room));
         running.start(&duties, conflicts).map_err(started)?;
+        let judge = self.looks(room, &self.github());
+        let offers = Offers::of(Arc::clone(&kept), sending, self.github(), judge, offers);
+        running.start(&duties, offers).map_err(started)?;
         running
             .start(&duties, DueReminders { store: store.clone() })
             .map_err(started)?;
