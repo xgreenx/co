@@ -15,7 +15,7 @@ use co_messages::queue::{HeldPr, HoldsRoute, Item, OpenRoute};
 use co_store::roster::{Roster, RosterError};
 use co_store::store::{Snapshot, Store, StoreError};
 use co_store::task::{
-    Carries, Judge, KeptFiles, MergeState, Merger, Merges, Moves, Step, Task, TaskFile, Tasks as _, Who,
+    Ahead as _, Carries, Judge, KeptFiles, MergeState, Merger, Merges, Moves, Step, Task, TaskFile, Tasks as _, Who,
 };
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -72,6 +72,7 @@ impl Answer<NextRoute> for Nexts {
             conflicts: conflicts.as_ref().ok(),
             holds: &|prs| self.holds.answer(asking, prs),
         };
+        self.carry.read_ahead(&self.store.tasks()?.tasks);
         let next = self
             .carry
             .lend(|carry| Next::of(asking.session.as_str(), &reads, carry, items))
