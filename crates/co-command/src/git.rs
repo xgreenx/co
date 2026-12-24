@@ -6,7 +6,7 @@ use std::ffi::OsStr;
 use std::fmt;
 
 use co_core::Env;
-use co_core::company::{CHECKOUT, PROGRAM_REPOSITORY};
+use co_core::company::{CHECKOUT, PUBLIC_REPOSITORIES};
 
 /// The variable that stops git asking at a terminal.
 const TERMINAL_PROMPT: (&str, &str) = ("GIT_TERMINAL_PROMPT", "0");
@@ -21,31 +21,7 @@ const CONFIG: &str = "GIT_CONFIG_";
 #[derive(Clone, Copy, Debug)]
 pub struct GitSettings {
     /// Each setting's key and value, in the order git reads them.
-    pub config: &'static [(GitKey, GitValue)],
-}
-
-/// The name of a git setting.
-#[derive(Clone, Copy, Debug)]
-pub enum GitKey {
-    /// The name itself.
-    Name(&'static str),
-    /// The file included in a clone with a remote at the repository of co's own code: what stands before
-    /// `owner/name` in the remote's address, and after it.
-    ProgramClone(&'static str, &'static str),
-}
-
-impl fmt::Display for GitKey {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            GitKey::Name(name) => f.write_str(name),
-            GitKey::ProgramClone(before, after) => {
-                write!(
-                    f,
-                    "includeIf.hasconfig:remote.*.url:{before}{PROGRAM_REPOSITORY}{after}.path"
-                )
-            }
-        }
-    }
+    pub config: &'static [(&'static str, GitValue)],
 }
 
 /// The value of a git setting.
@@ -55,9 +31,8 @@ pub enum GitValue {
     Text(&'static str),
     /// The command of the App's credential helper in the main checkout.
     AppHelper,
-    /// The settings of a clone of co's own repository, in the main checkout: the address its commits carry and its
-    /// hooks.
-    ProgramConfig,
+    /// The file of [`PublicClones`] in the main checkout.
+    PublicClones,
 }
 
 impl fmt::Display for GitValue {
@@ -65,8 +40,28 @@ impl fmt::Display for GitValue {
         match self {
             GitValue::Text(text) => f.write_str(text),
             GitValue::AppHelper => write!(f, "!\"$HOME/{CHECKOUT}/bin/gh-app\" git-credential"),
-            GitValue::ProgramConfig => write!(f, "~/{CHECKOUT}/build/git-hooks/program/config"),
+            GitValue::PublicClones => write!(f, "~/{CHECKOUT}/build/git-hooks/public.config"),
         }
+    }
+}
+
+/// git's config for the clones of the repositories strangers read: each includes the file that holds the address its
+/// commits carry and its hooks. A clone is known by its remote.
+#[derive(Clone, Copy, Debug)]
+pub struct PublicClones;
+
+impl fmt::Display for PublicClones {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "# Written by `co hook clones` from `public` in company.toml.")?;
+        for repo in PUBLIC_REPOSITORIES.iter() {
+            for before in ["**/", "git@github.com:"] {
+                for after in ["", ".git"] {
+                    writeln!(f, "[includeIf \"hasconfig:remote.*.url:{before}{repo}{after}\"]")?;
+                    writeln!(f, "\tpath = ~/{CHECKOUT}/build/git-hooks/program/config")?;
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -81,30 +76,19 @@ pub struct Difference {
 
 impl GitSettings {
     /// The company's: no helper but the App's for github.com, which needs the repository's path, no ssh, and in a clone
-    /// of co's own repository, which is public, its settings there.
+    /// of a repository strangers read the settings [`PublicClones`] names.
     pub const SESSION: GitSettings = GitSettings {
         config: &[
-            (GitKey::Name("credential.helper"), GitValue::Text("")),
+            ("credential.helper", GitValue::Text("")),
+            ("credential.https://github.com.helper", GitValue::AppHelper),
+            ("credential.https://github.com.useHttpPath", GitValue::Text("true")),
+            ("url.https://github.com/.insteadOf", GitValue::Text("git@github.com:")),
             (
-                GitKey::Name("credential.https://github.com.helper"),
-                GitValue::AppHelper,
-            ),
-            (
-                GitKey::Name("credential.https://github.com.useHttpPath"),
-                GitValue::Text("true"),
-            ),
-            (
-                GitKey::Name("url.https://github.com/.insteadOf"),
-                GitValue::Text("git@github.com:"),
-            ),
-            (
-                GitKey::Name("url.https://github.com/.insteadOf"),
+                "url.https://github.com/.insteadOf",
                 GitValue::Text("ssh://git@github.com/"),
             ),
-            (GitKey::Name("protocol.ssh.allow"), GitValue::Text("never")),
-            (GitKey::ProgramClone("**/", ""), GitValue::ProgramConfig),
-            (GitKey::ProgramClone("**/", ".git"), GitValue::ProgramConfig),
-            (GitKey::ProgramClone("git@github.com:", "*"), GitValue::ProgramConfig),
+            ("protocol.ssh.allow", GitValue::Text("never")),
+            ("include.path", GitValue::PublicClones),
         ],
     };
 
@@ -116,7 +100,7 @@ impl GitSettings {
             (CONFIG_COUNT.to_owned(), self.config.len().to_string()),
         ]);
         for (n, (key, value)) in self.config.iter().enumerate() {
-            env.insert(format!("{CONFIG_KEY}{n}"), key.to_string());
+            env.insert(format!("{CONFIG_KEY}{n}"), (*key).to_owned());
             env.insert(format!("{CONFIG_VALUE}{n}"), value.to_string());
         }
         env

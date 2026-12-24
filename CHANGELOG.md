@@ -12,6 +12,8 @@ The first version with a number of its own. "Before" means a program built from 
 
 - **Read the licence.** `co` is source-available under the [Functional Source License 1.1](https://github.com/xgreenx/co/blob/0.2.0/LICENSE.md). You may use it, also at work, change it and pass it on. You may not offer it to others in a commercial product or service that takes its place, or that of another product we make with it, or does much the same. Two years after a version comes out, that version is also under Apache 2.0.
 - **Put your settings beside the program.** `co` reads them when it starts, from the file that has its name and `.toml`; before, they were built in. In your company's folder: `ln -s ../build/company.toml bin/co.toml`, then `bin/co settings`, which names the first setting that is wrong.
+- **Name your public repositories in `company.toml`:** `public = ["xgreenx/co"]` under `[company]`, and any other that strangers read. `co` refuses the file without the key, or with a `program` that is neither in the list nor your company's own repository.
+- **Write your sessions' settings anew if you have an App:** `bin/co hook settings`, for `env` in `.claude/settings.json`, and `bin/co hook clones > build/git-hooks/public.config`. A clone of each repository in `public` then takes its git settings from `build/git-hooks/program/config`.
 - **Give these settings their new names,** or `co` refuses the file:
   - `approvals.toml`: `positions` is now `roles`
   - `reviews.toml`: `seats` is now `roles`

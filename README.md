@@ -94,7 +94,7 @@ Every file of the settings, those it leaves out too, has an example in `crates/c
 
 | File | What it decides |
 |---|---|
-| `company.toml` | the owner, the company's repository, its GitHub App and its folders; `program` is the repository of `co`'s own code, for `co update` |
+| `company.toml` | the owner, the company's repository, its GitHub App and its folders; `program` is the repository of `co`'s own code, for `co update`; `public` lists the repositories strangers read, `program` among them unless it is the company's own: what a member writes there with `gh` first passes `build/names.sh text`, a program of yours that ends with 1 where it finds a word you don't want read. Without it nothing is sent there |
 | `roles.toml`, `templates`, `briefs`, `docs/org.md` | the roles, and the texts their prompts are made from; a role's `effort` (`medium` where unset), `user_servers = true` for a role whose sessions load your own MCP servers, `records = true` for one that may write a knowledge record |
 | `routing.toml` | the triage questions, and which reviews a change needs |
 | `approvals.toml` | who merges and releases what, and what no stored text may hold |

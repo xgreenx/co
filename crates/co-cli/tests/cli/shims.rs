@@ -191,7 +191,7 @@ fn a_session_given_other_git_settings_hears_the_first_difference() -> Result<(),
     );
     assert_eq!(
         said(BTreeMap::new())?,
-        heard("GIT_CONFIG_COUNT: set .claude/settings.json's env entry to \"9\"")
+        heard("GIT_CONFIG_COUNT: set .claude/settings.json's env entry to \"7\"")
     );
     Ok(())
 }

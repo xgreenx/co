@@ -15,6 +15,8 @@ use tempfile::TempDir;
 use crate::gh_text::App;
 
 const PUBLIC: &str = "ada/co";
+/// Another repository strangers read.
+const PAGE: &str = "ada/co-page";
 const LINK: &str = "https://github.com/ada/co/pull/9";
 
 /// A folder of the repository `repo`, with a fake gh that prints its standard input, and a search that keeps what it
@@ -52,7 +54,10 @@ impl Folder {
         let real = self.dir.path().join("gh").display().to_string();
         let cwd = self.dir.path().display().to_string();
         let env = Env([(OsString::from("PATH"), OsString::from("/usr/bin:/bin"))].into());
-        let public = Public::new(PUBLIC.parse().expect("a repo"), self.dir.path().join("search"));
+        let public = Public::new(
+            [PUBLIC, PAGE].map(|repo| repo.parse().expect("a repo")).into(),
+            self.dir.path().join("search"),
+        );
         let shim = Shim {
             real: &real,
             env: &env,
@@ -73,7 +78,10 @@ impl Folder {
     fn told(&self, args: &[&str]) -> Vec<String> {
         let real = self.dir.path().join("gh").display().to_string();
         let cwd = self.dir.path().display().to_string();
-        let public = Public::new(PUBLIC.parse().expect("a repo"), self.dir.path().join("search"));
+        let public = Public::new(
+            [PUBLIC, PAGE].map(|repo| repo.parse().expect("a repo")).into(),
+            self.dir.path().join("search"),
+        );
         let shim = Shim {
             real: &real,
             env: &Env::default(),
@@ -228,6 +236,28 @@ fn a_merge_that_names_another_repository_is_not_searched() {
         folder.run(&call, "").expect("gh runs");
     }
     assert_eq!(folder.searched(), None);
+}
+
+/// Break: search the first repository of the list alone.
+#[test]
+fn each_public_repository_is_searched() {
+    let folder = Folder::new("ada/other");
+    for repo in [PUBLIC, PAGE] {
+        let link = format!("https://github.com/{repo}/pull/9");
+        for args in [
+            ["pr", "comment", "9", "-R", repo, "-b", "hidden"].as_slice(),
+            &["pr", "comment", &link, "-b", "hidden"],
+        ] {
+            assert!(
+                matches!(folder.run(args, ""), Err(ShimError::Public { .. })),
+                "{args:?}"
+            );
+        }
+        assert!(matches!(
+            Folder::new(repo).run(&["pr", "comment", "9", "-b", "hidden"], ""),
+            Err(ShimError::Public { .. })
+        ));
+    }
 }
 
 /// Break: search the reads or another repository's writes, whose texts are full of our own names.

@@ -7,6 +7,8 @@ sample = true
 repository = "your-login/your-company"
 # The repository that holds co's own code.
 program = "xgreenx/co"
+# The repositories strangers read, `program` among them. What your App sends there passes `build/names.sh` first.
+public = ["xgreenx/co"]
 
 [owner]
 # What co calls you, and your GitHub login.

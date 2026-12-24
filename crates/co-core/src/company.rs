@@ -35,6 +35,8 @@ pub(crate) fn running() -> io::Result<PathBuf> {
 pub static REPOSITORY: Setting = Setting(|settings| &settings.repository);
 /// The repository that holds co's own code, as `owner/name`.
 pub static PROGRAM_REPOSITORY: Setting = Setting(|settings| &settings.program_repository);
+/// The repositories strangers read, as `owner/name`: what is sent there is searched for names of the company.
+pub static PUBLIC_REPOSITORIES: SettingList = SettingList(|settings| &settings.public_repositories);
 /// The owner, as co prints it.
 pub static OWNER: Setting = Setting(|settings| &settings.owner);
 /// The owner's name in lower case, which older rows hold for [`OWNER_WORD`].
@@ -95,6 +97,14 @@ pub enum SettingsError {
         file: PathBuf,
         /// Why.
         source: Box<TomlError>,
+    },
+    /// The repository of co's own code is neither the company's own nor one that strangers read.
+    #[error("{}: `program`, {program}, is not in the list `public`, so nothing sent there would be searched", .file.display())]
+    Unsearched {
+        /// The file.
+        file: PathBuf,
+        /// The repository.
+        program: String,
     },
     /// The file beside it holds the sample's settings, whose owner is no word of a company's store.
     #[error("{} holds the sample's settings and no company's", .0.display())]
@@ -173,6 +183,7 @@ pub struct Settings {
     sample: bool,
     repository: String,
     program_repository: String,
+    public_repositories: Vec<&'static str>,
     owner: String,
     owner_name_word: String,
     panel: String,
@@ -215,7 +226,20 @@ impl Settings {
             file: file.to_owned(),
             source: Box::new(source),
         })?;
-        Ok(document.into())
+        let settings = Settings::from(document);
+        let program = &settings.program_repository;
+        let mut known = settings
+            .public_repositories
+            .iter()
+            .copied()
+            .chain([&*settings.repository]);
+        if !known.any(|repo| repo.eq_ignore_ascii_case(program)) {
+            return Err(SettingsError::Unsearched {
+                file: file.to_owned(),
+                program: program.clone(),
+            });
+        }
+        Ok(settings)
     }
 }
 
@@ -229,6 +253,7 @@ impl From<Document> for Settings {
             sample: file.sample,
             repository: file.company.repository.0,
             program_repository: file.company.program.0,
+            public_repositories: texts(file.company.public),
             owner: file.owner.name.0,
             panel: format!("{word}-panel"),
             owner_name_word: word,
@@ -367,6 +392,7 @@ struct Document {
 struct Company {
     repository: Text,
     program: Text,
+    public: Vec<Text>,
 }
 
 #[derive(Deserialize)]

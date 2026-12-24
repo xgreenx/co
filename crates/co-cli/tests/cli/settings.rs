@@ -29,6 +29,7 @@ pub(crate) fn settings(checkout: &str) -> String {
         r#"[company]
 repository = "lin/office"
 program = "ada/co"
+public = ["ada/co"]
 
 [owner]
 name = "Lin"
@@ -215,6 +216,25 @@ fn a_setting_no_program_knows_is_named() -> Outcome {
 
     let named = format!("co: {} does not read: ", installed.file()?.display());
     assert!(said.starts_with(&named) && said.contains("colour"), "{said}");
+    Ok(())
+}
+
+/// Nothing sent to co's own repository would be searched. Break: serve them.
+#[test]
+fn a_public_list_without_the_program_s_repository_is_refused() -> Outcome {
+    let text = settings("office");
+    let other = text.replace(r#"public = ["ada/co"]"#, r#"public = ["ada/page"]"#);
+    let installed = Installed::with(&other)?;
+
+    assert_eq!(
+        installed.refusal()?,
+        format!(
+            "co: {}: `program`, ada/co, is not in the list `public`, so nothing sent there would be searched\n",
+            installed.file()?.display()
+        )
+    );
+    let own = other.replace("lin/office", "ada/co");
+    assert!(Installed::with(&own)?.hooks()?.status.success());
     Ok(())
 }
 

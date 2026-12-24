@@ -189,7 +189,7 @@ impl RealGh<'_> {
     fn exec(&self, real: &str, cwd: &str) -> String {
         let public = match Public::of(self.build) {
             Ok(public) => public,
-            Err(e) => return format!("the repository of co's own code, in build/company.toml: {e}"),
+            Err(e) => return format!("the public repositories, in build/company.toml: {e}"),
         };
         // gh finds its settings and its login under HOME, which a command can set for itself.
         let mut env = self.env.clone();
