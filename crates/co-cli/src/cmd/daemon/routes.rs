@@ -341,6 +341,7 @@ impl<'d> Routes<'d> {
             github: self.github.clone(),
             carry: self.carry.clone(),
             files: KeptFiles::default(),
+            holds: Arc::new(sending.clone()),
             items: Arc::new(reading.clone()),
             taken: Arc::new(reading.clone()),
         };

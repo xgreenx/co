@@ -250,7 +250,8 @@ fn a_change_of_named_paths_asks_for_its_run() {
 }
 
 /// The merge gate of another commit's approvals.toml takes the place of the loaded one, owners, needed verdicts and
-/// table alike, and every other gate stays. Break: leave the loaded owners in `with_merge_gate`.
+/// table alike, and every other gate stays; what a path needs is that commit's too. Breaks, each in turn: leave the
+/// loaded owners in `with_merge_gate`; or leave the loaded routing there.
 #[test]
 fn the_merge_gate_of_another_commit_takes_the_loaded_ones_place() {
     let loaded = config();
@@ -262,7 +263,14 @@ fn the_merge_gate_of_another_commit_takes_the_loaded_ones_place() {
         .replace(merge, "[gate.merge]\nowners = [\"manager\"]")
         .replace("owners = [\"release-operator\"]", "owners = [\"developer\"]")
         .replace(r#""acme/site" = "squash""#, r#""acme/site" = "rebase""#);
-    let taken = loaded.with_merge_gate(&elsewhere, &routing).expect("a gate").approvals;
+    let lifted = routing.replace(r#""src/keys/**", "#, "");
+    assert_ne!(lifted, routing);
+    let taken = loaded.with_merge_gate(&elsewhere, &lifted).expect("a gate");
+    let app = "acme/app".parse().expect("a repo");
+    let needs = |config: &Config| config.required(&app, &["src/keys/one.rs".to_owned()], GateName::Merge, &[]);
+    let auditor = vec!["security-auditor".to_owned()];
+    assert!(needs(&loaded).contains(&auditor) && !needs(&taken).contains(&auditor));
+    let taken = taken.approvals;
     let owners = |gate: GateName| taken.gate(gate).map(|gate| gate.owners.clone());
     assert_eq!(owners(GateName::Merge), Some(vec!["manager".to_owned()]));
     assert_eq!(owners(GateName::Release), Some(vec!["release-operator".to_owned()]));
