@@ -43,3 +43,24 @@ fn a_file_is_what_main_last_held_that_reads() -> Result<(), Box<dyn Error>> {
     assert_eq!(count.now()?.value, 3);
     Ok(())
 }
+
+/// Break: take a file that is gone for one that does not read.
+#[test]
+fn a_file_that_main_lets_go_of_ends_at_once() -> Result<(), Box<dyn Error>> {
+    let folder = tempfile::tempdir()?;
+    let root = folder.path();
+    root.init("main");
+    let count = Merged::<u32>::of(Env::current(), root.to_owned(), FILE);
+    merge(root, "1")?;
+    assert_eq!(count.now()?.value, 1);
+
+    root.run(&["rm", "-q", FILE]);
+    root.run(&["commit", "-q", "-m", "gone"]);
+    root.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    let refused = count.now().expect_err("main holds no count").to_string();
+    assert!(refused.contains("holds no count"), "{refused}");
+
+    merge(root, "many")?;
+    assert!(count.now().is_err(), "what was let go of does not come back");
+    Ok(())
+}
