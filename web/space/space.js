@@ -418,7 +418,7 @@ export function space(place, open, { bar, over, beside = [], put }, lost, look =
         { x: one.x - round, y: one.y, up: 0.5, side: -1 },
       ]
       const others = discs.filter((disc) => disc.one !== one)
-      return { element: one.title, spots: seen ? spots : [], discs: others, always: seen && one.title === focused }
+      return { element: one.title, spots: seen ? spots : [], discs: others, always: seen && (one.title === focused || one === star) }
     }
     /** The near one's words come first, then the one the keyboard is on, then what waits. @param {Body} one */
     const rank = (one) => (one.id === told ? 8 : 0) + (one === close ? 4 : 0) + (one.title === focused ? 2 : 0) + (one.asks ? 1 : 0)

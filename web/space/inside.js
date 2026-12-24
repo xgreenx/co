@@ -260,7 +260,7 @@ export function inside({ look, layer, scene, fly, moved, fresh }) {
           body.radius = place.radius
           body.planet.grow?.(place.radius)
           body.title.hidden = way <= WORDS
-          body.title.style.opacity = `${within((way - WORDS) / (1 - WORDS), 0, 1)}`
+          body.title.style.setProperty('--come', `${within((way - WORDS) / (1 - WORDS), 0, 1)}`)
         }
       }
       if (star) rings.frame(star.at, way)

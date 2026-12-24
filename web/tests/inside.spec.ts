@@ -84,7 +84,7 @@ for (const still of [false, true])
     await expect(parts(page)).toHaveCount(0)
   })
 
-// Break: let `AIR` be 0.
+// Breaks: let `AIR` be 0; set the opacity itself in inside.js; or let the star's name give way.
 test('the names of the parts keep apart, and the ground of one dims no other', async ({ company, page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   large(company)
@@ -92,7 +92,10 @@ test('the names of the parts keep apart, and the ground of one dims no other', a
   await company.open()
   await enter(page)
   await name(page, 'Garden shop').click()
-  await expect.poll(() => page.locator('.space-title:not(.space-unseen):not([hidden])').count()).toBeGreaterThan(10)
+  await expect(parts(page)).toHaveCount(90)
+  await expect.poll(() => page.locator('.space-title:not(.space-unseen):not([hidden])').count()).toBeGreaterThan(5)
+  await expect(name(page, 'Garden shop')).toBeVisible()
+  for (const one of await page.locator('.space-part.space-unseen').all()) await expect(one).toHaveCSS('opacity', '0')
   const boxes = await page.locator('.space-title:not(.space-unseen):not([hidden])').evaluateAll((all) => all.map((one) => one.getBoundingClientRect().toJSON() as DOMRect))
   const apart = boxes.flatMap((a, i) => boxes.slice(i + 1).map((b) => Math.max(a.left - b.right, b.left - a.right, a.top - b.bottom, b.top - a.bottom)))
   expect(Math.min(...apart)).toBeGreaterThan(5)
@@ -132,4 +135,25 @@ test('inside, a press on the star opens the card of the task', async ({ company,
   await expect(name(page, 'Photos')).toBeVisible()
   await name(page, 'Garden shop').click()
   await expect(page.getByRole('dialog', { name: 'Garden shop' })).toBeVisible()
+})
+
+// Break: give `carry` the members inside a task too.
+test('inside, nobody can be taken in the hand', async ({ company, page }) => {
+  large(company)
+  await company.open()
+  await enter(page)
+  /** How often one lies under a mouse that goes over the members, from the sign down to the body. */
+  const taken = () =>
+    page.evaluate(() => {
+      const sky = document.querySelector('.space-sky')!
+      const signs = [...document.querySelectorAll('.space-sign')].map((sign) => sign.getBoundingClientRect())
+      return signs.flatMap(({ x, y }) => [0, 10, 20, 30].map((down) => {
+        sky.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', clientX: x + 8, clientY: y + 8 + down }))
+        return sky.classList.contains('space-take')
+      })).filter(Boolean).length
+    })
+  await expect.poll(taken).toBeGreaterThan(0)
+  await name(page, 'Garden shop').click()
+  await expect(name(page, 'Photos')).toBeVisible()
+  expect(await taken()).toBe(0)
 })

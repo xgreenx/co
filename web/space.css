@@ -53,6 +53,8 @@ main:has(> .space:not([hidden])) { display: grid; grid-template-rows: minmax(0, 
 .space-titles, .space-arrows { --ground: rgb(5 7 12 / 0.76); }
 .space-titles { position: absolute; inset: 0; pointer-events: none; isolation: isolate; }
 .space-title { position: absolute; top: 0; left: 0; display: grid; width: max-content; max-width: 14rem; padding: 0.2rem 0.4rem; border: 0; border-radius: 0.6rem; background: var(--ground); box-shadow: 0 0 0.4rem var(--ground); color: var(--ink); font: inherit; line-height: 1.2; letter-spacing: 0.03em; text-align: center; text-decoration: none; text-shadow: 0 0 0.35rem #05070c, 0 0 0.1rem #05070c; cursor: pointer; pointer-events: auto; }
+/* The names of a task's parts come with them; one that finds no place stays unseen. */
+.space-part { opacity: var(--come); }
 .space-title strong { font-size: 1rem; font-weight: 500; }
 .space-title span { color: #b4c0cd; font-size: 0.875rem; font-variant-numeric: tabular-nums; }
 .space-title em { color: #ff7585; font-size: 0.875rem; font-style: normal; font-weight: 700; }
