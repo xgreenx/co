@@ -129,10 +129,7 @@ impl AfterMerge {
 impl MergeTable {
     /// The repositories whose complete merge lines may merge by themselves.
     pub fn by_itself(&self) -> &[Repo] {
-        self.by_itself
-            .as_ref()
-            .map(|table| table.repos.as_slice())
-            .unwrap_or_default()
+        self.by_itself.as_ref().map_or(&[], |table| &table.repos)
     }
 
     /// Whether a change of `files` may merge by itself while `job` is red on the default branch of `repo`: the job runs
