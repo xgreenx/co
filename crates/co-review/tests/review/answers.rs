@@ -44,6 +44,37 @@ comment = '^\s*//'
 kind = "site-read"
 find = ['http\.get\(']
 "#;
+/// Three questions at one time under ten changed lines: of a stored shape, then of any change.
+const SETS: &str = r#"
+author = "Show each."
+asked_at_once = { small = 3, large = 4, lines = 10 }
+[[set]]
+name = "stored"
+scopes = ["stored-shape"]
+[[set.question]]
+name = "old-reader"
+text = "Who reads the old shape?"
+card = "cards/developer.md:4"
+[[set.question]]
+name = "old-rows"
+text = "What of the rows there?"
+card = "cards/developer.md:5"
+[[set]]
+name = "general"
+any = true
+[[set.question]]
+name = "simpler"
+text = "Which line can go?"
+card = "cards/developer.md:6"
+"#;
+const SCOPES: &str = r#"
+comment = '^\s*//'
+[[scope]]
+name = "stored-shape"
+files = ['\.rs$']
+added = ['Serialize']
+removed = ['Serialize']
+"#;
 /// The file the change adds, with one call and the line that bounds it.
 const ONE: &[&str] = &["fn go() {", "    http.get(first);", "    within(LIMIT);", "}"];
 /// The file with a second call.
@@ -160,6 +191,18 @@ impl Case {
         Ok(case)
     }
 
+    /// The same, with sets of questions about the whole change.
+    fn with_sets(mode: &str) -> Outcome<Case> {
+        let case = Case::open(mode)?;
+        let at = case.suite.root().join("build");
+        for (name, text) in [("questions.toml", SETS), ("scopes.toml", SCOPES)] {
+            let file = at.join(name);
+            std::fs::remove_file(&file)?;
+            std::fs::write(file, text)?;
+        }
+        Ok(case)
+    }
+
     /// The change at `head` adds `src/net.rs` with `lines`.
     fn push(&mut self, head: &str, lines: &[&str]) {
         self.head = commit_id(head);
@@ -173,6 +216,11 @@ impl Case {
 
     /// What `co pr link` prints for `key`, once `answers` are recorded.
     fn link(&self, key: &str, answers: Option<&[Entry]>) -> Outcome<String> {
+        self.linked(key, answers, false)
+    }
+
+    /// The same, with the questions past the limit where `all`.
+    fn linked(&self, key: &str, answers: Option<&[Entry]>, all: bool) -> Outcome<String> {
         let answers = answers
             .map(|answers| serde_json::to_string(&List { answers }))
             .transpose()?;
@@ -182,7 +230,7 @@ impl Case {
             pr: &pull(URL),
             sha: &self.head,
         };
-        Ok(self.desk.co(key).ask_author(&self.github, at, given.as_ref())?)
+        Ok(self.desk.co(key).ask_author(&self.github, at, given.as_ref(), all)?)
     }
 
     /// An approve of `key` with `findings` and `answers`, weighed.
@@ -387,7 +435,7 @@ fn a_mode_that_tells_goes_on_where_nobody_answers() -> Outcome {
         let weighed = weighed?;
         assert!(weighed.refused.is_none(), "{weighed:?}");
         for said in [linked?, weighed.said] {
-            assert!(said.starts_with("not asked about its calls"), "{said}");
+            assert!(said.starts_with("no question about this change is asked"), "{said}");
         }
     }
     Ok(())
@@ -541,6 +589,118 @@ fn a_file_github_gives_no_patch_of_is_named() -> Outcome {
     let mut case = Case::open("told")?;
     case.github.patches.clear();
     let said = case.weigh("peer", &[], &[])?.said;
-    assert_eq!(said, "not read for calls: src/net.rs, GitHub gives no patch\n");
+    assert_eq!(said, "not read for the questions: src/net.rs, GitHub gives no patch\n");
+    Ok(())
+}
+
+/// Breaks: count each place in place of each question, or drop the limit from the record; print the later questions
+/// without `all`; leave a set out of the change it fits.
+#[test]
+fn a_change_is_asked_a_few_questions_at_one_time_and_told_of_the_rest() -> Outcome {
+    let mut case = Case::with_sets("told")?;
+    let lines = [
+        "http.get(first);",
+        "http.get(second);",
+        "#[derive(Serialize)]",
+        "struct Row;",
+    ];
+    case.push(HEAD, &lines);
+    let asked = case.link("developer", None)?;
+    let expected = [
+        "1. src/net.rs:1 `http.get(first);` (site-read): silent, refusing",
+        "2. src/net.rs:2 `http.get(second);` (site-read): silent, refusing",
+        "3. the change (stored-shape: src/net.rs:3): old-reader",
+    ];
+    assert_eq!(places(&asked), expected, "{asked}");
+    assert!(
+        asked.contains("Show each.") && asked.contains("old-reader: Who reads the old shape?"),
+        "{asked}"
+    );
+    let rest = format!(
+        "2 more not asked: old-rows, simpler. `co pr link {} {URL} --all` prints them.\n",
+        case.desk.task
+    );
+    assert!(asked.ends_with(&rest), "{asked}");
+    let first = Entry {
+        place: Place::One(3),
+        set: "stored",
+        question: "old-reader",
+        cannot: Some("nobody reads it yet"),
+        ..SILENT
+    };
+    let answered = case.link("developer", Some(&[first]))?;
+    assert_eq!(places(&answered), expected[..2], "an answer brings no further question");
+    assert!(answered.ends_with(&rest), "{answered}");
+    let all = case.linked("developer", None, true)?;
+    let expected = [
+        "3. the change (stored-shape: src/net.rs:3): old-rows",
+        "4. the change: simpler",
+    ];
+    assert_eq!(places(&all).split_off(2), expected, "{all}");
+    assert!(!all.contains("not asked"), "{all}");
+    Ok(())
+}
+
+/// Breaks: let an approve wait for a set's answer; keep an answer at a head with a new line in the set's scope, or end
+/// it at one without; count only added lines as new; record a line at each head that has it.
+#[test]
+fn an_answer_about_the_whole_change_holds_until_a_new_line_is_in_its_scope() -> Outcome {
+    let mut case = Case::with_sets("held")?;
+    let stored = Entry {
+        set: "stored",
+        question: "old-reader",
+        cannot: Some("nobody reads it yet"),
+        ..SILENT
+    };
+    let one = ["#[derive(Serialize)]", "struct Row;"];
+    case.push(HEAD, &one);
+    let left = case.link("developer", Some(&[stored]))?;
+    assert_eq!(
+        places(&left),
+        [
+            "1. the change (stored-shape: src/net.rs:1): old-rows",
+            "2. the change: simpler"
+        ]
+    );
+    assert_eq!(case.refused(&[])?, "", "no approve waits for a set");
+
+    case.push(&"c".repeat(40), &["// A row.", "#[derive(Serialize)]", "struct Row;"]);
+    let same = case.link("developer", None)?;
+    assert_eq!(
+        places(&same),
+        [
+            "1. the change (stored-shape: 1 line(s), none new): old-rows",
+            "2. the change: simpler"
+        ]
+    );
+    let record = case.desk.store().text(&case.desk.task, TaskFile::Answers)?;
+    assert_eq!(
+        record.matches("#[derive(Serialize)]").count(),
+        1,
+        "a line stands once in the record, however many heads have it"
+    );
+
+    case.push(
+        &"d".repeat(40),
+        &[
+            "#[derive(Serialize)]",
+            "struct Row;",
+            "#[derive(Clone, Serialize)]",
+            "struct Two;",
+        ],
+    );
+    let again = case.link("developer", None)?;
+    let expected = "1. the change (stored-shape: src/net.rs:3 and 1 more): old-reader, old-rows";
+    assert_eq!(places(&again), [expected, "2. the change: simpler"]);
+
+    let both = ["#[derive(Serialize)]", "struct Row;"];
+    case.link("developer", Some(&[stored]))?;
+    case.push(&"e".repeat(40), &both);
+    let patch = case.github.patches.get_mut("src/net.rs").expect("the patch");
+    patch.push_str("-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, Serialize)]\n-struct Gone;\n");
+    let gone = case.link("developer", None)?;
+    let expected = "1. the change (stored-shape: src/net.rs without `#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash,…` and 1 more): \
+                    old-reader, old-rows";
+    assert_eq!(places(&gone), [expected, "2. the change: simpler"]);
     Ok(())
 }

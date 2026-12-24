@@ -8,7 +8,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::lines::{AnyOf, Line, Regexp};
-use crate::outside::ChangedFile;
+use crate::outside::{CallId, ChangedFile};
 
 /// The settings' name in the build folder.
 const SCOPES: &str = "scopes.toml";
@@ -145,8 +145,8 @@ impl Telling {
 pub struct Touched {
     /// The scope.
     pub scope: ScopeName,
-    /// The file.
-    pub file: String,
+    /// What the line is known by; a removed one is counted among its file's removed lines.
+    pub id: CallId,
     /// The line's number at the head, from 1; none for a removed line.
     pub line: Option<usize>,
 }
@@ -198,18 +198,19 @@ impl Scopes {
                 .added
                 .told_by(&added, &removed)
                 .chain(scope.removed.told_by(&removed, &added));
-            let told: Vec<Touched> = told
-                .filter(|line| !scope.unless.0.is_match(line.text))
-                .filter_map(|line| {
+            let told: Vec<&Line<'_>> = told.filter(|line| !scope.unless.0.is_match(line.text)).collect();
+            if told.len() >= scope.lines {
+                found.extend(told.into_iter().filter_map(|line| {
+                    let ChangedFile { path, text, .. } = files.get(line.file)?;
                     Some(Touched {
                         scope: scope.name.clone(),
-                        file: files.get(line.file)?.path.to_owned(),
+                        id: match line.added {
+                            true => CallId::of(path, text, line.at)?,
+                            false => CallId::removed(path, line, &lines),
+                        },
                         line: line.added.then_some(line.at),
                     })
-                })
-                .collect();
-            if told.len() >= scope.lines {
-                found.extend(told);
+                }));
             }
         }
         found

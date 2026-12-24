@@ -32,6 +32,7 @@ pub mod plan;
 pub mod press;
 pub mod program;
 pub mod scope;
+pub mod sets;
 pub mod state;
 pub mod step;
 pub mod take;
