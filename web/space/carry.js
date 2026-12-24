@@ -39,6 +39,8 @@ export function carry(sky, V, crew, planets, put) {
   let held
   let telling = 0
   /** The title of the planet under the hand. @type {HTMLElement | undefined} */
+  let below
+  /** Where the mouse rests, with nothing in the hand. @type {{ x: number, y: number } | undefined} */
   let over
   /** @type {HTMLElement[]} */
   let covered = []
@@ -72,11 +74,11 @@ export function carry(sky, V, crew, planets, put) {
   function cover() {
     const line = words.getBoundingClientRect()
     /** @param {HTMLElement} title */
-    const under = (title) => {
+    const lies = (title) => {
       const box = title.getBoundingClientRect()
       return box.left < line.right && box.right > line.left && box.top < line.bottom && box.bottom > line.top
     }
-    const now = held ? planets().flatMap(({ title }) => (title && (title === over || under(title)) ? [title] : [])) : []
+    const now = held ? planets().flatMap(({ title }) => (title && (title === below || lies(title)) ? [title] : [])) : []
     for (const title of covered) if (!now.includes(title)) title.classList.remove('space-covered')
     for (const title of now) title.classList.add('space-covered')
     covered = now
@@ -93,36 +95,52 @@ export function carry(sky, V, crew, planets, put) {
     words.style.transform = `translate(${at}px, ${Math.max(y - OVER[touch ? 'touch' : 'mouse'], 24)}px) translate(-50%, -50%)`
   }
 
+  /** Says whom the pointer would take where it rests: members fly on, and the view turns. */
+  function offer() {
+    const name = over && under(over, false)
+    sky.classList.toggle('space-take', !!name)
+    if (telling) return
+    if (over && name) say(nameOf(name), over, false)
+    else words.hidden = true
+  }
+
+  /** The member under the pointer. @param {{ x: number, y: number }} q @param {boolean} touch */
+  function under({ x, y }, touch) {
+    if (!put) return undefined
+    /** @type {string | undefined} */
+    let best
+    let least = 1
+    for (const { name, at } of crew.shown()) {
+      const seen = V.seen(at)
+      if (seen.deep < V.eye.near) continue
+      const away = Math.hypot(seen.x - x, seen.y - y) / Math.max(TAKES[touch ? 'touch' : 'mouse'], MEMBER * seen.unit)
+      if (away >= least) continue
+      best = name
+      least = away
+    }
+    return best
+  }
+
+  /** The mouse left the space, or its button is down. */
+  function leave() {
+    if (!over) return
+    over = undefined
+    offer()
+  }
+
   return {
-    /** The member under the pointer. @param {{ x: number, y: number }} q @param {boolean} touch */
-    under({ x, y }, touch) {
-      if (!put) return undefined
-      /** @type {string | undefined} */
-      let best
-      let least = 1
-      for (const { name, at } of crew.shown()) {
-        const seen = V.seen(at)
-        if (seen.deep < V.eye.near) continue
-        const away = Math.hypot(seen.x - x, seen.y - y) / Math.max(TAKES[touch ? 'touch' : 'mouse'], MEMBER * seen.unit)
-        if (away >= least) continue
-        best = name
-        least = away
-      }
-      return best
+    under,
+    /** The mouse goes over the space with no button down. @param {{ x: number, y: number }} q */
+    hover(q) {
+      over = q
+      offer()
     },
-    /** Says whom the pointer would take; true where it would take one. @param {{ x: number, y: number }} q @param {boolean} touch */
-    hover(q, touch) {
-      if (held) return true
-      if (telling) return false
-      const name = touch ? undefined : this.under(q, touch)
-      if (name) say(nameOf(name), q, touch)
-      else words.hidden = true
-      return !!name
-    },
+    leave,
     /** @param {string} name @param {boolean} touch */
     take(name, touch) {
       const one = crew.shown().find((one) => one.name === name)
       if (!one) return
+      leave()
       held = { name, far: spot.copy(one.at).distanceTo(V.eye.position), touch, aim: undefined }
     },
     /** @param {{ x: number, y: number }} q @param {boolean} pulled not yet, and it means no planet: a finger may rest before one and lift */
@@ -135,12 +153,13 @@ export function carry(sky, V, crew, planets, put) {
       const far = aim ? Math.min(held.far, aim.seenAt.distanceTo(V.eye.position) - aim.radius * 1.3) : held.far
       V.aim(q.x, q.y).at(Math.max(far, V.eye.near * 2), spot)
       crew.hold(name, { x: spot.x, y: spot.y, z: spot.z }, touch ? SWELL : 1)
-      over = aim?.title
+      below = aim?.title
       const who = nameOf(name)
       say(!aim ? `${who}: let go on a task` : held.aim ? `Put ${who} on ${called(aim.task)}` : `${who} is on ${called(aim.task)} already`, q, touch)
     },
     /** Draws the ring round the planet it is held over, which goes on along its orbit. */
     frame() {
+      if (over) offer()
       if (held || covered.length) cover()
       const aim = held?.aim
       ring.hidden = !aim
@@ -165,10 +184,6 @@ export function carry(sky, V, crew, planets, put) {
         telling = 0
         words.hidden = true
       }, TOLD_MS)
-    },
-    /** The pointer left the space. */
-    leave() {
-      if (!held && !telling) words.hidden = true
     },
     busy: () => !!held,
     /** @param {Thing} thing */

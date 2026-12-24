@@ -1010,6 +1010,31 @@ test('a slow tap on a planet opens its task, though a member flies before it', a
   expect(company.sent).toEqual([])
 })
 
+// Breaks: ask who is under the mouse only as it moves; go on asking while a button turns the view.
+test('the name under the mouse goes once its member does, or the view turns', async ({ company, page }) => {
+  await company.open()
+  await enter(page)
+  const [sky, carry] = [page.locator('.space-sky'), page.locator('.space-carry')]
+  const over = () =>
+    expect(async () => {
+      const box = (await page.locator('.space-sign').first().boundingBox())!
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+      await soon(carry).toBeVisible({ timeout: 200 })
+    }).toPass()
+  await over()
+  await page.keyboard.down('ArrowRight')
+  await expect(carry).toBeHidden()
+  await expect(sky).not.toHaveClass(/space-take/)
+  await page.keyboard.up('ArrowRight')
+
+  await over()
+  const box = (await page.locator('.space-sign').first().boundingBox())!
+  await page.mouse.down({ button: 'right' })
+  await page.mouse.move(box.x + 25, box.y + 25, { steps: 3 })
+  await expect(carry).toBeHidden()
+  await page.mouse.up({ button: 'right' })
+})
+
 // Break: send no word as the hand lets go, or send it wherever it does.
 test('a member pulled onto a task is put on it, and let go elsewhere it is not', async ({ company, page }, info) => {
   company.press = (sent) => {

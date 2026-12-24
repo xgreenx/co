@@ -240,6 +240,7 @@ export function hands(sky, V, does, close, signal) {
       if (down && Math.hypot(q.x - down.q.x, q.y - down.q.y) >= PRESS) down.pulled = true
       if (down?.pulled && !down.moved) {
         down.moved = true
+        does.carry.leave()
         clearTimeout(resting)
         if (down.member) does.carry.take(down.member, false)
         else if (!down.turn && down.thing?.touch && down.thing.px > LARGE) held = down.thing
@@ -261,7 +262,8 @@ export function hands(sky, V, does, close, signal) {
       }
       feel(q)
       sky.classList.toggle('space-over', !!(held ?? meant(q)))
-      sky.classList.toggle('space-take', !down?.moved && does.carry.hover(q, event.pointerType === 'touch'))
+      if (event.pointerType === 'touch') return
+      if (!down?.moved) does.carry.hover(q)
     },
     { signal },
   )
