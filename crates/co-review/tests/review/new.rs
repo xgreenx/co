@@ -182,7 +182,10 @@ fn a_message_of_a_chat_opens_one_task() -> Outcome {
     assert_eq!(read.chatted.as_ref(), Some(&chatted));
     let bodies: Vec<&Body> = read.events.iter().map(|event| &event.body).collect();
     assert!(
-        matches!(bodies[..], [Body::Created(_), Body::Chatted(_), Body::Pinned(_)]),
+        matches!(
+            bodies[..],
+            [Body::Created(_), Body::Joined(_), Body::Chatted(_), Body::Pinned(_)]
+        ),
         "{bodies:?}"
     );
     let again = desk.co("manager").new_task(&new, &github(), Path::new("main"));

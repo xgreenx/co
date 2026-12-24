@@ -1,6 +1,7 @@
 //! What git alone says of a merge, and the commits of a base.
 
-use std::fs;
+use std::fs::{self, Permissions};
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
 use co_fixtures::Suite;
@@ -79,4 +80,35 @@ fn the_landings_are_the_base_s_own_commits_with_their_requests() {
     let found = mirror.landings(&sha(&start), &tip).expect("the landings");
     let found: Vec<Option<u64>> = found.into_iter().map(|one| one.pr.map(|pr| pr.number)).collect();
     assert_eq!(found, [Some(10), Some(11), None]);
+}
+
+/// git reads the logins of the home folder's `.netrc` by itself. Break: leave a fetch without a helper the user's home.
+#[test]
+fn a_fetch_that_nobody_signs_in_for_has_no_home_of_a_person() {
+    let suite = Suite::open().expect("a folder");
+    let origin = suite.root().join("origin");
+    origin.init("main");
+    origin.run(&["commit", "-q", "--allow-empty", "-m", "The start"]);
+    let (serves, seen) = (suite.root().join("serves"), suite.root().join("seen"));
+    let script = format!(
+        "#!/bin/sh\nprintf %s \"$HOME\" > '{}'\nexec git upload-pack '{}'\n",
+        seen.display(),
+        origin.display()
+    );
+    fs::write(&serves, script).expect("the server");
+    fs::set_permissions(&serves, Permissions::from_mode(0o755)).expect("a program");
+    let mirrors = Mirrors {
+        folder: suite.root().join("mirrors"),
+        source: Source {
+            address: format!("ext::{} ", serves.display()),
+            protocol: "ext",
+            helper: None,
+        },
+    };
+    let mirror = mirrors.of(&repo("acme/site"));
+    mirror.fetch(&["main".to_owned()].into(), &[].into()).expect("a fetch");
+    assert_eq!(
+        fs::read_to_string(&seen).expect("the home"),
+        mirror.git_dir().display().to_string()
+    );
 }

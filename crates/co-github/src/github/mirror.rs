@@ -81,11 +81,17 @@ pub struct Mirrors {
 impl Mirrors {
     /// The copy of `repo`, which its first fetch makes.
     pub fn of(&self, repo: &Repo) -> Mirror<'_> {
+        let path = self.folder.join(format!("{repo}.git"));
+        let mut git = Tool::own_git().with_deadline(DEADLINE);
+        if self.source.helper.is_none() {
+            // git signs in by itself with what the home folder's .netrc holds. The copy's folder has none.
+            git.env.0.insert("HOME".into(), path.clone().into());
+        }
         Mirror {
             source: &self.source,
             repo: repo.clone(),
-            path: self.folder.join(format!("{repo}.git")),
-            git: Tool::own_git().with_deadline(DEADLINE),
+            path,
+            git,
         }
     }
 }
