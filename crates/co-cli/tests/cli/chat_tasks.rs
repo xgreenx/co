@@ -19,6 +19,8 @@ use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::Sent;
 use co_messages::messages::room::Room;
 use co_slack::{Cancelled, Cancels, ChatAsker, ChatTask, Handover};
+use co_store::roster::{Change, FOLDER};
+use co_store::store::StoreError;
 use co_store::task::{Step, Tasks as _};
 use jiff::{SignedDuration, Timestamp};
 use tempfile::TempDir;
@@ -123,6 +125,22 @@ impl Office {
             reviews: String::new(),
         };
         self.writes(&task.to_string(), lead)
+    }
+
+    /// The session `member` joins the staff as the team lead `name`, in place of whoever had the name.
+    fn hires(&self, member: &str, name: &str) -> Outcome {
+        let hired = Change::Hired {
+            at: AT.parse()?,
+            session: member.to_owned(),
+            name: name.to_owned(),
+            role: "team-lead".to_owned(),
+            harness: "claude".to_owned(),
+        };
+        let line = hired.line()?;
+        self.company
+            .store()
+            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line]))?;
+        Ok(())
     }
 
     /// Each message `member` got from the chat: its sender, whether it asks, and its text.
@@ -299,6 +317,24 @@ fn words_in_a_tasks_thread_go_to_whoever_leads_it() -> Outcome {
         lead[0].starts_with(&format!("Ada adds to {id}, a task from Slack:\n> Both sides\n")),
         "{lead:?}"
     );
+    Ok(())
+}
+
+/// Break: write to the session that the task names, though it left.
+#[test]
+fn words_for_a_lead_who_left_go_to_the_manager_and_the_next_task_too() -> Outcome {
+    let office = Office::open()?;
+    office.tasks.hand(&words(ADA, 1, 1, "Paint the door"))?;
+    let id = office.opens(&message(1))?;
+    office.leads(&id)?;
+    office.hires(LEAD, "dry-lead")?;
+    office.hires("local_next", "dry-lead")?;
+    office.tasks.hand(&words(ADA, 2, 1, "In blue"))?;
+    office.tasks.hand(&words(ADA, 3, 3, "Paint the window"))?;
+    let got = office.got(MANAGER)?;
+    let senders: Vec<_> = got.iter().map(|sent| sent.sender.as_str()).collect();
+    assert_eq!(senders, ["S-0001", "S-0002", "S-0003"]);
+    assert_eq!(office.got(LEAD)?, []);
     Ok(())
 }
 
