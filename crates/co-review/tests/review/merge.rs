@@ -2,18 +2,19 @@
 //! for.
 
 use std::collections::BTreeMap;
+use std::mem;
 use std::slice;
 use std::sync::Mutex;
 use std::time::Duration;
 
 use co_core::company::OWNER;
 use co_core::{AskedMethod, At, Decision, PrLinked, PrState, PrTagged, PullRequestRef, Verdict};
-use co_fixtures::github::{ALL_METHODS, FakeGitHub, ci_at};
+use co_fixtures::github::{ALL_METHODS, FakeGitHub, ci_at, opened};
 use co_fixtures::pr;
 use co_fixtures::tasks::{AT, HEAD, URL, step, verdict_of};
 use co_github::{
-    Activity, AskAgain, Association, Ci, GitHubReview, Login, MergeMethod, MergeMethods, MergeState, MergeStatus, Note,
-    PR_FILES, ReviewDecision, ReviewState, RollupState,
+    Activity, AskAgain, Association, Ci, GitHubReview, Head, IssueText, Login, MergeMethod, MergeMethods, MergeState,
+    MergeStatus, Note, PR_FILES, ReviewDecision, ReviewState, RollupState,
 };
 use co_review::merge::{Attempt, MergeRequest, StopKind};
 use co_store::roster::Change;
@@ -1175,7 +1176,7 @@ fn a_joint_request_merges_by_a_merge_commit_or_not_at_all() -> Outcome {
         squash: true,
     };
     let tried = |merge| -> Outcome<Result<MergeMethod, String>> {
-        let mut github = github();
+        let mut github = joining(&[])?;
         github.merge_state.get_mut(URL).ok_or("the merge state")?.methods = methods(merge);
         let mut co = desk.co("manager");
         let attempt = co
@@ -1188,6 +1189,123 @@ fn a_joint_request_merges_by_a_merge_commit_or_not_at_all() -> Outcome {
     assert_eq!(tried(true)?, Ok(MergeMethod::Merge));
     let why = tried(false)?.unwrap_err();
     assert!(why.contains("allows no merge commit"), "{why}");
+    Ok(())
+}
+
+/// PR 9 as a joint request, which links itself and `parts`. Each is open, and its one commit [`OLD`] is in the head's
+/// history.
+fn joining(parts: &[&str]) -> Outcome<FakeGitHub> {
+    let mut github = github();
+    let text = IssueText {
+        opened: AT.parse()?,
+        body: Some(format!("Holds {URL} and {}", parts.join(" and "))),
+    };
+    github.issue_texts.insert(URL.to_owned(), text);
+    for part in parts {
+        let head = Head {
+            sha: OLD.to_owned(),
+            additions: 1,
+            deletions: 0,
+            files: 1,
+            state: PrState::Open,
+            draft: false,
+            fork: false,
+            author: Login::from("bo"),
+            member: true,
+            base: "main".to_owned(),
+            deleted_base: None,
+            asked: Vec::new(),
+        };
+        github.head_states.insert((*part).to_owned(), head);
+        github.prs.insert((*part).to_owned(), opened(part.parse()?, OLD));
+        let repo = part.parse::<PullRequestRef>()?.repo.to_string();
+        github.holds.insert((repo, OLD.to_owned(), HEAD.to_owned()));
+    }
+    Ok(github)
+}
+
+/// Breaks, each in turn: leave the held parts out of `stops`, and the joint request merges; hold one that is no joint
+/// request, or for a part that already merged or of which the head holds nothing, and it stands still for nothing; look
+/// for the newest commit of a part, and the repair pushed to a held one lets the joint request merge without it; take a
+/// history GitHub does not tell for one without the part, and it merges.
+#[test]
+fn a_joint_request_stands_still_while_one_it_holds_is_held() -> Outcome {
+    let part = pr!(10);
+    let desk = Desk::open()?.approved(URL)?;
+    desk.holds.0.replace(Some(vec![Told::hold_on(part)?]));
+    let merged = |github: &FakeGitHub, joint| -> Outcome<Result<MergeMethod, String>> {
+        let request = MergeRequest {
+            pr: URL.parse()?,
+            sha: HEAD.parse()?,
+            joint,
+            unnamed: None,
+            read: None,
+        };
+        let mut co = desk.co("team-lead");
+        let mut attempts = co.merge(github, slice::from_ref(&request), AT_ONCE, |_, _| ());
+        let attempt = attempts.next().ok_or("the attempt")?;
+        let method = attempt.merged.map(|merged| merged.method);
+        Ok(method.map_err(|refused| refused.to_string()))
+    };
+    let mut github = joining(&[pr!(8), part])?;
+    let why = format!(
+        "{URL} joins a held request: {} (dev-1 or the manager ends it: co pr unhold {part})",
+        Told::hold_on(part)?
+    );
+    assert_eq!(merged(&github, true)?, Err(why.clone()));
+    assert!(merged(&github, false)?.is_ok(), "no joint request");
+
+    let repair = "c".repeat(40);
+    github.older.insert(part.to_owned(), vec![OLD.to_owned()]);
+    github.prs.get_mut(part).ok_or("the part")?.head_sha = repair.clone();
+    github.head_states.get_mut(part).ok_or("the part's head")?.sha = repair.clone();
+    let repo = part.parse::<PullRequestRef>()?.repo.to_string();
+    github.lacks.insert((repo, repair, HEAD.to_owned()));
+    assert_eq!(merged(&github, true)?, Err(why), "pushed to after it was joined");
+
+    github.head_states.get_mut(part).ok_or("the part's head")?.state = PrState::Merged;
+    assert!(merged(&github, true)?.is_ok(), "the part merged");
+
+    let mut github = joining(&[part])?;
+    github.lacks = mem::take(&mut github.holds);
+    assert!(merged(&github, true)?.is_ok(), "nothing of it is joined");
+
+    github.lacks.clear();
+    let refused = merged(&github, true)?.expect_err("nobody tells what the head holds");
+    assert!(refused.contains("no compare"), "{refused}");
+
+    desk.holds.0.replace(Some(Vec::new()));
+    assert!(merged(&github, true)?.is_ok(), "nothing is held");
+    Ok(())
+}
+
+/// Break: ask for the parts' holds only as the requests are read, and one set while the first of several merges is
+/// missed.
+#[test]
+fn a_part_held_while_one_merges_stops_the_joint_request() -> Outcome {
+    let part = pr!(10);
+    let desk = Desk::open()?.approved(URL)?;
+    let github = joining(&[part])?;
+    let request = |joint| -> Outcome<MergeRequest> {
+        Ok(MergeRequest {
+            pr: URL.parse()?,
+            sha: HEAD.parse()?,
+            joint,
+            unnamed: None,
+            read: None,
+        })
+    };
+    let requests = [request(false)?, request(true)?];
+    let mut co = desk.co("team-lead");
+    let mut attempts = co.merge(&github, &requests, AT_ONCE, |_, _| ());
+    assert!(attempts.next().ok_or("the first")?.merged.is_ok());
+    desk.holds.0.replace(Some(vec![Told::hold_on(part)?]));
+    let refused = attempts.next().ok_or("the second")?.merged.expect_err("a held part");
+    let refused = refused.to_string();
+    assert!(
+        refused.starts_with(&format!("Held while the merges ran: dev-1 holds {part}")),
+        "{refused}"
+    );
     Ok(())
 }
 

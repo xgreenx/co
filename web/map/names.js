@@ -1,4 +1,5 @@
-// The orbits: a line for each, and its name where the line is seen and nothing lies on it.
+// The orbits: a line for each, and its name where the line is seen and nothing lies on it. The orbit of what is on now
+// keeps its name also where nothing is free.
 
 import { el } from '../dom.js'
 import { ORBITS } from '../orbits.js'
@@ -53,22 +54,29 @@ export function names(view) {
       for (const one of orbits) {
         const { width, height } = one.size
         /** @param {Point} point */
-        const free = ({ x, y }) =>
+        const seen = ({ x, y }) =>
           x > width + GAP &&
           y > height + GAP &&
           x < 2 * view.half.x - width - GAP &&
           y < 2 * view.half.y - height - GAP &&
-          round.every(
-            (other) =>
-              Math.hypot(Math.max(0, Math.abs(other.x - x) - width), Math.max(0, Math.abs(other.y - y) - height)) >
-              other.radius + GAP / 2,
-          ) &&
           taken.every(
             (box) => Math.abs(box.x - x) > box.width + width + GAP || Math.abs(box.y - y) > box.height + height + GAP,
           )
-        const found = turns(one.angle)
+        /** How far the name stays from the sun and the planets there. @param {Point} point */
+        const room = ({ x, y }) =>
+          Math.min(
+            ...round.map(
+              (other) =>
+                Math.hypot(Math.max(0, Math.abs(other.x - x) - width), Math.max(0, Math.abs(other.y - y) - height)) -
+                other.radius,
+            ),
+          )
+        const spots = turns(one.angle)
           .map((angle) => ({ angle, ...view.onScreen(point(angle, one.ring, wide)) }))
-          .find(free)
+          .filter(seen)
+        const found =
+          spots.find((spot) => room(spot) > GAP / 2) ??
+          (one.orbit === 'now' ? spots.sort((a, b) => room(b) - room(a))[0] : undefined)
         one.name.hidden = !found
         if (!found) continue
         one.angle = found.angle

@@ -37,17 +37,56 @@ function changed(company: Company) {
   return { is: 'ready' as const, ...now }
 }
 
-test('what changed while it was open is marked, and a press carries what stands there now', async ({ company, page }) => {
+test('what changed while it was open is marked and takes no press for a moment; a later one carries what stands there', async ({ company, page }) => {
+  await page.clock.install({ time: new Date(AT) })
   company.press = () => pressed
   await company.open('/#waits/2')
   await expect(button(page)).toHaveText('Merge')
+  await page.clock.pauseAt(new Date('2026-05-04T11:01:00Z'))
   stand(company, changed(company))
   await expect(open(page)).toContainText('This changed while it was open: Commit.')
   await expect(open(page).locator('dt.changed')).toHaveText(['Commit'])
   await expect(button(page)).toHaveText('Merge')
   await button(page).click()
+  await expect(open(page)).not.toContainText('Sent.')
+  expect(company.sent).toEqual([])
+  await page.clock.runFor(500)
+  await button(page).click()
   await expect(open(page)).toContainText('It runs.')
   expect(company.sent).toEqual([{ send: 'press', item: 2, mark: 'a902' }])
+})
+
+test('what GitHub tells first is no change, and what differs from it later is one', async ({ company, page }) => {
+  const whole = ready(company)
+  const bare = structuredClone(whole)
+  bare.shown.facts = whole.shown.facts.filter(({ name }) => name !== 'Title')
+  bare.shown.notes = ['GitHub has not said yet how it stands.']
+  /** @param unread whether GitHub has yet to tell of it */
+  const tells = (now: Ready, unread: boolean) => {
+    Object.assign(merge(company), { unread })
+    stand(company, { is: 'ready', ...now })
+  }
+  tells(bare, true)
+  await company.open('/#waits/2')
+  await expect(open(page)).toContainText('GitHub has not said yet')
+  tells(whole, false)
+  await expect(open(page).locator('dl')).toContainText('Title')
+  await expect(open(page)).not.toContainText('This changed while it was open')
+  // It forgets what GitHub told after a while.
+  tells(bare, true)
+  await expect(open(page)).toContainText('GitHub has not said yet')
+  await expect(open(page)).not.toContainText('This changed while it was open')
+  tells({ ...whole, shown: { ...whole.shown, notes: ['A check is red.'] } }, false)
+  await expect(open(page)).toContainText('This changed while it was open: a note.')
+})
+
+test('a commit that changed before GitHub told of it is marked', async ({ company, page }) => {
+  merge(company).unread = true
+  await company.open('/#waits/2')
+  await expect(button(page)).toHaveText('Merge')
+  merge(company).unread = false
+  stand(company, changed(company))
+  await expect(open(page)).toContainText('This changed while it was open: Commit.')
 })
 
 test('a press on its way is the only one, though its item changes meanwhile', async ({ company, page }) => {
@@ -108,12 +147,27 @@ test('a refused press says why, and what stands there now can be pressed', async
   expect(company.sent).toHaveLength(1)
 })
 
+test('a note that comes while it is open is marked, and a press goes at once', async ({ company, page }) => {
+  await page.clock.install({ time: new Date(AT) })
+  company.press = () => pressed
+  await company.open('/#waits/2')
+  await expect(button(page)).toBeVisible()
+  await page.clock.pauseAt(new Date('2026-05-04T11:01:00Z'))
+  const now = structuredClone(ready(company))
+  now.shown.notes.push('A check is red: tests.')
+  stand(company, { is: 'ready', ...now })
+  await expect(open(page)).toContainText('This changed while it was open: a note.')
+  await button(page).click()
+  await expect(open(page)).toContainText('It runs.')
+  expect(company.sent).toEqual([{ send: 'press', item: 2, mark: '5f1c' }])
+})
+
 test('a press without an answer asks the list, and only what did not start is offered again', async ({ company, page }) => {
   await company.open('/#waits/2')
   await expect(button(page)).toHaveText('Merge')
   company.reads()
   await button(page).click()
-  await expect(open(page)).toContainText('The press had no answer. By the list it did not start.')
+  await expect(open(page)).toContainText('The press had no answer. The list does not show it yet. It may still start.')
   expect(company.reads()).toEqual(['page.waits'])
   company.press = () => {
     merge(company).stand = pressed

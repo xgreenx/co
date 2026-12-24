@@ -26,6 +26,7 @@ use co_ledger::needs::Question;
 use co_messages::envelope::{Kind, MessageId, Outgoing, SendRoute, Sender, SentTo, ShowRoute, StandsRoute};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::MergeLine;
+use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute};
 use co_messages::queue::{
     HeldPr, HoldPr, HoldRoute, HoldsRoute, Item, MergeLinesRoute, QueueCheck, Resolve, ResolveRoute, ReviewAsk, Stop,
     UnholdRoute,
@@ -264,6 +265,14 @@ impl Command for ForwardArgs {
                     routing: &co.config.routing,
                     questions: &questions,
                 })?;
+                // They come as a message.
+                if let Err(why) = ask::<DecisionsRoute>(place.daemon()?, &DecisionsAsk::New, ANSWER) {
+                    out.print(format_args!(
+                        "{OWNER}'s decisions were not read ({why}): `co decision list {} --row {}`\n",
+                        task.id,
+                        row.id()
+                    ))?;
+                }
                 let what = format!("the message that {} row {} is taken", task.id, row.id());
                 Post::landed(Post { place, out }.taken(&co, &task, &row, taker), what);
             }
@@ -717,9 +726,10 @@ pub enum PrArgs {
     /// the last approval, a reviewer's changes and a failed or running check, until --read names the moment it printed:
     /// what came since stops it again. It stops always at a moved head, a conflict, a person's changes request, a base
     /// that is not the default branch, while that file or build/routing.toml does not read there, or for a change it
-    /// leaves to the owner, and for every PR while the owner's stop of all work stands. It names the reviews the change
-    /// needs and lacks, and each test run build/approvals.toml asks for its files that no merge line given names, and
-    /// merges. An unread message holds it, unless it is a notice.
+    /// leaves to the owner, while a member holds it or a request that its description links and its head joins, and for
+    /// every PR while the owner's stop of all work stands. It names the reviews the change needs and lacks, and each test
+    /// run build/approvals.toml asks for its files that no merge line given names, and merges. An unread message holds it,
+    /// unless it is a notice.
     Merge(MergeArgs),
     /// Link a PR to a task as its author, from the checkout of its branch; on the task that links it already, in the
     /// place of a member who linked it wrongly. An outside author's PR links from a detached checkout at its head too.
@@ -1408,10 +1418,7 @@ impl Post<'_, '_> {
                     .brief(id, &changed.member, Some(&changed.rows))
                     .map_err(Refusal::from)
                     .and_then(|text| self.tell(&changed.member, text, Kind::Ask)),
-                false => co
-                    .rows_changed(&task, &changed.rows)
-                    .map_err(Refusal::from)
-                    .and_then(|text| self.tell(&changed.member, text, Kind::Notice)),
+                false => self.tell(&changed.member, co.rows_changed(&task, &changed.rows), Kind::Notice),
             };
             Post::landed(sent, format!("the brief to {} on {id}", changed.member));
         }

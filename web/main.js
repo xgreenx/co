@@ -37,7 +37,7 @@ const LONGEST_MS = 24 * 60 * 60_000
 const byId = (id) => /** @type {HTMLElement} */ (document.getElementById(id))
 const dialog = /** @type {HTMLDialogElement} */ (byId('card'))
 let shape = map(byId('shape'), open)
-/** Reads anew what waits. An old list would say that a press did not start, so without an answer none stays. */
+/** Reads anew what waits. An old list shows no press, so without an answer none stays. */
 const look = () =>
   take('waits', 'page.waits', AbortSignal.timeout(LOOK_MS)).catch(() => {
     old = began
