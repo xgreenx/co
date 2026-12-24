@@ -9,7 +9,7 @@ use co_fixtures::github::{ALL_METHODS, FakeGitHub};
 use co_fixtures::tasks::{HEAD, URL, session, verdict_of};
 use co_github::{Head, Known, Login, MergeState, MergeStatus};
 use co_messages::members::KeptStaff;
-use co_messages::messages::record::Wake;
+use co_messages::messages::record::{PrHold, Record, Wake};
 use co_watch::approved::Approved;
 use co_watch::duty::Passed;
 
@@ -118,6 +118,7 @@ impl Merges {
         self.desk.at(now);
         let passed = self.desk.duties.turn(&mut Approved {
             staff: Arc::new(KeptStaff::of(Arc::clone(&self.desk.store))),
+            room: Arc::clone(&self.desk.room),
             config: Config::load(&Build::compiled()).unwrap(),
             github: Arc::clone(&self.github),
             known: Known::new(self.desk.tasks.root().join("known")),
@@ -232,6 +233,40 @@ fn a_conflict_is_named_beside_a_silent_seat() {
     assert_eq!(
         merges.waits(),
         "a verdict of team-lead and a merge of main, which it conflicts with"
+    );
+}
+
+/// Break: leave the holds out, and a held PR is told as waiting for its merge; or name them alone, and its conflict is
+/// news on the day of the lift.
+#[test]
+fn a_held_pr_is_told_with_who_holds_it_since_when_and_why() {
+    let mut merges = Merges::approved();
+    let hold = PrHold {
+        pr: URL.parse().unwrap(),
+        by: LEAD.into(),
+        at: "2026-12-17T12:00:00+00:00".parse().unwrap(),
+        reason: "The index is missing.".into(),
+    };
+    merges.desk.room.add(vec![Record::PrHeld(hold)]).unwrap();
+    let held = "the end of dry-team-lead's hold, set 2026-12-17T12:00:00+00:00: The index is missing.";
+    assert_eq!(
+        merges.told(DUE),
+        vec![(
+            LEAD.to_owned(),
+            format!("- {URL} ({TASK}), approved 2026-12-17, waits for {held}\n")
+        )]
+    );
+
+    merges
+        .github()
+        .merge_state
+        .insert(URL.into(), state(MergeStatus::Dirty));
+    let next = merges.told("2026-12-25T10:00:00Z");
+    assert!(
+        next[0]
+            .1
+            .contains(&format!("a merge of main, which it conflicts with and {held}")),
+        "{next:?}"
     );
 }
 
