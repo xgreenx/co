@@ -900,7 +900,11 @@ fn the_hooks_read_the_daemon_s_record_of_the_power() -> Result<(), Box<dyn Error
         minutes: Some(70),
     };
     assert_eq!(desk.hook("post", &post)?, "", "no record");
-    save(Some(outage(57)))?;
+    // As the daemon that ran before an update saved it.
+    fs::write(
+        &file,
+        r#"{"told":{"outage":{"since":"2026-12-23T02:05:00Z","percent":57,"minutes":70}}}"#,
+    )?;
     let told = desk.hook("post", &post)?;
     assert!(told.contains("start no long run. 57% is left, about 1:10 h."), "{told}");
     assert_eq!(desk.hook("post", &post)?, "", "once");
