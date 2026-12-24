@@ -903,10 +903,8 @@ impl<G: GitHub> Teller<G> {
             return;
         }
         let open = self.staff.read(|index, _| {
-            let unsettled = |task: &Task| -> Vec<PullRequestRef> {
-                let urls = task.prs.keys().filter(|url| !task.settled.contains_key(*url));
-                urls.filter_map(|url| url.parse().ok()).collect()
-            };
+            let unsettled =
+                |task: &Task| -> Vec<PullRequestRef> { task.unsettled().filter_map(|url| url.parse().ok()).collect() };
             index.open().flat_map(unsettled).collect::<Vec<_>>()
         });
         let open = open.unwrap_or_else(|e| {
@@ -1177,7 +1175,7 @@ impl<G: GitHub> Teller<G> {
         let read = self.staff.read(|index, roster| {
             let mut waiting = Vec::new();
             for task in index.open() {
-                for (url, by) in task.prs.iter().filter(|(url, _)| !task.settled.contains_key(*url)) {
+                for (url, by) in task.unsettled_links() {
                     let Ok(open) = url.parse::<PullRequestRef>() else {
                         continue;
                     };

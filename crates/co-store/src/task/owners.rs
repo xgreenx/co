@@ -157,15 +157,16 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         let blockers = task.open_blockers();
         let to_owner: Vec<&str> = blockers
             .iter()
-            .filter(|b| b.to == OWNER_WORD)
-            .map(|b| b.id.as_str())
+            .filter(|raised| raised.body.to == OWNER_WORD)
+            .map(|raised| raised.body.id.as_str())
             .collect();
         if !to_owner.is_empty() {
             return Owners::held(format!("blocker {} to {OWNER}", to_owner.join(", ")));
         }
         let managers = task.holding(&[MANAGER], gone);
         if !blockers.is_empty() {
-            let found = blockers.iter().map(|b| {
+            let found = blockers.iter().map(|raised| {
+                let b = &raised.body;
                 let holders = task.holding(&[b.to.as_str()], gone);
                 Found::new(&holders, format!("answer blocker {}", b.id), "")
             });
@@ -215,7 +216,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         let task = self.task;
         let gone = moves.staffing.gone;
         let (mut found, mut held, mut unread) = (Vec::new(), Vec::new(), Vec::new());
-        for url in task.prs.keys().filter(|url| !task.settled.contains_key(*url)) {
+        for url in task.unsettled() {
             match self.pr_moves(url, managers, moves) {
                 Ok((moved, rests)) => {
                     found.extend(moved);

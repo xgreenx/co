@@ -568,8 +568,13 @@ impl Task {
 
     /// The link of each PR of it that neither merged nor closed.
     pub fn unsettled(&self) -> impl Iterator<Item = &str> {
-        let urls = self.prs.keys().filter(|url| !self.settled.contains_key(*url));
-        urls.map(String::as_str)
+        self.unsettled_links().map(|(url, _)| url)
+    }
+
+    /// Each PR of it that neither merged nor closed: its link, and the member who linked it.
+    pub fn unsettled_links(&self) -> impl Iterator<Item = (&str, &str)> {
+        let links = self.prs.iter().filter(|(url, _)| !self.settled.contains_key(*url));
+        links.map(|(url, by)| (url.as_str(), by.as_str()))
     }
 
     /// Whether its close left the member with session `member` owing its answer on what it learned, not given since.
@@ -743,12 +748,12 @@ impl Task {
         !self.prs.is_empty() && self.blockers.is_empty() && !changes
     }
 
-    /// The blockers no resolution answered.
-    pub fn open_blockers(&self) -> Vec<&Blocker> {
+    /// The blockers no resolution answered, in the order raised, each with who raised it and when.
+    pub fn open_blockers(&self) -> Vec<&Recorded<Blocker>> {
         self.blockers
             .iter()
             .filter(|(id, _)| !self.resolutions.contains_key(*id))
-            .map(|(_, blocker)| &blocker.body)
+            .map(|(_, raised)| raised)
             .collect()
     }
 
@@ -757,7 +762,7 @@ impl Task {
         let blockers = self.open_blockers();
         let mut linked = blockers
             .iter()
-            .flat_map(|blocker| PullRequestRef::linked(&blocker.what));
+            .flat_map(|raised| PullRequestRef::linked(&raised.body.what));
         linked.any(|other| other == *pr)
     }
 

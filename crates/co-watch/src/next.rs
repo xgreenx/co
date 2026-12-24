@@ -489,12 +489,12 @@ impl Merging {
         for task in open {
             let managed = task.managed_by(member);
             let mut turns = task.turns(carry);
-            for url in task.prs.keys().filter(|url| !task.settled.contains_key(*url)) {
+            for url in task.unsettled() {
                 let Ok(Some(turn)) = turns.turn(url) else { continue };
                 if turn.who == Who::Merge
                     && let Ok(said) = turns.said(url, turn.sha.as_deref())
                 {
-                    at_merge.push((url.clone(), turn.sha, managed.then_some(said)));
+                    at_merge.push((url.to_owned(), turn.sha, managed.then_some(said)));
                 }
             }
         }
