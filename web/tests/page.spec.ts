@@ -91,7 +91,7 @@ test('nothing read before stays once what is hidden has changed', async ({ compa
 test('a part without an answer says so and leaves the others', async ({ company, page }) => {
   delete company.answers['page.waits']
   await company.open()
-  await expect(page.locator('#first')).toBeHidden()
+  await expect(page.locator('#needs')).toBeHidden()
   await expect(page.locator('#count')).toHaveText('What waits on you has no answer now')
   await expect(page.getByRole('button', { name: garden })).toBeVisible()
 })
@@ -160,7 +160,7 @@ test('the tasks are read at once for a first change, and together for what follo
   for (const who of ['1', '2', '3']) {
     company.answers['page.waits']!.items[0].what = `Question ${who}`
     company.move('store')
-    await expect(page.locator('#first')).toContainText(`Question ${who}`)
+    await expect(page.locator('#waits')).toContainText(`Question ${who}`)
   }
   await expect(card).toContainText('its author goes on')
   expect(read()).toBe(0)

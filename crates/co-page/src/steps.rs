@@ -1,0 +1,153 @@
+//! `page.steps`: the steps of the flow that one task went through, each with its time.
+
+use std::sync::Arc;
+
+use co_core::company::OWNER_WORD;
+use co_core::daemon::{Route, Serves};
+use co_core::{At, Refusal, Screens, TaskId};
+use co_messages::members::KeptStaff;
+use co_store::task::{Step, Stepped, Task};
+use serde::{Deserialize, Serialize};
+
+use crate::reader::{Reader, repos};
+
+/// `page.steps`: a task's steps.
+pub struct StepsRoute;
+
+impl Route for StepsRoute {
+    const NAME: &'static str = "page.steps";
+    type Ask = Ask;
+    type Answer = Walked;
+    const WRITES: bool = false;
+}
+
+/// Which task's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ask {
+    /// The task.
+    pub task: TaskId,
+}
+
+/// The steps of a task.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Walked {
+    /// Those it went through, the first one first. One it went back to stands here again. The last one goes on unless
+    /// the task is done.
+    pub steps: Vec<Walk>,
+    /// The steps its route has after the one it stands at, in order; no further than the triage until it has a route,
+    /// and none once it is done.
+    pub ahead: Vec<Step>,
+}
+
+/// One stay at a step.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Walk {
+    /// The step.
+    pub step: Step,
+    /// From when to when.
+    #[serde(flatten)]
+    pub time: Span,
+    /// When, within that time, a blocker logged for the owner was open; no two of them overlap. A question put to the
+    /// owner in another way is not here.
+    pub logged_waits: Vec<Span>,
+}
+
+/// A stretch of time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Span {
+    /// When it began.
+    pub started: At,
+    /// When it ended; none while it goes on.
+    pub ended: Option<At>,
+}
+
+impl Span {
+    /// The part of it that lies in `other`; none where they share no time.
+    fn within(self, other: Span) -> Option<Span> {
+        let started = self.started.max(other.started);
+        let ended = self.ended.into_iter().chain(other.ended).min();
+        let some = ended.is_none_or(|ended| started < ended);
+        some.then_some(Span { started, ended })
+    }
+}
+
+/// The `page.steps` route's handler.
+pub struct TaskSteps {
+    /// The tasks.
+    pub staff: Arc<KeptStaff>,
+    /// Where each ask gets the judge of what it answers.
+    pub screens: Arc<dyn Screens>,
+}
+
+impl Serves for TaskSteps {
+    type Route = StepsRoute;
+    type Error = Refusal;
+
+    /// The steps. A task the page never shows is refused in the words of one that does not exist.
+    fn serve(&self, Ask { task }: Ask) -> Result<Walked, Refusal> {
+        let reader = Reader::of(&self.staff, &*self.screens)?;
+        let known = self.staff.read(|index, _| {
+            let known = index.tasks().find(|known| known.id == task.as_str())?;
+            let walked = Walked {
+                steps: walks(known),
+                ahead: ahead(known),
+            };
+            Some((known.title.clone(), repos(known), walked))
+        })?;
+        let (title, repos, walked) =
+            known.map_or_else(Default::default, |(title, repos, walked)| (Some(title), repos, walked));
+        reader.may_show(StepsRoute::NAME, &task, title.as_deref(), &repos)?;
+        Ok(walked)
+    }
+}
+
+/// Each stay of `task` at a step. A step logged again with another note goes on.
+fn walks(task: &Task) -> Vec<Walk> {
+    let waits = waits(task);
+    let mut stays: Vec<&Stepped> = task.steps.iter().collect();
+    stays.dedup_by_key(|stay| stay.step);
+    let ends = stays.iter().skip(1).map(|next| Some(next.at)).chain([None]);
+    let taken = stays.iter().zip(ends).filter(|(stay, _)| stay.step != Step::Done);
+    taken
+        .map(|(stay, ended)| {
+            let time = Span {
+                started: stay.at,
+                ended,
+            };
+            Walk {
+                step: stay.step,
+                time,
+                logged_waits: waits.iter().filter_map(|wait| wait.within(time)).collect(),
+            }
+        })
+        .collect()
+}
+
+/// The steps that `task` has before it on its route.
+fn ahead(task: &Task) -> Vec<Step> {
+    let after = task.walk().iter().copied().filter(|step| *step > task.step());
+    after.filter(|step| *step != Step::Done).collect()
+}
+
+/// When a blocker of `task` for the owner was open, in order; those that overlap are one.
+fn waits(task: &Task) -> Vec<Span> {
+    let owners = task.blockers.iter().filter(|(_, raised)| raised.body.to == OWNER_WORD);
+    let mut open: Vec<Span> = owners
+        .map(|(id, raised)| Span {
+            started: raised.at,
+            ended: task.resolutions.get(id).map(|resolved| resolved.at),
+        })
+        .collect();
+    open.sort_unstable();
+    let mut waits: Vec<Span> = Vec::new();
+    for next in open {
+        match waits.last_mut() {
+            Some(last) if last.ended.is_none_or(|ended| next.started <= ended) => {
+                last.ended = last.ended.zip(next.ended).map(|(last, next)| last.max(next));
+            }
+            _ => waits.push(next),
+        }
+    }
+    waits
+}

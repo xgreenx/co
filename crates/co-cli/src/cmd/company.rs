@@ -724,9 +724,10 @@ pub enum PrArgs {
     /// the last approval, a reviewer's changes and a failed or running check, until --read names the moment it printed:
     /// what came since stops it again. It stops always at a moved head, a conflict, a person's changes request, a base
     /// that is not the default branch, while that file or build/routing.toml does not read there, or for a change it
-    /// leaves to the owner, and for every PR while the owner's stop of all work stands. It names the reviews the change
-    /// needs and lacks, and each test run build/approvals.toml asks for its files that no merge line given names, and
-    /// merges. An unread message holds it, unless it is a notice.
+    /// leaves to the owner, while a member holds it or a request that its description links and its head joins, and for
+    /// every PR while the owner's stop of all work stands. It names the reviews the change needs and lacks, and each test
+    /// run build/approvals.toml asks for its files that no merge line given names, and merges. An unread message holds it,
+    /// unless it is a notice.
     Merge(MergeArgs),
     /// Link a PR to a task as its author, from the checkout of its branch; on the task that links it already, in the
     /// place of a member who linked it wrongly. An outside author's PR links from a detached checkout at its head too.

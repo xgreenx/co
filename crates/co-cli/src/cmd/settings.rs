@@ -1,7 +1,9 @@
 //! `settings`: the files of the company's `build/`, each read as the services, the hooks and the launchers read it.
 
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
+use std::io::{self, Write as _};
 use std::process::ExitCode;
 
 use clap::Args;
@@ -17,6 +19,7 @@ use co_watch::deploys::DeployRow;
 use co_watch::pace::Budget;
 use co_watch::runwatch::{MainRow, Watched};
 use co_watch::weekly::WeeklyRuns;
+use serde::de::IgnoredAny;
 
 use crate::cmd::hook::repaired::ShellToml;
 use crate::cmd::hook::triggers::Table;
@@ -35,7 +38,8 @@ impl Command for SettingsArgs {
     }
 
     /// Reads each file from the main checkout, then prints its name where a change of it restarts the services; the
-    /// first that does not read is the refusal.
+    /// first that does not read is the refusal. A switch that a file leaves out is told on standard error: `co update`
+    /// reads the names.
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
         let main = ctx
             .company
@@ -47,6 +51,16 @@ impl Command for SettingsArgs {
             setting
                 .read(&build)
                 .map_err(|e| Refusal::new(format!("co settings: build/{setting}: {e}")))?;
+            let unsaid = setting
+                .unsaid(&build)
+                .map_err(|e| Refusal::new(format!("co settings: build/{setting}: {e}")))?;
+            for switch in unsaid {
+                writeln!(
+                    io::stderr(),
+                    "co settings: build/{setting} does not say `{switch}`, so it is off"
+                )
+                .ok();
+            }
             if setting.at_start() {
                 ctx.out.print(format_args!("{setting}\n"))?;
             }
@@ -205,6 +219,25 @@ impl Setting {
                 | Setting::Routing
                 | Setting::Triggers
         )
+    }
+
+    /// The keys at the top of the file that switch a guard, each of which is off where the file leaves it out.
+    fn switches(self) -> &'static [&'static str] {
+        match self {
+            Setting::Routing => &["ask_waits"],
+            Setting::Shell => &["on", "closed"],
+            _ => &[],
+        }
+    }
+
+    /// The switches that the file in `build` leaves out; none for a file that is not there, whose duty does not run.
+    pub fn unsaid(self, build: &Build) -> Result<Vec<&'static str>, Box<dyn Error>> {
+        if self.switches().is_empty() || !build.path().join(self.file()).try_exists()? {
+            return Ok(Vec::new());
+        }
+        let said: BTreeMap<String, IgnoredAny> = toml::from_str(&build.text(self.file())?)?;
+        let switches = self.switches().iter().copied();
+        Ok(switches.filter(|switch| !said.contains_key(*switch)).collect())
     }
 
     /// Reads the file in `build` as the services do. One that is not there is refused only where they need it.

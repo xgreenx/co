@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::builds::{BuildFolder, Found, Held};
 use crate::clone::Clone;
+use crate::images::Images;
 use crate::run::ASIDE;
 use crate::size::Size;
 use crate::users::{Users, UsersError};
@@ -40,6 +41,8 @@ pub enum KindName {
     Caches,
     /// Folders of packages that a lockfile installs again.
     Packages,
+    /// Docker's images that their registry holds too.
+    Images,
 }
 
 /// What would go now, and what stays.
@@ -138,7 +141,9 @@ impl Disk<'_> {
         for folder in self.package_folders() {
             self.sort(&mut packages, &folder, users);
         }
-        let mut kinds = vec![builds, caches, packages];
+        let mut images = Kind::new(KindName::Images);
+        self.images().sort(&mut images, users);
+        let mut kinds = vec![builds, caches, packages, images];
         for kind in &mut kinds {
             kind.goes
                 .sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name)));
@@ -149,6 +154,14 @@ impl Disk<'_> {
             free: Disk::free(self.home)?,
             kinds,
         })
+    }
+
+    /// Docker's images under the rules.
+    pub(crate) fn images(&self) -> Images<'_> {
+        Images {
+            runner: self.runner,
+            named: &self.rules.images,
+        }
     }
 
     /// The build folders the rules name, and those of the clones side by side in the folders they name.
@@ -255,10 +268,11 @@ impl Disk<'_> {
             KindName::Builds => self.build(folder)?,
             KindName::Caches => self.cache(folder)?,
             KindName::Packages => self.packages(folder)?,
+            KindName::Images => return Ok(Examined::Stays("an image is no folder".to_owned())),
         };
         // Who works in a clone reads its packages at any moment.
         let using = match kind {
-            KindName::Builds | KindName::Caches => folder,
+            KindName::Builds | KindName::Caches | KindName::Images => folder,
             KindName::Packages => self.clone_around(folder).unwrap_or(folder),
         };
         Ok(match goods {
