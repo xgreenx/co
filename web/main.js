@@ -393,6 +393,7 @@ arrange()
 function drawView() {
   const name = location.hash.slice(1).split('/')[0]
   if (name !== 'task') view = VIEWS.find(([place]) => place === name)?.[0] ?? 'shape'
+  tuck()
   for (const [place, link] of VIEWS) {
     byId(place).hidden = place !== view
     const tab = byId(link)
@@ -401,7 +402,6 @@ function drawView() {
     // In a narrow window the row of tabs is wider than the window.
     if (opens) tab.parentElement?.scrollTo({ left: tab.offsetLeft - tab.parentElement.offsetLeft - tab.parentElement.clientWidth / 3 })
   }
-  tuck()
   void load(view)
   depth.hidden = view !== 'shape' || !deep
   if (view !== 'shape') playing?.abort()

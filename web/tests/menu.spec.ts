@@ -40,6 +40,14 @@ test('the owner chooses the views in the menu and their order, and gets the firs
   await expect(tabs(page)).toHaveText(FIRST)
 })
 
+// Break: scroll to the tab of the open view before it is shown.
+test('a view opened from "More" has its tab in sight', async ({ company, page }) => {
+  await company.open()
+  await more(page).click()
+  await panel(page).getByRole('link', { name: 'Disk' }).click()
+  await expect(tabs(page).filter({ hasText: 'Disk' })).toBeInViewport({ ratio: 1 })
+})
+
 // Break: show no tab, or no line under "More", for a view that the kept choice does not name.
 test('a view that a later version brings stands under "More", and one that is gone nowhere', async ({ company, page }) => {
   await page.addInitScript(() => localStorage.setItem('menu', '["runs","gone","shape"]'))
