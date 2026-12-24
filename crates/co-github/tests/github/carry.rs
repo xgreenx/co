@@ -1138,8 +1138,9 @@ mod compares {
         github
     }
 
-    /// GitHub's answer that a compare lists as many files as it lists at most stays for the two commits. Break: keep a
-    /// whole list alone, and each look has GitHub compare them again.
+    /// GitHub's answer that a compare lists as many files as it lists at most stays for the two commits. The
+    /// first look asks for the pair of compares at once, the second for none. Break: keep a whole list alone, and each
+    /// look has GitHub compare them again.
     #[test]
     fn a_list_github_cut_short_is_read_once() {
         let file = FileDiff {
@@ -1162,7 +1163,7 @@ mod compares {
         for look in ["first", "second"] {
             let kept = carry.lend(|carry| carry.kept(&pull(URL), &commit_id(&"d".repeat(40)), &given));
             assert!(!kept.expect("GitHub answers"), "{look}");
-            assert_eq!(github.reads(), 1, "{look}");
+            assert_eq!(github.reads(), 2, "{look}");
         }
     }
 
