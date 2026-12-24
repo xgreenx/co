@@ -1,7 +1,7 @@
 // The tasks as planets in a wide space round what waits on the owner: far away small lights, close by each with its
 // inside moving. A picture is drawn only while something moves.
 
-import { called, el } from '../dom.js'
+import { called, el, styled } from '../dom.js'
 import { turnTo, within } from '../map/camera.js'
 import { places } from '../map/places.js'
 import { awake, spoken } from '../map/planet.js'
@@ -19,6 +19,9 @@ import { ring } from './ring.js'
 import { titles } from './titles.js'
 import { touch } from './touch.js'
 import { view } from './view.js'
+
+// The style comes with the script.
+await styled('/space.css')
 
 /** @import { Object3D } from 'three' */
 /** @import { Parts, Shape, Task } from '../answers.js' */

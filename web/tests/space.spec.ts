@@ -274,7 +274,7 @@ test('a name stands below the lowest part of its member', async ({ company, page
   const below = await page.evaluate(async () => {
     const names = '/space/names.js'
     const { names: named }: typeof import('../space/names.js') = await import(names)
-    const V = { eye: { near: 0.1 }, size: { w: 900, h: 900 }, seen: () => ({ x: 450, y: 450, deep: 50, unit: 20 }) }
+    const V = { eye: { near: 0.1 }, size: { w: 900, h: 900 }, room: { left: 0, right: 0 }, seen: () => ({ x: 450, y: 450, deep: 50, unit: 20 }) }
     const at = { x: 0, y: 0, z: 0 }
     const [title] = named(document.body)([{ name: 'dev-1', at, reach: 3 }], V as never)
     return title!.spots.find(({ up }) => up === 0)!.y

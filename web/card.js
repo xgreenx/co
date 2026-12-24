@@ -1,7 +1,7 @@
 // The card of a task: one screen of tiles, each of which opens over the whole card and goes back. The tile that waits on
 // the owner acts in place. Its layout follows its own size, so it stands in any place.
 
-import { SETTLES, called, day, el, ending, linked, moment, prLink, swap } from './dom.js'
+import { SETTLES, called, day, el, ending, linked, moment, prLink, styled, swap } from './dom.js'
 import { loose, opens } from './needs.js'
 import { plan, said } from './source.js'
 import { svg } from './svg.js'
@@ -13,15 +13,10 @@ import { answer, listed, missing, whole } from './waiting.js'
 /** @import { forms } from './say/say.js' */
 /** @import { Wait } from './waiting.js' */
 
+export { beside } from './beside.js'
+
 // The style comes with the script: a card is never drawn without it.
-await new Promise((done, failed) => {
-  const sheet = el('link', '')
-  sheet.rel = 'stylesheet'
-  sheet.href = 'card.css'
-  sheet.addEventListener('load', done)
-  sheet.addEventListener('error', failed)
-  document.head.append(sheet)
-})
+await styled('/card.css')
 
 /** Who has a piece, or what it waits for. @param {Row} row */
 const state = ({ owners, free_for, on_hold }) =>
