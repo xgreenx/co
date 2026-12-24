@@ -575,6 +575,7 @@ version = "0.1.0"
 dependencies = [
  "co-core",
  "co-fixtures",
+ "co-sys",
  "indexmap",
  "jiff",
  "lru",
@@ -779,6 +780,7 @@ dependencies = [
  "co-core",
  "co-reader",
  "co-slack",
+ "co-sys",
  "jiff",
  "percent-encoding",
  "rustls",

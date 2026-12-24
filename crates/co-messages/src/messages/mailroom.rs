@@ -17,6 +17,7 @@ use co_core::details::Details;
 use co_core::{At, PullRequestRef, QuestionId, RunRef, TaskId, WATCHER, WordId};
 use co_github::Act;
 use co_store::store::CURRENT;
+use co_sys::FileLock;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
@@ -886,7 +887,7 @@ impl Mailroom {
 /// mailroom opens, let go when dropped or when the process ends.
 #[derive(Debug)]
 pub struct Writer {
-    _lock: File,
+    _lock: FileLock,
 }
 
 impl Writer {
@@ -905,16 +906,9 @@ impl Writer {
             .mode(0o700)
             .create(folder)
             .map_err(io)?;
-        let lock = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&path)
-            .map_err(io)?;
-        match lock.try_lock() {
-            Ok(()) => Ok(Writer { _lock: lock }),
-            Err(fs::TryLockError::WouldBlock) => Err(MailroomError::Held { path }),
-            Err(fs::TryLockError::Error(source)) => Err(io(source)),
+        match FileLock::try_open(&path).map_err(io)? {
+            Some(lock) => Ok(Writer { _lock: lock }),
+            None => Err(MailroomError::Held { path }),
         }
     }
 }
