@@ -17,9 +17,10 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use co_core::{
-    Command, CommandRunner, Env, GitDir, GitObject, GitObjects, Globs, IfThere as _, Refuses, Replace as _, RunError,
-    Sha, StoreJson, System, pattern,
+    Command, CommandRunner, Env, GitDir, Globs, IfThere as _, Refuses, Replace as _, RunError, Sha, StoreJson, System,
+    pattern,
 };
+use co_github::{GitObject, GitObjects};
 use co_sys::FileLock;
 use indexmap::IndexMap;
 use regex::Regex;

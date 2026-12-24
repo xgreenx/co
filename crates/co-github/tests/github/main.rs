@@ -11,6 +11,7 @@ mod fake;
 mod form;
 mod gh;
 mod mirror;
+mod object;
 mod pin;
 mod queries;
 mod reader;
