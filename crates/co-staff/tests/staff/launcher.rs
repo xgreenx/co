@@ -688,8 +688,9 @@ fn a_ring_the_launcher_has_no_descriptor_for_is_heard() {
         scope.spawn(|| {
             let (stop, process) = (stop, process);
             mailbox.asked(1);
-            process.knock(&At::Unix(&path));
+            let knock = process.knock(&At::Unix(&path));
             mailbox.asked(2);
+            drop(knock);
             drop(stop);
         });
         launcher.run()

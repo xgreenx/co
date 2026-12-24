@@ -40,7 +40,9 @@ fn a_server_out_of_descriptors_answers_the_next_connection_once_some_close() {
     let server = Arc::new(Server::of([echo], Limits::DAEMON).unwrap_or_else(|e| panic!("{e}")));
     thread::spawn(move || server.serve(&listener));
 
-    process.knock(&At::Unix(&path));
+    let knock = process.knock(&At::Unix(&path));
+    process.turned_away();
+    drop(knock);
 
     let mut client = UnixStream::connect(&path).unwrap_or_else(|e| panic!("{e}"));
     let request = Request {

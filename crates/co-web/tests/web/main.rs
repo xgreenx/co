@@ -1840,7 +1840,9 @@ fn a_server_out_of_descriptors_serves_again_once_some_close() {
     };
     let page = Page::of(Company::default());
 
-    process.knock(&At::Unix(&page.socket));
+    let knock = process.knock(&At::Unix(&page.socket));
+    process.turned_away();
+    drop(knock);
 
     assert_eq!(page.get("/").status, "HTTP/1.1 200 OK");
 }

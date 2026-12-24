@@ -4,7 +4,7 @@ use std::env;
 use std::fs::File;
 use std::io;
 use std::net::SocketAddr;
-use std::os::fd::AsRawFd as _;
+use std::os::fd::{AsRawFd as _, OwnedFd};
 use std::path::Path;
 use std::process::Command;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -29,6 +29,12 @@ pub enum At<'p> {
     Unix(&'p Path),
     /// A port.
     Tcp(SocketAddr),
+}
+
+/// A connection that came while every descriptor was taken, and those.
+pub struct Knock {
+    _connection: OwnedFd,
+    _held: Vec<File>,
 }
 
 /// Sends each line the process logs.
@@ -73,9 +79,9 @@ impl Crowded {
         Some(Crowded(lines))
     }
 
-    /// Connects to the listener at `at` while no descriptor is left, and returns once it has said so and they are free
-    /// again.
-    pub fn knock(&self, at: &At<'_>) {
+    /// A connection to the listener at `at`, made while no descriptor is left; they are free again once it is dropped.
+    /// Linux takes the first one all the same where the listener already waited in its accept.
+    pub fn knock(&self, at: &At<'_>) -> Knock {
         let address: Box<dyn SockaddrLike> = match at {
             At::Unix(path) => Box::new(UnixAddr::new(*path).expect("a socket's address")),
             At::Tcp(SocketAddr::V4(address)) => Box::new(SockaddrIn::from(*address)),
@@ -90,11 +96,19 @@ impl Crowded {
             held.push(file);
         }
         connect(knock.as_raw_fd(), &*address).expect("a listener");
-        loop {
-            let line = self.0.recv_timeout(PATIENCE).expect("the listener's warning");
-            if line.contains("no connection accepted for now") {
-                return;
-            }
+        Knock {
+            _connection: knock,
+            _held: held,
         }
+    }
+
+    /// Returns once a listener of the process says that it accepts nothing for now.
+    pub fn turned_away(&self) {
+        while !self
+            .0
+            .recv_timeout(PATIENCE)
+            .expect("the listener's warning")
+            .contains("no connection accepted for now")
+        {}
     }
 }

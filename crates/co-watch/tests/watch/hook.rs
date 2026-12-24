@@ -839,7 +839,9 @@ fn a_delivery_the_listener_has_no_descriptor_for_is_asked_for_again() {
     };
     let hook = Hook::start();
 
-    process.knock(&At::Tcp(hook.addr));
+    let knock = process.knock(&At::Tcp(hook.addr));
+    process.turned_away();
+    drop(knock);
 
     hook.taken.missed.wait(1);
     assert_eq!(hook.deliver("ping", PING), Status::Accepted.answer());
