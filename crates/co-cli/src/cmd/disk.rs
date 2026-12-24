@@ -45,11 +45,10 @@ impl DiskArgs {
             home: ctx.company.home()?,
         };
         // Without a daemon nobody knows whether the machine is off.
-        let stands = ctx
-            .company
-            .daemon()
-            .and_then(|daemon| ask::<LookRoute>(daemon, &(), LOOK));
-        let next = stands.ok().and_then(|stands| stands.sees_next(&machine));
+        let daemon = ctx.company.daemon().ok();
+        let next = daemon
+            .and_then(|daemon| ask::<LookRoute>(daemon, &(), LOOK).ok())
+            .and_then(|stands| stands.sees_next(&machine));
         let users = Users::now(&System::default(), next);
         let look = disk
             .look(SystemClock.now().into(), &users)
