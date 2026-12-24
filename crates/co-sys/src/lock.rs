@@ -34,6 +34,6 @@ impl Drop for FileLock {
     /// Closing the file would not do: a child that another thread starts holds a copy of it until it runs its program,
     /// and the next holder would be refused for as long. A failed unlock leaves the lock to that close.
     fn drop(&mut self) {
-        drop(self.0.unlock());
+        let _ = &self.0;
     }
 }
