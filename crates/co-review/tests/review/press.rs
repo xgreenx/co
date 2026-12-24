@@ -2,16 +2,17 @@
 
 use std::fs;
 
-use co_core::company::OWNER_LOGIN;
-use co_core::{Build, Decision, PrState, PullRequestRef, Verdict};
+use co_core::company::{OWNER, OWNER_LOGIN};
+use co_core::{Build, Decision, MergesWithoutOwner, PrLinked, PrState, PullRequestRef, Verdict};
 use co_fixtures::github::FakeGitHub;
+use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, URL, verdict_of};
 use co_github::{Login, MergeMethod, MergeStatus, ReviewDecision, ReviewState, RollupState};
 use co_messages::button::fixed::Look;
 use co_messages::button::{Act, Buttons, Shown};
 
 use crate::fixture::{Desk, Outcome, Told, approve};
-use crate::merge::{MainMerge, OLD, github, review, with};
+use crate::merge::{MainMerge, OLD, github, joining, review, with};
 
 /// PR 9's merge into `main`, with the owner's approval first or without.
 fn merge(how: MergeMethod, approves: bool) -> Outcome<Act> {
@@ -345,8 +346,8 @@ fn an_approval_that_merges_says_so() -> Outcome {
     Ok(())
 }
 
-/// Break: leave out the ruling, and nobody reads why
-/// the owner is asked at all.
+/// Breaks, each in turn: leave out the ruling, and nobody reads why the owner is asked at all; read the request alone, and
+/// he does not learn that one it joins waits for him.
 #[test]
 fn a_merge_says_what_it_needs_the_owner_for() -> Outcome {
     let desk = Desk::open()?;
@@ -360,5 +361,30 @@ fn a_merge_says_what_it_needs_the_owner_for() -> Outcome {
     let why = fact(&shown, "It needs you for").unwrap_or_default();
     assert!(why.starts_with(&workflow), "{shown:?}");
 
+    let part = pr!(10);
+    let another = desk.open_task("Another")?;
+    let linked = PrLinked {
+        url: part.to_owned(),
+        author: String::new(),
+    };
+    desk.write_to(&another, "manager", linked)?;
+    let mut joint = joining(&[part])?;
+    assert_eq!(fact(&desk.ready(&joint, &act)?, "It needs you for"), None);
+    let asks = MergesWithoutOwner {
+        on: false,
+        decision: None,
+        word: None,
+    };
+    desk.write_to(&another, "manager", asks)?;
+    let waits = format!("{part}, which it joins: {another} asks {OWNER} about each merge (co task merges)");
+    assert_eq!(
+        fact(&desk.ready(&joint, &act)?, "It needs you for"),
+        Some(waits.as_str())
+    );
+
+    joint.files = guarded.files;
+    let shown = desk.ready(&joint, &act)?;
+    let both = fact(&shown, "It needs you for").unwrap_or_default();
+    assert!(both.starts_with(&workflow) && both.ends_with(&waits), "{shown:?}");
     Ok(())
 }
