@@ -9,12 +9,13 @@ use co_fixtures::github::FakeGitHub;
 use co_fixtures::tasks::TaskFolder;
 use co_github::{Known, Mirrors, Source};
 use co_messages::members::KeptStaff;
-use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::room::Room;
 use co_watch::approved::Approved;
 use co_watch::conflicts::{ConflictNews, Conflicts};
 use co_watch::duty::Duty;
 use jiff::Timestamp;
+
+use crate::moves::mailroom;
 
 /// How long a pass gets to reach the message log: nothing tells that it waits there.
 const REACH: Duration = Duration::from_millis(500);
@@ -54,8 +55,7 @@ impl Start {
             said.send(members.is_ok()).expect("the test waits");
         });
         let answered = answer.recv_timeout(BOUND);
-        let log = self.tasks.root().join("messages");
-        self.room.open(Mailroom::open(&log).expect("a log"));
+        self.room.open(mailroom(&self.tasks.root().join("messages")));
         assert_eq!(answered, Ok(true), "the staff waited for the message log");
         assert_eq!(end.recv_timeout(BOUND), Ok(true), "the pass");
         pass.join().expect("the pass's thread");
