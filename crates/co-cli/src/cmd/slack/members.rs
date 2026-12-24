@@ -244,7 +244,7 @@ impl Answer<SayRoute> for Members {
         let now = self.tasks.clock.now().into();
         self.tasks
             .file
-            .change(|handed| handed.announce(NewsKind::Task(news), None, now))?;
+            .change(|handed| handed.announce(NewsKind::Task(news), now))?;
         self.announced();
         Ok(())
     }
