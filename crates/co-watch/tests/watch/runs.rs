@@ -301,13 +301,62 @@ mod live {
         assert_eq!(row.to, "release-operator");
         assert_eq!(
             row.what,
-            format!("the schedule runs of live.yml, live-production.yml in {REPO}")
+            format!("the schedule runs in {REPO} that release-operator hears of")
         );
         let failed = row.failed.as_deref().unwrap_or_default();
         assert!(failed.starts_with("live.yml: ") && failed.contains("404"), "{failed}");
         assert_eq!(
             watch.kept("runs"),
             format!(r#"{{"{REPO}":{{"live-production.yml:schedule":[30],"live.yml:schedule":[]}}}}"#)
+        );
+    }
+
+    /// Breaks: only log a run whose annotations don't read; name the row by its files, and the new name mends nothing.
+    #[test]
+    fn a_failed_run_that_does_not_read_and_a_renamed_file_are_failures_of_the_row() {
+        let mut watch = watch();
+        watch.pass();
+        watch.failed(30, false, "live.yml");
+        watch.actions.down = true;
+        let tried = |watch: &mut Watch| {
+            let mut runs = Runs::new(watch.rows.clone(), watch.actions.clone());
+            let Ok(tells) = runs.pass(&mut watch.told, Timestamp::UNIX_EPOCH);
+            assert_eq!(tells, []);
+            let [row] = runs.tried() else { panic!("one row") };
+            row.clone()
+        };
+        let unread = tried(&mut watch);
+        let failed = unread.failed.unwrap_or_default();
+        assert!(failed.contains("/30: ") && failed.contains("502"), "{failed}");
+
+        watch.actions.down = false;
+        watch.pass();
+        watch.actions.gone.insert("live.yml".into());
+        let gone = tried(&mut watch);
+        watch.rows = vec![row(
+            REPO,
+            &["new.yml", "live-production.yml"],
+            "schedule",
+            "release-operator",
+        )];
+        let renamed = tried(&mut watch);
+        assert!(gone.failed.is_some());
+        assert_eq!((renamed.what, renamed.failed), (gone.what, None));
+    }
+
+    /// Two rows of one thing are one, or the one that reads would end the other's failure at each turn.
+    /// Break: a thing for each row.
+    #[test]
+    fn two_rows_that_one_address_hears_of_fail_together() {
+        let rows = ["live.yml", "live-production.yml"].map(|file| row(REPO, &[file], "schedule", "release-operator"));
+        let mut watch = Watch::of(rows.to_vec());
+        watch.actions.gone.insert("live.yml".into());
+        let mut runs = Runs::new(watch.rows.clone(), watch.actions.clone());
+        let Ok(_) = runs.pass(&mut watch.told, Timestamp::UNIX_EPOCH);
+        assert!(
+            matches!(runs.tried(), [one] if one.failed.is_some()),
+            "{:?}",
+            runs.tried()
         );
     }
 

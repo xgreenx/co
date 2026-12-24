@@ -1,7 +1,9 @@
 //! The daemon's parts that a company switches on with a settings file of their own: what each file says, read once as
 //! the daemon starts. Without its file a part stays off.
 
+use co_command::ghapp::AppConfig;
 use co_core::{Build, ConfigError, MainRow};
+use co_docker::DockerRules;
 use co_reader::ReaderToml;
 use co_watch::alertwatch::AlertSource;
 use co_watch::checks::Check;
@@ -41,6 +43,12 @@ pub struct Parts {
     pub budget: Budget,
     /// The workflows whose runs deploy something, by `deploys.toml`.
     pub deploys: Vec<DeployRow>,
+    /// What `docker.toml` lets Docker's machine take.
+    pub docker: Option<DockerRules>,
+    /// The company's App, by `app.toml`.
+    pub app: Option<AppConfig>,
+    /// The task that reviews what requests the owner's review, by `reviews.toml`.
+    pub reviews: Option<String>,
     /// Which of these files read.
     pub starts: Starts,
 }
@@ -68,8 +76,27 @@ impl Parts {
             checks: starts.part("the company's own checks do not run", Check::all(build)),
             budget: starts.part("the weekly budget's pace is not told", Budget::of(build)),
             deploys: starts.part("the deployments are not followed", DeployRow::all(build)),
+            docker: starts.part(
+                "nobody can hold Docker's machine, and nothing stops it",
+                DockerRules::of(build),
+            ),
+            app: None,
+            reviews: None,
             starts,
         }
+    }
+
+    /// The same, with what a company that has an App says in `build` of it.
+    pub fn with_app(mut self, build: &Build) -> Parts {
+        if AppConfig::named(build) {
+            let app = AppConfig::load(build).map(Some);
+            self.app = self.starts.part(
+                "no review request is told, and no failed delivery is asked for again",
+                app,
+            );
+            self.reviews = self.starts.part("no review request is told", build.review_task());
+        }
+        self
     }
 
     /// What stays off as `build` lacks its file, each with the file's name.

@@ -14,6 +14,28 @@ use serde::{Deserialize, Serialize};
 use crate::duty::{Duty, RETRY, Tell};
 use crate::quote::Quote;
 
+/// What a pass tried, by thing: two tries of one thing are one, which failed where either did.
+#[derive(Debug, Default)]
+pub struct Tries(BTreeMap<String, (String, Vec<String>)>);
+
+impl Tries {
+    /// Adds a try of `what`, of which `to` hears, and why each part of it failed.
+    pub fn add(&mut self, what: String, to: &str, failed: impl IntoIterator<Item = String>) {
+        let (_, all) = self.0.entry(what).or_insert_with(|| (to.to_owned(), Vec::new()));
+        all.extend(failed);
+    }
+
+    /// Each thing, with why it failed.
+    pub fn all(self) -> Vec<Tried> {
+        let tried = self.0.into_iter().map(|(what, (to, failed))| Tried {
+            what,
+            to,
+            failed: (!failed.is_empty()).then(|| failed.join("\n")),
+        });
+        tried.collect()
+    }
+}
+
 /// How long a thing fails before its address hears of it.
 const PATIENCE: SignedDuration = SignedDuration::from_hours(1);
 

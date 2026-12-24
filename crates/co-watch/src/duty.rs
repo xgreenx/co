@@ -326,7 +326,7 @@ impl Duties {
     }
 
     /// Tells what of `tried` has failed for an hour, or works again after that was told. The record moves on for each
-    /// address once its message is out; one that can't be reached is tried again at the next turn, and holds up no other.
+    /// address once its message is out; what one that can't be reached would hear goes to a team lead.
     fn tell_failing<D: Duty>(&self, tried: &[Tried]) -> Result<(), TurnError> {
         let mut file = self.records.failing::<D>().map_err(TurnError::Record)?;
         let mut failing = file.state().clone();
@@ -334,7 +334,7 @@ impl Duties {
         for address in addresses {
             let mut after = failing.clone();
             if let Some(tell) = after.after(address, tried, self.clock.now())
-                && let Err(error) = self.sends.send(&tell.address, &tell.text, tell.notice, tell.wake)
+                && let Err(error) = self.tell_or_lead::<D>(&tell)
             {
                 tracing::warn!(duty = D::NAME, address, %error, "duties: what fails is told there at a later turn");
                 continue;
@@ -343,6 +343,22 @@ impl Duties {
             file.save(&failing).map_err(TurnError::Saved)?;
         }
         Ok(())
+    }
+
+    /// Sends `tell`, to a team lead where its address can't be reached.
+    fn tell_or_lead<D: Duty>(&self, tell: &Tell) -> Result<(), NoticeError> {
+        let Err(error) = self.sends.send(&tell.address, &tell.text, tell.notice, tell.wake) else {
+            return Ok(());
+        };
+        if tell.address == TEAM_LEAD {
+            return Err(error);
+        }
+        tracing::warn!(duty = D::NAME, address = %tell.address, %error, "duties: a team lead hears it instead");
+        let text = format!(
+            "**{} can't be reached: {error}.** For them:\n\n{}",
+            tell.address, tell.text
+        );
+        self.sends.send(TEAM_LEAD, &text, tell.notice, tell.wake).map(drop)
     }
 
     fn pass<D: Duty>(&self, duty: &mut D) -> Result<Passed, TurnError> {

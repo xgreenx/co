@@ -544,8 +544,8 @@ impl Duty for Trying {
     }
 }
 
-/// An address that can't be reached holds up no other, and hears once it can be. Breaks, each in turn: save the record
-/// after the last message alone; end at the first that doesn't go out.
+/// What an address that can't be reached would hear goes to a team lead, and holds up no other. Breaks, each in turn:
+/// save the record after the last message alone; end at the first that doesn't go out; only log it.
 #[test]
 fn an_address_that_cannot_be_reached_makes_no_other_hear_twice() {
     let desk = Desk::new();
@@ -561,13 +561,12 @@ fn an_address_that_cannot_be_reached_makes_no_other_hear_twice() {
     ]);
     desk.duties.turn(&mut trying);
     desk.at("2026-12-06T08:05:00Z");
+    let first = desk.next_id();
     desk.duties.turn(&mut trying);
-    assert_eq!(desk.messages(), 2, "the two that can be reached");
+    assert_eq!(desk.messages(), 3, "one for each address");
+    assert!(desk.room.logged(first).text.contains("- one,"));
     desk.duties.turn(&mut trying);
-    assert_eq!(desk.messages(), 2, "they hear once");
-    trying.0[1].to = "manager".to_owned();
-    desk.duties.turn(&mut trying);
-    assert_eq!(desk.messages(), 3, "the other one's word is not lost");
+    assert_eq!(desk.messages(), 3, "each once");
 }
 
 /// Under the owner's hold no turn runs; the first turn after the lift tells what came meanwhile.

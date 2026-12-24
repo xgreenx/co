@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::duty::{Duty, ON_CALL, Tell};
 use crate::quote::Quote;
-use crate::tried::Tried;
+use crate::tried::{Tried, Tries};
 use co_messages::messages::record::Wake;
 
 /// The table in the build folder.
@@ -143,19 +143,14 @@ impl Watched {
         format!("A {} run of {}{on} in {}", self.event, run.workflow, self.repo)
     }
 
-    /// How a message names the runs it watches: `the push runs of site.yml, live.yml on main in acme/site`.
+    /// How a message names the runs it watches: `the push runs on main in acme/site that on-call hears of`. It names no
+    /// workflow file, so a file that is renamed in the settings mends what failed.
     fn runs(&self) -> String {
         let on = match self.branch() {
             Some(branch) => format!(" on {branch}"),
             None => String::new(),
         };
-        let workflows: Vec<String> = self.workflows.iter().map(ToString::to_string).collect();
-        format!(
-            "the {} runs of {}{on} in {}",
-            self.event,
-            workflows.join(", "),
-            self.repo
-        )
+        format!("the {} runs{on} in {} that {} hears of", self.event, self.repo, self.to)
     }
 
     /// The runs list's branch filter.
@@ -645,7 +640,7 @@ struct RunPass {
     due: Vec<Due>,
     asked: Start,
     alerts: BTreeMap<RunKey, Held>,
-    /// Why each workflow file that did not read didn't.
+    /// Why each workflow file, and each run to tell of, that did not read didn't.
     unread: Vec<String>,
 }
 
@@ -739,6 +734,7 @@ impl<R: RunReads> Runs<R> {
                 Ok(ended) => ended,
                 Err(e) => {
                     tracing::warn!(url = %run.url, error = %e, "run watch: the jobs of a run did not read");
+                    unread.push(format!("{}: {e}", run.url));
                     if watched.held {
                         stuck.insert(key);
                     }
@@ -775,6 +771,7 @@ impl<R: RunReads> Runs<R> {
                 Ok(one) => one,
                 Err(e) => {
                     tracing::warn!(url = %run.url, error = %e, "run watch: the annotations of a run did not read");
+                    unread.push(format!("{}: {e}", run.url));
                     if watched.held {
                         stuck.insert(key);
                     }
@@ -889,14 +886,10 @@ impl<R: RunReads + Send + 'static> Duty for Runs<R> {
     /// repository; a repository or workflow file no row names any more is forgotten.
     fn pass(&mut self, told: &mut RunsTold, _now: Timestamp) -> Result<Vec<Tell>, Infallible> {
         let mut tells = Vec::new();
-        let mut tried = Vec::with_capacity(self.rows.len());
+        let mut tried = Tries::default();
         for watched in &self.rows {
             let read = self.read(watched, told);
-            tried.push(Tried {
-                what: watched.runs(),
-                to: watched.to.clone(),
-                failed: Some(read.unread.join("\n")).filter(|unread| !unread.is_empty()),
-            });
+            tried.add(watched.runs(), &watched.to, read.unread);
             for one in read.due {
                 match one {
                     Due::Failed(failed) => {
@@ -942,7 +935,7 @@ impl<R: RunReads + Send + 'static> Duty for Runs<R> {
         for (repo, keys) in &mut told.alerts {
             keys.retain(|key, _| named.get(repo).is_some_and(|named| named.contains(key)));
         }
-        self.tried = tried;
+        self.tried = tried.all();
         Ok(tells)
     }
 
