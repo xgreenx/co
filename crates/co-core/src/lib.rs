@@ -97,4 +97,4 @@ pub use template::{Template, TemplateError};
 pub use text::{EveryLine, Fold, LONGEST_TEXT, OneLine, STOPWORDS, TooLong};
 pub use tool_use::ToolUseId;
 pub use verdict::VerdictText;
-pub use way::Way;
+pub use way::{EachWay, Way};

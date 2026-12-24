@@ -5,14 +5,11 @@ use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
 
 use co_core::daemon::Handler;
-use co_core::{Build, Clock, LauncherRoots, Refusal, SessionRecords, Site, StaffLimits, System, SystemClock};
+use co_core::{Build, Clock, LauncherRoots, Refusal, SessionRecords, StaffLimits, System, SystemClock};
 use co_github::{Gh, KeptCarry, Known};
 use co_messages::answer::{Identify, Served};
 use co_messages::awaited;
-use co_messages::door::{
-    Company as SignInCompany, Door, DoorListRoute, DoorLooks, DoorNews, Enters, Knocks, LetInRoute, Passkeys,
-    Providers, PutOutRoute, SignInDesk, SignIns,
-};
+use co_messages::door::{Company as SignInCompany, DoorNews, Passkeys, Providers, SignInDesk, SignIns, Turns};
 use co_messages::envelope::{
     EndedRoute, HeldRoute, InboxRoute, PostRoute, PromptRoute, ReadRoute, SendRoute, ShowRoute, StandsRoute,
     UnreadRoute, WaitRoute, WhoamiRoute,
@@ -66,6 +63,7 @@ use co_store::queue::Queues;
 use co_store::task::KeptFiles;
 use co_usage::Tally;
 use co_watch::deploys::RunNews;
+use co_watch::headchecks::HeadChecks;
 use co_watch::hook::{Arrivals, GitHubSettlements, Misses};
 use co_watch::next::{NextRoute, Nexts};
 use co_watch::prs::{Hears, Prs};
@@ -194,31 +192,26 @@ impl<'d> Routes<'d> {
         missing: SyncSender<()>,
     ) -> Result<(Server, Option<Tended>), Refusal> {
         let (news, heard) = PressNews::of(Arc::clone(&self.room));
-        let door = Arc::new(Door::open(
-            self.daemon.home.state_dir(&self.daemon.id).join(Door::FILE),
-            self.staff.clone(),
-            self.hearing.clone(),
-            self.clock.clone(),
-        ));
-        let presses = self.daemon.presses(&self.room, &self.github, &door, self.word_mail());
+        let desk = self.sign_in();
+        let door = desk.as_ref().map(SignInDesk::page);
+        let presses = self.daemon.presses(&self.room, &self.github, door, self.word_mail());
         let buttons = presses.as_ref().map(|presses| Arc::clone(&presses.buttons));
         let mut handlers = self.events(arrived, Arc::new(news), buttons.clone())?;
-        handlers.extend(self.sign_in());
+        handlers.extend(desk.map(|desk| desk.handlers(&self.identify())).unwrap_or_default());
         handlers.push(Arc::new(Misses(missing)));
-        handlers.extend(self.messages(door, presses.clone()));
+        handlers.extend(self.messages(presses.clone()));
         handlers.extend(self.views(buttons));
         handlers.push(tally);
         let server = Server::of(handlers, Limits::DAEMON).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
         Ok((server, presses.map(|presses| Tended { presses, heard })))
     }
 
-    /// The handlers of the owner's sign-in at the page, by the settings as origin's main holds them; none, with an error
+    /// The owner's sign-in at the page, by the settings as origin's main holds them; none, with an error
     /// in the log, where they do not read, and none where they name no sign-in.
-    fn sign_in(&self) -> Handlers {
+    fn sign_in(&self) -> Option<SignInDesk> {
         let desk = self.sign_in_desk();
         let desk = desk.inspect_err(|error| tracing::error!(%error, "co daemon: nobody signs in at the owner's page"));
-        let desk = desk.ok().flatten();
-        desk.map(|desk| desk.handlers(&self.identify())).unwrap_or_default()
+        desk.ok().flatten()
     }
 
     fn sign_in_desk(&self) -> Result<Option<SignInDesk>, Refusal> {
@@ -227,17 +220,20 @@ impl<'d> Routes<'d> {
             return Ok(None);
         }
         let runner = Arc::new(System::default());
-        let Some(Site { host, sign_in, .. }) = build.site_on_main(&*runner)? else {
+        let Some(site) = build.site_on_main(&*runner)? else {
             return Ok(None);
         };
-        let Some(sign_in) = sign_in else { return Ok(None) };
-        let passkeys = Passkeys::new(&host, self.clock.clone())
+        let hosts = site.hosts();
+        let Some(sign_in) = site.sign_in else { return Ok(None) };
+        let passkeys = hosts
+            .try_map(|host| Passkeys::new(host, self.clock.clone()))
             .map_err(|error| Refusal::new(format!("no random bytes: {error}")))?;
         let providers = Providers {
             all: sign_in.providers.clone(),
-            host,
+            hosts,
             secrets: home.provider_secrets(),
             runner,
+            turns: Turns::default(),
             clock: self.clock.clone(),
         };
         let company = SignInCompany {
@@ -251,7 +247,7 @@ impl<'d> Routes<'d> {
             clock: self.clock.clone(),
         };
         let page = SignIns::open(home.state_dir(id).join(SignIns::FILE), sign_in, passkeys, company);
-        Ok(Some(SignInDesk::of(page, providers, news)))
+        Ok(Some(SignInDesk::of(Arc::new(page), providers, news)))
     }
 
     /// What names the member behind a request.
@@ -262,9 +258,8 @@ impl<'d> Routes<'d> {
         Arc::new(Walk::of(callers, self.staff.clone()))
     }
 
-    /// The handlers of `co msg`, the ringer, the managers' notice of a failed update, and of `door` with the `presses`
-    /// that come through it.
-    fn messages(&self, door: Arc<Door>, presses: Option<Presses>) -> Handlers {
+    /// The handlers of `co msg`, the ringer, the managers' notice of a failed update, and of the page's `presses`.
+    fn messages(&self, presses: Option<Presses>) -> Handlers {
         let Daemon { home, store, .. } = self.daemon;
         let state = home.state_dir(&self.daemon.id);
         let deliveries = Arc::new(Deliveries::open(state.join(Deliveries::FILE), home.claude_projects()));
@@ -328,11 +323,8 @@ impl<'d> Routes<'d> {
             }),
         };
         let through: Handlers = match presses {
-            Some(presses) => vec![
-                Arc::new(Served::<PutOutRoute, _>::of(presses.clone(), identify.clone())),
-                Arc::new(presses),
-            ],
-            None => vec![Arc::new(Served::<PutOutRoute, _>::of(door.clone(), identify.clone()))],
+            Some(presses) => vec![Arc::new(presses)],
+            None => Vec::new(),
         };
         let ringing = Ringing {
             room: self.room.clone(),
@@ -381,11 +373,6 @@ impl<'d> Routes<'d> {
             )),
             Arc::new(Served::<awaited::FollowRoute, _>::of(following, identify.clone())),
             Arc::new(carried),
-            Arc::new(Knocks(door.clone())),
-            Arc::new(Enters(door.clone())),
-            Arc::new(DoorLooks(door.clone())),
-            Arc::new(Served::<LetInRoute, _>::of(door.clone(), identify.clone())),
-            Arc::new(Served::<DoorListRoute, _>::of(door, identify.clone())),
             Arc::new(Served::<word::AskRoute, _>::of(self.words.clone(), identify.clone())),
             Arc::new(Served::<word::ShowRoute, _>::of(self.words.clone(), identify.clone())),
             Arc::new(Served::<InboxRoute, _>::of(reading.clone(), identify.clone())),
@@ -420,12 +407,13 @@ impl<'d> Routes<'d> {
     ) -> Result<Handlers, Refusal> {
         let Daemon { home, store, id, .. } = self.daemon;
         let staff = self.staff.clone();
+        let checks = Arc::new(HeadChecks::of(self.github.clone()));
         let route = self
             .daemon
-            .notices(&self.room, staff.clone(), self.github.clone(), self.clock.clone())?;
+            .notices(&self.room, staff.clone(), checks.clone(), self.clock.clone())?;
         let prs = Arc::new(Prs::of(
             staff.clone(),
-            self.github.clone(),
+            checks,
             self.screens.clone(),
             self.clock.clone(),
             self.room.clone(),

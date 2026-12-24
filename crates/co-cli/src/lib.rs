@@ -14,7 +14,6 @@
 pub mod cmd {
     pub mod agent;
     pub mod awaited;
-    pub mod browser;
     pub mod company;
     pub mod daemon;
     pub mod disk;
@@ -64,16 +63,15 @@ use clap::{Parser, Subcommand};
 use cmd::daemon::hearing::StoreHearing;
 use cmd::msg::Desk;
 use cmd::{
-    agent::AgentArgs, awaited::WaitCommand, browser::BrowserCommand, company::CompanyArgs, daemon::DaemonArgs,
-    disk::DiskArgs, hook::HookArgs, knowledge::KnowledgeArgs, ledger::LedgerArgs, limits::LimitsArgs,
-    memory::MemoryArgs, msg::MsgArgs, page::PageArgs, prs::PrsArgs, question::AnswerArgs, question::AskArgs,
-    roles::RolesArgs, run::RunCommand, settings::SettingsArgs, shims::ShimsArgs, staff::StaffArgs, task::TaskArgs,
-    timeout::TimeoutArgs, update::CommandsArgs, update::UpdateArgs, usage::UsageArgs, watch::WatchArgs,
-    word::WordCommand,
+    agent::AgentArgs, awaited::WaitCommand, company::CompanyArgs, daemon::DaemonArgs, disk::DiskArgs, hook::HookArgs,
+    knowledge::KnowledgeArgs, ledger::LedgerArgs, limits::LimitsArgs, memory::MemoryArgs, msg::MsgArgs, page::PageArgs,
+    prs::PrsArgs, question::AnswerArgs, question::AskArgs, roles::RolesArgs, run::RunCommand, settings::SettingsArgs,
+    shims::ShimsArgs, staff::StaffArgs, task::TaskArgs, timeout::TimeoutArgs, update::CommandsArgs, update::UpdateArgs,
+    usage::UsageArgs, watch::WatchArgs, word::WordCommand,
 };
 use co_core::company::{Settings, SettingsError};
 use co_core::daemon::{self, Daemon, NoSocket, Socket, StoreId, StoreKind};
-use co_core::{Build, Clock, Config, Env, Home, Pid, Refusal, SessionRecords, System, SystemClock};
+use co_core::{Build, Clock, Config, EachWay, Env, Home, Pid, Refusal, SessionRecords, System, SystemClock};
 use co_messages::members::KeptStaff;
 use co_messages::queue::{Item, OpenRoute, QueueCheck};
 use co_store::publish::{LOG, Spawn};
@@ -643,11 +641,14 @@ impl<'a> Company<'a> {
         Ok((id, kind))
     }
 
-    /// The socket of the owner's page, under the same home as the daemon's.
-    pub(crate) fn page_socket(&self) -> Result<PathBuf, Refusal> {
+    /// The sockets of the owner's page, under the same home as the daemon's.
+    pub(crate) fn page_sockets(&self) -> Result<EachWay<PathBuf>, Refusal> {
         let (id, kind) = self.served()?;
         let home = kind.home().map_err(NoSocket::NoHome)?;
-        Ok(home.page_socket(&id))
+        Ok(EachWay {
+            inside: home.page_socket(&id),
+            internet: Some(home.page_internet_socket(&id)),
+        })
     }
 
     /// The caller's open items, as the daemon names them.
@@ -741,9 +742,6 @@ pub enum Area {
     Ask(AskArgs),
     /// Answer a question that is with you, pass it on, or take back your own.
     Answer(AnswerArgs),
-    /// The browsers let onto the owner's page. A manager lets one in and takes it out.
-    #[command(subcommand)]
-    Browser(BrowserCommand),
     /// The owner's words from the page, looked up by their number.
     #[command(subcommand)]
     Word(WordCommand),
@@ -809,7 +807,6 @@ impl Command for Area {
             Area::Wait(args) => args.queue(),
             Area::Ask(args) => args.queue(),
             Area::Answer(args) => args.queue(),
-            Area::Browser(args) => args.queue(),
             Area::Word(args) => args.queue(),
             Area::Watch(args) => args.queue(),
             Area::Company(args) => args.queue(),
@@ -849,7 +846,6 @@ impl Command for Area {
             Area::Wait(args) => checked.hand(ctx, args),
             Area::Ask(args) => checked.hand(ctx, args),
             Area::Answer(args) => checked.hand(ctx, args),
-            Area::Browser(args) => checked.hand(ctx, args),
             Area::Word(args) => checked.hand(ctx, args),
             Area::Watch(args) => checked.hand(ctx, args),
             Area::Company(args) => checked.hand(ctx, args),

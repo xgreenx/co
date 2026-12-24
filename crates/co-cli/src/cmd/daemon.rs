@@ -61,6 +61,7 @@ use co_watch::diskspace::{DiskOf, DiskSpace};
 use co_watch::drillwatch::DrillWatch;
 use co_watch::duerows::DueRows;
 use co_watch::duty::{Duties, Records, Running};
+use co_watch::headchecks::HeadChecks;
 use co_watch::hook::{GitHubPorts, Ledgers, Notices, Reports, Reviews, RoomNotices, TaskSettles, Unlinked, Wakeable};
 use co_watch::moves::{Moves, Sources};
 use co_watch::notesources::NoteSources;
@@ -489,14 +490,14 @@ impl Daemon {
     }
 
     /// The `watch.github` route: GitHub's events the webhook listener hands on, told as the watcher's notices in
-    /// `room` after a read of GitHub through `gh`, and each linked PR's merge, close or
+    /// `room` after a read of the GitHub of `checks`, and each linked PR's merge, close or
     /// reopening recorded in its tasks.
     /// It reads the tasks and the roster through `staff`, the copy every other route reads.
     fn notices(
         &self,
         room: &Arc<Room>,
         staff: Arc<KeptStaff>,
-        github: Arc<Gh>,
+        checks: Arc<HeadChecks<Gh>>,
         clock: Arc<SystemClock>,
     ) -> Result<Notices, Refusal> {
         let reach = Arc::new(Wakeable {
@@ -521,7 +522,7 @@ impl Daemon {
         let ports = GitHubPorts {
             staff,
             limits: self.limits()?,
-            github,
+            checks,
             merges: self.config.approvals.merge.clone(),
             ledgers: Ledgers {
                 notices: notify.clone(),

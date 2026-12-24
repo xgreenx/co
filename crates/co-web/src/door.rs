@@ -1,30 +1,42 @@
-//! The door as a browser meets it: it asks for a code, waits until it is let in, and then looks with one pass and presses
-//! with another.
+//! The door as a browser meets it: it shows proofs of the owner's list, or brings new ones, and then looks with one pass
+//! and presses with another.
 
+use std::collections::BTreeSet;
 use std::net::IpAddr;
 
-use co_core::At;
-use co_core::daemon::{self, Daemon};
-use co_messages::door::{BrowserLabel, EnterRoute, Entered, Knock, KnockRoute, Knocked, Look, LookRoute, Pass};
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use co_core::daemon::{self, Daemon, Route};
+use co_core::{At, Way};
+use co_messages::door::{
+    AnswersRoute, BringRoute, Brings, Brought, BroughtBy, BrowserLabel, Code, EntryCode, Errand, Holds, Joins,
+    JoinsRoute, Knock, LeaveRoute, Let, Look, LookRoute, Pass, ProofKind, ProveRoute, ProvenWith, Proves, Returns,
+    StartRoute, Stood, Through, Trip,
+};
 use co_messages::msg::press::routes::{FromBrowser, PressRoute};
 use co_watch::request::{RequestError, RequestHead};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::answer::Answer;
 use crate::question::{DEADLINE, GITHUB_DEADLINE, NoAnswer};
 
-/// The page of a browser that is not let in.
+/// The page of a browser that is not signed in.
 pub(crate) const PAGE: &str = "/door.html";
 
-/// The cookie a browser looks with. Its prefix keeps every other host from setting it.
-const COOKIE: &str = "__Host-look";
+/// The addresses that show it to every browser: the one for new proofs, and those a browser comes back to from a
+/// provider. The code that a provider gives stands in such an address. This server reads none of it: the page sends it on.
+pub(crate) const STEPS: &str = "/door/";
 
 /// The header that carries the pass of a press. A browser adds it to no request by itself, and lets no other site's page
 /// send it here.
 const PRESS_PASS: &str = "press-pass";
 
-/// How long a browser keeps the cookie: the longest that browsers allow. The daemon says how long it counts.
-const COOKIE_LASTS_S: u32 = 400 * 24 * 60 * 60;
+/// How long a browser keeps the cookies of a sign-in: the longest that browsers allow. The daemon says how long they
+/// count.
+const SIGNED_IN_S: u32 = 400 * 24 * 60 * 60;
+/// How long it keeps those of one on its way in.
+const ON_ITS_WAY_S: u32 = 10 * 60;
 
 /// How a browser names itself in `Sec-CH-UA`, by a brand of its own. It counts before the `User-Agent`: Brave sends
 /// Chrome's there, and Chrome sends any other that a tool sets.
@@ -52,34 +64,120 @@ const SYSTEMS: [(&str, &str); 6] = [
     ("Linux", "Linux"),
 ];
 
-/// Where a browser at the door stands, as its page reads it.
+/// Where a browser at the door stands, as its page reads it. Its passes but the one for presses are cookies, which no
+/// script reads.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "is", rename_all = "snake_case")]
 pub enum AtDoor {
-    /// It shows a code, and waits.
-    Code(Knocked),
-    /// Nobody let it in yet.
-    Waits {
-        /// Until when its code can be typed.
+    /// It goes to a provider.
+    Leaves {
+        /// The address there.
+        to: String,
+    },
+    /// It has to show another kind of proof.
+    OneMore {
+        /// The kinds it showed.
+        shown: BTreeSet<ProofKind>,
+        /// Until when another counts beside them.
         until: At,
     },
-    /// It is let in, and looks with a cookie that no script reads.
+    /// It brought new proofs, and waits until their code is typed.
+    Code {
+        /// The code for exactly the proofs in `brought`.
+        code: EntryCode,
+        /// The proofs.
+        brought: Vec<Brought>,
+        /// Until when the code can be typed.
+        until: At,
+    },
+    /// Nobody typed its code yet.
+    Waits {
+        /// Until when it can be typed.
+        until: At,
+    },
+    /// It is signed in.
     In {
-        /// The name it was given.
-        name: BrowserLabel,
         /// What it presses with.
         press: Pass,
     },
-    /// Its code has run out.
+    /// Its code has run out, or it brought nothing.
     Gone,
+}
+
+/// How a browser comes back from a provider.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Back {
+    state: Pass,
+    code: Code,
+}
+
+/// What a browser holds out of reach of every script.
+#[derive(Clone, Copy)]
+enum Cookie {
+    /// The pass it looks with.
+    Look,
+    /// The pass that tells a browser which signed in before.
+    Known,
+    /// The pass of a sign-in that lacks a proof.
+    Halfway,
+    /// The pass of the new proofs it brought.
+    Joining,
+    /// Its trip to a provider.
+    Trip,
+}
+
+impl Cookie {
+    /// Its name at the door of `way`: a browser sends a host's cookies to each of its ports, and both doors have one host.
+    /// The prefix keeps every other host from setting it.
+    const fn name(self, way: Way) -> &'static str {
+        match (way, self) {
+            (Way::Inside, Cookie::Look) => "__Host-look",
+            (Way::Inside, Cookie::Known) => "__Host-known",
+            (Way::Inside, Cookie::Halfway) => "__Host-halfway",
+            (Way::Inside, Cookie::Joining) => "__Host-joining",
+            (Way::Inside, Cookie::Trip) => "__Host-trip",
+            (Way::Internet, Cookie::Look) => "__Host-away-look",
+            (Way::Internet, Cookie::Known) => "__Host-away-known",
+            (Way::Internet, Cookie::Halfway) => "__Host-away-halfway",
+            (Way::Internet, Cookie::Joining) => "__Host-away-joining",
+            (Way::Internet, Cookie::Trip) => "__Host-away-trip",
+        }
+    }
+
+    /// What sets it to `value` at the door of `way`.
+    fn set(self, way: Way, value: &str) -> String {
+        let lasts = match self {
+            Cookie::Look | Cookie::Known => SIGNED_IN_S,
+            Cookie::Halfway | Cookie::Joining | Cookie::Trip => ON_ITS_WAY_S,
+        };
+        self.lasts(way, value, lasts)
+    }
+
+    /// What takes it away there.
+    fn unset(self, way: Way) -> String {
+        self.lasts(way, "", 0)
+    }
+
+    /// Lax, for a link to the page from elsewhere: a strict cookie stays away on that first load.
+    fn lasts(self, way: Way, value: &str, seconds: u32) -> String {
+        let name = self.name(way);
+        format!("{name}={value}; Path=/; Max-Age={seconds}; Secure; HttpOnly; SameSite=Lax")
+    }
 }
 
 /// What a request says of the browser that sent it.
 trait Browser {
     /// What the browser calls itself.
     fn browser(&self) -> Result<Option<BrowserLabel>, RequestError>;
-    /// The address of its device in the owner's network, as the proxy writes it.
-    fn device(&self) -> Result<Option<BrowserLabel>, RequestError>;
+    /// The address of its device, as the proxy writes it.
+    fn device(&self) -> Result<Option<IpAddr>, RequestError>;
+
+    /// Both; none without an address or a name.
+    fn knock(&self) -> Result<Option<Knock>, RequestError> {
+        let both = self.browser()?.zip(self.device()?);
+        Ok(both.map(|(browser, device)| Knock { device, browser }))
+    }
 }
 
 impl Browser for RequestHead {
@@ -94,35 +192,73 @@ impl Browser for RequestHead {
         Ok(label.parse().ok())
     }
 
-    fn device(&self) -> Result<Option<BrowserLabel>, RequestError> {
-        let address = self
-            .one("x-forwarded-for")?
-            .and_then(|text| text.parse::<IpAddr>().ok());
-        Ok(address.and_then(|address| address.to_string().parse().ok()))
+    fn device(&self) -> Result<Option<IpAddr>, RequestError> {
+        Ok(self.one("x-forwarded-for")?.and_then(|text| text.parse().ok()))
+    }
+}
+
+/// Why a step at the door has no answer.
+enum Stopped {
+    Request(RequestError),
+    Without(NoAnswer),
+}
+
+impl From<RequestError> for Stopped {
+    fn from(error: RequestError) -> Stopped {
+        Stopped::Request(error)
+    }
+}
+
+impl From<NoAnswer> for Stopped {
+    fn from(reason: NoAnswer) -> Stopped {
+        Stopped::Without(reason)
     }
 }
 
 /// The daemon's door, for the browser of one request.
 pub(crate) struct Door<'r> {
     pub(crate) head: &'r RequestHead,
+    /// The way the request came by.
+    pub(crate) way: Way,
     pub(crate) daemon: &'r dyn Daemon,
 }
 
 impl Door<'_> {
-    /// Whether the browser is let in. `uses`: the owner loads the page, which keeps its browser let in.
-    pub(crate) fn lets(&self, uses: bool) -> Result<Result<bool, NoAnswer>, RequestError> {
+    /// What the browser holds as `cookie`.
+    fn held(&self, cookie: Cookie) -> Result<Option<&str>, RequestError> {
         let mut cookies = self.head.one("cookie")?.unwrap_or_default().split("; ");
-        let pass = cookies.find_map(|cookie| cookie.strip_prefix(COOKIE)?.strip_prefix('='));
-        let Some(pass) = pass.and_then(|pass| Pass::try_from(pass.to_owned()).ok()) else {
-            return Ok(Ok(false));
-        };
-        let named = daemon::ask::<LookRoute>(self.daemon, &Look { pass, uses }, DEADLINE);
-        Ok(named
-            .map(|name| name.is_some())
-            .map_err(|unanswered| NoAnswer::from(&unanswered)))
+        Ok(cookies.find_map(|held| held.strip_prefix(cookie.name(self.way))?.strip_prefix('=')))
     }
 
-    /// What a question of the browser gets in place of its answer; none for one that is let in.
+    /// The pass it holds as `cookie`; none for a text that is no pass.
+    fn pass(&self, cookie: Cookie) -> Result<Option<Pass>, RequestError> {
+        let held = self.held(cookie)?;
+        Ok(held.and_then(|pass| Pass::try_from(pass.to_owned()).ok()))
+    }
+
+    /// Whether the browser is signed in. `uses`: the owner loads the page, which keeps its browser signed in.
+    pub(crate) fn lets(&self, uses: bool) -> Result<Result<bool, NoAnswer>, RequestError> {
+        let Some(pass) = self.pass(Cookie::Look)? else {
+            return Ok(Ok(false));
+        };
+        let named = self.ask::<LookRoute, _>(Look { pass, uses });
+        Ok(named.map(|name| name.is_some()))
+    }
+
+    /// Whether the page answers this way at all.
+    pub(crate) fn answers(&self) -> bool {
+        self.ask::<AnswersRoute, _>(()).is_ok()
+    }
+
+    fn ask<R: Route<Ask = Through<A>>, A>(&self, ask: A) -> Result<R::Answer, NoAnswer> {
+        let ask = Through { way: self.way, ask };
+        daemon::ask::<R>(self.daemon, &ask, DEADLINE).map_err(|unanswered| {
+            tracing::debug!(%unanswered, route = R::NAME, "co web: a step at the door has no answer");
+            NoAnswer::from(&unanswered)
+        })
+    }
+
+    /// What a question of the browser gets in place of its answer; none for one that is signed in.
     pub(crate) fn shut(&self) -> Result<Option<Answer>, RequestError> {
         Ok(match self.lets(false)? {
             Ok(true) => None,
@@ -131,36 +267,113 @@ impl Door<'_> {
         })
     }
 
-    /// Gives the browser a code to show.
-    pub(crate) fn knock(&self) -> Result<Answer, RequestError> {
-        let (Some(browser), Some(device)) = (self.head.browser()?, self.head.device()?) else {
-            return Ok(Answer::Forbidden);
+    /// The answer to the step `name` of a browser that is on its way in, with what it sent.
+    pub(crate) fn step(&self, name: &str, body: &[u8]) -> Result<Answer, RequestError> {
+        let answer = match name {
+            "start" => self.start(body),
+            "leave" => self.leave(body),
+            "back" => self.back(body),
+            "passkey" => sent(body).and_then(|signed| self.prove(ProvenWith::Passkey(signed))),
+            "new-passkey" => sent(body).and_then(|made| self.bring(BroughtBy::Passkey(made))),
+            "joins" => self.joins(),
+            _ => return Ok(Answer::NotFound),
         };
-        let knocked = daemon::ask::<KnockRoute>(self.daemon, &Knock { device, browser }, DEADLINE);
-        Ok(knocked.map_or_else(
-            |unanswered| Answer::Without(NoAnswer::from(&unanswered)),
-            |knocked| Answer::at_door(&AtDoor::Code(knocked), None),
+        match answer {
+            Ok(answer) => Ok(answer),
+            Err(Stopped::Without(reason)) => Ok(Answer::Without(reason)),
+            Err(Stopped::Request(error)) => Err(error),
+        }
+    }
+
+    /// What its page needs to ask for proofs.
+    fn start(&self, body: &[u8]) -> Result<Answer, Stopped> {
+        Ok(Answer::at_door(&self.ask::<StartRoute, _>(sent(body)?)?, Vec::new()))
+    }
+
+    /// Sends it to a provider. What it needs on its way back is a cookie, so the server keeps nothing for a stranger.
+    fn leave(&self, body: &[u8]) -> Result<Answer, Stopped> {
+        let leaves = self.ask::<LeaveRoute, _>(sent(body)?)?;
+        let trip = serde_json::to_vec(&leaves.trip).map_err(|_| NoAnswer::Silent)?;
+        let at = AtDoor::Leaves { to: leaves.address };
+        Ok(Answer::at_door(
+            &at,
+            vec![Cookie::Trip.set(self.way, &URL_SAFE_NO_PAD.encode(trip))],
         ))
     }
 
-    /// Where the browser stands that holds the pass in `body`; once it is let in, its answer sets the cookie.
-    pub(crate) fn enter(&self, body: &[u8]) -> Answer {
-        let Ok(pass) = serde_json::from_slice(body) else {
-            return Answer::Without(NoAnswer::Unfit);
-        };
-        match daemon::ask::<EnterRoute>(self.daemon, &pass, DEADLINE) {
-            Err(unanswered) => Answer::Without(NoAnswer::from(&unanswered)),
-            Ok(Entered::Waits { until }) => Answer::at_door(&AtDoor::Waits { until }, None),
-            Ok(Entered::Gone) => Answer::at_door(&AtDoor::Gone, None),
-            Ok(Entered::In { name, look, press }) => {
-                // Lax, for a link to the page from elsewhere: a strict cookie stays away on that first load.
-                let cookie = format!(
-                    "{COOKIE}={}; Path=/; Max-Age={COOKIE_LASTS_S}; Secure; HttpOnly; SameSite=Lax",
-                    String::from(look)
-                );
-                Answer::at_door(&AtDoor::In { name, press }, Some(cookie))
-            }
+    /// Takes the account that it showed at the provider it left for.
+    fn back(&self, body: &[u8]) -> Result<Answer, Stopped> {
+        let Back { state, code } = sent(body)?;
+        let trip = self.held(Cookie::Trip)?;
+        let trip = trip.and_then(|trip| URL_SAFE_NO_PAD.decode(trip).ok());
+        let trip: Trip = trip
+            .and_then(|trip| serde_json::from_slice(&trip).ok())
+            .ok_or(NoAnswer::Unfit)?;
+        let errand = trip.errand;
+        let back = Returns { trip, state, code };
+        match errand {
+            Errand::SignIn => self.prove(ProvenWith::Account(back)),
+            Errand::Join => self.bring(BroughtBy::Account(back)),
         }
+    }
+
+    fn prove(&self, with: ProvenWith) -> Result<Answer, Stopped> {
+        let holds = Holds {
+            halfway: self.pass(Cookie::Halfway)?,
+            known: self.pass(Cookie::Known)?,
+        };
+        let knock = self.head.knock()?.ok_or(NoAnswer::Unfit)?;
+        Ok(match self.ask::<ProveRoute, _>(Proves { knock, holds, with })? {
+            Stood::In { passes, .. } => self.signed_in(passes),
+            Stood::OneMore { halfway, shown, until } => {
+                let cookies = vec![
+                    Cookie::Halfway.set(self.way, &String::from(halfway)),
+                    Cookie::Trip.unset(self.way),
+                ];
+                Answer::at_door(&AtDoor::OneMore { shown, until }, cookies)
+            }
+        })
+    }
+
+    fn bring(&self, with: BroughtBy) -> Result<Answer, Stopped> {
+        let pass = self.pass(Cookie::Joining)?;
+        let knock = self.head.knock()?.ok_or(NoAnswer::Unfit)?;
+        let joined = self.ask::<BringRoute, _>(Brings { knock, pass, with })?;
+        let at = AtDoor::Code {
+            code: joined.code,
+            brought: joined.brought,
+            until: joined.until,
+        };
+        let cookies = vec![
+            Cookie::Joining.set(self.way, &String::from(joined.pass)),
+            Cookie::Trip.unset(self.way),
+        ];
+        Ok(Answer::at_door(&at, cookies))
+    }
+
+    /// Whether the code of its new proofs was typed.
+    fn joins(&self) -> Result<Answer, Stopped> {
+        let Some(pass) = self.pass(Cookie::Joining)? else {
+            return Ok(Answer::at_door(&AtDoor::Gone, Vec::new()));
+        };
+        Ok(match self.ask::<JoinsRoute, _>(pass)? {
+            Joins::Waits { until } => Answer::at_door(&AtDoor::Waits { until }, Vec::new()),
+            Joins::In { passes } => self.signed_in(passes),
+            Joins::Gone => Answer::at_door(&AtDoor::Gone, vec![Cookie::Joining.unset(self.way)]),
+        })
+    }
+
+    /// The answer to a browser that is signed in: the page gets the pass for presses, and every other stays out of its
+    /// reach.
+    fn signed_in(&self, Let { look, press, known }: Let) -> Answer {
+        let cookies = vec![
+            Cookie::Look.set(self.way, &String::from(look)),
+            Cookie::Known.set(self.way, &String::from(known)),
+            Cookie::Halfway.unset(self.way),
+            Cookie::Joining.unset(self.way),
+            Cookie::Trip.unset(self.way),
+        ];
+        Answer::at_door(&AtDoor::In { press }, cookies)
     }
 
     /// Hands on what the owner pressed, and answers where that stands then. The daemon says whether the pass is good.
@@ -172,7 +385,11 @@ impl Door<'_> {
         let Ok(sent) = serde_json::from_slice(body) else {
             return Ok(Answer::Without(NoAnswer::Unfit));
         };
-        let became = daemon::ask::<PressRoute>(self.daemon, &FromBrowser { pass, sent }, GITHUB_DEADLINE);
+        let ask = Through {
+            way: self.way,
+            ask: FromBrowser { pass, sent },
+        };
+        let became = daemon::ask::<PressRoute>(self.daemon, &ask, GITHUB_DEADLINE);
         Ok(match became {
             Ok(Some(became)) => Answer::pressed(&became),
             Ok(None) => Answer::Forbidden,
@@ -182,4 +399,9 @@ impl Door<'_> {
             }
         })
     }
+}
+
+/// What a step at the door brought.
+fn sent<T: DeserializeOwned>(body: &[u8]) -> Result<T, Stopped> {
+    serde_json::from_slice(body).map_err(|_| Stopped::Without(NoAnswer::Unfit))
 }

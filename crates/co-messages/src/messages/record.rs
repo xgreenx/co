@@ -649,7 +649,7 @@ pub struct Pressed {
     pub n: u32,
     /// When.
     pub at: At,
-    /// The browser that sent the press, by the name it was let in under.
+    /// The browser that sent the press, by the name it gave itself.
     pub browser: String,
     /// What the button does; none for an act this co does not know, which a later one wrote.
     #[serde(default, deserialize_with = "Act::known", skip_serializing_if = "Option::is_none")]
