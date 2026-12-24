@@ -135,6 +135,7 @@ impl Post {
             to: vec![recipient],
             unopened: Vec::new(),
             passed_over: Vec::new(),
+            question: None,
         }
     }
 

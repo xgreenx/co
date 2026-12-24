@@ -2,7 +2,7 @@
 //! what becomes of it and the messages that say so are one write. Who asks, who may answer and whom an answer goes to
 //! are read from the task and the staff at that moment, never taken from the caller.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 
@@ -653,13 +653,18 @@ impl Waits for Questioning {
             .read(|mailroom| mailroom.questions().open().cloned().collect());
         let now = self.sending.clock.now();
         let mut waiting = Vec::new();
+        let mut scenes = BTreeMap::new();
         for open in open {
-            let scene = match self.scene(&open.question.about.task) {
-                Ok(scene) => scene,
-                Err(error) => {
-                    tracing::warn!(%error, id = %open.question.id, "a question is left out of a member's next moves");
-                    continue;
-                }
+            let task = &open.question.about.task;
+            let scene = scenes.entry(task.clone()).or_insert_with(|| {
+                self.scene(task)
+                    .inspect_err(
+                        |error| tracing::warn!(%error, %task, "its questions are left out of a member's next moves"),
+                    )
+                    .ok()
+            });
+            let Some(scene) = scene else {
+                continue;
             };
             let late = open.late(now);
             let mine = scene.holding(&open.to).iter().any(|holder| holder == member);

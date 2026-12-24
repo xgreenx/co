@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::messages::WatcherNotice;
 use co_core::details::Details;
-use co_core::{At, PullRequestRef, RunRef, TaskId, WATCHER, WordId};
+use co_core::{At, PullRequestRef, QuestionId, RunRef, TaskId, WATCHER, WordId};
 use co_github::Act;
 use co_store::store::CURRENT;
 use sha2::{Digest, Sha256};
@@ -25,7 +25,7 @@ use super::inbox::{Ask, Inbox};
 use super::lately::Lately;
 use super::lists::KeptList;
 use super::presses::{PressedAct, Presses};
-use super::questions::Questions;
+use super::questions::{Open, Questions};
 use super::recent::Recent;
 use super::record::{
     Awaited, AwaitedDone, AwaitedLater, AwaitedRunDone, Ending, Genesis, Imported, KindOf, Merge, MergeLine, Merged,
@@ -587,6 +587,12 @@ impl Mailroom {
     /// The tasks' questions.
     pub fn questions(&self) -> &Questions {
         &self.index.questions
+    }
+
+    /// The open question that `ask` carries, handed on or not.
+    pub fn question_of(&self, ask: MessageId) -> Option<QuestionId> {
+        let carries = |open: &&Open| open.ask == ask || self.index.latest(open.ask) == ask;
+        self.questions().open().find(carries).map(|open| open.question.id)
     }
 
     /// The items on the owner's list, in the order added.

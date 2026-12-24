@@ -14,7 +14,7 @@ use crate::resolve::{BOSS, Desk, LEAD, ME, OTHER};
 impl Desk {
     /// `who` has the message `id`; the name of its sender.
     fn taken(&self, who: &'static str, id: MessageId) -> Result<String, String> {
-        Desk::ask::<TakenRoute, _>(self.sending.clone(), who, &id)
+        Desk::ask::<TakenRoute, _>(self.sending.clone(), who, &id).map(|marked| marked.sender)
     }
 }
 

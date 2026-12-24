@@ -12,9 +12,11 @@ use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::record::{Sent, Wake};
 use co_messages::msg::question::Questioning;
+use co_messages::msg::taken::TakenRoute;
 use co_messages::question::{
     AnswerRoute, Answered, Answering, AskRoute, Asking, OpenRoute, Placed, Reply, Waits as _, Whom,
 };
+use co_messages::queue::{Resolve, ResolveRoute};
 use co_store::store::CURRENT;
 use jiff::SignedDuration;
 use serde::Deserialize;
@@ -255,6 +257,41 @@ fn no_line_of_a_question_passes_for_the_programs_or_for_another_members() {
     assert_eq!(own(MANAGER), ["- dry-team-lead advises:"]);
     kitchen.act(MANAGER, id, answer("no")).expect("an answer");
     assert_eq!(own(ARCHITECT), Vec::<String>::new());
+}
+
+/// Break: leave the question out of what the send answers, or of what the mark does.
+#[test]
+fn an_answer_by_message_and_a_mark_both_say_that_the_question_stays_open() {
+    let kitchen = Kitchen::new();
+    let sending = || kitchen.questioning.sending.clone();
+    let reply = |item: MessageId| {
+        let reply = Resolve::Re {
+            item,
+            to: "dry-developer".to_owned(),
+            text: "Yes.".to_owned(),
+            notice: false,
+            ask: false,
+        };
+        let resolved = Desk::ask::<ResolveRoute, _>(sending(), LEAD, &reply).expect("an answer");
+        resolved.sent().expect("a message").question
+    };
+    let first = kitchen.asked();
+    let [ask] = kitchen.queued(LEAD)[..] else {
+        panic!("one ask")
+    };
+    assert_eq!(reply(ask), Some(first));
+    assert_eq!((kitchen.queued(LEAD), kitchen.open()), (vec![], vec![first]));
+
+    let second = kitchen.asked();
+    let [ask] = kitchen.queued(LEAD)[..] else {
+        panic!("one ask")
+    };
+    let marked = Desk::ask::<TakenRoute, _>(sending(), LEAD, &ask).expect("a mark");
+    assert_eq!(marked.question, Some(second));
+    assert_eq!(kitchen.open(), [first, second]);
+
+    kitchen.act(LEAD, second, answer("yes")).expect("an answer");
+    assert_eq!(reply(ask), None, "it ended");
 }
 
 /// Break: let every member answer; let who has it take it back; take a second answer.

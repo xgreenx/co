@@ -126,7 +126,7 @@ impl Company<'_> {
             _ => &[MANAGER, TEAM_LEAD],
         };
         let store = self.store;
-        // Asked before the write, so the daemon is never waited for under the store's lock.
+        // Asked before the write, so this waits for the daemon outside the store's lock.
         let questions = match step {
             Step::Done => self.open_questions(task_id)?,
             _ => Vec::new(),
@@ -311,6 +311,7 @@ impl Company<'_> {
                 };
                 taken(next, &format!("{} merged", merged.join(", ")))
             }
+            // The one wait for the daemon under the store's lock: only here is it known that the task would close.
             Step::Learning if task.open_blockers().is_empty() && self.asks_nothing(&task.id) => {
                 let roster: Roster = write.read_log(FOLDER)?.parse()?;
                 let members = self.unanswered(task, &roster)?;
