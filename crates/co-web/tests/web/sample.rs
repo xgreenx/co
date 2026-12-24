@@ -18,7 +18,7 @@ fn built_for(route: &str, text: &str) -> TempDir {
 #[test]
 fn a_page_built_for_a_field_that_is_gone_does_not_fit() {
     let refused = |route: &str, value: &str| {
-        let page = built_for(route, &value);
+        let page = built_for(route, value);
         compared(page.path()).expect_err(value).to_string()
     };
     for (value, field) in [
