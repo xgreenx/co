@@ -12,6 +12,7 @@ use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 
 use crate::backwards::Backwards;
+use crate::content::Content;
 use crate::loose::JsonLine;
 use crate::place::{Forward, Place};
 use crate::refusal::ANSWER;
@@ -76,7 +77,7 @@ struct Entry {
 #[derive(Deserialize)]
 struct Message {
     id: Option<String>,
-    content: Option<Content>,
+    content: Option<Content<Block>>,
 }
 
 /// An entry's attachment: a text a hook added, or another kind.
@@ -84,18 +85,10 @@ struct Message {
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Attachment {
     HookAdditionalContext {
-        content: Content,
+        content: Content<Block>,
     },
     #[serde(other)]
     Other,
-}
-
-/// A text, or a list of texts and other blocks.
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum Content {
-    Text(String),
-    List(Vec<Block>),
 }
 
 /// One block of a list: a plain text, a text block, or another kind.
@@ -107,12 +100,12 @@ enum Block {
     Other(IgnoredAny),
 }
 
-impl Content {
+impl Content<Block> {
     /// Its texts.
     fn texts(self) -> Vec<String> {
         match self {
             Content::Text(text) => vec![text],
-            Content::List(blocks) => blocks
+            Content::Blocks(blocks) => blocks
                 .into_iter()
                 .filter_map(|block| match block {
                     Block::Plain(text) | Block::Text { text } => Some(text),

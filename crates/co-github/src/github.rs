@@ -15,6 +15,7 @@ mod listed;
 pub mod login;
 pub mod merging;
 pub mod mirror;
+pub mod object;
 mod pause;
 mod process;
 pub mod pull_request;

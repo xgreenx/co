@@ -1,8 +1,6 @@
 //! `projects.toml`: the repositories that make each project.
 
 use std::collections::BTreeMap;
-use std::fmt;
-use std::str::FromStr;
 
 use co_core::{Build, ConfigError, Globs, Repo};
 use serde::{Deserialize, Serialize};
@@ -24,37 +22,15 @@ pub struct ProjectNameError(String);
 #[derive(Clone, Debug, Default)]
 pub struct Projects(BTreeMap<ProjectName, Globs>);
 
-impl fmt::Display for ProjectName {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl FromStr for ProjectName {
-    type Err = ProjectNameError;
-
-    fn from_str(text: &str) -> Result<Self, Self::Err> {
+co_core::checked_text!(
+    ProjectName,
+    |text| {
         let spelt = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '.';
-        match !text.is_empty() && text.chars().all(spelt) {
-            true => Ok(ProjectName(text.to_owned())),
-            false => Err(ProjectNameError(text.to_owned())),
-        }
-    }
-}
-
-impl TryFrom<String> for ProjectName {
-    type Error = ProjectNameError;
-
-    fn try_from(text: String) -> Result<Self, Self::Error> {
-        text.parse()
-    }
-}
-
-impl From<ProjectName> for String {
-    fn from(name: ProjectName) -> String {
-        name.0
-    }
-}
+        !text.is_empty() && text.chars().all(spelt)
+    },
+    ProjectNameError,
+    ProjectNameError
+);
 
 impl Projects {
     /// The projects in `build`, whose globs are held in lowercase, as [`Repo`] holds a repository.

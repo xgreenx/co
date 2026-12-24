@@ -13,7 +13,7 @@ use std::slice;
 use std::sync::LazyLock;
 
 use co_core::{At, Refusal, Sha, ShortSha as _, pattern};
-use co_github::{GitHubError, PinState};
+use co_github::{GitHubError, GitObject, PinState};
 use jiff::Timestamp;
 use regex::Regex;
 use serde::Deserialize;
@@ -21,7 +21,7 @@ use thiserror::Error;
 
 use super::catalog::Catalog;
 use super::compose::AGENTS;
-use super::personality::{Checkout, EXPORT, Object, PROMPTS, PersonalityError, STAMP, Tree, blob_id, git};
+use super::personality::{Checkout, EXPORT, PROMPTS, PersonalityError, STAMP, Tree, blob_id, git, objects};
 
 /// Starts each commit in [`LOG`]'s output.
 const ENTRY: char = '\u{1}';
@@ -170,7 +170,7 @@ impl TaskPin {
     }
 
     /// The blob id of each role prompt in the pin's `.claude/agents` tree, by file name.
-    fn prompt_ids(&self, tree: Option<Object>) -> Result<BTreeMap<String, String>, PersonalityError> {
+    fn prompt_ids(&self, tree: Option<GitObject>) -> Result<BTreeMap<String, String>, PersonalityError> {
         let entries = tree.and_then(|tree| tree.entries()).ok_or_else(|| self.no_agents())?;
         Ok(entries
             .into_iter()
@@ -194,7 +194,7 @@ impl TaskPin {
                 ]
             })
             .collect();
-        let mut objects = Object::batch(&[], Some(root), &names)?.into_iter();
+        let mut objects = objects(&[], Some(root), &names)?.into_iter();
         Ok(pins
             .iter()
             .map(|pin| {
@@ -219,9 +219,9 @@ impl TaskPin {
 
     /// Each role prompt committed at the pin, by file name, read in two git processes.
     pub fn roles(&self) -> Result<BTreeMap<String, String>, PersonalityError> {
-        let tree = Object::batch(&[], Some(&self.root), &[format!("{}:{AGENTS}", self.commit)])?;
+        let tree = objects(&[], Some(&self.root), &[format!("{}:{AGENTS}", self.commit)])?;
         let ids = self.prompt_ids(tree.into_iter().next().flatten())?;
-        let blobs = Object::batch(&[], Some(&self.root), &ids.values().cloned().collect::<Vec<_>>())?;
+        let blobs = objects(&[], Some(&self.root), &ids.values().cloned().collect::<Vec<_>>())?;
         ids.into_iter()
             .zip(blobs)
             .map(|((name, _), blob)| {
@@ -279,7 +279,7 @@ impl TaskPin {
 
     /// Refuses a brief for a role the pin has no prompt for, before anyone is started.
     pub fn require(&self, keys: &[&str]) -> Result<(), PersonalityError> {
-        let tree = Object::batch(&[], Some(&self.root), &[format!("{}:{AGENTS}", self.commit)])?;
+        let tree = objects(&[], Some(&self.root), &[format!("{}:{AGENTS}", self.commit)])?;
         let roles = self.prompt_ids(tree.into_iter().next().flatten())?;
         let missing: Vec<String> = keys
             .iter()

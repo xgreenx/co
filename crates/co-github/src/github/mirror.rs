@@ -7,11 +7,12 @@ use std::io;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use co_core::{Command, PullRequestRef, Repo, Sha};
+use co_core::{Command, CommandRunner as _, Done, PullRequestRef, Repo, RunError, Sha};
 use co_sys::OwnFolder as _;
 
 use crate::github::Result;
 use crate::github::actions::Landed;
+use crate::github::ancestry::{Ancestry, Fork};
 use crate::github::error::GitHubError;
 use crate::github::merging::Merging;
 use crate::github::process::{Run, Tool};
@@ -99,6 +100,12 @@ pub struct Mirror<'m> {
     git: Tool,
 }
 
+impl Ancestry for Mirror<'_> {
+    fn ran(&self, args: &[&str]) -> std::result::Result<Done, RunError> {
+        self.git.process.run(&self.command(args))
+    }
+}
+
 impl Mirror<'_> {
     /// Fetches `bases` and the newest head of each of `requests`, and lets every other one go.
     pub fn fetch(&self, bases: &BTreeSet<String>, requests: &BTreeSet<u64>) -> Result<()> {
@@ -175,12 +182,17 @@ impl Mirror<'_> {
 
     /// Where `head` left `base`; none where the two share no commit.
     pub fn fork(&self, base: &Sha, head: &Sha) -> Result<Option<Sha>> {
-        let command = self.command(&["merge-base", base.as_str(), head.as_str()]);
-        let done = command.within(&self.git.process)?;
-        match done.code {
-            Some(0) => self.sha(done.stdout.trim()).map(Some),
-            Some(1) => Ok(None),
-            _ => Err(done.failed(command.line())),
+        let failed = |source| GitHubError::Run {
+            command: format!("git merge-base {base} {head}"),
+            source,
+        };
+        match Ancestry::fork(self, base.as_str(), head.as_str()).map_err(failed)? {
+            Fork::At(commit) => self.sha(&commit).map(Some),
+            Fork::Apart => Ok(None),
+            Fork::NotHere => Err(GitHubError::Shape {
+                what: format!("the copy of {} for {base} and {head}", self.repo),
+                answer: "it lacks one of them".to_owned(),
+            }),
         }
     }
 
