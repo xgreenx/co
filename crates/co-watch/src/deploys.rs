@@ -94,7 +94,7 @@ impl DeployRow {
 /// What tells the duty of a run between its looks: GitHub's event of one or of a job of one that goes on, and a member's
 /// command that started one.
 pub struct RunNews {
-    repos: BTreeSet<Repo>,
+    workflows: BTreeMap<Repo, BTreeSet<String>>,
     underway: Arc<Underway>,
     started: Arc<Mutex<BTreeMap<RunRef, MemberName>>>,
     bell: SyncSender<()>,
@@ -107,14 +107,21 @@ pub struct Heard {
 }
 
 impl RunNews {
-    /// What hears of the runs of the repositories `rows` name and of the jobs of those `underway`, and what the duty
+    /// What hears of the runs of the workflows `rows` name and of the jobs of those `underway`, and what the duty
     /// takes from it.
     pub fn of(rows: &[DeployRow], underway: Arc<Underway>) -> (RunNews, Heard) {
         let started = Arc::new(Mutex::default());
         // One place: news that waits already covers the next.
         let (bell, rung) = mpsc::sync_channel(1);
+        let mut workflows: BTreeMap<Repo, BTreeSet<String>> = BTreeMap::new();
+        for row in rows {
+            workflows
+                .entry(row.repo.clone())
+                .or_default()
+                .insert(row.workflow.clone());
+        }
         let news = RunNews {
-            repos: rows.iter().map(|row| row.repo.clone()).collect(),
+            workflows,
             underway,
             started: Arc::clone(&started),
             bell,
@@ -130,7 +137,11 @@ impl RunNews {
 impl Hears for RunNews {
     fn hear(&self, event: &GitHubEvent) {
         let ours = match event.kind {
-            Kind::WorkflowRun => self.repos.contains(&event.repo),
+            // One that does not name its workflow may be of ours.
+            Kind::WorkflowRun => self.workflows.get(&event.repo).is_some_and(|ours| {
+                let named = event.workflow.as_ref();
+                named.is_none_or(|workflow| ours.contains(workflow))
+            }),
             // Each job is a check run of its run's commit.
             Kind::CheckRun => event
                 .head
@@ -147,7 +158,10 @@ impl Hears for RunNews {
 
 impl Starts for RunNews {
     fn started(&self, member: &MemberName, runs: &BTreeSet<RunRef>) {
-        let ours: Vec<&RunRef> = runs.iter().filter(|run| self.repos.contains(&run.repo)).collect();
+        let ours: Vec<&RunRef> = runs
+            .iter()
+            .filter(|run| self.workflows.contains_key(&run.repo))
+            .collect();
         if ours.is_empty() {
             return;
         }

@@ -204,6 +204,7 @@ fn event(kind: Kind, number: Option<u64>, branch: Option<&str>) -> GitHubEvent {
         going: false,
         change: None,
         branch: branch.map(str::to_owned),
+        workflow: None,
     }
 }
 
