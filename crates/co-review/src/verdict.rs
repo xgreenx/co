@@ -121,7 +121,7 @@ impl Word {
         let from = task.member_id(self.from.as_str());
         if task.members.get(from).map(String::as_str) != Some(TEAM_LEAD) {
             return Some(Refusal::new(format!(
-                "{} is no word of the {:#} of {}: only they leave a finding open",
+                "{} is no word of the {:#} of {}: only the lead leaves a finding open",
                 self.id,
                 called(TEAM_LEAD),
                 task.id
