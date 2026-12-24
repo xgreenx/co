@@ -143,6 +143,33 @@ fn names_are_compared_part_by_part() -> Result<(), ReportError> {
     Ok(())
 }
 
+/// Breaks: count no digits, count them only up to the first mark, or let two numbers stand side by side.
+#[test]
+fn a_long_number_is_left_out_of_the_free_texts() -> Result<(), ReportError> {
+    for text in [
+        "It fails at 12345",
+        "It fails at 1,234,567 again",
+        "It fails at 4111 1111",
+        "It fails at 4111 - 1111",
+    ] {
+        let said = read("It fails", &happened(text))?;
+        assert!(
+            said.ends_with("- happened: left out, it was not plain words\n"),
+            "{text}: {said}"
+        );
+    }
+    for plain in [
+        "It failed twice in 2026, after two tries.",
+        "It took 30 seconds, then 45 more.",
+    ] {
+        assert!(
+            read("It fails", &happened(plain))?.ends_with(&format!("- happened: {plain}\n")),
+            "{plain}"
+        );
+    }
+    Ok(())
+}
+
 /// Break: take a value its list does not hold, and `page` says anything.
 #[test]
 fn an_answer_in_another_shape_is_none() {

@@ -26,6 +26,8 @@ const DOLLARS: &str = "0.15";
 const TEXT: usize = 200;
 /// The longest word of a free text; an address, a key or a hash is longer.
 const WORD: usize = 24;
+/// The most digits of a number in a free text; a longer one is more often an account or an amount.
+const DIGITS: usize = 4;
 /// How many words in a row, cut at every mark, a free text may share with the report before it is a copy.
 const COPIED: usize = 8;
 /// The answer to a field the report does not name.
@@ -106,8 +108,8 @@ impl Told {
         })
     }
 
-    /// `text` where it is plain words of the session's own: no link, address, handle or code, and no copy of the
-    /// report.
+    /// `text` where it is plain words of the session's own: no link, address, handle, code or long number, and no copy
+    /// of the report.
     fn plain(&self, text: &str, lists: &[FieldList]) -> Option<String> {
         let text = text.trim();
         let allowed = |c: char| c.is_ascii_alphanumeric() || " .,;'\"()%!?-\u{2019}".contains(c);
@@ -116,16 +118,23 @@ impl Told {
         }
         let parts = parts_of(text);
         let flag = text.split(' ').any(|word| word.len() > 1 && word.starts_with('-'));
+        let digit = |c: char| c.is_ascii_digit();
         let plain = |word: &str| {
-            let digits = word.contains(|c: char| c.is_ascii_digit());
+            let digits = word.matches(digit).count();
             let letters = word.contains(|c: char| c.is_ascii_alphabetic());
             word.len() <= WORD
-                && !(digits && letters)
+                && digits <= DIGITS
+                && !(digits > 0 && letters)
                 && !(letters && word.contains('.'))
                 && word.matches('.').count() < 2
         };
-        let words = text.split(' ').map(bare_word).all(plain);
-        (!flag && words && !self.names(&parts, lists) && !self.holds(&parts)).then(|| text.to_owned())
+        let words: Vec<&str> = text.split(' ').map(bare_word).filter(|word| !word.is_empty()).collect();
+        // A card or a phone number may come in groups.
+        let grouped = words
+            .windows(2)
+            .any(|pair| pair.iter().all(|word| word.contains(digit)));
+        (!flag && !grouped && words.into_iter().all(plain) && !self.names(&parts, lists) && !self.holds(&parts))
+            .then(|| text.to_owned())
     }
 }
 
