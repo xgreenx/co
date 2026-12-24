@@ -50,5 +50,5 @@ The first version with a number of its own. "Before" means a program built from 
   - `[versions]`: the check that reports the versions pinned for testnet and mainnet
   - `[site]`: the page's address, its owner's login and the headers of the proxy before it; `co page` serves the page there
   - `[site.sign_in]`: how many proofs open that page and who vouches for the owner's accounts; `co page take-new` and `co page add` put the first ones on its list, by the code the page shows; with `internet`, the page's address there, `co page` also serves whoever comes over the open internet, on a socket of its own and only once signed in
-- `buttons.toml`: what each button of that page does, in a sentence.
+- `buttons.toml`: what each button of that page does, in a sentence. A press over the open internet takes the owner's passkey, unless the entry says `passkey = false`.
 - No file, but a command: `co msg taken <id>` says that you have a message and nothing more. It ends the ask and sends nothing; the sender finds it in `co next` for an hour.

@@ -126,7 +126,7 @@ impl Merge<'_> {
         };
         let mut co = desk.co(key);
         let attempt = co
-            .merge(github, slice::from_ref(&request), AT_ONCE)
+            .merge(github, slice::from_ref(&request), AT_ONCE, |_, _| ())
             .next()
             .ok_or("the attempt")?;
         let refused = attempt.merged.err().map(|refused| refused.to_string());
@@ -279,7 +279,7 @@ fn a_merge_tells_the_run_no_line_names_and_goes_on() -> Outcome {
             read: None,
         };
         let mut co = desk.co("manager");
-        let attempt = co.merge(&github, slice::from_ref(&request), AT_ONCE).next();
+        let attempt = co.merge(&github, slice::from_ref(&request), AT_ONCE, |_, _| ()).next();
         let merged = attempt.ok_or("the attempt")?.merged?;
         match (merged.unnamed.as_slice(), told) {
             ([], None) => {}
@@ -608,7 +608,7 @@ fn a_missing_review_is_told_and_the_pr_merges() -> Outcome {
         read: None,
     };
     let mut co = desk.co("manager");
-    let mut attempts = co.merge(&github, slice::from_ref(&request), AT_ONCE);
+    let mut attempts = co.merge(&github, slice::from_ref(&request), AT_ONCE, |_, _| ());
     let Attempt { state, merged, .. } = attempts.next().ok_or("the attempt")?;
     let told = state.ok_or("where it stood")?.to_string();
     assert!(merged.is_ok(), "{merged:?}");
@@ -871,7 +871,7 @@ fn of_several_merges_one_refused_stops_no_other() -> Outcome {
     };
     let requests = [request(pr!(4))?, request(URL)?];
     let mut co = desk.co("manager");
-    let attempts: Vec<Attempt<'_>> = co.merge(&github, &requests, AT_ONCE).collect();
+    let attempts: Vec<Attempt<'_>> = co.merge(&github, &requests, AT_ONCE, |_, _| ()).collect();
     let [unread, merged] = attempts.as_slice() else {
         return Err(format!("{attempts:?}").into());
     };
@@ -943,7 +943,7 @@ impl Unsettled {
         };
         let requests = [request(URL)?, request(Self::OTHER)?];
         let mut co = self.desk.co("manager");
-        let attempts = co.merge(&self.github, &requests, AT_ONCE);
+        let attempts = co.merge(&self.github, &requests, AT_ONCE, |_, _| ());
         Ok(attempts
             .map(|attempt| attempt.merged.err().map(|why| why.to_string()))
             .collect())
@@ -1030,13 +1030,41 @@ fn a_hold_set_while_one_merges_stops_the_next() -> Outcome {
     };
     let requests = [request.clone(), request];
     let mut co = desk.co("team-lead");
-    let mut attempts = co.merge(&github, &requests, AT_ONCE);
+    let mut attempts = co.merge(&github, &requests, AT_ONCE, |_, _| ());
     assert!(attempts.next().ok_or("the first")?.merged.is_ok());
     desk.holds.0.replace(Some(vec![Told::hold()?]));
     let second = attempts.next().ok_or("the second")?.merged;
     let refused = second.err().ok_or("a merge of a held PR")?.to_string();
     assert!(
         refused.starts_with("Held while the merges ran: dev-1 holds"),
+        "{refused}"
+    );
+    Ok(())
+}
+
+/// Break: look for a stop before the merge is announced, and one set meanwhile is missed.
+#[test]
+fn a_hold_set_while_a_merge_is_announced_stops_it() -> Outcome {
+    let desk = Desk::open()?.approved(URL)?;
+    let github = github();
+    let request = MergeRequest {
+        pr: URL.parse()?,
+        sha: HEAD.parse()?,
+        joint: false,
+        unnamed: None,
+        read: Some(LATER.parse()?),
+    };
+    let hold = Told::hold()?;
+    let holds = |_: &MergeRequest, _| drop(desk.holds.0.replace(Some(vec![hold.clone()])));
+    let mut co = desk.co("team-lead");
+    let attempt = co.merge(&github, slice::from_ref(&request), AT_ONCE, holds).next();
+    let refused = attempt
+        .ok_or("the attempt")?
+        .merged
+        .err()
+        .ok_or("a merge of a held PR")?;
+    assert!(
+        refused.to_string().starts_with("Held while the merges ran"),
         "{refused}"
     );
     Ok(())
@@ -1065,7 +1093,7 @@ fn nothing_merges_while_the_owners_stop_of_all_work_stands() -> Outcome {
     };
     let requests = [request.clone(), request];
     let mut co = desk.co("team-lead");
-    let mut attempts = co.merge(&first, &requests, AT_ONCE);
+    let mut attempts = co.merge(&first, &requests, AT_ONCE, |_, _| ());
     assert!(attempts.next().ok_or("the first")?.merged.is_ok());
     desk.staff(Change::Held {
         at: BETWEEN.parse()?,
@@ -1115,7 +1143,7 @@ fn changes_recorded_while_one_merges_stop_the_next() -> Outcome {
         };
         let requests = [request.clone(), request];
         let mut co = desk.co("team-lead");
-        let mut attempts = co.merge(&github, &requests, AT_ONCE);
+        let mut attempts = co.merge(&github, &requests, AT_ONCE, |_, _| ());
         assert!(attempts.next().ok_or("the first")?.merged.is_ok());
         let changes = Verdict {
             sha: Some(HEAD.to_owned()),
@@ -1152,7 +1180,7 @@ fn a_joint_request_merges_by_a_merge_commit_or_not_at_all() -> Outcome {
         github.merge_state.get_mut(URL).ok_or("the merge state")?.methods = methods(merge);
         let mut co = desk.co("manager");
         let attempt = co
-            .merge(&github, slice::from_ref(&request), AT_ONCE)
+            .merge(&github, slice::from_ref(&request), AT_ONCE, |_, _| ())
             .next()
             .ok_or("the attempt")?;
         let method = attempt.merged.map(|merged| merged.method);
@@ -1214,7 +1242,7 @@ fn a_joint_request_stands_still_while_one_it_holds_is_held() -> Outcome {
             read: None,
         };
         let mut co = desk.co("team-lead");
-        let mut attempts = co.merge(github, slice::from_ref(&request), AT_ONCE);
+        let mut attempts = co.merge(github, slice::from_ref(&request), AT_ONCE, |_, _| ());
         let attempt = attempts.next().ok_or("the attempt")?;
         let method = attempt.merged.map(|merged| merged.method);
         Ok(method.map_err(|refused| refused.to_string()))
@@ -1269,7 +1297,7 @@ fn a_part_held_while_one_merges_stops_the_joint_request() -> Outcome {
     };
     let requests = [request(false)?, request(true)?];
     let mut co = desk.co("team-lead");
-    let mut attempts = co.merge(&github, &requests, AT_ONCE);
+    let mut attempts = co.merge(&github, &requests, AT_ONCE, |_, _| ());
     assert!(attempts.next().ok_or("the first")?.merged.is_ok());
     desk.holds.0.replace(Some(vec![Told::hold_on(part)?]));
     let refused = attempts.next().ok_or("the second")?.merged.expect_err("a held part");

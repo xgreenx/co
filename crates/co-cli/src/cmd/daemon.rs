@@ -796,7 +796,7 @@ impl Daemon {
             running.start(&duties, deploys).map_err(started)?;
         }
         let mirrors = self.mirrors();
-        let conflicts = Conflicts::of(self.github(), Arc::clone(&kept), mirrors, conflicts);
+        let conflicts = Conflicts::of(self.github(), Arc::clone(&kept), mirrors, conflicts, Arc::clone(room));
         running.start(&duties, conflicts).map_err(started)?;
         running
             .start(&duties, DueReminders { store: store.clone() })
@@ -850,7 +850,7 @@ impl Daemon {
     }
 
     /// The copies of the repositories in which git tries merges, signed in as the App where it is installed.
-    fn mirrors(&self) -> Mirrors {
+    pub fn mirrors(&self) -> Mirrors {
         let helper = AppConfig::named(&self.build).then(|| GitValue::AppHelper.to_string());
         Mirrors {
             folder: self.home.state_dir(&self.id).join(MIRRORS),

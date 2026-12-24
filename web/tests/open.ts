@@ -21,6 +21,12 @@ export class Company {
   queries: Record<string, string> = {}
   /** What the page sent. */
   sent: Sent[] = []
+  /** What came with each press as the word of the passkey. */
+  signed: unknown[] = []
+  /** What the page asked for before a press. */
+  challenged: Sent[] = []
+  /** What the passkey signs for a press; null at home, none where nobody answers. */
+  challenge: (sent: Sent) => string | null | undefined = () => null
   /** Answers a press; none where nobody does. */
   press: (sent: Sent) => Answer | Promise<Answer> = () => undefined
   /** Whether this browser is signed in: the server shows any other the door, and answers it nothing. */
@@ -64,8 +70,16 @@ export class Company {
         if (route.request().headers()['press-pass'] !== this.pass) return route.fulfill({ status: 403 })
         const sent: Sent = route.request().postDataJSON()
         this.sent.push(sent)
+        const signed = route.request().headers()['press-signed']
+        this.signed.push(signed && JSON.parse(Buffer.from(signed, 'base64url').toString()))
         const json = await this.press(sent)
         return (json ? route.fulfill({ json }) : route.fulfill({ status: 503 })).catch(() => {})
+      }
+      if (url.pathname === '/press/challenge') {
+        const sent: Sent = route.request().postDataJSON()
+        this.challenged.push(sent)
+        const json = this.challenge(sent)
+        return json === undefined ? route.fulfill({ status: 503 }) : route.fulfill({ json })
       }
       if (url.pathname.startsWith('/door/') && route.request().method() === 'POST') {
         const json = this.door(url.pathname.slice('/door/'.length), route.request().postDataJSON())

@@ -103,6 +103,7 @@ export const waits: Waits = {
             },
           ],
           notes: [],
+          passkey: false,
         },
       },
     },

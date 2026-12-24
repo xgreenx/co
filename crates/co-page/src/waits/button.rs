@@ -3,7 +3,7 @@
 use std::slice;
 
 use co_core::{At, Held, Line, Repo};
-use co_messages::button::{Act, Mark, Ready, Shown, Stand};
+use co_messages::button::{Act, LastFailure, Mark, Ready, Shown, Stand};
 use serde::{Deserialize, Serialize};
 
 use crate::reader::Reader;
@@ -24,6 +24,16 @@ pub enum WaitingStand {
         /// Each hold.
         by: Vec<WaitingHolder>,
         /// What else keeps it from being pressed, one reason each.
+        why: Vec<Line>,
+        /// How its last press failed; none where none did.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        failed: Option<WaitingFailure>,
+    },
+    /// What it merges conflicts with its base: it can be pressed once the conflict is mended.
+    Conflict {
+        /// The member who mends it.
+        by: Line,
+        /// What else is known to keep it from being pressed, one reason each.
         why: Vec<Line>,
         /// How its last press failed; none where none did.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -86,6 +96,8 @@ pub struct WaitingShown {
     pub facts: Vec<WaitingFact>,
     /// What is good to know before.
     pub notes: Vec<Line>,
+    /// Whether a press takes the owner's passkey where it comes over the internet.
+    pub passkey: bool,
     /// When its last press failed; none where none did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed: Option<At>,
@@ -142,6 +154,13 @@ impl Reader {
             Err(held) if held != Held::Unnamed => self.unshown(repos),
             shown => shown,
         };
+        let last = |last: &LastFailure| {
+            Ok::<_, Held>(WaitingFailure {
+                at: last.at,
+                why: answered(&last.why)?,
+                link: link(&last.link)?,
+            })
+        };
         Ok(match stand {
             Stand::Ready(ready) => match self.press(ready, repos) {
                 Ok(press) => WaitingStand::Ready(press),
@@ -162,18 +181,14 @@ impl Reader {
                 WaitingStand::Held {
                     by: holds.collect::<Result<_, Held>>()?,
                     why: self.each(why, repos)?,
-                    failed: failed
-                        .as_ref()
-                        .map(|last| {
-                            Ok::<_, Held>(WaitingFailure {
-                                at: last.at,
-                                why: answered(&last.why)?,
-                                link: link(&last.link)?,
-                            })
-                        })
-                        .transpose()?,
+                    failed: failed.as_ref().map(last).transpose()?,
                 }
             }
+            Stand::Conflict { by, why, failed } => WaitingStand::Conflict {
+                by: line(by)?,
+                why: self.each(why, repos)?,
+                failed: failed.as_ref().map(last).transpose()?,
+            },
             Stand::Listed { list } => WaitingStand::Listed { list: *list },
             Stand::Pressed { at, link: page } => WaitingStand::Pressed {
                 at: *at,
@@ -218,6 +233,7 @@ impl Reader {
             notes,
             // Its parts are among the facts.
             act: _,
+            passkey,
             failed,
         } = &*ready.shown;
         let mut facts = Vec::new();
@@ -248,6 +264,7 @@ impl Reader {
                 words: line(words)?,
                 facts,
                 notes: self.each(notes, repos)?,
+                passkey: *passkey,
                 failed: *failed,
             },
             mark: ready.mark.clone(),

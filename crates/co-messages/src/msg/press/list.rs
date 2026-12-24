@@ -11,7 +11,7 @@ use co_store::roster::Roster;
 use super::{Begun, Held, NotPressed, Origin, Pressing};
 use crate::awaited::Item;
 use crate::button::list::{ListPress, NotNow, Pick, PressedList};
-use crate::button::{Mark, Press, Ready, Stand};
+use crate::button::{Grade, Mark, Press, Ready, Stand};
 use crate::door::Browser;
 use crate::messages::lists::{KeptList, ListLine};
 use crate::messages::mailroom::Mailroom;
@@ -59,7 +59,7 @@ impl Pressing {
     /// button does something else than when it was read, refuses the whole list. Nothing of it is read from GitHub or
     /// started before [`Pressing::run_list`] with the list's number, which this gives: there each item is compared once
     /// more at its turn.
-    pub fn press_list(&self, press: &ListPress, browser: &Browser) -> Result<u32, NotPressed> {
+    pub fn press_list(&self, press: &ListPress, browser: &Browser, grade: Grade) -> Result<u32, NotPressed> {
         press.check()?;
         let at = self.now();
         let names = self.staff.reach();
@@ -84,6 +84,7 @@ impl Pressing {
             let kept = KeptList {
                 list: PressedList::of(n, at, press.items.iter().cloned().zip(acts.iter().cloned())),
                 browser: browser.clone(),
+                grade,
                 went_on: None,
                 by: by.into_iter().collect(),
                 acts,
@@ -109,7 +110,7 @@ impl Pressing {
     }
 
     /// The owner's press on the item that list `list` stopped at. After [`Begun::finish`] comes [`Pressing::run_list`].
-    pub fn go_on(&self, list: u32, press: &Press, browser: &Browser) -> Result<Begun, NotPressed> {
+    pub fn go_on(&self, list: u32, press: &Press, browser: &Browser, grade: Grade) -> Result<Begun, NotPressed> {
         let n = press.item;
         let held = self.busy.hold(n).ok_or(NotPressed::Already(n))?;
         let from = self.room.read(|mailroom| Self::numbered(mailroom, list))?;
@@ -127,6 +128,7 @@ impl Pressing {
         let ready = ready.ok_or(NotNow::Changed(n))?;
         let origin = Origin {
             browser: &browser.name.to_string(),
+            grade,
             moved: Some(Moved { from, to }),
             may: None,
         };
@@ -244,6 +246,7 @@ impl Pressing {
                 to.list.start(n, Stand::Ready(ready.clone()), self.now())?;
                 let origin = Origin {
                     browser: &from.browser.name.to_string(),
+                    grade: from.grade,
                     moved: Some(Moved { from: from.clone(), to }),
                     may: Some(&|| match may() {
                         true => self.may_start(&from),
@@ -256,7 +259,7 @@ impl Pressing {
                     Err(why) => Self::stopped(&why),
                 }
             }
-            (_, now @ (Stand::Stopped { .. } | Stand::Held { .. } | Stand::Failed { .. })) => {
+            (_, now @ (Stand::Stopped { .. } | Stand::Held { .. } | Stand::Conflict { .. } | Stand::Failed { .. })) => {
                 self.done_by_another(&from, n).unwrap_or(now)
             }
             (_, now) => now,
@@ -336,6 +339,7 @@ impl Pressing {
         {
             Stand::Ready(ready) | Stand::Failed { next: Some(ready), .. } => Ok(ready),
             Stand::Stopped { why } => Err(NotPressed::Stopped(n, why.join(" "))),
+            Stand::Conflict { by, .. } => Err(NotPressed::Stopped(n, format!("It conflicts, and {by} is fixing it."))),
             Stand::Held { by, .. } => Err(NotPressed::OnHold(n, HeldPr::closes(&by))),
             Stand::Failed { why, next: None, .. } => Err(NotPressed::Stopped(n, why)),
             Stand::Listed { .. } => Err(NotPressed::InList(n)),

@@ -5,14 +5,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use co_core::daemon::Serves as _;
-use co_core::{Acts, Clock, Doer, Line, Refusal};
+use co_core::{Acts, Clock, Doer, Line, PullRequestRef, Refusal, Sha};
 use co_github::{ActError, Acting, Before, MergeMethod, Seen};
 use co_messages::awaited::Item;
 use co_messages::button::fixed::Look;
-use co_messages::button::{Act, Press, Shown, ShownPart};
+use co_messages::button::{Act, Grade, Press, Shown, ShownPart};
 use co_messages::members::{Reach, Staff};
 use co_messages::messages::record::{Awaited, AwaitedEdited, PrHold, PressSeen, Pressed, Record};
-use co_messages::messages::room::Room;
+use co_messages::messages::room::{Mending, Room};
 use co_messages::msg::press::{Busy, Looks, NotPressed, Pressing};
 use co_messages::send::Secrets;
 use co_page::waits::button::{WaitingPress, WaitingStand};
@@ -384,6 +384,37 @@ fn a_held_merge_says_who_holds_it_and_why_apart_from_what_else_stops_it() {
     assert_eq!(stands(ready(&[], &[]), past("T-0008 is not merged.")), None);
 }
 
+/// Break: drop who mends a conflict, or what else stops the merge.
+#[test]
+fn a_merge_with_a_conflict_says_who_fixes_it() {
+    let pr: PullRequestRef = "https://github.com/acme/shop/pull/9".parse().expect("a pull request");
+    let head: Sha = HEAD.parse().expect("a commit");
+    let merge = Act::Merge {
+        pr: pr.clone(),
+        head: head.clone(),
+        base: "main".to_owned(),
+        how: MergeMethod::Squash,
+        approves: false,
+    };
+    let item = Awaited {
+        button: Some(merge),
+        ..item(1, "Merge the shop")
+    };
+    let page = Page::open();
+    let red = Told::Stopped(vec!["A check is red.".to_owned()]);
+    let route = page.owner_waits(vec![item.into()], Some(red));
+    let by = "dev-2".to_owned();
+    route.room.conflicts([(pr, Mending { head, by })].into());
+    let read = read(&route);
+    let Some(WaitingStand::Conflict { by, why, .. }) = &read.stand else {
+        panic!("it conflicts: {read:?}");
+    };
+    assert_eq!(
+        (by.to_string(), texts(why).join(" ")),
+        ("dev-2".to_owned(), "A check is red.".to_owned())
+    );
+}
+
 /// Break: show the start of a long name alone, and the owner presses for a file he can't tell from another; stop the
 /// button for it, and he can't press at all.
 #[test]
@@ -442,8 +473,8 @@ fn the_marks_the_page_gets_are_those_an_answer_and_a_press_need() {
         mark: anew.mark.clone(),
         ..press(&anew)
     };
-    let refused = pressing.press(&other, "the laptop");
+    let refused = pressing.press(&other, "the laptop", Grade::Full);
     assert!(matches!(refused, Err(NotPressed::Changed(1))), "{:?}", refused.err());
-    let taken = pressing.press(&press(&anew), "the laptop");
+    let taken = pressing.press(&press(&anew), "the laptop", Grade::Full);
     assert!(taken.is_ok(), "{:?}", taken.err());
 }

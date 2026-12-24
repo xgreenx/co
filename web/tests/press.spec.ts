@@ -275,6 +275,22 @@ test('a held merge has its button, grey, with who holds it and why, until the ho
   await expect(grey).toHaveCount(0)
 })
 
+test('a merge with a conflict has its button, grey, with who fixes it, until the conflict is gone', async ({ company, page }, info) => {
+  const free = ready(company)
+  stand(company, { is: 'conflict', by: 'dev-2', why: [] })
+  await company.open('/#waits/2')
+  const grey = open(page).getByRole('button', { name: 'Conflict, dev-2 is fixing it' })
+  await expect(grey).toBeDisabled()
+  await expect(button(page)).toHaveCount(0)
+  await page.screenshot({ path: info.outputPath('conflict.png') })
+  stand(company, { is: 'conflict', by: 'dev-2', why: ['A check is red.'], failed: { at: AT, why: 'The branch moved.', link: RUN } })
+  await expect(open(page)).toContainText('A check is red.')
+  await expect(open(page)).toContainText(/Its last press failed, .*The branch moved\./)
+  stand(company, { is: 'ready', ...free })
+  await expect(button(page)).toBeEnabled()
+  await expect(grey).toHaveCount(0)
+})
+
 test('a held merge stands on the card with its grey button and why, and a line without room is left out whole', async ({ company, page }, info) => {
   await page.setViewportSize({ width: 360, height: 560 })
   const { first } = two(company)
