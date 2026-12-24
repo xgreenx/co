@@ -58,7 +58,7 @@ impl From<&str> for Label {
             next.starts_with(|c: char| c.is_uppercase() || c.is_ascii_digit()) && next.ends_with(['.', '!', '?']);
         Label {
             name: if name.is_empty() { text.clone() } else { name },
-            says: (whole && next.chars().count() <= BRIEF).then(|| next.to_owned()),
+            says: whole.then(|| next.to_owned()),
             text,
         }
     }

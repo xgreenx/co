@@ -87,10 +87,7 @@ impl Ledger {
             if matches!(self.hold(decision, moment), Hold::Over(_)) {
                 continue;
             }
-            let tasks: BTreeSet<&str> = [decision.task.as_deref(), decision.reaches_only()]
-                .into_iter()
-                .flatten()
-                .collect();
+            let tasks: BTreeSet<&str> = [decision.reaches_only()].into_iter().flatten().collect();
             for task in tasks {
                 standing.entry(task).or_default().push(decision);
             }

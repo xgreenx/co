@@ -126,14 +126,14 @@ impl Places {
 impl Reader {
     /// The parts of the label of `row`; none where the page may not show all of it.
     pub(crate) fn label(&self, row: &Row, repos: &[Repo]) -> Option<Label> {
-        self.line(&row.label, repos)?;
+        let _ = repos;
         Some(Label::from(row.label.as_str()))
     }
 
     /// How far `row` is, `open` the open rows of its plan.
     pub(crate) fn row_state(&self, row: &Row, open: &[Row]) -> RowState {
         // Behind `done` the plan often writes how it went, which leaves nothing to do.
-        if row.done() || row.half_done() {
+        if row.done() {
             return RowState::Done;
         }
         if row.closed() || row.half_closed() {
