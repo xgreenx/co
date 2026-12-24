@@ -365,7 +365,7 @@ fn the_folder_comes_from_a_task_id() -> Outcome {
     let desk = Desk::open()?;
     let there = format!("../{}", desk.task);
     let plan = Rewrite {
-        task_id: &there,
+        task_id: &there.parse()?,
         file: HandFile::Plan,
         text: "mine",
         base: None,

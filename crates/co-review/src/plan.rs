@@ -7,7 +7,7 @@ use std::str::FromStr;
 
 use co_core::{
     CompanyRoles, DecisionId, MANAGER, PassedOver, PrState, PullRequestRef, Refusal, RoleNames, StaffLimits, TEAM_LEAD,
-    Work,
+    TaskId, Work,
 };
 use co_github::GitHub;
 use co_store::called::called;
@@ -181,7 +181,7 @@ impl FromStr for HandFile {
 #[derive(Clone, Copy, Debug)]
 pub struct Rewrite<'a> {
     /// The task's id.
-    pub task_id: &'a str,
+    pub task_id: &'a TaskId,
     /// The file.
     pub file: HandFile,
     /// The new text.
@@ -656,16 +656,16 @@ impl Company<'_> {
 
     /// What a member hears when it joins a task or its plan rows change: the task, its role, the intake, and its
     /// rows of `plan.md`; `rows`, when given, are those that changed.
-    pub fn brief(&self, task_id: &str, member: &str, rows: Option<&[String]>) -> Result<String, CompanyError> {
-        let task = self.store.load(task_id)?;
-        let folder = self.store.root().join(task_id);
+    pub fn brief(&self, task_id: &TaskId, member: &str, rows: Option<&[String]>) -> Result<String, CompanyError> {
+        let task = self.store.load(task_id.as_str())?;
+        let folder = self.store.root().join(task_id.as_str());
         let role = task
             .members
             .get(member)
             .ok_or_else(|| Refusal::new(format!("{member} is no member of {task_id}.")))?;
         let rows = match rows {
             Some(rows) => rows.to_vec(),
-            None => Plan::from(self.store.text(task_id, TaskFile::Plan)?.as_str())
+            None => Plan::from(self.store.text(task_id.as_str(), TaskFile::Plan)?.as_str())
                 .rows_naming(task.names.get(member).map_or("", String::as_str)),
         };
         let part = match rows.is_empty() {

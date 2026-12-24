@@ -17,7 +17,7 @@ use crate::fixture::{Desk, Outcome, Refused, member};
 #[test]
 fn an_unassigned_member_leaves_the_task_by_name() -> Outcome {
     let desk = Desk::open()?;
-    let (line, planned) = desk.co("manager").unassign(&desk.task, "dry-architect")?;
+    let (line, planned) = desk.co("manager").unassign(desk.id(), "dry-architect")?;
     assert_eq!(
         line,
         format!(
@@ -60,7 +60,7 @@ fn a_name_in_an_owner_cells_notes_owns_no_row() -> Outcome {
     let plan = format!("| row | owner | state |\n|---|---|---|\n{rows}");
     fs::write(desk.path("plan.md"), &plan)?;
     assert_eq!(
-        desk.co("manager").unassign(&desk.task, "dry-architect").refused(),
+        desk.co("manager").unassign(desk.id(), "dry-architect").refused(),
         format!(
             "dry-architect owns the open rows K2 of {}'s plan.md; give them to another member or close them first.",
             desk.task
@@ -70,7 +70,7 @@ fn a_name_in_an_owner_cells_notes_owns_no_row() -> Outcome {
         desk.path("plan.md"),
         plan.replace("| dry-architect; peer", "| rev-2; peer"),
     )?;
-    desk.co("manager").unassign(&desk.task, "dry-architect")?;
+    desk.co("manager").unassign(desk.id(), "dry-architect")?;
     assert!(!desk.store().load(&desk.task)?.members.contains_key("local_architect"));
     Ok(())
 }
@@ -94,7 +94,7 @@ fn an_owner_in_any_form_a_lead_writes_still_owns_the_row() -> Outcome {
             desk.path("plan.md"),
             format!("| row | owner | state |\n|---|---|---|\n| A. x | {cell} | open |\n"),
         )?;
-        let refused = desk.co("manager").unassign(&desk.task, "dry-architect").refused();
+        let refused = desk.co("manager").unassign(desk.id(), "dry-architect").refused();
         assert!(
             refused.starts_with("dry-architect owns the open rows A of"),
             "{cell}: {refused}"
@@ -108,7 +108,7 @@ fn an_owner_in_any_form_a_lead_writes_still_owns_the_row() -> Outcome {
 fn only_the_manager_unassigns() -> Outcome {
     let desk = Desk::open()?;
     assert_eq!(
-        desk.co("team-lead").unassign(&desk.task, "dry-architect").refused(),
+        desk.co("team-lead").unassign(desk.id(), "dry-architect").refused(),
         format!("this belongs to manager; this session is team-lead in {}.", desk.task)
     );
     assert_eq!(
@@ -158,10 +158,10 @@ fn a_stranger_the_manager_a_row_owner_an_unsettled_prs_opener_or_a_closed_task_i
             format!("dry-developer opened the unsettled {URL}; it leaves once that settles."),
         ),
     ] {
-        assert_eq!(desk.co("manager").unassign(&task, name).refused(), refusal);
+        assert_eq!(desk.co("manager").unassign(&task.parse()?, name).refused(), refusal);
     }
     assert_eq!(desk.store().load(&task)?.members.len(), 6, "nothing written");
-    desk.co("manager").unassign(&task, "dry-peer")?;
+    desk.co("manager").unassign(&task.parse()?, "dry-peer")?;
     desk.write_as(
         "manager",
         PrSettled {
@@ -169,7 +169,7 @@ fn a_stranger_the_manager_a_row_owner_an_unsettled_prs_opener_or_a_closed_task_i
             state: PrState::Merged,
         },
     )?;
-    desk.co("manager").unassign(&task, "local_developer")?;
+    desk.co("manager").unassign(&task.parse()?, "local_developer")?;
     assert!(
         !desk.store().load(&task)?.members.contains_key("local_developer"),
         "a settled PR frees its opener"
@@ -182,7 +182,7 @@ fn a_stranger_the_manager_a_row_owner_an_unsettled_prs_opener_or_a_closed_task_i
         },
     )?;
     assert_eq!(
-        desk.co("manager").unassign(&task, "dry-team-lead").refused(),
+        desk.co("manager").unassign(&task.parse()?, "dry-team-lead").refused(),
         format!("{task} is closed; its members stay as they were.")
     );
     Ok(())
@@ -210,8 +210,8 @@ fn taken() -> Outcome<Desk> {
 #[test]
 fn unassign_puts_the_free_cell_back_and_ends_the_role() -> Outcome {
     let desk = taken()?;
-    desk.co("dev-9").take(&desk.task, "A")?;
-    desk.co("dev-9").take(&desk.task, "B")?;
+    desk.co("dev-9").take(desk.id(), "A")?;
+    desk.co("dev-9").take(desk.id(), "B")?;
     let done = desk.file("plan.md").replace(
         concat!(
             "| B. the docs | dev-9 (took; was free (developer)) | ",
@@ -225,7 +225,7 @@ fn unassign_puts_the_free_cell_back_and_ends_the_role() -> Outcome {
         ),
     );
     fs::write(desk.path("plan.md"), done)?;
-    let (_, planned) = desk.co("manager").unassign(&desk.task, "dev-9")?;
+    let (_, planned) = desk.co("manager").unassign(desk.id(), "dev-9")?;
     let plan = desk.file("plan.md");
     assert!(plan.contains("| A. the gate | free (developer) | infra: secrets.tf | open |"));
     assert!(
@@ -247,7 +247,7 @@ fn unassign_puts_the_free_cell_back_and_ends_the_role() -> Outcome {
 #[test]
 fn a_refused_unassign_leaves_the_taken_cell() -> Outcome {
     let desk = taken()?;
-    desk.co("dev-9").take(&desk.task, "A")?;
+    desk.co("dev-9").take(desk.id(), "A")?;
     let twelve = URL.replace("/pull/9", "/pull/12");
     desk.write_as(
         "dev-9",
@@ -257,7 +257,7 @@ fn a_refused_unassign_leaves_the_taken_cell() -> Outcome {
         },
     )?;
     assert_eq!(
-        desk.co("manager").unassign(&desk.task, "dev-9").refused(),
+        desk.co("manager").unassign(desk.id(), "dev-9").refused(),
         format!("dev-9 opened the unsettled {twelve}; it leaves once that settles.")
     );
     assert!(
@@ -281,8 +281,8 @@ fn an_unassign_by_the_tasks_name_gives_the_row_back() -> Outcome {
             reviews: String::new(),
         },
     )?;
-    desk.co("dev-9").take(&desk.task, "A")?;
-    desk.co("manager").unassign(&desk.task, "bob-dev")?;
+    desk.co("dev-9").take(desk.id(), "A")?;
+    desk.co("manager").unassign(desk.id(), "bob-dev")?;
     assert!(
         desk.file("plan.md")
             .contains("| A. the gate | free (developer) | infra: secrets.tf | open |")
@@ -308,7 +308,7 @@ fn committed() -> Outcome<Desk> {
     desk.co("manager")
         .plan(&desk.rewrite(HandFile::Plan, COMMITTED, None))?;
     desk.hire("dev-9", "developer", "claude")?;
-    desk.co("dev-9").take(&desk.task, "A")?;
+    desk.co("dev-9").take(desk.id(), "A")?;
     Ok(desk)
 }
 
@@ -321,7 +321,7 @@ fn an_unassign_counts_as_the_plan_co_last_wrote_in_one_commit() -> Outcome {
     let root = desk.store().root().to_owned();
     let count = || git(&root, &["rev-list", "--count", "HEAD"]).trim().parse::<u32>();
     let before = count()?;
-    desk.co("manager").unassign(&desk.task, "dev-9")?;
+    desk.co("manager").unassign(desk.id(), "dev-9")?;
     assert_eq!(count()?, before + 1);
     assert!(desk.planned()?.contains("| A. ci | free (developer) |"));
     Ok(())
@@ -347,7 +347,7 @@ fn an_unassign_restores_rows_only_from_the_plan_co_last_wrote() -> Outcome {
         ),
     ] {
         fs::write(desk.path("plan.md"), &text)?;
-        let said = desk.co("manager").unassign(&desk.task, "dev-9").refused();
+        let said = desk.co("manager").unassign(desk.id(), "dev-9").refused();
         assert!(
             said.starts_with(&format!("{refused} of {}'s plan.md read", desk.task)),
             "{name}: {said}"
