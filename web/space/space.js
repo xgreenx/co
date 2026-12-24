@@ -104,7 +104,7 @@ export function space(place, open, lost, look = plain) {
   const named = names(layer)
 
   /** @type {Thing} */
-  const sun = { title: sunTitle, at: new Vector3(), seenAt: new Vector3(), radius: SUN, px: 0, x: 0, y: 0, seen: false }
+  const sun = { title: sunTitle, at: new Vector3(), seenAt: new Vector3(), radius: SUN, reach: 1.8, px: 0, x: 0, y: 0, seen: false }
   /** @type {Map<string, Body>} */
   const bodies = new Map()
   /** The bodies as the tasks come. @type {Body[]} */
@@ -215,7 +215,7 @@ export function space(place, open, lost, look = plain) {
     thing.x = x
     thing.y = y
     thing.px = thing.radius * unit
-    const round = thing.px * 1.8 + GONE
+    const round = thing.px * thing.reach + GONE
     thing.seen = deep > V.eye.near && x > -round && x < V.size.w + round && y > -round && y < V.size.h + round
     return deep
   }
@@ -253,7 +253,7 @@ export function space(place, open, lost, look = plain) {
       if (one === company && one.goal.distance - one.distance > 1) lively = true
     }
     if (!lively) join()
-    floor.frame(V.at, renderer.getPixelRatio(), company && { x: company.at.x, z: company.at.z, wide: company.radius * Math.max(1.24, company.planet.reach) })
+    floor.frame(V.at, renderer.getPixelRatio(), company && { x: company.at.x, z: company.at.z, wide: company.radius * company.reach })
     const lights = order.filter((one) => one.seen).map((one) => ({ at: one.seenAt, px: one.px, tone: one.planet.tone, awake: shines(one) }))
     small.frame(lights, V.eye, V.size.h, clock)
     const balls = [sun, ...order.filter((one) => one.seen && one.px >= FULL)]
@@ -361,7 +361,7 @@ export function space(place, open, lost, look = plain) {
     const one = {
       id: task.id, task, asks: 0, share: 0, awake: false, title, deep: 0, angle: 0, distance: 0, orbit: 0,
       goal: { angle: 0, distance: 0 }, planet, touch: touch({ radius: planet.radius, seed: seed % 97 }),
-      at: new Vector3(), seenAt: new Vector3(), radius: planet.radius, px: 0, x: 0, y: 0, seen: false, painted: false,
+      at: new Vector3(), seenAt: new Vector3(), radius: planet.radius, reach: Math.max(1.24, planet.reach), px: 0, x: 0, y: 0, seen: false, painted: false,
     }
     return one
   }

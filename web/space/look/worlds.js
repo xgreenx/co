@@ -45,10 +45,15 @@ void main() {
 
 /** The dust that circles the violet one: ragged at both edges, drawn out along its way, thin in two lanes. */
 const BELT = `
+// The dust is read off the ground's own picture: \`along\` sets how fast it changes round the belt, \`away\` outwards.
+float strewn(vec2 along, float away) {
+  float a = away + along.y;
+  return look(normalize(vec3(cos(a), along.x, sin(a)))).z;
+}
 float dust(vec2 p) {
   float r = length(p), a = atan(p.y, p.x) + time * .06 / (r * sqrt(r)) - r * 1.1;
   vec2 c = vec2(cos(a), sin(a));
-  float broad = layers(vec3(c * 1.5, r * 2.2), 4), drawn = layers(vec3(c * 2.6, r * 9.), 5), grain_ = noise(vec3(c * r * 34., r * 40.));
+  float broad = strewn(c * .25, r * .37), drawn = strewn(c * .43, r * 1.5), grain_ = strewn(c * 3., r * 6.7);
   float edge = r + (broad - .5) * .5, s = smoothstep(1.32, 1.66, edge) * smoothstep(2.30, 1.72, edge);
   s *= 1. - .85 * smoothstep(.055, 0., abs(edge - 1.60 - .05 * drawn));
   s *= 1. - .8 * smoothstep(.07, 0., abs(edge - 1.93 + .06 * drawn));

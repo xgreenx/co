@@ -11,6 +11,7 @@ import { within } from '../map/camera.js'
  * @property {Vector3} at its place, without what the hand does to it
  * @property {Vector3} seenAt where it is drawn
  * @property {number} radius
+ * @property {number} reach how many radii it takes up with what circles it
  * @property {number} px its radius on the screen
  * @property {number} x
  * @property {number} y
