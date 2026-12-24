@@ -1091,7 +1091,9 @@ type Point = { x: number, y: number }
 
 /** The middle of each thing that the mouse can mean. */
 const things = (page: Page) =>
-  page.evaluate(() => {
+  page.evaluate(async () => {
+    // On a slow machine two looks may else fall between two pictures.
+    for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame)
     const sky = document.querySelector<HTMLElement>('.space-sky')!
     const { width, height } = sky.getBoundingClientRect()
     const near: { x: number, y: number }[][] = []
