@@ -2,6 +2,7 @@
 
 use clap::Args;
 use co_core::TaskId;
+use co_ledger::Projects;
 use co_ledger::decisions::{self, Held, Ledger, Level, Moment, RowName, WORDS_DECIDE};
 use co_store::task::Tasks as _;
 
@@ -37,7 +38,7 @@ impl DecisionList {
             (None, Some(task)) => {
                 office.shown("what is decided", task.as_str())?;
                 let task = office.store.load(task.as_str())?;
-                let holding = ledger.holding(&task, &office.build.projects()?, &moment);
+                let holding = ledger.holding(&task, &Projects::of(office.build)?, &moment);
                 let held = match self.row {
                     Some(row) => {
                         let rows = [row];

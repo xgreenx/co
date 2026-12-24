@@ -2,10 +2,10 @@
 //! and what stops it.
 
 use co_core::company::OWNER;
-use co_core::{Buttons, Critical, Doing, PullRequestRef, Refusal, Ruling, Sha};
+use co_core::{Critical, PullRequestRef, Refusal, Ruling, Sha};
 use co_github::{Carry, FileDiff, Gh, GitHub, GitHubError, MergeMethod, MergeStatus};
 use co_messages::button::fixed::{Fixed, Look};
-use co_messages::button::{Act, Shown, ShownPart};
+use co_messages::button::{Act, Buttons, Doing, Shown, ShownPart};
 use co_store::task::{Task, Tasks as _};
 
 use crate::company::{Company, CompanyError};
