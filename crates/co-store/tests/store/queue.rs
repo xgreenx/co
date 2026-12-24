@@ -9,7 +9,7 @@ use co_core::{
     Verdict,
 };
 use co_fixtures::Suite;
-use co_fixtures::github::{FakeGitHub, Read, Together};
+use co_fixtures::github::{Asked, FakeGitHub, Read, TRUNK, Together};
 use co_github::{Carry, Compare, KeptCarry, Known};
 use co_store::queue::{Line, Queue, Queues, Wait};
 use co_store::roster::{Seating, Session, Sitter};
@@ -344,7 +344,7 @@ fn a_queue_reads_several_prs_at_once() {
             files: Vec::new(),
             merge_base: String::new(),
         }),
-        holds: [(REPO.to_owned(), base.clone(), "refs/heads/main".to_owned())].into(),
+        holds: [(REPO.to_owned(), base.clone(), format!("refs/heads/{TRUNK}"))].into(),
         together: vec![Together::new(vec![Read::Compare], 2)],
         ..FakeGitHub::new()
     };
@@ -353,10 +353,11 @@ fn a_queue_reads_several_prs_at_once() {
         github.parents_of.insert(merge.clone(), vec![OLD.into(), base.clone()]);
         case.reviewed(url, merge, AUDITOR);
     }
+    let github = Arc::new(github);
     let queues = Queues {
         store: Arc::new(Store::folder(case.suite.root().join("tasks"))),
         carry: Arc::new(KeptCarry::new(
-            Arc::new(github),
+            github.clone(),
             Known::new(case.suite.root().join("known")),
         )),
         limits: StaffLimits::default(),
@@ -364,6 +365,8 @@ fn a_queue_reads_several_prs_at_once() {
     let queue = queues.queue().expect("the queue");
     assert_eq!(queue.unread, Vec::<String>::new());
     assert_eq!(queue.lines.iter().map(|line| line.waiting.len()).sum::<usize>(), 2);
+    let compare = Asked::Compare(REPO.to_owned(), base, merges[0].clone());
+    assert_eq!(github.count(&compare), 1, "the first PR's head is compared");
 }
 
 /// A new head after a request for changes carries nothing, so its seats wait again from its own first entry.
