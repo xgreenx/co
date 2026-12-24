@@ -3946,7 +3946,13 @@ fn a_manager_hears_once_of_a_linked_pr_the_owner_merged_himself() {
     };
     assert_eq!(
         manager_hears_after(&asks, &kept, CODE, &OWNER_LOGIN, &[]),
-        (vec![format!("T: {kept} was merged by {OWNER_LOGIN} at {AT}.")], vec![]),
-        "the company's merge, but for a task that asks the owner"
+        (
+            vec![
+                format!("T: {kept} was merged by {OWNER_LOGIN} at {AT}."),
+                format!("T: {URL} was merged by {OWNER_LOGIN}.")
+            ],
+            vec![]
+        ),
+        "both of a task that asks the owner, each the company's by its files"
     );
 }
