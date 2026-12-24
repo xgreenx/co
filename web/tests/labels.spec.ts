@@ -152,22 +152,25 @@ test('a planet that glides to another orbit has its name when it lands', async (
   await landed(page)
   await page.getByRole('button', { name: 'Whole map' }).click()
   await expect(names(page).filter({ hasText: 'Trains' })).toBeVisible()
-  const watched = page.evaluate(async () => {
-    const [planet, name] = ['.map-planet', '.map-label'].map((all) => [...document.querySelectorAll(all)].find((one) => one.textContent!.includes('Trains'))!) as [Element, Element]
-    const seen = { glided: 0, named: 0 }
-    const until = performance.now() + 15_000
-    while (performance.now() < until && !(seen.glided && !planet.getAnimations().length)) {
-      await new Promise(requestAnimationFrame)
-      if (!planet.getAnimations().some((one) => Number(one.currentTime) > 100)) continue
-      seen.glided++
-      if (!name.classList.contains('map-unseen')) seen.named++
-    }
-    return seen
-  })
+  const planet = page.locator('.map-planet', { hasText: 'Trains' })
+  // The glide is held at its start and stepped by hand, so it takes as long on a slow machine as on a fast one.
+  await planet.evaluate((planet) => new MutationObserver((_, held) => {
+    const glide = planet.getAnimations()[0]
+    if (!glide) return
+    glide.pause()
+    held.disconnect()
+  }).observe(planet, { attributeFilter: ['style'] }))
   company.answers['page.tasks']!.tasks.find(({ title }) => title === 'Trains')!.orbit = 'later'
   company.move('store')
-  const { glided, named } = await watched
-  expect(glided).toBeGreaterThan(5)
-  expect(named).toBe(0)
+  await expect.poll(() => planet.evaluate((planet) => planet.getAnimations()[0]?.playState)).toBe('paused')
+  for (const share of [0.1, 0.5, 0.9]) {
+    await planet.evaluate(async (planet, share) => {
+      const glide = planet.getAnimations()[0]!
+      glide.currentTime = Number(glide.effect!.getComputedTiming().endTime) * share
+      for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame)
+    }, share)
+    await expect(page.locator('.map-label', { hasText: 'Trains' })).toHaveClass(/map-unseen/)
+  }
+  await planet.evaluate((planet) => planet.getAnimations()[0]!.finish())
   await expect(names(page).filter({ hasText: 'Trains' })).toBeVisible()
 })
