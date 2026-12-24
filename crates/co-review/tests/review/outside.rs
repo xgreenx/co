@@ -90,13 +90,18 @@ fn a_changed_call_is_known_by_its_text_and_its_number_among_equal_lines() {
     assert_eq!(calls("src/a.rs", patch, text), [OutsideCall { id, kind, line: 3 }]);
 }
 
-/// Break: open a new statement at each line, and the first request is two calls.
+/// Break: open a new statement at each line, and the first read is two calls.
 #[test]
 fn the_lines_of_one_statement_are_one_call() {
-    let text = "let a = http.get(url)\n    .call()\n    .await;\nlet b = node.call();\nrun(|| {\n    node.call();\n    \
+    let text = "let a = node.balance(b)\n    .call()\n    .await;\nlet b = node.call();\nrun(|| {\n    node.call();\n    \
                 http.get(url);\n})\n";
     let rust = found(&calls_in("src/a.rs", text));
-    let kinds = [("site-read", 1), ("chain-read", 4), ("chain-read", 6), ("site-read", 7)];
+    let kinds = [
+        ("chain-read", 1),
+        ("chain-read", 4),
+        ("chain-read", 6),
+        ("site-read", 7),
+    ];
     assert_eq!(rust, kinds.map(|(kind, line)| (kind.to_owned(), line)));
     let bare = "const a = await fetch(one)\nconst b = await fetch(two)\n";
     assert_eq!(calls_in("src/a.ts", bare).len(), 2, "no semicolon ends these");
