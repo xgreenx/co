@@ -19,12 +19,12 @@ use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use co_core::daemon::{Route as _, Serves};
 use co_core::{
     Assigned, At, AtError, Blocker, Body, Build, Clock, Config, Created, Decision, Event, Moved, NoteId, Orbit,
-    PrLinked, Presence, Refusal, StaffList, StaffRoute, StaffRow, StepTaken, TaskId, Verdict,
+    PrLinked, Presence, Refusal, StaffList, StaffRoute, StaffRow, StepTaken, TaskId, Verdict, Whole as _,
 };
 use co_ledger::Signature;
 use co_ledger::decisions::{Draft, Ends, LOG, Ledger, Level, Reach};
@@ -167,14 +167,14 @@ impl Hand {
     }
 
     fn set(&self, at: &str) -> Outcome {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = at.parse()?;
+        *self.0.lock().whole() = at.parse()?;
         Ok(())
     }
 }
 
 impl Clock for Hand {
     fn now(&self) -> Timestamp {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        *self.0.lock().whole()
     }
 }
 

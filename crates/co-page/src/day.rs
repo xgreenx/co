@@ -14,7 +14,7 @@ use co_shown::{Line, Screens};
 use co_store::task::Task;
 use serde::{Deserialize, Serialize};
 
-use crate::reader::{Reader, repos};
+use crate::reader::{Links as _, Reader};
 
 /// `page.day`: the tasks' events, oldest first.
 pub struct DayRoute;
@@ -180,7 +180,7 @@ impl<'t> Logged<'t> {
         Some(Logged {
             task: task.id.parse().ok()?,
             title: &task.title,
-            repos: repos(task),
+            repos: task.repos(),
             events: &task.events,
         })
     }

@@ -8,10 +8,12 @@ use std::convert::Infallible;
 use std::io;
 use std::mem;
 use std::sync::mpsc::{self, Receiver, SyncSender};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use co_core::{Build, Conclusion, ConfigError, Deployed, MemberName, Refusal, Repo, Routing, RunRef, Sha, WATCHER};
+use co_core::{
+    Build, Conclusion, ConfigError, Deployed, MemberName, Refusal, Repo, Routing, RunRef, Sha, WATCHER, Whole as _,
+};
 use co_github::{GitHub, GitHubError, NoCarry, WorkflowRun};
 use co_messages::members::KeptStaff;
 use co_messages::msg::prompt::Starts;
@@ -142,7 +144,7 @@ impl Starts for RunNews {
         if ours.is_empty() {
             return;
         }
-        let mut started = self.started.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut started = self.started.lock().whole();
         for run in ours {
             started.entry(run.clone()).or_insert_with(|| member.clone());
         }
@@ -412,13 +414,13 @@ impl<G: GitHub + Send + Sync + 'static, S: Staffed + Send + 'static> Duty for De
 
     /// The first call takes the bell.
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
-        let bell = self.heard.bell.lock().unwrap_or_else(PoisonError::into_inner).take();
+        let bell = self.heard.bell.lock().whole().take();
         Ok(bell.map(|bell| Box::new(bell) as Box<dyn News>))
     }
 
     /// A workflow whose runs do not read keeps its record for the next pass.
     fn pass(&mut self, told: &mut DeploysTold, now: Timestamp) -> Result<Vec<Tell>, Infallible> {
-        let heard = mem::take(&mut *self.heard.started.lock().unwrap_or_else(PoisonError::into_inner));
+        let heard = mem::take(&mut *self.heard.started.lock().whole());
         for (run, member) in heard {
             told.started.entry(run).or_insert(Starter { member, since: now });
         }

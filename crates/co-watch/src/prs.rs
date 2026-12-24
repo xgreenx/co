@@ -8,7 +8,7 @@ use crate::event::GitHubEvent;
 use crate::headchecks::{HeadChecks, PERIOD};
 use crate::hook::Kind;
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Clock, PrState, PullRequestRef, Refusal, Sha};
+use co_core::{At, Clock, PrState, PullRequestRef, Refusal, Sha, Whole as _};
 use co_github::{ByPr, Ci, GitHub, GitHubError, Outcome, Title};
 use co_messages::members::KeptStaff;
 use co_messages::messages::room::{Part, Room};
@@ -18,7 +18,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize, Serializer};
 use std::collections::{BTreeMap, HashMap};
 use std::slice;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 /// The document's version.
 pub const VERSION: u32 = 1;
@@ -304,7 +304,7 @@ impl<G: GitHub> Prs<G> {
 
     /// Those of `prs` GitHub is asked about now, each marked as asked: an event from here on has it read again.
     fn take_due(&self, prs: &[&PullRequestRef], now: Timestamp) -> Due {
-        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut kept = self.kept.lock().whole();
         let mut due = Due::default();
         for &pr in prs {
             let one = kept.entry(pr.clone()).or_default();
@@ -325,7 +325,7 @@ impl<G: GitHub> Prs<G> {
 
     /// Asks GitHub about those of `prs` that are due, in one read, and keeps what it tells.
     fn refresh(&self, prs: &[&PullRequestRef]) {
-        let reading = self.reading.lock().unwrap_or_else(PoisonError::into_inner);
+        let reading = self.reading.lock().whole();
         let now = self.clock.now();
         let due = self.take_due(prs, now);
         if !due.is_empty() {
@@ -387,7 +387,7 @@ impl<G: GitHub> Prs<G> {
                 (ByPr::new(), Some(error.to_string()))
             }
         };
-        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut kept = self.kept.lock().whole();
         for pr in prs {
             let told = told.remove(&pr);
             let one = kept.entry(pr).or_default();
@@ -429,7 +429,7 @@ impl<G: GitHub + Send + Sync> Serves for Prs<G> {
         for (pr, state) in asked.into_iter().filter_map(|pr| settled.get_key_value(pr)) {
             document.prs.insert(pr.clone(), Standing::of(*state, None));
         }
-        let kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let kept = self.kept.lock().whole();
         for pr in from_github {
             let Some(one) = kept.get(pr) else { continue };
             if let Some(told) = &one.told {
@@ -458,7 +458,7 @@ impl<G: Send + Sync> Hears for Prs<G> {
     fn hear(&self, event: &GitHubEvent) {
         let checks = self.checks.hear(event);
         let head = event.head.as_ref();
-        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut kept = self.kept.lock().whole();
         let mut named = false;
         for (pr, one) in kept.iter_mut().filter(|(pr, _)| pr.repo == event.repo) {
             let at_head = one.told.as_ref().is_some_and(|told| Some(&told.head) == head);

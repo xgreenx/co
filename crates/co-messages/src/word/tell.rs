@@ -1,10 +1,10 @@
 //! The notices of a pause and of its end to the task's members and the managers, each told once.
 
 use std::collections::{BTreeSet, HashSet};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use co_core::company::OWNER;
-use co_core::{Body, Clock, MANAGER, Refusal, TEAM_LEAD, WordId};
+use co_core::{Body, Clock, MANAGER, Refusal, TEAM_LEAD, Whole as _, WordId};
 use co_store::Plan;
 use co_store::store::Store;
 use co_store::task::{Task, TaskFile, Tasks as _};
@@ -49,7 +49,7 @@ impl PauseNotices {
         let text = turned.text();
         let reach = self.staff.reach()?;
         let directory = &reach.directory;
-        let turn = self.turn.lock().unwrap_or_else(PoisonError::into_inner);
+        let turn = self.turn.lock().whole();
         // The whole log is read outside the mailroom's lock: the read takes seconds, which every send would wait out.
         let told = self
             .room
