@@ -30,6 +30,24 @@ test('all that waits stands on one page, and the first is open in full', async (
   await expect(list).toBeHidden()
 })
 
+test('what is answered keeps its words and waits no more', async ({ company, page }, info) => {
+  const [asked] = company.answers['page.waits']!.items
+  asked.answered = { at: '2026-05-04T10:00:00Z', words: 'Yes, from June.' }
+  await company.open()
+  await expect(page.locator('#count')).toHaveText(/^4things? wait/)
+  await expect(page.locator('#first')).toContainText('Merge the calendar')
+  await page.getByRole('link', { name: 'Waits on you' }).click()
+  const list = page.getByRole('region', { name: 'Waits on you' })
+  await expect(list.locator('summary').last()).toHaveText('Offer delivery on Sundays?Garden shop · answered')
+  await list.getByText('Offer delivery on Sundays?').click()
+  await expect(list.locator('details[open]')).toContainText('“Yes, from June.”')
+  await page.screenshot({ path: info.outputPath('answered.png'), fullPage: true })
+  // Written anew, it waits again.
+  delete asked.answered
+  await page.reload()
+  await expect(page.locator('#count')).toHaveText(/^5/)
+})
+
 test('what could not be read is said, and a question without advice says so', async ({ company, page }) => {
   const waits = company.answers['page.waits']!
   waits.unread = 2

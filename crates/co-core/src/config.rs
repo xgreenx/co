@@ -384,6 +384,12 @@ impl Build {
         self.toml(DISK)
     }
 
+    /// What may go from the machine's disk, as origin's main last held `disk.toml`: a line of the working tree alone
+    /// lets nothing go.
+    pub fn disk_on_main(&self, runner: &dyn CommandRunner) -> Result<DiskRules, Refusal> {
+        self.on_main(DISK, runner)
+    }
+
     /// What the machine's queue of builds and tests may start, as `lanes.toml` lists it.
     pub fn lanes(&self) -> Result<Lanes, ConfigError> {
         self.toml(LANES)

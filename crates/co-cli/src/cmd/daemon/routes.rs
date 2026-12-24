@@ -39,7 +39,9 @@ use co_messages::word::{self, PauseNotices, WordMail, Words};
 use co_page::day::Days;
 use co_page::decisions::EveryDecision;
 use co_page::deploys::TaskDeploys;
+use co_page::disk::{DiskLooker, DiskLooks};
 use co_page::follow::Follows;
+use co_page::history::TaskHistory;
 use co_page::look::Looks;
 use co_page::members::Crews;
 use co_page::notes::LiveNotes;
@@ -59,6 +61,7 @@ use co_store::queue::Queues;
 use co_store::task::KeptFiles;
 use co_usage::Tally;
 use co_watch::deploys::RunNews;
+use co_watch::headchecks::HeadChecks;
 use co_watch::hook::{Arrivals, GitHubSettlements, Misses};
 use co_watch::next::{NextRoute, Nexts};
 use co_watch::prs::{Hears, Prs};
@@ -387,12 +390,13 @@ impl<'d> Routes<'d> {
     ) -> Result<Handlers, Refusal> {
         let Daemon { home, store, id, .. } = self.daemon;
         let staff = self.staff.clone();
+        let checks = Arc::new(HeadChecks::of(self.github.clone()));
         let route = self
             .daemon
-            .notices(&self.room, staff.clone(), self.github.clone(), self.clock.clone())?;
+            .notices(&self.room, staff.clone(), checks.clone(), self.clock.clone())?;
         let prs = Arc::new(Prs::of(
             staff.clone(),
-            self.github.clone(),
+            checks,
             self.screens.clone(),
             self.clock.clone(),
             self.room.clone(),
@@ -482,6 +486,7 @@ impl<'d> Routes<'d> {
         };
         let waits = OwnerWaits {
             room: self.room.clone(),
+            words: self.words.clone(),
             buttons,
             staff: self.staff.clone(),
             screens: self.screens.clone(),
@@ -495,6 +500,12 @@ impl<'d> Routes<'d> {
             screens: self.screens.clone(),
             build: self.daemon.build.clone(),
             clock: self.clock.clone(),
+        };
+        let history = TaskHistory {
+            store: store.clone(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+            build: self.daemon.build.clone(),
         };
         let deploys = TaskDeploys {
             underway: self.runs.underway.clone(),
@@ -516,6 +527,13 @@ impl<'d> Routes<'d> {
             staff: self.staff.clone(),
             quiet: self.daemon.quiet_file(),
         };
+        let disk = DiskLooks::of(DiskLooker {
+            build: self.daemon.build.clone(),
+            home: self.daemon.home.path().to_owned(),
+            runner: Arc::new(System::default()),
+            clock: self.clock.clone(),
+            room: self.room.clone(),
+        });
         vec![
             Arc::new(setups),
             Arc::new(boards),
@@ -532,8 +550,10 @@ impl<'d> Routes<'d> {
             Arc::new(crews),
             Arc::new(open),
             Arc::new(switched),
+            Arc::new(disk),
             Arc::new(waits),
             Arc::new(talk),
+            Arc::new(history),
         ]
     }
 }
