@@ -1,11 +1,12 @@
 // The sample company's answers, checked against the types the page reads.
 
-import type { Marks, Routes } from '../answers.js'
+import type { Routes } from '../answers.js'
 import { disk } from './answers/disk.look.js'
 import { traffic } from './answers/msg.traffic.js'
 import { day } from './answers/page.day.js'
 import { deploys } from './answers/page.deploys.js'
 import { past } from './answers/page.history.js'
+import { look } from './answers/page.look.js'
 import { decisions } from './answers/page.decisions.js'
 import { members } from './answers/page.members.js'
 import { titles } from './answers/page.merge_titles.js'
@@ -39,7 +40,7 @@ export const sample = (): Answers =>
     'page.rows': rows,
     'page.talk': talk,
     'page.switches': switches,
-    'page.look': { creatures: { developer: 'dart', reviewer: 'eye' }, sigils: { developer: 'code', reviewer: 'eye' }, names: {} },
+    'page.look': look,
     'msg.traffic': traffic,
     'page.wishes': wishes,
     'disk.look': disk,
@@ -48,16 +49,4 @@ export const sample = (): Answers =>
     'page.decisions': decisions,
   })
 
-export const marks: Marks = {
-  disk: 1,
-  started: '2026-05-04T08:00:00Z',
-  mail: 1,
-  store: 1,
-  staff: 1,
-  waits: 1,
-  prs: 1,
-  unnamed: 1,
-  quiet: 1,
-  deploys: 1,
-  runs: 1,
-}
+export { marks } from './answers/page.follow.js'

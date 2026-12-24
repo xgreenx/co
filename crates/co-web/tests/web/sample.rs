@@ -2,7 +2,7 @@
 
 use std::fs;
 
-use co_web::sample::{SAMPLES, compared};
+use co_web::sample::{compared, samples};
 use tempfile::TempDir;
 
 /// A page whose copy holds `text` as the sample of `route`.
@@ -55,7 +55,7 @@ fn a_table_keyed_by_task_takes_any_key_and_one_kind_of_value() {
 /// Break: ask that both sides hold the same fields.
 #[test]
 fn a_page_built_for_fewer_fields_or_for_the_same_fits() {
-    for (route, sample) in SAMPLES {
+    for (route, sample) in samples() {
         let page = built_for(route, sample);
         assert_eq!(compared(page.path()).expect(route), 1);
     }

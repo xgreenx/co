@@ -868,6 +868,8 @@ export interface PageLook {
   creatures: Record<string, string>
   /** The emblem that stands for a role where its members are small, by role: a name in `sigils.js`. */
   sigils: Record<string, string>
+  /** What an orbit is called; none where the page's own word stands. */
+  orbits: Partial<Record<Orbit, string>>
   /** What a role is called, by role; none where that is the role's own word. */
   names: Record<string, string>
 }

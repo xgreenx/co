@@ -11,34 +11,24 @@ use co_core::IfThere as _;
 use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use thiserror::Error;
 
+use crate::question::QUESTIONS;
+
 /// Where a page keeps its copy of the samples it was built with.
 const COPY: &str = "answers";
 
-/// Each table whose keys are data, such as a task's id, by its route and its field: any key fits there, and all values
-/// are one place, as the items of a list are.
-const KEYED: &[(&str, &str)] = &[("page.day", "titles")];
-
-/// Each route with a sample of its answer, written by `cargo run -p co-web --example samples`.
-pub const SAMPLES: &[(&str, &str)] = &[
-    ("disk.look", include_str!("../answers/disk.look.json")),
-    ("msg.traffic", include_str!("../answers/msg.traffic.json")),
-    ("page.day", include_str!("../answers/page.day.json")),
-    ("page.deploys", include_str!("../answers/page.deploys.json")),
-    ("page.history", include_str!("../answers/page.history.json")),
-    ("page.members", include_str!("../answers/page.members.json")),
-    ("page.merge_titles", include_str!("../answers/page.merge_titles.json")),
-    ("page.merges", include_str!("../answers/page.merges.json")),
-    ("page.notes", include_str!("../answers/page.notes.json")),
-    ("page.roles", include_str!("../answers/page.roles.json")),
-    ("page.rows", include_str!("../answers/page.rows.json")),
-    ("page.runs", include_str!("../answers/page.runs.json")),
-    ("page.switches", include_str!("../answers/page.switches.json")),
-    ("page.talk", include_str!("../answers/page.talk.json")),
-    ("page.tasks", include_str!("../answers/page.tasks.json")),
-    ("page.waits", include_str!("../answers/page.waits.json")),
-    ("page.wishes", include_str!("../answers/page.wishes.json")),
-    ("versions.read", include_str!("../answers/versions.read.json")),
+/// Each table whose keys are data, such as a task's id or a role, by its route and its field: any key fits there, and
+/// all values are one place, as the items of a list are.
+const KEYED: &[(&str, &str)] = &[
+    ("page.day", "titles"),
+    ("page.look", "creatures"),
+    ("page.look", "sigils"),
+    ("page.look", "names"),
 ];
+
+/// Each route that a page may ask, with a sample of its answer.
+pub fn samples() -> impl Iterator<Item = (&'static str, &'static str)> {
+    QUESTIONS.into_iter().map(|question| (question.name, question.sample))
+}
 
 /// How a page and this program don't fit.
 #[derive(Debug, Error)]
@@ -237,8 +227,7 @@ pub fn compared(folder: &Path) -> Result<usize, Misfit> {
         let route = file
             .strip_suffix(".json")
             .ok_or_else(|| why("its name doesn't end in .json".to_owned()))?;
-        let (_, own) = SAMPLES
-            .iter()
+        let (_, own) = samples()
             .find(|(name, _)| *name == route)
             .ok_or_else(|| Misfit::NoAnswer(route.to_owned()))?;
         let path = copy.join(file);
