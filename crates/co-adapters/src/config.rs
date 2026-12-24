@@ -71,13 +71,7 @@ pub enum ConfigError {
 impl HarnessToml {
     /// The config in `build`, as the build pinned it.
     pub fn of(build: &Build) -> Result<HarnessToml, ConfigError> {
-        let text = build.text(FILE)?;
-        toml::from_str(&text).map_err(|source| {
-            ConfigError::Build(BuildError::Toml {
-                name: FILE.to_owned(),
-                source: Box::new(source),
-            })
-        })
+        Ok(build.read(FILE)?)
     }
 
     /// The member's row.

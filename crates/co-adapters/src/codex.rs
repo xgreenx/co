@@ -4,14 +4,15 @@
 //! the adapter reads no file in it.
 
 use std::ffi::OsString;
-use std::fs::{self, DirBuilder, Permissions};
+use std::fs::{self, Permissions};
 use std::io::{self, ErrorKind};
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use co_core::company::OWNER;
 use co_core::{Command, CommandRunner, Env, System};
+use co_sys::OwnFolder as _;
 use serde::Deserialize;
 
 use crate::usage::ReadUsage;
@@ -201,11 +202,7 @@ impl Codex {
             path: self.home.clone(),
             source,
         };
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&self.home)
-            .map_err(io)?;
+        self.home.make_own().map_err(io)?;
         fs::set_permissions(&self.home, Permissions::from_mode(0o700)).map_err(io)
     }
 

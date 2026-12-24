@@ -2,10 +2,10 @@
 //! lives; `<id>.build`, which what it started holds; `<id>.log`, the output; and `<id>.out` once somebody took it out.
 
 use std::collections::BTreeSet;
-use std::fs::{self, DirBuilder, File, TryLockError};
+use std::fs::{self, File, TryLockError};
 use std::io::{self, Read as _, Seek as _, Write as _};
 use std::num::NonZeroUsize;
-use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _};
+use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
@@ -13,7 +13,7 @@ use std::thread;
 use std::time::Duration;
 
 use co_core::{At, Home, Refusal, Replace as _};
-use co_sys::NewSession as _;
+use co_sys::{NewSession as _, OwnFolder as _};
 use jiff::{SignedDuration, Timestamp};
 use rustix::io::Errno;
 use rustix::process::{Pid, Signal, kill_process_group};
@@ -139,11 +139,7 @@ impl Runs {
     /// The queue in `folder`, which is made, for its owner alone, where it is missing.
     pub fn at(folder: impl Into<PathBuf>) -> Result<Runs, RunsError> {
         let folder = folder.into();
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&folder)
-            .map_err(RunsError::io(&folder))?;
+        folder.make_own().map_err(RunsError::io(&folder))?;
         Ok(Runs { folder })
     }
 
