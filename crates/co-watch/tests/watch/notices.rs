@@ -2879,7 +2879,7 @@ fn red_ci_is_told_again_once_a_rerun_fails_at_the_same_head() {
         BTreeMap::from([(URL.to_owned(), red)])
     };
     let github = FakeGitHub {
-        ci_first: Mutex::new(Some(failed(ASKED))),
+        ci_first: Some(failed(ASKED)),
         ci: failed(ASKED_AGAIN),
         ..merged()
     };

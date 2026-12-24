@@ -669,6 +669,28 @@ pub struct Base {
     pub tip: Sha,
 }
 
+/// Where a PR's two ends stood in one answer of GitHub.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tips {
+    /// The branch it merges into, with its tip.
+    pub base: Base,
+    /// Its head commit.
+    pub head: Sha,
+    /// All parents of that commit, in their order.
+    pub parents: Vec<Sha>,
+}
+
+/// A PR as one answer of GitHub shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Look {
+    /// Whether it merges now.
+    pub merge: MergeState,
+    /// Its newest commits, comments and reviews.
+    pub activity: Activity,
+    /// Its head and base.
+    pub tips: Tips,
+}
+
 /// A PR that was merged.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Merged {

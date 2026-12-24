@@ -9,7 +9,7 @@ use co_core::{Decision, PullRequestRef, Sha, Verdict};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::tasks::{HEAD, URL, commit_id, verdict_of};
 use co_github::carry::FRESH;
-use co_github::{Carry, CarryError, Compare, Known};
+use co_github::{Carry, CarryError, Compare, Known, Tips};
 use co_review::verdict::Judgment;
 use co_store::store::{Store, StoreError};
 use co_store::task::Carries;
@@ -79,6 +79,10 @@ impl Carries for Watched<'_> {
 
     fn expect(&mut self, urls: &[&PullRequestRef]) {
         self.carry.expect(urls);
+    }
+
+    fn told(&mut self, pr: &PullRequestRef, tips: &Tips, age: Duration) {
+        self.carry.told(pr, tips, age);
     }
 }
 

@@ -20,6 +20,7 @@ use co_fixtures::tasks::{AT, HEAD, URL, commit_id, pull, step, subject, verdict_
 use co_github::{
     Act, ActError, Acting, Activity, AskAgain, Association, Before, Ci, GitHubReview, Head, IssueText, Login,
     MergeMethod, MergeMethods, MergeState, MergeStatus, Note, PR_FILES, ReviewDecision, ReviewState, RollupState, Seen,
+    Tips,
 };
 use co_messages::queue::HeldPr;
 use co_review::merge::{Attempt, MergeRequest, Merging, StopKind};
@@ -712,6 +713,8 @@ impl Carries for MainMerge {
     fn hold(&mut self, _held: bool) {}
 
     fn expect(&mut self, _urls: &[&PullRequestRef]) {}
+
+    fn told(&mut self, _: &PullRequestRef, _: &Tips, _: Duration) {}
 }
 
 /// Why PR 9 stops for the approves of `positions`.
@@ -1196,7 +1199,7 @@ fn prs_github_works_out_merge_once_it_answers() -> Outcome {
 fn a_push_while_github_works_it_out_stops_the_merge() -> Outcome {
     let mut unsettled = Unsettled::open(3)?;
     let github = &mut unsettled.github;
-    *github.ci_first.get_mut().map_err(|_| "the first checks")? = Some(github.ci.clone());
+    github.ci_first = Some(github.ci.clone());
     github.ci.get_mut(URL).ok_or("PR 9's checks")?.head = commit_id(OLD);
     let refusals = unsettled.refusals()?;
     let [Some(why), None] = refusals.as_slice() else {
