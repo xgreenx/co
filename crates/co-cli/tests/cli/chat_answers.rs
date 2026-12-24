@@ -9,9 +9,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use co_cli::cmd::slack::application::Answers;
 use co_cli::cmd::slack::key::SlackKeys;
-use co_core::{Build, CommandRunner, Config, Done, Env, RunError, SlackLevel, SlackSettings};
+use co_core::{Build, CommandRunner, Config, Done, Env, Refusal, RunError, SlackLevel, SlackSettings};
 use co_reader::{ApiKey, Ask, Shelf};
-use co_slack::{ChatQuestion, Mind as _, SlackTokens};
+use co_slack::{ChatQuestion, Mind as _};
 
 use crate::shelf::LIMITS;
 
@@ -49,10 +49,35 @@ fn slack(home: &Path, args: &[&str]) -> Outcome<Output> {
         .output()?)
 }
 
-fn made_up() -> Outcome<SlackKeys> {
-    Ok(SlackKeys {
-        tokens: SlackTokens::of(" xapp-made-up\n", "xoxb-made-up")?,
-        key: "made-up-key\n".parse()?,
+/// Types `app`, `bot` and `key` for the secrets of `folder`: how many were asked for, and why not if it is refused.
+fn types(folder: &Path, lines: [&str; 3]) -> Outcome<(usize, Option<String>)> {
+    let mut left = lines.into_iter();
+    let keys = SlackKeys::asked(folder, |_| {
+        left.next()
+            .map(str::to_owned)
+            .ok_or_else(|| Refusal::new("a fourth secret"))
+    });
+    let asked = lines.len() - left.len();
+    match keys {
+        Ok(keys) => keys.write(folder)?,
+        Err(refusal) => return Ok((asked, Some(refusal.to_string()))),
+    }
+    Ok((asked, None))
+}
+
+const MADE_UP: [&str; 3] = [" xapp-made-up\n", "xoxb-made-up\n", "made-up-key\n"];
+
+/// What the application's sessions are started with, by `runner` at `home`.
+fn answers(runner: Arc<dyn CommandRunner + Send + Sync>, home: &Path) -> Outcome<Answers> {
+    Ok(Answers {
+        runner,
+        claude: PathBuf::from("/opt/claude"),
+        git: PathBuf::from("/opt/git"),
+        co: PathBuf::from("/opt/co"),
+        key: "made-up-key".parse()?,
+        home: home.to_owned(),
+        env: Env::current(),
+        approvals: Config::load(&Build::compiled())?.approvals,
     })
 }
 
@@ -62,16 +87,7 @@ fn an_answer_goes_by_the_model_and_the_limits_of_the_settings() -> Outcome {
     let home = tempfile::tempdir()?;
     let claude = Arc::new(Claude::default());
     let runner: Arc<dyn CommandRunner + Send + Sync> = Arc::<Claude>::clone(&claude);
-    let answers = Answers {
-        runner,
-        claude: PathBuf::from("/opt/claude"),
-        git: PathBuf::from("/opt/git"),
-        co: PathBuf::from("/opt/co"),
-        key: "made-up-key".parse()?,
-        home: home.path().to_owned(),
-        env: Env::current(),
-        approvals: Config::load(&Build::compiled())?.approvals,
-    };
+    let answers = answers(runner, home.path())?;
     let settings: SlackSettings = LIMITS.parse()?;
 
     assert_eq!(answers.sort("Is the refund live?", &settings)?, Ask::Question);
@@ -110,7 +126,7 @@ fn the_secrets_lie_where_this_account_alone_reads_them() -> Outcome {
     fs::create_dir(&folder)?;
     fs::set_permissions(&folder, fs::Permissions::from_mode(0o755))?;
 
-    made_up()?.write(&folder)?;
+    assert_eq!(types(&folder, MADE_UP)?, (3, None));
 
     let mode = |path: &Path| Ok::<_, std::io::Error>(fs::metadata(path)?.permissions().mode() & 0o777);
     assert_eq!(mode(&folder)?, 0o700);
@@ -126,14 +142,47 @@ fn the_secrets_lie_where_this_account_alone_reads_them() -> Outcome {
     Ok(())
 }
 
-/// Break: take the two tokens in either order, and the application connects with the one that posts.
+/// Break: check them once all are typed, and a wrong first one is refused after the key was typed for nothing.
 #[test]
-fn a_token_in_the_other_s_place_is_refused_without_its_text() {
-    let refused = SlackTokens::of("xoxb-made-up", "xapp-made-up").map_err(|error| error.to_string());
-    assert_eq!(
-        refused.err().as_deref(),
-        Some("app-token: no token that starts with xapp-")
-    );
+fn a_token_in_the_other_s_place_is_refused_at_once_without_its_text() -> Outcome {
+    let home = tempfile::tempdir()?;
+    let refused = "co slack: app-token: no token that starts with xapp-".to_owned();
+    let swapped = types(home.path(), ["xoxb-made-up", "xapp-made-up", "made-up-key"])?;
+    assert_eq!(swapped, (1, Some(refused)));
+    Ok(())
+}
+
+/// Break: ask for all three each time, and a new token costs a new API key, which its provider shows once.
+#[test]
+fn an_empty_line_keeps_the_secret_that_is_there() -> Outcome {
+    let home = tempfile::tempdir()?;
+    let none = "co slack: app-token: there is none yet to keep".to_owned();
+    assert_eq!(types(home.path(), ["\n", "xoxb-new", "key"])?, (1, Some(none)));
+
+    types(home.path(), MADE_UP)?;
+    assert_eq!(types(home.path(), ["\n", "xoxb-new\n", "\n"])?, (3, None));
+    for (name, holds) in [
+        ("app-token", "xapp-made-up"),
+        ("bot-token", "xoxb-new"),
+        ("api-key", "made-up-key"),
+    ] {
+        assert_eq!(fs::read_to_string(home.path().join(name))?, holds);
+    }
+    Ok(())
+}
+
+/// Break: only make the folder, and what a cut-off session was given to read stays there for good.
+#[test]
+fn a_start_empties_the_sessions_home() -> Outcome {
+    let folder = tempfile::tempdir()?;
+    let home = folder.path().join("claude");
+    let answers = answers(Arc::new(Claude::default()), &home)?;
+    answers.clear_home()?;
+    fs::write(home.join("left"), "a page of a task kept back since")?;
+    answers.clear_home()?;
+    assert_eq!(fs::read_dir(&home)?.count(), 0);
+    assert_eq!(fs::metadata(&home)?.permissions().mode() & 0o777, 0o700);
+    Ok(())
 }
 
 /// Break: read them from a pipe, and the secrets stand in the command that wrote them there.

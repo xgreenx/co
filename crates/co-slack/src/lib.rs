@@ -29,7 +29,7 @@ mod thread;
 
 pub use attendant::{Attendant, Unsettled};
 pub use book::{Book, BookError, Noted};
-pub use call::{APP_TOKEN, BOT_TOKEN, Slack, SlackCallError, SlackHost, SlackSelf, SlackTokens};
+pub use call::{APP_TOKEN, BOT_TOKEN, Slack, SlackCallError, SlackHost, SlackSelf, SlackToken};
 pub use door::{
     CancelRoute, Cancels, Door, Doorkeeper, HandRoute, NEWS_WAIT, NewsRoute, RulesRoute, SettingsRoute, ShelfRoute,
 };
