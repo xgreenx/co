@@ -444,7 +444,7 @@ export function space(place, open, { bar, over, beside = [] }, lost, look = plai
       .map((one) => ({ one, ...way(one) }))
       .sort((a, b) => Number(!!b.one.asks) - Number(!!a.one.asks) || Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y))
       .map(({ one, x, y }) => ({ words: one.asks ? `${called(one.task)} · ${one.asks}` : called(one.task), asks: !!one.asks, x, y, go: () => fly(one) }))
-    if (!inside(sun)) out.unshift({ words: `${count.textContent} ${words.textContent}`.trim() || 'Sun', asks: asksAll > 0, ...way(sun), go: () => fly(sun) })
+    if (!inside(sun)) out.unshift({ words: `${count.textContent} ${words.textContent}`.trim() || 'Sun', asks: asksAll > 0, ...way(sun), go: () => (task.in() ? whole() : fly(sun)) })
     // The arrows stand in what the card leaves.
     const { left } = V.room
     const taken = [...covered, ...written].map((one) => ({ ...one, x: one.x - left, right: one.right - left }))

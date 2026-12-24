@@ -33,8 +33,8 @@ const LIGHTS = 24
 const NEAR = { from: 1.6, wide: 1, radius: 2.2 }
 const LEAST = { home: 1.3, inside: 2.5 }
 const GOLDEN = Math.PI * (3 - Math.sqrt(5))
-/** From this part of the way on the words of the parts are there. */
-const WORDS = 0.7
+/** From this part of the way on the words of the parts are there, more and more. */
+const WORDS = 0.5
 
 /** @param {Task} task */
 export const big = (task) => (task.filled?.all ?? 0) >= BIG
@@ -68,6 +68,8 @@ export function inside({ look, layer, scene, fly, moved, fresh }) {
   /** 0 at home, 1 inside. */
   let way = 0
   let scale = 1
+  /** How far the rest has gone: at once on the way in, and on the way out it is back before he is. */
+  const gone = () => (entered ? 1 - (1 - way) ** 3 : way ** 3)
   /** @type {AbortController | undefined} */
   let reading
   let counted = ''
@@ -195,7 +197,7 @@ export function inside({ look, layer, scene, fly, moved, fresh }) {
     speaks: () => way > WORDS,
     way: () => way,
     /** How many times as far from its star the rest of the space is. */
-    away: () => AWAY ** (1 - (1 - way) ** 3),
+    away: () => AWAY ** gone(),
     star: () => star,
     /** @param {Body} one */
     enter(one) {
@@ -204,13 +206,17 @@ export function inside({ look, layer, scene, fly, moved, fresh }) {
         empty()
         way = 0
       }
+      const far = gone()
       star = one
       entered = true
+      way = 1 - Math.cbrt(1 - far)
       read(one)
     },
     leave() {
       if (!star || !entered) return
+      const far = gone()
       entered = false
+      way = Math.cbrt(far)
       reading?.abort()
       const { radius } = star.planet
       all.get(star)?.forEach((part, i) => {
@@ -253,7 +259,8 @@ export function inside({ look, layer, scene, fly, moved, fresh }) {
           body.at.copy(at)
           body.radius = place.radius
           body.planet.grow?.(place.radius)
-          if (body.title.hidden !== way <= WORDS) body.title.hidden = way <= WORDS
+          body.title.hidden = way <= WORDS
+          body.title.style.opacity = `${within((way - WORDS) / (1 - WORDS), 0, 1)}`
         }
       }
       if (star) rings.frame(star.at, way)

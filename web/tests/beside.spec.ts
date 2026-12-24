@@ -42,6 +42,8 @@ test.describe('on a laptop', () => {
 
   /** Break: leave the lens in the middle of the window, and the planet goes under the card. */
   test('one click opens the card beside the planet, which stays in view', async ({ company, page }, info) => {
+    // Few enough parts for a planet: a press on a star flies into it.
+    company.answers['page.tasks']!.tasks[0].filled = { done: 6, all: 8 }
     await enter(page)
     await company.open()
     const at = await planet(page)

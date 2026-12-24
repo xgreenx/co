@@ -93,6 +93,8 @@ const OVER = 37
 
 /** Break: open the card alone, and the space behind it stays far. */
 test('a press opens the task of a planet and flies there', async ({ company, page }, info) => {
+  // Few enough parts for a planet: a press on a star flies into it.
+  company.answers['page.tasks']!.tasks[0].filled = { done: 6, all: 8 }
   await company.open()
   await enter(page, true)
   const words = await middle(page, '.space-title[data-task="T-0001"]')
@@ -132,8 +134,10 @@ for (const id of ['T-0001', 'T-0002', 'T-0003', 'T-0004', 'T-0005']) {
   })
 }
 
+const WAYS = [['to a planet', 8, 5], ['into a big task', 25, 1]] as const
 // Break: draw all at once in `warm`, or don't wait for the chip after a painted piece.
-test('the chip gets one new program at a time, and none at the first way to a planet', async ({ company, page }) => {
+for (const [to, parts, arrows] of WAYS) test(`the chip gets one new program at a time, and none at the first way ${to}`, async ({ company, page }) => {
+  company.answers['page.tasks']!.tasks[0].filled = { done: 6, all: parts }
   await page.addInitScript(() => {
     // What is painted once, into a picture of its own, uses programs too: only those that draw on the screen count.
     let screen = true
@@ -169,7 +173,7 @@ test('the chip gets one new program at a time, and none at the first way to a pl
   const before = await programs()
   const words = await middle(page, '.space-title[data-task="T-0001"]')
   await page.mouse.click(words.x, (await title(page, 'T-0001').boundingBox())!.y - OVER)
-  await expect(page.locator('.space-arrow:visible')).toHaveCount(5)
+  await expect(page.locator('.space-arrow:visible')).toHaveCount(arrows)
   expect(await programs()).toBe(before)
   expect(await page.evaluate(() => (window as unknown as { most(): number }).most())).toBe(1)
 })
@@ -325,7 +329,8 @@ test('a planet that went and came back is painted again', async ({ company, page
     shape.close()
     return after
   }, company.answers['page.tasks'])
-  expect(painted).toEqual([5, 5, 5, 10])
+  // Two of the five are stars, which need no picture.
+  expect(painted).toEqual([3, 3, 3, 6])
 })
 
 test('what happened to the tasks is read in 3D alone, and only as it moved', async ({ company, page }) => {
@@ -847,7 +852,7 @@ for (const [state, stopped] of [['goes on', null], ['stands still', '2026-05-04T
     }
     // Beside a card at its widest, the bar has what the card leaves.
     await page.setViewportSize({ width: 960, height: 600 })
-    await title(page, 'T-0002').click()
+    await title(page, 'T-0003').click()
     await expect(page.locator('dialog.card')).toBeVisible()
     await whole(960, 288)
   })
