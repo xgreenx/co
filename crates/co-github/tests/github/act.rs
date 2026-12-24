@@ -102,8 +102,15 @@ fn what_stood_before_a_start_reads_from_an_older_and_a_newer_line() {
     let at = r#""at":"2026-12-03T08:00:00+00:00""#;
     let bare: Before = serde_json::from_str(&format!("{{{at}}}")).expect("an older line");
     assert_eq!(
-        (&bare.by, bare.program, bare.newest, bare.approvals.len(), &bare.base),
-        (&None, false, None, 0, &None)
+        (
+            &bare.by,
+            bare.program,
+            bare.newest,
+            bare.approvals.len(),
+            &bare.base,
+            bare.draft
+        ),
+        (&None, false, None, 0, &None, false)
     );
     let newer: Before = serde_json::from_str(&format!(r#"{{{at},"later":1}}"#)).expect("a newer line");
     assert_eq!(newer, bare);
@@ -117,6 +124,7 @@ fn what_stood_before_a_start_reads_from_an_older_and_a_newer_line() {
             approved: true,
         }],
         base: Some("main".into()),
+        draft: true,
         ..bare
     };
     let line = serde_json::to_string(&whole).expect("a line");

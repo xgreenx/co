@@ -44,6 +44,15 @@ pub struct Doers<'a, S, C> {
     pub clock: C,
 }
 
+/// One start of an act.
+#[derive(Clone, Copy)]
+struct Start<'s> {
+    act: &'s Act,
+    doer: &'s Doer,
+    /// What stood there at the look before it.
+    before: &'s Before,
+}
+
 impl Act {
     /// It as GitHub takes it; none for an act of several steps.
     fn on_github(&self) -> Option<Box<dyn OnGitHub + '_>> {
@@ -78,8 +87,9 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
         }
     }
 
-    /// Has `doer` do `on`, which is `act`, while `lock` is held.
-    fn run(&self, act: &Act, on: &dyn OnGitHub, doer: &Doer, lock: BorrowedFd<'_>) -> Ended {
+    /// Has the doer of `start` do its act, which is `on`, while `lock` is held.
+    fn run(&self, start: Start<'_>, on: &dyn OnGitHub, lock: BorrowedFd<'_>) -> Ended {
+        let Start { act, doer, before } = start;
         let token = match doer {
             Doer::Program { file, .. } => return self.programs.run(file, act, lock),
             Doer::Account(Account::Owner) => None,
@@ -92,7 +102,7 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
             token: token.as_deref(),
             lock,
         };
-        match on.prepare(self.github, self.again, sign) {
+        match on.prepare(self.github, self.again, sign, before) {
             Ok(None) => {}
             Ok(Some(why)) => return Ended::Refused(why),
             Err(e) => return Ended::Refused(format!("GitHub did not make it ready for the act: {e}")),
@@ -174,6 +184,7 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
             newest: None,
             approvals: Vec::new(),
             base: None,
+            draft: false,
         };
         on.before(self.github, self.again, empty)
     }
@@ -199,7 +210,7 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
                 ));
             }
         }
-        let ended = self.run(act, on.as_ref(), doer, lock.as_fd());
+        let ended = self.run(Start { act, doer, before }, on.as_ref(), lock.as_fd());
         let link = match &ended {
             Ended::Took { link } => link.clone(),
             _ => None,

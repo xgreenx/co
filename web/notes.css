@@ -1,0 +1,14 @@
+/* What the members learned */
+#notes { max-width: 44rem; margin: 0 auto; }
+#notes h2 { margin: 0; font-size: var(--t-ask); }
+#notes .way { margin-top: 1.2rem; }
+#notes code { padding: 0 0.25em; border-radius: 0.3em; background: var(--soft); font-size: 0.93em; }
+#notes h3 { margin: 1.1rem 0 0; font-size: var(--t-body); overflow-wrap: anywhere; }
+#notes ul { margin: 0; padding: 0; list-style: none; }
+#notes li { padding: 0.5rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+#notes p { margin: 0.2rem 0; }
+#notes a { color: inherit; }
+#notes summary { display: flex; align-items: center; gap: 0.4rem; }
+#notes summary::before { content: "\25b8" / ""; }
+#notes [open] > summary::before { content: "\25be" / ""; }
+#notes select { max-width: 100%; min-height: var(--touch); padding: 0 0.8rem; border: 0; border-radius: 2rem; background: var(--soft); color: var(--ink); font: inherit; }
