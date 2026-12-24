@@ -141,6 +141,28 @@ fn only_the_manager_places_a_task() {
     assert_eq!(case.orbit(), None);
 }
 
+/// Breaks: let `on` go without a decision; take `--by` with `off`; print the setting asked for, not the one that stands.
+#[test]
+fn a_member_has_the_owner_asked_about_each_merge() {
+    let case = Case::new();
+    let merges = |key: &str, args: &[&str]| case.co(key, &["task", "merges", case.staffed.as_str()], args);
+    let asked = merges("developer", &["off"]);
+    let says = format!("{}: the owner is asked about each merge\n", case.staffed);
+    assert_eq!((asked.code, asked.out), (Some(0), says), "{}", asked.err);
+
+    let bare = merges("manager", &["on"]);
+    assert_eq!(bare.code, Some(2), "{}", bare.err);
+    let both = merges("manager", &["off", "--by", "P-0001"]);
+    assert_eq!(
+        (both.code, both.err.as_str()),
+        (Some(1), "co: --by goes with on alone\n")
+    );
+    let unknown = merges("manager", &["on", "--by", "P-0001"]);
+    assert!(unknown.err.contains("is no decision of the ledger"), "{}", unknown.err);
+    let task = case.folder.store().load(&case.staffed).expect("the task");
+    assert_eq!(task.without_owner, Some(false));
+}
+
 /// test_task.py's repos add and remove, through the command line: each run prints the task's repos after it, and the
 /// store folds the same. Break: print the repos the command named, and the add's line lacks the intake repo.
 #[test]
@@ -156,6 +178,20 @@ fn the_manager_adds_a_repo_and_takes_it_off() {
     assert_eq!((removed.code, removed.err.as_str()), (Some(0), ""), "{}", removed.err);
     assert_eq!(removed.out, format!("{} repos: {REPO}\n", case.staffed));
     assert_eq!(case.held(), [REPO]);
+}
+
+/// Break: write what the other command says, or leave it off the task's screen.
+#[test]
+fn a_task_s_screen_says_whether_a_chat_hears_of_it() {
+    let case = Case::new();
+    let screen = || case.co("manager", &["task", "show"], &[&case.staffed]).out;
+    assert!(!screen().contains("in a chat"), "{}", screen());
+    for (command, said) in [("release", "released"), ("keep-back", "kept back")] {
+        let ran = case.co("team-lead", &["task", command], &[&case.staffed]);
+        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.err);
+        assert_eq!(ran.out, format!("{} is {said}\n", case.staffed));
+        assert!(screen().contains(&format!("\nin a chat: {said}\n")), "{}", screen());
+    }
 }
 
 /// A task with no repo is refused before co runs. Break: drop `required` from `--repo`, and the run reaches the pin

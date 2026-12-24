@@ -124,9 +124,6 @@ export function buttons(sends, look, draw, sending) {
   }
 }
 
-/** Whether nothing is left to do for the owner. @param {Stand | null | undefined} stand */
-export const settled = (stand) => !!stand && ['listed', 'pressed', 'done'].includes(stand.is)
-
 /** What the owner read of a button, and whether GitHub had yet to tell of it. @typedef {Ready & { unread?: boolean }} Read */
 
 /**

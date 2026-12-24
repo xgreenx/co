@@ -28,7 +28,7 @@ pub struct Changed<'f> {
 
 impl Changed<'_> {
     /// Its path, and its old path where it was renamed.
-    fn paths(&self) -> impl Iterator<Item = &str> {
+    pub(super) fn paths(&self) -> impl Iterator<Item = &str> {
         std::iter::once(self.path).chain(self.previous)
     }
 
@@ -64,6 +64,9 @@ pub enum Critical {
     /// A row of `[[gate.merge.asked]]` names an importance whose paths are not known.
     #[error("[[gate.merge.asked]] names the importance {0:?}, whose paths are not known")]
     UnknownImportance(String),
+    /// A task that links it asks the owner about each of its merges, by its id.
+    #[error("{0} asks {OWNER} about each merge (co task merges)")]
+    Task(String),
     /// A path of it.
     #[error("{path}: {why}{}", .reason.as_ref().map(|reason| format!(" ({reason})")).unwrap_or_default())]
     Path {
@@ -287,8 +290,8 @@ pub(super) struct Rulings {
 }
 
 impl MergeTable {
-    /// Gives each row of `asked` that names an importance the paths `routing` gives it. An error where it gives none in
-    /// one of the row's repos.
+    /// Gives each row of `asked` that names an importance the paths `routing` gives it, and `[gate.merge.self]` those of
+    /// its own. An error where it gives a row none in one of its repos, or does not know an importance.
     pub(in crate::config) fn route(&mut self, routing: &Routing) -> Result<(), ConfigError> {
         for row in &mut self.rulings.asked {
             let Named::Importance { importance, rules } = &mut row.named else {
@@ -306,7 +309,7 @@ impl MergeTable {
                 });
             }
         }
-        Ok(())
+        self.route_by_itself(routing)
     }
 
     /// Whose merge a change of `files` in `repo` is, when `said` tells whether an approve of a role at its head carries

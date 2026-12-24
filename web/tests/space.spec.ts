@@ -4,7 +4,7 @@
 import type { Page } from '@playwright/test'
 import { bend } from '../space/look/creatures/herd.js'
 import { Vector3 } from '../three/three.js'
-import { expect as soon, test } from './open.js'
+import { drawNothing, expect as soon, test } from './open.js'
 
 test.use({ viewport: { width: 900, height: 600 } })
 test.beforeEach(() => test.slow())
@@ -20,11 +20,7 @@ async function middle(page: Page, selector: string) {
 
 /** Opens the space and waits for its first picture; `painted` for a test that looks at more than words. */
 async function enter(page: Page, painted = false) {
-  if (!painted) {
-    await page.evaluate(() => {
-      for (const draw of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced'] as const) WebGL2RenderingContext.prototype[draw] = () => {}
-    })
-  }
+  if (!painted) await page.evaluate(drawNothing)
   await page.getByRole('button', { name: 'In 3D' }).click()
   await expect(page.locator('.space-sky canvas')).toBeVisible()
   await expect(seen(page, 'T-0001')).toBeVisible()
@@ -42,6 +38,30 @@ test('the space shows every task and counts what waits', async ({ company, page 
   await expect(title(page, 'T-0001')).toHaveText(/Garden shop72%/)
   await expect(page.locator('.space-arrow:visible')).toHaveCount(0)
   await page.screenshot({ path: info.outputPath('space.png') })
+})
+
+// Break: let `marked()` in marks.js look at `asks` alone, or `past()` answer 0: a mark then takes its planet's name away.
+test('a red mark stands beside what waits on the owner and what is blocked', async ({ company, page }, info) => {
+  const [, , , fourth] = company.answers['page.tasks']!.tasks
+  fourth!.blockers = [{ id: 'B1', by: 'dev-1', what: 'The key', to: 'dev-2', since: '2026-05-04T10:35:00Z' }]
+  await company.open()
+  await enter(page)
+  await expect(page.getByRole('img', { name: 'Waits on you' })).toHaveCount(2)
+  const mark = page.getByRole('img', { name: 'Blocked' })
+  await expect(mark).toBeVisible()
+  await expect(mark).not.toHaveClass(/space-unseen/)
+  for (const { id } of company.answers['page.tasks']!.tasks) await expect(seen(page, id)).toBeVisible()
+  // It is nearer to its own planet's words than to any other's.
+  const at = (await mark.boundingBox())!
+  const nearest = await page.locator('.space-title[data-task]').evaluateAll((all, { x, y }) => {
+    const away = (one: Element) => {
+      const box = one.getBoundingClientRect()
+      return Math.hypot(Math.max(box.left - x, x - box.right, 0), Math.max(box.top - y, y - box.bottom, 0))
+    }
+    return (all as HTMLElement[]).sort((a, b) => away(a) - away(b))[0]!.dataset.task
+  }, { x: at.x + at.width / 2, y: at.y + at.height / 2 })
+  expect(nearest).toBe(fourth!.id)
+  await page.screenshot({ path: info.outputPath('marks.png') })
 })
 
 test('the head lies over the space, its buttons in one bar at the bottom left', async ({ company, page }) => {
@@ -112,7 +132,8 @@ for (const id of ['T-0001', 'T-0002', 'T-0003', 'T-0004', 'T-0005']) {
   })
 }
 
-test('no program is new to the browser at the first way to a planet', async ({ company, page }) => {
+// Break: draw all at once in `warm`, or don't wait for the chip after a painted piece.
+test('the chip gets one new program at a time, and none at the first way to a planet', async ({ company, page }) => {
   await page.addInitScript(() => {
     // What is painted once, into a picture of its own, uses programs too: only those that draw on the screen count.
     let screen = true
@@ -122,22 +143,35 @@ test('no program is new to the browser at the first way to a planet', async ({ c
       bind.call(this, kind, picture)
     }
     const used = new Set<WebGLProgram>()
+    const drawn = new Set<WebGLProgram>()
+    // The new ones since the page last waited until the chip was done, and the most there ever were.
+    let [fresh, most, whole] = [0, 0, false]
     const use = WebGL2RenderingContext.prototype.useProgram
     WebGL2RenderingContext.prototype.useProgram = function (program) {
       if (program && screen) used.add(program)
+      // What is drawn ahead goes into one dot.
+      if (program && screen && !this.isEnabled(this.SCISSOR_TEST)) whole = true
+      if (program && !drawn.has(program)) most = Math.max(most, ++fresh)
+      if (program) drawn.add(program)
       use.call(this, program)
     }
-    Object.assign(window, { programs: () => used.size })
+    const mark = WebGL2RenderingContext.prototype.fenceSync
+    WebGL2RenderingContext.prototype.fenceSync = function (...how) {
+      fresh = 0
+      return mark.apply(this, how)
+    }
+    Object.assign(window, { programs: () => used.size, most: () => most, whole: () => whole })
   })
   const programs = () => page.evaluate(() => (window as unknown as { programs(): number }).programs())
   await company.open()
   await enter(page, true)
-  await expect.poll(programs).toBeGreaterThan(1)
+  await page.waitForFunction(() => (window as unknown as { whole(): boolean }).whole())
   const before = await programs()
   const words = await middle(page, '.space-title[data-task="T-0001"]')
   await page.mouse.click(words.x, (await title(page, 'T-0001').boundingBox())!.y - OVER)
   await expect(page.locator('.space-arrow:visible')).toHaveCount(5)
   expect(await programs()).toBe(before)
+  expect(await page.evaluate(() => (window as unknown as { most(): number }).most())).toBe(1)
 })
 
 test('after a pause the wheel goes on to the same planet', async ({ company, page }) => {
@@ -456,7 +490,9 @@ test('at rest members circle in at most 20 pictures a second, and a touch brings
     }) as typeof window.setTimeout
     const place = document.body.appendChild(document.createElement('div'))
     place.style.cssText = 'position:fixed;inset:0;width:1600px;height:1000px'
-    const shape = space(place, () => {}, { bar: place, over: [] }, () => {}, plain)
+    // Painting waits too, so nothing is painted.
+    const sky = (of: { radius: number }) => ({ ...plain.sky(of), paint: () => new Promise(() => {}) })
+    const shape = space(place, () => {}, { bar: place, over: [] }, () => {}, { ...plain, sky })
     shape.update(parts)
     shape.live({ day: { events: [], next: null, unread: 0 }, moves: { asks: [], messages: [], more: false } })
     const quickest = async (seconds: number) => {

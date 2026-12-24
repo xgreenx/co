@@ -474,11 +474,6 @@ impl Folder {
         Ok(Some(self.path.clone()))
     }
 
-    /// What removing the folder would lose, one line each, with the repository it stands in.
-    pub fn unsaved(&self) -> Result<Vec<String>, WorkError> {
-        Ok(self.unsaved_in(&self.found()?))
-    }
-
     fn unsaved_in(&self, found: &Found) -> Vec<String> {
         let mut audit = Audit {
             folder: self,
