@@ -365,7 +365,7 @@ impl Task {
                     name: taken.name.clone(),
                     repos: taken.repos.clone(),
                 };
-                self.row_takes.insert(Row::id_of(&taken.row).to_owned(), take);
+                self.row_takes.entry(Row::id_of(&taken.row).to_owned()).or_insert(take);
             }
             Body::Unassigned(unassigned) => {
                 let member = &unassigned.member;
@@ -611,7 +611,7 @@ impl Task {
     /// The take that wrote the owner cell of `row`; none where the plan names its owner itself.
     pub fn take_of(&self, row: &Row) -> Option<&Take> {
         let take = self.row_takes.get(row.id())?;
-        (row.taker() == Some(take.name.as_str())).then_some(take)
+        Some(take)
     }
 
     /// The task's repos an open plan row works in: for a row a take wrote, those that take recorded, so neither a
