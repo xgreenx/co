@@ -102,7 +102,7 @@ impl Compose<'_> {
                 ("tools", &role.tools.join(", ")),
                 ("model", &role.model),
                 ("short", pin.short()),
-                ("commit", &pin.commit),
+                ("commit", pin.commit.as_str()),
                 ("title", &role.title),
                 ("position", &role.position.name),
                 ("cards_text", &role.position.cards_text),

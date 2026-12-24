@@ -16,9 +16,10 @@ use std::process;
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Env, IfThere as _, Replace as _, RunError, StoreJson, System, pattern};
+use co_core::{
+    Command, CommandRunner, Env, Globs, IfThere as _, Replace as _, RunError, Sha, StoreJson, System, pattern,
+};
 use co_sys::FileLock;
-use globset::{GlobBuilder, GlobMatcher};
 use indexmap::IndexMap;
 use regex::Regex;
 use serde::Serialize;
@@ -40,7 +41,6 @@ pub const PROMPTS: &str = ".agents";
 /// Under the SessionStart hook's 120 s, so a stuck fetch fails with a message instead of being killed.
 const DEADLINE: Duration = Duration::from_secs(90);
 static GITHUB_SSH: LazyLock<Regex> = pattern!(r"^(?:git@github\.com:|ssh://git@github\.com/)");
-static SHA: LazyLock<Regex> = pattern!(r"^[0-9a-f]{40}$");
 
 /// Why a personality export, a keep list or a task pin cannot be served.
 #[derive(Debug, Error)]
@@ -70,13 +70,8 @@ pub enum PersonalityError {
         heading: String,
     },
     /// A pattern of the working set that does not read as one.
-    #[error("the pin's path {pattern:?} is not a pattern: {source}")]
-    Pattern {
-        /// The pattern.
-        pattern: String,
-        /// Why.
-        source: globset::Error,
-    },
+    #[error("a path of the pin is not a pattern: {0}")]
+    Pattern(#[from] globset::Error),
     /// An entry of the commit that is no file: a link or a submodule.
     #[error("{path} at {short} is not a file, so it cannot be exported")]
     NotAFile {
@@ -317,7 +312,7 @@ impl Checkout {
     }
 
     /// The pins this checkout's tasks recorded, each with the tasks that keep it, in the list's order.
-    pub fn kept(&self) -> Result<IndexMap<String, Vec<String>>, PersonalityError> {
+    pub fn kept(&self) -> Result<IndexMap<Sha, Vec<String>>, PersonalityError> {
         let path = self.folder()?.join(KEEP);
         if fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_symlink()) {
             return Err(PersonalityError::KeepLink(path));
@@ -328,11 +323,11 @@ impl Checkout {
         else {
             return Ok(IndexMap::new());
         };
-        let mut pins: IndexMap<String, Vec<String>> = IndexMap::new();
+        let mut pins: IndexMap<Sha, Vec<String>> = IndexMap::new();
         for line in text.lines() {
             let (commit, task) = line.split_once(' ').unwrap_or((line, ""));
-            if SHA.is_match(commit) {
-                pins.entry(commit.to_owned()).or_default().push(task.to_owned());
+            if let Ok(commit) = commit.parse() {
+                pins.entry(commit).or_default().push(task.to_owned());
             }
         }
         Ok(pins)
@@ -383,16 +378,12 @@ impl Checkout {
 
     /// Removes every entry of `personality/` but the keep list, the personality `exports` and the `prompts` folders of
     /// the company commits kept; a link is removed like any stray entry. Returns the names removed.
-    pub fn prune(
-        &self,
-        exports: &BTreeSet<String>,
-        prompts: &BTreeSet<String>,
-    ) -> Result<Vec<String>, PersonalityError> {
+    pub fn prune(&self, exports: &BTreeSet<Sha>, prompts: &BTreeSet<Sha>) -> Result<Vec<String>, PersonalityError> {
         let path = self.folder()?;
         if !path.is_dir() {
             return Ok(Vec::new());
         }
-        let mut wanted: BTreeSet<OsString> = exports.iter().map(OsString::from).collect();
+        let mut wanted: BTreeSet<OsString> = exports.iter().map(|c| OsString::from(c.as_str())).collect();
         wanted.insert(OsString::from(KEEP));
         wanted.extend(prompts.iter().map(|c| OsString::from(format!("{c}{PROMPTS}"))));
         let mut entries: Vec<(OsString, bool)> = Vec::new();
@@ -439,9 +430,44 @@ impl Checkout {
         let lines = kept
             .iter()
             .flat_map(|(commit, tasks)| tasks.iter().map(move |task| (commit, task)))
-            .filter(|(commit, task)| keep(commit, task))
+            .filter(|(commit, task)| keep(commit.as_str(), task))
             .map(|(commit, task)| format!("{commit} {task}"));
         Ok(lines.collect())
+    }
+
+    /// Lays `export`, a folder of `personality/`, anew: what `fill` writes and `stamp`, read-only, under another name
+    /// first, then swapped in, so a reader sees the whole folder or none, never a link's target. Under [`Checkout::lock`].
+    pub(crate) fn lay(
+        &self,
+        export: &Path,
+        stamp: &str,
+        fill: impl FnOnce(&Path) -> Result<(), PersonalityError>,
+    ) -> Result<(), PersonalityError> {
+        let name = export.file_name().unwrap_or_default().display();
+        let aside = |what: &str| self.0.join(format!(".{EXPORT}.{what}.{name}.{}", process::id()));
+        let (new, old) = (aside("new"), aside("old"));
+        new.delete()?;
+        old.delete()?;
+        fs::create_dir_all(&new).map_err(PersonalityError::io(&new))?;
+        let written = fill(&new).and_then(|()| {
+            let path = new.join(STAMP);
+            fs::write(&path, stamp).map_err(PersonalityError::io(&path))
+        });
+        if let Err(e) = written {
+            new.delete()?;
+            return Err(e);
+        }
+        new.read_only()?;
+        let folder = self.folder()?;
+        fs::create_dir_all(&folder).map_err(PersonalityError::io(&folder))?;
+        match fs::symlink_metadata(export) {
+            Ok(meta) if meta.is_dir() => fs::rename(export, &old),
+            Ok(_) => fs::remove_file(export),
+            Err(_) => Ok(()),
+        }
+        .map_err(PersonalityError::io(export))?;
+        fs::rename(&new, export).map_err(PersonalityError::io(&new))?;
+        old.delete()
     }
 
     /// Replaces the keep list through a temporary file, so a link there is replaced, never written through.
@@ -476,7 +502,7 @@ pub struct Personality {
     reads_export: bool,
     blobs: RefCell<HashMap<String, String>>,
     paths: OnceCell<BTreeSet<String>>,
-    globs: OnceCell<Vec<GlobMatcher>>,
+    globs: OnceCell<Globs>,
 }
 
 impl Personality {
@@ -488,7 +514,7 @@ impl Personality {
 
     fn of(checkout: Checkout, pin: Pin, cache: OnceCell<PathBuf>, url: Option<String>) -> Personality {
         Personality {
-            export: checkout.0.join(EXPORT).join(&pin.commit),
+            export: checkout.0.join(EXPORT).join(pin.commit.as_str()),
             checkout,
             pin,
             cache,
@@ -501,9 +527,9 @@ impl Personality {
     }
 
     /// The same personality at another commit.
-    pub fn at(&self, commit: &str) -> Personality {
+    pub fn at(&self, commit: Sha) -> Personality {
         let pin = Pin {
-            commit: commit.to_owned(),
+            commit,
             ..self.pin.clone()
         };
         Personality::of(self.checkout.clone(), pin, self.cache.clone(), self.url.clone())
@@ -514,7 +540,7 @@ impl Personality {
     pub fn committed(&self) -> Personality {
         Personality {
             reads_export: false,
-            ..self.at(&self.pin.commit)
+            ..self.at(self.pin.commit.clone())
         }
     }
 
@@ -561,7 +587,7 @@ impl Personality {
             return Ok(fs::symlink_metadata(file).is_ok_and(|meta| meta.is_file()));
         }
         if self.paths.get().is_none() {
-            let out = self.cache_git(&["ls-tree", "-r", "-z", "--name-only", &self.pin.commit])?;
+            let out = self.cache_git(&["ls-tree", "-r", "-z", "--name-only", self.pin.commit.as_str()])?;
             let paths = out
                 .split(|b| *b == 0)
                 .filter(|p| !p.is_empty())
@@ -612,7 +638,7 @@ impl Personality {
     /// The stamp an export at the pin holds, in the layout of Python's `json.dumps`.
     fn stamp(&self) -> Result<String, PersonalityError> {
         let stamp = Stamp {
-            commit: &self.pin.commit,
+            commit: self.pin.commit.as_str(),
             paths: &self.pin.paths,
         };
         StoreJson { ascii: true }
@@ -744,36 +770,24 @@ impl Personality {
             "1",
             "--no-tags",
             &self.url(),
-            &self.pin.commit,
+            self.pin.commit.as_str(),
         ])?;
         Ok(true)
     }
 
     /// The working set's patterns: a glob matches a whole path, its `*` within one folder.
-    fn globs(&self) -> Result<&[GlobMatcher], PersonalityError> {
+    fn globs(&self) -> Result<&Globs, PersonalityError> {
         if let Some(globs) = self.globs.get() {
             return Ok(globs);
         }
-        let globs = self
-            .pin
-            .paths
-            .iter()
-            .filter(|p| p.contains('*'))
-            .map(|pattern| {
-                let glob = GlobBuilder::new(pattern).literal_separator(true).build();
-                glob.map(|glob| glob.compile_matcher())
-                    .map_err(|source| PersonalityError::Pattern {
-                        pattern: pattern.clone(),
-                        source,
-                    })
-            })
-            .collect::<Result<_, _>>()?;
+        let globs = self.pin.paths.iter().filter(|p| p.contains('*'));
+        let globs = Globs::new(globs.cloned().collect())?;
         Ok(self.globs.get_or_init(|| globs))
     }
 
     /// Whether the working set holds `path`: a glob that matches it whole, or a path it is or lies under.
     fn exported(&self, path: &str) -> Result<bool, PersonalityError> {
-        Ok(self.globs()?.iter().any(|g| g.is_match(path))
+        Ok(self.globs()?.holds(path)
             || self
                 .pin
                 .paths
@@ -784,7 +798,7 @@ impl Personality {
 
     /// Mode and blob id per path of the working set at the pin.
     fn tree(&self) -> Result<BTreeMap<String, (String, String)>, PersonalityError> {
-        let out = self.cache_git(&["ls-tree", "-r", "-z", &self.pin.commit])?;
+        let out = self.cache_git(&["ls-tree", "-r", "-z", self.pin.commit.as_str()])?;
         let mut tree = BTreeMap::new();
         for line in out.split(|b| *b == 0).filter(|l| !l.is_empty()) {
             let line = String::from_utf8_lossy(line);
@@ -803,34 +817,8 @@ impl Personality {
 
     /// Writes the working set to a new folder, read-only and stamped, then swaps it in for the export.
     fn lay_down(&self) -> Result<(), PersonalityError> {
-        let tmp = self
-            .checkout
-            .0
-            .join(format!(".{EXPORT}.{}.{}", self.pin.short(), process::id()));
-        let old = self.checkout.0.join(format!(".{EXPORT}.old.{}", process::id()));
-        tmp.delete()?;
-        old.delete()?;
-        let written = self.write_files(&tmp);
-        if let Err(e) = written {
-            tmp.delete()?;
-            return Err(e);
-        }
-        let stamp = tmp.join(STAMP);
-        fs::write(&stamp, self.stamp()?).map_err(PersonalityError::io(&stamp))?;
-        tmp.read_only()?;
-        let folder = self.checkout.folder()?;
-        match fs::create_dir(&folder) {
-            Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(PersonalityError::io(&folder)(e)),
-            _ => {}
-        }
-        match fs::symlink_metadata(&self.export) {
-            Ok(meta) if meta.is_symlink() => fs::remove_file(&self.export),
-            Ok(_) => fs::rename(&self.export, &old),
-            Err(_) => Ok(()),
-        }
-        .map_err(PersonalityError::io(&self.export))?;
-        fs::rename(&tmp, &self.export).map_err(PersonalityError::io(&tmp))?;
-        old.delete()
+        self.checkout
+            .lay(&self.export, &self.stamp()?, |folder| self.write_files(folder))
     }
 
     /// Writes each file of the working set at the pin under `folder`, read in one `git cat-file --batch`.
@@ -845,7 +833,6 @@ impl Personality {
         let ids: Vec<String> = tree.values().map(|(_, id)| id.clone()).collect();
         let dir = format!("--git-dir={}", self.cache()?.display());
         let objects = Object::batch(&[&dir], None, &ids)?;
-        fs::create_dir_all(folder).map_err(PersonalityError::io(folder))?;
         for ((path, (mode, id)), object) in tree.iter().zip(objects) {
             let Some(Object { data, .. }) = object.filter(|o| o.kind == "blob" && o.id == *id) else {
                 return Err(PersonalityError::Git {
