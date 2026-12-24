@@ -87,7 +87,7 @@ export function merges(place, press, expect) {
   let note = ''
   /** @type {Merges | null | undefined} */
   let now
-  /** The last titles that came: a read that fails takes none away. @type {MergeTitles['titles']} */
+  /** The last titles that came: a read that fails takes none away, and the page forgets them with all it read. @type {MergeTitles['titles']} */
   let titles = []
 
   /** @param {HeldRequest['pr']} pr */
@@ -150,7 +150,7 @@ export function merges(place, press, expect) {
       // The switch itself answers a press whose answer was lost.
       if (merges?.switched?.at !== now?.switched?.at) note = ''
       now = merges
-      titles = read?.titles ?? titles
+      if (read !== null) titles = read?.titles ?? []
       draw()
     },
   }

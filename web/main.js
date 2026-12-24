@@ -768,6 +768,7 @@ async function live(signal) {
       if (held && (held.started !== next.started || held.unnamed !== next.unnamed)) {
         // What may be shown has changed: nothing read before stays, nor what is on its way.
         asked?.stop.abort()
+        titling?.abort()
         missing?.abort()
         missing = undefined
         asking?.abort()

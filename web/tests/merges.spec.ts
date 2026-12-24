@@ -54,6 +54,17 @@ test('the list never waits for the titles, and keeps them when a read fails', as
   await expect(titled).toBeVisible()
 })
 
+// Break: keep the titles whatever the page forgets.
+test('a title goes once what may be shown has changed', async ({ company, page }) => {
+  await company.open('/#merges')
+  const titled = view(page).getByRole('link', { name: 'Print the menu for summer' })
+  await expect(titled).toBeVisible()
+  delete company.answers['page.merge_titles']
+  company.move('unnamed')
+  await expect(view(page).getByRole('link', { name: 'Pull request 31 of site' })).toBeVisible()
+  await expect(titled).toHaveCount(0)
+})
+
 // Break: keep a gap only below a text or a list, and two headings stick together.
 test('the list of merges stands apart, and counts what it leaves out', async ({ company, page }) => {
   says(company, { holds: [], merged_more: 3 })
