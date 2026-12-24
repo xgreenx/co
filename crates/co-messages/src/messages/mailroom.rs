@@ -397,6 +397,12 @@ impl Mailroom {
         self.index.traffic.wrote(&task.to_string())
     }
 
+    /// The highest number under which something from a chat went out as a message; 0 before the first.
+    pub fn last_chat(&self) -> u32 {
+        let numbers = self.index.traffic.senders().filter_map(|sender| sender.parse().ok());
+        numbers.map(|id: ChatTaskId| id.number()).max().unwrap_or(0)
+    }
+
     /// The lines of the messages a word went out as, and of the answers to it.
     pub fn word_lines(&self, word: WordId) -> (Vec<Line>, Vec<Line>) {
         let word = word.to_string();

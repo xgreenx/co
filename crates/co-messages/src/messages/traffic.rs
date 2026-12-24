@@ -51,6 +51,11 @@ impl Traffic {
         })
     }
 
+    /// Everybody who sent a message.
+    pub fn senders(&self) -> impl Iterator<Item = &str> {
+        self.sent.keys().map(String::as_str)
+    }
+
     /// Whether `member` sent any message.
     pub fn wrote(&self, member: &str) -> bool {
         self.sent.contains_key(member)

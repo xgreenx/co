@@ -536,6 +536,7 @@ impl Daemon {
         let tasks = Arc::new(ChatTasks {
             file: HandedFile::of(&self.home.state_dir(&self.id)),
             settings: Arc::clone(&settings),
+            approvals: self.config.approvals.clone(),
             now,
             clock: Arc::new(SystemClock),
         });

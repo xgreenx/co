@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use co_core::daemon::Serves;
-use co_core::{At, ChatPerson, ChatTaskId, ChatWords, Clock, MANAGER, Refusal, SlackSettings, TaskId};
+use co_core::{Approvals, At, ChatPerson, ChatTaskId, ChatWords, Clock, MANAGER, Refusal, SlackSettings, TaskId};
 use co_messages::members::{KeptStaff, Staff as _};
 use co_messages::messages::WatcherNotice;
 use co_messages::messages::mailroom::Mailroom;
@@ -11,7 +11,7 @@ use co_messages::messages::record::{Record, Sent, Wake};
 use co_messages::word::Company as _;
 use co_slack::{CancelRoute, Cancelled, Cancels, ChatTask, HandRoute, Handover};
 
-use super::handed::{Cancel, Given, Handed, HandedFile, Opened};
+use super::handed::{Cancel, Given, Handed, HandedError, HandedFile, Opened, Terms};
 use super::merged::Merged;
 use crate::cmd::daemon::now::Now;
 
@@ -26,6 +26,8 @@ pub struct ChatTasks {
     pub file: HandedFile,
     /// Who may give tasks.
     pub settings: Arc<Merged<SlackSettings>>,
+    /// The patterns of a credential, which no task may hold.
+    pub approvals: Approvals,
     /// The company's members and tasks, and its messages.
     pub now: Now,
     /// The time.
@@ -46,7 +48,11 @@ impl ChatTasks {
         let settings = self.settings.now()?.value;
         let opened = Self::opened(&self.now.staff)?;
         let now = self.clock.now().into();
-        let answer = self.file.change(|handed| handed.take(task, &settings, &opened, now))?;
+        let terms = Terms {
+            settings: &settings,
+            approvals: &self.approvals,
+        };
+        let answer = self.change(|handed| handed.take(task, terms, &opened, now))?;
         self.tend();
         Ok(answer)
     }
@@ -57,11 +63,19 @@ impl ChatTasks {
         let settings = self.settings.now()?.value;
         let opened = Self::opened(&self.now.staff)?;
         let now = self.clock.now().into();
-        let cancelled = self
-            .file
-            .change(|handed| handed.cancel(cancels, &settings, &opened, now))?;
+        let cancelled = self.change(|handed| handed.cancel(cancels, &settings, &opened, now))?;
         self.tend();
         Ok(cancelled)
+    }
+
+    /// Makes `change` to what was handed in. A number comes after each one the messages know too, so that none comes
+    /// again where the file is gone.
+    fn change<T>(&self, change: impl FnOnce(&mut Handed) -> T) -> Result<T, HandedError> {
+        let sent = self.now.room.read(Mailroom::last_chat);
+        self.file.change(|handed| {
+            handed.count_from(sent);
+            change(handed)
+        })
     }
 
     /// The tasks of the store that came from a chat.
@@ -130,7 +144,7 @@ impl ChatTasks {
                 true,
             )?],
             Handover::Added { id: Some(task) } => {
-                let text = format!("{from} adds to {task}, which they gave over Slack:\n{words}\n{NO_RIGHT}");
+                let text = format!("{from} adds to {task}, a task from Slack:\n{words}\n{NO_RIGHT}");
                 match self.to_lead(task, &text)? {
                     Some(letter) => vec![letter],
                     None => vec![self.to_managers(text, true)?],
@@ -150,7 +164,11 @@ impl ChatTasks {
                 );
                 vec![self.to_managers(text, false)?]
             }
-            Handover::TooMany | Handover::Over | Handover::NoRight | Handover::TooLong { .. } => Vec::new(),
+            Handover::TooMany
+            | Handover::Over
+            | Handover::NoRight
+            | Handover::Credential
+            | Handover::TooLong { .. } => Vec::new(),
         })
     }
 

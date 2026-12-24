@@ -6,7 +6,8 @@ use std::sync::{Mutex, PoisonError};
 use std::{fs, mem};
 
 use co_core::{
-    At, ChatMessage, ChatPerson, ChatTaskId, ChatWords, Chatted, Refusal, Replace as _, SlackSettings, TaskId,
+    Approvals, At, ChatMessage, ChatPerson, ChatTaskId, ChatWords, Chatted, Refusal, Replace as _, SlackSettings,
+    TaskId,
 };
 use co_slack::{Cancelled, Cancels, ChatTask, Handover};
 use jiff::{SignedDuration, Timestamp};
@@ -55,6 +56,15 @@ pub struct Cancel {
     pub by: ChatPerson,
 }
 
+/// What words are judged by.
+#[derive(Clone, Copy, Debug)]
+pub struct Terms<'t> {
+    /// Who may give tasks, how long one is, and how many a day has.
+    pub settings: &'t SlackSettings,
+    /// The patterns of a credential, which no task may hold.
+    pub approvals: &'t Approvals,
+}
+
 /// A task of the store that came from a chat.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Opened {
@@ -99,6 +109,11 @@ impl Handed {
         &self.cancelled
     }
 
+    /// Gives no number up to `last` from now on.
+    pub fn count_from(&mut self, last: u32) {
+        self.last = self.last.max(last);
+    }
+
     fn next(&mut self) -> ChatTaskId {
         let id = ChatTaskId::after(self.last);
         self.last = id.number();
@@ -121,16 +136,16 @@ impl Handed {
         self.task_in(&given.thread).map(|task| task.id)
     }
 
-    /// Takes `task` at `now`, or refuses it, by `settings` and the tasks that are `opened`. A message that came before
-    /// is answered as it was.
-    pub fn take(&mut self, task: &ChatTask, settings: &SlackSettings, opened: &[Opened], now: At) -> Handover {
+    /// Takes `task` at `now`, or refuses it, by `terms` and the tasks that are `opened`. A message that came before is
+    /// answered as it was.
+    pub fn take(&mut self, task: &ChatTask, terms: Terms<'_>, opened: &[Opened], now: At) -> Handover {
         if let Some(given) = self.given.iter().find(|given| given.message == task.message) {
             return given.answer.clone();
         }
         if opened.iter().any(|opened| opened.chatted.message == task.message) {
             return Handover::Taken;
         }
-        let answer = self.judge(task, settings, opened, now);
+        let answer = self.judge(task, terms, opened, now);
         let is_kept = matches!(answer, Handover::Taken | Handover::Added { .. });
         let id = self.next();
         self.given.push(Given {
@@ -145,9 +160,13 @@ impl Handed {
         answer
     }
 
-    fn judge(&self, task: &ChatTask, settings: &SlackSettings, opened: &[Opened], now: At) -> Handover {
+    fn judge(&self, task: &ChatTask, terms: Terms<'_>, opened: &[Opened], now: At) -> Handover {
+        let Terms { settings, approvals } = terms;
         if !task.by.gives_tasks(settings) {
             return Handover::NoRight;
+        }
+        if task.words.hold_secret(approvals) {
+            return Handover::Credential;
         }
         let most = settings.limits.task_characters.get();
         if task.words.characters() > most {
