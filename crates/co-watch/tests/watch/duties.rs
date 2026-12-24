@@ -15,6 +15,7 @@ use co_core::company::{DAILY_ALERT, OWNER};
 use co_core::{At, Clock, Command, CommandRunner, Done, RunError};
 use co_fixtures::clock::Hands;
 use co_fixtures::tasks::TaskFolder;
+use co_messages::envelope::MessageId;
 use co_messages::messages::WATCHER;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Sent, Wake};
@@ -559,6 +560,7 @@ fn a_message_that_does_not_go_out_leaves_the_record_so_the_next_turn_tells_again
     let mut alerts = SiteAlerts {
         source: Arc::new(source(ALERTS).unwrap()),
         kube: desk.clusters.clone(),
+        tried: Vec::new(),
     };
     assert_eq!(desk.texts(desk.duties.turn(&mut alerts)), vec![fires()]);
 }
