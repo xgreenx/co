@@ -5,8 +5,8 @@
 use std::fs;
 use std::sync::Arc;
 
-use co_core::{Limit, Never, QuestionId, StaffLimits, TaskId};
-use co_fixtures::tasks::TaskFolder;
+use co_core::{Assigned, Limit, Never, QuestionId, StaffLimits, TaskId};
+use co_fixtures::tasks::{TaskFolder, session};
 use co_messages::envelope::MessageId;
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::Mailroom;
@@ -36,7 +36,7 @@ struct Kitchen {
     task: TaskId,
     questioning: Questioning,
     /// Removed with the kitchen.
-    _folder: TaskFolder,
+    folder: TaskFolder,
 }
 
 impl Kitchen {
@@ -54,7 +54,7 @@ impl Kitchen {
             },
             task: task.parse().expect("a task"),
             desk,
-            _folder: folder,
+            folder,
         }
     }
 
@@ -292,6 +292,35 @@ fn an_answer_by_message_and_a_mark_both_say_that_the_question_stays_open() {
 
     kitchen.act(LEAD, second, answer("yes")).expect("an answer");
     assert_eq!(reply(ask), None, "it ended");
+}
+
+/// Breaks: let whoever holds the role answer, its asker too; put the question into its asker's next moves.
+#[test]
+fn an_asker_who_becomes_a_team_lead_does_not_answer_its_own_question() {
+    let kitchen = Kitchen::new();
+    let id = kitchen.asked();
+    let leads = Assigned {
+        role: "team-lead".to_owned(),
+        member: DEVELOPER.to_owned(),
+        name: "dry-developer".to_owned(),
+        repo: None,
+        reviews: String::new(),
+    };
+    let write = kitchen
+        .folder
+        .append(kitchen.task.as_str(), &session(MANAGER), leads.into(), None);
+    write.expect("a second team lead");
+
+    for own in [answer("yes"), up("Say yes.")] {
+        let refused = kitchen.act(DEVELOPER, id, own).expect_err("its own question");
+        assert!(refused.contains("only another member of that role"), "{refused}");
+    }
+    assert!(kitchen.questioning.waiting(DEVELOPER).is_empty());
+    let [waiting] = &kitchen.questioning.waiting(LEAD)[..] else {
+        panic!("it waits for the other lead")
+    };
+    assert!(waiting.mine);
+    kitchen.act(LEAD, id, answer("yes")).expect("the other lead's answer");
 }
 
 /// Break: let every member answer; let who has it take it back; take a second answer.
