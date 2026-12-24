@@ -2,6 +2,7 @@
 //! comes off once the request's head is another one.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use std::{io, mem};
@@ -45,6 +46,8 @@ struct Named {
 pub struct OfferNews {
     room: Arc<Room>,
     named: Arc<Mutex<Named>>,
+    /// How many events of these requests came.
+    heard: Arc<AtomicU64>,
 }
 
 impl OfferNews {
@@ -53,6 +56,7 @@ impl OfferNews {
         OfferNews {
             room,
             named: Arc::default(),
+            heard: Arc::default(),
         }
     }
 
@@ -82,25 +86,26 @@ impl Hears for OfferNews {
             named.commits.insert((event.repo.clone(), head.clone()));
         }
         drop(named);
-        self.room.moved(Part::Offers);
+        self.heard.fetch_add(1, Ordering::SeqCst);
+        self.room.wake();
     }
 }
 
 /// What wakes the duty: an event of a request with a line, another line, hold or merge on the owner's list, or a change
 /// of the tasks, whose verdicts and switches it reads.
 struct Moved {
-    room: Arc<Room>,
+    news: OfferNews,
     seen: Option<(BTreeMap<PullRequestRef, Subject>, [u64; 2])>,
 }
 
 impl News for Moved {
     fn wait(&mut self) -> io::Result<()> {
         loop {
-            let (room, seen) = (&self.room, &self.seen);
+            let (OfferNews { room, heard, .. }, seen) = (&self.news, &self.seen);
             let now = room.wait(Instant::now() + IDLE, |mailroom| {
                 let now = (
                     Subject::logged(mailroom),
-                    [Part::Offers, Part::Store].map(|part| room.moves(part)),
+                    [heard.load(Ordering::SeqCst), room.moves(Part::Store)],
                 );
                 (seen.as_ref() != Some(&now)).then_some(now)
             });
@@ -257,7 +262,7 @@ impl<G: GitHub + Send + Sync + 'static, J: Judges> Duty for Offers<G, J> {
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
         Ok(Some(Box::new(Moved {
-            room: Arc::clone(&self.sending.room),
+            news: self.news.clone(),
             seen: None,
         })))
     }

@@ -64,8 +64,6 @@ pub enum Part {
     Disk,
     /// The deployments that go on.
     Deploys,
-    /// What GitHub told of the requests with a merge line.
-    Offers,
 }
 
 /// How often each part changed since the daemon started.
@@ -81,7 +79,6 @@ struct Moves {
     quiet: AtomicU64,
     disk: AtomicU64,
     deploys: AtomicU64,
-    offers: AtomicU64,
 }
 
 impl Moves {
@@ -97,7 +94,6 @@ impl Moves {
             Part::Quiet => &self.quiet,
             Part::Disk => &self.disk,
             Part::Deploys => &self.deploys,
-            Part::Offers => &self.offers,
         }
     }
 }
@@ -199,7 +195,7 @@ impl Room {
 
     /// Wakes every waiter to look at what changed outside the mailroom. Before the open nobody waits here, and the
     /// caller goes on: whoever waits for the open looks after it.
-    pub(crate) fn wake(&self) {
+    pub fn wake(&self) {
         let opening = self.opening.lock().unwrap_or_else(|_| Room::poisoned());
         let opened = self.mailroom.get();
         drop(opening);
