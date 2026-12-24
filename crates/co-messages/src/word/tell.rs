@@ -50,11 +50,10 @@ impl PauseNotices {
         let reach = self.staff.reach()?;
         let directory = &reach.directory;
         let turn = self.turn.lock().whole();
-        // The whole log is read outside the mailroom's lock: the read takes seconds, which every send would wait out.
         let told = self
             .room
-            .read(|mailroom| mailroom.written())
-            .told(said.at)
+            .read(|mailroom| mailroom.watcher_lines(said.at))
+            .heard()
             .map_err(|e| Refusal::new(format!("the daemon cannot read its log: {e}")))?;
         let heard: HashSet<String> = told
             .into_iter()

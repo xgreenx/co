@@ -19,7 +19,7 @@ use co_messages::question::About;
 use co_messages::send::Sending;
 use co_messages::word::{Came, Company, Form, PauseNotices, Word, WordMail, Worded, Words};
 use co_page::talk::{Ask, Entry, Settled, Talk, TalkRoute, TaskTalk, What, WordReader};
-use co_page::waits::OwnerWaits;
+use co_page::waits::{OwnerWaits, WaitingItem};
 use co_store::store::{ReadStore, Store};
 
 use crate::day::{Page, at};
@@ -155,8 +155,8 @@ impl Said {
         WordId::after(n - 1)
     }
 
-    /// The mark of the list's item `n`, as the page tells it.
-    fn mark(&self, n: u32) -> Mark {
+    /// The list's item `n`, as the page tells it.
+    fn item(&self, n: u32) -> WaitingItem {
         let route = OwnerWaits {
             store: Arc::new(ReadStore::folder(self.page.home.path().join("tasks"))),
             room: Arc::clone(&self.mail.room),
@@ -167,7 +167,11 @@ impl Said {
             clock: Arc::new(SystemClock),
         };
         let items = route.serve(()).expect("what waits").items;
-        items.into_iter().find(|item| item.n == n).expect("the item").mark
+        items.into_iter().find(|item| item.n == n).expect("the item")
+    }
+
+    fn mark(&self, n: u32) -> Mark {
+        self.item(n).mark
     }
 
     /// Has dev-1 ask `item` on T-0001, straight on the owner's list.
@@ -349,7 +353,7 @@ fn an_answer_moves_the_owners_list() {
     assert_eq!(said.mail.room.moves(Part::Answers), 1);
 }
 
-/// Break: leave the question out of the item that the page marks.
+/// Break: leave the question out of the item that the page marks, or say of none that it is one.
 #[test]
 fn what_the_page_marks_can_be_answered_and_asked_back() {
     let words = [
@@ -368,7 +372,9 @@ fn what_the_page_marks_can_be_answered_and_asked_back() {
                     .add(vec![Record::Awaited(question())])
                     .expect("an item of the list"),
             }
-            let (item, mark, text) = (1, said.mark(1), text.to_owned());
+            let shown = said.item(1);
+            assert_eq!(shown.question, asked, "the page says whether the answer ends it");
+            let (item, mark, text) = (1, shown.mark, text.to_owned());
             let word = match back {
                 true => Word::AskBack { item, mark, text },
                 false => Word::Answer { item, mark, text },

@@ -155,6 +155,8 @@ export interface Item {
   unread?: boolean
   /** What the owner answered to it, null for words the page may not show; none while it is open, as it is again once it is written anew. */
   answered?: { at: string; words: string | null }
+  /** Set where it asks a question of a task, which the first answer ends: nothing is left to change then. */
+  question?: boolean
 }
 
 /** Where a button stands. */
