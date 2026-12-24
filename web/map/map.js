@@ -20,6 +20,8 @@ const HIGH = 0.72
 /** What the first view shows beyond the innermost orbit: its planets and their signs. */
 const ROUND = 150
 const MARGIN = 60
+/** The red sign of a planet, from its middle; in the map's own measure. */
+const SIGN = 48
 /** Below these zooms the names stand under the planets, the signs grow, and the words of the sun go. */
 const SMALL = 0.85
 const FAR = 0.62
@@ -90,15 +92,18 @@ export function map(place, open, beside = []) {
     place.classList.toggle('map-farthest', at.zoom < FARTHEST)
     arrows.draw(planets)
     overview.frame()
-    const round = [{ x: 0, y: 0, radius: SUN }, ...planets.map((one) => one.place)]
     if (!half.x) return
-    // The name of an orbit goes where no task has its own.
+    // The sun, the planets and the red sign at the edge of one.
+    const round = [
+      { x: 0, y: 0, radius: SUN },
+      ...planets.flatMap(({ place: { x, y, radius }, asks }) => [
+        { x, y, radius },
+        ...(asks ? [{ x: x + radius * Math.SQRT1_2, y: y - radius * Math.SQRT1_2, radius: SIGN }] : []),
+      ]),
+    ].map((one) => ({ ...view.onScreen(one), radius: one.radius * at.zoom }))
     const over = covered()
-    const taken = small ? under.draw(planets, SUN, [{ x: over.x - over.width, y: over.y - over.height, right: over.x + over.width, bottom: over.y + over.height }]) : []
-    orbits.draw(
-      round.map((one) => ({ ...view.onScreen(one), radius: one.radius * at.zoom })),
-      [over, ...taken.map(({ x, y, right, bottom }) => ({ x: (x + right) / 2, y: (y + bottom) / 2, width: (right - x) / 2, height: (bottom - y) / 2 }))],
-    )
+    // The name of an orbit goes where no task has its own.
+    orbits.draw(round, small ? [over, ...under.draw(planets, round, over)] : [over], !small)
   }
 
   /** Puts a planet behind another; one that is there already keeps the focus, and its flight where the browser can. */

@@ -5,15 +5,14 @@ import { called, el } from '../dom.js'
 import { titles } from '../space/titles.js'
 
 /** @import { Task } from '../answers.js' */
-/** @import { Box, Title } from '../space/titles.js' */
-/** @import { camera } from './camera.js' */
+/** @import { Title } from '../space/titles.js' */
+/** @import { Box } from './names.js' */
+/** @import { camera, Point } from './camera.js' */
 /** @import { Place } from './places.js' */
 
 const GAP = 3
 /** How far a name under or over its planet may stand to a side of it, for one near the edge. */
 const ASIDE = [0, 0.2, -0.2, 0.4, -0.4]
-/** The sign of what waits, on the rim of its planet, in the map's own size. */
-const SIGN = 48
 /** Below this width of the window a name is narrower, as `map.css` has it. */
 const NARROW = '(max-width: 37.5rem)'
 /** How far a wall round the sky reaches out of it. */
@@ -54,6 +53,11 @@ export function labels(view, open) {
     all.set(id, { label, title })
     layer.append(label)
     write(label, title)
+    // Wrapped lines leave the box wider than they are; the room beside them is for others.
+    const words = document.createRange()
+    words.selectNodeContents(label)
+    const { width } = words.getBoundingClientRect()
+    if (width) label.style.width = `${Math.ceil(width) + 1}px`
   }
 
   return {
@@ -73,11 +77,11 @@ export function labels(view, open) {
     /**
      * What waits on the owner has its name first, then what is nearest to the middle.
      * @param {{ id: string, place: Place, asks: number }[]} planets
-     * @param {number} sun the radius of the sun
-     * @param {Box[]} covered what lies over the map
+     * @param {(Point & { radius: number })[]} round what no name covers, on the screen
+     * @param {Box} covered what lies over the map
      * @returns {Box[]} where the names stand
      */
-    draw(planets, sun, covered) {
+    draw(planets, round, covered) {
       const { half, at } = view
       const [w, h] = [2 * half.x, 2 * half.y]
       const walls = [
@@ -85,13 +89,13 @@ export function labels(view, open) {
         { x: w, y: -WALL, right: WALL, bottom: WALL },
         { x: -WALL, y: -WALL, right: WALL, bottom: 0 },
         { x: -WALL, y: h, right: WALL, bottom: WALL },
+        { x: covered.x - covered.width, y: covered.y - covered.height, right: covered.x + covered.width, bottom: covered.y + covered.height },
       ]
-      const round = planets.map(({ id, place, asks }) => ({ id, asks, ...view.onScreen(place), r: place.radius * at.zoom }))
-      const signs = round.flatMap(({ asks, x, y, r }) => (asks ? [{ x: x + r * Math.SQRT1_2, y: y - r * Math.SQRT1_2, r: SIGN * at.zoom }] : []))
-      const discs = [...round, ...signs, { ...view.onScreen({ x: 0, y: 0 }), r: sun * at.zoom }]
+      const discs = round.map(({ x, y, radius }) => ({ x, y, r: radius }))
       /** @type {Title[]} */
-      const names = round
-        .toSorted((a, b) => Number(!!b.asks) - Number(!!a.asks) || Math.hypot(a.x - half.x, a.y - half.y) - Math.hypot(b.x - half.x, b.y - half.y))
+      const names = planets
+        .map(({ id, place, asks }) => ({ id, asks, ...view.onScreen(place), r: place.radius * at.zoom }))
+        .sort((a, b) => Number(!!b.asks) - Number(!!a.asks) || Math.hypot(a.x - half.x, a.y - half.y) - Math.hypot(b.x - half.x, b.y - half.y))
         .flatMap(({ id, x, y, r }) => {
           const element = all.get(id)?.label
           const off = r + GAP
@@ -104,7 +108,7 @@ export function labels(view, open) {
           ]
           return element ? [{ element, discs, spots: seen ? spots : [] }] : []
         })
-      return put(names, [...walls, ...covered])
+      return put(names, walls).map(({ x, y, right, bottom }) => ({ x: (x + right) / 2, y: (y + bottom) / 2, width: (right - x) / 2, height: (bottom - y) / 2 }))
     },
   }
 }

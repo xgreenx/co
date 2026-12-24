@@ -48,8 +48,9 @@ export function names(view) {
     /**
      * @param {(Point & { radius: number })[]} round the sun and the planets, on the screen
      * @param {Box[]} covered what lies over the map
+     * @param {boolean} must the innermost orbit has its name even where it covers a planet
      */
-    draw(round, covered) {
+    draw(round, covered, must) {
       const taken = [...covered]
       for (const one of orbits) {
         const { width, height } = one.size
@@ -81,10 +82,10 @@ export function names(view) {
         }
         const line = turns(one.angle).map((angle) => ({ angle, ...view.onScreen(point(angle, one.ring, wide)) }))
         const whole = line.filter(seen)
-        const spots = whole.length || one.orbit !== 'now' ? whole : line.map(inward).filter(seen)
+        const spots = whole.length || !must || one.orbit !== 'now' ? whole : line.map(inward).filter(seen)
         const found =
           spots.find((spot) => room(spot) > GAP / 2) ??
-          (one.orbit === 'now' ? spots.sort((a, b) => room(b) - room(a))[0] : undefined)
+          (must && one.orbit === 'now' ? spots.sort((a, b) => room(b) - room(a))[0] : undefined)
         one.name.hidden = !found
         if (!found) continue
         one.angle = found.angle

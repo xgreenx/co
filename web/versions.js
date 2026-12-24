@@ -1,8 +1,11 @@
 // The version of each image on testnet and on mainnet, side by side.
 
-import { clock, day, el, linked } from './dom.js'
+import { clock, day, el, linked, style } from './dom.js'
 
 /** @import { Image, Parts } from './answers.js' */
+
+// The style comes with the script.
+await style('versions.css')
 
 /**
  * What the two pins say together; nothing when they are the same.
