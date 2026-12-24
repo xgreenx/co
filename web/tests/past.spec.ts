@@ -37,6 +37,7 @@ test('the page of the status ends with what was done, a part at a time', async (
 
 // Break: keep what was read of the task before.
 test('a history that does not come says so, shows none of another task, and is read again', async ({ company, page }) => {
+  await page.clock.install({ time: '2026-05-04T12:00:00Z' })
   await company.open('/#task/T-0001')
   await status(page)
   await expect(past(page).locator('li')).toHaveCount(3)
@@ -45,6 +46,9 @@ test('a history that does not come says so, shows none of another task, and is r
   await page.evaluate(() => { location.hash = '#task/T-0002' })
   await expect(page.locator('#card')).toContainText('Bus times')
   await status(page)
+  await expect(past(page)).toContainText('The history has no answer now.')
+  // Else the page reads it again by itself, and the button is gone before the press.
+  await page.clock.pauseAt('2026-05-04T12:01:00Z')
   await expect(past(page)).toContainText('The history has no answer now.')
   await expect(past(page).locator('li')).toHaveCount(0)
   company.answers['page.history'] = before
