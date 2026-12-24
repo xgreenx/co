@@ -111,6 +111,34 @@ fn a_link_an_address_a_handle_code_or_a_copy_is_left_out_of_the_free_texts() -> 
     Ok(())
 }
 
+/// Breaks: look for a short name in the end of "it's", or for a longer one in "don't"; or drop a quoted letter too.
+#[test]
+fn a_shortened_word_is_nobodys_name() -> Result<(), ReportError> {
+    let report = "I am @s and @t, or @ll, and my friend is @don";
+    for plain in [
+        "It's empty and the button can't be pressed",
+        "It\u{2019}s empty, they\u{2019}ll say it didn\u{2019}t open",
+        "I don't see the button",
+    ] {
+        assert!(
+            read(report, &happened(plain))?.ends_with(&format!("- happened: {plain}\n")),
+            "{plain}"
+        );
+    }
+    for text in [
+        "The page of S's friend is empty",
+        "The page of 'S' is empty",
+        "Don's page is empty",
+    ] {
+        let said = read(report, &happened(text))?;
+        assert!(
+            said.ends_with("- happened: left out, it was not plain words\n"),
+            "{text}: {said}"
+        );
+    }
+    Ok(())
+}
+
 /// Breaks: cut words at spaces alone, or compare a name as one word.
 #[test]
 fn names_are_compared_part_by_part() -> Result<(), ReportError> {

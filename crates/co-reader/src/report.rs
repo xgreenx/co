@@ -47,6 +47,9 @@ pub struct FieldList {
 /// What a report may name somebody by: a handle after its `@`, a mail address, and the last part of a link.
 static NAMES: LazyLock<Regex> = pattern!(r"@([\w.-]+)|([\w.+-]+)@|\w\.\w+/(?:[\w.-]+/)*([\w.-]+)");
 
+/// The part of a shortened word that is nobody's name: all of "don't", and the end of "it's" or "we'll".
+static SHORTENED: LazyLock<Regex> = pattern!(r"(?i)\w+n['\x{2019}]t\b|\b['\x{2019}](?:s|d|m|ll|re|ve)\b");
+
 /// A report as its page holds it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Told {
@@ -72,9 +75,11 @@ impl Told {
             .map(String::as_str)
     }
 
-    /// Whether `parts` hold a name of the visitor's words that is no value of `lists`: a link to the site's own page ends
+    /// Whether `text` holds a name of the visitor's words that is no value of `lists`: a link to the site's own page ends
     /// with one that is.
-    fn names(&self, parts: &[&str], lists: &[FieldList]) -> bool {
+    fn names(&self, text: &str, lists: &[FieldList]) -> bool {
+        let full = SHORTENED.replace_all(text, " ");
+        let (parts, full) = (parts_of(text), parts_of(&full));
         let listed: Vec<Vec<&str>> = lists
             .iter()
             .flat_map(|list| &list.values)
@@ -93,11 +98,15 @@ impl Told {
                     .collect::<Vec<_>>()
             })
             .filter(|name| !name.is_empty() && !listed.iter().any(|own| same(own, name)))
-            .any(|name| parts.windows(name.len()).any(|run| same(run, &name)))
+            .any(|name| {
+                let among = if name.len() == 1 { &full } else { &parts };
+                among.windows(name.len()).any(|run| same(run, &name))
+            })
     }
 
-    /// Whether `parts` hold [`COPIED`] in a row that stand in the report.
-    fn holds(&self, parts: &[&str]) -> bool {
+    /// Whether `text` holds [`COPIED`] parts in a row that stand in the report.
+    fn holds(&self, text: &str) -> bool {
+        let parts = parts_of(text);
         self.texts().any(|text| {
             let own = parts_of(text);
             parts
@@ -114,7 +123,6 @@ impl Told {
         if text.is_empty() || text.chars().count() > TEXT || !text.chars().all(allowed) {
             return None;
         }
-        let parts = parts_of(text);
         let flag = text.split(' ').any(|word| word.len() > 1 && word.starts_with('-'));
         let plain = |word: &str| {
             let digits = word.contains(|c: char| c.is_ascii_digit());
@@ -125,7 +133,7 @@ impl Told {
                 && word.matches('.').count() < 2
         };
         let words = text.split(' ').map(bare_word).all(plain);
-        (!flag && words && !self.names(&parts, lists) && !self.holds(&parts)).then(|| text.to_owned())
+        (!flag && words && !self.names(text, lists) && !self.holds(text)).then(|| text.to_owned())
     }
 }
 
@@ -134,7 +142,7 @@ fn bare_word(word: &str) -> &str {
     word.trim_matches(|c: char| !c.is_alphanumeric())
 }
 
-/// The letters and digits of `text`, apart at every other character.
+/// The runs of letters and digits in `text`; every other character ends one.
 fn parts_of(text: &str) -> Vec<&str> {
     text.split(|c: char| !c.is_alphanumeric())
         .filter(|part| !part.is_empty())
