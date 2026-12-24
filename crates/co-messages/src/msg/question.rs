@@ -1034,7 +1034,7 @@ impl Answer<AnswerRoute> for Questioning {
 
 impl Answer<RaisedRoute> for Questioning {
     /// The questions of `tasks`; of one whose texts stay with its members, any other caller learns that it was asked, to
-    /// whom and since when.
+    /// whom, by whom and since when.
     fn answer(&self, by: &answer::Asking, tasks: Vec<TaskId>) -> Result<TaskQuestions, Refusal> {
         let told = self.sending.room.read(|mailroom| mailroom.questions().of(&tasks));
         let closed = self.build.closed_tasks().map_err(|e| Refusal::new(e.to_string()))?;
