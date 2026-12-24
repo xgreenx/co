@@ -168,12 +168,12 @@ export function row(acts, says, close) {
     pass(waits)
   }
 
-  /** Once nothing waits on the card in front any more, the next one comes, unless he reads a page of it. @param {boolean} waits */
+  /** Once nothing waits on the card in front any more, the next one comes, unless he reads a page of it or a form. @param {boolean} waits */
   function pass(waits) {
     if (waits) due = true
     const made = slots[front]?.made
     // Without an answer nobody knows what still waits.
-    if (waits || !due || !parts?.waits || (made && 'reads' in made && made.reads())) return stay()
+    if (waits || !due || !parts?.waits || (made && 'reads' in made && made.reads()) || document.querySelector('dialog.say[open]')) return stay()
     passes ??= setTimeout(() => {
       stay()
       due = false
@@ -194,6 +194,10 @@ export function row(acts, says, close) {
     } else end.replaceWith(cards)
   }
 
+  // What a form says is read before the next card comes.
+  document.addEventListener('close', ({ target }) => {
+    if (dialog.open && target !== dialog) draw()
+  }, { capture: true })
   // A finger on an answered card keeps it there, so that the answer can be changed.
   cards.addEventListener('pointerdown', () => {
     if (!passes) return

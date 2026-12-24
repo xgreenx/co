@@ -48,7 +48,7 @@ export function ways({ send, button, turn }, draw) {
     answered: (wait) => told(wait) !== undefined && !changing.has(read(wait)),
     /**
      * The forms at one that waits; none for one that is off the list.
-     * @param {Wait} wait @param {'list' | 'tile'} where a tile says itself that an answer was written down
+     * @param {Wait} wait @param {'list' | 'card' | 'tile'} where a card and its tile say themselves that an answer was written down
      */
     wait(wait, where = 'list') {
       const { n, mark, details, recommend, stand, task, what } = wait
@@ -56,6 +56,7 @@ export function ways({ send, button, turn }, draw) {
       /** What blocks a task has no number, so an answer to it is a word about the task. @param {string} text @returns {Word} */
       const words = (text) => (n === undefined || !mark ? { says: 'about', task: `${task}`, text: `“${what}”: ${text}` } : { says: 'answer', item: n, mark, text })
       const brief = where === 'tile'
+      const silent = where !== 'list'
       /** The buttons have the same words at each question, so they carry which one they answer. @param {HTMLElement} buttons */
       const at = (buttons) => {
         buttons.dataset.mark = mark ?? what
@@ -77,7 +78,7 @@ export function ways({ send, button, turn }, draw) {
         return [...said, at(el('div', 'buttons', plain('Change it', () => { changing.add(read(wait)); draw() })))]
       }
       const choices = (details?.choices ?? []).map(({ say }) => {
-        const one = button(brief ? say : `Answer: ${say}`, ({ answer }) => answer(words, wait, keep, brief, say))
+        const one = button(brief ? say : `Answer: ${say}`, ({ answer }) => answer(words, wait, keep, silent, say))
         if (say === recommend) {
           one.classList.add('advise')
           if (brief) one.append(el('small', '', 'advised'))
@@ -86,12 +87,12 @@ export function ways({ send, button, turn }, draw) {
       })
       // Where a button of its own ends it, that one is the advice.
       if (!choices.length && recommend && !stand) {
-        const one = button('As advised', ({ answer }) => answer(words, wait, keep, brief, recommend))
+        const one = button('As advised', ({ answer }) => answer(words, wait, keep, silent, recommend))
         one.classList.add('advise', 'whole')
         one.append(el('small', '', recommend))
         choices.push(one)
       }
-      const own = button(choices.length ? 'Another answer' : 'Answer', ({ answer }) => answer(words, wait, keep, brief))
+      const own = button(choices.length ? 'Another answer' : 'Answer', ({ answer }) => answer(words, wait, keep, silent))
       const last = answer !== undefined
         ? [plain('Keep it', () => { changing.delete(read(wait)); draw() })]
         : n === undefined ? [] : [button('Later', ({ later }) => later(n, wait))]

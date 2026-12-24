@@ -128,6 +128,29 @@ test('a step that is taken back on its way is taken again', async ({ company, pa
   await stands(page, 'Bus times')
 })
 
+/** Break: open a note at an answer on the card without a task, or go on behind a form that is open. */
+test('what has no task is answered in its place, and an open form holds the row', async ({ company, page }) => {
+  writes(company)
+  const waits = company.answers['page.waits']!
+  waits.hidden = 0
+  settle(company, 'Which town comes second?', 'Merge the calendar')
+  await company.open()
+  await edge(page).click()
+  await stands(page, 'Garden shop')
+  await along(page).getByRole('button', { name: 'The next one' }).click()
+  await stands(page, 'Without a task')
+  const form = page.locator('dialog.say[open]')
+  await front(page).getByRole('button', { name: 'Another answer' }).click()
+  await form.locator('textarea').fill('From the mill')
+  settle(company, 'Order new paper')
+  await expect(along(page)).toContainText('Done')
+  await page.waitForTimeout(2_500)
+  await expect(title(page)).toHaveText('Without a task')
+  await form.getByRole('button', { name: 'Not now' }).click()
+  await stands(page, 'Garden shop')
+  await expect(form).toHaveCount(0)
+})
+
 /** Break: leave out the last card, or let a button have the focus first. */
 test('the keys go along the row, and close it', async ({ company, page }) => {
   await company.open()
