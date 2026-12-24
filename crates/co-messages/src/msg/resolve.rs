@@ -8,6 +8,7 @@ use co_store::roster::Directory;
 
 use crate::answer::{Answer, Asking};
 use crate::envelope::{Kind, MessageId, Outgoing, SentTo};
+use crate::members::Reach;
 use crate::messages::mailroom::Mailroom;
 use crate::messages::record::{Parked, Record, Sent, Until};
 use crate::queue::{Resolve, ResolveRoute, Resolved};
