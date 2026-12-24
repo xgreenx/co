@@ -1,10 +1,11 @@
-//! A Bash call whose line zsh would misread, put right before it runs: for the members `build/shell.toml` names, with
+//! A Bash call whose line zsh would misread, put right before it runs: for the members `build/shell.toml` serves, with
 //! each change written down.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use co_core::{At, Build, Clock as _, ConfigError, Home, Refusal, SystemClock, ToolUseId};
+use co_store::roster::Directory;
 use co_watch::listed::FirstFew;
 use serde::{Deserialize, Serialize};
 
@@ -26,9 +27,9 @@ pub struct ShellToml {
     /// Whether any line is.
     #[serde(default)]
     on: bool,
-    /// The members, by name.
+    /// The members, by name; without the list, every standing member and the manager.
     #[serde(default)]
-    members: Vec<String>,
+    members: Option<Vec<String>>,
     /// Whether a line that names a path `.claude/settings.json` closes is refused.
     #[serde(default)]
     pub(crate) closed: bool,
@@ -41,6 +42,14 @@ impl ShellToml {
     /// The table in `build`, read live, so a change holds from the next command on.
     pub fn of(build: &Build) -> Result<ShellToml, ConfigError> {
         Ok(build.read_if_there(FILE)?.unwrap_or_default())
+    }
+
+    /// Whether the lines of `member`, as `directory` knows them, are put right.
+    fn serves(&self, directory: &Directory, member: &str) -> bool {
+        match &self.members {
+            Some(named) => named.iter().any(|name| name == directory.label(member)),
+            None => directory.staff.contains(member) || directory.is_manager(member),
+        }
     }
 }
 
@@ -80,7 +89,7 @@ impl Repaired {
     }
 
     /// `call`'s line put right and written down, with what the member reads of it; none when zsh reads it as it is
-    /// meant, or the settings name no such member.
+    /// meant, or the settings leave the caller out.
     pub(crate) fn of(company: &Company<'_>, call: &Call<'_>) -> Result<Option<(Repaired, String)>, Refusal> {
         let settings = ShellToml::of(company.build())?;
         if !settings.on {
@@ -90,16 +99,22 @@ impl Repaired {
         if misread.repairs().is_empty() {
             return Ok(None);
         }
-        // By the directory, which also names a manager who is not on the staff.
-        let member = company
-            .caller(company.reader()?)
-            .inspect_err(|error| tracing::warn!(%error, "co: no session names a member"));
-        let Some(member) = member.ok().filter(|name| settings.members.contains(name)) else {
+        let Ok(session) = company
+            .session()
+            .inspect_err(|error| tracing::warn!(%error, "co: no session names a member"))
+        else {
+            return Ok(None);
+        };
+        let directory = Directory::load(company.reader()?)?;
+        let Some(member) = directory
+            .member(session)
+            .filter(|member| settings.serves(&directory, member))
+        else {
             return Ok(None);
         };
         let repaired = Repaired {
             at: At::from(SystemClock.now()),
-            member,
+            member: directory.label(member).to_owned(),
             conversation: call.conversation.map(str::to_owned),
             call: call.id.cloned(),
             written: call.line.to_owned(),

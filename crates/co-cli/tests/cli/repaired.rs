@@ -13,7 +13,7 @@ use co_cli::cmd::hook::repaired::Repaired;
 use co_cli::cmd::hook::write::{LINE, WriteHook};
 use co_cli::{Company, Context};
 use co_core::{Build, Env, Home, SystemClock};
-use co_fixtures::tasks::{TaskFolder, session};
+use co_fixtures::tasks::{TaskFolder, assigned, session};
 use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER};
 use serde::Deserialize;
@@ -214,6 +214,31 @@ fn a_manager_s_line_is_put_right_under_that_name() -> Outcome {
     Ok(())
 }
 
+/// Breaks: serve nobody without the list, or everybody; leave the manager out.
+#[test]
+fn without_a_list_every_standing_member_and_the_manager_are_served() -> Outcome {
+    let mut desk = Desk::open("on = true\n")?;
+    let task = desk.tasks.create("The menu", &session("local_manager"));
+    desk.tasks.append(
+        &task.id,
+        &session("local_manager"),
+        assigned("developer", "local_guest", "dry-guest"),
+        None,
+    )?;
+    for (caller, served) in [
+        ("local_developer", true),
+        ("local_manager", true),
+        ("local_guest", false),
+        ("local_stranger", false),
+    ] {
+        desk.session = caller;
+        assert_eq!(desk.answer("cat $H:src/a")?.is_some(), served, "{caller}");
+    }
+    let nobody = Desk::open("on = true\nmembers = []\n")?;
+    assert_eq!(nobody.answer("cat $H:src/a")?, None, "a list of nobody");
+    Ok(())
+}
+
 /// Break: the word or the names unread.
 #[test]
 fn nobody_else_s_line_changes() -> Outcome {
@@ -221,6 +246,7 @@ fn nobody_else_s_line_changes() -> Outcome {
         "on = false\nmembers = [\"dry-developer\"]\n",
         "on = true\nmembers = [\"dry-lead\"]\n",
         "members = [\"dry-developer\"]\n",
+        "on = false\n",
         "",
     ] {
         let desk = Desk::open(shell)?;
