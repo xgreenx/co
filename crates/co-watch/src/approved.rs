@@ -102,7 +102,7 @@ impl Followed {
     fn all(index: &Index, roster: &Roster, table: &MergeTable) -> Vec<Followed> {
         let mut followed = Vec::new();
         for task in index.tasks() {
-            for url in task.prs.keys().filter(|url| !task.settled.contains_key(*url)) {
+            for url in task.unsettled() {
                 let owner = index
                     .task_of(url)
                     .ok()
