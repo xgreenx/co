@@ -5,11 +5,12 @@ use co_store::store::ReadStore;
 use std::collections::BTreeSet;
 use std::fmt;
 use std::slice;
+use std::str::FromStr;
 
 use co_core::company::OWNER;
 use co_core::{
-    Acts, AskedMethod, At, Critical, Decision, DecisionId, GateName, MANAGER, PrState, PullRequestRef, Refusal, Ruling,
-    Sha,
+    Acts, AskedMethod, At, AtError, Critical, Decision, DecisionId, GateName, MANAGER, PrState, PullRequestRef,
+    Refusal, RowIdError, Ruling, Sha,
 };
 use co_github::{
     Act, Acting, AskAgain, FileDiff, GitHub, GitHubReview, MergeMethod, MergeState, MergeStatus, Note, RequiredChecks,
@@ -19,6 +20,7 @@ use co_ledger::needs::Blocked;
 use co_messages::queue::HeldPr;
 use co_store::called::called;
 use co_store::task::{Judge, Listing, Task, Tasks};
+use thiserror::Error;
 
 use crate::company::{Company, CompanyError};
 use crate::decided::Yes;
@@ -87,9 +89,8 @@ pub struct MergeRequest {
     /// The test runs `build/approvals.toml` asks for that the words of its merge line leave out; none without a line that
     /// tells, and then each run the table asks for the files it changes counts as left out.
     pub unnamed: Option<Vec<String>>,
-    /// The moment its merger read it, as the refusal of an earlier call printed it: what stopped that call stops this
-    /// one no more, and what came at that moment or later does.
-    pub read: Option<At>,
+    /// What its merger read of it, as the refusal of an earlier call printed it.
+    pub read: Option<Reading>,
     /// The decision that records the owner's yes to it, where the merge is the owner's.
     pub decision: Option<DecisionId>,
 }
@@ -111,7 +112,63 @@ impl MergeRequest {
 
     /// The look its merger read, at `now`; none for a moment that has not come, which no look had.
     fn look(&self, now: At) -> Option<At> {
-        self.read.filter(|read| *read <= now)
+        self.read.map(|read| read.at).filter(|read| *read <= now)
+    }
+
+    /// The decision its merger read, beside what stopped an earlier call.
+    fn read_decision(&self) -> Option<DecisionId> {
+        self.read.and_then(|read| read.decision)
+    }
+}
+
+/// What the merger of a request read, `<moment>` or `<moment>,<decision>`: what stopped the call that printed it stops the
+/// next one no more, and what came at that moment or later does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reading {
+    /// When that call read the request.
+    pub at: At,
+    /// The decision it showed, for one that does not link the request.
+    pub decision: Option<DecisionId>,
+}
+
+/// Why a text is no [`Reading`].
+#[derive(Debug, Error)]
+pub enum ReadingError {
+    /// Its moment does not read.
+    #[error(transparent)]
+    At(#[from] AtError),
+    /// Its decision does not read.
+    #[error(transparent)]
+    Decision(#[from] RowIdError),
+}
+
+impl From<At> for Reading {
+    fn from(at: At) -> Reading {
+        Reading { at, decision: None }
+    }
+}
+
+impl FromStr for Reading {
+    type Err = ReadingError;
+
+    fn from_str(text: &str) -> Result<Reading, ReadingError> {
+        let Some((at, decision)) = text.split_once(',') else {
+            return Ok(Reading::from(text.parse::<At>()?));
+        };
+        Ok(Reading {
+            at: at.parse()?,
+            decision: Some(decision.parse()?),
+        })
+    }
+}
+
+impl fmt::Display for Reading {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.at)?;
+        match self.decision {
+            Some(decision) => write!(f, ",{decision}"),
+            None => Ok(()),
+        }
     }
 }
 
@@ -178,9 +235,9 @@ impl Stop {
         Stop::new(StopKind::Company, why)
     }
 
-    /// The refusal of `pr`'s merge by `stops`, read at `looked`: the first one reading does not lift, else all of them
-    /// to be read. None without one of either.
-    fn refusal(stops: &[Stop], pr: &PullRequestRef, looked: At) -> Option<Refusal> {
+    /// The refusal of `pr`'s merge by `stops`, which `looked` read: the first one reading does not lift, else all of
+    /// them to be read. None without one of either.
+    fn refusal(stops: &[Stop], pr: &PullRequestRef, looked: Reading) -> Option<Refusal> {
         if let Some(stop) = stops.iter().find(|stop| stop.kind.stands()) {
             return Some(Refusal::new(stop.why.clone()));
         }
@@ -518,7 +575,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 called(role.as_str())
             ))
             .into()),
-            None => Ok(yes),
+            None => match yes.as_ref().and_then(|yes| yes.to_read(request.read_decision())) {
+                Some(why) => Err(Refusal::new(format!("{pr} is not merged: {why}")).into()),
+                None => Ok(yes),
+            },
         }
     }
 
@@ -580,10 +640,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         request: &'r MergeRequest,
         state: &State,
     ) -> Result<Mergeable<'r>, CompanyError> {
-        let mut yes = match self.owner_merges(github, request, state)? {
-            Some(why) => Some(self.yes_over(request, &request.pr, &why)?),
-            None => None,
-        };
+        let mut yeses = Vec::new();
+        if let Some(why) = self.owner_merges(github, request, state)? {
+            yeses.push(self.yes_over(request, &request.pr, &why)?);
+        }
         self.may_merge(&request.pr)?;
         state.holds.as_ref().map_err(Refusal::clone)?;
         let mut stops = self.stops(github, request, state)?;
@@ -593,17 +653,23 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         {
             for stop in &stops {
                 if let Some(part) = stop.kind.owners() {
-                    yes = Some(self.yes_over(request, part, &stop.why)?);
+                    yeses.push(self.yes_over(request, part, &stop.why)?);
                 }
             }
             stops.retain(|stop| stop.kind.owners().is_none());
         }
+        let to_read = yeses.iter().filter_map(|yes| yes.to_read(request.read_decision()));
+        stops.extend(to_read.map(|why| Stop::new(StopKind::ToRead, why)));
         // GitHub may name what it works out now beside these.
         let settled = state.standing.merge.status != MergeStatus::Unknown;
         if !settled && !stops.iter().any(|stop| stop.kind.stands()) {
             return Err(CompanyError::Unsettled(request.pr.clone()));
         }
-        if let Some(refusal) = Stop::refusal(&stops, &request.pr, state.at) {
+        let looked = Reading {
+            at: state.at,
+            decision: request.decision.filter(|_| yeses.iter().any(|yes| !yes.links)),
+        };
+        if let Some(refusal) = Stop::refusal(&stops, &request.pr, looked) {
             return Err(refusal.into());
         }
         let method = self.method(request, &state.standing.merge)?;
@@ -614,7 +680,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             method,
             base: state.standing.ci.base.clone(),
             unnamed,
-            yes,
+            yes: yeses.pop(),
         })
     }
 

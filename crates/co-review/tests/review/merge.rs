@@ -23,7 +23,7 @@ use co_github::{
     Tips,
 };
 use co_messages::queue::HeldPr;
-use co_review::merge::{Attempt, MergeRequest, Merging, StopKind};
+use co_review::merge::{Attempt, MergeRequest, Merging, Reading, StopKind};
 use co_store::roster::Change;
 use co_store::task::{Carries, CarryError, Step, Turn};
 
@@ -246,7 +246,7 @@ impl Merge<'_> {
             sha: HEAD.parse()?,
             joint: false,
             unnamed: None,
-            read,
+            read: read.map(Reading::from),
             decision: None,
         };
         let mut co = desk.co(key);

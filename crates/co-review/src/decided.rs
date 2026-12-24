@@ -30,6 +30,22 @@ pub struct Yes {
     pub settles: String,
     /// The request whose merge it says yes to.
     pub(crate) pr: PullRequestRef,
+    /// Whether its words or what it settles link the request.
+    pub(crate) links: bool,
+}
+
+impl Yes {
+    /// What its merger reads before it counts: a decision that does not link the request may be about something else.
+    /// None for one that links it, and for `read`, the decision its merger has read.
+    pub(crate) fn to_read(&self, read: Option<DecisionId>) -> Option<String> {
+        let seen = self.links || read == Some(self.decision);
+        (!seen).then(|| {
+            format!(
+                "{} does not link {}. It settles: {}",
+                self.decision, self.pr, self.settles
+            )
+        })
+    }
 }
 
 impl fmt::Display for Yes {
@@ -108,8 +124,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// The owner's yes to the merge of `pr` that `id` records. Refused unless it is recorded and holds for `pr`: for a
-    /// task that links it, its repository, a project that has it, or the company. One for a single act counts, as this
-    /// merge is one.
+    /// task that links it, its repository, a project that has it, or the company. One for a single act counts where it
+    /// links `pr`: the act is that merge, and no other request merges by it.
     pub(crate) fn yes_to(&self, id: DecisionId, pr: &PullRequestRef) -> Result<Yes, CompanyError> {
         let refused = |why: String| Refusal::new(format!("{pr} is not merged by {id}: {why}."));
         let store = self.store.as_ref();
@@ -117,8 +133,19 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let decision = ledger
             .recorded(id)
             .ok_or_else(|| refused("nobody recorded it".to_owned()))?;
+        let links = [&decision.words, &decision.settles]
+            .into_iter()
+            .any(|text| PullRequestRef::linked(text).any(|linked| linked == *pr));
         match ledger.hold(decision, &Moment::at(store, day(store.now()))) {
-            Hold::Holds | Hold::Over(Over::Used) => {}
+            Hold::Holds => {}
+            Hold::Over(Over::Used) if links => {}
+            Hold::Over(Over::Used) => {
+                let why = format!(
+                    "it is for one act and does not link this request. It settles: {}",
+                    decision.settles
+                );
+                return Err(refused(why).into());
+            }
             Hold::Over(over) => return Err(refused(format!("it is over, {over}")).into()),
             Hold::Unsorted => return Err(refused("nobody has said for whom it holds".to_owned()).into()),
         }
@@ -134,6 +161,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 decision: id,
                 settles: decision.settles.clone(),
                 pr: pr.clone(),
+                links,
             }),
             false => Err(refused("it holds for something else".to_owned()).into()),
         }

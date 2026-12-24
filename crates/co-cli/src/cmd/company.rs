@@ -38,7 +38,7 @@ use co_review::findings::Findings;
 use co_review::holds::Holds;
 use co_review::link::{Link, LinkedFrom, Linking};
 use co_review::live::Live;
-use co_review::merge::{Attempt, MergeRequest, Merged, Merging};
+use co_review::merge::{Attempt, MergeRequest, Merged, Merging, Reading};
 use co_review::plan::{Freed, HandFile, Planned, Rewrite};
 use co_review::verdict::{Judgment, Word};
 use co_staff::card::RECENT_ASK;
@@ -762,11 +762,12 @@ pub struct MergeArgs {
     /// The merge lines, `M-…`, whose PRs merge at the heads they name.
     #[arg(long, num_args = 1.., value_parser = MergeArgs::line)]
     re: Vec<MessageId>,
-    /// You read what an earlier call stopped on: the moment that call printed, for one PR a call. What came since stops
-    /// the merge again.
-    #[arg(long, value_name = "MOMENT")]
-    read: Option<At>,
+    /// You read what an earlier call stopped on: the moment that call printed, with the decision it showed, for one PR a
+    /// call. What came since stops the merge again, and so does another decision.
+    #[arg(long, value_name = "MOMENT[,DECISION]")]
+    read: Option<Reading>,
     /// The decision that records the owner's yes to a merge that is the owner's, for one PR a call; a manager's alone.
+    /// One that does not link the PR stops the merge until --read, and one for a single act has to link it.
     #[arg(long)]
     decision: Option<DecisionId>,
 }

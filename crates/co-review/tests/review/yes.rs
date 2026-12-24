@@ -9,21 +9,24 @@ use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, URL, commit_id, pull, subject, verdict_of};
 use co_ledger::Signature;
 use co_ledger::decisions::{Ends, Ledger, Level};
-use co_review::merge::MergeRequest;
+use co_review::merge::{MergeRequest, Reading};
 
 use crate::fixture::{Desk, LATER, Outcome, SECOND_REPO, Told};
 use crate::merge::{Merges as _, OLD, github, joining, with};
 
 const TODAY: &str = "2026-12-17";
 
-/// A merge of PR 9 at [`HEAD`], read by the manager, with the decision it names.
+/// A merge of PR 9 at [`HEAD`], read by the manager together with the decision it names.
 fn request(decision: Option<DecisionId>) -> Outcome<MergeRequest> {
     Ok(MergeRequest {
         pr: URL.parse()?,
         sha: HEAD.parse()?,
         joint: false,
         unnamed: None,
-        read: Some(LATER.parse()?),
+        read: Some(Reading {
+            at: LATER.parse()?,
+            decision,
+        }),
         decision,
     })
 }
@@ -138,13 +141,11 @@ fn it_passes_a_path_of_the_owners_too() -> Outcome {
     Ok(())
 }
 
-/// Breaks, each in turn: take a decision nobody recorded, one that is over, one for another task or another repository;
-/// refuse one for a single act, which the ledger calls used.
+/// Breaks, each in turn: take a decision nobody recorded, one that is over, one for another task or another repository.
 #[test]
 fn only_a_decision_that_holds_for_the_request_says_yes() -> Outcome {
     let desk = Desk::asking()?;
     let tried = |id| desk.merge_with("manager", &github(), &request(Some(id))?);
-    let pr: PullRequestRef = URL.parse()?;
     let whole = |task: &str| -> Outcome<Level> {
         Ok(Level::Task {
             task: task.parse()?,
@@ -177,15 +178,68 @@ fn only_a_decision_that_holds_for_the_request_says_yes() -> Outcome {
         let refused = tried(desk.decision(TODAY, level, ends)?)?.unwrap_err();
         assert!(refused.contains("it holds for something else"), "{refused}");
     }
+    Ok(())
+}
 
-    for (level, ends) in [
-        (whole(&desk.task)?, Ends::Used),
-        (Level::Repository(pr.repo), Ends::Replaced),
-        (Level::Company, Ends::Replaced),
-    ] {
-        let id = desk.decision(TODAY, level, ends)?;
-        assert_eq!(tried(id)?, Ok(Some(id)));
+/// Breaks: let a yes that links no request merge unread, and a wrong number merges by a decision on something else; take
+/// the link of another request for this one's; let a moment alone, or one that showed another decision, count as read.
+#[test]
+fn a_yes_that_does_not_link_the_request_is_read_first() -> Outcome {
+    let desk = Desk::asking()?;
+    let unread = |id| -> Outcome<MergeRequest> {
+        Ok(MergeRequest {
+            read: None,
+            ..request(Some(id))?
+        })
+    };
+    let pr: PullRequestRef = URL.parse()?;
+    for level in [Level::Repository(pr.repo), Level::Company] {
+        for settles in ["how a text is written", &format!("{URL}0 may merge")] {
+            let id = desk.decision_on(TODAY, level.clone(), Ends::Replaced, settles)?;
+            let refused = desk.merge_with("manager", &github(), &unread(id)?)?.unwrap_err();
+            assert!(refused.contains(&format!("It settles: {settles}")), "{refused}");
+            let read: Reading = refused
+                .trim_end_matches('.')
+                .rsplit_once("then add --read ")
+                .ok_or("the moment")?
+                .1
+                .parse()?;
+            assert_eq!(read.decision, Some(id));
+            let another = desk.decision_on(TODAY, Level::Company, Ends::Replaced, "what is tested")?;
+            for (named, read) in [(another, read), (id, Reading::from(read.at))] {
+                let asked = MergeRequest {
+                    read: Some(read),
+                    ..request(Some(named))?
+                };
+                let refused = desk.merge_with("manager", &github(), &asked)?.unwrap_err();
+                assert!(refused.contains(&format!("{named} does not link")), "{refused}");
+            }
+            let asked = MergeRequest {
+                read: Some(read),
+                ..request(Some(id))?
+            };
+            assert_eq!(desk.merge_with("manager", &github(), &asked)?, Ok(Some(id)));
+        }
+        let id = desk.decision_on(TODAY, level, Ends::Replaced, &format!("the manager may merge {URL}"))?;
+        assert_eq!(desk.merge_with("manager", &github(), &unread(id)?)?, Ok(Some(id)));
     }
+    Ok(())
+}
+
+/// Break: take a yes for one act for any request it reaches, and it merges a second one.
+#[test]
+fn a_yes_for_one_act_merges_only_the_request_it_links() -> Outcome {
+    let desk = Desk::asking()?;
+    let tried = |settles: &str| -> Outcome<_> {
+        let task = desk.id().clone();
+        let level = Level::Task { task, rows: Vec::new() };
+        let id = desk.decision_on(TODAY, level, Ends::Used, settles)?;
+        Ok((id, desk.merge_with("manager", &github(), &request(Some(id))?)?))
+    };
+    let refused = tried(&format!("{URL}0 may merge"))?.1.unwrap_err();
+    assert!(refused.contains("for one act and does not link"), "{refused}");
+    let (id, merged) = tried(&format!("{URL} may merge"))?;
+    assert_eq!(merged, Ok(Some(id)));
     Ok(())
 }
 
