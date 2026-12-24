@@ -157,7 +157,8 @@ impl Standing {
     /// The head's checks: the ones that failed by name, the ones billing kept from starting apart. Once the required
     /// ones passed, a cancelled one is named as that and fails nothing.
     fn checks(&self) -> String {
-        let through = self.ci.required_checks() == RequiredChecks::Passed;
+        let required = self.ci.required_checks();
+        let through = required == RequiredChecks::Passed;
         let (cancelled, failing): (Vec<_>, Vec<_>) = self
             .ci
             .failing
@@ -178,6 +179,7 @@ impl Standing {
                 format!("{} passed; {cancelled}", self.ci.passed.len())
             }
             (false, _) => parts.join("; "),
+            (true, _) if matches!(required, RequiredChecks::Untested(_)) => required.to_string(),
             (true, None) => "none".to_owned(),
             (true, Some(RollupState::Success)) => format!("{} passed", self.ci.passed.len()),
             (true, Some(state)) => state.to_string(),

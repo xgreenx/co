@@ -40,4 +40,10 @@ impl MainRow {
     pub fn read(text: &str) -> Result<Vec<MainRow>, ConfigError> {
         Build::parse::<MainRows>(RUNS, text).map(|rows| rows.main)
     }
+
+    /// The jobs that `rows` name for `branch` of `repo`.
+    pub fn jobs(rows: &[MainRow], repo: &Repo, branch: &str) -> Vec<String> {
+        let rows = rows.iter().filter(|row| row.repo == *repo && row.branch == branch);
+        rows.flat_map(|row| row.workflows.values().cloned()).collect()
+    }
 }

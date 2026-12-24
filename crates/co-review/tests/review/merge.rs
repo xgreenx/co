@@ -610,6 +610,32 @@ fn a_failed_or_running_check_stops_the_merge_until_read_and_one_billing_refused_
     Ok(())
 }
 
+/// Break: merge a head on which every check passed, though the one that tests it has not started; or let the merger's
+/// read lift that.
+#[test]
+fn a_head_whose_tests_have_not_started_does_not_merge() -> Outcome {
+    let desk = Desk::open()?.approved(URL)?.later();
+    let checks = |passed: &[&str]| {
+        let passed: Vec<String> = passed.iter().map(ToString::to_string).collect();
+        with(|ci, _, _| (ci.passed, ci.tests) = (passed, vec!["ci".to_owned()]))
+    };
+    let merge = |github: &FakeGitHub, read| {
+        Merge {
+            desk: &desk,
+            github,
+            read,
+        }
+        .by("manager")
+    };
+    let untested = checks(&["DCO"])?;
+    for read in [None, Some(LATER.parse()?)] {
+        let why = merge(&untested, read)?.unwrap_err();
+        assert!(why.contains("is not tested yet: ci."), "{why}");
+    }
+    assert!(merge(&checks(&["DCO", "ci"])?, None)?.is_ok());
+    Ok(())
+}
+
 #[test]
 fn red_checks_github_names_none_of_stop_the_merge_until_read() -> Outcome {
     let desk = Desk::open()?.approved(URL)?.later();

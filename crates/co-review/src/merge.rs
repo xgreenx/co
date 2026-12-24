@@ -10,8 +10,8 @@ use co_core::{
     Acts, AskedMethod, At, Critical, Decision, GateName, MANAGER, PrState, PullRequestRef, Refusal, Ruling, Sha,
 };
 use co_github::{
-    Act, Acting, AskAgain, FileDiff, GitHub, GitHubReview, MergeMethod, MergeState, MergeStatus, Note, RollupState,
-    Seen,
+    Act, Acting, AskAgain, FileDiff, GitHub, GitHubReview, MergeMethod, MergeState, MergeStatus, Note, RequiredChecks,
+    RollupState, Seen,
 };
 use co_ledger::needs::Blocked;
 use co_messages::queue::HeldPr;
@@ -615,6 +615,9 @@ impl Company<'_> {
                 vetoers.join(", ")
             );
             stops.push(Stop::new(veto, why));
+        }
+        if let checks @ RequiredChecks::Untested(_) = ci.required_checks() {
+            stops.push(Stop::company(format!("{pr} is {checks}.")));
         }
         if let (Some(_), Some(lacks)) = (&state.reviews, state.approved.lacks()) {
             stops.push(Stop::new(StopKind::Review, format!("{pr} has {lacks}.")));

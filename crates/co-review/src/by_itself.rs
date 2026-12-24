@@ -437,8 +437,10 @@ impl Company<'_> {
         // GitHub starts no run for a head in conflict, so a check that is missing there does not come.
         let comes = standing.merge.status != MergeStatus::Dirty;
         if comes
-            && (matches!(ci.required_checks(), RequiredChecks::Running(_))
-                || !ci.running.is_empty()
+            && (matches!(
+                ci.required_checks(),
+                RequiredChecks::Untested(_) | RequiredChecks::Running(_)
+            ) || !ci.running.is_empty()
                 || matches!(ci.state, Some(RollupState::Pending | RollupState::Expected)))
         {
             leaves.push(Leaves::Running);

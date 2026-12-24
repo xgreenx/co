@@ -687,6 +687,7 @@ impl Ci {
             ),
             running: first_of_each(runs().filter(|c| !c.failed() && !c.passed()).map(Context::name)),
             required: raw.base_ref.map(RuledRef::required).unwrap_or_default(),
+            tests: Vec::new(),
             opener: raw.author.map_or_else(Login::ghost, |a| a.login),
             branch: raw.head_ref_name,
             base: raw.base_ref_name,
