@@ -432,7 +432,9 @@ export function card(place, acts, says, close) {
     const who = on.map((name) => ({ name, member: members?.members.find((member) => member.name === name) }))
     const busy = new Set(who.filter(({ member }) => member?.state === 'working').map(({ name }) => name))
     const working = !task.paused && busy.size > 0
-    now.textContent = task.paused ? 'Paused' : working ? 'In work' : own.length ? 'Waits for you' : 'Nobody at work on it'
+    first.show(own)
+    const left = first.left()
+    now.textContent = task.paused ? 'Paused' : working ? 'In work' : left ? 'Waits for you' : 'Nobody at work on it'
     work.hidden = !working
     const underWay = task.rows.filter((row) => row.owners.some((owner) => busy.has(owner)))
     /** @param {Row} row */
@@ -444,8 +446,6 @@ export function card(place, acts, says, close) {
       ...(task.merges_without_owner ? [] : [el('p', '', 'Each of its requests waits for your yes.')]),
     ))
     swap(turns, el('div', '', says.task(task, parts)), back)
-    first.show(own)
-    const left = first.left()
     mark.textContent = left ? `${left}` : ''
     mark.hidden = !left
     chat.ariaLabel = left ? `Chat, ${left} ${left === 1 ? 'question waits' : 'questions wait'} on you` : 'Chat'

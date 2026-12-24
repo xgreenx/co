@@ -178,6 +178,7 @@ details.ask:not([open]) { border-color: var(--line); background: none; box-shado
 .first { display: none; }
 
 dialog.card { width: min(46rem, 100% - 2rem); max-width: none; height: min(50rem, 100dvh - 2rem); max-height: none; overflow: hidden; padding: 0; border: 0; border-radius: var(--r-card); background: none; color: var(--ink); box-shadow: 0 1.8rem 5.6rem var(--shade); }
+.failed { display: grid; place-content: center; justify-items: center; gap: 1rem; height: 100%; padding: 1.5rem; background: var(--panel); }
 dialog.card::backdrop { background: color-mix(in srgb, var(--ground) 70%, transparent); }
 
 /* What happened, played back on the map: the map keeps the room above it. */

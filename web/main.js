@@ -255,7 +255,7 @@ async function drawCard() {
     if (!loaded && named()) {
       const again = el('button', 'button', 'Load the page again')
       again.addEventListener('click', () => location.reload())
-      dialog.replaceChildren(el('p', 'none', 'The card did not load.'), again)
+      dialog.replaceChildren(el('div', 'failed', el('p', '', 'The card did not load.'), again))
       if (!dialog.open) dialog.showModal()
     }
     if (!loaded) return
@@ -286,10 +286,15 @@ function close() {
   void drawCard()
 }
 
+// A page of the card closes first. The key is taken before it cancels the dialog: a browser lets a page stop only the
+// first `cancel` after a press.
+dialog.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && shown?.back()) event.preventDefault()
+})
 dialog.addEventListener('cancel', (event) => {
   event.preventDefault()
-  // A page of the card closes first.
-  if (!shown?.back()) close()
+  // The gesture "back" of a phone comes without a key.
+  if (!event.cancelable || !shown?.back()) close()
 })
 dialog.addEventListener('click', (event) => event.target === dialog && close())
 addEventListener('popstate', () => {
