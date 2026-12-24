@@ -45,7 +45,7 @@ for (const [size, width, height] of [['phone', 390, 844], ['laptop', 1280, 800]]
     many(company)
     await company.open()
     await expect.poll(() => names(page).count()).toBeGreaterThan(5)
-    expect(await names(page).first().evaluate((one) => one.getBoundingClientRect().height)).toBeGreaterThan(12)
+    await expect.poll(() => names(page).first().evaluate((one) => one.getBoundingClientRect().height)).toBeGreaterThan(12)
     expect(await faults(page)).toEqual([])
     // One that is cut ends after a whole word.
     const cut = (await names(page).allTextContents()).filter((one) => one.endsWith('…')).map((one) => one.slice(0, -1))
@@ -53,8 +53,8 @@ for (const [size, width, height] of [['phone', 390, 844], ['laptop', 1280, 800]]
     for (const one of cut) expect(TITLES.some((title) => title.startsWith(one) && /^[ ,:]/.test(title.slice(one.length))), one).toBe(true)
     await page.screenshot({ path: info.outputPath('names.png') })
     await page.getByRole('button', { name: 'Whole map' }).click()
+    await expect.poll(() => names(page).count()).toBeGreaterThan(5)
     await expect.poll(() => faults(page)).toEqual([])
-    expect(await names(page).count()).toBeGreaterThan(5)
   })
 
 // Break: do not listen for a click on the name.
