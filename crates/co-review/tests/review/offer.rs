@@ -57,7 +57,7 @@ fn titled(mut github: FakeGitHub, outside: bool) -> Outcome<FakeGitHub> {
 
 impl Desk {
     /// The desk where request 9 has its approves, and the owner merges each request of its task.
-    fn asking() -> Outcome<Desk> {
+    pub(crate) fn asking() -> Outcome<Desk> {
         let desk = Desk::open()?.approved(URL)?;
         let asks = MergesWithoutOwner {
             on: false,

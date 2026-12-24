@@ -37,13 +37,6 @@ fn asks() -> MergesWithoutOwner {
     }
 }
 
-/// PR 9 approved, in a task that asks the owner about each merge.
-fn asking() -> Outcome<Desk> {
-    let desk = Desk::open()?.approved(URL)?;
-    desk.write_as("manager", asks())?;
-    Ok(desk)
-}
-
 impl Desk {
     /// The id of a yes for the whole of its task.
     fn say_yes(&self) -> Outcome<DecisionId> {
@@ -72,7 +65,7 @@ impl Desk {
 /// and nobody learns how to give it.
 #[test]
 fn a_manager_merges_what_the_owner_merges_by_their_recorded_yes() -> Outcome {
-    let desk = asking()?;
+    let desk = Desk::asking()?;
     let refused = desk.merge_with("manager", &github(), &request(None)?)?.unwrap_err();
     assert!(refused.starts_with(&format!("{OWNER} merges {URL}: ")), "{refused}");
     assert!(refused.contains("--decision P-…"), "{refused}");
@@ -123,7 +116,7 @@ fn it_passes_a_path_of_the_owners_too() -> Outcome {
 /// refuse one for a single act, which the ledger calls used.
 #[test]
 fn only_a_decision_that_holds_for_the_request_says_yes() -> Outcome {
-    let desk = asking()?;
+    let desk = Desk::asking()?;
     let tried = |id| desk.merge_with("manager", &github(), &request(Some(id))?);
     let pr: PullRequestRef = URL.parse()?;
     let whole = |task: &str| -> Outcome<Level> {
@@ -174,7 +167,7 @@ fn only_a_decision_that_holds_for_the_request_says_yes() -> Outcome {
 /// Break: return the yes before the request's own stops are read, and each of these merges.
 #[test]
 fn a_yes_lifts_no_other_stop() -> Outcome {
-    let desk = asking()?;
+    let desk = Desk::asking()?;
     let asked = MergeRequest {
         read: None,
         ..request(Some(desk.say_yes()?))?
@@ -209,7 +202,7 @@ fn a_yes_lifts_no_other_stop() -> Outcome {
 /// the next; refuse a task that asks the owner by then, though the yes is named.
 #[test]
 fn a_yes_is_read_again_right_before_the_merge() -> Outcome {
-    let desk = asking()?;
+    let desk = Desk::asking()?;
     let yes = desk.say_yes()?;
     let github = github();
     let requests = [request(Some(yes))?, request(Some(yes))?];
