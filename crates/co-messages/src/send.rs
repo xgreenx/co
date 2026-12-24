@@ -244,6 +244,7 @@ impl Sending {
                 to,
                 unopened,
                 passed_over,
+                question: None,
             },
         })
     }

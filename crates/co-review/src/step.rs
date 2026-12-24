@@ -126,7 +126,7 @@ impl Company<'_> {
             _ => &[MANAGER, TEAM_LEAD],
         };
         let store = self.store;
-        // Asked before the write, so the daemon is never waited for under the store's lock.
+        // Asked before the write, so this waits for the daemon outside the store's lock.
         let questions = match step {
             Step::Done => self.open_questions(task_id)?,
             _ => Vec::new(),

@@ -2,7 +2,7 @@
 
 use super::asking::asks;
 use super::asks::Unexpected;
-use super::{ANSWER, EmptyPlaces, Mail, Opener, Print as _};
+use super::{ANSWER, EmptyPlaces, Mail, Opener, Print as _, StaysOpen};
 use clap::Args;
 use co_core::company::OWNER_WORD;
 use co_core::daemon::ask;
@@ -477,8 +477,8 @@ impl fmt::Display for Lacking {
 
 /// The line `co msg send` prints: the id, the address, who got it, whose session rang, when a quiet window lets it wake
 /// the others and who cannot hear it; then a line for each member its limits kept it
-/// from, and one naming the messages it
-/// cites that its sender or a recipient cannot open.
+/// from, one naming the messages it cites that its sender or a recipient cannot open, and one for the question that its
+/// answer leaves open.
 pub(crate) struct Sent<'a> {
     /// The address it was sent to.
     pub(crate) address: &'a str,
@@ -523,6 +523,9 @@ impl fmt::Display for Sent<'_> {
                 f,
                 "it cites {ids}, which you or a recipient cannot open: quote the part they need instead of {it}."
             )?;
+        }
+        if let Some(question) = self.sent.question.filter(|_| self.sent.to.is_empty()) {
+            writeln!(f, "{}", StaysOpen(question))?;
         }
         Ok(())
     }

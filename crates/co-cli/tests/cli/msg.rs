@@ -5,7 +5,7 @@
 use clap::Parser;
 use co_cli::NO;
 use co_cli::cmd::msg::{
-    BodyFile, EmptyPlaces, Inbox, Mail, MarkRead, Msg, Opener, Prompt, Send, Show, Since, Timeout, Unread, Wait,
+    BodyFile, EmptyPlaces, Inbox, Mail, MarkRead, Msg, Opener, Prompt, Send, Show, Since, Take, Timeout, Unread, Wait,
 };
 use co_core::company::OWNER;
 use co_core::daemon::{Daemon, Reply, Request, Route, Socket, Stamp, StoreId, Unanswered};
@@ -18,6 +18,7 @@ use co_messages::envelope::{
     Arrived, Delivery, Envelope, InboxAsk, InboxRoute, Kind, MergeAsk, Message, MessageId, Outgoing, ReadRoute,
     Received, Recipient, SendRoute, Sender, SentTo, ShowRoute, WaitAsk, WaitRoute,
 };
+use co_messages::msg::taken::Marked;
 use co_messages::queue::{Resolve, ResolveRoute, Resolved};
 use co_sys::Process;
 use serde::Serialize;
@@ -265,6 +266,7 @@ fn a_send_asks_with_the_body_file_s_text_and_prints_who_got_it_whose_session_ran
         to: vec![recipient("dev-3", true), later],
         unopened: Vec::new(),
         passed_over: Vec::new(),
+        question: None,
     };
     let member = Member::with(Scripted::new().then(&sent));
     let send = Send {
@@ -304,6 +306,7 @@ fn a_send_citing_messages_a_recipient_cannot_open_names_them() {
         to: vec![recipient("dev-3", false)],
         unopened: vec![id("M-74001"), id("M-74002")],
         passed_over: Vec::new(),
+        question: None,
     };
     let member = Member::with(Scripted::new().then(&sent));
     let send = Send {
@@ -361,6 +364,7 @@ fn a_merge_line_names_the_main_its_head_merged_in_after_main_moved_past_it() {
         to: vec![recipient("manager", true)],
         unopened: Vec::new(),
         passed_over: Vec::new(),
+        question: None,
     };
     let clone = repo.path().to_owned();
     let checked = head.clone();
@@ -420,6 +424,7 @@ fn line_told(name: &str, text: &str, fill: impl Fn(&mut FakeGitHub, &str, &str) 
         to: vec![recipient("manager", false)],
         unopened: Vec::new(),
         passed_over: Vec::new(),
+        question: None,
     };
     let clone = repo.path().to_owned();
     let url = format!("https://github.com/{REPO}/pull/7");
@@ -478,6 +483,7 @@ fn places_told(
         to: vec![recipient("manager", false)],
         unopened: Vec::new(),
         passed_over: Vec::new(),
+        question: None,
     };
     let clone = repo.path().to_owned();
     let shown = head.clone();
@@ -726,6 +732,7 @@ fn a_send_names_each_recipient_that_cannot_hear_it_after_the_rang_session() {
         to: vec![stopped, recipient("dev-4", true), left],
         unopened: Vec::new(),
         passed_over: Vec::new(),
+        question: None,
     };
     let member = Member::with(Scripted::new().then(&sent));
     let send = Send {
@@ -1299,6 +1306,7 @@ fn a_send_with_no_deadline_asks_with_it() {
         to: vec![recipient("perf-1", false)],
         unopened: Vec::new(),
         passed_over: Vec::new(),
+        question: None,
     };
     let member = Member::with(Scripted::new().then(&sent));
     let send = Send {
@@ -1324,6 +1332,7 @@ fn an_answer_that_asks_without_the_flag_is_told_to_its_writer() {
         to: vec![recipient("lead-1", false)],
         unopened: Vec::new(),
         passed_over: Vec::new(),
+        question: None,
     };
     let answer = |resolved: Resolved, text: &str, ask: bool, notice: bool| {
         let member = Member::with(Scripted::new().then(&resolved));
@@ -1378,6 +1387,42 @@ fn an_answer_that_asks_without_the_flag_is_told_to_its_writer() {
     );
 }
 
+/// Break: print nothing of the question that an answer or a mark leaves open.
+#[test]
+fn an_answer_or_a_mark_that_ends_no_question_names_the_command_that_does() {
+    let question = Some("Q-0071".parse().expect("a question"));
+    let stays = "Q-0071 stays open: `co answer Q-0071` ends it";
+    let sent = SentTo {
+        id: id("M-0002"),
+        to: vec![recipient("dev-1", false)],
+        unopened: Vec::new(),
+        passed_over: Vec::new(),
+        question,
+    };
+    let send = Send {
+        to: "dev-1".to_owned(),
+        body_file: body("question", "Yes."),
+        notice: false,
+        no_deadline: false,
+        re: Some(id("M-0001")),
+        ask: false,
+        merge: None,
+        sha: None,
+        joint: false,
+    };
+    let member = Member::with(Scripted::new().then(&Resolved::Sent(sent)));
+    let ran = member.run(Msg::Send(send)).expect("the answer goes out");
+    assert_eq!(ran.out.lines().last(), Some(stays));
+
+    let marked = Marked {
+        sender: "dev-1".to_owned(),
+        question,
+    };
+    let member = Member::with(Scripted::new().then(&marked));
+    let ran = member.run(Msg::Taken(Take { item: id("M-0001") })).expect("the mark");
+    assert_eq!(ran.out.lines().last(), Some(stays));
+}
+
 /// Break: tell its writer of `--ask`, which an answer to the owner cannot take.
 #[test]
 fn an_answer_to_the_owner_names_no_member_and_no_flag() {
@@ -1386,6 +1431,7 @@ fn an_answer_to_the_owner_names_no_member_and_no_flag() {
         to: Vec::new(),
         unopened: Vec::new(),
         passed_over: Vec::new(),
+        question: None,
     };
     let member = Member::with(Scripted::new().then(&Resolved::Sent(sent)));
     let send = Send {
