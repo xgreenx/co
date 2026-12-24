@@ -63,6 +63,8 @@ pub enum Part {
     Disk,
     /// The deployments that go on.
     Deploys,
+    /// What the threads of a chat are to hear.
+    Chat,
 }
 
 /// How often each part changed since the daemon started.
@@ -78,6 +80,7 @@ struct Moves {
     quiet: AtomicU64,
     disk: AtomicU64,
     deploys: AtomicU64,
+    chat: AtomicU64,
 }
 
 impl Moves {
@@ -93,6 +96,7 @@ impl Moves {
             Part::Quiet => &self.quiet,
             Part::Disk => &self.disk,
             Part::Deploys => &self.deploys,
+            Part::Chat => &self.chat,
         }
     }
 }

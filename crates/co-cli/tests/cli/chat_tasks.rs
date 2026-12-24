@@ -8,7 +8,10 @@ use co_cli::cmd::daemon::now::Now;
 use co_cli::cmd::slack::handed::{HandedError, HandedFile};
 use co_cli::cmd::slack::merged::{Merged, SETTINGS};
 use co_cli::cmd::slack::tasks::ChatTasks;
-use co_core::{Build, ChatMessage, ChatPerson, ChatWords, Clock, Env, SlackPlace, SlackStanding, StaffLimits, TaskId};
+use co_core::{
+    Assigned, Body, Build, ChatMessage, ChatPerson, ChatWords, Clock, Env, SlackPlace, SlackStanding, StaffLimits,
+    TaskId,
+};
 use co_fixtures::github::Repo as _;
 use co_fixtures::tasks::{AT, TaskFolder, session, step};
 use co_messages::members::KeptStaff;
@@ -29,7 +32,7 @@ const CLEO: &str = "U0CLEO";
 /// Somebody who may only ask.
 const BEN: &str = "U0BEN";
 pub(crate) const MANAGER: &str = "local_manager";
-const LEAD: &str = "local_team-lead";
+pub(crate) const LEAD: &str = "local_team-lead";
 
 /// A clock the test sets.
 pub(crate) struct Hands(Mutex<Timestamp>);
@@ -51,7 +54,7 @@ pub(crate) struct Office {
     folder: TempDir,
     pub(crate) company: TaskFolder,
     pub(crate) clock: Arc<Hands>,
-    pub(crate) tasks: ChatTasks,
+    pub(crate) tasks: Arc<ChatTasks>,
 }
 
 impl Office {
@@ -73,7 +76,7 @@ impl Office {
         };
         let mailroom = Mailroom::start(&folder.path().join("messages"), &history, AT.parse()?)?;
         let clock = Arc::new(Hands(Mutex::new(AT.parse()?)));
-        let tasks = ChatTasks {
+        let tasks = Arc::new(ChatTasks {
             file: HandedFile::of(folder.path()),
             settings: Arc::new(Merged::of(Env::current(), main, SETTINGS)),
             now: Now {
@@ -83,7 +86,7 @@ impl Office {
                 build: Build::compiled(),
             },
             clock: clock.clone(),
-        };
+        });
         Ok(Office {
             folder,
             company,
@@ -101,6 +104,24 @@ impl Office {
         let task = self.company.create("Paint the door", &manager).id;
         self.company.append(&task, &manager, chatted.into(), None)?;
         Ok(task.parse()?)
+    }
+
+    /// The store writes `body` of `task`.
+    pub(crate) fn writes(&self, task: &str, body: impl Into<Body>) -> Outcome {
+        self.company.append(task, &session(MANAGER), body.into(), None)?;
+        Ok(())
+    }
+
+    /// The manager gives `task` its team lead.
+    pub(crate) fn leads(&self, task: &TaskId) -> Outcome {
+        let lead = Assigned {
+            role: "team-lead".into(),
+            member: LEAD.into(),
+            name: "dry-team-lead".into(),
+            repo: None,
+            reviews: String::new(),
+        };
+        self.writes(&task.to_string(), lead)
     }
 
     /// Each message `member` got from the chat: its sender, whether it asks, and its text.
@@ -219,16 +240,7 @@ fn words_in_a_tasks_thread_go_to_whoever_leads_it() -> Outcome {
     let early = office.tasks.hand(&words(CLEO, 2, 1, "In blue"))?;
     assert_eq!(early, Handover::Added { id: None });
     let id = office.opens(&message(1))?;
-    let role = co_core::Assigned {
-        role: "team-lead".into(),
-        member: LEAD.into(),
-        name: "dry-team-lead".into(),
-        repo: None,
-        reviews: String::new(),
-    };
-    office
-        .company
-        .append(&id.to_string(), &session(MANAGER), role.into(), None)?;
+    office.leads(&id)?;
     let late = office.tasks.hand(&words(ADA, 3, 1, "Both sides"))?;
     assert_eq!(late, Handover::Added { id: Some(id.clone()) });
     assert_eq!(

@@ -62,8 +62,9 @@ pub use roles::{Effort, RoleSettings};
 use routing::RoutingFile;
 pub use routing::{PathRule, Question, Route, Routing};
 pub use slack::{
-    SlackAnswers, SlackChannel, SlackConversation, SlackGrant, SlackIdError, SlackLevel, SlackLimits, SlackPerson,
-    SlackPlace, SlackRevision, SlackRight, SlackSettings, SlackSource, SlackStanding, SlackTime, SlackWorkspace,
+    SlackAnswers, SlackChannel, SlackConversation, SlackGrant, SlackIdError, SlackLevel, SlackLimits, SlackLink,
+    SlackPerson, SlackPlace, SlackRevision, SlackRight, SlackSettings, SlackSource, SlackStanding, SlackTime,
+    SlackWorkspace,
 };
 pub use wake::WakeServers;
 

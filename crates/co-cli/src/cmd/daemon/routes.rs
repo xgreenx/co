@@ -85,6 +85,7 @@ use super::managers::Managers;
 use super::now::Now;
 use super::pressing::{PressNews, Takes, Tended};
 use super::{BUILD, Daemon};
+use crate::cmd::slack::members::Members;
 use crate::cmd::slack::shelf::{ShelfSources, ToldPages};
 
 /// Handlers of the server's routes.
@@ -280,6 +281,7 @@ impl<'d> Routes<'d> {
         tally: Arc<Tally>,
         arrived: SyncSender<()>,
         missing: SyncSender<()>,
+        chat: Option<Members>,
     ) -> Result<(Server, Option<Tended>), Refusal> {
         let (news, heard) = PressNews::of(Arc::clone(&self.room));
         let judges = Judges {
@@ -312,6 +314,7 @@ impl<'d> Routes<'d> {
         let mut handlers = self.events(arrived, Arc::new(news), buttons.clone())?;
         handlers.extend(desk.map(|desk| desk.handlers(&self.identify())).unwrap_or_default());
         handlers.extend(challenges);
+        handlers.extend(chat.map(|chat| chat.handlers(&self.identify())).unwrap_or_default());
         handlers.push(Arc::new(Misses(missing)));
         handlers.extend(self.messages(takes.clone()));
         handlers.extend(self.views(buttons));

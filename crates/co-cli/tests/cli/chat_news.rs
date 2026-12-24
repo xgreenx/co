@@ -4,13 +4,13 @@ use std::time::{Duration, Instant};
 use std::{slice, thread};
 
 use co_core::{Body, KeptBack, PrLinked, PrSettled, PrState, Released, TaskId};
-use co_fixtures::tasks::{URL, session, step};
+use co_fixtures::tasks::{URL, step};
 use co_messages::messages::room::Part;
 use co_slack::{News, NewsId, NewsKind, TaskNews, TaskNewsKind};
 use co_store::task::Step;
 use jiff::SignedDuration;
 
-use crate::chat_tasks::{ADA, MANAGER, Office, Outcome, message, words};
+use crate::chat_tasks::{ADA, Office, Outcome, message, words};
 
 /// An office with an open task that Ada gave by the first message.
 struct Given {
@@ -28,11 +28,7 @@ impl Given {
 
     /// The store writes `body` of the task.
     fn writes(&self, body: impl Into<Body>) -> Outcome {
-        let task = self.id.to_string();
-        self.office
-            .company
-            .append(&task, &session(MANAGER), body.into(), None)?;
-        Ok(())
+        self.office.writes(&self.id.to_string(), body)
     }
 
     /// The numbers and kinds of the news after `after` that is there already.

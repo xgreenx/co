@@ -87,6 +87,7 @@ use co_watch::weekly::WeeklyRuns;
 use super::listening::Listening;
 use super::msg::ring::Machine;
 use super::slack::handed::HandedFile;
+use super::slack::members::Members;
 use super::slack::merged::{Merged, RULES, SETTINGS, TellsRules, TellsSettings};
 use super::slack::shelf::{ShelfSources, TellsShelf};
 use super::slack::tasks::{CancelsTasks, ChatTasks, TakesTasks, TellsNews};
@@ -482,7 +483,12 @@ impl Daemon {
         };
         let staff = Arc::clone(&kept);
         let routes = Routes::of(self, Arc::clone(&room), staff, Arc::clone(&screens), followed)?;
-        let (server, tended) = routes.server(Arc::clone(&tally), arriving, missing)?;
+        let chat = self.company.then(|| self.chat(routes.now()));
+        let members = chat.as_ref().map(|tasks| Members {
+            tasks: Arc::clone(tasks),
+            approvals: Arc::new(self.config.approvals.clone()),
+        });
+        let (server, tended) = routes.server(Arc::clone(&tally), arriving, missing, members)?;
         let shared = Shared {
             kept,
             screens,
@@ -502,9 +508,8 @@ impl Daemon {
             socket: self.socket(),
         }
         .bind()?;
-        let slack = self
-            .company
-            .then(|| self.slack_door(routes.slack_sources(), routes.now()))
+        let slack = chat
+            .map(|tasks| self.slack_door(routes.slack_sources(), tasks))
             .transpose()?;
         tracing::debug!("co daemon: bound {} ms after its start", began.elapsed().as_millis());
         Ok(Started {
@@ -529,18 +534,22 @@ impl Daemon {
         })
     }
 
-    /// The door of the company's application in Slack, bound beside the daemon's socket, where it answers from
-    /// `sources` and takes tasks for the company as it is `now`.
-    fn slack_door(&self, sources: ShelfSources<Gh>, now: Now) -> Result<SlackDoor, Refusal> {
-        let settings = Arc::new(Merged::of(Env::current(), self.main.clone(), SETTINGS));
-        let rules = Merged::of(Env::current(), self.main.clone(), RULES);
-        let shelf = TellsShelf::of(Arc::clone(&settings), sources, Arc::new(SystemClock));
-        let tasks = Arc::new(ChatTasks {
+    /// The tasks from the chat, for the company as it is `now`.
+    fn chat(&self, now: Now) -> Arc<ChatTasks> {
+        Arc::new(ChatTasks {
             file: HandedFile::of(&self.home.state_dir(&self.id)),
-            settings: Arc::clone(&settings),
+            settings: Arc::new(Merged::of(Env::current(), self.main.clone(), SETTINGS)),
             now,
             clock: Arc::new(SystemClock),
-        });
+        })
+    }
+
+    /// The door of the company's application in Slack, bound beside the daemon's socket, where it answers from
+    /// `sources` and takes `tasks`.
+    fn slack_door(&self, sources: ShelfSources<Gh>, tasks: Arc<ChatTasks>) -> Result<SlackDoor, Refusal> {
+        let settings = Arc::clone(&tasks.settings);
+        let rules = Merged::of(Env::current(), self.main.clone(), RULES);
+        let shelf = TellsShelf::of(Arc::clone(&settings), sources, Arc::new(SystemClock));
         let handlers = [
             kept(TellsSettings(settings)),
             kept(TellsRules(rules)),

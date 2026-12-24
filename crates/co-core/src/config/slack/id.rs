@@ -8,6 +8,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::SlackPlace;
+use crate::ChatMessage;
 
 /// A text that is no id of Slack's.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -57,6 +58,74 @@ pub struct SlackConversation {
 pub struct SlackTime {
     seconds: u64,
     micros: u32,
+}
+
+/// The link that Slack's "Copy link" gives of a message. It names the workspace by its address, not by its id.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct SlackLink {
+    conversation: String,
+    time: SlackTime,
+}
+
+impl SlackLink {
+    /// The message, were it one of `workspace`.
+    pub fn in_workspace(&self, workspace: &SlackWorkspace) -> ChatMessage {
+        ChatMessage::Slack {
+            conversation: SlackConversation {
+                workspace: workspace.clone(),
+                id: self.conversation.clone(),
+            },
+            time: self.time,
+        }
+    }
+}
+
+impl FromStr for SlackLink {
+    type Err = SlackIdError;
+
+    fn from_str(text: &str) -> Result<SlackLink, SlackIdError> {
+        let read = || {
+            let (host, path) = text.strip_prefix("https://")?.split_once("/archives/")?;
+            let (id, message) = path.split_once("/p")?;
+            let digits = message.split_once('?').map_or(message, |(digits, _)| digits);
+            let (seconds, micros) = digits.split_at_checked(digits.len().checked_sub(6)?)?;
+            let is_slack = host.ends_with(".slack.com") && is_id(id, &['C', 'G', 'D']);
+            is_slack.then_some(SlackLink {
+                conversation: id.to_owned(),
+                time: format!("{seconds}.{micros}").parse().ok()?,
+            })
+        };
+        read().ok_or_else(|| SlackIdError {
+            text: text.to_owned(),
+            what: "link to a message in Slack, such as https://acme.slack.com/archives/C0EXAMPLE/p1760000000000100",
+        })
+    }
+}
+
+impl fmt::Display for SlackLink {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let SlackTime { seconds, micros } = self.time;
+        write!(
+            f,
+            "https://app.slack.com/archives/{}/p{seconds}{micros:06}",
+            self.conversation
+        )
+    }
+}
+
+impl TryFrom<String> for SlackLink {
+    type Error = SlackIdError;
+
+    fn try_from(text: String) -> Result<SlackLink, SlackIdError> {
+        text.parse()
+    }
+}
+
+impl From<SlackLink> for String {
+    fn from(link: SlackLink) -> String {
+        link.to_string()
+    }
 }
 
 impl SlackConversation {

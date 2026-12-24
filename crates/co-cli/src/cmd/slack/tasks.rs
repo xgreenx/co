@@ -12,6 +12,7 @@ use co_messages::messages::record::{Record, Sent, Wake};
 use co_messages::messages::room::Part;
 use co_messages::word::Company as _;
 use co_slack::{CancelRoute, Cancelled, Cancels, ChatTask, HandRoute, Handover, NEWS_WAIT, News, NewsId, NewsRoute};
+use co_store::task::Telling;
 
 use super::handed::{Cancel, Given, Handed, HandedFile, Opened};
 use super::merged::Merged;
@@ -73,7 +74,8 @@ impl ChatTasks {
         let room = &self.now.room;
         loop {
             // Counted before the store is read, so that a change during the read is looked at again.
-            let seen = room.moves(Part::Store);
+            let moves = || [Part::Store, Part::Chat].map(|part| room.moves(part));
+            let seen = moves();
             let happened: Vec<Happened> = self
                 .now
                 .staff
@@ -83,7 +85,7 @@ impl ChatTasks {
             if !news.is_empty() {
                 return Ok(news);
             }
-            let moved = room.wait(deadline, |_| (room.moves(Part::Store) != seen).then_some(()));
+            let moved = room.wait(deadline, |_| (moves() != seen).then_some(()));
             if moved.is_none() {
                 return Ok(Vec::new());
             }
@@ -91,13 +93,14 @@ impl ChatTasks {
     }
 
     /// The tasks of the store that came from a chat.
-    fn opened(staff: &KeptStaff) -> Result<Vec<Opened>, Refusal> {
+    pub fn opened(staff: &KeptStaff) -> Result<Vec<Opened>, Refusal> {
         staff.read(|index, _| {
             let opened = index.tasks().filter_map(|task| {
                 Some(Opened {
                     id: task.id.parse().ok()?,
                     open: task.open(),
                     chatted: task.chatted.clone()?,
+                    kept_back: task.telling == Some(Telling::KeptBack),
                 })
             });
             opened.collect()
@@ -129,7 +132,14 @@ impl ChatTasks {
         let now = self.clock.now().into();
         self.file.change(|handed| {
             let last = handed.clone();
-            let sent = |id| !waits(id) || last.given().iter().any(|given| given.id == id && given.words.is_none());
+            let sent = |id| {
+                let is_silent = last.given().iter().any(|given| given.id == id && given.words.is_none())
+                    || last
+                        .cancelled()
+                        .iter()
+                        .any(|cancel| cancel.id == id && cancel.by.is_none());
+                !waits(id) || is_silent
+            };
             handed.expire(&opened, now, sent);
         })?;
         Ok(())
@@ -144,6 +154,10 @@ impl ChatTasks {
 
     /// The messages of `given`; none where it was refused, but for the first of a day that was one task too many.
     fn of_given(&self, given: &Given, handed: &Handed) -> Result<Vec<Letter>, Refusal> {
+        // A message that was forgotten before it went tells nobody anything.
+        if given.words.is_none() && given.answer != Handover::TooMany {
+            return Ok(Vec::new());
+        }
         let from = self.name(&given.from)?;
         let id = given.id;
         let words = given.words.as_ref().map(ChatWords::to_string).unwrap_or_default();
@@ -182,7 +196,10 @@ impl ChatTasks {
 
     /// The messages of `cancel`: whoever leads the open task closes it, and one that is not open yet has ended.
     fn of_cancel(&self, cancel: &Cancel, handed: &Handed, opened: &[Opened]) -> Result<Vec<Letter>, Refusal> {
-        let by = self.name(&cancel.by)?;
+        let Some(by) = &cancel.by else {
+            return Ok(Vec::new());
+        };
+        let by = self.name(by)?;
         let Some(there) = opened.iter().find(|opened| opened.chatted.message == cancel.task) else {
             let given = handed.given().iter().find(|given| given.message == cancel.task);
             let task = given.map_or_else(String::new, |given| format!(" {}", given.id));

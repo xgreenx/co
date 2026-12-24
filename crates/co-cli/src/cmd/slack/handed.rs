@@ -8,7 +8,7 @@ use std::{fs, mem};
 use co_core::{
     At, ChatMessage, ChatPerson, ChatTaskId, ChatWords, Chatted, Refusal, Replace as _, SlackSettings, TaskId,
 };
-use co_slack::{Cancelled, Cancels, ChatTask, Handover, News, NewsId, NewsKind, TaskNews};
+use co_slack::{Cancelled, Cancels, ChatTask, Handover, News, NewsId, NewsKind, TaskNews, TaskNewsKind};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
@@ -43,6 +43,17 @@ pub struct Given {
     pub answer: Handover,
 }
 
+impl Given {
+    /// `kind` as news for its thread.
+    pub fn news(&self, kind: TaskNewsKind) -> TaskNews {
+        TaskNews {
+            thread: self.thread.clone(),
+            from: self.from.clone(),
+            kind,
+        }
+    }
+}
+
 /// Somebody's wish that a task ends.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -53,11 +64,11 @@ pub struct Cancel {
     pub at: At,
     /// The message that gave the task.
     pub task: ChatMessage,
-    /// Who wants it.
-    pub by: ChatPerson,
+    /// Who wants it; none where the team does not take it on.
+    pub by: Option<ChatPerson>,
 }
 
-/// Something told in a task's thread.
+/// Something the application is told.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Told {
@@ -65,10 +76,10 @@ pub struct Told {
     pub id: NewsId,
     /// When it happened.
     pub at: At,
-    /// Where the store tells of it.
-    pub place: Place,
+    /// Where the store tells of it; none for what a member had told.
+    pub place: Option<Place>,
     /// What is told.
-    pub news: TaskNews,
+    pub what: NewsKind,
 }
 
 /// A task of the store that came from a chat.
@@ -80,6 +91,8 @@ pub struct Opened {
     pub open: bool,
     /// Where it came from.
     pub chatted: Chatted,
+    /// Whether it is kept back from the chat.
+    pub kept_back: bool,
 }
 
 /// All that was handed in or told, and is kept.
@@ -223,7 +236,7 @@ impl Handed {
             return Cancelled::NotTheirs;
         }
         if let Some(cancel) = self.cancelled.iter().find(|cancel| cancel.task == task) {
-            return match cancel.by == cancels.by.person {
+            return match cancel.by.as_ref() == Some(&cancels.by.person) {
                 true => Cancelled::Cancelled,
                 false => Cancelled::Ended,
             };
@@ -236,13 +249,13 @@ impl Handed {
             id,
             at: now,
             task,
-            by: cancels.by.person.clone(),
+            by: Some(cancels.by.person.clone()),
         });
         Cancelled::Cancelled
     }
 
-    /// What `co task new` writes of the task `id`; refused for one that is no task, is cancelled or is unknown.
-    pub fn chatted(&self, id: ChatTaskId) -> Result<Chatted, Refusal> {
+    /// The task `id`, which is not cancelled; refused for one that is no task, has ended or is unknown.
+    pub fn waiting(&self, id: ChatTaskId) -> Result<&Given, Refusal> {
         let given = self
             .given
             .iter()
@@ -251,11 +264,49 @@ impl Handed {
         if given.answer != Handover::Taken {
             return Err(Refusal::new(format!("{id} is no task of its own.")));
         }
-        if self.is_cancelled(&given.message) {
-            return Err(Refusal::new(format!(
+        match self.cancelled.iter().find(|cancel| cancel.task == given.message) {
+            None => Ok(given),
+            Some(Cancel { by: Some(_), .. }) => Err(Refusal::new(format!(
                 "{id} is cancelled: whoever gave it wants it no more."
-            )));
+            ))),
+            Some(Cancel { by: None, .. }) => Err(Refusal::new(format!("{id} was dropped."))),
         }
+    }
+
+    /// Ends the task `id`, which is not open, on the team's side; its thread hears it at `now`.
+    pub fn drop_task(&mut self, id: ChatTaskId, now: At) -> Result<(), Refusal> {
+        let given = self.waiting(id)?;
+        let (task, news) = (given.message.clone(), given.news(TaskNewsKind::Dropped));
+        let id = self.next();
+        self.cancelled.push(Cancel {
+            id,
+            at: now,
+            task,
+            by: None,
+        });
+        self.announce(NewsKind::Task(news), None, now);
+        Ok(())
+    }
+
+    /// Has the application told of `what`, which stands at `place` of the store or came from a member.
+    pub fn announce(&mut self, what: NewsKind, place: Option<Place>, at: At) {
+        let id = NewsId(self.next().number().into());
+        self.told.push(Told { id, at, place, what });
+    }
+
+    /// Lets go of the words of each of `messages` and has the application forget it.
+    pub fn forget(&mut self, messages: impl IntoIterator<Item = ChatMessage>, now: At) {
+        for message in messages {
+            for given in self.given.iter_mut().filter(|given| given.message == message) {
+                given.words = None;
+            }
+            self.announce(NewsKind::Forget { message }, None, now);
+        }
+    }
+
+    /// What `co task new` writes of the task `id`; refused for one that is no task, is cancelled or is unknown.
+    pub fn chatted(&self, id: ChatTaskId) -> Result<Chatted, Refusal> {
+        let given = self.waiting(id)?;
         Ok(Chatted {
             message: given.message.clone(),
             thread: given.thread.clone(),
@@ -269,14 +320,8 @@ impl Handed {
         let old = |at: At| Timestamp::from(at) + KEPT < Timestamp::from(now);
         self.told.retain(|told| !old(told.at));
         for Happened { place, at, news } in happened.iter().filter(|happened| !old(happened.at)) {
-            if self.told.iter().all(|told| told.place != *place) {
-                let id = NewsId(self.next().number().into());
-                self.told.push(Told {
-                    id,
-                    at: *at,
-                    place: place.clone(),
-                    news: news.clone(),
-                });
+            if self.told.iter().all(|told| told.place.as_ref() != Some(place)) {
+                self.announce(NewsKind::Task(news.clone()), Some(place.clone()), *at);
             }
         }
         let later = self
@@ -286,7 +331,7 @@ impl Handed {
         later
             .map(|told| News {
                 id: told.id,
-                what: NewsKind::Task(told.news.clone()),
+                what: told.what.clone(),
             })
             .collect()
     }
