@@ -2,16 +2,20 @@
 //! findings of `co verdict`.
 //!
 //! ```json
-//! {"answers": [{"set": "calls", "place": 1, "question": "silent", "shown": "crates/x/src/net.rs:88"},
+//! {"answers": [{"set": "calls", "place": [1, 2], "question": "silent", "shown": "crates/x/src/net.rs:88",
+//!               "mended": "<commit>"},
 //!              {"set": "calls", "place": 1, "question": "refusing", "cannot": "the caller sends nothing"}]}
 //! {"answers": [{"set": "calls", "place": 1, "question": "silent", "held": true},
 //!              {"set": "calls", "place": 1, "question": "refusing", "finding": 2}]}
 //! ```
+//!
+//! An entry with several places speaks of each. `mended` names the commit an answer led to.
 
 use std::fmt;
 use std::str::FromStr;
 
-use serde::Deserialize;
+use co_core::Sha;
+use serde::{Deserialize, Deserializer};
 use thiserror::Error;
 
 use super::{Judgement, SetName};
@@ -27,6 +31,7 @@ pub struct GivenAnswersError(#[from] serde_path_to_error::Error<serde_json::Erro
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct GivenAnswers {
+    #[serde(deserialize_with = "Entry::list")]
     pub(crate) answers: Vec<Given>,
 }
 
@@ -39,14 +44,28 @@ impl FromStr for GivenAnswers {
     }
 }
 
-/// One entry: the question it speaks of, by its set, the number of its place and its name, and what it says.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+/// An entry of the list: one answer or judgement for each place it names.
+#[derive(Deserialize)]
 #[serde(try_from = "Fields")]
+pub(crate) struct Entry(Vec<Given>);
+
+impl Entry {
+    /// What the entries of a list say, place by place.
+    pub(crate) fn list<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<Given>, D::Error> {
+        let entries = Vec::<Entry>::deserialize(from)?;
+        Ok(entries.into_iter().flat_map(|Entry(given)| given).collect())
+    }
+}
+
+/// What is said of one question: by its set, the number of its place and its name.
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Given {
     pub(crate) set: SetName,
     pub(crate) place: usize,
     pub(crate) question: QuestionName,
     pub(crate) says: Says,
+    /// The commit an answer led to.
+    pub(crate) mended: Option<Sha>,
 }
 
 /// What an entry says: an author's grounds, or a reviewer's judgement.
@@ -75,18 +94,27 @@ pub enum GivenGrounds {
 #[serde(deny_unknown_fields)]
 struct Fields {
     set: SetName,
-    place: usize,
+    place: Places,
     question: QuestionName,
     shown: Option<Line>,
     cannot: Option<Line>,
     held: Option<bool>,
     finding: Option<usize>,
+    mended: Option<Sha>,
 }
 
-impl TryFrom<Fields> for Given {
+/// The places of an entry, by their numbers.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Places {
+    One(usize),
+    Several(Vec<usize>),
+}
+
+impl TryFrom<Fields> for Entry {
     type Error = String;
 
-    fn try_from(fields: Fields) -> Result<Given, String> {
+    fn try_from(fields: Fields) -> Result<Entry, String> {
         let says = match (fields.shown, fields.cannot, fields.held, fields.finding) {
             (Some(shown), None, None, None) => Says::Answer(shown.to_string().parse()?),
             (None, Some(why), None, None) => Says::Answer(GivenGrounds::Cannot(why)),
@@ -99,12 +127,22 @@ impl TryFrom<Fields> for Given {
                 );
             }
         };
-        Ok(Given {
-            set: fields.set,
-            place: fields.place,
-            question: fields.question,
-            says,
-        })
+        if fields.mended.is_some() && matches!(says, Says::Judgement(_)) {
+            return Err("mended goes with an answer, not with a judgement".to_owned());
+        }
+        let places = match fields.place {
+            Places::One(place) => vec![place],
+            Places::Several(places) if places.is_empty() => return Err("an entry names a place".to_owned()),
+            Places::Several(places) => places,
+        };
+        let of = |place| Given {
+            set: fields.set.clone(),
+            place,
+            question: fields.question.clone(),
+            says: says.clone(),
+            mended: fields.mended.clone(),
+        };
+        Ok(Entry(places.into_iter().map(of).collect()))
     }
 }
 

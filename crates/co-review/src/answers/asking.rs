@@ -236,6 +236,7 @@ impl Company<'_, Store> {
                 answers.push(Answered {
                     to: to.clone(),
                     grounds,
+                    mended: given.mended.clone(),
                 });
             }
             self.log(at, RowBody::Answered { answers }, "answered")?;
@@ -447,7 +448,8 @@ impl fmt::Display for Lists<'_> {
         let shape = serde_json::to_string(&shape).map_err(|_| fmt::Error)?;
         writeln!(
             f,
-            "\nAn entry of \"answers\": {shape}, or with \"finding\":1 in place of \"held\":true."
+            "\nAn entry of \"answers\": {shape}, or with \"finding\":1 in place of \"held\":true; [1,2] names \
+             two places."
         )
     }
 }
@@ -482,7 +484,7 @@ struct Held<'h> {
 #[derive(Serialize)]
 struct Blank<'h> {
     set: &'h SetName,
-    place: usize,
+    place: Vec<usize>,
     question: &'h QuestionName,
     shown: &'static str,
 }
@@ -522,27 +524,38 @@ impl fmt::Display for AskedOfAuthor {
             open: &open,
         }
         .fmt(f)?;
-        let mut blanks = Vec::new();
+        let mut blanks: Vec<Blank<'_>> = Vec::new();
         for (number, (place, questions)) in (1..).zip(&self.head.points) {
             let mut names = Vec::new();
             for (question, _) in questions.iter().filter(|(_, standing)| *standing == Standing::Open) {
                 names.push(question.question.to_string());
-                let blank = Blank {
-                    set: &question.set,
-                    place: number,
-                    question: &question.question,
-                    shown: "",
-                };
-                blanks.push(serde_json::to_string(&blank).map_err(|_| fmt::Error)?);
+                match blanks
+                    .iter_mut()
+                    .find(|blank| *blank.set == question.set && *blank.question == question.question)
+                {
+                    Some(blank) => blank.place.push(number),
+                    None => blanks.push(Blank {
+                        set: &question.set,
+                        place: vec![number],
+                        question: &question.question,
+                        shown: "",
+                    }),
+                }
             }
             if names.is_empty() {
                 continue;
             }
             writeln!(f, "{number}. {place}: {}", names.join(", "))?;
         }
+        let blanks: Vec<String> = blanks
+            .iter()
+            .map(serde_json::to_string)
+            .collect::<Result<_, _>>()
+            .map_err(|_| fmt::Error)?;
         writeln!(
             f,
-            "\nAnswer with `co pr link {} {} --answers -` and this list, `cannot` in place of `shown` where it fits:\n\
+            "\nAnswer with `co pr link {} {} --answers -` and this list. `cannot` stands in place of `shown` where it \
+             fits, an entry each where the places differ, and \"mended\":\"<commit>\" where an answer led to one:\n\
              {{\"answers\": [\n{}\n]}}",
             self.task_id,
             self.pr,
