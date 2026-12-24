@@ -11,8 +11,7 @@ use std::thread;
 
 use co_command::ghapp::{Age, AppError, Mint};
 use co_command::shim::{Advice, GhCall, Place, Prose, Shim, Source, Written};
-use co_core::Env;
-use co_core::config::Acts;
+use co_core::{Acts, Env};
 use co_fixtures::Program;
 use tempfile::TempDir;
 

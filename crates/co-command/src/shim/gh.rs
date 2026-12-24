@@ -3,8 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
-use co_core::config::Kind;
-use co_core::{Env, Repo, pattern};
+use co_core::{Env, Kind, Repo, pattern};
 use regex::Regex;
 
 use super::verbs::{GH_COMMANDS, verbs};
@@ -368,12 +367,23 @@ impl<'a> GhCall<'a> {
     }
 
     /// Each repository the words of the call may name, beside the one it is taken to write to; one of a `-R` as it
-    /// stands there. A `gh api` call names it in its route alone.
+    /// stands there, and an address read as no repository whole. A `gh api` call names it in its route alone.
     pub(crate) fn may_name(self) -> Vec<String> {
         if self.command() == Some("api") {
             return Vec::new();
         }
-        self.repos().map(str::to_owned).chain(self.links()).collect()
+        let known = self.repos().map(str::to_owned).chain(self.links());
+        known.chain(self.strange_links().map(str::to_owned)).collect()
+    }
+
+    /// Each argument that is an address and no link of [`REPO_LINK`]'s form: gh may read a repository in it all the same.
+    pub(crate) fn strange_links(self) -> impl Iterator<Item = &'a str> {
+        let address = |arg: &&str| {
+            let scheme = arg.split_once("://").map(|(scheme, _)| scheme.to_ascii_lowercase());
+            matches!(scheme.as_deref(), Some("http" | "https"))
+        };
+        let args = self.args.iter().map(String::as_str);
+        args.filter(address).filter(|arg| !REPO_LINK.is_match(arg))
     }
 
     /// The repository of each argument that is a github.com link.

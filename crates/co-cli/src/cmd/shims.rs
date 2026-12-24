@@ -10,8 +10,7 @@ use clap::Subcommand;
 use co_command::ghapp::{App, AppConfig, GhApp, Operation};
 use co_command::git::GitSettings;
 use co_command::shim::{Advice, Public, Shim};
-use co_core::config::Acts;
-use co_core::{Build, Env, Home, Refusal};
+use co_core::{Acts, Build, Env, Home, Refusal};
 use co_messages::queue::QueueCheck;
 
 use crate::cmd::env_file::EnvFile;

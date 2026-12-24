@@ -409,7 +409,7 @@ impl Acts {
         self.others
     }
 
-    /// The account a member pushes on to `repo`.
+    /// The account named for a member's push to `repo`; git's credential helper gives the App's token whatever it says.
     pub fn push(&self, repo: &Repo) -> Account {
         *self.push.of(repo)
     }

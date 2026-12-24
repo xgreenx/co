@@ -7,8 +7,7 @@ use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::process;
 
-use co_core::config::{Account, Acts, Doer};
-use co_core::{Env, Repo};
+use co_core::{Account, Acts, Doer, Env, Repo};
 
 use super::gh::Doing;
 use super::{Expanded, GhCall, MOST_NESTED, Shim, ShimEnv, ShimError};
@@ -34,6 +33,14 @@ struct Write {
     repo: String,
     /// Its arguments, an alias expanded.
     args: Vec<String>,
+}
+
+impl Write {
+    /// Whether `call`, this write, may reach a repository nobody read in its words: an address of a form that is not
+    /// known, on a login that opens more than one.
+    fn reaches_unread(&self, call: GhCall<'_>) -> bool {
+        self.account == Account::Owner && call.strange_links().next().is_some()
+    }
 }
 
 impl Login {
@@ -169,7 +176,7 @@ impl Shim<'_> {
             (Login::Write(write), Some(public)) => {
                 let call = GhCall::of(&write.args)?;
                 match &write.extension {
-                    _ if !public.takes(&write.repo, call) => input,
+                    _ if !public.takes(&write.repo, call) && !write.reaches_unread(call) => input,
                     Some(name) => return Err(ShimError::Extension(name.clone())),
                     None => self.screen(public, call, input, stdin)?,
                 }

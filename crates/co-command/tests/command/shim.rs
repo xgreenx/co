@@ -7,8 +7,7 @@ use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 use co_command::shim::{Expanded, GhAlias, GhCall, Shim, ShimEnv, ShimError};
-use co_core::Env;
-use co_core::config::Acts;
+use co_core::{Acts, Env};
 use co_fixtures::Program;
 
 const REPO: &str = "ada/company";

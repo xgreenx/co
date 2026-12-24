@@ -19,8 +19,7 @@ use std::io;
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::config::{Acts, ActsError};
-use co_core::{Command, CommandRunner, Done, Env, Repo, RunError, System};
+use co_core::{Acts, ActsError, Command, CommandRunner, Done, Env, Repo, RunError, System};
 use thiserror::Error;
 
 use crate::ghapp::AppError;

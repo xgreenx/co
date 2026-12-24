@@ -13,9 +13,8 @@ use tempfile::TempDir;
 
 use co_command::ghapp::{Age, AppError, Mint};
 use co_command::shim::{MOST_NESTED, NESTED, Shim, ShimError};
-use co_core::Env;
 use co_core::company::OWNER;
-use co_core::config::{Acts, ActsError};
+use co_core::{Acts, ActsError, Env};
 use co_fixtures::Program;
 
 const URL: &str = "https://github.com/ada/company/pull/9";
@@ -671,7 +670,23 @@ fn a_call_that_may_name_another_repository_runs_as_the_app() {
         true,
     );
     let site = "https://github.com/acme/site/pull/9";
-    let calls: [(&[&str], &[(&str, &str)]); 8] = [
+    let engine = [("GH_REPO", "acme/engine")];
+    let calls: [(&[&str], &[(&str, &str)]); 11] = [
+        (&["pr", "merge", "https://github.com:443/acme/site/pull/9"], &engine),
+        (
+            &["pr", "comment", "HTTPS://x@github.com/acme/site/pull/9", "-b", "x"],
+            &engine,
+        ),
+        (
+            &[
+                "pr",
+                "merge",
+                "https://github.com/acme/s%69te/pull/9",
+                "-R",
+                "acme/engine",
+            ],
+            &[],
+        ),
         (&["pr", "comment", site, "-R", "acme/engine", "-b", "x"], &[]),
         (&["pr", "comment", site, "-b", "x"], &[("GH_REPO", "acme/engine")]),
         (
