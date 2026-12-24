@@ -5,13 +5,14 @@ use std::collections::BTreeSet;
 use std::io::{self, Write as _};
 use std::time::Duration;
 
-use co_core::{Approvals, Command, Leaving, Proof, RunError, SlackLevel, Stays};
+use co_core::{Approvals, Command, RunError, SlackLevel};
 use co_usage::Tokens;
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 use thiserror::Error;
 
 use crate::asks::Answerer;
+use crate::leaving::{Leaving, Proof, Stays};
 use crate::session::{Bounds, Heard, cut, input, served};
 use crate::sources::Shelf;
 

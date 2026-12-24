@@ -522,7 +522,6 @@ dependencies = [
  "toml",
  "tracing",
  "tracing-subscriber",
- "unicode-normalization",
 ]
 
 [[package]]
@@ -702,6 +701,7 @@ dependencies = [
  "thiserror 2.0.21",
  "toml",
  "tracing",
+ "unicode-normalization",
 ]
 
 [[package]]

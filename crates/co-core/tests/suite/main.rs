@@ -16,7 +16,6 @@ mod ids;
 mod json;
 mod launchd;
 mod launcher;
-mod leaving;
 mod named;
 mod pr_state;
 mod process;

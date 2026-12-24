@@ -38,8 +38,6 @@ tempfile.workspace = true
 thiserror.workspace = true
 toml.workspace = true
 tracing.workspace = true
-# unicode-normalization: a wide or ornate letter as the plain one, before a leaving text is judged.
-unicode-normalization.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # kqueue: a call sleeps until a restarting daemon binds its socket again (EVFILT_VNODE); Linux uses rustix's inotify.
