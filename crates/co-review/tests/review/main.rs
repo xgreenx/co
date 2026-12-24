@@ -25,5 +25,6 @@ mod repos;
 mod state;
 mod step;
 mod take;
+mod tell;
 mod unassign;
 mod verdict;

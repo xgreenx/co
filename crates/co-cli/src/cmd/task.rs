@@ -10,7 +10,7 @@ use co_core::{Home, Orbit, Refusal, TaskId, daemon};
 use co_github::Carry;
 use co_github::github::GitHub;
 use co_messages::envelope::{UnpublishedAsk, UnpublishedRoute};
-use co_messages::queue::QueueCheck;
+use co_messages::queue::{QueueCheck, Stop};
 use co_review::company::{Company as Review, NewTask, Pin};
 use co_review::holds::Untold;
 use co_store::board::{BoardRoute, Form};
@@ -19,7 +19,7 @@ use co_store::publish::{AppLogin, Pause, Publisher, Stall};
 use co_store::queue::{Queue, QueueRoute};
 use co_store::roster::Directory;
 use co_store::store::Store;
-use co_store::task::{NoCarry, Task, Tasks};
+use co_store::task::{NoCarry, Task, Tasks, Telling};
 use co_watch::kernel::Kernel;
 use co_watch::watcher::{Input, Next, Watch};
 
@@ -57,6 +57,10 @@ pub enum TaskCommand {
     Show(ShowArgs),
     /// place an open task on an orbit, last of those there: how soon it is wanted (manager)
     Move(MoveArgs),
+    /// let a task be told of in the chat (its manager or team lead)
+    Release(TellArgs),
+    /// tell of a task in no chat any more (its manager or team lead, or a security auditor)
+    KeepBack(TellArgs),
     /// add repos to a running task, or take them off (manager)
     Repos(ReposArgs),
     /// open a task folder; this session becomes its manager (the manager of an open task, or anyone in an empty store)
@@ -241,6 +245,34 @@ impl MoveArgs {
     }
 }
 
+/// `co task release` and `co task keep-back`.
+#[derive(Debug, Args)]
+pub struct TellArgs {
+    /// the task
+    pub id: TaskId,
+}
+
+impl TellArgs {
+    /// Writes `telling` through `ctx`'s store as the caller's and prints it.
+    fn run(&self, ctx: &mut Context<'_>, checked: &Checked<TaskArgs>, telling: Telling) -> Result<ExitCode, Refusal> {
+        let company = &ctx.company;
+        let mut co = Review {
+            config: company.config()?,
+            build: company.build(),
+            store: company.store(checked)?,
+            session: company.session()?.clone(),
+            carry: Box::new(None::<Carry<'_>>),
+            holds: Box::new(Untold),
+            questions: Box::new(Untold),
+        };
+        co.tell(self.id.as_str(), telling)?;
+        ctx.out
+            .write_all(format!("{} is {telling}\n", self.id).as_bytes())
+            .map_err(|e| Refusal::new(format!("co task: {e}")))?;
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
 impl Command for TaskArgs {
     fn queue(&self) -> QueueCheck {
         match self {
@@ -249,6 +281,8 @@ impl Command for TaskArgs {
             TaskArgs::Queue(_) => QueueCheck::Read,
             TaskArgs::Task(TaskCommand::Move(_)) => QueueCheck::Forward,
             TaskArgs::Task(TaskCommand::Repos(_)) => QueueCheck::Forward,
+            TaskArgs::Task(TaskCommand::KeepBack(_)) => QueueCheck::Stop(Stop::Hold),
+            TaskArgs::Task(TaskCommand::Release(_)) => QueueCheck::Forward,
             TaskArgs::Task(TaskCommand::New(_)) => QueueCheck::Forward,
             // A process each write starts, which waits on no one's queue.
             TaskArgs::Publish => QueueCheck::Read,
@@ -303,6 +337,8 @@ impl Command for TaskArgs {
                     .map_err(|e| Refusal::new(format!("co task move: {e}")))?;
                 Ok(ExitCode::SUCCESS)
             }
+            TaskArgs::Task(TaskCommand::Release(told)) => told.run(ctx, &checked, Telling::Released),
+            TaskArgs::Task(TaskCommand::KeepBack(told)) => told.run(ctx, &checked, Telling::KeptBack),
             TaskArgs::Publish => Heard(Watch::new()).publish(&ctx.company, ctx.company.store(&checked)?),
         }
     }

@@ -6,16 +6,16 @@ use std::str::FromStr;
 
 use co_core::company::OWNER;
 use co_core::{
-    Assigned, Body, Build, CODE_OWNER, Config, ConfigError, DEVELOPER, Event, GateName, Joined, LearnedOwed, MANAGER,
-    Moved, Orbit, Pinned, Plan, PullRequestRef, Refusal, Repo, ReposAdded, ReposRemoved, Row, SessionRecords, Sha,
-    Taken, Unassigned,
+    Assigned, Body, Build, CODE_OWNER, Config, ConfigError, DEVELOPER, Event, GateName, Joined, KeptBack, LearnedOwed,
+    MANAGER, Moved, Orbit, Pinned, Plan, PullRequestRef, Refusal, Released, Repo, ReposAdded, ReposRemoved, Row,
+    SECURITY_AUDITOR, SessionRecords, Sha, TEAM_LEAD, Taken, Unassigned,
 };
 use co_github::{GitHubError, GitReads, PinState};
 use co_ledger::LogError;
 use co_messages::button::fixed::FixedError;
 use co_store::roster::{Directory, DirectoryError, Roster, RosterError, Session};
 use co_store::store::{Store, StoreError, Write, Writer};
-use co_store::task::{Carries, CarryError, LoadError, MissingError, Task, TaskFile, Tasks};
+use co_store::task::{Carries, CarryError, LoadError, MissingError, Task, TaskFile, Tasks, Telling};
 use thiserror::Error;
 
 use crate::holds::Holds;
@@ -733,6 +733,31 @@ impl Company<'_> {
                 return Err(Refusal::new(format!("{task_id} is closed; only an open task has an orbit")).into());
             }
             self.append(write, task_id, Moved { to, word: None }.into(), None)
+        })
+    }
+
+    /// Sets whether a task may be told of in a chat with people outside this tool, closed ones too. Its manager and its
+    /// team lead release it; a security auditor keeps it back as well, on the task or not, since a pull request's title
+    /// can name an open hole. Anybody else is refused.
+    pub fn tell(&mut self, task_id: &str, telling: Telling) -> Result<Task, CompanyError> {
+        let store = self.store;
+        store.write(|write| {
+            let task = write.load(task_id)?;
+            let staff = self.staff()?;
+            let standing = staff.by_session(&self.session.id).map(|member| member.role.as_str());
+            let (may, body) = match telling {
+                Telling::Released => ("its manager or its team lead releases", Released {}.into()),
+                Telling::KeptBack => (
+                    "its manager, its team lead or a security auditor keeps back",
+                    KeptBack {}.into(),
+                ),
+            };
+            match (self.role(&task, &staff), standing) {
+                (Some(MANAGER | TEAM_LEAD), _) | (_, Some(MANAGER)) => {}
+                (Some(SECURITY_AUDITOR), _) | (_, Some(SECURITY_AUDITOR)) if telling == Telling::KeptBack => {}
+                _ => return Err(Refusal::new(format!("{may} {task_id}.")).into()),
+            }
+            self.append(write, task_id, body, None)
         })
     }
 
