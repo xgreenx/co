@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::daemon::Route;
-use crate::{At, Presence, StoreJson};
+use crate::{At, Presence, RoleNames, StoreJson};
 
 /// `staff.list`: the staff list, which the board and each session's title read, so it names no caller.
 pub struct StaffRoute;
@@ -55,8 +55,9 @@ impl StaffList {
     pub const VERSION: u32 = 1;
 
     /// The list as `co staff list` prints it: a member a line, with its name, role, state and unread count, when
-    /// its last wake ended while the watcher's wakes run it, and what it never takes.
-    pub fn table(&self) -> String {
+    /// its last wake ended while the watcher's wakes run it, what it never takes, and the role that `names` calls as
+    /// it is named, whose messages reach the member alone.
+    pub fn table(&self, names: &RoleNames) -> String {
         self.staff
             .iter()
             .map(|m| {
@@ -65,8 +66,14 @@ impl StaffList {
                     _ => String::new(),
                 };
                 let limits: String = m.limits.iter().map(|limit| format!(", {limit}")).collect();
+                let role = names.key(&m.name).map(|key| {
+                    format!(
+                        ", gets what is sent to role.{key}, called the same: call that role otherwise in roles.toml"
+                    )
+                });
+                let clash = role.unwrap_or_default();
                 format!(
-                    "{:<20} {:<22} {:<8} {} unread{woke}{limits}\n",
+                    "{:<20} {:<22} {:<8} {} unread{woke}{limits}{clash}\n",
                     m.name, m.role, m.state, m.unread
                 )
             })
