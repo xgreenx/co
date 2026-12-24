@@ -540,6 +540,7 @@ impl<'d> Routes<'d> {
         };
         let history = TaskHistory {
             store: store.clone(),
+            room: self.room.clone(),
             staff: self.staff.clone(),
             screens: self.screens.clone(),
             build: self.daemon.build.clone(),
