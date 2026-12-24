@@ -78,6 +78,7 @@ fn directory() -> Directory {
             .into_iter()
             .map(str::to_owned)
             .collect::<BTreeSet<_>>(),
+        ..Directory::default()
     }
 }
 

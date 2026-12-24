@@ -16,6 +16,8 @@ test = false
 [dependencies]
 co-core.workspace = true
 co-sys.workspace = true
+# hex: the ids in a tree object.
+hex.workspace = true
 indexmap.workspace = true
 jiff.workspace = true
 lru.workspace = true

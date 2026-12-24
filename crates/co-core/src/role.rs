@@ -117,7 +117,7 @@ impl CompanyRoles {
 
 /// What a company calls its roles. Settings and stores hold a role's key, whatever it is called; people and members
 /// may write either, and read what it is called.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RoleNames(BTreeMap<String, Option<String>>);
 
 impl RoleNames {

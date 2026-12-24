@@ -30,13 +30,16 @@ impl Company for Now {
     fn member(&self, name: &MemberName) -> Result<bool, Refusal> {
         let name = name.to_string();
         let directory = self.staff.members()?.directory;
-        let role = name != MANAGER && directory.roles.contains_key(&name);
+        let role = name != MANAGER && directory.roles.contains_key(directory.address(&name));
         Ok(!role && directory.resolve(&name).is_ok_and(|members| members.len() == 1))
     }
 
     fn role(&self, name: &MemberName) -> Result<bool, Refusal> {
         let catalog = Catalog::load(&self.build).map_err(|e| Refusal::new(e.to_string()))?;
-        Ok(catalog.roles.contains_key(&name.to_string()))
+        let called = self.build.role_names().map_err(|e| Refusal::new(e.to_string()))?;
+        Ok(called
+            .key(name.as_str())
+            .is_some_and(|key| catalog.roles.contains_key(key)))
     }
 
     fn open(&self, task: &TaskId) -> Result<bool, Refusal> {

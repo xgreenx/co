@@ -125,14 +125,18 @@ impl Sending {
         let reach = self.staff.reach()?;
         let answers = resolves.as_ref().and_then(|resolves| resolves.answers.clone());
         let answer = answers.is_some();
-        let to = match answers {
-            Some(session) => vec![session],
+        let (address, to) = match answers {
+            Some(session) => (ask.address, vec![session]),
             None => {
-                let named = reach.directory.resolve(&ask.address);
-                named.or_else(|refused| match self.roles.holder(&ask.address) {
-                    holder if holder == ask.address => Err(refused),
-                    holder => reach.directory.resolve(holder),
-                })?
+                let directory = &reach.directory;
+                let (address, to) = match directory.resolve(&ask.address) {
+                    Ok(to) => (ask.address.as_str(), to),
+                    Err(refused) => match self.roles.holder(&ask.address) {
+                        holder if holder == ask.address => return Err(refused),
+                        holder => (holder, directory.resolve(holder)?),
+                    },
+                };
+                (directory.address(address).to_owned(), to)
             }
         };
         let wake = match ask.kind {
@@ -162,7 +166,7 @@ impl Sending {
                     sender: asking.member.to_string(),
                     name: asking.name.to_string(),
                     to: Vec::new(),
-                    address: ask.address,
+                    address,
                     text: ask.text,
                     meeting: None,
                     notice: matches!(ask.kind, Kind::Notice | Kind::Prompt),

@@ -6,8 +6,8 @@ use std::fmt;
 use std::str::FromStr;
 
 use co_core::{
-    CompanyRoles, DecisionId, MANAGER, PassedOver, Plan, PrState, PullRequestRef, Refusal, Row, StaffLimits, TEAM_LEAD,
-    Work,
+    CompanyRoles, DecisionId, MANAGER, PassedOver, Plan, PrState, PullRequestRef, Refusal, RoleNames, Row, StaffLimits,
+    TEAM_LEAD, Work,
 };
 use co_github::GitHub;
 use co_store::roster::{Member, Roster, Session};
@@ -234,6 +234,21 @@ impl Rewrite<'_> {
             })
             .collect();
         (!given.is_empty()).then(|| Refusal::new(format!("{} The plan gives {}.", refusal.reason(), given.join(", "))))
+    }
+
+    /// `text`, a plan's with each cell `free (<role>)` holding the role's key, whatever `names` calls it.
+    pub(crate) fn keyed(&self, text: String, names: &RoleNames) -> String {
+        if self.file != HandFile::Plan {
+            return text;
+        }
+        let plan = Plan::from(text.as_str());
+        let named = |row: Row| {
+            let role = row.free_for()?;
+            let key = names.key(role).filter(|key| *key != role)?;
+            let cell = format!("free ({key})");
+            Some((row.line, cell))
+        };
+        plan.with_owners(&plan.rows().into_iter().filter_map(named).collect())
     }
 
     /// The text to write over `held`, ending in one line end: refused where the plan adds or changes a row whose

@@ -7,7 +7,7 @@ use std::time::Duration;
 use co_core::{Command, CommandRunner, Done, Env, RunError, System};
 use co_fixtures::Suite;
 use co_fixtures::github::Repo;
-use co_github::{Ancestry, Holds};
+use co_github::{Ancestry, Fork, Holds};
 
 /// A folder whose git answers for it.
 struct Folder(PathBuf);
@@ -42,9 +42,20 @@ fn a_git_that_cannot_tell_is_no_answer() {
     assert_eq!(holds("main", &missing), Holds::NotHere);
     assert_eq!(holds("refs/remotes/origin/main", &first), Holds::NotHere);
 
+    clone.0.run(&["checkout", "-q", "-b", "side", &middle]);
+    clone.0.run(&["commit", "-q", "--allow-empty", "-m", "side"]);
+    clone.0.run(&["checkout", "-q", "--orphan", "alone"]);
+    clone.0.run(&["commit", "-q", "--allow-empty", "-m", "alone"]);
+    let fork = |base: &str, head: &str| clone.fork(base, head).expect("an answer");
+    assert_eq!(fork("main", "side"), Fork::At(middle.clone()));
+    assert_eq!(fork("main", "alone"), Fork::Apart);
+    assert_eq!(fork("main", &missing), Fork::NotHere);
+
     let (folder, file) = middle.split_at(2);
     fs::remove_file(clone.0.join(".git/objects").join(folder).join(file)).expect("the middle commit goes");
     let damaged = clone.holds(&last, &first);
+    assert!(matches!(damaged, Err(RunError::Failed { .. })), "{damaged:?}");
+    let damaged = clone.fork(&last, "side");
     assert!(matches!(damaged, Err(RunError::Failed { .. })), "{damaged:?}");
     let object = clone.0.join(".git/objects").join(&first[..2]).join(&first[2..]);
     fs::remove_file(&object).expect("the first commit goes");

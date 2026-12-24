@@ -410,7 +410,11 @@ impl Daemon {
             self.folder(),
             &self.home.state_dir(&self.id),
         )));
-        let kept = Arc::new(KeptStaff::of(self.store.clone()));
+        let called = self
+            .build
+            .role_names()
+            .map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
+        let kept = Arc::new(KeptStaff::of(self.store.clone()).calling(called));
         let (arriving, arrived) = mpsc::sync_channel(1);
         let (missing, missed) = mpsc::sync_channel(1);
         let screens = self.screens(Arc::clone(&kept), Arc::clone(&room));
@@ -926,7 +930,7 @@ impl Daemon {
     /// GitHub through the main checkout's real `gh`, past the shims, read as the App where it is installed.
     fn github(&self) -> Arc<Gh> {
         let gh = Env::current().real_tool("gh", &self.main);
-        Arc::new(Gh::new(gh).reading_with(AppReads(Build::at(self.main.join(BUILD)))))
+        Arc::new(AppReads(Build::at(self.main.join(BUILD))).github(gh))
     }
 
     /// The tasks branch's commit the store's work tree is at. A store that is not the top of its own work tree, such
