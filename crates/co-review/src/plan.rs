@@ -6,10 +6,8 @@ use std::fmt;
 use std::str::FromStr;
 
 use co_core::{
-    CompanyRoles, DecisionId, MANAGER, PassedOver, PrState, PullRequestRef, Refusal, RoleNames, StaffLimits, TEAM_LEAD,
-    TaskId, Work,
+    CompanyRoles, DecisionId, MANAGER, PassedOver, Refusal, RoleNames, StaffLimits, TEAM_LEAD, TaskId, Work,
 };
-use co_github::GitHub;
 use co_store::called::called;
 use co_store::roster::{Member, Roster, Session};
 use co_store::store::{ReadStore, StoreError};
@@ -19,6 +17,7 @@ use jiff::civil::Date;
 use similar::{ChangeTag, TextDiff};
 
 use crate::company::{Company, CompanyError};
+use crate::last_row::Wait;
 use crate::take::{Taker, Takes};
 
 /// The rows a `plan.md` write added or changed that name one member of its task.
@@ -55,7 +54,7 @@ pub struct Ended {
     pub member: String,
     /// The rows, by their ids.
     pub rows: Vec<String>,
-    /// The open rows of the plan it can take, by their ids.
+    /// The free rows of the plan it can take now, by their ids.
     pub free: Vec<String>,
 }
 
@@ -86,7 +85,7 @@ impl Changed {
 
 impl Freed {
     /// Whether `co take` gives `member` the free `row` of `task`.
-    pub(crate) fn to(member: &Member, row: &Row, task: &Task, limits: &StaffLimits) -> bool {
+    fn to(member: &Member, row: &Row, task: &Task, limits: &StaffLimits) -> bool {
         let session = Session {
             id: member.session.clone(),
             claude: None,
@@ -97,6 +96,14 @@ impl Freed {
             limits,
         };
         task.take_refusal(&taker, row).is_none()
+    }
+
+    /// The free ones of `rows`, the unfinished rows of `task`'s plan, that `co take` gives `member` and that wait for
+    /// nothing.
+    pub(crate) fn fitting<'r>(member: &Member, rows: &'r [Row], task: &Task, limits: &StaffLimits) -> Vec<&'r Row> {
+        let free = rows.iter().filter(|row| row.free_for().is_some());
+        free.filter(|row| Wait::of(row, rows).is_none() && Freed::to(member, row, task, limits))
+            .collect()
     }
 
     /// Whether `line` cites the decision `id`: its id with no digit after it, as `P-\d{4,}` finds an id in a row.
@@ -570,7 +577,7 @@ impl Planned {
         freed
     }
 
-    /// Each member of `roster` that owns a row of `task` the write closed as done, with the free rows it can take next.
+    /// Each member of `roster` that owns a row of `task` the write ended as done, with the free rows it can take now.
     pub fn ended(&self, task: &Task, roster: &Roster, limits: &StaffLimits) -> Vec<Ended> {
         if self.file != HandFile::Plan {
             return Vec::new();
@@ -578,17 +585,16 @@ impl Planned {
         let after = Plan::from(self.after.as_str());
         let closed = after.ended_since(&Plan::from(self.before.as_str()));
         let ids = |rows: Vec<&Row>| rows.iter().map(|row| row.id().to_owned()).collect::<Vec<_>>();
-        let open = after.open_rows();
+        let unfinished = after.unfinished();
         roster
             .members()
             .iter()
             .filter_map(|member| {
                 let rows = ids(closed.iter().filter(|row| row.owned_by(&member.name)).collect());
-                let free = open.iter().filter(|row| row.free_for().is_some());
                 (!rows.is_empty()).then(|| Ended {
                     member: member.session.clone(),
                     rows,
-                    free: ids(free.filter(|row| Freed::to(member, row, task, limits)).collect()),
+                    free: ids(Freed::fitting(member, &unfinished, task, limits)),
                 })
             })
             .collect()
@@ -609,51 +615,6 @@ impl Planned {
 }
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
-    /// The sessions busy with work of their own, which a freed row is not offered to: each that linked a PR of an open
-    /// task that is open and no draft, and each whose take, as the task records it, holds an open row of an open task
-    /// that is no longer free. The take record, not the owner cell, names the holder, as one cell may name several
-    /// members; a row given back reads free again whatever its last take. `github` says which unsettled PRs are drafts
-    /// or settled since; with none, or no answer, each unsettled PR counts. `roster` names each taker's session.
-    pub fn busy(&self, roster: &Roster, github: Option<&dyn GitHub>) -> Result<BTreeSet<String>, CompanyError> {
-        let snapshot = self.store.as_ref().snapshot()?;
-        let listing = snapshot.tasks()?;
-        let open: Vec<&Task> = listing.iter().filter(|task| task.open()).collect();
-        let linked: Vec<(&PullRequestRef, &str)> = open.iter().flat_map(|task| task.unsettled_links()).collect();
-        let links = github.and_then(|github| {
-            let prs: Vec<PullRequestRef> = linked.iter().map(|(pr, _)| (*pr).clone()).collect();
-            github
-                .links(&prs)
-                .inspect_err(|error| {
-                    tracing::warn!(%error, "co_review::plan::Company::busy: GitHub did not answer; every unsettled PR keeps its author busy")
-                })
-                .ok()
-        });
-        let parked = |pr: &PullRequestRef| {
-            links
-                .as_ref()
-                .and_then(|links| links.get(pr))
-                .is_some_and(|link| link.draft || link.state != PrState::Open)
-        };
-        let mut busy: BTreeSet<String> = linked
-            .iter()
-            .filter(|(pr, _)| !parked(pr))
-            .map(|(_, by)| (*by).to_owned())
-            .collect();
-        for task in open {
-            let plan = Plan::from(snapshot.planned(&task.id)?.as_str());
-            let takers = plan
-                .open_rows()
-                .into_iter()
-                .filter(|row| row.free_for().is_none())
-                .filter_map(|row| task.row_takes.get(row.id()).map(|take| take.name.clone()));
-            for name in takers {
-                let held = roster.members().iter().filter(|member| member.name == name);
-                busy.extend(held.map(|member| member.session.clone()));
-            }
-        }
-        Ok(busy)
-    }
-
     /// What a member hears when it joins a task or its plan rows change: the task, its role, the intake, and its
     /// rows of `plan.md`; `rows`, when given, are those that changed.
     pub fn brief(&self, task_id: &TaskId, member: &str, rows: Option<&[String]>) -> Result<String, CompanyError> {

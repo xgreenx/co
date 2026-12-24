@@ -27,7 +27,7 @@ pub use decisions::Decided;
 pub use prs::{Next, OpenPr};
 
 use crate::decisions::Places;
-use crate::plans::{RowState, Unfinished as _, Waits as _, ids};
+use crate::plans::{RowState, ids};
 use crate::reader::{Links as _, Reader};
 use crate::written::Written;
 
@@ -325,7 +325,7 @@ impl Reader {
             taken: row.taken_in(&head.takes).map(|take| take.at),
             written,
             free_for: row.free_for().and_then(|role| self.line(role, repos)),
-            on_hold: row.waits_as().and_then(|state| self.line(&unmarked(state), repos)),
+            on_hold: row.on_hold().and_then(|state| self.line(&unmarked(state), repos)),
         }
     }
 }

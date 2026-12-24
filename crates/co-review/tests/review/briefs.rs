@@ -169,8 +169,9 @@ fn a_freed_row_goes_to_the_members_co_take_accepts() -> Outcome {
     Ok(())
 }
 
-/// Breaks: ask of a row that was done before the write, and an edit asks again; leave the takers' check out, and an
-/// owner is sent to a row `co take` refuses it.
+/// Breaks: ask of a row that was done before the write, and an edit asks again; read the bare word alone, and the owner
+/// of a row done with a note hears nothing; leave the takers' check out, and an owner is sent to a row `co take`
+/// refuses it; leave the hold out, and it is sent to one nobody can start.
 #[test]
 fn a_row_closed_as_done_asks_its_owner_once_and_names_the_rows_free_for_it() -> Outcome {
     let desk = Desk::open()?;
@@ -193,6 +194,23 @@ fn a_row_closed_as_done_asks_its_owner_once_and_names_the_rows_free_for_it() -> 
         )
     };
     assert_eq!(texts, [format!("{} Free for you: C.", asked("A")), asked("B")]);
+    let noted: Vec<String> = ended(&plan("open", "open"), &plan("done: merged", "open"))
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(noted, [format!("{} Free for you: C.", asked("A"))], "with a note");
+    assert_eq!(
+        ended(&plan("done: merged", "open"), &plan("done", "open")),
+        [],
+        "the note goes, and it was done before"
+    );
+    let held = |text: String| text.replace(free, "| C. ring | free (developer) | parked (P-1) |\n");
+    let on_hold = ended(&held(plan("open", "open")), &held(plan("done", "open")));
+    assert_eq!(
+        on_hold.first().map(|ended| ended.free.len()),
+        Some(0),
+        "a row on hold is none to take"
+    );
     for state in ["done", "dropped", "open, PR up"] {
         let (before, after) = (plan("done", "open"), plan("done", state).replace("lock", "the lock"));
         assert_eq!(ended(&before, &after).len(), usize::from(state == "done"), "{state}");

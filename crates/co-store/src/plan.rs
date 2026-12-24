@@ -64,8 +64,10 @@ static NAMED: LazyLock<Regex> = pattern!(
 );
 /// A row's name that calls it a release or a report, whose own work starts once the others' is in.
 static LAST: LazyLock<Regex> = pattern!(r"(?i)^\W*(?:release|report)\b");
-/// The state of an open row somebody can work on or has in a pull request: `open`, alone or with the request's link.
-static AT_WORK: LazyLock<Regex> = pattern!(r"(?i)^(?:open(?:\s*\(.*https?://\S+/pull/\d.*)?)?$");
+/// The state of an open row somebody can work on or has in a pull request: `open` or a word for work that goes on, alone
+/// or with the request's link.
+static AT_WORK: LazyLock<Regex> =
+    pattern!(r"(?i)^(?:(?:open|working|in work|in progress|(?:in )?review)(?:\s*\(.*https?://\S+/pull/\d.*)?)?$");
 static ANY_WORD: LazyLock<Regex> = pattern!(r"\w");
 
 /// A letter, digit or `_`, as a regex's `\w` reads one.
@@ -531,6 +533,12 @@ impl Plan {
         self.rows().into_iter().filter(Row::open).collect()
     }
 
+    /// The open rows with something left to do: one that is done or dropped with a note behind it has nothing.
+    pub fn unfinished(&self) -> Vec<Row> {
+        let open = self.open_rows().into_iter();
+        open.filter(|row| !row.half_closed()).collect()
+    }
+
     /// Ids of the rows that read otherwise here than in `planned`: changed, added or removed.
     pub fn differing(&self, planned: &Plan) -> Vec<String> {
         let (mine, theirs) = (self.rows(), planned.rows());
@@ -663,14 +671,14 @@ impl Plan {
             .collect()
     }
 
-    /// The rows here closed as done where `before` held one of the same id open, without those `before` already held as
-    /// they read here.
+    /// The rows here done, with a note behind it or none, where `before` held one of the same id with something left to
+    /// do, without those `before` already held as they read here.
     pub fn ended_since(&self, before: &Plan) -> Vec<Row> {
-        let old = before.rows();
+        let (old, unfinished) = (before.rows(), before.unfinished());
         let mut rows = self.rows();
         rows.retain(|row| {
-            row.done()
-                && old.iter().any(|held| held.open() && held.id() == row.id())
+            (row.done() || row.half_done())
+                && unfinished.iter().any(|held| held.id() == row.id())
                 && old.iter().all(|held| held.line != row.line)
         });
         rows

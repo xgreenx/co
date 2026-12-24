@@ -1,136 +1,99 @@
-//! A member is busy, and hears no row offer, while it authors an open PR that is no draft or holds an open row by its
-//! take.
+//! A member is busy, and hears no row offer, while it has a row it can work on now.
 
-use co_fixtures::tasks::pull;
 use std::collections::BTreeSet;
 use std::fs;
 
-use co_core::{PrLinked, PrState};
-use co_fixtures::github::{Batch, FakeGitHub};
-use co_fixtures::{name, pr};
-use co_github::GitHub;
+use co_core::PrLinked;
+use co_fixtures::pr;
+use co_fixtures::tasks::pull;
 use co_store::roster::Roster;
 
 use crate::fixture::{Desk, Outcome};
 
-/// A PR GitHub marks a draft.
-const DRAFT: &str = pr!(1);
+/// The head of a plan's table.
+const HEAD: &str = "| row | owner | files | runs in parallel with | state |\n|---|---|---|---|---|\n";
 
-/// A PR GitHub holds open and ready.
-const READY: &str = pr!(2);
-
-/// Row A free for a developer, which dev-row takes; row B free for one.
-const PLAN: &str = concat!(
-    "| row | owner | files | state |\n|---|---|---|---|\n\
-| A. the docs | free (developer) | ",
-    name!(),
-    ": docs/flow.md | open |\n\
-| B. the board | free (developer) | ",
-    name!(),
-    ": build/board.md | open |\n"
-);
-
-/// dev-draft linked [`DRAFT`], dev-ready linked [`READY`], dev-row took row A and dev-idle did nothing; the staffed
-/// task's developer linked its PR, which GitHub does not answer for here.
-fn desk() -> Outcome<Desk> {
+/// Whether dev-row is busy under a plan of `rows`, with a pull request open or none. Row T is one it took; dev-two and
+/// the row N of nobody's stand beside it.
+fn busy(rows: &str, linked: bool) -> Outcome<bool> {
     let desk = Desk::open()?;
-    for key in ["dev-draft", "dev-ready", "dev-row", "dev-idle"] {
+    for key in ["dev-row", "dev-two"] {
         desk.hire(key, "developer", "claude")?;
     }
-    for (key, url) in [("dev-draft", DRAFT), ("dev-ready", READY)] {
-        let linked = PrLinked {
-            url: pull(url),
+    fs::write(
+        desk.path("plan.md"),
+        format!("{HEAD}{rows}| N. later | free (developer) | n.rs | any | open |\n"),
+    )?;
+    if linked {
+        let link = PrLinked {
+            url: pull(pr!(21)),
             author: String::new(),
         };
-        desk.write_as(key, linked)?;
+        desk.write_as("dev-row", link)?;
     }
-    fs::write(desk.path("plan.md"), PLAN)?;
-    desk.co("dev-row").take(desk.id(), "A")?;
-    Ok(desk)
+    let busy = desk.co("manager").busy(&Roster::of(desk.store())?)?;
+    assert!(
+        busy.is_subset(&BTreeSet::from(["local_dev-row".to_owned()])),
+        "{busy:?}"
+    );
+    Ok(!busy.is_empty())
 }
 
-/// Each linked PR open, [`DRAFT`] a draft.
-fn github() -> FakeGitHub {
-    FakeGitHub {
-        states: [(DRAFT.into(), PrState::Open), (READY.into(), PrState::Open)].into(),
-        drafts: [DRAFT.into()].into(),
-        ..FakeGitHub::default()
+/// The owner cell of a row dev-row took.
+const TOOK: &str = "dev-row (took; was free (developer))";
+
+/// Breaks: read the take's record alone, and a row the plan gives is no work; leave the words for work that goes on out,
+/// and `in progress` reads as a hold.
+#[test]
+fn a_row_to_work_on_now_keeps_its_member_busy() -> Outcome {
+    for owner in [TOOK, "dev-row"] {
+        for state in [
+            "open",
+            "in progress",
+            "open (after the pull request https://github.com/a/b/pull/7)",
+        ] {
+            let row = format!("| T. the docs | {owner} | t.rs | any | {state} |\n");
+            assert!(busy(&row, false)?, "{owner}: {state}");
+        }
     }
-}
-
-/// The sessions of `keys`.
-fn sessions(keys: &[&str]) -> BTreeSet<String> {
-    keys.iter().map(|key| format!("local_{key}")).collect()
-}
-
-/// Breaks: count a draft, and dev-draft is busy; read the owner cell's name rather than the take, or drop the rows,
-/// and dev-row is idle.
-#[test]
-fn an_open_ready_pr_and_a_taken_open_row_keep_their_members_busy_and_a_draft_does_not() -> Outcome {
-    let desk = desk()?;
-    let roster = Roster::of(desk.store())?;
-    let github = github();
-    let busy = desk.co("manager").busy(&roster, Some(&github as &dyn GitHub))?;
-    assert_eq!(busy, sessions(&["developer", "dev-ready", "dev-row"]));
+    let two = format!("| T. the docs | {TOOK} | t.rs | any | open |\n| U. more | dev-row | u.rs | any | open |\n");
+    assert!(busy(&two, true)?, "one request is open for two rows");
     Ok(())
 }
 
-/// With no GitHub to ask, every unsettled PR keeps its author busy. Break: skip the PRs GitHub was not asked about,
-/// and no author is busy.
+/// Breaks: read only the bare word as done, count a row on hold or one that waits, or count a request in review, and
+/// that member hears of no free row.
 #[test]
-fn with_no_github_every_unsettled_pr_keeps_its_author_busy() -> Outcome {
-    let desk = desk()?;
-    let roster = Roster::of(desk.store())?;
-    let busy = desk.co("manager").busy(&roster, None)?;
-    assert_eq!(busy, sessions(&["developer", "dev-draft", "dev-ready", "dev-row"]));
+fn a_member_with_nothing_to_work_on_is_not_busy() -> Outcome {
+    let took = |beside: &str, state: &str| format!("| T. the docs | {TOOK} | t.rs | {beside} | {state} |\n");
+    let first = "| A. first | dev-two (parked) | a.rs | any | parked (P-1) |\n";
+    for (why, rows, linked) in [
+        ("done with a note", took("any", "done: merged"), false),
+        ("dropped with a note", took("any", "dropped (live already)"), false),
+        ("on hold", took("any", "parked (P-1)"), false),
+        (
+            "waits for another row",
+            format!("{first}{}", took("after A", "open")),
+            false,
+        ),
+        ("in review", took("any", "open"), true),
+        ("a request and no row", String::new(), true),
+        (
+            "shared with another",
+            took("any", "open").replace(TOOK, "dev-row, dev-two"),
+            false,
+        ),
+    ] {
+        assert!(!busy(&rows, linked)?, "{why}");
+    }
     Ok(())
 }
 
-/// A merged or closed PR GitHub reports frees its author before the task records it settled. Break: count every
-/// unsettled PR whatever GitHub says, and dev-ready stays busy.
+/// Break: take the note behind `done` for work left, and the row after it still waits.
 #[test]
-fn a_pr_github_reports_merged_frees_its_author() -> Outcome {
-    let desk = desk()?;
-    let roster = Roster::of(desk.store())?;
-    let mut github = github();
-    github.states.insert(READY.into(), PrState::Merged);
-    let busy = desk.co("manager").busy(&roster, Some(&github as &dyn GitHub))?;
-    assert_eq!(busy, sessions(&["developer", "dev-row"]));
-    Ok(())
-}
-
-/// GitHub answers by each link lowercased, and a PR linked with other letters is found there. Break: look the link up
-/// as it was linked, and dev-case stays busy behind its draft.
-#[test]
-fn a_draft_linked_with_capitals_frees_its_author() -> Outcome {
-    let desk = desk()?;
-    let capitals = pr!(3).replace(name!(), &name!().to_uppercase());
-    desk.hire("dev-case", "developer", "claude")?;
-    let linked = PrLinked {
-        url: pull(&capitals),
-        author: String::new(),
-    };
-    desk.write_as("dev-case", linked)?;
-    let roster = Roster::of(desk.store())?;
-    let mut github = github();
-    github.states.insert(capitals.clone(), PrState::Open);
-    github.drafts.insert(capitals);
-    let busy = desk.co("manager").busy(&roster, Some(&github as &dyn GitHub))?;
-    assert_eq!(busy, sessions(&["developer", "dev-ready", "dev-row"]));
-    Ok(())
-}
-
-/// When GitHub refuses the read, every unsettled PR keeps its author busy, as with no GitHub. Breaks: return GitHub's
-/// error, and the check fails; count no PR without an answer, and dev-draft and dev-ready are idle.
-#[test]
-fn a_github_error_keeps_every_unsettled_pr_s_author_busy() -> Outcome {
-    let desk = desk()?;
-    let roster = Roster::of(desk.store())?;
-    let github = FakeGitHub {
-        failing: [Batch::PrStates].into(),
-        ..github()
-    };
-    let busy = desk.co("manager").busy(&roster, Some(&github as &dyn GitHub))?;
-    assert_eq!(busy, sessions(&["developer", "dev-draft", "dev-ready", "dev-row"]));
+fn a_row_done_with_a_note_holds_no_other() -> Outcome {
+    let rows =
+        format!("| A. first | dev-two | a.rs | any | done (live) |\n| T. next | {TOOK} | t.rs | after A | open |\n");
+    assert!(busy(&rows, false)?);
     Ok(())
 }

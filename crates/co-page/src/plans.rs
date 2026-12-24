@@ -16,9 +16,6 @@ pub(crate) use named::{Named, named, tasks};
 
 use crate::reader::{Links as _, Reader};
 
-/// The states by which a plan says that somebody works on a row, beside `open`.
-const AT_WORK: [&str; 5] = ["working", "in work", "in progress", "review", "in review"];
-
 /// A row of a task's plan.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskRow {
@@ -97,32 +94,6 @@ impl From<&Plan> for Planned {
     }
 }
 
-/// What the page counts of a plan.
-pub(crate) trait Unfinished {
-    /// The rows with something left to do: one that is done with a note behind it has nothing.
-    fn unfinished(&self) -> Vec<Row>;
-}
-
-impl Unfinished for Plan {
-    fn unfinished(&self) -> Vec<Row> {
-        let open = self.open_rows().into_iter();
-        open.filter(|row| !row.half_closed()).collect()
-    }
-}
-
-/// What the page shows of a row that waits.
-pub(crate) trait Waits {
-    /// The row's state where that says it waits; none for one of [`AT_WORK`].
-    fn waits_as(&self) -> Option<&str>;
-}
-
-impl Waits for Row {
-    fn waits_as(&self) -> Option<&str> {
-        self.on_hold()
-            .filter(|state| !AT_WORK.iter().any(|work| state.trim().eq_ignore_ascii_case(work)))
-    }
-}
-
 /// The id the page gives each of `rows`, those of a plan: the first word of its label, with `~2` behind it for the second
 /// row of that word.
 pub(crate) fn ids(rows: &[Row]) -> Vec<String> {
@@ -170,7 +141,7 @@ impl Reader {
         if row.closed() || row.half_closed() {
             return RowState::Dropped;
         }
-        let waits = row.waits_as().is_some() || !row.first_of(open).is_empty();
+        let waits = row.on_hold().is_some() || !row.first_of(open).is_empty();
         match waits || self.owners(row).is_empty() {
             true => RowState::Waiting,
             false => RowState::Held,
