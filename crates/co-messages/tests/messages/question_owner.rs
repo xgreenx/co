@@ -834,7 +834,7 @@ fn an_answer_stands_under_the_question_that_the_owner_read() {
     }
 }
 
-/// Break: take the item as it stands by then.
+/// Breaks: take the item as it stands by then; tell what follows a choice of an item that was written anew.
 #[test]
 fn an_answer_that_waits_keeps_the_question_it_was_given_to() {
     let office = Office::new();
@@ -842,7 +842,7 @@ fn an_answer_that_waits_keeps_the_question_it_was_given_to() {
     let word = Word::Answer {
         item: item.n,
         mark: item.mark().expect("a mark"),
-        text: "Yes, for this week.".to_owned(),
+        text: "yes".to_owned(),
     };
     let said = office.mail.words.press(SAFARI, 1, word).expect("the word is written");
     office.turned(item.n);
@@ -850,6 +850,8 @@ fn an_answer_that_waits_keeps_the_question_it_was_given_to() {
 
     assert_eq!(office.kept(), [(said.id, said.sentence.clone(), None)]);
     assert!(said.sentence.contains(&item.what), "{}", said.sentence);
+    let choices = item.details.expect("details").choices;
+    assert!(choices.iter().any(|choice| choice.say.as_str() == "yes"), "{choices:?}");
     let told = office.last(DEVELOPER).text;
     assert!(told.contains(&said.sentence) && !told.contains(TURNED), "{told}");
 }
