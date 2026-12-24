@@ -791,14 +791,45 @@ test('a space closed while its colours change keeps the ones chosen', async ({ c
   chosen.forEach((part, i) => expect(closed[i]).toBeCloseTo(part))
 })
 
-// Break: give the bar's buttons their wide ends again in space.css.
-test('the bar with the look in it stays one row', async ({ company, page }) => {
+// Break: let the bar wrap again in space.css.
+test('the bar with the look in it stays one row, with wider letters too', async ({ company, page }) => {
   await company.open()
   await enter(page)
-  await expect(page.locator('#rest')).toContainText('Read at')
-  const bar = (await page.locator('#rest').boundingBox())!
-  const button = (await page.getByRole('button', { name: 'Look', exact: true }).boundingBox())!
-  expect(bar.height).toBeLessThan(button.height * 1.5)
+  await expect(page.locator('#read')).toContainText('Read at')
+  const look = page.getByRole('button', { name: 'Look', exact: true })
+  for (const letters of ['0', '0.06em', '0.12em']) {
+    await page.evaluate((letters) => {
+      const wider = new CSSStyleSheet()
+      wider.replaceSync(`body, button { letter-spacing: ${letters} !important }`)
+      document.adoptedStyleSheets = [wider]
+    }, letters)
+    const bar = (await page.locator('#rest').boundingBox())!
+    expect(bar.height).toBeLessThan((await look.boundingBox())!.height * 1.5)
+    expect(bar.x + bar.width).toBeLessThanOrEqual(900)
+    // Every button is whole; only the words beside them give way.
+    for (const button of await page.locator('#rest button:visible').all())
+      expect(await button.evaluate((one) => one.scrollWidth - one.clientWidth)).toBeLessThanOrEqual(0)
+  }
+})
+
+// Break: keep the bar in one row in space.css while all work stands still, too.
+test('while all work stands still, every button of the bar is inside the window', async ({ company, page }) => {
+  company.answers['page.switches'] = { stopped: '2026-05-04T09:50:00Z', quiet: null }
+  await company.open()
+  await enter(page)
+  await expect(page.locator('#say').getByRole('button', { name: 'Let all work go on' })).toBeVisible()
+  await page.evaluate(() => {
+    const wider = new CSSStyleSheet()
+    wider.replaceSync('body, button { letter-spacing: 0.12em !important }')
+    document.adoptedStyleSheets = [wider]
+  })
+  for (const width of [1280, 900, 768, 620]) {
+    await page.setViewportSize({ width, height: 600 })
+    for (const button of await page.locator('#rest button:visible').all()) {
+      const box = (await button.boundingBox())!
+      expect(box.x + box.width).toBeLessThanOrEqual(width)
+    }
+  }
 })
 
 // Break: leave out the listener for a click on `opener` in chooser.js: the menu stays over the space.

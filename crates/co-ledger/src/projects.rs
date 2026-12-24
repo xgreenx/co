@@ -4,11 +4,11 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
 
+use co_core::{Build, ConfigError, Globs, Repo};
 use serde::{Deserialize, Serialize};
 
-use super::ConfigError;
-use crate::globs::Globs;
-use crate::subject::Repo;
+/// The file's name in the build folder.
+const FILE: &str = "projects.toml";
 
 /// A project's name: lowercase letters, digits, hyphens and dots.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -57,12 +57,13 @@ impl From<ProjectName> for String {
 }
 
 impl Projects {
-    /// The projects of the file `name`, whose globs are held in lowercase, as [`Repo`] holds a repository.
-    pub(crate) fn of(name: &str, file: BTreeMap<ProjectName, Vec<String>>) -> Result<Projects, ConfigError> {
+    /// The projects in `build`, whose globs are held in lowercase, as [`Repo`] holds a repository.
+    pub fn of(build: &Build) -> Result<Projects, ConfigError> {
+        let file: BTreeMap<ProjectName, Vec<String>> = build.read(FILE)?;
         let held = file.into_iter().map(|(project, globs)| {
             let globs = globs.iter().map(|glob| glob.to_lowercase()).collect();
             let globs = Globs::new(globs).map_err(|source| ConfigError::Glob {
-                place: format!("{name}: {project}"),
+                place: format!("{FILE}: {project}"),
                 source,
             })?;
             Ok((project, globs))

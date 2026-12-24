@@ -12,7 +12,7 @@ use regex::{Captures, Regex};
 pub use label::{Label, unmarked};
 
 use crate::pattern;
-use crate::text::word;
+use crate::text::{Beginning as _, OneLine as _, word};
 
 /// The `state` of a plan row whose work is over; any other value, an empty cell included, leaves it open.
 const CLOSED: [&str; 2] = [DONE, DROPPED];
@@ -346,10 +346,7 @@ impl Row {
 
     /// A label as one line of a list: its first [`LISTED`] characters, `…` where more were cut.
     pub fn cut(label: &str) -> String {
-        match label.char_indices().nth(LISTED) {
-            Some((at, _)) => format!("{}…", &label[..at]),
-            None => label.to_owned(),
-        }
+        label.beginning(LISTED)
     }
 
     /// The owner cell a take of this free row by `name` writes.
@@ -576,15 +573,7 @@ impl Plan {
     /// table and its heading are added at the end where the plan has none. Every other line stays as written.
     pub fn with_row(&self, heading: &str, header: &[&str], cells: &[&str]) -> String {
         let row = |cells: &[&str]| {
-            let cells: Vec<String> = cells
-                .iter()
-                .map(|cell| {
-                    cell.split_whitespace()
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                        .replace('|', "\\|")
-                })
-                .collect();
+            let cells: Vec<String> = cells.iter().map(|cell| cell.one_line().replace('|', "\\|")).collect();
             format!("| {} |\n", cells.join(" | "))
         };
         let same = |table: &&Table| table.under.as_deref() == Some(heading) && table.header == header;

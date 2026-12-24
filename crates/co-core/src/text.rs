@@ -46,11 +46,46 @@ impl TooLong {
 pub trait OneLine {
     /// Whether no reader starts a new line in it, and no terminal reads a command.
     fn is_one_line(&self) -> bool;
+
+    /// Its words on one line, a space between each two. A control character that is no whitespace stays, so the result
+    /// may still fail [`OneLine::is_one_line`].
+    fn one_line(&self) -> String;
 }
 
 impl OneLine for str {
     fn is_one_line(&self) -> bool {
         !self.contains(|c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+    }
+
+    fn one_line(&self) -> String {
+        self.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+}
+
+/// A text shown by its beginning.
+pub trait Beginning {
+    /// Its first `most` characters, with `…` after them where it goes on.
+    fn beginning(&self, most: usize) -> String;
+}
+
+impl Beginning for str {
+    fn beginning(&self, most: usize) -> String {
+        match self.char_indices().nth(most) {
+            Some((end, _)) => format!("{}…", &self[..end]),
+            None => self.to_owned(),
+        }
+    }
+}
+
+/// A text of hex digits, as a digest or an id is written.
+pub trait Hex {
+    /// Whether each character is `0` to `9` or `a` to `f`; a capital is none. How many there are, its caller asks.
+    fn is_hex(&self) -> bool;
+}
+
+impl Hex for str {
+    fn is_hex(&self) -> bool {
+        self.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
     }
 }
 

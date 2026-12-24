@@ -2,16 +2,17 @@
 
 use std::fs;
 
-use co_core::company::OWNER_LOGIN;
-use co_core::{Build, Decision, PrState, PullRequestRef, Verdict};
+use co_core::company::{OWNER, OWNER_LOGIN};
+use co_core::{Build, Decision, MergesWithoutOwner, PrLinked, PrState, PullRequestRef, Verdict};
 use co_fixtures::github::FakeGitHub;
+use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, URL, verdict_of};
 use co_github::{Login, MergeMethod, MergeStatus, ReviewDecision, ReviewState, RollupState};
 use co_messages::button::fixed::Look;
-use co_messages::button::{Act, Shown};
+use co_messages::button::{Act, Buttons, Shown};
 
 use crate::fixture::{Desk, Outcome, Told, approve};
-use crate::merge::{MainMerge, OLD, github, review, with};
+use crate::merge::{MainMerge, OLD, github, joining, review, with};
 
 /// PR 9's merge into `main`, with the owner's approval first or without.
 fn merge(how: MergeMethod, approves: bool) -> Outcome<Act> {
@@ -41,7 +42,7 @@ impl Desk {
     /// `act` as the owner reads it before a press.
     fn before(&self, github: &FakeGitHub, act: &Act) -> Outcome<Look> {
         let mut co = self.co("manager");
-        let buttons = co.build.buttons()?;
+        let buttons = Buttons::of(co.build)?;
         let look = co.before_press(github, &buttons, act)?;
         look.ok_or_else(|| "an act of no pull request".into())
     }
@@ -112,7 +113,7 @@ fn an_approve_counts_on_its_base_and_past_a_merge_of_main() -> Outcome {
         desk.write_as("team-lead", given)?;
         let mut co = desk.co("manager");
         co.carry = Box::new(MainMerge { on_base });
-        let buttons = co.build.buttons()?;
+        let buttons = Buttons::of(co.build)?;
         let look = co.before_press(&github(), &buttons, &merge(MergeMethod::Squash, false)?)?;
         let Some(Look::Ready(shown)) = look else {
             return Err(format!("{look:?}").into());
@@ -135,7 +136,7 @@ fn a_merge_is_known_by_the_branch_it_goes_into() -> Outcome {
          says = \"The site gets it.\"\n"
     );
     fs::write(folder.path().join("buttons.toml"), known)?;
-    let buttons = Build::at(folder.path()).buttons()?;
+    let buttons = Buttons::of(&Build::at(folder.path()))?;
     let into = |base: &str| -> Outcome<Shown> {
         let github = with(|ci, _, _| ci.base = base.to_owned())?;
         let act = merge_into(base, MergeMethod::Squash, false)?;
@@ -345,8 +346,8 @@ fn an_approval_that_merges_says_so() -> Outcome {
     Ok(())
 }
 
-/// Break: leave out the ruling, and nobody reads why
-/// the owner is asked at all.
+/// Breaks, each in turn: leave out the ruling, and nobody reads why the owner is asked at all; read the request alone, and
+/// he does not learn that one it joins waits for him.
 #[test]
 fn a_merge_says_what_it_needs_the_owner_for() -> Outcome {
     let desk = Desk::open()?;
@@ -360,5 +361,30 @@ fn a_merge_says_what_it_needs_the_owner_for() -> Outcome {
     let why = fact(&shown, "It needs you for").unwrap_or_default();
     assert!(why.starts_with(&workflow), "{shown:?}");
 
+    let part = pr!(10);
+    let another = desk.open_task("Another")?;
+    let linked = PrLinked {
+        url: part.to_owned(),
+        author: String::new(),
+    };
+    desk.write_to(&another, "manager", linked)?;
+    let mut joint = joining(&[part])?;
+    assert_eq!(fact(&desk.ready(&joint, &act)?, "It needs you for"), None);
+    let asks = MergesWithoutOwner {
+        on: false,
+        decision: None,
+        word: None,
+    };
+    desk.write_to(&another, "manager", asks)?;
+    let waits = format!("{part}, which it joins: {another} asks {OWNER} about each merge (co task merges)");
+    assert_eq!(
+        fact(&desk.ready(&joint, &act)?, "It needs you for"),
+        Some(waits.as_str())
+    );
+
+    joint.files = guarded.files;
+    let shown = desk.ready(&joint, &act)?;
+    let both = fact(&shown, "It needs you for").unwrap_or_default();
+    assert!(both.starts_with(&workflow) && both.ends_with(&waits), "{shown:?}");
     Ok(())
 }

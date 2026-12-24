@@ -5,6 +5,7 @@ use std::fs::File;
 use std::io::{self, Read as _};
 use std::str::FromStr;
 
+use co_core::Hex as _;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
@@ -60,8 +61,7 @@ impl TryFrom<String> for Pass {
     type Error = NotAPass;
 
     fn try_from(text: String) -> Result<Pass, NotAPass> {
-        let hex = text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-        match hex && text.len() == Pass::DIGITS {
+        match text.len() == Pass::DIGITS && text.is_hex() {
             true => Ok(Pass(text)),
             false => Err(NotAPass),
         }
@@ -141,19 +141,7 @@ impl FromStr for EntryCode {
     }
 }
 
-impl TryFrom<String> for EntryCode {
-    type Error = NotAnEntryCode;
-
-    fn try_from(text: String) -> Result<EntryCode, NotAnEntryCode> {
-        text.parse()
-    }
-}
-
-impl From<EntryCode> for String {
-    fn from(code: EntryCode) -> String {
-        code.to_string()
-    }
-}
+co_core::as_text!(EntryCode);
 
 /// A browser's name, or what it or the network says of it: up to 60 plain characters, so that it steers no terminal and
 /// reads as it stands.
@@ -174,34 +162,12 @@ impl BrowserLabel {
     const LONGEST: usize = 60;
 }
 
-impl fmt::Display for BrowserLabel {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl FromStr for BrowserLabel {
-    type Err = NotABrowserLabel;
-
-    fn from_str(text: &str) -> Result<BrowserLabel, NotABrowserLabel> {
+co_core::checked_text!(
+    BrowserLabel,
+    |text| {
         let plain = text.bytes().all(|b| b == b' ' || b.is_ascii_graphic());
-        match plain && text.trim() == text && (1..=Self::LONGEST).contains(&text.len()) {
-            true => Ok(BrowserLabel(text.to_owned())),
-            false => Err(NotABrowserLabel),
-        }
-    }
-}
-
-impl TryFrom<String> for BrowserLabel {
-    type Error = NotABrowserLabel;
-
-    fn try_from(text: String) -> Result<BrowserLabel, NotABrowserLabel> {
-        text.parse()
-    }
-}
-
-impl From<BrowserLabel> for String {
-    fn from(label: BrowserLabel) -> String {
-        label.0
-    }
-}
+        plain && text.trim() == text && (1..=BrowserLabel::LONGEST).contains(&text.len())
+    },
+    NotABrowserLabel,
+    |_| NotABrowserLabel
+);

@@ -2,9 +2,11 @@
 
 use std::path::PathBuf;
 
+use co_core::{Build, CommandRunner, ConfigError, Refusal, Repo};
 use serde::Deserialize;
 
-use crate::subject::Repo;
+/// The file's name in the build folder.
+const FILE: &str = "disk.toml";
 
 /// What may go. A folder named nowhere here stays. A path starts at the account's home.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -26,6 +28,18 @@ pub struct DiskRules {
     /// What stays, with everything in it and every folder above it.
     #[serde(default)]
     pub keep: Vec<PathBuf>,
+}
+
+impl DiskRules {
+    /// The rules in `build`.
+    pub fn of(build: &Build) -> Result<DiskRules, ConfigError> {
+        build.read(FILE)
+    }
+
+    /// The rules as origin's main last held them: a line of the working tree alone lets nothing go.
+    pub fn on_main(build: &Build, runner: &dyn CommandRunner) -> Result<DiskRules, Refusal> {
+        build.read_on_main(FILE, runner)
+    }
 }
 
 /// A folder of what a program fetched and fetches again.

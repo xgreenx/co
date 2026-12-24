@@ -57,7 +57,7 @@ varying vec3 colour;
 varying float glow;
 void main() {
   float r = length(gl_PointCoord - .5) * 2.;
-  float dot_ = exp(-r * r * 3.2) * smoothstep(1., .7, r), large = exp(-r * r * 260.) * 1.6 + exp(-r * 8.5) * .20 * smoothstep(1., .5, r);
+  float dot_ = exp(-r * r * 3.2) * (1. - smoothstep(.7, 1., r)), large = exp(-r * r * 260.) * 1.6 + exp(-r * 8.5) * .20 * (1. - smoothstep(.5, 1., r));
   gl_FragColor = vec4(colour * mix(dot_, large, glow), 1.);
   #include <colorspace_fragment>
 }`,

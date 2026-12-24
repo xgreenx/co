@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::time::SystemTime;
 
 use co_core::company::OWNER;
-use co_core::{At, Refusal, WordId};
+use co_core::{At, OneLine as _, Refusal, WordId};
 use co_session::prompt::Prompted;
 use jiff::Timestamp;
 
@@ -123,7 +123,7 @@ impl Proof<'_> {
     fn word(id: WordId, at: At, typed: &str) -> Proven {
         Proven {
             entry: id.to_string(),
-            words: typed.split_whitespace().collect::<Vec<_>>().join(" "),
+            words: typed.one_line(),
             at,
         }
     }

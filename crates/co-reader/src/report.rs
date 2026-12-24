@@ -8,10 +8,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Env, FieldList, RunError, pattern};
+use co_core::{Command, CommandRunner, Env, RunError, pattern};
 use co_usage::{Headless, HeadlessEnd};
 use regex::Regex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::session::{Bounds, bare, input};
@@ -35,6 +35,16 @@ pub const NOT_SAID: &str = "not said";
 /// The fields in the session's own words.
 const EXPECTED: &str = "expected";
 const HAPPENED: &str = "happened";
+
+/// A field of a report's summary and the values it may have.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FieldList {
+    /// Its name.
+    pub name: String,
+    /// Its values; "not said" is one more.
+    pub values: Vec<String>,
+}
 
 /// What a report may name somebody by: a handle after its `@`, a mail address, and the last part of a link.
 static NAMES: LazyLock<Regex> = pattern!(r"@([\w.-]+)|([\w.+-]+)@|\w\.\w+/(?:[\w.-]+/)*([\w.-]+)");
