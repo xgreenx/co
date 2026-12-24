@@ -15,6 +15,7 @@ use crate::{Checked, Command, Context};
 
 pub mod handed;
 pub mod merged;
+pub mod news;
 pub mod shelf;
 pub mod tasks;
 

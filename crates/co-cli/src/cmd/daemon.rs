@@ -89,7 +89,7 @@ use super::msg::ring::Machine;
 use super::slack::handed::HandedFile;
 use super::slack::merged::{Merged, RULES, SETTINGS, TellsRules, TellsSettings};
 use super::slack::shelf::{ShelfSources, TellsShelf};
-use super::slack::tasks::{CancelsTasks, ChatTasks, TakesTasks};
+use super::slack::tasks::{CancelsTasks, ChatTasks, TakesTasks, TellsNews};
 use hearing::StoreHearing;
 use now::Now;
 use present::Present;
@@ -547,6 +547,7 @@ impl Daemon {
             kept(shelf),
             kept(TakesTasks(Arc::clone(&tasks))),
             kept(CancelsTasks(Arc::clone(&tasks))),
+            kept(TellsNews(Arc::clone(&tasks))),
         ];
         let server = Server::of(handlers, Limits::DAEMON).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
         let listener = Listening {

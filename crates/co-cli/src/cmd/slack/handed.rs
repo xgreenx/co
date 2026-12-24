@@ -8,9 +8,11 @@ use std::{fs, mem};
 use co_core::{
     At, ChatMessage, ChatPerson, ChatTaskId, ChatWords, Chatted, Refusal, Replace as _, SlackSettings, TaskId,
 };
-use co_slack::{Cancelled, Cancels, ChatTask, Handover};
+use co_slack::{Cancelled, Cancels, ChatTask, Handover, News, NewsId, NewsKind, TaskNews};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
+
+use super::news::{Happened, Place};
 
 /// Its name in the daemon's folder.
 const FILE: &str = "slack.json";
@@ -55,6 +57,20 @@ pub struct Cancel {
     pub by: ChatPerson,
 }
 
+/// Something told in a task's thread.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Told {
+    /// Its number, from the same count as the messages'.
+    pub id: NewsId,
+    /// When it happened.
+    pub at: At,
+    /// Where the store tells of it.
+    pub place: Place,
+    /// What is told.
+    pub news: TaskNews,
+}
+
 /// A task of the store that came from a chat.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Opened {
@@ -66,7 +82,7 @@ pub struct Opened {
     pub chatted: Chatted,
 }
 
-/// All that was handed in and is kept.
+/// All that was handed in or told, and is kept.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Handed {
@@ -75,6 +91,7 @@ pub struct Handed {
     last: u32,
     given: Vec<Given>,
     cancelled: Vec<Cancel>,
+    told: Vec<Told>,
 }
 
 impl Default for Handed {
@@ -84,6 +101,7 @@ impl Default for Handed {
             last: 0,
             given: Vec::new(),
             cancelled: Vec::new(),
+            told: Vec::new(),
         }
     }
 }
@@ -243,6 +261,34 @@ impl Handed {
             thread: given.thread.clone(),
             from: given.from.clone(),
         })
+    }
+
+    /// The news after `after`, once each thing that `happened` within [`KEPT`] of `now` has its number. What is older has
+    /// none, so nothing that was let go is told again.
+    pub fn tell(&mut self, happened: &[Happened], after: Option<NewsId>, now: At) -> Vec<News> {
+        let old = |at: At| Timestamp::from(at) + KEPT < Timestamp::from(now);
+        self.told.retain(|told| !old(told.at));
+        for Happened { place, at, news } in happened.iter().filter(|happened| !old(happened.at)) {
+            if self.told.iter().all(|told| told.place != *place) {
+                let id = NewsId(self.next().number().into());
+                self.told.push(Told {
+                    id,
+                    at: *at,
+                    place: place.clone(),
+                    news: news.clone(),
+                });
+            }
+        }
+        let later = self
+            .told
+            .iter()
+            .filter(|told| after.is_none_or(|after| told.id > after));
+        later
+            .map(|told| News {
+                id: told.id,
+                what: NewsKind::Task(told.news.clone()),
+            })
+            .collect()
     }
 
     /// Lets go what is older than [`KEPT`] and `is_done`: a task that is not open yet stays until it is, or until it

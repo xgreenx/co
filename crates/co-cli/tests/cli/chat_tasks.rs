@@ -22,20 +22,20 @@ use tempfile::TempDir;
 
 use crate::shelf::{LIMITS, commits};
 
-type Outcome<T = ()> = Result<T, Box<dyn Error>>;
+pub(crate) type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
-const ADA: &str = "U0ADA";
+pub(crate) const ADA: &str = "U0ADA";
 const CLEO: &str = "U0CLEO";
 /// Somebody who may only ask.
 const BEN: &str = "U0BEN";
-const MANAGER: &str = "local_manager";
+pub(crate) const MANAGER: &str = "local_manager";
 const LEAD: &str = "local_team-lead";
 
 /// A clock the test sets.
-struct Hands(Mutex<Timestamp>);
+pub(crate) struct Hands(Mutex<Timestamp>);
 
 impl Hands {
-    fn on(&self, by: SignedDuration) {
+    pub(crate) fn on(&self, by: SignedDuration) {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) += by;
     }
 }
@@ -47,15 +47,15 @@ impl Clock for Hands {
 }
 
 /// A company with one staffed task, in which Ada and Cleo may give two tasks a day.
-struct Office {
+pub(crate) struct Office {
     folder: TempDir,
-    company: TaskFolder,
-    clock: Arc<Hands>,
-    tasks: ChatTasks,
+    pub(crate) company: TaskFolder,
+    pub(crate) clock: Arc<Hands>,
+    pub(crate) tasks: ChatTasks,
 }
 
 impl Office {
-    fn open() -> Outcome<Office> {
+    pub(crate) fn open() -> Outcome<Office> {
         let folder = tempfile::tempdir()?;
         let main = folder.path().join("company");
         fs::create_dir_all(&main)?;
@@ -93,7 +93,7 @@ impl Office {
     }
 
     /// The store opens the task that `message` gave.
-    fn opens(&self, message: &ChatMessage) -> Outcome<TaskId> {
+    pub(crate) fn opens(&self, message: &ChatMessage) -> Outcome<TaskId> {
         let handed = self.tasks.file.read()?;
         let given = handed.given().iter().find(|given| given.message == *message);
         let chatted = handed.chatted(given.ok_or("nobody gave it")?.id)?;
@@ -112,7 +112,7 @@ impl Office {
 }
 
 /// The message written `n` seconds after the first.
-fn message(n: u32) -> ChatMessage {
+pub(crate) fn message(n: u32) -> ChatMessage {
     ChatMessage::Slack {
         conversation: "T0EXAMPLE/C0TEAM".parse().unwrap_or_else(|e| panic!("{e}")),
         time: format!("17660000{n:02}.000100")
@@ -132,7 +132,7 @@ fn asker(user: &str) -> ChatAsker {
 }
 
 /// `words` of `user`, written as message `n` in the thread that message `thread` began.
-fn words(user: &str, n: u32, thread: u32, words: &str) -> ChatTask {
+pub(crate) fn words(user: &str, n: u32, thread: u32, words: &str) -> ChatTask {
     ChatTask {
         message: message(n),
         thread: message(thread),

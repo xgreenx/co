@@ -5,6 +5,7 @@
 
 mod agent;
 mod awaited;
+mod chat_news;
 mod chat_tasks;
 mod cli;
 mod closed;

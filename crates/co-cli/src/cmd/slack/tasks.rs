@@ -1,6 +1,7 @@
 //! Tasks from the chat: what is handed in at the application's door, and the messages that bring it to the team.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use co_core::daemon::Serves;
 use co_core::{At, ChatPerson, ChatTaskId, ChatWords, Clock, MANAGER, Refusal, SlackSettings, TaskId};
@@ -8,11 +9,13 @@ use co_messages::members::{KeptStaff, Staff as _};
 use co_messages::messages::WatcherNotice;
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::record::{Record, Sent, Wake};
+use co_messages::messages::room::Part;
 use co_messages::word::Company as _;
-use co_slack::{CancelRoute, Cancelled, Cancels, ChatTask, HandRoute, Handover};
+use co_slack::{CancelRoute, Cancelled, Cancels, ChatTask, HandRoute, Handover, NEWS_WAIT, News, NewsId, NewsRoute};
 
 use super::handed::{Cancel, Given, Handed, HandedFile, Opened};
 use super::merged::Merged;
+use super::news::Happened;
 use crate::cmd::daemon::now::Now;
 
 /// The name a message from the chat goes by.
@@ -62,6 +65,29 @@ impl ChatTasks {
             .change(|handed| handed.cancel(cancels, &settings, &opened, now))?;
         self.tend();
         Ok(cancelled)
+    }
+
+    /// The news after `after`; it waits for some until `deadline`.
+    pub fn news(&self, after: Option<NewsId>, deadline: Instant) -> Result<Vec<News>, Refusal> {
+        self.tend();
+        let room = &self.now.room;
+        loop {
+            // Counted before the store is read, so that a change during the read is looked at again.
+            let seen = room.moves(Part::Store);
+            let happened: Vec<Happened> = self
+                .now
+                .staff
+                .read(|index, _| index.tasks().flat_map(Happened::all).collect())?;
+            let now = self.clock.now().into();
+            let news = self.file.change(|handed| handed.tell(&happened, after, now))?;
+            if !news.is_empty() {
+                return Ok(news);
+            }
+            let moved = room.wait(deadline, |_| (room.moves(Part::Store) != seen).then_some(()));
+            if moved.is_none() {
+                return Ok(Vec::new());
+            }
+        }
     }
 
     /// The tasks of the store that came from a chat.
@@ -261,5 +287,18 @@ impl Serves for CancelsTasks {
 
     fn serve(&self, cancels: Cancels) -> Result<Cancelled, Refusal> {
         self.0.cancel(&cancels)
+    }
+}
+
+/// Tells the application what became of the tasks.
+pub struct TellsNews(pub Arc<ChatTasks>);
+
+impl Serves for TellsNews {
+    type Route = NewsRoute;
+    type Error = Refusal;
+
+    /// The news once there is any, none after [`NEWS_WAIT`].
+    fn serve(&self, after: Option<NewsId>) -> Result<Vec<News>, Refusal> {
+        self.0.news(after, Instant::now() + NEWS_WAIT)
     }
 }
