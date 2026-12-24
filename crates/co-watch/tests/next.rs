@@ -21,6 +21,8 @@ use co_messages::msg::taken::{TakenBy, Takers};
 use co_messages::queue::{Item, OpenRoute};
 use co_store::queue::Queues;
 use co_store::task::{Carries, Judge, KeptFiles, NoCarry, Said};
+use co_watch::conflicts::{Conflict, ConflictsTold, Request};
+use co_watch::duty::Records;
 use co_watch::next::{Move, Next, NextError, NextRoute, Nexts, Reads, Unknown, Unread};
 use tempfile::TempDir;
 
@@ -34,6 +36,7 @@ struct Desk {
     folder: TaskFolder,
     task: String,
     config: Config,
+    conflicts: ConflictsTold,
 }
 
 impl Desk {
@@ -41,7 +44,12 @@ impl Desk {
         let folder = TaskFolder::open();
         let task = folder.staffed().id;
         let config = Config::load(folder.build()).expect("the build's config");
-        Desk { folder, task, config }
+        Desk {
+            folder,
+            task,
+            config,
+            conflicts: ConflictsTold::default(),
+        }
     }
 
     /// `body` written to the task by `local_<key>`.
@@ -80,6 +88,7 @@ impl Desk {
             merge: &self.config.approvals.merge,
             github,
             files: &KeptFiles::default(),
+            conflicts: &self.conflicts,
         };
         Next::of(&format!("local_{key}"), &reads, carry, Vec::new())
     }
@@ -478,6 +487,9 @@ fn a_second_ask_makes_no_compare() {
         files: KeptFiles::default(),
         items: Arc::new(Items(vec![item("M-0008", true)])),
         taken: Arc::new(Taken(vec![taken("M-0009", "dev-9")])),
+        records: Records {
+            folder: cache.path().join("none"),
+        },
     };
     let queues = Queues {
         store: desk.folder.shared().clone(),
@@ -607,6 +619,7 @@ fn only_the_queues_asks_and_owed_answers_print() {
         merge: &desk.config.approvals.merge,
         github: None,
         files: &KeptFiles::default(),
+        conflicts: &ConflictsTold::default(),
     };
     let learned = Item::Learned { task: task("T-0073") };
     let queue = vec![item("M-0007", false), item("M-0008", true), learned];
@@ -620,6 +633,40 @@ fn only_the_queues_asks_and_owed_answers_print() {
         "ask: M-0008 from dev-4, unanswered\n\
          learned: T-0073: say what you learned (co memory learned T-0073 <N-… or nothing>)\n"
     );
+}
+
+/// Break: show them to the author alone, or to every member of the task.
+#[test]
+fn a_conflict_waits_on_the_author_and_on_the_team_lead() {
+    let conflict = Conflict {
+        files: vec!["src/lib.rs".to_owned()],
+        more: 0,
+        cause: None,
+        since: "2026-12-17T10:00:00Z".parse().expect("a moment"),
+        noticed: false,
+    };
+    let request = Request {
+        base: "main".to_owned(),
+        head: HEAD.parse().expect("a commit"),
+        draft: false,
+        clean: None,
+        conflict: Some(conflict),
+    };
+    let desk = Desk {
+        conflicts: ConflictsTold([(URL.parse().expect("a link"), request)].into()),
+        ..Desk::open()
+    };
+    let shown = |key: &str| desk.next(key, None, &mut NoCarry).expect("the moves").conflicts;
+    let lines: Vec<String> = shown("developer").iter().map(ToString::to_string).collect();
+    assert_eq!(
+        lines,
+        [format!(
+            "{}: {URL}, local_developer mends it, since 2026-12-17 10:00 UTC",
+            desk.task
+        )]
+    );
+    assert_eq!(shown("team-lead"), shown("developer"));
+    assert_eq!(shown("security-auditor"), []);
 }
 
 /// A session on no task and not on the staff has nothing that can wait on it.

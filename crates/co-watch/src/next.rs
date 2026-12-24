@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use co_core::daemon::Route;
 use co_core::{MANAGER, MergeTable, Plan, PrState, PullRequestRef, Refusal, Row, Ruling, TaskId};
-use co_github::{ByPr, GitHub, KeptCarry};
+use co_github::{ByPr, Gh, GitHub, KeptCarry};
 use co_messages::answer::{Answer, Asking};
 use co_messages::msg::taken::{ByMember, TakenBy, Takers};
 use co_messages::queue::{Item, OpenRoute};
@@ -16,8 +16,12 @@ use co_store::store::{Snapshot, Store, StoreError};
 use co_store::task::{
     Carries, Judge, KeptFiles, MergeState, Merger, Merges, Moves, Step, Task, TaskFile, Tasks as _, Who,
 };
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+
+use crate::conflicts::{Conflicts, ConflictsTold};
+use crate::duty::Records;
 
 /// `watch.next`: what waits on the caller.
 pub struct NextRoute;
@@ -45,16 +49,21 @@ pub struct Nexts {
     pub items: Arc<dyn Answer<OpenRoute>>,
     /// Who has the caller's messages.
     pub taken: Arc<dyn Takers>,
+    /// The duties' records, for the conflicts.
+    pub records: Records,
 }
 
 impl Answer<NextRoute> for Nexts {
     fn answer(&self, asking: &Asking, (): ()) -> Result<Next, Refusal> {
         let items = self.items.answer(asking, ())?;
+        let conflicts = self.records.told::<Conflicts<Gh>>();
+        let conflicts = conflicts.map_err(|error| Refusal::new(error.to_string()))?;
         let reads = Reads {
             store: &self.store,
             merge: &self.merge,
             github: Some(&*self.github),
             files: &self.files,
+            conflicts: &conflicts,
         };
         let next = self
             .carry
@@ -114,6 +123,30 @@ pub struct Unread {
     pub unknown: Unknown,
 }
 
+/// An open PR that conflicts with its base.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Conflicting {
+    /// The task's id.
+    pub task: String,
+    /// The PR's link.
+    pub pr: String,
+    /// Who mends it, by name.
+    pub author: String,
+    /// When the conflict was seen first.
+    pub since: Timestamp,
+}
+
+impl fmt::Display for Conflicting {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let since = self.since.strftime("%Y-%m-%d %H:%M");
+        write!(
+            f,
+            "{}: {}, {} mends it, since {since} UTC",
+            self.task, self.pr, self.author
+        )
+    }
+}
+
 /// A member's next moves, the asks waiting on it, the answers it owes on what it
 /// learned, its move PRs red at their head, and the PRs
 /// GitHub did not tell.
@@ -129,6 +162,9 @@ pub struct Next {
     pub red: Vec<String>,
     /// The PRs whose move or CI GitHub did not tell.
     pub unread: Vec<Unread>,
+    /// The conflicts of its own requests and of those of the tasks it leads.
+    #[serde(default)]
+    pub conflicts: Vec<Conflicting>,
     /// Who has a message of its own and says no more to it, of the last while.
     #[serde(default)]
     pub taken: Vec<TakenBy>,
@@ -159,6 +195,30 @@ pub struct Reads<'r> {
     pub github: Option<&'r dyn GitHub>,
     /// The files read of it before.
     pub files: &'r KeptFiles,
+    /// The requests that conflict with their base.
+    pub conflicts: &'r ConflictsTold,
+}
+
+impl Reads<'_> {
+    /// The requests of `task` that conflict and are `member`'s to mend, or all where it leads the task.
+    fn conflicting(&self, task: &Task, member: &str, roster: &Roster) -> Vec<Conflicting> {
+        let leads = task.lead(&roster.fired) == Some(member);
+        let conflicts = task
+            .unsettled()
+            .filter_map(|url| Some((url, self.conflicts.of(url)?, task.developer(url, &roster.fired)?)));
+        conflicts
+            .filter(|(.., author)| leads || *author == member)
+            .map(|(url, conflict, author)| Conflicting {
+                task: task.id.clone(),
+                pr: url.to_owned(),
+                author: roster
+                    .by_session(author)
+                    .map_or(author, |author| &author.name)
+                    .to_owned(),
+                since: conflict.since,
+            })
+            .collect()
+    }
 }
 
 impl Next {
@@ -211,6 +271,7 @@ impl Next {
                 pr: pr.clone(),
                 why: why.clone(),
             }));
+            next.conflicts.extend(reads.conflicting(task, member, &around.roster));
             if joined(task) {
                 next.unread.extend(merging.unread(task));
                 next.unread.extend(owners.unread.iter().map(|pr| Unread {
@@ -262,12 +323,12 @@ impl Next {
     }
 }
 
-/// `co next`: one line a move, ask, owed answer, red PR or unread PR, or a line saying so when there is none; then one
+/// `co next`: one line a move, ask, owed answer, red PR, conflict or unread PR, or a line saying so when there is none; then one
 /// line of who has which message of its own.
 impl fmt::Display for Next {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let none = self.moves.is_empty() && self.asks.is_empty() && self.learned.is_empty();
-        if none && self.red.is_empty() && self.unread.is_empty() {
+        if none && self.red.is_empty() && self.unread.is_empty() && self.conflicts.is_empty() {
             writeln!(f, "nothing waits on you; the watcher wakes you when something does")?;
         }
         for m in &self.moves {
@@ -297,6 +358,9 @@ impl fmt::Display for Next {
         }
         for url in &self.red {
             writeln!(f, "CI red: {url}")?;
+        }
+        for conflict in &self.conflicts {
+            writeln!(f, "conflict: {conflict}")?;
         }
         for unread in &self.unread {
             writeln!(f, "unread: {} {}: {}", unread.task, unread.pr, unread.unknown)?;

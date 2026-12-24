@@ -8,6 +8,7 @@ mod carry_warnings;
 mod doers;
 mod fake;
 mod gh;
+mod mirror;
 mod pin;
 mod queries;
 mod reader;

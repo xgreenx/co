@@ -176,6 +176,7 @@ impl Board {
             outside: None,
             going: false,
             change: None,
+            branch: None,
         }
     }
 

@@ -12,6 +12,8 @@ pub mod gh;
 mod graphql;
 mod listed;
 pub mod login;
+pub mod merging;
+pub mod mirror;
 mod pause;
 mod process;
 pub mod pull_request;

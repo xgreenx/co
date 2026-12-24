@@ -278,6 +278,7 @@ fn only_the_end_of_a_run_of_a_followed_repository_brings_a_look() {
         outside: None,
         going,
         change: None,
+        branch: None,
     };
     desk.news.hear(&event(REPO, false));
     news.wait().expect("a ring");

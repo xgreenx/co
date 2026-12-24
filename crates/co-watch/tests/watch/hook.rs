@@ -789,6 +789,7 @@ fn events_are_announced_as_one_until_heard_and_each_still_reaches_its_route() {
         outside: None,
         going: false,
         change: None,
+        branch: None,
     };
     hand(to_raw_value(&event).expect("an event's JSON"));
     for one in [prs, buttons] {

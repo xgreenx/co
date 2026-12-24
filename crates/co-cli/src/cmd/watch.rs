@@ -5,6 +5,7 @@ use co_core::{Refusal, daemon};
 use co_github::NoCarry;
 use co_messages::queue::QueueCheck;
 use co_store::task::KeptFiles;
+use co_watch::conflicts::ConflictsTold;
 use co_watch::hook::{Listener, PORT, Secret};
 use co_watch::next::{Next, NextRoute, Reads};
 use std::io::Write;
@@ -77,6 +78,7 @@ impl Company<'_> {
             merge: &self.config()?.approvals.merge,
             github: None,
             files: &KeptFiles::default(),
+            conflicts: &ConflictsTold::default(),
         };
         Next::of(&self.session()?.id, &reads, &mut NoCarry, self.queue()?).map_err(|error| refused(error.to_string()))
     }

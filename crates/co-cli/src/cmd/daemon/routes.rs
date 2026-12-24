@@ -60,6 +60,7 @@ use co_store::queue::Queues;
 use co_store::task::KeptFiles;
 use co_usage::Tally;
 use co_watch::deploys::RunNews;
+use co_watch::duty::Records;
 use co_watch::hook::{Arrivals, GitHubSettlements, Misses};
 use co_watch::next::{NextRoute, Nexts};
 use co_watch::prs::{Hears, Prs};
@@ -251,7 +252,7 @@ impl<'d> Routes<'d> {
     /// The handlers of `co msg`, the ringer, the managers' notice of a failed update, and of `door` with the `presses`
     /// that come through it.
     fn messages(&self, door: Arc<Door>, presses: Option<Presses>) -> Handlers {
-        let Daemon { home, store, .. } = self.daemon;
+        let Daemon { home, store, id, .. } = self.daemon;
         let state = home.state_dir(&self.daemon.id);
         let deliveries = Arc::new(Deliveries::open(state.join(Deliveries::FILE), home.claude_projects()));
         let identify = self.identify();
@@ -333,6 +334,7 @@ impl<'d> Routes<'d> {
             files: KeptFiles::default(),
             items: Arc::new(reading.clone()),
             taken: Arc::new(reading.clone()),
+            records: Records::of(home, id),
         };
         let mut handlers: Handlers = vec![
             Arc::new(Managers::of(&sending, home, &state)),
