@@ -413,27 +413,34 @@ impl Run<'_, '_> {
     }
 
     /// Keeps `pin` for `task_id` when given, then serves what is new; with no pin, compares every export and prompts
-    /// folder with its commit and replaces what differs. A pin the task already keeps and serves reads no store and
-    /// starts no git; a new one drops the keep lines no open task or standing member names. Exits 1 on a problem.
+    /// folder with its commit and replaces what differs. A pin the task already keeps and serves starts no git; a new one
+    /// drops the keep lines no open task or standing member names. Exits 1 on a problem, one being a pin without the
+    /// prompt of the member it is synced for.
     fn sync(&self, pin: Option<Pin>, task_id: Option<String>, out: &mut dyn Write) -> Result<ExitCode, Refusal> {
         let states = |root: &Path, commit: &Sha| self.merged.pin_state(root, commit);
         let pass = match pin {
             Some(_) => Pass::New,
             None => Pass::Verify,
         };
-        if let Some((pin, task_id)) = pin.zip(task_id) {
+        let asked = pin.zip(task_id);
+        if let Some((pin, task_id)) = &asked {
             let keeps = Checkout(self.root.clone())
-                .keeps_only(pin.commit(), &task_id)
+                .keeps_only(pin.commit(), task_id)
                 .map_err(Run::refuse)?;
             if !keeps || TaskPin::new(self.root, pin.commit()).served().is_none() {
-                let task = self.members()?.task(&task_id).map_err(Run::refuse)?;
+                let task = self.members()?.task(task_id).map_err(Run::refuse)?;
                 self.pins(&states)
-                    .keep(pin.commit(), &task_id, task.as_ref())
+                    .keep(pin.commit(), task_id, task.as_ref())
                     .map_err(Run::refuse)?;
-                self.drop_stale(&task_id, out)?;
+                self.drop_stale(task_id, out)?;
             }
         }
-        let served = self.roles(&states).serve(pass).map_err(Run::refuse)?;
+        let mut served = self.roles(&states).serve(pass).map_err(Run::refuse)?;
+        if let Some((pin, task_id)) = &asked {
+            let role = self.synced(task_id)?;
+            let lacks = role.and_then(|role| TaskPin::new(self.root, pin.commit()).lacks(&role));
+            served.problems.extend(lacks);
+        }
         let mut lines: Vec<String> = served.changed.iter().chain(&served.problems).cloned().collect();
         let kept = Checkout(self.root.clone()).kept().map_err(Run::refuse)?;
         lines.extend(kept.keys().filter_map(|commit| {
@@ -451,6 +458,14 @@ impl Run<'_, '_> {
             true => ExitCode::SUCCESS,
             false => ExitCode::FAILURE,
         })
+    }
+
+    /// The role of the member a sync for `name`, a task or a standing member, serves; none where the store knows none.
+    fn synced(&self, name: &str) -> Result<Option<String>, Refusal> {
+        let members = self.members()?;
+        let task = members.task(name).map_err(Run::refuse)?;
+        let session = self.company.session().ok().map(|session| session.id.as_str());
+        members.synced(name, task.as_ref(), session).map_err(Run::refuse)
     }
 
     /// The manager's session: `--manager`, else this Claude Code session's.
