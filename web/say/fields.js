@@ -10,7 +10,7 @@ import { stamp } from './words.js'
 /** @import { Wait } from '../waiting.js' */
 
 // The style comes with the script.
-await Promise.all([style('say/field.css'), style('say/form.css')])
+await style('say/field.css')
 
 /** How far an item may be put off. */
 const FURTHEST_DAYS = 30
