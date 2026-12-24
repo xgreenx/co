@@ -23,6 +23,8 @@ use co_messages::question::{Waiting, Waits};
 use co_messages::queue::{HeldPr, HoldsRoute, Item, OpenRoute};
 use co_store::queue::Queues;
 use co_store::task::{Carries, Judge, KeptFiles, NoCarry, Said};
+use co_watch::conflicts::{Conflict, ConflictsTold, Request};
+use co_watch::duty::Records;
 use co_watch::next::{Halted, Move, Next, NextError, NextRoute, Nexts, Reads, Unknown, Unread};
 use tempfile::TempDir;
 
@@ -36,6 +38,8 @@ struct Desk {
     folder: TaskFolder,
     task: String,
     config: Config,
+    /// The duty's record; none where it does not read.
+    conflicts: Option<ConflictsTold>,
     /// What the daemon answers of the holds.
     holds: Result<Vec<HeldPr>, Refusal>,
 }
@@ -49,6 +53,7 @@ impl Desk {
             folder,
             task,
             config,
+            conflicts: Some(ConflictsTold::default()),
             holds: Ok(Vec::new()),
         }
     }
@@ -89,6 +94,7 @@ impl Desk {
             merge: &self.config.approvals.merge,
             github,
             files: &KeptFiles::default(),
+            conflicts: self.conflicts.as_ref(),
             holds: &|_| self.holds.clone(),
         };
         Next::of(&format!("local_{key}"), &reads, carry, Vec::new())
@@ -269,6 +275,8 @@ fn every() -> Next {
             taken("M-0010", "dev-4"),
             taken("M-0011", "dev-9"),
         ],
+        conflicts: Vec::new(),
+        conflicts_unread: false,
     }
 }
 
@@ -591,6 +599,9 @@ fn a_second_ask_makes_no_compare() {
         items: Arc::new(Items(vec![item("M-0008", true)])),
         questions: Arc::new(OneQuestion),
         taken: Arc::new(Taken(vec![taken("M-0009", "dev-9")])),
+        records: Records {
+            folder: cache.path().join("none"),
+        },
     };
     let queues = Queues {
         store: desk.folder.shared().clone(),
@@ -723,6 +734,7 @@ fn only_the_queues_asks_and_owed_answers_print() {
         merge: &desk.config.approvals.merge,
         github: None,
         files: &KeptFiles::default(),
+        conflicts: Some(&ConflictsTold::default()),
         holds: &|_| Ok(Vec::new()),
     };
     let learned = Item::Learned { task: task("T-0073") };
@@ -736,6 +748,54 @@ fn only_the_queues_asks_and_owed_answers_print() {
         next.to_string(),
         "ask: M-0008 from dev-4, unanswered\n\
          learned: T-0073: say what you learned (co memory learned T-0073 <N-… or nothing>)\n"
+    );
+}
+
+/// Breaks: show them to the author alone, or to every member of the task; or take a record that does not read for one
+/// without a conflict.
+#[test]
+fn a_conflict_waits_on_the_author_and_on_the_team_lead() {
+    let conflict = Conflict {
+        files: vec!["src/lib.rs".to_owned()],
+        more: 0,
+        cause: None,
+        since: "2026-12-17T10:00:00Z".parse().expect("a moment"),
+        noticed: false,
+    };
+    let request = Request {
+        base: "main".to_owned(),
+        head: HEAD.parse().expect("a commit"),
+        draft: false,
+        clean: None,
+        conflict: Some(conflict),
+    };
+    let mut desk = Desk {
+        conflicts: Some(ConflictsTold([(URL.parse().expect("a link"), request)].into())),
+        ..Desk::open()
+    };
+    let shown = |key: &str| {
+        let next = desk.next(key, None, &mut NoCarry).expect("the moves");
+        assert!(!next.conflicts_unread);
+        next.conflicts
+    };
+    let lines: Vec<String> = shown("developer").iter().map(ToString::to_string).collect();
+    assert_eq!(
+        lines,
+        [format!(
+            "{}: {URL}, local_developer mends it, since 2026-12-17 10:00 UTC",
+            desk.task
+        )]
+    );
+    assert_eq!(shown("team-lead"), shown("developer"));
+    assert_eq!(shown("security-auditor"), []);
+    desk.conflicts = None;
+    let unread = desk.next("developer", None, &mut NoCarry).expect("the moves");
+    assert_eq!((unread.conflicts.len(), unread.conflicts_unread), (0, true));
+    assert!(
+        unread
+            .to_string()
+            .ends_with("unread: the conflicts of the open requests\n"),
+        "{unread}"
     );
 }
 

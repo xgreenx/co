@@ -38,7 +38,7 @@ use co_review::findings::Findings;
 use co_review::holds::Holds;
 use co_review::link::{Link, LinkedFrom, Linking};
 use co_review::live::Live;
-use co_review::merge::{Attempt, MergeRequest};
+use co_review::merge::{Attempt, MergeRequest, Merged};
 use co_review::plan::{Freed, HandFile, Planned, Rewrite};
 use co_review::questions::Questions;
 use co_review::verdict::{Judgment, Word};
@@ -722,7 +722,8 @@ pub enum PrArgs {
     /// what came since stops it again. It stops always at a moved head, a conflict, a person's changes request, a base
     /// that is not the default branch, while that file or build/routing.toml does not read there, or for a change it
     /// leaves to the owner, and for every PR while the owner's stop of all work stands. It names the reviews the change
-    /// needs and lacks, and merges. An unread message holds it, unless it is a notice.
+    /// needs and lacks, and each test run build/approvals.toml asks for its files that no merge line given names, and
+    /// merges. An unread message holds it, unless it is a notice.
     Merge(MergeArgs),
     /// Link a PR to a task as its author, from the checkout of its branch; on the task that links it already, in the
     /// place of a member who linked it wrongly. An outside author's PR links from a detached checkout at its head too.
@@ -828,6 +829,7 @@ impl MergeArgs {
             pr,
             sha,
             joint: *joint,
+            unnamed: None,
             read: *read,
         });
         let mut requests: Vec<MergeRequest> = named.into_iter().collect();
@@ -850,10 +852,12 @@ impl MergeArgs {
                 pr: line.pr.clone(),
                 sha,
                 joint: line.joint,
+                unnamed: line.unnamed.clone(),
                 read: *read,
             };
-            if !requests.contains(&request) {
-                requests.push(request);
+            match requests.iter_mut().find(|same| same.is(&request)) {
+                Some(same) => same.joined(request.unnamed),
+                None => requests.push(request),
             }
         }
         (requests, refused)
@@ -878,7 +882,12 @@ impl MergeArgs {
             }
             let MergeRequest { pr, sha, .. } = request;
             match merged {
-                Ok(method) => post.out.print(format_args!("merged {pr} at {sha} by {method}\n"))?,
+                Ok(Merged { method, unnamed }) => {
+                    for line in unnamed {
+                        post.out.print(format_args!("{line}\n"))?;
+                    }
+                    post.out.print(format_args!("merged {pr} at {sha} by {method}\n"))?;
+                }
                 Err(why) => {
                     refused.push(why);
                     continue;

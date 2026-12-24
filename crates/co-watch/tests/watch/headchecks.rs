@@ -39,6 +39,7 @@ impl Asked {
             kind,
             repo,
             number: Some(number),
+            branch: None,
             head: Some(HEAD.parse().expect("a sha")),
             outside: None,
             going,

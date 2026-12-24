@@ -66,6 +66,9 @@ pub struct GitHubEvent {
     /// What a pull request's own event did to it; none from a co command, whose event has all of it read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub change: Option<PrChange>,
+    /// The branch a push moved; none for a tag.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
 }
 
 /// What an event of a pull request did to it.
@@ -125,6 +128,7 @@ impl GitHubEvent {
             outside: None,
             going: false,
             change: None,
+            branch: None,
         }
     }
 }
