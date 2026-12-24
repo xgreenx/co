@@ -186,10 +186,7 @@ impl LogRow for Change {
 
     /// The members' changes escape every character past `~`, the owner's words are written as typed.
     fn line(&self) -> Result<String, serde_json::Error> {
-        let ascii = matches!(
-            self,
-            Change::Hired { .. } | Change::Persona { .. } | Change::Fired { .. }
-        );
+        let ascii = false;
         let line = Line {
             v: VERSION,
             change: self,

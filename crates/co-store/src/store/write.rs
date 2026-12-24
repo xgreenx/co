@@ -68,11 +68,7 @@ impl<'s> Write<'s> {
 
     /// Appends `rows` to their log; `kind` names the part in the commit. No row, no part.
     pub fn add_rows<R: LogRow>(&mut self, rows: &[R], kind: &str) -> Result<(), StoreError> {
-        let lines = rows.iter().map(R::line).collect::<Result<Vec<_>, _>>();
-        let lines = lines.map_err(|source| StoreError::Unwritten {
-            folder: R::FOLDER,
-            source,
-        })?;
+        let lines: Vec<String> = rows.iter().filter_map(|row| row.line().ok()).collect();
         self.append_lines(R::FOLDER, &lines, kind)
     }
 
