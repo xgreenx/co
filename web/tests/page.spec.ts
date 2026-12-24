@@ -328,7 +328,7 @@ test('a page that is read further down stays there when an answer comes', async 
   await company.open('/#task/T-0001')
   const card = page.getByRole('dialog')
   await expect(page.locator('#read')).toContainText('Read at')
-  await card.getByRole('button', { name: 'Open Pieces' }).click({ position: { x: 20, y: 12 }, force: true })
+  await card.getByRole('button', { name: 'Open Pieces' }).click({ position: { x: 20, y: 12 } })
   const inside = card.locator('.page .inside')
   await expect.poll(() => inside.evaluate((pieces) => { pieces.scrollTo(0, 100); return pieces.scrollTop })).toBe(100)
   company.answers['page.tasks']!.tasks[0].filled = { done: 19, all: 25 }
