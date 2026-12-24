@@ -765,7 +765,7 @@ impl<'a> Carry<'a> {
             let other = ahead.map_or_else(|| read.compare(github, repo, other), ScopedAnswer::joined);
             (one, other)
         });
-        let lines = |compared: Compared| Lines::of(&compared.map_err(GitHubError::Kept)?, whole);
+        let lines = |compared: Compared| Lines::of(&*compared.map_err(GitHubError::Kept)?, whole);
         Ok(lines(one?)? == lines(other?)?)
     }
 
