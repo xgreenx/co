@@ -11,11 +11,19 @@ const box = async (page: Page, selector: string) => (await page.locator(selector
 async function enter(page: Page) {
   await page.addInitScript(() => localStorage.setItem('shape', 'space'))
 }
-/** The planet, a little above its words. */
+/** Rests the pointer on the planet and answers where. Its words stand below it, above it or at a side, as there is room. */
 async function planet(page: Page) {
-  await expect(title(page)).toBeVisible()
-  const { x, y, width } = (await title(page).boundingBox())!
-  return { x: x + width / 2, y: y - 12 }
+  let at = { x: 0, y: 0 }
+  await expect(async () => {
+    const { x, y, width, height } = (await title(page).boundingBox({ timeout: 500 }))!
+    const middle = { x: x + width / 2, y: y + height / 2 }
+    for (at of [{ ...middle, y: y - 12 }, { ...middle, y: y + height + 12 }, { ...middle, x: x - 14 }, { ...middle, x: x + width + 14 }]) {
+      await page.mouse.move(at.x, at.y)
+      if (await page.locator('.space-sky.space-over').count()) return
+    }
+    throw new Error('no planet beside its words')
+  }).toPass({ timeout: 10_000 })
+  return at
 }
 
 test.describe('on a laptop', () => {
