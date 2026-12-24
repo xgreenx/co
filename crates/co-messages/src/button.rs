@@ -271,6 +271,11 @@ pub enum Sent {
         /// The item it stopped at.
         item: u32,
     },
+    /// Delete what the owner read of the kinds chosen, as far as it may still go.
+    FreeDisk {
+        /// The mark of each kind, as it was read.
+        marks: Vec<Mark>,
+    },
     /// Start no more of a list. What runs now runs to its end.
     End {
         /// The list's number.
@@ -285,7 +290,7 @@ impl Sent {
             Sent::Press(press) | Sent::GoOn { press, .. } => vec![press.item],
             Sent::PressList(press) => press.items.iter().map(|pick| pick.item).collect(),
             Sent::Skip { item, .. } => vec![*item],
-            Sent::Ask { .. } | Sent::Word(_) | Sent::End { .. } => Vec::new(),
+            Sent::Ask { .. } | Sent::Word(_) | Sent::FreeDisk { .. } | Sent::End { .. } => Vec::new(),
         }
     }
 }
