@@ -92,6 +92,8 @@ struct Followed {
     lead: String,
     /// Whether its author may stand for the reviews every PR needs.
     own: bool,
+    /// The tasks that link it and ask the owner about each merge.
+    asking: Vec<Task>,
 }
 
 impl Followed {
@@ -120,6 +122,7 @@ impl Followed {
                 let links = index.tasks().filter(|task| task.prs.contains_key(url));
                 followed.push(Followed {
                     own: OwnChecks::<()>::allowed(table, &pr, links),
+                    asking: index.tasks().filter(|task| task.asks_owner(url)).cloned().collect(),
                     pr,
                     task: task.clone(),
                     lead: task.lead(&roster.fired).unwrap_or(MANAGER).to_owned(),
@@ -156,7 +159,7 @@ impl Followed {
         Ok(Some(Standing {
             at: entry.event.at.into(),
             missing: turns.missing(&self.pr, sha, own)?.unwrap_or_default(),
-            said: turns.said(&url, Some(sha))?,
+            said: turns.said(&url, Some(sha), &self.asking)?,
         }))
     }
 }

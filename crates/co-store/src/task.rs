@@ -548,6 +548,11 @@ impl Task {
         self.without_owner.unwrap_or(Task::MERGES_WITHOUT_OWNER)
     }
 
+    /// Whether it links the PR `url` and asks the owner about each of its merges.
+    pub fn asks_owner(&self, url: &str) -> bool {
+        !self.merges_without_owner() && self.prs.contains_key(url)
+    }
+
     /// Why nothing new starts in it: the owner's pause that stands. What runs goes on to its end, its reviews and merges
     /// too.
     pub fn pause_refusal(&self) -> Option<Refusal> {

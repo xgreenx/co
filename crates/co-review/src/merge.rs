@@ -5,7 +5,9 @@ use std::collections::BTreeSet;
 use std::slice;
 
 use co_core::company::OWNER;
-use co_core::{Acts, AskedMethod, At, Decision, GateName, MANAGER, PrState, PullRequestRef, Refusal, Ruling, Sha};
+use co_core::{
+    Acts, AskedMethod, At, Critical, Decision, GateName, MANAGER, PrState, PullRequestRef, Refusal, Ruling, Sha,
+};
 use co_github::{
     Act, Acting, AskAgain, FileDiff, GitHub, GitHubError, GitHubReview, MergeMethod, MergeState, MergeStatus, Note,
     RollupState, Seen,
@@ -386,6 +388,11 @@ impl Company<'_> {
         let MergeRequest { pr, sha, .. } = request;
         let look = request.look(At::from(self.store.now()));
         self.may_merge(pr)?;
+        let url = pr.to_string();
+        if let Some(task) = self.store.tasks()?.tasks.iter().find(|task| task.asks_owner(&url)) {
+            let why = Critical::Task(task.id.clone());
+            return Err(Refusal::new(format!("{OWNER} merges {pr}: {why}.")).into());
+        }
         let mut holds = self.holds.on(pr)?.into_iter().chain(self.held_parts(github, request)?);
         if let Some(hold) = holds.next() {
             return Err(Refusal::new(format!("Held while the merges ran: {}", Held(&hold))).into());
@@ -596,7 +603,11 @@ impl Company<'_> {
         match judge.ruling(pr, &state.approved.said)? {
             Ruling::Company => Ok(()),
             Ruling::Owner(why) => {
-                Err(Refusal::new(format!("{OWNER} merges {pr} (build/approvals.toml): {why}.")).into())
+                let table = match why {
+                    Critical::Task(_) => "",
+                    _ => " (build/approvals.toml)",
+                };
+                Err(Refusal::new(format!("{OWNER} merges {pr}{table}: {why}.")).into())
             }
         }
     }
