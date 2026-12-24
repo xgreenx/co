@@ -7,7 +7,8 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use co_core::{
-    Approvals, At, Command, CommandRunner, Env, PrState, Proof, PullRequestRef, Sha, SlackLevel, SlackSource, pattern,
+    Approvals, At, Command, CommandRunner, Env, OneLine as _, PrState, Proof, PullRequestRef, Sha, SlackLevel,
+    SlackSource, pattern,
 };
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -376,7 +377,7 @@ impl ShelfLooks<'_> {
             words.iter().all(|word| text.contains(word))
         };
         let lines = self.shelf.requests.iter().filter(held).map(|request| {
-            let title = request.title.split_whitespace().collect::<Vec<_>>().join(" ");
+            let title = request.title.one_line();
             format!("{} ({} since {}) {title}", request.link, request.state, request.since)
         });
         Self::numbered(REQUESTS, "", (1..).zip(lines), ANSWER)

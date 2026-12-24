@@ -64,13 +64,7 @@ impl FromStr for Sender {
     }
 }
 
-impl TryFrom<String> for Sender {
-    type Error = SenderError;
-
-    fn try_from(text: String) -> Result<Self, Self::Error> {
-        text.parse()
-    }
-}
+co_core::as_text!(Sender);
 
 impl fmt::Display for Sender {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -81,12 +75,6 @@ impl fmt::Display for Sender {
             Sender::Owner(word) => word.fmt(f),
             Sender::Chat(task) => task.fmt(f),
         }
-    }
-}
-
-impl From<Sender> for String {
-    fn from(sender: Sender) -> String {
-        sender.to_string()
     }
 }
 

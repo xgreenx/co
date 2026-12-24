@@ -15,6 +15,7 @@ use co_fixtures::Program;
 use co_fixtures::logs::Warnings;
 use co_fixtures::store::GitStore;
 use co_staff::profile::Profile;
+use co_staff::servers::WakeServers;
 use co_staff::wake::{Resume, WAKE_DEADLINE, WakeError, Woken};
 use co_store::roster::FOLDER;
 use co_store::store::{Store, StoreError};
@@ -59,7 +60,7 @@ impl Fake {
             folder: dir.path().join("wakes"),
             home: Home::at("/Users/someone"),
             build: Build::compiled(),
-            servers: Build::compiled().wake_servers().expect("wake.toml reads"),
+            servers: WakeServers::of(&Build::compiled()).expect("wake.toml reads"),
             env,
             deadline: WAKE_DEADLINE,
         };

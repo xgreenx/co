@@ -22,6 +22,9 @@ const SECONDS: &str = "%Y-%m-%dT%H:%M:%S%:z";
 /// How co writes a moment with microseconds.
 const MICROSECONDS: &str = "%Y-%m-%dT%H:%M:%S%.6f%:z";
 
+/// How a text names a moment to the minute.
+const MINUTES: &str = "%Y-%m-%d %H:%M";
+
 /// A moment co records in its task and message logs, in one form: `2026-12-17T10:33:00+00:00`,
 /// or `2026-12-17T10:33:00.482113+00:00` for the roster's holds and revokes. Each one it reads writes back the same.
 /// Stamps other programs write, with a `Z`, to the minute or with three digits of fraction, are no `At`. Two moments
@@ -130,13 +133,7 @@ impl FromStr for At {
     }
 }
 
-impl TryFrom<String> for At {
-    type Error = AtError;
-
-    fn try_from(text: String) -> Result<Self, Self::Error> {
-        text.parse()
-    }
-}
+crate::as_text!(At);
 
 impl fmt::Display for At {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -149,12 +146,6 @@ impl fmt::Display for At {
             "{}",
             self.instant.to_zoned(TimeZone::fixed(self.offset)).strftime(written)
         )
-    }
-}
-
-impl From<At> for String {
-    fn from(at: At) -> Self {
-        at.to_string()
     }
 }
 
@@ -201,5 +192,21 @@ impl Sub<Duration> for At {
     /// that moment.
     fn sub(self, span: Duration) -> Self {
         self.at(self.instant.checked_sub(span).unwrap_or(Timestamp::MIN), self.unit())
+    }
+}
+
+/// A moment to the minute, in UTC, as a text names it: `2026-12-17 10:33`. The text says that it is UTC.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Minute(pub Timestamp);
+
+impl From<At> for Minute {
+    fn from(at: At) -> Self {
+        Minute(at.into())
+    }
+}
+
+impl fmt::Display for Minute {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0.strftime(MINUTES))
     }
 }

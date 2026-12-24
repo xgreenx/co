@@ -334,11 +334,17 @@ fn a_manager_s_card_says_when_its_queue_did_not_read() -> Outcome {
 /// Break: give open items all the room; decisions are left out.
 #[test]
 fn a_manager_s_hook_card_fits_one_hook_s_output_and_counts_the_rest() -> Outcome {
-    const EACH: usize = 60;
+    const BLOCKS: usize = 28;
+    const DECISIONS: usize = 12;
     let hall = Hall::open().saying(Ok(Some("a stop of yours stands")));
-    for n in 0..EACH {
+    for n in 0..BLOCKS {
         hall.block(&format!("B{n}"), MANAGER, &format!("{} end-{n}", "word ".repeat(50)))?;
-        hall.decide(&format!("2026-12-{:02}", n % 17 + 1), &"said ".repeat(3))?;
+    }
+    for n in 0..DECISIONS {
+        hall.record(DecisionAdd {
+            settles: "settled ".repeat(30),
+            ..hall.decision(&format!("2026-12-{:02}", n + 1), "said")
+        })?;
     }
     let whole = hall.card("manager", false)?.text;
     let hooked = hall.card("manager", true)?.text;
@@ -362,14 +368,14 @@ fn a_manager_s_hook_card_fits_one_hook_s_output_and_counts_the_rest() -> Outcome
     }
     let blocks = shown.lines().filter(|line| line.contains("(waits on you ")).count();
     let decisions = shown.lines().filter(|line| line.starts_with("  P-")).count();
-    assert!(blocks > 0 && blocks < EACH, "{blocks} blocks");
-    assert_eq!(decisions, EACH, "every decision fits the half open items leave");
+    assert!(blocks > 0 && blocks < BLOCKS, "{blocks} blocks");
+    assert_eq!(decisions, DECISIONS, "every decision fits the half open items leave");
     assert_eq!(
         last,
         format!(
             "Left out: {} open items and {} decisions; `/opt/co/bin/co staff card` prints every one.",
-            EACH - blocks,
-            EACH - decisions
+            BLOCKS - blocks,
+            DECISIONS - decisions
         )
     );
     assert!(!whole.contains("Left out"), "{whole}");

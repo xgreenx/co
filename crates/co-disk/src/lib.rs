@@ -15,11 +15,13 @@ mod clone;
 mod images;
 mod log;
 mod look;
+mod rules;
 mod run;
 mod size;
 mod users;
 
 pub use log::{Gone, Kept, Ran, RunLog};
 pub use look::{Disk, Kind, KindName, Look, Stay, Thing};
+pub use rules::{Cache, DiskRules};
 pub use run::Run;
 pub use users::{Open, Users, UsersError};

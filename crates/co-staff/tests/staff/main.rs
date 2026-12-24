@@ -1,10 +1,11 @@
-//! co-staff's suite: the staff's agents, cards and sessions, and a stopped session resumed. `launcher`, whose tests take
-//! a lock without waiting, and `wake`, which starts its own binary again at a named entry point, are programs of their
-//! own, beside this folder: a child another test starts holds a copy of every file open in its parent until it execs.
+//! co-staff's suite: the staff's agents, cards and sessions, a stopped session resumed, a harness member's launcher, and
+//! the environment of a woken session.
 
 mod agent;
 mod card;
 mod doorbell;
+mod launcher;
 mod list;
 mod profile;
 mod resume;
+mod wake;

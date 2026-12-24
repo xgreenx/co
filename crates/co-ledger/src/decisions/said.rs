@@ -146,16 +146,4 @@ impl From<At> for Said {
     }
 }
 
-impl TryFrom<String> for Said {
-    type Error = SaidError;
-
-    fn try_from(text: String) -> Result<Self, Self::Error> {
-        text.parse()
-    }
-}
-
-impl From<Said> for String {
-    fn from(said: Said) -> Self {
-        said.to_string()
-    }
-}
+co_core::as_text!(Said);

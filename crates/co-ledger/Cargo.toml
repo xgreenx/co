@@ -27,6 +27,7 @@ tracing.workspace = true
 
 [dev-dependencies]
 co-fixtures = { workspace = true, features = ["test-helpers"] }
+tempfile.workspace = true
 
 [lints]
 workspace = true

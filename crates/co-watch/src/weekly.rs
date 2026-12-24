@@ -7,7 +7,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use co_core::{Build, ConfigError, Refusal};
+use co_core::{Build, ConfigError, Minute, Refusal};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
 use jiff::Timestamp;
@@ -22,8 +22,6 @@ use crate::duty::{Duty, Tell};
 
 /// How `every` is written: a weekday's full name in any case, then the time.
 const EVERY: &str = "%A %H:%M";
-/// How a notice names a due time.
-const MINUTE: &str = "%Y-%m-%d %H:%M";
 /// The time between two runs of a role.
 const WEEK: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
@@ -145,8 +143,8 @@ impl Duty for WeeklyRuns {
             }
             let text = format!(
                 "Weekly run due: cover {} to {} UTC; report to the manager.",
-                since.strftime(MINUTE),
-                due.strftime(MINUTE)
+                Minute(since),
+                Minute(due)
             );
             tells.extend(
                 holders

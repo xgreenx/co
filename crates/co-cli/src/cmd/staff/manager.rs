@@ -2,7 +2,7 @@
 //! decisions in force on the open tasks, as whole lines within one hook's output.
 
 use co_core::company::OWNER;
-use co_core::{At, HookRoom, MANAGER, TaskId};
+use co_core::{At, HookRoom, MANAGER, OneLine as _, TaskId};
 use co_ledger::Day;
 use co_ledger::decisions::Ledger;
 use co_ledger::needs::Question;
@@ -137,7 +137,7 @@ impl Section {
         room.take(&text);
         let mut fit = 0;
         for line in &self.lines {
-            let line = format!("  {}\n", line.split_whitespace().collect::<Vec<_>>().join(" "));
+            let line = format!("  {}\n", line.one_line());
             if !room.take(&line) {
                 break;
             }

@@ -6,7 +6,7 @@
 
 use std::{fmt, iter};
 
-use co_core::{At, Meaning};
+use co_core::At;
 use co_docker::Wish;
 pub use co_github::{Act, NotAWorkflowFile, WorkflowFile};
 use serde::{Deserialize, Serialize};
@@ -19,6 +19,9 @@ use crate::word::{Form, Word};
 
 pub mod fixed;
 pub mod list;
+mod meaning;
+
+pub use meaning::{Buttons, Doing, Meaning};
 
 /// One line of what the owner reads: what it is, and its text as it stands.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
