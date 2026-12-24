@@ -2,21 +2,21 @@
 
 use std::collections::HashMap;
 use std::fs::{self, DirEntry};
+use std::io;
 use std::os::fd::BorrowedFd;
 use std::path::{Path, PathBuf};
 use std::slice;
 use std::sync::Mutex;
 #[cfg(feature = "test-helpers")]
 use std::time::Duration;
-use std::{io, iter};
 
-use co_core::{PrState, PullRequestRef, Repo, RunRef, Sha};
+use co_core::{PrState, PullRequestRef, Repo, RunRef, Sha, UrlWord};
 use serde::Serialize;
 use serde::de::IgnoredAny;
 use tempfile::TempDir;
 
 use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, Landed, RunStand, WorkflowRun};
-use crate::github::api::{Api, quoted};
+use crate::github::api::Api;
 use crate::github::error::GitHubError;
 use crate::github::graphql::{
     ActivityRaw, BaseRaw, ChecksRaw, FILE, FileAt, HeadRaw, HistoryAt, MERGED, MergeStateRaw, MergedBelowRaw,
@@ -230,12 +230,7 @@ impl GitHub for Gh {
     }
 
     fn activity(&self, prs: &[PullRequestRef]) -> Result<ByPr<Activity>> {
-        Ok(self
-            .api
-            .pull_requests::<ActivityRaw>(prs)?
-            .into_iter()
-            .map(|(pr, raw)| (pr, raw.into()))
-            .collect())
+        self.api.each::<ActivityRaw, _>(prs)
     }
 
     fn touched(&self, pr: &PullRequestRef) -> Result<Touched> {
@@ -282,12 +277,7 @@ impl GitHub for Gh {
     }
 
     fn heads(&self, prs: &[PullRequestRef]) -> Result<ByPr<Head>> {
-        Ok(self
-            .api
-            .pull_requests::<HeadRaw>(prs)?
-            .into_iter()
-            .map(|(pr, raw)| (pr, raw.into()))
-            .collect())
+        self.api.each::<HeadRaw, _>(prs)
     }
 
     fn pr_states(&self, prs: &[PullRequestRef]) -> Result<ByPr<PrState>> {
@@ -299,30 +289,15 @@ impl GitHub for Gh {
     }
 
     fn links(&self, prs: &[PullRequestRef]) -> Result<ByPr<LinkState>> {
-        Ok(self
-            .api
-            .pull_requests::<StateRaw>(prs)?
-            .into_iter()
-            .map(|(pr, raw)| (pr, raw.into()))
-            .collect())
+        self.api.each::<StateRaw, _>(prs)
     }
 
     fn bases(&self, prs: &[PullRequestRef]) -> Result<ByPr<Base>> {
-        Ok(self
-            .api
-            .pull_requests::<BaseRaw>(prs)?
-            .into_iter()
-            .map(|(pr, raw)| (pr, raw.into()))
-            .collect())
+        self.api.each::<BaseRaw, _>(prs)
     }
 
     fn settlements(&self, prs: &[PullRequestRef]) -> Result<ByPr<Settlement>> {
-        Ok(self
-            .api
-            .pull_requests::<SettledRaw>(prs)?
-            .into_iter()
-            .map(|(pr, raw)| (pr, raw.into()))
-            .collect())
+        self.api.each::<SettledRaw, _>(prs)
     }
 
     /// Every path the PR changes at `pr.head_sha`, with the old path of each rename. An open PR's come from one
@@ -358,10 +333,7 @@ impl GitHub for Gh {
                 listed: files.len(),
             });
         }
-        let paths: Vec<String> = files
-            .into_iter()
-            .flat_map(|file| iter::once(file.filename).chain(file.previous_filename))
-            .collect();
+        let paths: Vec<String> = files.iter().flat_map(FileDiff::paths).map(str::to_owned).collect();
         if let Some(heads) = heads {
             self.files
                 .lock()
@@ -530,11 +502,11 @@ impl GitHub for Gh {
     fn runs(&self, repo: &Repo, workflow: &str, event: &str, branch: Option<&str>) -> Result<Vec<WorkflowRun>> {
         let mut route = format!(
             "repos/{repo}/actions/workflows/{}/runs?event={}",
-            quoted(workflow),
-            quoted(event)
+            UrlWord(workflow),
+            UrlWord(event)
         );
         if let Some(branch) = branch.filter(|b| !b.is_empty()) {
-            route.push_str(&format!("&branch={}", quoted(branch)));
+            route.push_str(&format!("&branch={}", UrlWord(branch)));
         }
         route.push_str(&format!("&per_page={RUNS}"));
         let page: Runs = self.api.of(repo).rest(&route)?;
@@ -628,8 +600,8 @@ impl GitHub for Gh {
     fn issues(&self, repo: &Repo, label: &str, creator: &str) -> Result<Vec<Issue>> {
         let route = format!(
             "repos/{repo}/issues?state=open&labels={}&creator={}&per_page={ISSUES}",
-            quoted(label),
-            quoted(creator)
+            UrlWord(label),
+            UrlWord(creator)
         );
         let mut issues: Vec<ListedIssue> = self.api.holder().rest(&route)?;
         issues.retain(|issue| !issue.is_pr());

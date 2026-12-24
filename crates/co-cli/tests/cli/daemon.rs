@@ -53,6 +53,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
 
+use crate::ran::short_home;
+
 /// The test that runs as a daemon child or a sender child, by the variable set below.
 const RESTART: &str = "daemon::a_daemon_restarts_over_its_log_and_a_second_start_while_it_runs_touches_nothing";
 /// The test whose children ask a question and take its delivery, each through the daemon then running.
@@ -377,10 +379,7 @@ impl Lab {
         fs::write(store.root().join("staff").join("events.jsonl"), STAFF).unwrap_or_else(|e| panic!("{e}"));
         store.git(&["add", "-A"]);
         store.git(&["commit", "-q", "-m", "staff"]);
-        let home = tempfile::Builder::new()
-            .prefix("co")
-            .tempdir_in("/tmp")
-            .unwrap_or_else(|e| panic!("{e}"));
+        let home = short_home();
         let id = StoreId::of(store.root()).unwrap_or_else(|e| panic!("{e}"));
         let socket = Home::at(home.path()).daemon_socket(&id);
         Lab { store, home, socket }

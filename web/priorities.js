@@ -1,6 +1,7 @@
 // The orbits in words: each task and the orbit it is on. Another choice moves the task at once and shows what follows.
 
 import { called, el } from './dom.js'
+import { nameOf } from './named.js'
 import { after, firstTasks, ORBITS } from './orbits.js'
 import { waiting } from './waiting.js'
 
@@ -189,7 +190,7 @@ export function priorities(place, open, send) {
       el('p', 'quiet', { going: 'On its way…', said: 'Moved.', lost: 'No answer came. Sent again, it still counts once.' }[is]),
       el('h4', '', 'Who switches'),
       switches.length
-        ? el('ul', '', ...switches.map(([member, first]) => el('li', '', `${member} to ${called(first)}`)))
+        ? el('ul', '', ...switches.map(([member, first]) => el('li', '', `${nameOf(member)} to ${called(first)}`)))
         : el('p', '', 'Nobody: everyone keeps their first task.'),
     ]
   }

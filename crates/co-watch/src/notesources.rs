@@ -14,10 +14,9 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::day::DAY;
 use crate::duty::{Duty, Tell};
 
-/// How long after a pass the next one reads the files.
-const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 /// The ref a file is read at: the tip of its repository's default branch.
 const DEFAULT_BRANCH: &str = "HEAD";
 

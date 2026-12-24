@@ -4,10 +4,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
-use std::io::Write;
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{Command, ExitCode};
 use std::sync::{Arc, Mutex};
 
 use clap::Parser;
@@ -40,6 +39,7 @@ use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
 use tempfile::TempDir;
 
+use crate::ran::{Ran, short_home};
 use crate::stand_in::{Answer, StandIn};
 
 /// A plan with one row free for a developer.
@@ -67,13 +67,6 @@ const QUESTIONS: &str = "# Questions\n\n## Q1 Should the courier pay?\n\
 /// What `co take` prints last, whatever the row.
 fn ask_first() -> String {
     format!("Ask whoever the row needs before code; {OWNER}'s questions go through the manager.\n")
-}
-
-/// What one `co` run ended in.
-struct Ran {
-    code: Option<i32>,
-    out: String,
-    err: String,
 }
 
 /// The notices a fake daemon took, in order, until [`Post::inbox`] reads them.
@@ -199,10 +192,7 @@ impl Case {
     fn new() -> Case {
         let folder = TaskFolder::open();
         let task = folder.staffed().id;
-        let home = tempfile::Builder::new()
-            .prefix("co")
-            .tempdir_in("/tmp")
-            .expect("a short home");
+        let home = short_home();
         Case { folder, home, task }
     }
 
@@ -254,30 +244,17 @@ impl Case {
 
     /// `co <args>` run by the member `local_<key>` on this case's store, `input` on its standard input.
     fn co(&self, key: &str, args: &[&str], input: &str) -> Ran {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_co"))
-            .args(args)
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("HOME", self.home.path())
-            .env("CO_STORE", self.folder.root())
-            .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{key}"))
-            .env("CLAUDE_CODE_SESSION_ID", format!("claude-{key}"))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("co starts");
-        let mut stdin = child.stdin.take().expect("its input");
-        if !input.is_empty() {
-            stdin.write_all(input.as_bytes()).expect("the body is written");
-        }
-        drop(stdin);
-        let ran = child.wait_with_output().expect("co ends");
-        Ran {
-            code: ran.status.code(),
-            out: String::from_utf8(ran.stdout).expect("text"),
-            err: String::from_utf8(ran.stderr).expect("text"),
-        }
+        Ran::given(
+            Command::new(env!("CARGO_BIN_EXE_co"))
+                .args(args)
+                .env_clear()
+                .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+                .env("HOME", self.home.path())
+                .env("CO_STORE", self.folder.root())
+                .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{key}"))
+                .env("CLAUDE_CODE_SESSION_ID", format!("claude-{key}")),
+            input,
+        )
     }
 
     /// `key` hired onto the staff as `role`, under the session `local_<key>` and the name `key`.

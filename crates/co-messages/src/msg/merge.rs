@@ -43,7 +43,8 @@ pub enum Whose {
 impl Sending {
     /// Puts `offer` on the owner's list for `line`, and tells the managers in the same write. None, and nothing is
     /// written, where the line is answered or its author sent a later one, a member holds the pull request, an item of the list
-    /// waits on it already, or the list ever had a button for this head.
+    /// waits on it already, or the list ever had a button for this head. An item whose button is for another head gives
+    /// its place up, whoever added it.
     pub fn offer_merge(&self, line: &MergeLine, offer: Offer) -> Result<Option<Item>, Refusal> {
         let Offer {
             act,
@@ -59,10 +60,19 @@ impl Sending {
         let at: At = self.clock.now().into();
         let staged = |mailroom: &Mailroom| {
             let stands = mailroom.last_merge_lines(pr).any(|last| last.id == line.id);
-            let listed = mailroom.items_on(pr).next().is_some() || mailroom.was_offered(pr, act.head());
-            if !stands || listed || !mailroom.pr_holds(pr).is_empty() {
+            let (past, listed): (Vec<&Awaited>, Vec<&Awaited>) = mailroom
+                .items_on(pr)
+                .partition(|item| mailroom.is_past(item, pr, act.head()));
+            let offered = !listed.is_empty() || mailroom.was_offered(pr, act.head());
+            if !stands || offered || !mailroom.pr_holds(pr).is_empty() {
                 return Ok::<_, Refusal>((Vec::new(), None));
             }
+            let places: Vec<String> = past.iter().map(|item| format!("item {}", item.n)).collect();
+            let place = match places.is_empty() {
+                true => String::new(),
+                false => format!(", in place of {}, which was for another commit", places.join(" and ")),
+            };
+            let mut records: Vec<Record> = past.into_iter().map(|item| item.taken_off(at)).collect();
             let item = Awaited {
                 n: mailroom.next_item(),
                 by: line.by.clone(),
@@ -79,17 +89,15 @@ impl Sending {
                 address: MANAGER.to_owned(),
                 to: managers,
                 text: format!(
-                    "{pr} is on {OWNER}'s list as item {n}: its author asks for the merge, and that is {OWNER}'s. `co wait \
-                     done {n}` takes it off."
+                    "{pr} is on {OWNER}'s list as item {n}{place}: its author asks for the merge, and that is {OWNER}'s. \
+                     `co wait done {n}` takes it off."
                 ),
                 at,
                 wake: Wake::Ride,
             };
             let added = Item::from(&item);
-            Ok((
-                vec![Record::from(item), Record::Sent(told.sent(mailroom.next_id()))],
-                Some(added),
-            ))
+            records.extend([Record::from(item), Record::Sent(told.sent(mailroom.next_id()))]);
+            Ok((records, Some(added)))
         };
         let added = self
             .room
@@ -106,19 +114,8 @@ impl Sending {
     pub fn merge_moved(&self, pr: &PullRequestRef, head: &Sha) -> Result<(), MailroomError> {
         let at: At = self.clock.now().into();
         let staged = |mailroom: &Mailroom| {
-            let past = mailroom.offers().filter(|item| {
-                let moved =
-                    item.link.as_ref() == Some(pr) && item.button.as_ref().is_some_and(|act| act.head() != head);
-                moved && !mailroom.press(item.n).is_some_and(PressedAct::is_open)
-            });
-            let done = past.map(|item| {
-                Record::AwaitedDone(AwaitedDone {
-                    n: item.n,
-                    at,
-                    ending: Ending::Removed(WATCHER.to_owned()),
-                })
-            });
-            Ok((done.collect(), ()))
+            let past = mailroom.offers().filter(|item| mailroom.is_past(item, pr, head));
+            Ok((past.map(|item| item.taken_off(at)).collect(), ()))
         };
         self.room.append(staged, |_, ()| ()).map_err(Unappended::flat)
     }
@@ -130,6 +127,23 @@ impl Mailroom {
         self.awaited_items().filter(|item| {
             let his = item.details.as_ref().and_then(|details| details.his.as_ref());
             matches!(his, Some(His::Act(_)))
+        })
+    }
+
+    /// Whether the button of `item` merges or approves `pr` at another head than `head`, and no press of it runs.
+    fn is_past(&self, item: &Awaited, pr: &PullRequestRef, head: &Sha) -> bool {
+        let moved = |act: &Act| act.pr() == Some(pr) && act.head() != head;
+        item.button.as_ref().is_some_and(moved) && !self.press(item.n).is_some_and(PressedAct::is_open)
+    }
+}
+
+impl Awaited {
+    /// What takes it off the owner's list at `at`, by no member's hand.
+    fn taken_off(&self, at: At) -> Record {
+        Record::AwaitedDone(AwaitedDone {
+            n: self.n,
+            at,
+            ending: Ending::Removed(WATCHER.to_owned()),
         })
     }
 }

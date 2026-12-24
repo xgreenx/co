@@ -3,7 +3,6 @@
 use std::collections::{BTreeMap, HashSet};
 
 use co_core::{PullRequestRef, Repo, UrlPath};
-use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::de::DeserializeOwned;
 
 use crate::github::error::GitHubError;
@@ -13,14 +12,6 @@ use crate::github::process::{Done, Run, Tool};
 use crate::github::reader::{AppLogin, Calls, ReadTokens, Reader};
 use crate::github::rest::{Jobs, RunJob};
 use crate::github::{ByPr, Result};
-
-/// Every ASCII character but letters, digits and `-._~`.
-const ANY: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
-
-/// `text` percent-encoded whole.
-pub(crate) fn quoted(text: &str) -> String {
-    utf8_percent_encode(text, ANY).to_string()
-}
 
 /// `gh`, asked for text, JSON, REST routes and GraphQL.
 pub(crate) struct Api {
@@ -147,6 +138,12 @@ impl Api {
             found.extend(self.batch(batch, None)?);
         }
         Ok(found.into_iter().filter_map(|(pr, read)| Some((pr, read?))).collect())
+    }
+
+    /// Each PR of `prs` as the `T` its fragment `F` reads as; none of a PR [`Api::pull_requests`] leaves out.
+    pub(crate) fn each<F: Fragment + Into<T>, T>(&self, prs: &[PullRequestRef]) -> Result<ByPr<T>> {
+        let read = self.pull_requests::<F>(prs)?.into_iter();
+        Ok(read.map(|(pr, raw)| (pr, raw.into())).collect())
     }
 
     /// The fragment `F` of each PR of `batch` in one query, one aliased `repository` per PR, asked as `app` or on the

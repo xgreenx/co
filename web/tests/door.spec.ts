@@ -72,7 +72,7 @@ test('a passkey not shown says why, and who opens the page for a first one', asy
   await shows(page, 'Passkey').click()
   await expect(page.getByText('No passkey was shown.')).toBeVisible()
   await expect(page.locator('.why')).toHaveText('NotAllowedError: Nobody touched it.')
-  await expect(page.getByText('No passkey yet? Your manager opens the page for a first one.')).toBeVisible()
+  await expect(page.getByText('No passkey yet? Ask in your chat to have the page opened for a first one.')).toBeVisible()
   await expect(page.getByRole('link')).toHaveCount(0)
   await expect(shows(page, 'Passkey')).toBeEnabled()
 })

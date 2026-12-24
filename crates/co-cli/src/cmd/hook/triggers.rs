@@ -312,6 +312,11 @@ pub struct Rule {
 #[serde(try_from = "String")]
 pub struct RuleName(String);
 
+/// A text that is no rule's name.
+#[derive(Debug, Error)]
+#[error("{0:?} is no rule name: small letters, digits and `-`")]
+pub struct RuleNameError(String);
+
 impl RuleName {
     /// The name as text.
     pub fn as_str(&self) -> &str {
@@ -320,13 +325,13 @@ impl RuleName {
 }
 
 impl TryFrom<String> for RuleName {
-    type Error = String;
+    type Error = RuleNameError;
 
-    fn try_from(name: String) -> Result<RuleName, String> {
+    fn try_from(name: String) -> Result<RuleName, RuleNameError> {
         let plain = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-';
         match !name.is_empty() && name.bytes().all(plain) {
             true => Ok(RuleName(name)),
-            false => Err(format!("{name:?} is no rule name: small letters, digits and `-`")),
+            false => Err(RuleNameError(name)),
         }
     }
 }
@@ -348,16 +353,21 @@ pub struct Say {
 #[serde(try_from = "String")]
 pub struct UnderHome(PathBuf);
 
-impl TryFrom<String> for UnderHome {
-    type Error = String;
+/// A text that is no path under the home folder.
+#[derive(Debug, Error)]
+#[error("{0:?} is no path under the home folder: write `~/`, then names without `..`")]
+pub struct UnderHomeError(String);
 
-    fn try_from(path: String) -> Result<UnderHome, String> {
+impl TryFrom<String> for UnderHome {
+    type Error = UnderHomeError;
+
+    fn try_from(path: String) -> Result<UnderHome, UnderHomeError> {
         let plain = |part: Component<'_>| matches!(part, Component::Normal(_));
         path.strip_prefix("~/")
             .map(Path::new)
             .filter(|names| names.file_name().is_some() && names.components().all(plain))
             .map(|names| UnderHome(names.to_owned()))
-            .ok_or_else(|| format!("{path:?} is no path under the home folder: write `~/`, then names without `..`"))
+            .ok_or(UnderHomeError(path))
     }
 }
 

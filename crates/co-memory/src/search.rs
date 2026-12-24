@@ -48,7 +48,7 @@ impl SearchFiles {
     /// folder.
     pub fn of(home: &Home, store: &Path) -> SearchFiles {
         SearchFiles {
-            model: home.path().join(".cache/co/memory/models").join(MODEL),
+            model: home.cache("co/memory/models").join(MODEL),
             folder: store.to_owned(),
         }
     }

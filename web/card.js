@@ -5,6 +5,7 @@ import { behind, dress } from './behind.js'
 import { COUNTS, deployments } from './deploys.js'
 import { slider } from './glass.js'
 import { held } from './held.js'
+import { nameOf } from './named.js'
 import { crew, everyone, mates } from './team.js'
 import { SETTLES, another, called, day, el, ending, linked, moment, prLink, style, swap } from './dom.js'
 import { loose, opens } from './needs.js'
@@ -26,7 +27,7 @@ await Promise.all([style('card.css'), style('say/field.css')])
 
 /** Who has a piece, or what it waits for. @param {Row} row */
 const state = ({ owners, free_for, on_hold }) =>
-  [...owners, ...(on_hold ? [`on hold: ${on_hold}`] : []), ...(free_for ? [`free for a ${free_for}`] : [])].join(', ') || 'nobody'
+  [...owners.map(nameOf), ...(on_hold ? [`on hold: ${on_hold}`] : []), ...(free_for ? [`free for a ${nameOf(free_for)}`] : [])].join(', ') || 'nobody'
 
 /** Where a task stands, in words. @type {Record<Step, string>} */
 const STEPS = {
@@ -562,11 +563,11 @@ export function card(place, acts, says, close) {
     first.show(own)
     const left = first.left()
     deploys.show(task.id)
-    const holding = task.blockers.find((blocker) => blocker.to && !own.some((wait) => wait.key === `${task.id}-${blocker.id}`))
+    const holding = task.blockers.find((blocker) => blocker.to && !own.some((wait) => wait.key === `${task.id}-${blocker.id}`))?.to
     drawDeploys = () => {
       const goes = deploys.now()
       now.textContent = goes ? goes.name : task.paused ? 'Paused' : working ? 'In work' : left ? 'Waits for you' : 'Nobody at work on it'
-      aim.textContent = goes ? (goes.title === goes.name ? '' : goes.title) : [STEPS[task.step], ...(holding ? [`waits for ${holding.to}`] : [])].join(', ')
+      aim.textContent = goes ? (goes.title === goes.name ? '' : goes.title) : [STEPS[task.step], ...(holding ? [`waits for ${nameOf(holding)}`] : [])].join(', ')
       aim.hidden = !aim.textContent
       status.more.textContent = goes?.place ?? ''
       work.hidden = goes ? goes.waits : !working
@@ -578,7 +579,7 @@ export function card(place, acts, says, close) {
     const underWay = task.rows.filter((row) => row.owners.some((owner) => busy.has(owner)))
     /** @param {Row} row */
     const pieceName = (row) => row.label ?? row.id ?? 'A piece not shown here'
-    swap(doing, el('ul', '', ...(working ? underWay : []).slice(0, SHOWN).map((row) => el('li', '', el('span', '', pieceName(row)), el('small', '', row.owners.join(', '))))))
+    swap(doing, el('ul', '', ...(working ? underWay : []).slice(0, SHOWN).map((row) => el('li', '', el('span', '', pieceName(row)), el('small', '', row.owners.map(nameOf).join(', '))))))
 
     swap(rules, el('div', '',
       ...(task.paused ? [el('p', '', `Paused since ${moment(task.paused)}: nothing new starts in it.`)] : []),
@@ -625,7 +626,7 @@ export function card(place, acts, says, close) {
     // Those on the owner stand on their own page, in full.
     const others = task.blockers
       .filter((blocker) => !own.some((wait) => wait.key === `${task.id}-${blocker.id}`))
-      .map(({ id, what, to }) => el('li', '', el('span', '', what ?? id ?? 'Not shown here'), el('span', 'quiet', to ? `waits for ${to}` : '')))
+      .map(({ id, what, to }) => el('li', '', el('span', '', what ?? id ?? 'Not shown here'), el('span', 'quiet', to ? `waits for ${nameOf(to)}` : '')))
     holds.fill(others.length ? [el('ul', 'pieces', ...others)] : [])
     prs.fill(task.prs.map((pr) => el('p', '', prLink(pr), el('span', 'quiet', ` ${MOVES[pr.move]}`))))
 

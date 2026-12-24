@@ -1,6 +1,7 @@
 // What the members learned: each note, how it reaches a member and how often it did.
 
 import { day, el, linked, style } from './dom.js'
+import { nameOf } from './named.js'
 
 /** @import { LiveNote, Parts, Trigger } from './answers.js' */
 
@@ -61,9 +62,9 @@ function drawn(note) {
     ...(event ? [when(event)] : []),
     ...(question ? [`Asked: ${question.question}`] : []),
     ...(program ? [`A program could do it: ${program}`] : []),
-    `${by ? `Written by ${by}, stands` : 'Stands'} since ${day(since)}`,
+    `${by ? `Written by ${nameOf(by)}, stands` : 'Stands'} since ${day(since)}`,
   ]
-  const facts = [repositories.join(', ') || EVERYWHERE, roles.join(', ') || 'every role', count(note)]
+  const facts = [repositories.join(', ') || EVERYWHERE, roles.map(nameOf).join(', ') || 'every role', count(note)]
   const item = el(
     'li',
     '',

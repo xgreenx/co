@@ -222,18 +222,27 @@ fn an_item_comes_whole_with_who_asks() {
     assert_eq!((waits.hidden, waits.unread), (0, 0));
 }
 
-/// Breaks: leave out what an answer ends; say of every answer that it does.
+/// Breaks: leave out what an answer ends, or what that one kept for the owner; say of every answer that it does.
 #[test]
 fn an_answer_that_ends_a_decision_says_what_that_one_settled() {
     let page = Page::open();
-    let red = page.says([cart()]).pop().expect("a decision");
-    let waits = page.waits(vec![ending(1, red)]);
-    let choices = &waits.items[0].details.as_ref().expect("the details").choices;
-    let ends: Vec<_> = choices.iter().map(|choice| choice.ends.as_ref()).collect();
-    let [Some(Ended::Decision { id, settles }), None] = ends[..] else {
-        panic!("the first alone ends one: {ends:?}");
+    let keeping = Draft {
+        keeps: Some("each new colour".into()),
+        ..cart()
     };
-    assert_eq!((*id, settles.as_str()), (red, "The cart is red."));
+    let recorded = page.says([cart(), keeping]);
+    let waits = page.waits((1..).zip(&recorded).map(|(n, id)| ending(n, *id)).collect());
+    assert_eq!(waits.items.len(), 2);
+    let kept = [None, Some("each new colour")];
+    for ((item, red), kept) in waits.items.iter().zip(recorded).zip(kept) {
+        let choices = &item.details.as_ref().expect("the details").choices;
+        let ends: Vec<_> = choices.iter().map(|choice| choice.ends.as_ref()).collect();
+        let [Some(Ended::Decision { id, settles, keeps }), None] = ends[..] else {
+            panic!("the first alone ends one: {ends:?}");
+        };
+        assert_eq!((*id, settles.as_str()), (red, "The cart is red."));
+        assert_eq!(keeps.as_ref().map(Line::as_str), kept);
+    }
 }
 
 /// Breaks: hold the item back with the decision, or say what that one settled.

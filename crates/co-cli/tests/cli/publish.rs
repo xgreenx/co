@@ -15,6 +15,7 @@ use co_messages::envelope::{UnpublishedAsk, UnpublishedRoute};
 use co_store::publish::Stall;
 use tempfile::TempDir;
 
+use crate::ran::short_home;
 use crate::stand_in::{Answer, StandIn};
 
 /// A store, a home short enough for the daemon's socket, and a main checkout with no App settings, where the
@@ -34,10 +35,7 @@ impl Case {
         folder.staffed();
         Case {
             folder,
-            home: tempfile::Builder::new()
-                .prefix("co")
-                .tempdir_in("/tmp")
-                .expect("a short home"),
+            home: short_home(),
             main,
         }
     }

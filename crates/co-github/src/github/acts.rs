@@ -3,13 +3,13 @@
 
 use std::collections::BTreeMap;
 
-use co_core::{Repo, RunRef, Sha, UrlPath};
+use co_core::{Repo, RunRef, Sha, UrlPath, UrlWord};
 use serde::{Deserialize, Serialize};
 
 use crate::RunApproval;
 use crate::github::Result;
 use crate::github::actions::ActionsRun;
-use crate::github::api::{Api, quoted};
+use crate::github::api::Api;
 use crate::github::error::GitHubError;
 use crate::github::gh::Gh;
 use crate::github::graphql::Author;
@@ -241,7 +241,7 @@ impl Gh {
     pub(crate) fn dispatched(&self, repo: &Repo, workflow: &str) -> Result<Vec<Triggered>> {
         let route = format!(
             "repos/{repo}/actions/workflows/{}/runs?event=workflow_dispatch&per_page=30",
-            quoted(workflow)
+            UrlWord(workflow)
         );
         Ok(self.api.seen::<TriggeredRuns>(&route)?.workflow_runs)
     }

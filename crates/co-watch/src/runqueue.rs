@@ -7,7 +7,7 @@ use co_core::{Repo, RunRef, Sha};
 use co_github::{Conclusion, GitHub, GitHubError, JobAttempt, RunEvent};
 use co_run::{Ci, NamedTests};
 
-use crate::listed::Listed;
+use crate::listed::FirstFew;
 use crate::runwatch::{JobLog, Results};
 
 /// How many tests an answer names.
@@ -61,9 +61,9 @@ impl fmt::Display for Answer {
         match &self.tests {
             None => f.write_str("every job passed")?,
             Some(Results { passed, failed }) if failed.is_empty() => {
-                write!(f, "these passed: {}", Listed::<FEW>::of(passed.iter().cloned()))?
+                write!(f, "these passed: {}", FirstFew::<FEW>::of(passed.iter().cloned()))?
             }
-            Some(Results { failed, .. }) => write!(f, "these failed: {}", Listed::<FEW>::of(failed.iter().cloned()))?,
+            Some(Results { failed, .. }) => write!(f, "these failed: {}", FirstFew::<FEW>::of(failed.iter().cloned()))?,
         }
         write!(f, ": {}", self.run)
     }

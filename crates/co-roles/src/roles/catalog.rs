@@ -11,10 +11,6 @@ use thiserror::Error;
 
 /// The models a role may run on.
 pub const MODELS: [&str; 5] = ["opus", "sonnet", "haiku", "fable", "inherit"];
-/// The company's organisation, beside the build folder: its positions table names each role's card.
-const ORG: &str = "../docs/org.md";
-/// The role catalog, in the build folder.
-const ROLES: &str = "roles.toml";
 
 /// `| **Team lead** (one per feature) | `feature-lead` | manager | 3 discovery, … | merges for its feature; … |`
 static ROW: LazyLock<Regex> = pattern!(
@@ -268,15 +264,12 @@ pub struct Catalog {
 impl Catalog {
     /// The catalog of `build`, or why its `roles.toml` and `docs/org.md` disagree.
     pub fn load(build: &Build) -> Result<Catalog, CatalogError> {
-        Catalog::of(&build.text(ROLES)?, &build.text(ORG)?)
+        Catalog::of(&build.text(Build::ROLES)?, &build.text(Build::ORG)?)
     }
 
     /// The catalog of `roles`, a `roles.toml`, and `org`, a `docs/org.md`, or why they disagree.
     pub(crate) fn of(roles: &str, org: &str) -> Result<Catalog, CatalogError> {
-        let raw: RawCatalog = toml::from_str(roles).map_err(|e| ConfigError::Toml {
-            name: ROLES.to_owned(),
-            source: Box::new(e),
-        })?;
+        let raw: RawCatalog = Build::parse(Build::ROLES, roles)?;
         let positions = Position::table(org);
         Ok(Catalog {
             pin: raw.personality,

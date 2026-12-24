@@ -23,8 +23,8 @@ use clap::{Args, CommandFactory};
 use co_core::company::{LAUNCHD_PREFIX, Settings, SettingsError};
 use co_core::daemon::{Route, Socket, StoreId, StoreKind, ask};
 use co_core::{
-    Acts, Build, Command, CommandRunner, Done, Env, Hex as _, IfThere as _, ORIGIN_MAIN, Refusal, Replace, RunError,
-    Sha, System,
+    Acts, ActsError, Build, Command, CommandRunner, Done, Env, Hex as _, IfThere as _, ORIGIN_MAIN, Refusal, Replace,
+    RunError, Sha, System,
 };
 use co_github::{Ancestry, GitHub, Holds};
 use co_messages::queue::QueueCheck;
@@ -476,6 +476,22 @@ impl Stop {
     }
 }
 
+/// Why a new binary does not take over, said after its name.
+#[derive(Debug, Error)]
+enum Unfit {
+    /// It does not answer a command.
+    #[error("does not serve {asked} ({why})")]
+    Unserved {
+        /// The command, in backticks.
+        asked: String,
+        /// What it said, or how it ended.
+        why: String,
+    },
+    /// The acts beside it do not read.
+    #[error("does not read: {0}")]
+    Unread(ActsError),
+}
+
 /// What a main checkout's HEAD says to build.
 struct Sources {
     /// The commit HEAD named, which all of this is read from.
@@ -761,7 +777,7 @@ impl Update<'_> {
     }
 
     /// Whether `binary` reads the acts in `staged`; this program reads them for one that has no command for it.
-    fn reads(&self, binary: &Path, staged: &Path) -> Result<(), String> {
+    fn reads(&self, binary: &Path, staged: &Path) -> Result<(), Unfit> {
         let listed = self.asked(binary, vec!["commands".to_owned()])?;
         if String::from_utf8_lossy(&listed.stdout)
             .lines()
@@ -774,9 +790,7 @@ impl Update<'_> {
             return self.asked(binary, argv.collect()).map(drop);
         }
         let build = Build::at(self.checkout.join("build"));
-        Acts::of(staged, &build)
-            .map(drop)
-            .map_err(|e| format!("does not read: {e}"))
+        Acts::of(staged, &build).map(drop).map_err(Unfit::Unread)
     }
 
     /// The program of `sources`: the one GitHub built, or, where there is none to fetch, one built here. A fetched one
@@ -953,7 +967,7 @@ impl Update<'_> {
     /// read each from the checkout; refused when one does not read. None for a binary that has no `co settings`.
     fn settings(&self, binary: &Path, sources: &Sources) -> Result<Option<String>, Stop> {
         let Sources { commit, tree, .. } = sources;
-        let stopped = |fault: String| {
+        let stopped = |fault: Unfit| {
             Stop::new(
                 Some(tree),
                 Step::Settings,
@@ -981,7 +995,7 @@ impl Update<'_> {
 
     /// The first of `binary`'s `--help`, `commands` and each listed command's `--help` that it does not answer, as
     /// "does not serve `co msg send --help` (exit 2)".
-    fn answers(&self, binary: &Path) -> Result<(), String> {
+    fn answers(&self, binary: &Path) -> Result<(), Unfit> {
         self.asked(binary, CommandPath::default().help())?;
         let listed = self.asked(binary, vec!["commands".to_owned()])?;
         for line in String::from_utf8_lossy(&listed.stdout).lines() {
@@ -992,10 +1006,10 @@ impl Update<'_> {
     }
 
     /// What `binary` answers to `args`; its failure in words, as "does not serve `co commands` (exit 2)".
-    fn asked(&self, binary: &Path, args: Vec<String>) -> Result<Done, String> {
+    fn asked(&self, binary: &Path, args: Vec<String>) -> Result<Done, Unfit> {
         let asked = format!("`co {}`", args.join(" "));
         let argv = [binary.display().to_string()].into_iter().chain(args);
-        let fault = match System::default().run(&Command::new(argv, START).env(self.env.clone())) {
+        let why = match System::default().run(&Command::new(argv, START).env(self.env.clone())) {
             Ok(done) if done.succeeded() => return Ok(done),
             Ok(done) => {
                 let stderr = done.said();
@@ -1007,7 +1021,7 @@ impl Update<'_> {
             }
             Err(e) => e.to_string(),
         };
-        Err(format!("does not serve {asked} ({fault})"))
+        Err(Unfit::Unserved { asked, why })
     }
 
     /// Turns `bin/co-current` to `tree`'s binary with a rename, so no served binary is ever written over (macOS

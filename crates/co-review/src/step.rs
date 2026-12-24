@@ -8,7 +8,7 @@ use co_core::{
 };
 use co_store::Plan;
 use co_store::raised::{RaisedId, TaskQuestions};
-use co_store::roster::{FOLDER, Roster};
+use co_store::roster::Roster;
 use co_store::store::{Write, Writer};
 use co_store::task::{NoCarry, Step, Task, TaskFile, Tasks};
 
@@ -149,7 +149,7 @@ impl Company<'_> {
                 if !open.is_empty() {
                     return Err(Refusal::new(format!("open questions: {}", open.join(", "))).into());
                 }
-                let roster: Roster = write.read_log(FOLDER)?.parse()?;
+                let roster = Roster::in_write(write)?;
                 let members = match note.starts_with(STOPPED) {
                     true => Vec::new(),
                     false => self.unanswered(&task, &roster, &questions)?,
@@ -290,7 +290,7 @@ impl Company<'_> {
                 let Some(questions) = self.all_ended(&task.id) else {
                     return Ok(None);
                 };
-                let roster: Roster = write.read_log(FOLDER)?.parse()?;
+                let roster = Roster::in_write(write)?;
                 let members = self.unanswered(task, &roster, &questions)?;
                 match task.learned_owed.is_none() && !members.is_empty() {
                     true => Some(LearnedOwed { members }.into()),

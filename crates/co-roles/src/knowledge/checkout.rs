@@ -128,6 +128,22 @@ pub struct Named {
     pub checkout: Checkout,
 }
 
+/// A path as a person writes it.
+pub(crate) trait Written {
+    /// It, a leading `~` or `~/` read as the home folder.
+    fn at_home(&self) -> io::Result<PathBuf>;
+}
+
+impl Written for str {
+    fn at_home(&self) -> io::Result<PathBuf> {
+        match self.strip_prefix('~') {
+            Some("") => Ok(Home::of_env()?.path().to_owned()),
+            Some(rest) if rest.starts_with('/') => Ok(Home::of_env()?.path().join(rest.trim_start_matches('/'))),
+            _ => Ok(PathBuf::from(self)),
+        }
+    }
+}
+
 impl FromStr for Named {
     type Err = NamedError;
 
@@ -137,16 +153,10 @@ impl FromStr for Named {
         if repo.is_empty() || path.is_empty() {
             return Err(NamedError::Shape(spec.to_owned()));
         }
-        let path = match path.strip_prefix('~') {
-            Some(rest) if rest.is_empty() || rest.starts_with('/') => Home::of_env()
-                .map_err(|source| NamedError::NoHome {
-                    spec: spec.to_owned(),
-                    source,
-                })?
-                .path()
-                .join(rest.trim_start_matches('/')),
-            _ => PathBuf::from(path),
-        };
+        let path = path.at_home().map_err(|source| NamedError::NoHome {
+            spec: spec.to_owned(),
+            source,
+        })?;
         Ok(Named {
             repo: repo.to_lowercase(),
             checkout: Checkout {

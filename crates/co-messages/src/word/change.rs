@@ -309,7 +309,7 @@ impl Changes<'_> {
     /// another word holds again.
     fn stop(&self, said: &Said) -> Result<bool, NotChanged> {
         self.store.write(|write| {
-            let roster = write.read_log(FOLDER)?.parse::<Roster>()?;
+            let roster = Roster::in_write(write)?;
             let entry = said.id.to_string();
             if roster.held_by(&entry) {
                 return Ok(roster.hold.is_some());
@@ -328,7 +328,7 @@ impl Changes<'_> {
     /// the same word again, it writes nothing. It is refused for a word said before the hold.
     fn go_on(&self, said: &Said) -> Result<bool, NotChanged> {
         self.store.write(|write| {
-            let roster = write.read_log(FOLDER)?.parse::<Roster>()?;
+            let roster = Roster::in_write(write)?;
             if roster.hold.is_none() || roster.lifts.contains(&said.id.to_string()) {
                 return Ok(roster.hold.is_some());
             }
@@ -405,7 +405,7 @@ impl Changes<'_> {
     /// `taken`; whether they do then.
     fn builds(&self, said: &Said, on: bool, taken: Option<WordId>) -> Result<bool, NotChanged> {
         self.store.write(|write| {
-            let quiet = write.read_log(FOLDER)?.parse::<Roster>()?.quiet;
+            let quiet = Roster::in_write(write)?.quiet;
             let slow = |quieted: Option<&Quieted>| quieted.is_some_and(|quieted| quieted.on);
             let (last, before) = (quiet.last(), quiet.iter().rev().nth(1));
             let by = |word| move |quieted: &Quieted| quieted.word == Some(word);

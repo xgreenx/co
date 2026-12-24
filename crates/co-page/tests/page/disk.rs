@@ -1,8 +1,6 @@
 //! `disk.look`: what the page reads of the machine's disk, what a new look reads, and what a press deletes.
 
 use std::fs;
-use std::path::Path;
-use std::process;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -11,6 +9,7 @@ use co_core::daemon::Serves as _;
 use co_core::{Build, Command, CommandRunner, Done, Refusal, RunError, System, SystemClock};
 use co_disk::KindName;
 use co_docker::{Because, GaveBack, Given, Hold as DockerHold, Holder, OwnersMachine, Power, Stands, Wish};
+use co_fixtures::github::Repo as _;
 use co_messages::button::Mark;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::room::{Part, Room};
@@ -128,10 +127,10 @@ impl Page {
         fs::write(home.path().join("cache/package"), "x".repeat(5000)).expect("a package");
         fs::create_dir_all(company.join("build")).expect("a build folder");
         fs::write(company.join("build/disk.toml"), main).expect("the settings");
-        company.git(&["init", "--quiet", "--initial-branch=main"]);
-        company.git(&["add", "build/disk.toml"]);
-        company.git(&["-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "the settings"]);
-        company.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        company.init("main");
+        company.run(&["add", "build/disk.toml"]);
+        company.run(&["commit", "--quiet", "-m", "the settings"]);
+        company.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
         fs::write(company.join("build/disk.toml"), tree).expect("the settings");
 
         let history = History {
@@ -208,23 +207,6 @@ impl Page {
         let refused = self.looks.free(marks).expect_err("a refusal");
         assert!(refused.to_string().contains(why), "{refused}");
         assert!(self.has_package() && self.ask(false).freeing.is_none());
-    }
-}
-
-/// git in a folder.
-trait InGit {
-    fn git(&self, args: &[&str]);
-}
-
-impl InGit for Path {
-    fn git(&self, args: &[&str]) {
-        let who = ["-c", "user.name=Ada", "-c", "user.email=ada@acme.test"];
-        let run = process::Command::new("git")
-            .args(who)
-            .args(args)
-            .current_dir(self)
-            .status();
-        assert!(run.expect("git runs").success(), "{args:?}");
     }
 }
 

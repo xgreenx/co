@@ -100,6 +100,6 @@ pub use subject::{PullRequestRef, PushRef, ReleaseRef, Repo, RepoError, RunRef, 
 pub use text::{Beginning, Cell, EveryLine, Fold, Headed, Hex, LONGEST_TEXT, OneLine, STOPWORDS, TooLong};
 pub use there::IfThere;
 pub use tool_use::ToolUseId;
-pub use url_path::UrlPath;
+pub use url_path::{UrlPath, UrlWord};
 pub use way::{EachWay, Way};
 pub use written::named;

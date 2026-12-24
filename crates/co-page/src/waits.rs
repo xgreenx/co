@@ -208,6 +208,9 @@ pub enum Ended {
         id: DecisionId,
         /// What it says.
         settles: Line,
+        /// What it kept for the owner, which ends with it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        keeps: Option<Line>,
     },
     /// One that names what the page never shows, or that nobody recorded.
     Earlier,
@@ -511,6 +514,12 @@ impl Reader {
             Some(Ended::Decision {
                 id: decision.id,
                 settles: self.shows(&decision.settles, repos).ok()?,
+                keeps: decision
+                    .keeps
+                    .as_deref()
+                    .map(|keeps| self.shows(keeps, repos))
+                    .transpose()
+                    .ok()?,
             })
         };
         let named = decision.filter(|decision| self.may_name(decision, task, repos));

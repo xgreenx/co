@@ -14,17 +14,11 @@ use co_store::task::Tasks;
 use serde::de::IgnoredAny;
 use tempfile::TempDir;
 
+use crate::ran::{Ran, short_home};
 use crate::stand_in::{Answer, StandIn};
 
 /// A second repo the staffed task does not hold.
 const SECOND: &str = "acme/infra";
-
-/// What one `co` run ended in.
-struct Ran {
-    code: Option<i32>,
-    out: String,
-    err: String,
-}
 
 /// co-fixtures' staffed task, whose developer manages nothing, and a home short enough for the daemon's socket under it.
 struct Case {
@@ -37,10 +31,7 @@ impl Case {
     fn new() -> Case {
         let folder = TaskFolder::open();
         let staffed = folder.staffed().id;
-        let home = tempfile::Builder::new()
-            .prefix("co")
-            .tempdir_in("/tmp")
-            .expect("a short home");
+        let home = short_home();
         let case = Case { folder, home, staffed };
         case.daemon();
         case
@@ -72,21 +63,16 @@ impl Case {
 
     /// `co <command> <args>` run by the member `local_<key>`.
     fn co<S: AsRef<OsStr>>(&self, key: &str, command: &[&str], args: &[S]) -> Ran {
-        let done = Command::new(env!("CARGO_BIN_EXE_co"))
-            .args(command)
-            .args(args)
-            .env_clear()
-            .env("HOME", self.home.path())
-            .env("CO_STORE", self.folder.root())
-            .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{key}"))
-            .env("CLAUDE_CODE_SESSION_ID", format!("claude-{key}"))
-            .output()
-            .expect("co runs");
-        Ran {
-            code: done.status.code(),
-            out: String::from_utf8_lossy(&done.stdout).into_owned(),
-            err: String::from_utf8_lossy(&done.stderr).into_owned(),
-        }
+        Ran::of(
+            Command::new(env!("CARGO_BIN_EXE_co"))
+                .args(command)
+                .args(args)
+                .env_clear()
+                .env("HOME", self.home.path())
+                .env("CO_STORE", self.folder.root())
+                .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{key}"))
+                .env("CLAUDE_CODE_SESSION_ID", format!("claude-{key}")),
+        )
     }
 
     /// `session` hired onto the staff as the developer `name`, in the place of whoever had the name.

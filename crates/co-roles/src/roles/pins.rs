@@ -23,6 +23,9 @@ use super::catalog::Catalog;
 use super::compose::AGENTS;
 use super::personality::{Checkout, EXPORT, PROMPTS, PersonalityError, STAMP, Tree, blob_id, git, objects};
 
+/// `roles.toml` and `docs/org.md` as a commit names them.
+const ROLES: &str = "build/roles.toml";
+const ORG: &str = "docs/org.md";
 /// Starts each commit in [`LOG`]'s output.
 const ENTRY: char = '\u{1}';
 /// Ends each of a commit's fields there.
@@ -155,13 +158,13 @@ impl TaskPin {
 
     /// The personality commit `build/roles.toml` pins at this commit.
     pub fn personality(&self) -> Result<Sha, PersonalityError> {
-        self.personality_in(&self.show("build/roles.toml")?)
+        self.personality_in(&self.show(ROLES)?)
     }
 
     /// The personality commit a `build/roles.toml` of this pin names.
     fn personality_in(&self, text: &str) -> Result<Sha, PersonalityError> {
-        let roles: Roles = toml::from_str(text)
-            .map_err(|e| PersonalityError::Pin(format!("build/roles.toml at {}: {e}", self.short())))?;
+        let roles: Roles =
+            toml::from_str(text).map_err(|e| PersonalityError::Pin(format!("{ROLES} at {}: {e}", self.short())))?;
         Ok(roles.personality.commit)
     }
 
@@ -183,12 +186,7 @@ impl TaskPin {
     ) -> Result<Vec<Result<Committed, PersonalityError>>, PersonalityError> {
         let names: Vec<String> = pins
             .iter()
-            .flat_map(|pin| {
-                [
-                    format!("{}:{AGENTS}", pin.commit),
-                    format!("{}:build/roles.toml", pin.commit),
-                ]
-            })
+            .flat_map(|pin| [format!("{}:{AGENTS}", pin.commit), format!("{}:{ROLES}", pin.commit)])
             .collect();
         let mut objects = objects(&[], Some(root), &names)?.into_iter();
         Ok(pins
@@ -198,7 +196,7 @@ impl TaskPin {
                 let prompts = pin.prompt_ids(tree)?;
                 let toml = toml
                     .filter(|toml| toml.kind == "blob")
-                    .ok_or_else(|| pin.missing("build/roles.toml"))?;
+                    .ok_or_else(|| pin.missing(ROLES))?;
                 let personality = pin.personality_in(&String::from_utf8_lossy(&toml.data))?;
                 Ok(Committed { prompts, personality })
             })
@@ -231,7 +229,7 @@ impl TaskPin {
 
     /// The catalog of roles committed at the pin.
     pub fn catalog(&self) -> Result<Catalog, PersonalityError> {
-        let (roles, org) = (self.show("build/roles.toml")?, self.show("docs/org.md")?);
+        let (roles, org) = (self.show(ROLES)?, self.show(ORG)?);
         Catalog::of(&roles, &org).map_err(|e| PersonalityError::Pin(format!("the roles at {}: {e}", self.short())))
     }
 

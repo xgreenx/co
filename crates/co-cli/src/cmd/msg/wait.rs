@@ -8,6 +8,7 @@ use co_core::daemon::{Daemon, Unanswered, ask};
 use co_core::{HoldError, Own, Pid, Refusal};
 use co_messages::envelope::{Arrived, MessageId, WaitAsk, WaitRoute};
 use co_messages::queue::QueueCheck;
+use co_staff::doorbell::INBOX;
 use co_staff::wake::WAKE;
 use co_sys::Process;
 use jiff::SignedDuration;
@@ -18,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::{self, ExitCode};
 use std::str::FromStr;
 use std::time::Duration;
+use thiserror::Error;
 
 /// What a wait run by the watcher's wake answers: claude lives until its background commands end, so a wait would
 /// keep the wake, and the app's session off its mail, for the rest of the wake's limit.
@@ -28,11 +30,16 @@ const WAKE_ENDS: &str =
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Timeout(Duration);
 
-impl FromStr for Timeout {
-    type Err = String;
+/// A text that is no time to wait.
+#[derive(Debug, PartialEq, Eq, Error)]
+#[error("{0:?}: a whole number of h, m or s, as in 8h")]
+pub struct TimeoutError(String);
 
-    fn from_str(text: &str) -> Result<Timeout, String> {
-        let refused = || format!("{text:?}: a whole number of h, m or s, as in 8h");
+impl FromStr for Timeout {
+    type Err = TimeoutError;
+
+    fn from_str(text: &str) -> Result<Timeout, TimeoutError> {
+        let refused = || TimeoutError(text.to_owned());
         let span: SignedDuration = text.parse().map_err(|_| refused())?;
         Duration::try_from(span).map(Timeout).map_err(|_| refused())
     }
@@ -174,11 +181,6 @@ impl Wait {
 
     /// The record of the caller's message wait, which `--stop` finds.
     fn own(mail: &Mail<'_>) -> Own {
-        Own::new(
-            mail.home
-                .path()
-                .join(".cache/co-inbox")
-                .join(format!("{}.msg-wait.json", mail.session)),
-        )
+        Own::new(mail.home.cache(INBOX).join(format!("{}.msg-wait.json", mail.session)))
     }
 }

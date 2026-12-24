@@ -8,7 +8,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Build, Effort, GitDir, IfThere as _, MemberName, ORIGIN_MAIN, Refusal, Repo, RoleSettings, Routing};
+use co_core::{
+    At, Build, Effort, GitDir, IfThere as _, MemberName, ORIGIN_MAIN, PullRequestRef, Refusal, Repo, RoleSettings,
+    Routing,
+};
 use co_messages::members::KeptStaff;
 use co_roles::roles::{Catalog, Change, Checkout, Committed, Read, Role, TaskPin};
 use co_shown::{Line, Screens};
@@ -351,20 +354,17 @@ impl Source {
     fn changed(&self, file: &str) -> Option<Changed> {
         let change = self.changes.get(file)?;
         let repo = self.repos.first();
-        let pr = repo.zip(change.number).map(|(repo, number)| PrLink {
-            owner: repo.owner().to_owned(),
-            repo: repo.name().to_owned(),
+        let pr = repo.zip(change.number).map(|(repo, number)| PullRequestRef {
+            repo: repo.clone(),
             number,
         });
-        let link = pr
-            .as_ref()
-            .map(|pr| format!("https://github.com/{}/{}/pull/{}", pr.owner, pr.repo, pr.number));
+        let link = pr.as_ref().map(PullRequestRef::to_string);
         let texts = link.as_deref().into_iter().chain([change.subject.as_str()]);
         let shown = !self.reader.screen.names(texts, &self.repos);
         Some(Changed {
             at: change.at,
             subject: self.reader.line(&change.subject, &self.repos).filter(|_| shown),
-            pr: pr.filter(|_| shown),
+            pr: pr.filter(|_| shown).map(PrLink::from),
         })
     }
 }

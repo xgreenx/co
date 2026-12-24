@@ -311,8 +311,8 @@ export interface OwnersBlocker {
   details?: Details
 }
 
-/** A decision that an answer ends; `earlier` where the page may not name it. */
-export type Ended = 'earlier' | { decision: { id: string; settles: string } }
+/** A decision that an answer ends, with what it kept for the owner; `earlier` where the page may not name it. */
+export type Ended = 'earlier' | { decision: { id: string; settles: string; keeps?: string } }
 
 /** All the owner needs to decide. */
 export interface Details {
@@ -790,6 +790,8 @@ export interface PageLook {
   creatures: Record<string, string>
   /** The emblem that stands for a role where its members are small, by role: a name in `sigils.js`. */
   sigils: Record<string, string>
+  /** What a role is called, by role; none where that is the role's own word. */
+  names: Record<string, string>
 }
 
 /** `page.history`: what was done in a task, the newest first. */

@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use co_core::{At, Beginning as _, Decision, Group, PrState, PullRequestRef, Refusal, Sha, ShortSha, Verdict};
+use co_core::{At, Beginning as _, Decision, Group, MANAGER, PrState, PullRequestRef, Refusal, Sha, ShortSha, Verdict};
 use co_github::{Activity, Ci, GitHub, MergeState, MergeStatus, Note, RequiredChecks, RollupState};
 use co_ledger::needs::Blocked;
 use co_messages::queue::HeldPr;
@@ -44,6 +44,13 @@ pub struct LastVerdict {
     pub at: At,
 }
 
+impl LastVerdict {
+    /// Whether it holds the merge of its pull request at `head`: the manager's `changes`, given there.
+    pub(crate) fn holds(&self, head: &Sha) -> bool {
+        self.role == MANAGER && self.decision == Decision::Changes && self.sha.as_ref() == Some(head)
+    }
+}
+
 /// What `co pr state` prints.
 #[derive(Clone, Debug)]
 pub struct State {
@@ -62,7 +69,7 @@ pub struct State {
 /// What the approves that count at a PR's head come to.
 #[derive(Clone, Debug, Default)]
 pub struct Approved {
-    /// Who gave one, by name.
+    /// Who gave one, by name: those whose approve the merge counts.
     pub by: Vec<String>,
     /// The checks they say.
     pub said: Said,
@@ -247,10 +254,16 @@ impl Company<'_> {
         };
         let mut turns = task.turns(self.carry.as_mut());
         let missing = turns.missing(pr, head, &own)?;
+        let (author, reviews) = (task.self_reviewer(pr), turns.reviews(pr, Some(head))?);
+        // The author's own stands only where the table lets it; another's while the last review of its role approves.
+        let counts = |member: &str, role: &str| match Some(member) == author {
+            true => own.allowed,
+            false => reviews.get(role).is_some_and(|last| last.decision == Decision::Approve),
+        };
         let by: IndexSet<&str> = turns
             .ballots(&pr.into(), Some(head), None)?
             .iter()
-            .filter(|(_, verdict)| verdict.decision == Decision::Approve)
+            .filter(|((member, role), verdict)| verdict.decision == Decision::Approve && counts(member, role))
             .map(|((member, _), verdict)| task.reviewer(member, verdict))
             .collect();
         Ok(Approved {

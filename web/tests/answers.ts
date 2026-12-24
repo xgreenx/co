@@ -34,7 +34,7 @@ export const sample = (): Answers =>
     'page.rows': rows,
     'page.talk': talk,
     'page.switches': switches,
-    'page.look': { creatures: { developer: 'dart', reviewer: 'eye' }, sigils: { developer: 'code', reviewer: 'eye' } },
+    'page.look': { creatures: { developer: 'dart', reviewer: 'eye' }, sigils: { developer: 'code', reviewer: 'eye' }, names: {} },
     'msg.traffic': traffic,
     'page.wishes': wishes,
     'disk.look': disk,

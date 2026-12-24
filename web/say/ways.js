@@ -1,7 +1,8 @@
 // The forms at what waits, at a role and at a task, each beside what it is about.
 
 import { called, el } from '../dom.js'
-import { ended } from '../waiting.js'
+import { nameOf, titleOf } from '../named.js'
+import { over } from '../waiting.js'
 
 /** @import { Orbit, Parts, RoleSetup, Task, Word } from '../answers.js' */
 /** @import { forms } from './say.js' */
@@ -95,13 +96,14 @@ export function ways({ send, button, turn }, draw) {
         : n === undefined ? [] : [button('Later', ({ later }) => later(n, wait))]
       const all = at(el('div', 'buttons says', ...choices, own, ...last))
       // The list says it beside what follows each answer.
-      const over = brief ? (details?.choices ?? []).flatMap(({ say, ends }) => (ends ? [el('p', 'ends', `“${say}” ends ${ended(ends)}`)] : [])) : []
-      return [...(answer === undefined ? [] : said), ...over, all]
+      const ends = brief ? (details?.choices ?? []).flatMap(({ say, ends }) => (ends ? over(ends).map((text, at) => el('p', 'ends', at ? text : `“${say}” ends ${text}`)) : [])) : []
+      return [...(answer === undefined ? [] : said), ...ends, all]
     },
     /** The forms at a role. @param {RoleSetup} role */
-    role({ id, title, members }) {
+    role(role) {
+      const { id, members } = role
       /** @param {boolean} more @returns {Parameters<typeof button>[1]} */
-      const staff = (more) => ({ open }) => open({ title, note: 'The manager does it.', make: () => ({ says: 'staff', role: id, more }) })
+      const staff = (more) => ({ open }) => open({ title: titleOf(role), note: `The ${nameOf('manager')} does it.`, make: () => ({ says: 'staff', role: id, more }) })
       return el('div', 'buttons says', button('One more', staff(true)), ...(members.length ? [button('One fewer', staff(false))] : []))
     },
     /** The forms at a task. @param {Task} task @param {Parts} parts */
