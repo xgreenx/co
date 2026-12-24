@@ -15,7 +15,7 @@ pub(crate) use named::{Named, named, tasks};
 use crate::reader::{Reader, repos};
 
 /// The states by which a plan says that somebody works on a row, beside `open`.
-const AT_WORK: [&str; 4] = ["working", "in work", "review", "in review"];
+const AT_WORK: [&str; 5] = ["working", "in work", "in progress", "review", "in review"];
 
 /// A row of a task's plan.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

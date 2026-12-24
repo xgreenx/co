@@ -82,6 +82,7 @@ fn a_row_waits_for_none_that_is_done_with_a_note() {
         "Cart | dev-1 | after Core | open",
         "Till | dev-1 | any | working",
         "Sign | dev-1 | after Till | in review",
+        "Lamp | dev-1 | any | in progress",
     ];
     page.write("T-0001", "plan.md", &ordered(&rows));
 
@@ -89,7 +90,13 @@ fn a_row_waits_for_none_that_is_done_with_a_note() {
     let states: Vec<RowState> = rows.iter().map(|row| row.state).collect();
     assert_eq!(
         states,
-        [RowState::Done, RowState::Held, RowState::Held, RowState::Waiting]
+        [
+            RowState::Done,
+            RowState::Held,
+            RowState::Held,
+            RowState::Waiting,
+            RowState::Held
+        ]
     );
     let card = page.standing().remove(0);
     let holds: Vec<Option<&str>> = card
@@ -97,7 +104,7 @@ fn a_row_waits_for_none_that_is_done_with_a_note() {
         .iter()
         .map(|row| row.on_hold.as_ref().map(Line::as_str))
         .collect();
-    assert_eq!(holds, [None, None, None]);
+    assert_eq!(holds, [None; 4]);
 }
 
 /// Break: give the last take of a row whatever its owner cell says, or the first take of two.
