@@ -19,14 +19,15 @@ use crate::url_path::UrlPath;
 const MOST: usize = 3_000;
 
 /// What finds somebody or something outside, in a [`folded`] text: a mail address, a handle after its `@`, an address of
-/// a machine, and a hash, a key or a wallet after its `0x` or without one. The last three start wherever they stand: a
-/// `_` or a letter before them hides nothing.
-static NAMES: [LazyLock<Regex>; 5] = [
+/// a machine, a telephone number after its `+`, and a hash, a key or a wallet after its `0x` or without one. The last
+/// four start wherever they stand: a `_` or a letter before them hides nothing.
+static NAMES: [LazyLock<Regex>; 6] = [
     pattern!(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"),
     pattern!(r"@\s?\w[\w.-]*"),
     pattern!(
         r"(?i)\d{1,3}(?:\.\d{1,3}){3}|(?:\b|_)[0-9a-f]{1,4}(?:(?::[0-9a-f]{1,4}){3,7}|(?::[0-9a-f]{1,4})*::[0-9a-f:]*)"
     ),
+    pattern!(r"\+[\s().\p{Pd}]*\d(?:[\s().\p{Pd}]*\d){6,}"),
     pattern!(r"(?i)0x[0-9a-f]{4,}"),
     pattern!(r"[A-Za-z0-9]{16,}"),
 ];
@@ -34,6 +35,8 @@ static NAMES: [LazyLock<Regex>; 5] = [
 /// none.
 static HOST: LazyLock<Regex> =
     pattern!(r#"((?:[\w\p{Extended_Pictographic}-]+\.)+\p{L}[\w-]+)(?:(?::\d+)?[/?#][^\s<>()\[\]"`|]*)?"#);
+/// A letter of a script that writes no spaces between words, or joins its endings to a foreign one.
+static JOINED: LazyLock<Regex> = pattern!(r"[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}\p{Thai}\x{30FC}]");
 /// A link of the text's own.
 static LINK: LazyLock<Regex> = pattern!(r"(?i)[a-z][a-z0-9+.-]*://|\bwww\.");
 
@@ -70,9 +73,24 @@ impl fmt::Display for Proof {
     }
 }
 
-/// `text` with each wide, small or ornate form of a character as the plain one.
+/// `text` with each wide, small or ornate form of a character as the plain one. The full stop of Chinese and Japanese is
+/// a host's dot between two Latin letters or digits, and else ends a sentence. Where a Latin letter or digit meets a
+/// [`JOINED`] one, a name begins or ends: a space parts them.
 fn folded(text: &str) -> String {
-    text.nfkc().map(|c| if c == '\u{3002}' { '.' } else { c }).collect()
+    let latin = |c: char| c.is_ascii_alphanumeric();
+    let joined = |c: char| !c.is_ascii() && JOINED.is_match(c.encode_utf8(&mut [0; 4]));
+    let mut plain = String::with_capacity(text.len());
+    let mut before = ' ';
+    let mut rest = text.nfkc().peekable();
+    while let Some(c) = rest.next() {
+        if latin(before) && joined(c) || joined(before) && latin(c) {
+            plain.push(' ');
+        }
+        let dot = c == '\u{3002}' && latin(before) && rest.peek().is_some_and(|&after| latin(after));
+        plain.push(if dot { '.' } else { c });
+        before = c;
+    }
+    plain
 }
 
 /// Why a text stays. It repeats nothing of the text.
