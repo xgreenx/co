@@ -219,6 +219,8 @@ export type Word =
   | { says: 'answer'; item: number; mark: string; text: string }
   | { says: 'task'; text: string }
   | { says: 'line'; to: string; text: string }
+  /** Something about a task: its team lead gets it, and the manager a copy. */
+  | { says: 'about'; task: string; text: string }
   | { says: 'staff'; role: string; more: boolean }
   | { says: 'assign'; member: string; task: string }
   | { says: 'orbit'; task: string; to: Orbit }
@@ -233,6 +235,11 @@ export type Word =
   | { says: 'quiet'; on: boolean }
   /** Sets back what stood there before the named word. */
   | { says: 'undo'; word: string }
+
+/** A file that went with a word. */
+export interface Attached extends Stored {
+  name: string
+}
 
 /** A file for a word, stored before: at most 10 go with one text, and a text may be empty beside them. */
 export interface Picked {
@@ -552,6 +559,7 @@ export interface Routes {
   'page.roles': Roles
   'page.rows': Rows
   'page.talk': Talk
+  'page.history': Past
   'page.switches': Switches
   'page.wishes': Wishes
   'page.look': PageLook
@@ -673,6 +681,29 @@ export interface PageLook {
   sigils: Record<string, string>
 }
 
+/** `page.history`: what was done in a task, the newest first. */
+export interface Past {
+  entries: Done[]
+  /** The place to ask on from; none at the first entry. */
+  next: string | null
+  /** How many of these the page may not show. */
+  hidden: number
+}
+
+/** One thing done; `at` is none where only the day was written down. A null text is not shown to this reader. */
+export type Done = { place: string; day: string; at: string | null } & (
+  /** `pr` is its address. */
+  | { kind: 'merged'; pr: string }
+  | { kind: 'decided'; id: string; text: string | null; replaced_by: string | null }
+  | { kind: 'asked'; n: number; text: string | null; ended: Outcome }
+)
+
+/** How what was asked of the owner ended. */
+export type Outcome =
+  | { how: 'merged' | 'closed' | 'approved' | 'rejected' | 'removed' | 'started' | 'published' }
+  /** In GitHub's word. */
+  | { how: 'ran'; conclusion: string | null }
+
 /** `page.talk`: what was said about a task, the newest first. */
 export interface Talk {
   entries: Said[]
@@ -685,7 +716,7 @@ export interface Talk {
 /** One thing said. `place` is its key in the order; `at` is none where only the day was written down. */
 export type Said = { place: string; day: string; at: string | null } & (
   /** A sentence or a press of the owner's on the page. */
-  | { kind: 'word'; id: string; text: string; task: string | null; readers: WordReader[]; settled: Settled[] }
+  | { kind: 'word'; id: string; text: string; files?: Attached[]; task: string | null; readers: WordReader[]; settled: Settled[] }
   /** What the owner said elsewhere. */
   | { kind: 'said'; text: string; settled: Settled[] }
   /** An answer to a word. */
@@ -770,6 +801,13 @@ export interface Shape {
   update(parts: Parts): void
   /** Where it shows the members, each new answer on what they do. */
   live?(life: Life): void
+  /**
+   * Where a card may stand beside it: what the card covers at each side, px. Held, what is seen stays where it is;
+   * else it goes with the middle of the rest.
+   */
+  cover?(covers: { left: number; right: number }, held: boolean): void
+  /** The card of a task came, or without one, went. */
+  card?(task?: string): void
   /** Shows what one task did in a playback; without a beat, that none is told. */
   tell?(beat?: { task: string; acts: Act[] }): void
   close(): void

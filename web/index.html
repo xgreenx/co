@@ -8,7 +8,6 @@
     <link rel="stylesheet" href="/look.css" />
     <link rel="stylesheet" href="/frame.css" />
     <link rel="stylesheet" href="/map.css" />
-    <link rel="stylesheet" href="/space.css" />
     <script type="module" src="/main.js"></script>
   </head>
   <body>
@@ -25,11 +24,14 @@
         <a href="#wishes" id="to-wishes">Wishes</a>
         <a href="#disk" id="to-disk">Disk</a>
       </nav>
-      <button type="button" class="button" id="depth" hidden></button>
       <p class="count" id="count" role="status"></p>
-      <div class="buttons" id="say"></div>
-      <p class="quiet" id="unread" role="status"></p>
-      <p class="quiet" id="read" role="status"></p>
+      <button type="button" class="button" id="more" popovertarget="rest" aria-label="More">⋯</button>
+      <div class="rest" id="rest" popover>
+        <button type="button" class="button" id="depth" hidden></button>
+        <div class="buttons" id="say"></div>
+        <p class="quiet" id="unread" role="status"></p>
+        <p class="quiet" id="read" role="status"></p>
+      </div>
     </header>
     <main>
       <section id="shape" aria-label="Tasks"></section>
