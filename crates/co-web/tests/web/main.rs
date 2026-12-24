@@ -704,12 +704,17 @@ fn a_browser_comes_back_from_a_provider_and_signs_in() {
         ("Cookie: __Host-trip=%\r\n", &back),
         (&holds, ""),
         (&holds, r#"{"state":"x","code":"c-1"}"#),
-        (&holds, &format!("{back}{}", " ".repeat(4096))),
     ] {
         let answer = page.post("/door/back", headers, body);
         assert_eq!(answer.status, "HTTP/1.1 400 Bad Request", "{headers} {body}");
         assert!(answer.cookies.is_empty());
     }
+    // The head alone: the server answers a body that is too long before it reads it.
+    let own = "Origin: https://page.test\r\nSec-Fetch-Site: same-origin\r\n";
+    let long = page.send(&format!(
+        "POST /door/back HTTP/1.1\r\n{OWNER}{own}{holds}Content-Length: 4097\r\n\r\n"
+    ));
+    assert_eq!(long.status, "HTTP/1.1 400 Bad Request");
     assert!(company.asked::<ProveRoute>().is_empty());
 }
 
