@@ -5,7 +5,7 @@
 /** What a passkey signs is good for two minutes: the page asks for another after one. */
 export const RENEW_MS = 60_000
 export const LASTS_MS = 100_000
-/** The most presses that a challenge is kept for. */
+/** The most presses that a challenge is kept for: each is asked for anew every minute. */
 const MOST = 8
 
 /** @param {ArrayBuffer | Uint8Array} bytes */
@@ -36,22 +36,34 @@ export async function signed(challenge) {
  * @param {(sent: Sent) => Promise<string | null>} ask what the passkey signs for a press; null where a click is enough
  */
 export function touches(ask) {
-  /** @type {Map<string, { sent: Sent, at: number, asked: Promise<string | null> }>} */
+  /** What was asked for, by what it is for, the one asked last at the end. @type {Map<string, { sent: Sent, at: number, asked: Promise<string | null> }>} */
   const held = new Map()
+  /** What a click is enough for. @type {Set<string>} */
+  const clicks = new Set()
+  /** What gave way to newer ones: asked for at the click alone, or each draw would ask for all of them. @type {Set<string>} */
+  const late = new Set()
 
-  /** @param {Sent} sent */
-  function fetch(sent) {
-    const asked = ask(sent)
-    const key = JSON.stringify(sent)
-    // An answer that failed is asked for again at the click.
-    asked.catch(() => held.delete(key))
-    held.set(key, { sent, at: Date.now(), asked })
-    for (const old of [...held.keys()].slice(0, -MOST)) held.delete(old)
-    return asked
+  /** Asks for what goes with `sent`, and keeps it. @param {string} key @param {Sent} sent */
+  async function fetch(key, sent) {
+    const entry = { sent, at: Date.now(), asked: ask(sent) }
+    // What is held serves a click until the new one is there.
+    if (!held.has(key)) held.set(key, entry)
+    for (const old of [...held.keys()].slice(0, -MOST)) {
+      held.delete(old)
+      late.add(old)
+    }
+    const challenge = await entry.asked.catch(() => undefined)
+    const kept = held.get(key)
+    if (challenge === null) {
+      clicks.add(key)
+      held.delete(key)
+    } else if (challenge && kept && kept.at < entry.at) held.set(key, entry)
+    // One that failed is asked for again, at the next draw or the click.
+    else if (!challenge && kept === entry) held.delete(key)
   }
 
   const renew = () => {
-    if (!document.hidden) for (const { sent } of [...held.values()]) void fetch(sent).catch(() => {})
+    if (!document.hidden) for (const [key, { sent }] of [...held]) void fetch(key, sent)
   }
   let renews = false
 
@@ -63,7 +75,8 @@ export function touches(ask) {
         setInterval(renew, RENEW_MS)
         document.addEventListener('visibilitychange', renew)
       }
-      if (!held.has(JSON.stringify(sent))) void fetch(sent).catch(() => {})
+      const key = JSON.stringify(sent)
+      if (![held, clicks, late].some((known) => known.has(key))) void fetch(key, sent)
     },
     /**
      * What goes with `sent` now that it is pressed: empty where a click is enough, null where no passkey was shown.
@@ -71,9 +84,11 @@ export function touches(ask) {
      */
     async of(sent) {
       const key = JSON.stringify(sent)
+      if (clicks.has(key)) return ''
       const kept = held.get(key)
-      const challenge = await (kept && Date.now() - kept.at < LASTS_MS ? kept.asked : ask(sent))
       held.delete(key)
+      late.delete(key)
+      const challenge = await (kept && Date.now() - kept.at < LASTS_MS ? kept.asked : ask(sent))
       if (challenge === null) return ''
       const said = await signed(challenge)
       return said && text(new TextEncoder().encode(JSON.stringify(said)))
