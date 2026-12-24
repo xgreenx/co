@@ -813,12 +813,13 @@ impl<R: RunReads> Runs<R> {
                 (key.clone(), told)
             })
             .collect();
-        Ok(RunPass {
+        RunPass {
             told: record,
             due,
             asked,
             alerts: held,
-        })
+            unread,
+        }
     }
 
     /// How `run` ended, which its jobs tell where the row names a gate and the run is no success. Jobs that say neither,
