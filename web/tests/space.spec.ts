@@ -936,8 +936,16 @@ const finger = (page: Page, way: 'at once' | 'rests' | 'rests by a planet' | 're
       return
     }
     if (way === 'rests before a planet') {
-      const { left, width, top } = document.querySelector('.space-title[data-task="T-0001"]')!.getBoundingClientRect()
-      const planet = { x: left + width / 2, y: top - over }
+      const { left, right, top, bottom, x, y, width, height } = document.querySelector('.space-title[data-task="T-0001"]')!.getBoundingClientRect()
+      const [cx, cy] = [x + width / 2, y + height / 2]
+      // Its words stand on any side of it.
+      const mouse = (type: string, { x, y }: { x: number, y: number }) =>
+        sky.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, pointerType: 'mouse', clientX: x, clientY: y }))
+      const planet = [{ x: cx, y: top - over }, { x: cx, y: bottom + over }, { x: left - over, y: cy }, { x: right + over, y: cy }].find((at) => {
+        mouse('pointermove', at)
+        return sky.classList.contains('space-over')
+      }) ?? { x: cx, y: top - over }
+      mouse('pointerleave', planet)
       const [near] = [...document.querySelectorAll('.space-sign')].map(middle)
         .map(({ clientX, clientY }) => ({ x: clientX - planet.x, y: clientY - planet.y }))
         .sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y))
