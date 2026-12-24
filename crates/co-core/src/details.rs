@@ -5,9 +5,9 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::str::FromStr;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::{DecisionId, Fold as _, MemberName, OneLine as _, PullRequestRef, Refusal, TaskId, TooLong};
+use crate::{DecisionId, Fold as _, Lenient, MemberName, OneLine as _, PullRequestRef, Refusal, TaskId, TooLong};
 
 /// What the owner reads of an item that waits for them, whole.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,8 +35,9 @@ pub struct Details {
     /// What stands still until the owner answers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub holds: Vec<Hold>,
-    /// What makes it the owner's to decide; none where a manager put it to the owner.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// What makes it the owner's to decide; none where a manager put it to the owner, or where a later co wrote what this
+    /// one does not know.
+    #[serde(default, deserialize_with = "His::known", skip_serializing_if = "Option::is_none")]
     pub his: Option<His>,
 }
 
@@ -48,6 +49,12 @@ pub enum His {
     Topic(String),
     /// A decision that keeps it for the owner.
     Decision(DecisionId),
+}
+
+impl His {
+    fn known<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<His>, D::Error> {
+        Lenient::deserialize(deserializer).map(Lenient::into_option)
+    }
 }
 
 /// What may make the owner ask back about whole details.

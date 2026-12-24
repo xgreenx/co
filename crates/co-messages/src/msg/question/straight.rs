@@ -5,6 +5,7 @@ use co_core::company::OWNER_WORD;
 use co_core::details::His;
 use co_core::{DecisionId, Refusal};
 use co_ledger::decisions::{Ledger, Moment};
+use co_ledger::projects::Projects;
 use jiff::tz::TimeZone;
 
 use super::{QuestionError, Questioning, Scene};
@@ -39,7 +40,7 @@ impl Questioning {
     fn kept(&self, scene: &Scene, ask: &Asking, id: DecisionId) -> Result<(), Refusal> {
         let refused = |why: String| QuestionError::NotKept { id, why };
         let ledger = Ledger::of(&*self.store).map_err(|e| Refusal::new(e.to_string()))?;
-        let projects = self.build.projects().map_err(|e| Refusal::new(e.to_string()))?;
+        let projects = Projects::of(&self.build).map_err(|e| Refusal::new(e.to_string()))?;
         let today = self.sending.clock.now().to_zoned(TimeZone::UTC).date();
         let holding = ledger.holding(&scene.task, &projects, &Moment::at(&*self.store, today));
         let decision = holding
