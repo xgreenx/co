@@ -44,6 +44,30 @@ test('the space shows every task and counts what waits', async ({ company, page 
   await page.screenshot({ path: info.outputPath('space.png') })
 })
 
+// Break: let `marked()` in marks.js look at `asks` alone, or `past()` answer 0: a mark then takes its planet's name away.
+test('a red mark stands beside what waits on the owner and what is blocked', async ({ company, page }, info) => {
+  const [, , , fourth] = company.answers['page.tasks']!.tasks
+  fourth!.blockers = [{ id: 'B1', by: 'dev-1', what: 'The key', to: 'dev-2', since: '2026-05-04T10:35:00Z' }]
+  await company.open()
+  await enter(page)
+  await expect(page.getByRole('img', { name: 'Waits on you' })).toHaveCount(2)
+  const mark = page.getByRole('img', { name: 'Blocked' })
+  await expect(mark).toBeVisible()
+  await expect(mark).not.toHaveClass(/space-unseen/)
+  for (const { id } of company.answers['page.tasks']!.tasks) await expect(seen(page, id)).toBeVisible()
+  // It is nearer to its own planet's words than to any other's.
+  const at = (await mark.boundingBox())!
+  const nearest = await page.locator('.space-title[data-task]').evaluateAll((all, { x, y }) => {
+    const away = (one: Element) => {
+      const box = one.getBoundingClientRect()
+      return Math.hypot(Math.max(box.left - x, x - box.right, 0), Math.max(box.top - y, y - box.bottom, 0))
+    }
+    return (all as HTMLElement[]).sort((a, b) => away(a) - away(b))[0]!.dataset.task
+  }, { x: at.x + at.width / 2, y: at.y + at.height / 2 })
+  expect(nearest).toBe(fourth!.id)
+  await page.screenshot({ path: info.outputPath('marks.png') })
+})
+
 test('the head lies over the space, its buttons in one bar at the bottom left', async ({ company, page }) => {
   await company.open()
   const { width, height } = page.viewportSize()!
