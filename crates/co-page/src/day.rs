@@ -314,6 +314,8 @@ impl Reader {
             | Body::Resumed(_)
             | Body::Unplaced(_)
             | Body::MergesWithoutOwner(_)
+            | Body::Released(_)
+            | Body::KeptBack(_)
             | Body::Joined(_)
             | Body::Routed(_)
             | Body::LearnedOwed(_)

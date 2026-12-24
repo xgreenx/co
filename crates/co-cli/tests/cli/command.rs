@@ -763,6 +763,7 @@ fn each_command_meets_the_queue_as_it_says() {
             QueueCheck::Forward,
             &[
                 "task move T-0001 now",
+                "task release T-0001",
                 "task repos T-0001 add a/b",
                 "task merges T-0001 off",
                 "task new Postcards --repo a/b",
@@ -809,6 +810,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "staff hold --body-file -",
                 "staff lift --body-file -",
                 "pr hold https://github.com/ada/company/pull/9 --reason r",
+                "task keep-back T-0001",
             ][..],
         ),
     ];
