@@ -156,7 +156,7 @@ export function space(place, open, { bar, over, beside = [], put }, lost, look =
   }
   const covers = (all = over) => all.filter((one) => one.offsetWidth).map(box)
   /** How far what stays over the space reaches down from its top, and up from its foot; an open menu soon goes. */
-  function edges(boxes = covers(over.filter((one) => !one.matches(':popover-open')))) {
+  function edges(boxes = covers(over.filter((one) => !one.closest(':popover-open')))) {
     const high = boxes.filter(({ y, bottom }) => y + bottom < V.size.h)
     const low = boxes.filter((one) => !high.includes(one))
     return { top: Math.max(0, ...high.map(({ bottom }) => bottom)), foot: Math.max(0, ...low.map(({ y }) => V.size.h - y)) }
