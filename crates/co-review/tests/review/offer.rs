@@ -42,6 +42,8 @@ fn titled(mut github: FakeGitHub, outside: bool) -> Outcome<FakeGitHub> {
         by: String::new(),
         branch: "feature".to_owned(),
         fork: false,
+        head: String::new(),
+        commit: None,
     };
     github.settled = BTreeMap::from([(URL.to_owned(), settled)]);
     Ok(github)
