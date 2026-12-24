@@ -50,12 +50,16 @@ impl<T: FromStr<Err: Display> + Clone> Merged<T> {
         }
     }
 
-    /// The file as main holds it now. Where that does not read, the last that did stands; without one, the refusal
-    /// says why.
+    /// The file as main holds it now; refused once main holds it no more. Where it does not read, the last that did
+    /// stands; without one, the refusal says why.
     pub fn now(&self) -> Result<Read<T>, Refusal> {
         let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
         match (self.read(last.as_ref()), &*last) {
-            (Ok(read), _) => Ok(last.insert(read).clone()),
+            (Ok(Some(read)), _) => Ok(last.insert(read).clone()),
+            (Ok(None), _) => {
+                *last = None;
+                Err(Refusal::new(format!("origin/main holds no {}", self.path)))
+            }
             (Err(why), Some(read)) => {
                 tracing::warn!(
                     path = self.path,
@@ -68,18 +72,21 @@ impl<T: FromStr<Err: Display> + Clone> Merged<T> {
         }
     }
 
-    /// The file at main's commit, which is `last` while the commit is.
-    fn read(&self, last: Option<&Read<T>>) -> Result<Read<T>, Refusal> {
+    /// The file at main's commit, which is `last` while the commit is; none where main holds no such file.
+    fn read(&self, last: Option<&Read<T>>) -> Result<Option<Read<T>>, Refusal> {
         let head = MainHead::of(&self.env, &self.main);
         let commit = head.pin()?;
         if let Some(last) = last.filter(|last| last.commit == commit) {
-            return Ok(last.clone());
+            return Ok(Some(last.clone()));
+        }
+        if head.files(&commit, self.path)?.is_empty() {
+            return Ok(None);
         }
         let text = head.file(&commit, self.path)?;
         let value = text
             .parse()
             .map_err(|e| Refusal::new(format!("{} at {commit} does not read: {e}", self.path)))?;
-        Ok(Read { commit, text, value })
+        Ok(Some(Read { commit, text, value }))
     }
 }
 
