@@ -94,7 +94,7 @@ pub enum QuestionError {
     },
     /// The owner has it.
     #[error(
-        "{0} is with the owner: the owner's answer ends it, its asker takes it back, and a decision the owner took elsewhere ends it with `co answer {0} --decision P-…`"
+        "{0} is with the owner: the owner's answer ends it, its asker or a manager takes it back, and a decision the owner took elsewhere ends it with `co answer {0} --decision P-…`"
     )]
     Owners(QuestionId),
     /// What only the owner needs came with a question that goes to a member.
@@ -102,7 +102,7 @@ pub enum QuestionError {
     NotToOwner(QuestionId, String),
     /// An item of the owner's list asks a question, which its removal would leave with nobody.
     #[error(
-        "item {0} asks {1}: the owner's answer takes it off, and so do its asker with `co answer {1} --take-back` and a decision the owner took elsewhere with `co answer {1} --decision P-…`"
+        "item {0} asks {1}: the owner's answer takes it off, and so do its asker or a manager with `co answer {1} --take-back` and a decision the owner took elsewhere with `co answer {1} --decision P-…`"
     )]
     Asks(u32, QuestionId),
     /// Somebody else than a manager names the owner's decision.
