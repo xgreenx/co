@@ -23,6 +23,7 @@ pub struct Globs {
 }
 
 impl Globs {
+    /// The patterns `globs`; the first that is none is the error.
     pub fn new(globs: Vec<String>) -> Result<Globs, globset::Error> {
         let held = globs.iter().map(|g| matcher(g)).collect::<Result<_, _>>()?;
         Ok(Globs { globs, held })
