@@ -1,7 +1,7 @@
 //! What an item that waits for the owner says of itself: read from a command's options, and whole or refused.
 
-use co_core::LONGEST_TEXT;
 use co_core::details::{Choice, ChoiceError, Details, Draft, DraftError, Hint, Hold, Say};
+use co_core::{DecisionId, LONGEST_TEXT};
 
 /// The answer `text`.
 fn say(text: &str) -> Say {
