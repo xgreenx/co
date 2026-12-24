@@ -1,13 +1,13 @@
 // A talk: all that was said, the newest last. It stands in any place and reads any talk.
 
-import { clock, day, el, linked, term } from './dom.js'
+import { clock, day, el, linked, moment, term } from './dom.js'
 import { attached } from './files.js'
 import { nameOf } from './named.js'
 import { field } from './say/field.js'
 import { reading as reads } from './source.js'
 import { svg } from './svg.js'
 
-/** @import { Said, Settled, Talk, Word, WordReader } from './answers.js' */
+/** @import { Said, Settled, Stands, Talk, Word, WordReader } from './answers.js' */
 /** @import { sending, Went } from './say/sending.js' */
 
 /** Reads a talk, below `before` where that is given. @typedef {(before: string | undefined, signal: AbortSignal) => Promise<Talk>} Read */
@@ -30,6 +30,16 @@ function reading(readers) {
   return asked.length ? `Not read yet by ${names(asked)}` : 'On its way'
 }
 
+/** Who has a word that is not answered yet, and what they wait for. @param {Extract<Stands, { by: string | null }>} stands @param {WordReader[]} readers */
+function having({ is, by, since }, readers) {
+  const until = readers.find((reader) => reader.member === by && reader.until)?.until
+  const has = [by ? nameOf(by) : 'A member', is === 'writing' ? 'is on it' : 'has it', ...(since ? [`since ${moment(since)}`] : [])].join(' ') + (until ? `, waits ${term(until)}` : '')
+  const said = el('strong', is, has)
+  // Three dots that move, as where somebody writes.
+  if (is === 'writing') said.prepend(el('span', 'dots', el('i', ''), el('i', ''), el('i', '')))
+  return said
+}
+
 /** @param {Said} entry */
 function line(entry) {
   const time = entry.at ? clock(new Date(entry.at)) : ''
@@ -38,7 +48,9 @@ function line(entry) {
   if (entry.kind === 'answer') {
     return el('li', 'theirs', el('p', '', ...(entry.text === null ? ['An answer that is not shown here'] : linked(entry.text))), foot(entry.by ? nameOf(entry.by) : 'A member'))
   }
-  const words = entry.kind === 'word' ? foot(reading(entry.readers)) : foot()
+  const stands = entry.kind === 'word' && entry.stands && entry.stands.is !== 'sent' ? entry.stands : undefined
+  const words = entry.kind === 'word' && !stands ? foot(reading(entry.readers)) : foot()
+  if (stands && entry.kind === 'word') words.prepend(having(stands, entry.readers), ...(time ? [' · '] : []))
   return el('li', 'yours', el('p', '', ...linked(entry.text)), ...attached((entry.kind === 'word' && entry.files) || []), words, ...outcome(entry.settled))
 }
 
@@ -386,6 +398,8 @@ export function talk(send) {
     },
     /** Reads what was said since. */
     again: () => void (id && newest.again()),
+    /** A member began or ended a turn, which only changes what stands at a word without an answer. */
+    turned: () => void (id && held?.entries.some((one) => one.kind === 'word' && one.stands) && newest.again()),
     /** No text of a talk that may no longer be shown stays in the page. */
     clear() {
       newest.stop()

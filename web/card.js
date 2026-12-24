@@ -639,6 +639,8 @@ export function card(place, acts, says, close) {
       words.again()
       takes.again()
     },
+    /** A member began or ended a turn, maybe the one in which it does what the talk asks. */
+    turned: words.turned,
     /** Reads its deployments anew. */
     deployed: deploys.again,
     /** Closes what is open over the tiles; whether anything was. */

@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test'
-import type { Said, Talk } from '../answers.js'
+import type { Said, Stands, Talk } from '../answers.js'
 import { joined } from '../talk.js'
 import { type Company, expect, stopAt, test } from './open.js'
 
@@ -429,3 +429,40 @@ for (const how of ['yes', 'no', 'Another answer', 'Later'])
     await expect(talk).toBeHidden()
     await expect(page.locator('#card .status')).toBeVisible()
   })
+
+/** Break: leave `staff` out of what the talk follows. */
+test('under each message stands who has it, with a moving sign while a member is on it', async ({ company, page: tab }, info) => {
+  await tab.clock.setFixedTime('2026-05-04T12:00:00Z')
+  const word = (n: number, read: boolean, stands?: Stands): Said => ({
+    place: `p${n}`, day: '2026-05-04', at: `2026-05-04T11:0${n}:00Z`, kind: 'word', id: `W-000${n}`, text: `Message ${n}`, task: 'T-0001',
+    readers: [{ member: 'lead-1', asked: true, read, until: null }], ...(stands ? { stands } : {}), settled: [],
+  })
+  const by = { by: 'lead-1', role: 'team-lead' }
+  const talk = (last?: Stands): Talk => ({
+    entries: [
+      word(4, true, last),
+      word(3, true, { is: 'taken', ...by, since: null }),
+      word(2, true, { is: 'taken', ...by, since: '2026-05-03T11:08:00Z' }),
+      word(1, false, { is: 'sent', to: 'lead-1', since: '2026-05-04T11:01:00Z' }),
+    ],
+    next: null,
+    hidden: 0,
+  })
+  company.answers['page.talk'] = talk({ is: 'writing', ...by, since: '2026-05-04T11:09:00Z' })
+  const place = await opened(company, tab)
+  const under = (n: number) => place.locator('.yours', { hasText: `Message ${n}` }).locator('small')
+  await expect(under(1)).toContainText('Not read yet by lead-1')
+  await expect(under(2)).toContainText(/lead-1 has it since 3 May, \d\d:08/)
+  await expect(under(3)).toContainText('lead-1 has it')
+  await expect(under(4)).toContainText(/lead-1 is on it since \d\d:09/)
+  await expect(under(4).locator('.dots')).toBeVisible()
+  await expect(place.locator('.dots')).toHaveCount(1)
+  await tab.screenshot({ path: info.outputPath('stands.png') })
+  company.answers['page.talk'] = talk({ is: 'taken', ...by, since: '2026-05-04T11:09:00Z' })
+  company.move('staff')
+  await expect(under(4)).toContainText('lead-1 has it')
+  await expect(place.locator('.dots')).toHaveCount(0)
+  company.answers['page.talk'] = talk()
+  company.move('mail')
+  await expect(under(4)).toContainText('Read by lead-1')
+})
