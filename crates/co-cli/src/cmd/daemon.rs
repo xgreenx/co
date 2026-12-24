@@ -1,5 +1,6 @@
 //! `daemon`: the server that answers co's requests on the company store's socket, one handler per route.
 
+pub mod deciding;
 pub mod hearing;
 pub mod managers;
 pub mod now;
@@ -27,8 +28,8 @@ use co_command::ghapp::{App, AppConfig, Asked, Signals, Waits};
 use co_command::git::GitValue;
 use co_core::daemon::{Socket, StoreId, StoreKind};
 use co_core::{
-    At, Build, Clock, Command, CommandRunner, Config, Env, Home, PrState, Refusal, SessionRecords, StaffLimits, System,
-    SystemClock, Unwound, WATCHER, Wakes,
+    At, Build, Clock, Command, CommandRunner, Config, Env, Home, PrState, QuestionId, Refusal, SessionRecords,
+    StaffLimits, System, SystemClock, TaskId, Unwound, WATCHER, Wakes,
 };
 use co_github::{Carry, Gh, Known, Mirrors, Source};
 use co_messages::members::KeptStaff;
@@ -42,6 +43,7 @@ use co_messages::underway::Underway;
 use co_reader::{ReaderToml, ReportReader};
 use co_review::company::Company;
 use co_review::holds::Untold;
+use co_review::questions::Questions;
 use co_review::step::Seen;
 use co_run::Runs as Queue;
 use co_session::conversation::Reads;
@@ -59,6 +61,7 @@ use co_watch::checks::{Check, Checks};
 use co_watch::conflicts::{ConflictNews, Conflicts, ConflictsHeard};
 use co_watch::deploys::{DeployRow, Deploys, Heard, RunNews};
 use co_watch::diskspace::{DiskOf, DiskSpace};
+use co_watch::dockerkeep::{self, DockerKeep, Keeping};
 use co_watch::drillwatch::DrillWatch;
 use co_watch::duerows::DueRows;
 use co_watch::duty::{Duties, Records, Running};
@@ -119,6 +122,16 @@ struct StoreSettles {
     config: Config,
     build: Build,
     store: Arc<Store>,
+    room: Arc<Room>,
+}
+
+/// The open questions in the daemon's own mailroom.
+struct RoomQuestions<'r>(&'r Room);
+
+impl Questions for RoomQuestions<'_> {
+    fn open(&self, task: &TaskId) -> Result<Vec<QuestionId>, Refusal> {
+        Ok(self.0.read(|mailroom| mailroom.questions().of(task)))
+    }
 }
 
 impl TaskSettles for StoreSettles {
@@ -133,6 +146,7 @@ impl TaskSettles for StoreSettles {
             },
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Untold),
+            questions: Box::new(RoomQuestions(&self.room)),
         };
         company.advance(&task.id, &Seen::reported(task, states.iter().copied()))?;
         Ok(())
@@ -195,6 +209,8 @@ pub struct Started {
     writer: Writer,
     /// The watcher's timed duties, the company's daemon's alone.
     duties: Option<Running>,
+    /// The keeper of Docker's machine, the company's daemon's alone.
+    docker: Option<DockerKeep>,
     /// What counts the changes no message tells of.
     moves: Moves,
     /// The judgements of members' stops, whose transcript reads it saves to `reads` as it ends.
@@ -221,6 +237,7 @@ impl Started {
             socket,
             writer,
             duties,
+            docker,
             moves,
             hearing,
             reads,
@@ -290,6 +307,7 @@ impl Started {
             );
         }
         drop(duties);
+        drop(docker);
         drop(moves);
         drop(writer);
         served
@@ -359,9 +377,7 @@ impl Daemon {
             .home()
             .map_err(|e| Refusal::new(format!("co daemon: no home: {e}")))?;
         let config = Config::load(build).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
-        let main = build
-            .main_checkout(&System::default())
-            .map_err(|e| Refusal::new(format!("co daemon: no main checkout: {e}")))?;
+        let main = crate::Company::main_checkout_of(build)?;
         let store = match tasks {
             Some(tasks) => Store::branch(tasks, Writers::Any, System::default()),
             None => Store::company(&main, &config.approvals, System::default()),
@@ -411,10 +427,12 @@ impl Daemon {
         let underway = Arc::new(Underway::of(Arc::clone(&room)));
         let (news, runs) = RunNews::of(&deploys, Arc::clone(&underway));
         let (conflicts, conflicts_heard) = ConflictNews::of();
+        let docker = self.docker(&room, &kept)?;
         let followed = Followed {
             runs: Arc::new(news),
             underway: Arc::clone(&underway),
             conflicts: Arc::new(conflicts),
+            docker: docker.as_ref().map(DockerKeep::desk),
         };
         let staff = Arc::clone(&kept);
         let routes = Routes::of(self, Arc::clone(&room), staff, Arc::clone(&screens), followed)?;
@@ -450,6 +468,7 @@ impl Daemon {
             socket: self.socket(),
             writer,
             duties,
+            docker,
             moves,
             hearing: routes.hearing(),
             reads: self.reads(),
@@ -514,6 +533,7 @@ impl Daemon {
             config: self.config.clone(),
             build: self.build.clone(),
             store: Arc::clone(&self.store),
+            room: Arc::clone(room),
         });
         let ports = GitHubPorts {
             staff,
@@ -533,9 +553,14 @@ impl Daemon {
             .map_err(|e| Refusal::new(format!("co daemon: the watch.github worker did not start: {e}")))
     }
 
-    /// Whether it serves a company that has no GitHub App: its `build` holds no `app.toml`.
+    /// Whether it serves a company that has no GitHub App.
     pub fn lacks_app(&self) -> bool {
         self.company && !AppConfig::named(&self.build)
+    }
+
+    /// Whether it serves a copy of a store, which takes the owner's words and starts nothing.
+    pub(crate) fn is_copy(&self) -> bool {
+        !self.company
     }
 
     /// The task that reviews the PRs requesting the owner's review, over the accounts the App is installed on, for the
@@ -608,6 +633,36 @@ impl Daemon {
             sends,
             clock,
         }))
+    }
+
+    /// The keeper of the machine Docker runs in, for the company's daemon alone: a test's copy of a store must stop
+    /// nobody's. None without `docker.toml`, and none, with an error in the log, where it does not read.
+    fn docker(&self, room: &Arc<Room>, staff: &Arc<KeptStaff>) -> Result<Option<DockerKeep>, Refusal> {
+        if !self.company {
+            return Ok(None);
+        }
+        let rules = match Build::at(self.main.join(BUILD)).docker() {
+            Ok(Some(rules)) => rules,
+            Ok(None) => return Ok(None),
+            Err(error) => {
+                tracing::error!(%error, "co daemon: nobody can hold Docker's machine, and nothing stops it");
+                return Ok(None);
+            }
+        };
+        let clock = Arc::new(SystemClock);
+        let keeping = Keeping {
+            rules,
+            runner: Arc::new(System::default()),
+            home: self.home.clone(),
+            file: self.home.state_dir(&self.id).join(dockerkeep::FILE),
+            store: self.store.clone(),
+            sends: self.sends(room, staff, clock.clone())?,
+            secrets: Arc::new(self.config.approvals.clone()),
+            clock,
+        };
+        let keep = DockerKeep::start(keeping);
+        keep.map(Some)
+            .map_err(|e| Refusal::new(format!("co daemon: the keeper of Docker's machine: {e}")))
     }
 
     /// The watcher's own messages to an address, logged in `room` and resolved by `staff`, the copy every route reads.
@@ -776,6 +831,7 @@ impl Daemon {
             .map_err(started)?;
         let approved = Approved {
             staff: Arc::clone(&kept),
+            room: Arc::clone(room),
             config: self.config.clone(),
             github: self.github(),
             known: Known::home(&self.home),
@@ -796,7 +852,7 @@ impl Daemon {
             running.start(&duties, deploys).map_err(started)?;
         }
         let mirrors = self.mirrors();
-        let conflicts = Conflicts::of(self.github(), Arc::clone(&kept), mirrors, conflicts);
+        let conflicts = Conflicts::of(self.github(), Arc::clone(&kept), mirrors, conflicts, Arc::clone(room));
         running.start(&duties, conflicts).map_err(started)?;
         running
             .start(&duties, DueReminders { store: store.clone() })
@@ -850,7 +906,7 @@ impl Daemon {
     }
 
     /// The copies of the repositories in which git tries merges, signed in as the App where it is installed.
-    fn mirrors(&self) -> Mirrors {
+    pub fn mirrors(&self) -> Mirrors {
         let helper = AppConfig::named(&self.build).then(|| GitValue::AppHelper.to_string());
         Mirrors {
             folder: self.home.state_dir(&self.id).join(MIRRORS),
@@ -867,10 +923,8 @@ impl Daemon {
 
     /// GitHub through the main checkout's real `gh`, past the shims, read as the App where it is installed.
     fn github(&self) -> Arc<Gh> {
-        let real = Env::current().real();
-        let tool = |name: &str| real.which_real(name, &self.main).unwrap_or_else(|| PathBuf::from(name));
-        let build = Build::at(self.main.join(BUILD));
-        Arc::new(Gh::new(tool("gh")).reading_with(AppReads(build)))
+        let gh = Env::current().real_tool("gh", &self.main);
+        Arc::new(Gh::new(gh).reading_with(AppReads(Build::at(self.main.join(BUILD)))))
     }
 
     /// The tasks branch's commit the store's work tree is at. A store that is not the top of its own work tree, such

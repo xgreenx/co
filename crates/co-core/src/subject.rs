@@ -23,6 +23,10 @@ static RUN_URL: LazyLock<Regex> =
 static RELEASE: LazyLock<Regex> = pattern!(r"^release:([\w.-]+/[\w.-]+)@(\S+)$");
 static PUSH: LazyLock<Regex> = pattern!(r"^push:([\w.-]+/[\w.-]+)@(\S+)$");
 static REPO: LazyLock<Regex> = pattern!(r"^[\w.-]+/[\w.-]+$");
+/// A git remote's address of a repository on GitHub, in each form git takes.
+static REMOTE: LazyLock<Regex> = pattern!(
+    r"^(?i:(?:https?|git)://(?:[^/?#@]*@)?github\.com/|ssh://(?:[^/?#@]*@)?github\.com(?::22)?/|(?:[^/:@]*@)?github\.com:)([\w.-]+/[\w.-]+?)(?:\.git)?/?$"
+);
 
 /// Branches a reviewed push never lands on; the repository's own default branch is refused at the push.
 const UNPUSHED_BRANCHES: [&str; 3] = ["main", "master", "tasks"];
@@ -52,6 +56,11 @@ impl From<RepoError> for Refusal {
 }
 
 impl Repo {
+    /// The repository a git remote's `url` names; none on another host, or for a folder.
+    pub fn of_remote(url: &str) -> Option<Repo> {
+        REMOTE.captures(url.trim())?[1].parse().ok()
+    }
+
     /// `owner/name`, lowercase.
     pub fn as_str(&self) -> &str {
         &self.text

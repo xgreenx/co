@@ -4,6 +4,7 @@
 //! pull request stays held until its holder or a manager lets it go.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -1003,6 +1004,11 @@ impl Desk {
         Desk::ask::<OpenRoute, _>(self.reading.clone(), who, &()).expect("the queue")
     }
 
+    /// The log's folder.
+    pub(crate) fn messages(&self) -> PathBuf {
+        self.folder.path().join("messages")
+    }
+
     pub(crate) fn at(&self) -> At {
         self.clock.now().into()
     }
@@ -1093,6 +1099,7 @@ fn an_open_ask_names_the_review_that_answers_it() {
             tested_on: "2".repeat(40),
             joint: false,
             unnamed: None,
+            by_itself: None,
         }),
     };
     Desk::ask::<SendRoute, _>(desk.sending.clone(), LEAD, &line).expect("a merge line");

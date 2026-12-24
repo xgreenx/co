@@ -12,7 +12,8 @@ import { within } from '../map/camera.js'
  *   words must not cover; always: with no free place it stands at the first
  */
 
-export function titles() {
+/** @param {string} [unseen] the class of words that find no place */
+export function titles(unseen = 'space-unseen') {
   /** @type {WeakMap<HTMLElement, { said: string, w: number, h: number, seen?: boolean, side?: number, x?: number, y?: number }>} */
   const known = new WeakMap()
 
@@ -53,7 +54,7 @@ export function titles() {
       one.side = found && Math.max(side, 0)
       if (one.seen !== !!found) {
         one.seen = !!found
-        element.classList.toggle('space-unseen', !found)
+        element.classList.toggle(unseen, !found)
       }
       if (!found) return
       taken.push(found)

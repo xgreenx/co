@@ -1,0 +1,219 @@
+//! `co docker`: who holds the virtual machine Docker runs in, and a member's own hold of it.
+
+use std::fmt;
+use std::process::ExitCode;
+use std::time::Duration;
+
+use clap::{Args, Subcommand};
+use co_core::daemon::{Daemon, ask};
+use co_core::{Refusal, TaskId};
+use co_docker::{
+    AskExtend, AskHold, Because, DoneRoute, ExtendRoute, Given, Held, HoldRoute, Holder, LookRoute, Power, Stands,
+};
+use co_messages::queue::QueueCheck;
+use jiff::{SignedDuration, Timestamp};
+
+use super::msg::Print as _;
+use crate::{Checked, Command, Context};
+
+/// How long a look waits.
+const LOOK: Duration = Duration::from_secs(30);
+
+/// How long a hold waits: a stop on its way may take 13 minutes and the start after it 5.
+const TURN: Duration = Duration::from_secs(20 * 60);
+
+/// `co docker`.
+#[derive(Debug, Args)]
+pub struct DockerArgs {
+    #[command(subcommand)]
+    act: Option<DockerAct>,
+}
+
+/// What a member does with its hold.
+#[derive(Debug, Subcommand)]
+enum DockerAct {
+    /// Hold the machine for a task: it starts when it is off, and this returns once Docker answers. When every hold has
+    /// ended, the containers are stopped and the machine goes off, whether or not the session still runs.
+    Hold(HoldArgs),
+    /// Hold it longer, from now on.
+    Extend(ExtendArgs),
+    /// End your hold. Stop your containers first, and remove what you made for this task alone and can make again.
+    Done(DoneArgs),
+}
+
+/// `co docker hold`.
+#[derive(Debug, Args)]
+struct HoldArgs {
+    /// The task it is for.
+    task: TaskId,
+    /// What for, in one line.
+    #[arg(long, value_parser = |text: &str| Because::try_from(text.to_owned()))]
+    because: Because,
+    /// For how long, such as `20m`; without it the longest time the settings allow.
+    #[arg(long = "for")]
+    span: Option<SignedDuration>,
+}
+
+/// `co docker extend`.
+#[derive(Debug, Args)]
+struct ExtendArgs {
+    /// The task of your hold.
+    task: TaskId,
+    /// How long from now on; without it the longest time the settings allow.
+    #[arg(long = "for")]
+    span: Option<SignedDuration>,
+}
+
+/// `co docker done`.
+#[derive(Debug, Args)]
+struct DoneArgs {
+    /// The task of your hold.
+    task: TaskId,
+}
+
+/// A moment, as a member reads it.
+struct Moment(Timestamp);
+
+impl fmt::Display for Moment {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0.strftime("%H:%M UTC"))
+    }
+}
+
+/// A hold just given, with what its holder must know.
+struct Taken {
+    task: TaskId,
+    held: Held,
+    given: Given,
+}
+
+impl fmt::Display for Taken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Taken { task, held, given } = self;
+        writeln!(
+            f,
+            "Docker answers; you hold its machine for {task} until {}.",
+            Moment(held.until)
+        )?;
+        if held.stopped {
+            writeln!(f, "It was on its way off: the containers that ran in it were stopped.")?;
+        }
+        if !held.running.is_empty() {
+            writeln!(f, "These containers run already: {}.", held.running.join(", "))?;
+        }
+        writeln!(f, "{}", Seen(&given.folders))?;
+        writeln!(
+            f,
+            "Longer: `co docker extend {task}`. Finished: `co docker done {task}`."
+        )
+    }
+}
+
+/// What the containers see of this computer.
+struct Seen<'a>(&'a [String]);
+
+impl fmt::Display for Seen<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            [] => write!(f, "Its containers see no folder of this computer."),
+            folders => write!(
+                f,
+                "Its containers see these folders of this computer, and any other path as an empty one: {}.",
+                folders.join(", ")
+            ),
+        }
+    }
+}
+
+/// How the machine stands, printed.
+struct Shown(Stands);
+
+impl fmt::Display for Shown {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Shown(stands) = self;
+        let power = match stands.power {
+            Power::Unknown => "does not say whether it runs",
+            Power::Off => "is off",
+            Power::Starting => "starts",
+            Power::On => "is on",
+            Power::Stopping => "goes off",
+        };
+        write!(f, "Docker's machine {power}")?;
+        match stands.on_since {
+            Some(since) => writeln!(f, ", since {}.", Moment(since))?,
+            None => writeln!(f, ".")?,
+        }
+        let Given {
+            cores,
+            memory_gib,
+            folders,
+            ..
+        } = &stands.given;
+        writeln!(f, "It gets {cores} cores and {memory_gib} GiB. {}", Seen(folders))?;
+        for hold in &stands.holds {
+            match &hold.holder {
+                Holder::Member { name, task } => write!(f, "- {name} for {task}")?,
+                Holder::Owner => write!(f, "- the owner")?,
+            }
+            write!(f, ", until {}", Moment(hold.until))?;
+            match &hold.because {
+                Some(because) => writeln!(f, ": {}", because.as_str())?,
+                None => writeln!(f)?,
+            }
+        }
+        if !stands.holds.is_empty() {
+            writeln!(
+                f,
+                "Work without a hold of its own is cut off when the last of these ends."
+            )?;
+        }
+        if let Some(off) = stands.off_at {
+            writeln!(f, "Nobody holds it: it goes off at {}.", Moment(off))?;
+        }
+        Ok(())
+    }
+}
+
+impl DockerArgs {
+    fn answer(self, daemon: &dyn Daemon) -> Result<String, Refusal> {
+        Ok(match self.act {
+            None => Shown(ask::<LookRoute>(daemon, &(), LOOK)?).to_string(),
+            Some(DockerAct::Hold(HoldArgs { task, because, span })) => {
+                let asked = AskHold {
+                    task: task.clone(),
+                    because,
+                    span,
+                };
+                // Asked first, so that its failure leaves nobody holding the machine.
+                let given = ask::<LookRoute>(daemon, &(), LOOK)?.given;
+                let held = ask::<HoldRoute>(daemon, &asked, TURN)?;
+                Taken { task, held, given }.to_string()
+            }
+            Some(DockerAct::Extend(ExtendArgs { task, span })) => {
+                let until = ask::<ExtendRoute>(daemon, &AskExtend { task, span }, TURN)?;
+                format!("Your hold ends at {}.\n", Moment(until))
+            }
+            Some(DockerAct::Done(DoneArgs { task })) => match ask::<DoneRoute>(daemon, &task, TURN)? {
+                true => format!("Your hold for {task} has ended.\n"),
+                false => format!("You hold nothing for {task}.\n"),
+            },
+        })
+    }
+}
+
+impl Command for DockerArgs {
+    fn queue(&self) -> QueueCheck {
+        QueueCheck::Read
+    }
+
+    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+        if ctx.company.build().docker()?.is_none() {
+            return Err(Refusal::new(
+                "no `docker.toml` describes a machine, so co neither starts nor stops one",
+            ));
+        }
+        let text = self.answer(ctx.company.daemon()?)?;
+        ctx.out.print(text)?;
+        Ok(ExitCode::SUCCESS)
+    }
+}

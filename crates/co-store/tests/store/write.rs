@@ -18,7 +18,7 @@ use co_fixtures::logs::Warnings;
 use co_fixtures::store::{Clones, GitStore, command, git};
 use co_fixtures::{Program, Suite};
 use co_store::roster::Roster;
-use co_store::store::{CURRENT, Fold, HELD, MESSAGES, ROTATE_AT, Store, StoreError, Writers};
+use co_store::store::{CURRENT, HELD, MESSAGES, ROTATE_AT, Store, StoreError, Writers};
 use co_store::task::{TaskFile, Tasks};
 use tracing::Level;
 
@@ -146,23 +146,9 @@ impl Writes for Store {
     }
 
     fn texts(&self) -> Vec<String> {
-        let mut fold = Fold::new(Vec::new());
-        let folded = self
-            .fold(MESSAGES, &mut fold, |texts: &mut Vec<String>, data| {
-                texts.extend(String::from_utf8_lossy(data).lines().map(str::to_owned));
-                Ok::<_, StoreError>(())
-            })
-            .expect("the fold")
-            .clone();
-        let read: Vec<String> = self
-            .read_log(MESSAGES)
+        self.read_log(MESSAGES)
             .expect("the log")
             .lines()
-            .map(str::to_owned)
-            .collect();
-        assert_eq!(folded, read);
-        folded
-            .iter()
             .map(|line| {
                 line.trim_start_matches("{\"kind\": \"sent\", \"text\": \"")
                     .trim_end_matches("\"}")
@@ -1271,51 +1257,6 @@ fn a_plain_store_renames_it_too() {
 }
 
 #[test]
-fn a_fold_kept_across_a_rename_takes_each_line_once() {
-    let fixture = GitStore::opened();
-    let store = fixture.store();
-    let mut fold = Fold::new(Vec::new());
-    let step = |texts: &mut Vec<String>, data: &[u8]| {
-        texts.extend(String::from_utf8_lossy(data).lines().map(str::to_owned));
-        Ok::<_, StoreError>(())
-    };
-    store.send(&["a".to_owned(), "b".to_owned()]);
-    assert_eq!(store.fold(MESSAGES, &mut fold, step).expect("the fold").len(), 2);
-    store.send(&[big("c"), "d".to_owned()]);
-    assert_eq!(store.fold(MESSAGES, &mut fold, step).expect("the fold").len(), 4);
-    // A rename taken back, as a checkout of an older commit leaves it.
-    fs::rename(
-        fixture.root().join("messages/0001.jsonl"),
-        fixture.root().join("messages/events.jsonl"),
-    )
-    .expect("the rename taken back");
-    let lines = store.fold(MESSAGES, &mut fold, step).expect("the fold").clone();
-    assert_eq!(
-        lines.len(),
-        3,
-        "{:?}",
-        lines.iter().map(|l| l.len()).collect::<Vec<_>>()
-    );
-}
-
-#[test]
-fn a_fold_of_a_log_written_anew_reads_it_again() {
-    let fixture = GitStore::opened();
-    let store = fixture.store();
-    let mut fold = Fold::new(Vec::new());
-    let step = |texts: &mut Vec<String>, data: &[u8]| {
-        texts.extend(String::from_utf8_lossy(data).lines().map(str::to_owned));
-        Ok::<_, StoreError>(())
-    };
-    store.send(&["a".to_owned(), "b".to_owned()]);
-    store.fold(MESSAGES, &mut fold, step).expect("the fold");
-    fixture.git(&["reset", "-q", "--hard", "HEAD~1"]);
-    store.send(&["c".to_owned()]);
-    let lines = store.fold(MESSAGES, &mut fold, step).expect("the fold").clone();
-    assert_eq!(lines, [message("a"), message("c")]);
-}
-
-#[test]
 fn a_file_that_begins_as_an_older_one_but_differs_is_read_whole() {
     let fixture = GitStore::opened();
     let store = fixture.store();
@@ -1323,76 +1264,26 @@ fn a_file_that_begins_as_an_older_one_but_differs_is_read_whole() {
     fs::create_dir_all(&folder).expect("the messages folder");
     fs::write(folder.join("0001.jsonl"), "a\nb\n").expect("the older file");
     fs::write(folder.join("events.jsonl"), "a\nc\n").expect("the current file");
-    let mut fold = Fold::new(Vec::new());
-    let lines = store
-        .fold(MESSAGES, &mut fold, |texts: &mut Vec<String>, data: &[u8]| {
-            texts.extend(String::from_utf8_lossy(data).lines().map(str::to_owned));
-            Ok::<_, StoreError>(())
-        })
-        .expect("the fold")
-        .clone();
-    assert_eq!(lines, ["a", "b", "a", "c"]);
+    assert_eq!(store.read_log(MESSAGES).expect("the log"), "a\nb\na\nc\n");
 }
 
+/// A log file that is there but cannot be opened fails the read, which would else leave its lines out unsaid.
 #[test]
-fn a_failing_step_leaves_the_fold_to_read_again() {
-    let fixture = GitStore::opened();
-    let store = fixture.store();
-    store.send(&["a".to_owned()]);
-    let mut fold = Fold::new(0);
-    let failing = store.fold(MESSAGES, &mut fold, |_: &mut i32, _: &[u8]| Err(StoreError::NoWriter));
-    assert!(failing.is_err());
-    let read = store.fold(MESSAGES, &mut fold, |n: &mut i32, data: &[u8]| {
-        *n += data.iter().filter(|b| **b == b'\n').count() as i32;
-        Ok::<_, StoreError>(())
-    });
-    assert_eq!(*read.expect("the fold"), 1);
-}
-
-/// A log file that is there but cannot be opened fails the fold: a fold that read past it would keep its gap, since
-/// nothing a reader compares changes when the file becomes readable again.
-#[test]
-fn a_log_file_that_cannot_be_opened_fails_the_fold() {
+fn a_log_file_that_cannot_be_opened_fails_the_read() {
     let fixture = GitStore::opened();
     let store = fixture.store();
     store.send(&["a".to_owned(), "b".to_owned()]);
     let current = fixture.root().join(MESSAGES).join(CURRENT);
-    let step = |texts: &mut Vec<String>, data: &[u8]| {
-        texts.extend(String::from_utf8_lossy(data).lines().map(str::to_owned));
-        Ok::<_, StoreError>(())
-    };
-    let mut fold = Fold::new(Vec::new());
     fs::set_permissions(&current, fs::Permissions::from_mode(0o000)).expect("unreadable");
-    let unopened = store.fold(MESSAGES, &mut fold, step).map(Vec::len);
+    let unopened = store.read_log(MESSAGES);
     fs::set_permissions(&current, fs::Permissions::from_mode(0o644)).expect("readable again");
     assert!(matches!(unopened, Err(StoreError::Io { .. })), "{unopened:?}");
-    let lines = store.fold(MESSAGES, &mut fold, step).expect("the fold").clone();
-    assert_eq!(lines, [message("a"), message("b")]);
+    assert_eq!(store.texts(), ["a", "b"]);
 }
 
-#[test]
-fn a_write_folds_its_own_lines_into_a_copy() {
-    let fixture = GitStore::opened();
-    let store = fixture.store();
-    store.send(&["a".to_owned()]);
-    let mut fold = Fold::new(0usize);
-    let count = |n: &mut usize, data: &[u8]| {
-        *n += data.iter().filter(|b| **b == b'\n').count();
-        Ok::<_, StoreError>(())
-    };
-    let inside = store
-        .write(|write| {
-            write.add_lines(MESSAGES, &[message("b")], "message")?;
-            write.fold(MESSAGES, &mut fold, count)
-        })
-        .expect("the write");
-    assert_eq!((inside, *fold.value()), (2, 1));
-    assert_eq!(*store.fold(MESSAGES, &mut fold, count).expect("the fold"), 2);
-}
-
-/// A file renamed again while each read of the log runs is no busy log: the read and the fold refuse it and name it,
-/// and one that gives the log gives the whole of it. Breaks: read again without a bound, and neither ever refuses; take
-/// a listed file that is gone for none, and a read leaves its line out.
+/// A file renamed again while each read of the log runs is no busy log: the read refuses it and names it, and one
+/// that gives the log gives the whole of it. Breaks: read again without a bound, and it never refuses; take a listed
+/// file that is gone for none, and a read leaves its line out.
 #[test]
 fn a_log_renamed_under_every_read_is_refused() {
     let fixture = GitStore::opened();
@@ -1403,41 +1294,31 @@ fn a_log_renamed_under_every_read_is_refused() {
     fs::rename(log.join(CURRENT), older(1)).expect("the older file");
     let renaming = AtomicBool::new(true);
     // A read no rename crossed gives the log: the next one is tried, for a minute in all.
-    let last = |read: &dyn Fn() -> Result<String, StoreError>| {
+    let last = || {
         let started = Instant::now();
         loop {
-            let given = read();
+            let given = store.read_log(MESSAGES);
             let whole = given.as_ref().is_ok_and(|text| text.trim_end() == message("a"));
             if !whole || started.elapsed() > Duration::from_secs(60) {
                 break given;
             }
         }
     };
-    let (read, folded) = thread::scope(|scope| {
+    let refused = thread::scope(|scope| {
         scope.spawn(|| {
             let mut n = 1;
             while renaming.load(Ordering::SeqCst) && fs::rename(older(n), older(n + 1)).is_ok() {
                 n += 1;
             }
         });
-        let read = last(&|| store.read_log(MESSAGES));
-        let folded = last(&|| {
-            let mut fold = Fold::new(String::new());
-            let step = |text: &mut String, data: &[u8]| {
-                text.push_str(&String::from_utf8_lossy(data));
-                Ok::<_, StoreError>(())
-            };
-            store.fold(MESSAGES, &mut fold, step).cloned()
-        });
+        let refused = last();
         renaming.store(false, Ordering::SeqCst);
-        (read, folded)
+        refused
     });
-    for refused in [read, folded] {
-        assert!(
-            matches!(&refused, Err(StoreError::Churning { log: named }) if *named == log),
-            "{refused:?}"
-        );
-    }
+    assert!(
+        matches!(&refused, Err(StoreError::Churning { log: named }) if *named == log),
+        "{refused:?}"
+    );
 }
 
 #[test]

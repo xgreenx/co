@@ -4,6 +4,7 @@
 pub mod actions;
 pub mod acts;
 pub mod again;
+pub mod ancestry;
 pub(crate) mod api;
 pub mod checkout;
 pub mod error;
@@ -21,6 +22,7 @@ pub mod reader;
 pub(crate) mod rest;
 mod stamp;
 pub mod state;
+pub mod touched;
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -30,9 +32,10 @@ use co_core::{PrState, PullRequestRef, Repo, RunRef, Sha};
 use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, Landed, RunStand, WorkflowRun};
 use crate::github::error::GitHubError;
 use crate::github::pull_request::{
-    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeMethod, MergeState, Merged, Note,
-    PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement,
+    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeState, Merged, Note, PostId, PrText,
+    PullRequest, SearchHit, SearchKind, Settlement,
 };
+use crate::github::touched::Touched;
 
 /// A result of a GitHub or git read.
 pub type Result<T, E = GitHubError> = std::result::Result<T, E>;
@@ -49,6 +52,8 @@ pub trait GitHub {
     fn search(&self, kind: SearchKind, owners: &[&str], flags: &[&str]) -> Result<Vec<SearchHit>>;
     /// Each PR's newest commits, comments and reviews.
     fn activity(&self, prs: &[PullRequestRef]) -> Result<ByPr<Activity>>;
+    /// Everybody who touched `pr`. An error where GitHub lists only some of them.
+    fn touched(&self, pr: &PullRequestRef) -> Result<Touched>;
     /// How CI stands on each PR's head; a PR with no commit is left out.
     fn checks(&self, prs: &[PullRequestRef]) -> Result<ByPr<Ci>>;
     /// Each PR's merge state.
@@ -118,11 +123,4 @@ pub trait GitHub {
 
     /// What stands in the issue at `issue`, whose number a pull request could have.
     fn issue_text(&self, issue: &PullRequestRef) -> Result<IssueText>;
-}
-
-/// The one write to GitHub: a merge, on the login that makes it.
-pub trait Merger {
-    /// Merges `pr` by `method`, which GitHub refuses once its head is no longer `sha`. An error past its deadline
-    /// leaves open whether it merged.
-    fn merge(&self, pr: &PullRequestRef, sha: &Sha, method: MergeMethod) -> Result<()>;
 }

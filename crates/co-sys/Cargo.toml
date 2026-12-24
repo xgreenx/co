@@ -1,6 +1,6 @@
 [package]
 name = "co-sys"
-description = "The operating system calls no safe crate offers, each behind a safe function."
+description = "The operating system calls no safe crate offers, each behind a safe function, the free space of a disk, the lock of a file and a folder of the user's own."
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -18,12 +18,14 @@ test = false
 
 [dependencies]
 libc.workspace = true
+# rustix: a disk's free space.
+rustix.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
 
 [lints.cargo]
-unused_dependencies = "allow"
+unused_dependencies = "warn"
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "forbid"

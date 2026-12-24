@@ -2,13 +2,16 @@
 //! person, a failed check, a hold, a head that moved.
 
 use std::collections::BTreeSet;
+use std::fmt;
 use std::slice;
 
 use co_core::company::OWNER;
-use co_core::{AskedMethod, At, Decision, GateName, MANAGER, PrState, PullRequestRef, Refusal, Ruling, Sha};
+use co_core::{
+    Acts, AskedMethod, At, Critical, Decision, GateName, MANAGER, PrState, PullRequestRef, Refusal, Ruling, Sha,
+};
 use co_github::{
-    AskAgain, FileDiff, GitHub, GitHubError, GitHubReview, MergeMethod, MergeState, MergeStatus, Merger, Note,
-    RollupState,
+    Act, Acting, AskAgain, FileDiff, GitHub, GitHubError, GitHubReview, MergeMethod, MergeState, MergeStatus, Note,
+    RollupState, Seen,
 };
 use co_ledger::needs::Blocked;
 use co_messages::queue::HeldPr;
@@ -17,6 +20,52 @@ use co_store::task::{Judge, Tasks};
 use crate::company::{Company, CompanyError};
 use crate::holds::Held;
 use crate::state::{LastVerdict, Quoted, Standing, State};
+
+/// What keeps a request from merging inside a joint one.
+enum PartStop {
+    /// A member holds it.
+    Held(HeldPr),
+    /// A task that links it asks the owner about each merge.
+    AsksOwner {
+        /// The request.
+        part: PullRequestRef,
+        /// The task.
+        task: String,
+    },
+}
+
+impl PartStop {
+    /// The stop it is for the joint request `pr`.
+    fn of_joint(&self, pr: &PullRequestRef) -> Stop {
+        match self {
+            PartStop::Held(_) => Stop::new(StopKind::Held, format!("{pr} joins a held request: {self}")),
+            PartStop::AsksOwner { .. } => Stop::company(format!("{pr} joins a request of {OWNER}'s: {self}.")),
+        }
+    }
+}
+
+impl fmt::Display for PartStop {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            PartStop::Held(hold) => Held(hold).fmt(f),
+            PartStop::AsksOwner { part, task } => {
+                write!(f, "{OWNER} merges {part}: {}", Critical::Task(task.clone()))
+            }
+        }
+    }
+}
+
+/// Where a merge is read and who does it.
+pub struct Merging<'a, G, A> {
+    /// Reads where each PR stands.
+    pub github: &'a G,
+    /// Starts a merge once, and reads what became of it.
+    pub acting: &'a A,
+    /// Whom the company names for it.
+    pub acts: Acts,
+    /// How GitHub is asked again for what it does not tell yet.
+    pub again: AskAgain,
+}
 
 /// One merge `co pr merge` is asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -100,6 +149,12 @@ impl Stop {
         Stop { kind, why }
     }
 
+    /// Its author has not marked `pr` ready.
+    fn draft(pr: &PullRequestRef) -> Stop {
+        let why = format!("{pr} is a draft: its author marks it ready.");
+        Stop::new(StopKind::Draft, why)
+    }
+
     fn company(why: String) -> Stop {
         Stop::new(StopKind::Company, why)
     }
@@ -133,23 +188,59 @@ struct Looked<'r> {
 pub struct Mergeable<'a> {
     request: &'a MergeRequest,
     method: MergeMethod,
+    /// The branch it goes into, as its merge was judged.
+    base: String,
     unnamed: Vec<String>,
 }
 
 impl Mergeable<'_> {
-    /// How it merges.
-    pub fn method(&self) -> MergeMethod {
-        self.method
-    }
-
-    /// Merges it on `github`.
-    pub fn merge(self, github: &impl Merger) -> Result<(), Refusal> {
+    /// Has whom `by` names merge it, once `stopped` finds nothing after the last look at GitHub.
+    fn merge<G, A: Acting>(
+        self,
+        by: &Merging<'_, G, A>,
+        stopped: impl FnOnce(MergeMethod) -> Result<(), Refusal>,
+    ) -> Result<Merged, Refusal> {
         let MergeRequest { pr, sha, .. } = self.request;
-        github.merge(pr, sha, self.method).map_err(|e| {
-            Refusal::new(format!(
-                "{e}\nWhether it merged is not known: `co pr state {pr}` tells."
-            ))
-        })
+        let act = Act::Merge {
+            pr: pr.clone(),
+            head: sha.clone(),
+            base: self.base,
+            how: self.method,
+            approves: false,
+        };
+        let doer = by.acts.of_member(act.kind(), act.repo());
+        let before = by.acting.before(&act, doer);
+        let before = before.map_err(|why| Refusal::new(format!("{pr} is not merged: {why}.")))?;
+        if before.draft {
+            return Err(Refusal::new(Stop::draft(pr).why));
+        }
+        stopped(self.method)?;
+        let mut seen = by.acting.start(&act, doer, &before);
+        let untold = |seen: &Seen| matches!(seen, Seen::Unknown { until: Some(_), .. });
+        let mut first = None;
+        if let Seen::Unknown { why, until: Some(_) } = &seen {
+            first = Some(why.clone());
+            by.again.until(|| {
+                seen = by.acting.seen(&act, &before, None);
+                !untold(&seen)
+            });
+        }
+        match seen {
+            Seen::Done { by, .. } => Ok(Merged {
+                method: self.method,
+                by,
+                unnamed: self.unnamed,
+            }),
+            Seen::NotDone { why } => Err(Refusal::new(format!("{pr} is not merged as asked: {why}."))),
+            Seen::Unknown { why, .. } | Seen::Runs { link: why, .. } => {
+                // What the start itself met, which no later look tells.
+                let first = first.filter(|first| *first != why);
+                let first = first.map(|first| format!("{first}\n")).unwrap_or_default();
+                Err(Refusal::new(format!(
+                    "{first}{why}\nWhether it merged is not known: `co pr state {pr}` tells."
+                )))
+            }
+        }
     }
 }
 
@@ -158,6 +249,8 @@ impl Mergeable<'_> {
 pub struct Merged {
     /// The method.
     pub method: MergeMethod,
+    /// Whose login GitHub shows for it.
+    pub by: Option<String>,
     /// A line for each test run the repo asks for its files that nothing names.
     pub unnamed: Vec<String>,
 }
@@ -267,15 +360,17 @@ impl State {
 
 impl Company<'_> {
     /// Merges each of `requests` on its own as the answer is iterated, in their order: one refused stops no other. Every
-    /// PR is read before the first merges, so no merge leaves GitHub still working out whether the next one does. While
-    /// GitHub works it out for one of them it is asked `again`, and after that wait every PR is read anew. What the
-    /// company's store holds against one is read again right before it merges.
+    /// PR is read before the first merges. While GitHub works out whether one of them merges it is asked again, and after
+    /// that wait every PR is read anew. Each is read on GitHub once more ahead of its own merge, which the one before it
+    /// may have given a conflict, and what the company's store holds against it is read last. `before` hears of each
+    /// that can merge, and how, ahead of that last look at the store.
     pub fn merge<'r>(
         &mut self,
-        github: &(impl GitHub + Merger),
+        by: Merging<'_, impl GitHub, impl Acting>,
         requests: &'r [MergeRequest],
-        again: AskAgain,
+        before: impl Fn(&MergeRequest, MergeMethod),
     ) -> impl Iterator<Item = Attempt<'r>> {
+        let github = by.github;
         let mut looked = self.look(github, requests);
         let unsettled: Vec<PullRequestRef> = looked
             .iter()
@@ -283,25 +378,24 @@ impl Company<'_> {
             .map(|looked| looked.request.pr.clone())
             .collect();
         if !unsettled.is_empty() {
-            again.until(|| {
+            by.again.until(|| {
                 let states = github.merge_states(&unsettled);
                 states.is_ok_and(|states| states.values().all(|merge| merge.status != MergeStatus::Unknown))
             });
             looked = self.look(github, requests);
         }
-        looked.into_iter().map(|looked| {
+        looked.into_iter().map(move |looked| {
             let Looked {
                 request,
                 state,
                 mergeable,
             } = looked;
             let merged = mergeable.map_err(Refusal::from).and_then(|mergeable| {
-                self.unstopped(github, request)?;
-                let merged = Merged {
-                    method: mergeable.method(),
-                    unnamed: mergeable.unnamed.clone(),
-                };
-                mergeable.merge(github).map(|()| merged)
+                mergeable.merge(&by, |method| {
+                    // It may take seconds, in which a stop can come.
+                    before(request, method);
+                    Ok(self.unstopped(github, request)?)
+                })
             });
             Attempt { request, state, merged }
         })
@@ -329,9 +423,14 @@ impl Company<'_> {
         let MergeRequest { pr, sha, .. } = request;
         let look = request.look(At::from(self.store.now()));
         self.may_merge(pr)?;
-        let mut holds = self.holds.on(pr)?.into_iter().chain(self.held_parts(github, request)?);
-        if let Some(hold) = holds.next() {
-            return Err(Refusal::new(format!("Held while the merges ran: {}", Held(&hold))).into());
+        let url = pr.to_string();
+        if let Some(task) = self.store.tasks()?.tasks.iter().find(|task| task.asks_owner(&url)) {
+            let why = Critical::Task(task.id.clone());
+            return Err(Refusal::new(format!("{OWNER} merges {pr}: {why}.")).into());
+        }
+        let holds = self.holds.on(pr)?.into_iter().map(PartStop::Held);
+        if let Some(stop) = holds.chain(self.stopped_parts(github, request)?).next() {
+            return Err(Refusal::new(format!("Held while the merges ran: {stop}")).into());
         }
         let changes = self.reviews(pr)?.into_iter().flat_map(|(_, verdicts)| verdicts);
         let mut stops = changes.filter(|verdict| {
@@ -348,9 +447,9 @@ impl Company<'_> {
         }
     }
 
-    /// The holds on the requests that `request` joins: those of its repository that its description links and of which its
+    /// What stops the requests that `request` joins: those of its repository that its description links and of which its
     /// head holds a commit, the newest or not, but for a merged one. None unless it is a joint request.
-    fn held_parts(&self, github: &impl GitHub, request: &MergeRequest) -> Result<Vec<HeldPr>, CompanyError> {
+    fn stopped_parts(&self, github: &impl GitHub, request: &MergeRequest) -> Result<Vec<PartStop>, CompanyError> {
         let MergeRequest { pr, sha, joint, .. } = request;
         if !joint {
             return Ok(Vec::new());
@@ -359,13 +458,24 @@ impl Company<'_> {
         let linked: BTreeSet<PullRequestRef> = PullRequestRef::linked(&text)
             .filter(|part| part.repo == pr.repo && part != pr)
             .collect();
+        let tasks = self.store.tasks()?.tasks;
         let mut parts = Vec::new();
         for part in linked {
-            let holds = self.holds.on(&part)?;
-            if holds.is_empty() {
+            let mut stops: Vec<PartStop> = self.holds.on(&part)?.into_iter().map(PartStop::Held).collect();
+            let url = part.to_string();
+            let asking = tasks.iter().find(|task| task.asks_owner(&url));
+            stops.extend(asking.map(|task| PartStop::AsksOwner {
+                part: part.clone(),
+                task: task.id.clone(),
+            }));
+            if stops.is_empty() {
                 continue;
             }
-            let unread = || Refusal::new(format!("GitHub shows no {part}, which {pr} links and a member holds."));
+            let unread = || {
+                Refusal::new(format!(
+                    "GitHub shows no {part}, which {pr} links and which may not merge yet."
+                ))
+            };
             let head = github.heads(slice::from_ref(&part))?.remove(&part).ok_or_else(unread)?;
             if head.state == PrState::Merged {
                 continue;
@@ -375,7 +485,7 @@ impl Company<'_> {
             if let Some(oldest) = oldest
                 && github.contains(&part.repo, &oldest, sha.as_str())?
             {
-                parts.extend(holds);
+                parts.extend(stops);
             }
         }
         Ok(parts)
@@ -409,6 +519,7 @@ impl Company<'_> {
         Ok(Mergeable {
             request,
             method,
+            base: state.standing.ci.base.clone(),
             unnamed,
         })
     }
@@ -433,8 +544,7 @@ impl Company<'_> {
         }
         let mut stops = Vec::new();
         if ci.draft {
-            let why = format!("{pr} is a draft: its author marks it ready.");
-            stops.push(Stop::new(StopKind::Draft, why));
+            stops.push(Stop::draft(pr));
         }
         if let Some(base) = &merge.stacked_on {
             stops.push(Stop::company(format!("{pr} merges after {base}, its base.")));
@@ -447,11 +557,11 @@ impl Company<'_> {
         }
         let holds = state.holds.iter().flatten();
         stops.extend(holds.map(|hold| Stop::new(StopKind::Held, Held(hold).to_string())));
-        let parts = self.held_parts(github, request)?;
-        stops.extend(parts.iter().map(|hold| {
-            let why = format!("{pr} joins a held request: {}", Held(hold));
-            Stop::new(StopKind::Held, why)
-        }));
+        stops.extend(
+            self.stopped_parts(github, request)?
+                .iter()
+                .map(|stop| stop.of_joint(pr)),
+        );
         if state.held() {
             let why = format!("the manager holds {pr}: their changes stand at its head.");
             stops.push(Stop::company(why));
@@ -530,7 +640,12 @@ impl Company<'_> {
 
     /// Refused where the merge table leaves `request`'s PR to the owner: for a file it changes, unless `state` holds the
     /// check an approve at the head lifts that with, or because GitHub lists only some of them.
-    fn company_merges(&self, github: &impl GitHub, request: &MergeRequest, state: &State) -> Result<(), CompanyError> {
+    pub(crate) fn company_merges(
+        &self,
+        github: &impl GitHub,
+        request: &MergeRequest,
+        state: &State,
+    ) -> Result<(), CompanyError> {
         let MergeRequest { pr, .. } = request;
         let judge = Judge {
             table: &self.config.approvals.merge,
@@ -539,7 +654,11 @@ impl Company<'_> {
         match judge.ruling(pr, &state.approved.said)? {
             Ruling::Company => Ok(()),
             Ruling::Owner(why) => {
-                Err(Refusal::new(format!("{OWNER} merges {pr} (build/approvals.toml): {why}.")).into())
+                let table = match why {
+                    Critical::Task(_) => "",
+                    _ => " (build/approvals.toml)",
+                };
+                Err(Refusal::new(format!("{OWNER} merges {pr}{table}: {why}.")).into())
             }
         }
     }

@@ -11,6 +11,7 @@
 )]
 
 mod at;
+mod chat;
 mod clock;
 pub mod company;
 mod conclusion;
@@ -18,6 +19,7 @@ mod config;
 pub mod daemon;
 pub mod details;
 mod event;
+mod file_stamp;
 mod git_dir;
 mod globs;
 mod home;
@@ -25,6 +27,7 @@ mod hook_room;
 mod ids;
 mod json;
 mod launchd;
+mod leaving;
 mod lenient;
 mod line;
 mod okapi;
@@ -51,16 +54,18 @@ mod verdict;
 mod way;
 
 pub use at::{At, AtError};
+pub use chat::{ChatMessage, ChatPerson, ChatRecord, ChatRecordError, ChatStep, ChatWords};
 pub use clock::{Clock, SystemClock};
 pub use conclusion::{Conclusion, Unconcluded};
 pub use config::*;
 pub use event::{
     ActGranted, Assigned, Blocker, Body, Created, Decision, Deployed, DispatchStarted, Dispatched, Event, EventError,
-    Fix, Granted, Joined, LastRows, Learned, LearnedError, LearnedOwed, Merged, MergesWithoutOwner, Message, Moved,
-    Paused, Pinned, PrHeld, PrLinked, PrOutside, PrSettled, PrTagged, PrUntagged, Ran, ReposAdded, ReposRemoved,
-    Resolved, Resumed, RouteName, Routed, RunGranted, Scope, Standing, StepTaken, Tags, Taken, Trigger, Unassigned,
-    Unplaced, Verdict, WindowGranted, json_lines,
+    Fix, Granted, Joined, KeptBack, LastRows, Learned, LearnedError, LearnedOwed, Merged, MergesWithoutOwner, Message,
+    Moved, Paused, Pinned, PrHeld, PrLinked, PrOutside, PrSettled, PrTagged, PrUntagged, Ran, Released, ReposAdded,
+    ReposRemoved, Resolved, Resumed, RouteName, Routed, RunGranted, Scope, Standing, StepTaken, Tags, Taken, Trigger,
+    Unassigned, Unplaced, Verdict, WindowGranted, json_lines,
 };
+pub use file_stamp::FileStamp;
 pub use git_dir::GitDir;
 pub use globs::Globs;
 pub use home::Home;
@@ -68,12 +73,13 @@ pub use hook_room::HookRoom;
 pub use ids::{AccountNumber, CompanySession, IdError, MemberName, ProviderId, TaskId};
 pub use json::StoreJson;
 pub use launchd::LaunchdJob;
+pub use leaving::{Leaving, Proof, Stays};
 pub use lenient::{Lenient, Object};
 pub use line::{Held, Line, WrittenOut};
 pub use okapi::Okapi;
 pub use orbit::Orbit;
 pub use passage::Passage;
-pub use plan::{Plan, Row, TableLine};
+pub use plan::{Label, Plan, Row, TableLine, unmarked};
 pub use pr_state::{PrState, PrStateError};
 pub use process::{
     Attendance, Callers, Command, CommandRunner, Done, Env, Exited, FormerName, HOST_SESSION, HoldError,
@@ -89,12 +95,12 @@ pub use role::{
     ARCHITECT, CODE_OWNER, DEVELOPER, MANAGER, PANEL, PERFORMANCE_ENGINEER, RELEASE_OPERATOR, REVIEWER,
     SECURITY_AUDITOR, TEAM_LEAD, WATCHER,
 };
-pub use row_id::{DecisionId, NoteId, ReminderId, RowId, RowIdError, WordId};
+pub use row_id::{ChatTaskId, DecisionId, NoteId, QuestionId, ReminderId, RowId, RowIdError, WordId};
 pub use sha::{NotASha, Sha};
 pub use staff::{StaffList, StaffRoute, StaffRow};
 pub use subject::{PullRequestRef, PushRef, ReleaseRef, Repo, RepoError, RunRef, Subject, SubjectError};
 pub use template::{Template, TemplateError};
-pub use text::{EveryLine, Fold, LONGEST_TEXT, OneLine, STOPWORDS, TooLong};
+pub use text::{EveryLine, Fold, Headed, LONGEST_TEXT, OneLine, STOPWORDS, TooLong};
 pub use tool_use::ToolUseId;
 pub use verdict::VerdictText;
 pub use way::{EachWay, Way};

@@ -19,6 +19,7 @@ mod unwound;
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::ffi::{OsStr, OsString};
+use std::fmt;
 use std::fs;
 use std::io::{self, Read};
 use std::os::unix::fs::PermissionsExt;
@@ -306,8 +307,15 @@ impl Callers {
 const GH_TOKENS: [&str; 2] = ["GH_TOKEN", "GITHUB_TOKEN"];
 
 /// An environment for a child process, its names and values as the OS holds them.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Env(pub BTreeMap<OsString, OsString>);
+
+impl fmt::Debug for Env {
+    /// The names alone: a value can be a credential.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_set().entries(self.0.keys()).finish()
+    }
+}
 
 impl Env {
     /// This environment for a claude that attaches no files.
@@ -401,6 +409,13 @@ impl Env {
                 fs::metadata(candidate).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
                     && !candidate.is_shim()
             })
+    }
+
+    /// The program `tool` that [`Env::which_real`] finds from `cwd` on the PATH of [`Env::real`]; its bare name where
+    /// that has none.
+    pub fn real_tool(&self, tool: &str, cwd: &Path) -> PathBuf {
+        let real = self.clone().real();
+        real.which_real(tool, cwd).unwrap_or_else(|| PathBuf::from(tool))
     }
 }
 

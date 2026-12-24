@@ -18,7 +18,7 @@ test('all that waits stands on one page, and the first is open in full', async (
     'The calendar opens Sundays from June.',
     'Sunday stays grey in the calendar.',
     'Close Sundays again; orders already placed are still driven.',
-    'Calendar of Garden shop, dev-1.',
+    'Garden shop, dev-1.',
     'Asked by lead-1 on',
     'An answer helps: before June',
   ])
@@ -30,17 +30,20 @@ test('all that waits stands on one page, and the first is open in full', async (
   await expect(list).toBeHidden()
 })
 
-test('what is answered keeps its words and waits no more', async ({ company, page }, info) => {
+/** Break: put what is answered last. */
+test('what is answered keeps its words and its place, and waits no more', async ({ company, page }, info) => {
   const [asked] = company.answers['page.waits']!.items
   asked.answered = { at: '2026-05-04T10:00:00Z', words: 'Yes, from June.' }
   await company.open()
   await expect(page.locator('#count')).toHaveText(/^4things? wait/)
-  await expect(page.locator('#first')).toContainText('Merge the calendar')
   await page.getByRole('link', { name: 'Waits on you' }).click()
   const list = page.getByRole('region', { name: 'Waits on you' })
-  await expect(list.locator('summary').last()).toHaveText('Offer delivery on Sundays?Garden shop · answered')
+  await expect(list.locator('details.ask > summary').first()).toHaveText('Offer delivery on Sundays?Garden shop · answered')
+  // The first that is open is the one to read.
+  await expect(list.locator('details.ask').nth(1)).toHaveAttribute('open')
   await list.getByText('Offer delivery on Sundays?').click()
   await expect(list.locator('details[open]')).toContainText('“Yes, from June.”')
+  await expect(list.locator('details[open]').getByRole('button', { name: 'Change it' })).toBeVisible()
   await page.screenshot({ path: info.outputPath('answered.png'), fullPage: true })
   // Written anew, it waits again.
   delete asked.answered
@@ -125,13 +128,6 @@ test('a link that leads elsewhere now is drawn anew', async ({ company, page }) 
   await expect(link).toHaveAttribute('href', 'https://github.com/acme/site/actions/runs/6')
 })
 
-test('on a phone the first question lies over the tasks and leads to its details', async ({ company, page, isMobile }) => {
-  test.skip(!isMobile, 'a laptop shows the count instead')
-  await company.open()
-  await page.locator('#first').click()
-  await expect(page.locator('#waits details[open]')).toContainText('One in five orders asks for a Sunday.')
-})
-
 test('what is put off lies closed below, in no count, and comes back by itself', async ({ company, page }, info) => {
   await page.clock.install({ time: '2026-05-04T12:00:00Z' })
   const waits = company.answers['page.waits']!
@@ -159,4 +155,13 @@ test('what is put off lies closed below, in no count, and comes back by itself',
   await expect(page.locator('#count')).toContainText('4things wait on you')
   await expect(later.locator('summary')).toHaveText(/^1 put off/)
   await expect(later).toHaveAttribute('open', '')
+})
+
+// Break: take `scroll-margin-top` away from the views, and the browser goes to the list, past the head of the page.
+test('the view that an address names is opened with the head of the page', async ({ company, page }) => {
+  await company.open('/#waits/1')
+  await expect(page.locator('#waits details').first()).toBeVisible()
+  await page.evaluate(() => { location.hash = 'waits' })
+  await expect.poll(() => page.url()).toMatch(/#waits$/)
+  expect(await page.evaluate(() => scrollY)).toBe(0)
 })

@@ -114,7 +114,7 @@ fn the_rows_tell_planned_from_in_work_alone() {
     assert_eq!(told("T-0001 Shelf", "planned"), agrees("planned"));
     assert_eq!(told("T-0001 Cart, Shelf", "planned"), differs("in work", "planned"));
     assert_eq!(told("T-0001 Till, Shelf", "planned"), differs("in work", "planned"));
-    assert_eq!(told("T-0001 Lamp", "planned"), differs("in work", "planned"));
+    assert_eq!(told("T-0001 Lamp", "in work"), differs("in work", "in work"));
     assert_eq!(told("T-0001 Door, Roof", "planned"), agrees("planned"));
     assert_eq!(told("T-0001 Door", "in work"), agrees("in work"));
     assert_eq!(told("T-0001 Till, Roof", "in work"), differs("in work", "in work"));

@@ -8,7 +8,7 @@ use std::convert::Infallible;
 use std::env;
 use std::ffi::OsString;
 use std::fmt;
-use std::fs::{self, OpenOptions, TryLockError};
+use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::fs::symlink;
 use std::os::unix::process::CommandExt;
@@ -22,9 +22,11 @@ use clap::{Args, CommandFactory};
 use co_core::company::{LAUNCHD_PREFIX, Settings, SettingsError};
 use co_core::daemon::{Route, Socket, StoreId, StoreKind, ask};
 use co_core::{Command, CommandRunner, Done, Env, Refusal, Replace, RunError, System};
-use co_github::GitHub;
+use co_github::github::checkout::ORIGIN_MAIN;
+use co_github::{Ancestry, GitHub, Holds};
 use co_messages::queue::QueueCheck;
 use co_store::store::Store;
+use co_sys::{Bytes, FileLock, FreeSpace as _};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
@@ -46,8 +48,8 @@ const SETTINGS: &str = "build/company.toml";
 const LOCK: &str = ".co-update.lock";
 /// The file of `bin` that names the settings the jobs were last restarted for.
 const SETTLED: &str = ".co-settings";
-/// 40 GiB, as `df -g` counts it: under it the current binary keeps serving.
-const MIN_FREE: u64 = 40 << 30;
+/// 43 GB: under it the current binary keeps serving.
+const MIN_FREE: u64 = 43 * Bytes::GB;
 /// How long a git read may take.
 const GIT: Duration = Duration::from_secs(30);
 /// How long the release build may take.
@@ -100,11 +102,7 @@ impl CliCommand for UpdateArgs {
     /// Updates the binary of the main checkout of the context's build folder, telling the managers through that
     /// checkout's daemon what stops it.
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
-        let main = ctx
-            .company
-            .build()
-            .main_checkout(&System::default())
-            .map_err(|e| Refusal::new(format!("co update: no main checkout: {e}")))?;
+        let main = ctx.company.main_checkout()?;
         let tell = CompanyDaemon {
             tasks: Store::company_folder(&main),
         };
@@ -278,6 +276,8 @@ pub enum Job {
     HookListen,
     /// `co msg ring`, which rings members who are down.
     Ring,
+    /// `co page`, the server of the owner's page.
+    Page,
     /// `co daemon`.
     Daemon,
 }
@@ -285,7 +285,7 @@ pub enum Job {
 impl Job {
     /// Every job, in restart order. The daemon answers only a client of its own tree, so it restarts last: the
     /// managers hear of another job's failed restart through the daemon the update started with.
-    const ALL: [Job; 4] = [Job::Webhook, Job::HookListen, Job::Ring, Job::Daemon];
+    const ALL: [Job; 5] = [Job::Webhook, Job::HookListen, Job::Ring, Job::Page, Job::Daemon];
 
     /// Its launchd label.
     fn label(self) -> String {
@@ -293,6 +293,7 @@ impl Job {
             Job::Webhook => "webhook",
             Job::HookListen => "hook-listen",
             Job::Ring => "ring",
+            Job::Page => "page",
             Job::Daemon => "daemon",
         };
         format!("{LAUNCHD_PREFIX}.{job}")
@@ -306,6 +307,7 @@ impl Job {
             Job::Webhook => ".co-restart-webhook",
             Job::HookListen => ".co-restart-hook-listen",
             Job::Ring => ".co-restart-ring",
+            Job::Page => ".co-restart-page",
             Job::Daemon => ".co-restart-daemon",
         }
     }
@@ -510,7 +512,7 @@ pub struct Update<'a> {
     pub env: &'a Env,
     /// Where it tells the managers what stopped it.
     pub tell: &'a dyn Tell,
-    /// The free space, in bytes, a build needs on the checkout's disk: 40 GiB for `co update`.
+    /// The free space, in bytes, a build needs on the checkout's disk: 43 GB for `co update`.
     pub min_free: u64,
 }
 
@@ -535,20 +537,13 @@ impl Update<'_> {
         let bin = self.checkout.join("bin");
         let path = bin.join(LOCK);
         let unlocked = |e: io::Error| Stop::new(None, Step::Other, format!("{}: {e}", path.display()));
-        let lock = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&path)
-            .map_err(unlocked)?;
-        match lock.try_lock() {
-            Ok(()) => {}
-            Err(TryLockError::WouldBlock) => {
+        let lock = match FileLock::try_open(&path).map_err(unlocked)? {
+            Some(lock) => lock,
+            None => {
                 writeln!(out, "co update: waiting for the update that runs").ok();
-                lock.lock().map_err(unlocked)?;
+                FileLock::open(&path).map_err(unlocked)?
             }
-            Err(TryLockError::Error(e)) => return Err(unlocked(e)),
-        }
+        };
         let mut sources = self.sources()?;
         let mut tree = sources.tree.clone();
         let mut binary = bin.join(tree.binary());
@@ -606,12 +601,7 @@ impl Update<'_> {
 
     /// Runs git with `args` in the main checkout.
     fn git(&self, args: &[&str]) -> Result<Done, Stop> {
-        let argv = ["git"].iter().chain(args).map(|arg| (*arg).to_owned());
-        let command = Command::new(argv, GIT)
-            .cwd(&self.checkout)
-            .env(self.env.clone().real().for_repo());
-        System::default()
-            .run(&command)
+        self.ran(args)
             .map_err(|e| Stop::new(None, Step::Other, format!("git {} does not run: {e}", args.join(" "))))
     }
 
@@ -689,10 +679,11 @@ impl Update<'_> {
             ));
         }
         // Merged: what a member committed to main here alone is no reviewed code, nor are its settings.
-        if !self
-            .git(&["merge-base", "--is-ancestor", "HEAD", "refs/remotes/origin/main"])?
-            .succeeded()
-        {
+        let held = self.holds(ORIGIN_MAIN, "HEAD").map_err(|e| {
+            let reason = format!("git cannot tell whether HEAD is in origin/main: {e}");
+            Stop::new(Some(&tree), Step::Other, reason)
+        })?;
+        if held != Holds::Yes {
             return Err(Stop::new(
                 Some(&tree),
                 Step::OffMain,
@@ -717,25 +708,23 @@ impl Update<'_> {
     /// Refused when the checkout's disk has under [`Update::min_free`] bytes free.
     fn floor(&self, tree: &Tree, err: &mut dyn Write) -> Result<(), Stop> {
         let need = self.min_free;
-        let disk = rustix::fs::statvfs(&self.checkout).map_err(|e| {
+        let free = self.checkout.free_space().map_err(|e| {
             Stop::new(
                 Some(tree),
                 Step::Other,
                 format!("the free space of {} was not read: {e}", self.checkout.display()),
             )
         })?;
-        let free = disk.f_bavail.saturating_mul(disk.f_frsize);
         if free >= need {
             return Ok(());
         }
-        let gib = |bytes: u64| bytes as f64 / f64::from(1 << 30);
-        writeln!(err, "co update: {:.1} GiB free", gib(free)).ok();
+        writeln!(err, "co update: {} free", Bytes(free)).ok();
         Err(Stop::new(
             Some(tree),
             Step::Disk,
             format!(
-                "the disk has under the {:.1} GiB a build needs; {CURRENT} still serves",
-                gib(need)
+                "the disk has under the {} a build needs; {CURRENT} still serves",
+                Bytes(need)
             ),
         ))
     }
@@ -1066,6 +1055,16 @@ impl Update<'_> {
         if let Err(e) = self.tell.tell(failed) {
             writeln!(err, "co update: the managers were not told ({e})").ok();
         }
+    }
+}
+
+impl Ancestry for Update<'_> {
+    fn ran(&self, args: &[&str]) -> Result<Done, RunError> {
+        let argv = ["git"].iter().chain(args).map(|arg| (*arg).to_owned());
+        let command = Command::new(argv, GIT)
+            .cwd(&self.checkout)
+            .env(self.env.clone().real().for_repo());
+        System::default().run(&command)
     }
 }
 

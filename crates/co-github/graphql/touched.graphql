@@ -1,0 +1,22 @@
+# Everybody who touched a PR: its commits with the account of each author, a merge of main among them; and each comment
+# and review with its author, the author's tie to the repo and its last edit, an inline comment's too. Each list comes
+# with its length, so one that is cut shows.
+fragment Touched on PullRequest {
+  commits(first: 100) { totalCount nodes { commit { oid committedDate author { user { login } } } } }
+  comments(first: 100) {
+    totalCount
+    nodes { author { login __typename } authorAssociation createdAt lastEditedAt url body }
+  }
+  reviews(first: 100) {
+    totalCount
+    nodes {
+      author { login __typename }
+      authorAssociation
+      submittedAt
+      lastEditedAt
+      url
+      body
+      comments(first: 50) { totalCount nodes { lastEditedAt } }
+    }
+  }
+}

@@ -17,6 +17,8 @@ pub mod cmd {
     pub mod company;
     pub mod daemon;
     pub mod disk;
+    pub mod docker;
+    mod doers;
     pub mod env_file;
     pub mod hook;
     pub mod knowledge;
@@ -28,11 +30,14 @@ pub mod cmd {
     pub mod note;
     pub mod page;
     pub mod prs;
+    pub mod question;
     mod reading;
     pub mod roles;
     pub mod run;
+    pub mod self_merge;
     pub mod settings;
     pub mod shims;
+    pub mod slack;
     pub mod staff;
     pub mod task;
     pub mod timeout;
@@ -62,11 +67,12 @@ use clap::{Parser, Subcommand};
 use cmd::daemon::hearing::StoreHearing;
 use cmd::msg::Desk;
 use cmd::{
-    agent::AgentArgs, awaited::WaitCommand, company::CompanyArgs, daemon::DaemonArgs, disk::DiskArgs, hook::HookArgs,
-    knowledge::KnowledgeArgs, ledger::LedgerArgs, limits::LimitsArgs, memory::MemoryArgs, msg::MsgArgs, page::PageArgs,
-    prs::PrsArgs, roles::RolesArgs, run::RunCommand, settings::SettingsArgs, shims::ShimsArgs, staff::StaffArgs,
-    task::TaskArgs, timeout::TimeoutArgs, update::CommandsArgs, update::UpdateArgs, usage::UsageArgs, watch::WatchArgs,
-    word::WordCommand,
+    agent::AgentArgs, awaited::WaitCommand, company::CompanyArgs, daemon::DaemonArgs, disk::DiskArgs,
+    docker::DockerArgs, hook::HookArgs, knowledge::KnowledgeArgs, ledger::LedgerArgs, limits::LimitsArgs,
+    memory::MemoryArgs, msg::MsgArgs, page::PageArgs, prs::PrsArgs, question::AnswerArgs, question::AskArgs,
+    roles::RolesArgs, run::RunCommand, self_merge::SelfMergeCommand, settings::SettingsArgs, shims::ShimsArgs,
+    slack::SlackCommand, staff::StaffArgs, task::TaskArgs, timeout::TimeoutArgs, update::CommandsArgs,
+    update::UpdateArgs, usage::UsageArgs, watch::WatchArgs, word::WordCommand,
 };
 use co_core::company::{Settings, SettingsError};
 use co_core::daemon::{self, Daemon, NoSocket, Socket, StoreId, StoreKind};
@@ -460,11 +466,15 @@ impl<'a> Company<'a> {
         if let Some(main) = self.main.get() {
             return Ok(main.clone());
         }
-        let main = self
-            .build
-            .main_checkout(&System::default())
-            .map_err(|e| Refusal::new(format!("no main checkout: {e}")))?;
+        let main = Company::main_checkout_of(&self.build)?;
         Ok(self.main.get_or_init(|| main).clone())
+    }
+
+    /// The main checkout `build` lies in.
+    pub(crate) fn main_checkout_of(build: &Build) -> Result<PathBuf, Refusal> {
+        build
+            .main_checkout(&System::default())
+            .map_err(|e| Refusal::new(format!("no main checkout: {e}")))
     }
 
     /// Whether this binary may open a company's own store. One that serves the sample is refused: its owner is no word
@@ -519,8 +529,12 @@ impl<'a> Company<'a> {
         if self.copy()?.is_some() {
             return Ok(self.session()?.claude.clone());
         }
-        let user = Company::user_home()?;
-        Ok(SessionRecords(user.claude_sessions()).conversation(&Pid::own().ancestors()))
+        Ok(Company::user_records()?.conversation(&Pid::own().ancestors()))
+    }
+
+    /// Claude Code's records of its running sessions, under [`Company::user_home`].
+    pub(crate) fn user_records() -> Result<SessionRecords, Refusal> {
+        Ok(SessionRecords(Company::user_home()?.claude_sessions()))
     }
 
     /// The caller's name as the company's directory in `store` gives it, or its session id when it is no member.
@@ -745,9 +759,16 @@ pub enum Area {
     /// The owner's list: what waits on the owner now. A manager adds an item and takes it off.
     #[command(subcommand)]
     Wait(WaitCommand),
+    /// Ask a question of a task: it goes to whom your role escalates to, and the task stays open until it is answered.
+    Ask(AskArgs),
+    /// Answer a question that is with you, pass it on, or take back your own.
+    Answer(AnswerArgs),
     /// The owner's words from the page, looked up by their number.
     #[command(subcommand)]
     Word(WordCommand),
+    /// `slack`: the company's application in Slack.
+    #[command(subcommand, hide = true)]
+    Slack(SlackCommand),
     /// `next` and `webhook`: what waits on the caller, and GitHub's webhook deliveries.
     #[command(flatten)]
     Watch(WatchArgs),
@@ -783,9 +804,14 @@ pub enum Area {
     /// Where each pull request whose link is on standard input stands: its state, its head's checks, and how old an
     /// answer GitHub did not renew is.
     Prs(PrsArgs),
+    /// Which merge lines merge by themselves.
+    #[command(subcommand)]
+    SelfMerge(SelfMergeCommand),
     /// What could go from this machine's disk because it can be built or fetched again: old build folders and caches.
     /// It deletes nothing.
     Disk(DiskArgs),
+    /// The virtual machine Docker runs in: whether it is on, and who holds it until when. It runs only while held.
+    Docker(DockerArgs),
     /// The machine's one queue of builds and tests.
     #[command(subcommand)]
     Run(RunCommand),
@@ -808,7 +834,10 @@ impl Command for Area {
             Area::Hook(args) => args.queue(),
             Area::Msg(args) => args.queue(),
             Area::Wait(args) => args.queue(),
+            Area::Ask(args) => args.queue(),
+            Area::Answer(args) => args.queue(),
             Area::Word(args) => args.queue(),
+            Area::Slack(args) => args.queue(),
             Area::Watch(args) => args.queue(),
             Area::Company(args) => args.queue(),
             Area::Daemon(args) => args.queue(),
@@ -821,7 +850,9 @@ impl Command for Area {
             Area::Knowledge(args) => args.queue(),
             Area::Usage(args) => args.queue(),
             Area::Prs(args) => args.queue(),
+            Area::SelfMerge(args) => args.queue(),
             Area::Disk(args) => args.queue(),
+            Area::Docker(args) => args.queue(),
             Area::Run(args) => args.queue(),
             Area::Agent(args) => args.queue(),
             Area::Memory(args) => args.queue(),
@@ -845,7 +876,10 @@ impl Command for Area {
             Area::Hook(args) => checked.hand(ctx, args),
             Area::Msg(args) => checked.hand(ctx, args),
             Area::Wait(args) => checked.hand(ctx, args),
+            Area::Ask(args) => checked.hand(ctx, args),
+            Area::Answer(args) => checked.hand(ctx, args),
             Area::Word(args) => checked.hand(ctx, args),
+            Area::Slack(args) => checked.hand(ctx, args),
             Area::Watch(args) => checked.hand(ctx, args),
             Area::Company(args) => checked.hand(ctx, args),
             Area::Daemon(args) => checked.hand(ctx, args),
@@ -858,7 +892,9 @@ impl Command for Area {
             Area::Knowledge(args) => checked.hand(ctx, args),
             Area::Usage(args) => checked.hand(ctx, args),
             Area::Prs(args) => checked.hand(ctx, args),
+            Area::SelfMerge(args) => checked.hand(ctx, args),
             Area::Disk(args) => checked.hand(ctx, args),
+            Area::Docker(args) => checked.hand(ctx, args),
             Area::Run(args) => checked.hand(ctx, args),
             Area::Agent(args) => checked.hand(ctx, args),
             Area::Memory(args) => checked.hand(ctx, args),

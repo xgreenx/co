@@ -6,21 +6,24 @@
 
 /**
  * @typedef {object} Planet
- * @property {Group} group its middle is at 0, 0, 0, and it is scaled to its radius
+ * @property {Group} group its middle is at 0, 0, 0
+ * @property {number} radius
+ * @property {number} reach how many radii it takes up with what circles it
+ * @property {string} tone its colour from far
  * @property {(share: number) => void} part how much of the task is done, 0 to 1
- * @property {(awake: boolean) => void} wake whether somebody is on it
+ * @property {(awake: boolean) => void} wake whether it shines or steps back
  * @property {(touch: Touch) => void} move called for each picture it is in
  * @property {(renderer: WebGLRenderer) => Promise<void>} [paint] what is painted once, before the first picture
  * @property {() => void} close
  */
 
 /**
- * @typedef {object} Far the planets as small lights, each with its share as a ring
+ * @typedef {object} Far the planets as small lights
  * @property {Object3D} object
  * @property {(lights: Light[], eye: PerspectiveCamera, height: number, seconds: number) => void} frame height: of the screen in px
  * @property {() => void} close
  *
- * @typedef {{ at: { x: number, y: number, z: number }, px: number, share: number, awake: boolean }} Light px: its radius on the screen
+ * @typedef {{ at: { x: number, y: number, z: number }, px: number, tone: string, awake: boolean }} Light px: its radius on the screen
  */
 
 /**
@@ -28,6 +31,7 @@
  * @property {Object3D} sun its middle is at 0, 0, 0
  * @property {Object3D} behind what lies behind everything
  * @property {(seconds: number) => void} time
+ * @property {(radii: number[]) => void} [orbits] the four orbits' distances from the sun, the inmost first
  * @property {(renderer: WebGLRenderer) => Promise<void>} [paint]
  * @property {() => void} close
  */
@@ -56,18 +60,26 @@
  */
 
 /**
+ * @typedef {object} Chooser what stands in the bar for changing the look
+ * @property {(seconds: number, still: boolean) => boolean} step seconds: since the last picture; whether the next one is
+ *   wanted at once
+ * @property {() => void} close
+ */
+
+/**
  * @typedef {object} Look
- * @property {(of: { radius: number, seed: number }) => Planet} planet
+ * @property {(of: { id: string, seed: number }) => Planet} planet
  * @property {() => Far} far whole up to `FULL` px of radius, gone at `GONE`
  * @property {(of: { radius: number }) => Sky} sky
  * @property {() => Flock} flock
  * @property {() => Pods} pods
+ * @property {(bar: HTMLElement, changed: () => void) => Chooser} [chooser]
  */
 
 /** From this radius on the screen a planet is drawn itself; at `GONE` its light from far has given way to it. */
-export const FULL = 5
-export const GONE = 12
-/** Half of a member's length; a planet's radius is 10. */
-export const MEMBER = 1.2
+export const FULL = 3
+export const GONE = 6
+/** About half of a member's length; the smallest planet's radius is 32. */
+export const MEMBER = 3.6
 /** Half of a pod's length. */
-export const POD = 0.55
+export const POD = 1.8

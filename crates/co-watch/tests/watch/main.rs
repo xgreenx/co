@@ -11,6 +11,7 @@ mod conflicts;
 mod deadline;
 mod deploys;
 mod diskspace;
+mod dockerkeep;
 mod drillwatch;
 mod duerows;
 mod duties;

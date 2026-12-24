@@ -2,13 +2,13 @@
 
 use super::asking::asks;
 use super::asks::Unexpected;
-use super::{ANSWER, EmptyPlaces, Mail, Opener, Print as _};
+use super::{ANSWER, EmptyPlaces, Mail, Opener, Print as _, StaysOpen};
 use clap::Args;
 use co_core::company::OWNER_WORD;
 use co_core::daemon::ask;
 use co_core::{AskedMethod, Group, MergeTable, PullRequestRef, Refusal, Sha};
 use co_github::{FileDiff, GitHubError, RequiredChecks};
-use co_messages::envelope::{Kind, MergeAsk, MessageId, Outgoing, SendRoute, SentTo};
+use co_messages::envelope::{ByItself, Kind, MergeAsk, MessageId, Outgoing, SendRoute, SentTo};
 use co_messages::queue::{QueueCheck, Resolve, ResolveRoute, Resolved};
 use co_store::task::Turn;
 use jiff::Timestamp;
@@ -108,6 +108,13 @@ pub struct Send {
     /// pull requests it joins count as merged.
     #[arg(long, requires = "merge")]
     pub joint: bool,
+    /// With `--merge`: nothing else has to happen before the merge, but for each `--after`. The line says so above the
+    /// body.
+    #[arg(long, requires = "merge", conflicts_with = "joint")]
+    pub by_itself: bool,
+    /// With `--by-itself`: a pull request that has to merge first; name each one.
+    #[arg(long, requires = "by_itself")]
+    pub after: Vec<PullRequestRef>,
 }
 
 impl Send {
@@ -136,6 +143,7 @@ impl Send {
                         true => AskedMethod::Merge,
                         false => table.method_of(&merge.pr.repo),
                     },
+                    by_itself: merge.by_itself.clone(),
                     checks: HeadChecks::of(mail.github, merge)?,
                     unnamed,
                 })
@@ -205,6 +213,11 @@ impl Send {
         let Some((pr, sha)) = self.merge.clone().zip(self.sha.clone()) else {
             return Ok(None);
         };
+        if self.after.contains(&pr) {
+            return Err(Refusal::new(format!(
+                "{pr} cannot wait for its own merge: --after names another one."
+            )));
+        }
         let tested_on = github()?
             .merge_base(&pr.repo, MAIN, &sha)
             .map(String::from)
@@ -220,6 +233,9 @@ impl Send {
             tested_on,
             joint: self.joint,
             unnamed: None,
+            by_itself: self.by_itself.then(|| ByItself {
+                after: self.after.clone(),
+            }),
         }))
     }
 }
@@ -247,6 +263,8 @@ struct Landing {
     tested_on: String,
     /// How it merges: by the repository's method in approvals.toml, a joint request by a merge commit.
     method: AskedMethod,
+    /// Its author's word that nothing else has to happen first.
+    by_itself: Option<ByItself>,
     /// How the head's required checks stand.
     checks: HeadChecks,
     /// The test runs its author's words leave out.
@@ -256,6 +274,9 @@ struct Landing {
 impl fmt::Display for Landing {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "tested on {}\nmerges by {}", self.tested_on, self.method)?;
+        if let Some(by_itself) = &self.by_itself {
+            writeln!(f, "{by_itself}")?;
+        }
         writeln!(f, "checks: {}", self.checks)?;
         write!(f, "{}", self.unnamed)
     }
@@ -477,8 +498,8 @@ impl fmt::Display for Lacking {
 
 /// The line `co msg send` prints: the id, the address, who got it, whose session rang, when a quiet window lets it wake
 /// the others and who cannot hear it; then a line for each member its limits kept it
-/// from, and one naming the messages it
-/// cites that its sender or a recipient cannot open.
+/// from, one naming the messages it cites that its sender or a recipient cannot open, and one for the question that its
+/// answer leaves open.
 pub(crate) struct Sent<'a> {
     /// The address it was sent to.
     pub(crate) address: &'a str,
@@ -523,6 +544,9 @@ impl fmt::Display for Sent<'_> {
                 f,
                 "it cites {ids}, which you or a recipient cannot open: quote the part they need instead of {it}."
             )?;
+        }
+        if let Some(question) = self.sent.question {
+            writeln!(f, "{}", StaysOpen(question))?;
         }
         Ok(())
     }

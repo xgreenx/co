@@ -1,6 +1,10 @@
-// Where each member is, from what it does: near its task's planet, on its way to another, or by the sun with no task.
+// Where each member is, from what it does: round its task's planet while it works, on its way as its task changes, or by the
+// sun at rest.
+
+import { aligned, flown, long, ring, soft } from './way.js'
 
 /** @import { Act, Standing } from '../answers.js' */
+/** @import { Seat } from './way.js' */
 
 /** @typedef {{ x: number, y: number, z: number }} Spot */
 /**
@@ -10,6 +14,9 @@
  * @property {'work' | 'wait' | 'rest' | 'way' | 'ask'} state way: it flies; ask: it speaks to somebody
  * @property {Spot} at
  * @property {Spot} to the way it looks, of any length
+ * @property {string | null} place the task it is at, or the nearer one of the two it flies between; null is the sun
+ * @property {number} close how far it has come towards the sun with a question for the owner, 0 to 1
+ * @property {number} held how far it belongs to that place, 0 to 1: one on its ring moves on with the planet
  */
 /**
  * @typedef {object} Member
@@ -19,29 +26,41 @@
  * @property {Spot} at
  * @property {Spot} to
  * @property {{ at: Spot, radius: number } | undefined} stood where its place was last, for one whose planet is gone
- * @property {string | undefined} visit the task an act sends it to, until it sets out
- * @property {{ from: Spot, since: number, takes: number } | undefined} flight
+ * @property {string | undefined} visit the task a playback sends it to, until it sets out
+ * @property {{ place: string | null, stood: { at: Spot, radius: number } | undefined, seat: number, close: number, since: number, takes: number, turn: number } | undefined} flight
+ *   place, stood, seat, close: those it leaves; since: when it sets out, which may be a little later
  * @property {{ whom: string | null, until: number } | undefined} speech whom: null for the owner
- * @property {number} until it stays where an act brought it, up to this second
+ * @property {number} close how far it has come towards the sun with a question for the owner, 0 to 1
+ * @property {number} worked the second it was last seen at work
+ * @property {number} until it stays where a playback brought it, up to this second
  */
 
 /** The longest a flight takes and the shortest, seconds, and how far it goes in one. */
-const FLIGHT = { least: 1.6, most: 6, speed: 90 }
+const FLIGHT = { least: 5, most: 12, speed: 110 }
 /** So many fly at once; the next one waits for a landing. */
 const AT_ONCE = 6
 /** An act older than this is over: nothing is played late. */
 const LATE_MS = 30_000
 const SPEECH = 4
 const VISIT = 8
-/** Seconds for one round about a planet. */
-const ROUND = 40
-/** The angle from one seat to the next: no two of them fall together. */
-const SEAT = Math.PI * (3 - Math.sqrt(5))
+/** So long it stays at a task it no longer works on, so that a short rest sends nobody off. */
+const LINGERS = 120
+/** How far the rings round a place lean, each place its own way, so that those of two near ones meet nowhere. @param {string | null} place */
+const leans = (place) => 0.16 + 0.24 * Math.sin([...(place ?? '')].reduce((sum, letter) => sum * 31 + letter.charCodeAt(0), 0) % 997)
+
+/** How much wider each of a planet's three rings is than the one before, in the radius of the first. */
+const WIDER = 0.14
+/** Who asks the owner something comes so much closer to the sun, over so many seconds. */
+const CLOSER = 0.3
+const COMES = 3
+/** How far from a body its first ring is, in its radii; the sun's is `null`. @param {string | null} place @param {{ radius: number }} body */
+const usual = (place, { radius }) => radius * (place === null ? 2.2 : 2.1)
 
 /**
  * @param {(task: string | null) => { at: Spot, radius: number } | undefined} spot where a task's planet is now; the sun for null
+ * @param {(place: string | null, body: { at: Spot, radius: number }) => number} [far] the radius of the ring round it
  */
-export function members(spot) {
+export function members(spot, far = usual) {
   /** @type {Map<string, Member>} */
   const all = new Map()
   /** The acts of the last answer; none before the first. @type {Set<string> | undefined} */
@@ -51,6 +70,15 @@ export function members(spot) {
   /** The task when it has a planet, else the sun. @param {string | null} task */
   const placed = (task) => (spot(task) ? task : null)
 
+  /** Where it belongs: at its task while it works and a little longer, else by the sun. @param {Member} one */
+  function goal(one) {
+    if (one.now.state === 'work') return placed(one.now.task)
+    return clock - one.worked < LINGERS && spot(one.place) ? one.place : null
+  }
+
+  /** Whether it asks the owner something. @param {Member} one */
+  const asksOwner = ({ now, speech }) => (now.state === 'wait' && now.to === null) || (!!speech && speech.whom === null)
+
   /** Its place; where that was once its planet is gone. @param {Member} one */
   function home(one) {
     const here = spot(one.place)
@@ -58,17 +86,20 @@ export function members(spot) {
     return here ?? one.stood
   }
 
-  /** Where it hovers. @param {Member} one @returns {Spot} */
-  function hover(one) {
-    const { at, radius } = home(one) ?? { at: { x: 0, y: 0, z: 0 }, radius: 1 }
-    const angle = one.seat * SEAT + (clock / ROUND) * 2 * Math.PI
-    const far = radius * (1.7 + 0.12 * (one.seat % 4))
-    return {
-      x: at.x + Math.cos(angle) * far,
-      y: at.y + radius * (0.25 + 0.2 * (one.seat % 3)),
-      z: at.z + Math.sin(angle) * far,
-    }
+  /**
+   * A seat on a ring round a body, at a second. All at rest share the sun's one ring.
+   * @param {string | null} place @param {{ at: Spot, radius: number }} body @param {number} seat @param {number} seconds
+   * @param {number} [close] how far it has come towards the sun with a question, 0 to 1
+   */
+  function on(place, body, seat, seconds, close = 0) {
+    const wide = far(place, body) * (place === null ? 1 - CLOSER * soft(close) : 1 + WIDER * (seat % 3))
+    const { off, along } = ring(seat, seconds, wide, leans(place))
+    return { at: { x: body.at.x + off.x, y: body.at.y + off.y, z: body.at.z + off.z }, along }
   }
+  const NOWHERE = { at: { x: 0, y: 0, z: 0 }, radius: 1 }
+
+  /** Where it flies round its place. @param {Member} one @param {number} [seconds] */
+  const hover = (one, seconds = clock) => on(one.place, home(one) ?? NOWHERE, one.seat, seconds, one.close)
 
   /** The first seat at `place` that nobody has. @param {string | null} place */
   function free(place) {
@@ -81,11 +112,18 @@ export function members(spot) {
   /** @param {Member} one @param {string | null} place */
   function send(one, place) {
     if (one.place === place) return
-    const seat = free(place)
-    Object.assign(one, { place, seat, stood: undefined })
-    const goal = hover(one)
-    const far = Math.hypot(goal.x - one.at.x, goal.y - one.at.y, goal.z - one.at.z)
-    one.flight = { from: one.at, since: clock, takes: Math.min(FLIGHT.most, Math.max(FLIGHT.least, far / FLIGHT.speed)) }
+    home(one)
+    const { place: left, stood, seat, close } = one
+    Object.assign(one, { place, seat: free(place), stood: undefined, close: 0 })
+    const body = home(one) ?? NOWHERE
+    const start = stood ?? NOWHERE
+    const takes = Math.min(FLIGHT.most, Math.max(FLIGHT.least, long(start.at, body.at) / FLIGHT.speed))
+    const moment = aligned(
+      (seconds) => on(left, start, seat, clock + seconds, close),
+      (seconds) => on(place, body, one.seat, clock + seconds),
+      takes,
+    )
+    one.flight = { place: left, stood, seat, close, since: clock + moment.waits, takes: moment.takes, turn: 0 }
   }
 
   const flying = () => [...all.values()].filter((one) => one.flight).length
@@ -101,12 +139,13 @@ export function members(spot) {
           one.now = now
           continue
         }
+        const place = now.state === 'work' ? placed(now.task) : null
         /** @type {Member} */
         const fresh = {
-          now, place: placed(now.task), seat: free(placed(now.task)), at: { x: 0, y: 0, z: 0 }, to: { x: 1, y: 0, z: 0 },
-          stood: undefined, visit: undefined, flight: undefined, speech: undefined, until: 0,
+          now, place, seat: free(place), at: { x: 0, y: 0, z: 0 }, to: { x: 1, y: 0, z: 0 },
+          stood: undefined, visit: undefined, flight: undefined, speech: undefined, until: 0, worked: clock, close: 0,
         }
-        fresh.at = hover(fresh)
+        fresh.at = hover(fresh).at
         all.set(now.name, fresh)
       }
     },
@@ -118,10 +157,8 @@ export function members(spot) {
       if (!before) return []
       const fresh = acts.filter((act) => !before.has(act.id) && now - Date.parse(act.at) <= LATE_MS)
       for (const act of fresh) {
-        const one = act.act === 'fly' ? all.get(act.who) : act.act === 'say' ? all.get(act.from) : undefined
-        if (!one) continue
-        if (act.act === 'say') one.speech = { whom: act.to[0] ?? null, until: clock + SPEECH }
-        if (act.act === 'fly') one.visit = act.task
+        const one = act.act === 'say' && all.get(act.from)
+        if (one) one.speech = { whom: act.to[0] ?? null, until: clock + SPEECH }
       }
       return fresh
     },
@@ -138,35 +175,43 @@ export function members(spot) {
     step(dt, still = false) {
       clock += dt
       for (const one of all.values()) {
+        if (one.now.state === 'work') one.worked = clock
         if (one.flight || (!still && flying() >= AT_ONCE)) continue
         if (one.visit && spot(one.visit)) {
           one.until = clock + FLIGHT.most + VISIT
           send(one, one.visit)
-        } else if (clock >= one.until || !spot(one.place)) send(one, placed(one.now.task))
+        } else if (clock >= one.until || !spot(one.place)) send(one, goal(one))
         one.visit = undefined
       }
       return [...all.values()].map((one) => {
         const { name, role, state } = one.now
-        const goal = hover(one)
         const last = one.at
-        const share = one.flight && !still ? (clock - one.flight.since) / one.flight.takes : 1
-        if (one.flight && share < 1) {
-          const { from } = one.flight
-          const s = share * share * (3 - 2 * share)
-          const far = Math.hypot(goal.x - from.x, goal.z - from.z)
-          // It rises on the way, over the planets and the sun that lie between.
-          const up = Math.sin(Math.PI * s) * far * 0.22
-          one.at = { x: from.x + (goal.x - from.x) * s, y: from.y + (goal.y - from.y) * s + up, z: from.z + (goal.z - from.z) * s }
-          one.to = turned(last, one.at, one.to)
-          return { name, role, state: 'way', at: one.at, to: one.to }
+        const { flight } = one
+        const share = flight && !still ? (clock - flight.since) / flight.takes : 1
+        if (flight && share < 1) {
+          const left = spot(flight.place)
+          if (left) flight.stood = { at: { ...left.at }, radius: left.radius }
+          const from = on(flight.place, flight.stood ?? NOWHERE, flight.seat, Math.min(clock, flight.since), flight.close)
+          if (share <= 0) {
+            Object.assign(one, { at: from.at, to: from.along })
+            return { name, role, state, at: one.at, to: one.to, place: flight.place, close: flight.close, held: 1 }
+          }
+          const { at, turn } = flown(from, hover(one, flight.since + flight.takes), flight.turn, flight.takes, share)
+          Object.assign(one, { at, to: turned(last, at, one.to) })
+          flight.turn = turn
+          const held = 1 - soft(Math.min(1, share * 4, (1 - share) * 4))
+          return { name, role, state: 'way', at, to: one.to, place: share < 0.5 ? flight.place : one.place, close: 0, held }
         }
+        const asks = asksOwner(one)
+        one.close = still ? Number(asks) : Math.min(1, Math.max(0, one.close + (asks ? dt : -dt) / COMES))
+        const { at: here, along } = hover(one)
         one.flight = undefined
-        one.at = goal
+        one.at = here
         if (one.speech && clock > one.speech.until) one.speech = undefined
         const whom = one.speech ? one.speech.whom : state === 'wait' ? one.now.to : undefined
         const other = whom === undefined ? undefined : whom === null ? spot(null)?.at : all.get(whom)?.at
-        one.to = other ? turned(one.at, other, one.to) : turned(last, one.at, one.to)
-        return { name, role, state: one.speech ? 'ask' : state, at: one.at, to: one.to }
+        one.to = other ? turned(one.at, other, one.to) : along
+        return { name, role, state: one.speech ? 'ask' : state, at: one.at, to: one.to, place: one.place, close: one.close, held: 1 }
       })
     },
   }

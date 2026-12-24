@@ -21,6 +21,7 @@ use std::time::Duration;
 use clap::Args;
 use co_command::shim::{Limit, LimitError};
 use co_core::{Build, ConfigError, Refusal, pattern};
+use co_sys::{Bytes, FreeSpace as _};
 use jiff::Timestamp;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -171,12 +172,6 @@ impl Table {
     /// Its rules, in the table's order.
     pub fn rules(&self) -> &[Rule] {
         &self.rule
-    }
-
-    /// The table with `rules` after its own.
-    pub fn with(mut self, rules: impl IntoIterator<Item = Rule>) -> Table {
-        self.rule.extend(rules);
-        self
     }
 
     /// The rules a member of `role` reads: those for every role and those that name it. An unknown role reads the
@@ -457,7 +452,7 @@ pub enum Trigger {
     Sleep(Length),
     /// An error that shows a word zsh cut, as it read `$VAR:` as a modifier.
     CutVariable,
-    /// A build, or a look at the disk, while the disk has fewer GiB free than this. A replay does not know the space,
+    /// A build, or a look at the disk, while the disk has fewer GB free than this. A replay does not know the space,
     /// so it never fires there.
     DiskUnder(u64),
     /// An output too long for the conversation, which went to a file.
@@ -499,8 +494,8 @@ impl Trigger {
             | (Trigger::Prompt(pattern), Event::Prompt { text, .. }) => pattern.is_in(text),
             (Trigger::Sleep(least), Event::Call { call, .. }) => call.slept().is_some_and(|slept| slept >= least.0),
             (Trigger::CutVariable, Event::Call { call, .. }) => call.shows_a_cut_variable(),
-            (Trigger::DiskUnder(gib), Event::Call { call, .. }) => {
-                call.minds_the_disk() && call.free().is_some_and(|free| free < gib << 30)
+            (Trigger::DiskUnder(gb), Event::Call { call, .. }) => {
+                call.minds_the_disk() && call.free().is_some_and(|free| free < gb.saturating_mul(Bytes::GB))
             }
             (Trigger::LongOutput, Event::Call { call, .. }) => call.went_to_a_file(),
             (Trigger::HiddenExit(checked), Event::Call { call, .. }) => call.hides_the_exit_of(checked),
@@ -830,8 +825,7 @@ impl Call {
 
     /// The free bytes of the disk it ran on; none when they do not read.
     fn free(&self) -> Option<u64> {
-        let disk = rustix::fs::statvfs(self.disk.as_deref()?).ok()?;
-        Some(disk.f_bavail.saturating_mul(disk.f_frsize))
+        self.disk.as_deref()?.free_space().ok()
     }
 
     /// Whether its output went to a file.

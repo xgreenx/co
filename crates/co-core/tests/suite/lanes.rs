@@ -16,7 +16,7 @@ alone = true
 
 [repo."ada/engine"]
 run = "build/run.sh"
-ci = { check = "ci", covers = ["cargo test"] }
+ci = { check = "ci", covers = ["cargo test", "cargo clippy --locked -- -D warnings"] }
 "#;
 
 fn lanes() -> Lanes {
@@ -56,6 +56,17 @@ fn a_run_goes_ahead_for_a_listed_reason_alone() {
 }
 
 #[test]
+fn one_run_of_the_main_lane_goes_at_once_unless_the_settings_name_more() {
+    assert_eq!(lanes().main().get(), 1);
+    let folder = TempDir::new().expect("a folder");
+    let file = folder.path().join("lanes.toml");
+    fs::write(&file, format!("main = 2\n{SETTINGS}")).expect("the settings");
+    assert_eq!(Build::at(folder.path()).lanes().expect("they read").main().get(), 2);
+    fs::write(&file, format!("main = 0\n{SETTINGS}")).expect("the settings");
+    assert!(Build::at(folder.path()).lanes().is_err());
+}
+
+#[test]
 fn a_repository_s_runs_start_through_its_script() {
     let lanes = lanes();
     let script = |repo: &str| lanes.script(&repo.parse().expect("a repository")).cloned();
@@ -74,6 +85,8 @@ fn tests_by_name_and_the_check_of_one_crate_are_short() {
     for line in [
         "cargo test -p engine a_name",
         "cargo test --package=engine --test suite a_name -- --exact",
+        "cargo test --workspace --test suite a_name",
+        "cargo test --locked --workspace --test suite a_name -- --exact",
         "cargo check -p engine",
     ] {
         assert_eq!(Lane::of(&words(line)), Lane::Short, "{line}");
@@ -86,6 +99,13 @@ fn tests_by_name_and_the_check_of_one_crate_are_short() {
         "cargo test a_name",
         "cargo test -p engine -p wheel a_name",
         "cargo test --workspace -p engine a_name",
+        "cargo test --workspace a_name",
+        "cargo test --workspace --test suite",
+        "cargo test --workspace --test s* a_name",
+        "cargo test --workspace --test suite --test other a_name",
+        "cargo test --workspace --test suite --bins a_name",
+        "cargo test --workspace -p engine --test suite a_name",
+        "cargo check --workspace -p engine",
         "cargo check",
         "cargo build -p engine",
         "all-tests -p engine a_name",
@@ -114,11 +134,21 @@ fn a_check_answers_the_programs_it_covers_in_its_repository_alone() {
     ] {
         assert_eq!(check("ada/engine", &format!("cargo test {changed}")), None, "{changed}");
     }
+    // Breaks: take no option of the command that the settings name for known; or take a lint for a word of no account.
+    let lints = "cargo clippy --locked -- -D warnings";
+    assert_eq!(check("ada/engine", lints), Some("ci".to_owned()));
+    for other in [
+        "cargo clippy --locked".to_owned(),
+        format!("{lints} -D clippy::pedantic"),
+        format!("{lints} -W clippy::pedantic"),
+    ] {
+        assert_eq!(check("ada/engine", &other), None, "{other}");
+    }
     assert_eq!(check("ada/engine", "cargo check"), None);
     assert_eq!(check("ada/other", "cargo test -p engine"), None);
 }
 
-/// Break: read one crate or one suite alone, and `cargo test only_on_macos` counts as a run that names nothing.
+/// Breaks: read one crate or one suite alone; let a crate alone count as a run that picks nothing.
 #[test]
 fn a_command_that_picks_tests_says_which() {
     for (line, packages, suites, names) in [
@@ -133,6 +163,7 @@ fn a_command_that_picks_tests_says_which() {
         ("cargo test -p engine -p wheel turns", "engine wheel", "", "turns"),
         ("cargo test --test suite --test other turns", "", "suite other", "turns"),
         ("cargo test -p engine --test suite", "engine", "suite", ""),
+        ("cargo test --locked -p engine", "engine", "", ""),
         ("cargo nextest run -p engine turns", "engine", "", "turns"),
     ] {
         let named = NamedTests {
@@ -143,7 +174,7 @@ fn a_command_that_picks_tests_says_which() {
         assert_eq!(NamedTests::of(&words(line)), Some(named), "{line}");
     }
     for line in [
-        "cargo test -p engine",
+        "cargo test --workspace -p engine",
         "cargo test --locked",
         "cargo nextest run",
         "cargo check -p engine",

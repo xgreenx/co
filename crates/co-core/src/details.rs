@@ -197,7 +197,7 @@ impl FromStr for Choice {
 
 impl Choice {
     /// Refused unless `choices` are two answers or more, each given once, `recommended` among them.
-    fn offered(choices: &[Choice], recommended: &Say) -> Result<(), DraftError> {
+    pub fn offered(choices: &[Choice], recommended: &Say) -> Result<(), DraftError> {
         let mut said: Vec<&str> = choices.iter().map(|choice| choice.say.as_str()).collect();
         said.sort_unstable();
         let given = said.len();

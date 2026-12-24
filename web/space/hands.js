@@ -11,6 +11,7 @@ import { within } from '../map/camera.js'
  * @property {Vector3} at its place, without what the hand does to it
  * @property {Vector3} seenAt where it is drawn
  * @property {number} radius
+ * @property {number} reach how many radii it takes up with what circles it
  * @property {number} px its radius on the screen
  * @property {number} x
  * @property {number} y
@@ -297,10 +298,12 @@ export function hands(sky, V, does, close, signal) {
       // While Cmd is down, a Mac tells of no key that is let go.
       if (event.key === 'Meta') letGo()
       if (event.metaKey || event.ctrlKey || event.altKey || !sky.clientWidth) return
+      // Escape closes an open panel first. In Safari a press there leaves the focus with the page.
+      if (event.key === 'Escape' && document.querySelector(':popover-open')) return
       // The keys are the space's while nothing else on the page has them.
       const { target } = event
       if (target !== document.body && !(target instanceof Node && sky.parentElement?.contains(target))) return
-      const middle = { x: V.size.w / 2, y: V.size.h / 2 }
+      const middle = V.middle()
       if (KEYS[event.code]) {
         if (!event.repeat) {
           V.stop()

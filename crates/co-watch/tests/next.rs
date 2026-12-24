@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use co_core::company::OWNER;
 use co_core::{
-    At, Body, Clock as _, Config, Decision, PrSettled, PrState, PullRequestRef, Refusal, Ruling, StaffLimits, TaskId,
-    Verdict,
+    At, Body, Clock as _, Config, Decision, MergesWithoutOwner, PrSettled, PrState, PullRequestRef, Refusal, Ruling,
+    StaffLimits, TaskId, Verdict,
 };
 use co_fixtures::github::{ALL_METHODS, Asked, Batch, FakeGitHub, ci_at};
 use co_fixtures::member_name;
@@ -19,6 +19,7 @@ use co_messages::answer::{Answer, Asking};
 use co_messages::envelope::MessageId;
 use co_messages::messages::record::Wake;
 use co_messages::msg::taken::{TakenBy, Takers};
+use co_messages::question::{Waiting, Waits};
 use co_messages::queue::{HeldPr, HoldsRoute, Item, OpenRoute};
 use co_store::queue::Queues;
 use co_store::task::{Carries, Judge, KeptFiles, NoCarry, Said};
@@ -142,6 +143,15 @@ fn ci(head: &str, state: RollupState, failing: &[&str]) -> Ci {
     }
 }
 
+/// One question waits, whoever asks.
+struct OneQuestion;
+
+impl Waits for OneQuestion {
+    fn waiting(&self, _: &str) -> Vec<Waiting> {
+        vec![question("Q-0001", "M-0008", true, false)]
+    }
+}
+
 /// A carry that counts the verdicts at HEAD at MERGED, a merge of main on top of it.
 struct MainMerged;
 
@@ -201,6 +211,20 @@ fn task(id: &str) -> TaskId {
     id.parse().expect("a task id")
 }
 
+/// Question `id`, carried by the ask `ask`: the member's to answer, or its own.
+fn question(id: &str, ask: &str, mine: bool, late: bool) -> Waiting {
+    Waiting {
+        id: id.parse().expect("a question"),
+        about: "T-0071/Menu".parse().expect("a row"),
+        what: "Does it go live?".to_owned(),
+        to: "team-lead".to_owned(),
+        since: "2026-12-18T10:00:00+00:00".parse().expect("a moment"),
+        ask: ask.parse().expect("an id"),
+        mine,
+        late,
+    }
+}
+
 /// dev-4's hold on `pr`.
 fn hold(pr: &str) -> HeldPr {
     HeldPr {
@@ -214,6 +238,7 @@ fn hold(pr: &str) -> HeldPr {
 fn every() -> Next {
     let pr = "https://github.com/o/r/pull/5";
     Next {
+        questions: Vec::new(),
         moves: vec![
             Move {
                 task: "T-0071".to_owned(),
@@ -285,6 +310,32 @@ fn the_report_prints_a_line_each() {
     assert_eq!(
         Next::default().to_string(),
         "nothing waits on you; the watcher wakes you when something does\n"
+    );
+}
+
+/// Break: print a question that waits too long under the moves; or print the ask that carries one as a second line.
+#[test]
+fn a_late_question_stands_on_top_and_the_ask_that_carries_one_stands_there_once() {
+    let next = Next {
+        learned: Vec::new(),
+        held: Vec::new(),
+        red: Vec::new(),
+        unread: Vec::new(),
+        taken: Vec::new(),
+        ..every()
+    };
+    let next = next.asked(vec![
+        question("Q-0001", "M-0001", true, false),
+        question("Q-0002", "M-0009", false, true),
+    ]);
+    assert_eq!(
+        next.to_string(),
+        "question: Q-0002 of T-0071/Menu, yours, with the team-lead since 2026-12-18T10:00:00+00:00: Does it go live?\n\
+         move: T-0071 https://github.com/o/r/pull/5: review it; merge it; plain\n\
+         move: T-0001: answer the question; other\n\
+         question: Q-0001 of T-0071/Menu, with you since 2026-12-18T10:00:00+00:00: Does it go live? (co answer \
+         Q-0001 <answer>, or --up \"<advice>\")\n\
+         ask: M-0002 from dev-4, unanswered\n"
     );
 }
 
@@ -394,7 +445,8 @@ fn a_pr_github_did_not_tell_is_unread() {
 
 /// Break: judge by the repo alone, and the manager is told to merge what the owner merges; take files GitHub did not
 /// list for the company's, or for the owner's, and the report guesses; read them for a member who merges nothing; or
-/// judge without the checks its approves say, and nobody merges what the auditor cleared.
+/// judge without the checks its approves say, and nobody merges what the auditor cleared; or without its task, and the
+/// manager is told to merge what the task asks the owner about.
 #[test]
 fn a_pr_at_merge_is_the_managers_by_its_files_and_unread_without_them() {
     let desk = Desk::open();
@@ -424,6 +476,13 @@ fn a_pr_at_merge_is_the_managers_by_its_files_and_unread_without_them() {
     };
     desk.write("security-auditor", cleared);
     assert_eq!(next(Some("build/routing.toml"), "manager").moves, [merge]);
+    let asks = MergesWithoutOwner {
+        on: false,
+        decision: None,
+        word: None,
+    };
+    desk.write("developer", asks);
+    assert_eq!(next(Some("src/lib.rs"), "manager"), Next::default());
 }
 
 /// A PR whose carry GitHub does not tell prints as unread to its author and is nobody's move. Break: take the failed
@@ -546,6 +605,7 @@ fn a_second_ask_makes_no_compare() {
         files: KeptFiles::default(),
         holds: Arc::new(Items(Vec::new())),
         items: Arc::new(Items(vec![item("M-0008", true)])),
+        questions: Arc::new(OneQuestion),
         taken: Arc::new(Taken(vec![taken("M-0009", "dev-9")])),
         records: Records {
             folder: cache.path().join("none"),
@@ -564,7 +624,10 @@ fn a_second_ask_makes_no_compare() {
     let next = |nexts: &Nexts| Answer::<NextRoute>::answer(nexts, &manager, ()).expect("the moves");
     let before = compares();
     let first = next(&nexts);
-    assert_eq!((&first.moves, first.asks.len()), (&alone.moves, 1));
+    assert_eq!(
+        (&first.moves, first.questions.len(), first.asks.len()),
+        (&alone.moves, 1, 0)
+    );
     assert_eq!(first.taken, [taken("M-0009", "dev-9")]);
     let after = compares();
     assert!(after > before, "the first ask compares");
@@ -697,7 +760,7 @@ fn only_the_queues_asks_and_owed_answers_print() {
 }
 
 /// Breaks: show them to the author alone, or to every member of the task; or take a record that does not read for one
-/// without a conflict.
+/// without a conflict; or list one its author has not heard of.
 #[test]
 fn a_conflict_waits_on_the_author_and_on_the_team_lead() {
     let conflict = Conflict {
@@ -706,24 +769,31 @@ fn a_conflict_waits_on_the_author_and_on_the_team_lead() {
         cause: None,
         since: "2026-12-17T10:00:00Z".parse().expect("a moment"),
         noticed: false,
+        untold: false,
     };
-    let request = Request {
-        base: "main".to_owned(),
-        head: HEAD.parse().expect("a commit"),
-        draft: false,
-        clean: None,
-        conflict: Some(conflict),
+    let told = |untold| {
+        let request = Request {
+            base: "main".to_owned(),
+            head: HEAD.parse().expect("a commit"),
+            draft: false,
+            clean: None,
+            conflict: Some(Conflict {
+                untold,
+                ..conflict.clone()
+            }),
+        };
+        Some(ConflictsTold([(URL.parse().expect("a link"), request)].into()))
     };
     let mut desk = Desk {
-        conflicts: Some(ConflictsTold([(URL.parse().expect("a link"), request)].into())),
+        conflicts: told(false),
         ..Desk::open()
     };
-    let shown = |key: &str| {
+    let shown = |desk: &Desk, key: &str| {
         let next = desk.next(key, None, &mut NoCarry).expect("the moves");
         assert!(!next.conflicts_unread);
         next.conflicts
     };
-    let lines: Vec<String> = shown("developer").iter().map(ToString::to_string).collect();
+    let lines: Vec<String> = shown(&desk, "developer").iter().map(ToString::to_string).collect();
     assert_eq!(
         lines,
         [format!(
@@ -731,8 +801,13 @@ fn a_conflict_waits_on_the_author_and_on_the_team_lead() {
             desk.task
         )]
     );
-    assert_eq!(shown("team-lead"), shown("developer"));
-    assert_eq!(shown("security-auditor"), []);
+    assert_eq!(shown(&desk, "team-lead"), shown(&desk, "developer"));
+    assert_eq!(shown(&desk, "security-auditor"), []);
+    desk.conflicts = told(true);
+    assert_eq!(
+        (shown(&desk, "developer"), shown(&desk, "team-lead")),
+        (Vec::new(), Vec::new())
+    );
     desk.conflicts = None;
     let unread = desk.next("developer", None, &mut NoCarry).expect("the moves");
     assert_eq!((unread.conflicts.len(), unread.conflicts_unread), (0, true));

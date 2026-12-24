@@ -2,16 +2,13 @@
 //! the owner's page never shows, and a machine that goes quiet or back. The kernel reports each as it happens, and the room counts it.
 
 use std::collections::BTreeMap;
-use std::fs::{self, Metadata};
 use std::io;
-use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
-use std::time::SystemTime;
 
-use co_core::{Pid, SessionRecord, SessionRecords};
+use co_core::{FileStamp, Pid, SessionRecord, SessionRecords};
 use co_messages::messages::room::{Part, Room};
 
 use crate::kernel::Kernel;
@@ -82,25 +79,7 @@ impl Drop for Hearing {
 struct Watched {
     part: Part,
     path: PathBuf,
-    stands: Option<Stamp>,
-}
-
-/// What tells one state of a file from another.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Stamp {
-    inode: u64,
-    bytes: u64,
-    written: Option<SystemTime>,
-}
-
-impl From<Metadata> for Stamp {
-    fn from(file: Metadata) -> Stamp {
-        Stamp {
-            inode: file.ino(),
-            bytes: file.len(),
-            written: file.modified().ok(),
-        }
-    }
+    stands: Option<FileStamp>,
 }
 
 impl Watched {
@@ -203,7 +182,7 @@ impl Follower {
                         );
                         return;
                     }
-                    Input::News => {}
+                    Input::News | Input::Due => {}
                 }
             }
             moved.sort_unstable();
@@ -236,7 +215,7 @@ impl Follower {
         let file = &mut self.files[n];
         // A file not there yet appears in its folder, which is followed.
         let stands = match self.kernel.follow(&file.path) {
-            Ok(()) => fs::metadata(&file.path).ok().map(Stamp::from),
+            Ok(()) => FileStamp::of(&file.path).ok().flatten(),
             Err(error) => {
                 tracing::debug!(%error, "co_watch::moves: the file is not there now");
                 None

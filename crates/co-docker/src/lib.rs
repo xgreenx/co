@@ -1,0 +1,19 @@
+//! The virtual machine that Docker runs in: who holds it and until when, and the calls that start and stop it.
+
+#![deny(dead_code)]
+#![deny(missing_docs)]
+
+mod containers;
+mod disk;
+mod holds;
+mod machine;
+mod routes;
+
+pub use containers::{Container, Docker, DockerError};
+pub use disk::{GaveBack, TRIMMER, TrimError, UNHURRIED};
+pub use holds::{Due, Hold, HoldError, Holder, Holds};
+pub use machine::{Machine, MachineError};
+pub use routes::{
+    AskExtend, AskHold, Because, DoneRoute, ExtendRoute, Given, Held, HoldRoute, LookRoute, NoReason, NotHeld,
+    OwnersMachine, Power, Stands, Wish,
+};

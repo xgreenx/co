@@ -10,6 +10,7 @@ use co_core::{MergeTable, Plan, PrState, PullRequestRef, Refusal, Row, Ruling, T
 use co_github::{ByPr, Gh, GitHub, KeptCarry};
 use co_messages::answer::{Answer, Asking};
 use co_messages::msg::taken::{ByMember, TakenBy, Takers};
+use co_messages::question::{Waiting, Waits};
 use co_messages::queue::{HeldPr, HoldsRoute, Item, OpenRoute};
 use co_store::roster::{Roster, RosterError};
 use co_store::store::{Snapshot, Store, StoreError};
@@ -49,6 +50,8 @@ pub struct Nexts {
     pub holds: Arc<dyn Answer<HoldsRoute>>,
     /// The caller's open items.
     pub items: Arc<dyn Answer<OpenRoute>>,
+    /// The tasks' questions.
+    pub questions: Arc<dyn Waits>,
     /// Who has the caller's messages.
     pub taken: Arc<dyn Takers>,
     /// The duties' records, for the conflicts.
@@ -73,6 +76,7 @@ impl Answer<NextRoute> for Nexts {
             .carry
             .lend(|carry| Next::of(asking.session.as_str(), &reads, carry, items))
             .map_err(|error| Refusal::new(error.to_string()))?;
+        let next = next.asked(self.questions.waiting(asking.member.as_str()));
         Ok(Next {
             taken: self.taken.taken(asking.member.as_str())?,
             ..next
@@ -154,11 +158,14 @@ impl fmt::Display for Conflicting {
     }
 }
 
-/// A member's next moves, the asks waiting on it, the answers it owes on what it
+/// A member's next moves, the questions and asks waiting on it, the answers it owes on what it
 /// learned, its move PRs red at their head, and the PRs
 /// GitHub did not tell.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Next {
+    /// The open questions it answers, and its own that wait too long: those first.
+    #[serde(default)]
+    pub questions: Vec<Waiting>,
     /// The moves, task by task in id order, each in the order the owner watch lists them.
     pub moves: Vec<Move>,
     /// The asks it owes an answer, as its queue holds them: each an [`Item::Ask`].
@@ -224,12 +231,14 @@ pub struct Reads<'r> {
 }
 
 impl Reads<'_> {
-    /// The requests of `task` that conflict and are `member`'s to mend, or all where it leads the task.
+    /// The requests of `task` whose conflict the author was told of and that are `member`'s to mend, or all where it leads
+    /// the task.
     fn conflicting(&self, task: &Task, member: &str, roster: &Roster) -> Vec<Conflicting> {
         let leads = task.lead(&roster.fired) == Some(member);
         let conflicts = task
             .unsettled()
-            .filter_map(|url| Some((url, self.conflicts?.of(url)?, task.developer(url, &roster.fired)?)));
+            .filter_map(|url| Some((url, self.conflicts?.of(url)?, task.developer(url, &roster.fired)?)))
+            .filter(|(_, conflict, _)| !conflict.untold);
         conflicts
             .filter(|(.., author)| leads || *author == member)
             .map(|(url, conflict, author)| Conflicting {
@@ -267,7 +276,7 @@ impl Next {
             return Err(NextError::Stranger(member.to_owned()));
         }
         carry.expect(&open.iter().flat_map(|task| task.unsettled()).collect::<Vec<_>>());
-        let merging = Merging::read(reads, member, &open, carry);
+        let merging = Merging::read(reads, member, &listing.tasks, carry);
         let mut next = Next {
             conflicts_unread: reads.conflicts.is_none(),
             ..Next::default()
@@ -327,6 +336,19 @@ impl Next {
         Ok(next)
     }
 
+    /// These moves with the open `questions` among them; the ask that carries one stands there no second time.
+    pub fn asked(self, questions: Vec<Waiting>) -> Next {
+        let mut asks = self.asks;
+        asks.retain(|ask| {
+            !matches!(ask, Item::Ask { id, .. } if questions.iter().any(|question| question.mine && question.ask == *id))
+        });
+        Next {
+            questions,
+            asks,
+            ..self
+        }
+    }
+
     /// Reads CI at the head of each PR a move is on, in one batch: red where a check that ran failed, unread where
     /// GitHub did not tell.
     fn read_ci(&mut self, github: &dyn GitHub) {
@@ -363,15 +385,19 @@ impl Next {
     }
 }
 
-/// `co next`: one line a move, ask, owed answer, hold, red PR, conflict or unread PR, or a line saying so when there is
-/// none; then one line of who has which message of its own.
+/// `co next`: one line a question that waits too long, move, question, ask, owed answer, hold, red PR, conflict or unread
+/// PR, or a line saying so when there is none; then one line of who has which message of its own.
 impl fmt::Display for Next {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let none = self.moves.is_empty() && self.asks.is_empty() && self.learned.is_empty();
-        let none = none && self.conflicts.is_empty() && self.held.is_empty();
+        let none = none && self.questions.is_empty() && self.conflicts.is_empty() && self.held.is_empty();
         let read = self.unread.is_empty() && !self.conflicts_unread;
         if none && self.red.is_empty() && read {
             writeln!(f, "nothing waits on you; the watcher wakes you when something does")?;
+        }
+        let (late, early): (Vec<_>, Vec<_>) = self.questions.iter().partition(|question| question.late);
+        for question in late {
+            writeln!(f, "{question}")?;
         }
         for m in &self.moves {
             let on = if m.pr.is_empty() {
@@ -386,6 +412,9 @@ impl fmt::Display for Next {
                 .map(|w| w.strip_prefix(prefix.as_str()).unwrap_or(w))
                 .collect();
             writeln!(f, "move: {}{on}: {}", m.task, why.join("; "))?;
+        }
+        for question in early {
+            writeln!(f, "{question}")?;
         }
         for ask in &self.asks {
             if let Item::Ask { id, from, .. } = ask {
@@ -451,21 +480,21 @@ struct Merging {
 }
 
 impl Merging {
-    /// The merge states of `open`'s PRs at their merge turn, as `reads.github` tells them; none without GitHub. A PR
+    /// The merge states of the open `tasks`' PRs at their merge turn, as `reads.github` tells them; none without GitHub. A PR
     /// whose turn the carry cannot tell is not at it: its task's owners tell it unread. Whose merge one is moves only
     /// its task's managers, so its files are read where `member` is one.
-    fn read<C: Carries + ?Sized>(reads: &Reads<'_>, member: &str, open: &[&Task], carry: &mut C) -> Merging {
+    fn read<C: Carries + ?Sized>(reads: &Reads<'_>, member: &str, tasks: &[Task], carry: &mut C) -> Merging {
         let mut merging = Merging::default();
         let mut at_merge = Vec::new();
-        for task in open {
+        for task in tasks.iter().filter(|task| task.open()) {
             let managed = task.managed_by(member);
             let mut turns = task.turns(carry);
-            for url in task.prs.keys().filter(|url| !task.settled.contains_key(*url)) {
+            for url in task.unsettled() {
                 let Ok(Some(turn)) = turns.turn(url) else { continue };
                 if turn.who == Who::Merge
-                    && let Ok(said) = turns.said(url, turn.sha.as_deref())
+                    && let Ok(said) = turns.said(url, turn.sha.as_deref(), tasks)
                 {
-                    at_merge.push((url.clone(), turn.sha, managed.then_some(said)));
+                    at_merge.push((url.to_owned(), turn.sha, managed.then_some(said)));
                 }
             }
         }

@@ -21,8 +21,14 @@ pub type ReminderId = RowId<'R'>;
 /// A note's id.
 pub type NoteId = RowId<'N'>;
 
+/// A task question's id.
+pub type QuestionId = RowId<'Q'>;
+
 /// The id of the owner's word from the page.
 pub type WordId = RowId<'W'>;
+
+/// The id of a task as somebody gave it in a chat, before the store has it.
+pub type ChatTaskId = RowId<'S'>;
 
 /// A text that is no id of its log.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]

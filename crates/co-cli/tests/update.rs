@@ -84,14 +84,17 @@ fi
 [ -z "$FAIL" ]
 "#;
 
-/// A stand-in for launchctl: it logs each call; every job is loaded when LOADED is set, the job STALE names prints a
-/// stale code requirement and its plist path, the kickstart of the job KICK_FAILS names fails, and so does every
-/// bootstrap when BOOTSTRAP_FAILS is set.
+/// The jobs of this company that launchd may have, in the order they restart.
+const EVERY_JOB: [Job; 5] = [Job::Webhook, Job::HookListen, Job::Ring, Job::Page, Job::Daemon];
+
+/// A stand-in for launchctl: it logs each call; every job but the one ABSENT names is loaded when LOADED is set, the job
+/// STALE names prints a stale code requirement and its plist path, the kickstart of the job KICK_FAILS names fails, and so
+/// does every bootstrap when BOOTSTRAP_FAILS is set.
 const LAUNCHCTL: &str = r#"#!/bin/sh
 echo "$*" >> "$LAUNCHES"
 case "$1" in
 print) [ -n "$LOADED" ] || exit 1
-  case "$2" in */"$STALE")
+  case "$2" in */"$ABSENT") exit 1 ;; */"$STALE")
     printf '%s\n' "gui/0/$STALE = {" "	path = /agents/$STALE.plist" "	properties = keepalive | runatload | inferred program | needs LWCR update | managed LWCR | has LWCR" "}" ;;
   esac ;;
 bootstrap) [ -z "$BOOTSTRAP_FAILS" ] ;;
@@ -1112,7 +1115,7 @@ fn builds_in_build_rust_target_whatever_cargo_target_dir_says() {
     assert!(!elsewhere.exists());
 }
 
-/// The tree's binary is built before, under no floor, so `co update`'s own floor, 40 GiB, asks nothing of this machine's
+/// The tree's binary is built before, under no floor, so `co update`'s own floor, 43 GB, asks nothing of this machine's
 /// disk.
 #[test]
 fn a_worktree_updates_the_main_checkout_even_with_a_test_store() {
@@ -1301,6 +1304,18 @@ fn a_moved_link_restarts_each_loaded_job_the_daemon_last() {
     checkout.update(&[("LOADED", "1")]);
     checkout.update(&[("LOADED", "1")]);
 
+    assert_eq!(checkout.kicks(), EVERY_JOB.map(Kickstart::kickstart));
+    assert_eq!(checkout.markers(), BTreeSet::new());
+}
+
+/// Break: take a job that launchd does not have for one that failed to restart.
+#[test]
+fn a_machine_without_the_page_s_service_restarts_the_others_and_the_update_stands() {
+    let checkout = Checkout::open();
+
+    let ran = checkout.update(&[("LOADED", "1"), ("ABSENT", &Job::Page.to_string())]);
+
+    assert_eq!(ran.stopped(), None, "{}", ran.err);
     assert_eq!(
         checkout.kicks(),
         [Job::Webhook, Job::HookListen, Job::Ring, Job::Daemon].map(Kickstart::kickstart)
@@ -1319,10 +1334,7 @@ fn changed_settings_restart_each_loaded_job_once_and_build_nothing() {
     checkout.update(&[("LOADED", "1")]);
 
     assert_eq!(ran.stopped(), None, "{}", ran.err);
-    assert_eq!(
-        checkout.kicks(),
-        [Job::Webhook, Job::HookListen, Job::Ring, Job::Daemon].map(Kickstart::kickstart)
-    );
+    assert_eq!(checkout.kicks(), EVERY_JOB.map(Kickstart::kickstart));
     assert_eq!(checkout.markers(), BTreeSet::new());
     assert_eq!(checkout.builds(), 1);
 }
@@ -1343,7 +1355,7 @@ fn staged_settings_restart_nothing_until_they_are_committed() {
 
     checkout.limit("two");
     checkout.update(&[("LOADED", "1")]);
-    assert_eq!(checkout.kicks().len(), 4);
+    assert_eq!(checkout.kicks().len(), EVERY_JOB.len());
 }
 
 /// Break: restart before the settings are read, and one bad line leaves every member without the daemon.
@@ -1363,7 +1375,7 @@ fn settings_that_do_not_read_restart_nothing_until_they_do() {
 
     checkout.limit("good");
     checkout.update(&[("LOADED", "1")]);
-    assert_eq!(checkout.kicks().len(), 4);
+    assert_eq!(checkout.kicks().len(), EVERY_JOB.len());
 }
 
 /// A new binary that cannot read the settings would leave the daemon down after its restart.
@@ -1389,7 +1401,7 @@ fn a_binary_without_the_settings_command_becomes_current() {
     let ran = checkout.update(&[("OLD", "1"), ("UNREAD", "unrecognized subcommand"), ("LOADED", "1")]);
 
     assert_eq!(ran.stopped(), None, "{}", ran.err);
-    assert_eq!(checkout.kicks().len(), 4);
+    assert_eq!(checkout.kicks().len(), EVERY_JOB.len());
 }
 
 /// A copy of the sample company's `build/`.
@@ -1437,6 +1449,38 @@ fn a_misspelt_key_of_the_queue_is_told_with_its_file() {
         .to_string();
 
     assert!(why.contains("lanes.toml") && why.contains("programms"), "{why}");
+}
+
+/// Breaks, each in turn: read past a key of `routing.toml` that nobody knows, or leave a switch out of the table of
+/// switches, and a guard is off without a word.
+#[test]
+fn a_slip_in_a_switch_is_told() {
+    let sample = Sample::copied();
+    let build = Build::at(sample.0.path());
+    let unsaid = |setting: Setting| setting.unsaid(&build).expect("the file reads");
+    let slips = [
+        (Setting::Routing, "ask_waits = false", "ask_wait = true", "ask_waits"),
+        (Setting::Shell, "closed = false", "close = true", "closed"),
+    ];
+    for (setting, line, slip, switch) in slips {
+        assert_eq!(unsaid(setting), Vec::<&str>::new(), "{setting}");
+        let file = sample.0.path().join(setting.file());
+        let said = fs::read_to_string(&file).expect("the file");
+        assert!(said.contains(line), "{setting}");
+
+        fs::write(&file, said.replacen(line, "", 1)).expect("the file");
+        assert!(sample.reads(setting), "{setting} may leave it out");
+        assert_eq!(unsaid(setting), [switch]);
+
+        fs::write(&file, said.replacen(line, slip, 1)).expect("the file");
+        let why = setting.read(&build).expect_err("a slip").to_string();
+        let key = slip.split(' ').next().expect("a key");
+        assert!(why.contains(&format!("unknown field `{key}`")), "{why}");
+    }
+    let routing = sample.0.path().join(Setting::Routing.file());
+    let said = fs::read_to_string(Build::compiled().path().join(Setting::Routing.file())).expect("the file");
+    fs::write(&routing, said.replacen("discovery = true", "discover = true", 1)).expect("the file");
+    assert!(!sample.reads(Setting::Routing), "a question's slip");
 }
 
 /// Break: leave a file out of [`Setting::ALL`], and its mistake is found by the command that reads it. The program
@@ -1500,7 +1544,6 @@ fn only_the_files_the_services_read_once_restart_them() {
             "lanes.toml",
             "memory.toml",
             "notes.toml",
-            "page.toml",
             "projects.toml",
             "recall.toml",
             "shell.toml",
@@ -1531,7 +1574,7 @@ fn a_job_with_a_stale_code_requirement_is_loaded_again_from_its_plist() {
     );
     assert_eq!(
         checkout.kicks(),
-        [Job::Webhook, Job::HookListen, Job::Daemon].map(Kickstart::kickstart),
+        [Job::Webhook, Job::HookListen, Job::Page, Job::Daemon].map(Kickstart::kickstart),
         "the other jobs are kickstarted"
     );
     assert_eq!(checkout.markers(), BTreeSet::new());
@@ -1608,7 +1651,7 @@ fn too_little_free_space_builds_nothing_and_the_current_binary_keeps_serving() {
 
     assert_eq!(ran.result, Err(second.failed(Step::Disk)));
     assert!(
-        ran.err.contains("GiB a build needs; co-current still serves"),
+        ran.err.contains(" GB a build needs; co-current still serves"),
         "{}",
         ran.err
     );
@@ -1733,6 +1776,32 @@ fn refuses_a_commit_origin_s_main_lacks() {
 
     checkout.merged();
     assert_eq!(checkout.update(&[]).stopped(), None);
+}
+
+/// Break: read every exit of git but 0 as a HEAD that origin's main lacks.
+#[test]
+fn a_history_git_cannot_read_is_no_head_off_main() {
+    let checkout = Checkout::open();
+    let served = checkout.tree();
+    checkout.update(&[]);
+    let head = checkout.git(&["rev-parse", "HEAD"]);
+    let [lost, tip] = ["lost", "tip"].map(|text| {
+        checkout.commit(text);
+        checkout.git(&["rev-parse", "HEAD"])
+    });
+    checkout.git(&["reset", "-q", "--hard", &head]);
+    checkout.git(&["update-ref", "refs/remotes/origin/main", &tip]);
+    let (folder, file) = lost.split_at(2);
+    fs::remove_file(checkout.root.join(".git/objects").join(folder).join(file)).expect("the commit goes");
+
+    let ran = checkout.update(&[]);
+
+    assert!(
+        ran.err.contains("git cannot tell whether HEAD is in origin/main"),
+        "{}",
+        ran.err
+    );
+    assert_eq!(checkout.serves(), format!("built {served}"));
 }
 
 #[test]

@@ -6,6 +6,7 @@ mod lately;
 pub mod lists;
 pub mod mailroom;
 pub mod presses;
+pub mod questions;
 pub(crate) mod recent;
 pub mod record;
 pub mod room;
@@ -26,7 +27,6 @@ use serde::Serialize;
 use record::{Awaited, AwaitedLater, Ending, Merge, MergeLine, MessageId, Sent, Wake};
 
 use crate::envelope::Received;
-use crate::msg::moved::MovedFrom;
 
 pub use co_core::{PANEL, WATCHER};
 /// The watcher's word to every live session when the owner's hold starts.
@@ -219,37 +219,6 @@ impl Sent {
     /// which no step may run over unread.
     pub fn quiet(&self) -> bool {
         (self.notice || self.offer) && !(self.sender == WATCHER && self.text == *HELD)
-    }
-
-    /// The message as `co msg inbox` and `co msg show` print it: its head line, its text, and for a meeting's message
-    /// the command that answers its sender, run as `co`. `label` names each recipient.
-    pub fn show(&self, label: impl Fn(&str) -> String, co: &str) -> String {
-        let to: Vec<String> = self.to.iter().map(|member| label(member)).collect();
-        let from = self.sender_name();
-        let kind = if self.notice {
-            " (notice: no answer needed)"
-        } else if self.offer {
-            " (offer: take it or leave it, no answer needed)"
-        } else {
-            ""
-        };
-        let moved = self
-            .moved_from
-            .as_deref()
-            .map(|from| format!(" ({})", MovedFrom(&label(from))))
-            .unwrap_or_default();
-        let reply = self
-            .meeting
-            .map(|_| format!("reply to its sender: {co} msg send {from} --body-file -\n"))
-            .unwrap_or_default();
-        format!(
-            "{} from {from} to {} ({}) at {}{kind}{moved}\n{}\n{reply}",
-            self.id,
-            self.address,
-            to.join(", "),
-            self.at,
-            self.text.trim_end()
-        )
     }
 
     /// Its sender's name on the staff when it was logged, or its sender's session for a line that names none.

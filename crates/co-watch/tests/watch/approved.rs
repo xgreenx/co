@@ -4,12 +4,12 @@
 use std::sync::Arc;
 
 use co_core::company::{APP_LOGIN, OWNER};
-use co_core::{Blocker, Body, Build, Config, Decision, Group, PrLinked, PrState, Resolved, Verdict};
+use co_core::{Body, Build, Config, Decision, Group, MergesWithoutOwner, PrLinked, PrState, Verdict};
 use co_fixtures::github::{ALL_METHODS, FakeGitHub};
-use co_fixtures::tasks::{HEAD, URL, session, verdict_of};
+use co_fixtures::tasks::{HEAD, URL, blocker, resolved, session, verdict_of};
 use co_github::{Head, Known, Login, MergeState, MergeStatus};
 use co_messages::members::KeptStaff;
-use co_messages::messages::record::Wake;
+use co_messages::messages::record::{PrHold, Record, Wake};
 use co_watch::approved::Approved;
 use co_watch::duty::Passed;
 
@@ -118,6 +118,7 @@ impl Merges {
         self.desk.at(now);
         let passed = self.desk.duties.turn(&mut Approved {
             staff: Arc::new(KeptStaff::of(Arc::clone(&self.desk.store))),
+            room: Arc::clone(&self.desk.room),
             config: Config::load(&Build::compiled()).unwrap(),
             github: Arc::clone(&self.github),
             known: Known::new(self.desk.tasks.root().join("known")),
@@ -186,6 +187,20 @@ fn a_pr_the_owner_merges_is_told_to_the_managers() {
     assert_eq!(merges.told(DUE), vec![(MANAGER.to_owned(), line)]);
 }
 
+/// Break: judge without the tasks that link it, and its lead is asked for a merge line the merge then refuses.
+#[test]
+fn a_pr_whose_task_asks_the_owner_is_told_to_the_managers() {
+    let merges = Merges::approved();
+    let asks = MergesWithoutOwner {
+        on: false,
+        decision: None,
+        word: None,
+    };
+    merges.write("developer", asks);
+    let line = format!("- {URL} ({TASK}), approved 2026-12-17, waits for {OWNER}'s merge\n");
+    assert_eq!(merges.told(DUE), vec![(MANAGER.to_owned(), line)]);
+}
+
 /// Break: judge by the repo alone, and its lead is asked for a merge line; tell it though its files were not read, and a
 /// week passes on a guess; or judge without the checks its approves say, and the managers hear of what the auditor
 /// cleared.
@@ -232,6 +247,40 @@ fn a_conflict_is_named_beside_a_silent_seat() {
     assert_eq!(
         merges.waits(),
         "a verdict of team-lead and a merge of main, which it conflicts with"
+    );
+}
+
+/// Break: leave the holds out, and a held PR is told as waiting for its merge; or name them alone, and its conflict is
+/// news on the day of the lift.
+#[test]
+fn a_held_pr_is_told_with_who_holds_it_since_when_and_why() {
+    let mut merges = Merges::approved();
+    let hold = PrHold {
+        pr: URL.parse().unwrap(),
+        by: LEAD.into(),
+        at: "2026-12-17T12:00:00+00:00".parse().unwrap(),
+        reason: "The index is missing.".into(),
+    };
+    merges.desk.room.add(vec![Record::PrHeld(hold)]).unwrap();
+    let held = "the end of dry-team-lead's hold, set 2026-12-17T12:00:00+00:00: The index is missing.";
+    assert_eq!(
+        merges.told(DUE),
+        vec![(
+            LEAD.to_owned(),
+            format!("- {URL} ({TASK}), approved 2026-12-17, waits for {held}\n")
+        )]
+    );
+
+    merges
+        .github()
+        .merge_state
+        .insert(URL.into(), state(MergeStatus::Dirty));
+    let next = merges.told("2026-12-25T10:00:00Z");
+    assert!(
+        next[0]
+            .1
+            .contains(&format!("a merge of main, which it conflicts with and {held}")),
+        "{next:?}"
     );
 }
 
@@ -318,25 +367,9 @@ fn a_draft_is_told_a_day_after_it_is_marked_ready() {
 #[test]
 fn a_block_that_links_the_pr_keeps_its_line_back_until_it_is_resolved() {
     let merges = Merges::approved();
-    merges.write(
-        "team-lead",
-        Blocker {
-            id: "B1".into(),
-            role: "team-lead".into(),
-            what: format!("{URL} waits on its outside author ({OWNER})."),
-            to: "manager".into(),
-            options: Vec::new(),
-            recommend: String::new(),
-            details: None,
-        },
-    );
+    let what = format!("{URL} waits on its outside author ({OWNER}).");
+    merges.write("team-lead", blocker("B1", &what));
     assert_eq!(merges.told(DUE), vec![]);
-    merges.write(
-        "manager",
-        Resolved {
-            blocker: "B1".into(),
-            decision: "Answered.".into(),
-        },
-    );
+    merges.write("manager", resolved("B1"));
     assert_eq!(merges.told(DUE).len(), 1);
 }

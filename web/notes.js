@@ -1,8 +1,11 @@
 // What the members learned: each note, how it reaches a member and how often it did.
 
-import { day, el, linked } from './dom.js'
+import { day, el, linked, style } from './dom.js'
 
 /** @import { LiveNote, Parts, Trigger } from './answers.js' */
+
+// The style comes with the script.
+await style('notes.css')
 
 /** The ways a note reaches a member, each with the notes that go it. @type {[string, (note: LiveNote) => boolean][]} */
 const WAYS = [

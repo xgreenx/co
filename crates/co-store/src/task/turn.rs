@@ -439,36 +439,6 @@ impl Task {
             .collect()
     }
 
-    /// A PR's thread after the member's own latest entry; all of it while the member has none.
-    pub fn unread(&self, url: &str, member: &str) -> Vec<Entry<'_>> {
-        let mut thread = self.thread(url);
-        let own = thread
-            .iter()
-            .rposition(|entry| self.member_id(&entry.event.session) == member)
-            .map_or(0, |at| at + 1);
-        thread.drain(..own);
-        thread
-    }
-
-    /// The other members' entries directly before the member's latest own ones, which may have landed while it wrote;
-    /// its consecutive entries count as one.
-    pub fn passed(&self, url: &str, member: &str) -> Vec<Entry<'_>> {
-        let mut before = self.thread(url);
-        before.truncate(before.len() - self.unread(url, member).len());
-        while before
-            .last()
-            .is_some_and(|entry| self.member_id(&entry.event.session) == member)
-        {
-            before.pop();
-        }
-        let own = before
-            .iter()
-            .rposition(|entry| self.member_id(&entry.event.session) == member)
-            .map_or(0, |at| at + 1);
-        before.drain(..own);
-        before
-    }
-
     /// The line an entry of a PR's thread starts with: when, who, at which commit, and a verdict's decision.
     pub fn heading(&self, entry: &Entry<'_>) -> String {
         let session = &entry.event.session;
@@ -552,6 +522,16 @@ impl Task {
             .filter(|entry| self.member_id(&entry.event.session) == member)
             .filter_map(|entry| entry.verdict())
             .filter(|v| v.role == role)
+            .collect()
+    }
+
+    /// When `member` gave each verdict in `role` on a PR, in the order they were recorded.
+    pub fn verdict_times(&self, url: &str, member: &str, role: &str) -> Vec<At> {
+        self.thread(url)
+            .into_iter()
+            .filter(|entry| self.member_id(&entry.event.session) == member)
+            .filter(|entry| entry.verdict().is_some_and(|v| v.role == role))
+            .map(|entry| entry.event.at)
             .collect()
     }
 
@@ -1086,21 +1066,5 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             });
         }
         Ok(seats)
-    }
-
-    /// Whether `co wait` wakes a member on a PR: its turn names the member, and either the member has written nothing
-    /// there or, after its own latest entry, a member the turn does not name wrote. Members one turn names together
-    /// never wake each other, so two objectors or two waiting reviewers cannot loop.
-    pub fn wakes(&mut self, url: &str, member: &str) -> Result<bool, C::Error> {
-        let task = self.task;
-        let Some(turn) = self.turn(url)? else {
-            return Ok(false);
-        };
-        if !turn.notify.iter().any(|m| m == member) {
-            return Ok(false);
-        }
-        let after = task.unread(url, member);
-        let named = |entry: &Entry<'_>| turn.notify.iter().any(|m| m == task.member_id(&entry.event.session));
-        Ok(after.len() == task.thread(url).len() || after.iter().any(|entry| !named(entry)))
     }
 }

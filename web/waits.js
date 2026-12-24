@@ -1,21 +1,21 @@
 // The page of all that waits on the owner: each opens where it stands.
 
 import { called, el, moment, once, swap } from './dom.js'
-import { answer, listed, whole } from './waiting.js'
+import { answer, listed, missing, whole } from './waiting.js'
 
 /** @import { Parts } from './answers.js' */
 /** @import { buttons } from './press.js' */
-/** @import { forms } from './say/say.js' */
+/** @import { ways } from './say/ways.js' */
 
 /**
  * @param {HTMLElement} view
  * @param {ReturnType<typeof buttons>} acts
  * @param {HTMLElement} above what stands over the list
- * @param {ReturnType<typeof forms>} says
+ * @param {ReturnType<typeof ways>} says
  */
 export function waits(view, acts, above, says) {
   const place = el('div', '')
-  /** @type {Map<string, { item: HTMLDetailsElement, what: HTMLElement, task: HTMLElement, body: HTMLElement }>} */
+  /** @type {Map<string, { item: HTMLDetailsElement, what: HTMLElement, task: HTMLElement, body: HTMLElement, n: number | undefined }>} */
   const drawn = new Map()
   const note = el('p', 'none quiet')
   place.append(note)
@@ -36,7 +36,10 @@ export function waits(view, acts, above, says) {
     // The browser closes the one that was open.
     item.name = 'waits'
     item.id = `waits-${key}`
-    const made = { item, what, task, body }
+    const made = { item, what, task, body, n: /** @type {number | undefined} */ (undefined) }
+    item.addEventListener('toggle', () => {
+      if (item.open && made.n !== undefined) acts.opened(made.n)
+    })
     drawn.set(key, made)
     return made
   }
@@ -47,17 +50,12 @@ export function waits(view, acts, above, says) {
      * @param {string} [named] the one to open first
      */
     update(parts, named) {
-      // What is answered comes last, until the manager takes it off.
-      const all = listed(parts.waits).sort((a, b) => Number(!!a.answered) - Number(!!b.answered))
+      // What is answered stays where it stood, with its button to change the answer, until the manager takes it off.
+      const all = listed(parts.waits)
+      const open = Math.max(0, all.findIndex(({ answered }) => !answered))
       const first = drawn.size === 0
-      const hidden = parts.waits?.hidden ?? 0
-      const unread = parts.waits?.unread ?? 0
-      const missing = [
-        ...(hidden ? [`${hidden} more ${hidden === 1 ? 'waits' : 'wait'} whose words are not shown here.`] : []),
-        ...(unread ? [`${unread} ${unread === 1 ? 'task' : 'tasks'} can’t be read, so more may wait.`] : []),
-      ]
       note.textContent = parts.waits
-        ? missing.join(' ') || (all.some(({ answered }) => !answered) ? '' : 'Nothing waits on you.')
+        ? missing(parts.waits).join(' ') || (all.some(({ answered }) => !answered) ? '' : 'Nothing waits on you.')
         : parts.waits === null
           ? 'What waits on you has no answer now.'
           : 'Reading what waits on you\u2026'
@@ -69,7 +67,9 @@ export function waits(view, acts, above, says) {
         }
       }
       all.forEach((wait, i) => {
-        const { item, what, task, body } = drawn.get(wait.key) ?? make(wait.key)
+        const made = drawn.get(wait.key) ?? make(wait.key)
+        const { item, what, task, body } = made
+        made.n = wait.n
         what.textContent = wait.what
         const its = parts.tasks?.tasks.find((one) => one.id === wait.task)
         task.textContent = [...(its ? [called(its)] : []), ...(wait.answered ? ['answered'] : [])].join(' · ')
@@ -77,7 +77,7 @@ export function waits(view, acts, above, says) {
         const fresh = el('div', '', ...answer(wait), ...whole(wait, parts, wait.n === undefined ? undefined : acts.of(wait.n, item.open)), ...says.wait(wait))
         swap(body, fresh, item.querySelector('summary'))
         if (place.children[i] !== item) place.insertBefore(item, place.children[i] ?? null)
-        if (first && (named && keys.has(named) ? wait.key === named : i === 0)) item.open = true
+        if (first && (named && keys.has(named) ? wait.key === named : i === open)) item.open = true
       })
       const { later: put = [], later_hidden: more = 0 } = parts.waits ?? {}
       if (!put.length && !more) return later.remove()

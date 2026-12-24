@@ -1,6 +1,7 @@
 //! `take`, `unassign`, `handover`, `plan`, `route`, `step`, `verdict`, `pr`, `block` and `resolve`: task
 //! actions on a task's members, plan rows, route, steps, verdicts, PRs and blockers.
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::convert::Infallible;
 use std::fmt;
@@ -12,20 +13,21 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 use clap::{Args, Subcommand};
-use co_core::company::OWNER;
+use co_core::company::{OWNER, OWNER_WORD};
 use co_core::daemon::ask;
 use co_core::details::Draft;
 use co_core::{
-    At, Body, CompanySession, Config, Decision, DecisionId, MANAGER, PullRequestRef, Refusal, Routing, Row,
-    SessionRecords, Sha, Subject, System, TEAM_LEAD, TaskId, Verdict,
+    Acts, ActsError, At, Body, CompanySession, Config, Decision, DecisionId, MANAGER, PullRequestRef, QuestionId,
+    Refusal, Routing, Row, Sha, Subject, TEAM_LEAD, TaskId, Verdict,
 };
-use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known, Merger};
+use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known};
 use co_ledger::decisions::Ledger;
 use co_ledger::needs::Question;
-use co_messages::envelope::{Kind, MessageId, Outgoing, SendRoute, Sender, SentTo, ShowRoute, StandsRoute};
+use co_messages::envelope::{Kind, MessageId, Outgoing, Received, SendRoute, Sender, SentTo, ShowRoute, StandsRoute};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::MergeLine;
 use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute};
+use co_messages::question;
 use co_messages::queue::{
     HeldPr, HoldPr, HoldRoute, HoldsRoute, Item, MergeLinesRoute, QueueCheck, Resolve, ResolveRoute, ReviewAsk, Stop,
     UnholdRoute,
@@ -38,19 +40,22 @@ use co_review::findings::Findings;
 use co_review::holds::Holds;
 use co_review::link::{Link, LinkedFrom, Linking};
 use co_review::live::Live;
-use co_review::merge::{Attempt, MergeRequest, Merged};
+use co_review::merge::{Attempt, MergeRequest, Merged, Merging};
 use co_review::plan::{Freed, HandFile, Planned, Rewrite};
+use co_review::questions::Questions;
 use co_review::verdict::{Judgment, Word};
 use co_staff::card::RECENT_ASK;
 use co_store::roster::{Directory, Member, Roster};
 use co_store::store::Store;
 use co_store::task::{Carries, CarryError, Entry, Step, Task, Tasks};
+use co_watch::conflicts::given::{GivenRoute, Landed};
 use co_watch::event::{GitHubEvent, GitHubRoute};
 use co_watch::ring::Processes;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 
 use crate::cmd::awaited::{DetailsArgs, Hinted};
+use crate::cmd::doers::CompanyDoers;
 use crate::cmd::msg::ring::Machine;
 use crate::cmd::msg::{ANSWER, BodyFile, Print, Sent};
 use crate::cmd::reading::AppReads;
@@ -290,8 +295,7 @@ impl Command for ForwardArgs {
             ForwardArgs::Handover { old, new } => {
                 // The user database's home, where `co` reads its own session: `HOME` points at no records of a
                 // command's choosing.
-                let user = crate::Company::user_home()?;
-                let moved = co.handover(&old, &new, &SessionRecords(user.claude_sessions()))?;
+                let moved = co.handover(&old, &new, &crate::Company::user_records()?)?;
                 match moved.is_empty() {
                     true => out.print(format_args!("{old} manages no open task\n"))?,
                     false => out.print(moved.iter().map(|line| format!("{line}\n")).collect::<String>())?,
@@ -403,6 +407,10 @@ impl Command for BlockArgs {
         let hinted = Hinted(blocker.body.details.as_ref());
         ctx.out
             .print(format_args!("{} to {}\n{hinted}", blocker.body.id, blocker.body.to))?;
+        if blocker.body.to != OWNER_WORD {
+            ctx.out
+                .print("A question of a task goes with `co ask`: its answer comes back to you by itself.\n")?;
+        }
         Ok(ExitCode::SUCCESS)
     }
 }
@@ -633,7 +641,7 @@ impl VerdictArgs {
             let named = id
                 .parse::<MessageId>()
                 .map_err(|e| Refusal::new(format!("--findings: decided: {e}")))?;
-            let message = ask::<ShowRoute>(place.daemon()?, &named, ANSWER)?.message;
+            let Received { at, message, .. } = ask::<ShowRoute>(place.daemon()?, &named, ANSWER)?;
             let Sender::Member(from) = message.envelope.sender else {
                 return Err(Refusal::new(format!(
                     "{id} is from no member: name the team lead's message"
@@ -642,6 +650,8 @@ impl VerdictArgs {
             words.push(Word {
                 id: id.to_owned(),
                 from,
+                at,
+                text: message.text,
             });
         }
         let subject = self.subject.to_string();
@@ -670,10 +680,16 @@ impl VerdictArgs {
             clone: self.clone.as_deref(),
         })?;
         let recorded = task
-            .verdicts
-            .last()
+            .verdicts()
+            .next_back()
             .ok_or_else(|| Refusal::new(format!("{} holds no verdict", task.id)))?;
-        out.print(Recorded(&recorded.body))?;
+        out.print(Recorded(recorded.body))?;
+        let times = task.verdict_times(&subject, task.member_id(recorded.session), &recorded.body.role);
+        if let [.., found, _] = times.as_slice() {
+            for word in &words {
+                out.print(format_args!("left open by {}\n", word.said(&task, &subject, *found)))?;
+            }
+        }
         if !task.prs.contains_key(&subject) {
             return Ok(());
         }
@@ -694,7 +710,7 @@ impl VerdictArgs {
         if let Some(pr) = pr.as_ref().filter(|_| at_head) {
             let asked = Asked { task: &task, pr };
             Post::landed(
-                post.answer(&asked, task.member_id(&recorded.session), &recorded.body),
+                post.answer(&asked, task.member_id(recorded.session), recorded.body),
                 format!("the answer to the ask for a review of {pr}"),
             );
         }
@@ -869,7 +885,7 @@ impl MergeArgs {
 
     /// Merges each PR asked in `co`, printing where each stood and the merges through `post`; refused with why each of
     /// the others did not merge. The daemon hears of each merge at once and answers its line.
-    fn act(self, co: &mut Company<'_>, post: Post<'_, '_>, github: &(impl GitHub + Merger)) -> Result<(), Refusal> {
+    fn act(self, co: &mut Company<'_>, post: Post<'_, '_>, github: &Arc<Gh>) -> Result<(), Refusal> {
         if self.read.is_some() && self.re.len() > 1 {
             return Err(Refusal::new(
                 "--read is for what one PR stopped on: name its merge line alone.",
@@ -880,17 +896,47 @@ impl MergeArgs {
             false => ask::<MergeLinesRoute>(post.place.daemon()?, &self.re, ANSWER)?,
         };
         let (requests, mut refused) = self.requests(&lines);
-        for Attempt { request, state, merged } in co.merge(github, &requests, AskAgain::default()) {
+        let Post { place, out } = post;
+        let approvals = &co.config.approvals;
+        let unread = |error: ActsError| Refusal::new(error.to_string());
+        let doers = CompanyDoers::installed(github, co.build, approvals, &place.records_home()?, &place.state_dir()?)
+            .map_err(unread)?;
+        let by = Merging {
+            github: &**github,
+            acting: &doers,
+            acts: Acts::installed(co.build).map_err(unread)?,
+            again: AskAgain::default(),
+        };
+        let out = RefCell::new(out);
+        // What it says stops no merge, nor does a line that can't be written.
+        let before = |request: &MergeRequest, how| {
+            let landed = Landed {
+                pr: request.pr.clone(),
+                head: request.sha.clone(),
+                how,
+            };
+            let given = place
+                .daemon()
+                .and_then(|daemon| Ok(ask::<GivenRoute>(daemon, &landed, ANSWER)?));
+            let said = given.map_or_else(
+                |why| format!("which open requests this merge gives a conflict is not known: {why}\n"),
+                |given| given.to_string(),
+            );
+            let _ = out.borrow_mut().print(said);
+        };
+        for Attempt { request, state, merged } in co.merge(by, &requests, before) {
+            let mut out = out.borrow_mut();
             if let Some(state) = state {
-                post.out.print(state)?;
+                out.print(state)?;
             }
             let MergeRequest { pr, sha, .. } = request;
             match merged {
-                Ok(Merged { method, unnamed }) => {
+                Ok(Merged { method, by, unnamed }) => {
                     for line in unnamed {
-                        post.out.print(format_args!("{line}\n"))?;
+                        out.print(format_args!("{line}\n"))?;
                     }
-                    post.out.print(format_args!("merged {pr} at {sha} by {method}\n"))?;
+                    let login = by.map(|login| format!(", as {login}")).unwrap_or_default();
+                    out.print(format_args!("merged {pr} at {sha} by {method}{login}\n"))?;
                 }
                 Err(why) => {
                     refused.push(why);
@@ -898,8 +944,8 @@ impl MergeArgs {
                 }
             }
             let news = GitHubEvent::merged(pr, sha);
-            if let Err(e) = ask::<GitHubRoute>(post.place.daemon()?, &news, ANSWER) {
-                post.out.print(format_args!(
+            if let Err(e) = ask::<GitHubRoute>(place.daemon()?, &news, ANSWER) {
+                out.print(format_args!(
                     "its merge line is answered once GitHub reports the merge: {e}\n"
                 ))?;
             }
@@ -936,7 +982,7 @@ impl Command for PrArgs {
                 "a merge reads the company's own store, never a CO_STORE folder.",
             ));
         }
-        let github = place.github()?.with_reserve();
+        let github = Arc::new(place.github()?.with_reserve());
         let cwd = std::env::current_dir().map_err(|e| Refusal::new(format!("no working folder: {e}")))?;
         let merged = match self {
             PrArgs::Merge(_) => Some(place.gated()?),
@@ -948,7 +994,7 @@ impl Command for PrArgs {
         };
         let mut co = Company {
             config,
-            carry: Box::new(place.carry(&github)?),
+            carry: Box::new(place.carry(github.as_ref())?),
             ..place.acting(place.store(&checked)?)?
         };
         let out = &mut *ctx.out;
@@ -960,16 +1006,10 @@ impl Command for PrArgs {
 impl PrArgs {
     /// Runs it in `co`, reading the PR through `github` from the checkout in the folder `cwd`, and sending its messages
     /// through `post`, which prints too.
-    fn act(
-        self,
-        co: &mut Company<'_>,
-        mut post: Post<'_, '_>,
-        github: &(impl GitHub + Merger),
-        cwd: &Path,
-    ) -> Result<(), Refusal> {
+    fn act(self, co: &mut Company<'_>, mut post: Post<'_, '_>, github: &Arc<Gh>, cwd: &Path) -> Result<(), Refusal> {
         match self {
-            PrArgs::Diff(diff) => post.out.print(diff.diff(co, github, cwd)?)?,
-            PrArgs::State { url } => post.out.print(co.state(github, &url)?)?,
+            PrArgs::Diff(diff) => post.out.print(diff.diff(co, github.as_ref(), cwd)?)?,
+            PrArgs::State { url } => post.out.print(co.state(github.as_ref(), &url)?)?,
             PrArgs::Merge(merge) => merge.act(co, post, github)?,
             PrArgs::Link { id, url, head, branch } => {
                 let linking = co.may_link(id.as_str(), &url)?;
@@ -1093,13 +1133,20 @@ impl fmt::Display for Tagged<'_> {
     }
 }
 
-/// The holds as the daemon tells them.
-struct DaemonHolds<'c, 'a>(&'c crate::Company<'a>);
+/// The holds and the open questions as the daemon tells them.
+struct Told<'c, 'a>(&'c crate::Company<'a>);
 
-impl Holds for DaemonHolds<'_, '_> {
+impl Holds for Told<'_, '_> {
     fn on(&self, pr: &PullRequestRef) -> Result<Vec<HeldPr>, Refusal> {
         let asked = ask::<HoldsRoute>(self.0.daemon()?, &vec![pr.clone()], ANSWER);
         asked.map_err(|e| Refusal::new(format!("cannot tell whether {pr} is held: {e}")))
+    }
+}
+
+impl Questions for Told<'_, '_> {
+    fn open(&self, task: &TaskId) -> Result<Vec<QuestionId>, Refusal> {
+        let asked = ask::<question::OpenRoute>(self.0.daemon()?, task, ANSWER);
+        asked.map_err(|e| Refusal::new(format!("cannot tell whether {task} has an open question: {e}")))
     }
 }
 
@@ -1114,7 +1161,8 @@ impl crate::Company<'_> {
             store,
             session: self.session()?.clone(),
             carry: Box::new(None::<Carry<'_>>),
-            holds: Box::new(DaemonHolds(self)),
+            holds: Box::new(Told(self)),
+            questions: Box::new(Told(self)),
         })
     }
 
@@ -1135,12 +1183,7 @@ impl crate::Company<'_> {
 
     /// The program `name` the main checkout finds past the company's shims.
     fn real_tool(&self, name: &str) -> Result<PathBuf, Refusal> {
-        let main = self
-            .build()
-            .main_checkout(&System::default())
-            .map_err(|e| Refusal::new(format!("no main checkout: {e}")))?;
-        let real = self.env().clone().real();
-        Ok(real.which_real(name, &main).unwrap_or_else(|| PathBuf::from(name)))
+        Ok(self.env().real_tool(name, &self.main_checkout()?))
     }
 
     /// The GitHub a read of PR states asks: none on a `CO_STORE` folder, whose PRs GitHub does not hold.
@@ -1605,10 +1648,10 @@ impl Written<'_> {
     /// Says that the PR's developer did not hear of the `changes` just recorded, and how the writer tells it; nothing
     /// after another verdict, or the developer's own.
     fn untold(&self, out: &mut dyn Write) -> Result<(), Refusal> {
-        let Some(verdict) = self.task.verdicts.last() else {
+        let Some(verdict) = self.task.verdicts().next_back() else {
             return Ok(());
         };
-        let writer = self.task.member_id(&verdict.session);
+        let writer = self.task.member_id(verdict.session);
         let developer = self.task.developer(self.url, &self.roster.fired);
         if let Some(to) = developer.filter(|to| *to != writer && verdict.body.decision == Decision::Changes) {
             let label = self.label(to);

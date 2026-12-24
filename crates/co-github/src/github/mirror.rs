@@ -2,18 +2,19 @@
 //! requests' heads it was last asked for, and reads no setting but its own.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, DirBuilder};
+use std::fs;
 use std::io;
-use std::os::unix::fs::DirBuilderExt;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use co_core::{Command, PullRequestRef, Repo, Sha};
+use co_sys::OwnFolder as _;
 
 use crate::github::Result;
 use crate::github::error::GitHubError;
 use crate::github::merging::Merging;
 use crate::github::process::{Run, Tool};
+use crate::github::pull_request::MergeMethod;
 
 /// How long one fetch may take, the first of a repository included.
 const DEADLINE: Duration = Duration::from_secs(300);
@@ -57,7 +58,7 @@ impl Source {
             "fetch.fsckObjects=true",
             "gc.autoDetach=false",
             "maintenance.autoDetach=false",
-            // Nothing else reads here, so what no ref holds goes at once.
+            // What no ref holds goes at once: a merge tried meanwhile fails, and nobody keeps one.
             "gc.pruneExpire=now",
             "credential.helper=",
             "credential.useHttpPath=true",
@@ -160,6 +161,26 @@ impl Mirror<'_> {
         Merging::of(&self.path, base.as_str(), head.as_str())
     }
 
+    /// The commit that `head` merged into `base` by `method` would give, which no ref holds; none where the two conflict.
+    pub fn merged(&self, base: &Sha, head: &Sha, method: MergeMethod) -> Result<Option<Sha>> {
+        let Merging::Clean(tree) = self.merge(base, head)? else {
+            return Ok(None);
+        };
+        let mut args = vec![
+            "-c",
+            "user.name=co",
+            "-c",
+            "user.email=co@localhost",
+            "commit-tree",
+            &tree,
+        ];
+        args.extend(["-m", "A merge that is tried", "-p", base.as_str()]);
+        if method == MergeMethod::Merge {
+            args.extend(["-p", head.as_str()]);
+        }
+        self.sha(self.git(&args)?.trim()).map(Some)
+    }
+
     /// Where `head` left `base`; none where the two share no commit.
     pub fn fork(&self, base: &Sha, head: &Sha) -> Result<Option<Sha>> {
         let command = self.command(&["merge-base", base.as_str(), head.as_str()]);
@@ -216,11 +237,7 @@ impl Mirror<'_> {
             }
             fs::remove_dir_all(&self.path).map_err(|error| self.unmade(&error))?;
         }
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&self.path)
-            .map_err(|error| self.unmade(&error))?;
+        self.path.make_own().map_err(|error| self.unmade(&error))?;
         self.git(&["init", "--quiet", "--bare", "--template=", "."])?;
         fs::create_dir_all(&info)
             .and_then(|()| fs::write(&attributes, Merging::ATTRIBUTES))

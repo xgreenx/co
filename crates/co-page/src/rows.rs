@@ -4,7 +4,7 @@ use std::slice;
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Line, MemberName, Refusal, Repo, Row, Screens, TaskId};
+use co_core::{At, Line, MemberName, Passage, Refusal, Repo, Row, Screens, TaskId};
 use co_messages::members::KeptStaff;
 use co_store::store::Store;
 use co_store::task::Task;
@@ -43,8 +43,10 @@ pub struct Rows {
 pub struct PlanRow {
     /// The first word of its label, with `~2` behind it for the second row of that word.
     pub id: Option<Line>,
-    /// Its label.
+    /// Its name, as its label gives it.
     pub label: Option<Line>,
+    /// All of its label.
+    pub text: Option<Passage>,
     /// The standing members that own it.
     pub owners: Vec<MemberName>,
     /// Since when the member that took it holds it; none where the plan names its owner itself.
@@ -151,9 +153,11 @@ impl Reader {
             let first = shown
                 .iter()
                 .filter(|other| !row.first_of(slice::from_ref(other.row)).is_empty());
+            let label = self.label(row, repos);
             PlanRow {
                 id: self.line(id, repos),
-                label: self.line(&row.label, repos),
+                label: label.as_ref().and_then(|label| self.line(&label.name, repos)),
+                text: label.and_then(|label| Passage::of(&label.text, &[], &self.screen, repos).ok()),
                 owners: self.owners(row),
                 taken: *taken,
                 state: self.row_state(row, &sources.plan.open),

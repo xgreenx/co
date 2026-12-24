@@ -1,13 +1,15 @@
 //! `settings`: the files of the company's `build/`, each read as the services, the hooks and the launchers read it.
 
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
+use std::io::{self, Write as _};
 use std::process::ExitCode;
 
 use clap::Args;
 use co_adapters::config::HarnessToml;
 use co_command::ghapp::AppConfig;
-use co_core::{Build, Config, Refusal, System};
+use co_core::{Build, Config, Refusal};
 use co_memory::config::MemoryToml;
 use co_messages::queue::QueueCheck;
 use co_reader::ReaderToml;
@@ -17,6 +19,7 @@ use co_watch::deploys::DeployRow;
 use co_watch::pace::Budget;
 use co_watch::runwatch::{MainRow, Watched};
 use co_watch::weekly::WeeklyRuns;
+use serde::de::IgnoredAny;
 
 use crate::cmd::hook::repaired::ShellToml;
 use crate::cmd::hook::triggers::Table;
@@ -35,18 +38,25 @@ impl Command for SettingsArgs {
     }
 
     /// Reads each file from the main checkout, then prints its name where a change of it restarts the services; the
-    /// first that does not read is the refusal.
+    /// first that does not read is the refusal. A switch that a file leaves out is told on standard error: `co update`
+    /// reads the names.
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
-        let main = ctx
-            .company
-            .build()
-            .main_checkout(&System::default())
-            .map_err(|e| Refusal::new(format!("co settings: no main checkout: {e}")))?;
+        let main = ctx.company.main_checkout()?;
         let build = Build::at(main.join("build"));
         for setting in Setting::ALL {
             setting
                 .read(&build)
                 .map_err(|e| Refusal::new(format!("co settings: build/{setting}: {e}")))?;
+            let unsaid = setting
+                .unsaid(&build)
+                .map_err(|e| Refusal::new(format!("co settings: build/{setting}: {e}")))?;
+            for switch in unsaid {
+                writeln!(
+                    io::stderr(),
+                    "co settings: build/{setting} does not say `{switch}`, so it is off"
+                )
+                .ok();
+            }
             if setting.at_start() {
                 ctx.out.print(format_args!("{setting}\n"))?;
             }
@@ -74,6 +84,8 @@ pub enum Setting {
     Deploys,
     /// What may go from the machine's disk.
     Disk,
+    /// The virtual machine Docker runs in.
+    Docker,
     /// The members that run another vendor's program.
     Harness,
     /// The issues somebody is told of.
@@ -112,7 +124,7 @@ pub enum Setting {
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 25] = [
+    pub const ALL: [Setting; 26] = [
         Setting::Alerts,
         Setting::App,
         Setting::Approvals,
@@ -121,6 +133,7 @@ impl Setting {
         Setting::Checks,
         Setting::Deploys,
         Setting::Disk,
+        Setting::Docker,
         Setting::Harness,
         Setting::Issues,
         Setting::Lanes,
@@ -151,6 +164,7 @@ impl Setting {
             Setting::Checks => "checks.toml",
             Setting::Deploys => "deploys.toml",
             Setting::Disk => "disk.toml",
+            Setting::Docker => "docker.toml",
             Setting::Harness => "harness.toml",
             Setting::Issues => "issues.toml",
             Setting::Lanes => "lanes.toml",
@@ -171,8 +185,8 @@ impl Setting {
         }
     }
 
-    /// Whether `co daemon` or `co msg ring` reads it at its start and never again, so a change of it takes a restart. The
-    /// others are read at each use.
+    /// Whether `co daemon`, `co msg ring` or `co page` reads a part of it at its start and never again, so a change of it takes
+    /// a restart. The others are read at each use.
     pub fn at_start(self) -> bool {
         !matches!(
             self,
@@ -182,7 +196,6 @@ impl Setting {
                 | Setting::Lanes
                 | Setting::Memory
                 | Setting::Notes
-                | Setting::Page
                 | Setting::Projects
                 | Setting::Recall
                 | Setting::Shell
@@ -207,6 +220,25 @@ impl Setting {
         )
     }
 
+    /// The keys at the top of the file that switch a guard, each of which is off where the file leaves it out.
+    fn switches(self) -> &'static [&'static str] {
+        match self {
+            Setting::Routing => &["ask_waits"],
+            Setting::Shell => &["on", "closed"],
+            _ => &[],
+        }
+    }
+
+    /// The switches that the file in `build` leaves out; none for a file that is not there, whose duty does not run.
+    pub fn unsaid(self, build: &Build) -> Result<Vec<&'static str>, Box<dyn Error>> {
+        if self.switches().is_empty() || !build.path().join(self.file()).try_exists()? {
+            return Ok(Vec::new());
+        }
+        let said: BTreeMap<String, IgnoredAny> = toml::from_str(&build.text(self.file())?)?;
+        let switches = self.switches().iter().copied();
+        Ok(switches.filter(|switch| !said.contains_key(*switch)).collect())
+    }
+
     /// Reads the file in `build` as the services do. One that is not there is refused only where they need it.
     pub fn read(self, build: &Build) -> Result<(), Box<dyn Error>> {
         let path = build.path().join(self.file());
@@ -222,6 +254,7 @@ impl Setting {
             Setting::Checks => drop(Check::load(&path)?),
             Setting::Deploys => drop(DeployRow::load(&path)?),
             Setting::Disk => drop(build.disk()?),
+            Setting::Docker => drop(build.docker()?),
             Setting::Harness => drop(HarnessToml::of(build)?),
             Setting::Issues => drop(build.issue_watch()?),
             Setting::Lanes => drop(build.lanes()?),

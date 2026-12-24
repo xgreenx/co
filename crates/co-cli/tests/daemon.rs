@@ -31,13 +31,12 @@ use co_core::daemon::{Route as _, Socket, StoreId, Unanswered, ask};
 use co_core::{
     At, Build, CompanySession, Env, Home, HookRoom, Pid, Presence, StaffList, StaffRow, SystemClock, Unwound, Way,
 };
-use co_fixtures::member_name;
 use co_fixtures::store::GitStore;
 use co_messages::button::Sent;
 use co_messages::door::{Errand, StartRoute, Through};
 use co_messages::envelope::{
-    Asking, DueAsk, DueRoute, Kind, MessageId, Outgoing, PostAsk, PostRoute, SendRoute, SentTo, Seq, StandsRoute,
-    Unread, UnreadRoute, WaitAsk, WaitRoute, WhoamiRoute,
+    DueAsk, DueRoute, InboxAsk, InboxRoute, Kind, MessageId, Outgoing, PostAsk, PostRoute, Received, SendRoute, SentTo,
+    Seq, StandsRoute, WaitAsk, WaitRoute,
 };
 use co_messages::messages::Prompt;
 use co_messages::messages::mailroom::{History, Mailroom};
@@ -91,16 +90,14 @@ const SEND_SOCKET: &str = "CO_DAEMON_TEST_SEND_SOCKET";
 const SEND_TEXT: &str = "CO_DAEMON_TEST_SEND_TEXT";
 /// The test whose children ask one route each while the daemon's log cannot open.
 const OPENING: &str = "a_daemon_names_its_callers_before_its_log_opens_and_a_read_waits_for_the_log";
-/// Set in an asking child: the route it asks, `whoami` or `unread`.
+/// Set in an asking child: the route it asks, `stands` or `inbox`.
 const ASK: &str = "CO_DAEMON_TEST_ASK";
-/// The line an asking child prints before the daemon's answer to its `msg.unread`.
-const UNREAD: &str = "co-daemon-test: unread ";
+/// The line an asking child prints before the daemon's answer.
+const ASKED: &str = "co-daemon-test: asked ";
 /// The line a daemon child prints once its socket is bound.
 const SERVING: &str = "co-daemon-test: serving";
 /// The line a sender child prints before the daemon's answer to its send.
 const SENT: &str = "co-daemon-test: sent ";
-/// The line a sender child prints before the daemon's answer to its `msg.whoami`.
-const WHOAMI: &str = "co-daemon-test: whoami ";
 /// The staff: the sender, the member it sends to, and the manager who switches the ask gate.
 const STAFF: &str = r#"{"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "local_dev", "name": "dev-1", "role": "developer"}
 {"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "local_peer", "name": "dev-2", "role": "developer"}
@@ -431,14 +428,14 @@ impl Lab {
         command
     }
 
-    /// Asks who it is, then sends `text` to dev-2, as dev-1's session; the daemon's two answers.
-    fn send(&self, text: &str) -> (Asking, SentTo) {
+    /// Sends `text` to dev-2, as dev-1's session; the daemon's answer.
+    fn send(&self, text: &str) -> SentTo {
         let output = self
             .asker("local_dev", RESTART)
             .env(SEND_TEXT, text)
             .output()
             .unwrap_or_else(|e| panic!("{e}"));
-        (output.answer(WHOAMI), output.answer(SENT))
+        output.answer(SENT)
     }
 
     /// Runs the co binary with `args` as dev-2's session.
@@ -466,15 +463,6 @@ impl Lab {
             .env(RUN_TASKS, self.store.root())
             .env(RUN_ARGS, serde_json::to_string(args).unwrap_or_else(|e| panic!("{e}")));
         command
-    }
-}
-
-/// Who the sender child is: dev-1, in its own session.
-fn dev() -> Asking {
-    Asking {
-        name: member_name("dev-1"),
-        member: "local_dev".parse().unwrap_or_else(|e| panic!("{e}")),
-        session: "local_dev".parse().unwrap_or_else(|e| panic!("{e}")),
     }
 }
 
@@ -509,21 +497,16 @@ impl Asker {
         Socket::at(self.socket.into()).unwrap_or_else(|e| panic!("{e}"))
     }
 
-    /// The sender child: records itself, asks who it is, whether it stands and for a wait that ends at once, sends,
-    /// and prints who it is and the send's answer.
+    /// The sender child: records itself, asks whether it stands and for a wait that ends at once, sends, and prints the
+    /// send's answer.
     fn sends(self, text: String) {
         let socket = self.recorded();
-        let whoami = ask::<WhoamiRoute>(&socket, &(), DEADLINE).unwrap_or_else(|e| panic!("{e}"));
         ask::<StandsRoute>(&socket, &(), DEADLINE).unwrap_or_else(|e| panic!("msg.stands: {e}"));
         let zero = WaitAsk {
             poll: Duration::ZERO,
             first: false,
         };
         ask::<WaitRoute>(&socket, &zero, DEADLINE).unwrap_or_else(|e| panic!("msg.wait: {e}"));
-        println!(
-            "{WHOAMI}{}",
-            serde_json::to_string(&whoami).unwrap_or_else(|e| panic!("{e}"))
-        );
         let outgoing = Outgoing {
             address: "dev-2".to_owned(),
             text,
@@ -608,17 +591,18 @@ impl Asker {
     fn asks(self, route: &str) {
         let socket = self.recorded();
         match route {
-            "whoami" => {
-                let whoami = ask::<WhoamiRoute>(&socket, &(), DEADLINE).unwrap_or_else(|e| panic!("{e}"));
+            "stands" => {
+                let stands = ask::<StandsRoute>(&socket, &(), DEADLINE).unwrap_or_else(|e| panic!("{e}"));
                 println!(
-                    "{WHOAMI}{}",
-                    serde_json::to_string(&whoami).unwrap_or_else(|e| panic!("{e}"))
+                    "{ASKED}{}",
+                    serde_json::to_string(&stands).unwrap_or_else(|e| panic!("{e}"))
                 );
             }
             _ => {
-                let unread = ask::<UnreadRoute>(&socket, &Vec::new(), DEADLINE).unwrap_or_else(|e| panic!("{e}"));
+                let inbox = InboxAsk::default();
+                let unread = ask::<InboxRoute>(&socket, &inbox, DEADLINE).unwrap_or_else(|e| panic!("{e}"));
                 println!(
-                    "{UNREAD}{}",
+                    "{ASKED}{}",
                     serde_json::to_string(&unread).unwrap_or_else(|e| panic!("{e}"))
                 );
             }
@@ -666,18 +650,22 @@ fn a_daemon_names_its_callers_before_its_log_opens_and_a_read_waits_for_the_log(
         command.env(ASK, route).stdout(Stdio::piped());
         command
     };
-    let mut reading = asks("unread").spawn().unwrap_or_else(|e| panic!("{e}"));
-    let named = asks("whoami").output().unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(named.answer::<Asking>(WHOAMI), dev());
+    let mut reading = asks("inbox").spawn().unwrap_or_else(|e| panic!("{e}"));
+    let named = asks("stands").output().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        named.answer::<Option<String>>(ASKED),
+        None,
+        "a caller with no name gets a refusal"
+    );
     assert!(
         reading.try_wait().unwrap_or_else(|e| panic!("{e}")).is_none(),
-        "msg.unread answered before the log opened"
+        "msg.inbox answered before the log opened"
     );
 
     drop(turn);
     let read = reading.wait_with_output().unwrap_or_else(|e| panic!("{e}"));
     serving.crash();
-    assert_eq!(read.answer::<Vec<Unread>>(UNREAD), []);
+    assert_eq!(read.answer::<Vec<Received>>(ASKED), []);
 }
 
 /// Break: no writer lock in `Daemon::start`; the second start opens the log first and cuts the running daemon's
@@ -698,8 +686,7 @@ fn a_daemon_restarts_over_its_log_and_a_second_start_while_it_runs_touches_nothi
     let log = daemon.folder().join("events.jsonl");
 
     let first = lab.serving(RESTART);
-    let (whoami, one) = lab.send("before the restart");
-    assert_eq!(whoami, dev());
+    let one = lab.send("before the restart");
     let mut appending = OpenOptions::new()
         .append(true)
         .open(&log)
@@ -718,7 +705,7 @@ fn a_daemon_restarts_over_its_log_and_a_second_start_while_it_runs_touches_nothi
 
     first.crash();
     let second = lab.serving(RESTART);
-    let (_, two) = lab.send("after the restart");
+    let two = lab.send("after the restart");
     second.crash();
     let names = |sent: &SentTo| sent.to.iter().map(|to| to.name.to_string()).collect::<Vec<_>>();
     assert_eq!(
@@ -795,14 +782,14 @@ fn a_daemon_knows_its_callers_by_the_session_records_under_its_own_home() {
     let id = StoreId::of(lab.store.root()).unwrap_or_else(|e| panic!("{e}"));
     let user = Home::of_user().unwrap_or_else(|e| panic!("{e}"));
     let serving = lab.serving_by_home();
-    let (whoami, sent) = lab.send("from the lab");
+    let sent = lab.send("from the lab");
     serving.crash();
-    assert_eq!(whoami, dev());
     let daemon = lab.daemon();
     assert_eq!(daemon.socket(), lab.socket);
     let room = Mailroom::open(&daemon.folder()).unwrap_or_else(|e| panic!("{e}"));
-    let logged: Vec<_> = room.inbox("local_peer").unread().map(|message| message.id).collect();
-    assert_eq!(logged, [sent.id]);
+    let logged = room.inbox("local_peer").unread();
+    let logged: Vec<_> = logged.map(|message| (message.id, message.sender.as_str())).collect();
+    assert_eq!(logged, [(sent.id, "local_dev")]);
     for kept in [user.state_dir(&id), user.daemon_socket(&id)] {
         assert!(!kept.exists(), "{}", kept.display());
     }
@@ -907,7 +894,7 @@ fn a_forward_step_runs_only_once_its_caller_read_its_messages() {
     let co = |args: &[&str]| lab.run(args);
     let forward = ["remind", "done", "R-9999"];
 
-    let (_, first) = lab.send("first");
+    let first = lab.send("first");
     co(&forward).refused_over(first.id);
     let recall = co(&["recall", "queue"]);
     assert_eq!((recall.code, recall.err.as_str()), (Some(0), ""));
@@ -931,7 +918,7 @@ fn a_forward_step_runs_only_once_its_caller_read_its_messages() {
     let unread = co(&["msg", "unread"]);
     assert!(unread.out.contains(&notice), "{}", unread.out);
     assert_eq!(co(&["msg", "read", &notice]).code, Some(0));
-    let (_, second) = lab.send("second");
+    let second = lab.send("second");
     co(&forward).refused_over(second.id);
     serving.crash();
 }
@@ -1347,7 +1334,7 @@ fn a_mods_call_in_an_idle_session_leaves_the_message_for_its_wake() {
 #[test]
 fn the_post_hook_leaves_a_message_that_does_not_fit_beside_the_rules_to_the_next_result() {
     let lab = Lab::open();
-    let rules = lab.home.path().join(".claude/skills/rust-code-quality/SKILL.md");
+    let rules = lab.home.path().join(".claude/skills/rust-rules/SKILL.md");
     fs::create_dir_all(rules.parent().unwrap_or_else(|| panic!("the skill's folder")))
         .unwrap_or_else(|e| panic!("{e}"));
     fs::write(&rules, "- No `unwrap`.\n".repeat(400)).unwrap_or_else(|e| panic!("{e}"));
@@ -1427,7 +1414,7 @@ fn a_forward_step_runs_once_the_transcript_holds_the_message_a_hook_added() {
     let co = |args: &[&str]| lab.run(args);
     let forward = ["remind", "done", "R-9999"];
 
-    let (_, sent) = lab.send("PR 9 is ready.");
+    let sent = lab.send("PR 9 is ready.");
     let prompt =
         format!(r#"{{"session_id": "{conversation}", "hook_event_name": "UserPromptSubmit", "prompt": "go on"}}"#);
     let ran = lab.run_fed(&prompt, &["hook", "prompt"]);
@@ -1480,10 +1467,10 @@ struct PostToolUse<'a> {
 #[test]
 fn a_developer_s_conversation_reads_a_rule_s_file_at_its_first_rust_call() {
     let lab = Lab::open();
-    let skill = lab.home.path().join(".claude/skills/rust-code-quality/SKILL.md");
+    let skill = lab.home.path().join(".claude/skills/rust-rules/SKILL.md");
     fs::create_dir_all(skill.parent().unwrap_or_else(|| panic!("the skill's folder")))
         .unwrap_or_else(|e| panic!("{e}"));
-    fs::write(&skill, "---\nname: rust-code-quality\n---\n- No `unwrap`.\n").unwrap_or_else(|e| panic!("{e}"));
+    fs::write(&skill, "---\nname: rust-rules\n---\n- No `unwrap`.\n").unwrap_or_else(|e| panic!("{e}"));
     let serving = lab.serving_by_home();
     // co in the session `session`, whose process walk finds a conversation no hook input names, as a resumed or
     // cleared conversation's process does.
@@ -1532,7 +1519,7 @@ fn a_developer_s_conversation_reads_a_rule_s_file_at_its_first_rust_call() {
     let (first, _) = added("local_peer", "c0de-01");
     let first = first.unwrap_or_else(|| panic!("the rules at the first Rust call"));
     assert!(first.ends_with("\n\n- No `unwrap`.\n"), "{first}");
-    assert!(!first.contains("name: rust-code-quality"), "{first}");
+    assert!(!first.contains("name: rust-rules"), "{first}");
     assert_eq!(added("local_peer", "c0de-01").0, None);
     assert_eq!(added("local_stranger", "6eea-01").0, None);
     assert_eq!(added("local_boss", "b055-01").0, None);
@@ -1655,6 +1642,7 @@ fn a_page_without_a_sign_in_takes_no_browser_and_no_press() {
         ask: FromBrowser {
             pass: "a".repeat(64).try_into().unwrap_or_else(|e| panic!("{e}")),
             sent: Sent::End { list: 1 },
+            signed: None,
         },
     };
     let pressed = ask::<PressRoute>(&socket, &press, DEADLINE).map(|_| ());

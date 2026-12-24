@@ -1,5 +1,5 @@
 //! The lines of the messages log: a message sent, a read mark, a meeting called and decided, an ask parked, a pull
-//! request an ask waits on settled, the ask gate switched, an item put on the owner's list, written anew and taken off it, and the
+//! request an ask waits on settled, a task's question asked, passed on and ended, the ask gate switched, an item put on the owner's list, written anew and taken off it, and the
 //! genesis line the daemon's own file starts with. Each line is written with the spacing and escaping the Python co writes, so the history it logged and the daemon's lines
 //! read alike.
 
@@ -16,6 +16,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
 use crate::messages::lists::ListLine;
+use crate::messages::questions::{self, Asked, Ended, Passed, PutToOwner};
 use crate::messages::shown::DecisionsShown;
 use crate::messages::taken::Taken;
 
@@ -355,6 +356,27 @@ pub struct MergeLine {
     /// the table asks none of the repository, or GitHub did not list the files, or in a line that does not say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unnamed: Option<Vec<String>>,
+    /// Its author's word that nothing else has to happen before the merge; none where they gave none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by_itself: Option<ByItself>,
+}
+
+/// The author's word on a merge line that nothing else has to happen before its merge, but for the merges it names.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ByItself {
+    /// The pull requests that merge first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub after: Vec<PullRequestRef>,
+}
+
+impl fmt::Display for ByItself {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("by itself")?;
+        for (n, pr) in self.after.iter().enumerate() {
+            write!(f, "{}{pr}", if n == 0 { ", after " } else { " and " })?;
+        }
+        f.write_str(": nothing else has to happen first")
+    }
 }
 
 /// How a pull request merged, as GitHub reads it: the head it merged and the commit the merge made on its base.
@@ -747,6 +769,21 @@ pub enum Record {
     /// A step of a pressed list.
     #[serde(rename = "pressed_list")]
     PressedList(ListLine),
+    /// A question of a task asked.
+    #[serde(rename = "question_asked")]
+    QuestionAsked(Asked),
+    /// One passed on to who answers next.
+    #[serde(rename = "question_passed")]
+    QuestionPassed(Passed),
+    /// One put to the owner.
+    #[serde(rename = "question_put_to_owner")]
+    QuestionPutToOwner(PutToOwner),
+    /// One ended.
+    #[serde(rename = "question_ended")]
+    QuestionEnded(Ended),
+    /// The owner's answer to one, on record as a decision.
+    #[serde(rename = "question_decided")]
+    QuestionDecided(questions::Decided),
     /// How far a member was shown the owner's decisions.
     #[serde(rename = "decisions_shown")]
     DecisionsShown(DecisionsShown),

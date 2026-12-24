@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -14,6 +15,9 @@ use crate::subject::Repo;
 #[serde(deny_unknown_fields)]
 pub struct Lanes {
     programs: Vec<Program>,
+    /// How many runs of the main lane go at once.
+    #[serde(default = "Lanes::one")]
+    main: NonZeroUsize,
     #[serde(default)]
     front: BTreeMap<String, Front>,
     #[serde(default)]
@@ -64,6 +68,7 @@ pub struct Ci {
     pub check: String,
     /// The job whose log lists each test with its result. Without it no command that names tests has an answer.
     pub tests: Option<String>,
+    /// The commands whose runs the jobs answer. One with options answers those that begin with the same words.
     covers: Vec<Program>,
 }
 
@@ -77,7 +82,7 @@ impl Program {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Lane {
-    /// Tests of one crate called by name, or the check of one crate.
+    /// Tests called by name in one crate or in the test programs of one name, or the check of one crate.
     Short,
     /// Every other run.
     Main,
@@ -92,7 +97,7 @@ impl fmt::Display for Lane {
     }
 }
 
-/// The options of `cargo test` and of a test program whose value is the next word.
+/// The options of `cargo` and of a test program whose value is the next word.
 const VALUED: &[&str] = &[
     "--manifest-path",
     "--target-dir",
@@ -117,6 +122,7 @@ const VALUED: &[&str] = &[
     "--logfile",
     "--config",
     "-Z",
+    "-D",
 ];
 
 /// The options of `cargo test` that change neither which tests run nor what they do.
@@ -129,16 +135,30 @@ const QUIET: &[&str] = &[
     "--quiet",
 ];
 
+/// The options of `cargo test` that build other programs beside the one `--test` names.
+const WIDER: &[&str] = &[
+    "--all-targets",
+    "--benches",
+    "--bench",
+    "--bins",
+    "--bin",
+    "--doc",
+    "--examples",
+    "--example",
+    "--lib",
+    "--tests",
+];
+
 impl Lane {
     /// The lane of a command.
     pub fn of(command: &[String]) -> Lane {
-        match Cargo::of(command) {
-            Some(cargo) if cargo.whole => Lane::Main,
-            Some(Cargo {
-                verb, crates, names, ..
-            }) if crates.len() == 1 && (verb == "check" || verb == "test" && !names.is_empty()) => Lane::Short,
-            _ => Lane::Main,
-        }
+        let short = Cargo::of(command).is_some_and(|cargo| match cargo.verb {
+            "test" if cargo.names.is_empty() => false,
+            "test" if cargo.whole => cargo.crates.is_empty() && cargo.one_suite(),
+            "test" | "check" => !cargo.whole && cargo.crates.len() == 1,
+            _ => false,
+        });
+        if short { Lane::Short } else { Lane::Main }
     }
 }
 
@@ -185,15 +205,23 @@ impl<'c> Cargo<'c> {
         Some(cargo)
     }
 
-    /// Whether no option changes which tests run or how.
-    fn plain(&self) -> bool {
-        self.options
-            .iter()
-            .all(|(option, value)| QUIET.contains(option) || *option == "--test" && value.is_some())
+    /// Whether it builds the test programs of one name alone. Cargo reads `*`, `?` and `[` in that name as a pattern.
+    fn one_suite(&self) -> bool {
+        let mut suites = self.options.iter().filter(|(option, _)| *option == "--test");
+        let one = matches!((suites.next(), suites.next()), (Some((_, Some(suite))), None) if !suite.contains(['*', '?', '[']));
+        one && !self.options.iter().any(|(option, _)| WIDER.contains(option))
+    }
+
+    /// Whether no option but those of `known` changes which tests run or how.
+    fn plain_beside(&self, known: &[(&str, Option<&str>)]) -> bool {
+        self.options.iter().all(|option| {
+            let (name, value) = option;
+            QUIET.contains(name) || *name == "--test" && value.is_some() || known.contains(option)
+        })
     }
 }
 
-/// The tests that a command picks by a part of their names or by their suite. A crate, a suite or a name that is mistyped,
+/// The tests that a command picks by their crate, their suite or a part of their names. A crate, a suite or a name that is mistyped,
 /// or whose tests only one system has, picks nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NamedTests {
@@ -206,7 +234,7 @@ pub struct NamedTests {
 }
 
 impl NamedTests {
-    /// The tests `command` picks; none when it picks none of a crate's, or is no run of tests.
+    /// The tests `command` picks; none when it runs all there are, or is no run of tests.
     pub fn of(command: &[String]) -> Option<NamedTests> {
         let cargo = Cargo::of(command)?;
         let names = match cargo.verb {
@@ -218,15 +246,30 @@ impl NamedTests {
         let owned = |words: &[&str]| words.iter().map(|&word| word.to_owned()).collect::<Vec<_>>();
         let suites = cargo.options.iter().filter(|(option, _)| *option == "--test");
         let named = NamedTests {
-            packages: owned(&cargo.crates),
+            // Beside `--workspace` a crate's name picks nothing.
+            packages: if cargo.whole { Vec::new() } else { owned(&cargo.crates) },
             suites: suites.filter_map(|(_, suite)| *suite).map(str::to_owned).collect(),
             names: owned(names),
         };
-        (!named.suites.is_empty() || !named.names.is_empty()).then_some(named)
+        (!named.packages.is_empty() || !named.whole_crates()).then_some(named)
+    }
+
+    /// Whether it picks every test of its crates.
+    pub fn whole_crates(&self) -> bool {
+        self.suites.is_empty() && self.names.is_empty()
     }
 }
 
 impl Lanes {
+    fn one() -> NonZeroUsize {
+        NonZeroUsize::MIN
+    }
+
+    /// How many runs of the main lane go at once; one where the settings say nothing.
+    pub fn main(&self) -> NonZeroUsize {
+        self.main
+    }
+
     /// Refuses a command the settings do not list, by its program and first word.
     pub fn admits(&self, command: &[String]) -> Result<(), Refusal> {
         if self.programs.iter().any(|program| program.starts(command)) {
@@ -259,8 +302,11 @@ impl Lanes {
     /// The jobs on GitHub that answer `command` for `repo`; none where only a run does.
     pub fn ci(&self, repo: &Repo, command: &[String]) -> Option<&Ci> {
         let ci = self.repo.get(repo)?.ci.as_ref()?;
-        let covers = ci.covers.iter().any(|program| program.starts(command))
-            && Cargo::of(command).is_none_or(|cargo| cargo.plain());
-        covers.then_some(ci)
+        let cargo = Cargo::of(command);
+        let covers = |program: &Program| {
+            let known = Cargo::of(&program.0).map_or_else(Vec::new, |known| known.options);
+            program.starts(command) && cargo.as_ref().is_none_or(|cargo| cargo.plain_beside(&known))
+        };
+        ci.covers.iter().any(covers).then_some(ci)
     }
 }

@@ -6,21 +6,34 @@ use std::str::FromStr;
 
 use co_core::company::OWNER;
 use co_core::{
-    Assigned, Body, Build, CODE_OWNER, Config, ConfigError, DEVELOPER, Event, GateName, Joined, LearnedOwed, MANAGER,
-    Moved, Orbit, Pinned, Plan, PullRequestRef, Refusal, Repo, ReposAdded, ReposRemoved, Row, SessionRecords, Sha,
-    Taken, Unassigned,
+    Assigned, At, Body, Build, CODE_OWNER, Config, ConfigError, DEVELOPER, DecisionId, Event, GateName, Joined,
+    KeptBack, LearnedOwed, MANAGER, MergesWithoutOwner, Moved, Orbit, Pinned, Plan, PullRequestRef, Refusal, Released,
+    Repo, ReposAdded, ReposRemoved, Row, SECURITY_AUDITOR, SessionRecords, Sha, TEAM_LEAD, Taken, TaskId, Unassigned,
 };
 use co_github::{GitHubError, GitReads, PinState};
 use co_ledger::LogError;
+use co_ledger::decisions::{LOG, Ledger, Moment};
 use co_messages::button::fixed::FixedError;
 use co_store::roster::{Directory, DirectoryError, Roster, RosterError, Session};
 use co_store::store::{Store, StoreError, Write, Writer};
-use co_store::task::{Carries, CarryError, LoadError, MissingError, Task, TaskFile, Tasks};
+use co_store::task::{Carries, CarryError, LoadError, MissingError, Task, TaskFile, Tasks, Telling};
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
 
 use crate::holds::Holds;
 use crate::plan::{HandFile, LastPlanned, Planned, Rewrite};
+use crate::questions::Questions;
 use crate::take::{Taker, Takes};
+
+/// Who merges what `[gate.merge]` leaves to the company, in one task.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Merges {
+    /// The company, by this decision of the owner.
+    Company(DecisionId),
+    /// Nobody before the owner is asked.
+    AskOwner,
+}
 
 /// Why a task action wrote nothing.
 #[derive(Debug, Error)]
@@ -142,6 +155,8 @@ pub struct Company<'a> {
     pub carry: Box<dyn Carries<Error = CarryError> + 'a>,
     /// Which pull requests members hold back from their merge.
     pub holds: Box<dyn Holds + 'a>,
+    /// The open questions of a task, which keep it from closing.
+    pub questions: Box<dyn Questions + 'a>,
 }
 
 impl Company<'_> {
@@ -311,22 +326,6 @@ impl Company<'_> {
             carry: self.carry.as_mut(),
         };
         Ok(write.append(task_id, body, writer, text)?)
-    }
-
-    /// The task and this session's role in it, its conversation joined as an alias of it first when the task holds
-    /// none for it.
-    pub fn join(&mut self, task_id: &str) -> Result<(Task, String), CompanyError> {
-        let store = self.store;
-        store.write(|write| {
-            let mut task = write.load(task_id)?;
-            let role = self.member(&task, &[])?.to_owned();
-            if let Some(claude) = self.session.claude.clone()
-                && !task.aliases.contains_key(&claude)
-            {
-                task = self.append(write, task_id, Joined { claude_session: claude }.into(), None)?;
-            }
-            Ok((task, role))
-        })
     }
 
     /// Ends `old`'s place on each open task it manages once `new` manages it too, as
@@ -733,6 +732,93 @@ impl Company<'_> {
         })
     }
 
+    /// Sets who merges the pull requests of an open task, and writes nothing where it stands so already. Any member may
+    /// have the owner asked, since that only makes the company ask more. The company merges them again on the manager's
+    /// word alone, by a decision that holds for the whole of this task and that the owner took since they are asked.
+    pub fn set_merges(&mut self, task_id: &TaskId, to: Merges) -> Result<Task, CompanyError> {
+        let store = self.store;
+        store.write(|write| {
+            let task = write.load(task_id.as_str())?;
+            let (roles, on): (&[&str], _) = match to {
+                Merges::AskOwner => (&[], false),
+                Merges::Company(_) => (&[MANAGER], true),
+            };
+            self.member(&task, roles)?;
+            if !task.open() {
+                return Err(Refusal::new(format!("{task_id} is closed; it merges nothing more")).into());
+            }
+            if let Merges::Company(id) = to {
+                let ledger = write.read_log(LOG.folder)?.parse::<Ledger>()?;
+                let now = store.now();
+                let today = now.to_zoned(TimeZone::UTC).date();
+                let decision = ledger.whole_task(id, task_id, &Moment::at(&*write, today))?;
+                // The ledger keeps the minute it was said in, not the second.
+                let from = |since: At| Timestamp::from(since).saturating_sub(SignedDuration::from_mins(1));
+                if let Some(since) = task.asks_owner_since()
+                    && !decision.said.between(from(since).unwrap_or(since.into()), now)
+                {
+                    let why = format!("{id} is from before {since}, when {task_id} was set to ask {OWNER}");
+                    return Err(Refusal::new(why).into());
+                }
+            }
+            if task.merges_without_owner() == on {
+                return Ok(task);
+            }
+            let set = MergesWithoutOwner {
+                on,
+                decision: match to {
+                    Merges::AskOwner => None,
+                    Merges::Company(id) => Some(id),
+                },
+                word: None,
+            };
+            self.append(write, task_id.as_str(), set.into(), None)
+        })
+    }
+
+    /// Sets whether a task may be told of in a chat with people outside this tool, closed ones too. Its manager and its
+    /// team lead release it; a security auditor keeps it back as well, on the task or not, since a pull request's title
+    /// can name an open hole, and then the manager alone releases it. Anybody else is refused.
+    pub fn tell(&mut self, task_id: &str, telling: Telling) -> Result<Task, CompanyError> {
+        let store = self.store;
+        store.write(|write| {
+            let task = write.load(task_id)?;
+            let staff = self.staff()?;
+            let standing = staff.by_session(&self.session.id);
+            let roles = [self.role(&task, &staff), standing.map(|member| member.role.as_str())];
+            let has = |role: &str| roles.contains(&Some(role));
+            let manages = has(MANAGER);
+            let leads = roles[0] == Some(TEAM_LEAD);
+            let body = match (telling, &task.kept_by) {
+                (Telling::Released, Some(auditor)) if leads && !manages => {
+                    return Err(Refusal::new(format!(
+                        "{auditor}, a security auditor, keeps {task_id} back: its manager releases it."
+                    ))
+                    .into());
+                }
+                (Telling::Released, _) if manages || leads => Released {}.into(),
+                (Telling::Released, _) => {
+                    return Err(Refusal::new(format!("its manager or its team lead releases {task_id}.")).into());
+                }
+                (Telling::KeptBack, _) if manages || leads => KeptBack::default().into(),
+                (Telling::KeptBack, _) if has(SECURITY_AUDITOR) => {
+                    let name = standing.map(|member| &member.name).or(task.names.get(&self.session.id));
+                    KeptBack {
+                        auditor: Some(name.unwrap_or(&self.session.id).clone()),
+                    }
+                    .into()
+                }
+                (Telling::KeptBack, _) => {
+                    return Err(Refusal::new(format!(
+                        "its manager, its team lead or a security auditor keeps back {task_id}."
+                    ))
+                    .into());
+                }
+            };
+            self.append(write, task_id, body, None)
+        })
+    }
+
     /// Takes repos off a running task: its members' gh and git writes stop reaching them. A closed task, a name the
     /// task does not hold, the task's last repo, and a repo where the task links an open PR, whose members' gh would
     /// break, are refused.
@@ -765,14 +851,11 @@ impl Company<'_> {
                 .into());
             }
             let linked: Vec<&str> = task
-                .prs
-                .keys()
-                .filter(|url| !task.settled.contains_key(*url))
+                .unsettled()
                 .filter(|url| {
                     url.parse::<PullRequestRef>()
                         .is_ok_and(|pr| names.contains(&String::from(pr.repo)))
                 })
-                .map(String::as_str)
                 .collect();
             if !linked.is_empty() {
                 return Err(Refusal::new(format!(
@@ -863,10 +946,9 @@ impl Company<'_> {
                 .into());
             }
             let opened: Vec<&str> = task
-                .prs
-                .iter()
-                .filter(|(url, by)| **by == session && !task.settled.contains_key(*url))
-                .map(|(url, _)| url.as_str())
+                .unsettled_links()
+                .filter(|(_, by)| *by == session)
+                .map(|(url, _)| url)
                 .collect();
             if !opened.is_empty() {
                 return Err(Refusal::new(format!(

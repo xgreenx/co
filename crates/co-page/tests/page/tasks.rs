@@ -4,7 +4,7 @@ use std::fs;
 use std::sync::Arc;
 
 use co_core::daemon::Serves as _;
-use co_core::{Body, Line, MergesWithoutOwner, Moved, Orbit, Paused, Resumed};
+use co_core::{Body, Build, Line, MergesWithoutOwner, Moved, Orbit, Paused, Resumed};
 use co_page::tasks::{Filled, OpenTask, OpenTasks};
 use co_store::roster::{Change, FOLDER as STAFF};
 use co_store::store::{CURRENT, Store};
@@ -57,6 +57,7 @@ impl Page {
             store: self.store(),
             staff: Arc::clone(&self.days.staff),
             screens: Arc::clone(&self.days.screens),
+            build: Build::at(self.home.path().join("build")),
         }
     }
 }
@@ -67,7 +68,45 @@ pub(crate) fn texts<'l>(lines: impl IntoIterator<Item = &'l Option<Line>>) -> Ve
     lines.into_iter().map(text).collect()
 }
 
-/// Break: take the whole goal, count the dropped row, or give the second `Cart` the first one's id.
+/// What a plan writes behind `done` or `dropped` leaves nothing to do. Break: read the bare word alone.
+#[test]
+fn a_piece_that_is_done_with_a_note_is_done() {
+    let page = Page::open();
+    let rows = [
+        "Cart | dev-1 | done (live since noon)",
+        "Till | dev-1 | dropped (no need)",
+        "Sign | dev-1 | open",
+    ];
+    page.write("T-0001", "plan.md", &plan(&rows));
+
+    let task = page.standing().remove(0);
+
+    assert_eq!(texts(task.rows.iter().map(|row| &row.id)), ["Sign"]);
+    assert_eq!(task.filled, Some(Filled { done: 1, all: 2 }));
+}
+
+/// The name of a piece and the sentence on it are whole, and a piece that names what is listed is missing. Break: show the
+/// label as it is written.
+#[test]
+fn a_piece_has_a_name_and_a_whole_sentence() {
+    let page = Page::open();
+    let rows = [
+        "D8 **The cart keeps its goods.** Reads `cart.md` first. Then more | dev-1 | open",
+        "D9 **The till is loud.** After T-0008 | dev-1 | open",
+    ];
+    page.write("T-0001", "plan.md", &plan(&rows));
+
+    let task = page.standing().remove(0);
+
+    assert_eq!(
+        texts(task.rows.iter().map(|row| &row.label)),
+        ["The cart keeps its goods"]
+    );
+    assert_eq!(texts(task.rows.iter().map(|row| &row.says)), ["Reads cart.md first."]);
+}
+
+/// Break: take the whole goal, count the dropped row, or give the second `Cart` the first one's id; leave
+/// the marks of bold or code in the goal or a state.
 #[test]
 fn a_task_says_what_it_is_for_and_how_full_it_is() {
     let page = Page::open();
@@ -75,13 +114,13 @@ fn a_task_says_what_it_is_for_and_how_full_it_is() {
     page.write(
         "T-0001",
         "intake.md",
-        "# Shop\n\n- **Goal**: Sell post cards. Later books.\n",
+        "# Shop\n\n- **Goal**: Sell `post` cards. Later books.\n",
     );
     let rows = [
         "Cart the first | dev-1 | done",
         "**Cart** again | dev-1 (reader: dev-2) | open",
         "Till | free (developer) | open",
-        "Sign | dev-10 | parked (until spring)",
+        "Sign | dev-10 | parked (until **spring** and `cart.md`)",
         "Attic | dev-1 | dropped",
     ];
     page.write("T-0001", "plan.md", &plan(&rows));
@@ -105,7 +144,7 @@ fn a_task_says_what_it_is_for_and_how_full_it_is() {
     );
     assert_eq!(
         texts(task.rows.iter().map(|row| &row.on_hold)),
-        ["-", "-", "parked (until spring)"]
+        ["-", "-", "parked (until spring and cart.md)"]
     );
     let owners: Vec<usize> = task.rows.iter().map(|row| row.owners.len()).collect();
     assert_eq!(owners, [1, 0, 0]);

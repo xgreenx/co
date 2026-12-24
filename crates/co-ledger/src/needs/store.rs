@@ -130,10 +130,8 @@ impl Question {
                 since: At::from(added),
             });
         }
-        for (id, blocker) in &task.blockers {
-            if task.resolutions.contains_key(id) || blocker.body.to != OWNER_WORD {
-                continue;
-            }
+        let blockers = task.open_blockers().into_iter();
+        for blocker in blockers.filter(|raised| raised.body.to == OWNER_WORD) {
             let details = blocker.body.details.as_ref();
             let mut choice = blocker.body.options.join(" / ");
             if !blocker.body.recommend.is_empty() {

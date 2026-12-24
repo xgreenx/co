@@ -16,6 +16,17 @@ export function el(tag, className, ...children) {
   return made
 }
 
+/** Loads the style of a script that the page starts without. @param {string} href @returns {Promise<void>} */
+export const style = (href) =>
+  new Promise((done, failed) => {
+    const sheet = el('link', '')
+    sheet.rel = 'stylesheet'
+    sheet.href = href
+    sheet.addEventListener('load', () => done())
+    sheet.addEventListener('error', failed)
+    document.head.append(sheet)
+  })
+
 /**
  * Draws a place anew. The keyboard stays at the button or link with the same words; where that is gone it goes to one
  * that starts nothing by itself, since the next key may fall on it.
@@ -122,7 +133,7 @@ export function ending(address) {
   const path = address.slice(GITHUB.length)
   const button = away(address, `${path.split('/')[2] === 'pull' ? 'Merge' : 'Open'} ${path}`)
   button.className = 'button go'
-  return [el('p', '', button, el('span', 'quiet', ' on GitHub'))]
+  return [el('p', '', button, el('span', 'quiet', 'on GitHub'))]
 }
 
 /** Takes the first press of a key that acts and none of its repeats. @param {KeyboardEvent} event */

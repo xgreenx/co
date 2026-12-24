@@ -16,6 +16,7 @@ co-adapters = { path = "crates/co-adapters" }
 co-command = { path = "crates/co-command" }
 co-core = { path = "crates/co-core" }
 co-disk = { path = "crates/co-disk" }
+co-docker = { path = "crates/co-docker" }
 co-fixtures = { path = "crates/co-fixtures" }
 co-github = { path = "crates/co-github" }
 co-ledger = { path = "crates/co-ledger" }
@@ -27,6 +28,7 @@ co-review = { path = "crates/co-review" }
 co-roles = { path = "crates/co-roles" }
 co-run = { path = "crates/co-run" }
 co-session = { path = "crates/co-session" }
+co-slack = { path = "crates/co-slack" }
 co-staff = { path = "crates/co-staff" }
 co-store = { path = "crates/co-store" }
 co-sys = { path = "crates/co-sys" }
@@ -56,14 +58,15 @@ memchr = "2.8.4"
 memmap2 = "0.9.12"
 # nix: the user database (`user`), the process at the other end of a daemon connection (`socket`), and a socket's
 # close-on-exec flag where `socket()` cannot set it (`fs`), and a signal to a process group (`signal`).
-nix = { version = "0.32.0", features = ["fs", "signal", "socket", "user"] }
+nix = { version = "0.32.0", features = ["event", "fs", "signal", "socket", "user"] }
 p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "pkcs8"] }
 percent-encoding = "2.3.2"
 # rand: a seeded generator for tests. Its default features turn on `getrandom`'s for the whole workspace, and then
 # `tempfile` and every crate above it, candle too, is built once for `--workspace` and once more for `-p <crate>`.
 rand = { version = "0.10.3", default-features = false, features = ["std_rng"] }
 regex = "1.13.2"
-rustix = { version = "1.1.6", features = ["event", "fs", "param", "process", "stdio", "termios"] }
+rustix = { version = "1.1.6", features = ["event", "fs", "param", "process", "stdio", "termios", "time"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
 serde_path_to_error = "0.1.20"
@@ -81,11 +84,13 @@ tokenizers = { version = "0.23.2", default-features = false, features = ["fancy-
 toml = { version = "0.9.12", features = ["preserve_order"] }
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+tungstenite = { version = "0.30.0", features = ["rustls-tls-native-roots"] }
+unicode-normalization = "0.1.26"
 yaml-rust2 = { version = "0.13.2", default-features = false }
 
-# Each crate lists the lower crates and the common crates its port calls, before its code calls them.
+# Says nothing of a dependency that another one of the crate brings in as well, nor of a test's.
 [workspace.lints.cargo]
-unused_dependencies = "allow"
+unused_dependencies = "warn"
 
 [workspace.lints.clippy]
 allow_attributes = "deny"
@@ -96,6 +101,13 @@ unimplemented = "deny"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+
+# A backtrace names its lines; a debugger sees no variables.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
 
 # The gate's hook catches a panic and answers it with a deny; `abort` would end the process before it answers.
 [profile.release]

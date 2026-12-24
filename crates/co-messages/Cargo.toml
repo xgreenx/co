@@ -13,12 +13,15 @@ layer = 4
 [dependencies]
 base64.workspace = true
 co-core.workspace = true
+# co-docker: what the owner wants of the machine Docker runs in.
+co-docker.workspace = true
 co-github.workspace = true
-# co-ledger: the owner's decisions, which each member is shown.
+# co-ledger: the owner's decisions, which each member is shown, and whether a line settles something.
 co-ledger.workspace = true
 # co-session: whether a delivered message reached its conversation's transcript.
 co-session.workspace = true
-# co-sys: a caller's pid version now, which the walk checks against its audit token's.
+# co-sys: a caller's pid version now, which the walk checks against its audit token's;
+# the space the disk has left for the owner's files.
 co-sys.workspace = true
 co-store.workspace = true
 hex.workspace = true
@@ -32,8 +35,6 @@ nix.workspace = true
 p256.workspace = true
 # percent-encoding: what goes to a provider in an address or a form.
 percent-encoding.workspace = true
-# rustix: how much space the disk has left for the owner's files.
-rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

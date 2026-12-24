@@ -112,6 +112,7 @@ impl Case {
                         to: Vec::new(),
                         unopened: Vec::new(),
                         passed_over: Vec::new(),
+                        question: None,
                     })
                 }
                 None => Answer::of(&Vec::<Item>::new()),
@@ -519,6 +520,7 @@ fn line(id: &str, url: &str, sha: &str, joint: bool) -> MergeLine {
         tested_on: None,
         joint,
         unnamed: None,
+        by_itself: None,
     }
 }
 

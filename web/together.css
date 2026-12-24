@@ -1,0 +1,14 @@
+/* Several pressed at once, over the list */
+.several:not(:empty) { margin-bottom: 1.6rem; }
+.several h2 { margin: 0 0 0.6rem; font-size: var(--t-ask); }
+.several label { display: flex; align-items: center; gap: 0.6rem; min-height: 2.2rem; cursor: pointer; }
+.several input { width: 1.15rem; height: 1.15rem; margin: 0; accent-color: var(--press); }
+.several .buttons { margin-top: 0.7rem; }
+.several .chosen { padding: 0 0 0.7rem 1.75rem; }
+.several .chosen label { margin-left: -1.75rem; }
+.several .list { margin: 0 0 1.4rem; border: 0; }
+.several .list li { margin-top: 0.7rem; }
+.several .list h4 { margin: 0.2rem 0 0; font-weight: 500; }
+.several .list p { margin: 0.1rem 0 0; }
+.several .here { padding: 0.7rem 1rem; border: 1.5px solid var(--you); border-radius: var(--r-ask); }
+.several a { color: inherit; }

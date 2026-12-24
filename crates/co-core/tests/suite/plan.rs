@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use co_core::Plan;
+use co_core::{Label, Plan};
 use jiff::civil::date;
 
 /// The one row of a plan whose label is `label` and state `state`.
@@ -245,4 +245,42 @@ fn the_rows_that_come_first_stand_under_any_name_of_their_column() {
         assert_eq!(first(column, "after Core"), ["Core"], "{column}");
         assert!(first(column, "Core").is_empty(), "{column}");
     }
+}
+
+/// Break: end the name inside its bold words, keep the id, or show a part of a long sentence.
+#[test]
+fn a_label_gives_its_name_and_a_whole_sentence() {
+    let parts = |label: &str| {
+        let Label { name, says, .. } = label.into();
+        (name, says.unwrap_or_default())
+    };
+    let told = |name: &str, says: &str| (name.to_owned(), says.to_owned());
+    let long = format!("S6 **The shop has a sign** Its {}.", "long ".repeat(40));
+
+    assert_eq!(
+        parts("D8 **Orders are of three kinds: now, next (on Monday), later.** Each order says its kind. More."),
+        told(
+            "Orders are of three kinds: now, next, later",
+            "Each order says its kind."
+        )
+    );
+    assert_eq!(
+        parts("**Till: `count` tells the day** `[build]` (Ada, 1 May). Its sum is whole. It is loud."),
+        told("Till: count tells the day", "Its sum is whole.")
+    );
+    assert_eq!(parts("**The cart** and its goods"), told("The cart", ""));
+    assert_eq!(
+        parts("AF2. Count v1.2 of the goods (by hand). The till waits"),
+        told("Count v1.2 of the goods", "")
+    );
+    assert_eq!(parts("Cart the first"), told("Cart the first", ""));
+    let listed = format!("Read all: the cart; {}", "goods, ".repeat(40));
+    assert_eq!(parts(&listed), told("Read all", ""));
+    assert_eq!(
+        parts("Look under .goods/ (by hand): each"),
+        told("Look under .goods/: each", "")
+    );
+    assert_eq!(parts("**F12.**"), told("F12", ""));
+    assert_eq!(parts(&long), told("The shop has a sign", ""));
+    assert_eq!(Label::from("D8 **A `cart`** goes").text, "D8 A cart goes");
 }

@@ -11,6 +11,7 @@
 )]
 
 pub mod block;
+pub mod by_itself;
 pub mod change;
 pub mod company;
 pub mod decided;
@@ -25,6 +26,7 @@ pub mod merge;
 pub mod plan;
 pub mod press;
 pub mod program;
+pub mod questions;
 pub mod state;
 pub mod step;
 pub mod take;

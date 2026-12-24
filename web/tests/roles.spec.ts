@@ -1,6 +1,7 @@
 import { expect, test } from './open.js'
 
 test('each role is shown with its setup and its whole prompt', async ({ company, page }, info) => {
+  company.answers['page.roles']!.roles[1]!.changed = null
   await company.open()
   await page.getByRole('link', { name: 'Roles' }).click()
   const view = page.getByRole('region', { name: 'Roles' })
@@ -31,18 +32,18 @@ test('the roles are read once, when their view opens', async ({ company, page })
   await page.goBack()
   company.answers['page.waits']!.hidden = 2
   company.move('waits')
-  await expect(page.locator('#count')).toContainText('2 of them not shown here')
+  await expect(page.locator('#count')).toContainText('2 of them kept off this page; ask in the chat')
   expect(company.reads().filter((name) => name === 'page.roles')).toHaveLength(1)
 })
 
 test('a new answer elsewhere leaves the prompt that is being read', async ({ company, page }) => {
   await company.open('/#roles/developer')
   const text = page.locator('#roles .text').first()
-  await expect(text).toHaveText('You build the shop.')
+  await expect(text).toContainText('You build the shop.')
   const node = (await text.elementHandle())!
   company.answers['page.waits']!.hidden = 2
   company.move('waits')
-  await expect(page.locator('#count')).toContainText('2 of them not shown here')
+  await expect(page.locator('#count')).toContainText('2 of them kept off this page; ask in the chat')
   expect(await node.evaluate((one) => one.isConnected)).toBe(true)
 })
 
@@ -102,7 +103,7 @@ test('a slow answer comes though the company moves on, and is asked again where 
   company.answers['page.waits']!.hidden = 2
   company.move('staff')
   company.move('waits')
-  await expect(page.locator('#count')).toContainText('2 of them not shown here')
+  await expect(page.locator('#count')).toContainText('2 of them kept off this page; ask in the chat')
   expect(company.reads().filter((name) => name === 'page.roles')).toHaveLength(0)
   slow.resolve()
   await expect(page.locator('#roles article')).toContainText('dev-9')

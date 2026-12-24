@@ -1,25 +1,16 @@
 //! `co disk`: what could go from the machine's disk, because it can be built or fetched again, and the space that Docker
 //! gives back.
 
-use std::fmt;
 use std::process::ExitCode;
 
 use clap::Args;
 use co_core::{Clock as _, Refusal, System, SystemClock};
-use co_disk::{Disk, DockerDisk, Kind, KindName, Look, Users};
+use co_disk::{Disk, Kind, KindName, Look, Users};
+use co_docker::{Docker, UNHURRIED};
 use co_messages::queue::QueueCheck;
+use co_sys::Bytes;
 
 use crate::{Checked, Command, Context};
-
-/// Bytes, printed in gigabytes of a thousand million with one decimal.
-struct Gigabytes(u64);
-
-impl fmt::Display for Gigabytes {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let tenths = self.0 / 100_000_000;
-        f.pad(&format!("{}.{} GB", tenths / 10, tenths % 10))
-    }
-}
 
 /// `co disk`.
 #[derive(Debug, Args)]
@@ -35,9 +26,9 @@ pub struct DiskArgs {
 impl DiskArgs {
     /// What Docker gave back, once it did.
     fn given() -> Result<String, Refusal> {
-        let given = DockerDisk(&System::default()).give_back();
+        let given = Docker::of_account(&System::default()).give_back(UNHURRIED);
         let bytes = given.map_err(|error| Refusal::new(format!("co disk: {error}")))?;
-        Ok(format!("Docker gave {} back.\n", Gigabytes(bytes)))
+        Ok(format!("Docker gave {} back.\n", Bytes(bytes)))
     }
 
     fn looked(&self, ctx: &Context<'_>) -> Result<String, Refusal> {
@@ -54,7 +45,7 @@ impl DiskArgs {
     }
 
     fn printed(&self, look: &Look) -> String {
-        let mut text = format!("{} are free. Nothing is deleted here.\n", Gigabytes(look.free));
+        let mut text = format!("{} are free. Nothing is deleted here.\n", Bytes(look.free));
         for kind in &look.kinds {
             text += &self.kind(kind);
         }
@@ -66,15 +57,16 @@ impl DiskArgs {
             KindName::Builds => "Build folders",
             KindName::Caches => "Caches",
             KindName::Packages => "Installed packages",
+            KindName::Images => "Docker images",
         };
         let mut text = format!(
             "\n{name}: {} could go from {}, {} stay\n",
-            Gigabytes(kind.bytes()),
+            Bytes(kind.bytes()),
             kind.goes.len(),
             kind.stays.len()
         );
         for thing in &kind.goes {
-            text += &format!("  {:>9}  {}\n", Gigabytes(thing.bytes), thing.name);
+            text += &format!("  {:>9}  {}\n", Bytes(thing.bytes), thing.name);
         }
         for stay in kind.stays.iter().filter(|_| self.stays) {
             text += &format!("     stays  {}: {}\n", stay.name, stay.why);

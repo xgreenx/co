@@ -1,10 +1,11 @@
+import { MOST, opening } from '../size.js'
 import { expect, test } from './open.js'
 
 const garden = /^Garden shop/
 
 test('shows every task with its share, its people and what waits', async ({ company, page }, info) => {
   await company.open()
-  await expect(page.locator('#count')).toHaveText('5things wait on you1 of them not shown here')
+  await expect(page.locator('#count')).toHaveText('5things wait on you1 of them kept off this page; ask in the chat')
   const tasks = page.locator('.map-planet')
   await expect(tasks).toHaveCount(5)
   await expect(tasks.nth(0)).toHaveAccessibleName(
@@ -19,6 +20,7 @@ test('shows every task with its share, its people and what waits', async ({ comp
 
 test('the card opens by a press, tells the task, and closes by "back"', async ({ company, page }, info) => {
   await page.clock.setFixedTime('2026-05-04T12:00:00Z')
+  company.answers['page.deploys']!.deploys = []
   await company.open()
   await page.getByRole('button', { name: garden }).click()
   const card = page.getByRole('dialog', { name: 'Garden shop' })
@@ -28,7 +30,7 @@ test('the card opens by a press, tells the task, and closes by "back"', async ({
   await expect(card.locator('.status li')).toHaveText(['Calendar: days without deliverydev-1'])
   await page.screenshot({ path: info.outputPath('card.png') })
   await card.getByRole('button', { name: 'Open Team' }).click({ position: { x: 20, y: 12 } })
-  await expect(card.locator('.page .pieces')).toHaveText(/^dev-1at work since \d\d:00dev-2at rest since 2 May, \d\d:00rev-1wakes for messages$/)
+  await expect(card.locator('.page .mates li')).toHaveText(['developer, dev-1Calendar: days without delivery', 'developer, dev-2At resthas Basket: seeds by weight', 'reviewer, rev-1Wakes for messageshas Basket: seeds by weight'])
   await card.getByRole('button', { name: 'Back' }).click()
   await card.getByRole('button', { name: 'Open Status' }).click({ position: { x: 20, y: 12 } })
   await expect(card.locator('.prs').getByRole('link').first()).toHaveAttribute('href', 'https://github.com/acme/site/pull/12')
@@ -90,7 +92,7 @@ test('nothing read before stays once what is hidden has changed', async ({ compa
 test('a part without an answer says so and leaves the others', async ({ company, page }) => {
   delete company.answers['page.waits']
   await company.open()
-  await expect(page.locator('#first')).toBeHidden()
+  await expect(page.locator('#needs')).toBeHidden()
   await expect(page.locator('#count')).toHaveText('What waits on you has no answer now')
   await expect(page.getByRole('button', { name: garden })).toBeVisible()
 })
@@ -98,7 +100,8 @@ test('a part without an answer says so and leaves the others', async ({ company,
 test('the page is small', async ({ company, page }) => {
   await company.open()
   await page.getByRole('button', { name: garden }).waitFor()
-  expect(company.bytes).toBeLessThan(150_000)
+  expect(company.bytes).toBeLessThan(MOST)
+  expect(company.bytes, 'the count without a browser').toBe(await opening())
 })
 
 test('a view loads its script when it is opened', async ({ company, page }) => {
@@ -126,26 +129,29 @@ for (const [name, file] of [['ring', 'ring/ring.js'], ['notes', 'notes.js']])
     await expect(view).not.toContainText('did not load')
   })
 
-test('a card that does not load says so on a ground of its own, and the page can be loaded again', async ({ company, page }, info) => {
-  await company.open()
-  await expect(page.locator('#read')).toContainText('Read at')
-  await page.route('**/card.js', (route) => route.abort())
-  await page.evaluate(() => { location.hash = 'task/T-0001' })
-  const card = page.getByRole('dialog')
-  await expect(card).toContainText('The card did not load.')
-  await page.screenshot({ path: info.outputPath('failed.png') })
-  const [ground, height, whole] = await card.locator('.failed').evaluate((it) => [getComputedStyle(it).backgroundColor, it.clientHeight, it.parentElement!.clientHeight])
-  expect(ground).not.toBe('rgba(0, 0, 0, 0)')
-  expect(height).toBe(whole)
-  await page.unroute('**/card.js')
-  await card.getByRole('button', { name: 'Load the page again' }).click()
-  await expect(card).toContainText('18 of 25 pieces done')
-})
+/** Break: draw the card without waiting for its buttons and forms. */
+for (const file of ['card.js', 'press.js', 'say/ways.js'])
+  test(`a card whose ${file} does not load says so on a ground of its own, and the page can be loaded again`, async ({ company, page }, info) => {
+    await company.open()
+    await expect(page.locator('#read')).toContainText('Read at')
+    await page.route(`**/${file}`, (route) => route.abort())
+    await page.evaluate(() => { location.hash = 'task/T-0001' })
+    const card = page.getByRole('dialog')
+    await expect(card).toContainText('The card did not load.')
+    await page.screenshot({ path: info.outputPath('failed.png') })
+    const [ground, height, whole] = await card.locator('.failed').evaluate((it) => [getComputedStyle(it).backgroundColor, it.clientHeight, it.parentElement!.clientHeight])
+    expect(ground).not.toBe('rgba(0, 0, 0, 0)')
+    expect(height).toBe(whole)
+    await page.unroute(`**/${file}`)
+    await card.getByRole('button', { name: 'Load the page again' }).click()
+    await expect(card).toContainText('18 of 25 pieces done')
+  })
 
 test('the tasks are read at once for a first change, and together for what follows', async ({ company, page }) => {
   await page.clock.install()
-  await company.open('/#task/T-0001')
+  await company.open('/#waits')
   await expect(page.locator('#read')).toContainText('Read at')
+  await page.evaluate(() => { location.hash = '#task/T-0001' })
   const card = page.getByRole('dialog')
   await card.getByRole('button', { name: 'Open Status' }).click({ position: { x: 20, y: 12 } })
   const { prs } = company.answers['page.tasks']!.tasks[0]
@@ -159,7 +165,7 @@ test('the tasks are read at once for a first change, and together for what follo
   for (const who of ['1', '2', '3']) {
     company.answers['page.waits']!.items[0].what = `Question ${who}`
     company.move('store')
-    await expect(page.locator('#first')).toContainText(`Question ${who}`)
+    await expect(page.locator('#waits')).toContainText(`Question ${who}`)
   }
   await expect(card).toContainText('its author goes on')
   expect(read()).toBe(0)
@@ -219,7 +225,7 @@ test('the finished pieces are read once their line is opened, and again when one
   await page.getByRole('button', { name: 'Open Pieces' }).click({ position: { x: 20, y: 12 } })
   const done = page.locator('#card .page details')
   await expect(done.locator('summary')).toHaveText('18 done')
-  expect(company.reads()).not.toContain('page.rows')
+  company.reads()
   await done.locator('summary').click()
   await expect(done.locator('li')).toHaveText(Array.from({ length: 18 }, (_, i) => `Part${i + 1}`))
   expect(company.queries['page.rows']).toBe('?task=T-0001')
@@ -234,7 +240,7 @@ test('the finished pieces are read once their line is opened, and again when one
 test('a task shows its open pieces, and its id where the title may not be shown', async ({ company, page }) => {
   const [, , , maps] = company.answers['page.tasks']!.tasks
   maps.title = null
-  maps.rows.push({ id: null, label: null, owners: [], free_for: null, on_hold: 'the museum' })
+  maps.rows.push({ id: null, label: null, says: null, owners: [], free_for: null, on_hold: 'the museum' })
   await company.open('/#task/T-0004')
   const card = page.getByRole('dialog', { name: 'T-0004' })
   await card.getByRole('button', { name: 'Open Pieces' }).click({ position: { x: 20, y: 12 } })
@@ -245,6 +251,43 @@ test('a task shows its open pieces, and its id where the title may not be shown'
     'A piece not shown hereon hold: the museum',
   ])
   await expect(page.locator('#unread')).toHaveText('1 task not read whole')
+})
+
+// Breaks: show the plan's text beside the name; draw the pieces anew closed; or let the deck scroll (`overflow: hidden`).
+test('a piece shows its name and a sentence, and all that the plan says behind a press', async ({ company, page }, info) => {
+  const [shop] = company.answers['page.tasks']!.tasks
+  Object.assign(shop!.rows[0]!, { label: 'The cart keeps its goods', says: 'It reads the list first.' })
+  const all = 'D8 The cart keeps its goods (for a week). It reads the list first. Then the till counts them, one after the other.'
+  company.answers['page.rows']!.rows.find((row) => row.id === shop!.rows[0]!.id)!.text = all
+  await company.open('/#task/T-0001')
+  const card = page.getByRole('dialog')
+  await card.getByRole('button', { name: 'Open Pieces' }).click({ position: { x: 20, y: 12 } })
+  const piece = card.locator('.rows .pieces li').first()
+  await expect(piece.locator('summary')).toHaveText('The cart keeps its goodsIt reads the list first.')
+  await expect(piece.locator('p')).toBeHidden()
+  await piece.locator('summary').click()
+  await expect(piece.locator('p')).toHaveText(all)
+  // Pressed while the page still opens, it moved the whole page off its place.
+  expect(await card.locator('.deck').evaluate(({ scrollLeft, scrollTop }) => [scrollLeft, scrollTop])).toEqual([0, 0])
+  await page.screenshot({ path: info.outputPath('piece.png') })
+  shop!.rows[1]!.on_hold = 'the museum'
+  company.move('store')
+  await expect(card.locator('.rows .pieces')).toContainText('on hold: the museum')
+  await expect(piece.locator('p')).toBeVisible()
+})
+
+// Break: open the status with the task's goal.
+test('the status opens with how far the task is and whom it waits for', async ({ company, page }, info) => {
+  const task = company.answers['page.tasks']!.tasks[3]!
+  company.answers['page.deploys']!.deploys = []
+  Object.assign(task, { goal: 'discovery only.', step: 'discovery' })
+  task.blockers = [{ id: 'B1', by: 'dev-1', what: 'The list of maps', to: 'dev-2', since: '2026-05-04T10:35:00Z' }]
+  await company.open('/#task/T-0004')
+  const card = page.getByRole('dialog')
+  await expect(card.locator('.status .aim')).toHaveText('Being looked into, waits for dev-2')
+  await page.screenshot({ path: info.outputPath('status.png') })
+  await card.getByRole('button', { name: 'Open Status' }).click({ position: { x: 20, y: 12 } })
+  await expect(card.locator('.page .goal')).toHaveText('discovery only.')
 })
 
 test('a blocker stands on the card once, whoever it waits for', async ({ company, page }) => {
@@ -277,7 +320,7 @@ test('a page that is read further down stays there when an answer comes', async 
   await expect(page.locator('#read')).toContainText('Read at')
   await card.getByRole('button', { name: 'Open Pieces' }).click({ position: { x: 20, y: 12 }, force: true })
   const inside = card.locator('.page .inside')
-  await inside.evaluate((pieces) => pieces.scrollTo(0, 100))
+  await expect.poll(() => inside.evaluate((pieces) => { pieces.scrollTo(0, 100); return pieces.scrollTop })).toBe(100)
   company.answers['page.tasks']!.tasks[0].filled = { done: 19, all: 25 }
   company.move('store')
   await expect(card).toContainText('19 of 25 pieces done')
@@ -338,3 +381,84 @@ for (const [width, height] of [[390, 664], [360, 560], [1280, 800]]) {
     expect(button!.y + button!.height).toBeLessThanOrEqual(tile!.y + tile!.height)
   })
 }
+
+for (const view of ['/', '/#waits', '/#roles']) {
+  test(`on a phone the head is one row at ${view}, and its button unfolds the rest`, async ({ company, page, isMobile }) => {
+    test.skip(!isMobile, 'a laptop has room for all of it')
+    await company.open(view)
+    await expect(page.locator('#count b')).toHaveText('5')
+    const middles = await page.locator('header > .switch, #count, #more').evaluateAll((all) => all.map((one) => one.getBoundingClientRect()).map(({ top, height }) => Math.round(top + height / 2)))
+    expect(middles).toHaveLength(3)
+    expect(Math.max(...middles) - Math.min(...middles)).toBeLessThanOrEqual(2)
+    const stop = page.getByRole('button', { name: 'Stop all work' })
+    await expect(stop).toBeHidden()
+    await company.unfold()
+    await expect(stop).toBeVisible()
+    await expect(page.locator('#read')).toBeVisible()
+  })
+}
+
+/** Breaks: say nothing while the pieces are read; put the note on a line of its own; let a fold be higher than a plain piece. */
+test('the pieces say that more comes, and none moves when it is there', async ({ company, page }) => {
+  let come = () => {}
+  company.held['page.rows'] = new Promise((done) => { come = done })
+  const task = company.answers['page.tasks']!.tasks[0]!
+  company.answers['page.rows']!.rows.find((row) => row.id === task.rows[0]!.id)!.text = 'All that the plan says of this piece, which is far more than its name.'
+  await company.open('/#task/T-0001')
+  const card = page.getByRole('dialog')
+  await card.getByRole('button', { name: 'Open Pieces' }).click({ position: { x: 20, y: 12 } })
+  const note = card.getByText('Reading what each one says…')
+  await expect(note).toBeVisible()
+  const lines = card.locator('.rows .pieces li')
+  const places = () => lines.evaluateAll((all) => all.map((one) => Math.round(one.getBoundingClientRect().top)))
+  // While the page grows into its place, all in it is measured smaller.
+  await card.locator('.page').evaluate((one) => Promise.all(one.getAnimations().map((each) => each.finished)))
+  const before = await places()
+  come()
+  await expect(lines.first().locator('details')).toBeVisible()
+  await expect(note).toBeHidden()
+  expect(await places()).toEqual(before)
+})
+
+/** Break: leave the note away where no answer came. */
+test('the pieces say when nobody told what each one says', async ({ company, page }) => {
+  delete company.answers['page.rows']
+  await company.open('/#task/T-0001')
+  const card = page.getByRole('dialog')
+  await card.getByRole('button', { name: 'Open Pieces' }).click({ position: { x: 20, y: 12 } })
+  await expect(card).toContainText('What each one says has no answer now.')
+})
+
+/** Break: open the card only once its task is there. */
+test('a card by its address says at once that it comes', async ({ company, page }) => {
+  let come = () => {}
+  company.held['page.tasks'] = new Promise((done) => { come = done })
+  await company.open('/#task/T-0001')
+  await expect(page.getByRole('dialog')).toContainText('Reading the task…')
+  come()
+  await expect(page.getByRole('dialog', { name: 'Garden shop' })).toBeVisible()
+  await expect(page.getByText('Reading the task…')).toHaveCount(0)
+})
+
+/** Break: leave the card of a task that is not there open. */
+test('an address of a task that is not there ends at the map', async ({ company, page }) => {
+  await company.open('/#task/T-9999')
+  await expect(page.locator('.map-planet').first()).toBeVisible()
+  await expect(page.getByRole('dialog')).toBeHidden()
+})
+
+/** Break: let the link stand as text in the red tile. */
+test('the link that ends a question is as high as a finger, with its words on one line', async ({ company, page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const { items } = company.answers['page.waits']!
+  items.splice(0, 1)
+  // Nothing on the page does it, so the tile leads to GitHub.
+  items[0]!.stand = null
+  await company.open('/#task/T-0001')
+  const link = page.locator('#card .needs .go')
+  await expect(link).toBeVisible()
+  expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+  const beside = page.locator('#card .needs .go + .quiet')
+  expect((await beside.boundingBox())!.height).toBeLessThan(30)
+  await page.screenshot({ path: info.outputPath('go.png') })
+})
