@@ -5,13 +5,31 @@ use std::os::unix::fs::{MetadataExt as _, symlink};
 use std::path::PathBuf;
 
 use co_core::{Cache, Command, CommandRunner, Done, RunError, System, SystemClock};
-use co_disk::{Disk, Kind, KindName, Ran, Run, RunLog, Users, UsersError};
+use co_disk::{Disk, DockerDisk, GaveBack, Kind, KindName, Ran, Run, RunLog, Users, UsersError};
 use rustix::fs::{FlockOperation, flock};
 
 use crate::{Home, TARGET};
 
 /// The folder that takes what goes of the clone's build folder.
 const ASIDE: &str = "work/ada/engine/target/.co-disk-goes";
+
+/// The machine as it is, with a Docker that prints this.
+struct Docker(&'static str);
+
+impl CommandRunner for Docker {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        if command.argv()[0] != "docker" {
+            return System::default().run(command);
+        }
+        Ok(Done {
+            program: "docker".to_owned(),
+            code: Some(0),
+            signal: None,
+            stdout: self.0.into(),
+            stderr: Vec::new(),
+        })
+    }
+}
 
 impl Home {
     fn log(&self) -> RunLog {
@@ -28,7 +46,7 @@ impl Home {
         let disk = Disk {
             rules: &self.rules,
             home: self.folder.path(),
-            runner: &System::default(),
+            runner: &Docker("/disk: 2 KiB (2048 bytes) trimmed\n"),
         };
         let run = Run {
             disk: &disk,
@@ -73,6 +91,7 @@ fn a_run_deletes_what_cargo_wrote_and_nothing_else() {
         (KindName::Builds, 1, seen.goes[0].bytes)
     );
     assert!(ran.ended.is_some() && ran.free_after.is_some());
+    assert_eq!(ran.docker, Some(GaveBack::Bytes(2048)));
     for left in ["CACHEDIR.TAG", "debug/.cargo-lock", "debug/results.json"] {
         assert!(home.is_there(&format!("{TARGET}/{left}")), "{left}");
     }
@@ -245,4 +264,14 @@ fn a_list_of_open_files_that_was_cut_off_is_none() {
     assert!(matches!(Users::now(&Lsof(None)), Err(UsersError::CutOff)));
     assert!(matches!(Users::now(&Lsof(Some(2))), Err(UsersError::CutOff)));
     assert_eq!(Users::now(&Lsof(Some(0))).expect("a list").open.len(), 1);
+}
+
+/// Break: take an answer without a number for nothing to give back.
+#[test]
+fn a_docker_that_names_no_bytes_gave_nothing_back_and_says_so() {
+    let gave = GaveBack::from(DockerDisk(&Docker("the operation is not supported")).give_back());
+    let GaveBack::Nothing(why) = gave else {
+        panic!("{gave:?}")
+    };
+    assert!(why.contains("not supported"), "{why}");
 }

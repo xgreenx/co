@@ -54,6 +54,15 @@ pub(crate) enum NoAnswer {
     /// As many pages wait for a change as may.
     #[error("too many pages wait")]
     Full,
+    /// As many files arrive as may at once.
+    #[error("two files arrive already")]
+    Arriving,
+    /// There is no room for one more file.
+    #[error("too many files wait to be sent, or the disk is full")]
+    NoRoom,
+    /// A file came and could not be kept.
+    #[error("the file could not be kept")]
+    NotKept,
 }
 
 impl From<&Unanswered> for NoAnswer {

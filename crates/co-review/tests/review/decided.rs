@@ -1,5 +1,4 @@
-//! What a member is shown of the owner's decisions: in its brief, in a changed row's message, on the task's page and as
-//! the board's count.
+//! What a member is shown of the owner's decisions: in its brief, on the task's page and as the board's count.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -7,10 +6,10 @@ use std::fs;
 use co_core::company::OWNER;
 use co_fixtures::logs::Warnings;
 use co_fixtures::tasks::REPO;
-use co_ledger::decisions::{PAGE, WORDS_DECIDE};
+use co_ledger::decisions::PAGE;
 use co_review::decided::holding_counts;
 use co_review::plan::HandFile;
-use co_store::task::{Step, Tasks};
+use co_store::task::Step;
 
 use crate::fixture::{Desk, Outcome};
 
@@ -67,45 +66,18 @@ impl Desk {
     }
 }
 
-/// Breaks: give a brief every decision of the task, and the other row's is in it; print the owner's words, and they
-/// are; or drop the counts, and a member hears of no wider one.
+/// A brief says that the decisions for the member's rows come with its next turn, and counts the wider ones. Break: drop
+/// the counts, and a member hears of no wider one.
 #[test]
-fn a_brief_holds_the_rows_and_the_tasks_decisions_and_counts_the_rest() -> Outcome {
+fn a_brief_counts_the_wider_decisions() -> Outcome {
     let desk = Desk::with_decisions()?;
-    let task = &desk.task;
-    let brief = desk.co("manager").brief(task, "local_developer", None)?;
+    let brief = desk.co("manager").brief(&desk.task, "local_developer", None)?;
     let shown = format!(
-        "{ROW_A}\n{OWNER}'s decisions that hold for your part. {words}\n\
-         - P-0001 2026-12-01: the lock is brass (row A; until its rows are done)\n\
-         - P-0003 2026-12-01: no key leaves the shop (whole task; until the task closes)\n\
-         More of {OWNER}'s decisions: 1 for other rows (`co decision list {task}`), 1 for {REPO} \
+        "{ROW_A}\n{OWNER}'s decisions for your open rows come with your next turn. Beside them: 1 for {REPO} \
          (`co decision list --for {REPO}`), 1 for the company (`co decision list --for company`), 1 not sorted yet \
-         (`co recall` finds them).\nAnswer in a line",
-        words = *WORDS_DECIDE
+         (`co recall` finds them).\nAnswer in a line"
     );
     assert!(brief.contains(&shown), "{brief}");
-    assert!(!brief.contains("words of"), "{brief}");
-    Ok(())
-}
-
-/// Break: name the whole task's decisions with a changed row, and P-0003 is there.
-#[test]
-fn a_changed_row_comes_with_its_own_decisions_alone() -> Outcome {
-    let desk = Desk::with_decisions()?;
-    let co = desk.co("manager");
-    let task = co.store.load(&desk.task)?;
-    let told = co.rows_changed(&task, &[ROW_A.to_owned()])?;
-    let own = format!(
-        "{ROW_A}\n{OWNER}'s decisions that hold for them. {words}\n\
-         - P-0001 2026-12-01: the lock is brass (row A; until its rows are done)\n",
-        words = *WORDS_DECIDE
-    );
-    assert!(told.ends_with(&own), "{told}");
-    desk.decided(&[])?;
-    assert!(
-        co.rows_changed(&task, &[ROW_A.to_owned()])?
-            .ends_with(&format!("{ROW_A}\n"))
-    );
     Ok(())
 }
 
@@ -168,37 +140,7 @@ fn a_log_that_does_not_read_stops_no_plan_write_and_no_brief() -> Outcome {
     assert!(said.contains("the decision log does not read"), "{said}");
     assert_eq!((desk.file("plan.md").as_str(), desk.file(PAGE.name())), (PLAN, page));
     let brief = co.brief(&desk.task, "local_developer", None)?;
-    let left_out = format!("{OWNER}'s decisions are not listed here: their log does not read now.\nAnswer in a line");
+    let left_out = format!("{OWNER}'s decisions are not counted here: their log does not read now.\nAnswer in a line");
     assert!(brief.contains(&left_out), "{brief}");
-    let task = co.store.load(&desk.task)?;
-    assert!(
-        co.rows_changed(&task, &[ROW_A.to_owned()])?
-            .ends_with(&format!("{ROW_A}\n"))
-    );
-    Ok(())
-}
-
-/// Break: list the whole task's decisions however many they are, and a member's hook hands on only the brief's start.
-#[test]
-fn a_brief_counts_the_whole_tasks_decisions_that_do_not_fit() -> Outcome {
-    let desk = Desk::with_decisions()?;
-    let task = &desk.task;
-    let settles = "a".repeat(200);
-    let of = |rows: &str| format!(r#"{{"level": {{"task": {{"task": "{task}", "rows": [{rows}]}}}}, "ends": "task"}}"#);
-    let whole = of("");
-    let ids: Vec<String> = (2..=41).map(|n| format!("P-{n:04}")).collect();
-    let row = of(r#""A""#);
-    let mut decisions = vec![("P-0001", "the lock is brass", Some(row.as_str()))];
-    decisions.extend(
-        ids.iter()
-            .map(|id| (id.as_str(), settles.as_str(), Some(whole.as_str()))),
-    );
-    desk.decided(&decisions)?;
-    let brief = desk.co("manager").brief(task, "local_developer", None)?;
-    let shown = format!(
-        "- P-0001 2026-12-01: the lock is brass (row A; until the task closes)\n\
-         More of {OWNER}'s decisions: 40 for the whole task (`co decision list {task}`).\nAnswer in a line"
-    );
-    assert!(brief.contains(&shown), "{brief}");
     Ok(())
 }

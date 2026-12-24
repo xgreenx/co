@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::button::list::ListPress;
+use crate::files::Picked;
 use crate::queue::HeldPr;
 use crate::word::{Form, Word};
 
@@ -216,7 +217,7 @@ impl Shown {
     }
 
     /// Each text of it.
-    fn texts(&self) -> impl Iterator<Item = &str> {
+    pub fn texts(&self) -> impl Iterator<Item = &str> {
         let facts = self.facts.iter().flat_map(|part| [part.name.as_str(), &part.text]);
         let notes = self.notes.iter().map(String::as_str);
         [self.words.as_str()].into_iter().chain(facts).chain(notes)
@@ -250,6 +251,9 @@ pub enum Sent {
     Ask {
         /// The word.
         word: Word,
+        /// The files it carries.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        files: Vec<Picked>,
     },
     /// A word, once its sentence was read.
     Word(Form),

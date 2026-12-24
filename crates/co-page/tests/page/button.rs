@@ -24,7 +24,7 @@ use jiff::Timestamp;
 use crate::day::{Page, at};
 use crate::waits::{details, item};
 
-const HEAD: &str = "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c";
+pub(crate) const HEAD: &str = "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c";
 
 /// What GitHub tells of each button: what a merge shows beside its own parts, or why it can't be pressed.
 pub(crate) enum Told {
