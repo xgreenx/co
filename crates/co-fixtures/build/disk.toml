@@ -3,6 +3,7 @@
 repos = ["acme/engine"]
 clones = ["work/ada"]
 keep = ["work/ada/results"]
+images = ["postgres"]
 
 [[caches]]
 path = ".cargo/registry/cache"

@@ -66,6 +66,7 @@ impl DiskArgs {
             KindName::Builds => "Build folders",
             KindName::Caches => "Caches",
             KindName::Packages => "Installed packages",
+            KindName::Images => "Docker images",
         };
         let mut text = format!(
             "\n{name}: {} could go from {}, {} stay\n",
