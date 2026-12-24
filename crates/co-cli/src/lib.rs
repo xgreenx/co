@@ -17,6 +17,7 @@ pub mod cmd {
     pub mod company;
     pub mod daemon;
     pub mod disk;
+    mod doers;
     pub mod env_file;
     pub mod hook;
     pub mod knowledge;

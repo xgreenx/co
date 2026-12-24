@@ -85,6 +85,8 @@ fn tests_by_name_and_the_check_of_one_crate_are_short() {
     for line in [
         "cargo test -p engine a_name",
         "cargo test --package=engine --test suite a_name -- --exact",
+        "cargo test --workspace --test suite a_name",
+        "cargo test --locked --workspace --test suite a_name -- --exact",
         "cargo check -p engine",
     ] {
         assert_eq!(Lane::of(&words(line)), Lane::Short, "{line}");
@@ -97,6 +99,13 @@ fn tests_by_name_and_the_check_of_one_crate_are_short() {
         "cargo test a_name",
         "cargo test -p engine -p wheel a_name",
         "cargo test --workspace -p engine a_name",
+        "cargo test --workspace a_name",
+        "cargo test --workspace --test suite",
+        "cargo test --workspace --test s* a_name",
+        "cargo test --workspace --test suite --test other a_name",
+        "cargo test --workspace --test suite --bins a_name",
+        "cargo test --workspace -p engine --test suite a_name",
+        "cargo check --workspace -p engine",
         "cargo check",
         "cargo build -p engine",
         "all-tests -p engine a_name",
