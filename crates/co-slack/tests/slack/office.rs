@@ -13,7 +13,7 @@ use serde::Deserialize;
 
 use crate::made_up::{MadeUp, Reply};
 
-pub const SETTINGS: &str = r#"
+pub(crate) const SETTINGS: &str = r#"
 [default]
 company = "read"
 outside = "none"
