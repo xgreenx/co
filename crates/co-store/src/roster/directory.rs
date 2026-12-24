@@ -130,8 +130,9 @@ impl Directory {
         self.called.key(typed).unwrap_or(typed)
     }
 
-    /// Whether `address` names a role, and no member or session name.
+    /// Whether `address` names a role, by its key or by what it is called, and the key is no member or session name.
     pub fn is_role(&self, address: &str) -> bool {
+        let address = self.address(address);
         self.roles.contains_key(address)
             && !self.names.contains_key(address)
             && !self.names.values().any(|name| name == address)
