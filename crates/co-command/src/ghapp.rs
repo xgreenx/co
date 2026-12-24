@@ -486,8 +486,7 @@ impl Http for Curl {
         };
         let answer = Answer::of(&String::from_utf8_lossy(&done.stdout));
         if !done.succeeded() {
-            let stderr = String::from_utf8_lossy(&done.stderr);
-            let said = format!("{} {}", stderr.trim(), GitHubMessage(&answer.body));
+            let said = format!("{} {}", done.said(), GitHubMessage(&answer.body));
             let said = said.trim().to_owned();
             return Err(match done.code {
                 Some(HTTP_ERROR) => AppError::Refused { method, url, said },
@@ -623,8 +622,7 @@ impl TokenCache {
         let command = Command::new(argv, self.deadline).env(system_env()).input(request);
         let (detail, answer) = match System::default().run(&command) {
             Ok(done) => {
-                let stderr = String::from_utf8_lossy(&done.stderr).trim().to_owned();
-                let detail = if done.succeeded() { String::new() } else { stderr };
+                let detail = if done.succeeded() { String::new() } else { done.said() };
                 (detail, String::from_utf8_lossy(&done.stdout).into_owned())
             }
             Err(e) => (e.to_string(), String::new()),
@@ -887,7 +885,7 @@ impl<H: Http, C: Clock> App<H, C> {
         if !signed.succeeded() {
             return Err(AppError::Sign {
                 key: key.to_owned(),
-                said: String::from_utf8_lossy(&signed.stderr).trim().to_owned(),
+                said: signed.said(),
             });
         }
         Ok(format!("{signing}.{}", URL_SAFE_NO_PAD.encode(&signed.stdout)))

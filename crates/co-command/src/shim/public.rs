@@ -203,7 +203,7 @@ impl Shim<'_> {
         }
         Err(ShimError::Public {
             repo: public.repo.clone(),
-            said: String::from_utf8_lossy(&done.stderr).trim().to_owned(),
+            said: done.said(),
         })
     }
 }
