@@ -234,8 +234,8 @@ struct Read {
     held: Mutex<LruCache<(Repo, String, Sha), ()>>,
     /// Each commit a branch or a head lacked, by repository and its last commit then: a commit's history never changes.
     lacked: Mutex<LruCache<(Repo, String, Sha), ()>>,
-    /// Each PR and commit whose answer the log was told of, by who told it: a look asks again for each verdict.
-    told: Mutex<LruCache<(&'static str, String, String), ()>>,
+    /// Each PR and the commits asked about whose answer the log was told of, by who told it: each look asks again.
+    told: Mutex<LruCache<(&'static str, String, Vec<String>), ()>>,
 }
 
 /// GitHub's answer about two commits, which stays as it is.
@@ -419,9 +419,13 @@ impl<'a> Carry<'a> {
         error
     }
 
-    /// Whether `teller` tells the log of the PR at `url` at `sha` for the first time.
-    fn first(&self, teller: &'static str, url: &str, sha: &str) -> bool {
-        let told = (teller, url.to_owned(), sha.to_owned());
+    /// Whether `teller` tells the log of the PR at `url` and these `commits` for the first time.
+    fn first(&self, teller: &'static str, url: &str, commits: &[&str]) -> bool {
+        let told = (
+            teller,
+            url.to_owned(),
+            commits.iter().copied().map(String::from).collect(),
+        );
         self.read.told.enter().put(told, ()).is_none()
     }
 
@@ -438,7 +442,7 @@ impl<'a> Carry<'a> {
                 Ok(Some(earlier)) if earlier == tip || heads.contains(&earlier) => return Ok(Vec::new()),
                 Ok(Some(earlier)) => heads.push(earlier),
                 Err(error) if error.answered() => {
-                    if self.first("chain", url, sha) {
+                    if self.first("chain", url, &[sha]) {
                         tracing::warn!(
                             pr = url,
                             sha,
@@ -490,7 +494,7 @@ impl<'a> Carry<'a> {
             match held(carry) {
                 Ok(held) => Ok(held),
                 Err(error) if error.answered() => {
-                    if carry.first("shown", url, given) {
+                    if carry.first("shown", url, &[given]) {
                         tracing::warn!(
                             pr = url,
                             given,
@@ -553,12 +557,15 @@ impl<'a> Carry<'a> {
     /// branch has now: against the base it was given on (`same`), or against a PR below that has merged since
     /// (`landed`). A verdict with no recorded base tip, or an answer without those lines, is no.
     pub fn kept(&mut self, url: &str, sha: &str, verdict: &Verdict) -> Result<bool, CarryError> {
-        if verdict.base_sha.is_none() || verdict.sha.as_deref().is_none_or(str::is_empty) {
+        let Some(given) = verdict.sha.as_deref().filter(|given| !given.is_empty()) else {
             return Ok(false);
-        }
+        };
         let Ok(pr) = url.parse::<PullRequestRef>() else {
             return Ok(false);
         };
+        if verdict.base_sha.is_none() {
+            return Ok(false);
+        }
         self.alone(url, |carry| {
             carry.unfailed(url, sha)?;
             let kept = carry.base(&pr).and_then(|base| {
@@ -567,11 +574,11 @@ impl<'a> Carry<'a> {
             match kept {
                 Ok(same) => Ok(same),
                 Err(error) if error.answered() => {
-                    if carry.first("kept", url, sha) {
+                    if carry.first("kept", url, &[sha, given]) {
                         tracing::warn!(
                             pr = url,
                             sha,
-                            given = verdict.sha.as_deref(),
+                            given,
                             %error,
                             "co_github::Carry::kept: GitHub's answer does not show the PR's lines, so the verdict given at \
                              another commit does not count at this one"

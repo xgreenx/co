@@ -56,10 +56,10 @@ fn a_pr_github_has_no_compare_of_counts_the_verdict_for_nothing_and_warns() {
     );
 }
 
-/// A PR's answer goes to the log once at a commit, whichever verdict asks, and again at the next one. Break: `first`
-/// answering yes each time.
+/// An answer goes to the log once for a head and the commit a verdict was given at, and again for another of either.
+/// Breaks: `first` answering yes each time; `kept` leaving `given` out of what it asks `first`.
 #[test]
-fn an_answer_that_shows_no_lines_is_told_once_at_each_commit() {
+fn an_answer_that_shows_no_lines_is_told_once_for_each_head_and_verdict() {
     let cache = TempDir::new().expect("a folder");
     let github = held();
     let verdict = |given: &str| Verdict {
@@ -75,8 +75,10 @@ fn an_answer_that_shows_no_lines_is_told_once_at_each_commit() {
         }
     });
     let told: Vec<&str> = said.lines().filter(|line| line.contains("Carry::kept")).collect();
-    assert_eq!(told.len(), 2, "{said}");
-    assert!(told[0].contains(HEAD) && told[1].contains(&next), "{said}");
+    let of = |head: &str, given: &str| format!("sha=\"{head}\" given=\"{}\"", given.repeat(40));
+    let expected = [of(HEAD, "a"), of(HEAD, "b"), of(&next, "a")];
+    assert_eq!(told.len(), expected.len(), "{said}");
+    assert!(told.iter().zip(&expected).all(|(line, of)| line.contains(of)), "{said}");
 }
 
 /// A `gh` that hangs told nothing of the PR, so whether the verdict counts is an error, not a no. Break: `answered`

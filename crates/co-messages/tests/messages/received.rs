@@ -152,8 +152,8 @@ fn id(text: &str) -> MessageId {
     text.parse().unwrap_or_else(|e| panic!("{e}"))
 }
 
-/// A message whose recipient is no session is told of once, however often it is read, and another one too. Break: warn at
-/// each read.
+/// Each recipient by no session is told of once for a message, however often it is read. Breaks: warn at each read; or
+/// remember the message alone, and its second such recipient is never named.
 #[test]
 fn a_recipient_by_no_session_is_told_once_for_each_message() {
     let sent = |number: &str| Sent {
@@ -161,7 +161,7 @@ fn a_recipient_by_no_session_is_told_once_for_each_message() {
         at: "2026-12-17T16:00:00+00:00".parse().unwrap_or_else(|e| panic!("{e}")),
         sender: "local_lead".into(),
         name: "lead-2".into(),
-        to: vec!["dev-2".into(), "local_dev".into()],
+        to: vec!["dev-2".into(), "dev-3".into(), "local_dev".into()],
         address: "dev-2".into(),
         text: "Which base?".into(),
         meeting: None,
@@ -182,6 +182,15 @@ fn a_recipient_by_no_session_is_told_once_for_each_message() {
         }
     });
     let told: Vec<&str> = said.lines().filter(|line| line.contains("by no session")).collect();
-    assert_eq!(told.len(), 2, "{said}");
-    assert!(told[0].contains("M-0007") && told[1].contains("M-0008"), "{said}");
+    let expected = [
+        ("M-0007", "dev-2"),
+        ("M-0007", "dev-3"),
+        ("M-0008", "dev-2"),
+        ("M-0008", "dev-3"),
+    ];
+    assert_eq!(told.len(), expected.len(), "{said}");
+    let named = |(line, (id, member)): (&&str, &(&str, &str))| {
+        line.contains(id) && line.contains(&format!("member=\"{member}\""))
+    };
+    assert!(told.iter().zip(&expected).all(named), "{said}");
 }

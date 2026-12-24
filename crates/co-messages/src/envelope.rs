@@ -149,13 +149,13 @@ pub struct Received {
     pub moved_from: Option<String>,
 }
 
-/// The messages whose recipient by no session the log was told of: each read of one meets it again.
-static NAMED: Mutex<BTreeSet<MessageId>> = Mutex::new(BTreeSet::new());
+/// Each message and its recipient by no session that the log was told of: each read of one meets it again.
+static NAMED: Mutex<BTreeSet<(MessageId, String)>> = Mutex::new(BTreeSet::new());
 
 impl Received {
     /// `sent` as a session receives it, each recipient labelled by `label`; the owner, whom an answer goes to, is none.
     /// A recipient the log names by no session, an old task row keyed by a name, is left out of `to` and the labels,
-    /// with a warning naming it, one for each message in a process.
+    /// with a warning naming it, told once in a process.
     pub fn of(sent: &Sent, label: impl Fn(&str) -> String) -> Result<Received, SenderError> {
         let sender: Sender = sent.sender.parse()?;
         let (to, labels) = sent
@@ -166,7 +166,7 @@ impl Received {
                 Ok(session) => Some((session, label(member))),
                 Err(e) => {
                     let mut named = NAMED.lock().unwrap_or_else(PoisonError::into_inner);
-                    if named.insert(sent.id) {
+                    if named.insert((sent.id, member.clone())) {
                         tracing::warn!(
                             id = %sent.id,
                             member,
