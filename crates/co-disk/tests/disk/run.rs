@@ -184,7 +184,6 @@ fn a_cache_goes_whole_after_a_run_that_died_before_its_first_move() {
     home.write("cache/engine.crate", "a crate");
     fs::create_dir(home.path("cache/.co-disk-goes")).expect("a folder");
     home.rules.caches = vec![Cache {
-        name: "crates".to_owned(),
         path: PathBuf::from("cache"),
         locks: Vec::new(),
     }];
