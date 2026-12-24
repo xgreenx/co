@@ -1,5 +1,6 @@
 //! `page.waits`: what it says of each thing that waits on the owner, and what it counts alone.
 
+use std::fs;
 use std::sync::Arc;
 
 use co_core::company::OWNER_WORD;
@@ -274,7 +275,8 @@ fn an_answer_that_ends_a_decision_says_what_that_one_settled() {
     }
 }
 
-/// Breaks: hold the item back with the decision, or say what that one settled.
+/// Breaks: hold the item back with the decision, say what that one settled, or leave out the page's check of its
+/// words.
 #[test]
 fn an_answer_that_ends_a_decision_the_page_may_not_show_stays_and_does_not_name_it() {
     let page = Page::open();
@@ -287,7 +289,16 @@ fn an_answer_that_ends_a_decision_the_page_may_not_show_stays_and_does_not_name_
         task: Some("T-0008".into()),
         ..cart()
     };
-    let held = page.says([named("The till of T-0008 is red."), named(&secret), recorded_elsewhere]);
+    let said = Draft {
+        words: "The till of T-0008 is red.".into(),
+        ..cart()
+    };
+    let held = page.says([
+        named("The till of T-0008 is red."),
+        named(&secret),
+        recorded_elsewhere,
+        said,
+    ]);
     let nobodys = "P-0999".parse().expect("a decision");
     let items: Vec<Awaited> = held
         .into_iter()
@@ -300,8 +311,29 @@ fn an_answer_that_ends_a_decision_the_page_may_not_show_stays_and_does_not_name_
     let ends = |item: &WaitingItem| item.details.as_ref().expect("the details").choices[0].ends.clone();
     assert_eq!(
         waits.items.iter().map(ends).collect::<Vec<_>>(),
-        vec![Some(Ended::Earlier); 4]
+        vec![Some(Ended::Earlier); 5]
     );
+}
+
+/// Without the projects no decision can be judged: each reads as an earlier one, and the list stands. Break: refuse
+/// the answer.
+#[test]
+fn the_list_stands_when_the_projects_cannot_be_read() {
+    let page = Page::open();
+    let ids = page.says([cart()]);
+    fs::remove_file(page.home.path().join("build").join("projects.toml")).expect("the projects");
+    let items = ids.into_iter().map(|id| ending(1, id)).chain([item(2, "Pick a name")]);
+    let waits = page.waits(items.collect());
+    let ends: Vec<_> = waits
+        .items
+        .iter()
+        .map(|item| {
+            item.details
+                .as_ref()
+                .and_then(|details| details.choices.first()?.ends.clone())
+        })
+        .collect();
+    assert_eq!(ends, [Some(Ended::Earlier), None]);
 }
 
 /// Breaks: leave out what a decision keeps; or show the words of one that names what the page never shows.

@@ -335,17 +335,20 @@ impl Serves for OwnerWaits {
             .collect::<Result<_, _>>()
             .map_err(|error| Refusal::new(format!("an item gives no mark: {error}")))?;
         let ended = self.ended(&awaited)?;
-        let projects = Projects::of(&self.build)?;
+        // Without the projects no decision can be judged; each reads as an earlier one, and the list still stands.
+        let projects = Projects::of(&self.build)
+            .inspect_err(|error| tracing::warn!(%error, "co-page: the waiting list names no decision"))
+            .ok();
         let numbered = |n: u32| awaited.iter().find(|marked| marked.awaited.n == n);
         self.staff.read(|index, _| {
-            let places = Places::of(index, projects);
+            let places = projects.map(|projects| Places::of(index, projects));
             let ended: Named = ended
                 .into_iter()
                 .map(|(id, decision)| {
                     (
                         id,
                         Placed {
-                            repos: reader.repos_of(&decision, &places),
+                            repos: places.as_ref().and_then(|places| reader.repos_of(&decision, places)),
                             decision,
                         },
                     )
