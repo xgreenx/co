@@ -80,7 +80,7 @@ impl Staff {
         fs::create_dir_all(&records).expect("the records folder");
         for (n, member) in members.iter().enumerate() {
             let record = SessionRecord {
-                session_id: Some(Self::conversation(n).to_string()),
+                session_id: Some(Self::conversation(n)),
                 host_session_id: Some(format!("local_{member}")),
                 updated_at: Some(n as i64),
                 ..SessionRecord::default()
