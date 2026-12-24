@@ -10,7 +10,7 @@ use co_core::{
     At, Blocker, Body, Build, Config, Created, Decision, Event, Fix, Moved, Orbit, PrSettled, PrState, Refusal,
     ReposAdded, Resolved, StepTaken, Tags, Taken, TaskId, Trigger, Verdict,
 };
-use co_fixtures::tasks::{linked, pull, subject};
+use co_fixtures::tasks::{assigned, linked, pull, subject};
 use co_messages::members::KeptStaff;
 use co_page::day::{Ask, Day, DayRoute, Days, Did, Happened};
 use co_shown::{Line, PageList, PageScreen, Screens, Stored};

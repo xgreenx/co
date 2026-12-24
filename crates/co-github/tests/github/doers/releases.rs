@@ -63,7 +63,7 @@ fn a_draft_that_changed_is_not_published() {
         let company = Company::new(script.gh());
         let seen = company.doers().start(&publish(), &doer("owner"), &before(&OWNER_LOGIN));
         assert!(matches!(seen, Seen::NotDone { .. }), "{seen:?}");
-        assert_eq!(writes(&script), 0);
+        assert_eq!(script.writes(), 0);
     }
 }
 

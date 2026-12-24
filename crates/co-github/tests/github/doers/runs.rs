@@ -120,7 +120,7 @@ fn a_start_follows_the_run_github_names() {
         script.body(3),
         r#"{"ref":"refs/heads/main","inputs":{"network":"testnet"},"return_run_details":true}"#
     );
-    assert_eq!(writes(&script), 1);
+    assert_eq!(script.writes(), 1);
     let ended = ScriptedGh::new(&[Answer::ok(Rolled::by(&OWNER_LOGIN, Some("success")).json())]);
     let company = Company::new(ended.gh());
     let seen = company.doers().seen(&start(), &before(&OWNER_LOGIN), Some(RUN));
@@ -179,7 +179,7 @@ fn a_branch_that_moved_starts_nothing() {
     let company = Company::new(script.gh());
     let seen = company.doers().start(&start(), &doer("owner"), &before(&OWNER_LOGIN));
     assert!(matches!(seen, Seen::NotDone { .. }), "{seen:?}");
-    assert_eq!(writes(&script), 0);
+    assert_eq!(script.writes(), 0);
 }
 
 /// Without GitHub's answer to the start nothing says what a run was given. Break: call one new run's success the act's,

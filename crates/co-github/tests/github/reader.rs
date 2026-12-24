@@ -26,10 +26,6 @@ impl ReadTokens for Installed {
     }
 }
 
-fn reads(script: &ScriptedGh) -> Gh {
-    script.gh().reading_with(Installed)
-}
-
 fn prs(urls: &[&str]) -> Vec<PullRequestRef> {
     urls.iter().map(|url| url.parse().expect("a PR link")).collect()
 }
@@ -90,7 +86,7 @@ fn batch(prs: &[String]) -> Answer {
 #[test]
 fn a_read_runs_as_the_app_where_it_is_installed() {
     let script = ScriptedGh::new(&[Answer::ok(r#"{"default_branch": "main"}"#)]);
-    let gh = reads(&script);
+    let gh = script.gh().reading_with(Installed);
     for name in ["acme/r", "else/r"] {
         assert_eq!(gh.repo_default_branch(&repo(name)).expect("an answer"), "main");
     }
@@ -104,7 +100,11 @@ fn a_batch_asks_each_login_for_its_own_accounts() {
         batch(&[settled("ours", "MEMBER")]),
         batch(&[settled("theirs", "MEMBER")]),
     ]);
-    let read = reads(&script).settlements(&prs(&[ELSEWHERE, URL])).expect("both");
+    let read = script
+        .gh()
+        .reading_with(Installed)
+        .settlements(&prs(&[ELSEWHERE, URL]))
+        .expect("both");
     assert_eq!(script.tokens(), [APP, HOLDER]);
     assert_eq!(read[&prs(&[URL])[0]].title.text, "ours");
     assert_eq!(read[&prs(&[ELSEWHERE])[0]].title.text, "theirs");
@@ -119,7 +119,11 @@ fn whom_the_app_takes_for_an_outsider_the_other_login_is_asked_of() {
             batch(&[settled("a", "MEMBER"), settled("b", stranger)]),
             batch(&[settled("b", "MEMBER")]),
         ]);
-        let read = reads(&script).settlements(&prs(&[URL, OTHER])).expect("both");
+        let read = script
+            .gh()
+            .reading_with(Installed)
+            .settlements(&prs(&[URL, OTHER]))
+            .expect("both");
         assert_eq!(script.tokens(), [APP, HOLDER]);
         assert!(
             !script.calls()[1].concat().contains("number: 7"),
@@ -140,7 +144,11 @@ fn a_poster_the_app_takes_for_an_outsider_is_asked_of_on_the_other_login() {
         [member, member, "NONE"],
     ] {
         let script = ScriptedGh::new(&[batch(&[activity(ties)]), batch(&[activity([member; 3])])]);
-        let read = reads(&script).activity(&prs(&[URL])).expect("the activity");
+        let read = script
+            .gh()
+            .reading_with(Installed)
+            .activity(&prs(&[URL]))
+            .expect("the activity");
         assert_eq!(script.tokens(), [APP, HOLDER], "{ties:?}");
         let notes: Vec<bool> = read.values().flat_map(|pr| &pr.notes).map(|note| note.member).collect();
         assert_eq!(notes, [true, true], "{ties:?}");
@@ -151,7 +159,11 @@ fn a_poster_the_app_takes_for_an_outsider_is_asked_of_on_the_other_login() {
 #[test]
 fn a_heads_opener_the_app_takes_for_an_outsider_is_asked_of_on_the_other_login() {
     let script = ScriptedGh::new(&[batch(&[head("CONTRIBUTOR")]), batch(&[head("MEMBER")])]);
-    let read = reads(&script).heads(&prs(&[URL])).expect("the head");
+    let read = script
+        .gh()
+        .reading_with(Installed)
+        .heads(&prs(&[URL]))
+        .expect("the head");
     assert_eq!(script.tokens(), [APP, HOLDER]);
     assert!(read.values().all(|head| head.member));
 }
@@ -161,7 +173,11 @@ fn a_heads_opener_the_app_takes_for_an_outsider_is_asked_of_on_the_other_login()
 #[test]
 fn checks_are_read_on_the_login_gh_holds() {
     let script = ScriptedGh::new(&[Answer::ok(r#"{"data": {}}"#)]);
-    reads(&script).checks(&prs(&[URL])).expect("an answer");
+    script
+        .gh()
+        .reading_with(Installed)
+        .checks(&prs(&[URL]))
+        .expect("an answer");
     assert_eq!(script.tokens(), [HOLDER]);
 }
 
@@ -181,7 +197,12 @@ fn a_pr_a_part_of_which_github_refuses_is_not_read() {
     for (errors, read) in [("", 1), (refused.as_str(), 0)] {
         let script = ScriptedGh::new(&[answer(errors)]);
         assert_eq!(
-            reads(&script).checks(&prs(&[URL])).expect("an answer").len(),
+            script
+                .gh()
+                .reading_with(Installed)
+                .checks(&prs(&[URL]))
+                .expect("an answer")
+                .len(),
             read,
             "{errors}"
         );
@@ -201,7 +222,7 @@ fn what_github_does_not_show_the_app_the_other_login_is_asked_for() {
             r#"{"data": {"repository": {"commit": {"oid": "cccccccccccccccccccccccccccccccccccccccc"}, "file": {"text": "t"}}}}"#,
         ),
     ]);
-    let gh = reads(&script);
+    let gh = script.gh().reading_with(Installed);
     assert_eq!(gh.repo_default_branch(&repo("acme/r")).expect("an answer"), "main");
     assert_eq!(gh.settlements(&prs(&[URL])).expect("an answer").len(), 1);
     let text = gh.file_text(&repo("acme/r"), "a.txt", "main").expect("an answer");
@@ -214,7 +235,9 @@ fn what_github_does_not_show_the_app_the_other_login_is_asked_for() {
 #[test]
 fn a_query_the_app_may_not_read_is_an_error() {
     let script = ScriptedGh::new(&[Answer::failed(format!("gh: {REFUSED} (HTTP 403)"))]);
-    let refused = reads(&script)
+    let refused = script
+        .gh()
+        .reading_with(Installed)
         .repo_default_branch(&repo("acme/r"))
         .expect_err("a refusal");
     assert!(refused.to_string().contains(REFUSED), "{refused}");
@@ -225,7 +248,7 @@ fn a_query_the_app_may_not_read_is_an_error() {
 #[test]
 fn the_app_s_limit_stops_its_own_reads_alone() {
     let script = ScriptedGh::new(&[Answer::failed(LIMITED), Answer::ok(r#"{"default_branch": "main"}"#)]);
-    let gh = reads(&script);
+    let gh = script.gh().reading_with(Installed);
     gh.repo_default_branch(&repo("acme/r")).expect_err("a refusal");
     let paused = gh.repo_default_branch(&repo("acme/r")).expect_err("a pause");
     assert!(matches!(paused, GitHubError::Paused { .. }), "{paused}");
@@ -243,7 +266,7 @@ fn a_read_with_a_reserve_goes_on_past_the_app_s_limit() {
         Answer::failed(LIMITED),
         batch(&[settled("a", "MEMBER")]),
     ]);
-    let gh = reads(&script).with_reserve();
+    let gh = script.gh().reading_with(Installed).with_reserve();
     for _ in 0..2 {
         assert_eq!(gh.repo_default_branch(&repo("acme/r")).expect("an answer"), "main");
     }

@@ -22,7 +22,7 @@ use co_store::task::{Step, Tasks as _};
 use jiff::SignedDuration;
 use tempfile::TempDir;
 
-use crate::question::{ARCHITECT, DEVELOPER, Kitchen, LEAD, MANAGER, PEER, answer, whom};
+use crate::question::{ARCHITECT, DEVELOPER, Kitchen, LEAD, MANAGER, PEER, answer, up, whom};
 use crate::resolve::Desk;
 use crate::word::Press as _;
 

@@ -26,7 +26,7 @@ use co_messages::doubles::{NoSecret, Unasked};
 use co_messages::envelope::{Kind, MergeAsk, MessageId, Outgoing, ReadRoute, SendRoute, SentTo};
 use co_messages::members::{Reach, Staff};
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Awaited, Ending, Record, RunNow, Sent, Until, Wake};
+use co_messages::messages::record::{Awaited, Ending, Record, RunNow, Until, Wake};
 use co_messages::messages::room::Room;
 use co_messages::msg::awaited::{Blockers, Following};
 use co_messages::msg::delivered::Deliveries;

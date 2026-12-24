@@ -1427,7 +1427,11 @@ fn a_message_no_longer_due_is_forgotten_as_woken() {
 fn no_file_but_ring_json_names_a_member_s_conversation() {
     let bench = Bench::peer();
     bench.starts_from(&RingState::default());
-    fs::write(bench.home().watcher().join("woken.json"), RESUMED).unwrap();
+    fs::write(
+        bench.home().watcher().join("woken.json"),
+        serde_json::to_vec(&resumed(&[PEER])).unwrap(),
+    )
+    .unwrap();
     let ringer = bench.ringer();
     bench.mail.owes("peer", &[("M-200001", false)]);
     let stranded = [(member_name("peer"), "no conversation of it is known")];
@@ -2078,7 +2082,7 @@ fn with_no_append_the_loop_keeps_one_ask_of_at_most_a_minute() {
 fn a_member_is_reached_by_a_running_session_or_a_conversation_a_wake_can_resume() {
     let folder = tempfile::tempdir().expect("a temporary folder");
     let ringer = folder.path().join("ring.json");
-    fs::write(&ringer, RESUMED).expect("the ringer's state");
+    fs::write(&ringer, serde_json::to_vec(&resumed(&[PEER])).unwrap()).expect("the ringer's state");
     let reached = |machine: Machine, member: &str| {
         let wakeable = Wakeable {
             processes: Arc::new(machine),

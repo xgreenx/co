@@ -25,7 +25,6 @@ use co_cli::cmd::env_file::EnvFile;
 use co_cli::cmd::hook::call::{ToolCall, ToolInput, ToolResponse};
 use co_cli::cmd::msg::Desk;
 use co_cli::cmd::staff::StartInput;
-use co_core::Way;
 use co_core::company::OWNER;
 use co_core::daemon::{Route as _, Socket, StoreId, Unanswered, ask};
 use co_core::{

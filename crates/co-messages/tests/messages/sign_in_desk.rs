@@ -20,6 +20,7 @@ use tempfile::TempDir;
 use crate::door::{BOSS, DEV, Office, asking, label};
 use crate::passkey::{AWAY, PAGE, Phone};
 use crate::provider::{Page, back, says};
+use crate::signed_in::safari;
 
 /// Names the session whose process asks: 1 the manager's, any other the developer's.
 struct ByPid;
@@ -39,6 +40,11 @@ struct Desk {
 }
 
 impl Desk {
+    /// What the managers were told, oldest first.
+    fn told(&self) -> Vec<String> {
+        self.room.texts(BOSS).expect("the log reads")
+    }
+
     /// One that asks a new browser for two kinds of proofs, over a provider that vouches for one account.
     fn open() -> Desk {
         let folder = tempfile::tempdir().expect("a folder");

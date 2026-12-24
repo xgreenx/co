@@ -284,7 +284,7 @@ impl Clone {
     fn later(&self) -> Outcome<String> {
         let path = self.path();
         path.put("a.txt", "two\nthree\n")?;
-        path.commit("one more line")
+        Ok(path.commit_all("one more line"))
     }
 }
 
@@ -333,7 +333,7 @@ impl Clone {
             .args(["merge", "-q", "--no-ff", "--no-commit", other])
             .output()?;
         path.put(name, text)?;
-        path.commit("merge the base")
+        Ok(path.commit_all("merge the base"))
     }
 
     /// The step to `head` as a reviewer of the PR's first head reads it, the base's tip at `tip`.

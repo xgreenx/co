@@ -958,22 +958,6 @@ fn open_at(head: &str) -> FakeGitHub {
     github
 }
 
-/// `github`, answering the worker's start as every later read.
-fn answering_at_start(github: FakeGitHub) -> FakeGitHub {
-    FakeGitHub {
-        settled_first: Mutex::default(),
-        ..github
-    }
-}
-
-/// `github`, giving the worker's start no answer.
-fn silent_at_start(github: FakeGitHub) -> FakeGitHub {
-    FakeGitHub {
-        failing_once: Mutex::new([Batch::Settlements].into()),
-        ..answering_at_start(github)
-    }
-}
-
 /// PR 9's activity, the App's PR, with the company's last push at `pushed`.
 fn activity(pushed: Option<At>) -> BTreeMap<String, Activity> {
     let activity = Activity {
@@ -1800,7 +1784,7 @@ fn a_linked_pr_s_close_is_recorded_in_its_task_once() {
 /// nobody hears of it; take each linked PR there as moved whatever the task holds, and the next start tells it again.
 #[test]
 fn a_pr_merged_while_no_daemon_ran_is_told_and_recorded_at_the_next_start_once() {
-    let watched = Watched::of(answering_at_start(merged()));
+    let watched = Watched::of(merged().answering_at_start());
     assert_eq!(watched.next(), watched.merged());
     assert_eq!(
         watched.recorded(),
@@ -3556,7 +3540,7 @@ fn a_daemon_started_after_a_merge_answers_its_merge_line() {
         room: Arc::clone(&room),
         clock: Arc::new(Stopped),
     });
-    let github = answering_at_start(twelve_settled(PrState::Merged));
+    let github = twelve_settled(PrState::Merged).answering_at_start();
     let watched = Watched::settling(github, false, |_, _| {}, settles);
     assert_eq!(watched.next(), watched.merged());
     // The worker reads the waited PRs before its first news: the review told means that read is done.
@@ -3786,11 +3770,11 @@ fn a_start_takes_off_the_items_whose_prs_ended_or_were_approved_meanwhile() {
         twelve_reviewed(PrState::Open, approval),
     ] {
         let folder = tempfile::tempdir().expect("a folder");
-        let room = after(&folder, &items, None, answering_at_start(github));
+        let room = after(&folder, &items, None, github.answering_at_start());
         assert_eq!(room.listed(), Vec::<u32>::new());
     }
     let folder = tempfile::tempdir().expect("a folder");
-    let room = after(&folder, &items, None, silent_at_start(twelve_settled(PrState::Merged)));
+    let room = after(&folder, &items, None, twelve_settled(PrState::Merged).silent_at_start());
     assert_eq!(
         room.listed(),
         Vec::<u32>::new(),
@@ -3798,7 +3782,12 @@ fn a_start_takes_off_the_items_whose_prs_ended_or_were_approved_meanwhile() {
     );
 
     let folder = tempfile::tempdir().expect("a folder");
-    let room = after(&folder, &items, None, answering_at_start(twelve_settled(PrState::Open)));
+    let room = after(
+        &folder,
+        &items,
+        None,
+        twelve_settled(PrState::Open).answering_at_start(),
+    );
     assert_eq!(room.listed(), [1], "open and not approved");
 }
 
@@ -3806,7 +3795,7 @@ fn a_start_takes_off_the_items_whose_prs_ended_or_were_approved_meanwhile() {
 /// is told to nobody until the next start.
 #[test]
 fn a_merge_the_start_could_not_read_is_told_at_the_next_event() {
-    let watched = Watched::of(silent_at_start(merged()));
+    let watched = Watched::of(merged().silent_at_start());
     watched.event(Kind::PullRequestReview, Some(9));
     assert_eq!(watched.next(), watched.merged());
     assert_eq!(watched.next(), watched.reviewed());
@@ -3848,18 +3837,18 @@ struct Before {
 
 /// A merge of the linked `url`, which changes `path`, by `by`, after `before`.
 #[derive(Clone, Copy)]
-struct Merge<'a> {
+struct Landed<'a> {
     url: &'a str,
     path: &'a str,
     by: &'a str,
     before: Before,
 }
 
-impl Merge<'_> {
+impl Landed<'_> {
     /// What a standing manager hears of it with `items` on the owner's list: each text the worker tells it, then each the
     /// list's end told it.
     fn hears(self, items: &[Record]) -> (Vec<String>, Vec<String>) {
-        let Merge { url, path, by, before } = self;
+        let Landed { url, path, by, before } = self;
         let mail = tempfile::tempdir().expect("a folder");
         let room = mail.room(items);
         let settles = Arc::new(RoomNotices {
@@ -3933,7 +3922,7 @@ fn a_manager_hears_once_of_a_linked_pr_the_owner_merged_himself() {
     const INFRA: &str = "https://github.com/acme/infra/pull/46";
     const CODE: &str = "src/lib.rs";
     let merge = format!("{INFRA} was merged by {OWNER_LOGIN} at {AT}.");
-    let infra = Merge {
+    let infra = Landed {
         url: INFRA,
         path: CODE,
         by: &OWNER_LOGIN,
@@ -3957,17 +3946,17 @@ fn a_manager_hears_once_of_a_linked_pr_the_owner_merged_himself() {
         "told by the item's end before the worker started"
     );
     assert_eq!(
-        Merge { by: "bo", ..infra }.hears(&[]),
+        Landed { by: "bo", ..infra }.hears(&[]),
         (vec![], vec![]),
         "a colleague's merge"
     );
     let kept = pr(12);
     assert_eq!(
-        Merge { url: &kept, ..infra }.hears(&[]),
+        Landed { url: &kept, ..infra }.hears(&[]),
         (vec![], vec![]),
         "the company's merge"
     );
-    let keeps = Merge {
+    let keeps = Landed {
         url: &kept,
         path: "build/routing.toml",
         ..infra
@@ -3982,7 +3971,7 @@ fn a_manager_hears_once_of_a_linked_pr_the_owner_merged_himself() {
         "a path of the company's repo the owner keeps"
     );
     assert_eq!(
-        Merge {
+        Landed {
             before: cleared,
             ..keeps
         }
@@ -3995,7 +3984,7 @@ fn a_manager_hears_once_of_a_linked_pr_the_owner_merged_himself() {
         ..Before::default()
     };
     assert_eq!(
-        Merge {
+        Landed {
             path: CODE,
             before: asks,
             ..keeps

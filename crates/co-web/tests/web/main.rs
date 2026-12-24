@@ -650,9 +650,11 @@ const KEY: &str = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaxfR8uEsQkf4vOblY6RA8ncDf
 const SAFARI: &str = "User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15\r\n";
 const CHROME: &str = "User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36\r\n";
 
-/// Where the browser stands after a step at the door.
-fn at_door(answer: &Answered) -> AtDoor {
-    serde_json::from_str(&answer.body).unwrap_or_else(|e| panic!("{} {}: {e}", answer.status, answer.body))
+impl Answered {
+    /// Where the browser stands after a step at the door.
+    fn at_door(&self) -> AtDoor {
+        serde_json::from_str(&self.body).unwrap_or_else(|e| panic!("{} {}: {e}", self.status, self.body))
+    }
 }
 
 /// The cookie `name` that a browser keeps for `seconds`.
@@ -675,10 +677,10 @@ fn a_browser_signs_out_and_keeps_nothing() {
             let company = Company::default().replies::<SignOutRoute>(&Reply::Answer(was_in));
             let answer = Page::of(company.clone()).post("/door/out", &look, body);
             if was_in || ends == SignsOut::Here {
-                assert_eq!(at_door(&answer), AtDoor::Out);
+                assert_eq!(answer.at_door(), AtDoor::Out);
                 assert_eq!(answer.cookies, gone);
             } else {
-                assert_eq!(at_door(&answer), AtDoor::Gone);
+                assert_eq!(answer.at_door(), AtDoor::Gone);
                 assert_eq!(answer.cookies, [""; 0]);
             }
             let asked = company.asked_by::<SignOutRoute, _>(Way::Inside);
@@ -691,7 +693,7 @@ fn a_browser_signs_out_and_keeps_nothing() {
         ("\"page\"", AtDoor::Gone),
     ] {
         let answer = Page::of(Company::default()).post("/door/out", "", body);
-        assert_eq!(at_door(&answer), at);
+        assert_eq!(answer.at_door(), at);
     }
 }
 
@@ -724,7 +726,7 @@ fn a_browser_at_the_door_is_named_by_what_it_sends() {
     ] {
         let answer = page.post("/door/passkey", headers, signed);
         let shown = shown.clone();
-        assert_eq!(at_door(&answer), AtDoor::OneMore { shown, until }, "{name}");
+        assert_eq!(answer.at_door(), AtDoor::OneMore { shown, until }, "{name}");
         assert_eq!(
             answer.cookies,
             [keeps("halfway", &"b".repeat(64), 600), keeps("trip", "", 0)]
@@ -768,7 +770,7 @@ fn a_browser_comes_back_from_a_provider_and_signs_in() {
     let page = Page::of(company.clone());
 
     let left = page.post("/door/leave", SAFARI, r#"{"provider":"mail","errand":"sign_in"}"#);
-    assert_eq!(at_door(&left), AtDoor::Leaves { to: leaves.address });
+    assert_eq!(left.at_door(), AtDoor::Leaves { to: leaves.address });
     let leaving = Leaving {
         provider: trip.provider.clone(),
         errand: Errand::SignIn,
@@ -788,7 +790,7 @@ fn a_browser_comes_back_from_a_provider_and_signs_in() {
         "9".repeat(64)
     );
     let signed_in = page.post("/door/back", &holds, &back);
-    assert_eq!(at_door(&signed_in), AtDoor::In { press: pass("c") });
+    assert_eq!(signed_in.at_door(), AtDoor::In { press: pass("c") });
     let set = [
         keeps("look", &"d".repeat(64), 34_560_000),
         keeps("known", &"e".repeat(64), 34_560_000),
@@ -865,7 +867,7 @@ fn a_browser_brings_new_proofs_and_waits_for_their_code() {
     let company = Company::default().replies::<BringRoute>(&Reply::Answer(joined));
     let page = Page::of(company.clone());
     let answer = page.post("/door/new-passkey", SAFARI, &made);
-    assert_eq!(at_door(&answer), code);
+    assert_eq!(answer.at_door(), code);
     let joining = keeps("joining", &"5".repeat(64), 600);
     assert_eq!(answer.cookies, [joining, keeps("trip", "", 0)]);
     assert!(!answer.body.contains(&"5".repeat(64)), "{}", answer.body);
@@ -894,9 +896,9 @@ fn a_browser_brings_new_proofs_and_waits_for_their_code() {
         let company = Company::default().replies::<JoinsRoute>(&Reply::Answer(joins));
         let page = Page::of(company.clone());
         let answer = page.post("/door/joins", &holds, "");
-        assert_eq!((at_door(&answer), answer.cookies.len()), (told, set));
+        assert_eq!((answer.at_door(), answer.cookies.len()), (told, set));
         assert_eq!(company.asked_by::<JoinsRoute, _>(Way::Inside), [pass("5")]);
-        assert_eq!(at_door(&page.post("/door/joins", SAFARI, "")), AtDoor::Gone);
+        assert_eq!(page.post("/door/joins", SAFARI, "").at_door(), AtDoor::Gone);
         assert!(company.asked_by::<JoinsRoute, _>(Way::Inside).is_empty());
     }
 }
@@ -1758,7 +1760,7 @@ fn a_browser_keeps_the_cookies_of_the_two_doors_apart() {
          Sec-Fetch-Site: same-origin\r\nContent-Length: {}\r\n\r\n{signed}",
         signed.len()
     ));
-    assert_eq!(at_door(&signed_in), AtDoor::In { press: pass("c") });
+    assert_eq!(signed_in.at_door(), AtDoor::In { press: pass("c") });
     assert!(
         signed_in
             .cookies

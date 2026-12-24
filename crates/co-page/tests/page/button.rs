@@ -88,7 +88,7 @@ impl Clock for Noon {
     }
 }
 
-/// Starts no act, and knows no credential.
+/// Starts no act.
 struct Nobody;
 
 impl Acting for Nobody {

@@ -484,27 +484,17 @@ fn a_merge_turn_shows_only_while_its_pr_is_open_on_github() -> Outcome {
 mod approved_ours {
     use super::*;
 
-    /// The board `minutes` after the last entry of PR 9's thread, the company's merge table.
-    fn after(case: &Case, minutes: i64) -> Result<Needs, Box<dyn Error>> {
-        let last = case
-            .load()?
-            .thread(&subject(URL))
-            .last()
-            .map(|entry| entry.event.at)
-            .ok_or("an entry")?;
-        let now = Timestamp::from(last) + SignedDuration::from_mins(minutes);
-        case.needs_at(At::from(now), Table::Company)
-    }
-
-    fn after_secs(case: &Case, seconds: i64) -> Result<Needs, Box<dyn Error>> {
-        let last = case
-            .load()?
-            .thread(&subject(URL))
-            .last()
-            .map(|entry| entry.event.at)
-            .ok_or("an entry")?;
-        let now = Timestamp::from(last) + SignedDuration::from_secs(seconds);
-        case.needs_at(At::from(now), Table::Company)
+    impl Case {
+        /// The board `time` after the last entry of PR 9's thread, the company's merge table.
+        fn after(&self, time: SignedDuration) -> Result<Needs, Box<dyn Error>> {
+            let last = self
+                .load()?
+                .thread(&subject(URL))
+                .last()
+                .map(|entry| entry.event.at)
+                .ok_or("an entry")?;
+            self.needs_at(At::from(Timestamp::from(last) + time), Table::Company)
+        }
     }
 
     /// test_it_is_listed_from_the_thirtieth_minute_until_its_merge
@@ -513,8 +503,8 @@ mod approved_ours {
         let mut case = Case::new();
         case.to_merge()?;
         case.github.states.insert(URL.into(), PrState::Open);
-        assert!(after_secs(&case, 29 * 60 + 54)?.approved.is_empty());
-        let needs = after(&case, 30)?;
+        assert!(case.after(SignedDuration::from_secs(29 * 60 + 54))?.approved.is_empty());
+        let needs = case.after(SignedDuration::from_mins(30))?;
         let [row] = needs.approved.as_slice() else {
             return Err(format!("one approved: {:?}", needs.approved).into());
         };
@@ -529,7 +519,10 @@ mod approved_ours {
         assert!(needs.text().contains(&shown), "{}", needs.text());
         for state in [PrState::Merged, PrState::Closed] {
             case.github.states.insert(URL.into(), state);
-            assert!(after(&case, 30)?.approved.is_empty(), "{state}");
+            assert!(
+                case.after(SignedDuration::from_mins(30))?.approved.is_empty(),
+                "{state}"
+            );
         }
         Ok(())
     }
@@ -540,11 +533,11 @@ mod approved_ours {
         let mut case = Case::new();
         case.approve(URL, &["developer", "peer", "team-lead"])?;
         case.github.states.insert(URL.into(), PrState::Open);
-        assert!(after(&case, 60)?.approved.is_empty());
+        assert!(case.after(SignedDuration::from_mins(60))?.approved.is_empty());
         case.approve(URL, &["security-auditor"])?;
-        assert_eq!(after(&case, 60)?.approved.len(), 1);
+        assert_eq!(case.after(SignedDuration::from_mins(60))?.approved.len(), 1);
         case.verdict("architect", URL, Decision::Changes, &[])?;
-        assert!(after(&case, 60)?.approved.is_empty());
+        assert!(case.after(SignedDuration::from_mins(60))?.approved.is_empty());
         Ok(())
     }
 
@@ -554,7 +547,7 @@ mod approved_ours {
         let mut case = Case::new();
         case.to_merge()?;
         case.github.states.insert(URL.into(), PrState::Open);
-        assert_eq!(after(&case, 60)?.approved.len(), 1);
+        assert_eq!(case.after(SignedDuration::from_mins(60))?.approved.len(), 1);
         let pushed = Message {
             subject: subject(URL),
             sha: commit_id(&"c".repeat(40)),
@@ -563,7 +556,7 @@ mod approved_ours {
             name: String::new(),
         };
         case.by("peer", pushed, Some("reading the push"))?;
-        assert!(after(&case, 60)?.approved.is_empty());
+        assert!(case.after(SignedDuration::from_mins(60))?.approved.is_empty());
         Ok(())
     }
 
@@ -611,7 +604,11 @@ mod approved_ours {
                 &format!("--author={APP_LOGIN}"),
                 hits([hit(URL, 30.0, 28.0).labelled(&labels)]),
             );
-            assert_eq!(after(&case, 60)?.approved.len(), listed, "{labels:?}");
+            assert_eq!(
+                case.after(SignedDuration::from_mins(60))?.approved.len(),
+                listed,
+                "{labels:?}"
+            );
         }
         Ok(())
     }
@@ -653,15 +650,17 @@ mod approved_ours {
 mod waits_on_the_owner {
     use super::*;
 
-    /// What shows under Merge where `owners` are the PRs the owner merges.
-    fn merge(case: &Case, owners: &[&str]) -> Result<Vec<(String, String)>, Box<dyn Error>> {
-        let reads = Reads {
-            store: &case.store,
-            github: &case.github,
-            accounts: &ACCOUNTS,
-        };
-        let needs = Needs::of(&reads, at(NOW), |pr, _| Ok(owners.contains(&pr.to_string().as_str())))?;
-        Ok(needs.merge.iter().map(|i| (i.url.clone(), i.blocker())).collect())
+    impl Case {
+        /// What shows under Merge where `owners` are the PRs the owner merges.
+        fn under_merge(&self, owners: &[&str]) -> Result<Vec<(String, String)>, Box<dyn Error>> {
+            let reads = Reads {
+                store: &self.store,
+                github: &self.github,
+                accounts: &ACCOUNTS,
+            };
+            let needs = Needs::of(&reads, at(NOW), |pr, _| Ok(owners.contains(&pr.to_string().as_str())))?;
+            Ok(needs.merge.iter().map(|i| (i.url.clone(), i.blocker())).collect())
+        }
     }
 
     fn case() -> Result<Case, Box<dyn Error>> {
@@ -680,10 +679,10 @@ mod waits_on_the_owner {
         let mut case = case()?;
         case.merge_state(URL, MergeStatus::Blocked, Some(ReviewDecision::ReviewRequired), None);
         assert_eq!(
-            merge(&case, &[URL])?,
+            case.under_merge(&[URL])?,
             [(URL.to_owned(), "needs an approval".to_owned())]
         );
-        assert!(merge(&case, &[])?.is_empty());
+        assert!(case.under_merge(&[])?.is_empty());
         Ok(())
     }
 
@@ -699,7 +698,7 @@ mod waits_on_the_owner {
             (URL.to_owned(), "needs an approval".to_owned()),
             (STACKED.to_owned(), format!("after {URL}")),
         ];
-        assert_eq!(merge(&case, &[URL])?, both);
+        assert_eq!(case.under_merge(&[URL])?, both);
         // Stacked and itself held for the owner: once, after its base. Break: drop the filter on `stacked_on`.
         case.merge_state(
             STACKED,
@@ -707,11 +706,11 @@ mod waits_on_the_owner {
             Some(ReviewDecision::ReviewRequired),
             Some(URL),
         );
-        assert_eq!(merge(&case, &[URL, STACKED])?, both);
+        assert_eq!(case.under_merge(&[URL, STACKED])?, both);
         // Its base the team lead merges: neither shows.
         case.merge_state(URL, MergeStatus::Clean, None, None);
         case.merge_state(STACKED, MergeStatus::Clean, None, Some(URL));
-        assert!(merge(&case, &[])?.is_empty());
+        assert!(case.under_merge(&[])?.is_empty());
         // Its base merged and it moved to main: it shows by itself.
         case.github.merge_state.clear();
         case.merge_state(
@@ -721,7 +720,7 @@ mod waits_on_the_owner {
             None,
         );
         assert_eq!(
-            merge(&case, &[STACKED])?,
+            case.under_merge(&[STACKED])?,
             [(STACKED.to_owned(), "needs an approval".to_owned())]
         );
         Ok(())

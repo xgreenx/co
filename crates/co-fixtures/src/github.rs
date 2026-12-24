@@ -347,6 +347,22 @@ impl Repo for Path {
 }
 
 impl FakeGitHub {
+    /// It, whose first read of the PRs' states answers as every later one.
+    pub fn answering_at_start(self) -> FakeGitHub {
+        FakeGitHub {
+            settled_first: Mutex::default(),
+            ..self
+        }
+    }
+
+    /// It, whose first read of the PRs' states fails.
+    pub fn silent_at_start(self) -> FakeGitHub {
+        FakeGitHub {
+            failing_once: Mutex::new([Batch::Settlements].into()),
+            ..self.answering_at_start()
+        }
+    }
+
     /// A fake that holds nothing yet.
     pub fn new() -> Self {
         Self::default()
@@ -1063,6 +1079,17 @@ impl ScriptedGh {
             .ok()
             .and_then(|c| c.trim().parse().ok())
             .unwrap_or(0)
+    }
+
+    /// The query of call `n`, counted from 0: its last argument.
+    pub fn query(&self, n: usize) -> String {
+        self.calls()[n].last().cloned().expect("the query")
+    }
+
+    /// How many calls write.
+    pub fn writes(&self) -> usize {
+        let writes = |call: &Vec<String>| call.iter().any(|arg| arg == "-X");
+        self.calls().iter().filter(|call| writes(call)).count()
     }
 
     /// The arguments of each call, in order.
