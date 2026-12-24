@@ -110,6 +110,8 @@ const MESSAGES: &str = "messages";
 const READS: &str = "transcript-reads";
 /// The folder of the repositories' copies in the daemon's state.
 const MIRRORS: &str = "mirrors";
+/// The file of GitHub's news that is taken and not told, in the daemon's state.
+const UNTOLD: &str = "github-untold.json";
 /// The settings folder of the main checkout, whose roles name their weekly runs.
 const BUILD: &str = "build";
 /// How long the read of the tasks branch's commit may take.
@@ -562,6 +564,7 @@ impl Daemon {
                 notices: notify.clone(),
                 settles: notify,
                 records,
+                untold: self.home.state_dir(&self.id).join(UNTOLD),
             },
             unlinked,
         };
