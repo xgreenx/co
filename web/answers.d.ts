@@ -162,7 +162,8 @@ export type Stand =
   /** Members hold what it merges, and `why` is what else stops it. A press can be taken once the last hold is lifted. */
   | {
       is: 'held'
-      by: { by: string; since: string; reason: string[] }[]
+      /** `part` is the pull request held, where the button's own joins it. */
+      by: { part?: string; by: string; since: string; reason: string[] }[]
       why: string[]
       /** How its last press failed. */
       failed?: { at: string; why: string; link: string | null }

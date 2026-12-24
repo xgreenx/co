@@ -30,6 +30,7 @@ use tempfile::TempDir;
 pub(crate) const HEAD: &str = "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c";
 const LATER: &str = "5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d";
 pub(crate) const PR: &str = "https://github.com/acme/site/pull/12";
+pub(crate) const PART: &str = "https://github.com/acme/site/pull/11";
 const RUN: &str = "https://github.com/acme/site/actions/runs/7";
 const BROWSER: &str = "the laptop";
 const BOSS: &str = "local_boss";
@@ -149,6 +150,8 @@ pub(crate) struct World {
     /// Whether it gives no answer.
     pub(crate) silent: Mutex<bool>,
     pub(crate) stops: Mutex<Vec<String>>,
+    /// The holds on requests that the merge joins.
+    joined: Mutex<Vec<HeldPr>>,
     stops_next: Mutex<Vec<String>>,
     notes: Mutex<Vec<String>>,
     starts: Mutex<Vec<Seen>>,
@@ -160,6 +163,10 @@ pub(crate) struct World {
 impl World {
     fn shown(&self, act: &Act, stops: &Mutex<Vec<String>>) -> Look {
         let stops = stops.lock().expect("the stops").clone();
+        let by = self.joined.lock().expect("the holds").clone();
+        if !by.is_empty() {
+            return Look::Held { by, why: stops };
+        }
         match stops.is_empty() {
             true => {
                 let notes = self.notes.lock().expect("the notes").clone();
@@ -426,7 +433,8 @@ fn a_press_that_failed_is_not_taken_twice() {
     assert_eq!(page.started().len(), 2);
 }
 
-/// Break: leave the hold out of where the button stands or of the press, and the owner merges what a member holds.
+/// Break: leave the hold of the request, or that of one it joins, out of where the button stands or of the press, and the
+/// owner merges what a member holds.
 #[test]
 fn a_held_merge_says_who_holds_it_and_takes_no_press() {
     let page = Page::with(merge(false), vec![done()]);
@@ -441,7 +449,19 @@ fn a_held_merge_says_who_holds_it_and_takes_no_press() {
     assert!(matches!(page.refused(&press), NotPressed::OnHold(1, why) if why == [line.as_str()]));
     assert_eq!((page.started(), page.told()), (Vec::new(), Vec::new()));
 
+    let part = HeldPr {
+        pr: PART.parse().expect("a pull request"),
+        by: "dev-1".to_owned(),
+        at: Noon.now().into(),
+        reason: "It drops the old column.".to_owned(),
+    };
+    *page.world.joined.lock().expect("the holds") = vec![part];
+    assert!(matches!(page.stand(), Stand::Held { by, .. } if by.len() == 2));
     page.pressing.room.add(vec![lifted(PR)]).expect("the lift");
+    let line = format!("On hold: dev-1 holds {PART} since 2026-05-04T12:00:00+00:00: It drops the old column.");
+    assert!(matches!(page.stand(), Stand::Held { by, .. } if HeldPr::closes(&by) == [line.as_str()]));
+    assert!(matches!(page.refused(&press), NotPressed::OnHold(1, why) if why == [line.as_str()]));
+    page.world.joined.lock().expect("the holds").clear();
     page.pressing
         .press(&press, BROWSER, Grade::Full)
         .expect("a press")
