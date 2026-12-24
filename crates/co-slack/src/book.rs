@@ -208,13 +208,25 @@ impl Book {
         })
     }
 
+    /// Whether something was answered in `conversation` since `since`.
+    pub(crate) fn answered(&self, conversation: &SlackConversation, since: Timestamp) -> bool {
+        self.messages.iter().any(|(message, steps)| {
+            let ChatMessage::Slack {
+                conversation: there, ..
+            } = message;
+            let is_answer = |record: &ChatRecord| {
+                matches!(record.step, ChatStep::Done { answer: Some(_) }) && Timestamp::from(record.at) >= since
+            };
+            there == conversation && steps.last().is_some_and(is_answer)
+        })
+    }
+
     /// The message that gave the newest task in the thread that began with `thread`.
     pub(crate) fn task_in(&self, thread: &ChatMessage) -> Option<&ChatMessage> {
         let mut handed = self.messages.iter().rev().filter(|(_, steps)| {
             let is_there =
                 |record: &ChatRecord| matches!(&record.step, ChatStep::Taken { thread: there, .. } if there == thread);
-            let is_task = |record: &ChatRecord| matches!(record.step, ChatStep::Task { .. });
-            steps.first().is_some_and(is_there) && steps.iter().any(is_task)
+            steps.first().is_some_and(is_there) && steps.iter().any(|record| record.step == ChatStep::Tasked)
         });
         handed.next().map(|(message, _)| message)
     }

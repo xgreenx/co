@@ -3,9 +3,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use co_core::{
-    ChatMessage, ChatPerson, ChatWords, PullRequestRef, SlackPlace, SlackSettings, SlackStanding, TaskId,
-};
+use co_core::{ChatMessage, ChatPerson, ChatWords, PullRequestRef, SlackPlace, SlackSettings, SlackStanding, TaskId};
 use co_reader::Shelf;
 use serde::{Deserialize, Serialize};
 
@@ -46,6 +44,8 @@ pub enum Handover {
         /// That task.
         id: TaskId,
     },
+    /// The task of their thread is over, and no other starts there.
+    Over,
     /// Whoever wrote them may give no task there.
     NoRight,
     /// They are too long for a task.

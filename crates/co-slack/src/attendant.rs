@@ -2,12 +2,11 @@
 //! team, or stays silent. Everything it did stands in the record, so that a death in between repeats nothing.
 
 use std::collections::BTreeMap;
-use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use co_core::{
-    Approvals, At, ChatMessage, ChatPerson, ChatRecord, ChatStep, ChatWords, Leaving, Proof, SlackConversation,
-    SlackGrant, SlackPlace, SlackRight, SlackSettings, SlackTime,
+    Approvals, At, ChatMessage, ChatPerson, ChatRecord, ChatStep, ChatWords, Leaving, Proof, SlackGrant, SlackPerson,
+    SlackPlace, SlackRight, SlackSettings,
 };
 use co_reader::{Ask, Earlier, Reply};
 use jiff::{SignedDuration, Timestamp};
@@ -35,6 +34,7 @@ const HOURLY: &str = "That was the last question of yours for this hour. Please 
 const DAILY: &str = "I have no more answers today. Please ask again tomorrow.";
 const TAKEN: &str = "Taken as a task.";
 const NO_MORE_TASKS: &str = "I can take no more tasks today. Please send it again tomorrow.";
+const OVER: &str = "The task of this thread is over. Please give a new one outside the thread.";
 const NO_TASK: &str = "I know no open task in this thread.";
 const NOT_THEIRS: &str = "Only who gave this task, or who may give one here, can cancel it.";
 const ENDED: &str = "This task was over already.";
@@ -70,7 +70,7 @@ pub struct Attendant<T, M> {
     /// What was decided and is not posted yet, so that a post that fails costs no second answer.
     ready: Mutex<BTreeMap<ChatMessage, Utterance>>,
     /// When somebody was told last that they reached a limit.
-    told: Mutex<BTreeMap<ChatPerson, Timestamp>>,
+    told: Mutex<BTreeMap<SlackPerson, Timestamp>>,
 }
 
 /// `mutex`'s value. What it guards is whole after each statement, so a panic elsewhere spoils nothing.
@@ -84,14 +84,8 @@ fn line(text: &'static str) -> Utterance {
 }
 
 impl<T: Team, M: Mind> Attendant<T, M> {
-    /// One for the application that `slack` calls as, with its record in `folder`.
-    pub fn open(
-        (slack, folder): (Slack, &Path),
-        team: T,
-        mind: M,
-        approvals: Approvals,
-        now: At,
-    ) -> Result<Attendant<T, M>, Unsettled> {
+    /// One for the application that `slack` calls as, with its record.
+    pub fn new(slack: Slack, book: Book, team: T, mind: M, approvals: Approvals) -> Result<Self, SlackCallError> {
         let own = slack.own()?;
         Ok(Attendant {
             slack,
@@ -99,7 +93,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
             team,
             mind,
             approvals,
-            book: Mutex::new(Book::open(folder, now)?),
+            book: Mutex::new(book),
             ready: Mutex::default(),
             told: Mutex::default(),
         })
@@ -184,9 +178,10 @@ impl<T: Team, M: Mind> Attendant<T, M> {
     fn decide(&self, heard: &Heard, steps: &[ChatRecord], now: At) -> Result<Option<Utterance>, Unsettled> {
         let room = self.slack.room(&heard.conversation)?;
         if !room.is_closed() && *room.place() != SlackPlace::Direct {
-            // Once an hour in one place, else a stranger has it speak as often as they like. The post itself finds the
-            // place open again and says the one line for it.
-            return Ok(self.is_first_in(&heard.conversation, heard.time).then(|| line(UNKNOWN)));
+            // Once an hour in one place, else a stranger has it speak as often as they like. `say` finds the place open
+            // too, and puts the one line for such a place there.
+            let is_told = self.book().answered(&heard.conversation, Timestamp::from(now) - HOUR);
+            return Ok((!is_told).then(|| line(UNKNOWN)));
         }
         let settings = self.team.settings()?;
         let grant = match settings.grant(&heard.from, room.standing(&heard.from), room.place()) {
@@ -200,13 +195,16 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         if heard.words.is_empty() {
             return Ok(Some(line(EMPTY)));
         }
+        let has = |step: &ChatStep| steps.iter().any(|record| record.step == *step);
+        if has(&ChatStep::Handed) {
+            return self.hand(heard, &room, now).map(Some);
+        }
         let ask = match Ask::plain(&heard.words) {
             Some(ask) => ask,
             None => {
-                let is_asked = steps.iter().any(|record| record.step == ChatStep::Asked);
-                if !is_asked {
-                    if let Some(limit) = self.over(heard, grant, &settings, now) {
-                        return Ok(limit);
+                if !has(&ChatStep::Asked) {
+                    if let Some(limit) = self.limit(&heard.from, grant, &settings, now) {
+                        return Ok(self.is_news(&heard.from, now).then(|| line(limit)));
                     }
                     self.step(&heard.message(), ChatStep::Asked, now)?;
                 }
@@ -234,47 +232,44 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         }
     }
 
-    /// Whether nothing was said in `conversation` within the hour before `time`.
-    fn is_first_in(&self, conversation: &SlackConversation, time: SlackTime) -> bool {
-        let time = Timestamp::from(time);
-        !self
-            .book()
-            .answers_in(conversation)
-            .any(|at| at.duration_since(time).abs() < HOUR)
-    }
-
-    /// What somebody past a limit is told, once an hour; nothing within that hour, and none where no limit is reached.
-    fn over(
+    /// The line for a limit that `person` reached; none while they may still ask.
+    fn limit(
         &self,
-        heard: &Heard,
+        person: &SlackPerson,
         grant: SlackGrant,
         settings: &SlackSettings,
         now: At,
-    ) -> Option<Option<Utterance>> {
+    ) -> Option<&'static str> {
         let limits = &settings.limits;
         let now = Timestamp::from(now);
-        let person = ChatPerson::Slack {
-            person: heard.from.clone(),
-        };
         let (hour, day) = {
             let book = self.book();
-            let hour = book.asked(now - HOUR).filter(|from| **from == person).count();
-            (hour, book.asked(now - DAY).count())
+            let is_theirs = |from: &&ChatPerson| {
+                let ChatPerson::Slack { person: from } = from;
+                from == person
+            };
+            (
+                book.asked(now - HOUR).filter(is_theirs).count(),
+                book.asked(now - DAY).count(),
+            )
         };
-        let (hourly, daily) = (limits.person_an_hour.get(), limits.day.get());
         let kept = if grant.tasks { 0 } else { limits.kept_for_writers };
-        let reached = |count: usize, most: u32| u32::try_from(count).is_ok_and(|count| count < most);
-        let limit = match (reached(day, daily.saturating_sub(kept)), reached(hour, hourly)) {
-            (true, true) => return None,
-            (false, _) => DAILY,
-            (true, false) => HOURLY,
-        };
-        let mut told = held(&self.told);
-        let is_fresh = told.get(&person).is_none_or(|last| now.duration_since(*last) >= HOUR);
-        if is_fresh {
-            told.insert(person, now);
+        let is_left = |count: usize, most: u32| u32::try_from(count).is_ok_and(|count| count < most);
+        if !is_left(day, limits.day.get().saturating_sub(kept)) {
+            return Some(DAILY);
         }
-        Some(is_fresh.then(|| line(limit)))
+        (!is_left(hour, limits.person_an_hour.get())).then_some(HOURLY)
+    }
+
+    /// Whether `person` was not told of a limit within the last hour. From now on they were.
+    fn is_news(&self, person: &SlackPerson, now: At) -> bool {
+        let now = Timestamp::from(now);
+        let mut told = held(&self.told);
+        let is_news = told.get(person).is_none_or(|last| now.duration_since(*last) >= HOUR);
+        if is_news {
+            told.insert(person.clone(), now);
+        }
+        is_news
     }
 
     fn asker(heard: &Heard, room: &Room) -> ChatAsker {
@@ -294,7 +289,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         let handover = self.team.hand(&ChatTask {
             message: message.clone(),
             thread: heard.thread(),
-            by: Attendant::<T, M>::asker(heard, room),
+            by: Self::asker(heard, room),
             words: ChatWords::from(heard.words.clone()),
         })?;
         match handover {
@@ -303,6 +298,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
                 Ok(self.taken(&heard.words))
             }
             Handover::Added { id } => Ok(self.told(&format!("Passed on to {id}."), Vec::new(), "Passed on.")),
+            Handover::Over => Ok(line(OVER)),
             Handover::NoRight => Ok(line(NO_TASKS)),
             Handover::TooLong { most } => {
                 let text = format!("A task has {most} characters at most. Please send it again, shorter.");
@@ -330,7 +326,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         let thread = heard.thread();
         // The record forgets a task after thirty days; its thread most often began with it.
         let task = self.book().task_in(&thread).cloned().unwrap_or(thread);
-        let cancelled = self.team.cancel(&task, &Attendant::<T, M>::asker(heard, room))?;
+        let cancelled = self.team.cancel(&task, &Self::asker(heard, room))?;
         Ok(line(match cancelled {
             Cancelled::Cancelled => CANCELLED,
             Cancelled::NotTheirs => NOT_THEIRS,
@@ -411,11 +407,19 @@ impl<T: Team, M: Mind> Attendant<T, M> {
             }
             TaskNewsKind::RequestOpened { request } => {
                 let proofs = vec![Proof::Request(request.clone())];
-                self.told("A pull request for it is open.", proofs, "A pull request for it is open.")
+                self.told(
+                    "A pull request for it is open.",
+                    proofs,
+                    "A pull request for it is open.",
+                )
             }
             TaskNewsKind::RequestMerged { request } => {
                 let proofs = vec![Proof::Request(request.clone())];
-                self.told("A pull request of it is merged.", proofs, "A pull request of it is merged.")
+                self.told(
+                    "A pull request of it is merged.",
+                    proofs,
+                    "A pull request of it is merged.",
+                )
             }
             TaskNewsKind::Done => line("It is done."),
             TaskNewsKind::Dropped => line("It is closed and was not done."),

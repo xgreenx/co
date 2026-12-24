@@ -68,13 +68,10 @@ pub enum ChatStep {
     },
     /// A model reads it. It counts against what its writer, and everybody in a day, may ask.
     Asked,
-    /// Its words go to the team as a task; whether they arrived is not known yet.
+    /// Its words go to the team; whether they arrived is not known yet.
     Handed,
-    /// The team made it this task.
-    Task {
-        /// The task.
-        id: TaskId,
-    },
+    /// The team has it as a task.
+    Tasked,
     /// This is about to be posted in answer.
     Says {
         /// The text.

@@ -146,6 +146,11 @@ impl MadeUp {
         self.heard.recv().expect("a call")
     }
 
+    /// The calls that came since the last look, without waiting for one.
+    pub fn calls(&self) -> Vec<Request> {
+        self.heard.try_iter().collect()
+    }
+
     /// The other end of the connection that came next.
     pub fn socket(&self) -> WebSocket<TcpStream> {
         self.sockets.recv().expect("a connection")
