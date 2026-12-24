@@ -13,7 +13,7 @@ use co_core::{
 };
 use co_fixtures::github::{ALL_METHODS, Asked, Batch, FakeGitHub, ci_at};
 use co_fixtures::member_name;
-use co_fixtures::tasks::{AT, HEAD, Stopped, TaskFolder, URL, blocker, resolved, session, verdict_of};
+use co_fixtures::tasks::{AT, HEAD, Stopped, TaskFolder, URL, session, verdict_of};
 use co_github::{Carry, Ci, Compare, GitHub, KeptCarry, Known, MergeMethods, MergeState, MergeStatus, RollupState};
 use co_messages::answer::{Answer, Asking};
 use co_messages::envelope::MessageId;
@@ -752,7 +752,7 @@ fn only_the_queues_asks_and_owed_answers_print() {
 }
 
 /// Breaks: show them to the author alone, or to every member of the task; or take a record that does not read for one
-/// without a conflict; or list one whose request an open block links, or none once the block has ended.
+/// without a conflict; or list one its author has not heard of.
 #[test]
 fn a_conflict_waits_on_the_author_and_on_the_team_lead() {
     let conflict = Conflict {
@@ -763,23 +763,29 @@ fn a_conflict_waits_on_the_author_and_on_the_team_lead() {
         noticed: false,
         untold: false,
     };
-    let request = Request {
-        base: "main".to_owned(),
-        head: HEAD.parse().expect("a commit"),
-        draft: false,
-        clean: None,
-        conflict: Some(conflict),
+    let told = |untold| {
+        let request = Request {
+            base: "main".to_owned(),
+            head: HEAD.parse().expect("a commit"),
+            draft: false,
+            clean: None,
+            conflict: Some(Conflict {
+                untold,
+                ..conflict.clone()
+            }),
+        };
+        Some(ConflictsTold([(URL.parse().expect("a link"), request)].into()))
     };
     let mut desk = Desk {
-        conflicts: Some(ConflictsTold([(URL.parse().expect("a link"), request)].into())),
+        conflicts: told(false),
         ..Desk::open()
     };
-    let shown = |key: &str| {
+    let shown = |desk: &Desk, key: &str| {
         let next = desk.next(key, None, &mut NoCarry).expect("the moves");
         assert!(!next.conflicts_unread);
         next.conflicts
     };
-    let lines: Vec<String> = shown("developer").iter().map(ToString::to_string).collect();
+    let lines: Vec<String> = shown(&desk, "developer").iter().map(ToString::to_string).collect();
     assert_eq!(
         lines,
         [format!(
@@ -787,15 +793,13 @@ fn a_conflict_waits_on_the_author_and_on_the_team_lead() {
             desk.task
         )]
     );
-    assert_eq!(shown("team-lead"), shown("developer"));
-    assert_eq!(shown("security-auditor"), []);
-    desk.write(
-        "team-lead",
-        blocker("B1", &format!("{URL} waits on its outside author.")),
+    assert_eq!(shown(&desk, "team-lead"), shown(&desk, "developer"));
+    assert_eq!(shown(&desk, "security-auditor"), []);
+    desk.conflicts = told(true);
+    assert_eq!(
+        (shown(&desk, "developer"), shown(&desk, "team-lead")),
+        (Vec::new(), Vec::new())
     );
-    assert_eq!((shown("developer"), shown("team-lead")), (Vec::new(), Vec::new()));
-    desk.write("manager", resolved("B1"));
-    assert_eq!(shown("developer").len(), 1);
     desk.conflicts = None;
     let unread = desk.next("developer", None, &mut NoCarry).expect("the moves");
     assert_eq!((unread.conflicts.len(), unread.conflicts_unread), (0, true));

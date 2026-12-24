@@ -1,7 +1,8 @@
 //! The open pull requests that no longer merge into their base. GitHub sends no event of a new conflict, so git alone
 //! tries each merge at a push to a base and at each event of a request. The request's author hears once of a new
 //! conflict: the files, and what brought it. One that is gone is told to nobody, and one of a request that an open
-//! block of its task links only once the block has ended.
+//! block of its task links only once the block has ended, or while the owner's list has a button that merges it: the
+//! press may be what ends the block, and it needs the conflict mended.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -442,13 +443,20 @@ impl<G: GitHub> Conflicts<G> {
             }
             due.requests.extend(requests);
         }
+        let button = |pr: &PullRequestRef| {
+            self.room.read(|mailroom| {
+                let mut items = mailroom.items_on(pr);
+                let item = items.find(|item| matches!(item.button, Some(Act::Merge { .. })))?;
+                Some(item.n)
+            })
+        };
         let mut tells = Vec::new();
         for (pr, request) in told.0.iter_mut().filter(|(pr, _)| !due.requests.contains(*pr)) {
             let Some(conflict) = &mut request.conflict else {
                 continue;
             };
             let news = conflict.untold || found.contains(pr);
-            conflict.untold = news && owned.get(pr).is_some_and(|owned| owned.blocked);
+            conflict.untold = news && owned.get(pr).is_some_and(|owned| owned.blocked) && button(pr).is_none();
             if news && !conflict.untold {
                 tells.push(pr.clone());
             }
@@ -472,11 +480,7 @@ impl<G: GitHub> Conflicts<G> {
                 base: &request.base,
                 draft: request.draft,
                 conflict: request.conflict.as_ref()?,
-                item: self.room.read(|mailroom| {
-                    let mut items = mailroom.items_on(&pr);
-                    let item = items.find(|item| matches!(item.button, Some(Act::Merge { .. })))?;
-                    Some(item.n)
-                }),
+                item: button(&pr),
             }
             .to_string();
             Some(match request.draft {

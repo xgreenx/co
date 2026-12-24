@@ -236,7 +236,7 @@ fn the_merge_that_breaks_a_request_is_told_to_its_author_once() {
 }
 
 /// Break: leave the item out, and the author gets approvals at a head that no button merges; or name one whose button
-/// does something else.
+/// does something else; or keep it back for the open block, which the press alone ends.
 #[test]
 fn the_author_of_a_request_on_the_owner_s_list_hears_what_its_new_head_needs() {
     let mut desk = Desk::open();
@@ -268,6 +268,11 @@ fn the_author_of_a_request_on_the_owner_s_list_hears_what_its_new_head_needs() {
     desk.room
         .add(vec![item(1, approve), item(2, merge)])
         .expect("the items");
+    let block = blocker("B1", &format!("{URL} waits on {OWNER}'s press."));
+    let written = desk
+        .tasks
+        .append("T-0001", &session("local_team-lead"), block.into(), None);
+    written.expect("the block");
     desk.put(FILE, "the base\ntwo\n");
     desk.lands("The first line (#11)");
     let mut told = conflict(&format!("{} merged", URL.replace("/9", "/11")));
