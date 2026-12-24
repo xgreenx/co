@@ -548,6 +548,20 @@ impl Task {
         self.without_owner.unwrap_or(Task::MERGES_WITHOUT_OWNER)
     }
 
+    /// Whether it links the PR `url`, in any case, and asks the owner about each of its merges.
+    pub fn asks_owner(&self, url: &str) -> bool {
+        !self.merges_without_owner() && self.prs.keys().any(|linked| linked.eq_ignore_ascii_case(url))
+    }
+
+    /// Since when it asks the owner about each merge; none while it does not.
+    pub fn asks_owner_since(&self) -> Option<At> {
+        if self.merges_without_owner() {
+            return None;
+        }
+        let mut last = self.events.iter().rev();
+        last.find_map(|event| matches!(event.body, Body::MergesWithoutOwner(_)).then_some(event.at))
+    }
+
     /// Why nothing new starts in it: the owner's pause that stands. What runs goes on to its end, its reviews and merges
     /// too.
     pub fn pause_refusal(&self) -> Option<Refusal> {
