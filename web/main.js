@@ -239,7 +239,7 @@ async function choose(name) {
   shape.close()
   try {
     if (name === 'space' && !next) throw new Error('the space did not load')
-    shape = next ? next.space(byId('shape'), open, { bar: byId('rest'), over: head }, stand) : map(byId('shape'), open)
+    shape = next ? next.space(byId('shape'), open, { bar: byId('rest'), over: head, beside: [needs] }, stand) : map(byId('shape'), open)
   } catch {
     return flat()
   }
