@@ -100,8 +100,7 @@ pub struct Brought {
 }
 
 /// A proof that is to join the list.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NewProof {
     /// An account, as its provider vouched for it to this program.
     Account(Vouched),
@@ -110,12 +109,11 @@ pub enum NewProof {
 }
 
 /// A proof that a browser shows to sign in.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Proven {
-    /// An account, as its provider named it to this program.
-    Account(Identity),
-    /// What a passkey signed.
+    /// An account, as its provider vouched for it to this program.
+    Account(Vouched),
+    /// What a passkey signed; it is checked against the list.
     Passkey(Signed),
 }
 
@@ -619,7 +617,7 @@ impl SignIns {
         let mut state = self.joins_at(way)?;
         state.takes_new(now)?;
         let new = match new {
-            NewProof::Account(Vouched { account, called }) => (Proof::Account(account), called),
+            NewProof::Account(vouched) => (Proof::Account(vouched.account().clone()), vouched.called().cloned()),
             NewProof::Passkey(made) => {
                 let passkey = self.passkeys(way)?.join(made)?;
                 let mut kept = state.file.proofs.iter();
@@ -735,12 +733,35 @@ impl SignIns {
     /// `mark`.
     pub fn signs(&self, way: Way, signed: &Signed, mark: Mark) -> Result<(), SignInError> {
         let state = self.at(way)?;
-        let own = state.file.proofs.iter().find_map(|kept| match &kept.proof {
-            Proof::Passkey(own) if own.number == signed.number => Some(own),
+        self.signed(way, &state.file, signed, &Purpose::Act { mark }).map(drop)
+    }
+
+    /// The proof in `file` whose passkey made `signed` for `purpose`, by a browser that came by `way`.
+    fn signed<'f>(
+        &self,
+        way: Way,
+        file: &'f File,
+        signed: &Signed,
+        purpose: &Purpose,
+    ) -> Result<&'f Kept, SignInError> {
+        let listed = file.proofs.iter().find_map(|kept| match &kept.proof {
+            Proof::Passkey(own) if own.number == signed.number => Some((kept, own)),
             Proof::Passkey(_) | Proof::Account(_) => None,
         });
-        let own = own.ok_or(SignInError::Unlisted)?;
-        Ok(self.passkeys(way)?.show(signed, own, &Purpose::Act { mark })?)
+        let (kept, own) = listed.ok_or(SignInError::Unlisted)?;
+        self.passkeys(way)?.show(signed, own, purpose)?;
+        Ok(kept)
+    }
+
+    /// The proof in `file` that a browser, which came by `way`, showed with `shown`.
+    fn proven<'f>(&self, way: Way, file: &'f File, shown: &Proven) -> Result<&'f Kept, SignInError> {
+        match shown {
+            Proven::Account(vouched) => {
+                let is = |kept: &&Kept| matches!(&kept.proof, Proof::Account(own) if own == vouched.account());
+                file.proofs.iter().find(is).ok_or(SignInError::Unlisted)
+            }
+            Proven::Passkey(signed) => self.signed(way, file, signed, &Purpose::SignIn),
+        }
     }
 
     /// Signs the browser of `knock` in, which came by `way`, once it showed proofs of as many kinds as the settings ask
@@ -748,16 +769,7 @@ impl SignIns {
     pub fn sign_in(&self, way: Way, knock: Knock, holds: &Holds, shown: Proven) -> Result<Stood, SignInError> {
         let now = self.company.clock.now();
         let mut state = self.at(way)?;
-        let shows = |kept: &&Kept| match (&kept.proof, &shown) {
-            (Proof::Account(own), Proven::Account(account)) => own == account,
-            (Proof::Passkey(own), Proven::Passkey(signed)) => own.number == signed.number,
-            _ => false,
-        };
-        let kept = state.file.proofs.iter().find(shows).ok_or(SignInError::Unlisted)?;
-        if let (Proof::Passkey(own), Proven::Passkey(signed)) = (&kept.proof, &shown) {
-            self.passkeys(way)?.show(signed, own, &Purpose::SignIn)?;
-        }
-        let mut showed = BTreeSet::from([kept.n]);
+        let mut showed = BTreeSet::from([self.proven(way, &state.file, &shown)?.n]);
 
         let earlier = holds.halfway.as_ref().map(Pass::digest);
         state.halfway.retain(|halfway| now < halfway.until);

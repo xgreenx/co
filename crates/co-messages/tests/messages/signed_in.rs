@@ -8,16 +8,17 @@ use std::sync::{Arc, Mutex};
 use co_core::{Clock as _, EachWay, Refusal, Way};
 use co_fixtures::clock::Hands;
 use co_messages::door::{
-    Browser, Chats, Company, DoorError, EntryCode, Holds, Joined, Joins, Knock, Let, Made, NewProof, Pass, Passkeys,
-    ProofKind, Proven, Purpose, SignInError, SignIns, Stood, Vouched,
+    Browser, Chats, Company, DoorError, EntryCode, Errand, Holds, Joined, Joins, Knock, Let, Made, NewProof, Pass,
+    Passkeys, ProofKind, Proven, Purpose, SignInError, SignIns, Stood,
 };
 use co_session::prompt::Prompted;
-use co_shown::{Identity, SignIn, SiteName};
+use co_shown::{SignIn, SiteName};
 use jiff::SignedDuration;
 use tempfile::TempDir;
 
 use crate::door::{BOSS, DEV, Office, asking, label};
 use crate::passkey::{AWAY, PAGE, Phone};
+use crate::provider::vouched;
 
 pub(crate) struct Desk {
     folder: TempDir,
@@ -26,23 +27,13 @@ pub(crate) struct Desk {
     pub(crate) page: Arc<SignIns>,
 }
 
-fn account(provider: &str, number: &str) -> Identity {
-    Identity {
-        provider: provider.parse().expect("a provider's name"),
-        number: number.parse().expect("a number"),
-    }
-}
-
 fn kind(provider: &str) -> ProofKind {
     ProofKind::Account(provider.parse().expect("a provider's name"))
 }
 
 /// The owner's account, new here.
 fn mail() -> NewProof {
-    NewProof::Account(Vouched {
-        account: account("mail", "ada-1"),
-        called: Some(serde_json::from_str("\"ada@example.com\"").expect("a line")),
-    })
+    NewProof::Account(vouched("mail", "ada-1", Errand::Join))
 }
 
 pub(crate) fn safari() -> Knock {
@@ -149,7 +140,7 @@ impl Desk {
     }
 
     fn mail(&self) -> Proven {
-        Proven::Account(account("mail", "ada-1"))
+        Proven::Account(vouched("mail", "ada-1", Errand::SignIn))
     }
 
     fn passkey(&self) -> Proven {
@@ -244,7 +235,7 @@ fn a_new_browser_shows_two_kinds_and_a_known_one_shows_one() {
 fn a_proof_on_no_list_gets_no_further() {
     let (desk, _) = Desk::with_two();
     for (provider, number) in [("mail", "eve-1"), ("chat", "ada-1")] {
-        let brought = Proven::Account(account(provider, number));
+        let brought = Proven::Account(vouched(provider, number, Errand::SignIn));
         let refused = desk.page.sign_in(Way::Inside, safari(), &Holds::default(), brought);
         assert!(matches!(refused, Err(SignInError::Unlisted)), "{refused:?}");
     }
