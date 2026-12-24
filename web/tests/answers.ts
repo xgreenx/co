@@ -26,7 +26,7 @@ export const sample = (): Answers =>
     'versions.read': versions,
     'page.roles': roles,
     'page.switches': switches,
-    'page.look': { creatures: { developer: 'dart', reviewer: 'eye' } },
+    'page.look': { creatures: { developer: 'dart', reviewer: 'eye' }, sigils: { developer: 'code', reviewer: 'eye' } },
     'msg.traffic': traffic,
     'page.wishes': wishes,
     'page.deploys': deploys,

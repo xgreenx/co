@@ -883,6 +883,7 @@ fn each_view_that_loads_by_itself_gets_its_answer() {
     };
     let look = PageLook {
         creatures: BTreeMap::from([("writer".to_owned(), "moth".to_owned())]),
+        sigils: BTreeMap::from([("writer".to_owned(), "flag".to_owned())]),
         orbits: BTreeMap::new(),
     };
     let wishes = Wishes {
