@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use co_core::{Acts, Decision, Doer, PrState, PullRequestRef, Refusal, RunRef};
+use co_core::{Acts, Decision, Doer, PrLinked, PrState, PullRequestRef, Refusal, RunRef};
 use co_fixtures::github::{Batch, FakeGitHub};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, TaskFolder, URL, session, verdict_of};
@@ -31,6 +31,7 @@ use crate::moves::room;
 const NOW: &str = "2026-12-20T10:00:00+00:00";
 const LATER: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const SECOND: &str = pr!(10);
+const UNLINKED: &str = pr!(11);
 const AUTHOR: &str = "local_developer";
 const MANAGER: &str = "local_manager";
 
@@ -276,6 +277,13 @@ impl Desk {
             told: BTreeMap::new(),
             now,
         };
+        let second = PrLinked {
+            url: SECOND.to_owned(),
+            author: String::new(),
+        };
+        desk.tasks
+            .append("T-0001", &session(AUTHOR), second.into(), None)
+            .expect("request 10");
         desk.switches(true);
         desk.asks("M-900001", URL, HEAD);
         desk
@@ -643,6 +651,31 @@ fn what_nobody_has_to_clear_is_told_to_nobody() {
     desk.add(Record::MergeLine(line("M-900002", URL, HEAD, false)));
     desk.passes(0);
     assert_eq!((desk.judged(), desk.started()), (0, vec![]));
+}
+
+/// Breaks: pass over a line where no author has one, and its sender waits for a merge nobody makes; or take it where the
+/// author has one of its own.
+#[test]
+fn a_line_that_is_not_its_authors_is_told_where_the_author_has_none() {
+    let mut desk = Desk::open();
+    desk.says(URL, Ok(Standing::Waits));
+    let others = |id: &str, url: &str| MergeLine {
+        by: "local_peer".to_owned(),
+        ..line(id, url, HEAD, true)
+    };
+    let lines = [("M-900002", URL), ("M-900003", SECOND), ("M-900004", UNLINKED)];
+    for (id, url) in lines {
+        desk.add(Record::MergeLine(others(id, url)));
+    }
+    desk.says(SECOND, left("its author has no merge line open on it"));
+    desk.says(UNLINKED, left("no task links it"));
+    let told = [
+        format!("- {SECOND} at {HEAD}: its author has no merge line open on it"),
+        format!("- {UNLINKED} at {HEAD}: no task links it"),
+    ];
+    assert_eq!(desk.passes(0), told);
+    assert_eq!(desk.judge.rules().asked, [URL, SECOND, UNLINKED]);
+    assert_eq!(desk.started(), Vec::<String>::new());
 }
 
 /// Breaks: judge each line at each pass; or let no event, no time and no change of the branch bring the next judgement.
