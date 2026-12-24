@@ -2749,6 +2749,26 @@ fn news_taken_and_not_told_before_a_restart_is_told_after_it() {
     assert_eq!(again.next(), watched.commented("bo", 1));
 }
 
+/// Break: leave the file that does not read where it is, and no news outlives a restart from then on.
+#[test]
+fn news_is_kept_over_a_restart_again_after_a_file_that_does_not_read() {
+    let github = FakeGitHub {
+        conversations: conversation(vec![comment("bo", 1)]),
+        ..open_at(HEAD)
+    };
+    let watched = Watched::of(github);
+    let file = watched.ground.home.path().with_file_name("news.json");
+    fs::write(&file, r#"[{"a-kind-no-program-knows":1}]"#).expect("a file that does not read");
+    let first = Worker::start(&watched.ground, watched.folder.routing(), true, Arc::new(NoParks));
+    first.event(Kind::PullRequestReview, Some(9));
+    assert_eq!(first.next(), watched.reviewed());
+    first.event(Kind::IssueComment, Some(9));
+
+    let again = watched.again();
+    assert_eq!(again.next(), watched.commented("bo", 1));
+    assert!(file.with_extension("unread").exists());
+}
+
 /// Break: write down what waits alone, and a comment whose notice failed is told to nobody after a restart.
 #[test]
 fn news_whose_notice_failed_before_a_restart_is_told_after_it() {

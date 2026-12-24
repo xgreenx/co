@@ -53,6 +53,7 @@ use lru::LruCache;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fmt;
+use std::fs;
 use std::io;
 use std::iter;
 use std::mem;
@@ -579,9 +580,16 @@ impl Untaken {
 }
 
 impl Waiting {
-    /// With the news the last daemon left in the file at `untold`.
+    /// With the news the last daemon left in the file at `untold`. A file that does not read is set aside.
     fn of(untold: PathBuf) -> Waiting {
-        let file: Option<StateFile<Vec<Item>>> = StateFile::open(untold)
+        let opened = StateFile::<Vec<Item>>::open(untold.clone()).or_else(|error| {
+            tracing::error!(%error, "co watch.github: the news left at the last end does not read");
+            if let Err(error) = fs::rename(&untold, untold.with_extension("unread")) {
+                tracing::error!(%error, "co watch.github: the file that does not read stands where it was");
+            }
+            StateFile::open(untold)
+        });
+        let file = opened
             .inspect_err(|error| tracing::error!(%error, "co watch.github: no news is kept over a restart"))
             .ok();
         let waiting = file.iter().flat_map(StateFile::state).cloned().collect();
