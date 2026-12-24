@@ -1,7 +1,8 @@
 //! Which news of the team was told last, over a restart.
 
+use co_core::IfThere;
 use std::fs;
-use std::io::{self, ErrorKind};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::team::NewsId;
@@ -19,14 +20,13 @@ impl Newest {
 
     /// The newest news that was told; none where the file is missing or does not read.
     pub(crate) fn read(&self) -> Option<NewsId> {
-        match fs::read(&self.0) {
-            Ok(text) => serde_json::from_slice(&text)
+        match fs::read(&self.0).if_there() {
+            Ok(Some(text)) => serde_json::from_slice(&text)
                 .inspect_err(|error| tracing::warn!(%error, "slack: the newest news does not read"))
                 .ok(),
+            Ok(None) => None,
             Err(error) => {
-                if error.kind() != ErrorKind::NotFound {
-                    tracing::warn!(%error, "slack: the newest news does not read");
-                }
+                tracing::warn!(%error, "slack: the newest news does not read");
                 None
             }
         }

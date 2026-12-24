@@ -5,6 +5,7 @@
 //! their task's version. A checkout serves its own pin and the company commits its tasks recorded
 //! (`personality/.keep`), each with its prompts at `personality/<commit>.agents/`.
 
+use co_core::IfThere;
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsString;
@@ -160,10 +161,10 @@ pub(crate) trait Tree {
 
 impl Tree for Path {
     fn delete(&self) -> Result<(), PersonalityError> {
-        let removed = match fs::symlink_metadata(self) {
-            Ok(meta) if meta.is_dir() => fs::remove_dir_all(self),
-            Ok(_) => fs::remove_file(self),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        let removed = match fs::symlink_metadata(self).if_there() {
+            Ok(Some(meta)) if meta.is_dir() => fs::remove_dir_all(self),
+            Ok(Some(_)) => fs::remove_file(self),
+            Ok(None) => Ok(()),
             Err(e) => Err(e),
         };
         removed.map_err(PersonalityError::io(self))
@@ -322,10 +323,11 @@ impl Checkout {
         if fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_symlink()) {
             return Err(PersonalityError::KeepLink(path));
         }
-        let text = match fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(IndexMap::new()),
-            Err(e) => return Err(PersonalityError::io(&path)(e)),
+        let Some(text) = fs::read_to_string(&path)
+            .if_there()
+            .map_err(PersonalityError::io(&path))?
+        else {
+            return Ok(IndexMap::new());
         };
         let mut pins: IndexMap<String, Vec<String>> = IndexMap::new();
         for line in text.lines() {
@@ -703,10 +705,8 @@ impl Personality {
 
     /// Each file and link under `folder`, by its path under `top`, with its blob id or `symlink`; no link is followed.
     fn walk(top: &Path, folder: &Path, into: &mut BTreeMap<String, String>) -> Result<(), PersonalityError> {
-        let entries = match fs::read_dir(folder) {
-            Ok(entries) => entries,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Err(e) => return Err(PersonalityError::io(folder)(e)),
+        let Some(entries) = fs::read_dir(folder).if_there().map_err(PersonalityError::io(folder))? else {
+            return Ok(());
         };
         for entry in entries {
             let path = entry.map_err(PersonalityError::io(folder))?.path();

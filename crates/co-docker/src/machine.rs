@@ -1,5 +1,6 @@
 //! The virtual machine itself: whether it runs, its start and its stop, each a call of `colima`.
 
+use co_core::IfThere;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
@@ -148,17 +149,18 @@ impl Machine<'_> {
     fn runs_nothing(&self) -> Result<(), MachineError> {
         for name in ADDED {
             let path = self.home.path().join(".colima/_lima/_config").join(name);
-            match fs::symlink_metadata(&path) {
-                Ok(_) => return Err(MachineError::Added(path)),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            match fs::symlink_metadata(&path).if_there() {
+                Ok(None) => {}
+                Ok(Some(_)) => return Err(MachineError::Added(path)),
                 Err(error) => return Err(MachineError::Unread { path, error }),
             }
         }
         let path = self.folder().join("colima.yaml");
-        let text = match fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(MachineError::Unread { path, error }),
+        let Some(text) = fs::read_to_string(&path)
+            .if_there()
+            .map_err(|error| MachineError::Unread { path, error })?
+        else {
+            return Ok(());
         };
         let documents = match YamlLoader::load_from_str(&text) {
             Ok(documents) => documents,

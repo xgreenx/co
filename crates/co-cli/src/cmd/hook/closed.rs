@@ -2,9 +2,9 @@
 //!
 //! It judges a line as it is written. A path that no program may reach is closed in the system.
 
+use co_core::IfThere;
 use std::fmt;
 use std::fs;
-use std::io;
 use std::mem;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -122,12 +122,12 @@ impl Closed {
     pub fn of(main: &Path, home: &Path) -> Result<Closed, Refusal> {
         let file = main.join(SETTINGS);
         let unread = |why: String| Refusal::new(format!("{}: {why}", file.display()));
-        let settings: Settings = match fs::read_to_string(&file) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Settings::default(),
-            read => {
-                let text = read.map_err(|e| unread(e.to_string()))?;
-                serde_json::from_str(&text).map_err(|e| unread(e.to_string()))?
-            }
+        let settings: Settings = match fs::read_to_string(&file)
+            .if_there()
+            .map_err(|e| unread(e.to_string()))?
+        {
+            None => Settings::default(),
+            Some(text) => serde_json::from_str(&text).map_err(|e| unread(e.to_string()))?,
         };
         let rules = settings.permissions.deny.into_iter();
         let rules = rules.filter_map(|spelled| Rule::of(spelled, main, home).transpose());

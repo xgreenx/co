@@ -3,6 +3,7 @@
 //! sign-in, its sessions and its settings in `.kimi-code` under the CLI's home; the adapter writes the card there and
 //! reads which models the sign-in lists.
 
+use co_core::IfThere;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
@@ -94,15 +95,14 @@ impl Kimi {
             card.name,
             home.display()
         );
-        let text = match fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(source) if source.kind() == ErrorKind::NotFound => {
-                return Err(AdapterError::SignIn {
-                    vendor: Vendor::Kimi,
-                    why: format!("is missing: {step}"),
-                });
-            }
-            Err(source) => return Err(AdapterError::Io { path, source }),
+        let Some(text) = fs::read_to_string(&path)
+            .if_there()
+            .map_err(|source| AdapterError::Io { path, source })?
+        else {
+            return Err(AdapterError::SignIn {
+                vendor: Vendor::Kimi,
+                why: format!("is missing: {step}"),
+            });
         };
         // toml's own text quotes the line it failed on, and the file holds the providers' keys too: the halt names
         // only the line's number.

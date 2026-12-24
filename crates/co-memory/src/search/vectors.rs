@@ -1,9 +1,9 @@
 //! The passages' vectors kept on disk, keyed by each passage's SHA-256, so a changed graph encodes only its new
 //! passages: one record per passage, its 32-byte digest then its vector as little-endian f32.
 
+use co_core::IfThere;
 use std::collections::HashMap;
 use std::fs;
-use std::io;
 use std::path::PathBuf;
 
 use co_core::Replace as _;
@@ -25,11 +25,10 @@ pub struct Vectors {
 impl Vectors {
     /// The vectors at `path`, each `width` long; none when the file is missing.
     pub fn read(path: PathBuf, width: usize) -> Result<Vectors, SearchError> {
-        let bytes = match fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
-            Err(source) => return Err(SearchError::file(&path, source)),
-        };
+        let bytes = fs::read(&path)
+            .if_there()
+            .map_err(|source| SearchError::file(&path, source))?
+            .unwrap_or_default();
         let record = 32 + 4 * width;
         if bytes.len() % record != 0 {
             return Err(SearchError::Vectors { path, width });

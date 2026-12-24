@@ -1,5 +1,6 @@
 //! A git repository on disk, read at a commit or as its working tree, and what re-reading a citation in it found.
 
+use co_core::IfThere;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -278,10 +279,8 @@ impl Checkout {
         let mut folders = vec![self.path.clone()];
         while let Some(folder) = folders.pop() {
             let unreadable = |e: io::Error| CheckoutError::unreadable(&folder, &e);
-            let listing = match fs::read_dir(&folder) {
-                Ok(listing) => listing,
-                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-                Err(e) => return Err(unreadable(e)),
+            let Some(listing) = fs::read_dir(&folder).if_there().map_err(unreadable)? else {
+                continue;
             };
             for entry in listing {
                 let entry = entry.map_err(unreadable)?;

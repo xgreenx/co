@@ -4,6 +4,7 @@
 //! changed and still read; `commands`, that list; and the ask by which the daemon tells the managers what stopped an
 //! update.
 
+use co_core::IfThere;
 use std::convert::Infallible;
 use std::env;
 use std::ffi::OsString;
@@ -923,10 +924,7 @@ impl Update<'_> {
             let path = path.display().to_string();
             move |e: io::Error| Stop::new(Some(tree), Step::Other, format!("{path}: {e}"))
         };
-        match fs::remove_file(&link) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(unwritten(&link)(e)),
-            _ => {}
-        }
+        fs::remove_file(&link).if_there().map_err(unwritten(&link))?;
         symlink(tree.binary(), &link).map_err(unwritten(&link))?;
         Update::mark(bin, tree)?;
         let current = bin.join(CURRENT);

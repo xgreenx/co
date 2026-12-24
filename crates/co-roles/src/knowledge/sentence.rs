@@ -1,6 +1,7 @@
 //! Text outside the records: a product repository's docs, the company's decisions, the owner's rules; sentence by
 //! sentence, for a record or a playbook item that only restates one.
 
+use co_core::IfThere;
 use std::collections::BTreeSet;
 use std::fs;
 use std::io;
@@ -280,10 +281,8 @@ impl Glob {
             folder: at.to_path_buf(),
             source,
         };
-        let listing = match fs::read_dir(at) {
-            Ok(listing) => listing,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Err(e) => return Err(unlisted(e)),
+        let Some(listing) = fs::read_dir(at).if_there().map_err(unlisted)? else {
+            return Ok(());
         };
         for entry in listing {
             let entry = entry.map_err(unlisted)?;

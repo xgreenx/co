@@ -2,9 +2,10 @@
 //! an event whose attempt failed comes again only when GitHub is asked for another: at the daemon's start, and once the
 //! listener took none for a while.
 
+use co_core::IfThere;
 use std::collections::HashSet;
 use std::fs;
-use std::io::{self, ErrorKind};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::thread;
@@ -83,10 +84,8 @@ impl Asked {
 
     /// The time it holds; None before the first ask, and, with a warning, for a file that holds no time.
     fn read(&self) -> Result<Option<Timestamp>, io::Error> {
-        let text = match fs::read_to_string(&self.0) {
-            Ok(text) => text,
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e),
+        let Some(text) = fs::read_to_string(&self.0).if_there()? else {
+            return Ok(None);
         };
         let read = text.trim().parse();
         if let Err(error) = &read {

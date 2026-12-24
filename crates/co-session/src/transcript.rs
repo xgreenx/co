@@ -1,7 +1,8 @@
 //! A Claude Code session's transcript and what its last turn says.
 
+use co_core::IfThere;
 use std::fs::{self, File};
-use std::io::{self, ErrorKind};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -72,9 +73,8 @@ impl Transcript {
     /// A session's transcript under Claude Code's projects folder, `<projects>/<project>/<id>.jsonl`; none when no
     /// project holds one.
     pub fn of_session(projects: &Path, id: &SessionId) -> io::Result<Option<Self>> {
-        let folders = match fs::read_dir(projects) {
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-            folders => folders?,
+        let Some(folders) = fs::read_dir(projects).if_there()? else {
+            return Ok(None);
         };
         let name = id.file_name();
         for folder in folders {
@@ -122,17 +122,14 @@ impl Transcript {
     /// holds; none of a transcript removed before the read, which keeps the kept place.
     pub(crate) fn heard(&self, co: &str, kept: Option<Heard>) -> io::Result<Heard> {
         let kept = kept.unwrap_or_default();
-        let file = match File::open(&self.path) {
-            Err(error) if error.kind() == ErrorKind::NotFound => {
-                return Ok(Heard {
-                    whole: Prompts {
-                        place: kept.whole.place,
-                        ..Prompts::default()
-                    },
-                    tail: Prompts::default(),
-                });
-            }
-            file => file?,
+        let Some(file) = File::open(&self.path).if_there()? else {
+            return Ok(Heard {
+                whole: Prompts {
+                    place: kept.whole.place,
+                    ..Prompts::default()
+                },
+                tail: Prompts::default(),
+            });
         };
         // Unparsed lines are dated through the same open file, so one removed during the read still dates.
         let dating = file.try_clone()?;

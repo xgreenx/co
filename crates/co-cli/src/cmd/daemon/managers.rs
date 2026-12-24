@@ -1,6 +1,7 @@
 //! The daemon's `update.failed` route, which tells the managers what stopped an update.
 
 use crate::cmd::update::{Failed, FailedRoute, Told};
+use co_core::IfThere;
 use co_core::daemon::Serves;
 use co_core::{At, Clock, Home, MANAGER, Refusal, Replace as _, WATCHER};
 use co_messages::members::Staff;
@@ -108,9 +109,9 @@ impl Managers {
             log.read_to_end(&mut bytes)?;
             Ok(String::from_utf8_lossy(&bytes).into_owned())
         };
-        let text = match read() {
-            Ok(text) => text,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return String::new(),
+        let text = match read().if_there() {
+            Ok(Some(text)) => text,
+            Ok(None) => return String::new(),
             Err(e) => {
                 tracing::warn!(path = %self.log.display(), error = %e, "co daemon: update.failed: the log was not read");
                 return String::new();

@@ -1,5 +1,6 @@
 //! What cargo wrote into a build folder, told by cargo's own names; anything else in it stays.
 
+use co_core::IfThere;
 use std::ffi::OsStr;
 use std::fs::{self, DirEntry, File};
 use std::io;
@@ -132,9 +133,8 @@ impl Held {
     pub(crate) fn of(paths: impl Iterator<Item = PathBuf>) -> io::Result<Option<Held>> {
         let mut held = Held(Vec::new());
         for path in paths {
-            let file = match File::open(path) {
-                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-                file => file?,
+            let Some(file) = File::open(path).if_there()? else {
+                continue;
             };
             match FileLock::try_of(file)? {
                 Some(lock) => held.0.push(lock),

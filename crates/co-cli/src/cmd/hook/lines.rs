@@ -5,6 +5,7 @@
 //! words, in a conversation the owner reads, name a pull request without its link is told at the next prompt or tool
 //! result, each time.
 
+use co_core::IfThere;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};
 use std::os::unix::fs::OpenOptionsExt;
@@ -102,10 +103,9 @@ impl Lines {
         let conversation: Conversation = claude.parse().map_err(|_| LinesError::Named(claude.to_owned()))?;
         let on_battery = self.clear(&conversation, BATTERY)?;
         let folder = self.folder(&conversation);
-        match fs::remove_dir_all(&folder) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(LinesError::at(&folder)(error)),
-            _ => {}
-        }
+        fs::remove_dir_all(&folder)
+            .if_there()
+            .map_err(LinesError::at(&folder))?;
         if let Some(role) = role {
             self.write(&conversation, ROLE, role)?;
         }
@@ -287,11 +287,8 @@ impl Lines {
     /// Removes `conversation`'s file `name`: false when there was none.
     fn clear(&self, conversation: &Conversation, name: &str) -> Result<bool, LinesError> {
         let path = self.folder(conversation).join(name);
-        match fs::remove_file(&path) {
-            Ok(()) => Ok(true),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-            Err(error) => Err(LinesError::at(&path)(error)),
-        }
+        let removed = fs::remove_file(&path).if_there().map_err(LinesError::at(&path))?;
+        Ok(removed.is_some())
     }
 
     /// The role of `conversation`'s member; none for a session off the staff.

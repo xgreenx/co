@@ -1,7 +1,8 @@
 //! The nightly drill's history: a night that failed, and a morning with no night, are told to the team lead.
 
+use co_core::IfThere;
 use std::fs;
-use std::io::{self, ErrorKind};
+use std::io;
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::time::Duration;
@@ -121,10 +122,7 @@ impl DrillWatch {
 
     /// The history's text; none where no night wrote one.
     fn text(&self) -> io::Result<Option<String>> {
-        match fs::read_to_string(&self.history) {
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-            read => read.map(Some),
-        }
+        fs::read_to_string(&self.history).if_there()
     }
 }
 

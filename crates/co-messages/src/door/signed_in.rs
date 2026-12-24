@@ -3,6 +3,7 @@
 //! A proof is an account at a provider, or a passkey. It joins the list on a code that the owner types to a manager, and
 //! no other way. A browser signs in by showing proofs of the list, of as many kinds as the settings ask for.
 
+use co_core::IfThere;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -435,17 +436,14 @@ impl State {
 impl File {
     fn read(path: &Path) -> Result<File, String> {
         let unread = |why: &dyn std::fmt::Display| format!("{}: {why}", path.display());
-        let bytes = match fs::read(path) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Ok(File {
-                    v: VERSION,
-                    next: 1,
-                    proofs: Vec::new(),
-                    browsers: Vec::new(),
-                    closed: None,
-                });
-            }
-            read => read.map_err(|e| unread(&e))?,
+        let Some(bytes) = fs::read(path).if_there().map_err(|e| unread(&e))? else {
+            return Ok(File {
+                v: VERSION,
+                next: 1,
+                proofs: Vec::new(),
+                browsers: Vec::new(),
+                closed: None,
+            });
         };
         let file: File = serde_json::from_slice(&bytes).map_err(|e| unread(&e))?;
         match file.v {

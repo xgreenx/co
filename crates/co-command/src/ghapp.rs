@@ -6,6 +6,7 @@
 //! system's `openssl`; GitHub is asked with the system's `curl`, its headers and body on standard input, out of the
 //! process list. The key's path comes from `app.toml` at run time.
 
+use co_core::IfThere;
 use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::ffi::OsString;
@@ -346,10 +347,11 @@ impl<'a> AppKey<'a> {
     /// The key, once it is a plain file of `owner` at mode 600.
     pub fn usable(self, owner: Uid) -> Result<UsableKey<'a>, AppError> {
         let key = || self.0.to_owned();
-        let info = match fs::symlink_metadata(self.0) {
-            Ok(info) => info,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(AppError::NoKey(key())),
-            Err(source) => return Err(AppError::KeyUnread { key: key(), source }),
+        let Some(info) = fs::symlink_metadata(self.0)
+            .if_there()
+            .map_err(|source| AppError::KeyUnread { key: key(), source })?
+        else {
+            return Err(AppError::NoKey(key()));
         };
         if !info.file_type().is_file() {
             return Err(AppError::KeyNotFile(key()));

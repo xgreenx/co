@@ -2,6 +2,7 @@
 //! message counts as read once the model answered after its text, and one the model answered without, or whose request
 //! the API refused, is delivered again. Held in the daemon's memory and whole in its state file, so a restart keeps it.
 
+use co_core::IfThere;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
@@ -244,8 +245,8 @@ impl Deliveries {
     /// session's whose conversation it does not name could never be seen to land, so they are left out and go once
     /// more. The transcripts are read under `projects`.
     pub fn open(file: PathBuf, projects: PathBuf) -> Deliveries {
-        let mut sessions: BTreeMap<CompanySession, Taken> = match fs::read(&file) {
-            Ok(text) => serde_json::from_slice(&text).unwrap_or_else(|error| {
+        let mut sessions: BTreeMap<CompanySession, Taken> = match fs::read(&file).if_there() {
+            Ok(Some(text)) => serde_json::from_slice(&text).unwrap_or_else(|error| {
                 tracing::warn!(
                     file = %file.display(),
                     %error,
@@ -253,7 +254,7 @@ impl Deliveries {
                 );
                 BTreeMap::new()
             }),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => BTreeMap::new(),
+            Ok(None) => BTreeMap::new(),
             Err(error) => {
                 tracing::warn!(
                     file = %file.display(),

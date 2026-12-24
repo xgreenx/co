@@ -1,6 +1,7 @@
 //! A checkout's git folders, read from the files git keeps there, so finding the main checkout or a shared ref starts
 //! no git process.
 
+use crate::IfThere;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -44,10 +45,9 @@ impl GitDir {
         if !git.join("HEAD").is_file() {
             return None;
         }
-        let common = match fs::read_to_string(git.join(COMMONDIR)) {
-            Ok(text) => fs::canonicalize(git.join(text.trim_end())).ok()?,
-            Err(e) if e.kind() == ErrorKind::NotFound => git,
-            Err(_) => return None,
+        let common = match fs::read_to_string(git.join(COMMONDIR)).if_there().ok()? {
+            Some(text) => fs::canonicalize(git.join(text.trim_end())).ok()?,
+            None => git,
         };
         Some(GitDir {
             top: top.to_path_buf(),

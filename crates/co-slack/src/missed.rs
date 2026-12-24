@@ -1,7 +1,8 @@
 //! The places and threads that are still to be looked through for what was said while nobody listened, over a restart.
 
+use co_core::IfThere;
 use std::fs;
-use std::io::{self, ErrorKind};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, PoisonError};
 
@@ -51,14 +52,13 @@ impl Missed {
     /// Those that `folder` holds.
     pub(crate) fn of(folder: &Path) -> Missed {
         let file = folder.join(MISSED);
-        let waiting = match fs::read(&file) {
-            Ok(text) => serde_json::from_slice(&text)
+        let waiting = match fs::read(&file).if_there() {
+            Ok(Some(text)) => serde_json::from_slice(&text)
                 .inspect_err(|error| tracing::warn!(%error, "slack: what is to be looked through does not read"))
                 .unwrap_or_default(),
+            Ok(None) => Vec::new(),
             Err(error) => {
-                if error.kind() != ErrorKind::NotFound {
-                    tracing::warn!(%error, "slack: what is to be looked through does not read");
-                }
+                tracing::warn!(%error, "slack: what is to be looked through does not read");
                 Vec::new()
             }
         };

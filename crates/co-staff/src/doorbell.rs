@@ -1,6 +1,7 @@
 //! The doorbell: one line on the socket a member's session listens on, which a mod that delivers reads as a
 //! ring and answers by delivering the member's unread messages between turns.
 
+use co_core::IfThere;
 use std::fs::{self, Permissions};
 use std::io::{self, ErrorKind, Write};
 use std::os::fd::AsRawFd;
@@ -112,10 +113,7 @@ impl Doorbell {
         self.sockets.make_own()?;
         fs::set_permissions(&self.sockets, Permissions::from_mode(0o700))?;
         let path = self.path(session);
-        match fs::remove_file(&path) {
-            Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
-            Ok(()) | Err(_) => {}
-        }
+        fs::remove_file(&path).if_there()?;
         let listener = UnixListener::bind(&path)?;
         fs::set_permissions(&path, Permissions::from_mode(0o600))?;
         Ok(listener)

@@ -1,6 +1,7 @@
 //! The slow build duty: keeps the file that slows this machine's builds as the staff log says, so the owner's press
 //! stands until it is taken back there.
 
+use co_core::IfThere;
 use std::fs::{self, OpenOptions};
 use std::io;
 use std::path::PathBuf;
@@ -100,9 +101,8 @@ impl SlowBuilds {
     /// When the file was last written; none without one, and for one that holds something, which the settings could name by
     /// mistake.
     fn written(&self) -> io::Result<Option<Timestamp>> {
-        let found = match fs::symlink_metadata(&self.file) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            found => found?,
+        let Some(found) = fs::symlink_metadata(&self.file).if_there()? else {
+            return Ok(None);
         };
         if !found.is_file() || found.len() > 0 {
             return Ok(None);

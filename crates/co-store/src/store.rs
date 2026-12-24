@@ -13,6 +13,7 @@ mod snapshot;
 mod tasks;
 mod write;
 
+use co_core::IfThere;
 use std::cell::Cell;
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap};
@@ -713,10 +714,11 @@ impl Store {
                 }
                 tracing::warn!(%path, "co-store: dropped a change no co write committed");
                 match after {
-                    None => match fs::remove_file(self.writable(path)?) {
-                        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(self.io(path, e)),
-                        _ => {}
-                    },
+                    None => {
+                        fs::remove_file(self.writable(path)?)
+                            .if_there()
+                            .map_err(|e| self.io(path, e))?;
+                    }
                     Some(after) => self.replace(path, after)?,
                 }
             }
@@ -1051,11 +1053,7 @@ impl Store {
             path: exclude.clone(),
             source: e,
         };
-        let text = match fs::read(&exclude) {
-            Ok(text) => text,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
-            Err(e) => return Err(io(e)),
-        };
+        let text = fs::read(&exclude).if_there().map_err(io)?.unwrap_or_default();
         let listed = text
             .split(|byte| *byte == b'\n')
             .any(|line| line.strip_suffix(b"\r").unwrap_or(line) == entry.as_bytes());

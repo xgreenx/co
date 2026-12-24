@@ -1,8 +1,8 @@
 //! Tasks on the store's disk, and the writes that open a task and append its events.
 
+use co_core::IfThere;
 use std::collections::BTreeSet;
 use std::fs;
-use std::io;
 
 use co_core::{At, Body, Build, Created, Event, Routing, Template};
 
@@ -95,15 +95,12 @@ impl Store {
     /// The names the store's folder lists; none while the folder does not exist. Any other failure to list it is an
     /// error, so a reader never takes an unreadable store for an empty one.
     fn names(&self) -> Result<Vec<String>, StoreError> {
-        let entries = match fs::read_dir(&self.root) {
-            Ok(entries) => entries,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(source) => {
-                return Err(StoreError::Io {
-                    path: self.root.clone(),
-                    source,
-                });
-            }
+        let Some(entries) = fs::read_dir(&self.root).if_there().map_err(|source| StoreError::Io {
+            path: self.root.clone(),
+            source,
+        })?
+        else {
+            return Ok(Vec::new());
         };
         entries
             .map(|entry| {

@@ -4,6 +4,7 @@
 //! Code asks the owner to approve. It refuses while a repository in the folder holds work no other place has. Files git
 //! ignores, files outside every repository and a build tool's caches go.
 
+use co_core::IfThere;
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -261,11 +262,11 @@ impl Repo {
     /// The commits a shallow clone was cut at: fetched, though none of its refs reaches them.
     fn boundary(&self) -> Result<Vec<String>, WorkError> {
         let cut = self.common.join("shallow");
-        match fs::read_to_string(&cut) {
-            Ok(text) => Ok(text.split_whitespace().map(str::to_owned).collect()),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
-            Err(source) => Err(WorkError::Unreadable { path: cut, source }),
-        }
+        let text = fs::read_to_string(&cut)
+            .if_there()
+            .map_err(|source| WorkError::Unreadable { path: cut, source })?
+            .unwrap_or_default();
+        Ok(text.split_whitespace().map(str::to_owned).collect())
     }
 
     fn worktrees(&self) -> Result<Vec<PathBuf>, WorkError> {

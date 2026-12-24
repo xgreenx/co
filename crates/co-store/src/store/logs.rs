@@ -1,9 +1,9 @@
 //! The files of a log outside every task: the message log's older ones in their order, and a read of them that no
 //! rotation's rename crosses.
 
+use co_core::IfThere;
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io;
 use std::os::unix::ffi::OsStrExt;
 
 use super::{CURRENT, MESSAGES, Store, StoreError};
@@ -37,10 +37,10 @@ impl Store {
         let mut names = Vec::new();
         for name in self.logs(folder)? {
             let path = directory.join(&name);
-            match fs::symlink_metadata(&path) {
-                Ok(info) if info.is_file() => names.push(name),
-                Ok(_) => {}
-                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            match fs::symlink_metadata(&path).if_there() {
+                Ok(Some(info)) if info.is_file() => names.push(name),
+                Ok(Some(_)) => {}
+                Ok(None) => return Ok(None),
                 Err(source) => return Err(StoreError::Io { path, source }),
             }
         }
@@ -59,15 +59,12 @@ impl Store {
             return Ok(Vec::new());
         }
         let directory = self.root.join(folder);
-        let entries = match fs::read_dir(&directory) {
-            Ok(entries) => entries,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(source) => {
-                return Err(StoreError::Io {
-                    path: directory,
-                    source,
-                });
-            }
+        let Some(entries) = fs::read_dir(&directory).if_there().map_err(|source| StoreError::Io {
+            path: directory,
+            source,
+        })?
+        else {
+            return Ok(Vec::new());
         };
         let mut names = Vec::new();
         for entry in entries {

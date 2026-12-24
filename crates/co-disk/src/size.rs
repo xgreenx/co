@@ -1,5 +1,6 @@
 //! How many bytes of the disk files take.
 
+use co_core::IfThere;
 use std::collections::HashSet;
 use std::fs::{self, Metadata};
 use std::io;
@@ -26,7 +27,7 @@ impl Size {
     /// Counts `path` and all in it. No link is followed, and a file that went meanwhile counts
     /// nothing. Refused where another disk is mounted in it.
     pub(crate) fn add(&mut self, path: &Path) -> io::Result<()> {
-        let Some(held) = Size::present(fs::symlink_metadata(path))? else {
+        let Some(held) = fs::symlink_metadata(path).if_there()? else {
             return Ok(());
         };
         if *self.disk.get_or_insert(held.dev()) != held.dev() {
@@ -36,7 +37,7 @@ impl Size {
         if !held.is_dir() {
             return Ok(());
         }
-        let Some(entries) = Size::present(fs::read_dir(path))? else {
+        let Some(entries) = fs::read_dir(path).if_there()? else {
             return Ok(());
         };
         for entry in entries {
@@ -50,13 +51,6 @@ impl Size {
         const BLOCK: u64 = 512;
         if held.nlink() < 2 || held.is_dir() || self.seen.insert((held.dev(), held.ino())) {
             self.bytes += held.blocks() * BLOCK;
-        }
-    }
-
-    fn present<T>(found: io::Result<T>) -> io::Result<Option<T>> {
-        match found {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            found => found.map(Some),
         }
     }
 }

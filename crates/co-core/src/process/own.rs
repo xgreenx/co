@@ -1,5 +1,6 @@
 //! A process a session started, recorded by its pid and start time, so the session stops that process and no other.
 
+use crate::IfThere;
 use rustix::process::{Pid as RawPid, Signal, kill_process};
 use std::fs::{self, File};
 use std::path::PathBuf;
@@ -62,10 +63,7 @@ impl Own {
     pub fn stop(&self) -> io::Result<Option<Pid>> {
         let lock = self.lock()?;
         let pid = self.running();
-        match fs::remove_file(&self.0) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-            _ => {}
-        }
+        fs::remove_file(&self.0).if_there()?;
         drop(lock);
         if let Some(pid) = pid {
             // The pid runs with the start time recorded.
@@ -109,8 +107,7 @@ impl Drop for Owned {
             }
         };
         if self.own.recorded().as_ref() == Some(&self.me)
-            && let Err(e) = fs::remove_file(&self.own.0)
-            && e.kind() != io::ErrorKind::NotFound
+            && let Err(e) = fs::remove_file(&self.own.0).if_there()
         {
             tracing::warn!(path = %self.own.0.display(), error = %e, "the process record stays");
         }

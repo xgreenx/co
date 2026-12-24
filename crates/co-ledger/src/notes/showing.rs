@@ -1,5 +1,6 @@
 //! Which notes members were shown, when and beside which call.
 
+use co_core::IfThere;
 use std::io;
 use std::path::Path;
 
@@ -34,11 +35,8 @@ pub struct Showings {
 impl Showings {
     /// The showings of the log at `path`; none where no note was shown yet, so that the file is missing.
     pub fn at(path: &Path) -> io::Result<Showings> {
-        match std::fs::read(path) {
-            Ok(log) => Ok(Showings::from(log.as_slice())),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Showings::default()),
-            Err(error) => Err(error),
-        }
+        let log = std::fs::read(path).if_there()?;
+        Ok(log.map_or_else(Showings::default, |log| Showings::from(log.as_slice())))
     }
 }
 

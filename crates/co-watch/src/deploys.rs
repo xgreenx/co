@@ -3,6 +3,7 @@
 //! to the task of the member's rows, any other to the tasks that link the pull request its commit came with; a run that
 //! belongs to none is written nowhere.
 
+use co_core::IfThere;
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 use std::fs;
@@ -92,15 +93,14 @@ impl From<DeploysFileError> for Refusal {
 impl DeployRow {
     /// The rows of the file at `path`; none where there is no such file.
     pub fn load(path: &Path) -> Result<Vec<DeployRow>, DeploysFileError> {
-        let text = match fs::read_to_string(path) {
-            Ok(text) => text,
-            Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(source) => {
-                return Err(DeploysFileError::Unread {
-                    path: path.to_owned(),
-                    source,
-                });
-            }
+        let Some(text) = fs::read_to_string(path)
+            .if_there()
+            .map_err(|source| DeploysFileError::Unread {
+                path: path.to_owned(),
+                source,
+            })?
+        else {
+            return Ok(Vec::new());
         };
         let file: DeploysFile = toml::from_str(&text).map_err(|source| DeploysFileError::Unparsed {
             path: path.to_owned(),

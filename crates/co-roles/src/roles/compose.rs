@@ -1,6 +1,7 @@
 //! The files composed from the catalog and the pinned personality: one Claude Code subagent per role, and session and
 //! review briefs.
 
+use co_core::IfThere;
 use std::collections::BTreeSet;
 use std::fs;
 use std::io;
@@ -328,10 +329,11 @@ impl Compose<'_> {
     /// The agent files a generation wrote, by their path in the checkout, sorted.
     fn generated(&self) -> Result<Vec<String>, PersonalityError> {
         let folder = self.root.join(AGENTS);
-        let entries = match fs::read_dir(&folder) {
-            Ok(entries) => entries,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(e) => return Err(PersonalityError::io(&folder)(e)),
+        let Some(entries) = fs::read_dir(&folder)
+            .if_there()
+            .map_err(PersonalityError::io(&folder))?
+        else {
+            return Ok(Vec::new());
         };
         let mut paths: Vec<PathBuf> = entries
             .map(|entry| entry.map(|e| e.path()))

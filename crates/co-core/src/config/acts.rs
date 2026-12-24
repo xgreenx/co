@@ -1,6 +1,7 @@
 //! acts.toml: who does each kind of act on GitHub, for the members and for the buttons of the owner's page. It stands in
 //! one folder with the company's own programs that do some.
 
+use crate::IfThere;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
@@ -362,12 +363,12 @@ impl Acts {
     /// The tables in `folder`, for a company that has an App or none.
     pub fn read(folder: &Path, app: bool) -> Result<Acts, ActsError> {
         let path = folder.join(ACTS);
-        let file: ActsFile = match fs::read_to_string(&path) {
-            Ok(text) => toml::from_str(&text).map_err(|source| ActsError::Unparsed {
+        let file: ActsFile = match fs::read_to_string(&path).if_there() {
+            Ok(Some(text)) => toml::from_str(&text).map_err(|source| ActsError::Unparsed {
                 path,
                 source: Box::new(source),
             })?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => ActsFile::default(),
+            Ok(None) => ActsFile::default(),
             Err(source) => return Err(ActsError::Unread { path, source }),
         };
         let accounts = Accounts { app };

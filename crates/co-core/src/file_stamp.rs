@@ -1,5 +1,6 @@
 //! Whether a file changed since the last look at it, without reading it.
 
+use crate::IfThere;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::time::SystemTime;
@@ -18,15 +19,14 @@ pub struct FileStamp {
 impl FileStamp {
     /// How the file at `path` stands; none where there is none.
     pub fn of(path: &Path) -> io::Result<Option<FileStamp>> {
-        match fs::metadata(path) {
-            Ok(file) => Ok(Some(FileStamp {
-                device: file.dev(),
-                inode: file.ino(),
-                length: file.len(),
-                written: file.modified()?,
-            })),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error),
-        }
+        let Some(file) = fs::metadata(path).if_there()? else {
+            return Ok(None);
+        };
+        Ok(Some(FileStamp {
+            device: file.dev(),
+            inode: file.ino(),
+            length: file.len(),
+            written: file.modified()?,
+        }))
     }
 }

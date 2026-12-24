@@ -1,5 +1,6 @@
 //! What would go now, by kind, and what stays and why. A look deletes nothing.
 
+use co_core::IfThere;
 use std::fs;
 use std::io;
 use std::os::unix::fs::MetadataExt as _;
@@ -252,7 +253,7 @@ impl Disk<'_> {
         folder: &Path,
         used: &dyn Fn(&Path) -> Option<String>,
     ) -> io::Result<Examined> {
-        if fs::symlink_metadata(folder).is_err_and(|error| error.kind() == io::ErrorKind::NotFound) {
+        if let Ok(None) = fs::symlink_metadata(folder).if_there() {
             return Ok(Examined::Nothing);
         }
         if let Some(why) = self.fenced(folder)? {

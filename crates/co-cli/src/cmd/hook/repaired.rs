@@ -1,8 +1,8 @@
 //! A Bash call whose line zsh would misread, put right before it runs: for the members `build/shell.toml` names, with
 //! each change written down.
 
+use co_core::IfThere;
 use std::collections::BTreeMap;
-use std::io;
 
 use co_core::{At, Build, Clock as _, ConfigError, Refusal, SystemClock, ToolUseId};
 use serde::{Deserialize, Serialize};
@@ -39,11 +39,8 @@ pub struct ShellToml {
 impl ShellToml {
     /// The table in `build`, read live, so a change holds from the next command on.
     pub fn of(build: &Build) -> Result<ShellToml, ConfigError> {
-        let text = match build.text(FILE) {
-            Err(ConfigError::Read { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
-                return Ok(ShellToml::default());
-            }
-            read => read?,
+        let Some(text) = build.text(FILE).if_there()? else {
+            return Ok(ShellToml::default());
         };
         toml::from_str(&text).map_err(|source| ConfigError::Toml {
             name: FILE.to_owned(),

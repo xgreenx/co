@@ -11,6 +11,7 @@ use toml::de::Error as TomlError;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
+use crate::IfThere;
 use crate::company::{self, OWNER_WORD};
 use crate::git_dir::GitDir;
 use crate::home::Home;
@@ -174,6 +175,19 @@ pub enum ConfigError {
         /// The name.
         named: String,
     },
+}
+
+impl<T> IfThere<T> for Result<T, ConfigError> {
+    type Error = ConfigError;
+
+    fn if_there(self) -> Result<Option<T>, ConfigError> {
+        match self {
+            Err(ConfigError::Read { name, source }) => Err(source)
+                .if_there()
+                .map_err(|source| ConfigError::Read { name, source }),
+            answer => answer.map(Some),
+        }
+    }
 }
 
 /// Names as an error lists them, each in quotes.
@@ -345,9 +359,8 @@ impl Build {
     /// The file that keeps this machine's builds quiet while it stands, as `page.toml` names it; none where it names
     /// none, and without `page.toml`.
     pub fn quiet_file(&self) -> Result<Option<PathBuf>, ConfigError> {
-        let page: PageFile = match self.toml(PAGE) {
-            Err(ConfigError::Read { source, .. }) if source.kind() == io::ErrorKind::NotFound => return Ok(None),
-            read => read?,
+        let Some(page) = self.toml::<PageFile>(PAGE).if_there()? else {
+            return Ok(None);
         };
         page.quiet.map(expanded).transpose()
     }
@@ -383,10 +396,7 @@ impl Build {
 
     /// The company's own texts that `co recall` searches, as `recall.toml` lists them; none without the file.
     pub fn guides(&self) -> Result<Vec<Guide>, ConfigError> {
-        let listed: RecallFile = match self.toml(RECALL) {
-            Err(ConfigError::Read { source, .. }) if source.kind() == io::ErrorKind::NotFound => RecallFile::default(),
-            read => read?,
-        };
+        let listed: RecallFile = self.toml(RECALL).if_there()?.unwrap_or_default();
         Ok(listed.read(&self.checkout()))
     }
 
@@ -404,10 +414,7 @@ impl Build {
     /// The virtual machine Docker runs in, as `docker.toml` describes it; none without the file, and then co neither
     /// starts nor stops one.
     pub fn docker(&self) -> Result<Option<DockerRules>, ConfigError> {
-        match self.toml(DOCKER) {
-            Err(ConfigError::Read { source, .. }) if source.kind() == io::ErrorKind::NotFound => Ok(None),
-            read => read.map(Some),
-        }
+        self.toml(DOCKER).if_there()
     }
 
     /// What the machine's queue of builds and tests may start, as `lanes.toml` lists it.
@@ -427,21 +434,13 @@ impl Build {
 
     /// The tool servers a wake hands to claude, as `wake.toml` lists them; none without the file.
     pub fn wake_servers(&self) -> Result<WakeServers, ConfigError> {
-        match self.toml(WAKE) {
-            Err(ConfigError::Read { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
-                Ok(WakeServers::default())
-            }
-            read => read,
-        }
+        Ok(self.toml(WAKE).if_there()?.unwrap_or_default())
     }
 
     /// What the acts behind the buttons of the owner's page do, as `buttons.toml` says; without the file, nothing is
     /// known of any.
     pub fn buttons(&self) -> Result<Buttons, ConfigError> {
-        let buttons: Buttons = match self.toml(BUTTONS) {
-            Err(ConfigError::Read { source, .. }) if source.kind() == io::ErrorKind::NotFound => Buttons::default(),
-            read => read?,
-        };
+        let buttons: Buttons = self.toml(BUTTONS).if_there()?.unwrap_or_default();
         match buttons.silent() {
             true => Err(ConfigError::Empty {
                 place: format!("{BUTTONS}: says"),

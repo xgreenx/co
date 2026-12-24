@@ -1,8 +1,8 @@
 //! What a member in another vendor's CLI spent as its launcher or the CLI's own store counted it.
 
+use co_core::IfThere;
 use std::collections::BTreeMap;
 use std::fs;
-use std::io;
 use std::path::Path;
 
 use jiff::Timestamp;
@@ -116,12 +116,11 @@ impl Counted {
     /// The rows of `path` by member; none when the file is not there, and a line of no row's shape counts nothing.
     pub fn read(path: &Path) -> BTreeMap<String, Vec<Counted>> {
         let mut found: BTreeMap<String, Vec<Counted>> = BTreeMap::new();
-        let text = match fs::read(path) {
-            Ok(text) => text,
+        let text = match fs::read(path).if_there() {
+            Ok(Some(text)) => text,
+            Ok(None) => return found,
             Err(error) => {
-                if error.kind() != io::ErrorKind::NotFound {
-                    tracing::warn!(path = %path.display(), %error, "co usage: no counted history");
-                }
+                tracing::warn!(path = %path.display(), %error, "co usage: no counted history");
                 return found;
             }
         };
