@@ -9,10 +9,11 @@ use std::sync::Arc;
 use std::thread;
 
 use co_cli::wake::Resumer;
-use co_core::{Build, CompanySession, Home, WakeServers};
+use co_core::{Build, CompanySession, Home};
 use co_fixtures::store::GitStore;
 use co_fixtures::{Program, Suite};
 use co_session::session::SessionId;
+use co_staff::servers::WakeServers;
 use co_staff::wake::{Resume, WAKE_DEADLINE};
 use co_store::roster::FOLDER;
 use co_store::store::{Store, StoreError};

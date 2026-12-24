@@ -355,6 +355,55 @@ fn the_others_are_asked_to_end_though_one_container_is_gone() {
     assert_eq!(bench.mac.calls(), OFF);
 }
 
+/// Breaks: tell of Docker as its machine starts; go on telling of it while its containers end; or once somebody else
+/// has stopped the machine.
+#[test]
+fn docker_is_told_of_from_its_answer_to_a_hold_until_the_machine_goes_off() {
+    let bench = Bench::new();
+    let heard = bench.keep.heard();
+    bench.mac.break_at(&[Fault::Silent]);
+    bench.hold("dry-developer").expect_err("a Docker that says nothing");
+    assert!(!heard.answers(), "on, and silent");
+
+    bench.mac.break_at(&[]);
+    bench.hold("dry-developer").expect("a hold");
+    assert!(heard.answers());
+    heard.news().expect("a bell").wait().expect("its ring");
+
+    let (tell, told) = mpsc::channel();
+    let amid = heard.clone();
+    *bench.mac.amid.lock().expect("what comes meanwhile") =
+        Some(Box::new(move || tell.send(amid.answers()).expect("the test listens")));
+    bench.at("10:35");
+    assert_eq!(told.recv_timeout(SOON), Ok(false), "its containers end");
+    assert_eq!((bench.power(), heard.answers()), (Power::Off, false));
+
+    bench.hold("dry-developer").expect("a hold");
+    assert!(heard.answers());
+    while bench.heard.try_recv().is_ok() {}
+    *bench.mac.on() = false;
+    fs::write(bench.mac.folder().join("stopped"), "").expect("the folder changes");
+    bench.hears("list");
+    bench.settle();
+    assert_eq!((bench.power(), heard.answers()), (Power::Off, false), "stopped by hand");
+}
+
+/// Breaks: tell of Docker at a hold alone; or, as the daemon starts, of one that says nothing or that nobody holds.
+#[test]
+fn a_daemon_that_starts_amid_a_hold_tells_of_docker() {
+    let mut bench = Bench::with(true);
+    assert!(!bench.keep.heard().answers(), "nobody holds it");
+    bench.hold("dry-developer").expect("a hold");
+    bench.restart();
+    let heard = bench.keep.heard();
+    assert!(heard.answers());
+    heard.news().expect("a bell").wait().expect("its ring");
+
+    bench.mac.break_at(&[Fault::Silent]);
+    bench.restart();
+    assert!(!bench.keep.heard().answers(), "it says nothing");
+}
+
 /// Break: go by the first hold that ends.
 #[test]
 fn it_stays_on_for_the_last_of_two_holders() {

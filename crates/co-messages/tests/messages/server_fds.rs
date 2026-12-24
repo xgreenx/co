@@ -1,6 +1,6 @@
 //! The daemon's socket when its process runs out of descriptors: macOS drops the connection it could not accept, but
-//! the server waits and answers the next once some close, and never stops serving. A test binary of its own, since the
-//! descriptor limit is the whole process's.
+//! the server waits and answers the next once some close, and never stops serving. The test runs itself in a child, since
+//! the descriptor limit is the whole process's.
 
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Write};
@@ -58,14 +58,18 @@ impl Write for Logged {
 fn a_server_out_of_descriptors_answers_the_next_connection_once_some_close() {
     if std::env::var_os(CHILD).is_none() {
         let test = std::env::current_exe().unwrap_or_else(|e| panic!("{e}"));
-        let status = Command::new("/bin/sh")
-            .args(["-c", "ulimit -n 64 && exec \"$0\" --exact \"$1\" --nocapture"])
+        let ran = Command::new("/bin/sh")
+            .args(["-c", "ulimit -n 64 && exec \"$0\" --exact \"$1\""])
             .arg(test)
-            .arg("a_server_out_of_descriptors_answers_the_next_connection_once_some_close")
+            .arg("server_fds::a_server_out_of_descriptors_answers_the_next_connection_once_some_close")
             .env(CHILD, "1")
-            .status()
+            .output()
             .unwrap_or_else(|e| panic!("{e}"));
-        assert!(status.success(), "the child under 64 descriptors: {status}");
+        let said = String::from_utf8_lossy(&ran.stdout);
+        assert!(
+            ran.status.success() && said.contains("1 passed"),
+            "the child under 64 descriptors: {said}"
+        );
         return;
     }
 

@@ -8,12 +8,13 @@
 use crate::hook::logged::Logged;
 use crate::hook::notices::Untold;
 use co_core::company::OWNER;
-use co_core::{Clock, IssueWatch, PullRequestRef, Refusal, Repo};
+use co_core::{Build, Clock, ConfigError, PullRequestRef, Refusal, Repo};
 use co_github::{GitHub, Issue};
 use co_messages::messages::record::Wake;
 use co_messages::msg::notices::WatcherSends;
-use co_reader::{ReportReader, Summary, Told};
+use co_reader::{FieldList, ReportReader, Summary, Told};
 use jiff::{SignedDuration, Timestamp};
+use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -25,6 +26,44 @@ pub const COMMENTED: SignedDuration = SignedDuration::from_mins(10);
 pub const AGAIN: SignedDuration = SignedDuration::from_mins(10);
 /// How many readings an issue gets before it is told as not read.
 pub const READINGS: usize = 3;
+
+/// The file's name in the build folder.
+const FILE: &str = "issues.toml";
+
+/// A row of `issues.toml`: whom to tell of a repository's open issues with one label that one account opened.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IssueWatch {
+    /// The repository.
+    pub repo: Repo,
+    /// The issues' label.
+    pub label: String,
+    /// The account that opened them: a label alone, which anyone with triage rights sets, tells nobody.
+    pub creator: String,
+    /// The address told, as `co msg send` takes it.
+    pub to: String,
+    /// The standing task an issue becomes a row of.
+    pub task: String,
+    /// How the issue is handled, the end of the message that tells it.
+    pub brief: String,
+    /// The fields an issue is summed up in, beside what was expected and what happened.
+    #[serde(default, rename = "field")]
+    pub fields: Vec<FieldList>,
+}
+
+/// `issues.toml`: its rows.
+#[derive(Deserialize)]
+struct Issues {
+    #[serde(default)]
+    watch: Vec<IssueWatch>,
+}
+
+impl IssueWatch {
+    /// The rows of `issues.toml` in `build`.
+    pub fn all(build: &Build) -> Result<Vec<IssueWatch>, ConfigError> {
+        Ok(build.read::<Issues>(FILE)?.watch)
+    }
+}
 
 /// Where the watcher's messages to an address go.
 pub trait Addressed: Send + Sync {
