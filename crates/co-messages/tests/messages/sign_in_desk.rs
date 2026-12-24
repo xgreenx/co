@@ -3,12 +3,12 @@
 use std::sync::{Arc, Mutex};
 
 use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{Clock as _, Line, Refusal, SignIn};
+use co_core::{Clock as _, EachWay, Line, Refusal, SignIn, SiteName, Way};
 use co_messages::answer::{Asking, Identify};
 use co_messages::door::{
     BringRoute, Brings, BroughtBy, Company, DoorNews, EnrollRoute, EntryCode, Errand, Holds, Joined, Joins, JoinsRoute,
     Knock, Look, LookRoute, Made, Pass, Passkeys, ProveRoute, ProvenWith, Proves, SignInDesk, SignIns, SignOut,
-    SignOutRoute, SignedInRoute, SignsOut, StartRoute, Stood, TakeNewRoute,
+    SignOutRoute, SignedInRoute, SignsOut, StartRoute, Stood, TakeNewRoute, Through,
 };
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::room::Room;
@@ -16,7 +16,7 @@ use serde_json::value::to_raw_value;
 use tempfile::TempDir;
 
 use crate::door::{BOSS, DEV, Hands, Office, asking, label};
-use crate::passkey::{PAGE, Phone};
+use crate::passkey::{AWAY, PAGE, Phone};
 use crate::provider::{Page, back, says};
 
 /// Names the session whose process asks: 1 the manager's, any other the developer's.
@@ -52,8 +52,15 @@ impl Desk {
             new: 2,
             known: 1,
             providers: Default::default(),
+            internet: None,
         };
-        let passkeys = Passkeys::new(&PAGE.parse().expect("a host"), clock.clone()).expect("random bytes");
+        let hosts = EachWay {
+            inside: PAGE.parse::<SiteName>().expect("a host"),
+            internet: Some(AWAY.parse().expect("a host")),
+        };
+        let passkeys = hosts
+            .try_map(|host| Passkeys::new(host, clock.clone()))
+            .expect("random bytes");
         let company = Company {
             staff: office.clone(),
             chats: office.clone(),
@@ -88,15 +95,20 @@ impl Desk {
         }
     }
 
+    /// The answer of `R` to a browser that came by `way`.
+    fn browser<A, R: Route<Ask = Through<A>>>(&self, way: Way, ask: A) -> Result<R::Answer, String> {
+        self.asks::<R>(2, &Through { way, ask })
+    }
+
     fn brings(&self, pass: Option<Pass>, with: BroughtBy) -> Joined {
         let knock = safari();
-        self.asks::<BringRoute>(2, &Brings { knock, pass, with })
+        self.browser::<_, BringRoute>(Way::Inside, Brings { knock, pass, with })
             .expect("it is taken")
     }
 
     fn proves(&self, holds: Holds, with: ProvenWith) -> Stood {
         let knock = safari();
-        self.asks::<ProveRoute>(2, &Proves { knock, holds, with })
+        self.browser::<_, ProveRoute>(Way::Inside, Proves { knock, holds, with })
             .expect("it is on the list")
     }
 
@@ -114,7 +126,7 @@ impl Desk {
 
 fn safari() -> Knock {
     Knock {
-        device: label("100.64.0.7"),
+        device: "100.64.0.7".parse().expect("an address"),
         browser: label("Safari, iPhone"),
     }
 }
@@ -124,12 +136,14 @@ fn safari() -> Knock {
 #[test]
 fn the_owner_joins_two_proofs_signs_in_with_them_and_the_managers_hear_of_both() {
     let desk = Desk::open();
-    let early = desk.asks::<StartRoute>(2, &Errand::Join);
+    let early = desk.browser::<_, StartRoute>(Way::Inside, Errand::Join);
     assert!(early.is_err_and(|why| why.contains("ten minutes")));
     assert!(desk.asks::<TakeNewRoute>(2, &()).is_err(), "a developer is no manager");
 
     desk.asks::<TakeNewRoute>(1, &()).expect("open");
-    let start = desk.asks::<StartRoute>(2, &Errand::Join).expect("a start");
+    let start = desk
+        .browser::<_, StartRoute>(Way::Inside, Errand::Join)
+        .expect("a start");
     assert_eq!(
         start
             .providers
@@ -152,7 +166,9 @@ fn the_owner_joins_two_proofs_signs_in_with_them_and_the_managers_hear_of_both()
     desk.types(&both.code);
     let enrolled = desk.asks::<EnrollRoute>(1, &both.code).expect("on the list");
     assert_eq!(enrolled.added[0].1.as_ref().map(Line::as_str), Some("ada@mail.example"));
-    let joins = desk.asks::<JoinsRoute>(2, &both.pass).expect("an answer");
+    let joins = desk
+        .browser::<_, JoinsRoute>(Way::Inside, both.pass)
+        .expect("an answer");
     assert!(matches!(joins, Joins::In { .. }), "{joins:?}");
 
     let Stood::OneMore { halfway, .. } = desk.proves(Holds::default(), ProvenWith::Account(back(Errand::SignIn)))
@@ -163,14 +179,19 @@ fn the_owner_joins_two_proofs_signs_in_with_them_and_the_managers_hear_of_both()
         halfway: Some(halfway),
         known: None,
     };
-    let start = desk.asks::<StartRoute>(2, &Errand::SignIn).expect("a start");
+    let start = desk
+        .browser::<_, StartRoute>(Way::Inside, Errand::SignIn)
+        .expect("a start");
     let stood = desk.proves(holds, ProvenWith::Passkey(Phone::new().signs(&start.challenge)));
     let Stood::In { passes, .. } = stood else {
         panic!("two kinds are enough: {stood:?}");
     };
     for (pass, name) in [(passes.look, Some(label("Safari, iPhone"))), (passes.press, None)] {
         let look = Look { pass, uses: true };
-        assert_eq!(desk.asks::<LookRoute>(2, &look).expect("an answer"), name);
+        assert_eq!(
+            desk.browser::<_, LookRoute>(Way::Inside, look).expect("an answer"),
+            name
+        );
     }
 
     let told = desk.told();
@@ -212,12 +233,15 @@ fn a_browser_that_is_signed_in_closes_the_page_and_the_managers_hear_the_code() 
     let joined = desk.brings(None, BroughtBy::Account(back(Errand::Join)));
     desk.types(&joined.code);
     desk.asks::<EnrollRoute>(1, &joined.code).expect("on the list");
-    let Joins::In { passes } = desk.asks::<JoinsRoute>(2, &joined.pass).expect("an answer") else {
+    let Joins::In { passes } = desk
+        .browser::<_, JoinsRoute>(Way::Inside, joined.pass)
+        .expect("an answer")
+    else {
         panic!("its code was typed");
     };
     let closes = |pass: Pass| {
         let ends = SignsOut::Page;
-        desk.asks::<SignOutRoute>(2, &SignOut { pass, ends })
+        desk.browser::<_, SignOutRoute>(Way::Inside, SignOut { pass, ends })
             .expect("an answer")
     };
     assert!(!closes(passes.press));
