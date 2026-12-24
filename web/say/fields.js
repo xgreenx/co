@@ -48,14 +48,12 @@ export function fields(...way) {
 
   /**
    * An answer: `ready` as it is, or one to type.
-   * @param {number} item @param {string} mark @param {Wait} wait
+   * @param {(text: string) => Word} says @param {Wait} wait
    * @param {(text: string) => void} given @param {boolean} brief @param {string} [ready]
    */
-  function answer(item, mark, { what }, given, brief, ready) {
-    /** @param {string} text @returns {Word} */
-    const says = (text) => ({ says: 'answer', item, mark, text })
+  function answer(says, { key, what }, given, brief, ready) {
     if (ready) return open({ title: what, make: () => says(ready), waits: true, brief, said: () => given(ready) })
-    const { label, value, sent } = text(`answer ${item}`, 'Your answer')
+    const { label, value, sent } = text(`answer ${key}`, 'Your answer')
     const said = () => {
       const text = value()
       sent()

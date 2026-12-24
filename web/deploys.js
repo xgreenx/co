@@ -58,11 +58,11 @@ const sign = (step) => {
 
 const DRAWN = { done: 'M5 12.500l4.500 4.500L19 7.500', broke: 'M7 7l10 10M17 7L7 17' }
 
-/** @param {DeployStep | undefined} step one whose turn has not come has no name yet */
+/** @param {DeployStep | undefined} step none for one that is still to come */
 function entry(step) {
   const how = sign(step)
   const drawn = how === 'done' || how === 'broke' ? [svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, svg('path', { d: DRAWN[how] }))] : []
-  return el('li', how, el('i', '', ...drawn), el('b', '', step ? (step.name ?? 'Not shown here') : ''), el('small', '', step ? time(step) : ''))
+  return el('li', how, el('i', '', ...drawn), el('b', '', step ? (step.name ?? 'Not shown here') : 'to come'), el('small', '', step ? time(step) : ''))
 }
 
 /** Its steps, and a place for each that is still to come. @param {Deploy} deploy */

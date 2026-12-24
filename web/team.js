@@ -47,8 +47,9 @@ const emblem = ({ member }, { look }, size) => sigil(member && look?.sigils[memb
 export const crew = (all, parts) =>
   all.length
     ? el('ul', 'some', ...all.map((mate) => {
-      const { name, member, works, waits } = mate
-      const one = el('li', state(mate), emblem(mate, parts, 20), el('span', '', role(mate) || name), el('small', '', works ? long(mate) || 'at work' : waits ? 'waits' : 'rests'))
+      const { name, member, row, works, waits } = mate
+      const has = row?.label ?? row?.id ?? ''
+      const one = el('li', state(mate), emblem(mate, parts, 20), el('span', '', role(mate) || name), ...(has ? [el('span', 'has', has)] : []), el('small', '', works ? long(mate) || 'at work' : waits ? 'waits' : 'rests'))
       one.title = name
       return one
     }))

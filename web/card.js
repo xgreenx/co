@@ -268,10 +268,11 @@ function urgent(one, acts, says) {
     const drawn = n === undefined ? undefined : acts.of(n, true, 'card')
     what.textContent = wait.what
     why.textContent = wait.details?.why ?? ''
-    // The button of the advised choice says so itself.
-    const marked = wait.details?.choices.some(({ say }) => say === recommend)
+    const ways = says.wait(wait, 'tile')
+    // The button of what is advised says so itself.
+    const marked = ways.some((way) => way.querySelector('.advise'))
     const advice = recommend === null || marked || says.answered(wait) ? [] : [el('p', 'advice', `We advise: ${recommend}`)]
-    swap(act, el('div', '', ...(drawn ?? [...advice, ...(link ? ending(link) : []), ...says.wait(wait, 'tile')])), one.opener)
+    swap(act, el('div', '', ...(drawn ?? [...advice, ...(link ? ending(link) : []), ...ways])), one.opener)
     const more = own.filter((other) => other !== wait && open(other)).length
     one.more.textContent = more ? `${more} more` : ''
     one.place.classList.toggle('landed', !open(wait))
@@ -292,7 +293,11 @@ function urgent(one, acts, says) {
         turn()
         // All of them were pressed before the card opened.
         if (!own.some(({ key }) => key === at)) at = own[0]?.key
-      } else if (!open(here) && own.some(open)) next ??= setTimeout(turn, STAYS)
+      } else if (open(here)) {
+        // It may be open again: he changes his answer.
+        clearTimeout(next)
+        next = undefined
+      } else if (own.some(open)) next ??= setTimeout(turn, STAYS)
       draw()
     },
     clear() {
@@ -463,8 +468,8 @@ export function card(place, acts, says, close) {
     deploys.show(task.id)
     drawDeploys = () => {
       const goes = deploys.now()
-      now.textContent = goes ? goes.title : task.paused ? 'Paused' : working ? 'In work' : left ? 'Waits for you' : 'Nobody at work on it'
-      aim.textContent = goes ? goes.name : task.goal
+      now.textContent = goes ? goes.name : task.paused ? 'Paused' : working ? 'In work' : left ? 'Waits for you' : 'Nobody at work on it'
+      aim.textContent = goes ? goes.title : task.goal
       aim.hidden = !aim.textContent
       status.more.textContent = goes?.place ?? ''
       work.hidden = goes ? goes.waits : !working
@@ -499,7 +504,7 @@ export function card(place, acts, says, close) {
     // The last question was answered elsewhere while its page was open.
     if (at === 'needs' && !own.length) shut()
 
-    team.more.textContent = on.length ? `${on.length}` : ''
+    team.more.replaceChildren(...(on.length ? [el('span', '', `${on.length}`)] : []), ...(on.length > 2 ? [el('span', 'rest', `${on.length - 2} more`)] : []))
     takes.show(task.id)
     minutes ??= setInterval(() => drawTeam(), COUNTS)
     drawTeam = () => {

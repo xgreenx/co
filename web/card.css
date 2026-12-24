@@ -60,7 +60,9 @@
 .some li + li { border-top: 1px solid #ffffff24; }
 .some li > span, p.some { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .some li > :is(small, time) { flex: none; max-width: 40%; color: var(--quiet); font-size: 0.8125rem; font-weight: 400; }
-.steps { margin-top: auto; }
+.steps { margin-top: 0.5rem; }
+/* The steps name the one that goes on. */
+.status:has(.road) .aim { display: none; }
 .steps:empty { display: none; }
 .road { display: grid; margin: 0; padding: 0; list-style: none; }
 .road i { display: grid; place-content: center; width: 1.5rem; height: 1.5rem; border-radius: 50%; box-shadow: inset 0 0 0 2px #ffffff70; }
@@ -101,7 +103,8 @@
 /* Every way to answer stays in reach, however little room there is. */
 .needs > .body { overflow-y: auto; scrollbar-width: none; }
 .needs .say { display: -webkit-box; overflow: hidden; font-size: 1.125rem; font-weight: 650; line-height: 1.2; letter-spacing: -0.01em; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
-.why { display: none; margin-top: 0.5rem; }
+.why { display: -webkit-box; overflow: hidden; margin-top: 0.3rem; font-size: 0.9375rem; -webkit-box-orient: vertical; -webkit-line-clamp: 1; }
+.why:empty { display: none; }
 /* The words open the page of the tile; what can be pressed lies over that. */
 .tile :is(.button, a) { position: relative; z-index: 1; }
 .acts { margin-top: 0.5rem; }
@@ -119,6 +122,8 @@
 /* The empty first one lets a line that has no room wrap out of sight too. */
 .status .some::before { content: ''; width: 100%; }
 .says .button small { display: block; font-size: 0.75rem; font-weight: 500; line-height: 1.1; color: inherit; opacity: 0.75; }
+.acts .says .whole { flex-basis: 100%; }
+.says .whole small { display: -webkit-box; overflow: hidden; margin-top: 0.15rem; font-size: 0.875rem; line-height: 1.25; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 .given { font-weight: 600; }
 .acts .button { flex: 1; }
 :is(.acts, .page .ask) .buttons > p { font-size: var(--t-small); }
@@ -168,6 +173,10 @@
 .team .some small { font-size: 0.75rem; white-space: nowrap; }
 :is(.waits, .rests) > .sigil { opacity: 0.55; }
 .team .some :is(.waits, .rests) span { color: var(--quiet); }
+.team .has { display: none; }
+/* A phone has room for two. */
+.team .rest { display: none; }
+@container deck (max-width: 35rem) and (min-height: 40rem) { .team em:has(.rest) > :first-child { display: none; } .team .rest { display: inline; } }
 
 .mates .sigil { width: 2.5rem; height: 2.5rem; }
 .mates { display: grid; gap: 0.625rem; }
@@ -209,10 +218,11 @@
   .top > div:not(.ring) > :last-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .home:has(.needs .says > :nth-child(5), .needs :disabled) { --status: 5.4rem; }
   .home:has(.needs .says > :nth-child(5), .needs :disabled) .steps { display: none; }
+  .home:has(.needs .says > :nth-child(5), .needs :disabled) .status .aim { display: -webkit-box; }
+  .home:has(.needs .says > :nth-child(5), .needs :disabled) .why { display: none; }
 }
 @container deck (max-height: 40rem) {
   .home:has(.road) { --status: 8rem; }
-  .status:has(.road) .aim { display: none; }
   .home { grid-template-rows: minmax(3.25rem, auto) minmax(var(--status, 4.5rem), 1fr) minmax(0, max-content) minmax(4.2rem, 0.8fr) 4.1rem; }
   .acts .says { gap: 0.35rem; margin-top: 0.3rem; }
   .acts .says .button { min-height: 2.5rem; padding: 0.2rem 0.6rem; font-size: 0.875rem; line-height: 1.2; }
@@ -223,29 +233,31 @@
   .team .some .sigil { width: 1.35rem; height: 1.35rem; }
   .team .some .sigil + span { position: absolute; clip-path: inset(50%); }
   .tile { padding: 0.5rem 0.75rem 0.55rem; }
-  .aim { display: none; }
+  .aim, .why { display: none; }
   .now { font-size: 1.35rem; }
   .some li > span { -webkit-line-clamp: 1; }
   .say { font-size: 1.0625rem; -webkit-line-clamp: 2; }
 }
 /* Half a laptop's screen */
 @container deck (min-width: 35rem) {
-  .home { grid-template: "top top top" 3.25rem "status status needs" minmax(0, 1.2fr) "decisions decisions parts" minmax(0, 0.5fr) "decisions decisions team" minmax(0, 0.5fr) / minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.1fr); }
-  .home.calm { grid-template: "top top top" 3.25rem "status status parts" minmax(0, 1fr) "decisions decisions team" minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.1fr); }
-  /* More than two choices need the room of the tiles below. */
-  .home:has(.needs .says > :nth-child(5)) { grid-template: "top top top" 3.25rem "status status needs" minmax(0, 1fr) "decisions decisions needs" minmax(0, 0.55fr) "parts team team" 6.5rem / minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.1fr); }
+  /* Each row is as high as what it holds; the rest goes to the decisions, and to the team beside them. */
+  .home { grid-template: "top top" 3.25rem "status needs" minmax(0, max-content) "decisions team" minmax(5.5rem, 1fr) "parts team" 5.4rem / minmax(0, 1fr) minmax(0, 1.35fr); }
+  .home.calm { grid-template: "top top" 3.25rem "status team" minmax(0, max-content) "decisions team" minmax(5.5rem, 1fr) "parts team" 5.4rem / minmax(0, 1.35fr) minmax(0, 1fr); }
   .tile { padding: 1rem 1.1rem; }
   .now { font-size: 2rem; }
   .some li { padding: 0.5rem 0; }
-  .team .some li { height: 1.6rem; }
+  .team .some li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0.2rem 0.6rem; height: auto; padding: 0.35rem 0; font-size: 1rem; }
+  .team .some .sigil { grid-row: span 2; width: 2rem; height: 2rem; }
+  .team .some li:not(:has(.has)) .sigil { grid-row: auto; }
+  .team .has { display: block; grid-area: 2 / 2 / auto / -1; color: var(--quiet); font-size: 0.875rem; }
   .home .road:not(.many) { grid-auto-flow: row; gap: 0.7rem; }
   .home .road:not(.many) li { grid-template-columns: 1.5rem minmax(0, 1fr) auto; justify-items: start; align-items: center; gap: 0.7rem; font-size: 1rem; text-align: left; }
   .home .road:not(.many) li::before { display: none; }
   .home .road:not(.many) small { font-size: 0.875rem; }
   .needs .say { flex: none; -webkit-line-clamp: 5; }
-  .why { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  .why { font-size: 1rem; -webkit-line-clamp: 3; }
   .deck .aim { -webkit-line-clamp: 2; }
-  .acts { margin-top: auto; padding-top: 0.6rem; }
+  .acts { padding-top: 0.6rem; }
   .page .inside > * { width: min(100%, 40rem); margin-inline: auto; }
 }
 @media (prefers-reduced-motion: reduce) { .deck .runs { display: none; } .road .goes i::after { animation: none; } }
