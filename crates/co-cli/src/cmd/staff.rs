@@ -163,7 +163,8 @@ impl CliCommand for StaffArgs {
                         .map_err(|e| Refusal::new(format!("co staff list: {e}")))?
                         + "\n"
                 } else {
-                    staff.table()
+                    let names = ctx.company.build().role_names();
+                    staff.table(&names.map_err(|e| Refusal::new(format!("co staff list: {e}")))?)
                 };
                 ctx.out
                     .write_all(printed.as_bytes())

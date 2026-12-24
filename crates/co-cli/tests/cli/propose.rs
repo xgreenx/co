@@ -16,7 +16,7 @@ use co_cli::cmd::memory::propose::{
 };
 use co_core::company::BOT_LOGIN;
 use co_core::daemon::{Daemon, Unanswered};
-use co_core::{Build, ClosedTasks, Config, Refusal};
+use co_core::{Build, ClosedTasks, Config, Refusal, RoleNames};
 use co_fixtures::github::{FakeGitHub, opened};
 use co_fixtures::tasks::TaskFolder;
 use co_github::Note;
@@ -106,6 +106,7 @@ impl Member {
                 github: &self.github,
             },
             roles: vec!["developer".to_owned(), "team-lead".to_owned()],
+            called: RoleNames::default(),
             told: self.told.clone(),
         };
         let transcripts = Transcripts {

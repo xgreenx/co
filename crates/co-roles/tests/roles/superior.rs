@@ -1,8 +1,11 @@
 //! Whom `co roles brief` names as the one a member reports to.
 
-use co_core::Build;
+use std::fs;
+
+use co_core::{Build, RoleNames};
 use co_roles::roles::{Catalog, Members};
 use co_store::task::Tasks;
+use tempfile::TempDir;
 
 use super::fixture::Outcome;
 use super::staffed::Staffed;
@@ -11,6 +14,7 @@ use super::staffed::Staffed;
 struct Above {
     staffed: Staffed,
     catalog: Catalog,
+    called: RoleNames,
     task: String,
 }
 
@@ -21,6 +25,7 @@ impl Above {
         Ok(Above {
             staffed,
             catalog: Catalog::load(&Build::compiled())?,
+            called: RoleNames::default(),
             task,
         })
     }
@@ -34,6 +39,7 @@ impl Above {
         let members = Members {
             store: self.staffed.folder.store(),
             catalog: &self.catalog,
+            called: self.called.clone(),
         };
         let task = members.store.load(&self.task)?;
         Ok(members.superior(self.catalog.role(role)?, &task, name, reports)?)
@@ -85,14 +91,24 @@ fn a_member_fired_or_the_briefed_one_is_passed_over() -> Outcome {
     Ok(())
 }
 
+/// Break: resolve among members that know no role by what it is called, and `designer` is nobody.
 #[test]
 fn reports_names_one_known_member() -> Outcome {
-    let above = Above::open()?;
+    let build = TempDir::new()?;
+    fs::write(
+        build.path().join("roles.toml"),
+        "[role.architect]\ncalled = \"designer\"\n",
+    )?;
+    let above = Above {
+        called: Build::at(build.path()).role_names()?,
+        ..Above::open()?
+    };
     above.assign("team-lead", "local_l", "lead-9")?;
     above.assign("architect", "local_a", "arch-9")?;
     let architect = Some("arch-9".to_owned());
     assert_eq!(above.superior("developer", "dev-9", Some("arch-9"))?, architect);
     assert_eq!(above.superior("developer", "dev-9", Some("local_a"))?, architect);
+    assert_eq!(above.superior("developer", "dev-9", Some("designer"))?, architect);
     let unknown = above.refused("nobody")?;
     assert!(
         unknown.contains("no member, session name or role \"nobody\""),

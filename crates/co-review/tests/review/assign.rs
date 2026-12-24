@@ -5,6 +5,7 @@ use co_fixtures::tasks::{REPO, URL};
 use co_review::company::Assignment;
 use co_review::plan::HandFile;
 use co_store::task::Tasks;
+use tempfile::TempDir;
 
 use crate::fixture::{Desk, Outcome, Refused, SECOND_REPO};
 
@@ -34,6 +35,31 @@ fn the_manager_assigns_a_team_lead_whose_plan_write_lands() -> Outcome {
     let plan = "# plan\n\n| a |\n";
     desk.co("lead").plan(&desk.rewrite(HandFile::Plan, plan, Some(&base)))?;
     assert_eq!(desk.file("plan.md"), plan);
+    Ok(())
+}
+
+/// A company assigns by what it calls a role and frees a plan's row for it so; the task and the plan hold its key, and
+/// only a free cell names a role. Break: write either down as it was typed.
+#[test]
+fn a_role_called_otherwise_is_assigned_and_planned_under_its_key() -> Outcome {
+    let build = TempDir::new()?;
+    let desk = Desk::open()?.calling(build.path(), TEAM_LEAD, "captain")?;
+    let task = desk
+        .co("manager")
+        .assign(&assignment(&desk, "captain", "local_lead", "lead-x"))?;
+    assert_eq!(task.members.get("local_lead").map(String::as_str), Some(TEAM_LEAD));
+    let plan = |owner: &str| {
+        format!("| task | owner | state |\n|---|---|---|\n| A free (captain) in {REPO} | {owner} | open |\n")
+    };
+    for (typed, kept) in [
+        ("free (captain)", "free (team-lead)"),
+        ("lead-x, captain", "lead-x, captain"),
+    ] {
+        let base = desk.held("plan.md")?;
+        desk.co("lead")
+            .plan(&desk.rewrite(HandFile::Plan, &plan(typed), Some(&base)))?;
+        assert_eq!(desk.file("plan.md"), plan(kept));
+    }
     Ok(())
 }
 
