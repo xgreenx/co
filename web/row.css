@@ -7,8 +7,16 @@ dialog.row::backdrop { background: color-mix(in srgb, #020a07 92%, transparent);
 .slot::after { content: ''; position: absolute; inset: 0; background: #020a07; opacity: 0.55; pointer-events: none; transition: opacity 0.25s; }
 .slot.front { cursor: auto; }
 .slot.front::after { opacity: 0; }
-.foot { display: flex; align-items: center; justify-content: center; gap: 0.9rem; padding: 0.35rem 1rem max(0.9rem, env(safe-area-inset-bottom)); }
-.foot p { margin: 0; font-weight: 600; }
+/* Beside the front, and while the row moves, a card is a still picture without glass to see through. */
+.slot:not(.front) .deck *, .moves .deck * { backdrop-filter: none; -webkit-backdrop-filter: none; }
+:is(.slot:not(.front), .moves) .deck :is(*, *::before, *::after) { animation-play-state: paused; }
+.along { display: flex; align-items: center; justify-content: center; gap: 0.9rem; padding: 0 1rem max(0.5rem, env(safe-area-inset-bottom)); }
+.along p { margin: 0; font-weight: 600; }
+.along .button { width: var(--touch); min-height: var(--touch); padding: 0; background: none; color: inherit; font-size: 1.6rem; line-height: 1; }
+.along .button:disabled { opacity: 0.25; }
+.over .along { display: none; }
+.end { flex: 1; display: grid; place-content: center; justify-items: center; gap: 1.5rem; font-size: 1.5rem; font-weight: 600; }
+.end p { margin: 0; }
 .dots { display: flex; gap: 0.4rem; }
 .dots i { width: 0.55rem; height: 0.55rem; border-radius: 1rem; background: var(--you); opacity: 0.5; transition: width 0.25s, opacity 0.25s; }
 .dots .here { width: 1.4rem; opacity: 1; }

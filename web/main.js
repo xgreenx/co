@@ -1,9 +1,8 @@
 // The page: it holds the answers, reads again what changed, and shows what the address names.
 
-import { called, clock, el, SETTLES, style } from './dom.js'
+import { called, clock, el, style } from './dom.js'
 import { map } from './map/map.js'
 import { learn } from './named.js'
-import { opens, REST, stops, walk } from './needs.js'
 import { forms } from './say/say.js'
 import { AGAIN_MS, askWord, expectMerges, expectPress, follow, freeDisk, lately, press, pressList, read, reading, say, switchMerges, wishDocker } from './source.js'
 import { arrive, leave, readTo } from './visit.js'
@@ -371,9 +370,7 @@ let made
 const cards = async () => (await Promise.all([import('./card.js'), tools()]))[0]
 /** Where the card stands in its window. */
 const stage = el('div', 'stage')
-/** The cards of the tasks that wait, one after another, while the address was reached by their button. */
-const round = walk((task) => turn(task))
-dialog.append(stage, round.place)
+dialog.append(stage)
 /** Where the card stands: beside the space, or over the view. @type {ReturnType<typeof import('./card.js').beside> | undefined} */
 let side
 /** Shows the card's place, beside the space where the card's script is there. */
@@ -383,97 +380,19 @@ function showCard() {
 }
 /** The address of the card that stands, once the page it names was opened. */
 let stood = ''
-const inRound = () => !!history.state?.round
-const waits = () => stops(parts, opens(hand?.acts, hand?.says))
-/** When the card where nothing waits any more makes room for the next. @type {ReturnType<typeof setTimeout> | undefined} */
-let passes
-/** How many cards came up so far. */
-let turns = 0
+/** Whether the address was reached by the button of what waits, which opens a row of cards. */
+const inRow = () => !!history.state?.row
+/** That row. @type {ReturnType<typeof import('./row.js').row> | undefined} */
+let row
 
 needs.addEventListener('click', () => {
-  const [first] = waits()
-  if (first === undefined) return nothing()
-  history.pushState({ card: true, round: true }, '', `#task/${first}`)
-  stage.inert = true
-  void drawCard().then(() => {
-    // The window gives it to its first open button, the arrow back.
-    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
-    settle(++turns)
-  })
+  if (inRow()) return
+  history.pushState({ card: true, row: true }, '', '#task')
+  void drawCard()
 })
 
-/** A press meant for what stood there before is not taken by the card that came up as the mineth. @param {number} mine */
-function settle(mine) {
-  setTimeout(() => {
-    if (mine !== turns) return
-    stage.inert = false
-    // The button that had the focus went with its card.
-    if (dialog.open && !dialog.contains(document.activeElement?.closest('button, a, summary, input, textarea') ?? null)) stage.querySelector('h2')?.focus({ preventScroll: true })
-  }, SETTLES)
-}
-
-/** Says over the view that nothing waits, for a moment or until a touch. */
-function nothing() {
-  const place = byId('nothing')
-  place.textContent = 'Nothing waits for you.'
-  const over = new AbortController()
-  const end = () => {
-    place.textContent = ''
-    over.abort()
-  }
-  const timer = setTimeout(end, 2_000)
-  over.signal.addEventListener('abort', () => clearTimeout(timer))
-  addEventListener('pointerdown', end, { signal: over.signal })
-}
-
-/** The card folds away and that of `stop` comes up; without one, the walk is over. @param {string} [stop] */
-async function turn(stop) {
-  stay()
-  const mine = ++turns
-  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
-  stage.inert = true
-  const folds = calm ? undefined : stage.animate([{}, { opacity: 0, transform: 'translateY(-12%) scale(0.86)' }], { duration: 220, easing: 'ease-in', fill: 'forwards' })
-  // A window that closes meanwhile cancels it.
-  await folds?.finished.catch(() => {})
-  if (mine !== turns) return folds?.cancel()
-  if (inRound()) {
-    if (stop === undefined) {
-      close()
-      nothing()
-    } else {
-      history.replaceState(history.state, '', `#task/${stop}`)
-      await drawCard()
-      if (!calm) stage.animate([{ opacity: 0, transform: 'translateY(14%) scale(0.94)' }, {}], { duration: 260, easing: 'ease-out' })
-    }
-  }
-  folds?.cancel()
-  settle(mine)
-}
-
-/** The card that stands stays. */
-function stay() {
-  clearTimeout(passes)
-  passes = undefined
-}
-
-/** Shows how far he is; once nothing waits at this stop any more, the next one comes, unless he reads a page of the card. @param {string} here */
-function pass(here) {
-  if (!inRound()) return round.hide()
-  // Without an answer nobody knows what still waits.
-  if (!parts.waits) return stay()
-  const all = waits()
-  round.show(all, here)
-  if (all.includes(here) || shown?.reads()) stay()
-  else passes ??= setTimeout(() => void turn(round.after()), made?.STAYS)
-}
 /** The one that stands open. @type {ReturnType<typeof import('./card.js').card> | undefined} */
 let shown
-/** The card of what waits without a task, while it stands. @type {ReturnType<typeof import('./card.js').rest> | undefined} */
-let rests
-
-/** What waits as a row of cards, while its button opened it. @type {ReturnType<typeof import('./row.js').row> | undefined} */
-let rowing
-
 /** Shows the card of the task that the address names. */
 async function drawCard() {
   const named = () => {
@@ -481,24 +400,20 @@ async function drawCard() {
     return parts.tasks?.tasks.find((one) => one.id === id)
   }
   // While the tasks are read the card's files load, and no card stands with what may no longer be shown.
-  if (parts.tasks === undefined && /^#task\/T-/.test(location.hash)) {
+  if (parts.tasks === undefined && (inRow() || /^#task\/T-/.test(location.hash))) {
     void cards().catch(() => null)
-    if (shown || rests || !dialog.open) {
+    if (shown || !dialog.open) {
       shown?.clear()
-      rests?.clear()
-      shown = rests = undefined
+      shown = undefined
       stood = ''
-      stay()
       stage.replaceChildren(el('p', 'none quiet', 'Reading the task…'))
       showCard()
     }
     return
   }
-  /** Whether the address is that of the last stop. */
-  const last = () => inRound() && location.hash === `#task/${REST}`
-  if ((named() || last()) && !made) {
+  if ((named() || inRow()) && !made) {
     const loaded = await cards().catch(() => null)
-    if (!loaded && (named() || last())) {
+    if (!loaded && (named() || inRow())) {
       const again = el('button', 'button', 'Load the page again')
       again.addEventListener('click', () => location.reload())
       stage.replaceChildren(el('div', 'failed', el('p', '', 'The card did not load.'), again))
@@ -511,31 +426,19 @@ async function drawCard() {
     side = made.beside(dialog, under, (covers, held) => shape.cover?.(covers, held), close)
     side.turns(() => void drawCard())
   }
-  if (made && hand && inRound()) {
-    rowing ??= made.row(hand.acts, hand.says, { close, over: () => { close(); nothing() }, stands: (stop) => history.replaceState(history.state, '', `#task/${stop}`) })
-    return rowing.show(parts, location.hash.slice('#task/'.length))
-  }
-  rowing?.hide()
-  const task = named()
+  if (made && hand && inRow()) {
+    row ??= made.row(hand.acts, hand.says, close)
+    row.show(parts, location.hash.split('/')[1])
+  } else row?.hide()
+  const task = inRow() ? undefined : named()
   if (!task) {
     shown?.clear()
     shown = undefined
   }
-  if (task || !last()) {
-    rests?.clear()
-    rests = undefined
-  }
   if (made && hand && task) {
     shown ??= made.card(stage, hand.acts, hand.says, close)
     shown.show(task, parts)
-    pass(task.id)
-  } else if (made && hand && last()) {
-    rests ??= made.rest(stage, hand.acts, hand.says, close)
-    rests.show(parts)
-    pass(REST)
   } else {
-    stay()
-    round.hide()
     stood = ''
     if (side) side.hide()
     else dialog.close()
@@ -545,7 +448,7 @@ async function drawCard() {
   showCard()
   if (stood === location.hash) return
   stood = location.hash
-  if (task) shape.card?.(task.id)
+  shape.card?.(task.id)
   if (stood.endsWith('/needs')) shown?.needs()
 }
 
@@ -593,8 +496,6 @@ dialog.addEventListener('cancel', (event) => {
 })
 dialog.addEventListener('click', (event) => {
   if (event.target === dialog && !side?.on()) close()
-  // He may have closed the page that kept the next card waiting.
-  else if (inRound() && shown) void drawCard()
 })
 addEventListener('popstate', () => {
   const before = view

@@ -172,6 +172,9 @@
 .kinds { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.8rem; }
 .kinds > span { display: flex; align-items: center; gap: 0.3rem; font-size: 1.125rem; font-weight: 650; }
 .kinds .sigil { width: 1.75rem; height: 1.75rem; }
+/* Names instead of signs stand on whole lines: one without room is left out, and the tile's head counts all. */
+.team .kinds:has(small) { gap: 0 0.8rem; max-height: 2.5rem; overflow: hidden; }
+.team .kinds:has(small) > span { font-size: 1rem; line-height: 1.25rem; }
 :is(.waits, .rests) > .sigil { opacity: 0.55; }
 
 .mates .sigil { width: 2.5rem; height: 2.5rem; }
@@ -253,6 +256,7 @@
   .acts .says .button { min-height: 2.5rem; padding: 0.2rem 0.6rem; font-size: 0.875rem; line-height: 1.2; }
   .home.calm { grid-template-rows: minmax(3.25rem, auto) minmax(0, 1.5fr) minmax(0, 1.4fr) 4.1rem; }
   .parts .quiet { display: none; }
+  .team .kinds:has(small) { max-height: 1.25rem; }
   .tile { padding: 0.5rem 0.75rem 0.55rem; }
   .aim, .why { display: none; }
   .top h2 { font-size: 1.05rem; }

@@ -160,6 +160,24 @@ test('a kind without an emblem has its name, and so have those that nobody knows
   await expect(tile.locator('.sigil')).toHaveCount(0)
 })
 
+// Break: let the names have the signs' height again, or no whole number of lines.
+for (const [width, height] of [[393, 659], [375, 560], [1280, 800]] as const) {
+  test(`names without signs are never cut in half at ${width} by ${height}`, async ({ company, page }, info) => {
+    company.answers['page.look']!.sigils = {}
+    await page.setViewportSize({ width, height })
+    await company.open('#task/T-0001')
+    const kinds = page.locator('#card .team .kinds')
+    await expect(kinds.locator('small').first()).toBeVisible()
+    await page.screenshot({ path: info.outputPath('names.png') })
+    const cut = await kinds.evaluate((all) => {
+      const body = all.closest('.body')!.getBoundingClientRect().bottom
+      const end = Math.min(all.getBoundingClientRect().bottom, body)
+      return [...all.children].map((one) => one.getBoundingClientRect()).filter(({ top, bottom }) => top < end - 1 && bottom > end + 1).length
+    })
+    expect(cut).toBe(0)
+  })
+}
+
 // Break: leave each emblem as large as beside few.
 test('eleven kinds stand whole on the smallest phone', async ({ company, page }, info) => {
   await page.setViewportSize({ width: 360, height: 560 })
