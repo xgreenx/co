@@ -92,9 +92,9 @@ jobs:
             files=$(git diff --name-only --no-renames 'HEAD^1' HEAD) && [ -n "$files" ] &&
             ! grep -qvE '^(crates/[a-z-]+|web)/' <<< "$files"; then
             tests='package(co-cli) & test(/^layers::/)'
-            for crate in $(sed -E 's|^crates/([^/]+)/.*|\1|; s|^web/.*|co-web|' <<< "$files" | sort -u); do
+            while read -r crate; do
               tests+=" | rdeps($crate)"
-            done
+            done < <(sed -E 's|^crates/([^/]+)/.*|\1|; s|^web/.*|co-web|' <<< "$files" | sort -u)
           fi
           echo "$tests"
           echo "TESTS=$tests" >> "$GITHUB_ENV"
@@ -152,7 +152,7 @@ jobs:
       - name: Install the tools
         run: npm ci --ignore-scripts
 
-      - name: Check the types
+      - name: Check the types and the size
         run: npm run check
 
       - name: Pack three.js from its locked package again, and compare
