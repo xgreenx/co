@@ -161,7 +161,8 @@ test('a key that is let go under Cmd stops', async ({ company, page }) => {
   await expect(page.locator('.space-sun:not(.space-unseen)')).toBeVisible()
 })
 
-test('one finger turns the space, two shift it and come closer', async ({ company, page }) => {
+test('one finger turns the space, two shift it and come closer', async ({ browserName, company, page }) => {
+  test.skip(browserName !== 'chromium', 'only Chromium lets a test put two fingers down')
   await company.open()
   await enter(page)
   const cdp = await page.context().newCDPSession(page)
