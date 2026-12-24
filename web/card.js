@@ -8,7 +8,8 @@ import { held } from './held.js'
 import { crew, everyone, mates } from './team.js'
 import { SETTLES, called, day, el, ending, linked, moment, prLink, swap } from './dom.js'
 import { settled } from './press.js'
-import { plan, said } from './source.js'
+import { past } from './past.js'
+import { history, plan, said } from './source.js'
 import { svg } from './svg.js'
 import { talk } from './talk.js'
 import { answer, listed, whole } from './waiting.js'
@@ -380,9 +381,10 @@ export function card(place, acts, says, close) {
   })
   let drawDeploys = () => {}
   const deploys = deployments(() => drawDeploys())
+  const before = past(history)
   /** What each page holds. @type {Record<Name, HTMLElement[]>} */
   const inside = {
-    status: [goal, rules, runs.place, holds.place, prs.place, turns],
+    status: [goal, rules, runs.place, holds.place, prs.place, turns, before.place],
     needs: [asking],
     decisions: [decided],
     parts: [rows.place, done.place],
@@ -424,6 +426,7 @@ export function card(place, acts, says, close) {
     chat.hidden = which === 'chat'
     body.scrollTop = 0
     if (which === 'chat') words.end()
+    if (which === 'status' && id) before.show(id)
     back.focus({ preventScroll: true })
   }
 
@@ -548,6 +551,7 @@ export function card(place, acts, says, close) {
       words.clear()
       deploys.clear()
       takes.clear()
+      before.clear()
       clearInterval(minutes)
       minutes = undefined
       place.replaceChildren()

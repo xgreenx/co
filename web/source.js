@@ -32,6 +32,9 @@ export const moment = (at) => new Date(at).toISOString().replace(/\.\d+Z$/, '+00
 /** The plan of a task, its done rows too. @param {string} task @param {AbortSignal} signal */
 export const plan = (task, signal) => read('page.rows', signal, { task })
 
+/** What was done in a task, below `before` where that is given. @param {string} task @param {string | undefined} before @param {AbortSignal} signal */
+export const history = (task, before, signal) => read('page.history', signal, { task, ...(before && { before }) })
+
 /** The deployments of a task. @param {string} task @param {AbortSignal} signal */
 export const deploys = (task, signal) => read('page.deploys', signal, { task })
 

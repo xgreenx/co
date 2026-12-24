@@ -185,6 +185,8 @@
 .pieces li, .decided li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1rem; padding: 0.5rem 0; }
 :is(.pieces, .decided) li + li { border-top: 1px solid #ffffff24; }
 .decided li { flex-wrap: nowrap; }
+.decided small { display: block; color: var(--quiet); font-size: var(--t-small); }
+.past .button { margin-top: 0.7rem; }
 .decided time { flex: none; color: var(--quiet); font-size: var(--t-small); }
 
 /* The talk */
