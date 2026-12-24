@@ -112,7 +112,7 @@ impl Sending {
                 moved
                     && !mailroom
                         .press(item.n)
-                        .is_some_and(|press| press.is_open() && item.n == 0)
+                        .is_some_and(|press| PressedAct::is_open(press) && item.n == 0)
             });
             let done = past.map(|item| {
                 Record::AwaitedDone(AwaitedDone {
