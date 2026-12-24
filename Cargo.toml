@@ -100,6 +100,13 @@ unimplemented = "deny"
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
+# A backtrace names its lines; a debugger sees no variables.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 # The gate's hook catches a panic and answers it with a deny; `abort` would end the process before it answers.
 [profile.release]
 panic = "unwind"
