@@ -88,7 +88,9 @@ static QUOTED: LazyLock<Regex> = pattern!(r#"["']([^"'\s]*/[^"'\s]*)["']"#);
 /// How a program asks for the home folder.
 static HOMES: LazyLock<Regex> = pattern!(r#"\bhome\(\)|homedir\(\)|expanduser|\bDir\.home\b|\.HOME\b|\bHOME["']\]"#);
 /// The folder a command runs in, as a line writes it.
-static CURRENT: LazyLock<Regex> = pattern!(r"\$PWD\b|\$\{PWD\}|\$\(pwd\)");
+static CURRENT: LazyLock<Regex> = pattern!(r"\$PWD\b|\$\{PWD\}");
+/// The same, asked of a program.
+static ASKED: LazyLock<Regex> = pattern!(r"\$\(\s*pwd(?:\s+-[LP])?\s*\)|`\s*pwd(?:\s+-[LP])?\s*`");
 /// A text in quotes, in code.
 static TEXT: LazyLock<Regex> = pattern!(r#"["']([^"'\s]+)["']"#);
 /// What stands between two parts of a path, in code.
@@ -411,6 +413,8 @@ struct Look<'c> {
 impl Look<'_> {
     fn line(&mut self, line: &str) -> Option<Named> {
         let home = self.home.to_string_lossy();
+        // Its brackets would end the word.
+        let line = &*ASKED.replace_all(line, NoExpand("$PWD"));
         let filled = Ran::with_variables(line, &home);
         let filled = filled
             .replace("$(echo ~)", &home)
@@ -499,7 +503,7 @@ impl Look<'_> {
     fn command(&mut self, mut ran: Ran) -> Option<Named> {
         let folder = self.folder.to_string_lossy();
         for word in ran.args.iter_mut().chain(&mut ran.from).chain(&mut ran.into) {
-            if ["PWD", "pwd"].iter().any(|name| word.contains(name)) {
+            if word.contains("PWD") {
                 *word = CURRENT.replace_all(word, NoExpand(&folder)).into_owned();
             }
         }
@@ -951,8 +955,17 @@ impl<'r> Search<'r> {
     /// The closed path `below` its folder, as it writes the path to hold a pattern against, and where the folder ends in
     /// it. The line calls the folder `spelled`; it is `folder`, and the search runs in `run_in`.
     fn written(&self, spelled: &str, folder: &str, run_in: &str, below: &str) -> (String, usize) {
+        let whole;
         let spelled = match spelled.starts_with('~') {
-            true => folder,
+            true => {
+                // How it ends says what a program takes along.
+                let end = ["/.", "/"]
+                    .into_iter()
+                    .find(|end| spelled.ends_with(end))
+                    .unwrap_or_default();
+                whole = format!("{folder}{end}");
+                &whole
+            }
             false => spelled,
         };
         let searched = match self.program {
