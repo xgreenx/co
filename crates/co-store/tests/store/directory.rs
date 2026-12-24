@@ -474,10 +474,10 @@ fn an_address_that_is_a_member_id_or_a_session_name_is_no_role() {
 }
 
 /// A message to a role goes to its holders by its key and by what the company calls it, and is kept under the key; a
-/// member that already had the name a role is called gets what is sent to it. Break: keep the address as it was typed,
-/// or look for the role before the member.
+/// name that a member has and a role is called reaches neither, and the refusal names both. Break: keep the address as
+/// it was typed, or leave out the look for both.
 #[test]
-fn a_role_called_otherwise_is_addressed_by_both_names_and_a_member_comes_first() {
+fn a_role_called_otherwise_is_addressed_by_both_names_unless_a_member_has_one() {
     let suite = Suite::open().expect("a folder");
     let roles = "[role.manager]\ncalled = \"chef\"\n[role.architect]\ncalled = \"ruby-1\"\n";
     fs::write(suite.root().join("roles.toml"), roles).expect("the roles are written");
@@ -487,6 +487,12 @@ fn a_role_called_otherwise_is_addressed_by_both_names_and_a_member_comes_first()
         assert_eq!(directory.address(typed), "manager");
         assert_eq!(directory.resolve(typed).expect("the role"), [MGR]);
     }
-    assert_eq!(directory.address("ruby-1"), "ruby-1");
-    assert_eq!(directory.resolve("ruby-1").expect("the member"), [RED]);
+    assert_eq!(
+        directory.resolve("ruby-1").expect_err("both have it").to_string(),
+        format!(
+            "ruby-1 names the member {RED} and is what role.architect is called: call the role otherwise in roles.toml, \
+             or write to {RED} or architect"
+        )
+    );
+    assert_eq!(directory.resolve(RED).expect("the member"), [RED]);
 }

@@ -280,10 +280,7 @@ impl Company<'_> {
             let names = self.build.role_names()?;
             let over = |held: &str| match given(held) {
                 Some(refusal) => Err(refusal),
-                None => rewrite.over(held).map(|text| match rewrite.file {
-                    HandFile::Plan => Plan::from(text.as_str()).keyed(&names),
-                    _ => text,
-                }),
+                None => rewrite.over(held).map(|text| rewrite.keyed(text, &names)),
             };
             let (before, after) = write.replace(
                 rewrite.task_id,

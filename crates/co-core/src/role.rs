@@ -41,35 +41,27 @@ const KNOWN: [&str; 9] = [
     CODE_OWNER,
 ];
 
-/// Why a role can't be called what `roles.toml` calls it.
+/// A role `roles.toml` calls what it can't be called.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
-pub(crate) enum BadRoleName {
+#[error("role.{key} is called {called:?}{why}")]
+pub(crate) struct BadRoleName {
+    key: String,
+    called: String,
+    why: Unfit,
+}
+
+/// Why a role can't be called so.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+enum Unfit {
     /// No name a message can go to.
-    #[error("role.{key} is called {called:?}: write lowercase letters, digits and dashes")]
-    Form {
-        /// The role's key.
-        key: String,
-        /// What it is called.
-        called: String,
-    },
+    #[error(": write lowercase letters, digits and dashes")]
+    Form,
     /// The owner's name, or one co itself uses.
-    #[error("role.{key} is called {called:?}, a name co keeps for itself: give it another")]
-    Kept {
-        /// The role's key.
-        key: String,
-        /// What it is called.
-        called: String,
-    },
-    /// Another role's key, or what that one is called.
-    #[error("role.{key} is called {called:?}, which names role.{other} too: give it another")]
-    Taken {
-        /// The role's key.
-        key: String,
-        /// What it is called.
-        called: String,
-        /// The key of the other role.
-        other: String,
-    },
+    #[error(", a name co keeps for itself: give it another")]
+    Kept,
+    /// The key of the role it holds, or what that one is called.
+    #[error(", which names role.{0} too: give it another")]
+    Taken(String),
 }
 
 /// What a company calls its roles. Settings and stores hold a role's key, whatever it is called; people and members
@@ -84,31 +76,20 @@ impl RoleNames {
             let Some(called) = called.as_ref().filter(|called| *called != key) else {
                 continue;
             };
-            let (role, name) = (key.clone(), called.clone());
             let spelt = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
-            if !called.starts_with(spelt) || !called.chars().all(|c| spelt(c) || c == '-') {
-                return Err(BadRoleName::Form {
-                    key: role,
-                    called: name,
-                });
-            }
             let names = |other: &str, its: &Option<String>| other == called || its.as_ref() == Some(called);
-            if let Some((other, _)) = roles.iter().find(|(other, its)| *other != key && names(other, its)) {
-                let other = other.clone();
-                return Err(BadRoleName::Taken {
-                    key: role,
-                    called: name,
-                    other,
-                });
-            }
-            if KNOWN.contains(&called.as_str())
-                || [OWNER_WORD, &OWNER_LOGIN, &PANEL, WATCHER].contains(&called.as_str())
-            {
-                return Err(BadRoleName::Kept {
-                    key: role,
-                    called: name,
-                });
-            }
+            let kept = [OWNER_WORD, &OWNER_LOGIN, &PANEL, WATCHER];
+            let why = if !called.starts_with(spelt) || !called.chars().all(|c| spelt(c) || c == '-') {
+                Unfit::Form
+            } else if let Some((other, _)) = roles.iter().find(|(other, its)| *other != key && names(other, its)) {
+                Unfit::Taken(other.clone())
+            } else if KNOWN.iter().chain(&kept).any(|name| name == called) {
+                Unfit::Kept
+            } else {
+                continue;
+            };
+            let (key, called) = (key.clone(), called.clone());
+            return Err(BadRoleName { key, called, why });
         }
         Ok(RoleNames(roles))
     }

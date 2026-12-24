@@ -124,16 +124,10 @@ impl Directory {
         Directory { called, ..self }
     }
 
-    /// `typed` as a message keeps it: the key of the role it names, whatever the company calls that one; a member's or
-    /// session's name as it is.
+    /// `typed` as a message keeps it: the key of the role it names, whatever the company calls that one; any other
+    /// address as it is.
     pub fn address<'a>(&'a self, typed: &'a str) -> &'a str {
-        let member = self.names.contains_key(typed)
-            || self.former.contains_key(typed)
-            || self.names.values().any(|name| name == typed);
-        match self.called.key(typed) {
-            Some(key) if !member => key,
-            _ => typed,
-        }
+        self.called.key(typed).unwrap_or(typed)
     }
 
     /// Whether `address` names a role, and no member or session name.
@@ -213,10 +207,16 @@ impl Directory {
     }
 
     /// The members an address names: a standing member's name, a session id, a session name, a role or `manager`;
-    /// refused when none, and for a session that left the staff. The staff's names come
-    /// first, since an old task row may
-    /// hold a name as its session id.
+    /// refused when none, for a session that left the staff, and for a member's name that a role is called too. The
+    /// staff's names come first, since an old task row may hold a name as its session id.
     pub fn resolve(&self, address: &str) -> Result<Vec<String>, Refusal> {
+        let named = self.names.iter().find(|(_, name)| *name == address);
+        if let (Some((member, _)), Some(role)) = (named, self.called.key(address).filter(|role| *role != address)) {
+            return Err(Refusal::new(format!(
+                "{address} names the member {member} and is what role.{role} is called: call the role otherwise in \
+                 roles.toml, or write to {member} or {role}"
+            )));
+        }
         if let Some(member) = self.standing(address) {
             return Ok(vec![member.to_owned()]);
         }
