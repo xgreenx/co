@@ -199,8 +199,8 @@ impl fmt::Display for CommandPath {
     }
 }
 
-/// The digest of the pinned commit and its program's checksum, or of `build/rust`'s git id, and of the git id of [`SETTINGS`], which names the
-/// binary built from both: `bin/co-<tree>`.
+/// The digest of the pinned commit and its program's checksum, or of `build/rust`'s git id, and of the git id of
+/// [`SETTINGS`], which names the binary of both: `bin/co-<tree>`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct Tree(String);
