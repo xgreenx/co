@@ -9,7 +9,7 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use co_core::{Command, CommandRunner, Env, FieldList, RunError, pattern};
-use co_usage::{Headless, Printed};
+use co_usage::{Headless, HeadlessEnd};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -270,7 +270,7 @@ impl ReportReader {
             .cwd(&self.folder)
             .input(input(&told.given())?);
         let done = self.runner.run(&command)?;
-        let ending: Printed<BTreeMap<String, String>> =
+        let ending: HeadlessEnd<BTreeMap<String, String>> =
             serde_json::from_slice(&done.stdout).map_err(|_| ReportError::Unanswered(done.code))?;
         tracing::info!(usd = ending.spent().usd, "co report reader: read a report");
         let answer = ending.structured_output.ok_or(ReportError::Unanswered(done.code))?;

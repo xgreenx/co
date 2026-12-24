@@ -9,7 +9,7 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use co_core::{Command, CommandRunner, Env, Home, RunError};
-use co_usage::{Headless, JobSpend, Printed, Tokens};
+use co_usage::{Headless, HeadlessEnd, JobSpend, Tokens};
 use jiff::Timestamp;
 use serde::de::IgnoredAny;
 use thiserror::Error;
@@ -236,7 +236,7 @@ answer the job, say what is missing.";
     /// `parent`.
     pub fn answer(&self, runner: &dyn CommandRunner, home: &Home, parent: &Env) -> Result<Answer, AgentError> {
         let done = runner.run(&self.command(home, parent))?;
-        let Ok(ending) = serde_json::from_slice::<Printed<IgnoredAny>>(&done.stdout) else {
+        let Ok(ending) = serde_json::from_slice::<HeadlessEnd<IgnoredAny>>(&done.stdout) else {
             return Err(AgentError::Unanswered {
                 code: done.code,
                 said: String::from_utf8_lossy(&done.stderr).trim().to_owned(),

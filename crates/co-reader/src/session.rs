@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use co_core::company::OWNER;
 use co_core::{Command, CommandRunner, Env, RunError};
-use co_usage::{Headless, Printed, Tokens};
+use co_usage::{Headless, HeadlessEnd, Tokens};
 use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -47,7 +47,7 @@ pub(crate) struct Bounds<'b> {
 }
 
 impl<'b> Bounds<'b> {
-    /// Its flags. With look-ups it prints each step, as [`Heard`] reads them, else its [`Printed`] alone.
+    /// Its flags. With look-ups it prints each step, as [`Heard`] reads them, else its [`HeadlessEnd`] alone.
     pub(crate) fn flags(&self) -> Vec<&'b str> {
         let mut flags = vec![
             "--max-budget-usd",
@@ -265,7 +265,7 @@ enum Line<A> {
     User {
         message: Message,
     },
-    Result(Box<Printed<A>>),
+    Result(Box<HeadlessEnd<A>>),
     #[serde(other)]
     Other,
 }
@@ -316,7 +316,7 @@ pub(crate) struct Heard<A> {
     /// Whether the look-ups reached the model.
     pub(crate) served: bool,
     /// Its last line; none where it printed none.
-    pub(crate) ending: Option<Printed<A>>,
+    pub(crate) ending: Option<HeadlessEnd<A>>,
 }
 
 impl<A: DeserializeOwned> Heard<A> {

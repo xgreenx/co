@@ -67,7 +67,7 @@ impl Headless<'_> {
 /// The result claude prints, whole with `--output-format json` and as the last line of `stream-json`. `A` is the answer
 /// in the session's `--json-schema`.
 #[derive(Debug, Deserialize)]
-pub struct Printed<A> {
+pub struct HeadlessEnd<A> {
     /// Whether the session failed; `result` says why.
     #[serde(default)]
     pub is_error: bool,
@@ -96,7 +96,7 @@ struct ModelUsage {
     web_search_requests: u64,
 }
 
-impl<A> Printed<A> {
+impl<A> HeadlessEnd<A> {
     /// Every model's tokens, at the list price claude counted, its web searches' fee included.
     pub fn spent(&self) -> Tokens {
         let used = || self.models.values();

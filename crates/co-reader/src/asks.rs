@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use co_core::{Command, CommandRunner, Env, RunError};
-use co_usage::{Headless, Printed};
+use co_usage::{Headless, HeadlessEnd};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -102,7 +102,7 @@ impl Answerer {
             .cwd(&self.home)
             .input(input(&given)?);
         let done = self.runner.run(&command)?;
-        let ending: Printed<Sorted> =
+        let ending: HeadlessEnd<Sorted> =
             serde_json::from_slice(&done.stdout).map_err(|_| AskError::Unanswered(done.code))?;
         tracing::info!(usd = ending.spent().usd, "co answerer: sorted a message");
         match ending.structured_output {
