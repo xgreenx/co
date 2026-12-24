@@ -10,7 +10,7 @@ import { called, day, el, ending, linked } from './dom.js'
  * What waits on him, without what he answered.
  * @param {Waits | null | undefined} waits
  */
-export const waiting = (waits) => listed(waits).filter(({ answered }) => !answered)
+export const waiting = (waits) => listed(waits)
 
 /**
  * All of his list, answered or not.
