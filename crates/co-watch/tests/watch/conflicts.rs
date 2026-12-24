@@ -369,6 +369,23 @@ fn the_room_hears_who_mends_a_conflict_and_when_it_is_gone() {
     assert_eq!(by(&mut desk), None);
 }
 
+/// Break: say who mends every conflict that is kept, that of a head nobody tried too.
+#[test]
+fn a_head_nobody_tried_has_no_conflict_yet() {
+    let mut desk = Desk::open();
+    desk.put(FILE, "the base\ntwo\n");
+    desk.lands("The first line (#11)");
+    desk.look();
+    desk.put(FILE, "both\ntwo\n");
+    desk.commit("Not at the origin yet");
+    let head = desk.work().run(&["rev-parse", "HEAD"]);
+    desk.head().sha.clone_from(&head);
+    desk.news.hear(&event(Kind::PullRequest, Some(9), None));
+    desk.look();
+    assert!(desk.files().is_some(), "the last conflict is kept until the next try");
+    assert_eq!(desk.room.mended_by(&pull(9), &head.parse().expect("a commit")), None);
+}
+
 /// Request 10 stands on request 9 and changes its line again; 11 changes the same line of the base, 12 another file.
 /// Break: name a request that conflicts already or merges all the same, or try a squash as a merge commit.
 #[test]

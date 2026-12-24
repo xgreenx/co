@@ -265,8 +265,8 @@ impl Company<'_> {
     /// Merges each of `requests` on its own as the answer is iterated, in their order: one refused stops no other. Every
     /// PR is read before the first merges, so no merge leaves GitHub still working out whether the next one does. While
     /// GitHub works it out for one of them it is asked `again`, and after that wait every PR is read anew. What the
-    /// company's store holds against one is read again right before it merges. `before` hears of each that merges now,
-    /// and how.
+    /// company's store holds against one is read again right before it merges. `before` hears of each that can
+    /// merge, and how, ahead of that last look.
     pub fn merge<'r>(
         &mut self,
         github: &(impl GitHub + Merger),
@@ -294,12 +294,13 @@ impl Company<'_> {
                 mergeable,
             } = looked;
             let merged = mergeable.map_err(Refusal::from).and_then(|mergeable| {
-                self.unstopped(request)?;
                 let merged = Merged {
                     method: mergeable.method(),
                     unnamed: mergeable.unnamed.clone(),
                 };
+                // It may take seconds, in which a stop can come.
                 before(request, merged.method);
+                self.unstopped(request)?;
                 mergeable.merge(github).map(|()| merged)
             });
             Attempt { request, state, merged }

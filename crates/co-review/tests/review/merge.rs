@@ -1041,6 +1041,34 @@ fn a_hold_set_while_one_merges_stops_the_next() -> Outcome {
     Ok(())
 }
 
+/// Break: look for a stop before the merge is announced, and one set meanwhile is missed.
+#[test]
+fn a_hold_set_while_a_merge_is_announced_stops_it() -> Outcome {
+    let desk = Desk::open()?.approved(URL)?;
+    let github = github();
+    let request = MergeRequest {
+        pr: URL.parse()?,
+        sha: HEAD.parse()?,
+        joint: false,
+        unnamed: None,
+        read: Some(LATER.parse()?),
+    };
+    let hold = Told::hold()?;
+    let holds = |_: &MergeRequest, _| drop(desk.holds.0.replace(Some(vec![hold.clone()])));
+    let mut co = desk.co("team-lead");
+    let attempt = co.merge(&github, slice::from_ref(&request), AT_ONCE, holds).next();
+    let refused = attempt
+        .ok_or("the attempt")?
+        .merged
+        .err()
+        .ok_or("a merge of a held PR")?;
+    assert!(
+        refused.to_string().starts_with("Held while the merges ran"),
+        "{refused}"
+    );
+    Ok(())
+}
+
 /// Break: ask for the owner's stop only as the PRs are read, and one said while the first of several merges is missed;
 /// ask for it only right before a merge, and the refusal comes after the PR's own stops.
 #[test]

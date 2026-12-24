@@ -415,7 +415,9 @@ impl<G: GitHub> Conflicts<G> {
             }
             due.requests.extend(requests);
         }
-        let mended = told.0.iter().filter_map(|(pr, request)| {
+        // The conflict of one that was not tried may be another head's.
+        let tried = told.0.iter().filter(|(pr, _)| !due.requests.contains(*pr));
+        let mended = tried.filter_map(|(pr, request)| {
             request.conflict.as_ref()?;
             let mending = Mending {
                 head: request.head.clone(),
