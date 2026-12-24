@@ -413,3 +413,35 @@ fn a_merge_that_joins_a_held_request_is_on_hold() -> Outcome {
     desk.ready(&joint, &act)?;
     Ok(())
 }
+
+/// The owner reads the names of those whose approve the merge counts. Breaks, each in turn: name the author, whose own
+/// approve stands for no review here; leave the author out where the table lets it stand; or name a member whose role
+/// asks for changes since.
+#[test]
+fn a_merge_names_those_whose_approve_counts() -> Outcome {
+    let act = merge(MergeMethod::Squash, false)?;
+    let by = |desk: &Desk| -> Outcome<Option<String>> {
+        let shown = desk.ready(&github(), &act)?;
+        Ok(fact(&shown, "Approved by").map(str::to_owned))
+    };
+    let approves = |desk: &Desk, key: &str, role: &str| desk.write_as(key, approve(URL, role, &["developer"]));
+
+    let desk = Desk::open()?;
+    approves(&desk, "developer", "developer")?;
+    assert_eq!(by(&desk)?, None);
+    approves(&desk, "peer", "developer")?;
+    assert_eq!(by(&desk)?.as_deref(), Some("dry-peer"));
+    desk.write_as(
+        "other",
+        Verdict {
+            decision: Decision::Changes,
+            ..approve(URL, "developer", &["developer"])
+        },
+    )?;
+    assert_eq!(by(&desk)?, None);
+
+    let own = Desk::open()?.on_own_checks(vec![&desk.task])?;
+    approves(&own, "developer", "developer")?;
+    assert_eq!(by(&own)?.as_deref(), Some("dry-developer"));
+    Ok(())
+}
