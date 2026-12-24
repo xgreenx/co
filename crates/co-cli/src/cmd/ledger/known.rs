@@ -3,13 +3,11 @@
 
 use std::fmt;
 
-use co_core::{Home, HookRoom, Repo};
+use co_core::{Home, HookRoom, Refusal, Repo};
 use co_ledger::notes::{LOG, Notes, Source, Standing};
 use co_memory::{Backend, Passage, Search, SearchError, SearchFiles};
 use co_store::roster::{Directory, Roster, Session};
 use co_store::store::Store;
-
-use crate::cmd::ledger::LedgerError;
 
 /// The folder that keeps the notes' vectors, under a home.
 const VECTORS: &str = ".cache/co/notes";
@@ -44,7 +42,7 @@ pub struct Known<'k> {
 
 impl<'k> Known<'k> {
     /// The store's notes for the member of `session`. A line of the log that does not read is left out, logged.
-    pub fn of(store: &Store, session: &Session, home: &'k Home) -> Result<Known<'k>, LedgerError> {
+    pub fn of(store: &Store, session: &Session, home: &'k Home) -> Result<Known<'k>, Refusal> {
         let (notes, unread) = Notes::readable(&LOG.text(store)?);
         for error in unread {
             tracing::warn!(%error, "a note did not read");

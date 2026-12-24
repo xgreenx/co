@@ -183,15 +183,16 @@ fn in_claude(harness: &str) -> bool {
 impl Change {
     /// The change as its line in the staff log's layout, without the line end: the members' changes escape every
     /// character past `~`, the owner's words are written as typed.
-    pub fn line(&self) -> Result<String, serde_json::Error> {
+    pub fn line(&self) -> Result<String, RosterError> {
         let ascii = matches!(
             self,
             Change::Hired { .. } | Change::Persona { .. } | Change::Fired { .. }
         );
-        StoreJson { ascii }.write(&Line {
+        let line = Line {
             v: VERSION,
             change: self,
-        })
+        };
+        StoreJson { ascii }.write(&line).map_err(RosterError::Unwritten)
     }
 }
 
@@ -252,6 +253,9 @@ pub enum RosterError {
         /// Why.
         source: serde_json::Error,
     },
+    /// A change is no line.
+    #[error("a change of the staff is no line of {FOLDER}/events.jsonl: {0}")]
+    Unwritten(#[source] serde_json::Error),
     /// The store could not read the log.
     #[error(transparent)]
     Store(#[from] StoreError),

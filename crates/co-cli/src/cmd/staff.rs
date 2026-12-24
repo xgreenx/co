@@ -2,7 +2,6 @@
 
 mod manager;
 
-use super::ledger::LedgerError;
 use clap::{Args, Subcommand, ValueEnum};
 use co_adapters::Vendor;
 use co_adapters::config::HarnessToml;
@@ -245,7 +244,7 @@ impl Company<'_> {
     /// the manager.
     fn managing(&self, store: &Store, what: &str) -> Result<(Directory, String), Refusal> {
         let session = self.session()?;
-        let directory = Directory::load(store).map_err(LedgerError::from)?;
+        let directory = Directory::load(store)?;
         let me = directory
             .member(session)
             .filter(|_| directory.manages(session))
@@ -298,9 +297,7 @@ impl QuietArgs {
         let line = Change::Quiet(quieted)
             .line()
             .map_err(|error| Refusal::new(format!("the line of the pace: {error}")))?;
-        store
-            .log(FOLDER, QUIET, |_| Ok::<_, LedgerError>(vec![line]))
-            .map_err(Refusal::from)?;
+        store.log(FOLDER, QUIET, |_| Ok::<_, Refusal>(vec![line]))?;
         ctx.out.print(match self.to {
             Pace::On => "this machine builds one thing at a time, slowly\n",
             Pace::Off => "this machine builds at full speed\n",
@@ -342,13 +339,11 @@ impl HireArgs {
                 "{name} is session {holder} in an open task, whose messages the member would get: give another name"
             )));
         }
-        store
-            .log(FOLDER, HIRE, |log| {
-                let hire = Hire { session, name, role };
-                let hired = log.parse::<Roster>()?.hire(hire, company.build(), company.now())?;
-                Ok::<_, LedgerError>(vec![hired.line()?])
-            })
-            .map_err(Refusal::from)?;
+        store.log(FOLDER, HIRE, |log| {
+            let hire = Hire { session, name, role };
+            let hired = log.parse::<Roster>()?.hire(hire, company.build(), company.now())?;
+            Ok::<_, Refusal>(vec![hired.line()?])
+        })?;
         let co = company.records_home()?.co();
         ctx.out.print(format!(
             "hired {name}, {role}, session {session}. In that session, run `{} staff card`: its role and how it works\n",
@@ -371,12 +366,10 @@ impl FireArgs {
         let company = &ctx.company;
         let store = company.store(checked)?;
         company.managing(store, "a fire belongs")?;
-        store
-            .log(FOLDER, FIRE, |log| {
-                let fired = log.parse::<Roster>()?.fire(&self.name, company.now())?;
-                Ok::<_, LedgerError>(vec![fired.line()?])
-            })
-            .map_err(Refusal::from)?;
+        store.log(FOLDER, FIRE, |log| {
+            let fired = log.parse::<Roster>()?.fire(&self.name, company.now())?;
+            Ok::<_, Refusal>(vec![fired.line()?])
+        })?;
         ctx.out.print(format!("{} left the staff\n", self.name))?;
         Ok(ExitCode::SUCCESS)
     }
@@ -510,15 +503,13 @@ impl<'w> Words<'w> {
         Change: From<T>,
     {
         let mut made = None;
-        self.store
-            .log(FOLDER, kind, |log| {
-                let roster: Roster = log.parse()?;
-                let change = make(&roster, &self.spoken.proof(), self.clock.now())?;
-                let line = Change::from(change.clone()).line()?;
-                made = Some(change);
-                Ok::<_, LedgerError>(vec![line])
-            })
-            .map_err(Refusal::from)?;
+        self.store.log(FOLDER, kind, |log| {
+            let roster: Roster = log.parse()?;
+            let change = make(&roster, &self.spoken.proof(), self.clock.now())?;
+            let line = Change::from(change.clone()).line()?;
+            made = Some(change);
+            Ok::<_, Refusal>(vec![line])
+        })?;
         made.ok_or_else(|| Refusal::new("the staff log took no change"))
     }
 
@@ -831,7 +822,7 @@ impl CardArgs {
         desk: &Desk<'_>,
         co: &str,
         pin: impl FnOnce() -> Result<String, Refusal>,
-    ) -> Result<CardText, LedgerError> {
+    ) -> Result<CardText, Refusal> {
         let roster = Roster::of(desk.store)?;
         // The roster names a standing member's own session; any other is looked up in every task's log.
         let directory = match roster.by_session(&desk.session.id) {
@@ -878,9 +869,9 @@ impl CardArgs {
             }
             None => {
                 if !self.hook && !manages {
-                    return Err(LedgerError::from(Refusal::new(
+                    return Err(Refusal::new(
                         "this session is not on the staff: its manager puts it there with `co staff hire`",
-                    )));
+                    ));
                 }
                 if me.is_some_and(|me| desk.waking(me)) {
                     text.push_str(BESIDE);

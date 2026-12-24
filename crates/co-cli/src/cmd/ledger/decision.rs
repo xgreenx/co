@@ -34,7 +34,7 @@ pub use sort::DecisionSort;
 
 use show::Whole;
 
-use super::{LedgerError, Office, RECORDS};
+use super::{Office, RECORDS};
 use crate::cmd::msg::{ANSWER, BodyFile};
 
 /// `co decision`'s subcommands.
@@ -202,7 +202,7 @@ impl DecisionAdd {
     /// that rests on the decision it replaces back to its reader; the others nearest to it are named. A line of the
     /// notes log that does not read is logged and keeps no decision out. While an answer is missing it records nothing
     /// and asks.
-    pub fn run(self, office: &Office<'_>, daemon: &dyn Daemon) -> Result<Added, LedgerError> {
+    pub fn run(self, office: &Office<'_>, daemon: &dyn Daemon) -> Result<Added, Refusal> {
         let given = self.given(daemon)?;
         self.settles.as_str().decided()?;
         let reach = self.reach.reach(self.task.as_ref())?;
@@ -280,7 +280,7 @@ impl DecisionAdd {
 impl DecisionFix {
     /// Records the corrected time under the store lock, the caller checked as the manager first; prints the
     /// decision's line as every read now prints it.
-    pub fn run(self, office: &Office<'_>) -> Result<String, LedgerError> {
+    pub fn run(self, office: &Office<'_>) -> Result<String, Refusal> {
         office.store.write(|write| {
             office.managers("the decision ledger belongs")?;
             let ledger = write.read_log(decisions::LOG.folder)?.parse::<Ledger>()?;
@@ -294,7 +294,7 @@ impl DecisionFix {
 
 impl DecisionEnd {
     /// Ends the decision under the store lock, the caller checked as the manager first; prints that it is over.
-    pub fn run(self, office: &Office<'_>) -> Result<String, LedgerError> {
+    pub fn run(self, office: &Office<'_>) -> Result<String, Refusal> {
         office.store.write(|write| {
             office.managers("the decision ledger belongs")?;
             let ledger = write.read_log(decisions::LOG.folder)?.parse::<Ledger>()?;
@@ -324,7 +324,7 @@ impl Office<'_> {
         &self,
         write: &mut Write<'_>,
         decisions: impl IntoIterator<Item = &'d Decision>,
-    ) -> Result<(), LedgerError> {
+    ) -> Result<(), Refusal> {
         let company = Company {
             config: self.config,
             build: self.build,
@@ -348,7 +348,7 @@ impl Office<'_> {
     }
 
     /// The members with an open row under `decision`, but the caller. A decision wider than a task has none.
-    fn owners_under(&self, decision: &Decision) -> Result<Vec<String>, LedgerError> {
+    fn owners_under(&self, decision: &Decision) -> Result<Vec<String>, Refusal> {
         let Some(Level::Task { task, rows }) = decision.reach.as_ref().map(|reach| reach.level()) else {
             return Ok(Vec::new());
         };
