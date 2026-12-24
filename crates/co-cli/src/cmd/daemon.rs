@@ -742,24 +742,29 @@ impl Daemon {
             running.start(&duties, alerts).map_err(started)?;
             running.start(&duties, DailyLine { source, kube }).map_err(started)?;
         }
-        if let Some(rows) = self.parts.runs.clone() {
+        if !self.parts.runs.is_empty() {
             running
-                .start(&duties, Runs::new(rows, self.github()))
+                .start(&duties, Runs::new(self.parts.runs.clone(), self.github()))
                 .map_err(started)?;
         }
         match WeeklyRuns::of(&build, Arc::clone(&kept)) {
             Ok(weekly) => running.start(&duties, weekly).map_err(started)?,
             Err(error) => tracing::error!(%error, "co daemon: the weekly runs are not told"),
         }
-        if let Some(checks) = self.parts.checks.clone() {
-            let checks = Checks::new(checks, self.main.clone(), System::default(), Env::current());
+        if !self.parts.checks.is_empty() {
+            let checks = Checks::new(
+                self.parts.checks.clone(),
+                self.main.clone(),
+                System::default(),
+                Env::current(),
+            );
             let checks = checks.hearing(docker);
             running.start(&duties, checks).map_err(started)?;
         }
-        if let Some(Budget {
+        if let Budget {
             accounts: Some(file),
             counted,
-        }) = self.parts.budget.clone()
+        } = self.parts.budget.clone()
         {
             let limits = self.limits()?;
             let spending = TallySpending {
