@@ -9,9 +9,9 @@ use co_core::{
     Verdict,
 };
 use co_fixtures::Suite;
-use co_fixtures::github::FakeGitHub;
-use co_github::{Carry, Known};
-use co_store::queue::{Line, Queue, Wait};
+use co_fixtures::github::{Asked, FakeGitHub, Read, TRUNK, Together};
+use co_github::{Carry, Compare, KeptCarry, Known};
+use co_store::queue::{Line, Queue, Queues, Wait};
 use co_store::roster::{Seating, Session, Sitter};
 use co_store::store::{Store, Writer};
 use co_store::task::{Carries, LoadError, NoCarry, Tasks as _};
@@ -331,6 +331,43 @@ fn the_bases_of_all_prs_are_one_read() {
     let mut carry = Carry::new(&github, known, Carry::monotonic());
     case.queue(&Seating::default(), &mut carry);
     assert_eq!(github.pulls(), 1);
+}
+
+/// The daemon's queue reads several PRs at once: GitHub here compares only for two at the same time. Break: no read
+/// ahead, and the first compare is asked alone.
+#[test]
+fn a_queue_reads_several_prs_at_once() {
+    let case = Case::new().link(SECOND);
+    let (base, merges) = ("3".repeat(40), ["1", "2"].map(|digit| digit.repeat(40)));
+    let mut github = FakeGitHub {
+        compare_any: Some(Compare {
+            files: Vec::new(),
+            merge_base: String::new(),
+        }),
+        holds: [(REPO.to_owned(), base.clone(), format!("refs/heads/{TRUNK}"))].into(),
+        together: vec![Together::new(vec![Read::Compare], 2)],
+        ..FakeGitHub::new()
+    };
+    for (url, merge) in [URL, SECOND].into_iter().zip(&merges) {
+        github.add(url, merge, &[]);
+        github.parents_of.insert(merge.clone(), vec![OLD.into(), base.clone()]);
+        case.reviewed(url, merge, AUDITOR);
+    }
+    let github = Arc::new(github);
+    let queues = Queues {
+        store: Arc::new(Store::folder(case.suite.root().join("tasks"))),
+        carry: Arc::new(KeptCarry::new(
+            github.clone(),
+            Known::new(case.suite.root().join("known")),
+            Carry::monotonic(),
+        )),
+        limits: StaffLimits::default(),
+    };
+    let queue = queues.queue().expect("the queue");
+    assert_eq!(queue.unread, Vec::<String>::new());
+    assert_eq!(queue.lines.iter().map(|line| line.waiting.len()).sum::<usize>(), 2);
+    let compare = Asked::Compare(REPO.to_owned(), base, merges[0].clone());
+    assert_eq!(github.count(&compare), 1, "the first PR's head is compared");
 }
 
 /// A new head after a request for changes carries nothing, so its seats wait again from its own first entry.

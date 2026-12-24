@@ -18,7 +18,7 @@ use co_github::{
     Annotation, AnnotationLevel, Conclusion, Gate, GitHubError, JobAttempt, NO_MACHINE, Tested, WorkflowRun,
 };
 use co_run::NamedTests;
-use jiff::{SignedDuration, Timestamp};
+use jiff::Timestamp;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
@@ -84,34 +84,11 @@ pub struct Watched {
     pub gate: Option<String>,
 }
 
-/// A `[[main]]` row of `build/runs.toml`: a repository whose main branch's checks are watched.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MainRow {
-    /// The repository.
-    pub repo: Repo,
-    /// Its main branch.
-    pub branch: String,
-    /// The job that passes when the tests did, by its workflow file.
-    pub workflows: BTreeMap<String, String>,
-    /// How long a red branch waits for its repair before the team lead hears again, such as `30m`.
-    pub repair: SignedDuration,
-}
-
-impl MainRow {
-    /// The `[[main]]` rows of `runs.toml` in `build`.
-    pub fn all(build: &Build) -> Result<Vec<MainRow>, ConfigError> {
-        Ok(build.read::<RunsFile>(FILE)?.main)
-    }
-}
-
-/// `build/runs.toml`: its rows.
+/// `build/runs.toml`: its `[[watch]]` rows.
 #[derive(Deserialize)]
 struct RunsFile {
     #[serde(default)]
     watch: Vec<Watched>,
-    #[serde(default)]
-    main: Vec<MainRow>,
 }
 
 /// Why `build/runs.toml` gave no rows.

@@ -1,10 +1,11 @@
 //! Whether a merge line merges by itself: the judge of `co pr merge`, and what leaves a request to a person.
 
+use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::slice;
 
-use co_core::{At, ByHand, Changed, PrState, PullRequestRef, Refusal, Sha};
-use co_github::{Committed, GitHub, GitHubError, Login, MergeStatus, Note, RequiredChecks, Touched};
+use co_core::{At, ByHand, Changed, MainRow, PrState, PullRequestRef, Refusal, Repo, RunRef, Sha};
+use co_github::{Committed, Ended, Gate, GitHub, GitHubError, Login, MergeStatus, Note, RequiredChecks, Touched};
 use co_messages::messages::record::{ByItself, MergeLine};
 use co_store::task::Tasks as _;
 use thiserror::Error;
@@ -97,9 +98,79 @@ pub enum Leaves {
     /// The repository requires no check, or none ran at its head.
     #[error("no check is required of it, or none ran at its head")]
     Unchecked,
+    /// The branch it goes into is red, and stays so until a run of the same workflow passes there.
+    #[error("{branch} is red: the job \"{job}\" failed, {run}")]
+    Red {
+        /// The branch.
+        branch: String,
+        /// The job.
+        job: String,
+        /// Its run.
+        run: RunRef,
+    },
+    /// No row of `runs.toml` names the checks on the branch it goes into.
+    #[error("no [[main]] row of runs.toml names the checks on {0}")]
+    Unwatched(String),
+    /// None of the last runs of this workflow on the branch it goes into says how its files stand.
+    #[error("none of the last runs of {workflow} on {branch} tells whether it passes")]
+    Unsaid {
+        /// The branch.
+        branch: String,
+        /// The workflow.
+        workflow: String,
+    },
 }
 
 impl Leaves {
+    /// What the checks on the default branch of `repo` leave to a person, as `mains` names them: of each workflow, the
+    /// last run that says something of its files. One that was cancelled, got no machine or still goes on says nothing.
+    /// A job that is `spared` keeps nothing, and hides no older run while another job of its own did not pass.
+    fn red(
+        github: &impl GitHub,
+        repo: &Repo,
+        mains: &[MainRow],
+        spared: impl Fn(&str) -> bool,
+    ) -> Result<Vec<Leaves>, GitHubError> {
+        let branch = github.repo_default_branch(repo)?;
+        let rows = mains.iter().filter(|row| row.repo == *repo && row.branch == branch);
+        let workflows: Vec<_> = rows.flat_map(|row| &row.workflows).collect();
+        if workflows.is_empty() {
+            return Ok(vec![Leaves::Unwatched(branch)]);
+        }
+        let mut leaves = Vec::new();
+        for (workflow, gate) in workflows {
+            let mut runs = github.runs(repo, workflow, "push", Some(&branch))?;
+            runs.sort_by_key(|run| Reverse(run.id));
+            let mut said = Some(Leaves::Unsaid {
+                branch: branch.clone(),
+                workflow: workflow.clone(),
+            });
+            for run in runs {
+                let job = match Gate(gate).ended(&run, || github.job_attempts(repo, run.id))? {
+                    Ended::Passed => None,
+                    Ended::Broken(name) => Some(name),
+                    Ended::Red { failed, unsaid } => match failed.into_iter().find(|job| !spared(&job.name)) {
+                        Some(job) => Some(job.name),
+                        None if unsaid.iter().all(|job| spared(&job.name)) => None,
+                        None => continue,
+                    },
+                    Ended::NoMachine | Ended::Silent => continue,
+                };
+                said = job.map(|job| Leaves::Red {
+                    branch: branch.clone(),
+                    job,
+                    run: RunRef {
+                        repo: repo.clone(),
+                        id: run.id,
+                    },
+                });
+                break;
+            }
+            leaves.extend(said);
+        }
+        Ok(leaves)
+    }
+
     /// What is not the company's own among those who `touched` a request whose head is `head`.
     fn touched(touched: &Touched, head: &Sha) -> Vec<Leaves> {
         let foreign = touched.commits.iter().filter(|commit| {
@@ -143,11 +214,13 @@ pub struct Found {
 
 impl Company<'_> {
     /// Whether `pr` merges by itself now, by the last line of its author that `lines` tells and everything `github` and
-    /// the store hold against it. An error is a read that failed, and then it does not.
+    /// the store hold against it, `mains` naming the checks on each default branch. An error is a read that failed, and
+    /// then it does not.
     pub fn by_itself(
         &mut self,
         github: &impl GitHub,
         lines: &impl MergeLines,
+        mains: &[MainRow],
         pr: &PullRequestRef,
     ) -> Result<Found, CompanyError> {
         let url = pr.to_string();
@@ -177,27 +250,26 @@ impl Company<'_> {
         if let Some(hold) = &self.staff()?.hold {
             leaves.push(Leaves::Work(hold.to_string()));
         }
-        match line.sha.parse::<Sha>() {
-            Ok(sha) => {
-                let tags = task.tags.get(&url).map(Vec::as_slice).unwrap_or_default();
-                leaves.extend(self.judged(github, &line, sha, tags)?);
-            }
-            Err(_) => leaves.push(Leaves::NoCommit(line.sha.clone())),
-        }
+        let tags = task.tags.get(&url).map(Vec::as_slice).unwrap_or_default();
+        leaves.extend(self.judged(github, mains, &line, tags)?);
         Ok(Found {
             line: Some(line),
             leaves,
         })
     }
 
-    /// What `line`'s request leaves to a person at the head `sha`, tagged with the importances `tags`.
+    /// What `line`'s request leaves to a person at the head it names, tagged with the importances `tags`, where `mains`
+    /// names the checks on each default branch.
     fn judged(
         &mut self,
         github: &impl GitHub,
+        mains: &[MainRow],
         line: &MergeLine,
-        sha: Sha,
         tags: &[String],
     ) -> Result<Vec<Leaves>, CompanyError> {
+        let Ok(sha) = line.sha.parse::<Sha>() else {
+            return Ok(vec![Leaves::NoCommit(line.sha.clone())]);
+        };
         let pr = &line.pr;
         let request = MergeRequest {
             pr: pr.clone(),
@@ -233,6 +305,8 @@ impl Company<'_> {
         };
         let files: Vec<Changed<'_>> = files.iter().map(Changed::from).collect();
         let table = &self.config.approvals.merge;
+        let spared = |job: &str| table.spares(&pr.repo, job, &files);
+        leaves.extend(Leaves::red(github, &pr.repo, mains, spared)?);
         let by_hand = table.by_hand(&pr.repo, &files, tags.iter().map(String::as_str));
         leaves.extend(by_hand.map(Leaves::ByHand));
         leaves.extend(Leaves::touched(&github.touched(pr)?, &request.sha));
