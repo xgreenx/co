@@ -393,7 +393,9 @@ impl Rollup {
             let suite = context.suite();
             suite.is_none_or(|suite| runs.get(&Some(suite.source())).and_then(|run| run.suite()) == Some(suite))
         });
-        let checks = Self::newest_by(current, |context| (context.name(), context.suite()));
+        let checks = Self::newest_by(current, |context| {
+            (context.name(), context.suite().map(|suite| &suite.id))
+        });
         checks.into_values().collect()
     }
 
@@ -431,7 +433,7 @@ impl Rollup {
 }
 
 /// The check runs that one event started together.
-#[derive(Debug, PartialEq, Eq, Hash, Deserialize)]
+#[derive(Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Suite {
     id: String,
