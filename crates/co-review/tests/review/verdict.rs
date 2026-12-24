@@ -1239,7 +1239,7 @@ fn a_release_and_a_route_verdict_record_without_github() -> Outcome {
         on_behalf: Some("release-operator"),
         ..bench.ask()
     })?;
-    let shas: Vec<Option<String>> = task.verdicts.iter().map(|v| v.body.sha.clone()).collect();
+    let shas: Vec<Option<String>> = task.verdicts().map(|v| v.body.sha.clone()).collect();
     assert_eq!(shas[shas.len() - 2..], [None, Some(OLD.to_owned())]);
     Ok(())
 }

@@ -1,7 +1,7 @@
 //! What a member asks of the machine, and how it stands.
 
 use co_core::daemon::Route;
-use co_core::{OneLine as _, TaskId};
+use co_core::{DockerRules, OneLine as _, Refusal, TaskId};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
@@ -142,11 +142,10 @@ pub enum NotHeld {
 }
 
 /// Whether the machine runs.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Power {
     /// Nobody has looked yet, or the last look failed.
-    #[default]
     Unknown,
     /// It is off.
     Off,
@@ -159,7 +158,7 @@ pub enum Power {
 }
 
 /// How the machine stands.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stands {
     /// Whether it runs.
     pub power: Power,
@@ -169,4 +168,65 @@ pub struct Stands {
     pub holds: Vec<Hold>,
     /// When it goes off unless somebody holds it before; none while it is held or off.
     pub off_at: Option<Timestamp>,
+    /// Why the owner's last wish came to nothing.
+    pub refused: Option<String>,
+    /// What it is given.
+    pub given: Given,
+}
+
+/// What the settings give the machine.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Given {
+    /// Its processor cores.
+    pub cores: u32,
+    /// Its memory, in GiB.
+    pub memory_gib: u32,
+    /// The folders its containers see, each from the account's home on.
+    pub folders: Vec<String>,
+    /// How long one hold lasts at most.
+    pub longest: SignedDuration,
+}
+
+impl From<Given> for Stands {
+    /// How it stands before the first look at it.
+    fn from(given: Given) -> Stands {
+        Stands {
+            power: Power::Unknown,
+            on_since: None,
+            holds: Vec::new(),
+            off_at: None,
+            refused: None,
+            given,
+        }
+    }
+}
+
+impl From<&DockerRules> for Given {
+    fn from(rules: &DockerRules) -> Given {
+        Given {
+            cores: rules.cores.get(),
+            memory_gib: rules.memory_gib.get(),
+            folders: rules.mounts.iter().map(ToString::to_string).collect(),
+            longest: rules.longest,
+        }
+    }
+}
+
+/// What the owner wants of the machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Wish {
+    /// It runs for the longest time from now on, whatever members hold.
+    Hold,
+    /// The owner needs it no more.
+    Done,
+}
+
+/// The machine, as the owner's page shows it and asks for it.
+pub trait OwnersMachine: Send + Sync {
+    /// How it stands. It waits for no start and no stop.
+    fn stands(&self) -> Stands;
+
+    /// Asks for `wish` and waits for nothing: how the machine stands says what became of it.
+    fn wish(&self, wish: Wish) -> Result<(), Refusal>;
 }

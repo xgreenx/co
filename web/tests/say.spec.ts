@@ -390,6 +390,21 @@ test('what blocks a task is answered on the card as advised, by a word about the
   expect(words(company).map(({ word }) => word)).toEqual([{ says: 'about', task: 'T-0002', text: '“Which town comes second?”: the one by the sea' }])
 })
 
+// Breaks: leave it to the list alone, or cut what the decision says.
+test('the card says above the buttons which decision an answer ends', async ({ company, page }, info) => {
+  await page.setViewportSize({ width: 360, height: 560 })
+  const settles = 'No delivery on Sundays, in no town, until the second van is there and somebody drives it.'
+  company.answers['page.waits']!.items[0].details!.choices[0]!.ends = { decision: { id: 'P-0007', settles } }
+  await company.open('/#task/T-0001')
+  const tile = page.locator('#card .tile.needs')
+  const over = tile.getByText(`\u201cyes\u201d ends P-0007: ${settles}`, { exact: true })
+  const yes = tile.getByRole('button', { name: /^yes/ })
+  await expect(over).toBeInViewport({ ratio: 1 })
+  await expect(yes).toBeInViewport({ ratio: 1 })
+  expect((await over.boundingBox())!.y).toBeLessThan((await yes.boundingBox())!.y)
+  await page.screenshot({ path: info.outputPath('ends.png') })
+})
+
 // Break: cut the advice after three lines.
 test('a long advice stands whole on the button that sends it', async ({ company, page }, info) => {
   await page.setViewportSize({ width: 390, height: 664 })

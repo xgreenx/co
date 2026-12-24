@@ -2,12 +2,12 @@
 //! crate gives.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use tempfile::TempDir;
 
 use co_command::shim::{Expanded, GhAlias, GhCall, Shim, ShimEnv, ShimError};
-use co_core::Env;
+use co_core::{Acts, Env};
 use co_fixtures::Program;
 
 const REPO: &str = "ada/company";
@@ -216,6 +216,7 @@ fn gh_expands_its_own_commands_aliases_and_extensions() {
         env: &given,
         cwd: &cwd,
         public: None,
+        acts: &Acts::read(Path::new("no folder"), true),
     };
     let expand = |args: &[&str]| shim.expand_gh(&words(args)).expect("expanded");
     assert_eq!(expand(&["pr", "view"]), Expanded::Args(words(&["pr", "view"])));

@@ -22,7 +22,7 @@ pub use wait::{Timeout, Wait};
 use crate::Company;
 use clap::Subcommand;
 use co_core::daemon::{Daemon, Socket, StoreId, StoreKind};
-use co_core::{Build, CompanySession, Env, Group, Home, MergeTable, PullRequestRef, QuestionId, Refusal, System};
+use co_core::{Build, CompanySession, Env, Group, Home, MergeTable, PullRequestRef, QuestionId, Refusal};
 use co_github::GitHub;
 use co_messages::queue::QueueCheck;
 use co_review::company::Company as Reviews;
@@ -162,10 +162,7 @@ impl Desk {
             return Ok(PathBuf::from(copy));
         }
         Company::serves_one()?;
-        let main = build
-            .main_checkout(&System::default())
-            .map_err(|e| Refusal::new(format!("no main checkout: {e}")))?;
-        Ok(Store::company_folder(&main))
+        Ok(Store::company_folder(&Company::main_checkout_of(build)?))
     }
 
     /// The folder `CO_STORE` names; none where it is unset or empty.

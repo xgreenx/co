@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
+use std::sync::Arc;
 
 use co_store::board::ListedStep;
 use co_store::task::Step;
@@ -145,7 +146,7 @@ impl Tasks {
     }
 
     /// The member's tasks `found` names: by id, else by its PRs. A standing member serves any task it names.
-    pub fn resolve(&self, found: &[String], member: &Member) -> Vec<String> {
+    pub fn resolve(&self, found: &[impl AsRef<str>], member: &Member) -> Vec<String> {
         let mine = |task: &str| {
             if member.standing.is_some() {
                 self.known.contains(task)
@@ -153,13 +154,18 @@ impl Tasks {
                 member.roles.contains_key(task)
             }
         };
-        let tasks: Vec<String> = found.iter().filter(|found| mine(found)).cloned().collect();
+        let tasks: Vec<String> = found
+            .iter()
+            .map(AsRef::as_ref)
+            .filter(|found| mine(found))
+            .map(str::to_owned)
+            .collect();
         if !tasks.is_empty() {
             return tasks;
         }
         found
             .iter()
-            .flat_map(|found| self.by_pr.get(found).into_iter().flatten())
+            .flat_map(|found| self.by_pr.get(found.as_ref()).into_iter().flatten())
             .filter(|task| mine(task))
             .cloned()
             .collect::<BTreeSet<_>>()
@@ -235,7 +241,7 @@ pub struct Charge<'a> {
     /// What for.
     pub kind: Use,
     /// The tasks it gave a verdict on: there it was a review.
-    pub verdicts: &'a [String],
+    pub verdicts: &'a [Arc<str>],
     /// The tokens.
     pub tokens: &'a Tokens,
     /// The UTC day its USD goes to; none for spend with no time, which no day counts.
@@ -311,7 +317,7 @@ impl Ledger {
             // A standing member on a task that does not list it is there to review, unless its role is on a brief.
             let here = if held.is_none() && self.briefed.contains(&role) {
                 role.clone()
-            } else if held.is_none() || verdicts.contains(task) {
+            } else if held.is_none() || verdicts.iter().any(|judged| **judged == **task) {
                 Use::Review.to_string()
             } else {
                 kind.to_string()

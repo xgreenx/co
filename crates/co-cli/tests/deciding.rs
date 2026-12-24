@@ -32,8 +32,9 @@ fn answer(n: u32) -> Said {
     }
 }
 
-/// Breaks: add a decision with each call; cut the owner's words; let one of a row hold for its whole task; refuse the
-/// answer to a row that left the plan.
+/// Breaks: refuse an answer whose older decision was replaced meanwhile, or let it end nothing; add a decision with
+/// each call; cut the owner's words; let one of a row hold for its whole task; refuse the answer to a row that left the
+/// plan.
 #[test]
 fn an_answer_is_one_decision_however_often_it_is_recorded() {
     let folder = TaskFolder::open();
@@ -45,19 +46,20 @@ fn an_answer_is_one_decision_however_often_it_is_recorded() {
         config: Config::load(&build).expect("the settings"),
         build,
     };
-    let decide = |said: &Said, row: &str| {
+    let decide = |said: &Said, row: &str, replaces: Option<DecisionId>| {
         let about: About = format!("{}/{row}", task.id).parse().expect("a row");
         let settles = "Only the drinks go live.";
         let answer = OwnersAnswer {
             about: &about,
             settles,
+            replaces,
             said,
         };
         decides.decide(&answer).expect("it is recorded")
     };
-    let first = decide(&answer(1), "Menu");
-    assert_eq!(decide(&answer(1), "Menu"), first);
-    let second = decide(&answer(2), "Gone");
+    let first = decide(&answer(1), "Menu", None);
+    assert_eq!(decide(&answer(1), "Menu", None), first);
+    let second = decide(&answer(2), "Gone", None);
     assert_ne!(second, first);
 
     let log = folder.shared().read_log(LOG.folder).expect("the log");
@@ -74,4 +76,13 @@ fn an_answer_is_one_decision_however_often_it_is_recorded() {
     assert!(rows(second).is_empty());
     assert_eq!(ledger.recorded(DecisionId::after(2)), None);
     assert!(folder.file(&task.id, "decisions.md").contains(&first.to_string()));
+
+    // Two answers end the same decision: the later one finds it replaced, and stands all the same.
+    let third = decide(&answer(3), "Menu", Some(first));
+    let fourth = decide(&answer(4), "Menu", Some(first));
+    let log = folder.shared().read_log(LOG.folder).expect("the log");
+    let ledger: Ledger = log.parse().expect("a ledger");
+    let supersedes = |id| ledger.recorded(id).expect("it stands").supersedes;
+    assert_eq!((supersedes(third), supersedes(fourth)), (Some(first), None));
+    assert_eq!([first, third, fourth].map(|id| ledger.stands(id)), [false, true, true]);
 }
