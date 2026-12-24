@@ -7,10 +7,10 @@ use std::time::Duration;
 
 use co_core::daemon::{self, Daemon, Route, Unanswered};
 use co_messages::envelope::Seq;
-use co_messages::msg::press::routes::ReadListRoute;
 use co_messages::traffic::TrafficRoute;
 use co_page::day::DayRoute;
 use co_page::decisions::DecisionsRoute;
+use co_page::deploys::DeploysRoute;
 use co_page::disk::{AskDisk, DiskRoute};
 use co_page::follow::{FollowRoute, Marks};
 use co_page::look::LookRoute;
@@ -34,7 +34,7 @@ use crate::text::Text;
 /// How long the daemon has for one answer.
 pub(crate) const DEADLINE: Duration = Duration::from_secs(10);
 
-/// How long it has where it reads GitHub first, for a list one item after the other.
+/// How long it has where it reads GitHub first.
 pub(crate) const GITHUB_DEADLINE: Duration = Duration::from_secs(60);
 
 /// Why a question has no answer. No reason carries a word of the question or of the daemon's.
@@ -96,12 +96,12 @@ pub(crate) enum Question {
     Versions,
     /// How the page draws and names the company.
     Look,
+    /// The deployments of a task.
+    Deploys,
     /// What the owner wished for.
     Wishes,
     /// Which parts of the page changed.
     Follow,
-    /// What to read before one press on several buttons.
-    ReadList,
 }
 
 impl Question {
@@ -119,11 +119,11 @@ impl Question {
             NotesRoute::NAME => Some(Question::Notes),
             DecisionsRoute::NAME => Some(Question::Decisions),
             RolesRoute::NAME => Some(Question::Roles),
+            DeploysRoute::NAME => Some(Question::Deploys),
             VersionsRoute::NAME => Some(Question::Versions),
             LookRoute::NAME => Some(Question::Look),
             WishesRoute::NAME => Some(Question::Wishes),
             FollowRoute::NAME => Some(Question::Follow),
-            ReadListRoute::NAME => Some(Question::ReadList),
             _ => None,
         }
     }
@@ -135,9 +135,8 @@ impl Question {
             Ok(Arc::new(Text::from(json)))
         };
         match self {
-            // What is read before a press is read anew: a copy could carry the mark that a press was just refused for.
-            // A copy of the disk's would begin no new look, and hold an old free space.
-            Question::Follow | Question::ReadList | Question::Disk => read(),
+            // A copy would begin no new look, and hold an old free space.
+            Question::Follow | Question::Disk => read(),
             _ => shared.copies.outcome((self, query.to_owned()), &shared.follower, read),
         }
     }
@@ -161,11 +160,11 @@ impl Question {
             Question::Notes => fields.none().and_then(|ask| answer::<NotesRoute>(&ask, daemon)),
             Question::Decisions => fields.ask().and_then(|ask| answer::<DecisionsRoute>(&ask, daemon)),
             Question::Roles => fields.none().and_then(|ask| answer::<RolesRoute>(&ask, daemon)),
+            Question::Deploys => fields.ask().and_then(|ask| answer::<DeploysRoute>(&ask, daemon)),
             Question::Versions => fields.none().and_then(|ask| answer::<VersionsRoute>(&ask, daemon)),
             Question::Look => fields.none().and_then(|ask| answer::<LookRoute>(&ask, daemon)),
             Question::Wishes => fields.none().and_then(|ask| answer::<WishesRoute>(&ask, daemon)),
             Question::Follow => json(&follower.follow(fields.marks()?, daemon)?),
-            Question::ReadList => within::<ReadListRoute>(&fields.items()?, daemon, GITHUB_DEADLINE),
         }
     }
 }
@@ -186,13 +185,8 @@ impl Shared {
 
 /// The answer of a route that only reads.
 fn answer<R: Route>(ask: &R::Ask, daemon: &dyn Daemon) -> Result<String, NoAnswer> {
-    within::<R>(ask, daemon, DEADLINE)
-}
-
-/// The answer of a route that only reads, and that has `deadline` for it.
-fn within<R: Route>(ask: &R::Ask, daemon: &dyn Daemon, deadline: Duration) -> Result<String, NoAnswer> {
     const { assert!(!R::WRITES, "a page asks no route that writes") };
-    json(&daemon::ask::<R>(daemon, ask, deadline).map_err(|unanswered| NoAnswer::from(&unanswered))?)
+    json(&daemon::ask::<R>(daemon, ask, DEADLINE).map_err(|unanswered| NoAnswer::from(&unanswered))?)
 }
 
 /// What a browser reads.
@@ -243,6 +237,7 @@ impl Fields {
             unnamed: self.take("unnamed")?,
             quiet: self.take("quiet")?,
             disk: self.take("disk")?,
+            deploys: self.take("deploys")?,
         };
         self.none().map(|()| Some(marks))
     }
@@ -251,14 +246,6 @@ impl Fields {
     fn disk(mut self) -> Result<AskDisk, NoAnswer> {
         let again = !self.0.is_empty() && self.take("again")?;
         self.none().map(|()| AskDisk { again })
-    }
-
-    /// The numbers of the items a page asks about, parted by commas.
-    fn items(mut self) -> Result<Vec<u32>, NoAnswer> {
-        let items: String = self.take("items")?;
-        self.none()?;
-        let numbers = items.split(',').map(str::parse).collect::<Result<_, _>>();
-        numbers.map_err(|_| NoAnswer::Unfit)
     }
 
     /// Takes out the value of the field `name`, which has to be there.

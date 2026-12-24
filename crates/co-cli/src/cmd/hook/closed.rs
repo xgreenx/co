@@ -29,11 +29,11 @@ const SPEAKERS: [&str; 3] = ["co", "gh", "git"];
 const SEARCHERS: [(&str, &str); 4] = [
     ("egrep", "ABCDdefm"),
     ("grep", "ABCDdefm"),
-    ("rg", "ABCMTdefgjmt"),
+    ("rg", "ABCMTdefgjmrt"),
     ("ugrep", "ABCDdefgmt"),
 ];
 /// Their long options that take a value.
-const VALUED: [&str; 11] = [
+const VALUED: [&str; 12] = [
     "--after-context",
     "--before-context",
     "--context",
@@ -44,6 +44,7 @@ const VALUED: [&str; 11] = [
     "--include",
     "--max-count",
     "--regexp",
+    "--replace",
     "--type",
 ];
 /// What `git log` and its like search the changes for.
@@ -62,7 +63,7 @@ const LONGEST: usize = 1024;
 /// A path in quotes, in code.
 static QUOTED: LazyLock<Regex> = pattern!(r#"["']([^"'\s]*/[^"'\s]*)["']"#);
 /// How a program asks for the home folder.
-static HOMES: LazyLock<Regex> = pattern!(r#"\bhome\(\)|homedir\(\)|expanduser|\.HOME\b|\bHOME["']\]"#);
+static HOMES: LazyLock<Regex> = pattern!(r#"\bhome\(\)|homedir\(\)|expanduser|\bDir\.home\b|\.HOME\b|\bHOME["']\]"#);
 /// A text in quotes, in code.
 static TEXT: LazyLock<Regex> = pattern!(r#"["']([^"'\s]+)["']"#);
 /// What stands between two parts of a path, in code.
@@ -322,6 +323,10 @@ impl Look<'_> {
         }
         if let Some((_, valued)) = SEARCHERS.iter().find(|(name, _)| *name == program) {
             return searched(args, valued);
+        }
+        if program == "co" && ran.verb() == Some("recall") {
+            // Its words are a question.
+            return Vec::new();
         }
         let speaks = SPEAKERS.contains(&program);
         let digs = program == "git" && matches!(ran.verb(), Some("diff" | "log" | "show"));

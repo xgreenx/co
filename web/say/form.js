@@ -27,7 +27,7 @@ const draw = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte)
  * @param {(sent: WordSent) => Promise<SaidWord>} send
  */
 export function form(ask, send) {
-  const dialog = el('dialog', 'ask again all say')
+  const dialog = el('dialog', 'ask again say')
   dialog.setAttribute('aria-labelledby', 'say-title')
   dialog.addEventListener('close', () => dialog.replaceChildren())
   document.body.append(dialog)

@@ -546,6 +546,11 @@ impl GitHub for Gh {
         Ok(page.workflow_runs.into_iter().map(|run| run.of(workflow)).collect())
     }
 
+    fn workflow_run(&self, run: &RunRef, workflow: &str) -> Result<WorkflowRun> {
+        let route = format!("repos/{}/actions/runs/{}", run.repo, run.id);
+        Ok(self.api.of(&run.repo).rest::<rest::Run>(&route)?.of(workflow))
+    }
+
     fn merged(&self, repo: &Repo, head: &Sha, after: Option<&Sha>) -> Result<Vec<Landed>> {
         let head = head.to_string();
         let found: HistoryAt = self.api.repository(repo, MERGED, &[("head", &head)])?;

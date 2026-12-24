@@ -107,7 +107,7 @@ export function ending(address) {
   return [el('p', '', button, el('span', 'quiet', ' on GitHub'))]
 }
 
-/** Takes the first press of a key and none of its repeats. @param {KeyboardEvent} event */
+/** Takes the first press of a key that acts and none of its repeats. @param {KeyboardEvent} event */
 export function once(event) {
-  if (event.repeat) event.preventDefault()
+  if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault()
 }
