@@ -1,39 +1,84 @@
-// What a made-up company's machine could delete.
+// `cargo run -p co-web --example samples` writes this file.
 
-import type { DiskKind, DiskLook } from '../../answers.js'
-
-const kind = (kind: string, name: string, more: Partial<DiskKind>): DiskKind => ({
-  kind,
-  name,
-  ticked: true,
-  mark: `${kind}-1`,
-  bytes: 0,
-  things: 0,
-  goes: [],
-  stays: [],
-  ...more,
-})
+import type { DiskLook } from '../../answers.js'
 
 export const disk: DiskLook = {
-  looked_at: '2026-05-04T10:00:00Z',
-  looking: false,
-  failed: null,
-  free: 61_203_283_968,
-  docker_off: false,
-  kinds: [
-    kind('builds', 'Build folders', {
-      bytes: 52_000_000_000,
-      things: 2,
-      goes: [
-        { name: 'work/site/target', bytes: 40_000_000_000 },
-        { name: 'work/timetable/target', bytes: 12_000_000_000 },
+  "looked_at": "2026-05-04T10:20:00+00:00",
+  "looking": false,
+  "failed": null,
+  "free": 61203283968,
+  "kinds": [
+    {
+      "kind": "builds",
+      "name": "Build folders",
+      "ticked": true,
+      "up_to": false,
+      "bytes": 52000000000,
+      "things": 2,
+      "mark": "54e688a95e47d1c9f9db9b93ae8828c16a3e7831f514197293dd4cfa3657973e",
+      "goes": [
+        {
+          "name": "work/site/target",
+          "bytes": 40000000000
+        },
+        {
+          "name": "work/timetable/target",
+          "bytes": 12000000000
+        }
       ],
-      stays: [{ name: 'work/calendar/target', why: 'a build runs in it' }],
-    }),
-    kind('caches', 'Caches', { bytes: 4_300_000_000, things: 1, goes: [{ name: 'downloads of npm', bytes: 4_300_000_000 }] }),
-    kind('packages', 'Installed packages', { up_to: true, bytes: 12_400_000_000, things: 1, goes: [{ name: 'work/site/node_modules', bytes: 12_400_000_000 }] }),
+      "stays": [
+        {
+          "name": "work/calendar/target",
+          "why": "a build runs in it"
+        }
+      ]
+    },
+    {
+      "kind": "caches",
+      "name": "Downloaded packages",
+      "ticked": true,
+      "up_to": false,
+      "bytes": 4300000000,
+      "things": 1,
+      "mark": "91ec3b7fa67517977833040e99d28886f3f2ae0d900edc448814d22200ef3e03",
+      "goes": [
+        {
+          "name": "downloads/npm",
+          "bytes": 4300000000
+        }
+      ],
+      "stays": []
+    },
+    {
+      "kind": "packages",
+      "name": "Installed packages",
+      "ticked": true,
+      "up_to": true,
+      "bytes": 12400000000,
+      "things": 1,
+      "mark": "d66c4b74658a3875899d803620d72de25e8844fc3debeadc2ff6fdc531fe5e84",
+      "goes": [
+        {
+          "name": "work/site/node_modules",
+          "bytes": 12400000000
+        }
+      ],
+      "stays": []
+    },
+    {
+      "kind": "images",
+      "name": "Docker images",
+      "ticked": false,
+      "up_to": true,
+      "bytes": 0,
+      "things": 0,
+      "mark": "6155c6f758c1b7d1463bc824c821f4e0a5f3a17944efaa2c3a104d72298dd71d",
+      "goes": [],
+      "stays": []
+    }
   ],
-  freeing: null,
-  run: null,
-  run_failed: null,
+  "docker_off": false,
+  "freeing": null,
+  "run": null,
+  "run_failed": null
 }
