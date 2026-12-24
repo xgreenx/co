@@ -85,7 +85,7 @@ impl fmt::Display for OlderAsks {
             self.since
         )?;
         for (id, from) in &self.asks {
-            write!(f, "\n- {id} from {from}")?;
+            write!(f, "\n- {id} from {}", called(from))?;
         }
         Ok(())
     }

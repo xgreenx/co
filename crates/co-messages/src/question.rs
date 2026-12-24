@@ -80,8 +80,8 @@ impl Whom {
 /// A text that names nobody to give an answer to.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error(
-    "{0:?} names nobody: a member such as `ada`, `role:{}`, or `row:Menu` for who owns that row",
-    called(REVIEWER)
+    "{0:?} names nobody: a member such as `ada`, `role:{reviewer}`, or `row:Menu` for who owns that row",
+    reviewer = called(REVIEWER)
 )]
 pub struct WhomError(String);
 

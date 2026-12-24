@@ -42,11 +42,19 @@ impl fmt::Display for Header<'_> {
         match &envelope.sender {
             Sender::Owner(word) => write!(f, "the owner, {word},")?,
             Sender::Chat(task) => write!(f, "somebody in a chat, {task},")?,
-            Sender::Member(_) | Sender::Watcher | Sender::Panel => write!(f, "{}", envelope.name)?,
+            Sender::Member(_) | Sender::Watcher | Sender::Panel => write!(f, "{}", called(envelope.name.as_str()))?,
         }
         write!(f, " to {}", called(&envelope.address))?;
         if !labels.is_empty() {
-            write!(f, " ({})", labels.join(", "))?;
+            write!(
+                f,
+                " ({})",
+                labels
+                    .iter()
+                    .map(|label| called(label).to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )?;
         }
         write!(f, " at {at}{kind}")?;
         match moved_from {

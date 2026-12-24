@@ -447,7 +447,7 @@ impl fmt::Display for Unheard<'_> {
             f,
             "{} has not read {}: its session was rung twice and sits idle. Do not wait on it: ask its {:#} or \
              another member.",
-            self.name,
+            called(self.name),
             Ids(self.ids),
             called(TEAM_LEAD)
         )

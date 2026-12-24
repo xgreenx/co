@@ -4,6 +4,7 @@
 use std::fmt;
 
 use co_core::{At, PullRequestRef};
+use co_store::called::called;
 use co_store::roster::Directory;
 
 use crate::messages::WatcherNotice;
@@ -17,7 +18,7 @@ pub(crate) struct MovedFrom<'a>(pub(crate) &'a str);
 
 impl fmt::Display for MovedFrom<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "moved from {}, who had not begun it", self.0)
+        write!(f, "moved from {}, who had not begun it", called(self.0))
     }
 }
 
@@ -66,7 +67,7 @@ impl Move<'_> {
             wake: Some(Wake::Now),
             ..ask.clone()
         };
-        let (first, second, pr) = (directory.label(self.from), directory.label(to), self.pr);
+        let (first, second, pr) = (called(directory.label(self.from)), called(directory.label(to)), self.pr);
         let word = |member: &str, text: String, id: MessageId| {
             let notice = WatcherNotice::to_member(member, text, at, Wake::Ride);
             Record::Sent(notice.sent(id))

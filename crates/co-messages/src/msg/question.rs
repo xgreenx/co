@@ -64,7 +64,7 @@ pub enum QuestionError {
     #[error("no question {0} was asked")]
     Unknown(QuestionId),
     /// It ended before.
-    #[error("{id} has ended: {by} {how} at {at}")]
+    #[error("{id} has ended: {} {how} at {at}", called(.by))]
     Ended {
         /// The question.
         id: QuestionId,
@@ -100,21 +100,21 @@ pub enum QuestionError {
     },
     /// The owner has it.
     #[error(
-        "{0} is with the owner: the owner's answer ends it, its asker or a {} takes it back, and a decision the owner took elsewhere ends it with `co answer {0} --decision P-…`",
-        called(MANAGER)
+        "{0} is with the owner: the owner's answer ends it, its asker or a {manager} takes it back, and a decision the owner took elsewhere ends it with `co answer {0} --decision P-…`",
+        manager = called(MANAGER)
     )]
     Owners(QuestionId),
     /// What only the owner needs came with a question that goes to a member.
     #[error(
-        "{0} goes to the {}, who needs the advice alone: only a {} puts a question to the owner",
-        called(.1),
-        called(MANAGER)
+        "{0} goes to the {to}, who needs the advice alone: only a {manager} puts a question to the owner",
+        to = called(.1),
+        manager = called(MANAGER)
     )]
     NotToOwner(QuestionId, String),
     /// An item of the owner's list asks a question, which its removal would leave with nobody.
     #[error(
-        "item {0} asks {1}: the owner's answer takes it off, and so do its asker or a {} with `co answer {1} --take-back` and a decision the owner took elsewhere with `co answer {1} --decision P-…`",
-        called(MANAGER)
+        "item {0} asks {1}: the owner's answer takes it off, and so do its asker or a {manager} with `co answer {1} --take-back` and a decision the owner took elsewhere with `co answer {1} --decision P-…`",
+        manager = called(MANAGER)
     )]
     Asks(u32, QuestionId),
     /// An edit gives an item that asks a question another end, or another task, than its question has.
@@ -344,7 +344,12 @@ impl fmt::Display for Put<'_> {
             ..
         } = self.question;
         let asker = self.asker;
-        writeln!(f, "**{id}, {asker}'s question of {about}:** {what}\n\n{}", Quoted(why))?;
+        writeln!(
+            f,
+            "**{id}, {}'s question of {about}:** {what}\n\n{}",
+            called(asker),
+            Quoted(why)
+        )?;
         for choice in choices {
             writeln!(f, "- {choice}")?;
         }
@@ -352,7 +357,7 @@ impl fmt::Display for Put<'_> {
             writeln!(f, "- Recommended: {say}. {because}")?;
         }
         for (by, words) in self.advice {
-            writeln!(f, "- {by} advises:\n{}", Quoted(words))?;
+            writeln!(f, "- {} advises:\n{}", called(by), Quoted(words))?;
         }
         for (others, of) in [("Waits for the answer too", needs), ("Hears the answer too", told)] {
             if !of.is_empty() {

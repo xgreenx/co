@@ -197,7 +197,8 @@ fn a_recipient_by_no_session_is_told_once_for_each_message() {
     assert!(told.iter().zip(&expected).all(named), "{said}");
 }
 
-/// Breaks: print the address or the role's key as it is logged; or keep a role as the company's word.
+/// The member that opened a task has its role's key for a name. Breaks: print the sender's name or the address as it is
+/// logged; or keep a role as the company's word.
 #[test]
 fn a_header_and_a_question_name_a_role_as_the_company_does() {
     let lead = called("team-lead").to_string();
@@ -206,8 +207,8 @@ fn a_header_and_a_question_name_a_role_as_the_company_does() {
         message: Message {
             envelope: Envelope {
                 id: id("M-0001"),
-                sender: Sender::Watcher,
-                name: member_name("co"),
+                sender: Sender::Member("local_lead".parse().unwrap_or_else(|e| panic!("{e}"))),
+                name: member_name("manager"),
                 to: Vec::new(),
                 address: "team-lead".into(),
                 kind: Kind::Ask,
@@ -222,7 +223,13 @@ fn a_header_and_a_question_name_a_role_as_the_company_does() {
         moved_from: None,
     };
     let header = Header(&received).to_string();
-    assert_eq!(header, format!("M-0001 from co to {lead} at 2026-12-17T16:00:00+00:00"));
+    assert_eq!(
+        header,
+        format!(
+            "M-0001 from {} to {lead} at 2026-12-17T16:00:00+00:00",
+            called("manager")
+        )
+    );
 
     let whom = Whom::Role("team-lead".to_owned());
     assert_eq!(whom.to_string(), format!("role:{lead}"));

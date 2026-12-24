@@ -4,6 +4,7 @@
 
 use co_core::company::OWNER_WORD;
 use co_core::{At, MemberName, PullRequestRef, Refusal, WordId};
+use co_store::called::called;
 use co_store::roster::Directory;
 
 use crate::answer::{Answer, Asking};
@@ -341,7 +342,11 @@ impl From<NotAsker<'_>> for Refusal {
             .filter(|one| *one != asker && directory.label(one) == name)
             .collect();
         Refusal::new(match namesakes.as_slice() {
-            [] => format!("{item} came from {name}, not {to}: answer it to its sender"),
+            [] => format!(
+                "{item} came from {}, not {}: answer it to its sender",
+                called(name),
+                called(to)
+            ),
             others => format!(
                 "{item} came from {name}, session {asker}, not session {}: answer it to its sender's session",
                 others.join(" or ")

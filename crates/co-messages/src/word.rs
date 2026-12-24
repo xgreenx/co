@@ -216,7 +216,7 @@ impl Word {
             Word::About { task, text } => format!("About {task}: {}", written(text)),
             Word::Staff { role, more: true } => format!("One more {:#}.", called(role.as_str())),
             Word::Staff { role, more: false } => format!("One {:#} fewer.", called(role.as_str())),
-            Word::Assign { member, task } => format!("{member} goes to {task}."),
+            Word::Assign { member, task } => format!("{} goes to {task}.", called(member.as_str())),
             Word::Free { task, on: true } => format!("In {task} only critical requests need me."),
             Word::Free { task, on: false } => format!("I see every request of {task} first."),
             Word::Orbit { task, to } => format!("{task} goes to {}.", Place(*to)),

@@ -388,7 +388,7 @@ impl<G: GitHub> Trunk<G> {
             };
             let directory = Directory::of(index.tasks(), roster);
             vec![Hearers {
-                name: directory.label(&author.to).to_owned(),
+                name: called(directory.label(&author.to)).to_string(),
                 author: author.to,
                 lead: lead.to,
             }]

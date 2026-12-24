@@ -17,6 +17,7 @@ use co_messages::members::{KeptStaff, Staff as _};
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::Room;
 use co_messages::queue::HeldPr;
+use co_store::called::called;
 use co_store::index::Index;
 use co_store::raised::TaskQuestions;
 use co_store::roster::Roster;
@@ -220,7 +221,9 @@ impl fmt::Display for Waits<'_> {
             Waits::Verdicts(groups) => write!(f, "a verdict of {}", Turn::positions(groups)),
             Waits::Conflict(base) => write!(f, "a merge of {base}, which it conflicts with"),
             Waits::Owner => write!(f, "{OWNER}'s merge"),
-            Waits::Lift(HeldPr { by, at, reason, .. }) => write!(f, "the end of {by}'s hold, set {at}: {reason}"),
+            Waits::Lift(HeldPr { by, at, reason, .. }) => {
+                write!(f, "the end of {}'s hold, set {at}: {reason}", called(by))
+            }
             Waits::Author(author) => write!(f, "{author}, its author, to merge it"),
             Waits::Line => f.write_str("its merge line"),
         }

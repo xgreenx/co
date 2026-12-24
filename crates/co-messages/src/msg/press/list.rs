@@ -6,6 +6,7 @@ use std::iter;
 
 use co_core::At;
 use co_github::{Act, Before, Seen};
+use co_store::called::called;
 use co_store::roster::Roster;
 
 use super::{Begun, Held, NotPressed, Origin, Pressing};
@@ -340,7 +341,10 @@ impl Pressing {
         {
             Stand::Ready(ready) | Stand::Failed { next: Some(ready), .. } => Ok(ready),
             Stand::Stopped { why } => Err(NotPressed::Stopped(n, why.join(" "))),
-            Stand::Conflict { by, .. } => Err(NotPressed::Stopped(n, format!("It conflicts, and {by} is fixing it."))),
+            Stand::Conflict { by, .. } => Err(NotPressed::Stopped(
+                n,
+                format!("It conflicts, and {} is fixing it.", called(&by)),
+            )),
             Stand::Held { by, .. } => Err(NotPressed::OnHold(n, HeldPr::closes(&by))),
             Stand::Failed { why, next: None, .. } => Err(NotPressed::Stopped(n, why)),
             Stand::Listed { .. } => Err(NotPressed::InList(n)),
