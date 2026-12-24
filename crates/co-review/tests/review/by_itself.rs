@@ -7,7 +7,7 @@ use co_core::{Decision, PrState, PrTagged, PullRequestRef, Refusal, Verdict};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, REPO, URL, verdict_of};
-use co_github::{Committed, Login, MergeStatus, Note, RollupState, Touched};
+use co_github::{Committed, IssueText, Login, MergeStatus, Note, RollupState, Touched};
 use co_messages::messages::record::{ByItself, MergeLine};
 use co_review::by_itself::{Leaves, MergeLines};
 use co_store::roster::Change;
@@ -90,7 +90,7 @@ impl Complete {
         github.ci.get_mut(URL).ok_or("PR 9's checks")?.required = vec!["tests".to_owned()];
         let touched = Touched {
             commits: vec![
-                commit(OLDER, BEFORE, Some(Login::from(&**OWNER_LOGIN)))?,
+                commit(OLDER, BEFORE, Some(Login::from(&*OWNER_LOGIN)))?,
                 commit(HEAD, MADE, Some(Login::app()))?,
             ],
             notes: Vec::new(),
@@ -147,6 +147,11 @@ fn each_reason_alone_keeps_a_complete_request_from_merging_by_itself() -> Outcom
         }),
         ("a joint request", |request| {
             request.line()?.joint = true;
+            let text = IssueText {
+                opened: BEFORE.parse()?,
+                body: None,
+            };
+            request.github.issue_texts.insert(URL.to_owned(), text);
             Ok(())
         }),
         ("all work is held by", |request| {
