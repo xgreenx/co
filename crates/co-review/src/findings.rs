@@ -26,6 +26,8 @@ use serde::de::{DeserializeOwned, IntoDeserializer};
 use serde::{Deserialize, Deserializer};
 use thiserror::Error;
 
+use crate::verdict::Said;
+
 /// What separates the paths a `where` names, besides white space: `a.py:12, b.py:30 (its caller)`.
 const SEPARATORS: &str = ",;()`'\"";
 /// The characters after which Unicode begins a new line.
@@ -322,7 +324,7 @@ impl Findings {
                 "components is empty: list each component the diff can affect",
             ));
         }
-        if let Some(fence) = VerdictText::new(&self.text(None)).unpaired() {
+        if let Some(fence) = VerdictText::new(&self.text(None, &[])).unpaired() {
             return Some(Refusal::new(format!(
                 "the thread text opens a fence it never closes: {:?}: close it in the finding or component that \
                  opens it",
@@ -422,8 +424,9 @@ impl Findings {
     }
 
     /// The verdict's thread message: each finding numbered with its tags, the components, then the prior judgements;
-    /// for a read of the change since `since`, a line naming it first.
-    pub fn text(&self, since: Option<&str>) -> String {
+    /// for a read of the change since `since`, a line naming it first. `said` holds the team lead's words that `prior`
+    /// names.
+    pub fn text(&self, since: Option<&str>, said: &[Said<'_>]) -> String {
         let mut parts = Vec::new();
         if let Some(since) = since {
             parts.push(format!(
@@ -449,7 +452,11 @@ impl Findings {
             let judged = self.prior.iter().map(|p| match (p.fixed, p.again, &p.decided) {
                 (true, ..) => format!("- {}: fixed", p.finding),
                 (false, Some(again), _) => format!("- {}: not fixed, finding {again} carries it on", p.finding),
-                (false, None, Some(id)) => format!("- {}: not fixed, the team lead leaves it open in {id}", p.finding),
+                (false, None, Some(id)) => {
+                    let word = said.iter().find(|word| word.id() == id.0);
+                    let word = word.map_or_else(|| id.to_string(), Said::to_string);
+                    format!("- {}: not fixed, the team lead leaves it open in {word}", p.finding)
+                }
                 (false, None, None) => format!("- {}: not fixed", p.finding),
             });
             parts.push(format!("Prior findings:\n{}", judged.collect::<Vec<_>>().join("\n")));

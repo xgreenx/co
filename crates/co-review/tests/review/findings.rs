@@ -146,7 +146,7 @@ fn the_findings_render_their_thread_text_and_keep_their_tags() -> Outcome {
     assert_eq!(found.decision(), Decision::Changes);
     assert_eq!(found.read(), Scope::Whole);
     assert_eq!(
-        found.text(None),
+        found.text(None, &[]),
         "1. drops the row.\n   Where: build/co/task.py:3\n   Trigger: realistic\n   Fix: small\n   Rule: none\n\n\
          Components:\n- `task.py`'s callers: held because the change reaches none."
     );
@@ -162,7 +162,7 @@ fn the_findings_render_their_thread_text_and_keep_their_tags() -> Outcome {
         text: "\t drops the row.\r\n",
         ..KEPT
     };
-    let text = Desk::new()?.load(&Doc::of("changes", &[padded]))?.text(None);
+    let text = Desk::new()?.load(&Doc::of("changes", &[padded]))?.text(None, &[]);
     assert!(text.starts_with("1. drops the row.\n   Where:"), "{text:?}");
     Ok(())
 }
@@ -412,7 +412,7 @@ fn a_line_break_in_a_one_line_field_is_refused_and_a_finding_s_text_may_hold_one
         text: "drops the row.\nTwice.",
         ..KEPT
     };
-    let text = desk.load(&Doc::of("changes", &[twice]))?.text(None);
+    let text = desk.load(&Doc::of("changes", &[twice]))?.text(None, &[]);
     assert!(text.starts_with("1. drops the row.\n   Twice.\n   Where:"), "{text}");
     Ok(())
 }
@@ -455,7 +455,7 @@ fn a_finding_s_text_that_forges_a_tag_is_refused() -> Outcome {
         text: "drops the row.\u{2028}2. not a finding",
         ..KEPT
     };
-    let text = desk.load(&Doc::of("changes", &[split]))?.text(None);
+    let text = desk.load(&Doc::of("changes", &[split]))?.text(None, &[]);
     assert!(
         text.starts_with("1. drops the row.\n   2. not a finding\n   Where:"),
         "{text}"
@@ -599,10 +599,10 @@ fn after_its_own_changes_a_seat_judges_each_finding_and_names_the_one_carrying_a
     assert_eq!(carried.refusal(&files, &before), None);
     assert!(
         carried
-            .text(None)
+            .text(None, &[])
             .ends_with("Prior findings:\n- 1: fixed\n- 2: not fixed, finding 1 carries it on"),
         "{}",
-        carried.text(None)
+        carried.text(None, &[])
     );
     let after = carried.tags();
     assert_eq!(
