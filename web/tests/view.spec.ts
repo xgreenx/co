@@ -26,14 +26,16 @@ for (const [from, slant] of [['above', 0.92], ['below', -0.92]] as const) {
 
   test(`a zoom keeps what is under the pointer there, seen from ${from}`, () => {
     const V = flight(slant)
-    const high = { ...planet, y: 200 }
+    // High over the planets, where a look from below meets none of their plane.
+    const high = { ...planet, y: 1000 }
     V.at.y = high.y
+    V.at.far = 1000
     V.step(0, 0)
     const { x, y } = V.seen(high)
     V.zoom(3, { x, y, to: null, least: 100 })
     for (let i = 1; i < 200; i++) V.step(i * 16, 0.016)
     const now = V.seen(high)
-    expect(V.at.far).toBeLessThan(2000 / 2.9)
+    expect(V.at.far).toBeLessThan(1000 / 2.9)
     expect(Math.hypot(now.x - x, now.y - y)).toBeLessThan(1)
   })
 }
