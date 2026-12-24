@@ -244,7 +244,7 @@ fn a_held_pr_is_told_with_who_holds_it_since_when_and_why() {
     let hold = PrHold {
         pr: URL.parse().unwrap(),
         by: LEAD.into(),
-        at: "2026-12-17T12:00:00Z".parse().unwrap(),
+        at: "2026-12-17T12:00:00+00:00".parse().unwrap(),
         reason: "The index is missing.".into(),
     };
     merges.desk.room.add(vec![Record::PrHeld(hold)]).unwrap();
