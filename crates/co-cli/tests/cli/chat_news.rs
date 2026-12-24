@@ -1,7 +1,7 @@
 //! What the threads of the tasks from the chat hear, over a real store.
 
-use std::thread;
 use std::time::{Duration, Instant};
+use std::{slice, thread};
 
 use co_core::{Body, KeptBack, PrLinked, PrSettled, PrState, Released, TaskId};
 use co_fixtures::tasks::{URL, session, step};
@@ -69,7 +69,7 @@ fn a_thread_hears_of_its_task_from_the_opening_to_the_end() -> Outcome {
     let given = Given::open()?;
     let request = URL.parse()?;
     let opened = TaskNewsKind::Opened { id: given.id.clone() };
-    assert_eq!(given.kinds(None)?, [opened.clone()]);
+    assert_eq!(given.kinds(None)?, slice::from_ref(&opened));
     given.writes(linked())?;
     given.writes(linked())?;
     given.writes(PrSettled {
