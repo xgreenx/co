@@ -20,7 +20,7 @@ co-github.workspace = true
 co-store.workspace = true
 indexmap = { workspace = true, optional = true }
 jiff = { workspace = true, optional = true }
-# rustix: a prepared folder copied as one APFS clone, waitid without reaping.
+# rustix: a prepared folder copied as one APFS clone.
 rustix = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
