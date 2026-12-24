@@ -16,7 +16,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
 use crate::messages::lists::ListLine;
-use crate::messages::questions::{Asked, Ended, Passed};
+use crate::messages::questions::{self, Asked, Ended, Passed, PutToOwner};
 use crate::messages::shown::DecisionsShown;
 use crate::messages::taken::Taken;
 
@@ -775,9 +775,15 @@ pub enum Record {
     /// One passed on to who answers next.
     #[serde(rename = "question_passed")]
     QuestionPassed(Passed),
+    /// One put to the owner.
+    #[serde(rename = "question_put_to_owner")]
+    QuestionPutToOwner(PutToOwner),
     /// One ended.
     #[serde(rename = "question_ended")]
     QuestionEnded(Ended),
+    /// The owner's answer to one, on record as a decision.
+    #[serde(rename = "question_decided")]
+    QuestionDecided(questions::Decided),
     /// How far a member was shown the owner's decisions.
     #[serde(rename = "decisions_shown")]
     DecisionsShown(DecisionsShown),

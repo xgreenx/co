@@ -363,6 +363,8 @@ impl Queues {
                 | Record::PrUnheld(_)
                 | Record::QuestionAsked(_)
                 | Record::QuestionPassed(_)
+                | Record::QuestionPutToOwner(_)
+                | Record::QuestionDecided(_)
                 | Record::QuestionEnded(_) => {}
             }
         }

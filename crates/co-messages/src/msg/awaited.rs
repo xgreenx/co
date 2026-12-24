@@ -17,6 +17,7 @@ use crate::button::Act;
 use crate::messages::mailroom::Mailroom;
 use crate::messages::presses::PressedAct;
 use crate::messages::record::{Awaited, AwaitedDone, AwaitedEdited, AwaitedRun, Ending, Record, RunEnding};
+use crate::msg::question::QuestionError;
 use crate::send::Sending;
 
 impl Sending {
@@ -33,7 +34,7 @@ impl Sending {
     }
 
     /// Refused when `what` is empty, too long, of more than one line or holds a credential.
-    fn sentence(&self, what: &str) -> Result<(), Refusal> {
+    pub(crate) fn sentence(&self, what: &str) -> Result<(), Refusal> {
         self.check(what)?;
         TooLong::check(what).map_err(|e| Refusal::new(e.to_string()))?;
         match what.is_one_line() {
@@ -45,7 +46,7 @@ impl Sending {
     }
 
     /// Refused when `details` hold a credential, or name as held a member there is not.
-    fn recordable(&self, details: &Draft) -> Result<(), Refusal> {
+    pub(crate) fn recordable(&self, details: &Draft) -> Result<(), Refusal> {
         let texts: Vec<&str> = details.texts().collect();
         if texts.iter().any(|text| !text.trim().is_empty()) {
             self.check(&texts.join("\n"))?;
@@ -219,6 +220,9 @@ impl Answer<DoneRoute> for Sending {
         self.managers_alone(asking)?;
         let staged = |mailroom: &Mailroom| {
             let item = mailroom.items().find(|item| item.n == n).ok_or(NotListed(n))?;
+            if let Some(open) = mailroom.questions().on_item(n) {
+                return Err(QuestionError::Asks(n, open.question.id).into());
+            }
             let done = AwaitedDone {
                 n,
                 at: self.clock.now().into(),

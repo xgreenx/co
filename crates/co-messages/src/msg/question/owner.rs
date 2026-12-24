@@ -1,0 +1,330 @@
+//! A question that the owner has: the item that asks it, the word or the decision that answers it, and the decision
+//! that the word becomes.
+
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use co_core::company::{OWNER, OWNER_WORD};
+use co_core::details::{Belongs, Draft, Hold, Say};
+use co_core::{DecisionId, MANAGER, QuestionId, Refusal};
+use co_ledger::decisions::{self, Ledger, Moment, Over, RowName};
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp};
+
+use super::{By, Given, QuestionError, Questioning, Scene, Settled};
+use crate::answer;
+use crate::messages::WatcherNotice;
+use crate::messages::questions::{Decided, How, Open, PutToOwner, Question, Undecided};
+use crate::messages::record::{Awaited, Record, Wake};
+use crate::question::{About, Answered, Placed, Whom};
+use crate::word::{Said, Word, Words};
+
+/// How long an answer of the owner's may stay without its decision before the managers hear of it.
+const UNDECIDED: SignedDuration = SignedDuration::from_mins(10);
+
+/// Puts the owner's answers on record.
+pub trait Decides: Send + Sync {
+    /// The decision that stands on the word of `answer`: the one there is, or a new one.
+    fn decide(&self, answer: &OwnersAnswer<'_>) -> Result<DecisionId, Refusal>;
+}
+
+/// An answer of the owner's to a question, as it goes on record.
+#[derive(Clone, Copy, Debug)]
+pub struct OwnersAnswer<'a> {
+    /// What the question was asked for.
+    pub about: &'a About,
+    /// The line it settles.
+    pub settles: &'a str,
+    /// The word.
+    pub said: &'a Said,
+}
+
+/// What puts the owner's answers on record, and which of them had no decision for so long that the managers heard of
+/// it.
+pub struct Deciding {
+    decides: Arc<dyn Decides>,
+    told: Mutex<BTreeSet<QuestionId>>,
+}
+
+impl Deciding {
+    /// The decisions that `decides` makes.
+    pub fn by(decides: Arc<dyn Decides>) -> Deciding {
+        Deciding {
+            decides,
+            told: Mutex::default(),
+        }
+    }
+}
+
+/// What a manager gives a question on its way to the owner.
+pub(super) struct ToOwner {
+    pub(super) advice: String,
+    pub(super) details: Draft,
+    pub(super) recommend: Option<Say>,
+}
+
+/// `text` on one line.
+fn on_a_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+impl Question {
+    /// What stands still until its answer: its row or its asker, and who else it holds up.
+    fn holds(&self, scene: &Scene) -> Vec<Hold> {
+        let row = |row: &RowName| Hold::Row {
+            task: self.about.task.clone(),
+            row: row.to_string(),
+        };
+        let directory = scene.directory();
+        let first = match &self.about.row {
+            Some(name) => row(name),
+            None => Hold::Member(directory.name_of(directory.heir(&self.asker))),
+        };
+        let others = self.needs.iter().filter_map(|whom| match whom {
+            Whom::Member(name) => Some(Hold::Member(name.clone())),
+            Whom::Row(name) => Some(row(name)),
+            Whom::Role(_) => None,
+        });
+        let mut holds = vec![first];
+        for other in others {
+            if !holds.contains(&other) {
+                holds.push(other);
+            }
+        }
+        holds
+    }
+
+    /// `given`, with what the question itself says where it says nothing.
+    fn details(&self, scene: &Scene, given: Draft, advice: &str) -> Draft {
+        let choices = (!self.choices.is_empty()).then(|| self.choices.clone());
+        Draft {
+            task: given.task.or_else(|| Some(Belongs::Task(self.about.task.clone()))),
+            step: given.step,
+            why: given.why.or_else(|| Some(on_a_line(&self.why))),
+            act: given.act.or_else(|| Some(vec!["Press your answer".to_owned()])),
+            because: given.because.or_else(|| Some(on_a_line(advice))),
+            choices: given.choices.or(choices),
+            takes: given.takes.or_else(|| Some("one press".to_owned())),
+            by: given.by,
+            undo: given.undo,
+            holds: given.holds.or_else(|| Some(self.holds(scene))),
+        }
+    }
+}
+
+impl Questioning {
+    /// Puts `open` on the owner's list for a manager, in the write that takes it from the members.
+    pub(super) fn to_owner(
+        &self,
+        by: &answer::Asking,
+        scene: &Scene,
+        open: &Open,
+        put: ToOwner,
+    ) -> Result<Answered, Refusal> {
+        let ToOwner {
+            advice,
+            details,
+            recommend,
+        } = put;
+        self.sending.check(&advice)?;
+        let question = &open.question;
+        let recommend = recommend
+            .or_else(|| question.recommend.clone())
+            .ok_or_else(|| Refusal::new("the owner needs the answer you recommend: `--recommend`"))?;
+        let details = question.details(scene, details, &advice);
+        self.sending.sentence(&question.what)?;
+        self.sending.recordable(&details)?;
+        let held: Vec<u32> = details.held_items().collect();
+        let details = details.over(None, &recommend)?;
+        let at = self.now();
+        let item = self.log(open, scene.directory(), |mailroom| {
+            mailroom.listed(held)?;
+            let n = mailroom.next_item();
+            let item = Awaited {
+                n,
+                by: by.member.to_string(),
+                at,
+                what: question.what.clone(),
+                recommend,
+                link: None,
+                run: None,
+                details: Some(details),
+                button: None,
+            };
+            let put = PutToOwner {
+                id: question.id,
+                by: by.member.to_string(),
+                at,
+                item: n,
+                advice,
+            };
+            Ok((vec![Record::from(item), Record::QuestionPutToOwner(put)], n))
+        })?;
+        Ok(Answered::Passed(Placed {
+            id: question.id,
+            to: OWNER_WORD.to_owned(),
+            members: Vec::new(),
+            item: Some(item),
+        }))
+    }
+
+    /// Ends the question whose item `said` answers, with the messages that `told` makes of a text; false for a word
+    /// that answers none.
+    pub(crate) fn answered(&self, said: &Said, told: impl FnOnce(&str) -> String) -> Result<bool, Refusal> {
+        let Some(Word::Answer { item: n, text, .. }) = &said.word else {
+            return Ok(false);
+        };
+        let asked = self.sending.room.read(|mailroom| {
+            let open = mailroom.questions().on_item(*n)?.clone();
+            let item = mailroom.awaited_items().find(|item| item.n == *n);
+            let details = item.and_then(|item| item.details.clone());
+            Some((open, details.map(|details| details.choices).unwrap_or_default()))
+        });
+        let Some((open, choices)) = asked else {
+            return Ok(false);
+        };
+        let scene = self.scene(&open.question.about.task)?;
+        let settled = Settled::of(&choices, text);
+        let settles = said.typed().map(|typed| match settled.then {
+            Some(then) => then.to_owned(),
+            None => format!(
+                "{} {OWNER}: {}",
+                open.question.what,
+                typed.lines().next().unwrap_or_default()
+            ),
+        });
+        let text = match said.typed() {
+            Some(_) => settled.to_string(),
+            None => said.sentence.clone(),
+        };
+        let word = said.id.to_string();
+        let by = By {
+            sender: &word,
+            name: OWNER_WORD,
+        };
+        let given = Given {
+            said: told(&text),
+            struck: &[],
+            how: How::Owner { word: said.id, settles },
+        };
+        self.settle(by, &scene, &open, given).map(|_| true)
+    }
+
+    /// The session of who asked the open question that item `n` asks.
+    pub(crate) fn asker(&self, n: u32) -> Result<Option<String>, Refusal> {
+        let asker = self
+            .sending
+            .room
+            .read(|mailroom| Some(mailroom.questions().on_item(n)?.question.asker.clone()));
+        let Some(asker) = asker else {
+            return Ok(None);
+        };
+        Ok(Some(self.sending.staff.reach()?.directory.heir(&asker).to_owned()))
+    }
+
+    /// Ends `open` with `decision`, which the owner took elsewhere since it was asked.
+    pub(super) fn decision(
+        &self,
+        by: &answer::Asking,
+        scene: &Scene,
+        open: &Open,
+        decision: DecisionId,
+    ) -> Result<Answered, Refusal> {
+        let question = &open.question;
+        let refused = |why: String| QuestionError::NoAnswer {
+            decision,
+            id: question.id,
+            why,
+        };
+        let ledger = Ledger::of(&*self.store).map_err(|e| Refusal::new(e.to_string()))?;
+        let taken = ledger
+            .recorded(decision)
+            .ok_or_else(|| refused("nobody recorded it".to_owned()))?;
+        // The ledger keeps the minute it was said in, not the second.
+        let asked = Timestamp::from(question.at).saturating_sub(SignedDuration::from_mins(1));
+        let asked = asked.unwrap_or(question.at.into());
+        let now = self.sending.clock.now();
+        if !taken.said.between(asked, now) {
+            return Err(refused(format!("{OWNER} said it before the question was asked")).into());
+        }
+        let task = question.about.task.as_str();
+        if let Some(other) = taken.reaches_only().filter(|only| *only != task) {
+            return Err(refused(format!("it holds for {other} alone")).into());
+        }
+        let today = now.to_zoned(TimeZone::UTC).date();
+        match ledger.hold(taken, &Moment::at(&*self.store, today)) {
+            decisions::Hold::Holds | decisions::Hold::Over(Over::Used) => {}
+            decisions::Hold::Over(_) | decisions::Hold::Unsorted => {
+                return Err(refused("it does not hold".to_owned()).into());
+            }
+        }
+        let given = Given {
+            said: format!("{decision}, {}", taken.settles),
+            struck: &[],
+            how: How::Decision { decision },
+        };
+        self.settle(by.into(), scene, open, given)
+    }
+
+    /// Puts each answer of the owner's among `words` that is no decision yet on record as one. One that fails is tried
+    /// again with the next call, and the managers hear of one that fails for too long.
+    pub(crate) fn decide(&self, words: &Words) {
+        let undecided: Vec<Undecided> = self
+            .sending
+            .room
+            .read(|mailroom| mailroom.questions().undecided().cloned().collect());
+        for one in undecided {
+            let Err(error) = self.decide_one(&one, words) else {
+                continue;
+            };
+            tracing::error!(question = %one.id, word = %one.word, %error, "an answer of the owner's is no decision yet");
+            let since = self.sending.clock.now().duration_since(one.at.into());
+            if since >= UNDECIDED
+                && let Err(error) = self.tell_undecided(&one, &error)
+            {
+                tracing::error!(question = %one.id, %error, "the managers did not hear that it is none");
+            }
+        }
+    }
+
+    fn decide_one(&self, one: &Undecided, words: &Words) -> Result<(), Refusal> {
+        let said = words.get(one.word).map_err(|e| Refusal::new(e.to_string()))?;
+        let decision = self.deciding.decides.decide(&OwnersAnswer {
+            about: &one.about,
+            settles: &one.settles,
+            said: &said,
+        })?;
+        let decided = Decided {
+            id: one.id,
+            decision,
+            at: self.now(),
+        };
+        // Two calls may have read the same answer undecided.
+        self.append(|mailroom| {
+            let waits = mailroom.questions().undecided().any(|other| other.id == one.id);
+            let records = waits.then_some(Record::QuestionDecided(decided)).into_iter().collect();
+            Ok((records, ()))
+        })
+    }
+
+    /// Tells the managers once that `one` became no decision, for `why`.
+    fn tell_undecided(&self, one: &Undecided, why: &Refusal) -> Result<(), Refusal> {
+        let mut told = self.deciding.told.lock().unwrap_or_else(PoisonError::into_inner);
+        if told.contains(&one.id) {
+            return Ok(());
+        }
+        let Undecided { id, word, .. } = one;
+        let notice = WatcherNotice {
+            address: MANAGER.to_owned(),
+            to: self.sending.staff.reach()?.directory.resolve(MANAGER)?,
+            text: format!(
+                "{OWNER} answered {id} with {word}, and its decision does not record: {why}. co tries again each minute; `co decision add --word {word}` records it by hand."
+            ),
+            at: self.now(),
+            wake: Wake::Now,
+        };
+        self.append(|mailroom| Ok((vec![Record::Sent(notice.sent(mailroom.next_id()))], ())))?;
+        told.insert(*id);
+        Ok(())
+    }
+}

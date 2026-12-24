@@ -346,7 +346,7 @@ impl Words {
     fn about(&self, word: &Word, log: &Log, now: Timestamp) -> Result<String, NotSaid> {
         let listed = |n: u32| self.company.item(n).ok_or(NotListed(n));
         match word {
-            Word::Answer { item: n, mark, .. } => {
+            Word::Answer { item: n, mark, .. } | Word::AskBack { item: n, mark, .. } => {
                 let item = listed(*n)?;
                 let stands = item.mark().map_err(|source| NotSaid::Unread { n: *n, source })?;
                 match stands == *mark {
@@ -466,8 +466,11 @@ impl Word {
         if !files.is_empty() && self.text().is_none() {
             return Err(NotSaid::Bare);
         }
-        if let Word::Answer { text, .. } | Word::Task { text } | Word::Line { text, .. } | Word::About { text, .. } =
-            &mut self
+        if let Word::Answer { text, .. }
+        | Word::AskBack { text, .. }
+        | Word::Task { text }
+        | Word::Line { text, .. }
+        | Word::About { text, .. } = &mut self
         {
             *text = text.trim().replace("\r\n", "\n");
             if text.is_empty() && files.is_empty() {
