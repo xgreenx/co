@@ -297,6 +297,9 @@ impl Desk {
     }
 }
 
+/// The test run [`Desk`]'s merge table asks for a change of `build/`.
+pub(crate) const RUN: &str = "cargo test -p company";
+
 /// A row of `[[gate.merge.asked]]`.
 #[derive(Serialize)]
 struct Asked {
@@ -304,6 +307,14 @@ struct Asked {
     globs: Vec<&'static str>,
     role: &'static str,
     check: &'static str,
+}
+
+/// A row of `[[gate.merge.tested]]`.
+#[derive(Serialize)]
+struct Tested {
+    repo: &'static str,
+    globs: Vec<&'static str>,
+    run: &'static str,
 }
 
 /// `[gate.merge]`, as approvals.toml writes it.
@@ -315,12 +326,13 @@ struct Table<'t> {
     retargeter: BTreeMap<&'static str, &'static str>,
     routine: BTreeMap<&'static str, Vec<&'static str>>,
     asked: Vec<Asked>,
+    tested: Vec<Tested>,
     own_checks: BTreeMap<&'t str, Vec<&'t str>>,
 }
 
 /// The merge table the cases read: the company merges and moves bases, except in [`SECOND_REPO`], where the owner does.
 /// There the company merges `docs/`, and `live/` once a team lead's approve says `on-testnet`. The authors of the tasks
-/// `own_checks` names in a repo stand for the reviews every PR needs.
+/// `own_checks` names in a repo stand for the reviews every PR needs. A change of `build/` in [`REPO`] asks for [`RUN`].
 fn merges(own_checks: BTreeMap<&str, Vec<&str>>) -> Outcome<MergeTable> {
     let table = Table {
         opener: BTreeMap::from([("*", "app")]),
@@ -333,6 +345,11 @@ fn merges(own_checks: BTreeMap<&str, Vec<&str>>) -> Outcome<MergeTable> {
             globs: vec!["live/**"],
             role: "team-lead",
             check: "on-testnet",
+        }],
+        tested: vec![Tested {
+            repo: REPO,
+            globs: vec!["build/**"],
+            run: RUN,
         }],
         own_checks,
     };

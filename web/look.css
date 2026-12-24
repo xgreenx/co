@@ -1,4 +1,4 @@
-/* The look of the page: colours, type, card, buttons, red sign.
+/* The look of the page: colours, type, buttons, red sign.
    Dark or light follows the system; data-theme="dark" or "light" on the root forces one. */
 :root {
   color-scheme: light dark;
@@ -81,17 +81,6 @@ body {
 .button.later, .button:disabled { border: 1.3px dashed var(--quiet); background: none; color: var(--quiet); cursor: default; box-shadow: none; transform: none; }
 .buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 0.55rem; }
 
-/* Card of a task */
-.card { width: min(31.25rem, 100%); padding: 1.5rem 1.6rem; border: 1.5px solid var(--rim); border-radius: var(--r-card); background: var(--panel); box-shadow: 0 1.8rem 5.6rem var(--shade), 0 0 3rem -0.9rem var(--tone, transparent); }
-.card h2 { margin: 0; font-size: var(--t-title); letter-spacing: -0.02em; line-height: 1.15; }
-.card h3 { margin: 1rem 0 0; color: var(--quiet); font-size: var(--t-small); font-weight: 600; }
-.card p { margin: 0.3rem 0 0; }
-.card ul { margin: 0; padding: 0; list-style: none; }
-.card li { display: grid; grid-template-columns: 4rem minmax(0, 1fr) auto; gap: 0.6rem; padding-top: 0.4rem; }
-.card li > :first-child { color: var(--quiet); }
-.card li > b:first-child { color: var(--tone); }
-.card li b { font-weight: 600; }
-
 /* How far a task is */
 .bar { height: 0.44rem; margin: 0.9rem 0 0.4rem; border-radius: 1rem; background: var(--soft); }
 .bar { overflow: hidden; }
@@ -112,7 +101,6 @@ body {
 .light.now { width: 0.65rem; box-shadow: 0 0 0.6rem 0.15rem var(--tone); }
 
 @media (max-width: 37.5rem) {
-  .card { padding: 1.1rem 1.15rem; }
   .ask .advise { flex: 1 0 100%; min-height: 3.5rem; font-size: 1.0625rem; }
   .ask .advise ~ .button { flex: 1 0 40%; min-height: 3.125rem; }
 }
