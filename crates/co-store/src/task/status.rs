@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use co_core::{PullRequestRef, Routing};
+use co_core::{Cell as _, PullRequestRef, Routing};
 use indexmap::IndexSet;
 
 use super::{Carries, Task};
@@ -191,6 +191,6 @@ struct Cell<'t>(&'t str);
 
 impl fmt::Display for Cell<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0.replace('|', "\\|").replace('\n', " "))
+        f.write_str(&self.0.cell())
     }
 }

@@ -4,9 +4,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
 use co_core::company::OWNER;
-use co_core::{DecisionId, EveryLine, Repo};
+use co_core::{DecisionId, EveryLine};
 use co_store::task::{Task, TaskFile, Tasks};
 
+use super::asker::{Nearness, Work};
 use super::{Decision, Hold, Ledger, Level, Moment, Over, Reach, RowName};
 
 use crate::projects::Projects;
@@ -52,25 +53,19 @@ impl Ledger {
         projects: &Projects,
         moment: &Moment<'_, impl Tasks + ?Sized>,
     ) -> Holding<'l> {
-        let repos: Vec<Repo> = task.repos.iter().filter_map(|repo| repo.parse().ok()).collect();
-        let touches = |level: &Level| match level {
-            Level::Task { .. } => false,
-            Level::Repository(repo) => repos.contains(repo),
-            Level::Project(name) => repos.iter().any(|repo| projects.of_repo(repo).any(|of| of == name)),
-            Level::Company => true,
-        };
+        let work = Work::of([task], projects);
         let mut holding = Holding::default();
         for decision in self.every().into_values() {
             let of_task = match &decision.reach {
-                Some(reach) => match reach.level() {
-                    Level::Task { task: of, .. } => of.as_str() == task.id,
-                    level if touches(level) => {
+                Some(reach) => match work.near(reach.level()) {
+                    Nearness::Task => true,
+                    Nearness::Elsewhere => false,
+                    Nearness::Repository | Nearness::Project | Nearness::Company => {
                         if self.hold(decision, moment) == Hold::Holds {
                             holding.wider.push(Held { decision, reach });
                         }
                         false
                     }
-                    _ => false,
                 },
                 None => decision.task.as_deref() == Some(task.id.as_str()),
             };

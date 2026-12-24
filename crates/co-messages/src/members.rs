@@ -7,7 +7,6 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 use std::time::Instant;
 
-use co_core::company::OWNER_WORD;
 use co_core::daemon::Caller;
 use co_core::{Build, Callers, CompanySession, FileStamp, Pid, Refusal, Repo, TaskId};
 use co_store::index::Index;
@@ -158,8 +157,7 @@ impl Blockers for KeptBlockers {
             let mut blockers = Vec::new();
             for task in index.tasks().filter(|task| task.open()) {
                 let told = directory.shows(task, &reader, &closed);
-                let open = task.open_blockers().into_iter();
-                for raised in open.filter(|raised| raised.body.to == OWNER_WORD) {
+                for raised in task.owners_blockers() {
                     let words = told.then_some(&raised.body);
                     blockers.push(OwnersBlocker {
                         blocker: BlockerRef {

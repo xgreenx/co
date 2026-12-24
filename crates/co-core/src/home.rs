@@ -92,7 +92,7 @@ impl Home {
 
     /// The socket of the owner's page for the store `id`, beside the daemon's.
     pub fn page_socket(&self, id: &StoreId) -> PathBuf {
-        self.0.join(".cache").join("co").join(id.as_str()).join("page.sock")
+        self.daemon_socket(id).with_file_name("page.sock")
     }
 
     /// The socket of the owner's page for whoever comes over the internet.
@@ -105,9 +105,14 @@ impl Home {
         self.daemon_socket(id).with_file_name("slack.sock")
     }
 
+    /// The folder of what co keeps between runs.
+    pub fn state(&self) -> PathBuf {
+        self.0.join(".local").join("state").join("co")
+    }
+
     /// The co daemon's own folder for the store `id`: its message log and what it keeps between runs.
     pub fn state_dir(&self, id: &StoreId) -> PathBuf {
-        self.0.join(".local").join("state").join("co").join(id.as_str())
+        self.state().join(id.as_str())
     }
 
     /// The folder of the owner's words for the store `id`, with the files that came with them.

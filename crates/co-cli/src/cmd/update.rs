@@ -21,8 +21,9 @@ use cargo_metadata::Message;
 use clap::{Args, CommandFactory};
 use co_core::company::{LAUNCHD_PREFIX, Settings, SettingsError};
 use co_core::daemon::{Route, Socket, StoreId, StoreKind, ask};
-use co_core::{Command, CommandRunner, Done, Env, Hex as _, IfThere as _, Refusal, Replace, RunError, System};
-use co_github::github::checkout::ORIGIN_MAIN;
+use co_core::{
+    Command, CommandRunner, Done, Env, Hex as _, IfThere as _, ORIGIN_MAIN, Refusal, Replace, RunError, System,
+};
 use co_github::{Ancestry, GitHub, Holds};
 use co_messages::queue::QueueCheck;
 use co_store::store::Store;
@@ -76,7 +77,7 @@ impl UpdateArgs {
         let Some(checkout) = missing.parent().and_then(Path::parent) else {
             return refused(&"it has no folder");
         };
-        let show = ["git", "show", &format!("refs/remotes/origin/main:{SETTINGS}")].map(str::to_owned);
+        let show = ["git", "show", &format!("{ORIGIN_MAIN}:{SETTINGS}")].map(str::to_owned);
         let written = System::default()
             .run(&Command::new(show, START).cwd(checkout))
             .and_then(Done::checked);
@@ -875,7 +876,7 @@ impl Update<'_> {
         let fault = match System::default().run(&Command::new(argv, START).env(self.env.clone())) {
             Ok(done) if done.succeeded() => return Ok(done),
             Ok(done) => {
-                let stderr = String::from_utf8_lossy(&done.stderr).trim().to_owned();
+                let stderr = done.said();
                 match (stderr.is_empty(), done.code) {
                     (false, _) => stderr,
                     (true, Some(code)) => format!("exit {code}"),

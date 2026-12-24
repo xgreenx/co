@@ -18,6 +18,7 @@ use crate::process::{Command, CommandRunner, Done, Env, RunError};
 use crate::realpath::Realpath;
 use crate::refusal::Refusal;
 use crate::role::MANAGER;
+use crate::sha::ORIGIN_MAIN;
 use crate::subject::Repo;
 
 mod acts;
@@ -54,15 +55,9 @@ pub use slack::{
 pub type Group = Vec<String>;
 
 /// The files a harness launcher reads, from the build folder; the watcher's own are left live.
-const LAUNCHER_FILES: [&str; 7] = [
-    "app.toml",
-    APPROVALS,
-    "harness.toml",
-    REVIEWS,
-    "roles.toml",
-    ROUTING,
-    ORG,
-];
+const LAUNCHER_FILES: [&str; 7] = ["app.toml", APPROVALS, "harness.toml", REVIEWS, ROLES, ROUTING, ORG];
+/// The role catalog: each role's prompt and settings.
+const ROLES: &str = "roles.toml";
 /// The review seats and the standing review task.
 const REVIEWS: &str = "reviews.toml";
 /// The task whose plan takes the notes a program could replace, and the tasks whose texts stay with their members.
@@ -290,7 +285,7 @@ impl Build {
 
     /// The build file `name` as origin's main last held it.
     pub fn read_on_main<T: DeserializeOwned>(&self, name: &str, runner: &dyn CommandRunner) -> Result<T, Refusal> {
-        let argv = ["git", "show", &format!("refs/remotes/origin/main:./{name}")].map(String::from);
+        let argv = ["git", "show", &format!("{ORIGIN_MAIN}:./{name}")].map(String::from);
         let command = Command::new(argv, GIT_DEADLINE)
             .cwd(&self.root)
             .env(Env::current().real().for_repo());
@@ -308,7 +303,7 @@ impl Build {
 
     /// The roles a standing member can hold: every role prompt in `roles.toml` but the manager's.
     pub fn staff_roles(&self) -> Result<BTreeSet<String>, ConfigError> {
-        let mut roles: BTreeSet<String> = self.read::<Roles>("roles.toml")?.role.into_keys().collect();
+        let mut roles: BTreeSet<String> = self.read::<Roles>(ROLES)?.role.into_keys().collect();
         roles.remove(MANAGER);
         Ok(roles)
     }
@@ -317,7 +312,7 @@ impl Build {
     /// names no `every` has none.
     pub fn schedules(&self) -> Result<BTreeMap<String, String>, ConfigError> {
         Ok(self
-            .read::<Roles>("roles.toml")?
+            .read::<Roles>(ROLES)?
             .role
             .into_iter()
             .filter_map(|(role, prompt)| prompt.every.map(|every| (role, every)))
@@ -326,7 +321,7 @@ impl Build {
 
     /// The settings of each role, the manager's too, by role.
     pub fn role_settings(&self) -> Result<BTreeMap<String, RoleSettings>, ConfigError> {
-        let roles = self.read::<Roles>("roles.toml")?.role;
+        let roles = self.read::<Roles>(ROLES)?.role;
         Ok(roles
             .into_iter()
             .map(|(role, prompt)| (role, prompt.settings))
@@ -336,7 +331,7 @@ impl Build {
     /// Whether the role's prompt is a company brief, not the owner's card: its member is no copy of the owner and
     /// records nothing on a PR. A role `roles.toml` lacks has none.
     pub fn briefed(&self, role: &str) -> Result<bool, ConfigError> {
-        let roles = self.read::<Roles>("roles.toml")?.role;
+        let roles = self.read::<Roles>(ROLES)?.role;
         Ok(roles
             .get(role)
             .and_then(|prompt| prompt.brief.as_deref())

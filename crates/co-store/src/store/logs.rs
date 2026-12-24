@@ -1,6 +1,7 @@
 //! The files of a log outside every task: the message log's older ones in their order, and a read of them that no
 //! rotation's rename crosses.
 
+use std::cmp::Ordering;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
@@ -44,11 +45,7 @@ impl Store {
                 Err(source) => return Err(StoreError::Io { path, source }),
             }
         }
-        names.sort_by(|a, b| {
-            Number::of(a)
-                .cmp(&Number::of(b))
-                .then_with(|| a.as_bytes().cmp(b.as_bytes()))
-        });
+        names.sort_by(|a, b| Number::oldest_first(a, b));
         Ok(Some(names))
     }
 
@@ -89,6 +86,13 @@ pub(super) struct Number<'a> {
 }
 
 impl<'a> Number<'a> {
+    /// Which of two files of a log is older: by number, then by name.
+    pub(super) fn oldest_first(a: &OsStr, b: &OsStr) -> Ordering {
+        Number::of(a)
+            .cmp(&Number::of(b))
+            .then_with(|| a.as_bytes().cmp(b.as_bytes()))
+    }
+
     /// The first run of digits in `name`, without its leading zeros.
     pub(super) fn of(name: &'a OsStr) -> Number<'a> {
         let bytes = name.as_bytes();
