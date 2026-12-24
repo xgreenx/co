@@ -188,7 +188,7 @@ impl Index {
     /// The task that links a PR or holds verdicts on `subject`: the open one, else a closed one, since a PR only
     /// closed tasks hold may link to a new task. Two open tasks holding it refuse.
     pub fn task_of(&self, subject: &Subject) -> Result<Option<&Task>, Shared> {
-        let holding: Vec<&Task> = self.tasks().filter(|task| task.subjects().contains(subject)).collect();
+        let holding: Vec<&Task> = self.tasks().filter(|task| task.holds(subject)).collect();
         let open: Vec<&Task> = holding.iter().copied().filter(|task| task.open()).collect();
         match open.as_slice() {
             [] => Ok(holding.first().copied()),

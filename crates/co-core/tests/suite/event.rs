@@ -39,6 +39,28 @@ fn each_kind_comes_back_as_written() {
     }
 }
 
+/// `fixtures/event/subjects.jsonl`: a verdict and a message on each form a subject has, and a grant on a release.
+///
+/// Break: write a [`co_core::Subject`] with serde's own form of an enum, and no line comes back.
+#[test]
+fn each_form_of_a_subject_comes_back_as_written() {
+    for line in json_lines(include_str!("../fixtures/event/subjects.jsonl")) {
+        let event = Event::from_json(line).expect("reads").expect("a known kind");
+        assert_eq!(event.to_json().expect("writes"), line);
+    }
+}
+
+/// `fixtures/event/misnamed.jsonl`: a line of each kind that is on a pull request or another subject, with a link that
+/// names none. Each is passed over, so the rest of its log reads.
+///
+/// Break: refuse such a line as any other that does not read, and the first ends its log.
+#[test]
+fn a_line_whose_link_names_nothing_is_passed_over() {
+    for line in json_lines(include_str!("../fixtures/event/misnamed.jsonl")) {
+        assert_eq!(Event::from_json(line).expect(line), None);
+    }
+}
+
 /// A line of a newer format is refused, not read as this version would misread it.
 #[test]
 fn a_newer_version_is_refused() {

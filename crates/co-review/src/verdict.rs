@@ -534,11 +534,8 @@ impl Company<'_> {
     /// or with `on_behalf` the manager's subagent's, as `co verdict --for` records it.
     pub fn reviewer(&self, pr: &PullRequestRef, on_behalf: Option<&str>) -> Result<Reviewer, CompanyError> {
         let listing = self.store.tasks()?;
-        let holders: Vec<&Task> = listing
-            .tasks
-            .iter()
-            .filter(|task| task.subjects().contains(&pr.into()))
-            .collect();
+        let subject = pr.into();
+        let holders: Vec<&Task> = listing.tasks.iter().filter(|task| task.holds(&subject)).collect();
         // An open task before a closed one, since a PR only closed tasks hold may link to a new task.
         let Some(task) = holders.iter().find(|task| task.open()).or(holders.first()) else {
             return Err(Refusal::new(format!("{pr} belongs to no task.")).into());

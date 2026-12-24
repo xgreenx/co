@@ -14,7 +14,7 @@ use std::time::Duration;
 use co_core::company::OWNER_LOGIN;
 use co_core::{Acts, At, Build, Config, Decision, PrState, PullRequestRef, Refusal, TaskId};
 use co_fixtures::github::{ALL_METHODS, FakeGitHub, Repo as _, ci_at, opened};
-use co_fixtures::tasks::{HEAD, session};
+use co_fixtures::tasks::{HEAD, session, subject};
 use co_github::{Activity, AskAgain, Carry, Login, MergeMethod, MergeState, MergeStatus, RollupState};
 use co_messages::queue::HeldPr;
 use co_review::company::{Assignment, Company, CompanyError};
@@ -200,7 +200,7 @@ impl Office {
         let live = Live::read(github, &self.config, &FIRST.parse()?, Some(HEAD));
         let judged = self.member(key).verdict(&Judgment {
             task_id,
-            subject: FIRST,
+            subject: &subject(FIRST),
             decision: Some(Decision::Approve),
             sha: Some(HEAD),
             checks: &[],

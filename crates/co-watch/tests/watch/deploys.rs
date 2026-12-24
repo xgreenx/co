@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use co_core::{At, Body, Build, Conclusion, Deployed, PrLinked, RunRef};
 use co_fixtures::github::FakeGitHub;
-use co_fixtures::tasks::{TaskFolder, URL, session};
+use co_fixtures::tasks::{TaskFolder, URL, pull, session};
 use co_github::{JobAttempt, Landed, RunStatus, WorkflowRun};
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::{History, Mailroom};
@@ -315,7 +315,7 @@ fn a_run_a_member_started_belongs_to_the_task_of_its_rows() {
 fn a_merged_pull_request_s_run_is_told_in_each_open_task_that_links_it() {
     let mut desk = Desk::with_rows(&[]);
     let linked = PrLinked {
-        url: URL.to_owned(),
+        url: pull(URL),
         author: String::new(),
     };
     desk.tasks

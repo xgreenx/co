@@ -14,6 +14,7 @@ mod versions;
 mod waits;
 mod wishes;
 
+use co_fixtures::tasks::{pull, subject};
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -460,12 +461,12 @@ impl Company {
     /// Links `url` in `task` as `author` with its own review, and the reviews it needs when it is `approved`.
     fn pull_request(&self, task: &str, url: &str, author: &str, approved: bool) -> Outcome {
         let link = PrLinked {
-            url: url.into(),
+            url: pull(url),
             author: String::new(),
         };
         self.log(task, "2026-05-03T09:00:00+00:00", author, link.into())?;
         let verdict = |role: &str| Verdict {
-            subject: url.into(),
+            subject: subject(url),
             sha: Some(HEAD.into()),
             role: role.into(),
             decision: Decision::Approve,

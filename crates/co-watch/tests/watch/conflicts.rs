@@ -139,15 +139,14 @@ impl Desk {
 
     /// Links request `n` to the task, at `head`.
     fn links(&mut self, n: u64, head: Head) {
-        let url = URL.replace("/9", &format!("/{n}"));
         let linked = PrLinked {
-            url: url.clone(),
+            url: pull(n),
             author: String::new(),
         };
         self.tasks
             .append("T-0001", &session(AUTHOR), linked.into(), None)
             .expect("another request");
-        self.stands(url, head);
+        self.stands(pull(n).to_string(), head);
         self.news.hear(&event(Kind::PullRequest, Some(n), None));
     }
 
@@ -180,7 +179,7 @@ impl Desk {
 
     /// The files of the request's conflict; none where it has none.
     fn files(&self) -> Option<&[String]> {
-        self.told.of(URL).map(|conflict| conflict.files.as_slice())
+        self.told.of(&pull(9)).map(|conflict| conflict.files.as_slice())
     }
 }
 
@@ -347,7 +346,7 @@ fn a_conflict_of_a_blocked_request_is_told_once_the_block_has_ended() {
 
     writes(&desk, blocker("B2", &format!("{URL} waits again.")).into());
     assert_eq!(desk.look(), []);
-    assert!(desk.told.of(URL).is_some_and(|conflict| conflict.untold));
+    assert!(desk.told.of(&pull(9)).is_some_and(|conflict| conflict.untold));
     writes(&desk, resolved("B2").into());
     assert_eq!(desk.look(), told, "it stands after the second wait too");
 

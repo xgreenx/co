@@ -13,11 +13,11 @@ use std::process::Command;
 
 use co_core::{
     Assigned, Body, Build, Config, Decision, Event, Fix, GateName, Group, Joined, PrLinked, PrState, PullRequestRef,
-    Scope, Tags, Trigger, Verdict,
+    Scope, Subject, Tags, Trigger, Verdict,
 };
 use co_fixtures::github::{FakeGitHub, opened};
 use co_fixtures::store::{command, repository};
-use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL};
+use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, pull, subject};
 use co_fixtures::{Prepared, Suite};
 use co_fixtures::{account, name};
 use co_github::{Carry, CarryError, Known, PullRequest};
@@ -48,6 +48,8 @@ struct Bench {
     build: Build,
     config: Config,
     task: String,
+    /// PR 9, as a verdict names it.
+    nine: Subject,
     github: FakeGitHub,
     written: Cell<usize>,
 }
@@ -113,6 +115,7 @@ impl Bench {
             build,
             config,
             task,
+            nine: subject(URL),
             github,
             written: Cell::new(0),
         })
@@ -145,7 +148,7 @@ impl Bench {
     fn ask(&self) -> Judgment<'_> {
         Judgment {
             task_id: &self.task,
-            subject: URL,
+            subject: &self.nine,
             decision: None,
             sha: Some(HEAD),
             checks: &[],
@@ -228,7 +231,7 @@ impl Bench {
         let task = self.load()?;
         let mut carry = NoCarry;
         let mut turns = task.turns(&mut carry);
-        let Ok(reviews) = turns.reviews(URL, Some(sha));
+        let Ok(reviews) = turns.reviews(&pull(URL), Some(sha));
         Ok(reviews.keys().map(|role| (*role).to_owned()).collect())
     }
 
@@ -237,7 +240,7 @@ impl Bench {
         let task = self.load()?;
         let mut carry = NoCarry;
         let mut turns = task.turns(&mut carry);
-        let Ok(ballots) = turns.ballots(URL, Some(sha), None);
+        let Ok(ballots) = turns.ballots(&subject(URL), Some(sha), None);
         Ok(ballots.get(&(member, role)).map(|v| v.decision))
     }
 }
@@ -255,7 +258,7 @@ trait OnPr9 {
 
 impl OnPr9 for Task {
     fn on_pr(&self) -> Vec<Verdict> {
-        self.thread(URL)
+        self.thread(&subject(URL))
             .into_iter()
             .filter_map(|entry| entry.verdict().cloned())
             .collect()
@@ -689,7 +692,7 @@ fn a_finding_the_lead_leaves_open_is_approved_over_in_the_lead_s_own_word() -> O
     assert!(warned.trim_end().ends_with(&astray), "{warned}");
     again()?;
     let linked = PrLinked {
-        url: URL.to_owned(),
+        url: pull(URL),
         author: String::new(),
     };
     bench
@@ -966,8 +969,8 @@ fn a_name_hired_again_self_reviews_the_pr_its_predecessor_linked() -> Outcome {
     let bench = Bench::replaced(&["developer"], "developer")?;
     bench.verdict("new", bench.approve())?;
     let task = bench.load()?;
-    assert_eq!(task.self_reviewer(URL), Some("local_new"));
-    assert!(task.self_reviewed(URL));
+    assert_eq!(task.self_reviewer(&pull(URL)), Some("local_new"));
+    assert!(task.self_reviewed(&pull(URL)));
     Ok(())
 }
 
@@ -989,7 +992,7 @@ fn a_name_hired_again_over_a_reviewer_reviews_as_a_peer() -> Outcome {
     let bench = Bench::replaced(&[], "peer")?;
     bench.verdict("new", bench.approve())?;
     assert_eq!(bench.reviews(HEAD)?, ["developer"]);
-    assert_eq!(bench.load()?.self_reviewer(URL), Some("local_developer"));
+    assert_eq!(bench.load()?.self_reviewer(&pull(URL)), Some("local_developer"));
     Ok(())
 }
 
@@ -1004,7 +1007,7 @@ fn a_refused_verdict_of_a_name_hired_again_moves_no_link() -> Outcome {
     };
     let refused = bench.verdict("new", short).refused();
     assert!(refused.starts_with("name the judged commit"), "{refused}");
-    assert_eq!(bench.load()?.self_reviewer(URL), Some("local_developer"));
+    assert_eq!(bench.load()?.self_reviewer(&pull(URL)), Some("local_developer"));
     Ok(())
 }
 
@@ -1023,8 +1026,8 @@ fn a_predecessor_s_own_changes_is_no_round_of_its_heir_s_pr() -> Outcome {
     bench.hire("local_new", "dev-1", "developer", CLAUDE)?;
     bench.verdict("new", bench.approve())?;
     let task = bench.load()?;
-    assert_eq!(task.self_reviewer(URL), Some("local_new"));
-    assert!(task.rounds(URL).is_empty(), "{:?}", task.rounds(URL));
+    assert_eq!(task.self_reviewer(&pull(URL)), Some("local_new"));
+    assert!(task.rounds(&pull(URL)).is_empty(), "{:?}", task.rounds(&pull(URL)));
     Ok(())
 }
 
@@ -1036,7 +1039,7 @@ fn a_push_s_self_review_is_the_developer_s_and_not_its_taken_up_conversation_s()
     let push = format!("push:{REPO}@t9");
     let own = |bench: &Bench, session: Session| {
         bench.as_session(session).verdict(&Judgment {
-            subject: &push,
+            subject: &subject(&push),
             decision: Some(Decision::Approve),
             note: "self",
             ..bench.ask()
@@ -1226,14 +1229,14 @@ fn a_commit_the_thread_holds_takes_a_changes_after_a_force_push() -> Outcome {
 fn a_release_and_a_route_verdict_record_without_github() -> Outcome {
     let bench = Bench::seated(&[])?;
     bench.co("security-auditor").verdict(&Judgment {
-        subject: "route",
+        subject: &subject("route"),
         decision: Some(Decision::Approve),
         sha: None,
         ..bench.ask()
     })?;
     let release = format!("release:{REPO}@v1");
     let task = bench.co("manager").verdict(&Judgment {
-        subject: &release,
+        subject: &subject(&release),
         decision: Some(Decision::Approve),
         sha: Some(OLD),
         on_behalf: Some("release-operator"),
@@ -1291,7 +1294,7 @@ fn name_needs_for_and_a_message_needs_a_pr() -> Outcome {
     );
     assert!(done.refused().contains("with --for"));
     let done = bench.co("security-auditor").verdict(&Judgment {
-        subject: "route",
+        subject: &subject("route"),
         sha: None,
         decision: Some(Decision::Approve),
         text: Some("ok"),

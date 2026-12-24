@@ -138,8 +138,7 @@ impl Places {
     /// Those of the tasks of `index`, and of the projects `projects`.
     pub(crate) fn of(index: &Index, projects: Projects) -> Places {
         let tasks: HashMap<String, Vec<Repo>> = index.tasks().map(|task| (task.id.clone(), repos(task))).collect();
-        let linked = index.tasks().flat_map(Task::subjects);
-        let linked = linked.filter_map(|subject| Some(subject.pull_request()?.repo.clone()));
+        let linked = index.tasks().flat_map(Task::requests).map(|pr| pr.repo.clone());
         let known = tasks.values().flatten().cloned().chain(linked).collect();
         Places { tasks, known, projects }
     }

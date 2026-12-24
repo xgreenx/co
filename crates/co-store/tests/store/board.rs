@@ -1,6 +1,7 @@
 //! The task store as the company board reads it. Each case writes the events the company's commands write; the cases of
 //! `co task list` itself are co-cli's.
 
+use co_fixtures::tasks::{pull, subject};
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
@@ -87,7 +88,7 @@ impl On<'_> {
     /// A verdict in `role` on this; on a PR it names its pass.
     fn ballot(self, role: &str, decision: Decision) -> Verdict {
         Verdict {
-            subject: self.subject.into(),
+            subject: subject(self.subject),
             sha: self.sha.map(str::to_owned),
             role: role.into(),
             decision,
@@ -192,7 +193,7 @@ impl Case {
 
     fn link(&mut self, who: &str, url: &str) -> &mut Case {
         let linked = PrLinked {
-            url: url.into(),
+            url: pull(url),
             author: String::new(),
         };
         self.by(who, linked)
@@ -235,7 +236,11 @@ impl Case {
     /// The PR `url` as the board shows it.
     fn pr(&self, url: &str, standing: &Seating) -> Pr {
         let listed = self.listed(standing);
-        listed.prs.into_iter().find(|pr| pr.url == url).expect("a linked PR")
+        listed
+            .prs
+            .into_iter()
+            .find(|pr| pr.url == pull(url))
+            .expect("a linked PR")
     }
 }
 
@@ -258,7 +263,7 @@ fn a_pr_shows_its_turn_missing_groups_and_rounds() {
     case.at("10:03").verdict("developer", Decision::Approve, HEAD, GROUPS);
     case.at("10:04").verdict("peer", Decision::Approve, HEAD, GROUPS);
     let shown = Pr {
-        url: URL.into(),
+        url: pull(URL),
         author: id("developer"),
         linked: at("10:00"),
         turn: Turn {
@@ -502,7 +507,7 @@ fn the_table_lists_each_task_and_its_open_prs() -> Outcome {
     let folder = Folder::open()?;
     let task = folder.create("Gate dry run")?;
     let linked = |url: &str| PrLinked {
-        url: url.into(),
+        url: pull(url),
         author: String::new(),
     };
     folder.append(&task, "manager", linked(URL), None)?;
@@ -559,7 +564,7 @@ fn the_page_of_a_task_holds_what_is_open() -> Outcome {
     }
     for url in [URL, FIRST] {
         let linked = PrLinked {
-            url: url.into(),
+            url: pull(url),
             author: String::new(),
         };
         folder.append(&task, "ada", linked, None)?;
@@ -704,7 +709,7 @@ fn a_table_without_githubs_states_says_why() -> Outcome {
     let folder = Folder::open()?;
     let task = folder.create("Gate dry run")?;
     let linked = PrLinked {
-        url: URL.into(),
+        url: pull(URL),
         author: String::new(),
     };
     folder.append(&task, "manager", linked, None)?;
@@ -734,13 +739,13 @@ fn the_table_asks_github_only_for_prs_the_store_does_not_hold_as_merged() -> Out
     let open = "https://github.com/ada/company/pull/11";
     for url in [URL, FIRST, open] {
         let linked = PrLinked {
-            url: url.into(),
+            url: pull(url),
             author: String::new(),
         };
         folder.append(&task, "manager", linked, None)?;
     }
     for (url, state) in [(URL, PrState::Merged), (FIRST, PrState::Closed)] {
-        let settled = PrSettled { url: url.into(), state };
+        let settled = PrSettled { url: pull(url), state };
         folder.append(&task, "manager", settled, None)?;
     }
     let mut github = FakeGitHub::new();
@@ -764,7 +769,7 @@ fn a_link_spelt_in_capitals_shows_its_pr_s_state() -> Outcome {
     let task = folder.create("Gate dry run")?;
     let spelt = "https://github.com/Ada/Company/pull/9";
     let linked = PrLinked {
-        url: spelt.into(),
+        url: pull(spelt),
         author: String::new(),
     };
     folder.append(&task, "manager", linked, None)?;
@@ -835,7 +840,7 @@ fn a_standing_member_holds_the_seats_of_its_position() -> Outcome {
     let task = folder.create("Gate dry run")?;
     folder.hire("rev-1", "reviewer")?;
     let linked = PrLinked {
-        url: URL.into(),
+        url: pull(URL),
         author: String::new(),
     };
     folder.append(&task, "author", linked, None)?;
@@ -858,7 +863,7 @@ fn a_standing_member_holds_no_seat_its_limits_keep_it_from() -> Outcome {
     folder.hire("rev-1", "reviewer")?;
     folder.hire("rev-2", "reviewer")?;
     let linked = PrLinked {
-        url: URL.into(),
+        url: pull(URL),
         author: String::new(),
     };
     folder.append(&task, "author", linked, None)?;

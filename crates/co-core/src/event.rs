@@ -778,17 +778,23 @@ struct Link {
     #[serde(default)]
     url: Option<String>,
     #[serde(default)]
+    until: Option<String>,
+    #[serde(default)]
     subject: Option<String>,
 }
 
 impl Link {
     /// Whether `line` of `kind` is on a text that names no pull request, or no subject.
     fn misnamed(kind: &str, line: &str) -> bool {
-        // The subject of a grant and of a dispatch has forms of its own, and is kept as text.
-        let named = !matches!(kind, "granted" | "dispatched" | "dispatch-started");
-        serde_json::from_str(line).is_ok_and(|Link { url, subject }| {
-            url.is_some_and(|url| url.parse::<PullRequestRef>().is_err())
-                || subject.is_some_and(|subject| named && subject.parse::<Subject>().is_err())
+        fn names_no<T: FromStr>(text: Option<String>) -> bool {
+            text.is_some_and(|text| text.parse::<T>().is_err())
+        }
+        serde_json::from_str(line).is_ok_and(|Link { url, until, subject }| match kind {
+            "pr" | "outside" | "settled" | "tagged" | "untagged" => names_no::<PullRequestRef>(url),
+            "held" => names_no::<PullRequestRef>(url) || names_no::<PullRequestRef>(until),
+            "merged" | "act-granted" => names_no::<PullRequestRef>(subject),
+            "message" | "verdict" => names_no::<Subject>(subject),
+            _ => false,
         })
     }
 }

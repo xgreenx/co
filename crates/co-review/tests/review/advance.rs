@@ -6,10 +6,11 @@ use std::collections::BTreeSet;
 use std::fs;
 
 use co_core::{
-    Assigned, Blocker, Decision, Learned, LearnedOwed, PrLinked, PrState, Resolved, RouteName, Standing, Verdict,
+    Assigned, Blocker, Decision, Learned, LearnedOwed, PrLinked, PrState, PullRequestRef, Resolved, RouteName,
+    Standing, Verdict,
 };
 use co_fixtures::pr;
-use co_fixtures::tasks::{URL, verdict_of};
+use co_fixtures::tasks::{URL, pull, subject, verdict_of};
 use co_review::step::Seen;
 use co_review::verdict::Judgment;
 use co_store::task::{Step, Task, Tasks};
@@ -21,7 +22,8 @@ const OTHER: &str = pr!(10);
 
 /// GitHub's word on the PRs: each link's state.
 fn states(states: &[(&str, PrState)]) -> Seen {
-    Seen::reported(&Task::default(), states.iter().copied())
+    let states: Vec<(PullRequestRef, PrState)> = states.iter().map(|(url, state)| (pull(url), *state)).collect();
+    Seen::reported(&Task::default(), states.iter().map(|(pr, state)| (pr, *state)))
 }
 
 impl Desk {
@@ -59,7 +61,7 @@ impl Desk {
     /// `url` linked to `task_id` by the developer, and the steps that link decides.
     fn link(&self, task_id: &str, url: &str) -> Outcome {
         let linked = PrLinked {
-            url: url.to_owned(),
+            url: pull(url),
             author: String::new(),
         };
         self.write_to(task_id, "developer", linked)?;
@@ -115,7 +117,7 @@ fn a_linked_note_names_every_pr_the_task_links() -> Outcome {
     let desk = Desk::open()?;
     let task_id = desk.fresh(&[])?;
     let first = PrLinked {
-        url: URL.to_owned(),
+        url: pull(URL),
         author: String::new(),
     };
     desk.write_to(&task_id, "developer", first)?;
@@ -139,7 +141,7 @@ fn a_linked_pr_waits_at_triage_for_the_routes_agreement_and_leaves_discovery_the
     assert_eq!(desk.step_of(&task_id)?, Step::Triage);
     let agreed = desk.co("security-auditor").verdict(&Judgment {
         task_id: &task_id,
-        subject: "route",
+        subject: &subject("route"),
         decision: Some(Decision::Approve),
         sha: None,
         checks: &[],
@@ -208,15 +210,15 @@ fn the_last_pr_reported_merged_moves_a_task_whose_others_it_records_settled() ->
         .co("manager")
         .advance(&desk.task, &states(&[(URL, PrState::Merged), (OTHER, PrState::Open)]))?;
     assert_eq!(task.step(), Step::Execution);
-    let seen = Seen::reported(&task, [(OTHER, PrState::Closed)]);
+    let seen = Seen::reported(&task, [(&pull(OTHER), PrState::Closed)]);
     let task = desk.co("manager").advance(&desk.task, &seen)?;
     assert_eq!(task.step(), Step::Done);
-    let settled: Vec<(&str, PrState)> = task
+    let settled: Vec<(PullRequestRef, PrState)> = task
         .settled
         .iter()
-        .map(|(url, settled)| (url.as_str(), settled.body.state))
+        .map(|(url, settled)| (url.clone(), settled.body.state))
         .collect();
-    assert_eq!(settled, [(URL, PrState::Merged), (OTHER, PrState::Closed)]);
+    assert_eq!(settled, [(pull(URL), PrState::Merged), (pull(OTHER), PrState::Closed)]);
     Ok(())
 }
 
@@ -313,7 +315,7 @@ fn a_quiet_task_closes_at_its_merge_owing_the_managers_answer_and_one_sent_back_
         desk.link(&desk.task, OTHER)?;
         if sent_back {
             let changes = Verdict {
-                subject: OTHER.to_owned(),
+                subject: subject(OTHER),
                 ..verdict_of("architect", Decision::Changes)
             };
             desk.write_as("architect", changes)?;
@@ -392,7 +394,7 @@ fn a_task_that_went_back_names_anew_who_owes_an_answer() -> Outcome {
         Step::Execution
     );
     let changes = Verdict {
-        subject: OTHER.to_owned(),
+        subject: subject(OTHER),
         ..verdict_of("architect", Decision::Changes)
     };
     desk.write_as("architect", changes)?;
@@ -462,10 +464,10 @@ fn a_standing_task_stays_at_execution_with_every_pr_merged() -> Outcome {
     let task = desk
         .co("manager")
         .advance(&desk.task, &states(&[(URL, PrState::Merged)]))?;
-    let settled: Vec<&str> = task.settled.keys().map(String::as_str).collect();
+    let settled: Vec<&PullRequestRef> = task.settled.keys().collect();
     assert_eq!(
         (task.step(), task.standing, settled),
-        (Step::Execution, true, vec![URL])
+        (Step::Execution, true, vec![&pull(URL)])
     );
     assert!(desk.file("status.md").contains("- **Standing**: yes"));
     let closed = desk
@@ -481,15 +483,11 @@ fn a_standing_task_stays_at_execution_with_every_pr_merged() -> Outcome {
 fn a_settled_pr_open_again_counts_again() -> Outcome {
     let desk = Desk::open()?;
     desk.link(&desk.task, OTHER)?;
-    for (state, settled) in [(PrState::Closed, vec![URL]), (PrState::Open, vec![])] {
+    for (state, settled) in [(PrState::Closed, vec![pull(URL)]), (PrState::Open, vec![])] {
         let task = desk
             .co("manager")
             .advance(&desk.task, &states(&[(URL, state), (OTHER, PrState::Open)]))?;
-        assert_eq!(
-            task.settled.keys().map(String::as_str).collect::<Vec<_>>(),
-            settled,
-            "{state}"
-        );
+        assert_eq!(task.settled.keys().cloned().collect::<Vec<_>>(), settled, "{state}");
     }
     Ok(())
 }

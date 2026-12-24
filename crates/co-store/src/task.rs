@@ -807,9 +807,15 @@ impl Task {
         open.filter(|raised| raised.body.to == OWNER_WORD)
     }
 
-    /// Every subject the task links or holds a verdict on.
-    pub fn subjects(&self) -> BTreeSet<Subject> {
-        let verdicts = self.verdicts().map(|v| v.body.subject.clone());
-        self.prs.keys().map(Subject::from).chain(verdicts).collect()
+    /// Each pull request the task links, then the one of each verdict on any.
+    pub fn requests(&self) -> impl Iterator<Item = &PullRequestRef> {
+        let judged = self.verdicts().filter_map(|given| given.body.subject.pull_request());
+        self.prs.keys().chain(judged)
+    }
+
+    /// Whether the task links `subject` or holds a verdict on it.
+    pub fn holds(&self, subject: &Subject) -> bool {
+        subject.pull_request().is_some_and(|pr| self.prs.contains_key(pr))
+            || self.thread(subject).iter().any(|entry| entry.verdict().is_some())
     }
 }

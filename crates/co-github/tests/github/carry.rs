@@ -12,7 +12,7 @@ use std::time::Duration;
 use co_core::{Decision, Home, Verdict};
 use co_fixtures::github::{Asked, Batch, FakeGitHub, REPO, Read, Repo, TRUNK, Together};
 use co_fixtures::pr;
-use co_fixtures::tasks::URL;
+use co_fixtures::tasks::{URL, pull, subject};
 use co_github::carry::{FRESH, KEPT_COMPARES};
 use co_github::{
     COMPARE_FILES, Carry, CarryError, Compare, FileDiff, GitHub as _, GitHubError, KeptCarry, Known, Lines, Merged,
@@ -138,19 +138,19 @@ impl Case {
     }
 
     fn heads(&self, sha: &str) -> Result<Vec<String>, CarryError> {
-        Carry::new(&self.github, self.known(), Carry::monotonic()).heads(URL, sha)
+        Carry::new(&self.github, self.known(), Carry::monotonic()).heads(&pull(URL), sha)
     }
 
     fn kept(&self, sha: &str, verdict: &Verdict) -> bool {
         Carry::new(&self.github, self.known(), Carry::monotonic())
-            .kept(URL, sha, verdict)
+            .kept(&pull(URL), sha, verdict)
             .expect("GitHub answers")
     }
 }
 
 fn verdict(sha: &str, base_sha: Option<&str>) -> Verdict {
     Verdict {
-        subject: URL.to_owned(),
+        subject: subject(URL),
         sha: Some(sha.to_owned()),
         role: "reviewer".to_owned(),
         decision: Decision::Approve,
@@ -378,7 +378,7 @@ mod on_base {
     impl Case {
         fn on_base(&self, verdict: &Verdict) -> bool {
             Carry::new(&self.github, self.known(), Carry::monotonic())
-                .on_base(URL, verdict)
+                .on_base(&pull(URL), verdict)
                 .expect("GitHub answers")
         }
     }
@@ -417,7 +417,7 @@ mod on_base {
         case.based(&head, &tip);
         let reads_on = |before: Option<&str>, after: Option<&str>| {
             Carry::new(&case.github, case.known(), Carry::monotonic())
-                .reads_on(URL, &verdict(&head, before), &verdict(&head, after))
+                .reads_on(&pull(URL), &verdict(&head, before), &verdict(&head, after))
                 .expect("GitHub answers")
         };
         assert!(reads_on(Some(&case.fork), Some(&tip)));
@@ -442,11 +442,11 @@ mod on_base {
         let given = verdict(&head, Some(&read_on));
         let mut carry = Carry::new(&case.github, case.known(), Carry::monotonic());
         for _ in 0..2 {
-            assert!(!carry.on_base(URL, &given).expect("GitHub answers"));
+            assert!(!carry.on_base(&pull(URL), &given).expect("GitHub answers"));
         }
         let asked = Asked::Contains(REPO.to_owned(), read_on, tip);
         assert_eq!(case.github.count(&asked), 1);
-        assert!(carry.on_base(LATER, &given).expect("GitHub answers"));
+        assert!(carry.on_base(&pull(LATER), &given).expect("GitHub answers"));
     }
 }
 
@@ -905,11 +905,11 @@ fn a_read_that_failed_is_asked_again_after_a_minute() {
     let clock = Cell::new(Duration::ZERO);
     let sha = "d".repeat(40);
     let mut carry = Carry::new(&github, Known::new(cache.path()), Box::new(|| clock.get()));
-    carry.heads(URL, &sha).expect_err("the read failed");
-    carry.heads(URL, &sha).expect_err("the read failed");
+    carry.heads(&pull(URL), &sha).expect_err("the read failed");
+    carry.heads(&pull(URL), &sha).expect_err("the read failed");
     assert_eq!(github.count(&Asked::Parents(sha.clone())), 1);
     clock.set(FRESH);
-    carry.heads(URL, &sha).expect_err("the read failed");
+    carry.heads(&pull(URL), &sha).expect_err("the read failed");
     assert_eq!(github.count(&Asked::Parents(sha)), 2);
 }
 
@@ -923,15 +923,15 @@ fn a_held_carry_reuses_an_answer_past_a_minute() {
     let clock = Cell::new(Duration::ZERO);
     let (sha, other) = ("d".repeat(40), "e".repeat(40));
     let mut carry = Carry::new(&github, Known::new(cache.path()), Box::new(|| clock.get()));
-    carry.heads(URL, &sha).expect_err("the read failed");
+    carry.heads(&pull(URL), &sha).expect_err("the read failed");
     carry.hold(true);
     clock.set(FRESH * 2);
-    carry.heads(URL, &sha).expect_err("the read failed");
-    carry.heads(URL, &other).expect_err("the read failed");
+    carry.heads(&pull(URL), &sha).expect_err("the read failed");
+    carry.heads(&pull(URL), &other).expect_err("the read failed");
     assert_eq!(github.count(&Asked::Parents(sha.clone())), 1);
     assert_eq!(github.count(&Asked::Parents(other)), 1);
     carry.hold(false);
-    carry.heads(URL, &sha).expect_err("the read failed");
+    carry.heads(&pull(URL), &sha).expect_err("the read failed");
     assert_eq!(github.count(&Asked::Parents(sha)), 2);
 }
 
@@ -946,13 +946,13 @@ fn a_held_carry_reuses_the_pr_s_base_past_a_minute() {
     let given = verdict(&given, Some(&tip));
     let clock = Cell::new(Duration::ZERO);
     let mut carry = Carry::new(&github, Known::new(cache.path()), Box::new(|| clock.get()));
-    carry.kept(URL, &sha, &given).expect("GitHub answers");
+    carry.kept(&pull(URL), &sha, &given).expect("GitHub answers");
     carry.hold(true);
     clock.set(FRESH * 2);
-    carry.kept(URL, &sha, &given).expect("GitHub answers");
+    carry.kept(&pull(URL), &sha, &given).expect("GitHub answers");
     assert_eq!(github.pulls(), 1);
     carry.hold(false);
-    carry.kept(URL, &sha, &given).expect("GitHub answers");
+    carry.kept(&pull(URL), &sha, &given).expect("GitHub answers");
     assert_eq!(github.pulls(), 2);
 }
 
@@ -972,13 +972,13 @@ fn the_bases_of_the_expected_prs_are_read_once_at_the_first_need() {
     let (repo, own) = (REPO.parse().expect("a repo"), sha.parse().expect("a sha"));
     known.keep_parents(&repo, &own, &[given.parse().expect("a sha")]);
     let mut carry = Carry::new(&github, known, Carry::monotonic());
-    carry.expect(&[URL, &second]);
-    assert_eq!(carry.heads(URL, &sha).expect("no merge"), Vec::<String>::new());
+    carry.expect(&[&pull(URL), &pull(&second)]);
+    assert_eq!(carry.heads(&pull(URL), &sha).expect("no merge"), Vec::<String>::new());
     assert_eq!(github.pulls(), 0, "a head that is no merge needs no base");
 
     let given = verdict(&given, Some(&tip));
     for (url, reads) in [(URL, 1), (&second, 1), (&third, 2)] {
-        carry.kept(url, &sha, &given).expect("GitHub answers");
+        carry.kept(&pull(url), &sha, &given).expect("GitHub answers");
         assert_eq!(github.pulls(), reads, "{url}");
     }
 }
@@ -997,11 +997,11 @@ fn a_base_query_that_fails_or_leaves_a_pr_out_is_sent_once_a_minute() {
         };
         let clock = Cell::new(Duration::ZERO);
         let mut carry = Carry::new(&github, Known::new(cache.path()), Box::new(|| clock.get()));
-        carry.expect(&[URL, &second]);
+        carry.expect(&[&pull(URL), &pull(&second)]);
         for (at, queries) in [(Duration::ZERO, 1), (FRESH, 2)] {
             clock.set(at);
             let told = [URL, &second].map(|url| {
-                let error = carry.kept(url, &sha, &given).expect_err("GitHub names no base");
+                let error = carry.kept(&pull(url), &sha, &given).expect_err("GitHub names no base");
                 error.source.to_string()
             });
             assert_eq!(
@@ -1021,7 +1021,9 @@ fn a_pr_with_no_base_named_is_not_read() {
     let github = FakeGitHub::new();
     let mut carry = Carry::new(&github, Known::new(cache.path()), Carry::monotonic());
     let given = verdict(&"e".repeat(40), Some(&"f".repeat(40)));
-    carry.kept(URL, &"d".repeat(40), &given).expect_err("no base is named");
+    carry
+        .kept(&pull(URL), &"d".repeat(40), &given)
+        .expect_err("no base is named");
 }
 
 mod compares {
@@ -1069,7 +1071,7 @@ mod compares {
         let carry = KeptCarry::new(github.clone(), Known::new(cache.path()), Carry::monotonic());
         let given = verdict(&"e".repeat(40), Some(&"a".repeat(40)));
         for look in ["first", "second"] {
-            let kept = carry.lend(|carry| carry.kept(URL, &"d".repeat(40), &given));
+            let kept = carry.lend(|carry| carry.kept(&pull(URL), &"d".repeat(40), &given));
             assert!(!kept.expect("GitHub answers"), "{look}");
             assert_eq!(github.reads(), 1, "{look}");
         }
@@ -1088,7 +1090,7 @@ mod compares {
         let carry = KeptCarry::new(github.clone(), Known::new(cache.path()), Carry::monotonic());
         let look = |(url, given): (&str, &str)| {
             let given = verdict(&given.repeat(40), Some(&"a".repeat(40)));
-            carry.lend(|carry| carry.kept(url, &"d".repeat(40), &given))
+            carry.lend(|carry| carry.kept(&pull(url), &"d".repeat(40), &given))
         };
         thread::scope(|scope| {
             for asked in looks.map(|one| scope.spawn(move || look(one))) {
@@ -1260,7 +1262,7 @@ mod known {
         let blocked = case.cache.path().join("a file");
         fs::write(&blocked, "").expect("a file");
         let carried = Carry::new(&case.github, Known::new(&blocked), Carry::monotonic())
-            .heads(URL, &b)
+            .heads(&pull(URL), &b)
             .expect("GitHub answers");
         assert_eq!(carried, vec![a]);
     }
@@ -1290,6 +1292,7 @@ mod known {
 }
 
 mod no_carry {
+    use co_fixtures::tasks::pull;
     use co_github::{Carries, NoCarry};
 
     use super::verdict;
@@ -1297,8 +1300,8 @@ mod no_carry {
     #[test]
     fn carries_no_head_and_keeps_no_verdict() {
         let url = "https://github.com/acme/site/pull/1";
-        let Ok(heads) = NoCarry.heads(url, "b");
-        let Ok(kept) = NoCarry.kept(url, "b", &verdict("a", Some("m")));
+        let Ok(heads) = NoCarry.heads(&pull(url), "b");
+        let Ok(kept) = NoCarry.kept(&pull(url), "b", &verdict("a", Some("m")));
         assert!(heads.is_empty() && !kept);
     }
 }
