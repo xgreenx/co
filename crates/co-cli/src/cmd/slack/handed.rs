@@ -13,7 +13,7 @@ use co_slack::{Cancelled, Cancels, ChatTask, Handover, News, NewsId, NewsKind, T
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
-use super::news::{Happened, Place};
+use super::news::Happened;
 
 /// Its name in the daemon's folder.
 const FILE: &str = "slack.json";
@@ -69,8 +69,6 @@ pub struct Told {
     pub id: NewsId,
     /// When it happened.
     pub at: At,
-    /// Where the store tells of it.
-    pub place: Place,
     /// What is told.
     pub news: TaskNews,
 }
@@ -295,13 +293,12 @@ impl Handed {
         if let Some(heard) = heard.filter(|heard| *heard <= HIGHEST) {
             self.count_from(heard);
         }
-        for Happened { place, at, news } in happened.iter().filter(|happened| !old(happened.at)) {
-            if self.told.iter().all(|told| told.place != *place) {
+        for Happened { at, news } in happened.iter().filter(|happened| !old(happened.at)) {
+            if self.told.iter().all(|told| told.at != *at || told.news != *news) {
                 let id = NewsId(self.next().number().into());
                 self.told.push(Told {
                     id,
                     at: *at,
-                    place: place.clone(),
                     news: news.clone(),
                 });
             }

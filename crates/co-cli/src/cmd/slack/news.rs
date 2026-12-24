@@ -4,23 +4,11 @@ use co_core::{At, Body, PrState, StepTaken, TaskId};
 use co_review::step::STOPPED;
 use co_slack::{TaskNews, TaskNewsKind};
 use co_store::task::{Step, Task, Telling};
-use serde::{Deserialize, Serialize};
 
-/// Where the store tells of something: its task, and the place of the event in the task's log, which only grows.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Place {
-    /// The task.
-    pub task: TaskId,
-    /// The event's place.
-    pub event: usize,
-}
-
-/// Something the store tells of a task from the chat.
+/// Something the store tells of a task from the chat. Its time and what it is tell it from any other: an event's place in
+/// the log moves once a co reads a kind that the one before it left out.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Happened {
-    /// Where it stands.
-    pub place: Place,
     /// When it happened.
     pub at: At,
     /// What it is.
@@ -35,7 +23,7 @@ impl Happened {
             return Vec::new();
         };
         let mut told: Vec<TaskNewsKind> = Vec::new();
-        let kinds = task.events.iter().enumerate().filter_map(|(event, written)| {
+        let kinds = task.events.iter().filter_map(|written| {
             let kind = match &written.body {
                 Body::Chatted(_) => TaskNewsKind::Opened { id: id.clone() },
                 Body::StepTaken(StepTaken { step, note }) if *step == Step::Done.to_string() => {
@@ -61,14 +49,10 @@ impl Happened {
                 return None;
             }
             told.push(kind.clone());
-            Some((event, written.at, kind))
+            Some((written.at, kind))
         });
         kinds
-            .map(|(event, at, kind)| Happened {
-                place: Place {
-                    task: id.clone(),
-                    event,
-                },
+            .map(|(at, kind)| Happened {
                 at,
                 news: TaskNews {
                     thread: chatted.thread.clone(),
