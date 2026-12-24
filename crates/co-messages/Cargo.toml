@@ -13,6 +13,8 @@ layer = 4
 [dependencies]
 base64.workspace = true
 co-core.workspace = true
+# co-docker: what the owner wants of the machine Docker runs in.
+co-docker.workspace = true
 co-github.workspace = true
 # co-ledger: the owner's decisions, which each member is shown, and whether a line settles something.
 co-ledger.workspace = true

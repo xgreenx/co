@@ -9,9 +9,10 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use co_core::{At, Command, CommandRunner, DockerRules, Done, Home, MANAGER, Refusal, RunError};
-use co_docker::{AskExtend, AskHold, DoneRoute, ExtendRoute, Power};
+use co_docker::{AskExtend, AskHold, DoneRoute, ExtendRoute, Holder, OwnersMachine as _, Power, Wish};
 use co_messages::answer::Answer;
 use co_messages::envelope::Asking;
+use co_messages::messages::room::Part;
 use co_messages::send::Secrets;
 use co_store::roster::Change;
 use co_watch::dockerkeep::{Coming, DockerDesk, DockerKeep, Keeping};
@@ -445,6 +446,45 @@ fn under_the_owner_s_stop_it_starts_for_nobody_and_still_goes_off() {
             .contains("stops all work")
     );
     bench.at("10:35");
+    assert_eq!(bench.power(), Power::Off);
+}
+
+/// Breaks: refuse the owner under the owner's own stop; keep a start that failed from the page; or tell the page nothing
+/// of a change.
+#[test]
+fn the_owner_holds_it_and_reads_what_became_of_it() {
+    let bench = Bench::new();
+    let room = &bench.desk.duties.sends.room;
+    let wish = |wish: Wish| {
+        bench.asks().wish(wish).expect("the keeper hears it");
+        bench.settle();
+        bench.asks().stands()
+    };
+    let at: At = moment("10:00").into();
+    let (entry, words) = ("u-1".into(), "stop all".into());
+    bench.desk.roster(Change::Held { at, entry, words }, "staff hold");
+
+    bench.mac.break_at(&[Fault::Start]);
+    let failed = wish(Wish::Hold);
+    assert_eq!((failed.power, failed.holds), (Power::Off, vec![]));
+    assert!(failed.refused.expect("a reason").contains("Docker does not answer"));
+
+    bench.mac.break_at(&[]);
+    let moves = room.moves(Part::Disk);
+    let held = wish(Wish::Hold);
+    assert!(room.moves(Part::Disk) > moves);
+    assert_eq!((held.power, held.refused), (Power::On, None));
+    let holds: Vec<(Holder, Timestamp)> = held.holds.into_iter().map(|hold| (hold.holder, hold.until)).collect();
+    assert_eq!(holds, [(Holder::Owner, moment("10:30"))]);
+    let moves = room.moves(Part::Disk);
+    bench.settle();
+    assert_eq!(room.moves(Part::Disk), moves, "nothing changed");
+
+    bench.at("10:20");
+    assert_eq!(wish(Wish::Hold).holds[0].until, moment("10:50"));
+    let done = wish(Wish::Done);
+    assert_eq!((done.holds, done.off_at), (vec![], Some(moment("10:25"))));
+    bench.at("10:25");
     assert_eq!(bench.power(), Power::Off);
 }
 

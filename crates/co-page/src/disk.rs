@@ -10,13 +10,15 @@ use std::thread;
 use co_core::daemon::{Route, Serves};
 use co_core::{At, Build, Clock, CommandRunner, Line, PageScreen, Refusal, Screens};
 use co_disk::{Disk, Kind, KindName, Look, Ran, Run, RunLog, Stay, Thing, Users, UsersError};
-use co_docker::GaveBack;
+use co_docker::{GaveBack, OwnersMachine};
 use co_messages::button::Mark;
 use co_messages::messages::room::{Part, Room};
 use co_messages::msg::press::routes::FreesDisk;
 use co_store::roster::Roster;
 use co_store::store::Store;
 use serde::{Deserialize, Serialize};
+
+use crate::machine::ShownMachine;
 
 /// `disk.look`: the last look at the machine's disk.
 pub struct DiskRoute;
@@ -58,6 +60,8 @@ pub struct DiskStands {
     pub run: Option<Ran>,
     /// Why the last run came to nothing.
     pub run_failed: Option<String>,
+    /// The machine that Docker runs in, as it stands now; none where no settings describe one.
+    pub docker: Option<ShownMachine>,
 }
 
 impl DiskStands {
@@ -79,7 +83,9 @@ impl DiskStands {
                 .flat_map(|kept| Self::texts(&mut kept.stay))
                 .chain(docker)
         });
-        let texts = shown.chain(ran).chain(&mut self.failed).chain(&mut self.run_failed);
+        let docker = self.docker.iter_mut().flat_map(ShownMachine::texts);
+        let failed = self.failed.iter_mut().chain(&mut self.run_failed);
+        let texts = shown.chain(ran).chain(docker).chain(failed);
         for text in texts {
             if Line::of(text, screen, &[]).is_err() {
                 "a name the page does not show".clone_into(text);
@@ -199,6 +205,8 @@ pub struct DiskLooker {
     pub log: PathBuf,
     /// What the page never shows.
     pub screens: Arc<dyn Screens>,
+    /// The machine that Docker runs in; none where no settings describe one.
+    pub docker: Option<Arc<dyn OwnersMachine>>,
 }
 
 /// The `disk.look` route's handler, and what deletes at a press.
@@ -289,6 +297,12 @@ impl Serves for DiskLooks {
             freeing: looks.freeing,
             run,
             run_failed: looks.run_failed.clone(),
+            docker: self
+                .0
+                .looker
+                .docker
+                .as_ref()
+                .map(|docker| ShownMachine::from(docker.stands())),
         };
         drop(looks);
         Ok(stands.screened(&screen))
