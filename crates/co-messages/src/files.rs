@@ -8,7 +8,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::str;
 
-use co_core::{Hex as _, WrittenOut};
+use co_core::{Hex as _, IfThere as _, WrittenOut};
 use co_sys::{Bytes, FreeSpace as _, OwnFolder as _};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -238,9 +238,8 @@ impl Files {
 
     /// Where the file with this sum lies, whatever kind it was found to be; none where there is none.
     pub fn path(&self, sum: &Sum) -> io::Result<Option<PathBuf>> {
-        let listed = match fs::read_dir(&self.folder) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            listed => listed?,
+        let Some(listed) = fs::read_dir(&self.folder).if_there()? else {
+            return Ok(None);
         };
         for entry in listed {
             let path = entry?.path();
@@ -335,9 +334,7 @@ struct Part(PathBuf);
 impl Drop for Part {
     fn drop(&mut self) {
         // Once kept, it has another name.
-        if let Err(error) = fs::remove_file(&self.0)
-            && error.kind() != io::ErrorKind::NotFound
-        {
+        if let Err(error) = fs::remove_file(&self.0).if_there() {
             tracing::warn!(path = %self.0.display(), %error, "a file that did not arrive whole stays an hour");
         }
     }

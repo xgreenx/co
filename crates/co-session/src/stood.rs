@@ -3,9 +3,10 @@
 //! model only as a line of the transcript, so a delivery is known to have reached the session once that line is there.
 
 use std::fs::File;
-use std::io::{self, ErrorKind};
+use std::io;
 use std::path::{Path, PathBuf};
 
+use co_core::IfThere as _;
 use memchr::memmem;
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
@@ -188,14 +189,11 @@ impl Stood {
     /// What the transcript took since. One written anew is read whole, and one that is gone takes no text any more, so
     /// it reads as over.
     pub fn since(&self) -> io::Result<Since> {
-        let file = match File::open(&self.path) {
-            Err(error) if error.kind() == ErrorKind::NotFound => {
-                return Ok(Since {
-                    over: true,
-                    ..Since::default()
-                });
-            }
-            file => file?,
+        let Some(file) = File::open(&self.path).if_there()? else {
+            return Ok(Since {
+                over: true,
+                ..Since::default()
+            });
         };
         let mut lines = Forward::open(file, Some(&self.place))?;
         let mut since = Since::default();

@@ -4,13 +4,12 @@
 
 use std::fmt;
 use std::fs;
-use std::io;
 use std::mem;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use co_core::shell::{Heredoc, Ran, Script, Then};
-use co_core::{Globs, Refusal, pattern};
+use co_core::{Globs, IfThere as _, Refusal, pattern};
 use regex::{NoExpand, Regex};
 use serde::Deserialize;
 
@@ -152,12 +151,12 @@ impl Closed {
     pub fn of(main: &Path, home: &Path) -> Result<Closed, Refusal> {
         let file = main.join(SETTINGS);
         let unread = |why: String| Refusal::new(format!("{}: {why}", file.display()));
-        let settings: Settings = match fs::read_to_string(&file) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Settings::default(),
-            read => {
-                let text = read.map_err(|e| unread(e.to_string()))?;
-                serde_json::from_str(&text).map_err(|e| unread(e.to_string()))?
-            }
+        let settings: Settings = match fs::read_to_string(&file)
+            .if_there()
+            .map_err(|e| unread(e.to_string()))?
+        {
+            None => Settings::default(),
+            Some(text) => serde_json::from_str(&text).map_err(|e| unread(e.to_string()))?,
         };
         let rules = settings.permissions.deny.into_iter();
         let rules = rules.filter_map(|spelled| Rule::of(spelled, main, home).transpose());

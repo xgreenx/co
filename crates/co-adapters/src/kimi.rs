@@ -9,6 +9,7 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
+use co_core::IfThere as _;
 use co_core::company::OWNER;
 use serde::Deserialize;
 use serde::de::IgnoredAny;
@@ -94,9 +95,9 @@ impl Kimi {
             card.name,
             home.display()
         );
-        let text = match fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(source) if source.kind() == ErrorKind::NotFound => {
+        let text = match fs::read_to_string(&path).if_there() {
+            Ok(Some(text)) => text,
+            Ok(None) => {
                 return Err(AdapterError::SignIn {
                     vendor: Vendor::Kimi,
                     why: format!("is missing: {step}"),

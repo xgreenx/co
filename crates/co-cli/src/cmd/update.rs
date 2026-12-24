@@ -21,7 +21,7 @@ use cargo_metadata::Message;
 use clap::{Args, CommandFactory};
 use co_core::company::{LAUNCHD_PREFIX, Settings, SettingsError};
 use co_core::daemon::{Route, Socket, StoreId, StoreKind, ask};
-use co_core::{Command, CommandRunner, Done, Env, Hex as _, Refusal, Replace, RunError, System};
+use co_core::{Command, CommandRunner, Done, Env, Hex as _, IfThere as _, Refusal, Replace, RunError, System};
 use co_github::github::checkout::ORIGIN_MAIN;
 use co_github::{Ancestry, GitHub, Holds};
 use co_messages::queue::QueueCheck;
@@ -895,10 +895,7 @@ impl Update<'_> {
             let path = path.display().to_string();
             move |e: io::Error| Stop::new(Some(tree), Step::Other, format!("{path}: {e}"))
         };
-        match fs::remove_file(&link) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(unwritten(&link)(e)),
-            _ => {}
-        }
+        fs::remove_file(&link).if_there().map_err(unwritten(&link))?;
         symlink(tree.binary(), &link).map_err(unwritten(&link))?;
         Update::mark(bin, tree)?;
         let current = bin.join(CURRENT);

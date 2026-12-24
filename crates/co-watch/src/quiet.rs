@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use co_core::IfThere as _;
 use co_store::roster::{FOLDER, Roster, RosterError};
 use co_store::store::{CURRENT, Store};
 use jiff::Timestamp;
@@ -100,9 +101,8 @@ impl SlowBuilds {
     /// When the file was last written; none without one, and for one that holds something, which the settings could name by
     /// mistake.
     fn written(&self) -> io::Result<Option<Timestamp>> {
-        let found = match fs::symlink_metadata(&self.file) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            found => found?,
+        let Some(found) = fs::symlink_metadata(&self.file).if_there()? else {
+            return Ok(None);
         };
         if !found.is_file() || found.len() > 0 {
             return Ok(None);

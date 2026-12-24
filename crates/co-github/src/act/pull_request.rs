@@ -201,14 +201,12 @@ impl OnGitHub for OnPull<'_> {
     fn send(&self, github: &Gh, _: AskAgain, sign: Sign<'_>) -> Result<Option<String>, GitHubError> {
         let (route, sha) = (format!("repos/{}/pulls/{}", self.pr.repo, self.pr.number), self.head);
         match self.merges {
-            Some((how, _)) => {
-                let merge_method = match how {
-                    MergeMethod::Rebase => "rebase",
-                    MergeMethod::Merge => "merge",
-                    MergeMethod::Squash => "squash",
-                };
-                github.write("PUT", &format!("{route}/merge"), &Merging { sha, merge_method }, sign)
-            }
+            Some((how, _)) => github.write(
+                "PUT",
+                &format!("{route}/merge"),
+                &Merging { sha, merge_method: how },
+                sign,
+            ),
             None => {
                 let review = Reviewing {
                     commit_id: sha,
@@ -238,7 +236,7 @@ struct ReadyOf<'a> {
 #[derive(Serialize)]
 struct Merging<'a> {
     sha: &'a Sha,
-    merge_method: &'static str,
+    merge_method: MergeMethod,
 }
 
 /// The body that approves a pull request.

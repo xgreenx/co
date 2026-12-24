@@ -93,10 +93,7 @@ impl GitReads for Git {
             .command(cwd, &["fetch", "--quiet", "origin", "refs/heads/main"])
             .within(&self.git.process)?;
         if !fetched.ok() {
-            return Err(GitHubError::Failed {
-                command: format!("git fetch origin main in {}", cwd.display()),
-                stderr: fetched.stderr.trim().to_owned(),
-            });
+            return Err(fetched.failed(format!("git fetch origin main in {}", cwd.display())));
         }
         self.pin_once(cwd, commit)
     }
