@@ -879,7 +879,7 @@ impl MergeArgs {
             };
             let given = place
                 .daemon()
-                .and_then(|daemon| ask::<GivenRoute>(daemon, &landed, ANSWER));
+                .and_then(|daemon| Ok(ask::<GivenRoute>(daemon, &landed, ANSWER)?));
             let said = given.map_or_else(
                 |why| format!("which open requests this merge gives a conflict is not known: {why}\n"),
                 |given| given.to_string(),
