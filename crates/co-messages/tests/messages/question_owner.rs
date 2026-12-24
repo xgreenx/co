@@ -513,6 +513,7 @@ fn no_member_gives_the_answer_that_ends_a_decision_of_the_owners() {
         because: because.expect("why"),
         needs: Vec::new(),
         told: Vec::new(),
+        blocks: false,
     };
     let ask = office.kitchen.queued(LEAD).pop().expect("the lead's ask");
     let asked = Record::QuestionAsked(Asked {
