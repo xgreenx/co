@@ -194,10 +194,10 @@ impl Command for LedgerArgs {
                     Added::Recorded(recorded) => recorded,
                 };
                 let mut printed = recorded.to_string();
-                for member in recorded.heard.iter().filter(|_| company.copy_folder().is_none()) {
-                    printed.push_str(&match recorded.tell(member, company) {
-                        Ok(sent) => format!("told {sent}\n"),
-                        Err(error) => format!("not told: {member}: {error}\n"),
+                for member in recorded.woken.iter().filter(|_| company.copy_folder().is_none()) {
+                    printed.push_str(&match recorded.wake(member, company) {
+                        Ok(sent) => format!("woken: {sent}\n"),
+                        Err(error) => format!("not woken: {member}: {error}\n"),
                     });
                 }
                 printed

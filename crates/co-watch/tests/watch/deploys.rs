@@ -185,6 +185,7 @@ fn event(kind: Kind, repo: &str, head: &str) -> GitHubEvent {
         outside: None,
         going: true,
         change: None,
+        branch: None,
     }
 }
 

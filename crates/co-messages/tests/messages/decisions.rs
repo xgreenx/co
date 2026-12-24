@@ -1,0 +1,315 @@
+//! `msg.decisions` over a store: a member is shown each of the owner's decisions for its open rows once, a restart of
+//! the daemon included, and the line of the message log that keeps it.
+
+use std::error::Error;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use co_core::company::OWNER;
+use co_core::{At, Build, Clock, CompanySession, Config, HookRoom};
+use co_fixtures::tasks::{AT, TaskFolder};
+use co_ledger::decisions::{Draft, Ends, LOG, Ledger, Level, Reach};
+use co_messages::members::KeptStaff;
+use co_messages::messages::WATCHER;
+use co_messages::messages::mailroom::{History, Mailroom};
+use co_messages::messages::record::{Record, Sent, Wake};
+use co_messages::messages::room::Room;
+use co_messages::msg::decisions::{Decisions as _, StoreDecisions};
+use co_store::store::{CURRENT, StoreError};
+use co_store::task::TaskFile;
+use jiff::Timestamp;
+use tempfile::TempDir;
+
+type Outcome = Result<(), Box<dyn Error>>;
+
+/// The staffed task's plan: a row of its developer's and one of its architect's.
+const PLAN: &str = "| row | owner | state |\n|---|---|---|\n\
+    | **A.** the page | dry-developer | open |\n| **B.** the log | dry-architect | open |\n";
+
+struct Now(Timestamp);
+
+impl Clock for Now {
+    fn now(&self) -> Timestamp {
+        self.0
+    }
+}
+
+/// The staffed task, its decisions and the daemon's message log.
+struct Company {
+    folder: TaskFolder,
+    task: String,
+    log: TempDir,
+}
+
+impl Company {
+    fn open() -> Result<Company, Box<dyn Error>> {
+        let folder = TaskFolder::open();
+        let task = folder.staffed().id;
+        let company = Company {
+            folder,
+            task,
+            log: tempfile::tempdir()?,
+        };
+        company.plan(PLAN)?;
+        Ok(company)
+    }
+
+    /// Writes the task's plan through the store.
+    fn plan(&self, text: &str) -> Outcome {
+        self.folder.store().write(|write| {
+            write.replace(
+                &self.task,
+                TaskFile::Plan,
+                |_| Ok::<_, StoreError>(text.to_owned()),
+                "plan.md",
+            )?;
+            Ok::<_, StoreError>(())
+        })?;
+        Ok(())
+    }
+
+    /// Writes the task's plan as an editor does, past the store.
+    fn edit(&self, text: &str) -> Outcome {
+        Ok(fs::write(self.folder.root().join(&self.task).join("plan.md"), text)?)
+    }
+
+    /// Records that the owner decided `settles` for `rows`, or for the whole task when it names none.
+    fn decide(&self, settles: &str, rows: &[&str]) -> Outcome {
+        let store = self.folder.store();
+        let level = Level::Task {
+            task: self.task.parse()?,
+            rows: rows.iter().map(|row| row.parse()).collect::<Result<_, _>>()?,
+        };
+        let draft = Draft {
+            said: "2026-12-17".parse()?,
+            words: settles.to_owned(),
+            settles: settles.to_owned(),
+            task: Some(self.task.clone()),
+            source: "chat:1".parse()?,
+            supersedes: None,
+            reach: Some(Reach::of(level, Ends::Task)?),
+            word: None,
+        };
+        let approvals = Config::load(&Build::compiled())?.approvals;
+        let (_, line) = Ledger::of(store)?.add(draft.checked(&approvals, store)?, AT.parse()?)?;
+        store.write(|write| write.add_lines(LOG.folder, &[line], "decision"))?;
+        Ok(())
+    }
+
+    fn messages(&self) -> PathBuf {
+        self.log.path().join("messages")
+    }
+
+    /// The daemon's decisions, its message log read from the file.
+    fn daemon(&self) -> Result<Daemon, Box<dyn Error>> {
+        let at: At = AT.parse()?;
+        let history = History {
+            tasks: "9a8b7c".into(),
+            log: Vec::new(),
+        };
+        let folder = self.messages();
+        let mailroom = match Mailroom::started(&folder) {
+            true => Mailroom::open(&folder)?,
+            false => Mailroom::start(&folder, &history, at)?,
+        };
+        let room = Arc::new(Room::of(mailroom));
+        let store = Arc::clone(self.folder.shared());
+        let staff = Arc::new(KeptStaff::of(Arc::clone(&store)));
+        let clock = Arc::new(Now(at.into()));
+        let decisions = StoreDecisions::of(store, staff, Arc::clone(&room), clock);
+        Ok(Daemon { decisions, room })
+    }
+}
+
+struct Daemon {
+    decisions: StoreDecisions,
+    room: Arc<Room>,
+}
+
+impl Daemon {
+    /// The notice that a post of `local_<key>` finds sent to it; none when nothing is new.
+    fn told(&self, key: &str) -> Result<Option<Sent>, Box<dyn Error>> {
+        let member: CompanySession = format!("local_{key}").parse()?;
+        let unread = |mailroom: &Mailroom| mailroom.inbox(member.as_str()).unread().cloned().collect::<Vec<_>>();
+        let before = self.room.read(unread).len();
+        self.decisions.tell(&member)?;
+        Ok(self.room.read(unread).into_iter().nth(before))
+    }
+
+    /// What each decision settles that `local_<key>` is told as new.
+    fn new_for(&self, key: &str) -> Result<Vec<String>, Box<dyn Error>> {
+        Ok(self.told(key)?.map(|sent| settled(&sent.text)).unwrap_or_default())
+    }
+
+    /// The decisions in force for the developer.
+    fn in_force(&self, room: HookRoom) -> Result<Option<String>, Box<dyn Error>> {
+        Ok(self.decisions.in_force(&"local_developer".parse()?, room)?)
+    }
+}
+
+/// What each decision in `text` settles, by its line `- P-… <day>: <settles> (…)`.
+fn settled(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|line| line.strip_prefix("- ")?.split_once(": ")?.1.split_once(" ("))
+        .map(|(settles, _)| settles.to_owned())
+        .collect()
+}
+
+/// The first look brings all that holds, each later one what is new. Breaks: write no line when something was shown, and
+/// the second look shows it again; keep the line in memory alone, and it comes again after a restart; start a member
+/// without a line at the end of the log, and it never reads what was decided before.
+#[test]
+fn a_member_is_shown_a_decision_once() -> Outcome {
+    let company = Company::open()?;
+    company.decide("the page is blue", &["A"])?;
+    let daemon = company.daemon()?;
+    assert_eq!(daemon.new_for("developer")?, ["the page is blue"]);
+    company.decide("the page is fast", &["A"])?;
+    company.decide("the log is short", &["B"])?;
+    assert_eq!(daemon.new_for("developer")?, ["the page is fast"]);
+    assert_eq!(daemon.new_for("developer")?, [""; 0]);
+    let daemon = company.daemon()?;
+    assert_eq!(daemon.new_for("developer")?, [""; 0], "after a restart too");
+    company.decide("all is tested", &[])?;
+    assert_eq!(daemon.new_for("developer")?, ["all is tested"]);
+    Ok(())
+}
+
+/// A row given by the plan alone brings what was decided for it. Break: keep no rows in the line, and its new owner
+/// reads none of it.
+#[test]
+fn a_row_the_plan_gives_brings_what_holds_for_it() -> Outcome {
+    let company = Company::open()?;
+    company.decide("the log is short", &["B"])?;
+    let daemon = company.daemon()?;
+    assert_eq!(daemon.new_for("developer")?, [""; 0]);
+    company.plan(&PLAN.replace("dry-architect", "dry-developer"))?;
+    assert_eq!(daemon.new_for("developer")?, ["the log is short"]);
+    assert_eq!(daemon.new_for("developer")?, [""; 0]);
+    Ok(())
+}
+
+/// A session that starts reads all that holds for its open rows, each time, and is not shown it again. Break: read
+/// `DecisionsAsk::InForce` as `DecisionsAsk::New`, and a session after a compaction works without them.
+#[test]
+fn a_session_that_starts_reads_all_that_holds() -> Outcome {
+    let company = Company::open()?;
+    company.decide("the page is blue", &["A"])?;
+    company.decide("the log is short", &["B"])?;
+    let daemon = company.daemon()?;
+    for _ in 0..2 {
+        let text = daemon.in_force(HookRoom::hook())?.ok_or("nothing holds")?;
+        assert_eq!(settled(&text), ["the page is blue"]);
+    }
+    assert_eq!(daemon.new_for("developer")?, [""; 0]);
+    Ok(())
+}
+
+/// What does not fit is counted, with the command that prints it. Where not even that fits, nothing is shown and nothing
+/// counts as shown. Break: record what found no room, and the member never reads it.
+#[test]
+fn decisions_too_long_for_the_room_are_counted_or_wait() -> Outcome {
+    let company = Company::open()?;
+    let daemon = company.daemon()?;
+    for _ in 0..3 {
+        company.decide("the page is blue ".repeat(20).trim(), &["A"])?;
+    }
+    let left = |units: usize| {
+        let mut room = HookRoom::hook();
+        room.take(&"x".repeat(HookRoom::KEPT - units));
+        room
+    };
+    assert_eq!(daemon.in_force(left(10))?, None);
+    let counted = format!(
+        "3 of {OWNER}'s decisions that hold for your open rows: `co decision list {}`.",
+        company.task
+    );
+    assert_eq!(daemon.new_for("developer")?.len(), 3, "none was shown yet");
+    assert_eq!(daemon.in_force(left(300))?, Some(counted));
+    Ok(())
+}
+
+/// The member's rows come first: where not all fit, theirs stand whole and the whole task's are counted.
+#[test]
+fn a_whole_task_s_decisions_are_counted_before_the_rows_own() -> Outcome {
+    let company = Company::open()?;
+    let daemon = company.daemon()?;
+    let long = "all is tested ".repeat(80);
+    for _ in 0..20 {
+        company.decide(long.trim(), &[])?;
+    }
+    company.decide("the page is blue", &["A"])?;
+    let text = daemon.told("developer")?.ok_or("nothing is told")?.text;
+    assert_eq!(settled(&text), ["the page is blue"]);
+    let counted = format!("\n20 more for whole tasks: `co decision list {}`.", company.task);
+    assert!(text.ends_with(&counted), "{text}");
+    Ok(())
+}
+
+/// The notice and the line that records it are logged together, and the notice is a message like any other: one a hook
+/// lost stays unread and comes again. Break: hand the text to the hook alone, and a lost one never comes.
+#[test]
+fn a_new_decision_comes_as_a_notice_of_the_watcher() -> Outcome {
+    let company = Company::open()?;
+    company.decide("the page is blue", &["A"])?;
+    let daemon = company.daemon()?;
+    let told = daemon.told("developer")?.ok_or("nothing is told")?;
+    assert_eq!(
+        (told.sender.as_str(), told.notice, told.wake),
+        (WATCHER, true, Some(Wake::Ride))
+    );
+    let kept = company.daemon()?.room.read(|mailroom| {
+        let unread = mailroom.inbox("local_developer").unread();
+        unread.map(|sent| sent.id).collect::<Vec<_>>()
+    });
+    assert_eq!(kept, [told.id]);
+    Ok(())
+}
+
+/// A look reads nothing but the store's journal until a write adds to it: a plan's edit comes with the next write.
+/// Break: look at each post.
+#[test]
+fn a_look_reads_nothing_until_the_store_is_written() -> Outcome {
+    let company = Company::open()?;
+    company.decide("the log is short", &["B"])?;
+    let daemon = company.daemon()?;
+    assert_eq!(daemon.new_for("developer")?, [""; 0]);
+    company.edit(&PLAN.replace("dry-architect", "dry-developer"))?;
+    assert_eq!(daemon.new_for("developer")?, [""; 0]);
+    company.decide("the log is plain", &["B"])?;
+    assert_eq!(daemon.new_for("developer")?, ["the log is short", "the log is plain"]);
+    Ok(())
+}
+
+/// A row given up and taken again brings its decisions again. Break: record no look that shows nothing.
+#[test]
+fn a_row_that_comes_back_brings_its_decisions_again() -> Outcome {
+    let company = Company::open()?;
+    company.decide("the page is blue", &["A"])?;
+    let daemon = company.daemon()?;
+    assert_eq!(daemon.new_for("developer")?, ["the page is blue"]);
+    company.plan(&PLAN.replace("dry-developer", "dry-architect"))?;
+    assert_eq!(daemon.new_for("developer")?, [""; 0]);
+    company.plan(PLAN)?;
+    assert_eq!(daemon.new_for("developer")?, ["the page is blue"]);
+    Ok(())
+}
+
+/// The kind of a line is what an older co, which knows none such, reads past.
+#[test]
+fn the_line_names_the_member_the_log_s_length_and_its_rows() -> Outcome {
+    let company = Company::open()?;
+    company.decide("the page is blue", &["A"])?;
+    company.daemon()?.new_for("developer")?;
+    let log = fs::read_to_string(company.messages().join(CURRENT))?;
+    let line = log.lines().last().ok_or("no line")?;
+    let kept = format!(
+        r#"{{"v": 1, "kind": "decisions_shown", "member": "local_developer", "up_to": 1, "rows": {{"{}": ["A"]}}, "at": "#,
+        company.task
+    );
+    assert!(line.starts_with(&kept), "{line}");
+    let read: Record = serde_json::from_str(line)?;
+    assert!(matches!(read, Record::DecisionsShown(shown) if shown.member == "local_developer"));
+    Ok(())
+}

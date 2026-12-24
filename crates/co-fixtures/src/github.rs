@@ -153,6 +153,8 @@ pub struct FakeGitHub {
     pub compare_any: Option<Compare>,
     /// Each repository, ancestor and head whose history holds the ancestor.
     pub holds: BTreeSet<(String, String, String)>,
+    /// The same for a history that does not hold it.
+    pub lacks: BTreeSet<(String, String, String)>,
     /// The batched reads that fail, as GitHub's answer to a query it refused.
     pub failing: BTreeSet<Batch>,
     /// The batched reads whose next one fails, each answering again from the one after.
@@ -733,6 +735,12 @@ impl GitHub for FakeGitHub {
             .contains(&(repo.to_string(), ancestor.to_string(), head.to_owned()))
         {
             return Ok(true);
+        }
+        if self
+            .lacks
+            .contains(&(repo.to_string(), ancestor.to_string(), head.to_owned()))
+        {
+            return Ok(false);
         }
         match local {
             Some(local) => Ok(Self::ancestor(

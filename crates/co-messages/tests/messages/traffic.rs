@@ -12,6 +12,7 @@ use co_messages::members::{Reach, Staff};
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Parked, Read, Record, Sent, Until};
 use co_messages::messages::room::Room;
+use co_messages::msg::press::judged::Judges;
 use co_messages::msg::traffic::{Carried, Works};
 use co_messages::traffic::{Moves, Start, TrafficRoute, Waits};
 use co_store::roster::Directory;
@@ -22,7 +23,7 @@ use tempfile::TempDir;
 const DEV: &str = "local_dev";
 const PEER: &str = "local_peer";
 /// The sample list's task, which the page never shows.
-const HIDDEN: &str = "T-0008";
+pub(crate) const HIDDEN: &str = "T-0008";
 /// A task the page shows, whose repository has the pull request the hidden one links.
 const SHOWN: &str = "T-0001";
 const LINKED: &str = "https://github.com/acme/site/pull/41";
@@ -55,9 +56,25 @@ impl Works for Fixed {
 }
 
 /// The judge of the sample's list, made anew as the test changes what the hidden task links; none refuses.
-struct Judges(Mutex<Option<Arc<PageScreen>>>);
+pub(crate) struct Screened(Mutex<Option<Arc<PageScreen>>>);
 
-impl Judges {
+impl Screened {
+    /// The judge as the list stands, the hidden task linking nothing.
+    pub(crate) fn sample() -> Screened {
+        Screened(Mutex::new(Some(Screened::linking(&[]))))
+    }
+
+    /// What judges the answers to presses by it.
+    pub(crate) fn judges(self: &Arc<Screened>) -> Judges {
+        Judges {
+            screens: self.clone(),
+            works: Arc::new(Fixed {
+                peer: Mutex::new("peer"),
+                repo: Mutex::new("acme/site"),
+            }),
+        }
+    }
+
     fn linking(prs: &[&str]) -> Arc<PageScreen> {
         let build = Build::compiled();
         let approvals = Config::load(&build).expect("the sample loads").approvals;
@@ -71,12 +88,12 @@ impl Judges {
         Arc::new(list.screen(&stored, approvals).expect("a judge"))
     }
 
-    fn now(&self, screen: Option<Arc<PageScreen>>) {
+    pub(crate) fn now(&self, screen: Option<Arc<PageScreen>>) {
         *self.0.lock().expect("the judge") = screen;
     }
 }
 
-impl Screens for Judges {
+impl Screens for Screened {
     fn screen(&self) -> Result<Arc<PageScreen>, Refusal> {
         let screen = self.0.lock().expect("the judge").clone();
         screen.ok_or_else(|| Refusal::new("no list"))
@@ -98,7 +115,7 @@ fn ago(span: Duration) -> At {
 /// A mailroom and the judge of what its route answers.
 struct Desk {
     room: Arc<Room>,
-    judges: Arc<Judges>,
+    judges: Arc<Screened>,
     staff: Arc<Fixed>,
     carried: Carried,
     _folder: TempDir,
@@ -114,7 +131,7 @@ impl Desk {
         let start = ago(TrafficRoute::WINDOW * 2);
         let mailroom = Mailroom::start(&folder.path().join("messages"), &history, start).expect("a start");
         let room = Arc::new(Room::of(mailroom));
-        let judges = Arc::new(Judges(Mutex::new(Some(Judges::linking(&[])))));
+        let judges = Arc::new(Screened::sample());
         let staff = Arc::new(Fixed {
             peer: Mutex::new("peer"),
             repo: Mutex::new("acme/site"),
@@ -128,7 +145,7 @@ impl Desk {
         }
     }
 
-    fn carried(room: &Arc<Room>, judges: &Arc<Judges>, staff: &Arc<Fixed>) -> Carried {
+    fn carried(room: &Arc<Room>, judges: &Arc<Screened>, staff: &Arc<Fixed>) -> Carried {
         Carried {
             room: Arc::clone(room),
             staff: staff.clone(),
@@ -317,7 +334,7 @@ fn a_changed_judge_judges_the_messages_again() {
     let other = desk.send(MINUTE, "#41 of something", |_| ());
     assert_eq!(Desk::ids(&desk.moves()), [bare, linked, other]);
 
-    desk.judges.now(Some(Judges::linking(&[LINKED])));
+    desk.judges.now(Some(Screened::linking(&[LINKED])));
     assert_eq!(Desk::ids(&desk.moves()), [other]);
 
     desk.judges.now(None);
@@ -328,7 +345,7 @@ fn a_changed_judge_judges_the_messages_again() {
 #[test]
 fn a_task_s_new_repository_judges_the_messages_again() {
     let desk = Desk::open();
-    desk.judges.now(Some(Judges::linking(&[LINKED])));
+    desk.judges.now(Some(Screened::linking(&[LINKED])));
     *desk.staff.repo.lock().expect("the repo") = "acme/app";
     let bare = desk.send(MINUTE, "T-0001: #41 is ready", |_| ());
     assert_eq!(Desk::ids(&desk.moves()), [bare]);

@@ -95,7 +95,10 @@ impl Refused {
             Refused::Unsigned => Some("unsigned"),
             Refused::Forged => Some("wrong signature"),
             Refused::NoEvent => Some("no event"),
-            Refused::NoDelivery | Refused::Payload { .. } | Refused::Unanswered(_) => None,
+            Refused::NoDelivery
+            | Refused::Payload { .. }
+            | Refused::Unanswered(_)
+            | Refused::Request(RequestError::Kept(_)) => None,
         }
     }
 

@@ -6,11 +6,17 @@ use std::sync::Arc;
 use co_core::daemon::Serves as _;
 use co_core::{Build, PrState, Refusal};
 use co_ledger::decisions::Draft;
-use co_page::history::{Ask, HistoryRoute, Past, TaskHistory, What};
+use co_messages::button::Act;
+use co_messages::messages::mailroom::{History, Mailroom};
+use co_messages::messages::record::{Awaited, AwaitedDone, AwaitedRunDone, Ending, Record, RunEnding};
+use co_messages::messages::room::Room;
+use co_page::history::{Ask, Done, HistoryRoute, Past, TaskHistory, What};
 use co_store::store::Store;
 
-use crate::day::{Page, created, linked, settled};
+use crate::button::HEAD;
+use crate::day::{Page, at, created, linked, settled};
 use crate::decisions::cart;
+use crate::waits::{details, item};
 
 const DEV: &str = "local_dev";
 
@@ -20,9 +26,22 @@ fn pull(number: usize) -> String {
 
 impl Page {
     fn history(&self, ask: Ask) -> Result<Past, Refusal> {
+        self.history_with(Vec::new(), ask)
+    }
+
+    /// The history where the mailroom's log holds `records`.
+    fn history_with(&self, records: Vec<Record>, ask: Ask) -> Result<Past, Refusal> {
+        let folder = tempfile::tempdir().expect("a folder");
+        let log = History {
+            tasks: "0f1e2d".into(),
+            log: Vec::new(),
+        };
+        let room = Room::of(Mailroom::start(&folder.path().join("messages"), &log, at(0)).expect("a start"));
+        room.add(records).expect("the owner's list");
         let build = self.home.path().join("build");
         fs::write(build.join("projects.toml"), "shop = [\"acme/shop\"]\n").expect("the projects");
         let route = TaskHistory {
+            room: Arc::new(room),
             store: Arc::new(Store::folder(self.home.path().join("tasks"))),
             staff: Arc::clone(&self.days.staff),
             screens: Arc::clone(&self.days.screens),
@@ -52,6 +71,7 @@ fn told(past: &Past) -> Vec<String> {
             Some(by) => format!("{id} by {by}"),
             None => id.to_string(),
         },
+        What::Asked { n, ended, .. } => format!("{n} {ended:?}"),
     });
     entries.collect()
 }
@@ -111,6 +131,75 @@ fn a_request_is_told_once_and_only_while_it_is_merged() {
     assert_eq!(told(&past), [pull(1)]);
     let at = past.entries[0].at.expect("a moment");
     assert_eq!(at.to_string(), "2026-12-18T00:00:05+00:00");
+}
+
+/// Breaks, each in turn: tell a merge of the task twice, by its pull request and by the item that waited on it; or show an
+/// item whose details, or the input its button starts a workflow with, name what the page never shows.
+#[test]
+fn what_was_asked_of_the_owner_stands_with_how_it_ended() {
+    let page = Page::open();
+    page.merges("T-0001", 30, &pull(1));
+    let asked = |n: u32, what: &str, link: Option<String>| Awaited {
+        details: Some(details("Close it again.")),
+        link: link.map(|link| link.parse().expect("a pull request")),
+        ..item(n, what)
+    };
+    let ends = |n: u32, ending: Ending| {
+        Record::AwaitedDone(AwaitedDone {
+            n,
+            at: at(20 + n),
+            ending,
+        })
+    };
+    let merged = || Ending::Merged("ada".into());
+    let failed = AwaitedRunDone {
+        n: 5,
+        at: at(25),
+        ending: RunEnding::Ended("failure".into()),
+    };
+    let starts = Act::StartWorkflow {
+        repo: "acme/shop".parse().expect("a repository"),
+        workflow: "bake.yml".parse().expect("a workflow"),
+        branch: "main".into(),
+        head: HEAD.parse().expect("a commit"),
+        inputs: [("reason".to_owned(), "T-0008 is ready".to_owned())].into(),
+    };
+    let open = [
+        asked(1, "Merge the menu", Some(pull(1))),
+        asked(2, "Merge the shop", Some(pull(2))),
+        asked(3, "Close the old menu", Some(pull(3))),
+        asked(4, "As in T-0008", None),
+        asked(5, "Look at the run", None),
+        asked(6, "Pick a name", None),
+        item(7, "Pick a colour"),
+        Awaited {
+            button: Some(starts),
+            ..asked(8, "Start the bake", None)
+        },
+    ];
+    let mut records: Vec<Record> = open.map(Record::from).into();
+    records.extend([
+        ends(1, merged()),
+        ends(2, merged()),
+        ends(3, Ending::Closed),
+        ends(4, Ending::Removed("local_manager".into())),
+        Record::AwaitedRunDone(failed),
+        ends(7, Ending::Closed),
+        ends(8, Ending::Removed("local_manager".into())),
+    ]);
+    let ask = Ask {
+        task: "T-0001".parse().expect("a task"),
+        before: None,
+    };
+    let past = page.history_with(records, ask).expect("a history");
+    let ran = "5 Ran { conclusion: Some(Line(\"failure\")) }".to_owned();
+    assert_eq!(told(&past), [pull(1), ran, "3 Closed".into(), "2 Merged".into()]);
+    assert_eq!(past.hidden, 2);
+    let wire = serde_json::to_string(&past.entries[2]).expect("its JSON");
+    let place = r#"{"place":"2026-12-18T00:00:23/item-3","day":"2026-12-18","at":"2026-12-18T00:00:23+00:00","#;
+    let what = r#""kind":"asked","n":3,"text":"Close the old menu","ended":{"how":"closed"}}"#;
+    assert_eq!(wire, format!("{place}{what}"));
+    assert_eq!(serde_json::from_str::<Done>(&wire).expect("it reads"), past.entries[2]);
 }
 
 /// Break: take the place of a part's last entry into the next part, or cut two merges of one moment.
