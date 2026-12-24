@@ -532,10 +532,10 @@ struct Merging {
 }
 
 impl Merging {
-    /// The merge states of the open `tasks`' PRs at their merge turn, as `reads.github` tells them; none without GitHub. A PR
-    /// whose turn the carry cannot tell is not at it: its task's owners tell it unread. A PR's state moves its developer
-    /// and its task's managers alone, so it is read where `member`, with the staff but `gone`, is one of them, and its
-    /// files, which tell whose merge it is, where it manages the task.
+    /// The merge states of the open `tasks`' PRs at their merge turn, as `reads.github` tells them; none without
+    /// GitHub. A PR whose turn the carry cannot tell is not at it: its task's owners tell it unread. A PR's state moves
+    /// its developer and its task's managers alone, so it is read where `member`, with the staff but `gone`, is one of
+    /// them, and its files, which tell whose merge it is, where it manages the task.
     fn read<C: Carries + ?Sized>(
         reads: &Reads<'_>,
         member: &str,

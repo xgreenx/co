@@ -1,6 +1,6 @@
 //! A signed delivery's body, read only for the repository, the number and the head commit its kind names. Every
-//! other field is skipped unread, but for who wrote a comment or a review, the branch a push went to and the file of a run's
-//! workflow, so no title, body or login leaves the listener.
+//! other field is skipped unread, but for who wrote a comment or a review, the branch a push went to and the file of a
+//! run's workflow, so no title, body or login leaves the listener.
 
 use crate::event::{By, GitHubEvent, OutsidePost, PrChange};
 use crate::hook::delivery::{Delivery, Kind};

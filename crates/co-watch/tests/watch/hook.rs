@@ -310,7 +310,8 @@ fn ci_goes_on_until_a_suite_or_a_run_ends_or_a_check_fails() {
     }
 }
 
-/// Break: hand on the path as it stands, or with the branch behind it, or name no workflow, and each run of any reads the deployments.
+/// Break: hand on the path as it stands, or with the branch behind it, or name no workflow, and each run of any reads
+/// the deployments.
 #[test]
 fn a_run_names_the_file_of_its_workflow() {
     let run = CHECK_SUITE.replace(r#""check_suite""#, r#""workflow_run""#);
