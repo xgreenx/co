@@ -539,7 +539,7 @@ impl Mailroom {
     }
 
     /// The holds that stand on the pull requests of `repo`, by pull request, each one's in the order set.
-    pub(crate) fn repo_holds(&self, repo: &Repo) -> Vec<PrHold> {
+    pub fn repo_holds(&self, repo: &Repo) -> Vec<PrHold> {
         let mut holds: Vec<_> = self.index.holds.iter().filter(|(pr, _)| pr.repo == *repo).collect();
         holds.sort_by_key(|(pr, _)| pr.number);
         holds.into_iter().flat_map(|(_, holds)| holds.clone()).collect()

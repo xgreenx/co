@@ -11,7 +11,8 @@ use co_core::{PrState, PullRequestRef, Refusal, Repo, Sha};
 use co_github::{GitHub, GitHubError};
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::Mailroom;
-use co_messages::messages::record::MergeLine;
+use co_messages::messages::presses::PressedAct;
+use co_messages::messages::record::{MergeLine, PrHold};
 use co_messages::messages::room::{Part, Room};
 use co_messages::msg::merge::Whose;
 use co_messages::send::Sending;
@@ -72,8 +73,12 @@ impl Hears for OfferNews {
     fn hear(&self, event: &GitHubEvent) {
         // Only what a line asks for is kept, so that what nobody follows does not add up.
         let asked = self.room.read(|mailroom| {
-            let mut lines = mailroom.last_lines();
-            lines.any(|line| line.pr.repo == event.repo || line.first().any(|first| first.repo == event.repo))
+            let mut listed = mailroom.offers().filter_map(|item| item.link.as_ref());
+            let first = |line: &MergeLine| line.first().any(|first| first.repo == event.repo);
+            listed.any(|pr| pr.repo == event.repo)
+                || mailroom
+                    .last_lines()
+                    .any(|line| line.pr.repo == event.repo || first(line))
         });
         if !asked {
             return;
@@ -120,7 +125,7 @@ impl News for Moved {
     }
 }
 
-/// What GitHub's answer about a request was read for: another line, another verdict or another hold makes it old.
+/// What GitHub's answer about a request was read for: another line, verdict or hold, or the end of a press, makes it old.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Subject {
     /// The last open merge line of each member; of a followed one its author's alone, who alone asks for its merge. None
@@ -128,8 +133,10 @@ struct Subject {
     lines: Vec<MergeLine>,
     /// How many entries the request's thread has.
     said: usize,
-    /// How many members hold it.
-    holds: usize,
+    /// The members' holds in its repository: only GitHub tells which others it joins.
+    holds: Vec<PrHold>,
+    /// Whether a press of its item runs, which keeps the item where it is.
+    pressed: bool,
     /// Whether its task asks the owner about each merge.
     asks: bool,
 }
@@ -140,7 +147,10 @@ impl Subject {
         let subject = |pr: &PullRequestRef| Subject {
             lines: mailroom.last_merge_lines(pr).cloned().collect(),
             said: 0,
-            holds: mailroom.pr_holds(pr).len(),
+            holds: mailroom.repo_holds(&pr.repo),
+            pressed: mailroom
+                .offers()
+                .any(|item| item.link.as_ref() == Some(pr) && mailroom.press(item.n).is_some_and(PressedAct::is_open)),
             asks: false,
         };
         let listed = mailroom.offers().filter_map(|item| item.link.as_ref());

@@ -10,10 +10,10 @@ use co_core::details::{Choice, Details, His};
 use co_core::{Decision, MANAGER, MergesWithoutOwner, PrState, PullRequestRef, Refusal, RunRef};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::tasks::{HEAD, TaskFolder, URL, session, verdict_of};
-use co_github::{Act, Before, Head, Login, MergeMethod};
+use co_github::{Act, Before, Head, Login, MergeMethod, Seen};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::{
-    Awaited, AwaitedDone, ByItself, Ending, MergeLine, PrHold, PrUnhold, Pressed, Record, RunNow, Sent, Wake,
+    Awaited, AwaitedDone, ByItself, Ending, MergeLine, PrHold, PrUnhold, PressSeen, Pressed, Record, RunNow, Sent, Wake,
 };
 use co_messages::messages::room::{Part, Room};
 use co_messages::msg::merge::{Offer, Whose};
@@ -317,16 +317,22 @@ fn a_commit_is_offered_once_and_a_new_one_anew() {
     assert_ne!(listed[0].n, n);
 }
 
-/// Break: follow the last line whoever sent it, and the merge whose author asked before their lead is never offered.
+/// Breaks: follow the last line whoever sent it, or the first, and the merge whose author asked before their lead is never offered.
 #[test]
 fn a_later_line_of_another_member_does_not_hide_the_authors() {
     let mut desk = Desk::open(owners(HEAD));
     desk.adds_line("local_lead", "M-900002", HEAD, None);
     assert_eq!(desk.passes(0).1.len(), 1);
+
+    let mut first = Desk::open(owners(HEAD));
+    first.adds_line("local_lead", "M-900002", HEAD, None);
+    first.lines("M-900003", HEAD);
+    assert_eq!(first.passes(0).1.len(), 1);
 }
 
 /// Breaks: leave the older item, and the owner presses a merge that is refused; follow only the requests with an open
-/// line; or take off an item whose press still runs.
+/// line; hear only of repositories with one; take off an item whose press still
+/// runs; or leave it there once that press failed.
 #[test]
 fn a_new_commit_takes_the_older_merge_off_the_list() {
     let mut desk = Desk::open(owners(HEAD));
@@ -338,6 +344,7 @@ fn a_new_commit_takes_the_older_merge_off_the_list() {
     let mut answered = Desk::open(owners(HEAD));
     answered.passes(0);
     answered.answers("M-900001");
+    assert_eq!(answered.passes(1).1.len(), 1);
     answered.head().sha = LATER.to_owned();
     answered.hears();
     assert_eq!(answered.passes(1), (0, vec![]));
@@ -364,6 +371,14 @@ fn a_new_commit_takes_the_older_merge_off_the_list() {
     pressed.head().sha = LATER.to_owned();
     pressed.hears();
     assert_eq!(pressed.passes(1).1.len(), 1);
+    pressed.add(Record::PressSeen(PressSeen {
+        n: item.n,
+        at,
+        seen: Seen::NotDone {
+            why: "GitHub refused it.".to_owned(),
+        },
+    }));
+    assert_eq!(pressed.passes(1).1, []);
 }
 
 /// Breaks: offer past a hold set since the judge looked; or beside an item a member made for the same request.
@@ -401,7 +416,7 @@ fn a_held_or_listed_request_is_not_offered() {
 }
 
 /// GitHub is asked again for what can have changed the answer. Breaks: ask at each pass; hear no event, or none that
-/// names only a commit; leave the verdicts out; ask every ten
+/// names only a commit; leave the verdicts out, or the holds on what it joins; ask every ten
 /// minutes what an event tells; or ask again at
 /// once after a read that was refused.
 #[test]
@@ -435,6 +450,25 @@ fn github_is_asked_again_only_after_a_change_or_a_while() {
         .expect("a verdict");
     assert_eq!(desk.passes(1).0, 1);
     desk.lines("M-900002", HEAD);
+    assert_eq!(desk.passes(1).0, 1);
+
+    let joined = PullRequestRef {
+        number: 8,
+        ..URL.parse().expect("a pull request")
+    };
+    desk.add(Record::PrHeld(PrHold {
+        pr: joined.clone(),
+        by: "local_lead".to_owned(),
+        at: desk.now.into(),
+        reason: "The index is missing.".to_owned(),
+    }));
+    assert_eq!(desk.passes(1).0, 1);
+    desk.add(Record::PrUnheld(PrUnhold {
+        pr: joined,
+        holder: "local_lead".to_owned(),
+        by: "local_lead".to_owned(),
+        at: desk.now.into(),
+    }));
     assert_eq!(desk.passes(1).0, 1);
 }
 
