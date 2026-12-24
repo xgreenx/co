@@ -5,7 +5,7 @@ use std::num::NonZeroU32;
 use std::path::{Component, Path, PathBuf};
 
 use jiff::SignedDuration;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// What the machine takes and how long one may hold it. A path starts at the account's home.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -27,7 +27,7 @@ pub struct DockerRules {
 }
 
 /// A folder the machine sees.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Mount {
     /// Where it stands.
@@ -48,7 +48,7 @@ impl fmt::Display for Mount {
 }
 
 /// A folder below the account's home, never the home itself.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "PathBuf")]
 pub struct MountPath(PathBuf);
 

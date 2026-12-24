@@ -262,10 +262,49 @@ impl CommandRunner for Lsof<'_> {
 /// Break: take what a killed `lsof` had printed for the whole list.
 #[test]
 fn a_list_of_open_files_that_was_cut_off_is_none() {
-    let now = |code| Users::now(&Lsof(code, "p1\ncinit\nn/\n"));
+    let now = |code| Users::now(&Lsof(code, "p1\ncinit\nn/\n"), None);
     assert!(matches!(now(None), Err(UsersError::CutOff)));
     assert!(matches!(now(Some(2)), Err(UsersError::CutOff)));
     assert_eq!(now(Some(0)).expect("a list").open.len(), 1);
+}
+
+/// A machine whose Docker is off, where `lsof` prints this.
+struct Off(String);
+
+impl CommandRunner for Off {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        let docker = command.argv()[0] == "docker";
+        Lsof(Some(i32::from(docker)), &self.0).run(command)
+    }
+}
+
+/// Breaks: let every folder stay while Docker is off; let one go that a container can see; compare a link's own path; go
+/// by the settings alone, and not by the processes; or by another Docker's answer alone.
+#[test]
+fn while_docker_is_off_a_folder_stays_only_where_a_container_can_see_it() {
+    let home = Home::new();
+    let idle = || Off("p1\ncinit\nn/\n".to_owned());
+    let next = |folder: &str| Users::now(&idle(), Some(vec![home.path(folder)]));
+
+    let builds = home.look(&next("work/shared")).kinds.swap_remove(0);
+    assert_eq!(builds.goes[0].name, TARGET);
+    assert_eq!(builds.stays, []);
+
+    symlink(home.path("work/ada"), home.path("shared")).expect("a link");
+    for seen in ["", "work/ada/engine", "work/ada/engine/target/debug", "shared"] {
+        home.stays_beside(&next(seen), "a container can see it once Docker is on");
+    }
+
+    let open = fs::canonicalize(home.path(TARGET))
+        .expect("the folder")
+        .join("debug/engine");
+    let used = Off(format!("p7\ncengine\nn{}\n", open.display()));
+    home.stays_beside(&Users::now(&used, Some(Vec::new())), "engine uses it (process 7)");
+
+    let another = Users::now(&Lsof(Some(0), "p1\ncinit\nn/\n"), Some(vec![home.path("work")]));
+    home.stays_beside(&another, "a container can see it once Docker is on");
+
+    assert!(matches!(Users::now(&idle(), None), Err(UsersError::Docker(_))));
 }
 
 /// Break: go by the files a process has open alone; it closes each module once it has read it.
@@ -282,7 +321,7 @@ fn packages_that_a_process_reads_through_a_link_stay() {
 
     let works = home.path("elsewhere/web/tests");
     let printed = format!("p7\ncnode\nfcwd\nn{}\nf0\nn/dev/null\n", works.display());
-    let users = Users::now(&Lsof(Some(0), &printed));
+    let users = Users::now(&Lsof(Some(0), &printed), None);
     let packages = home.look(&users).kinds.swap_remove(2);
     assert_eq!(packages.goes, []);
     assert_eq!(packages.stays[0].why, "node uses it (process 7)");

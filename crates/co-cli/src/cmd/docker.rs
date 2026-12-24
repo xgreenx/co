@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use clap::{Args, Subcommand};
 use co_core::daemon::{Daemon, ask};
-use co_core::{Refusal, TaskId};
+use co_core::{Mount, Refusal, TaskId};
 use co_docker::{
     AskExtend, AskHold, Because, DoneRoute, ExtendRoute, Given, Held, HoldRoute, Holder, LookRoute, Power, Stands,
 };
@@ -17,7 +17,7 @@ use super::msg::Print as _;
 use crate::{Checked, Command, Context};
 
 /// How long a look waits.
-const LOOK: Duration = Duration::from_secs(30);
+pub(crate) const LOOK: Duration = Duration::from_secs(30);
 
 /// How long a hold waits: a stop on its way may take 13 minutes and the start after it 5.
 const TURN: Duration = Duration::from_secs(20 * 60);
@@ -101,7 +101,7 @@ impl fmt::Display for Taken {
         if !held.running.is_empty() {
             writeln!(f, "These containers run already: {}.", held.running.join(", "))?;
         }
-        writeln!(f, "{}", Seen(&given.folders))?;
+        writeln!(f, "{}", Seen(&given.mounts))?;
         writeln!(
             f,
             "Longer: `co docker extend {task}`. Finished: `co docker done {task}`."
@@ -110,16 +110,16 @@ impl fmt::Display for Taken {
 }
 
 /// What the containers see of this computer.
-struct Seen<'a>(&'a [String]);
+struct Seen<'a>(&'a [Mount]);
 
 impl fmt::Display for Seen<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.0 {
             [] => write!(f, "Its containers see no folder of this computer."),
-            folders => write!(
+            mounts => write!(
                 f,
                 "Its containers see these folders of this computer, and any other path as an empty one: {}.",
-                folders.join(", ")
+                mounts.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
             ),
         }
     }
@@ -146,10 +146,10 @@ impl fmt::Display for Shown {
         let Given {
             cores,
             memory_gib,
-            folders,
+            mounts,
             ..
         } = &stands.given;
-        writeln!(f, "It gets {cores} cores and {memory_gib} GiB. {}", Seen(folders))?;
+        writeln!(f, "It gets {cores} cores and {memory_gib} GiB. {}", Seen(mounts))?;
         for hold in &stands.holds {
             match &hold.holder {
                 Holder::Member { name, task } => write!(f, "- {name} for {task}")?,

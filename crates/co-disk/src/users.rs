@@ -28,10 +28,14 @@ pub struct Open {
 pub struct Users {
     /// The files that are open.
     pub open: Vec<Open>,
-    /// The folders that containers mount, those of stopped ones too.
+    /// The folders that containers mount, those of stopped ones too, by their paths without links.
     pub mounted: Vec<PathBuf>,
+    /// The folders that a container can see once Docker's machine, off now, is on, by their paths without links.
+    pub next: Vec<PathBuf>,
     /// The ids of the images that containers were made from, those of stopped ones too.
     pub images: Vec<String>,
+    /// Whether Docker's machine is off and no Docker answers: `next` alone says what containers can see.
+    pub docker_off: bool,
 }
 
 /// Why nobody knows who uses what.
@@ -76,8 +80,10 @@ impl Open {
 }
 
 impl Users {
-    /// Who uses what now, as `lsof` and Docker say through `runner`.
-    pub fn now(runner: &dyn CommandRunner) -> Result<Users, UsersError> {
+    /// Who uses what now, as `lsof` and Docker say through `runner`. `next` are the folders that containers can see
+    /// once Docker's machine, off now, starts again; none where nobody knows. With them no Docker has to answer, and one
+    /// that does is another.
+    pub fn now(runner: &dyn CommandRunner, next: Option<Vec<PathBuf>>) -> Result<Users, UsersError> {
         let run = |argv: &[&str]| {
             let argv = argv.iter().map(|word| (*word).to_owned());
             runner.run(&Command::new(argv, DEADLINE).env(Env::current().real()))
@@ -92,13 +98,22 @@ impl Users {
         if open.is_empty() {
             return Err(UsersError::NoFiles);
         }
-        let ids = docker(&["docker", "ps", "--all", "--quiet", "--no-trunc"])?;
-        let ids = String::from_utf8_lossy(&ids.stdout).into_owned();
-        let ids: Vec<&str> = ids.split_whitespace().collect();
+        let off = next.is_some();
         let mut users = Users {
             open,
+            next: next.into_iter().flatten().map(Users::real).collect(),
             ..Users::default()
         };
+        let ids = match docker(&["docker", "ps", "--all", "--quiet", "--no-trunc"]) {
+            Ok(ids) => ids,
+            Err(_) if off => {
+                users.docker_off = true;
+                return Ok(users);
+            }
+            Err(error) => return Err(error),
+        };
+        let ids = String::from_utf8_lossy(&ids.stdout).into_owned();
+        let ids: Vec<&str> = ids.split_whitespace().collect();
         if !ids.is_empty() {
             let asked = [
                 &["docker", "inspect", "--format", "{{.Image}} {{json .Mounts}}"],
@@ -149,10 +164,16 @@ impl Users {
                 mounts
                     .into_iter()
                     .map(|mount| mount.source)
-                    .filter(|path| path.is_absolute()),
+                    .filter(|path| path.is_absolute())
+                    .map(Users::real),
             );
         }
         Ok(())
+    }
+
+    /// `path` without links; itself where nothing is there.
+    fn real(path: PathBuf) -> PathBuf {
+        fs::canonicalize(&path).unwrap_or(path)
     }
 
     /// The first process that uses something in `folder`, this one aside, which holds its locks.
@@ -162,9 +183,15 @@ impl Users {
             .find(|open| open.pid != process::id() && open.path.starts_with(folder))
     }
 
-    /// Whether a container mounts `folder`, something in it, or a folder above it.
-    pub(crate) fn mounts_near(&self, folder: &Path) -> bool {
+    /// What containers have to do with `folder`, something in it, or a folder above it.
+    pub(crate) fn container_near(&self, folder: &Path) -> Option<&'static str> {
         let near = |mount: &PathBuf| mount.starts_with(folder) || folder.starts_with(mount);
-        self.mounted.iter().any(near)
+        if self.mounted.iter().any(near) {
+            return Some("a container mounts it");
+        }
+        self.next
+            .iter()
+            .any(near)
+            .then_some("a container can see it once Docker is on")
     }
 }

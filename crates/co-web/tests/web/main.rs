@@ -1800,6 +1800,7 @@ fn each_ask_for_a_new_look_at_the_disk_reaches_the_daemon() {
         free: 7,
         kinds: Vec::new(),
         docker_off: false,
+        by_settings: false,
         freeing: None,
         run: None,
         run_failed: None,

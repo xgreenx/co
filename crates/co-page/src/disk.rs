@@ -8,9 +8,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Build, Clock, CommandRunner, Line, PageScreen, Refusal, Screens};
+use co_core::{At, Build, Clock, CommandRunner, Home, Line, PageScreen, Refusal, Screens};
 use co_disk::{Disk, Kind, KindName, Look, Ran, Run, RunLog, Stay, Thing, Users, UsersError};
-use co_docker::{GaveBack, OwnersMachine};
+use co_docker::{GaveBack, Machine, OwnersMachine};
 use co_messages::button::Mark;
 use co_messages::messages::room::{Part, Room};
 use co_messages::msg::press::routes::FreesDisk;
@@ -55,6 +55,8 @@ pub struct DiskStands {
     pub kinds: Vec<ShownKind>,
     /// Whether Docker did not answer, so nobody knows what its containers use and everything stays.
     pub docker_off: bool,
+    /// Whether Docker is off, and its machine's settings said what its containers can see.
+    pub by_settings: bool,
     /// Since when a run deletes; none while none does.
     pub freeing: Option<At>,
     /// What the last run did so far. One that has no end and goes on no more was cut off.
@@ -187,6 +189,8 @@ struct Found {
     looked_at: At,
     kinds: Vec<ShownKind>,
     docker_off: bool,
+    /// Whether Docker is off, and its machine's settings said what its containers can see.
+    by_settings: bool,
 }
 
 /// What a look at the disk needs.
@@ -299,6 +303,7 @@ impl Serves for DiskLooks {
             failed: looks.failed.clone(),
             free,
             docker_off: last.as_ref().is_some_and(|found| found.docker_off),
+            by_settings: last.as_ref().is_some_and(|found| found.by_settings),
             kinds: last.map(|found| found.kinds).unwrap_or_default(),
             freeing: looks.freeing,
             run,
@@ -374,11 +379,25 @@ impl DiskLooker {
                 runner: &*self.runner,
             },
             log: &RunLog::at(self.log.clone()),
-            users: &|| Users::now(&*self.runner),
+            users: &|| self.users(),
             stopped: &|| self.stopped(pressed),
             clock: &*self.clock,
         };
         run.free(chosen).map_err(|error| Refusal::new(error.to_string()))
+    }
+
+    /// Who uses what now; while Docker is off, what its containers can see once it is on.
+    fn users(&self) -> Result<Users, UsersError> {
+        let home = Home::at(&self.home);
+        let machine = Machine {
+            runner: &*self.runner,
+            home: &home,
+        };
+        let next = self
+            .docker
+            .as_ref()
+            .and_then(|docker| docker.stands().sees_next(&machine));
+        Users::now(&*self.runner, next)
     }
 
     fn look(&self) -> Result<Found, Refusal> {
@@ -388,7 +407,7 @@ impl DiskLooker {
             home: &self.home,
             runner: &*self.runner,
         };
-        let users = Users::now(&*self.runner);
+        let users = self.users();
         if let Err(error) = &users {
             tracing::warn!(%error, "co disk: nobody knows who uses what, so everything stays");
         }
@@ -402,6 +421,7 @@ impl DiskLooker {
                 .collect::<Result<_, _>>()
                 .map_err(|error| Refusal::new(format!("the look has no mark: {error}")))?,
             docker_off: matches!(users, Err(UsersError::Docker(_))),
+            by_settings: users.is_ok_and(|users| users.docker_off),
         })
     }
 }

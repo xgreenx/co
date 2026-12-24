@@ -141,6 +141,9 @@ test('the disk is measured when its view opens and when it is asked again', asyn
   look(company).docker_off = true
   await button(page, 'Look again').click()
   await expect(view(page)).toContainText('Docker gave no answer. Nobody knows what its containers use, so every folder stays.')
+  Object.assign(look(company), { docker_off: false, by_settings: true })
+  await button(page, 'Look again').click()
+  await expect(view(page)).toContainText('Docker is off. A folder that its containers can see once it is on stays')
   delete company.answers['disk.look']
   await button(page, 'Look again').click()
   await expect(view(page)).toContainText('The disk has no answer now.')

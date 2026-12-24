@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use co_core::{Command, CommandRunner, DockerRules, Done, Home, MountPath, RunError};
-use co_docker::{Docker, Machine, MachineError};
+use co_docker::{Docker, Given, Machine, MachineError, Power, Stands};
 use tempfile::TempDir;
 
 /// A computer that writes down each call and answers all with one text.
@@ -155,4 +155,48 @@ fn docker_is_asked_at_the_machine_s_own_socket() {
             socket.display()
         )]
     );
+}
+
+/// Breaks: go by the settings alone, and a machine that last started with the whole home counts as one that sees the
+/// settings' folders; take the empty list for no folder; or answer while the machine runs.
+#[test]
+fn a_machine_that_is_off_sees_next_what_its_file_and_the_settings_name() {
+    let mounts = "[[mounts]]\npath = \"work/shared\"\n";
+    let sees = |text: &str, power: Power| {
+        let (folder, home) = home(text);
+        let machine = Machine {
+            runner: &Calls::default(),
+            home: &home,
+        };
+        let stands = Stands {
+            power,
+            ..Given::from(&rules(mounts)).into()
+        };
+        let sees = stands.sees_next(&machine);
+        sees.map(|folders| -> Vec<PathBuf> {
+            let below = |path: PathBuf| path.strip_prefix(folder.path()).map(PathBuf::from).unwrap_or(path);
+            folders.into_iter().map(below).collect()
+        })
+    };
+    let old = "mounts:\n  - location: ~/old\n    writable: true\n  - location: /elsewhere\n";
+    let named = ["old", "/elsewhere", "work/shared"].map(PathBuf::from).to_vec();
+    assert_eq!(sees(old, Power::Off), Some(named));
+    assert_eq!(
+        sees("mounts: []\n", Power::Off),
+        Some(["", "work/shared"].map(PathBuf::from).to_vec())
+    );
+    assert_eq!(sees("mounts: null\n", Power::Off), Some(vec!["work/shared".into()]));
+    for unknown in [
+        "",
+        "cpu: 4\n",
+        "mounts: all\n",
+        "mounts:\n  - old\n",
+        "mounts:\n  - location: old\n",
+        "a: [\n",
+    ] {
+        assert_eq!(sees(unknown, Power::Off), None, "{unknown}");
+    }
+    for power in [Power::Unknown, Power::Starting, Power::On, Power::Stopping] {
+        assert_eq!(sees(old, power), None, "{power:?}");
+    }
 }

@@ -4,12 +4,14 @@
 use std::process::ExitCode;
 
 use clap::Args;
+use co_core::daemon::ask;
 use co_core::{Clock as _, Refusal, System, SystemClock};
 use co_disk::{Disk, Kind, KindName, Look, Users};
-use co_docker::{Docker, UNHURRIED};
+use co_docker::{Docker, LookRoute, Machine, UNHURRIED};
 use co_messages::queue::QueueCheck;
 use co_sys::Bytes;
 
+use super::docker::LOOK;
 use crate::{Checked, Command, Context};
 
 /// `co disk`.
@@ -38,10 +40,25 @@ impl DiskArgs {
             home: ctx.company.home()?.path(),
             runner: &System::default(),
         };
+        let machine = Machine {
+            runner: &System::default(),
+            home: ctx.company.home()?,
+        };
+        // Without a daemon nobody knows whether the machine is off.
+        let stands = ctx
+            .company
+            .daemon()
+            .and_then(|daemon| ask::<LookRoute>(daemon, &(), LOOK));
+        let next = stands.ok().and_then(|stands| stands.sees_next(&machine));
+        let users = Users::now(&System::default(), next);
         let look = disk
-            .look(SystemClock.now().into(), &Users::now(&System::default()))
+            .look(SystemClock.now().into(), &users)
             .map_err(|error| Refusal::new(format!("co disk: {error}")))?;
-        Ok(self.printed(&look))
+        let off = match users.is_ok_and(|users| users.docker_off) {
+            true => "Docker is off: a folder that its containers can see once it is on stays, and so do its images.\n",
+            false => "",
+        };
+        Ok(self.printed(&look) + off)
     }
 
     fn printed(&self, look: &Look) -> String {
