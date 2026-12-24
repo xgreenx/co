@@ -788,7 +788,7 @@ impl<G: GitHub> Teller<G> {
         };
         let told = match news {
             News::Moved | News::Pushed | News::Aside => Ok(Vec::new()),
-            News::Review => self.reviewed(pr).map(Vec::from_iter),
+            News::Review => self.reviewed(pr),
             News::Comment => self.commented(pr),
             News::Ci => self.ci(pr).map(Vec::from_iter),
         };
@@ -1229,19 +1229,27 @@ impl<G: GitHub> Teller<G> {
         })
     }
 
-    /// The newest review one of the repo's own people submitted, the company's agents aside.
-    fn reviewed(&self, pr: &PullRequestRef) -> Result<Option<Told>, GitHubError> {
-        let reviews = self.github.reviews(pr)?;
-        Ok(reviews
-            .into_iter()
-            .filter(|review| review.by_member() && !review.from_agent())
-            .max_by_key(|review| review.id)
+    /// The newest review one of the repo's own people submitted, the company's agents aside, after each earlier one
+    /// that came since the company's last reply and push: one read finds all that were submitted at once.
+    fn reviewed(&self, pr: &PullRequestRef) -> Result<Vec<Told>, GitHubError> {
+        let mut reviews = self.github.reviews(pr)?;
+        reviews.retain(|review| review.by_member() && !review.from_agent());
+        reviews.sort_by_key(|review| review.id);
+        let newest = reviews.pop();
+        if !reviews.is_empty() {
+            let activity = self.github.activity(slice::from_ref(pr))?.into_values().next();
+            let answered = activity.map(|activity| activity.answered());
+            reviews.retain(|review| answered.is_some_and(|answered| review.at > answered));
+        }
+        let told = reviews.into_iter().chain(newest);
+        Ok(told
             .map(|review| Told::Reviewed {
                 id: review.id,
                 author: review.author,
                 state: review.state,
                 commit: review.commit,
-            }))
+            })
+            .collect())
     }
 
     /// Each comment on the PR's conversation still waiting on the company, oldest first: one of the repo's own people

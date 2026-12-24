@@ -1236,6 +1236,42 @@ fn a_merge_that_frees_the_linker_s_own_prs_is_one_notice_naming_them() {
     assert_eq!(watched.next(), watched.reviewed());
 }
 
+/// Break: tell the newest review alone, and nobody hears that Bo asked for changes; tell each one of the PR, and those
+/// the company answered are told again after a restart.
+#[test]
+fn each_review_since_the_companys_last_answer_is_told_once() {
+    let heard = |pushed: Option<At>| {
+        let reviews = vec![
+            review("bo", 7, ReviewState::ChangesRequested),
+            review("cy", 8, ReviewState::Commented),
+        ];
+        let watched = Watched::of(FakeGitHub {
+            posted: [(URL.to_owned(), reviews)].into(),
+            activities: activity(pushed),
+            ..merged()
+        });
+        watched.event(Kind::PullRequestReview, Some(9));
+        watched.event(Kind::PullRequestReview, Some(9));
+        watched.event(Kind::PullRequest, Some(9));
+        watched
+    };
+    let newest = |watched: &Watched| {
+        let task = &watched.task;
+        watched.to_developer(format!(
+            "{task}: cy reviewed {URL} at 0123456: COMMENTED: {URL}#pullrequestreview-8"
+        ))
+    };
+
+    let both = heard(None);
+    assert_eq!(both.next(), both.reviewed());
+    assert_eq!(both.next(), newest(&both));
+    assert_eq!(both.next(), both.merged(), "the second event told nothing");
+
+    let answered = heard(Some(AT.parse().expect("a moment")));
+    assert_eq!(answered.next(), newest(&answered));
+    assert_eq!(answered.next(), answered.merged());
+}
+
 /// Break: read who waited at a merge alone, and a close wakes nobody; tell the linker
 /// too, and it reads a close it made itself.
 #[test]
