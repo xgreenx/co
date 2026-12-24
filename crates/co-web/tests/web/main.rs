@@ -14,13 +14,13 @@ use co_core::daemon::{Daemon, Reply, Route, Unanswered};
 use co_core::{PageLook, SignIn, Site, Way};
 use co_messages::button::{Sent, Stand};
 use co_messages::door::{
-    AnswersRoute, BringRoute, Brings, Brought, BroughtBy, Errand, Holds, Joined, Joins, JoinsRoute, Knock, LeaveRoute,
-    Leaves, Leaving, Let, Look, LookRoute, Pass, ProofKind, ProveRoute, ProvenWith, Proves, Returns, SignInStart,
-    Signed, StartRoute, Stood, Through, Trip,
+    AnswersRoute, BringRoute, Brings, Brought, BroughtBy, Encoded, Errand, Holds, Joined, Joins, JoinsRoute, Knock,
+    LeaveRoute, Leaves, Leaving, Let, Look, LookRoute, Pass, ProofKind, ProveRoute, ProvenWith, Proves, Returns,
+    SignInStart, SignOut, SignOutRoute, Signed, SignsOut, StartRoute, Stood, Through, Trip,
 };
 use co_messages::envelope::Seq;
 use co_messages::files::{FileKind, Files, LARGEST, Stored};
-use co_messages::msg::press::routes::{Became, FromBrowser, PressRoute};
+use co_messages::msg::press::routes::{Became, ChallengeRoute, FromBrowser, PressRoute};
 use co_messages::traffic::{Moves, Start, TrafficRoute};
 use co_messages::word::{FileRoom, FileRoomRoute, LONGEST};
 use co_page::day::{Ask, Day, DayRoute};
@@ -407,6 +407,20 @@ fn every_file_the_page_loads_is_served_as_what_it_is() {
     }
 }
 
+/// Break: hand a picture out as text, and no browser draws it.
+#[test]
+fn a_picture_is_served_whole_and_as_what_it_is() {
+    let page = Page::open();
+    let answer = page.bytes(&format!("GET /planets/ocean.webp HTTP/1.1\r\n{OWNER}{}\r\n", cookie()));
+    let end = answer.windows(4).position(|four| four == b"\r\n\r\n").expect("a head") + 4;
+    let (head, body) = answer.split_at(end);
+    let head = String::from_utf8(head.to_vec()).expect("a head is text");
+    assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "{head}");
+    assert!(head.contains("Content-Type: image/webp\r\n"), "{head}");
+    assert!(head.contains(&format!("Content-Length: {}\r\n", body.len())), "{head}");
+    assert_eq!((&body[..4], &body[8..12]), (&b"RIFF"[..], &b"WEBP"[..]));
+}
+
 /// Break: look a path up on the disk, or decode it, and the repository's other files are read through the page.
 #[test]
 fn nothing_else_is_served() {
@@ -577,7 +591,7 @@ fn a_browser_that_is_not_signed_in_sees_the_door_alone() {
         for path in ["/answers/page.tasks", "/answers/page.none"] {
             assert_eq!(get(path).status, "HTTP/1.1 403 Forbidden", "{path} {cookie}");
         }
-        for path in ["/door.js", "/door.css", "/look.css", "/dom.js"] {
+        for path in ["/door.js", "/passkey.js", "/door.css", "/look.css", "/dom.js"] {
             assert_eq!(get(path).body, page.get(path).body, "{path} {cookie}");
         }
     }
@@ -641,6 +655,41 @@ fn at_door(answer: &Answered) -> AtDoor {
 /// The cookie `name` that a browser keeps for `seconds`.
 fn keeps(name: &str, value: &str, seconds: u32) -> String {
     format!("__Host-{name}={value}; Path=/; Max-Age={seconds}; Secure; HttpOnly; SameSite=Lax")
+}
+
+/// Breaks: leave a cookie in the browser that signed out, and its next sign-in takes one proof less; or tell one that is
+/// signed in no more that it ended what still stands.
+#[test]
+fn a_browser_signs_out_and_keeps_nothing() {
+    let look = format!("Cookie: __Host-look={}\r\n", "b".repeat(64));
+    let gone = [keeps("look", "", 0), keeps("known", "", 0)];
+    for (body, ends) in [
+        ("\"here\"", SignsOut::Here),
+        ("\"all\"", SignsOut::All),
+        ("\"page\"", SignsOut::Page),
+    ] {
+        for was_in in [true, false] {
+            let company = Company::default().replies::<SignOutRoute>(&Reply::Answer(was_in));
+            let answer = Page::of(company.clone()).post("/door/out", &look, body);
+            if was_in || ends == SignsOut::Here {
+                assert_eq!(at_door(&answer), AtDoor::Out);
+                assert_eq!(answer.cookies, gone);
+            } else {
+                assert_eq!(at_door(&answer), AtDoor::Gone);
+                assert_eq!(answer.cookies, [""; 0]);
+            }
+            let asked = company.asked_by::<SignOutRoute, _>(Way::Inside);
+            assert_eq!(asked, [SignOut { pass: pass("b"), ends }]);
+        }
+    }
+    for (body, at) in [
+        ("\"here\"", AtDoor::Out),
+        ("\"all\"", AtDoor::Gone),
+        ("\"page\"", AtDoor::Gone),
+    ] {
+        let answer = Page::of(Company::default()).post("/door/out", "", body);
+        assert_eq!(at_door(&answer), at);
+    }
 }
 
 /// Break: take the browser's name from `User-Agent` alone, and Brave passes for Chrome, or Chrome for Safari.
@@ -903,6 +952,7 @@ fn a_press_brings_its_own_pass_and_the_daemon_says_whether_it_is_good() {
         let ask = FromBrowser {
             pass: pass.clone().try_into().expect("a pass"),
             sent: serde_json::from_str::<Sent>(body).expect("a press"),
+            signed: None,
         };
         assert_eq!(company.asked_by::<PressRoute, _>(Way::Inside), [ask]);
     }
@@ -940,6 +990,49 @@ fn a_press_brings_its_own_pass_and_the_daemon_says_whether_it_is_good() {
         assert_eq!(answer.status, format!("HTTP/1.1 {status}"));
         assert!(!answer.body.contains("item 4"), "{}", answer.body);
     }
+}
+
+/// Breaks: leave what the passkey signed on the way, and no press over the internet counts for more than a click; or take
+/// a header that does not read for none.
+#[test]
+fn a_press_carries_what_the_passkey_signed() {
+    let challenge = Encoded::from(b"abc".to_vec());
+    let company = Company::default()
+        .replies::<ChallengeRoute>(&Reply::Answer(Some(challenge.clone())))
+        .replies::<PressRoute>(&Reply::Answer(None));
+    let page = Page::of(company.clone());
+    let pass = "c".repeat(64);
+    let own = format!("{}Press-Pass: {pass}\r\n", cookie());
+    let body = format!(r#"{{"send":"press","item":4,"mark":"{}"}}"#, "e".repeat(64));
+    let answer = page.post("/press/challenge", &own, &body);
+    assert_eq!(
+        serde_json::from_str::<Option<Encoded>>(&answer.body).expect("a challenge"),
+        Some(challenge)
+    );
+    let asked = company.asked_by::<ChallengeRoute, _>(Way::Inside);
+    assert_eq!(
+        asked.iter().filter(|ask: &&FromBrowser| ask.signed.is_none()).count(),
+        1
+    );
+
+    let signed = r#"{"number":"CQ","told":{"client":"AQID","device":"BQ"},"signature":"__4"}"#;
+    let header = |text: &str| format!("{own}Press-Signed: {}\r\n", Encoded::from(text.as_bytes().to_vec()));
+    page.post("/press", &header(signed), &body);
+    let asked = company.asked_by::<PressRoute, _>(Way::Inside);
+    let expected: Signed = serde_json::from_str(signed).expect("what a passkey signs");
+    assert_eq!(
+        asked
+            .iter()
+            .map(|ask: &FromBrowser| ask.signed.clone())
+            .collect::<Vec<_>>(),
+        [Some(expected)]
+    );
+
+    for unread in [header("{}"), format!("{own}Press-Signed: ?\r\n")] {
+        let answer = page.post("/press", &unread, &body);
+        assert_eq!(answer.status, "HTTP/1.1 400 Bad Request", "{unread}");
+    }
+    assert!(company.asked_by::<PressRoute, _>(Way::Inside).is_empty());
 }
 
 /// Break: send the headers with the files alone, and a refusal can be framed or cached.

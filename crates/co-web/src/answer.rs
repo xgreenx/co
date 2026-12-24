@@ -51,9 +51,9 @@ impl Answer {
         json(step).map_or_else(Answer::Without, |json| Answer::AtDoor { json, cookies })
     }
 
-    /// What became of what the owner sent, never packed.
-    pub(crate) fn became(became: &impl Serialize) -> Answer {
-        json(became).map_or_else(Answer::Without, |json| Answer::Json {
+    /// What the page needs to press, or what became of what the owner sent, never packed.
+    pub(crate) fn json(answer: &impl Serialize) -> Answer {
+        json(answer).map_or_else(Answer::Without, |json| Answer::Json {
             text: Arc::new(Text::from(json)),
             gzip: false,
         })
@@ -63,7 +63,7 @@ impl Answer {
     pub(crate) fn bytes(self) -> Vec<u8> {
         let mut more = String::new();
         let (status, kind, body) = match self {
-            Answer::File(file) => ("200 OK", file.kind.content_type(), file.text.as_bytes().to_vec()),
+            Answer::File(file) => ("200 OK", file.kind.content_type(), file.body.to_vec()),
             Answer::Json { text, gzip } => {
                 let packed = if gzip { text.gzip() } else { None };
                 more.extend(packed.map(|_| "Content-Encoding: gzip\r\n"));

@@ -26,14 +26,16 @@ use co_messages::msg::due::Ringing;
 use co_messages::msg::held::HoldNotices;
 use co_messages::msg::notices::WakeNotices;
 use co_messages::msg::press::judged::Judges;
-use co_messages::msg::press::routes::Presses;
+use co_messages::msg::press::routes::{Challenges, Presses};
 use co_messages::msg::prompt::Prompting;
+use co_messages::msg::question::Questioning;
 use co_messages::msg::reads::Reading;
 use co_messages::msg::stands::Standing;
 use co_messages::msg::taken::TakenRoute;
 use co_messages::msg::traffic::Carried;
 use co_messages::msg::wait::Wait;
 use co_messages::msg::whoami::Whoami;
+use co_messages::question;
 use co_messages::queue::{GateRoute, HoldRoute, HoldsRoute, MergeLinesRoute, OpenRoute, ResolveRoute, UnholdRoute};
 use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
@@ -216,6 +218,7 @@ impl<'d> Routes<'d> {
         };
         let desk = self.sign_in();
         let door = desk.as_ref().map(SignInDesk::page);
+        let challenges = door.map(|door| Arc::new(Challenges(Arc::clone(door))) as Arc<dyn Handler>);
         let disk = self.disk();
         let pressing = self.daemon.buttons(&self.room, &self.github, self.staff.clone());
         let presses = pressing.map(|pressing| Presses {
@@ -229,6 +232,7 @@ impl<'d> Routes<'d> {
         let buttons = presses.as_ref().map(|presses| Arc::clone(&presses.buttons));
         let mut handlers = self.events(arrived, Arc::new(news), buttons.clone())?;
         handlers.extend(desk.map(|desk| desk.handlers(&self.identify())).unwrap_or_default());
+        handlers.extend(challenges);
         handlers.push(Arc::new(Misses(missing)));
         handlers.extend(self.messages(presses.clone()));
         handlers.extend(self.views(buttons));
@@ -376,6 +380,11 @@ impl<'d> Routes<'d> {
             staff: self.staff.clone(),
             clock: self.clock.clone(),
         };
+        let questioning = Questioning {
+            sending: sending.clone(),
+            store: store.clone(),
+            routing: self.daemon.config.routing.clone(),
+        };
         let nexts = Nexts {
             store: store.clone(),
             merge: self.daemon.config.approvals.merge.clone(),
@@ -384,6 +393,7 @@ impl<'d> Routes<'d> {
             files: KeptFiles::default(),
             holds: Arc::new(sending.clone()),
             items: Arc::new(reading.clone()),
+            questions: Arc::new(questioning.clone()),
             taken: Arc::new(reading.clone()),
             records: Records::of(home, id),
         };
@@ -427,6 +437,15 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<EndedRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<MergeLinesRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<OpenRoute, _>::of(reading.clone(), identify.clone())),
+            Arc::new(Served::<question::AskRoute, _>::of(
+                questioning.clone(),
+                identify.clone(),
+            )),
+            Arc::new(Served::<question::AnswerRoute, _>::of(
+                questioning.clone(),
+                identify.clone(),
+            )),
+            Arc::new(Served::<question::OpenRoute, _>::of(questioning, identify.clone())),
             Arc::new(Served::<GivenRoute, _>::of(givens, identify.clone())),
             Arc::new(Served::<NextRoute, _>::of(nexts, identify)),
         ];

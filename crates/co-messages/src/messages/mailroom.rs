@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::messages::WatcherNotice;
 use co_core::details::Details;
-use co_core::{At, PullRequestRef, RunRef, TaskId, WATCHER, WordId};
+use co_core::{At, PullRequestRef, QuestionId, RunRef, TaskId, WATCHER, WordId};
 use co_github::Act;
 use co_store::store::CURRENT;
 use sha2::{Digest, Sha256};
@@ -25,6 +25,7 @@ use super::inbox::{Ask, Inbox};
 use super::lately::Lately;
 use super::lists::KeptList;
 use super::presses::{PressedAct, Presses};
+use super::questions::{Open, Questions};
 use super::recent::Recent;
 use super::record::{
     Awaited, AwaitedDone, AwaitedLater, AwaitedRunDone, Ending, Genesis, Imported, KindOf, Merge, MergeLine, Merged,
@@ -583,6 +584,17 @@ impl Mailroom {
         records
     }
 
+    /// The tasks' questions.
+    pub fn questions(&self) -> &Questions {
+        &self.index.questions
+    }
+
+    /// The open question that `ask` carries, handed on or not.
+    pub fn question_of(&self, ask: MessageId) -> Option<QuestionId> {
+        let carries = |open: &&Open| open.ask == ask || self.index.latest(open.ask) == ask;
+        self.questions().open().find(carries).map(|open| open.question.id)
+    }
+
     /// The items on the owner's list, in the order added.
     pub fn awaited_items(&self) -> impl Iterator<Item = &Awaited> {
         self.index.items.values()
@@ -1136,6 +1148,8 @@ struct Index {
     approved_runs: BTreeMap<RunRef, BTreeSet<String>>,
     /// Who read that a pull request merged from the end of its item on the owner's list.
     merge_told: HashMap<PullRequestRef, BTreeSet<String>>,
+    /// The tasks' questions.
+    questions: Questions,
     /// How many messages are folded: the place in the log of the last one.
     places: u64,
     /// How many records are folded, of every kind: each append and each read mark moves it.
@@ -1225,7 +1239,7 @@ impl Index {
             Record::MergeLine(line) => self.merging.entry(line.pr.clone()).or_default().push(line.clone()),
             Record::Merged(Merged { pr, .. }) => {
                 for line in self.merging.remove(pr).unwrap_or_default() {
-                    self.merged(line.id);
+                    self.closed(line.id);
                 }
             }
             Record::Gated(Switch { at, .. }) => {
@@ -1337,6 +1351,21 @@ impl Index {
             Record::RunEnded(RunEnded { run, .. }) => {
                 self.approved_runs.remove(run);
             }
+            Record::QuestionAsked(asked) => self.questions.asked(asked),
+            Record::QuestionPassed(passed) => {
+                // Whoever else its ask reached has it no more.
+                if let Some(ask) = self.questions.passed(passed) {
+                    let ask = self.latest(ask);
+                    for inbox in self.inboxes.values_mut() {
+                        inbox.resolved(ask);
+                    }
+                }
+            }
+            Record::QuestionEnded(ended) => {
+                if let Some(ask) = self.questions.end(ended) {
+                    self.closed(ask);
+                }
+            }
             Record::DecisionsShown(shown) => {
                 self.decisions_shown.insert(shown.member.clone(), shown.clone());
             }
@@ -1359,9 +1388,9 @@ impl Index {
         self.inboxes.entry(member.to_owned()).or_default()
     }
 
-    /// Answers the merge line `id` by its pull request's merge: it leaves the queue of whoever holds it, the last
-    /// member it was handed to, and each ask parked until its answer returns.
-    fn merged(&mut self, id: MessageId) {
+    /// Answers the ask `id` by what it asked for, a merge or a question's end: it leaves the queue of whoever holds it,
+    /// the last member it was handed to, and each ask parked until its answer returns.
+    fn closed(&mut self, id: MessageId) {
         let held = self.latest(id);
         if !self.answered.insert(held) {
             return;

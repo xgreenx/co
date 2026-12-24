@@ -1,8 +1,10 @@
 //! The queue's folder. Each run has `<id>.json`, which says what it is; `<id>.lock`, which its process holds while it
 //! lives; `<id>.build`, which what it started holds; `<id>.log`, the output; and `<id>.out` once somebody took it out.
 
+use std::collections::BTreeSet;
 use std::fs::{self, DirBuilder, File, TryLockError};
 use std::io::{self, Read as _, Seek as _, Write as _};
+use std::num::NonZeroUsize;
 use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -101,6 +103,15 @@ pub struct Place {
     log: File,
 }
 
+/// Where a run that waits stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Standing {
+    /// It waits until one of these has ended.
+    Behind(Vec<u64>),
+    /// It goes next, at this place of its lane.
+    First(usize),
+}
+
 /// The queue's order, held: nobody else gets a number or a turn.
 #[derive(Debug)]
 pub(crate) struct Order(File);
@@ -193,6 +204,7 @@ impl Runs {
             added,
             process: None,
             started: None,
+            place: None,
             ended: None,
             end: None,
         };
@@ -339,23 +351,39 @@ impl Runs {
         Ok(read.collect())
     }
 
-    /// The number of a run `mine` has to wait for: one that never runs beside it, and runs now or goes first.
-    pub(crate) fn ahead(&self, mine: &Entry) -> Result<Option<u64>, RunsError> {
+    /// Where `mine` stands in a lane of `places`. Two runs of one clone never go at once, so each clone that runs or goes
+    /// first in the lane takes one place, however many runs it has.
+    pub(crate) fn standing(&self, mine: &Entry, places: NonZeroUsize) -> Result<Standing, RunsError> {
+        let (mut ahead, mut barred) = (Vec::new(), false);
+        let (mut clones, mut taken) = (BTreeSet::new(), BTreeSet::new());
         for id in self.ids()?.into_iter().filter(|id| *id != mine.id) {
-            let blocks = match self.one(id) {
-                Ok(seen) => {
-                    let other = &seen.entry;
-                    seen.alive && other.excludes(mine) && (other.started.is_some() || other.precedes(mine))
-                }
+            let Ok(Seen { entry, alive, .. }) = self.one(id) else {
                 // Its locks alone tell of a run whose file does not read. One that only waits blocks nobody: it may
                 // wait for `mine` itself.
-                Err(_) => self.lives(id)? && Runs::held(&self.file(id, "build"))?,
+                if self.lives(id)? && Runs::held(&self.file(id, "build"))? {
+                    ahead.push(id);
+                    barred = true;
+                }
+                continue;
             };
-            if blocks {
-                return Ok(Some(id));
+            let same_lane = entry.what.lane == mine.what.lane;
+            let alone = entry.what.alone || mine.what.alone;
+            if !alive || !(same_lane || alone) || !(entry.started.is_some() || entry.precedes(mine)) {
+                continue;
             }
+            ahead.push(id);
+            barred |= alone || entry.what.clone == mine.what.clone;
+            if entry.started.is_some() {
+                // A run started before places were written has the first.
+                taken.insert(entry.place.unwrap_or(1));
+            }
+            clones.insert(entry.what.clone);
         }
-        Ok(None)
+        let free = (1..=places.get()).find(|place| !taken.contains(place));
+        Ok(match free {
+            Some(place) if !barred && clones.len() < places.get() => Standing::First(place),
+            _ => Standing::Behind(ahead),
+        })
     }
 
     /// Waits until the process of run `id`, and what a dead one started, is gone.

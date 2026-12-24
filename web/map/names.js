@@ -1,5 +1,5 @@
 // The orbits: a line for each, and its name where the line is seen and nothing lies on it. The orbit of what is on now
-// keeps its name also where nothing is free.
+// keeps its name also where nothing is free, and where its line runs too near the edge for the whole of it.
 
 import { el } from '../dom.js'
 import { ORBITS } from '../orbits.js'
@@ -53,12 +53,14 @@ export function names(view) {
       const taken = [...covered]
       for (const one of orbits) {
         const { width, height } = one.size
+        const least = { x: width + GAP, y: height + GAP }
+        const most = { x: 2 * view.half.x - least.x, y: 2 * view.half.y - least.y }
         /** @param {Point} point */
         const seen = ({ x, y }) =>
-          x > width + GAP &&
-          y > height + GAP &&
-          x < 2 * view.half.x - width - GAP &&
-          y < 2 * view.half.y - height - GAP &&
+          x >= least.x &&
+          y >= least.y &&
+          x <= most.x &&
+          y <= most.y &&
           taken.every(
             (box) => Math.abs(box.x - x) > box.width + width + GAP || Math.abs(box.y - y) > box.height + height + GAP,
           )
@@ -71,9 +73,15 @@ export function names(view) {
                 other.radius,
             ),
           )
-        const spots = turns(one.angle)
-          .map((angle) => ({ angle, ...view.onScreen(point(angle, one.ring, wide)) }))
-          .filter(seen)
+        /** The place inside the sky's edge, where the name still lies on its line. @template {Point} P @param {P} spot */
+        const inward = (spot) => {
+          const x = Math.max(least.x, Math.min(most.x, spot.x))
+          const y = Math.max(least.y, Math.min(most.y, spot.y))
+          return Math.abs(x - spot.x) < width && Math.abs(y - spot.y) < height ? { ...spot, x, y } : spot
+        }
+        const line = turns(one.angle).map((angle) => ({ angle, ...view.onScreen(point(angle, one.ring, wide)) }))
+        const whole = line.filter(seen)
+        const spots = whole.length || one.orbit !== 'now' ? whole : line.map(inward).filter(seen)
         const found =
           spots.find((spot) => room(spot) > GAP / 2) ??
           (one.orbit === 'now' ? spots.sort((a, b) => room(b) - room(a))[0] : undefined)

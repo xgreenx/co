@@ -6,6 +6,7 @@ pub(crate) enum Kind {
     Html,
     Css,
     Js,
+    Webp,
 }
 
 impl Kind {
@@ -15,6 +16,7 @@ impl Kind {
             Kind::Html => "text/html; charset=utf-8",
             Kind::Css => "text/css; charset=utf-8",
             Kind::Js => "text/javascript; charset=utf-8",
+            Kind::Webp => "image/webp",
         }
     }
 }
@@ -26,15 +28,15 @@ pub(crate) struct File {
     path: &'static str,
     /// What it is.
     pub(crate) kind: Kind,
-    /// Its text.
-    pub(crate) text: &'static str,
+    /// Its bytes.
+    pub(crate) body: &'static [u8],
 }
 
 /// Every file a browser loads: `build.rs` writes the list from the folder `web`.
 const FILES: &[File] = include!(concat!(env!("OUT_DIR"), "/files.rs"));
 
 /// The files of the door's page, which a browser gets before it is signed in.
-const AT_THE_DOOR: [&str; 4] = ["/door.js", "/door.css", "/look.css", "/dom.js"];
+const AT_THE_DOOR: [&str; 5] = ["/door.js", "/passkey.js", "/door.css", "/look.css", "/dom.js"];
 
 impl File {
     /// Whether a browser gets it before it is signed in. At every other address such a browser finds the door's page.

@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -14,6 +15,9 @@ use crate::subject::Repo;
 #[serde(deny_unknown_fields)]
 pub struct Lanes {
     programs: Vec<Program>,
+    /// How many runs of the main lane go at once.
+    #[serde(default = "Lanes::one")]
+    main: NonZeroUsize,
     #[serde(default)]
     front: BTreeMap<String, Front>,
     #[serde(default)]
@@ -227,6 +231,15 @@ impl NamedTests {
 }
 
 impl Lanes {
+    fn one() -> NonZeroUsize {
+        NonZeroUsize::MIN
+    }
+
+    /// How many runs of the main lane go at once; one where the settings say nothing.
+    pub fn main(&self) -> NonZeroUsize {
+        self.main
+    }
+
     /// Refuses a command the settings do not list, by its program and first word.
     pub fn admits(&self, command: &[String]) -> Result<(), Refusal> {
         if self.programs.iter().any(|program| program.starts(command)) {
