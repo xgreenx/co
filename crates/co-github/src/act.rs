@@ -3,9 +3,7 @@
 //! read from GitHub, whatever the doer said.
 
 use std::collections::BTreeMap;
-use std::fmt;
 use std::path::PathBuf;
-use std::str::FromStr;
 
 use co_core::{At, Doer, Kind, Lenient, PullRequestRef, Repo, RunRef, Sha};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -110,40 +108,16 @@ pub struct WorkflowFile(String);
 #[error("not a workflow's file: letters, digits, `-`, `_` and `.`, ending in `.yml` or `.yaml`")]
 pub struct NotAWorkflowFile;
 
-impl FromStr for WorkflowFile {
-    type Err = NotAWorkflowFile;
-
-    fn from_str(name: &str) -> Result<WorkflowFile, NotAWorkflowFile> {
+co_core::checked_text!(
+    WorkflowFile,
+    |name| {
         let stem = name.strip_suffix(".yml").or_else(|| name.strip_suffix(".yaml"));
         let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
-        match stem {
-            Some(stem) if stem.starts_with(|c: char| c.is_ascii_alphanumeric()) && stem.chars().all(plain) => {
-                Ok(WorkflowFile(name.to_owned()))
-            }
-            _ => Err(NotAWorkflowFile),
-        }
-    }
-}
-
-impl fmt::Display for WorkflowFile {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl TryFrom<String> for WorkflowFile {
-    type Error = NotAWorkflowFile;
-
-    fn try_from(name: String) -> Result<WorkflowFile, NotAWorkflowFile> {
-        name.parse()
-    }
-}
-
-impl From<WorkflowFile> for String {
-    fn from(file: WorkflowFile) -> String {
-        file.0
-    }
-}
+        stem.is_some_and(|stem| stem.starts_with(|c: char| c.is_ascii_alphanumeric()) && stem.chars().all(plain))
+    },
+    NotAWorkflowFile,
+    |_| NotAWorkflowFile
+);
 
 impl Act {
     /// The act a stored field holds; none for one of another shape, as a newer `co` may write, so that its item still

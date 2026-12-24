@@ -83,7 +83,7 @@ export const GROUNDS = {
     a *= .62;
   }
   float band = noise(vec3(q.y * 8.5, 3., 9.)) * .64 + noise(vec3(q.y * 20., 8., 1.)) * .36;
-  return vec4(band, layers(vec3(q.x * 2., q.y * 9., q.z * 2.), 5), smoothstep(.34, .10, far), smoothstep(.44, .30, far) * smoothstep(.14, .30, far));`,
+  return vec4(band, layers(vec3(q.x * 2., q.y * 9., q.z * 2.), 5), 1. - smoothstep(.10, .34, far), (1. - smoothstep(.30, .44, far)) * smoothstep(.14, .30, far));`,
     high: 'return 0.;',
     lit: `
   // The bands go at their own pace: two pictures of them take turns, so none is ever drawn out.
