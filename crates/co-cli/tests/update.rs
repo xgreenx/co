@@ -2352,6 +2352,7 @@ fn a_page_that_cannot_be_served_leaves_the_one_before() {
     let stands = paged.serves(&one);
     assert!(stands.is_some());
 
+    let unproven = paged.draw("unproven");
     let unread = paged.draw("unread");
     symlink("/usr/bin/true", repo.join("page").join("roll.js")).expect("a link");
     let linked = paged.draw("linked");
@@ -2379,7 +2380,7 @@ fn a_page_that_cannot_be_served_leaves_the_one_before() {
 
     let two = checkout.commit("two");
     for (rev, proven, why) in [
-        (&unread, vec![], "has no run of"),
+        (&unproven, vec![], "has no run of"),
         (&unread, vec![unread.as_str()], "settings web"),
         (&linked, vec![linked.as_str()], "page/roll.js is no plain file"),
         (&submodule, vec![submodule.as_str()], "page/other is no plain file"),
