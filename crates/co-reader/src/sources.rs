@@ -3,9 +3,11 @@
 
 use std::fmt::{Display, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use std::time::Duration;
 
-use co_core::{Approvals, At, Command, CommandRunner, Env, PrState, PullRequestRef, Sha, SlackSource};
+use co_core::{Approvals, At, Command, CommandRunner, Env, PrState, Proof, PullRequestRef, Sha, SlackSource, pattern};
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::look::{ANSWER, FOUND, LINES, Lines, LookError, World};
@@ -21,12 +23,15 @@ const A_FILE: &str = "--max-count=20";
 /// else count as shown.
 const NONE: &str = "none: nothing of that name is there";
 
-/// The first word of an answer, which says what its lines are.
+/// The first word of an answer, by which [`Shelf::place`] knows how to read its lines.
 const FILE: &str = "file";
 const FOLDER: &str = "folder";
 const HITS: &str = "found";
 const REQUESTS: &str = "requests";
 const PAGE: &str = "page";
+
+/// A search's hit behind its number: repository, path and line.
+static HIT: LazyLock<Regex> = pattern!(r"^(\S+) ([^:]+):(\d+): ");
 
 /// The sources of one question.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,6 +102,44 @@ impl Shelf {
         self.files.iter().filter(move |files| {
             let repo = &files.source.repository;
             repo.as_str().eq_ignore_ascii_case(repository) || repo.name().eq_ignore_ascii_case(repository)
+        })
+    }
+
+    /// The place that the line numbered `line` of `answer`, a look-up's, shows; none where it shows no such line.
+    pub(crate) fn place(&self, answer: &str, line: usize) -> Option<Proof> {
+        let (head, lines) = answer.split_once('\n')?;
+        let number = format!("{line}: ");
+        let shown = lines.lines().find_map(|text| text.strip_prefix(&number))?;
+        let (kind, name) = head.split_once(' ').unwrap_or((head, ""));
+        match kind {
+            FILE => {
+                let (repo, path) = name.split_once(' ')?;
+                self.file(repo, path, line)
+            }
+            HITS => {
+                let hit = HIT.captures(shown)?;
+                self.file(&hit[1], &hit[2], hit[3].parse().ok()?)
+            }
+            REQUESTS => {
+                let link = shown.split(' ').next()?.parse().ok()?;
+                let listed = self.requests.iter().any(|request| request.link == link);
+                listed.then_some(Proof::Request(link))
+            }
+            PAGE => {
+                let page = self.pages.iter().find(|page| page.name == name)?;
+                Some(Proof::Page(page.name.clone()))
+            }
+            _ => None,
+        }
+    }
+
+    fn file(&self, repository: &str, path: &str, line: usize) -> Option<Proof> {
+        let files = self.of(repository).find(|files| files.source.holds(Path::new(path)))?;
+        Some(Proof::File {
+            repo: files.source.repository.clone(),
+            at: files.commit.clone(),
+            path: path.to_owned(),
+            line,
         })
     }
 }
@@ -198,7 +241,10 @@ impl ShelfLooks<'_> {
         let settings = ["-c", "core.quotePath=false"].map(str::to_owned);
         let args = args.iter().map(|word| (*word).to_owned());
         let argv: Vec<String> = program.into_iter().chain(folder).chain(settings).chain(args).collect();
-        let mut env = self.env.clone().own_git();
+        // A session hands its key to every program it starts; git is told none of it.
+        let mut env = self.env.clone();
+        env.0.retain(|name, _| name == "PATH" || name == "LANG");
+        let mut env = env.own_git();
         env.0.insert("GIT_OPTIONAL_LOCKS".into(), "0".into());
         let done = self
             .runner
