@@ -44,10 +44,9 @@ test.describe('on a laptop', () => {
     const { x, y } = await box(page, '#card')
     expect(x).toBeGreaterThan(600)
     expect(y).toBeGreaterThan((await box(page, 'header .switch')).height)
-    for (const arrow of await page.locator('.space-arrow:visible').all()) {
-      const { x, width } = (await arrow.boundingBox())!
-      expect(x + width).toBeLessThanOrEqual(600)
-    }
+    // All in one look: an arrow may go between two.
+    const ends = await page.locator('.space-arrow:visible').evaluateAll((arrows) => arrows.map((arrow) => arrow.getBoundingClientRect().right))
+    expect(Math.max(...ends)).toBeLessThanOrEqual(600)
     await page.screenshot({ path: info.outputPath('beside.png') })
   })
 
