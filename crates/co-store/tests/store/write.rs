@@ -19,7 +19,7 @@ use co_fixtures::store::{Clones, GitStore, command, git};
 use co_fixtures::{Program, Suite};
 use co_store::log::LogRow;
 use co_store::roster::Roster;
-use co_store::store::{CURRENT, HELD, Journaled, MESSAGES, ROTATE_AT, Store, StoreError, Writers};
+use co_store::store::{CURRENT, HELD, MESSAGES, ROTATE_AT, Store, StoreError, Writers};
 use co_store::task::{TaskFile, Tasks};
 use serde::ser::Error as _;
 use serde::{Serialize, Serializer};
@@ -818,13 +818,10 @@ fn a_write_taken_back_is_journaled() {
         "commit" => Err(refused()),
         _ => call.run(),
     }));
-    let (_, before) = store.journaled(None).expect("the journal");
+    let before = store.written().expect("the journal");
     let failed = store.write(|write| write.add_lines(TASK, &["a line".to_owned()], "test"));
     assert!(failed.is_err());
-    assert_ne!(
-        store.journaled(Some(before)).expect("the journal").0,
-        Journaled::Nothing
-    );
+    assert_ne!(store.written().expect("the journal"), before);
 }
 
 #[test]
