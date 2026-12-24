@@ -113,6 +113,7 @@
 @keyframes rise { from { opacity: 0; transform: scale(0.9); } }
 .head { flex: none; display: flex; align-items: center; gap: 0.7rem; padding: 1rem 0.75rem 0.75rem; }
 .page h3 { font-size: 1.3rem; }
+.head h2 { flex: 1; }
 .page .inside { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 1rem max(1rem, env(safe-area-inset-bottom)); }
 .page .inside > * + * { margin-top: 1.4rem; }
 .page .inside h3 { margin-bottom: 0.4rem; color: var(--quiet); font-size: var(--t-small); font-weight: 400; }
@@ -168,5 +169,7 @@
   .acts { margin-top: auto; padding-top: 0.6rem; }
   .page .inside > * { width: min(100%, 40rem); margin-inline: auto; }
 }
+/* A low window keeps the four answers in sight. */
+@container deck (min-width: 35rem) and (max-height: 46rem) { .home { grid-template-rows: 3.25rem minmax(0, 1.7fr) minmax(0, 0.5fr) minmax(0, 0.5fr); } }
 @media (prefers-color-scheme: light) { .deck { --veil: 94%; } }
 @media (prefers-reduced-motion: reduce) { .deck .runs { display: none; } }
