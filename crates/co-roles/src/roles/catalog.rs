@@ -338,15 +338,16 @@ impl Catalog {
         }
     }
 
-    /// The role `key` when it may review a PR: its position works in flow step 8, and this is the card it reviews
-    /// with.
+    /// The role `key` when it may review a PR: the one a review runs by, or one whose position works in flow step 8, with
+    /// the card it reviews with.
     pub fn reviewer(&self, key: &str) -> Result<&Role, CatalogError> {
         let role = self.role(key)?;
-        if !role.reviews() {
+        let reviews = |role: &Role| role.key == self.peer() || role.reviews();
+        if !reviews(role) {
             let lenses: Vec<&str> = self
                 .roles
                 .values()
-                .filter(|r| r.reviews())
+                .filter(|r| reviews(r))
                 .map(|r| r.key.as_str())
                 .collect();
             return Err(CatalogError::Invalid(format!(

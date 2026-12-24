@@ -926,15 +926,18 @@ fn a_message_to_a_member_that_is_off_is_refused_with_the_reason() {
 fn a_message_to_a_role_the_company_lacks_goes_to_its_manager() {
     let asked = |desk: &Desk| desk.ask("release-operator", "is the release ready?");
     let desk = Desk::with_roles(&["manager", "developer"]);
-    desk.holds("boss", "manager");
+    desk.holds("local_boss", "manager");
     let sent = asked(&desk).unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!((sent.sessions(), sent.id), (vec!["boss".to_owned()], MessageId::DAEMON));
-    desk.holds("rel", "release-operator");
+    assert_eq!(
+        (sent.sessions(), sent.id),
+        (vec!["local_boss".to_owned()], MessageId::DAEMON)
+    );
+    desk.holds("local_rel", "release-operator");
     let sent = asked(&desk).unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(sent.sessions(), ["rel"]);
+    assert_eq!(sent.sessions(), ["local_rel"]);
 
     let desk = Desk::new();
-    desk.holds("boss", "manager");
+    desk.holds("local_boss", "manager");
     let refused = asked(&desk).map(|sent| sent.sessions());
     assert!(refused.is_err(), "{refused:?}");
 }

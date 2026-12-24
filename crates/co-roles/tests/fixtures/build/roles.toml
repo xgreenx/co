@@ -2,3 +2,6 @@
 [personality]
 repo = "ada/personality"
 commit = "cccccccccccccccccccccccccccccccccccccccc"
+
+[role.manager]
+card = "manager"

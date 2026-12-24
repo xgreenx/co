@@ -411,6 +411,12 @@ fn a_standing_member_holds_any_role_but_the_manager_s() {
 fn what_no_role_of_the_company_can_give_is_refused_when_the_tables_load() {
     let refused = |file: &str, from: &str, to: &str| {
         let company = Rewritten::new();
+        // A table refuses a position approvals.toml does not list before the roles are asked.
+        company.rewrite(
+            "approvals.toml",
+            "roles = [",
+            "roles = [\"auditor\", \"baker\", \"cook\",",
+        );
         company.rewrite(file, from, to);
         Config::load(&company.build()).err().map(|why| why.to_string())
     };
