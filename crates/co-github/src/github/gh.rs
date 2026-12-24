@@ -25,8 +25,8 @@ use crate::github::listed::{Listed, ViewedPr};
 use crate::github::pause::{Pauses, Quota};
 use crate::github::process::{Run, Tool};
 use crate::github::pull_request::{
-    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeMethods, MergeState, Merged, Note,
-    PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
+    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, Headline, LinkState, MergeMethods, MergeState, Merged,
+    Note, PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
 };
 use crate::github::reader::ReadTokens;
 use crate::github::rest::{
