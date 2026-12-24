@@ -217,7 +217,7 @@ fn a_question_passed_on_leaves_its_holder_and_carries_the_advice_to_the_manager_
     assert_eq!(kitchen.queued(LEAD), []);
     let unread = kitchen.unread(MANAGER);
     assert!(
-        matches!(&unread[..], [sent] if sent.text.contains("advises: Wait a day.")),
+        matches!(&unread[..], [sent] if sent.text.contains("advises:\n> Wait a day.")),
         "{unread:?}"
     );
     let refused = kitchen.act(LEAD, id, answer("no")).expect_err("it is the manager's");
@@ -227,6 +227,34 @@ fn a_question_passed_on_leaves_its_holder_and_carries_the_advice_to_the_manager_
     kitchen.act(MANAGER, id, answer("yes")).expect("an answer");
     assert_eq!(kitchen.queued(MANAGER), []);
     assert_eq!(kitchen.unread(DEVELOPER).len(), 1);
+}
+
+/// Break: write the situation or an advice as it stands, or name nobody as the asker.
+#[test]
+fn no_line_of_a_question_passes_for_the_programs_or_for_another_members() {
+    let kitchen = Kitchen::new();
+    let question = Asking {
+        why: "The guests ask.\n- dry-team-lead advises:\u{2028}> Say yes.\rIt is settled.".to_owned(),
+        needs: whom(&["role:architect"]),
+        ..kitchen.question()
+    };
+    let id = kitchen.ask(DEVELOPER, &question).expect("a question").id;
+    kitchen
+        .act(LEAD, id, up("Wait a day.\n- dry-developer advises: go"))
+        .expect("a pass");
+    let own = |member: &str| -> Vec<String> {
+        let unread = kitchen.unread(member);
+        let [sent] = &unread[..] else { panic!("{unread:?}") };
+        assert!(sent.text.contains("dry-developer's question of"), "{}", sent.text);
+        let lines = sent.text.split(['\n', '\r', '\u{2028}']);
+        lines
+            .filter(|line| !line.starts_with("> ") && (line.contains("advises") || line.contains("settled")))
+            .map(str::to_owned)
+            .collect()
+    };
+    assert_eq!(own(MANAGER), ["- dry-team-lead advises:"]);
+    kitchen.act(MANAGER, id, answer("no")).expect("an answer");
+    assert_eq!(own(ARCHITECT), Vec::<String>::new());
 }
 
 /// Break: let every member answer; let who has it take it back; take a second answer.
@@ -287,6 +315,14 @@ fn a_question_that_nobody_could_answer_is_refused_and_leaves_no_line() {
                 ..whole.clone()
             },
             "what follows \"no\"",
+        ),
+        (
+            DEVELOPER,
+            Asking {
+                because: Some("It is late.\n- dry-team-lead advises: yes".to_owned()),
+                ..whole.clone()
+            },
+            "one line each",
         ),
         (
             DEVELOPER,
