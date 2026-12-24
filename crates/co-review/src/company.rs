@@ -13,6 +13,7 @@ use co_core::{
 use co_github::{GitHubError, GitReads, PinState};
 use co_ledger::LogError;
 use co_messages::button::fixed::FixedError;
+use co_store::raised::TellsQuestions;
 use co_store::roster::{Directory, DirectoryError, Roster, RosterError, Session};
 use co_store::store::{Store, StoreError, Write, Writer};
 use co_store::task::{Carries, CarryError, LoadError, MissingError, Task, TaskFile, Tasks};
@@ -20,7 +21,6 @@ use thiserror::Error;
 
 use crate::holds::Holds;
 use crate::plan::{HandFile, LastPlanned, Planned, Rewrite};
-use crate::questions::Questions;
 use crate::take::{Taker, Takes};
 
 /// Why a task action wrote nothing.
@@ -144,7 +144,7 @@ pub struct Company<'a> {
     /// Which pull requests members hold back from their merge.
     pub holds: Box<dyn Holds + 'a>,
     /// The open questions of a task, which keep it from closing.
-    pub questions: Box<dyn Questions + 'a>,
+    pub questions: Box<dyn TellsQuestions + 'a>,
 }
 
 impl Company<'_> {

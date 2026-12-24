@@ -11,6 +11,7 @@ use co_core::{
 use co_fixtures::Suite;
 use co_fixtures::github::{ALL_METHODS, Batch, FakeGitHub};
 use co_github::{Carries, Carry, Known, MergeMethods, MergeStatus, ReviewDecision};
+use co_store::raised::{Raised, RaisedId, Stands, TaskQuestions};
 use co_store::task::{MergeState, Merger, Merges, Moves, NoCarry, Owners, Staffing, Step, Task};
 use indexmap::IndexMap;
 
@@ -190,6 +191,7 @@ struct Around {
     gone: BTreeSet<String>,
     rows: Vec<Row>,
     merges: AtMerge,
+    questions: TaskQuestions,
 }
 
 impl Around {
@@ -198,6 +200,7 @@ impl Around {
             gone: BTreeSet::new(),
             rows: Vec::new(),
             merges: AtMerge::lead(),
+            questions: TaskQuestions::default(),
         }
     }
 
@@ -220,6 +223,7 @@ impl Around {
             staffing: &staffing,
             rows: &self.rows,
             merges: &self.merges,
+            questions: &self.questions,
         };
         task.turns(carry).next_owners(&moves)
     }
@@ -866,6 +870,33 @@ fn a_blocker_to_the_owner_holds_the_task() {
     ];
     let task_ = task(steps(&[Step::Execution]).into_iter().chain(bodies));
     Around::new().owners(&task_).is(&[], &format!("blocker B1 to {OWNER}"));
+}
+
+/// Break: count each open question as one that blocks, or none.
+#[test]
+fn only_a_question_that_blocks_takes_the_place_of_the_other_moves() {
+    let task_ = task(steps(&[Step::Execution]));
+    let asking = |to: &str, blocks| {
+        let raised = Raised {
+            id: RaisedId::Question("Q-0003".parse().expect("an id")),
+            to: to.to_owned(),
+            since: AT.parse().expect("a moment"),
+            blocks,
+            stands: Stands::Open {
+                asker: DEV.to_owned(),
+                what: "which chain?".to_owned(),
+            },
+        };
+        let task = task_.id.parse().expect("an id");
+        let around = Around {
+            questions: [(task, raised)].into_iter().collect(),
+            ..Around::new()
+        };
+        around.owners(&task_)
+    };
+    asking("team-lead", false).is(&[(LEAD, "name the next PR or step on")], "");
+    asking("manager", true).is(&[(MGR, "answer blocker Q-0003")], "");
+    asking(OWNER_WORD, true).is(&[], &format!("blocker Q-0003 to {OWNER}"));
 }
 
 #[test]

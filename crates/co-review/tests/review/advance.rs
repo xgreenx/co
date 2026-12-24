@@ -14,7 +14,7 @@ use co_review::step::Seen;
 use co_review::verdict::Judgment;
 use co_store::task::{Step, Task, Tasks};
 
-use crate::fixture::{Desk, Outcome};
+use crate::fixture::{Desk, Outcome, question, unanswered};
 
 /// The second PR the cases link.
 const OTHER: &str = pr!(10);
@@ -503,7 +503,7 @@ fn a_task_at_learning_stays_there_until_its_question_ended() -> Outcome {
     for step in [Step::Knowledge, Step::Learning] {
         desk.co("manager").step(&desk.task, step, "")?;
     }
-    for told in [Some(vec!["Q-0007".parse()?]), None] {
+    for told in [Some(vec![question("Q-0007", unanswered())?]), None] {
         desk.questions.0.replace(told);
         let task = desk.co("manager").advance(&desk.task, &Seen::default())?;
         assert_eq!(task.step(), Step::Learning);

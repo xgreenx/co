@@ -8,6 +8,7 @@ use co_core::{
     Assigned, At, Blocker, Body, Build, CompanySession, Created, Decision, Event, Joined, PrLinked, Resolved,
     StepTaken, Verdict,
 };
+use co_store::raised::{Raised, RaisedId, Stands, TaskQuestions};
 use co_store::roster::{CLAUDE, Change, Directory, Roster, Session};
 use co_store::task::Task;
 
@@ -142,8 +143,9 @@ fn members(set: &BTreeSet<&str>) -> Vec<String> {
 
 #[test]
 fn a_task_is_quiet_with_a_pr_no_changes_verdict_and_nobody_blocked() {
-    assert!(task("T-0001", linked()).quiet());
-    assert!(!task("T-0001", []).quiet(), "no PR");
+    let quiet = |task: &Task| TaskQuestions::default().quiet(task);
+    assert!(quiet(&task("T-0001", linked())));
+    assert!(!quiet(&task("T-0001", [])), "no PR");
     let blocker = Blocker {
         id: "B1".into(),
         role: "developer".into(),
@@ -160,15 +162,28 @@ fn a_task_is_quiet_with_a_pr_no_changes_verdict_and_nobody_blocked() {
     let blocked = linked()
         .into_iter()
         .chain([(DEV, blocker.into()), (MGR, resolved.into())]);
-    assert!(!task("T-0001", blocked).quiet(), "a resolved blocker");
+    assert!(!quiet(&task("T-0001", blocked)), "a resolved blocker");
+    let after = |blocks| -> TaskQuestions {
+        let raised = Raised {
+            id: RaisedId::Question("Q-0001".parse().expect("an id")),
+            to: "manager".to_owned(),
+            since: AT.parse().expect("a moment"),
+            blocks,
+            stands: Stands::Ended(AT.parse().expect("a moment")),
+        };
+        [("T-0001".parse().expect("an id"), raised)].into_iter().collect()
+    };
+    let linked_ = task("T-0001", linked());
+    assert!(!after(true).quiet(&linked_), "a blocking question that ended");
+    assert!(after(false).quiet(&linked_), "a question that blocks nothing");
     let route = linked()
         .into_iter()
         .chain([(ARCH, verdict("route", None, "architect", Decision::Changes))]);
-    assert!(!task("T-0001", route).quiet(), "the route sent back");
+    assert!(!quiet(&task("T-0001", route)), "the route sent back");
     let own = linked()
         .into_iter()
         .chain([(DEV, verdict(URL, Some("b"), "developer", Decision::Changes))]);
-    assert!(!task("T-0001", own).quiet(), "the PR author's own change request");
+    assert!(!quiet(&task("T-0001", own)), "the PR author's own change request");
 }
 
 /// A quiet task closes with its manager's row alone; once it was sent back every member owes but its standing team
@@ -182,16 +197,17 @@ fn the_members_owing_no_answer_are_the_quiet_tasks_and_the_standing_leads_the_br
         Hand::of("arch-2", ARCH, "architect").hired(CLAUDE),
         fired("arch-2"),
     ]);
+    let none = TaskQuestions::default();
     let quiet = task("T-0001", linked());
-    let owe_none = staff.owe_none(&quiet, &build).expect("the roles");
+    let owe_none = staff.owe_none(&quiet, &none, &build).expect("the roles");
     assert_eq!(members(&owe_none), [ARCH, DEV, LEAD, RED]);
     let sent_back = linked()
         .into_iter()
         .chain([(LEAD, verdict(URL, Some("a"), "team-lead", Decision::Changes))]);
     let sent_back = task("T-0001", sent_back);
-    let owe_none = staff.owe_none(&sent_back, &build).expect("the roles");
+    let owe_none = staff.owe_none(&sent_back, &none, &build).expect("the roles");
     assert_eq!(members(&owe_none), [ARCH, LEAD, RED]);
-    let nobody_standing = roster(&[]).owe_none(&sent_back, &build).expect("the roles");
+    let nobody_standing = roster(&[]).owe_none(&sent_back, &none, &build).expect("the roles");
     assert_eq!(
         members(&nobody_standing),
         [RED],

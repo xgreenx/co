@@ -9,8 +9,7 @@ use std::path::{Path, PathBuf};
 
 use co_core::company::OWNER_WORD;
 use co_core::{
-    At, Body, Build, Clock, Config, Decision, MergeTable, PullRequestRef, QuestionId, Refusal, ReposAdded, TaskId,
-    Verdict,
+    At, Body, Build, Clock, Config, Decision, MergeTable, PullRequestRef, Refusal, ReposAdded, TaskId, Verdict,
 };
 use co_fixtures::store::Clones;
 use co_fixtures::tasks::{REPO, TaskFolder, URL, verdict_of};
@@ -20,7 +19,7 @@ use co_review::block::Block;
 use co_review::company::{Company, CompanyError};
 use co_review::holds::Holds;
 use co_review::plan::{HandFile, Rewrite};
-use co_review::questions::Questions;
+use co_store::raised::{Raised, RaisedId, Stands, TaskQuestions, TellsQuestions};
 use co_store::roster::{Change, FOLDER, Session};
 use co_store::store::{Store, StoreError, Writer, Writers};
 use co_store::task::{LoadError, NoCarry, Tasks};
@@ -90,13 +89,38 @@ impl Holds for &Told {
     }
 }
 
-/// The open questions a test sets; none, and nobody tells them.
-pub(crate) struct AskedOf(pub(crate) RefCell<Option<Vec<QuestionId>>>);
+/// The questions a test sets; none, and nobody tells them.
+pub(crate) struct AskedOf(pub(crate) RefCell<Option<Vec<Raised>>>);
 
-impl Questions for &AskedOf {
-    fn open(&self, task: &TaskId) -> Result<Vec<QuestionId>, Refusal> {
+/// The question `id` to the manager, which blocks nothing and `stands` so.
+pub(crate) fn question(id: &str, stands: Stands) -> Outcome<Raised> {
+    Ok(Raised {
+        id: RaisedId::Question(id.parse()?),
+        to: "manager".to_owned(),
+        since: LATER.parse()?,
+        blocks: false,
+        stands,
+    })
+}
+
+/// How a question stands that nobody ended.
+pub(crate) fn unanswered() -> Stands {
+    Stands::Open {
+        asker: "local_asker".to_owned(),
+        what: "Which colour?".to_owned(),
+    }
+}
+
+impl TellsQuestions for &AskedOf {
+    fn of(&self, tasks: &[TaskId]) -> Result<TaskQuestions, Refusal> {
         let told = self.0.borrow().clone();
-        told.ok_or_else(|| Refusal::new(format!("nobody tells whether {task} has an open question")))
+        let told = told.ok_or_else(|| Refusal::new("nobody tells the open questions"))?;
+        let each = |task: &TaskId| {
+            told.iter()
+                .map(|raised| (task.clone(), raised.clone()))
+                .collect::<Vec<_>>()
+        };
+        Ok(tasks.iter().flat_map(each).collect())
     }
 }
 

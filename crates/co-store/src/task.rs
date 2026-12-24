@@ -16,8 +16,8 @@ use std::str::FromStr;
 
 use co_core::company::{OWNER, PROGRAM_REPOSITORY, REPOSITORY};
 use co_core::{
-    At, Blocker, Body, Decision, Event, Group, MANAGER, NoteId, Orbit, PrSettled, PrState, PullRequestRef, Refusal,
-    Resolved, Route, RouteName, Row, RunRef, TEAM_LEAD, Verdict, WordId,
+    At, Blocker, Body, Event, Group, MANAGER, NoteId, Orbit, PrSettled, PrState, Refusal, Resolved, Route, RouteName,
+    Row, RunRef, TEAM_LEAD, Verdict, WordId,
 };
 use indexmap::IndexMap;
 use jiff::Timestamp;
@@ -737,12 +737,6 @@ impl Task {
         self.prs.get(url).map(String::as_str)
     }
 
-    /// Whether a PR is linked, no verdict was `changes` and nobody was blocked.
-    pub fn quiet(&self) -> bool {
-        let changes = self.verdicts.iter().any(|v| v.body.decision == Decision::Changes);
-        !self.prs.is_empty() && self.blockers.is_empty() && !changes
-    }
-
     /// The blockers no resolution answered.
     pub fn open_blockers(&self) -> Vec<&Blocker> {
         self.blockers
@@ -750,15 +744,6 @@ impl Task {
             .filter(|(id, _)| !self.resolutions.contains_key(*id))
             .map(|(_, blocker)| &blocker.body)
             .collect()
-    }
-
-    /// Whether an open blocker links `pr`, which waits on that blocker's word.
-    pub fn blocks(&self, pr: &PullRequestRef) -> bool {
-        let blockers = self.open_blockers();
-        let mut linked = blockers
-            .iter()
-            .flat_map(|blocker| PullRequestRef::linked(&blocker.what));
-        linked.any(|other| other == *pr)
     }
 
     /// Every subject the task links or holds a verdict on.

@@ -28,8 +28,8 @@ use co_command::ghapp::{App, AppConfig, Asked, Signals, Waits};
 use co_command::git::GitValue;
 use co_core::daemon::{Socket, StoreId, StoreKind};
 use co_core::{
-    At, Build, Clock, Command, CommandRunner, Config, Env, Home, PrState, QuestionId, Refusal, SessionRecords,
-    StaffLimits, System, SystemClock, TaskId, Unwound, WATCHER, Wakes,
+    At, Build, Clock, Command, CommandRunner, Config, Env, Home, PrState, Refusal, SessionRecords, StaffLimits, System,
+    SystemClock, TaskId, Unwound, WATCHER, Wakes,
 };
 use co_github::{Carry, Gh, Known, Mirrors, Source};
 use co_messages::members::KeptStaff;
@@ -43,13 +43,13 @@ use co_messages::underway::Underway;
 use co_reader::{ReaderToml, ReportReader};
 use co_review::company::Company;
 use co_review::holds::Untold;
-use co_review::questions::Questions;
 use co_review::step::Seen;
 use co_run::Runs as Queue;
 use co_session::conversation::Reads;
 use co_staff::harness::Launchers;
 use co_staff::staff::Standings;
 use co_store::publish::{LOG, Spawn};
+use co_store::raised::{TaskQuestions, TellsQuestions};
 use co_store::roster::Session;
 use co_store::store::{Store, Writers};
 use co_store::task::Task;
@@ -125,12 +125,12 @@ struct StoreSettles {
     room: Arc<Room>,
 }
 
-/// The open questions in the daemon's own mailroom.
+/// The questions in the daemon's own mailroom.
 struct RoomQuestions<'r>(&'r Room);
 
-impl Questions for RoomQuestions<'_> {
-    fn open(&self, task: &TaskId) -> Result<Vec<QuestionId>, Refusal> {
-        Ok(self.0.read(|mailroom| mailroom.questions().of(task)))
+impl TellsQuestions for RoomQuestions<'_> {
+    fn of(&self, tasks: &[TaskId]) -> Result<TaskQuestions, Refusal> {
+        Ok(self.0.read(|mailroom| mailroom.questions().of(tasks)))
     }
 }
 

@@ -19,9 +19,10 @@ use co_messages::answer::{Answer, Asking};
 use co_messages::envelope::MessageId;
 use co_messages::messages::record::Wake;
 use co_messages::msg::taken::{TakenBy, Takers};
-use co_messages::question::{Waiting, Waits};
+use co_messages::question::{RaisedRoute, Waiting, Waits};
 use co_messages::queue::{HeldPr, HoldsRoute, Item, OpenRoute};
 use co_store::queue::Queues;
+use co_store::raised::TaskQuestions;
 use co_store::task::{Carries, Judge, KeptFiles, NoCarry, Said};
 use co_watch::conflicts::{Conflict, ConflictsTold, Request};
 use co_watch::duty::Records;
@@ -96,6 +97,7 @@ impl Desk {
             files: &KeptFiles::default(),
             conflicts: self.conflicts.as_ref(),
             holds: &|_| self.holds.clone(),
+            questions: &|_| Ok(TaskQuestions::default()),
         };
         Next::of(&format!("local_{key}"), &reads, carry, Vec::new())
     }
@@ -149,6 +151,12 @@ struct OneQuestion;
 impl Waits for OneQuestion {
     fn waiting(&self, _: &str) -> Vec<Waiting> {
         vec![question("Q-0001", "M-0008", true, false)]
+    }
+}
+
+impl Answer<RaisedRoute> for OneQuestion {
+    fn answer(&self, _: &Asking, _: Vec<TaskId>) -> Result<TaskQuestions, Refusal> {
+        Ok(TaskQuestions::default())
     }
 }
 
@@ -598,6 +606,7 @@ fn a_second_ask_makes_no_compare() {
         holds: Arc::new(Items(Vec::new())),
         items: Arc::new(Items(vec![item("M-0008", true)])),
         questions: Arc::new(OneQuestion),
+        raised: Arc::new(OneQuestion),
         taken: Arc::new(Taken(vec![taken("M-0009", "dev-9")])),
         records: Records {
             folder: cache.path().join("none"),
@@ -736,6 +745,7 @@ fn only_the_queues_asks_and_owed_answers_print() {
         files: &KeptFiles::default(),
         conflicts: Some(&ConflictsTold::default()),
         holds: &|_| Ok(Vec::new()),
+        questions: &|_| Ok(TaskQuestions::default()),
     };
     let learned = Item::Learned { task: task("T-0073") };
     let queue = vec![item("M-0007", false), item("M-0008", true), learned];

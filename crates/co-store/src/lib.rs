@@ -17,6 +17,7 @@ pub mod lookup;
 pub mod page;
 pub mod publish;
 pub mod queue;
+pub mod raised;
 pub mod roster;
 pub mod store;
 pub mod task;

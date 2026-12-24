@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use co_core::company::OWNER_WORD;
 use co_core::details::{Choice, Say};
 use co_core::{At, DecisionId, Lenient, QuestionId, TaskId, WordId};
+use co_store::raised::{Raised, RaisedId, Stands, TaskQuestions};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use super::record::MessageId;
@@ -35,6 +36,9 @@ pub struct Question {
     /// Why.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub because: String,
+    /// Whether the task's other moves wait for the answer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub blocks: bool,
     /// Who else is blocked until the answer.
     #[serde(default, deserialize_with = "Whom::known", skip_serializing_if = "Vec::is_empty")]
     pub needs: Vec<Whom>,
@@ -179,6 +183,21 @@ pub struct Open {
     pub advice: Vec<Advice>,
 }
 
+impl From<&Open> for Raised {
+    fn from(open: &Open) -> Raised {
+        Raised {
+            id: RaisedId::Question(open.question.id),
+            to: open.to.clone(),
+            since: open.since,
+            blocks: open.question.blocks,
+            stands: Stands::Open {
+                asker: open.question.asker.clone(),
+                what: open.question.what.clone(),
+            },
+        }
+    }
+}
+
 /// An answer of the owner's that is no decision yet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Undecided {
@@ -194,11 +213,21 @@ pub struct Undecided {
     pub at: At,
 }
 
+/// What stays of a question once it ended, beside how it did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Past {
+    /// The task it was asked for.
+    task: TaskId,
+    /// Whom it waited on last, since when and until when, and whether it blocked.
+    raised: Raised,
+}
+
 /// Every question the log holds.
 #[derive(Debug, Default)]
 pub struct Questions {
     open: BTreeMap<QuestionId, Open>,
     ended: BTreeMap<QuestionId, Ended>,
+    past: BTreeMap<QuestionId, Past>,
     undecided: BTreeMap<QuestionId, Undecided>,
     last: Option<QuestionId>,
 }
@@ -266,6 +295,12 @@ impl Questions {
     /// Folds `ended` in; the ask that carried the question until then.
     pub(crate) fn end(&mut self, ended: &Ended) -> Option<MessageId> {
         let open = self.open.remove(&ended.id)?;
+        let raised = Raised {
+            stands: Stands::Ended(ended.at),
+            ..Raised::from(&open)
+        };
+        let task = open.question.about.task.clone();
+        self.past.insert(ended.id, Past { task, raised });
         if let How::Owner {
             word,
             settles: Some(settles),
@@ -299,10 +334,22 @@ impl Questions {
         self.ended.get(&id)
     }
 
-    /// The open questions of `task`, in the order asked.
-    pub fn of(&self, task: &TaskId) -> Vec<QuestionId> {
-        let open = self.open().filter(|open| open.question.about.task == *task);
-        open.map(|open| open.question.id).collect()
+    /// The questions of `tasks`, the ended ones too, in the order asked.
+    pub fn of(&self, tasks: &[TaskId]) -> TaskQuestions {
+        let open = self
+            .open
+            .iter()
+            .map(|(id, open)| (*id, &open.question.about.task, Raised::from(open)));
+        let past = self
+            .past
+            .iter()
+            .map(|(id, past)| (*id, &past.task, past.raised.clone()));
+        let mut asked: Vec<_> = open.chain(past).filter(|(_, task, _)| tasks.contains(task)).collect();
+        asked.sort_unstable_by_key(|(id, ..)| *id);
+        asked
+            .into_iter()
+            .map(|(_, task, raised)| (task.clone(), raised))
+            .collect()
     }
 
     /// The open questions, in the order asked.
