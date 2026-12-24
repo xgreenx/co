@@ -69,7 +69,7 @@ pub enum BookError {
         /// Why.
         source: ChatRecordError,
     },
-    /// A step of a message that was never heard, or is kept no more.
+    /// A step of a message that was never heard, is forgotten, or is kept no more.
     #[error("the record holds no such message")]
     Unheard,
 }
@@ -145,9 +145,9 @@ impl Book {
 
     /// Writes down the next `step` of `message`.
     pub fn step(&mut self, message: &ChatMessage, step: ChatStep, at: At) -> Result<(), BookError> {
-        match self.messages.contains_key(message) {
-            true => self.write(ChatRecord::new(at, message.clone(), step)),
-            false => Err(BookError::Unheard),
+        match self.messages.get(message) {
+            Some(steps) if !Book::is_forgotten(steps) => self.write(ChatRecord::new(at, message.clone(), step)),
+            Some(_) | None => Err(BookError::Unheard),
         }
     }
 
@@ -167,11 +167,12 @@ impl Book {
 
     /// The steps of each message that is not done, in the order of the messages.
     pub fn unfinished(&self) -> impl Iterator<Item = &[ChatRecord]> {
-        self.messages.values().map(Vec::as_slice).filter(|steps| {
-            !steps
-                .last()
-                .is_some_and(|last| matches!(last.step, ChatStep::Done { .. }))
-        })
+        let steps = self.messages.values().map(Vec::as_slice);
+        steps.filter(|steps| !steps.last().is_some_and(|last| last.step.is_last()))
+    }
+
+    fn is_forgotten(steps: &[ChatRecord]) -> bool {
+        matches!(steps, [record] if record.step == ChatStep::Forgotten)
     }
 
     /// The last message heard in `conversation`.
@@ -187,13 +188,19 @@ impl Book {
             .max()
     }
 
-    /// Deletes all that is written of `message`. Answers whether there was anything.
+    /// Deletes who wrote `message`, what it says and what became of it. That it was heard stays as long as it would
+    /// have. Answers whether there was anything to delete.
     pub fn forget(&mut self, message: &ChatMessage) -> Result<bool, BookError> {
-        let gone = self.messages.remove(message).is_some();
-        if gone {
-            self.rewrite()?;
+        let Some(steps) = self.messages.get_mut(message) else {
+            return Ok(false);
+        };
+        let [heard, ..] = &steps[..] else { return Ok(false) };
+        if Book::is_forgotten(steps) {
+            return Ok(false);
         }
-        Ok(gone)
+        *steps = vec![ChatRecord::new(heard.at, message.clone(), ChatStep::Forgotten)];
+        self.rewrite()?;
+        Ok(true)
     }
 
     /// Deletes what is kept no more at `now`.
