@@ -267,7 +267,7 @@ impl Pressing {
     }
 
     /// Who mends the conflict of what `item` merges; none where none is known.
-    pub(super) fn conflict(room: &Room, item: &Item) -> Option<String> {
+    pub(crate) fn conflict(room: &Room, item: &Item) -> Option<String> {
         let Some(Act::Merge { pr, head, .. }) = &item.button else {
             return None;
         };

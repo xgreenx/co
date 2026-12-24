@@ -32,7 +32,7 @@ impl Store {
 
     /// The message log's older files, oldest first, by the number in their name; a task's log is its current file
     /// alone. A link or a folder is none of them. None where a listed file is gone: a rename crossed the listing.
-    pub(super) fn older(&self, folder: &str) -> Result<Option<Vec<OsString>>, StoreError> {
+    pub(crate) fn older(&self, folder: &str) -> Result<Option<Vec<OsString>>, StoreError> {
         let directory = self.root.join(folder);
         let mut names = Vec::new();
         for name in self.logs(folder)? {
@@ -54,7 +54,7 @@ impl Store {
 
     /// Every name in the message log's folder that ends in `.jsonl`, but its current file's, of any kind: a link or a
     /// folder still holds its number, so a rotation numbers past it. A task's folder has none.
-    pub(super) fn logs(&self, folder: &str) -> Result<Vec<OsString>, StoreError> {
+    pub(crate) fn logs(&self, folder: &str) -> Result<Vec<OsString>, StoreError> {
         if folder != MESSAGES {
             return Ok(Vec::new());
         }
@@ -83,14 +83,14 @@ impl Store {
 
 /// The first number in a file's name, compared by value at any length; 0 for a name with none.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct Number<'a> {
+pub(crate) struct Number<'a> {
     length: usize,
     digits: &'a [u8],
 }
 
 impl<'a> Number<'a> {
     /// The first run of digits in `name`, without its leading zeros.
-    pub(super) fn of(name: &'a OsStr) -> Number<'a> {
+    pub(crate) fn of(name: &'a OsStr) -> Number<'a> {
         let bytes = name.as_bytes();
         let Some(start) = bytes.iter().position(u8::is_ascii_digit) else {
             return Number { length: 0, digits: &[] };
@@ -105,7 +105,7 @@ impl<'a> Number<'a> {
     }
 
     /// Its value; none past `u64`.
-    pub(super) fn value(&self) -> Option<u64> {
+    pub(crate) fn value(&self) -> Option<u64> {
         self.digits
             .iter()
             .try_fold(0u64, |n, digit| n.checked_mul(10)?.checked_add(u64::from(digit - b'0')))

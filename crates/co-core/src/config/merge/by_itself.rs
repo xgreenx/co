@@ -107,7 +107,7 @@ impl SelfMerges {
 
 impl MergeTable {
     /// Reads the table's importances beside `routing`.
-    pub(super) fn route_by_itself(&mut self, routing: &Routing) -> Result<(), ConfigError> {
+    pub(crate) fn route_by_itself(&mut self, routing: &Routing) -> Result<(), ConfigError> {
         self.by_itself.as_mut().map_or(Ok(()), |table| table.route(routing))
     }
 

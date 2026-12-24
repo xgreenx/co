@@ -125,7 +125,7 @@ impl Public {
 
     /// Whether a call that writes to `repo` writes here: by its name or its link there, by a repository its `-R` may
     /// name, or by a link of its own.
-    pub(super) fn takes(&self, repo: &str, call: GhCall<'_>) -> bool {
+    pub(crate) fn takes(&self, repo: &str, call: GhCall<'_>) -> bool {
         self.repo.named_in(repo)
             || call.repos().any(|named| self.repo.named_in(named))
             || call.links().any(|linked| self.repo.named_in(&linked))
@@ -155,7 +155,7 @@ impl Shim<'_> {
     /// run. `input` is the standard input already read, else it is read from `stdin`
     /// where the call takes it; either way
     /// gh reads it from its start.
-    pub(super) fn screen(
+    pub(crate) fn screen(
         &self,
         public: &Public,
         call: GhCall<'_>,

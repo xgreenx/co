@@ -38,7 +38,7 @@ impl Remotes<'_> {
 
 impl Shim<'_> {
     /// The one repository git's remotes name in this folder; after a rename they may still hold the old name.
-    pub(super) fn remotes_repo(&self) -> Option<Repo> {
+    pub(crate) fn remotes_repo(&self) -> Option<Repo> {
         let config = ["git", "config", "--get-regexp", Remotes::KEYS].map(str::to_owned);
         let done = self.run(config, Some(self.cwd)).ok()?;
         Remotes(&String::from_utf8_lossy(&done.stdout)).repo()

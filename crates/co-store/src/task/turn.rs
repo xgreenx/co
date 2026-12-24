@@ -54,7 +54,7 @@ impl<'t> Entry<'t> {
     }
 
     /// The subject whose thread `event` stands in, a PR's link among its messages and verdicts.
-    pub(super) fn threaded(event: &'t Event) -> Option<&'t str> {
+    pub(crate) fn threaded(event: &'t Event) -> Option<&'t str> {
         match &event.body {
             Body::PrLinked(linked) => Some(&linked.url),
             _ => Entry::of(event).map(|entry| entry.subject()),
@@ -401,7 +401,7 @@ impl Task {
     }
 
     /// The review groups of the tags standing on a PR.
-    pub(super) fn tagged_groups(&self, url: &str) -> Vec<&Group> {
+    pub(crate) fn tagged_groups(&self, url: &str) -> Vec<&Group> {
         let tagged = self.tagged.get(url).into_iter();
         tagged.flat_map(|by| by.values().flatten()).collect()
     }
@@ -604,7 +604,7 @@ impl Task {
 /// PRs, each PR's turn, and whose move the task waits on. Each read fails with the carry's error, so no answer rests on
 /// verdicts it could not tell.
 pub struct Turns<'t, 'c, C: Carries + ?Sized> {
-    pub(super) task: &'t Task,
+    pub(crate) task: &'t Task,
     carry: &'c mut C,
 }
 

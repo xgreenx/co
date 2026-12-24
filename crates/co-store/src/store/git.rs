@@ -8,7 +8,7 @@ use std::time::Duration;
 use co_core::{Command, CommandRunner, Done, Env, RunError};
 
 /// How long a git of the store may run.
-pub(super) const DEADLINE: Duration = Duration::from_secs(60);
+pub(crate) const DEADLINE: Duration = Duration::from_secs(60);
 
 /// What every git of the store runs with.
 const SETTINGS: [&str; 18] = [
@@ -39,7 +39,7 @@ const SETTINGS: [&str; 18] = [
 ];
 
 /// git as the store runs it in one folder.
-pub(super) struct Git<'a> {
+pub(crate) struct Git<'a> {
     process: &'a dyn CommandRunner,
     cwd: &'a Path,
     held: Option<File>,
@@ -48,7 +48,7 @@ pub(super) struct Git<'a> {
 
 impl<'a> Git<'a> {
     /// git run by `process` in `cwd`.
-    pub(super) fn new(process: &'a dyn CommandRunner, cwd: &'a Path) -> Git<'a> {
+    pub(crate) fn new(process: &'a dyn CommandRunner, cwd: &'a Path) -> Git<'a> {
         Git {
             process,
             cwd,
@@ -58,30 +58,30 @@ impl<'a> Git<'a> {
     }
 
     /// Each git holding the store lock `held`, so the lock outlives a writer killed while that git runs.
-    pub(super) fn holding(self, held: Option<File>) -> Git<'a> {
+    pub(crate) fn holding(self, held: Option<File>) -> Git<'a> {
         Git { held, ..self }
     }
 
     /// Each git run with `env` alone, in place of this process's environment for a repository.
-    pub(super) fn with_env(self, env: Env) -> Git<'a> {
+    pub(crate) fn with_env(self, env: Env) -> Git<'a> {
         Git { env: Some(env), ..self }
     }
 
     /// git's standard output for `args`; an error when it does not exit 0. `paths` go to its standard input.
-    pub(super) fn run(&self, args: &[&str], paths: Option<&[String]>) -> Result<String, RunError> {
+    pub(crate) fn run(&self, args: &[&str], paths: Option<&[String]>) -> Result<String, RunError> {
         let done = self.process.run(&self.command(args, paths))?.checked()?;
         Ok(String::from_utf8_lossy(&done.stdout).into_owned())
     }
 
     /// git's standard output for `args`, byte for byte, with `input` on its standard input; an error when it does not
     /// exit 0.
-    pub(super) fn bytes(&self, args: &[&str], input: Vec<u8>) -> Result<Vec<u8>, RunError> {
+    pub(crate) fn bytes(&self, args: &[&str], input: Vec<u8>) -> Result<Vec<u8>, RunError> {
         let command = self.command(args, None).input(input);
         Ok(self.process.run(&command)?.checked()?.stdout)
     }
 
     /// git for `args`, however it ended.
-    pub(super) fn ask(&self, args: &[&str]) -> Result<Done, RunError> {
+    pub(crate) fn ask(&self, args: &[&str]) -> Result<Done, RunError> {
         self.process.run(&self.command(args, None))
     }
 

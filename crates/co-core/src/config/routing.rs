@@ -57,7 +57,7 @@ impl PathRule {
     }
 
     /// Whether it is a rule of `repo`.
-    pub(in crate::config) fn covers(&self, repo: &str) -> bool {
+    pub(crate) fn covers(&self, repo: &str) -> bool {
         self.repo == "*" || self.repo == repo
     }
 }

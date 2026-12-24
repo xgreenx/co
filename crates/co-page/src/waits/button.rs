@@ -147,7 +147,7 @@ const GITHUB: &str = "https://github.com/";
 impl Reader {
     /// Where the button of `act` stands as the page shows it, a bare `#7` being a pull request of one of `repos`. Held
     /// where a text names what the page never shows; any other text that may not leave has words in its place.
-    pub(super) fn stand(&self, stand: &Stand, act: &Act, repos: &[Repo]) -> Result<WaitingStand, Held> {
+    pub(crate) fn stand(&self, stand: &Stand, act: &Act, repos: &[Repo]) -> Result<WaitingStand, Held> {
         let line = |text: &str| Line::of(text, &self.screen, repos);
         let page = |link: &str| match line(link) {
             Err(held) if held != Held::Unnamed => line(&format!("{GITHUB}{}", act.repo())),
