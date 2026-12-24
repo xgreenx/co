@@ -10,7 +10,7 @@ use co_store::roster::Directory;
 use crate::answer::{Answer, Asking};
 use crate::envelope::{Kind, MessageId, Outgoing, SentTo};
 use crate::messages::mailroom::Mailroom;
-use crate::messages::record::{Parked, Record, Sent, Until};
+use crate::messages::record::{Ending, Parked, Record, Sent, Settling, Until};
 use crate::queue::{Resolve, ResolveRoute, Resolved};
 use crate::send::{Resolves, Sending};
 
@@ -253,8 +253,12 @@ impl Sending {
     fn settled_meanwhile(&self, pr: &PullRequestRef) {
         match self.settlements.settled(pr) {
             Ok(None) => {}
-            Ok(Some(_)) => {
-                if let Err(error) = self.room.settle(pr, self.now(), None) {
+            Ok(Some(ending)) => {
+                let how = match ending {
+                    Ending::Closed => Settling::Closed,
+                    Ending::Merged(_) | Ending::Approved(_) | Ending::Removed(_) => Settling::Merged(None),
+                };
+                if let Err(error) = self.room.settle(pr, self.now(), how) {
                     tracing::warn!(%pr, %error, "queue.resolve: a PR that settled during its park did not log");
                 }
             }

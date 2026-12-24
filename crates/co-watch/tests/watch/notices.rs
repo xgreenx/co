@@ -29,7 +29,7 @@ use co_messages::members::KeptStaff;
 use co_messages::messages::WATCHER;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{
-    Answers, Awaited, AwaitedDone, AwaitedRun, Ending, Merge, MergeLine, Parked, Record, RunNow, Sent, Until, Wake,
+    Answers, Awaited, AwaitedDone, AwaitedRun, Ending, MergeLine, Parked, Record, RunNow, Sent, Settling, Until, Wake,
 };
 use co_messages::messages::room::Room;
 use co_reader::{FieldList, ReportReader};
@@ -202,7 +202,7 @@ impl Settles for NoParks {
         Vec::new()
     }
 
-    fn settled(&self, pr: &PullRequestRef, _: Option<At>, _: Option<Merge>) -> Result<Vec<String>, Refusal> {
+    fn settled(&self, pr: &PullRequestRef, _: Option<At>, _: Settling) -> Result<Vec<String>, Refusal> {
         Err(Refusal::new(format!("no ask waits on {pr}")))
     }
 
@@ -3528,12 +3528,19 @@ fn a_merge_of_another_head_answers_the_line_and_prompts_its_author_naming_both()
     assert_eq!(notice.wakes(), Wake::Now);
 }
 
-/// Break: answer the line on any settle, and a PR closed unmerged leaves its author's work unasked.
+/// Break: end the line at a merge alone, and the manager owes a merge that nobody can make, unknown to its author.
 #[test]
-fn a_pr_closed_unmerged_leaves_its_merge_line_with_the_manager() {
+fn a_pr_closed_unmerged_ends_its_merge_line_and_tells_its_author() {
     let (queue, told) = merge_settled(&merge_line(&pr(12), HEAD), twelve_settled(PrState::Closed));
-    assert_eq!(queue, ["M-200000"]);
-    assert_eq!(told, Vec::<Sent>::new());
+    assert_eq!(queue, Vec::<String>::new());
+    let [notice] = told.as_slice() else {
+        panic!("one notice to the author: {told:?}");
+    };
+    assert_eq!(
+        notice.text,
+        format!("{} was closed unmerged, which ends your merge line.", pr(12))
+    );
+    assert_eq!(notice.wakes(), Wake::Now);
 }
 
 /// Break: leave merge lines out of `waited`, and a merge while no daemon ran leaves the manager owing the line.

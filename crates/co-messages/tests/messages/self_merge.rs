@@ -9,7 +9,7 @@ use co_messages::button::Act;
 use co_messages::envelope::{Kind, MergeAsk, MessageId, Outgoing, SendRoute};
 use co_messages::members::Reach;
 use co_messages::messages::mailroom::Mailroom;
-use co_messages::messages::record::{ByItself, Merge, Record, SelfMergeEnded, SelfMergeStarted, Sent};
+use co_messages::messages::record::{ByItself, Merge, Record, SelfMergeEnded, SelfMergeStarted, Sent, Settling};
 use co_messages::messages::self_merges::StartedMerge;
 use co_messages::msg::self_merge::MergeEnd;
 use co_messages::queue::{Gate, SelfMergeSwitch, SelfMergeSwitchRoute, SelfMergesRoute};
@@ -61,7 +61,7 @@ impl Desk {
             commit: COMMIT.to_owned(),
         };
         self.room
-            .settle(&pull(number), self.at(), Some(merge))
+            .settle(&pull(number), self.at(), Settling::Merged(Some(merge)))
             .expect("a settle");
     }
 

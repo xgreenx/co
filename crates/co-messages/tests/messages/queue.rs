@@ -1,14 +1,15 @@
 //! Each member's queue of asks: a message to it that owes an answer waits there from the genesis line on,
 //! until the member answers it, hands it on or parks it until an event; and the member a role's message goes to.
 
+use std::convert::Infallible;
 use std::time::Duration;
 
-use co_core::At;
+use co_core::{At, PullRequestRef};
 use co_messages::messages::WATCHER;
 use co_messages::messages::inbox::Inbox;
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{MessageId, Parked, Read, Record, Sent, Until};
-use co_messages::messages::room::Room;
+use co_messages::messages::record::{MessageId, Parked, Read, Record, Sent, Settling, Until};
+use co_messages::messages::room::{Room, Unappended};
 use tempfile::TempDir;
 
 use crate::mailroom::id;
@@ -229,7 +230,7 @@ fn an_ask_parked_until_a_pull_request_returns_once_its_settle_is_logged_and_stay
     assert!(room.read(|mailroom| mailroom.waits_on(&pr)));
     let other = "https://github.com/o/r/pull/8".parse().expect("a pull request");
     assert!(
-        !room.settle(&other, at(5), None).expect("a settle"),
+        !room.settle(&other, at(5), Settling::Closed).expect("a settle"),
         "no ask waits on 8"
     );
     assert_eq!(room.queue(DEV, at(10)), []);
@@ -238,16 +239,91 @@ fn an_ask_parked_until_a_pull_request_returns_once_its_settle_is_logged_and_stay
         Some(id(1)),
         "parked, it is still the member's ask"
     );
-    assert!(room.settle(&pr, at(5), None).expect("a settle"));
+    assert!(room.settle(&pr, at(5), Settling::Closed).expect("a settle"));
     assert_eq!(room.queue(DEV, at(10)), [id(1)]);
     assert!(!room.read(|mailroom| mailroom.waits_on(&pr)));
     assert!(
-        !room.settle(&pr, at(6), None).expect("a settle"),
+        !room.settle(&pr, at(6), Settling::Closed).expect("a settle"),
         "a second settle logs nothing"
     );
     let reopened = Room::reopened(&folder);
     assert_eq!(reopened.queue(DEV, at(10)), [id(1)], "the settle is in the log");
     assert!(!reopened.read(|mailroom| mailroom.waits_on(&pr)));
+}
+
+/// What the watcher wrote to `member`, each with whether it wakes it.
+fn told(room: &Room, member: &str) -> Vec<(String, bool)> {
+    let of = |sent: &Sent| (sent.text.clone(), sent.prompts());
+    room.read(|mailroom| {
+        let unread = mailroom.inbox(member).unread();
+        unread.filter(|sent| sent.sender == WATCHER).map(of).collect()
+    })
+}
+
+/// Logs `sent` as the daemon does, with the words that go with it.
+fn say(room: &Room, sent: Sent) {
+    let logged: Result<(), Unappended<Infallible>> = room.append(|_| Ok((vec![Record::Sent(sent)], ())), |_, ()| ());
+    logged.expect("an append");
+}
+
+/// Two asks of the lead's to the developer, which it parked until `until`.
+fn both_parked(until: &Until) -> [Record; 4] {
+    let ask = |n| Record::Sent(sent(n, LEAD, &[DEV]));
+    [ask(1), ask(2), park(1, DEV, until.clone()), park(2, DEV, until.clone())]
+}
+
+/// Break: return the asks and write nothing, and a member that parked them and went idle sleeps on.
+#[test]
+fn a_settle_wakes_who_parked_until_it_with_one_word_for_all_it_parked() {
+    let pr: PullRequestRef = PR.parse().expect("a pull request");
+    for (how, word) in [
+        (Settling::Closed, "was closed unmerged"),
+        (Settling::Merged(None), "merged"),
+    ] {
+        let (_folder, room) = started(&[], &both_parked(&Until::Settled(pr.clone())));
+        assert!(room.settle(&pr, at(5), how).expect("a settle"));
+        let back = format!(
+            "{PR} {word}. Back in your queue, parked until then: {}, {}.",
+            id(1),
+            id(2)
+        );
+        assert_eq!(told(&room, DEV), [(back, true)]);
+        assert_eq!(told(&room, LEAD), []);
+    }
+}
+
+/// Breaks: end a park by an answer without a word; or write it to a member that the answer itself reaches, or to one
+/// whose park a moment ends.
+#[test]
+fn an_answer_wakes_who_parked_until_it_unless_it_reaches_them_itself() {
+    let awaited = sent(3, LEAD, &[ARCH]);
+    let begins = [
+        &[Record::Sent(awaited.clone())][..],
+        &both_parked(&Until::Answer(id(3))),
+    ]
+    .concat();
+    let (_folder, room) = started(&[], &begins);
+    say(&room, answer(4, &awaited));
+    let back = format!(
+        "{} is settled. Back in your queue, parked until then: {}, {}.",
+        id(3),
+        id(1),
+        id(2)
+    );
+    assert_eq!(told(&room, DEV), [(back, true)]);
+    assert_eq!(told(&room, LEAD), []);
+
+    let mine = sent(3, DEV, &[ARCH]);
+    let begins = [&[Record::Sent(mine.clone())][..], &both_parked(&Until::Answer(id(3)))].concat();
+    let (_folder, room) = started(&[], &begins);
+    say(&room, answer(4, &mine));
+    assert_eq!(room.queue(DEV, at(10)), [id(1), id(2)]);
+    assert_eq!(told(&room, DEV), [], "the answer wakes it");
+
+    let (_folder, room) = started(&[], &both_parked(&Until::Time(at(600))));
+    say(&room, sent(5, LEAD, &[ARCH]));
+    assert_eq!(room.queue(DEV, at(600)), [id(1), id(2)]);
+    assert_eq!(told(&room, DEV), []);
 }
 
 #[test]

@@ -301,18 +301,30 @@ pub struct Parked {
     pub reason: String,
 }
 
-/// The daemon's word that a pull request an ask is parked until merged or closed, read from GitHub after
-/// `watch.github` reported it: each ask parked until it returns to its member's queue.
+/// The daemon's word that a pull request an ask waits for merged or closed, read from GitHub after `watch.github`
+/// reported it: each ask parked until it returns to its member's queue.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settled {
     /// The pull request.
     pub pr: PullRequestRef,
     /// When GitHub read it settled.
     pub at: At,
+    /// Whether it closed unmerged, which ends each open merge line naming it.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub closed: bool,
+}
+
+/// How GitHub read a pull request settled.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Settling {
+    /// It merged; none where GitHub names no commit yet.
+    Merged(Option<Merge>),
+    /// It closed unmerged.
+    Closed,
 }
 
 /// An ask sent as a merge line (`co msg send --merge`): the pull request its author asks to have merged and the head
-/// it names. That pull request's merge answers it; a close unmerged leaves it open.
+/// it names. That pull request's merge answers it, and its close unmerged ends it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MergeLine {
     /// The ask.

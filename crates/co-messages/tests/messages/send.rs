@@ -21,7 +21,7 @@ use co_messages::envelope::{Kind, MergeAsk, Outgoing, SendRoute, SentTo};
 use co_messages::members::{Reach, Staff};
 use co_messages::messages::WatcherNotice;
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{ByItself, Merge, MergeLine, MessageId, Record, Sent, Wake};
+use co_messages::messages::record::{ByItself, Merge, MergeLine, MessageId, Record, Sent, Settling, Wake};
 use co_messages::messages::room::Room;
 use co_messages::msg::wait::{Heard, Hearing};
 use co_messages::send::{Secrets, Sending};
@@ -776,7 +776,7 @@ fn a_merge_line_waits_on_its_pull_request_until_its_merge_answers_it() {
     };
     assert!(
         desk.room
-            .settle(&pr, at, Some(merged))
+            .settle(&pr, at, Settling::Merged(Some(merged)))
             .unwrap_or_else(|e| panic!("{e}"))
     );
     assert!(!desk.room.read(|mailroom| mailroom.waits_on(&pr)));

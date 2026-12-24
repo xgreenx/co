@@ -17,6 +17,7 @@ pub mod taken;
 pub mod traffic;
 
 use std::collections::HashSet;
+use std::fmt;
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -25,7 +26,7 @@ use co_core::{At, CompanySession, MANAGER, MemberName, Minute, PullRequestRef, R
 use co_store::roster::Directory;
 use serde::Serialize;
 
-use record::{Awaited, AwaitedLater, Ending, Merge, MergeLine, MessageId, Sent, Wake};
+use record::{Awaited, AwaitedLater, Ending, Merge, MergeLine, MessageId, Sent, Until, Wake};
 
 use crate::envelope::Received;
 
@@ -123,6 +124,55 @@ impl MergeLine {
             )
         };
         WatcherNotice::to_member(&self.by, text, at, wake)
+    }
+
+    /// The watcher's notice to this line's author that its pull request closed unmerged at `at`. It prompts: nobody
+    /// merges it any more.
+    pub(crate) fn closed(&self, at: At) -> WatcherNotice {
+        let text = format!("{} was closed unmerged, which ends your merge line.", self.pr);
+        WatcherNotice::to_member(&self.by, text, at, Wake::Now)
+    }
+}
+
+/// What came that a member had parked asks until.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Came {
+    /// A pull request merged or closed unmerged.
+    Settled {
+        /// The pull request.
+        pr: PullRequestRef,
+        /// Whether it closed unmerged.
+        closed: bool,
+    },
+    /// A message needs no answer any more.
+    Answered(MessageId),
+}
+
+impl Came {
+    /// The event a park names for it.
+    pub(crate) fn until(&self) -> Until {
+        match self {
+            Came::Settled { pr, .. } => Until::Settled(pr.clone()),
+            Came::Answered(id) => Until::Answer(*id),
+        }
+    }
+
+    /// The watcher's notice to `member` that this came at `at` and returned `asks` to its queue. It prompts: the member
+    /// waited for it.
+    pub(crate) fn returned(&self, member: &str, asks: &[MessageId], at: At) -> WatcherNotice {
+        let asks: Vec<String> = asks.iter().map(MessageId::to_string).collect();
+        let text = format!("{self}. Back in your queue, parked until then: {}.", asks.join(", "));
+        WatcherNotice::to_member(member, text, at, Wake::Now)
+    }
+}
+
+impl fmt::Display for Came {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Came::Settled { pr, closed: false } => write!(f, "{pr} merged"),
+            Came::Settled { pr, closed: true } => write!(f, "{pr} was closed unmerged"),
+            Came::Answered(id) => write!(f, "{id} is settled"),
+        }
     }
 }
 
