@@ -130,7 +130,11 @@ impl Desk {
 
     /// What the next pass tells.
     fn look(&mut self) -> Vec<Tell> {
-        self.duty.pass(&mut self.told, now()).expect("a pass")
+        self.look_at(now())
+    }
+
+    fn look_at(&mut self, at: Timestamp) -> Vec<Tell> {
+        self.duty.pass(&mut self.told, at).expect("a pass")
     }
 
     /// The files of the request's conflict; none where it has none.
@@ -277,7 +281,8 @@ fn a_request_whose_base_is_deleted_holds_up_no_other() {
     assert_eq!(desk.look().len(), 2);
 }
 
-/// Break: count a failed look as none, and the duty turns without a pause; or wait the same each time.
+/// Breaks: count a failed look as none, and the duty turns without a pause; wait the same each time; or wait longer after
+/// a try that an event brought on, and a short failure with many events is waited out for hours.
 #[test]
 fn what_does_not_read_is_tried_again_after_a_longer_wait_each_time() {
     let minutes = |n: u64| Duration::from_secs(60 * n);
@@ -287,21 +292,28 @@ fn what_does_not_read_is_tried_again_after_a_longer_wait_each_time() {
     desk.lands("The first line (#11)");
     let (there, away) = (desk.origin(), desk.origin().with_extension("away"));
     fs::rename(&there, &away).expect("the origin is away");
-    for wait in [5, 10, 20, 40, 80, 160, 320, 360, 360] {
-        assert_eq!(desk.look(), []);
-        assert_eq!(desk.duty.every(now()), minutes(wait));
+    let mut at = now();
+    for wait in [5, 10, 20, 40, 80] {
+        assert_eq!(desk.look_at(at), []);
+        assert_eq!(desk.duty.every(at), minutes(wait));
+        at += minutes(1);
+        assert_eq!(desk.look_at(at), []);
+        assert_eq!(desk.duty.every(at), minutes(wait));
+        at += minutes(wait);
     }
     fs::rename(&away, &there).expect("the origin is back");
-    assert_eq!(desk.look().len(), 1);
-    assert_eq!(desk.duty.every(now()), minutes(360));
+    assert_eq!(desk.look_at(at).len(), 1);
+    assert!(desk.duty.every(at) > minutes(160));
 
     let github = Arc::get_mut(&mut desk.duty.github).expect("no pass runs");
     github.failing.insert(Batch::Heads);
     desk.told = ConflictsTold::default();
-    desk.duty
-        .pass(&mut desk.told, now())
-        .expect_err("GitHub does not answer");
-    assert_eq!(desk.duty.every(now()), minutes(5));
+    for wait in [5, 10, 20, 40, 80, 160, 320, 360, 360] {
+        let failed = desk.duty.pass(&mut desk.told, at);
+        failed.expect_err("GitHub does not answer");
+        assert_eq!(desk.duty.every(at), minutes(wait));
+        at += minutes(wait);
+    }
 }
 
 /// Break: take what a pass found for told, whether or not its messages went out.
