@@ -30,7 +30,7 @@ use co_watch::hook::IssueWatch;
 use co_watch::pace::Budget;
 use co_watch::runwatch::Watched;
 use co_watch::weekly::WeeklyRuns;
-use co_web::WebPage;
+use co_web::{WebPage, sample};
 use serde::de::IgnoredAny;
 
 use crate::cmd::hook::repaired::ShellToml;
@@ -55,7 +55,8 @@ enum Alone {
         /// The folder of `acts.toml`.
         folder: PathBuf,
     },
-    /// Read the owner's page from a folder, whole, as `co page` does at its start.
+    /// Read the owner's page from a folder, whole, as `co page` does at its start, and compare the answers it was built
+    /// for with this program's.
     Web {
         /// The folder of `page.json`.
         folder: PathBuf,
@@ -84,10 +85,15 @@ impl Command for SettingsArgs {
                 return Ok(ExitCode::SUCCESS);
             }
             Some(Alone::Web { folder }) => {
-                let page = WebPage::read(&folder).map_err(|e| Refusal::new(format!("co settings web: {e}")))?;
-                if let Some(commit) = page.answers() {
-                    ctx.out
-                        .print(format_args!("the page was built for the answers of {commit}\n"))?;
+                let refused = |e: &dyn Error| Refusal::new(format!("co settings web: {e}"));
+                WebPage::read(&folder).map_err(|e| refused(&e))?;
+                match sample::compared(&folder).map_err(|e| refused(&e))? {
+                    0 => ctx
+                        .out
+                        .print("the page keeps no copy of the samples, so no answer was compared\n")?,
+                    answers => ctx
+                        .out
+                        .print(format_args!("{answers} answers have every field that the page reads\n"))?,
                 }
                 return Ok(ExitCode::SUCCESS);
             }

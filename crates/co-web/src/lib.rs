@@ -17,6 +17,7 @@ mod copies;
 mod door;
 mod follow;
 mod question;
+pub mod sample;
 mod server;
 mod site;
 mod text;

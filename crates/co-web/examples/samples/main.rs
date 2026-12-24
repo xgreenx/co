@@ -1,6 +1,6 @@
 //! Writes the answers of a made-up company that the page's own tests read, each by its route from the company's logs:
-//! `cargo run -p co-web --example samples`. With `--check` it writes nothing and fails when a file is not what the
-//! routes answer now.
+//! `cargo run -p co-web --example samples`. The program carries them from `answers`, and the page in `web` keeps a copy.
+//! With `--check` it writes nothing and fails when one of either is not what the routes answer now.
 
 mod day;
 mod deploys;
@@ -60,6 +60,7 @@ use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER as STAFF};
 use co_store::store::{CURRENT, Store};
 use co_watch::versions::VersionsRoute;
+use co_web::sample::SAMPLES;
 use jiff::Timestamp;
 use serde::Serialize;
 use tempfile::TempDir;
@@ -88,64 +89,88 @@ fn main() -> Outcome<ExitCode> {
         [flag] if flag == "--check" => true,
         other => return Err(format!("the one flag is --check, not {other:?}").into()),
     };
-    let answers = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/tests/answers");
+    let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let (own, page) = (here.join("answers"), here.join("../../web/tests/answers"));
     let company = Company::sample()?;
     let empty = Company::of(&[])?;
     let mut stale = false;
     for (route, sample) in [
-        (MembersRoute::NAME, typescript("members", "Members", &company.crew()?)?),
-        (TasksRoute::NAME, typescript("tasks", "Tasks", &company.standing()?)?),
-        (RowsRoute::NAME, typescript("rows", "Rows", &company.plan()?)?),
-        (MergesRoute::NAME, typescript("merges", "Merges", &merges::sample()?)?),
+        (MembersRoute::NAME, Sample::of("members", "Members", &company.crew()?)?),
+        (TasksRoute::NAME, Sample::of("tasks", "Tasks", &company.standing()?)?),
+        (RowsRoute::NAME, Sample::of("rows", "Rows", &company.plan()?)?),
+        (MergesRoute::NAME, Sample::of("merges", "Merges", &merges::sample()?)?),
         (
             MergeTitlesRoute::NAME,
-            typescript("titles", "MergeTitles", &merges::titles()?)?,
+            Sample::of("titles", "MergeTitles", &merges::titles()?)?,
         ),
-        (RunsRoute::NAME, typescript("runs", "TestRuns", &runs::sample()?)?),
-        (NotesRoute::NAME, typescript("notes", "Notes", &company.learned()?)?),
-        (DayRoute::NAME, typescript("day", "Day", &day::sample()?)?),
-        (HistoryRoute::NAME, typescript("past", "Past", &history::sample()?)?),
-        (TalkRoute::NAME, typescript("talk", "Talk", &talk::sample()?)?),
-        (WishesRoute::NAME, typescript("wishes", "Wishes", &wishes::sample()?)?),
-        (TrafficRoute::NAME, typescript("traffic", "Moves", &traffic::sample()?)?),
+        (RunsRoute::NAME, Sample::of("runs", "TestRuns", &runs::sample()?)?),
+        (NotesRoute::NAME, Sample::of("notes", "Notes", &company.learned()?)?),
+        (DayRoute::NAME, Sample::of("day", "Day", &day::sample()?)?),
+        (HistoryRoute::NAME, Sample::of("past", "Past", &history::sample()?)?),
+        (TalkRoute::NAME, Sample::of("talk", "Talk", &talk::sample()?)?),
+        (WishesRoute::NAME, Sample::of("wishes", "Wishes", &wishes::sample()?)?),
+        (TrafficRoute::NAME, Sample::of("traffic", "Moves", &traffic::sample()?)?),
         (
             DeploysRoute::NAME,
-            typescript("deploys", "Deploys", &deploys::sample()?)?,
+            Sample::of("deploys", "Deploys", &deploys::sample()?)?,
         ),
-        (DiskRoute::NAME, typescript("disk", "DiskLook", &disk::sample()?)?),
-        (RolesRoute::NAME, typescript("roles", "Roles", &roles::sample()?)?),
+        (DiskRoute::NAME, Sample::of("disk", "DiskLook", &disk::sample()?)?),
+        (RolesRoute::NAME, Sample::of("roles", "Roles", &roles::sample()?)?),
         (
             VersionsRoute::NAME,
-            typescript("versions", "Versions", &versions::sample()?)?,
+            Sample::of("versions", "Versions", &versions::sample()?)?,
         ),
-        (WaitsRoute::NAME, typescript("waits", "Waits", &waits::sample()?)?),
+        (WaitsRoute::NAME, Sample::of("waits", "Waits", &waits::sample()?)?),
         (
             SwitchesRoute::NAME,
-            typescript("switches", "Switches", &empty.switches()?)?,
+            Sample::of("switches", "Switches", &empty.switches()?)?,
         ),
     ] {
-        let file = answers.join(format!("{route}.ts"));
-        if !check {
-            fs::write(&file, sample)?;
-        } else if fs::read_to_string(&file)? != sample {
+        for (file, text) in [
+            (own.join(format!("{route}.json")), &sample.json),
+            (page.join(format!("{route}.ts")), &sample.typescript()),
+        ] {
+            if !check {
+                fs::write(&file, text)?;
+            } else if fs::read_to_string(&file)? != *text {
+                stale = true;
+                eprintln!(
+                    "{} is not what `{route}` answers: run `cargo run -p co-web --example samples`",
+                    file.display()
+                );
+            }
+        }
+        if !SAMPLES.iter().any(|(name, _)| *name == route) {
             stale = true;
-            eprintln!(
-                "{} is not what `{route}` answers: run `cargo run -p co-web --example samples`",
-                file.display()
-            );
+            eprintln!("`{route}` stands not in `SAMPLES` of co-web, so no page is compared with it");
         }
     }
     Ok(if stale { ExitCode::FAILURE } else { ExitCode::SUCCESS })
 }
 
-/// `answer` as the constant `name` of the type `kind` the page reads, so that the page's type check compares each value.
-fn typescript(name: &str, kind: &str, answer: &impl Serialize) -> Outcome<String> {
-    Ok(format!(
-        "// `cargo run -p co-web --example samples` writes this file.\n\n\
-         import type {{ {kind} }} from '../../answers.js'\n\n\
-         export const {name}: {kind} = {}\n",
-        serde_json::to_string_pretty(answer)?
-    ))
+/// An answer, as JSON and as the page's tests take it.
+struct Sample {
+    name: &'static str,
+    kind: &'static str,
+    json: String,
+}
+
+impl Sample {
+    /// `answer`, which the page's tests call `name`, of the type `kind` there.
+    fn of(name: &'static str, kind: &'static str, answer: &impl Serialize) -> Outcome<Sample> {
+        let json = serde_json::to_string_pretty(answer)? + "\n";
+        Ok(Sample { name, kind, json })
+    }
+
+    /// The answer as a constant of its type, so that the page's type check compares each value.
+    fn typescript(&self) -> String {
+        let Sample { name, kind, json } = self;
+        format!(
+            "// `cargo run -p co-web --example samples` writes this file.\n\n\
+             import type {{ {kind} }} from '../../answers.js'\n\n\
+             export const {name}: {kind} = {json}"
+        )
+    }
 }
 
 /// The judge over an empty list.
