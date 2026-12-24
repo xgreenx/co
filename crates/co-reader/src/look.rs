@@ -8,7 +8,7 @@ use std::iter;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use co_core::company::REPOSITORY;
+use co_core::company::{OWNER, REPOSITORY};
 use co_core::{Approvals, ClosedTasks, Command, CommandRunner, DecisionId, Env, PullRequestRef, RunError};
 use co_github::{GitHub, GitHubError, Head, SearchHit, SearchKind};
 use co_ledger::LogError;
@@ -17,18 +17,22 @@ use co_store::store::Store;
 use serde::Deserialize;
 use thiserror::Error;
 
+use crate::server::Looks;
+
+/// Each look-up's name, description and arguments, as a tool list holds them, the owner's name written `{owner}`.
+const LOOKS: &str = include_str!("looks.json");
 /// How long one git command or one command's help may take.
 const DEADLINE: Duration = Duration::from_secs(60);
 /// The branch every repository is read at.
 const MAIN: &str = "refs/remotes/origin/main";
 /// The most characters one answer holds, a search's, which only points at the lines to read, and one line of either.
-const ANSWER: usize = 5_000;
-const FOUND: usize = 2_000;
+pub(crate) const ANSWER: usize = 5_000;
+pub(crate) const FOUND: usize = 2_000;
 const LINE: usize = 300;
 /// The most decisions, commits and lines of a file one answer holds.
 const DECISIONS: usize = 25;
 const COMMITS: &str = "-30";
-const LINES: usize = 400;
+pub(crate) const LINES: usize = 400;
 /// The programs whose help is read. A program that starts what stands behind its own words, such as
 /// `docker run alpine reboot --help`, is asked by its `help` command, or for one command alone.
 const PROGRAMS: [Program; 9] = [
@@ -205,7 +209,7 @@ pub enum LookError {
 }
 
 impl LookError {
-    fn refused(why: impl Into<String>) -> LookError {
+    pub(crate) fn refused(why: impl Into<String>) -> LookError {
         LookError::Refused(why.into())
     }
 }
@@ -230,6 +234,17 @@ pub struct World<'w> {
     pub env: Env,
 }
 
+impl Looks for World<'_> {
+    fn list(&self) -> String {
+        LOOKS.replace("{owner}", &OWNER)
+    }
+
+    fn called(&self, params: &str) -> Result<String, LookError> {
+        let call = serde_json::from_str(params).map_err(|e| LookError::refused(e.to_string()))?;
+        self.answer(&call)
+    }
+}
+
 /// A repository's clone.
 struct Place<'p> {
     name: &'p str,
@@ -237,12 +252,12 @@ struct Place<'p> {
 }
 
 /// The lines of an answer, cut where it is full.
-struct Lines<I>(I);
+pub(crate) struct Lines<I>(pub(crate) I);
 
 impl<I: Iterator<Item = S>, S: AsRef<str>> Lines<I> {
     /// The first lines that fit in `most` characters, each cut at [`LINE`]; the last
     /// says how many `what` are left, and none says so.
-    fn cut(self, what: &str, most: usize) -> String {
+    pub(crate) fn cut(self, what: &str, most: usize) -> String {
         let mut text = String::new();
         let mut lines = self.0;
         while let Some(line) = lines.next() {
@@ -313,7 +328,7 @@ impl World<'_> {
     }
 
     /// A path inside a repository, as git takes it; none is the whole repository.
-    fn inside(path: Option<&str>) -> Result<Option<String>, LookError> {
+    pub(crate) fn inside(path: Option<&str>) -> Result<Option<String>, LookError> {
         let path = path.unwrap_or_default().trim_start_matches("./").trim_matches('/');
         if path.starts_with([':', '-']) || path.split('/').any(|part| part == "..") || path.contains(char::is_control) {
             return Err(LookError::refused(format!("{path:?} is no path in a repository")));
