@@ -6,7 +6,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 
-use co_core::{Event, json_lines};
+use co_core::{Event, TaskId, json_lines};
 use thiserror::Error;
 
 use crate::store::{CURRENT, OnDisk, Store, StoreError};
@@ -163,6 +163,11 @@ impl Index {
     /// Every task that loads, in id order.
     pub fn tasks(&self) -> impl Iterator<Item = &Task> {
         self.tasks.values().map(|kept| &kept.task)
+    }
+
+    /// The id of each task.
+    pub fn ids(&self) -> Vec<TaskId> {
+        self.tasks().filter_map(|task| task.id.parse().ok()).collect()
     }
 
     /// Each task whose log does not load, with why.

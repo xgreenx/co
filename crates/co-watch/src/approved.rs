@@ -18,6 +18,7 @@ use co_messages::messages::record::Wake;
 use co_messages::messages::room::Room;
 use co_messages::queue::HeldPr;
 use co_store::index::Index;
+use co_store::raised::TaskQuestions;
 use co_store::roster::Roster;
 use co_store::task::{Judge, MissingError, OwnChecks, Said, Task, Turn};
 use jiff::{SignedDuration, Timestamp};
@@ -99,7 +100,7 @@ struct Followed {
 impl Followed {
     /// The PRs of `index` whose thread's last verdict approves, each once, by the task it belongs to; none that a word
     /// holds.
-    fn all(index: &Index, roster: &Roster, table: &MergeTable) -> Vec<Followed> {
+    fn all(index: &Index, roster: &Roster, table: &MergeTable, questions: &TaskQuestions) -> Vec<Followed> {
         let mut followed = Vec::new();
         for task in index.tasks() {
             for url in task.unsettled() {
@@ -116,7 +117,7 @@ impl Followed {
                 let Ok(pr) = url.parse::<PullRequestRef>() else {
                     continue;
                 };
-                if task.blocks(&pr) {
+                if questions.blocks(task, &pr) {
                     continue;
                 }
                 let links = index.tasks().filter(|task| task.prs.contains_key(url));
@@ -236,9 +237,13 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
     }
 
     fn pass(&mut self, told: &mut ApprovedTold, now: Timestamp) -> Result<Vec<Tell>, ApprovedError> {
+        let table = &self.config.approvals.merge;
+        // The log may still open, and the staff answers meanwhile: neither is read inside the other.
+        let ids = self.staff.read(|index, _| index.ids())?;
+        let questions = self.room.read(|mailroom| mailroom.questions().of(&ids));
         let followed = self
             .staff
-            .read(|index, roster| Followed::all(index, roster, &self.config.approvals.merge))?;
+            .read(|index, roster| Followed::all(index, roster, table, &questions))?;
         let prs: Vec<PullRequestRef> = followed.iter().map(|one| one.pr.clone()).collect();
         if prs.is_empty() {
             *told = ApprovedTold::default();

@@ -20,6 +20,7 @@ use co_messages::members::{KeptStaff, Staff as _};
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::{Mending, Room};
 use co_store::index::Index;
+use co_store::raised::TaskQuestions;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -272,7 +273,7 @@ struct Owned {
 
 impl Owned {
     /// The open requests of `index`'s open tasks that a member linked, none that was opened outside the company.
-    fn all(index: &Index, gone: &BTreeSet<String>) -> BTreeMap<PullRequestRef, Owned> {
+    fn all(index: &Index, gone: &BTreeSet<String>, questions: &TaskQuestions) -> BTreeMap<PullRequestRef, Owned> {
         let mut owned = BTreeMap::new();
         for task in index.open() {
             for url in task.unsettled() {
@@ -280,7 +281,7 @@ impl Owned {
                 let Some(pr) = url.parse().ok().filter(|_| ours) else {
                     continue;
                 };
-                let blocked = task.blocks(&pr);
+                let blocked = questions.blocks(task, &pr);
                 owned.entry(pr).or_insert_with(|| Owned {
                     task: task.id.clone(),
                     blocked,
@@ -406,7 +407,12 @@ impl<G: GitHub> Conflicts<G> {
         told: &mut ConflictsTold,
         now: Timestamp,
     ) -> Result<Vec<Tell>, ConflictsError> {
-        let owned = self.staff.read(|index, roster| Owned::all(index, &roster.fired))?;
+        // The log may still open, and the staff answers meanwhile: neither is read inside the other.
+        let ids = self.staff.read(|index, _| index.ids())?;
+        let questions = self.room.read(|mailroom| mailroom.questions().of(&ids));
+        let owned = self
+            .staff
+            .read(|index, roster| Owned::all(index, &roster.fired, &questions))?;
         let directory = self.staff.reach()?.directory;
         told.0.retain(|pr, _| owned.contains_key(pr));
         if whole {

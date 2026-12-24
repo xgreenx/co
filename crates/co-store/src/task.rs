@@ -16,8 +16,8 @@ use std::str::FromStr;
 
 use co_core::company::{OWNER, PROGRAM_REPOSITORY, REPOSITORY};
 use co_core::{
-    At, Blocker, Body, Decision, Event, Group, MANAGER, Minute, NoteId, Orbit, PrSettled, PrState, PullRequestRef,
-    Refusal, Resolved, Route, RouteName, Row, RunRef, TEAM_LEAD, Verdict, WordId,
+    At, Blocker, Body, Event, Group, MANAGER, Minute, NoteId, Orbit, PrSettled, PrState, Refusal, Resolved, Route,
+    RouteName, Row, RunRef, TEAM_LEAD, Verdict, WordId,
 };
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -797,12 +797,6 @@ impl Task {
         })
     }
 
-    /// Whether a PR is linked, no verdict was `changes` and nobody was blocked.
-    pub fn quiet(&self) -> bool {
-        let changes = self.verdicts().any(|v| v.body.decision == Decision::Changes);
-        !self.prs.is_empty() && self.blockers.is_empty() && !changes
-    }
-
     /// The blockers no resolution answered, in the order raised, each with who raised it and when.
     pub fn open_blockers(&self) -> Vec<&Recorded<Blocker>> {
         self.blockers
@@ -810,15 +804,6 @@ impl Task {
             .filter(|(id, _)| !self.resolutions.contains_key(*id))
             .map(|(_, raised)| raised)
             .collect()
-    }
-
-    /// Whether an open blocker links `pr`, which waits on that blocker's word.
-    pub fn blocks(&self, pr: &PullRequestRef) -> bool {
-        let blockers = self.open_blockers();
-        let mut linked = blockers
-            .iter()
-            .flat_map(|raised| PullRequestRef::linked(&raised.body.what));
-        linked.any(|other| other == *pr)
     }
 
     /// Every subject the task links or holds a verdict on.

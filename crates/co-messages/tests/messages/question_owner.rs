@@ -204,11 +204,11 @@ impl Office {
 
     /// Records a decision on `level` until `ends` that the owner took in `task`, `ago`.
     fn took(&self, task: &TaskId, level: Level, ends: Ends, ago: SignedDuration) -> DecisionId {
-        self.keeps(task, level, ends, ago, None)
+        self.keeps(task, Reach::of(level, ends).expect("a reach"), ago, None)
     }
 
     /// Records one that keeps `keeps` for the owner.
-    fn keeps(&self, task: &TaskId, level: Level, ends: Ends, ago: SignedDuration, keeps: Option<&str>) -> DecisionId {
+    fn keeps(&self, task: &TaskId, reach: Reach, ago: SignedDuration, keeps: Option<&str>) -> DecisionId {
         let said = self
             .kitchen
             .desk
@@ -226,7 +226,7 @@ impl Office {
                 task: Some(task.to_string()),
                 source: "chat:1".parse().expect("a source"),
                 supersedes: None,
-                reach: Some(Reach::of(level, ends).expect("a reach")),
+                reach: Some(reach),
                 word: None,
                 keeps: keeps.map(str::to_owned),
             };
@@ -238,6 +238,11 @@ impl Office {
         });
         written.expect("it is recorded")
     }
+}
+
+/// All of `task`, until it ends.
+fn whole(task: &TaskId) -> Reach {
+    Reach::of(level(task, None), Ends::Task).expect("a reach")
 }
 
 /// All of `task`, or its row `row` alone.
@@ -508,6 +513,7 @@ fn no_member_gives_the_answer_that_ends_a_decision_of_the_owners() {
         because: because.expect("why"),
         needs: Vec::new(),
         told: Vec::new(),
+        blocks: false,
     };
     let ask = office.kitchen.queued(LEAD).pop().expect("the lead's ask");
     let asked = Record::QuestionAsked(Asked {
@@ -551,7 +557,7 @@ fn a_members_question_that_is_the_owners_to_answer_goes_straight_to_the_owner() 
         .insert("prices".to_owned(), "owner".to_owned());
     let hour = SignedDuration::from_hours(1);
     let task = office.kitchen.task.clone();
-    let kept = office.keeps(&task, level(&task, None), Ends::Task, hour, Some("each new menu"));
+    let kept = office.keeps(&task, whole(&task), hour, Some("each new menu"));
     let older = office.decided(&task, hour);
     let base = Asking {
         owner: Some(Box::new(beside())),
@@ -617,7 +623,12 @@ fn a_decision_keeps_a_question_only_where_it_holds_and_says_so() {
         "| task | owner | state |\n|---|---|---|\n| Menu the menu | dev-1 | open |\n| Till the till | dev-1 | open |\n";
     std::fs::write(folder.root().join(task.to_string()).join("plan.md"), plan).expect("a plan");
     let ask = |level: Level, ends: Ends, keeps: Option<&str>| {
-        let kept = office.keeps(task, level, ends, SignedDuration::from_hours(1), keeps);
+        let kept = office.keeps(
+            task,
+            Reach::of(level, ends).expect("a reach"),
+            SignedDuration::from_hours(1),
+            keeps,
+        );
         let question = Asking {
             about: format!("{task}/Menu").parse().expect("a row"),
             kept_by: Some(kept),
@@ -646,7 +657,7 @@ fn a_manager_takes_a_question_off_the_owners_list_and_its_asker_hears_so() {
     let office = Office::new();
     let task = &office.kitchen.task;
     let hour = SignedDuration::from_hours(1);
-    let kept = office.keeps(task, level(task, None), Ends::Task, hour, Some("each new menu"));
+    let kept = office.keeps(task, whole(task), hour, Some("each new menu"));
     let question = Asking {
         kept_by: Some(kept),
         owner: Some(Box::new(beside())),

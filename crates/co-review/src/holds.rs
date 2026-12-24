@@ -2,8 +2,9 @@
 
 use std::fmt;
 
-use co_core::{PullRequestRef, Refusal};
+use co_core::{PullRequestRef, Refusal, TaskId};
 use co_messages::queue::HeldPr;
+use co_store::raised::{TaskQuestions, TellsQuestions};
 
 /// Who tells the holds that stand.
 pub trait Holds {
@@ -11,13 +12,20 @@ pub trait Holds {
     fn on(&self, pr: &PullRequestRef) -> Result<Vec<HeldPr>, Refusal>;
 }
 
-/// The holds of a company that judges no merge: it tells none, so nothing merges through it.
+/// The holds and the questions of a company that judges no merge and closes no task: it tells none, so nothing merges
+/// through it and each task stays open.
 #[derive(Clone, Copy, Debug)]
 pub struct Untold;
 
 impl Holds for Untold {
     fn on(&self, pr: &PullRequestRef) -> Result<Vec<HeldPr>, Refusal> {
         Err(Refusal::new(format!("whether {pr} is held is not known here.")))
+    }
+}
+
+impl TellsQuestions for Untold {
+    fn of(&self, _: &[TaskId]) -> Result<TaskQuestions, Refusal> {
+        Err(Refusal::new("the open questions of a task are not known here."))
     }
 }
 

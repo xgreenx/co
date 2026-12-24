@@ -8,6 +8,7 @@ use co_core::daemon::Route;
 use co_core::details::{Choice, Draft, Say};
 use co_core::{At, DecisionId, MemberName, QuestionId, TaskId};
 use co_ledger::decisions::RowName;
+use co_store::raised::TaskQuestions;
 use serde::{Deserialize, Serialize};
 
 use crate::messages::record::MessageId;
@@ -211,13 +212,13 @@ pub enum Answered {
     Passed(Placed),
 }
 
-/// `question.open`: the open questions of a task, by their ids alone, in the order asked.
-pub struct OpenRoute;
+/// `question.raised`: the questions of tasks, the ended ones too, in the order asked.
+pub struct RaisedRoute;
 
-impl Route for OpenRoute {
-    const NAME: &'static str = "question.open";
-    type Ask = TaskId;
-    type Answer = Vec<QuestionId>;
+impl Route for RaisedRoute {
+    const NAME: &'static str = "question.raised";
+    type Ask = Vec<TaskId>;
+    type Answer = TaskQuestions;
     const WRITES: bool = false;
 }
 

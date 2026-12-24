@@ -5,9 +5,9 @@ use std::collections::{BTreeSet, HashMap};
 use std::str::FromStr;
 
 use co_core::{
-    Body, LearnedOwed, MANAGER, Plan, PrSettled, PrState, QuestionId, Refusal, RouteName, Routed, StepTaken, TEAM_LEAD,
-    TaskId,
+    Body, LearnedOwed, MANAGER, Plan, PrSettled, PrState, Refusal, RouteName, Routed, StepTaken, TEAM_LEAD, TaskId,
 };
+use co_store::raised::{RaisedId, TaskQuestions};
 use co_store::roster::{FOLDER, Roster};
 use co_store::store::{Write, Writer};
 use co_store::task::{NoCarry, Step, Task, TaskFile, Tasks};
@@ -103,8 +103,8 @@ impl Company<'_> {
         let store = self.store;
         // Asked before the write, so this waits for the daemon outside the store's lock.
         let questions = match step {
-            Step::Done => self.open_questions(task_id)?,
-            _ => Vec::new(),
+            Step::Done => self.asked(task_id)?,
+            _ => TaskQuestions::default(),
         };
         store.write(|write| {
             let mut task = write.load(task_id)?;
@@ -145,14 +145,14 @@ impl Company<'_> {
                 if !blockers.is_empty() {
                     return Err(Refusal::new(format!("open blockers: {}", blockers.join(", "))).into());
                 }
-                if !questions.is_empty() {
-                    let open: Vec<String> = questions.iter().map(QuestionId::to_string).collect();
+                let open: Vec<String> = questions.open(task_id).into_iter().map(RaisedId::to_string).collect();
+                if !open.is_empty() {
                     return Err(Refusal::new(format!("open questions: {}", open.join(", "))).into());
                 }
                 let roster: Roster = write.read_log(FOLDER)?.parse()?;
                 let members = match note.starts_with(STOPPED) {
                     true => Vec::new(),
-                    false => self.unanswered(&task, &roster)?,
+                    false => self.unanswered(&task, &roster, &questions)?,
                 };
                 if !members.is_empty() {
                     self.append(write, task_id, LearnedOwed { members }.into(), None)?;
@@ -173,22 +173,19 @@ impl Company<'_> {
         })
     }
 
-    fn open_questions(&self, task_id: &str) -> Result<Vec<QuestionId>, Refusal> {
+    /// The questions asked in the task.
+    fn asked(&self, task_id: &str) -> Result<TaskQuestions, Refusal> {
         let task = task_id
             .parse()
             .map_err(|e: <TaskId as FromStr>::Err| Refusal::new(e.to_string()))?;
-        self.questions.open(&task)
+        self.questions.of(&[task])
     }
 
-    /// Whether the task has no open question; one nobody can tell of keeps it open.
-    fn asks_nothing(&self, task_id: &str) -> bool {
-        match self.open_questions(task_id) {
-            Ok(open) => open.is_empty(),
-            Err(error) => {
-                tracing::warn!(%error, %task_id, "the task stays open");
-                false
-            }
-        }
+    /// The questions asked in the task once none is open; none while one is, or where nobody can tell.
+    fn all_ended(&self, task_id: &str) -> Option<TaskQuestions> {
+        let asked = self.asked(task_id);
+        let asked = asked.inspect_err(|error| tracing::warn!(%error, %task_id, "the task stays open"));
+        asked.ok().filter(|asked| asked.open(task_id).is_empty())
     }
 
     /// Takes, as this session, each step the task's events already decided, with an `auto:` note; with `seen`, each
@@ -287,9 +284,12 @@ impl Company<'_> {
                 taken(next, &format!("{} merged", merged.join(", ")))
             }
             // The one wait for the daemon under the store's lock: only here is it known that the task would close.
-            Step::Learning if task.open_blockers().is_empty() && self.asks_nothing(&task.id) => {
+            Step::Learning if task.open_blockers().is_empty() => {
+                let Some(questions) = self.all_ended(&task.id) else {
+                    return Ok(None);
+                };
                 let roster: Roster = write.read_log(FOLDER)?.parse()?;
-                let members = self.unanswered(task, &roster)?;
+                let members = self.unanswered(task, &roster, &questions)?;
                 match task.learned_owed.is_none() && !members.is_empty() {
                     true => Some(LearnedOwed { members }.into()),
                     false => taken(Step::Done, "the work is done"),

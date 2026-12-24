@@ -28,9 +28,10 @@ use co_command::ghapp::{App, AppConfig, Asked, Signals, Waits};
 use co_command::git::GitValue;
 use co_core::daemon::{Socket, StoreId, StoreKind};
 use co_core::{
-    At, Build, Clock, Command, CommandRunner, Config, Env, Home, PrState, QuestionId, Refusal, SessionRecords,
-    StaffLimits, System, SystemClock, TaskId, Unwound, WATCHER, Wakes,
+    At, Build, Clock, Command, CommandRunner, Config, Env, Home, PrState, Refusal, SessionRecords, StaffLimits, System,
+    SystemClock, Unwound, WATCHER, Wakes,
 };
+use co_docker::DockerRules;
 use co_github::{Carry, Gh, Known, Mirrors, Source};
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::{History, Mailroom, Writer};
@@ -44,7 +45,6 @@ use co_messages::underway::Underway;
 use co_reader::{ReaderToml, ReportReader};
 use co_review::company::Company;
 use co_review::holds::Untold;
-use co_review::questions::Questions;
 use co_review::step::Seen;
 use co_run::Runs as Queue;
 use co_session::conversation::Reads;
@@ -129,15 +129,6 @@ struct StoreSettles {
     room: Arc<Room>,
 }
 
-/// The open questions in the daemon's own mailroom.
-struct RoomQuestions<'r>(&'r Room);
-
-impl Questions for RoomQuestions<'_> {
-    fn open(&self, task: &TaskId) -> Result<Vec<QuestionId>, Refusal> {
-        Ok(self.0.read(|mailroom| mailroom.questions().of(task)))
-    }
-}
-
 impl TaskSettles for StoreSettles {
     fn settled(&self, task: &Task, states: &[(&str, PrState)]) -> Result<(), Refusal> {
         let company = Company {
@@ -150,7 +141,7 @@ impl TaskSettles for StoreSettles {
             },
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Untold),
-            questions: Box::new(RoomQuestions(&self.room)),
+            questions: Box::new(&*self.room),
         };
         company.advance(&task.id, &Seen::reported(task, states.iter().copied()))?;
         Ok(())
@@ -653,7 +644,7 @@ impl Daemon {
         if !self.company {
             return Ok(None);
         }
-        let rules = match Build::at(self.main.join(BUILD)).docker() {
+        let rules = match DockerRules::of(&Build::at(self.main.join(BUILD))) {
             Ok(Some(rules)) => rules,
             Ok(None) => return Ok(None),
             Err(error) => {

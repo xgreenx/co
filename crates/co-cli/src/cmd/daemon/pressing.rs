@@ -26,7 +26,7 @@ use co_watch::event::GitHubEvent;
 use co_watch::offers::Judges;
 use co_watch::prs::Hears;
 
-use super::{Daemon, RoomQuestions};
+use super::Daemon;
 use crate::cmd::doers::CompanyDoers;
 
 /// An act or a merge line as GitHub and the store tell of it, read anew for each look.
@@ -62,7 +62,7 @@ impl LiveLooks {
             },
             carry: Box::new(Some(self.carry())),
             holds: Box::new(RoomHolds(self)),
-            questions: Box::new(RoomQuestions(&self.room)),
+            questions: Box::new(&*self.room),
         }
     }
 
