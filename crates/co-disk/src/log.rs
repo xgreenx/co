@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use co_core::At;
 use serde::{Deserialize, Serialize};
 
-use crate::docker::GaveBack;
 use crate::look::{KindName, Stay};
+use co_docker::GaveBack;
 
 /// The file.
 pub struct RunLog {

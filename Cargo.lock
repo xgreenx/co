@@ -440,6 +440,7 @@ dependencies = [
  "co-command",
  "co-core",
  "co-disk",
+ "co-docker",
  "co-fixtures",
  "co-github",
  "co-ledger",
@@ -527,12 +528,27 @@ name = "co-disk"
 version = "0.1.0"
 dependencies = [
  "co-core",
+ "co-docker",
  "rustix",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
+]
+
+[[package]]
+name = "co-docker"
+version = "0.1.0"
+dependencies = [
+ "co-core",
+ "jiff",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml",
+ "yaml-rust2",
 ]
 
 [[package]]
@@ -643,6 +659,7 @@ version = "0.1.0"
 dependencies = [
  "co-core",
  "co-disk",
+ "co-docker",
  "co-fixtures",
  "co-github",
  "co-ledger",
@@ -705,7 +722,6 @@ dependencies = [
  "co-core",
  "co-fixtures",
  "co-github",
- "co-ledger",
  "co-store",
  "globset",
  "hex",
@@ -761,6 +777,7 @@ version = "0.1.0"
 dependencies = [
  "co-command",
  "co-core",
+ "co-reader",
  "co-slack",
  "jiff",
  "percent-encoding",
@@ -770,6 +787,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
+ "tracing-subscriber",
  "tungstenite",
 ]
 
@@ -841,7 +859,6 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
- "toml",
  "tracing",
 ]
 
@@ -850,6 +867,7 @@ name = "co-watch"
 version = "0.1.0"
 dependencies = [
  "co-core",
+ "co-docker",
  "co-fixtures",
  "co-github",
  "co-ledger",
@@ -867,6 +885,7 @@ dependencies = [
  "kqueue",
  "libc",
  "lru",
+ "nix",
  "percent-encoding",
  "regex",
  "rustix",

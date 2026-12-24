@@ -51,7 +51,9 @@ details.ask:is(:not([open]), .answered) { border-color: var(--line); background:
 .ask ol { padding-left: 1.3rem; }
 .ask .what { margin: 0.2rem 0 0; color: var(--ink); font-size: var(--t-ask); }
 .ask a { color: inherit; overflow-wrap: anywhere; }
-.ask .go { display: inline-grid; align-content: center; margin-top: 0.6rem; text-decoration: none; }
+p:has(> .go) { display: flex; align-items: center; gap: 0.6rem; margin-top: 0.6rem; }
+.go { display: inline-grid; align-content: center; min-width: 0; overflow-wrap: anywhere; text-decoration: none; }
+.go + .quiet { flex: none; }
 
 #priorities { display: grid; grid-template-columns: minmax(0, 1fr) 20rem; gap: 1rem 2.5rem; align-items: start; max-width: 60rem; margin: 0 auto; }
 .orbits { display: grid; gap: 1.6rem; }

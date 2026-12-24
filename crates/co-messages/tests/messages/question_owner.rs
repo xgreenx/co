@@ -398,6 +398,12 @@ fn only_the_choice_that_replaces_a_decision_ends_it() {
         assert_eq!(replaced(), ended, "{say}");
     }
 
+    let plan = "| task | owner | state |\n|---|---|---|\n| Menu the menu | dev-1 | open |\n";
+    std::fs::write(
+        office.kitchen.folder.root().join(task.to_string()).join("plan.md"),
+        plan,
+    )
+    .expect("a plan");
     let of_a_row = Asking {
         about: format!("{task}/Menu").parse().expect("a row"),
         ..question
