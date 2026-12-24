@@ -23,7 +23,8 @@ HERE = Path(__file__).resolve().parent
 LICENCE = re.compile(r"licen[cs]e|copying|copyright|notice", re.I)
 # Words of the grants themselves: a notice, a list or a licence's bare name holds none of them.
 GRANT = re.compile(
-    r"permission is hereby granted|terms and conditions for use, reproduction|this is free and unencumbered software"
+    r"permission is hereby granted|permission to use, copy, modify, and/or distribute this software"
+    r"|terms and conditions for use, reproduction|this is free and unencumbered software"
     r"|boost software license|redistribution and use in source and binary forms|unicode license|cc0 1\.0 universal"
     r"|freely, subject to the following restrictions",
     re.I,
