@@ -1,5 +1,5 @@
 //! `hook settings`: the part of `.claude/settings.json` that ties a session to co, as Claude Code reads it: each hook
-//! with the command it runs, and git's settings as variables.
+//! with the command it runs, and git's settings as variables. `hook clones`: the file git's settings include.
 
 use std::collections::BTreeMap;
 use std::process::ExitCode;
@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use clap::Args;
 use co_command::ghapp::AppConfig;
-use co_command::git::GitSettings;
+use co_command::git::{GitSettings, PublicClones};
 use co_core::Refusal;
 use co_core::company::CHECKOUT;
 use serde::Serialize;
@@ -121,6 +121,18 @@ impl SettingsHook {
         };
         let text = serde_json::to_string_pretty(&settings).map_err(|e| Refusal::new(format!("the settings: {e}")))?;
         ctx.out.print(text + "\n")?;
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
+/// `co hook clones`.
+#[derive(Debug, Args)]
+pub struct ClonesHook {}
+
+impl ClonesHook {
+    /// Prints the file.
+    pub fn run(self, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
+        ctx.out.print(PublicClones.to_string())?;
         Ok(ExitCode::SUCCESS)
     }
 }
