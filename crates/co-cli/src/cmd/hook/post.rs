@@ -4,9 +4,9 @@
 //! daemon's message log as the conversation's last ask left it reads one small file, stats the log and asks the daemon
 //! nothing, unless that ask left a delivery on its way.
 
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read as _, Write as _};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::fs;
+use std::io::{self, Read as _};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::str::FromStr;
@@ -222,12 +222,8 @@ impl Kept<'_> {
     /// Appends `record` to the file as one JSON line, in one write, making the `0600` file and its `0700` folder where
     /// they are missing.
     pub(crate) fn append(&self, record: &impl Serialize) -> io::Result<()> {
-        let folder = self.0.parent().unwrap_or(Path::new("."));
-        folder.make_own()?;
-        let mut line = serde_json::to_vec(record).map_err(io::Error::other)?;
-        line.push(b'\n');
-        let mut file = OpenOptions::new().append(true).create(true).mode(0o600).open(self.0)?;
-        file.write_all(&line)
+        self.0
+            .append_line(serde_json::to_vec(record).map_err(io::Error::other)?)
     }
 }
 
