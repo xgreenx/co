@@ -111,7 +111,7 @@ dialog.card { touch-action: pan-y; }
 .needs-me[hidden] { display: none; }
 /* On a phone it stands under the thumb. The map and the space keep their size, and their own buttons make room. Over a list it stands in the head, in the count's place, and the head stays. */
 @media (max-width: 37.5rem) {
-  :root { scroll-padding-top: calc(4.5rem + env(safe-area-inset-top)); }
+  :root { scroll-padding-top: calc(5.25rem + env(safe-area-inset-top)); }
   .needs-me { top: auto; bottom: max(0.75rem, env(safe-area-inset-bottom)); transform: none; }
   body:has(.needs-me:not([hidden])) .map-corner { right: 4.25rem; }
   body:has(.playback) .needs-me { display: none; }

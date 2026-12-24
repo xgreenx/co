@@ -80,6 +80,7 @@ test('a move can be undone on a phone without a scroll', async ({ company, page 
     await page.screenshot({ path: info.outputPath(`move-${window.height}.png`) })
   }
   // The list ends above the note.
+  await page.setViewportSize(PHONE)
   await page.evaluate(() => scrollTo(0, document.body.scrollHeight))
   await whole(page.getByRole('combobox').last())
   await note.getByText('Who switches: 1').click()
