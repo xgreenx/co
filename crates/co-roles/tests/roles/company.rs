@@ -169,7 +169,8 @@ fn a_role_with_a_key_nobody_reads_is_refused() -> Outcome {
     Ok(())
 }
 
-/// Only a role whose position works in the review step takes a lens.
+/// The role a review runs by, the developer where the company has no reviewer, and a role whose position works in the
+/// review step take a lens. Break: ask the review step of the first too.
 #[test]
 fn only_a_role_that_reviews_in_org_takes_a_lens() -> Outcome {
     let company = Company::open()?;
@@ -186,7 +187,10 @@ fn only_a_role_that_reviews_in_org_takes_a_lens() -> Outcome {
     let refused = catalog.reviewer("developer").err().map(|e| e.to_string());
     assert_eq!(
         refused,
-        Some("developer does not review a PR in docs/org.md; --lens takes architect".to_owned())
+        Some("developer does not review a PR in docs/org.md; --lens takes reviewer, architect".to_owned())
     );
+    company.org(&ORG.replace("`developer`, and `reviewer`", "`developer`, also"))?;
+    company.roles(false)?;
+    assert_eq!(company.catalog()?.reviewer("developer")?.key, "developer");
     Ok(())
 }

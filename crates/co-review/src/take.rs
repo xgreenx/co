@@ -1,8 +1,8 @@
 //! Why `co take` gives or refuses a task's open plan row to a standing member, as the row offers of `co plan` and
 //! `co unassign` read it too, so nobody is offered a row a take refuses.
 
-use co_core::{CODE_OWNER, Refusal, StaffLimits, Work};
-use co_store::roster::{CLAUDE, Member, Roster, Session};
+use co_core::{CODE_OWNER, CompanyRoles, Refusal, StaffLimits, Work};
+use co_store::roster::{CLAUDE, Member, Session};
 use co_store::task::Task;
 use co_store::{Plan, Row};
 
@@ -66,7 +66,7 @@ impl Takes for Task {
         if let Some(refusal) = self.pause_refusal() {
             return Some(refusal);
         }
-        let role = Roster::position_of(&member.role);
+        let role = CompanyRoles::position_of(&member.role);
         if let Some(held) = self.role_of(session).filter(|held| *held != role) {
             return Some(Refusal::new(format!(
                 "{} is {held} in {}; one role per session per task.",
@@ -95,7 +95,7 @@ impl Takes for Task {
             session,
             limits,
         } = *taker;
-        let role = Roster::position_of(&member.role);
+        let role = CompanyRoles::position_of(&member.role);
         let held = self.role_of(session);
         let known = self.member_of(session).unwrap_or(&session.id);
         let name = self.names.get(known).map_or(member.name.as_str(), String::as_str);

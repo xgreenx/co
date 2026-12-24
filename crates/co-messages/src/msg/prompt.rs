@@ -145,12 +145,12 @@ impl Prompting {
         let now = self.clock.now();
         self.deliveries
             .settle(asking, Seen::In(ask.conversation.as_ref()), &self.room, now.into());
-        parts.settled = parts.lap();
+        parts.lap("settled");
         // Under a stop their notice stays unread, as any other message.
         let decisions = self.decided(member);
-        parts.decided = parts.lap();
+        parts.lap("decided");
         let held = self.deliveries.of(&asking.session);
-        parts.delivered = parts.lap();
+        parts.lap("delivered");
         let (locked, unread, mut posted) = self.room.read(|mailroom| {
             let locked = Instant::now();
             self.begun.mark(mailroom.inbox(member.as_str()), member, &ask.requests);
@@ -169,24 +169,24 @@ impl Prompting {
             };
             (locked, unread, posted)
         });
-        parts.locking = parts.until(locked);
-        parts.read = parts.lap();
+        parts.until("locking", locked);
+        parts.lap("read");
         // Most calls find nothing unread, and a stop is judged from the conversations of every member.
         if unread.is_empty() {
             return Ok(posted);
         }
         // One view of the company, read after the mailroom's lock is let go, judges the whole post.
         let company = self.hearing.look();
-        parts.look = parts.lap();
+        parts.lap("look");
         let woken = company.in_wake(member);
-        parts.wake = parts.lap();
+        parts.lap("wake");
         let kept_back = woken || company.stopped(member);
-        parts.stop = parts.lap();
+        parts.lap("stop");
         let (fresh, waiting): (Vec<Sent>, Vec<Sent>) =
             unread.into_iter().partition(|sent| !kept_back && company.heard(sent));
         // The end of a stop, a wake or a hold is no record of the log, so only the next ask finds these.
         posted.pending |= !waiting.is_empty();
-        parts.heard = parts.lap();
+        parts.lap("heard");
         if fresh.is_empty() {
             return Ok(posted);
         }
@@ -195,7 +195,7 @@ impl Prompting {
         let (shown, left) = Shown::fitting(received, ask.room, HookRoom::hook());
         posted.pending |= left > 0 || !shown.is_empty();
         posted.shown = shown;
-        parts.shaped = parts.lap();
+        parts.lap("shaped");
         if posted.shown.is_empty() {
             return Ok(posted);
         }
@@ -206,7 +206,7 @@ impl Prompting {
             at: At::exact(now),
         };
         self.record(delivered, &reach.directory);
-        parts.recorded = parts.lap();
+        parts.lap("recorded");
         Ok(posted)
     }
 
@@ -248,28 +248,8 @@ struct PostParts {
     began: Instant,
     /// When the last part timed ended.
     mark: Instant,
-    /// The read of the transcript for what was posted before.
-    settled: Duration,
-    /// The company's members and roster, read once for the post; nothing of it is asked where nothing is unread.
-    look: Duration,
-    /// Whether a watcher's wake of the member runs.
-    wake: Duration,
-    /// Whether a person's stop of the member stands, asked only when no wake runs.
-    stop: Duration,
-    /// The calling session's delivered record.
-    delivered: Duration,
-    /// The wait for the mailroom's lock.
-    locking: Duration,
-    /// The read of the unread messages under that lock.
-    read: Duration,
-    /// Whether each unread message is heard.
-    heard: Duration,
-    /// The members' reach and the messages shaped from it.
-    shaped: Duration,
-    /// The record of what was posted.
-    recorded: Duration,
-    /// The decisions for the member's open rows.
-    decided: Duration,
+    /// Each part that ended, by its name, in their order.
+    took: Vec<(&'static str, Duration)>,
 }
 
 impl PostParts {
@@ -279,30 +259,19 @@ impl PostParts {
         PostParts {
             began: now,
             mark: now,
-            settled: Duration::ZERO,
-            look: Duration::ZERO,
-            wake: Duration::ZERO,
-            stop: Duration::ZERO,
-            delivered: Duration::ZERO,
-            locking: Duration::ZERO,
-            read: Duration::ZERO,
-            heard: Duration::ZERO,
-            shaped: Duration::ZERO,
-            recorded: Duration::ZERO,
-            decided: Duration::ZERO,
+            took: Vec::new(),
         }
     }
 
-    /// The time from the last part's end to `end`, which ends this part.
-    fn until(&mut self, end: Instant) -> Duration {
-        let took = end.saturating_duration_since(self.mark);
+    /// Ends the part `name` at `end`; it began as the last one ended.
+    fn until(&mut self, name: &'static str, end: Instant) {
+        self.took.push((name, end.saturating_duration_since(self.mark)));
         self.mark = end;
-        took
     }
 
-    /// The time since the last part ended, which ends this part now.
-    fn lap(&mut self) -> Duration {
-        self.until(Instant::now())
+    /// Ends the part `name` now.
+    fn lap(&mut self, name: &'static str) {
+        self.until(name, Instant::now());
     }
 
     /// One line for `asking`'s post, answered `posted`, with each part's time: at info when slower than
@@ -335,21 +304,11 @@ impl PostParts {
 
 impl fmt::Display for PostParts {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "settled {:?}, look {:?}, wake {:?}, stop {:?}, delivered {:?}, locking {:?}, read {:?}, heard {:?}, \
-             shaped {:?}, recorded {:?}, decided {:?}",
-            self.settled,
-            self.look,
-            self.wake,
-            self.stop,
-            self.delivered,
-            self.locking,
-            self.read,
-            self.heard,
-            self.shaped,
-            self.recorded,
-            self.decided
-        )
+        let mut before = "";
+        for (name, took) in &self.took {
+            write!(f, "{before}{name} {took:?}")?;
+            before = ", ";
+        }
+        Ok(())
     }
 }

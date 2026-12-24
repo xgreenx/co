@@ -39,7 +39,7 @@ pub static LIFTED: LazyLock<String> =
 /// How long the same text to the same address, unanswered, is the earlier message rather than a new one.
 pub const RESENT: Duration = Duration::from_secs(120);
 
-/// A notice of the watcher's before the mailroom numbers it, as Python's `notice` and `from_watcher` log one.
+/// A notice of the watcher's before the mailroom numbers it.
 pub struct WatcherNotice {
     /// The address it was sent to, as the log keeps it: a member's session, or a role such as `manager`.
     pub address: String,
@@ -273,7 +273,7 @@ impl Sent {
         for m in logged.iter().rev().take_while(|m| m.at >= since) {
             // A meeting's messages are addressed to the meeting, which no `send` addresses.
             if m.sender == self.sender && m.address == self.address {
-                // `reply` too, unlike Python's: an answer resolves the ask it names, so the same text answering
+                // `reply` too: an answer resolves the ask it names, so the same text answering
                 // another ask is no repeat.
                 let flags = |m: &Sent| (m.notice, m.no_deadline, m.answer, m.asks_back, m.offer);
                 let same = m.text == self.text
@@ -302,7 +302,7 @@ pub struct Prompt {
     pub reminder: String,
 }
 
-/// The prompt as the mod reads it, in Python's field order.
+/// The prompt as the mod reads it, its fields in the order the mod was written for.
 #[derive(Serialize)]
 struct PromptLine<'a> {
     ids: &'a [MessageId],
@@ -336,7 +336,7 @@ impl Prompt {
         }
     }
 
-    /// The JSON line `co msg prompt` prints for the mod, as the Python co prints it: whole seconds of wait, rounded up.
+    /// The JSON line `co msg prompt` prints for the mod: whole seconds of wait, rounded up.
     pub fn line(&self) -> Result<String, serde_json::Error> {
         let wait_s = self.wait.as_secs() + u64::from(self.wait.subsec_nanos() > 0);
         StoreJson { ascii: true }.write(&PromptLine {

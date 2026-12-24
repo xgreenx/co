@@ -75,6 +75,8 @@ struct Case {
     events: Vec<Event>,
     /// When the next event is written.
     at: At,
+    /// Whether its company has no team lead.
+    unled: bool,
 }
 
 impl Case {
@@ -84,6 +86,7 @@ impl Case {
         let mut case = Case {
             events: Vec::new(),
             at: "2026-12-17T10:00:00+00:00".parse().expect("a moment"),
+            unled: false,
         };
         let created = Created {
             title: title.into(),
@@ -214,6 +217,7 @@ impl Case {
             since_base: None,
             since: None,
             since_bytes: 0,
+            unled: self.unled,
         };
         self.by(who, verdict)
     }
@@ -236,6 +240,7 @@ impl Case {
             since_base: since.map(|(base, _)| base.to_owned()),
             since: None,
             since_bytes: since.map_or(0, |(_, bytes)| bytes),
+            unled: false,
         }
     }
 
@@ -365,6 +370,76 @@ fn the_turn_waits_on_the_self_review_then_the_bound_reviewers_then_the_team_lead
         On::pr(HEAD, DEVELOPER_AND_AUDITOR),
     );
     assert_eq!(case.who(), (Who::Merge, ids(&["team-lead"])), "the team lead merges");
+}
+
+/// In a company without a team lead a PR is the manager's to merge once every review it needs is in, and its author's once
+/// every reviewer spoke and one asked for changes. In a company that has the role and nobody in it today, it waits for
+/// one. Breaks, each in turn, in `Turns::turn`: ask the team lead's verdict in both; merge past a standing `changes`.
+#[test]
+fn a_pr_without_a_team_lead_is_the_manager_s_to_merge_once_every_review_is_in() {
+    let peers = [("developer", "developer", ""), ("peer", "developer", "developer")];
+    let turns = |unled: bool| {
+        let mut case = Case::direct("A small company", &peers);
+        case.unled = unled;
+        case.link("developer", URL);
+        [
+            ("developer", Decision::Approve),
+            ("peer", Decision::Changes),
+            ("peer", Decision::Approve),
+        ]
+        .map(|(who, decision)| case.verdict(who, decision, On::pr(HEAD, &[&["developer"]])).who())
+    };
+    let author = ids(&["developer"]);
+    assert_eq!(
+        turns(true),
+        [
+            (Who::Reviewers, ids(&["peer"])),
+            (Who::Author, author.clone()),
+            (Who::Merge, ids(&["manager"])),
+        ]
+    );
+    let waits = (Who::Reviewers, author);
+    assert_eq!(turns(false), [(Who::Reviewers, ids(&["peer"])), waits.clone(), waits]);
+}
+
+/// A manager alone in the company takes its own PR to the merge: no review is needed but its own. Break: ask for a
+/// required review in `Turns::turn` before the merge.
+#[test]
+fn a_manager_alone_merges_its_pr_once_it_reviewed_it() {
+    let mut case = Case::direct("A company of one", &[]);
+    case.unled = true;
+    case.link("manager", URL);
+    assert_eq!(case.who(), (Who::Author, ids(&["manager"])));
+    case.verdict("manager", Decision::Approve, On::pr(HEAD, &[]));
+    assert_eq!(case.who(), (Who::Merge, ids(&["manager"])));
+}
+
+/// The manager's verdict on a member's PR decides a round there as a team lead's does. Break: read the team lead's in
+/// `Turns::overruled`, and the reviewer's `changes` stands undecided.
+#[test]
+fn the_manager_decides_over_a_changes_where_the_company_has_no_team_lead() {
+    let mut case = Case::direct(
+        "A small company",
+        &[("developer", "developer", ""), ("peer", "developer", "developer")],
+    );
+    case.unled = true;
+    case.link("developer", URL);
+    let on = On::pr(HEAD, &[&["developer"]]);
+    for (who, decision) in [
+        ("developer", Decision::Approve),
+        ("peer", Decision::Changes),
+        ("manager", Decision::Approve),
+    ] {
+        case.verdict(who, decision, on);
+    }
+    assert_eq!(case.who(), (Who::Reviewers, ids(&["peer"])), "it approves or escalates");
+    let task = case.task();
+    let Ok(overruled) = task.turns(&mut NoCarry).overruled(URL, HEAD, "local_peer", "developer");
+    assert!(overruled.is_some());
+    case.verdict("peer", Decision::Approve, on);
+    assert_eq!(case.who(), (Who::Merge, ids(&["manager"])));
+    case.verdict("manager", Decision::Changes, on);
+    assert_eq!(case.who(), (Who::Author, ids(&["developer"])));
 }
 
 /// Two members object after the team lead's approve at one head: the turn is the lead's, not theirs.

@@ -88,6 +88,7 @@ fn verdict(subject: &str, sha: Option<&str>, role: &str, decision: Decision) -> 
         since_base: None,
         since: None,
         since_bytes: 0,
+        unled: false,
     }
     .into()
 }

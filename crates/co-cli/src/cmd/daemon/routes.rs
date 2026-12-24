@@ -217,6 +217,7 @@ impl<'d> Routes<'d> {
             hearing: self.hearing.clone(),
             clock: self.clock.clone(),
             limits: self.limits.clone(),
+            roles: Arc::new(self.daemon.config.roles.clone()),
         }
     }
 

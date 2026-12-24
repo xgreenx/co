@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{MANAGER, PrState, PullRequestRef, Refusal, Repo, Sha, WrittenOut};
+use co_core::{MANAGER, PrState, PullRequestRef, Refusal, Refuses, Repo, Sha, WrittenOut};
 use co_github::{Act, GitHub, GitHubError, Head, Landed, Merging, Mirror, Mirrors};
 use co_messages::members::{KeptStaff, Staff as _};
 use co_messages::messages::record::Wake;
@@ -262,6 +262,27 @@ pub enum ConflictsError {
     GitHub(#[from] GitHubError),
 }
 
+/// Why a merge was not tried.
+#[derive(Debug, Error)]
+pub enum Untried {
+    /// Nobody follows the pull request's conflicts.
+    #[error("the conflicts of {0} are not followed")]
+    NotFollowed(PullRequestRef),
+    /// The head fetched is another than GitHub names.
+    #[error("GitHub names the head {named}, and the one fetched is {fetched}")]
+    Moved {
+        /// The one GitHub names.
+        named: Sha,
+        /// The one fetched.
+        fetched: Sha,
+    },
+    /// GitHub or a copy of the repository did not answer.
+    #[error(transparent)]
+    GitHub(#[from] GitHubError),
+}
+
+impl Refuses for Untried {}
+
 /// Whom a request of an open task belongs to.
 struct Owned {
     task: String,
@@ -501,13 +522,13 @@ impl<G: GitHub> Conflicts<G> {
 impl Request {
     /// Tries its merge in `mirror`, where it is number `n`, and answers whether its author has to hear of a conflict: a
     /// new one, or one of a draft that is a draft no longer.
-    fn look(&mut self, mirror: &Mirror<'_>, n: u64, now: Timestamp) -> Result<bool, GitHubError> {
+    fn look(&mut self, mirror: &Mirror<'_>, n: u64, now: Timestamp) -> Result<bool, Untried> {
         let base = mirror.base(&self.base)?;
         let fetched = mirror.head(n)?;
         if fetched != self.head {
-            return Err(GitHubError::Shape {
-                what: format!("the head GitHub names, {},", self.head),
-                answer: fetched.to_string(),
+            return Err(Untried::Moved {
+                named: self.head.clone(),
+                fetched,
             });
         }
         let files = match mirror.merge(&base, &self.head)? {
