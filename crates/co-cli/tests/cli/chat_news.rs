@@ -143,7 +143,8 @@ fn news_after_the_file_is_gone_still_reaches_the_thread() -> Outcome {
     Ok(())
 }
 
-/// An update may read an event that the co before it left out. Break: know what is told by its event's place in the log.
+/// An update may read an event that the co before it left out. Break: know what is told by its event's place in the
+/// log.
 #[test]
 fn nothing_is_told_twice_once_an_older_event_is_read() -> Outcome {
     let given = Given::open()?;

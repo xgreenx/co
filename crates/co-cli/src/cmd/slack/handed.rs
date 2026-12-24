@@ -279,8 +279,8 @@ impl Handed {
         })
     }
 
-    /// The news after `after`, once each thing that `happened` within [`KEPT`] of `now` has its number. What is older has
-    /// none, so nothing that was let go is told again. An `after` that was never given here comes from a file that is
+    /// The news after `after`, once each thing that `happened` within [`KEPT`] of `now` has its number. What is older
+    /// has none, so nothing that was let go is told again. An `after` that was never given here comes from a file that is
     /// gone: the count goes on from it, and what that file held is told once more rather than never.
     pub fn tell(&mut self, happened: &[Happened], after: Option<NewsId>, now: At) -> Vec<News> {
         let old = |at: At| Timestamp::from(at) + KEPT < Timestamp::from(now);
