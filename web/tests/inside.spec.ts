@@ -127,6 +127,19 @@ test('the card of another task leads out of a task to that one', async ({ compan
   await expect(parts(page)).toHaveCount(0)
 })
 
+// Break: let a flight run by the clock of the wall: it ends while the planet is still on its way back.
+test('a slow browser ends the flight out of a task at its planet too', async ({ company, page }) => {
+  large(company)
+  await company.open()
+  await enter(page)
+  await name(page, 'Garden shop').click()
+  await expect(name(page, 'Photos')).toBeVisible()
+  await page.evaluate(() => { window.requestAnimationFrame = (draw) => window.setTimeout(() => draw(performance.now()), 1000) })
+  await page.evaluate(() => { location.hash = '#task/T-0003' })
+  await expect(parts(page)).toHaveCount(0)
+  await expect(page.locator('.space-title[data-task="T-0003"]:not(.space-unseen)')).toBeVisible()
+})
+
 test('inside, a press on the star opens the card of the task', async ({ company, page }) => {
   large(company)
   await company.open()

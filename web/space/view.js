@@ -50,7 +50,7 @@ export function view() {
   const speed = new Vector3()
   /** @type {{ to: Spot, at: Spot } | undefined} what he travels with, and where it was in the last picture */
   let company
-  /** @type {((now: number) => boolean) | undefined} a flight; it says whether it goes on */
+  /** @type {((dt: number) => boolean) | undefined} a flight; it says whether it goes on */
   let flight
   /** @type {{ goal: number, x: number, y: number, to: Spot | null } | undefined} */
   let zoom
@@ -216,10 +216,10 @@ export function view() {
     /**
      * Flies in one smooth curve: out first when the way is long, then down.
      * @param {Spot | null} to what the flight ends at, none for the sun
-     * @param {{ x?: number, y?: number, z?: number, far: number, usual?: boolean, still: boolean, most?: number }} goal seen from
-     *   there; most: ms that it may take
+     * @param {{ x?: number, y?: number, z?: number, far: number, usual?: boolean, still: boolean, ms?: number }} goal seen from
+     *   there; ms: how long it takes, else as long as the way is
      */
-    fly(to, { x = 0, y = 0, z = 0, far, usual = false, still, most = LONGEST_MS }) {
+    fly(to, { x = 0, y = 0, z = 0, far, usual = false, still, ms }) {
       zoom = undefined
       flight = undefined
       wish.set(0, 0, 0)
@@ -236,11 +236,11 @@ export function view() {
         return place()
       }
       const { long, path } = curve(from.far, far, Math.hypot(x - from.x, y - from.y, z - from.z))
-      const ms = within((long / SPEED) * 1000, SHORTEST_MS, most)
-      let start = 0
-      flight = (now) => {
-        start ||= now
-        const run = within((now - start) / ms, 0, 1)
+      const lasts = ms ?? within((long / SPEED) * 1000, SHORTEST_MS, LONGEST_MS)
+      let gone = 0
+      flight = (dt) => {
+        gone += dt * 1000
+        const run = within(gone / lasts, 0, 1)
         const eased = run ** 3 * (run * (6 * run - 15) + 10)
         const { share, wide } = run < 1 ? path(eased * long) : { share: 1, wide: far }
         at.x = middle.x + from.x + (x - from.x) * share
@@ -256,15 +256,15 @@ export function view() {
       flight = undefined
       zoom = undefined
     },
-    /** One picture on. @param {number} now @param {number} dt seconds @returns {boolean} whether it still moves by itself */
-    step(now, dt) {
+    /** One picture on. @param {number} dt seconds, by which all else moves too @returns {boolean} whether it still moves by itself */
+    step(dt) {
       if (company) {
         const { to, at: was } = company
         at.x += to.x - was.x
         at.z += to.z - was.z
         company.at = { x: to.x, z: to.z }
       }
-      if (flight && !flight(now)) flight = undefined
+      if (flight && !flight(dt)) flight = undefined
       zoomed(dt)
       const goes = go(dt)
       place()
