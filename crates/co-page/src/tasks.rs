@@ -123,14 +123,23 @@ impl Serves for OpenTasks {
     /// The open tasks. One the list holds, or whose title names what it holds, is missing.
     fn serve(&self, (): ()) -> Result<Standing, Refusal> {
         let reader = Reader::of(&self.staff, &*self.screens)?;
-        let projects = self.build.projects()?;
+        // Without the projects no decision can be judged; the tasks still can.
+        let projects = self
+            .build
+            .projects()
+            .inspect_err(|error| tracing::warn!(%error, "co-page: the page shows no decision"))
+            .ok();
         let (heads, unread, places) = self.staff.read(|index, _| {
             let mut open: Vec<&Task> = index.tasks().filter(|task| task.open()).collect();
             open.sort_by(|a, b| a.by_orbit(b));
             let heads: Vec<Head> = open.into_iter().filter_map(|task| Head::of(task, &reader)).collect();
             let broken = index.broken().keys();
             let unread = broken.filter(|id| !reader.screen.names([id.as_str()], &[]));
-            (heads, unread.count(), Places::of(index, projects))
+            (
+                heads,
+                unread.count(),
+                projects.map(|projects| Places::of(index, projects)),
+            )
         })?;
         // The files are read once the staff is free again.
         let shown = heads
@@ -140,11 +149,14 @@ impl Serves for OpenTasks {
             .inspect_err(|error| tracing::warn!(%error, "co-page: the page shows no decision"))
             .ok();
         let moment = Moment::at(&*self.store, self.store.now().to_zoned(TimeZone::UTC).date());
-        let standing = ledger.as_ref().map(|ledger| ledger.standing_by_task(&moment));
+        let standing = ledger
+            .as_ref()
+            .map(|ledger| ledger.standing_by_task(&moment))
+            .zip(places);
         let read = shown.map(|head| {
-            let decided = standing.as_ref().map(|standing| {
+            let decided = standing.as_ref().map(|(standing, places)| {
                 let own = standing.get(head.id.as_str()).map_or(&[][..], Vec::as_slice);
-                reader.decided(own, &places)
+                reader.decided(own, places)
             });
             self.open_task(head, decided, &reader)
         });
