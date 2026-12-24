@@ -356,6 +356,9 @@ export function rest(place, acts, says, close) {
   }
 }
 
+/** The one talk of every card, so that what was typed is there again when a card is. @type {ReturnType<typeof talk> | undefined} */
+let spoken
+
 /**
  * @param {HTMLElement} place
  * @param {ReturnType<typeof buttons>} acts
@@ -417,7 +420,7 @@ export function card(place, acts, says, close) {
   const rows = part('Open', 'rows')
   const done = finished()
   const people = el('ul', 'mates')
-  const words = talk(says.send)
+  const words = (spoken ??= talk(says.send))
   let drawTeam = () => {}
   /** Counts the team's minutes on while the card is open. @type {ReturnType<typeof setInterval> | undefined} */
   let minutes

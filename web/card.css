@@ -121,7 +121,8 @@
 .status .some::before { content: ''; width: 100%; }
 .says .button small { display: block; font-size: 0.75rem; font-weight: 500; line-height: 1.1; color: inherit; opacity: 0.75; }
 .acts .says .whole { flex-basis: 100%; }
-.says .whole small { display: -webkit-box; overflow: hidden; margin-top: 0.15rem; font-size: 0.875rem; line-height: 1.25; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+/* A press sends all of it, so all of it stands there. */
+.says .whole small { display: block; margin-top: 0.15rem; font-size: 0.875rem; line-height: 1.25; }
 .given { font-weight: 600; }
 .acts .button { flex: 1; }
 :is(.acts, .page .ask) .buttons > p { font-size: var(--t-small); }
@@ -269,8 +270,8 @@
 /* Half a laptop's screen */
 @container deck (min-width: 35rem) {
   /* Each row is as high as what it holds; the rest goes to the decisions. */
-  .home { grid-template: "top top" 3.25rem "status needs" minmax(0, max-content) "decisions decisions" minmax(5.5rem, 1fr) "parts team" 5.6rem / minmax(0, 1fr) minmax(0, 1.35fr); }
-  .home.calm { grid-template: "top top" 3.25rem "status status" minmax(0, max-content) "decisions decisions" minmax(5.5rem, 1fr) "parts team" 5.6rem / minmax(0, 1fr) minmax(0, 1.35fr); }
+  .home { grid-template: "top top" 3.25rem "status needs" minmax(0, max-content) "decisions decisions" minmax(5.5rem, 1fr) "parts team" minmax(5.6rem, max-content) / minmax(0, 1fr) minmax(0, 1.35fr); }
+  .home.calm { grid-template: "top top" 3.25rem "status status" minmax(0, max-content) "decisions decisions" minmax(5.5rem, 1fr) "parts team" minmax(5.6rem, max-content) / minmax(0, 1fr) minmax(0, 1.35fr); }
   .tile { padding: 1rem 1.1rem; }
   .now { font-size: 2rem; }
   .some li { padding: 0.5rem 0; }

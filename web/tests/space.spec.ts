@@ -552,18 +552,26 @@ test('a thin limb far away is as wide as a dot, and as much fainter', async ({ c
 
 /** How red and how blue the middle of the sun is, each against the third colour. */
 async function hue(page: Page) {
-  // It stands over its words, clear of what lies over the space, so not in the middle of the window.
-  const words = (await page.locator('.space-sun').boundingBox())!
-  const picture = await page.screenshot({ clip: { x: words.x + words.width / 2 - 7, y: words.y - 35, width: 14, height: 14 } })
-  return page.evaluate(async (from) => {
+  // Its words stand below it, above it or at a side, as there is room: it is the brightest of the four places.
+  const { x, y, width, height } = (await page.locator('.space-sun').boundingBox())!
+  const [side, off] = [8, 19]
+  const from = { x: x - off - side, y: y - off - side }
+  const [w, h] = [width + 2 * (off + side), height + 2 * (off + side)]
+  const picture = await page.screenshot({ clip: { ...from, width: w, height: h } })
+  const places = [[w / 2, side], [w / 2, h - side], [side, h / 2], [w - side, h / 2]].map(([x, y]) => [x! - side / 2, y! - side / 2])
+  return page.evaluate(async ({ from, places, side }) => {
     const image = await createImageBitmap(new Blob([Uint8Array.from(atob(from), (one) => one.charCodeAt(0))]))
     const canvas = new OffscreenCanvas(image.width, image.height)
     const paper = canvas.getContext('2d')!
     paper.drawImage(image, 0, 0)
-    const { data } = paper.getImageData(0, 0, image.width, image.height)
-    const mean = (at: number) => data.reduce((sum, one, i) => (i % 4 === at ? sum + one : sum), 0) / (data.length / 4)
-    return { red: mean(0) / mean(1), blue: mean(2) / mean(1) }
-  }, picture.toString('base64'))
+    const means = places.map(([x, y]) => {
+      const { data } = paper.getImageData(x!, y!, side, side)
+      return [0, 1, 2].map((at) => data.reduce((sum, one, i) => (i % 4 === at ? sum + one : sum), 0) / (data.length / 4))
+    })
+    const light = (mean: number[]) => mean[0]! + mean[1]! + mean[2]!
+    const [red, third, blue] = means.toSorted((a, b) => light(b) - light(a))[0]!
+    return { red: red! / third!, blue: blue! / third!, light: red! + third! + blue! }
+  }, { from: picture.toString('base64'), places, side })
 }
 
 for (const { kept, gold } of [
@@ -575,8 +583,9 @@ for (const { kept, gold } of [
     await company.open()
     await enter(page)
     await expect.poll(async () => {
-      const { red, blue } = await hue(page)
-      return gold ? red > 1.1 && blue < 1 : blue > 1.1 && red < 1
+      const { red, blue, light } = await hue(page)
+      // The sky is far darker.
+      return light > 300 && (gold ? red > 1.1 && blue < 1 : blue > 1.1 && red < 1)
     }).toBe(true)
   })
 }
