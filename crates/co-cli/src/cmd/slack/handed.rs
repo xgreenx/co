@@ -13,7 +13,7 @@ use co_slack::{Cancelled, Cancels, ChatTask, Handover, News, NewsId, NewsKind, T
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
-use super::news::{Happened, Place};
+use super::news::Happened;
 
 /// Its name in the daemon's folder.
 const FILE: &str = "slack.json";
@@ -80,8 +80,6 @@ pub struct Told {
     pub id: Option<NewsId>,
     /// When it happened.
     pub at: At,
-    /// Where the store tells of it; none for what a member had told.
-    pub place: Option<Place>,
     /// What is told.
     pub what: NewsKind,
 }
@@ -320,14 +318,14 @@ impl Handed {
             task,
             by: None,
         });
-        self.announce(NewsKind::Task(news), None, now);
+        self.announce(NewsKind::Task(news), now);
         Ok(())
     }
 
-    /// Has the application told of `what`, which stands at `place` of the store or came from a member.
-    pub fn announce(&mut self, what: NewsKind, place: Option<Place>, at: At) {
+    /// Has the application told of `what`, which happened at `at`.
+    pub fn announce(&mut self, what: NewsKind, at: At) {
         let id = Some(self.next_news());
-        self.told.push(Told { id, at, place, what });
+        self.told.push(Told { id, at, what });
     }
 
     /// Lets go of the words of each of `messages` and has the application forget it. Answers the numbers of those whose
@@ -341,7 +339,7 @@ impl Handed {
                     passed_on.push(given.id);
                 }
             }
-            self.announce(NewsKind::Forget { message }, None, now);
+            self.announce(NewsKind::Forget { message }, now);
         }
         passed_on
     }
@@ -367,9 +365,10 @@ impl Handed {
         if let Some(heard) = heard.filter(|heard| *heard <= HIGHEST) {
             self.count_from(heard);
         }
-        for Happened { place, at, news } in happened.iter().filter(|happened| !old(happened.at)) {
-            if self.told.iter().all(|told| told.place.as_ref() != Some(place)) {
-                self.announce(NewsKind::Task(news.clone()), Some(place.clone()), *at);
+        for Happened { at, news } in happened.iter().filter(|happened| !old(happened.at)) {
+            let what = NewsKind::Task(news.clone());
+            if self.told.iter().all(|told| told.at != *at || told.what != what) {
+                self.announce(what, *at);
             }
         }
         let is_heard = |id: NewsId| after.is_some_and(|after| id <= after);
