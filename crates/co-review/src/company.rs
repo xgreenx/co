@@ -7,8 +7,8 @@ use std::str::FromStr;
 use co_core::company::OWNER;
 use co_core::{
     Assigned, At, Body, Build, CODE_OWNER, Config, ConfigError, DEVELOPER, DecisionId, Event, GateName, Joined,
-    KeptBack, LearnedOwed, MANAGER, MergesWithoutOwner, Moved, Orbit, Pinned, Plan, PullRequestRef, REVIEWER, Refusal,
-    Released, Repo, ReposAdded, ReposRemoved, Row, SECURITY_AUDITOR, SessionRecords, Sha, TEAM_LEAD, Taken, TaskId,
+    KeptBack, LearnedOwed, MANAGER, MergesWithoutOwner, Moved, Orbit, Pinned, PullRequestRef, REVIEWER, Refusal,
+    Released, Repo, ReposAdded, ReposRemoved, SECURITY_AUDITOR, SessionRecords, Sha, TEAM_LEAD, Taken, TaskId,
     Unassigned,
 };
 use co_github::{GitHubError, GitReads, PinState};
@@ -20,6 +20,7 @@ use co_store::raised::TellsQuestions;
 use co_store::roster::{Directory, DirectoryError, Roster, RosterError, Session};
 use co_store::store::{Store, StoreError, Write, Writer};
 use co_store::task::{Carries, CarryError, LoadError, MissingError, Task, TaskFile, Tasks, Telling};
+use co_store::{Plan, Row};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
@@ -89,7 +90,7 @@ impl From<CompanyError> for Refusal {
     fn from(error: CompanyError) -> Refusal {
         match error {
             CompanyError::Refused(refusal) => refusal,
-            other => Refusal::new(other.to_string()),
+            other => Refusal::of(other),
         }
     }
 }
@@ -400,7 +401,9 @@ impl Company<'_> {
                             reviews: String::new(),
                         }),
                     };
-                    let line = line.to_json().map_err(|error| Refusal::new(error.to_string()))?;
+                    let line = line
+                        .to_json()
+                        .map_err(|error| Refusal::new(format!("the line that names {new}: {error}")))?;
                     return Err(Refusal::new(format!(
                         "{new} does not manage {id}, and no `co` command makes a {manager}: {OWNER} first adds this line \
                          at the end of {log}, and commits it there:\n{line}",

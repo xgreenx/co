@@ -3,7 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use co_core::{EveryLine as _, Plan, Row};
+use crate::{Plan, Row};
+use co_core::EveryLine as _;
 use co_github::github::GitHub;
 
 use crate::board::Links;

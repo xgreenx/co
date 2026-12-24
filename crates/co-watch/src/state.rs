@@ -4,7 +4,7 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 
-use co_core::{IfThere as _, Refusal, Replace as _};
+use co_core::{IfThere as _, Refuses, Replace as _};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use thiserror::Error;
@@ -38,11 +38,7 @@ pub enum StateError {
     },
 }
 
-impl From<StateError> for Refusal {
-    fn from(error: StateError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for StateError {}
 
 /// A state kept in the JSON file at `path`, and the state last saved there.
 #[derive(Debug)]

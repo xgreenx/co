@@ -7,12 +7,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use co_core::{Approvals, Build, MANAGER, Plan, Refusal, TaskId};
+use co_core::{Approvals, Build, MANAGER, Refusal, TaskId};
 use co_ledger::decisions::Ledger;
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::{Part, Room};
 use co_shown::{PageList, PageScreen, Screens, Stored, Unnamed};
+use co_store::Plan;
 use co_store::store::Store;
 use co_store::task::{TaskFile, Tasks as _};
 use jiff::Timestamp;

@@ -8,10 +8,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use co_core::company::OWNER;
 use co_core::daemon::Route;
-use co_core::{At, Clock, CompanySession, FileStamp, HookRoom, Plan, Refusal, Row, TaskId};
+use co_core::{At, Clock, CompanySession, FileStamp, HookRoom, Refusal, TaskId};
 use co_ledger::decisions::{Held, LOG, Ledger, Level, Moment, OwnRows, Since, WORDS_DECIDE};
 use co_store::store::{CURRENT, Store};
 use co_store::task::{TaskFile, Tasks};
+use co_store::{Plan, Row};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
@@ -188,7 +189,7 @@ impl StoreDecisions {
     fn plan(&self, plans: &mut HashMap<TaskId, KeptPlan>, task: &TaskId) -> Result<Arc<[Row]>, Refusal> {
         let file = self.store.root().join(task.as_str()).join(TaskFile::Plan.name());
         let stamp = FileStamp::of(&file)
-            .map_err(|error| Refusal::new(error.to_string()))?
+            .map_err(|error| Refusal::new(format!("{}: {error}", file.display())))?
             .ok_or_else(|| Refusal::new(format!("{} is missing", file.display())))?;
         if let Some(kept) = plans.get(task).filter(|kept| kept.stamp == stamp) {
             return Ok(Arc::clone(&kept.rows));
@@ -257,7 +258,7 @@ impl StoreDecisions {
                 },
                 |_, recorded| recorded,
             )
-            .map_err(|unappended| unappended.or(|error| Refusal::new(error.to_string())))
+            .map_err(|unappended| unappended.or(Refusal::from))
     }
 }
 

@@ -178,7 +178,7 @@ impl From<DoorError> for Refusal {
     fn from(error: DoorError) -> Refusal {
         match error {
             DoorError::Refused(refusal) => refusal,
-            other => Refusal::new(other.to_string()),
+            other => Refusal::of(other),
         }
     }
 }

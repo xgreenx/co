@@ -1,6 +1,6 @@
 //! How a read of GitHub or of the local checkout fails, one variant per remedy.
 
-use co_core::{Refusal, Repo, RunError};
+use co_core::{Refuses, Repo, RunError};
 use std::io;
 use std::sync::Arc;
 use std::time::Duration;
@@ -175,8 +175,4 @@ impl GitHubError {
     }
 }
 
-impl From<GitHubError> for Refusal {
-    fn from(error: GitHubError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for GitHubError {}

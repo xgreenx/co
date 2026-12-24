@@ -6,14 +6,14 @@ use std::fmt;
 use std::str::FromStr;
 
 use co_core::{
-    DecisionId, MANAGER, PassedOver, Plan, PrState, PullRequestRef, Refusal, RoleNames, Row, StaffLimits, TEAM_LEAD,
-    Work,
+    DecisionId, MANAGER, PassedOver, PrState, PullRequestRef, Refusal, RoleNames, StaffLimits, TEAM_LEAD, Work,
 };
 use co_github::GitHub;
 use co_store::called::called;
 use co_store::roster::{Member, Roster, Session};
 use co_store::store::{Store, StoreError};
 use co_store::task::{Task, TaskFile, Tasks};
+use co_store::{Plan, Row};
 use jiff::civil::Date;
 use similar::{ChangeTag, TextDiff};
 

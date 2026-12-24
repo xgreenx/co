@@ -23,6 +23,8 @@ use co_store::roster::FOLDER;
 use co_store::store::{Store, StoreError, Writer};
 use co_store::task::{NoCarry, Tasks as _};
 
+use crate::settings::settings;
+
 /// Where the headless claude writes the session it runs as.
 const ANSWER: &str = "CO_CLI_TEST_ANSWER";
 
@@ -268,6 +270,7 @@ fn a_record_forged_under_the_home_a_command_sets_names_no_session() {
     claude
         .copy_of(&std::env::current_exe().expect("this test binary"))
         .expect("a claude");
+    fs::write(bin.join("claude.toml"), settings("company")).expect("its settings");
     let answer = suite.root().join("answer");
     let mut child = Command::new(&claude)
         .args([

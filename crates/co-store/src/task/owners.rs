@@ -2,8 +2,9 @@
 
 use std::collections::BTreeSet;
 
+use crate::Row;
 use co_core::company::{OWNER, OWNER_WORD};
-use co_core::{MANAGER, PrState, Row, TEAM_LEAD};
+use co_core::{MANAGER, PrState, TEAM_LEAD};
 use co_github::{MergeStatus, ReviewDecision};
 use indexmap::{IndexMap, IndexSet};
 

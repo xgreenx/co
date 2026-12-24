@@ -16,6 +16,7 @@ use crate::button::list::{NotNow, PressedList};
 use crate::button::{Grade, Mark, Sent, Stand};
 use crate::door::{Browser, Encoded, Pass, Purpose, SignInError, SignIns, Signed, Through};
 use crate::msg::buttons::KeptButtons;
+use crate::queue::SelfMergeSwitch;
 use crate::word::{Came, WordMail, Worded};
 
 /// What the owner's browser sends.
@@ -50,6 +51,11 @@ pub enum Became {
     Docker {
         /// What for.
         docker: Wish,
+    },
+    /// Whether complete merge lines merge by themselves was switched, or stood so already.
+    SelfMerge {
+        /// How it stands.
+        self_merge: SelfMergeSwitch,
     },
 }
 
@@ -164,6 +170,10 @@ impl Presses {
                     Ok(()) => Became::Docker { docker: *wish },
                     Err(why) => Became::Word(Worded::Refused(why.to_string())),
                 });
+            }
+            Sent::SelfMerge { switch } => {
+                self.pressing.self_merge(*switch, grade)?;
+                return Ok(Became::SelfMerge { self_merge: *switch });
             }
             Sent::Press(press) => {
                 let begun = self.pressing.press(press, &browser.name.to_string(), grade)?;

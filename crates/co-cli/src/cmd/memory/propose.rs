@@ -35,7 +35,6 @@ pub use witness::{Around, Witness};
 use crate::Company;
 use crate::cmd::hook::heard::{Fired, Firings, Transcripts};
 use crate::cmd::hook::workplace::Workplace;
-use crate::cmd::ledger::LedgerError;
 use answers::{Harm, Line, Said};
 use sources::Untold;
 use witness::{Asked, Sought, Stood};
@@ -377,7 +376,7 @@ impl Proposal<'_> {
             }
             let (standing, line) = notes.add(form, &desk.by, self.task, desk.now)?;
             write.add_lines(notes::LOG.folder, &[line], "note")?;
-            Ok::<_, LedgerError>(standing)
+            Ok::<_, Refusal>(standing)
         })?;
         let id = kept.note.id;
         desk.log(Outcome::Kept { id });

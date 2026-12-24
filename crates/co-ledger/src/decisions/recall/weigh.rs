@@ -18,7 +18,7 @@ const APOSTROPHES: [char; 2] = ['\'', '’'];
 
 /// A question's terms, each as a phrase, and their distinct words.
 #[derive(Clone, Debug)]
-pub(super) struct Asked {
+pub(crate) struct Asked {
     /// Each term, folded.
     phrases: Vec<String>,
     /// Each distinct word of the terms, to its place in [`Looked::counts`].
@@ -27,13 +27,13 @@ pub(super) struct Asked {
 
 /// How much of a search a text holds: the terms it holds as phrases, then the distinct words of all terms it holds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct Matched {
+pub(crate) struct Matched {
     pub phrases: usize,
     pub words: usize,
 }
 
 /// What a search finds in a record's text.
-pub(super) struct Looked {
+pub(crate) struct Looked {
     phrases: usize,
     /// How often it holds each word of the search.
     counts: Vec<usize>,
@@ -44,13 +44,13 @@ pub(super) struct Looked {
 /// How well a record answers a search. The more phrases rank first, so an exact phrase beats a record that only shares
 /// its words; then the words it holds, each by how few records hold it and how long this one is.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(super) struct Answer {
+pub(crate) struct Answer {
     pub matched: Matched,
     weight: f64,
 }
 
 /// The records weighed against each other: how long they are, and how many hold each word of the search.
-pub(super) struct Shelf {
+pub(crate) struct Shelf {
     texts: Okapi,
     holding: Vec<usize>,
 }

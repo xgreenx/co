@@ -43,6 +43,7 @@ impl WordsAlone {
             | Sent::Skip { .. }
             | Sent::FreeDisk { .. }
             | Sent::Docker { .. }
+            | Sent::SelfMerge { .. }
             | Sent::End { .. } => Worded::Refused(A_COPY.to_owned()),
         }
     }

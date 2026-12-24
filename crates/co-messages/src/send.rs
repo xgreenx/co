@@ -8,6 +8,7 @@ use co_core::{
     Approvals, At, Clock, CompanySession, MANAGER, PERFORMANCE_ENGINEER, PassedOver, PullRequestRef, REVIEWER, Refusal,
     RunRef, StaffLimits, WordId, Work,
 };
+use co_github::Seen;
 
 use crate::answer::{Answer, Asking};
 use crate::envelope::{Kind, Outgoing, Recipient, SendRoute, SentTo};
@@ -32,6 +33,26 @@ pub trait Settlements: Send + Sync {
 pub trait Secrets: Send + Sync {
     /// The first credential-shaped string in `text`, shortened, or none.
     fn secret(&self, text: &str) -> Option<String>;
+
+    /// `why`, or that its words are left out where they hold a credential.
+    fn clean(&self, why: String) -> String {
+        match self.secret(&why) {
+            Some(_) => "The answer holds a credential, so its words are left out.".to_owned(),
+            None => why,
+        }
+    }
+
+    /// `seen` without the words of an answer that holds a credential.
+    fn without_secrets(&self, seen: Seen) -> Seen {
+        match seen {
+            Seen::NotDone { why } => Seen::NotDone { why: self.clean(why) },
+            Seen::Unknown { why, until } => Seen::Unknown {
+                why: self.clean(why),
+                until,
+            },
+            seen @ (Seen::Done { .. } | Seen::Runs { .. }) => seen,
+        }
+    }
 }
 
 impl Secrets for Approvals {

@@ -35,7 +35,7 @@ impl Company for Now {
     }
 
     fn role(&self, name: &MemberName) -> Result<bool, Refusal> {
-        let catalog = Catalog::load(&self.build).map_err(|e| Refusal::new(e.to_string()))?;
+        let catalog = Catalog::load(&self.build)?;
         let directory = self.staff.members()?.directory;
         Ok(catalog.roles.contains_key(directory.address(name.as_str())))
     }

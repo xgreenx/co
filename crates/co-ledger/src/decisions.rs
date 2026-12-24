@@ -31,7 +31,7 @@ pub use spoken::Spoken;
 pub use unseen::{OwnRows, Since};
 
 use co_core::company::OWNER;
-use co_core::{Approvals, At, ClosedTasks, DecisionId, OneLine as _, Refusal, TaskId, WordId};
+use co_core::{Approvals, At, ClosedTasks, DecisionId, OneLine as _, Refusal, Refuses, TaskId, WordId};
 use co_store::store::StoreError;
 use co_store::task::{Task, Tasks};
 use jiff::Timestamp;
@@ -186,11 +186,7 @@ pub enum CheckError {
     Store(#[from] StoreError),
 }
 
-impl From<CheckError> for Refusal {
-    fn from(error: CheckError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for CheckError {}
 
 impl Decision {
     /// The one task it holds for, which is the one that records it until somebody sorts it; none for one that reaches

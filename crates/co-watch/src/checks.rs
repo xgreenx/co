@@ -79,7 +79,7 @@ impl TryFrom<String> for Every {
 }
 
 /// `build/checks.toml`: its rows.
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ChecksFile {
     #[serde(default)]
@@ -98,9 +98,9 @@ pub enum ChecksFileError {
 }
 
 impl Check {
-    /// The checks of `checks.toml` in `build`.
+    /// The checks of `checks.toml` in `build`; none where there is no such file.
     pub fn all(build: &Build) -> Result<Vec<Check>, ChecksFileError> {
-        let file: ChecksFile = build.read(FILE)?;
+        let file: ChecksFile = build.read_if_there(FILE)?.unwrap_or_default();
         let mut names = HashSet::new();
         match file.check.iter().find(|check| !names.insert(&check.name)) {
             Some(check) => Err(ChecksFileError::Twice(check.name.clone())),

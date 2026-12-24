@@ -84,6 +84,9 @@ pub enum NotPressed {
     /// It takes the owner's passkey, and the press came over the internet without it.
     #[error("item {0} takes your passkey")]
     Passkey(u32),
+    /// The same for letting merge lines merge by themselves.
+    #[error("turning it on takes your passkey")]
+    OnTakesPasskey,
     /// What came with the press is not the word of the owner's passkey for it.
     #[error("your passkey did not sign this press: press again")]
     Unsigned,
@@ -267,7 +270,7 @@ impl Pressing {
     }
 
     /// Who mends the conflict of what `item` merges; none where none is known.
-    pub(super) fn conflict(room: &Room, item: &Item) -> Option<String> {
+    pub(crate) fn conflict(room: &Room, item: &Item) -> Option<String> {
         let Some(Act::Merge { pr, head, .. }) = &item.button else {
             return None;
         };
@@ -489,7 +492,7 @@ impl Pressing {
     /// Writes down what became of the last step of the press on item `n`, and tells the manager who added the item once
     /// it ended.
     fn tell(&self, n: u32, seen: Seen) {
-        let seen = self.without_secrets(seen);
+        let seen = self.secrets.without_secrets(seen);
         let at: At = self.clock.now().into();
         let staged = |mailroom: &Mailroom| {
             let read = PressSeen {
@@ -562,27 +565,7 @@ impl Pressing {
 
     /// Why a press starts nothing, for the page.
     pub(crate) fn told(&self, why: &NotPressed) -> String {
-        self.clean(why.to_string())
-    }
-
-    /// `why`, or that its words are left out where they hold a credential.
-    fn clean(&self, why: String) -> String {
-        match self.secrets.secret(&why) {
-            Some(_) => "The answer holds a credential, so its words are left out.".to_owned(),
-            None => why,
-        }
-    }
-
-    /// `seen` without the words of an answer that holds a credential.
-    fn without_secrets(&self, seen: Seen) -> Seen {
-        match seen {
-            Seen::NotDone { why } => Seen::NotDone { why: self.clean(why) },
-            Seen::Unknown { why, until } => Seen::Unknown {
-                why: self.clean(why),
-                until,
-            },
-            seen @ (Seen::Done { .. } | Seen::Runs { .. }) => seen,
-        }
+        self.secrets.clean(why.to_string())
     }
 }
 

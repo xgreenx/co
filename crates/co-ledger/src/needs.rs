@@ -5,28 +5,29 @@
 //! with the task that owns it, or wait with the approvals in on their team lead's merge. GitHub is searched on
 //! the board's accounts.
 
+mod company;
 mod item;
 mod store;
 
 pub use item::{Asked, Blocked, Item, Owner, Priority, Title};
 pub use store::{Approved, Project, Question};
 
-use co_core::company::{APP_LOGIN, BLOCKING_LABEL, BOARD_FIXTURES, OWNER_LOGIN, Setting};
-use co_core::{At, PrState, PullRequestRef, Refusal, SubjectError, pattern};
+use co_core::company::{APP_LOGIN, BLOCKING_LABEL, OWNER_LOGIN, Setting};
+use co_core::{At, PullRequestRef, Refuses, SubjectError, pattern};
 use co_github::{GitHub, GitHubError, SearchKind};
-use co_store::roster::{Roster, RosterError};
+use co_store::roster::RosterError;
 use co_store::store::{Store, StoreError};
-use co_store::task::{NoCarry, Said, Task, Tasks, Who};
-use indexmap::IndexMap;
-use jiff::{SignedDuration, Timestamp};
+use co_store::task::{Said, Tasks};
+use jiff::Timestamp;
 use regex::Regex;
 use serde::Serialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::panic;
 use std::sync::LazyLock;
 use std::thread::{self, ScopedJoinHandle};
 use thiserror::Error;
 
+use self::company::Company;
 use crate::log::{LogError, Version};
 use crate::reminders::{Reminder, Reminders};
 
@@ -39,13 +40,6 @@ pub static REVIEW_REQUESTED: LazyLock<String> = LazyLock::new(|| format!("--revi
 const APPROVED: &str = "--review=approved";
 /// Whom the company's PRs open from: one search each.
 static OURS: [&Setting; 2] = [&OWNER_LOGIN, &APP_LOGIN];
-/// A PR with its approvals in waits on its team lead this long after its last verdict or message.
-const LEAD: SignedDuration = SignedDuration::from_mins(30);
-/// Our PR with no activity for this long is stale.
-const STALE: SignedDuration = SignedDuration::from_hours(7 * 24);
-/// A PR requesting the owner's review that was opened this long ago folds into one line: no review of it is planned.
-/// `gh search` gives no request time, so the PR's age stands for it.
-const OLD: SignedDuration = SignedDuration::from_hours(90 * 24);
 /// Every command that needs a message reads all of them; archiving the read and answered ones is due over this.
 const MESSAGES_MB: f64 = 40.0;
 
@@ -69,11 +63,7 @@ pub enum NeedsError {
     Subject(#[from] SubjectError),
 }
 
-impl From<NeedsError> for Refusal {
-    fn from(error: NeedsError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for NeedsError {}
 
 /// What `co needs` reads: the company's store, GitHub and the accounts it searches.
 pub struct Reads<'r> {
@@ -194,179 +184,36 @@ impl Needs {
         owner_merges: impl Fn(&PullRequestRef, &Said) -> Result<bool, GitHubError>,
     ) -> Result<Needs, NeedsError> {
         let searches = Searches::of(reads)?;
-        let age = |at: &At| Timestamp::from(now).duration_since(Timestamp::from(*at));
-        let fixture = |pr: &PullRequestRef| BOARD_FIXTURES.contains(&pr.repo.as_str());
-
-        // The company's PRs open from the App or the owner's account, so these two searches hold every open one: a
-        // merge turn whose PR is not among them is merged or closed, whatever the store says. Each PR is kept where it
-        // was first found, with the latest hit for it.
-        let mut ours: IndexMap<PullRequestRef, Item> = IndexMap::new();
-        ours.extend(searches.ours.into_iter().flatten().filter(|(pr, _)| !fixture(pr)));
         let every = reads.store.tasks()?.tasks;
-        let tasks: Vec<&Task> = every.iter().filter(|task| task.open()).collect();
-        // Each PR a task links, with the link as the task spells it.
-        let links: Vec<(PullRequestRef, &str, &Task)> = every
-            .iter()
-            .flat_map(|task| {
-                let links = task.prs.keys();
-                links.filter_map(move |url| Some((url.parse().ok()?, url.as_str(), task)))
-            })
-            .collect();
-        // A done task still names the PRs it reviewed while they stay open; an open task linking the same PR wins.
-        let mut by_open: Vec<&(PullRequestRef, &str, &Task)> = links.iter().collect();
-        by_open.sort_by_key(|(_, _, task)| task.open());
-        let linked: BTreeMap<&PullRequestRef, &Task> = by_open.into_iter().map(|(pr, _, task)| (pr, *task)).collect();
-        let with_task = |pr: &PullRequestRef, mut item: Item| -> Item {
-            if let Some(task) = linked.get(pr) {
-                item.owner = Some(Owner {
-                    task: task.id.clone(),
-                    title: task.title.clone(),
-                });
-            }
-            item
-        };
-
-        let mut said = BTreeMap::new();
-        let at_merge: Prs = links
-            .iter()
-            .filter(|(_, _, task)| task.open())
-            .filter_map(|(pr, url, task)| Some((pr, url, task, ours.get(pr)?)))
-            .filter(|(_, _, _, item)| !item.parked())
-            .filter(|(pr, url, task, _)| {
-                let (mut none, merge) = (NoCarry, Who::Merge);
-                let mut turns = task.turns(&mut none);
-                let Ok(turn) = turns.turn(url);
-                let Some(turn) = turn.filter(|turn| turn.who == merge) else {
-                    return false;
-                };
-                let Ok(checks) = turns.said(url, turn.sha.as_deref(), &every);
-                said.insert((*pr).clone(), checks);
-                true
-            })
-            .map(|(pr, _, _, item)| (pr.clone(), with_task(pr, item.clone())))
-            .collect();
-        // Any other PR GitHub reports approved waits on a person: the company merges only its open tasks' PRs, and
-        // those wait on a person only at the gate's merge turn, so an approved PR an open task links shows only through
-        // `gated`.
-        let in_tasks: BTreeSet<&PullRequestRef> = links
-            .iter()
-            .filter(|(_, _, task)| task.open())
-            .map(|(pr, _, _)| pr)
-            .collect();
-        let approved: Prs = searches
-            .approved
-            .into_iter()
-            .filter(|(pr, item)| !item.draft && !item.parked() && !in_tasks.contains(pr) && !fixture(pr))
-            .map(|(pr, item)| {
-                let item = with_task(&pr, item);
-                (pr, item)
-            })
-            .collect();
-        let asked: Vec<PullRequestRef> = at_merge.iter().chain(&approved).map(|(pr, _)| pr.clone()).collect();
-        let kept = || ours.iter().filter(|(_, item)| !item.draft && !item.parked());
-        let kept_refs: Vec<PullRequestRef> = kept().map(|(pr, _)| pr.clone()).collect();
+        let company = Company::of(now, searches.ours.into_iter().flatten(), &every);
+        let at_merge = company.at_merge();
+        let approved = company.approved(searches.approved);
+        let asked: Vec<PullRequestRef> = at_merge.prs.iter().chain(&approved).map(|(pr, _)| pr.clone()).collect();
+        let ready: Vec<PullRequestRef> = company.ready().map(|(pr, _)| pr.clone()).collect();
         // Each PR's merge state and its activity need no answer of the other's: both at once.
         let (states, activity) = thread::scope(|scope| {
-            let activity = scope.spawn(|| reads.github.activity(&kept_refs));
+            let activity = scope.spawn(|| reads.github.activity(&ready));
             (reads.github.merge_states(&asked), activity.joined())
         });
         let (states, activity) = (states?, activity?);
-        let stacked = |pr: &PullRequestRef| states.get(pr).and_then(|state| state.stacked_on.as_ref());
-
-        let mut gated = Vec::new();
-        for one in at_merge.iter().filter(|(pr, _)| stacked(pr).is_none()) {
-            if owner_merges(&one.0, &said.remove(&one.0).unwrap_or_default())? {
-                gated.push(one);
-            }
-        }
-        let mut merge: Prs = gated
-            .into_iter()
-            .chain(&approved)
-            .map(|(pr, item)| {
-                let blocked = Blocked::of(states.get(pr));
-                (
-                    pr.clone(),
-                    Item {
-                        blocked,
-                        ..item.clone()
-                    },
-                )
-            })
-            .collect();
-        merge.sort_by_key(|(_, item)| item.rank());
-        // A PR stacked on one that waits on the owner follows it, since it merges only once its base did: the stack in
-        // one read.
-        for (pr, item) in &at_merge {
-            let Some(base) = stacked(pr) else {
-                continue;
-            };
-            let Some(mut at) = merge.iter().position(|(waiting, _)| waiting == base) else {
-                continue;
-            };
-            while merge
-                .get(at + 1)
-                .is_some_and(|(_, next)| matches!(next.blocked, Some(Blocked::After(_))))
-            {
-                at += 1;
-            }
-            let follows = Item {
-                blocked: Some(Blocked::After(base.clone())),
-                ..item.clone()
-            };
-            merge.insert(at + 1, (pr.clone(), follows));
-        }
+        let merge = at_merge.merge(&approved, &states, owner_merges)?;
         let waiting: BTreeSet<&PullRequestRef> = merge.iter().map(|(pr, _)| pr).collect();
-
-        let roster = Roster::of(reads.store)?;
-        // A PR of an account the board does not search is asked for by its link.
-        let parked = |pr: &PullRequestRef| ours.get(pr).is_some_and(Item::parked);
-        let mut unmerged: Vec<Approved> = Approved::listed(&tasks, &roster)?
-            .into_iter()
-            .filter(|done| !waiting.contains(&done.pr) && !parked(&done.pr) && age(&done.since) >= LEAD)
-            .collect();
-        let listed: Vec<PullRequestRef> = unmerged.iter().map(|done| done.pr.clone()).collect();
-        let open = reads.github.pr_states(&listed)?;
-        unmerged.retain(|done| open.get(&done.pr) == Some(&PrState::Open));
-
-        let mut answer: Prs = kept()
-            .filter_map(|(pr, item)| {
-                let note = activity.get(pr)?.unanswered()?;
-                let asking = Item {
-                    asked: Some(Asked::from(note)),
-                    ..with_task(pr, item.clone())
-                };
-                Some((pr.clone(), asking))
-            })
-            .collect();
-        answer.sort_by_key(|(_, item)| (item.rank().0, item.asked.as_ref().map(|asked| asked.at)));
-        let answering: BTreeSet<&PullRequestRef> = answer.iter().map(|(pr, _)| pr).collect();
-        let review: Vec<Item> = searches
-            .review
-            .into_iter()
-            .filter(|(pr, item)| !waiting.contains(pr) && !item.parked())
-            .map(|(pr, item)| with_task(&pr, item))
-            .collect();
-        let (review, old_review): (Vec<Item>, Vec<Item>) =
-            review.into_iter().partition(|item| age(&item.created) < OLD);
-        let mut stale: Vec<Item> = ours
-            .iter()
-            .filter(|(pr, item)| {
-                !waiting.contains(pr) && !answering.contains(pr) && !item.parked() && age(&item.updated) >= STALE
-            })
-            .map(|(pr, item)| with_task(pr, item.clone()))
-            .collect();
-        stale.sort_by_key(|item| (item.rank().0, item.updated));
+        let approved = company.unmerged(reads, &waiting)?;
+        let answer = company.answer(&activity);
+        let (review, old_review) = company.review(searches.review, &waiting);
+        let shown = merge.iter().chain(&answer).map(|(pr, _)| pr).collect();
+        let stale = company.stale(&shown);
         Ok(Needs {
             at: now,
             merge: items(merge),
             blocking: searches.blocking,
             reminders: Reminders::of(reads.store)?.by_due().into_iter().cloned().collect(),
-            questions: Question::open(reads.store, &tasks)?,
+            questions: Question::open(reads.store, &company.tasks())?,
             review,
             old_review,
             stale,
             answer: items(answer),
-            approved: unmerged,
+            approved,
             message_bytes: reads.store.message_bytes(),
         })
     }

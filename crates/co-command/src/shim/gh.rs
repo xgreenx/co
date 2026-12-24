@@ -259,7 +259,7 @@ impl<'a> GhCall<'a> {
     }
 
     /// Whether the call reads what the App sees whole, where it is installed.
-    pub(super) fn app_reads(self) -> bool {
+    pub(crate) fn app_reads(self) -> bool {
         if self.command() == Some("api") {
             let route = ApiArgs(self.after_command()).route();
             return route.is_some_and(|route| APP_ROUTE.is_match(&route));
@@ -339,7 +339,7 @@ impl<'a> GhCall<'a> {
     }
 
     /// Whether the call goes on asking until a run ends, with the token it starts with: `gh run watch`.
-    pub(super) fn watches(self) -> bool {
+    pub(crate) fn watches(self) -> bool {
         self.command() == Some("run") && self.verb() == Some("watch")
     }
 
@@ -388,7 +388,7 @@ impl<'a> GhCall<'a> {
     }
 
     /// The repository of each argument that is a github.com link.
-    pub(super) fn links(self) -> impl Iterator<Item = String> + 'a {
+    pub(crate) fn links(self) -> impl Iterator<Item = String> + 'a {
         self.args
             .iter()
             .filter_map(|arg| REPO_LINK.captures(arg).map(|found| found[1].to_lowercase()))
@@ -396,7 +396,7 @@ impl<'a> GhCall<'a> {
 
     /// The repository that the route of a `gh api` call or a link among the arguments names, in lower case: gh reads
     /// that one, whatever `-R` or `GH_REPO` say.
-    pub(super) fn read_repo(self) -> Option<String> {
+    pub(crate) fn read_repo(self) -> Option<String> {
         if self.command() == Some("api") {
             let route = ApiArgs(self.after_command()).route()?;
             let found = REPO_ROUTE.captures(route.trim_matches('/'))?;

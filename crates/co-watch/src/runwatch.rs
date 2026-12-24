@@ -85,7 +85,7 @@ pub struct Watched {
 }
 
 /// `build/runs.toml`: its `[[watch]]` rows.
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct RunsFile {
     #[serde(default)]
     watch: Vec<Watched>,
@@ -110,9 +110,9 @@ pub enum RunsFileError {
 }
 
 impl Watched {
-    /// The `[[watch]]` rows of `runs.toml` in `build`.
+    /// The `[[watch]]` rows of `runs.toml` in `build`; none where there is no such file.
     pub fn all(build: &Build) -> Result<Vec<Watched>, RunsFileError> {
-        let file: RunsFile = build.read(FILE)?;
+        let file: RunsFile = build.read_if_there(FILE)?.unwrap_or_default();
         match file
             .watch
             .iter()

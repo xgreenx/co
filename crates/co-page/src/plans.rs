@@ -4,11 +4,12 @@ mod named;
 
 use std::collections::{BTreeMap, HashMap};
 
-use co_core::{Label, MemberName, Plan, Repo, Row, TaskId};
+use co_core::{MemberName, Repo, TaskId};
 use co_shown::Line;
 use co_store::index::Index;
 use co_store::store::Store;
 use co_store::task::{TaskFile, Tasks as _};
+use co_store::{Label, Plan, Row};
 use serde::{Deserialize, Serialize};
 
 pub(crate) use named::{Named, named, tasks};

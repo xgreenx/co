@@ -347,13 +347,15 @@ impl Ran {
 }
 
 /// A copy of this test binary named `claude`, as the walk from a caller looks for: one for the run, since macOS checks
-/// each new executable file at its first start, over a second each and one file at a time.
+/// each new executable file at its first start, over a second each and one file at a time. It lies beside this binary:
+/// outside cargo's folder it would have no settings.
 static CLAUDE: LazyLock<PathBuf> = LazyLock::new(|| {
-    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("daemon-claude");
+    let program = env::current_exe().unwrap_or_else(|e| panic!("{e}"));
+    let folder = program.with_file_name("daemon-claude");
     fs::create_dir_all(&folder).unwrap_or_else(|e| panic!("{e}"));
     let claude = folder.join("claude");
     let staged = folder.join(format!("claude.{}", process::id()));
-    fs::copy(env::current_exe().unwrap_or_else(|e| panic!("{e}")), &staged).unwrap_or_else(|e| panic!("{e}"));
+    fs::copy(&program, &staged).unwrap_or_else(|e| panic!("{e}"));
     // Renamed, never written over: macOS kills a signed executable rewritten in place.
     fs::rename(&staged, &claude).unwrap_or_else(|e| panic!("{e}"));
     claude

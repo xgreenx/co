@@ -383,7 +383,7 @@ impl Notes {
         let line = Line { v: Version, row };
         let text = LOG.line(&line);
         let mut notes = self.clone();
-        notes.take(line.row).map_err(|error| Refusal::new(error.to_string()))?;
+        notes.take(line.row)?;
         Ok((notes.note(id)?.clone(), text))
     }
 
