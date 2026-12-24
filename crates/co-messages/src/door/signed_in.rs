@@ -33,7 +33,8 @@ const LONGEST: SignedDuration = SignedDuration::from_hours(7 * 24);
 const KNOWN: SignedDuration = SignedDuration::from_hours(30 * 24);
 /// How far apart two uses are written down.
 const USED_EVERY: SignedDuration = SignedDuration::from_hours(1);
-/// How many browsers wait at once for a code to be typed or for another proof; one more pushes the oldest out.
+/// How many browsers wait at once for a code to be typed, each on a device of its own, or for another proof; one more
+/// pushes the oldest out.
 const WAITING: usize = 5;
 /// The version of the file.
 const VERSION: u8 = 1;
@@ -511,7 +512,8 @@ impl SignIns {
     }
 
     /// Takes a new proof from the browser of `knock`, beside those it brought with `pass`. The code stands for exactly
-    /// the proofs in the answer: one more gives a new code, and the old one is worth nothing.
+    /// the proofs in the answer: one more gives a new code, and the old one is worth nothing. It takes the place of what
+    /// another browser brought from the same device, so that no device fills the places of the others.
     pub fn join(&self, knock: Knock, pass: Option<&Pass>, new: NewProof) -> Result<Joined, SignInError> {
         let now = self.company.clock.now();
         let mut state = self.state()?;
@@ -548,7 +550,10 @@ impl SignIns {
             until: until.into(),
             pass: own,
         };
-        state.joining.retain(|joining| now < joining.until);
+        let elsewhere = |joining: &Joining| joining.knock.device != knock.device;
+        state
+            .joining
+            .retain(|joining| now < joining.until && elsewhere(joining));
         let over = (state.joining.len() + 1).saturating_sub(WAITING);
         state.joining.drain(..over);
         state.joining.push(Joining {

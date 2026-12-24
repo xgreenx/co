@@ -10,8 +10,8 @@ const PRESS = 'press'
 /** @import { AskedWord, Marks, Moves, Press, PressedList, Refused, Routes, SaidWord, Sent, Stand, Word, WordSent } from './answers.js' */
 
 /**
- * The answer of a route; it throws when there is none. A browser that was taken out loads the page anew, which then
- * shows the door.
+ * The answer of a route; it throws when there is none. A browser whose sign-in ended loads the page anew, which
+ * then shows the door.
  * @template {keyof Routes} R
  * @param {R} route
  * @param {AbortSignal} signal
@@ -66,7 +66,7 @@ export function follow(held, signal) {
 }
 
 /**
- * Presses, and gives the answer; it throws when there is none. A browser whose pass is gone is let in anew.
+ * Presses, and gives the answer; it throws when there is none. A browser whose pass is gone signs in anew.
  * @param {Sent} sent
  */
 async function send(sent) {

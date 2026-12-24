@@ -13,6 +13,7 @@ mod diskspace;
 mod drillwatch;
 mod duerows;
 mod duties;
+mod headchecks;
 mod hook;
 mod judge;
 mod kernel;
