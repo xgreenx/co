@@ -121,6 +121,9 @@ impl Stamp {
     }
 }
 
+/// The plan rows of each open task a member is on.
+type Plans = Vec<(TaskId, Arc<[Row]>)>;
+
 /// What a member is shown now, and the line that records it.
 struct Look {
     ledger: Arc<Ledger>,
@@ -128,8 +131,7 @@ struct Look {
     /// The line of the last time; none for a member nothing was ever shown to.
     last: Option<DecisionsShown>,
     shown: DecisionsShown,
-    /// The plan rows of each open task the member is on.
-    plans: Vec<(TaskId, Arc<[Row]>)>,
+    plans: Plans,
 }
 
 impl StoreDecisions {
@@ -189,7 +191,7 @@ impl StoreDecisions {
     }
 
     /// The plan rows of each open task `member` is on, and the open ones it owns. A plan that does not read has none.
-    fn rows(&self, member: &CompanySession) -> Result<(OwnRows, Vec<(TaskId, Arc<[Row]>)>), Refusal> {
+    fn rows(&self, member: &CompanySession) -> Result<(OwnRows, Plans), Refusal> {
         let named: Vec<(TaskId, String)> = self.staff.read(|index, _| {
             let named = index
                 .open()
