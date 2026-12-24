@@ -82,8 +82,7 @@ export function names(view) {
         const line = turns(one.angle).map((angle) => ({ angle, ...view.onScreen(point(angle, one.ring, wide)) }))
         const whole = line.filter(seen)
         const spots = whole.length || one.orbit !== 'now' ? whole : line.map(inward).filter(seen)
-        const found =
-          spots.find((spot) => room(spot) > GAP / 2)
+        const found = spots.find((spot) => room(spot) > GAP / 2)
         one.name.hidden = !found
         if (!found) continue
         one.angle = found.angle
