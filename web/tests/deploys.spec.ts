@@ -53,3 +53,14 @@ for (const [width, height] of [[390, 664], [360, 560]] as const) {
     await expect(card.locator('.needs').getByRole('button', { name: 'Later' })).toBeInViewport({ ratio: 1 })
   })
 }
+
+// Break: leave the steps on the first screen beside many answers.
+test('many answers stand whole on a phone while a deployment runs', async ({ company, page }) => {
+  await page.setViewportSize({ width: 390, height: 664 })
+  const [item] = company.answers['page.waits']!.items
+  item.details!.choices = ['yes, in every town from the first of June', 'yes, but in Berlin alone', 'no', 'ask me again in July'].map((say) => ({ say, then: 'It is done.' }))
+  await company.open('/#task/T-0001')
+  const tile = page.locator('#card .needs')
+  await expect(page.locator('#card .status .now')).toHaveText('Roll out')
+  for (const name of ['Another answer', 'Later']) await expect(tile.getByRole('button', { name })).toBeInViewport({ ratio: 1 })
+})
