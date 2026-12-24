@@ -267,6 +267,10 @@ test('a held merge has its button, grey, with who holds it and why, until the ho
   await expect(open(page)).toContainText(/lead-1 holds it since .*The index is missing\.It comes today\./)
   await expect(open(page)).not.toContainText('This stops it too')
   await page.screenshot({ path: info.outputPath('held.png') })
+  const part = 'https://github.com/acme/shop/pull/8'
+  stand(company, { is: 'held', by: [{ ...by[0], part }], why: [] })
+  await expect(open(page)).toContainText(/lead-1 holds acme\/shop\/pull\/8, which it joins, since /)
+  await expect(open(page).locator(`a[href="${part}"]`)).toBeVisible()
   stand(company, { is: 'held', by, why: ['A check is red.'] })
   await expect(open(page)).toContainText('This stops it tooA check is red.')
   stand(company, { is: 'held', by, why: [], failed: { at: AT, why: 'The branch moved.', link: RUN } })
