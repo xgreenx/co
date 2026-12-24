@@ -40,6 +40,8 @@ const SEARCHERS: [(&str, &str); 4] = [
     ("rg", "ABCMTdefgjmrt"),
     ("ugrep", "ABCDdefgmt"),
 ];
+/// The short options of `git grep` that take a value.
+const GIT_GREP_VALUED: &str = "ABCOefm";
 /// Their long options that take a value.
 const VALUED: [&str; 12] = [
     "--after-context",
@@ -567,10 +569,11 @@ impl Look<'_> {
 
     /// The closed path in the commands `lines`, which a line runs inside its words: in the folder `started` it began in,
     /// or in the one it changed to.
-    fn inner(&mut self, lines: &[&str], started: &Path) -> Option<Named> {
+    fn inner(&mut self, lines: &[Inner<'_>], started: &Path) -> Option<Named> {
         let ended = self.folder.clone();
-        let within = mem::replace(&mut self.within, true);
-        let named = lines.iter().find_map(|line| {
+        let within = self.within;
+        let named = lines.iter().find_map(|Inner { line, as_file }| {
+            self.within = within || !as_file || self.hands_on;
             let folders = [Some(started), (ended != started).then_some(&*ended)];
             folders.into_iter().flatten().find_map(|folder| {
                 self.folder = folder.to_owned();
@@ -1109,6 +1112,16 @@ impl<'r> Search<'r> {
                 }
                 (find.folders.to_vec(), true)
             }
+            // It prints each file it measures.
+            ("du", None) if goes_on && (has(&["--all"]) || short(&['a'])) => {
+                (args().filter(|arg| !arg.starts_with('-')).collect(), true)
+            }
+            // It searches folders as `grep -r` does, in no repository.
+            ("git", None) if ran.verb() == Some("grep") && has(&["--no-index"]) => {
+                let after = args().skip_while(|arg| *arg != "grep").skip(1);
+                let named = searched(after, GIT_GREP_VALUED).into_iter();
+                (named.filter(|arg| !arg.starts_with('-')).collect(), true)
+            }
             _ => (Search::taken(ran, &has, &short)?, true),
         };
         if folders.is_empty() {
@@ -1496,7 +1509,14 @@ impl List<'_> {
     }
 }
 
-/// A text whose `$(…)` and backticks the shell runs.
+/// A line that a text runs inside its words.
+struct Inner<'t> {
+    line: &'t str,
+    /// Whether what it prints is read as a file, as in `sort <(ls)`: names only for a command that takes names.
+    as_file: bool,
+}
+
+/// A text whose `$(…)`, `<(…)` and backticks the shell runs.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Text {
     /// A command line: in single quotes nothing runs.
@@ -1516,14 +1536,18 @@ enum Within {
     Dollar(usize),
     /// Backticks, and where their commands start.
     Ticks(usize),
+    /// `<(…)`, and where its commands start.
+    File(usize),
 }
 
 impl Text {
     /// The commands `text` runs inside its words, each with those inside it. One that stays open runs to the end.
-    fn inner(self, text: &str) -> Vec<&str> {
+    fn inner(self, text: &str) -> Vec<Inner<'_>> {
         let mut found = Vec::new();
         let mut within: Vec<Within> = Vec::new();
-        let outermost = |within: &[Within]| !within.iter().any(|w| matches!(w, Within::Dollar(_) | Within::Ticks(_)));
+        let runs = |w: &Within| matches!(w, Within::Dollar(_) | Within::Ticks(_) | Within::File(_));
+        let outermost = |within: &[Within]| !within.iter().any(runs);
+        let inner = |line, as_file| Inner { line, as_file };
         let mut chars = text.char_indices().peekable();
         while let Some((at, c)) = chars.next() {
             let last = within.last().copied();
@@ -1542,20 +1566,31 @@ impl Text {
                 (_, '"') if quotes => within.push(Within::Double),
                 (last, '\'') if quotes && last != Some(Within::Double) => within.push(Within::Single),
                 (_, '$') if chars.next_if(|(_, next)| *next == '(').is_some() => within.push(Within::Dollar(at + 2)),
+                (last, '<')
+                    if quotes && last != Some(Within::Double) && chars.next_if(|(_, next)| *next == '(').is_some() =>
+                {
+                    within.push(Within::File(at + 2));
+                }
                 (Some(Within::Ticks(start)), '`') => {
                     within.pop();
                     if outermost(&within) {
-                        found.push(&text[start..at]);
+                        found.push(inner(&text[start..at], false));
                     }
                 }
                 (_, '`') => within.push(Within::Ticks(at + 1)),
                 (Some(Within::Dollar(start)), ')') => {
                     within.pop();
                     if outermost(&within) {
-                        found.push(&text[start..at]);
+                        found.push(inner(&text[start..at], false));
                     }
                 }
-                (Some(Within::Dollar(_) | Within::Group), '(') => within.push(Within::Group),
+                (Some(Within::File(start)), ')') => {
+                    within.pop();
+                    if outermost(&within) {
+                        found.push(inner(&text[start..at], true));
+                    }
+                }
+                (Some(Within::Dollar(_) | Within::File(_) | Within::Group), '(') => within.push(Within::Group),
                 (Some(Within::Group), ')') => {
                     within.pop();
                 }
@@ -1563,7 +1598,8 @@ impl Text {
             }
         }
         let open = within.into_iter().find_map(|w| match w {
-            Within::Dollar(start) | Within::Ticks(start) => Some(&text[start..]),
+            Within::Dollar(start) | Within::Ticks(start) => Some(inner(&text[start..], false)),
+            Within::File(start) => Some(inner(&text[start..], true)),
             _ => None,
         });
         found.extend(open);
