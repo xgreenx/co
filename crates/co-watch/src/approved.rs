@@ -238,10 +238,12 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
 
     fn pass(&mut self, told: &mut ApprovedTold, now: Timestamp) -> Result<Vec<Tell>, ApprovedError> {
         let table = &self.config.approvals.merge;
-        let followed = self.staff.read(|index, roster| {
-            let questions = self.room.read(|mailroom| mailroom.questions().of(&index.ids()));
-            Followed::all(index, roster, table, &questions)
-        })?;
+        // The log may still open, and the staff answers meanwhile: neither is read inside the other.
+        let ids = self.staff.read(|index, _| index.ids())?;
+        let questions = self.room.read(|mailroom| mailroom.questions().of(&ids));
+        let followed = self
+            .staff
+            .read(|index, roster| Followed::all(index, roster, table, &questions))?;
         let prs: Vec<PullRequestRef> = followed.iter().map(|one| one.pr.clone()).collect();
         if prs.is_empty() {
             *told = ApprovedTold::default();

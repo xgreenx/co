@@ -239,9 +239,11 @@ pub struct Undecided {
     pub at: At,
 }
 
-/// What stays of a question once it ended, beside how it did.
+/// What stays of a question once it ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Past {
+    /// How it ended.
+    ended: Ended,
     /// The task it was asked for.
     task: TaskId,
     /// Whom it waited on last, since when and until when, and whether it blocked.
@@ -252,7 +254,6 @@ struct Past {
 #[derive(Debug, Default)]
 pub struct Questions {
     open: BTreeMap<QuestionId, Open>,
-    ended: BTreeMap<QuestionId, Ended>,
     past: BTreeMap<QuestionId, Past>,
     undecided: BTreeMap<QuestionId, Undecided>,
     last: Option<QuestionId>,
@@ -325,8 +326,12 @@ impl Questions {
             stands: Stands::Ended(ended.at),
             ..Raised::from(&open)
         };
-        let task = open.question.about.task.clone();
-        self.past.insert(ended.id, Past { task, raised });
+        let past = Past {
+            ended: ended.clone(),
+            task: open.question.about.task.clone(),
+            raised,
+        };
+        self.past.insert(ended.id, past);
         if let How::Owner {
             word,
             settles: Some(settles),
@@ -341,7 +346,6 @@ impl Questions {
             };
             self.undecided.insert(ended.id, undecided);
         }
-        self.ended.insert(ended.id, ended.clone());
         Some(open.ask)
     }
 
@@ -357,7 +361,7 @@ impl Questions {
 
     /// How `id` ended; none while it is open, and for an id no question has.
     pub fn ended(&self, id: QuestionId) -> Option<&Ended> {
-        self.ended.get(&id)
+        self.past.get(&id).map(|past| &past.ended)
     }
 
     /// The questions of `tasks`, the ended ones too, in the order asked.
