@@ -198,7 +198,7 @@ mod jobs {
             attempt,
             machine,
             status: match attempt {
-                3 => RunStatus::Open("queued".into()),
+                3 => RunStatus::Other("queued".into()),
                 _ => RunStatus::Completed,
             },
             conclusion,

@@ -54,7 +54,7 @@ impl ActionsRun {
 
     /// Whether its latest attempt waits for somebody's approval.
     pub fn waits(&self) -> bool {
-        matches!(&self.status, RunStatus::Open(status) if status == "waiting")
+        self.status == RunStatus::Waiting
     }
 
     /// Whether its latest attempt completed with a conclusion that fails nothing.
@@ -178,19 +178,27 @@ pub enum AnnotationLevel {
 pub enum RunStatus {
     /// `completed`.
     Completed,
-    /// Any other, as GitHub wrote it: `queued`, `in_progress`, `waiting`…
-    Open(String),
+    /// `in_progress`.
+    InProgress,
+    /// `waiting`: a rule holds it, such as a yes that a deployment needs.
+    Waiting,
+    /// Any other, as GitHub wrote it, such as `queued`.
+    Other(String),
 }
 
 impl RunStatus {
     const COMPLETED: &str = "completed";
+    const IN_PROGRESS: &str = "in_progress";
+    const WAITING: &str = "waiting";
 }
 
 impl From<String> for RunStatus {
     fn from(text: String) -> Self {
         match text.as_str() {
             Self::COMPLETED => Self::Completed,
-            _ => Self::Open(text),
+            Self::IN_PROGRESS => Self::InProgress,
+            Self::WAITING => Self::Waiting,
+            _ => Self::Other(text),
         }
     }
 }
@@ -199,7 +207,9 @@ impl fmt::Display for RunStatus {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
             Self::Completed => Self::COMPLETED,
-            Self::Open(text) => text,
+            Self::InProgress => Self::IN_PROGRESS,
+            Self::Waiting => Self::WAITING,
+            Self::Other(text) => text,
         })
     }
 }
