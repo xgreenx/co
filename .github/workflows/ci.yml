@@ -53,7 +53,7 @@ jobs:
             nextest: aarch64-unknown-linux-gnu
             sha256: 991bd6d0abb41769429936b95e3ae3f925e61a6098cc205d73aca3b1bffabe80
             run: |
-              cargo nextest run --locked --no-fail-fast
+              cargo nextest run --locked --no-fail-fast -E "$TESTS"
               cargo test --locked --doc
               # Built with the tests. Fails where a sample the page's tests read is not what its route answers.
               target/debug/examples/samples --check
@@ -61,6 +61,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # A pull request's merge and its two parents.
+          fetch-depth: 2
 
       - name: Install the toolchain
         # rust-toolchain.toml names the version, with clippy and rustfmt.
@@ -79,6 +81,23 @@ jobs:
           mkdir "$RUNNER_TEMP/bin"
           tar -xzf "$file" -C "$RUNNER_TEMP/bin" cargo-nextest
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Choose the tests
+        # A pull request tests the crates it touches and all that depend on them, on every other change the whole. The
+        # test of the layers reads every crate's manifest, and `co-web` builds `web/` in.
+        if: matrix.nextest
+        run: |
+          tests='all()'
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && git rev-parse --verify --quiet 'HEAD^2' &&
+            files=$(git diff --name-only --no-renames 'HEAD^1' HEAD) && [ -n "$files" ] &&
+            ! grep -qvE '^(crates/[a-z-]+|web)/' <<< "$files"; then
+            tests='package(co-cli) & test(/^layers::/)'
+            for crate in $(sed -E 's|^crates/([^/]+)/.*|\1|; s|^web/.*|co-web|' <<< "$files" | sort -u); do
+              tests+=" | rdeps($crate)"
+            done
+          fi
+          echo "$tests"
+          echo "TESTS=$tests" >> "$GITHUB_ENV"
 
       - name: Restore the dependencies' build
         # Main alone saves it, without the workspace's own output: each run builds the workspace from its own files.
@@ -119,13 +138,44 @@ jobs:
         run: echo "$JOB=yes" >> "$GITHUB_OUTPUT"
 
   web:
+    name: The owner's page
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the tools
+        run: npm ci --ignore-scripts
+
+      - name: Check the types
+        run: npm run check
+
+      - name: Pack three.js from its locked package again, and compare
+        run: |
+          npm run three
+          git diff --exit-code three/three.js
+
+      - name: Look for a project of the browsers' tests that no job runs
+        run: |
+          projects=$(npx playwright test --list | sed -nE 's/^ +\[([^]]+)\].*/\1/p' | sort -u | xargs)
+          echo "$projects"
+          [ "$projects" = "android laptop safari" ]
+
+  # They take longer than all the rest, so they run on main and in a run started by hand.
+  browsers:
     name: ${{ matrix.name }}
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        # Each project of `playwright.config.ts` stands in one of them, WebKit's in two halves, since it is the slowest.
+        # WebKit is the slowest, so two jobs share its tests.
         include:
           - name: The page in Chromium
             id: chromium
@@ -146,53 +196,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # A pull request's merge and its two parents.
-          fetch-depth: 2
-
-      - name: Look for a change outside the Rust code and the README
-        # The page and its tests read `web/` alone: with a pull request of these paths only, the job ends here. It
-        # decides itself, since a job before it would put one more wait for a machine into every run.
-        id: page
-        if: github.event_name == 'pull_request'
-        working-directory: .
-        run: |
-          git rev-parse --verify 'HEAD^2'
-          code=0
-          git diff --quiet --no-renames 'HEAD^1' HEAD -- . ':!crates/' ':!Cargo.toml' ':!Cargo.lock' ':!clippy.toml' \
-            ':!rustfmt.toml' ':!rust-toolchain.toml' ':!README.md' || code=$?
-          case $code in
-            0) echo "untouched=yes" >> "$GITHUB_OUTPUT" ;;
-            1) echo "The page's job runs whole." ;;
-            *) exit "$code" ;;
-          esac
 
       - name: Install the tools
-        if: steps.page.outputs.untouched != 'yes'
         run: npm ci --ignore-scripts
 
-      - name: Check the types
-        if: steps.page.outputs.untouched != 'yes' && matrix.id == 'chromium'
-        run: npm run check
-
-      - name: Pack three.js from its locked package again, and compare
-        if: steps.page.outputs.untouched != 'yes' && matrix.id == 'chromium'
-        run: |
-          npm run three
-          git diff --exit-code three/three.js
-
-      - name: Look for a project that no job tests
-        if: steps.page.outputs.untouched != 'yes' && matrix.id == 'chromium'
-        run: |
-          projects=$(npx playwright test --list | sed -nE 's/^ +\[([^]]+)\].*/\1/p' | sort -u | xargs)
-          echo "$projects"
-          [ "$projects" = "android laptop safari" ]
-
       - name: Install the browser
-        if: steps.page.outputs.untouched != 'yes'
         run: npx playwright install --with-deps ${{ matrix.browser }}
 
       - name: Test
-        if: steps.page.outputs.untouched != 'yes'
         run: npm test -- ${{ matrix.tests }}
 
       - name: Keep the pictures
@@ -208,7 +219,7 @@ jobs:
   ci:
     name: ci
     if: always()
-    needs: [check, web]
+    needs: [check, web, browsers]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:
@@ -216,6 +227,9 @@ jobs:
         env:
           LINUX: ${{ needs.check.result }} ${{ needs.check.outputs.lints }} ${{ needs.check.outputs.tests }}
           WEB: ${{ needs.web.result }}
+          # A pull request skips them.
+          BROWSERS: ${{ needs.browsers.result }}
+          WANTED: ${{ github.event_name == 'pull_request' && 'skipped' || 'success' }}
         run: |
-          echo "Linux: $LINUX, page: $WEB"
-          [ "$LINUX" = "success yes yes" ] && [ "$WEB" = success ]
+          echo "Linux: $LINUX, page: $WEB, browsers: $BROWSERS"
+          [ "$LINUX" = "success yes yes" ] && [ "$WEB" = success ] && [ "$BROWSERS" = "$WANTED" ]
