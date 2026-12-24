@@ -2,6 +2,7 @@
 
 use std::fmt;
 use std::process::ExitCode;
+use std::str::FromStr;
 
 use clap::Args;
 use co_core::daemon::{Daemon, ask};
@@ -61,6 +62,36 @@ pub struct AskArgs {
     pub undo: Option<String>,
 }
 
+/// Ask a question that holds its task: until the answer the task has no other move. For the rest it is `co ask`.
+#[derive(Debug, Args)]
+pub struct BlockArgs {
+    /// The question.
+    #[command(flatten)]
+    pub ask: AskArgs,
+    /// Taken by no blocker.
+    #[arg(long = "option", hide = true)]
+    pub options: Vec<NoOption>,
+}
+
+/// What `--option` of `co block` gives: nothing.
+#[derive(Clone, Debug)]
+pub enum NoOption {}
+
+/// The refusal of `--option`.
+#[derive(Clone, Debug, thiserror::Error)]
+#[error(
+    "a blocker is a question: give each answer as `--choice \"yes: <what it settles>\"`, and the situation as `--why`"
+)]
+pub struct NoOptionError;
+
+impl FromStr for NoOption {
+    type Err = NoOptionError;
+
+    fn from_str(_: &str) -> Result<NoOption, NoOptionError> {
+        Err(NoOptionError)
+    }
+}
+
 /// Answer a question that is with you, pass it on, or take back your own.
 #[derive(Debug, Args)]
 pub struct AnswerArgs {
@@ -96,15 +127,15 @@ impl Command for AskArgs {
     }
 
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
-        let placed = self.put(ctx.company.daemon()?)?;
+        let placed = self.put(ctx.company.daemon()?, false)?;
         ctx.out.print(format_args!("{}\n", At(&placed)))?;
         Ok(ExitCode::SUCCESS)
     }
 }
 
 impl AskArgs {
-    /// Asks it of `daemon`: where it is.
-    fn put(self, daemon: &dyn Daemon) -> Result<Placed, Refusal> {
+    /// Asks it of `daemon`, whose task's other moves wait for the answer where it `blocks`: where it is.
+    fn put(self, daemon: &dyn Daemon, blocks: bool) -> Result<Placed, Refusal> {
         let owner = Draft {
             step: self.step,
             by: self.by,
@@ -123,8 +154,21 @@ impl AskArgs {
             needs: self.needs,
             told: self.told,
             owner: (owner != Draft::default()).then(|| Box::new(owner)),
+            blocks,
         };
         Ok(ask::<AskRoute>(daemon, &asking, ANSWER)?)
+    }
+}
+
+impl Command for BlockArgs {
+    fn queue(&self) -> QueueCheck {
+        self.ask.queue()
+    }
+
+    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+        let placed = self.ask.put(ctx.company.daemon()?, true)?;
+        ctx.out.print(format_args!("{}\n", At(&placed)))?;
+        Ok(ExitCode::SUCCESS)
     }
 }
 

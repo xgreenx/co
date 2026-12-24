@@ -21,7 +21,7 @@ impl Task {
     }
 
     /// `status.md`: its step, route, repos, pin, steps, members, triage answers, verdicts by subject with each PR's
-    /// turn as `carry` decides which verdicts count, and blockers. A turn the carry cannot tell reads as not known.
+    /// turn as `carry` decides which verdicts count. A turn the carry cannot tell reads as not known.
     pub fn status<C: Carries + ?Sized>(&self, routing: &Routing, carry: &mut C) -> String {
         let mut page = Page {
             task: self,
@@ -32,7 +32,6 @@ impl Task {
         page.members();
         page.triage(routing);
         page.verdicts(carry);
-        page.blockers();
         page.lines.join("\n") + "\n"
     }
 
@@ -183,36 +182,6 @@ impl Page<'_> {
                     Cell(&verdict.note)
                 ));
             }
-        }
-    }
-
-    fn blockers(&mut self) {
-        let task = self.task;
-        if task.blockers.is_empty() {
-            return;
-        }
-        self.text(&[
-            "",
-            "## Blockers",
-            "",
-            "| id | from | to | what | options | recommend | resolved |",
-            "|---|---|---|---|---|---|---|",
-        ]);
-        for (id, recorded) in &task.blockers {
-            let blocker = &recorded.body;
-            let resolved = task
-                .resolutions
-                .get(id)
-                .map_or("open", |done| done.body.decision.as_str());
-            self.lines.push(format!(
-                "| {id} | {} | {} | {} | {} | {} | {} |",
-                blocker.role,
-                blocker.to,
-                Cell(&blocker.what),
-                Cell(&blocker.options.join("; ")),
-                Cell(&blocker.recommend),
-                Cell(resolved)
-            ));
         }
     }
 }

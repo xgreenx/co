@@ -19,6 +19,16 @@ pub enum RaisedId {
     Question(QuestionId),
 }
 
+impl RaisedId {
+    /// It with what it is: `blocker B1`, `question Q-0001`.
+    pub fn named(&self) -> String {
+        match self {
+            RaisedId::Blocker(id) => format!("blocker {id}"),
+            RaisedId::Question(id) => format!("question {id}"),
+        }
+    }
+}
+
 impl fmt::Display for RaisedId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -89,6 +99,17 @@ impl TaskQuestions {
     pub fn asked(&self, task_id: &str) -> impl Iterator<Item = &Raised> {
         let of_task = self.0.iter().filter(move |(id, _)| id.as_str() == task_id);
         of_task.flat_map(|(_, asked)| asked)
+    }
+
+    /// These, with the line of each open question of `task` replaced by one that says who may read it.
+    pub fn without_texts(mut self, task: &TaskId) -> TaskQuestions {
+        for raised in self.0.get_mut(task).into_iter().flatten() {
+            if let Stands::Open { what, beside, .. } = &mut raised.stands {
+                *what = format!("its text stays with the members of {task}");
+                beside.clear();
+            }
+        }
+        self
     }
 
     /// The ids of the open questions of the task `task_id`.

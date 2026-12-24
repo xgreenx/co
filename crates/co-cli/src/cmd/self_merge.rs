@@ -14,6 +14,7 @@ use co_review::by_itself::{Found, MergeLines};
 use co_review::company::Company;
 
 use crate::cmd::msg::{ANSWER, Print};
+use crate::main_head::MainHead;
 use crate::{Checked, Command, Context};
 
 /// Which merge lines merge by themselves.
@@ -62,13 +63,17 @@ impl SelfMergeCommand {
     fn tries(url: PullRequestRef, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
         let place = &ctx.company;
         let github = place.github()?.with_reserve();
-        let config = place.gated()?;
+        let checkout = place.main_checkout()?;
+        let main = MainHead::of(place.env(), &checkout);
+        let head = main.newest()?;
+        let config = main.gated_at(&head, place.config()?)?;
+        let mains = main.mains(&head)?;
         let mut co = Company {
             config: &config,
             carry: Box::new(place.carry(&github)?),
             ..place.acting(place.store(&checked)?)?
         };
-        let found = co.by_itself(&github, &Told(place), &url)?;
+        let found = co.by_itself(&github, &Told(place), &mains, &url)?;
         let stands = ask::<SelfMergeRoute>(place.daemon()?, &(), ANSWER)?;
         ctx.out.print(Tried { url, found })?;
         ctx.out.print(Stands(stands))?;

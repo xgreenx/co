@@ -14,7 +14,7 @@ use co_core::{
 };
 use co_ledger::decisions::Settles as _;
 use co_store::raised::TaskQuestions;
-use co_store::roster::Directory;
+use co_store::roster::{Directory, Session};
 use co_store::store::Store;
 use co_store::task::{Task, TaskFile, Tasks as _};
 use jiff::{SignedDuration, Timestamp};
@@ -30,6 +30,7 @@ use crate::question::{
 };
 use crate::send::{Dispatched, Sending};
 
+mod item;
 mod owner;
 mod straight;
 
@@ -105,6 +106,11 @@ pub enum QuestionError {
         "item {0} asks {1}: the owner's answer takes it off, and so do its asker or a manager with `co answer {1} --take-back` and a decision the owner took elsewhere with `co answer {1} --decision P-…`"
     )]
     Asks(u32, QuestionId),
+    /// An edit gives an item that asks a question another end, or another task, than its question has.
+    #[error(
+        "item {0} asks {1}, which {2} would leave open: take it back with `co answer {1} --take-back`, and add it anew with `co wait add`"
+    )]
+    Strays(u32, QuestionId, &'static str),
     /// Somebody else than a manager names the owner's decision.
     #[error("only a manager ends a question with a decision of the owner's")]
     ManagersDecide,
@@ -123,6 +129,9 @@ pub enum QuestionError {
         "this question goes to a member: leave out `--step`, `--by` and `--undo`. It goes to the owner with a topic of the owner's, with `--kept-by P-…`, or with an answer that ends a decision"
     )]
     Members,
+    /// Somebody who has no part in the task would hold it.
+    #[error("only a member of {0} holds it with a question; `co ask` asks one that holds nothing")]
+    Stranger(TaskId),
     /// The decision keeps nothing for the owner where the question is asked.
     #[error("{id} does not keep this question for the owner: {why}")]
     NotKept {
@@ -464,7 +473,7 @@ impl Asking {
             choices: self.choices,
             recommend: self.recommend,
             because: self.because.map(trimmed).unwrap_or_default(),
-            blocks: false,
+            blocks: self.blocks,
             needs: self.needs,
             told: self.told,
         }
@@ -615,6 +624,26 @@ impl Questioning {
         Ok(Answered::Passed(placed))
     }
 
+    /// Who waits for the answer to `open`: whom its asker named, and whom its item on the owner's list says it holds up
+    /// now, since a manager may have written that anew.
+    fn needing(&self, open: &Open) -> Vec<Whom> {
+        let Question { about, needs, .. } = &open.question;
+        let mut needing = needs.clone();
+        self.sending.room.read(|mailroom| {
+            let item = mailroom.awaited_items().find(|item| Some(item.n) == open.item);
+            let details = item.and_then(|item| item.details.as_ref());
+            let holds = details.into_iter().flat_map(|details| &details.holds);
+            for whom in holds.filter_map(|hold| Whom::held(hold, &about.task)?.ok()) {
+                // The item shows the question's own row in its asker's place: nobody named the row's owner as waiting.
+                let asked_for = matches!(&whom, Whom::Row(row) if about.row.as_ref() == Some(row));
+                if !asked_for && !needing.contains(&whom) {
+                    needing.push(whom);
+                }
+            }
+        });
+        needing
+    }
+
     /// Ends `open` with an answer: its asker and who needs it are woken with the whole text, and the task's lead, who is
     /// told and the managers a question came to the owner by read one line at their next turn.
     fn settle(&self, by: By<'_>, scene: &Scene, open: &Open, given: Given<'_>) -> Result<Answered, Refusal> {
@@ -626,7 +655,8 @@ impl Questioning {
         } = given;
         let question = &open.question;
         let id = question.id;
-        let named = || question.needs.iter().chain(&question.told);
+        let needs = self.needing(open);
+        let named = || needs.iter().chain(&question.told);
         if let Some(whom) = struck.iter().find(|whom| !named().any(|named| named == *whom)) {
             let whom = whom.clone();
             return Err(QuestionError::NotNamed { id, whom }.into());
@@ -645,7 +675,7 @@ impl Questioning {
                 .collect()
         };
         let asker = scene.directory().heir(&question.asker).to_owned();
-        let needing = question.needs.iter().filter(kept).flat_map(|whom| scene.members(whom));
+        let needing = needs.iter().filter(kept).flat_map(|whom| scene.members(whom));
         // An answer to its own ask goes also to an asker that is off.
         let mut woken = new(vec![asker]);
         woken.extend(self.reachable(scene, new(needing.collect())));
@@ -749,7 +779,8 @@ impl Questioning {
         let asker = scene.directory().heir(&open.question.asker);
         let mut waiting = BTreeSet::new();
         if asker != me {
-            let needing = open.question.needs.iter().flat_map(|whom| scene.members(whom));
+            let needs = self.needing(open);
+            let needing = needs.iter().flat_map(|whom| scene.members(whom));
             waiting.extend(self.reachable(scene, needing.collect()));
             waiting.insert(asker.to_owned());
             waiting.remove(me);
@@ -899,6 +930,9 @@ impl Answer<AskRoute> for Questioning {
         }
         self.replaceable(&ask.choices, &ask.about)?;
         let asker = by.member.as_str();
+        if ask.blocks && !scene.task.members.contains_key(asker) {
+            return Err(QuestionError::Stranger(task.clone()).into());
+        }
         match self.answerer(&scene, &ask)? {
             Answerer::Owner(his) => return self.straight(by, &scene, ask, his),
             Answerer::Member if scene.directory().is_manager(asker) => return self.straight(by, &scene, ask, None),
@@ -1018,7 +1052,29 @@ impl Answer<AnswerRoute> for Questioning {
 }
 
 impl Answer<RaisedRoute> for Questioning {
-    fn answer(&self, _: &answer::Asking, tasks: Vec<TaskId>) -> Result<TaskQuestions, Refusal> {
-        Ok(self.sending.room.read(|mailroom| mailroom.questions().of(&tasks)))
+    /// The questions of `tasks`; of one whose texts stay with its members, any other caller learns that it was asked, to
+    /// whom, by whom and since when.
+    fn answer(&self, by: &answer::Asking, tasks: Vec<TaskId>) -> Result<TaskQuestions, Refusal> {
+        let told = self.sending.room.read(|mailroom| mailroom.questions().of(&tasks));
+        let closed = self.build.closed_tasks().map_err(|e| Refusal::new(e.to_string()))?;
+        let mut kept = tasks
+            .iter()
+            .filter(|task| closed.named(task.as_str()).is_some())
+            .peekable();
+        if kept.peek().is_none() {
+            return Ok(told);
+        }
+        let Reach { directory, .. } = self.sending.staff.reach()?;
+        let caller = Session {
+            id: by.member.as_str().to_owned(),
+            claude: None,
+        };
+        kept.try_fold(told, |told, id| {
+            let task = self.store.load(id.as_str()).map_err(|e| Refusal::new(e.to_string()))?;
+            Ok(match directory.shows(&task, &caller, &closed) {
+                true => told,
+                false => told.without_texts(id),
+            })
+        })
     }
 }
