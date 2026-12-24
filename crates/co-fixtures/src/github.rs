@@ -13,8 +13,8 @@ use co_core::{At, Doer, PrState, PullRequestRef, Repo as RepoName, RunRef, Sha, 
 use co_github::github::Result;
 use co_github::{
     Act, ActError, Acting, ActionsRun, Activity, Annotation, Base, Before, ByPr, COMPARE_FILES, Ci, Compare, FileDiff,
-    Gh, GitHub, GitHubError, GitHubReview, GitReads, Head, Issue, IssueText, JobAttempt, Landed, LinkState, Login,
-    Look, MergeMethod, MergeMethods, MergeState, Merged, Note, PR_FILES, PinState, PostId, PrText, PullRequest,
+    Gh, GitHub, GitHubError, GitHubReview, GitReads, Head, Headline, Issue, IssueText, JobAttempt, Landed, LinkState,
+    Login, Look, MergeMethod, MergeMethods, MergeState, Merged, Note, PR_FILES, PinState, PostId, PrText, PullRequest,
     RollupState, RunStand, SearchHit, SearchKind, Seen, Settlement, Tips, Touched, WorkflowRun,
 };
 use tempfile::TempDir;
@@ -160,6 +160,8 @@ pub struct FakeGitHub {
     pub logs: BTreeMap<(String, u64), String>,
     /// A branch's commits, newest first, by repository.
     pub merged_in: BTreeMap<String, Vec<Landed>>,
+    /// The open and merged pull requests of each repository, the newest first.
+    pub newest_in: BTreeMap<String, Vec<Headline>>,
     /// GitHub's compares by base and head.
     pub compares: BTreeMap<(String, String), Compare>,
     /// The compare every pair answers with where `compares` names none.
@@ -168,6 +170,8 @@ pub struct FakeGitHub {
     pub holds: BTreeSet<(String, String, String)>,
     /// The same for a history that does not hold it.
     pub lacks: BTreeSet<(String, String, String)>,
+    /// The workflow files that are not there.
+    pub gone_workflows: Mutex<BTreeSet<String>>,
     /// The batched reads that fail, as GitHub's answer to a query it refused.
     pub failing: BTreeSet<Batch>,
     /// The batched reads whose next one fails, each answering again from the one after.
@@ -954,6 +958,9 @@ impl GitHub for FakeGitHub {
 
     fn runs(&self, repo: &RepoName, workflow: &str, event: &str, branch: Option<&str>) -> Result<Vec<WorkflowRun>> {
         let asked = [repo.to_string().as_str(), workflow, event, branch.unwrap_or_default()].map(str::to_owned);
+        if self.gone_workflows.lock().whole().contains(workflow) {
+            return Err(Self::none(format!("no {workflow}")));
+        }
         let runs = self.workflow_runs.lock().whole();
         Ok(runs.get(&asked).cloned().unwrap_or_default())
     }
@@ -970,6 +977,10 @@ impl GitHub for FakeGitHub {
             .get(&(run.id, name.to_owned()))
             .cloned()
             .ok_or_else(|| Self::none(format!("no artifact {name} of run {}", run.id)))
+    }
+
+    fn newest(&self, repo: &RepoName) -> Result<Vec<Headline>> {
+        Ok(self.newest_in.get(&repo.to_string()).cloned().unwrap_or_default())
     }
 
     fn merged(&self, repo: &RepoName, head: &Sha, after: Option<&Sha>) -> Result<Vec<Landed>> {

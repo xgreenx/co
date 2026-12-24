@@ -42,6 +42,23 @@ pub struct Document {
     pub failed: Option<Failed>,
 }
 
+impl Document {
+    /// The report in words, a line for each image; none before the first.
+    pub fn told(&self) -> Option<String> {
+        let report = self.report.as_ref()?;
+        let version = |of: &Option<Line>| of.as_ref().map_or("none".to_owned(), Line::to_string);
+        let image = |image: &Image| {
+            let (testnet, mainnet) = (version(&image.testnet), version(&image.mainnet));
+            format!("{}: testnet {testnet}, mainnet {mainnet}\n", image.name)
+        };
+        let images: String = report.images.iter().map(image).collect();
+        Some(format!(
+            "The versions on testnet and mainnet, as of {}.\n{images}",
+            report.at
+        ))
+    }
+}
+
 /// A look at the runs that failed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Failed {
@@ -318,9 +335,19 @@ impl<G: GitHub + Send + Sync> Serves for Versions<G> {
 
     /// Refused where the page's settings do not read, or name no report.
     fn serve(&self, (): ()) -> Result<Document, Refusal> {
+        self.document()?
+            .ok_or_else(|| Refusal::new("versions.read: page.toml names no report of versions"))
+    }
+}
+
+impl<G: GitHub> Versions<G> {
+    /// The last report as the page may show it; none where `page.toml` names no report.
+    pub fn document(&self) -> Result<Option<Document>, Refusal> {
         let screen = self.screens.screen()?;
         let source = VersionsReport::of(&self.build)?;
-        let source = source.ok_or_else(|| Refusal::new("versions.read: page.toml names no report of versions"))?;
+        let Some(source) = source else {
+            return Ok(None);
+        };
         let mut held = self.kept.lock().whole();
         let last = held.take();
         let kept = held.insert(self.refreshed(last, source));
@@ -328,13 +355,13 @@ impl<G: GitHub + Send + Sync> Serves for Versions<G> {
             screen: &screen,
             source: &kept.source,
         };
-        Ok(Document {
+        Ok(Some(Document {
             report: kept.report.as_ref().map(|read| Reported {
                 run: read.run.clone(),
                 at: read.at,
                 images: read.images.iter().filter_map(|image| image.shown(&judge)).collect(),
             }),
             failed: kept.failed.as_ref().map(|why| Failed { why: judge.line(why) }),
-        })
+        }))
     }
 }

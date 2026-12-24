@@ -9,7 +9,7 @@ use std::ptr;
 use std::sync::LazyLock;
 
 use co_core::pattern;
-use co_core::shlex::Lexer;
+use co_shlex::Lexer;
 use regex::{Captures, Regex};
 
 /// What ends a command; the lexer hands each run of these over as a word of its own.

@@ -564,41 +564,21 @@ fn a_pr_at_merge_is_its_leads_unless_the_owner_merges_it() {
     owned.owners(&task_).is(&[], &format!("{URL} waits on {OWNER}'s merge"));
 }
 
-/// A PR the architect's and the auditor's approves say a decision covers waits on the manager's covers approve, which
-/// the gate needs, and not on the owner's merge. Break:
-/// drop the `cover_waits_on_manager` branch from the PR owners.
+/// Break: give the managers a move on it, and they are rung for an approve that lets nothing merge.
 #[test]
-fn a_covered_pr_the_owner_merges_asks_the_manager_for_its_covers_approve() {
+fn an_approve_that_names_a_covering_decision_leaves_the_merge_with_the_owner() {
     let covered = Verdict {
         checks: vec!["covers:P-0003".into()],
         ..verdict(URL, "security-auditor", Decision::Approve)
     };
-    let reviewed_ = || reviewed(&[(AUDIT, "security-auditor"), (LEAD, "team-lead")]);
     let owned = Around {
         merges: AtMerge::owner(),
         ..Around::new()
     };
     let bodies = steps(&[Step::Execution])
         .into_iter()
-        .chain(reviewed_())
-        .chain([(AUDIT, covered.clone().into())]);
-    let owners = owned.owners(&task(bodies));
-    let asked: Vec<(&String, &String)> = owners.by.iter().collect();
-    assert_eq!(asked.len(), 1, "{owners:?}");
-    assert_eq!(asked[0].0, MGR);
-    assert!(
-        asked[0].1.contains("your approve with `--checks covers:P-…`"),
-        "{}",
-        asked[0].1
-    );
-    let mine = Verdict {
-        checks: vec!["covers:P-0003".into()],
-        ..verdict(URL, "manager", Decision::Approve)
-    };
-    let bodies = steps(&[Step::Execution])
-        .into_iter()
-        .chain(reviewed_())
-        .chain([(AUDIT, covered.into()), (MGR, mine.into())]);
+        .chain(reviewed(&[(AUDIT, "security-auditor"), (LEAD, "team-lead")]))
+        .chain([(AUDIT, covered.into())]);
     owned
         .owners(&task(bodies))
         .is(&[], &format!("{URL} waits on {OWNER}'s merge"));

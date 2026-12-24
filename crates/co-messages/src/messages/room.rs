@@ -11,7 +11,7 @@ use co_core::{At, Deadline as _, PullRequestRef, Refusal, RunRef, Sha, TaskId, W
 use co_store::raised::{TaskQuestions, TellsQuestions};
 
 use super::mailroom::{Mailroom, MailroomError, Tail};
-use super::record::{Ending, Merge, MessageId, Record, RunNow, Sent};
+use super::record::{Ending, MessageId, Record, RunNow, Sent, Settling};
 
 /// The daemon's [`Mailroom`], shared by every `msg.*` answer.
 pub struct Room {
@@ -66,6 +66,8 @@ pub enum Part {
     Deploys,
     /// The test runs: this machine's queue, and GitHub's checks as last read.
     Runs,
+    /// What the threads of a chat are to hear.
+    Chat,
 }
 
 /// How often each part changed since the daemon started.
@@ -82,6 +84,7 @@ struct Moves {
     disk: AtomicU64,
     deploys: AtomicU64,
     runs: AtomicU64,
+    chat: AtomicU64,
 }
 
 impl Moves {
@@ -98,6 +101,7 @@ impl Moves {
             Part::Disk => &self.disk,
             Part::Deploys => &self.deploys,
             Part::Runs => &self.runs,
+            Part::Chat => &self.chat,
         }
     }
 }
@@ -233,8 +237,23 @@ impl Room {
     /// under the writers' lock. `stage` looks under the mailroom's lock and picks the records and what `publish`
     /// needs; they are written and synced without that lock, so answers read the mailroom meanwhile and none sees a
     /// line before it is synced; then they are folded in, `publish` looks under the mailroom's lock again, and every
-    /// waiter looks again. A stage, or a check of its records, that refuses writes nothing.
+    /// waiter looks again. A stage, or a check of its records, that refuses writes nothing. With the records goes the
+    /// word to each member whose parked asks they return.
     pub fn append<S, T, E>(
+        &self,
+        stage: impl FnOnce(&Mailroom) -> Result<(Vec<Record>, S), E>,
+        publish: impl FnOnce(&Mailroom, S) -> T,
+    ) -> Result<T, Unappended<E>> {
+        let told = |mailroom: &Mailroom| {
+            let (mut records, staged) = stage(mailroom)?;
+            records.extend(mailroom.returning(&records));
+            Ok((records, staged))
+        };
+        self.append_alone(told, publish)
+    }
+
+    /// [`Room::append`] of the records `stage` picks and no other.
+    fn append_alone<S, T, E>(
         &self,
         stage: impl FnOnce(&Mailroom) -> Result<(Vec<Record>, S), E>,
         publish: impl FnOnce(&Mailroom, S) -> T,
@@ -266,13 +285,13 @@ impl Room {
         .map_err(Unappended::flat)
     }
 
-    /// Logs that `pr` merged or closed, as GitHub read it at `at`, which returns each ask parked until then to its
-    /// member's queue, and for a merge, `merge`, answers each open merge line naming it; whether it logged. A pull
-    /// request no ask waits on logs nothing.
-    pub fn settle(&self, pr: &PullRequestRef, at: At, merge: Option<Merge>) -> Result<bool, MailroomError> {
+    /// Logs that `pr` settled as `how` says, read from GitHub at `at`, which returns each ask parked until then to its
+    /// member's queue and answers or ends each open merge line naming it; whether it logged. A pull request no ask
+    /// waits on logs nothing.
+    pub fn settle(&self, pr: &PullRequestRef, at: At, how: Settling) -> Result<bool, MailroomError> {
         self.append(
             |mailroom| {
-                let records = mailroom.settling(pr, at, merge);
+                let records = mailroom.settling(pr, at, how);
                 let logged = !records.is_empty();
                 Ok((records, logged))
             },
@@ -298,7 +317,8 @@ impl Room {
     /// Appends `records` as they are.
     #[cfg(feature = "test-helpers")]
     pub fn add(&self, records: Vec<Record>) -> Result<(), MailroomError> {
-        self.append(|_| Ok((records, ())), |_, ()| ()).map_err(Unappended::flat)
+        self.append_alone(|_| Ok((records, ())), |_, ()| ())
+            .map_err(Unappended::flat)
     }
 
     /// The message logged as `id`.

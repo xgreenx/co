@@ -164,6 +164,7 @@ impl Bench {
             live: None,
             typed: None,
             words: &[],
+            judged: &[],
             clone: None,
         }
     }

@@ -29,6 +29,7 @@ pub(crate) fn settings(checkout: &str) -> String {
         r#"[company]
 repository = "lin/office"
 program = "ada/co"
+public = ["ada/co"]
 
 [owner]
 name = "Lin"
@@ -215,6 +216,32 @@ fn a_setting_no_program_knows_is_named() -> Outcome {
 
     let named = format!("co: {} does not read: ", installed.file()?.display());
     assert!(said.starts_with(&named) && said.contains("colour"), "{said}");
+    Ok(())
+}
+
+/// The clones that get the public repositories' settings. Break: leave `program` out of a list that lacks it, or put the
+/// company's own repository on it.
+#[test]
+fn co_s_repository_is_public_without_a_word_of_the_settings() -> Outcome {
+    let text = settings("office");
+    let list = r#"public = ["ada/co"]"#;
+    let clones = |text: &str| -> Result<Vec<String>, Box<dyn Error>> {
+        let ran = Command::new(Installed::with(text)?.program()?)
+            .args(["hook", "clones"])
+            .output()?;
+        assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+        let out = String::from_utf8(ran.stdout)?;
+        let repos = out.lines().skip(1).filter_map(|line| line.strip_prefix("# "));
+        Ok(repos.map(str::to_owned).collect())
+    };
+    assert_eq!(clones(&text)?, ["ada/co"]);
+    assert_eq!(clones(&text.replace(list, ""))?, ["ada/co"]);
+    assert_eq!(
+        clones(&text.replace(list, r#"public = ["ada/page"]"#))?,
+        ["ada/page", "ada/co"]
+    );
+    let own = text.replace("lin/office", "ada/co").replace(list, "");
+    assert_eq!(clones(&own)?, [] as [&str; 0]);
     Ok(())
 }
 

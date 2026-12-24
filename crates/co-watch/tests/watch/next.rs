@@ -13,6 +13,7 @@ use co_core::{
 };
 use co_fixtures::github::{ALL_METHODS, Asked, Batch, FakeGitHub, ci_at};
 use co_fixtures::member_name;
+use co_fixtures::staff::{fired, hired};
 use co_fixtures::tasks::{AT, HEAD, Stopped, TaskFolder, URL, commit_id, pull, session, verdict_of};
 use co_github::{
     Carry, Ci, Compare, GitHub, KeptCarry, Known, MergeMethods, MergeState, MergeStatus, RollupState, Tips,
@@ -25,6 +26,7 @@ use co_messages::question::{RaisedRoute, Waiting, Waits};
 use co_messages::queue::{HeldPr, HoldsRoute, Item, OpenRoute};
 use co_store::queue::Queues;
 use co_store::raised::TaskQuestions;
+use co_store::roster::FOLDER;
 use co_store::task::{Carries, Judge, KeptFiles, NoCarry, Said};
 use co_watch::conflicts::{Conflict, ConflictsTold, Request};
 use co_watch::duty::Records;
@@ -517,6 +519,32 @@ fn a_pr_at_merge_is_the_managers_by_its_files_and_unread_without_them() {
     };
     desk.write("developer", asks);
     assert_eq!(next(Some("src/lib.rs"), "manager"), Next::default());
+}
+
+/// GitHub works out for each PR asked whether it merges, which takes it seconds. Break: ask of every PR at its merge
+/// turn, whoever reads its moves; or of the manager's alone, and the author hears of no conflict; or take an author who
+/// left for the one who mends it, and the lead hears of none.
+#[test]
+fn whether_a_pr_merges_is_asked_for_its_author_and_its_manager_alone() {
+    let desk = Desk::open();
+    desk.at_merge();
+    let asked = |key: &str| {
+        let github = github(ci(HEAD, RollupState::Success, &[]));
+        desk.next(key, Some(&github), &mut NoCarry).expect("the moves");
+        github.batched(Batch::MergeStates)
+    };
+    for key in ["developer", "manager"] {
+        assert_eq!(asked(key), [URL], "{key}");
+    }
+    for key in ["team-lead", "security-auditor"] {
+        assert!(asked(key).is_empty(), "{key}");
+    }
+    let staff = [hired(AT, "local_developer", "dev-1", "developer"), fired(AT, "dev-1")];
+    let store = desk.folder.store();
+    store
+        .write(|write| write.add_lines(FOLDER, &staff, "staff"))
+        .expect("a roster");
+    assert_eq!(asked("team-lead"), [URL], "its author left");
 }
 
 /// A PR whose carry GitHub does not tell prints as unread to its author and is nobody's move. Break: take the failed

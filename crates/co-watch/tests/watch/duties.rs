@@ -15,6 +15,7 @@ use co_core::company::{DAILY_ALERT, OWNER};
 use co_core::{At, Clock, Command, CommandRunner, Done, RunError};
 use co_fixtures::clock::Hands;
 use co_fixtures::tasks::TaskFolder;
+use co_messages::envelope::MessageId;
 use co_messages::messages::WATCHER;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Sent, Wake};
@@ -27,6 +28,7 @@ use co_store::store::Store;
 use co_watch::alertwatch::{AlertSource, AlertsTold, ClusterError, DailyLine, Kube, Kubectl, SiteAlerts};
 use co_watch::duty::{Duties, Duty, News, Passed, RETRY, Records, Running, Tell};
 use co_watch::runwatch::{Runs, RunsTold};
+use co_watch::tried::Tried;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
@@ -123,6 +125,8 @@ struct Vector {
 struct Clusters {
     firing: Arc<Mutex<BTreeMap<String, Vec<RawAlert>>>>,
     broken: Arc<Mutex<bool>>,
+    /// The contexts that don't answer.
+    down: Arc<Mutex<Vec<String>>>,
 }
 
 impl Clusters {
@@ -134,6 +138,9 @@ impl Clusters {
 impl Kube for Clusters {
     fn get(&self, context: &str, path: &str) -> Result<String, ClusterError> {
         assert!(!*self.broken.lock().unwrap(), "a broken read");
+        if self.down.lock().unwrap().iter().any(|down| down == context) {
+            return Err(ClusterError::new(format!("{context}: no route to host")));
+        }
         if path.contains("/api/v2/alerts") {
             let firing = self.firing.lock().unwrap().get(context).cloned().unwrap_or_default();
             return Ok(serde_json::to_string(&firing).unwrap());
@@ -272,6 +279,7 @@ impl Desk {
         SiteAlerts {
             source: Arc::clone(&self.source),
             kube: self.clusters.clone(),
+            tried: Vec::new(),
         }
     }
 
@@ -303,6 +311,11 @@ impl Desk {
     /// How many messages the mailroom logged since it started.
     pub(crate) fn messages(&self) -> u64 {
         self.room.read(|mailroom| mailroom.seq()).0 - self.started
+    }
+
+    /// The id of the message logged next.
+    fn next_id(&self) -> MessageId {
+        self.room.read(|mailroom| mailroom.next_id())
     }
 
     pub(crate) fn at(&self, now: &str) {
@@ -454,6 +467,108 @@ fn turns_that_fail_twice_keep_every_post() {
     assert_eq!(desk.messages(), 3, "first, news and last, each once");
 }
 
+/// A cluster that doesn't answer is told to the alerts' address after an hour, while the other's alerts go on; and once
+/// when it answers. Break: keep no word of what a pass tried, and nobody hears.
+#[test]
+fn a_cluster_that_does_not_read_for_an_hour_is_told_once_and_once_when_it_reads() {
+    let desk = Desk::new();
+    desk.clusters.down.lock().unwrap().push("acme-mainnet".into());
+    desk.alerts_turn();
+    desk.at("2026-12-06T08:04:00Z");
+    desk.alerts_turn();
+    assert_eq!(desk.messages(), 0);
+    desk.at("2026-12-06T08:05:00Z");
+    let id = desk.next_id();
+    desk.alerts_turn();
+    desk.alerts_turn();
+    assert_eq!(desk.messages(), 1);
+    let failing = desk.room.logged(id).text;
+    assert!(
+        failing.contains("- the alerts of mainnet, since 2026-12-06 07:05 UTC.") && !failing.contains("testnet"),
+        "{failing}"
+    );
+    desk.clusters.down.lock().unwrap().clear();
+    let id = desk.next_id();
+    desk.alerts_turn();
+    assert_eq!(desk.messages(), 2);
+    let works = desk.room.logged(id).text;
+    assert!(
+        works.starts_with("**Works again:**\n- the alerts of mainnet,"),
+        "{works}"
+    );
+}
+
+/// A duty whose every turn fails, a panic too, is told to a team lead after an hour. Break: say nothing of a failed
+/// turn but in the log.
+#[test]
+fn a_duty_that_fails_for_an_hour_is_told_to_a_team_lead_once() {
+    let desk = Desk::new();
+    *desk.clusters.broken.lock().unwrap() = true;
+    assert_eq!(desk.alerts_turn(), Passed::Failed);
+    desk.at("2026-12-06T08:05:00Z");
+    let id = desk.next_id();
+    assert_eq!(desk.alerts_turn(), Passed::Failed);
+    assert_eq!(desk.alerts_turn(), Passed::Failed);
+    assert_eq!(desk.messages(), 1);
+    let told = desk.room.logged(id);
+    assert_eq!(told.to, [LEAD]);
+    assert!(
+        told.text
+            .contains("- the daemon's duty `alerts`, since 2026-12-06 07:05 UTC."),
+        "{}",
+        told.text
+    );
+    *desk.clusters.broken.lock().unwrap() = false;
+    assert_eq!(desk.alerts_turn(), Passed::Told(Vec::new()));
+    assert_eq!(desk.messages(), 2, "it works again");
+}
+
+/// A duty that tries things and can do none of them.
+struct Trying(Vec<Tried>);
+
+impl Duty for Trying {
+    const NAME: &'static str = "trying";
+    type Told = ();
+    type Error = Infallible;
+
+    fn every(&self, _: Timestamp) -> Duration {
+        RETRY
+    }
+
+    fn pass(&mut self, (): &mut (), _: Timestamp) -> Result<Vec<Tell>, Infallible> {
+        Ok(Vec::new())
+    }
+
+    fn tried(&self) -> &[Tried] {
+        &self.0
+    }
+}
+
+/// What an address that can't be reached would hear goes to a team lead, and holds up no other. Breaks, each in turn:
+/// save the record after the last message alone; end at the first that doesn't go out; only log it.
+#[test]
+fn an_address_that_cannot_be_reached_makes_no_other_hear_twice() {
+    let desk = Desk::new();
+    let failing = |what: &str, to: &str| Tried {
+        what: what.to_owned(),
+        to: to.to_owned(),
+        failed: Some("no answer".to_owned()),
+    };
+    let mut trying = Trying(vec![
+        failing("one", "manager"),
+        failing("two", "no-such-role"),
+        failing("three", "team-lead"),
+    ]);
+    desk.duties.turn(&mut trying);
+    desk.at("2026-12-06T08:05:00Z");
+    let first = desk.next_id();
+    desk.duties.turn(&mut trying);
+    assert_eq!(desk.messages(), 3, "one for each address");
+    assert!(desk.room.logged(first).text.contains("- one,"));
+    desk.duties.turn(&mut trying);
+    assert_eq!(desk.messages(), 3, "each once");
+}
+
 /// Under the owner's hold no turn runs; the first turn after the lift tells what came meanwhile.
 /// Break: no look at the roster, and the alert is told under the hold.
 #[test]
@@ -495,6 +610,7 @@ fn a_message_that_does_not_go_out_leaves_the_record_so_the_next_turn_tells_again
     let mut alerts = SiteAlerts {
         source: Arc::new(source(ALERTS).unwrap()),
         kube: desk.clusters.clone(),
+        tried: Vec::new(),
     };
     assert_eq!(desk.texts(desk.duties.turn(&mut alerts)), vec![fires()]);
 }

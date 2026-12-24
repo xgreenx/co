@@ -28,6 +28,7 @@ co-review = { path = "crates/co-review" }
 co-roles = { path = "crates/co-roles" }
 co-run = { path = "crates/co-run" }
 co-session = { path = "crates/co-session" }
+co-shlex = { path = "crates/co-shlex" }
 co-shown = { path = "crates/co-shown" }
 co-slack = { path = "crates/co-slack" }
 co-staff = { path = "crates/co-staff" }

@@ -4,8 +4,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use co_core::{
-    SlackGrant, SlackLevel, SlackPerson, SlackPlace, SlackRevision, SlackRight, SlackSettings, SlackSource,
-    SlackStanding,
+    ChatMessage, SlackGrant, SlackLevel, SlackLink, SlackPerson, SlackPlace, SlackRevision, SlackRight, SlackSettings,
+    SlackSource, SlackStanding,
 };
 
 const SETTINGS: &str = r#"
@@ -293,4 +293,31 @@ fn settings_nobody_can_go_by_are_refused_with_the_line_to_mend() {
             .message()
             .contains("T0EXAMPLE/C0SHOP has two lines")
     );
+}
+
+/// Break: read a link of another site, or lose the zeros of the time.
+#[test]
+fn a_link_names_a_message_in_whichever_workspace() {
+    let workspace = "T0EXAMPLE".parse().expect("a workspace");
+    let message = ChatMessage::Slack {
+        conversation: "T0EXAMPLE/C0TEAM".parse().expect("a channel"),
+        time: "1766000001.000100".parse().expect("a time"),
+    };
+    let link = "https://acme.slack.com/archives/C0TEAM/p1766000001000100";
+    for text in [
+        link.to_owned(),
+        format!("{link}?thread_ts=1766000000.000100&cid=C0TEAM"),
+    ] {
+        let read: SlackLink = text.parse().expect("a link");
+        assert_eq!(read.in_workspace(&workspace), message);
+        assert_eq!(read.to_string().parse(), Ok(read));
+    }
+    for text in [
+        "https://acme.example.com/archives/C0TEAM/p1766000001000100",
+        "https://acme.slack.com/archives/U0ADA/p1766000001000100",
+        "https://acme.slack.com/archives/C0TEAM/p000100",
+        "https://acme.slack.com/archives/C0TEAM",
+    ] {
+        assert!(text.parse::<SlackLink>().is_err(), "{text} read");
+    }
 }

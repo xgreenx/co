@@ -84,6 +84,8 @@ pub(crate) struct Actions {
     logs: BTreeMap<u64, String>,
     attempts: BTreeMap<u64, Vec<JobAttempt>>,
     jobless: BTreeSet<u64>,
+    /// The workflow files the repository doesn't have.
+    gone: BTreeSet<String>,
     down: bool,
 }
 
@@ -116,6 +118,12 @@ fn live_run(i: u64, conclusion: &str, workflow: &str) -> WorkflowRun {
 
 impl RunReads for Actions {
     fn runs(&self, _: &Repo, workflow: &str, _: &str, branch: Option<&str>) -> Result<Vec<WorkflowRun>, GitHubError> {
+        if self.gone.contains(workflow) {
+            return Err(GitHubError::Failed {
+                command: "gh api".into(),
+                stderr: "gh: HTTP 404".into(),
+            });
+        }
         let on = |run: &&WorkflowRun| {
             branch.is_none_or(|branch| self.branches.get(&run.id).map_or("main", String::as_str) == branch)
         };
@@ -276,6 +284,79 @@ mod live {
         assert_eq!(
             watch.kept("runs"),
             format!(r#"{{"{REPO}":{{"live-production.yml:schedule":[],"live.yml:schedule":[27]}}}}"#)
+        );
+    }
+
+    /// Break: leave the row at the first file that doesn't read, and the other's failure is told to nobody.
+    #[test]
+    fn a_workflow_file_that_is_gone_silences_no_other_of_its_row() {
+        let mut watch = watch();
+        watch.pass();
+        watch.actions.gone.insert("live.yml".into());
+        watch.failed(30, false, "live-production.yml");
+        assert_eq!(watch.sent(), vec![rel()]);
+        let mut runs = Runs::new(watch.rows.clone(), watch.actions.clone());
+        let Ok(_) = runs.pass(&mut watch.told, Timestamp::UNIX_EPOCH);
+        let [row] = runs.tried() else { panic!("one row") };
+        assert_eq!(row.to, "release-operator");
+        assert_eq!(
+            row.what,
+            format!("the schedule runs in {REPO} that release-operator hears of")
+        );
+        let failed = row.failed.as_deref().unwrap_or_default();
+        assert!(failed.starts_with("live.yml: ") && failed.contains("404"), "{failed}");
+        assert_eq!(
+            watch.kept("runs"),
+            format!(r#"{{"{REPO}":{{"live-production.yml:schedule":[30],"live.yml:schedule":[]}}}}"#)
+        );
+    }
+
+    /// Breaks: only log a run whose annotations don't read; name the row by its files, and the new name mends nothing.
+    #[test]
+    fn a_failed_run_that_does_not_read_and_a_renamed_file_are_failures_of_the_row() {
+        let mut watch = watch();
+        watch.pass();
+        watch.failed(30, false, "live.yml");
+        watch.actions.down = true;
+        let tried = |watch: &mut Watch| {
+            let mut runs = Runs::new(watch.rows.clone(), watch.actions.clone());
+            let Ok(tells) = runs.pass(&mut watch.told, Timestamp::UNIX_EPOCH);
+            assert_eq!(tells, []);
+            let [row] = runs.tried() else { panic!("one row") };
+            row.clone()
+        };
+        let unread = tried(&mut watch);
+        let failed = unread.failed.unwrap_or_default();
+        assert!(failed.contains("/30: ") && failed.contains("502"), "{failed}");
+
+        watch.actions.down = false;
+        watch.pass();
+        watch.actions.gone.insert("live.yml".into());
+        let gone = tried(&mut watch);
+        watch.rows = vec![row(
+            REPO,
+            &["new.yml", "live-production.yml"],
+            "schedule",
+            "release-operator",
+        )];
+        let renamed = tried(&mut watch);
+        assert!(gone.failed.is_some());
+        assert_eq!((renamed.what, renamed.failed), (gone.what, None));
+    }
+
+    /// Two rows of one thing are one, or the one that reads would end the other's failure at each turn.
+    /// Break: a thing for each row.
+    #[test]
+    fn two_rows_that_one_address_hears_of_fail_together() {
+        let rows = ["live.yml", "live-production.yml"].map(|file| row(REPO, &[file], "schedule", "release-operator"));
+        let mut watch = Watch::of(rows.to_vec());
+        watch.actions.gone.insert("live.yml".into());
+        let mut runs = Runs::new(watch.rows.clone(), watch.actions.clone());
+        let Ok(_) = runs.pass(&mut watch.told, Timestamp::UNIX_EPOCH);
+        assert!(
+            matches!(runs.tried(), [one] if one.failed.is_some()),
+            "{:?}",
+            runs.tried()
         );
     }
 

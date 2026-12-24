@@ -1,6 +1,7 @@
 //! Which texts may leave the company, and which links stand beside them.
 
-use co_core::{Approvals, Build, Config, Leaving, Proof, Stays};
+use co_core::{Approvals, Build, Config};
+use co_reader::{Leaving, Proof, Stays};
 
 /// What the look-ups showed.
 const SHOWN: [&str; 2] = [

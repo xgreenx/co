@@ -10,6 +10,7 @@ use co_core::daemon::ask;
 use co_core::{AskedMethod, Group, MANAGER, MergeTable, PullRequestRef, Refusal, Repo, Sha};
 use co_github::{FileDiff, GitHubError, RequiredChecks};
 use co_messages::envelope::{ByItself, Kind, MergeAsk, MessageId, Outgoing, SendRoute, SentTo};
+use co_messages::messages::record::What;
 use co_messages::queue::{QueueCheck, Resolve, ResolveRoute, Resolved};
 use co_store::called::called;
 use co_store::task::Turn;
@@ -166,7 +167,7 @@ impl Send {
             let head = landing.checks.head().cloned().or_else(|| merge.sha.parse().ok());
             Places::asked(merge, head, &text)
         });
-        let mut told = None;
+        let mut told = (merge.is_some() && What::said(&text).is_none()).then_some(Told::Aimless);
         let sent = match self.re {
             Some(item) => {
                 let unheld = !self.notice && !self.ask && self.to != OWNER_WORD && asks(&text);
@@ -257,6 +258,8 @@ impl Send {
 enum Told<'a> {
     /// It asks something, and its reader owes it no answer.
     Unheld,
+    /// A merge line that doesn't say what the merge is good for.
+    Aimless,
     /// `to` never sent the sender `item`.
     New { item: MessageId, to: &'a str },
 }
@@ -265,6 +268,12 @@ impl fmt::Display for Told<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Told::Unheld => writeln!(f, "this answer asks; its reader is not held to it without --ask"),
+            Told::Aimless => writeln!(
+                f,
+                "it doesn't say what the merge is good for, which the owner reads first where the merge is theirs: open a \
+                 line with `{}` and one plain sentence",
+                What::OPENS
+            ),
             Told::New { item, to } => writeln!(f, "{item} is no message of {to}'s to you, so it went as a new message"),
         }
     }

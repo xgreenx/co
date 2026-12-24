@@ -1,6 +1,7 @@
 //! `shims` and `gh-app`: the gh and git shims and the GitHub App token.
 
 use std::env;
+use std::fs;
 use std::io::{self, Write};
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
@@ -8,8 +9,9 @@ use std::process::ExitCode;
 
 use clap::Subcommand;
 use co_command::ghapp::{App, AppConfig, GhApp, Operation};
-use co_command::git::GitSettings;
+use co_command::git::{GitSettings, PublicClones};
 use co_command::shim::{Advice, Public, Shim};
+use co_core::company::PUBLIC_REPOSITORIES;
 use co_core::{Acts, Build, Env, Home, Refusal};
 use co_messages::queue::QueueCheck;
 
@@ -21,7 +23,8 @@ use crate::{Checked, Command, Context};
 pub enum ShimsArgs {
     /// SessionStart: puts the checkout's bin/shims first on PATH for every Bash command of the session, or says what
     /// belongs there when it is missing, and says which git variable the session was given otherwise than co's git
-    /// settings. Without `app.toml` the company has no App, and neither is said.
+    /// settings, and when the file they include for the clones of public repositories is not the one co prints. Without
+    /// `app.toml` the company has no App, and neither is said.
     Shims,
     /// The GitHub App's installation tokens: GH_TOKEN for gh, and git's credential helper.
     #[command(subcommand)]
@@ -47,6 +50,20 @@ impl Command for ShimsArgs {
                     writeln!(
                         ctx.out,
                         "co shims: the session's git settings differ from co's at {differs}"
+                    )
+                    .map_err(|e| Refusal::new(format!("shims: {e}")))?;
+                }
+                let clones = ctx.company.build().path().join("git-hooks/public.config");
+                // git says nothing of an included file that is missing.
+                if app
+                    && !PUBLIC_REPOSITORIES.is_empty()
+                    && fs::read_to_string(&clones).ok() != Some(PublicClones.to_string())
+                {
+                    writeln!(
+                        ctx.out,
+                        "co shims: {} is not what `co hook clones` prints, so a clone of a public repository may lack its \
+                         hooks and address: write it there",
+                        clones.display()
                     )
                     .map_err(|e| Refusal::new(format!("shims: {e}")))?;
                 }
@@ -189,7 +206,7 @@ impl RealGh<'_> {
     fn exec(&self, real: &str, cwd: &str) -> String {
         let public = match Public::of(self.build) {
             Ok(public) => public,
-            Err(e) => return format!("the repository of co's own code, in build/company.toml: {e}"),
+            Err(e) => return format!("the public repositories, in build/company.toml: {e}"),
         };
         // gh finds its settings and its login under HOME, which a command can set for itself.
         let mut env = self.env.clone();

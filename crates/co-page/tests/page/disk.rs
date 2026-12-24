@@ -91,6 +91,7 @@ impl OwnersMachine for Held {
             ],
             off_at: None,
             refused: None,
+            kernel: None,
             given: Given {
                 cores: 4,
                 memory_gib: 8,

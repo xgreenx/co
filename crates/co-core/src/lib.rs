@@ -29,7 +29,6 @@ mod hook_room;
 mod ids;
 mod json;
 mod launchd;
-mod leaving;
 mod lenient;
 mod okapi;
 mod orbit;
@@ -44,7 +43,6 @@ mod row_id;
 mod scoped;
 mod seen;
 mod sha;
-pub mod shlex;
 mod staff;
 mod subject;
 mod text;
@@ -62,11 +60,11 @@ pub use conclusion::{Conclusion, Unconcluded};
 pub use config::*;
 pub use deadline::Deadline;
 pub use event::{
-    ActGranted, Assigned, Blocker, Body, Created, Decision, Deployed, DispatchStarted, Dispatched, Event, EventError,
-    Fix, Granted, Joined, KeptBack, LastRows, Learned, LearnedError, LearnedOwed, Merged, MergesWithoutOwner, Message,
-    Moved, Paused, Pinned, PrHeld, PrLinked, PrOutside, PrSettled, PrTagged, PrUntagged, Ran, Released, ReposAdded,
-    ReposRemoved, Resolved, Resumed, RouteName, Routed, RunGranted, Scope, Standing, StepTaken, Tags, Taken, Trigger,
-    Unassigned, Unplaced, Verdict, WindowGranted, json_lines,
+    ActGranted, Assigned, Blocker, Body, Chatted, Created, Decision, Deployed, DispatchStarted, Dispatched, Event,
+    EventError, Fix, Granted, Joined, KeptBack, LastRows, Learned, LearnedError, LearnedOwed, Merged,
+    MergesWithoutOwner, Message, Moved, Paused, Pinned, PrHeld, PrLinked, PrOutside, PrSettled, PrTagged, PrUntagged,
+    Ran, Released, ReposAdded, ReposRemoved, Resolved, Resumed, RouteName, Routed, RunGranted, Scope, Standing,
+    StepTaken, Tags, Taken, Trigger, Unassigned, Unplaced, Verdict, WindowGranted, json_lines,
 };
 pub use file_stamp::{FileStamp, LastChange};
 pub use git_dir::GitDir;
@@ -76,7 +74,6 @@ pub use hook_room::HookRoom;
 pub use ids::{AccountNumber, CompanySession, IdError, MemberName, ProviderId, TaskId};
 pub use json::StoreJson;
 pub use launchd::LaunchdJob;
-pub use leaving::{Leaving, Proof, Stays};
 pub use lenient::{Lenient, Object};
 pub use okapi::Okapi;
 pub use orbit::Orbit;

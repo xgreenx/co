@@ -1,0 +1,165 @@
+//! `scopes.toml` and what it finds that a change touches.
+
+use std::fs;
+
+use co_core::Build;
+use co_review::outside::ChangedFile;
+use co_review::scope::{ScopeName, Scopes, Touched};
+
+/// A scope for each way a line tells one.
+const SETTINGS: &str = r#"
+skip = ['(^|/)tests/']
+comment = '^\s*//'
+tests = ['^#\[cfg\(test\)\]']
+[[scope]]
+name = "public-item"
+files = ['\.rs$']
+added = ['^pub fn (?P<name>\w+)']
+[[scope]]
+name = "removal"
+files = ['\.rs$']
+removed = ['^(?:pub )?fn (?P<name>\w+)']
+[[scope]]
+name = "stored-shape"
+files = ['\.rs$']
+skip = ['^page/']
+within = ['^#\[derive\(Serialize\)\]']
+added = ['^\s+\w+: ']
+removed = ['^\s+\w+: ']
+unless = ['skipped']
+[[scope]]
+name = "test"
+files = ['(^|/)tests/']
+skip = []
+added = ['#\[test\]']
+[[scope]]
+name = "large"
+files = ['\.txt$']
+added = ['\S']
+lines = 2
+[[scope]]
+name = "dependency"
+files = ['Cargo\.toml$']
+within = ['^\[dependencies\]']
+added = ['^\w+ =']
+"#;
+
+/// What the change of `files` touches, each a path, a patch and a text at the head: the scope, the file, the line.
+fn touched(files: &[(&str, &str, &str)]) -> Vec<(String, String, Option<usize>)> {
+    let folder = tempfile::tempdir().expect("a folder");
+    let build = Build::at(folder.path());
+    assert!(
+        Scopes::of(&build).expect("no refusal").is_none(),
+        "no such file, no scopes"
+    );
+    fs::write(folder.path().join("scopes.toml"), SETTINGS).expect("the settings");
+    let scopes = Scopes::of(&build).expect("the settings").expect("a file");
+    let holds = |name: &str| scopes.holds(&ScopeName::try_from(name.to_owned()).expect("a name"));
+    assert!(holds("large") && !holds("small"), "a scope is known by its name");
+    let changed: Vec<ChangedFile<'_>> = files
+        .iter()
+        .map(|&(path, patch, text)| ChangedFile { path, patch, text })
+        .collect();
+    let shown = |Touched { scope, id, line }: Touched| (scope.to_string(), id.file, line);
+    scopes.scopes(&changed).into_iter().map(shown).collect()
+}
+
+/// `scope`, `file` and `line`, as [`touched`] gives them.
+fn found(scope: &str, file: &str, line: Option<usize>) -> (String, String, Option<usize>) {
+    (scope.to_owned(), file.to_owned(), line)
+}
+
+/// Breaks: compare names within a file alone, and the moved item is new and gone; compare none, and the changed one is.
+#[test]
+fn an_item_is_new_or_gone_only_where_no_other_line_of_the_change_has_its_name() {
+    let one = (
+        "a.rs",
+        "@@ -1,3 +1,1 @@\n-pub fn moved(a: u8) {}\n-pub fn gone() {}\n-pub fn kept() {}\n+pub fn kept(a: u8) {}\n",
+        "pub fn kept(a: u8) {}\n",
+    );
+    let other = (
+        "b.rs",
+        "@@ -0,0 +1,2 @@\n+pub fn moved(b: u8) {}\n+pub fn new() {}\n",
+        "pub fn moved(b: u8) {}\npub fn new() {}\n",
+    );
+    let expected = [found("public-item", "b.rs", Some(2)), found("removal", "a.rs", None)];
+    assert_eq!(touched(&[one, other]), expected);
+}
+
+/// Breaks: read past the item's end, and the plain type's field counts; leave out `unless` or a scope's `skip`, and one
+/// more does.
+#[test]
+fn a_scope_within_an_item_reads_that_item_alone() {
+    let text = "#[derive(Serialize)]\nstruct A {\n    a: u8,\n    skipped: u8,\n}\nstruct B {\n    b: u8,\n}\n";
+    let patch = "@@ -1,5 +1,8 @@\n #[derive(Serialize)]\n struct A {\n+    a: u8,\n+    skipped: u8,\n }\n struct B {\n+    b: \
+                 u8,\n }\n";
+    let stored = [found("stored-shape", "a.rs", Some(3))];
+    assert_eq!(touched(&[("a.rs", patch, text), ("page/a.rs", "", "")]), stored);
+    assert_eq!(touched(&[("page/a.rs", patch, text)]), []);
+}
+
+/// Breaks: judge a removed line by the text at the head, and the tests' function is gone while the type's field is not.
+#[test]
+fn a_removed_line_is_judged_by_the_text_it_stood_in() {
+    let patch = "@@ -1,13 +1,3 @@\n fn a() {}\n-#[derive(Serialize)]\n-struct A {\n-    a: u8,\n-}\n+fn b() {}\n-struct B {\n-    b: \
+                 u8,\n-}\n fn c() {}\n-#[cfg(test)]\n-mod tests {\n-fn d() {}\n-}\n";
+    let gone = [found("stored-shape", "a.rs", None)];
+    assert_eq!(touched(&[("a.rs", patch, "fn a() {}\nfn b() {}\nfn c() {}\n")]), gone);
+}
+
+/// Breaks: compare the lines of files that no scope reads too, or those of the tests, and nothing is found.
+#[test]
+fn a_line_that_comes_from_where_a_scope_reads_nothing_is_new() {
+    let to = ("a.rs", "@@ -0,0 +1 @@\n+pub fn a() {}\n", "pub fn a() {}\n");
+    let gone = "@@ -1 +0,0 @@\n-pub fn a() {}\n";
+    let tests = "@@ -1,4 +0,0 @@\n-#[cfg(test)]\n-mod tests {\n-pub fn a() {}\n-}\n";
+    let new = [found("public-item", "a.rs", Some(1))];
+    assert_eq!(touched(&[to, ("notes.md", gone, "")]), new);
+    assert_eq!(touched(&[to, ("tests/a.rs", gone, "")]), new);
+    assert_eq!(touched(&[to, ("b.rs", tests, "")]), new);
+    assert_eq!(touched(&[to, ("b.rs", gone, "")]), []);
+}
+
+/// Break: end a table at its first blank line or its indent, and the second dependency is lost.
+#[test]
+fn a_table_reaches_to_the_next_header() {
+    let text = "[package]\nname = 1\n[dependencies]\na = 1\n\nb = 1\n[lints]\nc = 1\n";
+    let patch = "@@ -0,0 +1,8 @@\n+[package]\n+name = 1\n+[dependencies]\n+a = 1\n+\n+b = 1\n+[lints]\n+c = 1\n";
+    let expected = [4, 6].map(|line| found("dependency", "Cargo.toml", Some(line)));
+    assert_eq!(touched(&[("Cargo.toml", patch, text)]), expected);
+}
+
+/// Breaks: leave out the tests' mark, the comment or the settings' `skip`, and one more is found.
+#[test]
+fn tests_and_comments_put_a_change_in_no_scope() {
+    let text = "#[cfg(test)]\nmod tests {\npub fn a() {}\n}\n// pub fn b() {}\n";
+    let patch = "@@ -0,0 +1,5 @@\n+#[cfg(test)]\n+mod tests {\n+pub fn a() {}\n+}\n+// pub fn b() {}\n";
+    let file = "@@ -0,0 +1,1 @@\n+pub fn c() {}\n";
+    assert_eq!(
+        touched(&[("a.rs", patch, text), ("tests/a.rs", file, "pub fn c() {}\n")]),
+        []
+    );
+}
+
+/// Break: leave out the settings' `skip` for each scope, and no test is found.
+#[test]
+fn a_scope_with_exceptions_of_its_own_reads_what_the_others_leave_out() {
+    let text = "#[test]\npub fn a() {}\n";
+    let file = "@@ -0,0 +1,2 @@\n+#[test]\n+pub fn a() {}\n";
+    assert_eq!(
+        touched(&[("tests/a.rs", file, text)]),
+        [found("test", "tests/a.rs", Some(1))]
+    );
+}
+
+/// Break: ask for more than `lines` in place of as many, and the second change is in no scope.
+#[test]
+fn a_scope_that_counts_needs_as_many_lines_in_all_files_together() {
+    let one = "@@ -0,0 +1 @@\n+first\n";
+    let other = "@@ -0,0 +1 @@\n+second\n";
+    assert_eq!(touched(&[("a.txt", one, "first\n")]), []);
+    assert_eq!(
+        touched(&[("a.txt", one, "first\n"), ("b.txt", other, "second\n")]),
+        [found("large", "a.txt", Some(1)), found("large", "b.txt", Some(1))]
+    );
+}

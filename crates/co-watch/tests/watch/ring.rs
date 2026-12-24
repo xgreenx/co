@@ -49,6 +49,8 @@ fn ringing() -> RingState {
             ids: ids(&["M-200003"]),
             at: Some("2026-12-17T20:10:00+00:00".parse::<At>().unwrap()),
             step: Step::Again,
+            missed: true,
+            told: ids(&["M-200002"]),
         },
     );
     state

@@ -11,4 +11,4 @@
 #notes summary { display: flex; align-items: center; gap: 0.4rem; }
 #notes summary::before { content: "\25b8" / ""; }
 #notes [open] > summary::before { content: "\25be" / ""; }
-#notes select { max-width: 100%; min-height: var(--touch); padding: 0 0.8rem; border: 0; border-radius: 2rem; background: var(--soft); color: var(--ink); font: inherit; }
+#notes select { max-width: 100%; }

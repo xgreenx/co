@@ -1,6 +1,6 @@
 //! A signed delivery's body, read only for the repository, the number and the head commit its kind names. Every
-//! other field is skipped unread, but for who wrote a comment or a review and the branch a push went to, so no title,
-//! body or login leaves the listener.
+//! other field is skipped unread, but for who wrote a comment or a review, the branch a push went to and the file of a
+//! run's workflow, so no title, body or login leaves the listener.
 
 use crate::event::{By, GitHubEvent, OutsidePost, PrChange};
 use crate::hook::delivery::{Delivery, Kind};
@@ -104,6 +104,8 @@ struct Suite {
     pull_requests: Vec<Numbered>,
     /// How it ended; none before.
     conclusion: Option<Conclusion>,
+    /// The workflow's file in the repository; a run's alone.
+    path: Option<String>,
 }
 
 impl Suite {
@@ -114,6 +116,13 @@ impl Suite {
             _ => None,
         };
         (number, Some(self.head_sha))
+    }
+
+    /// The name of its workflow's file, without the branch GitHub may write behind it, as in `ci.yml@a/b`.
+    fn file(&self) -> Option<String> {
+        let path = self.path.as_deref()?.split('@').next()?;
+        let name = path.rsplit('/').next()?;
+        Some(name.to_owned())
     }
 
     /// Whether it ended and failed.
@@ -147,6 +156,7 @@ impl Payload {
         let change = self.action.filter(|_| kind == Kind::PullRequest).map(PrChange::from);
         let branch = self.moved.filter(|_| kind == Kind::Push);
         let branch = branch.and_then(|moved| moved.strip_prefix("refs/heads/").map(str::to_owned));
+        let workflow = self.workflow_run.as_ref().and_then(Suite::file);
         let (number, head) = match kind {
             Kind::PullRequest | Kind::PullRequestReview | Kind::PullRequestReviewComment => {
                 self.pull_request.map(|pr| (Some(pr.number), Some(pr.head.sha)))?
@@ -167,6 +177,7 @@ impl Payload {
             going,
             change,
             branch,
+            workflow,
         })
     }
 }
