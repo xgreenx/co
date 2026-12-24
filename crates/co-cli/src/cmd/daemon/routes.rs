@@ -36,7 +36,7 @@ use co_messages::queue::{GateRoute, HoldRoute, HoldsRoute, MergeLinesRoute, Open
 use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
 use co_messages::underway::Underway;
-use co_messages::word::{self, PauseNotices, WordMail, Words};
+use co_messages::word::{self, FileRooms, PauseNotices, WordMail, Words};
 use co_page::day::Days;
 use co_page::decisions::EveryDecision;
 use co_page::deploys::TaskDeploys;
@@ -76,9 +76,6 @@ use super::managers::Managers;
 use super::now::Now;
 use super::pressing::{PressNews, Tended};
 use super::{BUILD, Daemon};
-
-/// The folder of the owner's words in the daemon's state folder.
-const WORDS: &str = "words";
 
 /// Handlers of the server's routes.
 type Handlers = Vec<Arc<dyn Handler>>;
@@ -130,7 +127,7 @@ impl<'d> Routes<'d> {
         let github = daemon.github();
         let limits = Arc::new(daemon.limits()?);
         let words = Words::open(
-            &daemon.home.state_dir(&daemon.id).join(WORDS),
+            &daemon.home.words_dir(&daemon.id),
             Arc::new(Now {
                 room: Arc::clone(&room),
                 staff: Arc::clone(&staff),
@@ -349,7 +346,13 @@ impl<'d> Routes<'d> {
             }),
         };
         let through: Handlers = match presses {
-            Some(presses) => vec![Arc::new(presses)],
+            Some(presses) => vec![
+                Arc::new(FileRooms {
+                    door: presses.door.clone(),
+                    words: Arc::clone(&presses.words.words),
+                }),
+                Arc::new(presses),
+            ],
             None => Vec::new(),
         };
         let ringing = Ringing {

@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::button::list::ListPress;
+use crate::files::Picked;
 use crate::queue::HeldPr;
 use crate::word::{Form, Word};
 
@@ -250,6 +251,9 @@ pub enum Sent {
     Ask {
         /// The word.
         word: Word,
+        /// The files it carries.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        files: Vec<Picked>,
     },
     /// A word, once its sentence was read.
     Word(Form),
