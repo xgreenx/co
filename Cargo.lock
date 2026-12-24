@@ -778,6 +778,7 @@ version = "0.1.0"
 dependencies = [
  "co-command",
  "co-core",
+ "co-reader",
  "co-slack",
  "jiff",
  "percent-encoding",
@@ -787,6 +788,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
+ "tracing-subscriber",
  "tungstenite",
 ]
 

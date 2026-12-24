@@ -3,7 +3,7 @@
 import { el, moment, prLink, style } from './dom.js'
 
 /** @import { Parts, PromptPart, RoleReview, RoleSetup } from './answers.js' */
-/** @import { forms } from './say/say.js' */
+/** @import { ways } from './say/ways.js' */
 
 // The style comes with the script.
 await style('roles.css')
@@ -56,7 +56,7 @@ function whole(role, says) {
   ]
 }
 
-/** @param {HTMLElement} place @param {ReturnType<typeof forms>} says */
+/** @param {HTMLElement} place @param {ReturnType<typeof ways>} says */
 export function roles(place, says) {
   /** @type {Parts['roles']} */
   let shown

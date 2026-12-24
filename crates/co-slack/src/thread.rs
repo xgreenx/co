@@ -7,6 +7,7 @@ use serde::Deserialize;
 use crate::call::{Slack, SlackCallError, SlackSelf};
 use crate::event::{Event, Heard, Mark, written};
 use crate::room::{PAGE, Page, Paging};
+use crate::say::Spot;
 
 /// Who said something in a thread.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,18 +66,13 @@ impl Slack {
         Ok(remarks.collect())
     }
 
-    /// The application's own post with `mark` in the thread of `conversation` that began at `thread`.
-    pub fn posted(
-        &self,
-        (conversation, thread): (&SlackConversation, SlackTime),
-        mark: &str,
-        own: &SlackSelf,
-    ) -> Result<Option<ChatMessage>, SlackCallError> {
-        let mark = Mark::of(mark);
-        let messages = self.replies(conversation, thread, None)?;
+    /// The application's own post at `spot`.
+    pub fn posted(&self, spot: &Spot, own: &SlackSelf) -> Result<Option<ChatMessage>, SlackCallError> {
+        let mark = Mark::of(&spot.mark);
+        let messages = self.replies(&spot.conversation, spot.thread, None)?;
         let own = messages.iter().find(|event| event.is_marked(own, &mark));
         Ok(own.and_then(|event| event.ts).map(|time| ChatMessage::Slack {
-            conversation: conversation.clone(),
+            conversation: spot.conversation.clone(),
             time,
         }))
     }

@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
 use co_slack::{APP_TOKEN, BOT_TOKEN, Slack, SlackHost, SlackSelf};
 use tempfile::TempDir;
@@ -36,6 +37,9 @@ pub struct Request {
 /// An answer: the status, a header, and the body.
 #[derive(Clone, Copy)]
 pub struct Reply(pub u16, pub &'static str, pub &'static str);
+
+/// How long a test waits for the application before it fails.
+const LONG: Duration = Duration::from_secs(30);
 
 /// The answers left for each method and its query, the last one again and again.
 type Replies = Arc<Mutex<BTreeMap<&'static str, Vec<Reply>>>>;
@@ -104,16 +108,14 @@ impl MadeUp {
         reader.read_exact(&mut body).expect("a body");
         let sent = String::from_utf8(body).expect("UTF-8");
         let asked = line.split_once("/api/").expect("a method").1.to_owned();
-        let Reply(status, header, body) = {
+        let reply = {
             let mut replies = replies.lock().expect("the replies");
-            let left = replies
-                .get_mut(asked.as_str())
-                .unwrap_or_else(|| panic!("no reply for {asked}"));
-            match left.len() {
+            replies.get_mut(asked.as_str()).map(|left| match left.len() {
                 1 => left[0],
                 _ => left.remove(0),
-            }
+            })
         };
+        let Reply(status, header, body) = reply.unwrap_or_else(|| panic!("no reply for {asked}"));
         hears
             .send(Request {
                 line,
@@ -143,12 +145,17 @@ impl MadeUp {
 
     /// The call that came next.
     pub fn heard(&self) -> Request {
-        self.heard.recv().expect("a call")
+        self.heard.recv_timeout(LONG).expect("a call")
+    }
+
+    /// The calls that came since the last look, without waiting for one.
+    pub fn calls(&self) -> Vec<Request> {
+        self.heard.try_iter().collect()
     }
 
     /// The other end of the connection that came next.
     pub fn socket(&self) -> WebSocket<TcpStream> {
-        self.sockets.recv().expect("a connection")
+        self.sockets.recv_timeout(LONG).expect("a connection")
     }
 }
 
