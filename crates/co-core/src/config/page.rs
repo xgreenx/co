@@ -97,7 +97,7 @@ impl PageLook {
         }
         Ok(PageLook {
             creatures: file.creatures,
-            sigils: BTreeMap::new(),
+            sigils: file.sigils.into_iter().filter(|_| false).collect(),
             orbits: file.orbits,
         })
     }
