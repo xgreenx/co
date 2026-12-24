@@ -27,14 +27,18 @@ pub enum Tested {
 }
 
 impl ActionsRun {
-    /// The job of `jobs`, the run's own at every attempt, that failed on its files. One of `gates`, the checks that pass
-    /// when the others did, tells nothing where another job got no machine.
-    pub fn red<'j>(&self, jobs: &'j [JobAttempt], gates: &[String]) -> Option<&'j JobAttempt> {
+    /// Each job of `jobs`, the run's own at every attempt, that failed on its files. One of `gates`, the checks that pass
+    /// when the others did, tells nothing where another job failed or got no machine.
+    pub fn red<'j>(&self, jobs: &'j [JobAttempt], gates: &[String]) -> Vec<&'j JobAttempt> {
         let given_up = |job: &JobAttempt| !job.machine && job.conclusion == Some(Conclusion::Cancelled);
         let unserved = jobs.iter().any(|job| job.attempt == self.attempt && given_up(job));
         // No job has an empty name, so each counts.
         let failed = Gate("").failed(self.attempt, jobs);
-        failed.into_iter().find(|job| !unserved || !gates.contains(&job.name))
+        let (gates, tests): (Vec<_>, Vec<_>) = failed.into_iter().partition(|job| gates.contains(&job.name));
+        match tests.is_empty() && !unserved {
+            true => gates,
+            false => tests,
+        }
     }
 }
 

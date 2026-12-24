@@ -107,7 +107,8 @@ impl Complete {
     /// `desk`, where requests of the company's repo may merge by themselves.
     fn on(desk: Desk) -> Outcome<Desk> {
         desk.with_merge_table(&format!(
-            "[gate.merge.self]\nrepos = [{REPO:?}]\nby_hand = [\"security\"]\nby_hand_paths = [\"**/Cargo.lock\"]\n"
+            "[gate.merge.self]\nrepos = [{REPO:?}]\nby_hand = [\"security\"]\nby_hand_paths = [\"**/Cargo.lock\"]\n\
+             [[gate.merge.self.after_merge]]\nrepo = {REPO:?}\njobs = [\"The page\"]\npaths = [\"web/**\"]\n"
         ))
     }
 
@@ -311,11 +312,9 @@ fn pushed(id: u64, workflow: &str, conclusion: Conclusion) -> Outcome<ActionsRun
     })
 }
 
-/// Breaks: read the newest run alone, and one that was dropped hides the red one under it; read past a pass, and a
-/// repaired branch stays red; count a run no machine took, and GitHub's trouble stops every merge.
-#[test]
-fn a_red_default_branch_keeps_every_request_until_the_same_workflow_passes() -> Outcome {
-    let job = |name: &str, machine, conclusion| JobAttempt {
+/// How the job `name` of a run ended, on a `machine` or without one.
+fn job(name: &str, machine: bool, conclusion: Conclusion) -> JobAttempt {
+    JobAttempt {
         id: 1,
         name: name.to_owned(),
         attempt: 1,
@@ -324,7 +323,13 @@ fn a_red_default_branch_keeps_every_request_until_the_same_workflow_passes() -> 
         conclusion: Some(conclusion),
         started: None,
         ended: None,
-    };
+    }
+}
+
+/// Breaks: read the newest run alone, and one that was dropped hides the red one under it; read past a pass, and a
+/// repaired branch stays red; count a run no machine took, and GitHub's trouble stops every merge.
+#[test]
+fn a_red_default_branch_keeps_every_request_until_the_same_workflow_passes() -> Outcome {
     let failed = || vec![job("Tests on macOS", true, Conclusion::Failure)];
     let given_up = || {
         vec![
@@ -356,6 +361,45 @@ fn a_red_default_branch_keeps_every_request_until_the_same_workflow_passes() -> 
     assert_eq!(told(repaired, vec![(7, failed())])?, Vec::<String>::new());
     let unserved = vec![run(7, Conclusion::Failure)?];
     assert_eq!(told(unserved, vec![(7, given_up())])?, Vec::<String>::new());
+    Ok(())
+}
+
+/// Breaks: let a red job of the page keep every request; let it keep none; count the check that fails with it; look at
+/// the first failed job alone; let a run whose lints still go on hide the red one before it.
+#[test]
+fn a_job_that_runs_after_a_merge_keeps_the_requests_whose_files_it_tests() -> Outcome {
+    let told = |changes: &str, failed: &[&str]| -> Outcome<Vec<String>> {
+        let mut request = Complete::open()?;
+        request.changes(changes);
+        // The page failed in the run that goes on, and its lints are not done.
+        let going = ActionsRun {
+            conclusion: None,
+            ..pushed(8, "ci.yml", Conclusion::Failure)?
+        };
+        let lints = JobAttempt {
+            conclusion: None,
+            ..job("Lints", true, Conclusion::Failure)
+        };
+        let page = job("The page", true, Conclusion::Failure);
+        request.github.attempts.insert((REPO.to_owned(), 8), vec![page, lints]);
+        let runs = vec![going, pushed(7, "ci.yml", Conclusion::Failure)?];
+        let trunk = (REPO.to_owned(), TRUNK.to_owned());
+        request.github.pushed_runs.insert(trunk, runs);
+        // `tests` is the check that a merge requires, which fails with any other.
+        let failed = failed.iter().chain(&["tests"]);
+        let jobs = failed.map(|name| job(name, true, Conclusion::Failure)).collect();
+        request.github.attempts.insert((REPO.to_owned(), 7), jobs);
+        request.leaves()
+    };
+    let red = |job: &str, run: u32| {
+        [format!(
+            "{TRUNK} is red: the job \"{job}\" failed, https://github.com/{REPO}/actions/runs/{run}"
+        )]
+    };
+    assert_eq!(told("web/main.js", &["The page"])?, red("The page", 8));
+    assert_eq!(told("src/lib.rs", &["The page"])?, Vec::<String>::new());
+    assert_eq!(told("src/lib.rs", &["The page", "Lints"])?, red("Lints", 7));
+    assert_eq!(told("src/lib.rs", &[])?, red("tests", 7));
     Ok(())
 }
 

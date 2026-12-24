@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::slice;
 
 use co_core::{At, ByHand, Changed, Conclusion, PrState, PullRequestRef, Refusal, Repo, RunRef, Sha};
-use co_github::{Committed, GitHub, GitHubError, Login, MergeStatus, Note, RequiredChecks, Touched};
+use co_github::{Committed, GitHub, GitHubError, JobAttempt, Login, MergeStatus, Note, RequiredChecks, Touched};
 use co_messages::messages::record::{ByItself, MergeLine};
 use co_store::task::Tasks as _;
 use thiserror::Error;
@@ -111,8 +111,14 @@ pub enum Leaves {
 
 impl Leaves {
     /// Each workflow whose last run on the default branch of `repo` that says something of its files failed, where the
-    /// checks `gates` are required. A run that got no machine says nothing, nor one that goes on with no job failed.
-    fn red(github: &impl GitHub, repo: &Repo, gates: &[String]) -> Result<Vec<Leaves>, GitHubError> {
+    /// checks `gates` are required. A run that got no machine says nothing, nor one that goes on with no job failed. A
+    /// job that is `spared` keeps nothing, and hides no older run while another job of its own did not pass.
+    fn red(
+        github: &impl GitHub,
+        repo: &Repo,
+        gates: &[String],
+        spared: impl Fn(&str) -> bool,
+    ) -> Result<Vec<Leaves>, GitHubError> {
         let branch = github.repo_default_branch(repo)?;
         let mut told = BTreeSet::new();
         let mut red = Vec::new();
@@ -122,17 +128,26 @@ impl Leaves {
             }
             if run.conclusion != Some(Conclusion::Success) {
                 let jobs = github.job_attempts(repo, run.id)?;
-                let Some(job) = run.red(&jobs, gates) else {
+                let failed = run.red(&jobs, gates);
+                if failed.is_empty() {
                     continue;
+                }
+                let keeps = failed.into_iter().find(|job| !spared(&job.name));
+                let settles = |job: &JobAttempt| {
+                    let passed = matches!(job.conclusion, Some(Conclusion::Success | Conclusion::Skipped));
+                    passed || spared(&job.name) || gates.contains(&job.name)
                 };
-                red.push(Leaves::Red {
+                if keeps.is_none() && !jobs.iter().all(settles) {
+                    continue;
+                }
+                red.extend(keeps.map(|job| Leaves::Red {
                     branch: branch.clone(),
                     job: job.name.clone(),
                     run: RunRef {
                         repo: repo.clone(),
                         id: run.id,
                     },
-                });
+                }));
             }
             told.insert(run.path);
         }
@@ -266,13 +281,14 @@ impl Company<'_> {
         if ci.cross {
             leaves.push(Leaves::Fork);
         }
-        leaves.extend(Leaves::red(github, &pr.repo, &ci.required)?);
         let files = match github.pr_files(pr) {
             Err(GitHubError::Capped { .. }) => Vec::new(),
             read => read?,
         };
         let files: Vec<Changed<'_>> = files.iter().map(Changed::from).collect();
         let table = &self.config.approvals.merge;
+        let spared = |job: &str| table.spares(&pr.repo, job, &files);
+        leaves.extend(Leaves::red(github, &pr.repo, &ci.required, spared)?);
         let by_hand = table.by_hand(&pr.repo, &files, tags.iter().map(String::as_str));
         leaves.extend(by_hand.map(Leaves::ByHand));
         leaves.extend(Leaves::touched(&github.touched(pr)?, &request.sha));
