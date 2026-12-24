@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use co_core::company::{OWNER, OWNER_WORD};
-use co_core::details::{Belongs, Choice, Details, Draft, Hold, Say};
+use co_core::details::{Belongs, Choice, Details, Draft, His, Hold, Say};
 use co_core::{At, DecisionId, MANAGER, OneLine as _, QuestionId, Refusal};
 use co_ledger::decisions::{self, Ledger, Level, Moment, Over, Reach, RowName};
 use jiff::tz::TimeZone;
@@ -186,9 +186,15 @@ impl Questioning {
         Ok(Answered::Passed(Placed::with_the_owner(open.question.id, item)))
     }
 
-    /// Asks a manager's own question: it goes on the owner's list in the write that asks it, and the other managers read
-    /// so.
-    pub(super) fn managers_own(&self, by: &answer::Asking, scene: &Scene, ask: Asking) -> Result<Placed, Refusal> {
+    /// Asks a question that is the owner's to answer, by `his` where something else than its answers or its asker makes
+    /// it so: it goes on the owner's list in the write that asks it, and the managers read so at their next turn.
+    pub(super) fn straight(
+        &self,
+        by: &answer::Asking,
+        scene: &Scene,
+        ask: Asking,
+        his: Option<His>,
+    ) -> Result<Placed, Refusal> {
         let put = ToOwner {
             advice: ask.because.clone().unwrap_or_default(),
             details: ask.owner.as_deref().cloned().unwrap_or_default(),
@@ -197,7 +203,8 @@ impl Questioning {
         let at = self.now();
         let me = by.member.as_str();
         let question = ask.asked(QuestionId::after(0), me, at);
-        let listing = self.listing(scene, &question, put)?;
+        let mut listing = self.listing(scene, &question, put)?;
+        listing.details.his = his;
         let mut others = scene.holding(MANAGER);
         others.retain(|manager| manager != me);
         let others = self.reachable(scene, others);
@@ -207,7 +214,9 @@ impl Questioning {
                 ..question
             };
             let Question { id, about, what, .. } = &question;
-            let line = format!("{id}, a question of {about}, is on {OWNER}'s list: {what}");
+            let line = format!(
+                "{id}, a question of {about}, is on {OWNER}'s list: {what} `co answer {id} --take-back` takes it off."
+            );
             let carrying = Sent {
                 id: mailroom.next_id(),
                 to: others,
@@ -443,15 +452,11 @@ impl Questioning {
             return Ok(());
         }
         let Undecided { id, word, .. } = one;
-        let notice = WatcherNotice {
-            address: MANAGER.to_owned(),
-            to: self.sending.staff.reach()?.directory.resolve(MANAGER)?,
-            text: format!(
-                "{OWNER} answered {id} with {word}, and its decision does not record: {why}. co tries again each minute; `co decision add --word {word}` records it by hand."
-            ),
-            at: self.now(),
-            wake: Wake::Now,
-        };
+        let text = format!(
+            "{OWNER} answered {id} with {word}, and its decision does not record: {why}. co tries again each minute; `co decision add --word {word}` records it by hand."
+        );
+        let reach = self.sending.staff.reach()?;
+        let notice = WatcherNotice::to_managers(&reach.directory, text, self.now(), Wake::Now)?;
         self.append(|mailroom| Ok((vec![Record::Sent(notice.sent(mailroom.next_id()))], ())))?;
         told.insert(*id);
         Ok(())

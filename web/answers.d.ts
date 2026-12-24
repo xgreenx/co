@@ -162,7 +162,8 @@ export type Stand =
   /** Members hold what it merges, and `why` is what else stops it. A press can be taken once the last hold is lifted. */
   | {
       is: 'held'
-      by: { by: string; since: string; reason: string[] }[]
+      /** `part` is the pull request held, where the button's own joins it. */
+      by: { part?: string; by: string; since: string; reason: string[] }[]
       why: string[]
       /** How its last press failed. */
       failed?: { at: string; why: string; link: string | null }
@@ -332,7 +333,12 @@ export interface Details {
   undo: string
   /** What stands still until then. */
   holds?: Hold[]
+  /** What makes it the owner's to decide. */
+  his?: Owned
 }
+
+/** What makes a question the owner's to decide; `earlier` is a decision that the page may not name. */
+export type Owned = 'earlier' | { topic: string } | { decision: { id: string; keeps: string } }
 
 export type Hold = { member: string } | { row: { task: string; row: string } } | { wait: number }
 

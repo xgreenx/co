@@ -9,12 +9,12 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use co_core::{Command, CommandRunner, Env, RunError, pattern};
-use co_usage::{Headless, HeadlessEnd};
+use co_usage::Headless;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::session::{Bounds, bare, input};
+use crate::session::{Answered as _, Bounds, bare, input};
 
 /// The session's whole system prompt.
 const PROMPT: &str = include_str!("report.md");
@@ -279,12 +279,8 @@ impl ReportReader {
             .env(bare(&self.env))
             .cwd(&self.folder)
             .input(input(&told.given())?);
-        let done = self.runner.run(&command)?;
-        let ending: HeadlessEnd<BTreeMap<String, String>> =
-            serde_json::from_slice(&done.stdout).map_err(|_| ReportError::Unanswered(done.code))?;
-        tracing::info!(usd = ending.spent().usd, "co report reader: read a report");
-        let answer = ending.structured_output.ok_or(ReportError::Unanswered(done.code))?;
-        Summary::of(answer, lists, told)
+        let answer = self.runner.run(&command)?.answer("read a report");
+        Summary::of(answer.map_err(ReportError::Unanswered)?, lists, told)
     }
 
     fn argv(&self, lists: &[FieldList]) -> Result<Vec<String>, ReportError> {

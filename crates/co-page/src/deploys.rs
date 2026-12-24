@@ -138,17 +138,16 @@ impl Serves for TaskDeploys {
     fn serve(&self, Ask { task }: Ask) -> Result<Deploys, Refusal> {
         let reader = Reader::of(&self.staff, &*self.screens)?;
         let found = self.staff.read(|index, _| {
-            let known = index.tasks().find(|known| known.id == task.as_str())?;
+            let known = index.task(&task)?;
             let ended = known.events.iter().rev().find_map(|event| match &event.body {
                 Body::Deployed(deployed) => Some(deployed.clone()),
                 _ => None,
             });
             Some((known.title.clone(), repos(known), ended))
         })?;
-        let shown = found.filter(|(title, repos, _)| !reader.screen.names([task.as_str(), title], repos));
-        let Some((_, repos, ended)) = shown else {
-            return Err(Refusal::new(format!("page.deploys: no task {task}")));
-        };
+        let (title, repos, ended) =
+            found.map_or_else(Default::default, |(title, repos, ended)| (Some(title), repos, ended));
+        reader.may_show(DeploysRoute::NAME, &task, title.as_deref(), &repos)?;
         let judge = Judge {
             reader: &reader,
             repos: &repos,

@@ -75,7 +75,7 @@ pub struct Repaired {
 impl Repaired {
     /// Where each line put right is written down under `home`, one JSON line each.
     pub fn log(home: &Home) -> PathBuf {
-        home.path().join(".local/state/co/lines-repaired.jsonl")
+        home.state().join("lines-repaired.jsonl")
     }
 
     /// `call`'s line put right and written down, with what the member reads of it; none when zsh reads it as it is

@@ -5,12 +5,12 @@ use std::io;
 use std::str::FromStr;
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Done, Env, RunError};
+use co_core::{CommandRunner, RunError};
 use serde::Deserialize;
 
 use crate::look::{Kind, Stay, Thing};
 use crate::users::{Users, UsersError};
-use co_docker::TRIMMER;
+use co_docker::{Docker, TRIMMER};
 
 /// How long one call may take: a registry far away answers slowly.
 const DEADLINE: Duration = Duration::from_secs(120);
@@ -167,9 +167,7 @@ impl Images<'_> {
     }
 
     fn docker(&self, args: &[&str]) -> Result<String, RunError> {
-        let argv = ["docker"].iter().chain(args).map(|word| (*word).to_owned());
-        let command = Command::new(argv, DEADLINE).env(Env::current().real());
-        let done = self.runner.run(&command).and_then(Done::checked)?;
+        let done = Docker::of_account(self.runner).call(args.iter().copied(), DEADLINE)?;
         Ok(String::from_utf8_lossy(&done.stdout).into_owned())
     }
 }

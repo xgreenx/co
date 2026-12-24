@@ -28,8 +28,8 @@ use co_command::ghapp::{App, AppConfig, Asked, Signals, Waits};
 use co_command::git::GitValue;
 use co_core::daemon::{Socket, StoreId, StoreKind};
 use co_core::{
-    At, Build, Clock, Command, CommandRunner, Config, Env, Home, PrState, Refusal, SessionRecords, StaffLimits, System,
-    SystemClock, Unwound, WATCHER, Wakes,
+    At, Build, Clock, Command, CommandRunner, Config, Env, Home, MainRow, PrState, Refusal, SessionRecords,
+    StaffLimits, System, SystemClock, Unwound, WATCHER, Wakes,
 };
 use co_docker::DockerRules;
 use co_github::{Carry, Gh, Known, Mirrors, Source};
@@ -78,7 +78,7 @@ use co_watch::quiet::SlowBuilds;
 use co_watch::reminders::DueReminders;
 use co_watch::ring::RingState;
 use co_watch::runends::RunEnds;
-use co_watch::runwatch::{MainRow, Runs, Watched};
+use co_watch::runwatch::{Runs, Watched};
 use co_watch::safeguards::Safeguards;
 use co_watch::storelink::StoreLink;
 use co_watch::unbegun::{Clocks, Unbegun};

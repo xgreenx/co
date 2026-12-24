@@ -2,16 +2,13 @@
 
 use std::path::{Path, PathBuf};
 
-use co_core::{Command, CommandRunner, Done, RunError, Sha};
+use co_core::{Command, CommandRunner, Done, ORIGIN_MAIN, RunError, Sha};
 
 use crate::github::Result;
 use crate::github::ancestry::{Ancestry, Holds};
 use crate::github::error::GitHubError;
 use crate::github::process::{Run, Tool};
 use crate::github::pull_request::PinState;
-
-/// origin's main as last fetched, by its full name: git reads `origin/main` as a tag or a local branch first.
-pub const ORIGIN_MAIN: &str = "refs/remotes/origin/main";
 
 /// What `git` tells of the checkout a folder is in.
 pub trait GitReads {
@@ -93,10 +90,7 @@ impl GitReads for Git {
             .command(cwd, &["fetch", "--quiet", "origin", "refs/heads/main"])
             .within(&self.git.process)?;
         if !fetched.ok() {
-            return Err(GitHubError::Failed {
-                command: format!("git fetch origin main in {}", cwd.display()),
-                stderr: fetched.stderr.trim().to_owned(),
-            });
+            return Err(fetched.failed(format!("git fetch origin main in {}", cwd.display())));
         }
         self.pin_once(cwd, commit)
     }

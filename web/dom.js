@@ -40,15 +40,29 @@ function redraw(place, draw, calm) {
   ;(same instanceof HTMLElement ? same : calm(had))?.focus({ preventScroll: true })
 }
 
+/** How often a place of the page went from one thing to another. */
+let turned = 0
+/** The turn at which each body was last drawn. @type {WeakMap<HTMLElement, number>} */
+const drawnAt = new WeakMap()
+
+/** Tells `swap` that a place shows another thing from now on, whose buttons may have the words of the last one's. */
+export function another() {
+  turned++
+}
+
 /**
- * Puts what `fresh` holds into `body`; the same words stay as they are. The press button keeps the keyboard when its
- * words change: it takes no held key.
- * @param {HTMLElement} body
- * @param {HTMLElement} fresh an element of the same kind
+ * Puts what `fresh` holds into `body`. The same words stay as they are: a press that began on a button ends on it. So a
+ * button whose words don't say what it acts on carries that in its `dataset`, or `another` is called. The press button
+ * keeps the keyboard when its words change: it takes no held key.
+ * @param {HTMLElement} body whose own class and state count for nothing
+ * @param {HTMLElement} fresh
  * @param {HTMLElement | null} [calm] what gets the keyboard where nothing is like the one that had it
  */
 export function swap(body, fresh, calm = null) {
-  if (fresh.isEqualNode(body)) return
+  const [had, has] = [body.childNodes, fresh.childNodes]
+  const here = drawnAt.get(body) === turned
+  drawnAt.set(body, turned)
+  if (here && had.length === has.length && [...has].every((one, i) => one.isEqualNode(had[i]))) return
   redraw(body, () => body.replaceChildren(...fresh.childNodes), (had) => (had.matches('.press') ? body.querySelector('button.press') : null) ?? calm)
 }
 

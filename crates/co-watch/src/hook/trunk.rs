@@ -10,9 +10,9 @@ use crate::hook::logged::Logged;
 use crate::hook::notices::{Linked, Present, Untold};
 use crate::hook::reach::Reach;
 use crate::listed::Listed;
-use crate::runwatch::{Failure, JobLog, MainRow};
-use co_core::{PullRequestRef, Repo, Sha, StaffLimits};
-use co_github::{Conclusion, Gate, GitHub, GitHubError, JobAttempt, Landed, Tested, WorkflowRun};
+use crate::runwatch::{Failure, JobLog};
+use co_core::{MainRow, PullRequestRef, Repo, Sha, StaffLimits};
+use co_github::{Conclusion, Ended, Gate, GitHub, GitHubError, JobAttempt, Landed, WorkflowRun};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
 use co_store::roster::Directory;
@@ -239,35 +239,26 @@ impl<G: GitHub> Trunk<G> {
 
     /// How `run` ended, as its workflow's `gate` job and the others tell.
     fn end(&mut self, repo: &Repo, gate: &str, run: &WorkflowRun) -> Result<End, GitHubError> {
-        let Some(conclusion) = &run.conclusion else {
-            return Ok(End::Silent);
-        };
-        if *conclusion == Conclusion::Success {
-            return Ok(End::Passed);
-        }
         let attempt = (run.id, run.attempt);
         if let Some(end) = self.ended.get(&attempt) {
             return Ok(end.clone());
         }
-        let jobs = self.github.job_attempts(repo, run.id)?;
-        let end = match Gate(gate).tested(run.attempt, &jobs) {
-            Tested::Passed => End::Passed,
-            Tested::Red(_) => End::Red(self.failures(repo, &Gate(gate).failed(run.attempt, &jobs))?),
-            _ if !conclusion.failed() => End::Silent,
-            Tested::NoMachine => End::NoMachine,
-            Tested::Open if jobs.iter().any(|job| job.machine) => {
-                End::Red(BTreeSet::from([Failure::Check(gate.to_owned())]))
-            }
-            Tested::Open if jobs.is_empty() && *conclusion == Conclusion::Cancelled => End::Silent,
-            Tested::Open if jobs.is_empty() => End::Red(BTreeSet::from([Failure::Check(run.workflow.clone())])),
-            Tested::Open => End::NoMachine,
+        let end = match Gate(gate).ended(run, || self.github.job_attempts(repo, run.id))? {
+            Ended::Passed => End::Passed,
+            Ended::Red { failed, .. } => End::Red(self.failures(repo, &failed)?),
+            Ended::Broken(name) => End::Red(BTreeSet::from([Failure::Check(name)])),
+            Ended::NoMachine => End::NoMachine,
+            Ended::Silent => End::Silent,
         };
-        self.ended.put(attempt, end.clone());
+        // Of these no job was read; a run that goes on ends in the same attempt.
+        if !matches!(run.conclusion, None | Some(Conclusion::Success)) {
+            self.ended.put(attempt, end.clone());
+        }
         Ok(end)
     }
 
     /// The tests and lints the logs of `jobs` name as failed, and each job whose log names none or is gone.
-    fn failures(&self, repo: &Repo, jobs: &[&JobAttempt]) -> Result<BTreeSet<Failure>, GitHubError> {
+    fn failures(&self, repo: &Repo, jobs: &[JobAttempt]) -> Result<BTreeSet<Failure>, GitHubError> {
         let mut failures = BTreeSet::new();
         for job in jobs {
             let named = match self.github.job_log(repo, job.id) {

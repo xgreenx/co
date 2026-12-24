@@ -5,8 +5,8 @@ use co_core::company::{OWNER, OWNER_LOGIN};
 use co_core::daemon::{Caller, Handler, Reply, Route as _};
 use co_core::{
     Assigned, At, Body, Build, Clock as _, Command, CommandRunner, Config, Decision, Done, Env, Home, Limit, MANAGER,
-    MergesWithoutOwner, Never, PrLinked, PrSettled, PrState, PullRequestRef, Refusal, Repo, Routing, RunError, RunRef,
-    StaffLimits, Unassigned, Verdict,
+    MainRow, MergesWithoutOwner, Never, PrLinked, PrSettled, PrState, PullRequestRef, Refusal, Repo, Routing, RunError,
+    RunRef, StaffLimits, Unassigned, Verdict,
 };
 use co_fixtures::github::{Batch, FakeGitHub, ci_at};
 use co_fixtures::member_name;
@@ -34,7 +34,6 @@ use co_watch::hook::{
     AGAIN, AN_HOUR, Addressed, GitHubPorts, IssueWatch, Kind, Ledgers, Notices, Notify, READINGS, Reach, Reports,
     Reviews, RoomNotices, Settles, TaskSettles, Unlinked,
 };
-use co_watch::runwatch::MainRow;
 use jiff::SignedDuration;
 use serde_json::value::{RawValue, to_raw_value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};

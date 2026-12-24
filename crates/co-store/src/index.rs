@@ -165,6 +165,11 @@ impl Index {
         self.tasks.values().map(|kept| &kept.task)
     }
 
+    /// The task `id`; none where there is none or its log does not load.
+    pub fn task(&self, id: &TaskId) -> Option<&Task> {
+        self.tasks.get(id.as_str()).map(|kept| &kept.task)
+    }
+
     /// The id of each task.
     pub fn ids(&self) -> Vec<TaskId> {
         self.tasks().filter_map(|task| task.id.parse().ok()).collect()

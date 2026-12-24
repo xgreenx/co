@@ -5,6 +5,7 @@ use std::fs::{self, DirEntry, File};
 use std::io;
 use std::path::{Path, PathBuf};
 
+use co_core::IfThere as _;
 use co_sys::FileLock;
 
 /// The files by which cargo marks a folder as its own.
@@ -132,9 +133,8 @@ impl Held {
     pub(crate) fn of(paths: impl Iterator<Item = PathBuf>) -> io::Result<Option<Held>> {
         let mut held = Held(Vec::new());
         for path in paths {
-            let file = match File::open(path) {
-                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-                file => file?,
+            let Some(file) = File::open(path).if_there()? else {
+                continue;
             };
             match FileLock::try_of(file)? {
                 Some(lock) => held.0.push(lock),

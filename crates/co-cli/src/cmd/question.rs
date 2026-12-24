@@ -2,6 +2,7 @@
 
 use std::fmt;
 use std::process::ExitCode;
+use std::str::FromStr;
 
 use clap::Args;
 use co_core::daemon::{Daemon, ask};
@@ -38,6 +39,9 @@ pub struct AskArgs {
     /// The topic whose owner answers it, instead of the role's chain.
     #[arg(long)]
     pub topic: Option<String>,
+    /// The decision that keeps it for the owner, as `co decision show` tells.
+    #[arg(long, value_name = "P-…", conflicts_with = "topic")]
+    pub kept_by: Option<DecisionId>,
     /// Who else is blocked until the answer, and reads it at once: a member, `role:<role>` or `row:<row>`; once for
     /// each. You always do.
     #[arg(long)]
@@ -45,8 +49,9 @@ pub struct AskArgs {
     /// Who else hears the answer at the next turn; once for each. The task's lead always does.
     #[arg(long = "tell")]
     pub told: Vec<Whom>,
-    /// Where the task stands, for the owner. A manager's question goes on the owner's list at once, with this, `--by`
-    /// and `--undo`.
+    /// Where the task stands, for the owner. A question goes on the owner's list at once, with this, `--by` and
+    /// `--undo`, when a manager asks it, its topic is the owner's, a decision keeps it for the owner, or one of its
+    /// answers ends a decision.
     #[arg(long)]
     pub step: Option<String>,
     /// Until when the owner's answer helps, or `no hurry`.
@@ -55,6 +60,36 @@ pub struct AskArgs {
     /// How the owner's answer is taken back, or that it can't be.
     #[arg(long)]
     pub undo: Option<String>,
+}
+
+/// Ask a question that holds its task: until the answer the task has no other move. For the rest it is `co ask`.
+#[derive(Debug, Args)]
+pub struct BlockArgs {
+    /// The question.
+    #[command(flatten)]
+    pub ask: AskArgs,
+    /// Taken by no blocker.
+    #[arg(long = "option", hide = true)]
+    pub options: Vec<NoOption>,
+}
+
+/// What `--option` of `co block` gives: nothing.
+#[derive(Clone, Debug)]
+pub enum NoOption {}
+
+/// The refusal of `--option`.
+#[derive(Clone, Debug, thiserror::Error)]
+#[error(
+    "a blocker is a question: give each answer as `--choice \"yes: <what it settles>\"`, and the situation as `--why`"
+)]
+pub struct NoOptionError;
+
+impl FromStr for NoOption {
+    type Err = NoOptionError;
+
+    fn from_str(_: &str) -> Result<NoOption, NoOptionError> {
+        Err(NoOptionError)
+    }
 }
 
 /// Answer a question that is with you, pass it on, or take back your own.
@@ -81,7 +116,7 @@ pub struct AnswerArgs {
     /// End it with a decision the owner took elsewhere since it was asked; a manager's alone.
     #[arg(long, value_name = "P-…", conflicts_with_all = ["up", "take_back"])]
     pub decision: Option<DecisionId>,
-    /// Take back your own question; it is answered by nobody then.
+    /// Take back your own question, or as a manager one that is with the owner; it is answered by nobody then.
     #[arg(long)]
     pub take_back: bool,
 }
@@ -92,15 +127,15 @@ impl Command for AskArgs {
     }
 
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
-        let placed = self.put(ctx.company.daemon()?)?;
+        let placed = self.put(ctx.company.daemon()?, false)?;
         ctx.out.print(format_args!("{}\n", At(&placed)))?;
         Ok(ExitCode::SUCCESS)
     }
 }
 
 impl AskArgs {
-    /// Asks it of `daemon`: where it is.
-    fn put(self, daemon: &dyn Daemon) -> Result<Placed, Refusal> {
+    /// Asks it of `daemon`, whose task's other moves wait for the answer where it `blocks`: where it is.
+    fn put(self, daemon: &dyn Daemon, blocks: bool) -> Result<Placed, Refusal> {
         let owner = Draft {
             step: self.step,
             by: self.by,
@@ -115,11 +150,25 @@ impl AskArgs {
             recommend: self.recommend,
             because: self.because,
             topic: self.topic,
+            kept_by: self.kept_by,
             needs: self.needs,
             told: self.told,
             owner: (owner != Draft::default()).then(|| Box::new(owner)),
+            blocks,
         };
         Ok(ask::<AskRoute>(daemon, &asking, ANSWER)?)
+    }
+}
+
+impl Command for BlockArgs {
+    fn queue(&self) -> QueueCheck {
+        self.ask.queue()
+    }
+
+    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+        let placed = self.ask.put(ctx.company.daemon()?, true)?;
+        ctx.out.print(format_args!("{}\n", At(&placed)))?;
+        Ok(ExitCode::SUCCESS)
     }
 }
 

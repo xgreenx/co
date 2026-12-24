@@ -259,22 +259,25 @@ fn hook(name: &str, input: &str, limit: Option<&str>) -> Result<Output, Box<dyn 
 
 /// A failed command's output that fills the limit lost its end, and the member reads so beside it; a shorter one, and
 /// one in a session with no limit, adds nothing. Claude Code trims the newline the cut left, so an output one short of
-/// the limit was cut too.
-/// Break: compare without the trimmed characters; the output of 9,999 adds nothing.
+/// the limit was cut too. A failure that names no exit code is all output.
+/// Break: compare without the trimmed characters; the output of 9,999 adds nothing. Or drop the first line whatever it
+/// says; the one without an exit code adds nothing.
 #[test]
 fn a_failed_command_s_cut_output_is_named() -> Result<(), Box<dyn Error>> {
-    let input = |length: usize| {
+    let input = |opens: &str, length: usize| {
         let output = "x".repeat(length);
-        format!(r#"{{"hook_event_name":"PostToolUseFailure","tool_name":"Bash","error":"Exit code 3\n{output}"}}"#)
+        format!(r#"{{"hook_event_name":"PostToolUseFailure","tool_name":"Bash","error":"{opens}{output}"}}"#)
     };
     let said = r#"{"hookSpecificOutput":{"hookEventName":"PostToolUseFailure","additionalContext":"The end of this command's output is missing: only its first 10000 characters are here. If it changes nothing, run it again into a file, `<command> > <file> 2>&1`, and read the file's last lines."}}"#;
-    for (length, limit, answer) in [
-        (10_000, Some("10000"), format!("{said}\n")),
-        (9_999, Some("10000"), format!("{said}\n")),
-        (9_000, Some("10000"), String::new()),
-        (10_000, None, String::new()),
+    let exited = r"Exit code 3\n";
+    for (opens, length, limit, answer) in [
+        (exited, 10_000, Some("10000"), format!("{said}\n")),
+        (exited, 9_999, Some("10000"), format!("{said}\n")),
+        ("", 10_000, Some("10000"), format!("{said}\n")),
+        (exited, 9_000, Some("10000"), String::new()),
+        (exited, 10_000, None, String::new()),
     ] {
-        let out = failed(&input(length), limit)?;
+        let out = failed(&input(opens, length), limit)?;
         assert_eq!(out.status.code(), Some(0));
         assert_eq!(String::from_utf8(out.stdout)?, answer, "{length} of {limit:?}");
     }

@@ -1,5 +1,6 @@
 //! A task: its log of events, its turns and who moves next.
 
+mod ahead;
 mod file;
 mod judge;
 mod judged;
@@ -14,10 +15,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::str::FromStr;
 
-use co_core::company::{OWNER, PROGRAM_REPOSITORY, REPOSITORY};
+use co_core::company::{OWNER, OWNER_WORD, PROGRAM_REPOSITORY, REPOSITORY};
 use co_core::{
     At, Blocker, Body, Event, Group, MANAGER, Minute, NoteId, Orbit, PrSettled, PrState, Refusal, Resolved, Route,
-    RouteName, Row, RunRef, TEAM_LEAD, Verdict, WordId,
+    RouteName, Row, RunRef, TEAM_LEAD, TaskId, Verdict, WordId,
 };
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -25,6 +26,7 @@ use thiserror::Error;
 
 use crate::roster::Session;
 
+pub use ahead::Ahead;
 pub use co_github::{Carries, CarryError, MergeState, NoCarry};
 pub use file::TaskFile;
 pub use judge::{Judge, KeptFiles, Said};
@@ -331,8 +333,7 @@ impl Task {
 
     /// Whether `name` is spelt as a task's id and folder are: `T-` and four digits or more.
     pub fn is_id(name: &str) -> bool {
-        name.strip_prefix("T-")
-            .is_some_and(|digits| digits.len() >= 4 && digits.bytes().all(|b| b.is_ascii_digit()))
+        name.parse::<TaskId>().is_ok()
     }
 
     /// The task `events` write, the first of them its creation.
@@ -774,12 +775,9 @@ impl Task {
 
     /// Who runs the task: its first team lead not among `gone`, else its manager.
     pub fn lead(&self, gone: &BTreeSet<String>) -> Option<&str> {
-        [TEAM_LEAD, MANAGER].into_iter().find_map(|role| {
-            self.members
-                .iter()
-                .find(|(member, held)| *held == role && !gone.contains(*member))
-                .map(|(member, _)| member.as_str())
-        })
+        [TEAM_LEAD, MANAGER]
+            .into_iter()
+            .find_map(|role| self.holding(&[role], gone).first().copied())
     }
 
     /// The member whose verdicts on a PR are its self-review: the one that linked it, none when someone outside the
@@ -811,6 +809,12 @@ impl Task {
             .filter(|(id, _)| !self.resolutions.contains_key(*id))
             .map(|(_, raised)| raised)
             .collect()
+    }
+
+    /// Those of [`Task::open_blockers`] that wait for the owner.
+    pub fn owners_blockers(&self) -> impl Iterator<Item = &Recorded<Blocker>> {
+        let open = self.open_blockers().into_iter();
+        open.filter(|raised| raised.body.to == OWNER_WORD)
     }
 
     /// Every subject the task links or holds a verdict on.

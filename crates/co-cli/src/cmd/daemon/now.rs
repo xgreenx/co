@@ -43,21 +43,18 @@ impl Company for Now {
     }
 
     fn open(&self, task: &TaskId) -> Result<bool, Refusal> {
-        let task = task.to_string();
         self.staff
-            .read(|index, _| index.tasks().any(|found| found.id == task && found.open()))
+            .read(|index, _| index.task(task).is_some_and(|found| found.open()))
     }
 
     fn known(&self, task: &TaskId) -> Result<bool, Refusal> {
-        let task = task.to_string();
-        self.staff.read(|index, _| index.tasks().any(|found| found.id == task))
+        self.staff.read(|index, _| index.task(task).is_some())
     }
 
     fn lead(&self, task: &TaskId) -> Result<Option<String>, Refusal> {
-        let task = task.to_string();
         self.staff.read(|index, roster| {
             let gone = roster.gone(&self.limits);
-            let found = index.tasks().find(|found| found.id == task && found.open())?;
+            let found = index.task(task).filter(|found| found.open())?;
             let lead = found.lead(&gone)?;
             // Without a team lead, the manager runs the task.
             (found.members.get(lead)? == TEAM_LEAD).then(|| lead.to_owned())

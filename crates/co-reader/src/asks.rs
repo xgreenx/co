@@ -6,11 +6,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use co_core::{Command, CommandRunner, Env, RunError};
-use co_usage::{Headless, HeadlessEnd};
+use co_usage::Headless;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::session::{ApiKey, Bounds, input};
+use crate::session::{Answered as _, ApiKey, Bounds, input};
 
 /// The session's whole system prompt, and its answer's schema.
 const PROMPT: &str = include_str!("asks.md");
@@ -101,14 +101,9 @@ impl Answerer {
             .env(self.key.session(&self.env, &self.home))
             .cwd(&self.home)
             .input(input(&given)?);
-        let done = self.runner.run(&command)?;
-        let ending: HeadlessEnd<Sorted> =
-            serde_json::from_slice(&done.stdout).map_err(|_| AskError::Unanswered(done.code))?;
-        tracing::info!(usd = ending.spent().usd, "co answerer: sorted a message");
-        match ending.structured_output {
-            Some(sorted) => Ok(sorted.kind),
-            None => Err(AskError::Unanswered(done.code)),
-        }
+        let answer = self.runner.run(&command)?.answer("sort a message");
+        let Sorted { kind } = answer.map_err(AskError::Unanswered)?;
+        Ok(kind)
     }
 
     /// The sorting's command line, which every process of this user can read: it holds neither the message nor the

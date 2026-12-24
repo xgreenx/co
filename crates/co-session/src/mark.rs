@@ -1,9 +1,10 @@
 //! The cut markers a transcript holds since co began reading them, and its lines that may be one and do not parse.
 
 use std::fs::File;
-use std::io::{self, ErrorKind};
+use std::io;
 use std::time::SystemTime;
 
+use co_core::IfThere as _;
 use memchr::memmem;
 use serde::{Deserialize, Serialize};
 
@@ -96,9 +97,8 @@ impl Transcript {
             tail: None,
             read: 0,
         };
-        let file = match File::open(self.path()) {
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(marked),
-            file => file?,
+        let Some(file) = File::open(self.path()).if_there()? else {
+            return Ok(marked);
         };
         if file.metadata()?.modified()? < Transcript::since() {
             return Ok(marked);
