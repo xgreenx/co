@@ -132,10 +132,16 @@ test('he flies by a drag, by a key that is held, and sees the space from below',
   await page.keyboard.up('d')
   await page.keyboard.press('0')
   await expect.poll(async () => Math.abs((await sun()).x - before.x)).toBeLessThan(3)
+  // From below, what stood lowest stands highest.
+  const ids = ['T-0001', 'T-0002', 'T-0003', 'T-0004', 'T-0005']
+  const down = async (id: string) => (await title(page, id).boundingBox())!.y - (await sun()).y
+  const downs = await Promise.all(ids.map(down))
+  const lowest = ids[downs.indexOf(Math.max(...downs))]
   await page.keyboard.down('Shift')
   for (let i = 0; i < 3; i++) await drag(0, -300)
   await page.keyboard.up('Shift')
-  for (const id of ['T-0001', 'T-0002', 'T-0003']) await expect(seen(page, id)).toBeVisible()
+  await expect.poll(() => down(lowest)).toBeLessThan(-60)
+  await expect(seen(page, lowest)).toBeVisible()
 })
 
 test('one finger turns the space, two shift it and come closer', async ({ company, page }) => {
