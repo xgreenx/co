@@ -540,7 +540,7 @@ fn a_long_line_is_judged_in_time() -> Outcome {
         assert!(desk.refuses(&format!("{line}; cat ~/.vault/a"))?, "runs: {line:.80}");
     }
     let took = started.elapsed();
-    assert!(took < Duration::from_secs(5), "{took:?}");
+    assert!(took < Duration::from_millis(1), "{took:?}");
     Ok(())
 }
 
