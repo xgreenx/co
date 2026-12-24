@@ -36,6 +36,18 @@ pub enum Record {
         /// The bytes it held.
         bytes: u64,
     },
+    /// An image is about to be removed.
+    Removes {
+        /// Its name.
+        image: String,
+    },
+    /// It is removed.
+    Removed {
+        /// Its name.
+        image: String,
+        /// The bytes Docker named for it.
+        bytes: u64,
+    },
     /// A thing the owner chose stays.
     Stays {
         /// Its kind.
@@ -155,7 +167,13 @@ impl RunLog {
                 Record::Went { aside, .. } => {
                     takes.remove(&aside);
                 }
-                Record::Began { .. } | Record::Stays { .. } | Record::Docker(_) | Record::Ended { .. } => {}
+                // A removal is Docker's own: it is whole or did not happen.
+                Record::Began { .. }
+                | Record::Removes { .. }
+                | Record::Removed { .. }
+                | Record::Stays { .. }
+                | Record::Docker(_)
+                | Record::Ended { .. } => {}
             }
         }
         Ok(takes.into_values().collect())
@@ -180,7 +198,8 @@ impl RunLog {
             }
             let Some(ran) = &mut last else { continue };
             match record {
-                Record::Began { .. } => {}
+                Record::Began { .. } | Record::Removes { .. } => {}
+                Record::Removed { bytes, .. } => ran.count(KindName::Images, bytes),
                 Record::Takes(take) => {
                     takes.insert(take.aside, take.kind);
                 }

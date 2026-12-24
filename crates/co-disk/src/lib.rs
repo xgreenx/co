@@ -6,6 +6,7 @@
 mod builds;
 mod clone;
 mod docker;
+mod images;
 mod log;
 mod look;
 mod run;
