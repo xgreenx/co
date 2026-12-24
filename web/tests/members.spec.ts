@@ -34,61 +34,114 @@ const far = (one: { at: { x: number, z: number } }, task: string) => {
   return Math.hypot(one.at.x - x, one.at.z - z)
 }
 
+/** The longest wait for the right moment and the longest flight, seconds. */
+const LANDED = 40
+
 test('each is by its task from the first picture, and by the sun without one', () => {
   const { Ada, Bo, Cy } = after(crowd(stands('Ada', 'T-0001'), stands('Bo', null), stands('Cy', 'T-0009')), 0)
-  expect(far(Ada!, 'T-0001')).toBeLessThan(25)
-  for (const one of [Bo!, Cy!]) expect(Math.hypot(one.at.x, one.at.z)).toBeCloseTo(90 * 1.7, -2)
+  expect(far(Ada!, 'T-0001')).toBeLessThan(30)
+  for (const one of [Bo!, Cy!]) expect(Math.hypot(one.at.x, one.at.y, one.at.z)).toBeCloseTo(90 * 2.2, 3)
 })
 
-test('an act sends a member to a task, once, and then it goes home', () => {
+// Break: leave `send` out of `step`.
+test('a member flies to its new task, and circles it', () => {
   const all = crowd(stands('Ada', 'T-0001'))
-  const acts = [fly('Ada', 'T-0002')]
-  all.play(acts, NOW)
-  expect(after(all, 1).Ada!.state).toBe('way')
-  const there = after(all, 6).Ada!
-  expect(there.state).toBe('work')
-  expect(far(there, 'T-0002')).toBeLessThan(25)
-  all.play(acts, NOW)
-  expect(far(after(all, 16).Ada!, 'T-0001')).toBeLessThan(25)
+  all.stand([stands('Ada', 'T-0002')])
+  const states = new Set<string>()
+  for (let i = 0; i < LANDED * 20; i++) states.add(all.step(1 / 20)[0]!.state)
+  expect([...states].sort()).toEqual(['way', 'work'])
+  const { at } = after(all, 0).Ada!
+  const later = after(all, 10).Ada!
+  expect(far(later, 'T-0002')).toBeLessThan(30)
+  expect(Math.hypot(later.at.x - at.x, later.at.z - at.z)).toBeGreaterThan(15)
 })
 
-test('what happened before the first answer, or long ago, is not played', () => {
-  const all = members(spot)
-  all.stand([stands('Ada', 'T-0001')])
+// Break: let `play` set `visit` for a flight.
+test('nothing but another task sends a member off, only the past does while it is played', () => {
+  const all = crowd(stands('Ada', 'T-0001'))
   all.play([fly('Ada', 'T-0002')], NOW)
-  all.play([fly('Ada', 'T-0002'), fly('Ada', 'T-0002', 60)], NOW)
-  expect(far(after(all, 3).Ada!, 'T-0001')).toBeLessThan(25)
+  for (let i = 0; i < LANDED * 20; i++) expect(all.step(1 / 20)[0]!.state).toBe('work')
+  all.again([fly('Ada', 'T-0002')])
+  const seen = new Set<string>()
+  for (let i = 0; i < 2 * LANDED * 20; i++) {
+    const [one] = all.step(1 / 20)
+    if (one!.state === 'work' && far(one!, 'T-0002') < 30) seen.add('there')
+  }
+  expect([...seen]).toEqual(['there'])
+  expect(far(after(all, 0).Ada!, 'T-0001')).toBeLessThan(30)
+})
+
+// Break: let `goal` answer the task of one at rest.
+test('who stops working stays for a short rest, and then flies to the sun', () => {
+  const all = crowd(stands('Ada', 'T-0001'))
+  all.stand([stands('Ada', 'T-0001', { state: 'rest' })])
+  expect(far(after(all, 110).Ada!, 'T-0001')).toBeLessThan(30)
+  const { at } = after(all, 10 + LANDED).Ada!
+  expect(Math.hypot(at.x, at.y, at.z)).toBeCloseTo(90 * 2.2, 3)
 })
 
 test('six fly at once, and the others follow', () => {
   const names = Array.from({ length: 9 }, (_, i) => `M${i}`)
   const all = crowd(...names.map((name) => stands(name, 'T-0001')))
   all.stand(names.map((name) => stands(name, 'T-0002')))
-  expect(Object.values(after(all, 1)).filter((one) => one.state === 'way')).toHaveLength(6)
-  for (const one of Object.values(after(all, 14))) expect(far(one, 'T-0002')).toBeLessThan(25)
+  let most = 0
+  for (let i = 0; i < 2 * LANDED * 20; i++) most = Math.max(most, all.step(1 / 20).filter((one) => one.state === 'way').length)
+  expect(most).toBeGreaterThan(1)
+  expect(most).toBeLessThanOrEqual(6)
+  for (const one of Object.values(after(all, 0))) expect(far(one, 'T-0002')).toBeLessThan(30)
 })
 
-test('each of nine sent by an act gets there', () => {
-  const names = Array.from({ length: 9 }, (_, i) => `M${i}`)
-  const all = crowd(...names.map((name) => stands(name, 'T-0001')))
-  all.play(names.map((name) => fly(name, 'T-0002')), NOW)
-  const there = new Set<string>()
-  for (let i = 0; i < 20 * 20; i++) for (const one of all.step(1 / 20)) if (one.state !== 'way' && far(one, 'T-0002') < 25) there.add(one.name)
-  expect([...there].sort()).toEqual(names)
+// Break: give all at one planet the same seat.
+test('those at one planet keep apart', () => {
+  const shown = Object.values(after(crowd(...Array.from({ length: 5 }, (_, i) => stands(`M${i}`, 'T-0001'))), 3))
+  for (const [i, a] of shown.entries())
+    for (const b of shown.slice(i + 1)) expect(Math.hypot(a.at.x - b.at.x, a.at.y - b.at.y, a.at.z - b.at.z)).toBeGreaterThan(5)
 })
 
-test('a visitor whose planet goes flies home from where it was', () => {
+// Break: answer `{ waits: 0, takes }` from `aligned`, or give the flight a pace of its own at its ends.
+test('a member leaves and lands without a sharp bend or a jump', () => {
+  for (let seat = 0; seat < 8; seat++) {
+    const names = Array.from({ length: seat + 1 }, (_, i) => `M${i}`)
+    const all = crowd(...names.map((name) => stands(name, 'T-0001')))
+    all.stand(names.map((name, i) => stands(name, i === seat ? 'T-0002' : 'T-0001')))
+    let was: { x: number, y: number, z: number } | undefined
+    let way: Vector3 | undefined
+    let bend = 0
+    for (let i = 0; i < LANDED * 20; i++) {
+      const { at } = all.step(1 / 20)[seat]!
+      if (was) {
+        const next = new Vector3(at.x - was.x, at.y - was.y, at.z - was.z)
+        expect(next.length()).toBeLessThan(15)
+        if (way) bend = Math.max(bend, next.angleTo(way))
+        way = next
+      }
+      was = { ...at }
+    }
+    expect(bend).toBeLessThan(0.1)
+  }
+})
+
+test('one whose planet goes flies on from where it was', () => {
   const own = new Map(planets)
   const all = members((task) => (task && !own.has(task) ? undefined : spot(task)))
   all.stand([stands('Ada', 'T-0001')])
   all.play([], NOW)
-  all.play([fly('Ada', 'T-0002')], NOW)
   const { at } = after(all, 8).Ada!
-  own.delete('T-0002')
+  own.delete('T-0001')
   const [next] = all.step(1 / 20)
-  expect(next!.state).toBe('way')
-  expect(Math.abs(next!.at.x - at.x)).toBeLessThan(10)
-  expect(far(after(all, 7).Ada!, 'T-0001')).toBeLessThan(25)
+  expect(Math.hypot(next!.at.x - at.x, next!.at.z - at.z)).toBeLessThan(10)
+  const home = after(all, LANDED).Ada!.at
+  expect(Math.hypot(home.x, home.y, home.z)).toBeCloseTo(90 * 2.2, 3)
+})
+
+// Break: leave `close` out of `hover`, or out of the flight.
+test('who asks the owner comes closer to the sun, and leaves from there', () => {
+  const all = crowd(stands('Bo', null, { state: 'wait' }))
+  const { at } = after(all, 5).Bo!
+  expect(Math.hypot(at.x, at.y, at.z)).toBeCloseTo(90 * 2.2 * 0.7, 3)
+  all.stand([stands('Bo', 'T-0001')])
+  const [next] = all.step(1 / 20)
+  expect(Math.hypot(next!.at.x - at.x, next!.at.y - at.y, next!.at.z - at.z)).toBeLessThan(5)
 })
 
 test('who waits looks at the one it waits for, and who speaks to the owner at the sun', () => {
@@ -107,7 +160,7 @@ test('without motion each is at its place at once', () => {
   all.stand([stands('Ada', 'T-0002')])
   const [ada] = all.step(0, true)
   expect(ada.state).toBe('work')
-  expect(far(ada, 'T-0002')).toBeLessThan(25)
+  expect(far(ada, 'T-0002')).toBeLessThan(30)
 })
 
 test('a planet hides who is behind it, not who is before or beside it', () => {

@@ -9,13 +9,14 @@ import { ORBITS } from '../orbits.js'
 import { Scene, Vector3, WebGLRenderer } from '../three/three.js'
 import { waiting } from '../waiting.js'
 import { arrows } from './arrows.js'
-import { crowd } from './crowd.js'
+import { crowd, RING } from './crowd.js'
 import { ground } from './ground.js'
 import { hands } from './hands.js'
 import { FULL, GONE } from './look.js'
 import { plain } from './look/plain.js'
 import { names } from './names.js'
 import { ring } from './ring.js'
+import { signs } from './signs.js'
 import { titles } from './titles.js'
 import { touch } from './touch.js'
 import { view } from './view.js'
@@ -51,8 +52,8 @@ const STEP_OUT = 34
 /** The radius of a light from far with its ring, px. */
 const LIGHT = 12
 const SHARPEST = 1.5
-/** Pictures a second while nothing is touched, just after a touch, and once he has been away for a while. */
-const PICTURES = { rest: 20, touched: 30, away: 5 }
+/** Pictures a second while nothing is touched, with a planet close by and without, just after a touch, and once he has been away for a while. */
+const PICTURES = { rest: 12, close: 20, touched: 30, away: 5, most: 60 }
 const TOUCHED_MS = 10_000
 const AWAY_MS = 180_000
 const GONE_MS = 1_200_000
@@ -103,6 +104,7 @@ export function space(place, open, lost, look = plain) {
   place.append(sky, outside.layer, home, none)
   const setTitles = titles()
   const named = names(layer)
+  const signed = signs(layer)
 
   /** @type {Thing} */
   const sun = { title: sunTitle, at: new Vector3(), seenAt: new Vector3(), radius: SUN, px: 0, x: 0, y: 0, seen: false }
@@ -261,7 +263,7 @@ export function space(place, open, lost, look = plain) {
     small.frame(lights, V.eye, V.size.h, clock)
     const balls = [sun, ...order.filter((one) => one.seen && one.px >= FULL)]
     const members = crew.frame(travels() ? dt : 0, still.matches, balls, V.eye, V.size.h, clock)
-    write(members.drawn)
+    const fastest = write(members.drawn)
     if (ready) renderer.render(scene, V.eye)
     if (lively) {
       watch(gap)
@@ -269,8 +271,12 @@ export function space(place, open, lost, look = plain) {
     }
     if (blunt) resize()
     if (!travels() || alone > GONE_MS) return
-    const a = alone < TOUCHED_MS || members.flies ? PICTURES.touched : calm > 0.4 ? PICTURES.rest : PICTURES.away
-    timer = window.setTimeout(ask, 1000 / a - 10)
+    const close = order.some((one) => one.seen && one.px > NEAR)
+    const a = alone < TOUCHED_MS || members.flies ? PICTURES.touched : close ? PICTURES.close : PICTURES.rest
+    // A member goes about one px from one picture to the next.
+    const goes = dt > 0 ? Math.min(PICTURES.most, fastest / dt) : 0
+    const pictures = calm > 0.4 || alone < TOUCHED_MS ? Math.max(a, goes) : PICTURES.away
+    timer = window.setTimeout(ask, Math.max(0, 1000 / pictures - 10))
   }
 
   /** Where pictures come late, the next still moment draws with fewer dots. @param {number} gap */
@@ -284,7 +290,7 @@ export function space(place, open, lost, look = plain) {
     }
   }
 
-  /** @param {Named[]} fliers the members in the picture */
+  /** Answers how far the fastest member went since the last picture, px. @param {(Named & { sign?: string, place: string | null, rests: boolean, close: number })[]} fliers the members in the picture */
   function write(fliers) {
     const { w, h } = V.size
     /** @param {Thing} thing */
@@ -292,10 +298,12 @@ export function space(place, open, lost, look = plain) {
     const close = near()
     const focused = document.activeElement
     const discs = order.filter((one) => one.seen).map((one) => ({ one, x: one.x, y: one.y, r: Math.max(one.px, LIGHT) }))
+    const worked = new Set(fliers.map(({ place }) => place))
     const byDepth = order.toSorted((a, b) => a.deep - b.deep)
     /** @param {Body} one @returns {Title} */
     const title = (one) => {
-      const round = Math.max(11, one.px) * 1.28 + 2
+      // Outside the ring of those who work on it.
+      const round = Math.max(11 * 1.28 + 2, one.px * 1.28 + 2, worked.has(one.id) ? RING.px * 0.85 + 10 : 0)
       // Under the planet that he is near, or over its lower edge where the view ends.
       if (one === close) {
         const y = one.y + round
@@ -328,6 +336,7 @@ export function space(place, open, lost, look = plain) {
     ]
     const covered = [homeBox()]
     const written = setTitles(shown, covered)
+    const fastest = signed(fliers, V)
 
     const turn = { cos: Math.cos(V.at.turn), sin: Math.sin(V.at.turn), slant: Math.sin(V.at.slant), flat: Math.cos(V.at.slant) }
     /** @param {Thing} thing */
@@ -343,6 +352,7 @@ export function space(place, open, lost, look = plain) {
       .map(({ one, x, y }) => ({ words: one.asks ? `${called(one.task)} · ${one.asks}` : called(one.task), asks: !!one.asks, x, y, go: () => fly(one) }))
     if (!inside(sun)) out.unshift({ words: `${count.textContent} ${words.textContent}`.trim() || 'Sun', asks: asksAll > 0, ...way(sun), go: () => fly(sun) })
     outside.draw(out, V.size, [...covered, ...written])
+    return fastest
   }
 
   function homeBox() {

@@ -260,6 +260,30 @@ test('a name stands below the lowest part of its member', async ({ company, page
   expect(below).toBeGreaterThanOrEqual(450 + 3 * 20)
 })
 
+// Break: round the emblem's place, or leave out `zIndex`.
+test('an emblem moves as its member does, behind the emblem of a nearer one', async ({ company, page }) => {
+  await company.open()
+  const [steps, order, gone] = await page.evaluate(async () => {
+    const file = '/space/signs.js'
+    const { signs }: typeof import('../space/signs.js') = await import(file)
+    const V = { eye: { near: 0.1 }, size: { w: 900, h: 900 }, seen: ({ x, y, z }: { x: number, y: number, z: number }) => ({ x, y, deep: z, unit: 20 }) }
+    const layer = document.body.appendChild(document.createElement('div'))
+    const draw = signs(layer)
+    const one = (name: string, x: number, z: number) => ({ name, at: { x, y: 400, z }, sign: 'crown', rests: false, close: 0 })
+    const left = () => Number(/translate\(([-\d.]+)px/.exec((layer.firstElementChild as HTMLElement).style.transform)![1])
+    const places = [400, 400.3, 400.6, 401.1].map((x) => {
+      draw([one('a', x, 50), one('b', 410, 40)], V as never)
+      return left() - x
+    })
+    const order = [...layer.children].map((sign) => Number((sign as HTMLElement).style.zIndex))
+    draw([one('b', 410, 40)], V as never)
+    return [places.map((place) => place - places[0]!), order, layer.childElementCount]
+  })
+  for (const step of steps) expect(Math.abs(step)).toBeLessThan(0.01)
+  expect(new Set(order)).toEqual(new Set([-1, -2]))
+  expect(gone).toBe(1)
+})
+
 test('a member has its name near by, and none from far', async ({ company, page }) => {
   await company.open()
   await enter(page)

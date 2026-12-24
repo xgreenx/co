@@ -30,6 +30,9 @@ const flier = (name: string, kind?: string, x = 0): Drawn => ({
   state: 'work',
   at: { x, y: 0, z: 0 },
   to: { x: 1, y: 0, z: 0 },
+  place: null,
+  close: 0,
+  held: 1,
 })
 
 const bodies = (object: Object) => object.children.filter((one): one is InstancedMesh => 'isInstancedMesh' in one)
