@@ -90,15 +90,16 @@ impl Repaired {
         if misread.repairs().is_empty() {
             return Ok(None);
         }
-        let Some(member) = company.staff_member(company.reader()?) else {
+        // By the directory, which also names a manager who is not on the staff.
+        let member = company
+            .caller(company.reader()?)
+            .inspect_err(|error| tracing::warn!(%error, "co: no session names a member"));
+        let Some(member) = member.ok().filter(|name| settings.members.contains(name)) else {
             return Ok(None);
         };
-        if !settings.members.contains(&member.name) {
-            return Ok(None);
-        }
         let repaired = Repaired {
             at: At::from(SystemClock.now()),
-            member: member.name,
+            member,
             conversation: call.conversation.map(str::to_owned),
             call: call.id.cloned(),
             written: call.line.to_owned(),
