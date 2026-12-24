@@ -429,7 +429,7 @@ fn one_entry_speaks_for_several_calls_and_names_its_commit() -> Outcome {
     };
     case.link("developer", Some(&[silent, both(ANSWERS[1])]))?;
     let record = case.desk.store().text(&case.desk.task, TaskFile::Answers)?;
-    assert_eq!(record.matches(&format!(r#""mended":"{HEAD}""#)).count(), 2, "{record}");
+    assert_eq!(record.matches(&format!(r#""mended": "{HEAD}""#)).count(), 2, "{record}");
     assert_eq!(case.refused(&HELD.map(both))?, "");
     Ok(())
 }
