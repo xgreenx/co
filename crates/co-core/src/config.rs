@@ -238,7 +238,7 @@ impl Build {
         self.checkout().join("docs").join("decisions.md")
     }
 
-    fn read(name: &str, path: &Path) -> Result<String, ConfigError> {
+    fn on_disk(name: &str, path: &Path) -> Result<String, ConfigError> {
         fs::read_to_string(path).map_err(|source| ConfigError::Read {
             name: name.to_owned(),
             source,
@@ -259,7 +259,7 @@ impl Build {
         let mut pinned = BTreeMap::new();
         for name in LAUNCHER_FILES {
             let path = self.root.join(name);
-            let text = Build::read(name, &path)?;
+            let text = Build::on_disk(name, &path)?;
             if name != ORG {
                 Build::parse::<toml::Table>(name, &text)?;
             }
@@ -277,40 +277,49 @@ impl Build {
         if let Some(text) = self.pinned.get(&path.realpath()) {
             return Ok(text.clone());
         }
-        Build::read(name, &path)
+        Build::on_disk(name, &path)
     }
 
-    fn toml<T: DeserializeOwned>(&self, name: &str) -> Result<T, ConfigError> {
+    /// The build file `name` as a `T`, as pinned where this build pinned it.
+    pub fn read<T: DeserializeOwned>(&self, name: &str) -> Result<T, ConfigError> {
         Build::parse(name, &self.text(name)?)
+    }
+
+    /// The build file `name` as [`Build::read`] reads it; none where there is no such file.
+    pub fn read_if_there<T: DeserializeOwned>(&self, name: &str) -> Result<Option<T>, ConfigError> {
+        match self.read(name) {
+            Err(ConfigError::Read { source, .. }) if source.kind() == io::ErrorKind::NotFound => Ok(None),
+            read => read.map(Some),
+        }
     }
 
     /// The roles whose review is a `co pr review` run, as `reviews.toml` lists them, developer first.
     pub fn seats(&self) -> Result<Vec<String>, ConfigError> {
-        Ok(self.toml::<Reviews>(REVIEWS)?.roles)
+        Ok(self.read::<Reviews>(REVIEWS)?.roles)
     }
 
     /// The standing task that reviews the PRs requesting the owner's review, as `reviews.toml` names it; none when
     /// empty.
     pub fn review_task(&self) -> Result<Option<String>, ConfigError> {
-        let task = self.toml::<Reviews>(REVIEWS)?.task;
+        let task = self.read::<Reviews>(REVIEWS)?.task;
         Ok((!task.is_empty()).then_some(task))
     }
 
     /// The issues somebody is told of, as `issues.toml` lists them.
     pub fn issue_watch(&self) -> Result<Vec<IssueWatch>, ConfigError> {
-        Ok(self.toml::<Issues>(ISSUES)?.watch)
+        Ok(self.read::<Issues>(ISSUES)?.watch)
     }
 
     /// The task whose plan takes a row for each note a program could take the place of, as `notes.toml` names it; none
     /// when empty.
     pub fn notes_task(&self) -> Result<Option<String>, ConfigError> {
-        let task = self.toml::<NotesFile>(NOTES)?.task;
+        let task = self.read::<NotesFile>(NOTES)?.task;
         Ok((!task.is_empty()).then_some(task))
     }
 
     /// The tasks whose texts no other member and no note's reader is shown, as `notes.toml` lists them.
     pub fn closed_tasks(&self) -> Result<ClosedTasks, ConfigError> {
-        let closed = self.toml::<NotesFile>(NOTES)?.closed;
+        let closed = self.read::<NotesFile>(NOTES)?.closed;
         ClosedTasks::of(closed).map_err(|source| ConfigError::Pattern {
             place: format!("{NOTES}: closed"),
             source,
@@ -325,49 +334,46 @@ impl Build {
     /// What the owner's page never shows, as `page.toml` lists it. Without the file this refuses, so that no answer
     /// goes out unjudged.
     pub fn unnamed(&self) -> Result<PageList, ConfigError> {
-        Ok(PageList::of(self.toml::<PageFile>(PAGE)?))
+        Ok(PageList::of(self.read::<PageFile>(PAGE)?))
     }
 
     /// How the owner's page draws and names the company, as `page.toml` says. A creature for a role `roles.toml` lacks
     /// is refused.
     pub fn page_look(&self) -> Result<PageLook, ConfigError> {
-        let roles = self.toml::<Roles>("roles.toml")?.role;
-        PageLook::of(self.toml(PAGE)?, roles.into_keys())
+        let roles = self.read::<Roles>("roles.toml")?.role;
+        PageLook::of(self.read(PAGE)?, roles.into_keys())
     }
 
     /// The file that lists what the owner wished for, by its path among the tasks, as `page.toml` names it.
     pub fn wishes(&self) -> Result<Option<String>, ConfigError> {
-        Ok(self.toml::<PageFile>(PAGE)?.wishes)
+        Ok(self.read::<PageFile>(PAGE)?.wishes)
     }
 
     /// The file that keeps this machine's builds quiet while it stands, as `page.toml` names it; none where it names
     /// none, and without `page.toml`.
     pub fn quiet_file(&self) -> Result<Option<PathBuf>, ConfigError> {
-        let page: PageFile = match self.toml(PAGE) {
-            Err(ConfigError::Read { source, .. }) if source.kind() == io::ErrorKind::NotFound => return Ok(None),
-            read => read?,
-        };
-        page.quiet.map(expanded).transpose()
+        let page: Option<PageFile> = self.read_if_there(PAGE)?;
+        page.and_then(|page| page.quiet).map(expanded).transpose()
     }
 
     /// Where the page's versions are reported, as `page.toml` says; none where it names no report.
     pub fn versions_report(&self) -> Result<Option<VersionsReport>, ConfigError> {
-        Ok(self.toml::<PageFile>(PAGE)?.versions)
+        Ok(self.read::<PageFile>(PAGE)?.versions)
     }
 
     /// Where the owner's page stands and who opens it, as `page.toml` says; none where it says nothing of it.
     pub fn site(&self) -> Result<Option<Site>, ConfigError> {
-        Ok(self.toml::<PageFile>(PAGE)?.site)
+        Ok(self.read::<PageFile>(PAGE)?.site)
     }
 
     /// [`Build::site`] as origin's main last held `page.toml`: a line of the working tree alone names nobody who vouches
     /// for the owner.
     pub fn site_on_main(&self, runner: &dyn CommandRunner) -> Result<Option<Site>, Refusal> {
-        Ok(self.on_main::<PageFile>(PAGE, runner)?.site)
+        Ok(self.read_on_main::<PageFile>(PAGE, runner)?.site)
     }
 
     /// The build file `name` as origin's main last held it.
-    fn on_main<T: DeserializeOwned>(&self, name: &str, runner: &dyn CommandRunner) -> Result<T, Refusal> {
+    pub fn read_on_main<T: DeserializeOwned>(&self, name: &str, runner: &dyn CommandRunner) -> Result<T, Refusal> {
         let argv = ["git", "show", &format!("refs/remotes/origin/main:./{name}")].map(String::from);
         let command = Command::new(argv, GIT_DEADLINE)
             .cwd(&self.root)
@@ -381,65 +387,51 @@ impl Build {
 
     /// The company's own texts that `co recall` searches, as `recall.toml` lists them; none without the file.
     pub fn guides(&self) -> Result<Vec<Guide>, ConfigError> {
-        let listed: RecallFile = match self.toml(RECALL) {
-            Err(ConfigError::Read { source, .. }) if source.kind() == io::ErrorKind::NotFound => RecallFile::default(),
-            read => read?,
-        };
+        let listed: RecallFile = self.read_if_there(RECALL)?.unwrap_or_default();
         Ok(listed.read(&self.checkout()))
     }
 
     /// What may go from the machine's disk, as `disk.toml` lists it.
     pub fn disk(&self) -> Result<DiskRules, ConfigError> {
-        self.toml(DISK)
+        self.read(DISK)
     }
 
     /// What may go from the machine's disk, as origin's main last held `disk.toml`: a line of the working tree alone
     /// lets nothing go.
     pub fn disk_on_main(&self, runner: &dyn CommandRunner) -> Result<DiskRules, Refusal> {
-        self.on_main(DISK, runner)
+        self.read_on_main(DISK, runner)
     }
 
     /// The virtual machine Docker runs in, as `docker.toml` describes it; none without the file, and then co neither
     /// starts nor stops one.
     pub fn docker(&self) -> Result<Option<DockerRules>, ConfigError> {
-        match self.toml(DOCKER) {
-            Err(ConfigError::Read { source, .. }) if source.kind() == io::ErrorKind::NotFound => Ok(None),
-            read => read.map(Some),
-        }
+        self.read_if_there(DOCKER)
     }
 
     /// What the machine's queue of builds and tests may start, as `lanes.toml` lists it.
     pub fn lanes(&self) -> Result<Lanes, ConfigError> {
-        self.toml(LANES)
+        self.read(LANES)
     }
 
     /// The projects and their repositories, as `projects.toml` lists them.
     pub fn projects(&self) -> Result<Projects, ConfigError> {
-        Projects::of(PROJECTS, self.toml(PROJECTS)?)
+        Projects::of(PROJECTS, self.read(PROJECTS)?)
     }
 
     /// What the members never take, as `limits.toml` lists it.
     pub fn limits(&self) -> Result<StaffLimits, ConfigError> {
-        self.toml(LIMITS)
+        self.read(LIMITS)
     }
 
     /// The tool servers a wake hands to claude, as `wake.toml` lists them; none without the file.
     pub fn wake_servers(&self) -> Result<WakeServers, ConfigError> {
-        match self.toml(WAKE) {
-            Err(ConfigError::Read { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
-                Ok(WakeServers::default())
-            }
-            read => read,
-        }
+        Ok(self.read_if_there(WAKE)?.unwrap_or_default())
     }
 
     /// What the acts behind the buttons of the owner's page do, as `buttons.toml` says; without the file, nothing is
     /// known of any.
     pub fn buttons(&self) -> Result<Buttons, ConfigError> {
-        let buttons: Buttons = match self.toml(BUTTONS) {
-            Err(ConfigError::Read { source, .. }) if source.kind() == io::ErrorKind::NotFound => Buttons::default(),
-            read => read?,
-        };
+        let buttons: Buttons = self.read_if_there(BUTTONS)?.unwrap_or_default();
         match buttons.silent() {
             true => Err(ConfigError::Empty {
                 place: format!("{BUTTONS}: says"),
@@ -450,7 +442,7 @@ impl Build {
 
     /// The roles a standing member can hold: every role prompt in `roles.toml` but the manager's.
     pub fn staff_roles(&self) -> Result<BTreeSet<String>, ConfigError> {
-        let mut roles: BTreeSet<String> = self.toml::<Roles>("roles.toml")?.role.into_keys().collect();
+        let mut roles: BTreeSet<String> = self.read::<Roles>("roles.toml")?.role.into_keys().collect();
         roles.remove(MANAGER);
         Ok(roles)
     }
@@ -459,7 +451,7 @@ impl Build {
     /// names no `every` has none.
     pub fn schedules(&self) -> Result<BTreeMap<String, String>, ConfigError> {
         Ok(self
-            .toml::<Roles>("roles.toml")?
+            .read::<Roles>("roles.toml")?
             .role
             .into_iter()
             .filter_map(|(role, prompt)| prompt.every.map(|every| (role, every)))
@@ -468,7 +460,7 @@ impl Build {
 
     /// The settings of each role, the manager's too, by role.
     pub fn role_settings(&self) -> Result<BTreeMap<String, RoleSettings>, ConfigError> {
-        let roles = self.toml::<Roles>("roles.toml")?.role;
+        let roles = self.read::<Roles>("roles.toml")?.role;
         Ok(roles
             .into_iter()
             .map(|(role, prompt)| (role, prompt.settings))
@@ -478,7 +470,7 @@ impl Build {
     /// Whether the role's prompt is a company brief, not the owner's card: its member is no copy of the owner and
     /// records nothing on a PR. A role `roles.toml` lacks has none.
     pub fn briefed(&self, role: &str) -> Result<bool, ConfigError> {
-        let roles = self.toml::<Roles>("roles.toml")?.role;
+        let roles = self.read::<Roles>("roles.toml")?.role;
         Ok(roles
             .get(role)
             .and_then(|prompt| prompt.brief.as_deref())
@@ -542,8 +534,8 @@ pub struct Config {
 impl Config {
     /// Loads and checks both tables from `build`.
     pub fn load(build: &Build) -> Result<Config, ConfigError> {
-        let routing = Routing::try_from(build.toml::<RoutingFile>(ROUTING)?)?;
-        let mut approvals = Approvals::try_from(build.toml::<ApprovalsFile>(APPROVALS)?)?;
+        let routing = Routing::try_from(build.read::<RoutingFile>(ROUTING)?)?;
+        let mut approvals = Approvals::try_from(build.read::<ApprovalsFile>(APPROVALS)?)?;
         approvals.merge.route(&routing)?;
         let config = Config { routing, approvals };
         config.check()?;
