@@ -31,8 +31,8 @@ export function sky({ radius }) {
     // Clouds fill the whole picture each time, which a processor can't do in time: it draws the stars and the sun alone.
     const alone = chipless(renderer)
     gas.object.visible = !alone
-      others.object.visible = !alone
-      await fire.paint(renderer, alone ? COARSE_FIRE : FIRE)
+    others.object.visible = !alone
+    await fire.paint(renderer, alone ? COARSE_FIRE : FIRE)
     if (!alone) await gas.paint(renderer, CLOUDS)
   }
   return {
