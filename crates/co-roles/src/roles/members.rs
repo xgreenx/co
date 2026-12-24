@@ -6,7 +6,7 @@ use std::fmt;
 use std::iter;
 use std::path::{Path, PathBuf};
 
-use co_core::MANAGER;
+use co_core::{MANAGER, RoleNames};
 use co_store::roster::{Directory, Roster};
 use co_store::store::Store;
 use co_store::task::Task;
@@ -48,12 +48,14 @@ impl Pins<'_> {
 }
 
 /// The company's members as the store records them, in the positions of the catalog.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Members<'m> {
     /// The task store, with the roster.
     pub store: &'m Store,
     /// The roles and the positions they hold.
     pub catalog: &'m Catalog,
+    /// What the company calls its roles.
+    pub called: RoleNames,
 }
 
 impl Members<'_> {
@@ -88,6 +90,7 @@ impl Members<'_> {
         reports: Option<&str>,
     ) -> Result<Option<String>, PersonalityError> {
         let directory = Directory::load(self.store).map_err(|e| PersonalityError::Pin(e.to_string()))?;
+        let directory = directory.calling(self.called.clone());
         if let Some(reports) = reports {
             let found = directory
                 .resolve(reports)

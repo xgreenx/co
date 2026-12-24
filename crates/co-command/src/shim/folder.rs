@@ -1,9 +1,9 @@
 //! The repository of the folder a gh call runs in: what git's remotes there name for a read, what gh answers for a
 //! write.
 
-use co_core::Repo;
+use co_core::{Done, Repo};
 
-use super::{Shim, ShimEnv, ShimError};
+use super::{GhCall, Shim, ShimEnv, ShimError};
 
 /// What git's config says of a folder's remotes: the lines of `git config --get-regexp`, each a key and its value.
 struct Remotes<'a>(&'a str);
@@ -44,9 +44,19 @@ impl Shim<'_> {
         Remotes(&String::from_utf8_lossy(&done.stdout)).repo()
     }
 
+    /// `argv` run in this folder with gh on the owner's login.
+    pub(crate) fn run_as_owner(&self, argv: impl IntoIterator<Item = String>) -> Result<Done, ShimError> {
+        let owner = self.env.clone().for_gh(None);
+        Shim { env: &owner, ..*self }.run(argv, Some(self.cwd))
+    }
+
+    /// The repository `call` is on: the one it names, else this folder's; none where neither tells.
+    pub(crate) fn repo_of(&self, call: GhCall<'_>) -> Option<String> {
+        call.repo(self.env).or_else(|| self.folder_repo().ok())
+    }
+
     /// The repository gh takes a call's from in this folder, by its name now: gh is asked, on the owner's login.
     pub(crate) fn folder_repo(&self) -> Result<String, ShimError> {
-        let owner = self.env.clone().for_gh(None);
         let argv = [
             self.real,
             "repo",
@@ -57,7 +67,7 @@ impl Shim<'_> {
             ".nameWithOwner",
         ]
         .map(str::to_owned);
-        let done = Shim { env: &owner, ..*self }.run(argv, Some(self.cwd))?.checked()?;
+        let done = self.run_as_owner(argv)?.checked()?;
         let repo = String::from_utf8_lossy(&done.stdout).trim().to_lowercase();
         if repo.is_empty() {
             return Err(ShimError::NoFolderRepo(self.cwd.to_owned()));

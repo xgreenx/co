@@ -277,9 +277,10 @@ impl Company<'_> {
             let file = rewrite.file.file();
             let roster = task.paused.map(|_| Roster::of(self.store)).transpose()?;
             let given = |held: &str| rewrite.pause_refusal(held, &task, roster.as_ref()?);
+            let names = self.build.role_names()?;
             let over = |held: &str| match given(held) {
                 Some(refusal) => Err(refusal),
-                None => rewrite.over(held),
+                None => rewrite.over(held).map(|text| rewrite.keyed(text, &names)),
             };
             let (before, after) = write.replace(
                 rewrite.task_id,
@@ -574,6 +575,8 @@ impl Company<'_> {
             repo,
             reviews,
         } = *assignment;
+        let names = self.build.role_names()?;
+        let role = names.key(role).unwrap_or(role);
         let store = self.store;
         store.write(|write| {
             let task = write.load(task_id)?;

@@ -1,7 +1,7 @@
 //! The board's sections the company's store answers: questions and blockers addressed to the owner, and our PRs with
 //! their approvals in.
 
-use co_core::company::{BOARD_ACCOUNTS, OWNER_WORD};
+use co_core::company::BOARD_ACCOUNTS;
 use co_core::{At, PullRequestRef, SubjectError, TEAM_LEAD, pattern};
 use co_store::roster::Roster;
 use co_store::store::Store;
@@ -130,8 +130,7 @@ impl Question {
                 since: At::from(added),
             });
         }
-        let blockers = task.open_blockers().into_iter();
-        for blocker in blockers.filter(|raised| raised.body.to == OWNER_WORD) {
+        for blocker in task.owners_blockers() {
             let details = blocker.body.details.as_ref();
             let mut choice = blocker.body.options.join(" / ");
             if !blocker.body.recommend.is_empty() {

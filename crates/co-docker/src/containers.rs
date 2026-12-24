@@ -119,8 +119,12 @@ impl Docker<'_> {
     }
 
     /// Runs `docker` with `args`, given up on after `deadline`.
-    pub(crate) fn call(&self, args: impl IntoIterator<Item = String>, deadline: Duration) -> Result<Done, RunError> {
-        let argv = self.program.iter().cloned().chain(args);
+    pub fn call(
+        &self,
+        args: impl IntoIterator<Item = impl Into<String>>,
+        deadline: Duration,
+    ) -> Result<Done, RunError> {
+        let argv = self.program.iter().cloned().chain(args.into_iter().map(Into::into));
         let command = Command::new(argv, deadline).env(Env::current().real());
         self.runner.run(&command).and_then(Done::checked)
     }

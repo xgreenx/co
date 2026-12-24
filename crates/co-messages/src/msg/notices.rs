@@ -17,7 +17,7 @@ use serde_json::value::RawValue;
 use thiserror::Error;
 
 use crate::envelope::{
-    CONTEXT_NOTICE, HandedOver, HandoverAsk, HandoverRoute, LimitedAsk, LimitedRoute, Recipient, SentTo, SizedAsk,
+    COMPACT_WINDOW, HandedOver, HandoverAsk, HandoverRoute, LimitedAsk, LimitedRoute, Recipient, SentTo, SizedAsk,
     SizedRoute, UnheardAsk, UnheardRoute, UnpublishedAsk, UnpublishedRoute, WOKEN_LIMIT,
 };
 use crate::members::{Reach, Staff};
@@ -38,8 +38,6 @@ pub struct WakeNotices {
     pub staff: Arc<dyn Staff>,
     /// The daemon's clock, which a wake's start is read against.
     pub clock: Arc<dyn Clock + Send + Sync>,
-    /// The context a woken claude compacts at, which the large-context notice names (co-staff's `COMPACT_WINDOW`).
-    pub compact: u32,
     /// The task store, whose unpublished commits the publisher's notice names.
     pub store: Arc<Store>,
     /// The log the publisher's output goes to, which a failing publish's notice names.
@@ -106,7 +104,7 @@ pub enum NoticeError {
     #[error("the task store did not read: {0}")]
     Store(#[from] StoreError),
     /// The context is no more than a compacted wake reads.
-    #[error("{tokens} tokens is no large context: the notice is for more than {CONTEXT_NOTICE}")]
+    #[error("{tokens} tokens is no large context: the notice is for more than {COMPACT_WINDOW}")]
     Small {
         /// The tokens asked.
         tokens: u64,
@@ -154,17 +152,8 @@ impl WakeNotices {
             sent: &sent,
         }
         .to_string();
-        let notice = self.post(
-            &reach,
-            WatcherNotice {
-                address: member.to_owned(),
-                to: vec![member.to_owned()],
-                text,
-                at: now,
-                // The restarted session is waiting on it: what it missed is its next step.
-                wake: Wake::Now,
-            },
-        )?;
+        // The restarted session is waiting on it: what it missed is its next step.
+        let notice = self.post(&reach, WatcherNotice::to_member(member, text, now, Wake::Now))?;
         Ok(HandedOver { notice, sent })
     }
 
@@ -185,7 +174,7 @@ impl WakeNotices {
 
     /// Tells the managers that `ask.member`'s wake read `ask.tokens` of context in its last call.
     pub fn sized(&self, ask: SizedAsk) -> Result<SentTo, NoticeError> {
-        if ask.tokens <= CONTEXT_NOTICE {
+        if ask.tokens <= COMPACT_WINDOW {
             return Err(NoticeError::Small { tokens: ask.tokens });
         }
         let now: At = self.clock.now().into();
@@ -194,20 +183,10 @@ impl WakeNotices {
             name: reach.directory.label(ask.member.as_str()),
             member: &ask.member,
             tokens: ask.tokens,
-            compact: self.compact,
         }
         .to_string();
-        let managers = reach.directory.resolve(MANAGER)?;
-        self.post(
-            &reach,
-            WatcherNotice {
-                address: MANAGER.to_owned(),
-                to: managers,
-                text,
-                at: now,
-                wake: Wake::Now,
-            },
-        )
+        let notice = WatcherNotice::to_managers(&reach.directory, text, now, Wake::Now)?;
+        self.post(&reach, notice)
     }
 
     /// Tells `ask.member`, whose last turn its plan's limit ended, to go on.
@@ -217,13 +196,7 @@ impl WakeNotices {
         let member = ask.member.as_str();
         self.post(
             &reach,
-            WatcherNotice {
-                address: member.to_owned(),
-                to: vec![member.to_owned()],
-                text: LIMITED.to_owned(),
-                at: now,
-                wake: Wake::Now,
-            },
+            WatcherNotice::to_member(member, LIMITED.to_owned(), now, Wake::Now),
         )
     }
 
@@ -249,16 +222,7 @@ impl WakeNotices {
                     ids: &ids,
                 }
                 .to_string();
-                self.post(
-                    &reach,
-                    WatcherNotice {
-                        address: sender.clone(),
-                        to: vec![sender],
-                        text,
-                        at: now,
-                        wake: Wake::Now,
-                    },
-                )
+                self.post(&reach, WatcherNotice::to_member(&sender, text, now, Wake::Now))
             })
             .collect()
     }
@@ -271,27 +235,18 @@ impl WakeNotices {
             return Err(NoticeError::NotLate { waiting });
         }
         let reach = self.staff.reach()?;
-        let managers = reach.directory.resolve(MANAGER)?;
-        let key = (ask.stall, waiting.since);
-        if !self.told().insert(key) {
-            return Err(NoticeError::Told { waiting });
-        }
         let text = Stalled {
             stall: ask.stall,
             waiting,
             log: &self.publish_log,
         }
         .to_string();
-        let posted = self.post(
-            &reach,
-            WatcherNotice {
-                address: MANAGER.to_owned(),
-                to: managers,
-                text,
-                at: now,
-                wake: Wake::Now,
-            },
-        );
+        let notice = WatcherNotice::to_managers(&reach.directory, text, now, Wake::Now)?;
+        let key = (ask.stall, waiting.since);
+        if !self.told().insert(key) {
+            return Err(NoticeError::Told { waiting });
+        }
+        let posted = self.post(&reach, notice);
         if posted.is_err() {
             self.told().remove(&key);
         }
@@ -425,6 +380,7 @@ impl WatcherNotice {
                     unopened: Vec::new(),
                     passed_over: Vec::new(),
                     question: None,
+                    line: None,
                 }
             },
         )
@@ -460,21 +416,18 @@ struct Large<'a> {
     name: &'a str,
     member: &'a CompanySession,
     tokens: u64,
-    compact: u32,
 }
 
 impl fmt::Display for Large<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{} ({})'s wake read {} tokens of context in its last call, past {}: claude did not compact it at \
-             CLAUDE_CODE_AUTO_COMPACT_WINDOW={}, so each cold wake writes that history to the cache again. A claude \
-             release may have dropped the variable.",
+            "{} ({})'s wake read {} tokens of context in its last call, past \
+             CLAUDE_CODE_AUTO_COMPACT_WINDOW={COMPACT_WINDOW}, so claude did not compact it, and each cold wake writes \
+             that history to the cache again. A claude release may have dropped the variable.",
             self.name,
             self.member,
             Grouped(self.tokens),
-            Grouped(CONTEXT_NOTICE),
-            self.compact,
         )
     }
 }

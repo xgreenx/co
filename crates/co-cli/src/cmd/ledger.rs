@@ -12,7 +12,9 @@ use super::note::NoteCommand;
 use clap::{Args, Subcommand};
 use co_core::company::{BOARD_ACCOUNTS, OWNER};
 use co_core::daemon::{self, Daemon, ask};
-use co_core::{At, Build, ClosedTasks, Config, Home, MANAGER, Refusal, ReminderId, Repo, Ruling, StoreJson};
+use co_core::{
+    At, Build, ClosedTasks, Config, Home, IfThere as _, MANAGER, Refusal, ReminderId, Repo, Ruling, StoreJson,
+};
 use co_github::GitHub;
 use co_ledger::decisions::{Asker, Ledger, Moment, Recall, Unit};
 use co_ledger::needs::{Needs, Reads};
@@ -31,7 +33,6 @@ use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
 use std::error::Error;
 use std::fs;
-use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -360,15 +361,16 @@ impl Office<'_> {
             );
             for task in &tasks {
                 let folder = self.store.root().join(task).join("threads");
-                let mut threads: Vec<String> = match fs::read_dir(&folder) {
-                    Ok(entries) => entries
-                        .filter_map(Result::ok)
-                        .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                        .filter(|name| name.ends_with(".md"))
-                        .collect(),
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
-                    Err(e) => return Err(Refusal::new(format!("{}: {e}", folder.display())).into()),
-                };
+                let entries = fs::read_dir(&folder)
+                    .if_there()
+                    .map_err(|e| Refusal::new(format!("{}: {e}", folder.display())))?;
+                let mut threads: Vec<String> = entries
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Result::ok)
+                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                    .filter(|name| name.ends_with(".md"))
+                    .collect();
                 threads.sort();
                 for name in threads {
                     let text = self.store.text_at(&format!("{task}/threads/{name}"))?;

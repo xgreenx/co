@@ -65,6 +65,18 @@ impl OneLine for str {
     }
 }
 
+/// A text that stands in a cell of a markdown table.
+pub trait Cell {
+    /// Its words on one line, its bars escaped.
+    fn cell(&self) -> String;
+}
+
+impl Cell for str {
+    fn cell(&self) -> String {
+        self.one_line().replace('|', "\\|")
+    }
+}
+
 /// A text shown by its beginning.
 pub trait Beginning {
     /// Its first `most` characters, with `…` after them where it goes on.

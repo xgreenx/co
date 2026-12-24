@@ -813,7 +813,7 @@ test('the bar with the look in it stays one row, with wider letters too', async 
 })
 
 // Breaks, each in turn, in space.css: give the bar `flex-wrap: nowrap`; or its parts `flex: none`, and what stands in one
-// of them takes no second row.
+// of them takes no second row; or cut the unread tasks as the time is.
 for (const [state, stopped] of [['goes on', null], ['stands still', '2026-05-04T09:50:00Z']] as const)
   test(`while all work ${state}, every button of the bar can be pressed`, async ({ company, page }) => {
     company.answers['page.switches'] = { stopped, quiet: null }
@@ -832,9 +832,16 @@ for (const [state, stopped] of [['goes on', null], ['stands still', '2026-05-04T
           const box = (await button.boundingBox())!
           expect(box.x + box.width, `${await button.textContent()} at ${width} px, ${letters}`).toBeLessThanOrEqual(room)
         }
+        // What the page is missing stands there whole; beside a card there is no room for words.
+        const note = page.locator('#unread')
+        if (await note.isVisible()) {
+          const cut = await note.evaluate((it) => [it.scrollWidth - it.clientWidth, it.scrollHeight - it.clientHeight, it.getBoundingClientRect().right])
+          expect(Math.max(cut[0], cut[1]), `the note is cut at ${width} px, ${letters}`).toBeLessThanOrEqual(0)
+          expect(cut[2], `the note at ${width} px, ${letters}`).toBeLessThanOrEqual(room)
+        }
       }
     }
-    for (const width of [1280, 900, 768, 620]) {
+    for (const width of [1280, 1024, 900, 768, 620]) {
       await page.setViewportSize({ width, height: 600 })
       await whole(width, width)
     }

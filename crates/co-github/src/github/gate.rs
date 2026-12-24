@@ -2,7 +2,7 @@
 
 use co_core::Conclusion;
 
-use super::actions::JobAttempt;
+use super::actions::{JobAttempt, WorkflowRun};
 
 /// What is said of a run whose tests got no machine.
 pub const NO_MACHINE: &str = "no machine came, nothing was tested";
@@ -26,7 +26,60 @@ pub enum Tested {
     Open,
 }
 
+/// How a run ended for the files it tested.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ended {
+    /// Its tests passed.
+    Passed,
+    /// Jobs of it failed on their files.
+    Red {
+        /// Those, the [`Gate`] aside.
+        failed: Vec<JobAttempt>,
+        /// The other jobs of its newest attempt that neither passed nor were skipped, the [`Gate`] aside.
+        unsaid: Vec<JobAttempt>,
+    },
+    /// It failed, and no job but the [`Gate`] says on what: the gate by name, or the workflow where no job started.
+    Broken(String),
+    /// No job got a machine of GitHub's.
+    NoMachine,
+    /// It was cancelled or skipped, or still goes on.
+    Silent,
+}
+
 impl Gate<'_> {
+    /// How `run` ended. `jobs` reads its jobs at every attempt, and is asked only where its conclusion does not tell.
+    pub fn ended<E>(self, run: &WorkflowRun, jobs: impl FnOnce() -> Result<Vec<JobAttempt>, E>) -> Result<Ended, E> {
+        let Some(conclusion) = &run.conclusion else {
+            return Ok(Ended::Silent);
+        };
+        if *conclusion == Conclusion::Success {
+            return Ok(Ended::Passed);
+        }
+        let jobs = jobs()?;
+        Ok(match self.tested(run.attempt, &jobs) {
+            Tested::Passed => Ended::Passed,
+            Tested::Red(_) => {
+                let failed: Vec<JobAttempt> = self.failed(run.attempt, &jobs).into_iter().cloned().collect();
+                let unsaid = jobs.into_iter().filter(|job| {
+                    job.attempt == run.attempt
+                        && job.name != self.0
+                        && !matches!(job.conclusion, Some(Conclusion::Success | Conclusion::Skipped))
+                        && !failed.iter().any(|red| red.name == job.name)
+                });
+                Ended::Red {
+                    unsaid: unsaid.collect(),
+                    failed,
+                }
+            }
+            _ if !conclusion.failed() => Ended::Silent,
+            Tested::NoMachine => Ended::NoMachine,
+            Tested::Open if jobs.iter().any(|job| job.machine) => Ended::Broken(self.0.to_owned()),
+            Tested::Open if jobs.is_empty() && *conclusion == Conclusion::Cancelled => Ended::Silent,
+            Tested::Open if jobs.is_empty() => Ended::Broken(run.workflow.clone()),
+            Tested::Open => Ended::NoMachine,
+        })
+    }
+
     /// What the `jobs` of a run at its newest `attempt` say, those of its older attempts included.
     pub fn tested(self, attempt: u64, jobs: &[JobAttempt]) -> Tested {
         let newest = || jobs.iter().filter(|job| job.attempt == attempt);

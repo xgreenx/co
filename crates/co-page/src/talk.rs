@@ -165,9 +165,7 @@ impl Serves for TaskTalk {
         let reader = Reader::of(&self.staff, &*self.screens)?;
         let projects = Projects::of(&self.build)?;
         let (title, places) = self.staff.read(|index, _| {
-            let known = index
-                .tasks()
-                .find(|known| task.as_ref().is_some_and(|task| known.id == task.as_str()));
+            let known = task.as_ref().and_then(|task| index.task(task));
             (known.map(|known| known.title.clone()), Places::of(index, projects))
         })?;
         let repos = task

@@ -9,11 +9,12 @@ use std::time::Duration;
 
 use co_core::daemon::Route;
 use co_core::details::{Details, Draft, Say};
-use co_core::{At, PullRequestRef, Refusal, Refuses, RunRef, TaskId};
+use co_core::{At, PullRequestRef, QuestionId, Refusal, Refuses, RunRef, TaskId};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::button::{Act, Mark};
+use crate::envelope::WaitRoute;
 use crate::messages::record::Awaited;
 
 /// The version of the list's JSON line.
@@ -43,6 +44,9 @@ pub struct Item {
     /// compares it with the time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub until: Option<At>,
+    /// The question of a task it asks, which the owner's answer ends; none for an item alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<QuestionId>,
 }
 
 /// Which blocker: its number counts within its task alone.
@@ -178,6 +182,7 @@ impl From<&Awaited> for Item {
             details: item.details.clone(),
             button: item.button.clone(),
             until: None,
+            question: None,
         }
     }
 }
@@ -293,7 +298,7 @@ pub struct FollowRoute;
 
 impl FollowRoute {
     /// The longest one ask waits, so a caller that went away holds the daemon's thread no longer.
-    pub const POLL: Duration = Duration::from_secs(60);
+    pub const POLL: Duration = WaitRoute::POLL;
 }
 
 impl Route for FollowRoute {

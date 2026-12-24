@@ -68,8 +68,8 @@ impl Doing {
 }
 
 impl Shim<'_> {
-    /// The environment the real gh runs `args` with, an alias read as what it runs; refused once the shim runs
-    /// [`MOST_NESTED`] deep inside itself.
+    /// The login `args` run on, an alias read as what it runs, and for a write its arguments and its repository; refused
+    /// once the shim runs [`MOST_NESTED`] deep inside itself.
     ///
     /// A read the App sees whole gets its reading token, where it is installed on the repository's account. Every other
     /// read runs on the owner's login. A shell alias does too, as its own gh calls meet the shim. Every other call, an
@@ -78,11 +78,6 @@ impl Shim<'_> {
     /// writes or drops the owner's credential is refused: a `gh auth` form but `gh auth status` without a token flag,
     /// and a `gh config` call but `list` and `get` of a key gh documents, which refuses a host's `oauth_token` wherever
     /// `-h` stands and every `set`. So is a call with a flag before its verb, but for those [`GhCall::of`] takes there.
-    pub fn gh_env(&self, args: &[String], mint: &impl Mint) -> Result<Env, ShimError> {
-        self.login(args)?.env(self.env, mint)
-    }
-
-    /// The login `args` run on, and for a write its arguments and its repository.
     fn login(&self, args: &[String]) -> Result<Login, ShimError> {
         let nested = self.env.nested();
         if nested >= MOST_NESTED {
@@ -163,7 +158,7 @@ impl Shim<'_> {
         repo.split_once('/').map(|(account, _)| account.to_owned())
     }
 
-    /// The real gh with `args`, [`Shim::gh_env`]'s environment and `input`, when given, as its standard input. A write
+    /// The real gh with `args`, the environment of their login and `input`, when given, as its standard input. A write
     /// to the repository strangers read is searched first, its standard input read from
     /// `stdin` unless `input` holds it.
     pub fn gh(

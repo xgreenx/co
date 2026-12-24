@@ -23,6 +23,7 @@ pub mod learned;
 pub mod link;
 pub mod live;
 pub mod merge;
+pub mod offer;
 pub mod plan;
 pub mod press;
 pub mod program;

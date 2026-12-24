@@ -13,9 +13,8 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 use clap::{Args, Subcommand};
-use co_core::company::{OWNER, OWNER_WORD};
+use co_core::company::OWNER;
 use co_core::daemon::ask;
-use co_core::details::Draft;
 use co_core::{
     Acts, At, Body, CompanySession, Config, Decision, DecisionId, MANAGER, PullRequestRef, Refusal, Routing, Row, Sha,
     ShortSha as _, Subject, TEAM_LEAD, TaskId, Verdict,
@@ -32,7 +31,6 @@ use co_messages::queue::{
     HeldPr, HoldPr, HoldRoute, HoldsRoute, Item, MergeLinesRoute, QueueCheck, Resolve, ResolveRoute, ReviewAsk, Stop,
     UnholdRoute,
 };
-use co_review::block::Block;
 use co_review::change::Checkout;
 use co_review::company::{Assignment, Company};
 use co_review::diff::DiffAsk;
@@ -54,10 +52,10 @@ use co_watch::ring::Processes;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 
-use crate::cmd::awaited::{DetailsArgs, Hinted};
 use crate::cmd::doers::CompanyDoers;
 use crate::cmd::msg::ring::Machine;
 use crate::cmd::msg::{ANSWER, BodyFile, Print, Sent};
+use crate::cmd::question::BlockArgs;
 use crate::cmd::reading::AppReads;
 use crate::main_head::MainHead;
 use crate::{Checked, Command, Context};
@@ -74,9 +72,9 @@ pub enum CompanyArgs {
     /// A PR of a task.
     #[command(subcommand)]
     Pr(PrArgs),
-    /// Record a blocker; co addresses it by the escalation chain.
+    /// Ask a question that holds its task: until the answer the task has no other move. For the rest it is `co ask`.
     Block(BlockArgs),
-    /// Record the decision on a blocker.
+    /// Record the decision on a blocker `B1`; a question, `Q-0001`, takes `co answer`.
     Resolve(ResolveArgs),
 }
 
@@ -158,28 +156,7 @@ pub enum ForwardArgs {
     },
 }
 
-/// `co block`: a blocker of a task.
-#[derive(Debug, Args)]
-pub struct BlockArgs {
-    /// The task.
-    id: TaskId,
-    /// What blocks.
-    what: String,
-    /// An option to choose from; once per option. A blocker to the owner takes `--choice` in its place.
-    #[arg(long = "option", conflicts_with = "choices")]
-    options: Vec<String>,
-    /// The option this session recommends.
-    #[arg(long)]
-    recommend: String,
-    /// The escalation topic whose owner it goes to, instead of the role's chain.
-    #[arg(long)]
-    topic: Option<String>,
-    /// What the owner needs to decide on it, for a blocker to the owner: each option of it but `--holds`.
-    #[command(flatten)]
-    details: DetailsArgs,
-}
-
-/// `co resolve`: the decision on a blocker.
+/// `co resolve`: the decision on a blocker of the task's own log; a question takes `co answer`.
 #[derive(Debug, Args)]
 pub struct ResolveArgs {
     /// The task.
@@ -367,49 +344,6 @@ impl Command for ForwardArgs {
             ForwardArgs::Step { id, step, note } => {
                 co.step(id.as_str(), step, &note)?;
             }
-        }
-        Ok(ExitCode::SUCCESS)
-    }
-}
-
-impl Command for BlockArgs {
-    fn queue(&self) -> QueueCheck {
-        QueueCheck::Stop(Stop::Block)
-    }
-
-    fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
-        let place = &ctx.company;
-        let mut co = place.acting(place.store(&checked)?)?;
-        let BlockArgs {
-            id,
-            what,
-            options,
-            recommend,
-            topic,
-            details,
-        } = self;
-        let details = Some(details.draft(None)).filter(|draft| *draft != Draft::default());
-        let task = co.block(
-            id.as_str(),
-            &Block {
-                what: &what,
-                options: &options,
-                recommend: &recommend,
-                topic: topic.as_deref(),
-                details: details.as_ref(),
-            },
-        )?;
-        let blocker = task
-            .blockers
-            .values()
-            .last()
-            .ok_or_else(|| Refusal::new(format!("{id} holds no blocker")))?;
-        let hinted = Hinted(blocker.body.details.as_ref());
-        ctx.out
-            .print(format_args!("{} to {}\n{hinted}", blocker.body.id, blocker.body.to))?;
-        if blocker.body.to != OWNER_WORD {
-            ctx.out
-                .print("A question of a task goes with `co ask`: its answer comes back to you by itself.\n")?;
         }
         Ok(ExitCode::SUCCESS)
     }
@@ -742,8 +676,8 @@ pub enum PrArgs {
     /// that is not the default branch, while that file or build/routing.toml does not read there, or for a change it
     /// leaves to the owner, while a member holds it or a request that its description links and its head joins, and for
     /// every PR while the owner's stop of all work stands. It names the reviews the change needs and lacks, and each test
-    /// run build/approvals.toml asks for its files that no merge line given names, and merges. An unread message holds it,
-    /// unless it is a notice.
+    /// run build/approvals.toml asks for its files whose words no merge line given holds, and merges. An unread message
+    /// holds it, unless it is a notice.
     Merge(MergeArgs),
     /// Link a PR to a task as its author, from the checkout of its branch; on the task that links it already, in the
     /// place of a member who linked it wrongly. An outside author's PR links from a detached checkout at its head too.
@@ -810,16 +744,16 @@ pub struct DiffArgs {
 #[derive(Debug, Args)]
 pub struct MergeArgs {
     /// https://github.com/<owner>/<repo>/pull/<n>, for a PR without a merge line.
-    #[arg(required_unless_present = "re", requires = "at")]
+    #[arg(required_unless_present = "re")]
     url: Option<PullRequestRef>,
     /// With a link: the head to merge, in full.
-    #[arg(long, requires = "url")]
+    #[arg(long, required_unless_present = "re")]
     at: Option<Sha>,
     /// With a link: it is a joint request, which merges by a merge commit. A merge line says so itself.
     #[arg(long)]
     joint: bool,
     /// The merge lines, `M-…`, whose PRs merge at the heads they name.
-    #[arg(long, num_args = 1.., conflicts_with_all = ["url", "at"])]
+    #[arg(long, num_args = 1.., value_parser = MergeArgs::line)]
     re: Vec<MessageId>,
     /// You read what an earlier call stopped on: the moment that call printed, for one PR a call. What came since stops
     /// the merge again.
@@ -828,6 +762,19 @@ pub struct MergeArgs {
 }
 
 impl MergeArgs {
+    /// Which of a merge line and a link to leave out.
+    const EITHER: &str = "a merge line names its pull request and head itself. Leave out the link and --at, or leave out \
+                          --re and merge `co pr merge <PR link> --at <head>`";
+
+    /// The merge line `word` names; a link is refused with what to leave out.
+    fn line(word: &str) -> Result<MessageId, String> {
+        word.parse::<MessageId>()
+            .map_err(|why| match word.parse::<PullRequestRef>() {
+                Ok(_) => MergeArgs::EITHER.to_owned(),
+                Err(_) => why.to_string(),
+            })
+    }
+
     /// The merges asked, each once, `lines` holding the merge lines of the ids named; and why an id gives none.
     pub fn requests(&self, lines: &[MergeLine]) -> (Vec<MergeRequest>, Vec<Refusal>) {
         let MergeArgs {
@@ -837,6 +784,9 @@ impl MergeArgs {
             re,
             read,
         } = self;
+        if !re.is_empty() && (url.is_some() || at.is_some()) {
+            return (Vec::new(), vec![Refusal::new(format!("{}.", MergeArgs::EITHER))]);
+        }
         if *joint && !re.is_empty() {
             let refusal = Refusal::new(
                 "--joint goes with a PR link: a merge line carries the mark itself, sent as `co msg send <manager> \
@@ -1171,7 +1121,7 @@ impl crate::Company<'_> {
 
     /// GitHub through the main checkout's own `gh`, never a member's shim, read as the App where it is installed.
     pub(crate) fn github(&self) -> Result<Gh, Refusal> {
-        Ok(Gh::new(self.real_tool("gh")?).reading_with(AppReads(self.build().clone())))
+        Ok(AppReads(self.build().clone()).github(self.real_tool("gh")?))
     }
 
     /// A checkout through the main checkout's own `git`, never a member's shim.

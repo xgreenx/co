@@ -50,6 +50,16 @@ pub const LEFT: SignedDuration = SignedDuration::from_secs(600);
 const TIMEOUT: Duration = Duration::from_secs(30);
 /// The system's own programs, which alone see the key, a JWT or a token: Python's `os.defpath` on macOS.
 const SYSTEM_PATH: &str = "/bin:/usr/bin";
+
+/// The environment of a program that is given a secret: the system's PATH alone.
+fn system_env() -> Env {
+    Env(BTreeMap::from([(OsString::from("PATH"), OsString::from(SYSTEM_PATH))]))
+}
+
+/// What git's credential protocol says of a login by the App's `token`.
+fn login(token: &str) -> String {
+    format!("username=x-access-token\npassword={token}\n")
+}
 const API_VERSION: &str = "2022-11-28";
 /// How far back the App's JWT says it was issued, for a clock behind GitHub's.
 const JWT_BACKDATED: SignedDuration = SignedDuration::from_secs(60);
@@ -476,8 +486,7 @@ impl Http for Curl {
         };
         let answer = Answer::of(&String::from_utf8_lossy(&done.stdout));
         if !done.succeeded() {
-            let stderr = String::from_utf8_lossy(&done.stderr);
-            let said = format!("{} {}", stderr.trim(), GitHubMessage(&answer.body));
+            let said = format!("{} {}", done.said(), GitHubMessage(&answer.body));
             let said = said.trim().to_owned();
             return Err(match done.code {
                 Some(HTTP_ERROR) => AppError::Refused { method, url, said },
@@ -596,7 +605,7 @@ impl TokenCache {
     }
 
     fn request(repo: &str, token: Option<&str>) -> String {
-        let login = token.map_or(String::new(), |t| format!("username=x-access-token\npassword={t}\n"));
+        let login = token.map_or(String::new(), login);
         format!("protocol=https\nhost=github.com\npath={}\n{login}", repo.to_lowercase())
     }
 
@@ -610,12 +619,10 @@ impl TokenCache {
         ];
         argv.extend(timeout.map(|timeout| format!("--timeout={}", timeout.as_secs())));
         argv.push(operation.to_owned());
-        let system = Env(BTreeMap::from([(OsString::from("PATH"), OsString::from(SYSTEM_PATH))]));
-        let command = Command::new(argv, self.deadline).env(system).input(request);
+        let command = Command::new(argv, self.deadline).env(system_env()).input(request);
         let (detail, answer) = match System::default().run(&command) {
             Ok(done) => {
-                let stderr = String::from_utf8_lossy(&done.stderr).trim().to_owned();
-                let detail = if done.succeeded() { String::new() } else { stderr };
+                let detail = if done.succeeded() { String::new() } else { done.said() };
                 (detail, String::from_utf8_lossy(&done.stdout).into_owned())
             }
             Err(e) => (e.to_string(), String::new()),
@@ -732,7 +739,7 @@ pub trait Mint {
         let acts = acts.as_ref().map_err(|why| AppError::Acts(why.to_string()))?;
         Ok(match acts.push(&repo) {
             Account::Owner => String::new(),
-            Account::App => format!("username=x-access-token\npassword={}\n", self.token(&name)?),
+            Account::App => login(&self.token(&name)?),
         })
     }
 }
@@ -870,8 +877,7 @@ impl<H: Http, C: Clock> App<H, C> {
         let signing = format!("{head}.{claims}");
         let argv = ["openssl", "dgst", "-sha256", "-sign"].map(str::to_owned).into_iter();
         let argv = argv.chain([key.display().to_string()]);
-        let system = Env(BTreeMap::from([(OsString::from("PATH"), OsString::from(SYSTEM_PATH))]));
-        let command = Command::new(argv, TIMEOUT).env(system).input(signing.as_bytes());
+        let command = Command::new(argv, TIMEOUT).env(system_env()).input(signing.as_bytes());
         let signed = System::default().run(&command).map_err(|e| AppError::Sign {
             key: key.to_owned(),
             said: e.to_string(),
@@ -879,10 +885,31 @@ impl<H: Http, C: Clock> App<H, C> {
         if !signed.succeeded() {
             return Err(AppError::Sign {
                 key: key.to_owned(),
-                said: String::from_utf8_lossy(&signed.stderr).trim().to_owned(),
+                said: signed.said(),
             });
         }
         Ok(format!("{signing}.{}", URL_SAFE_NO_PAD.encode(&signed.stdout)))
+    }
+}
+
+impl<H: Http, C: Clock> App<H, C> {
+    /// The token the cache keeps under `name`, where `age` takes a kept one, else the one `mint` gives, kept there
+    /// from now on.
+    fn kept_or(
+        &self,
+        name: &str,
+        age: Age,
+        mint: impl FnOnce() -> Result<InstallationToken, AppError>,
+    ) -> Result<String, AppError> {
+        if age == Age::Kept
+            && let Some(kept) = self.cache.get(name)
+        {
+            return Ok(kept);
+        }
+        let granted = mint()?;
+        self.cache
+            .put(name, &granted.token, granted.kept_for(self.clock.now())?);
+        Ok(granted.token)
     }
 }
 
@@ -890,31 +917,19 @@ impl<H: Http, C: Clock> Mint for App<H, C> {
     fn token(&self, repo: &str) -> Result<String, AppError> {
         let installation = self.installation(repo)?;
         let key = self.key()?;
-        if let Some(kept) = self.cache.get(repo) {
-            return Ok(kept);
-        }
-        let granted = self.mint(repo, installation, key)?;
-        self.cache
-            .put(repo, &granted.token, granted.kept_for(self.clock.now())?);
-        Ok(granted.token)
+        self.kept_or(repo, Age::Kept, || self.mint(repo, installation, key))
     }
 
     fn reading(&self, account: &str, age: Age) -> Result<String, AppError> {
         let installation = self.installed_on(account)?;
         let key = self.key()?;
-        if age == Age::Kept
-            && let Some(kept) = self.cache.get(account)
-        {
-            return Ok(kept);
-        }
-        let ask = TokenAsk {
-            repositories: None,
-            permissions: Permissions::reading(),
-        };
-        let granted = self.granted(&ask, installation, key)?.with(Permissions::reading())?;
-        self.cache
-            .put(account, &granted.token, granted.kept_for(self.clock.now())?);
-        Ok(granted.token)
+        self.kept_or(account, age, || {
+            let ask = TokenAsk {
+                repositories: None,
+                permissions: Permissions::reading(),
+            };
+            self.granted(&ask, installation, key)?.with(Permissions::reading())
+        })
     }
 }
 

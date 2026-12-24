@@ -4,7 +4,6 @@ use std::collections::{BTreeMap, HashMap};
 use std::ops::Not;
 use std::sync::Arc;
 
-use co_core::company::OWNER_WORD;
 use co_core::daemon::{Route, Serves};
 use co_core::details::{Details, His, Hold};
 use co_core::{At, Blocker, Clock, DecisionId, MemberName, Refusal, Repo, TaskId};
@@ -174,6 +173,8 @@ pub struct WaitingDetails {
 pub enum Owned {
     /// Its topic.
     Topic(Line),
+    /// Its act, for this reason.
+    Act(Line),
     /// A decision that the page may show.
     Decision {
         /// Its number.
@@ -258,7 +259,7 @@ impl OwnerWaits {
             .flat_map(|details| {
                 let keeps = match details.his {
                     Some(His::Decision(id)) => Some(id),
-                    Some(His::Topic(_)) | None => None,
+                    Some(His::Topic(_) | His::Act(_)) | None => None,
                 };
                 details.choices.iter().filter_map(|choice| choice.replaces).chain(keeps)
             })
@@ -308,7 +309,7 @@ impl Serves for OwnerWaits {
                     .details
                     .as_ref()
                     .and_then(|details| details.task.as_ref());
-                let task = named.and_then(|id| index.tasks().find(|task| task.id == id.as_str()));
+                let task = named.and_then(|id| index.task(id));
                 // A bare `#7` may be a pull request of any repository where no task that reads says which.
                 let repos = match task {
                     Some(task) => repos(task),
@@ -334,8 +335,6 @@ impl Serves for OwnerWaits {
                 reader.pressed(kept, |n| now(n).map(|now| &now.stand))
             });
             let (lists, hidden_lists) = shown(lists);
-            let broken = index.broken().keys();
-            let unread = broken.filter(|id| !reader.screen.names([id.as_str()], &[]));
             OnOwner {
                 items,
                 blockers,
@@ -343,7 +342,7 @@ impl Serves for OwnerWaits {
                 hidden: hidden_items + hidden_blockers + hidden_lists,
                 later,
                 later_hidden,
-                unread: unread.count(),
+                unread: reader.unread(index).count(),
             }
         })
     }
@@ -474,8 +473,7 @@ impl Reader {
             return Vec::new();
         };
         let repos = repos(task);
-        let open = task.open_blockers().into_iter();
-        open.filter(|raised| raised.body.to == OWNER_WORD)
+        task.owners_blockers()
             .map(|raised| self.blocker(&id, raised, &repos))
             .collect()
     }
@@ -564,6 +562,7 @@ impl Reader {
         let his = details.his.as_ref().map(|his| {
             Ok(match his {
                 His::Topic(topic) => Owned::Topic(line(topic)?),
+                His::Act(why) => Owned::Act(line(why)?),
                 His::Decision(id) => self.keeps(ended.get(id), details.task.as_ref(), repos),
             })
         });

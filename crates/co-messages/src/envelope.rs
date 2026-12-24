@@ -6,6 +6,7 @@ use std::fmt;
 use std::ops::Not;
 use std::path::PathBuf;
 use std::str::FromStr;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use co_core::daemon::Route;
@@ -148,10 +149,13 @@ pub struct Received {
     pub moved_from: Option<String>,
 }
 
+/// Each message and its recipient by no session that the log was told of: each read of one meets it again.
+static NAMED: Mutex<BTreeSet<(MessageId, String)>> = Mutex::new(BTreeSet::new());
+
 impl Received {
     /// `sent` as a session receives it, each recipient labelled by `label`; the owner, whom an answer goes to, is none.
     /// A recipient the log names by no session, an old task row keyed by a name, is left out of `to` and the labels,
-    /// with a warning naming it.
+    /// with a warning naming it, told once in a process.
     pub fn of(sent: &Sent, label: impl Fn(&str) -> String) -> Result<Received, SenderError> {
         let sender: Sender = sent.sender.parse()?;
         let (to, labels) = sent
@@ -161,12 +165,15 @@ impl Received {
             .filter_map(|member| match member.parse::<CompanySession>() {
                 Ok(session) => Some((session, label(member))),
                 Err(e) => {
-                    tracing::warn!(
-                        id = %sent.id,
-                        member,
-                        error = %e,
-                        "co daemon: a message names a recipient by no session"
-                    );
+                    let mut named = NAMED.lock().unwrap_or_else(PoisonError::into_inner);
+                    if named.insert((sent.id, member.clone())) {
+                        tracing::warn!(
+                            id = %sent.id,
+                            member,
+                            error = %e,
+                            "co daemon: a message names a recipient by no session"
+                        );
+                    }
                     None
                 }
             })
@@ -285,6 +292,9 @@ pub struct SentTo {
     /// The open question whose ask it answers. A message ends no question, so it stays open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub question: Option<QuestionId>,
+    /// The merge line it answers as a notice, which stays open until its pull request merges.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<MessageId>,
 }
 
 /// What `co msg wait` answers once messages are due: ids, senders and a count, never a body.
@@ -541,9 +551,10 @@ impl Route for EndedRoute {
 /// The most messages one `msg.handover` names as its wake's, so one call stays bounded.
 pub const WOKEN_LIMIT: usize = 200;
 
-/// The context in tokens past which a wake's last call was not compacted, and the manager hears of it (Python's
-/// `CONTEXT_NOTICE`).
-pub const CONTEXT_NOTICE: u64 = 120_000;
+/// The window in tokens a woken claude compacts within: a last call past it was not compacted, and the managers hear of
+/// it. A conversation often starts again with more than 100,000 tokens after a compaction, and claude ends a session
+/// that fills up again three times in quick succession.
+pub const COMPACT_WINDOW: u64 = 350_000;
 
 /// A `msg.handover` ask: `member`'s wake for `woken`, started at `since`, has ended while a session of the member ran
 /// beside it.
@@ -598,7 +609,7 @@ impl Route for UnpublishedRoute {
     type Answer = SentTo;
 }
 
-/// A `msg.sized` ask: `member`'s wake read `tokens` of context in its last call, more than [`CONTEXT_NOTICE`].
+/// A `msg.sized` ask: `member`'s wake read `tokens` of context in its last call, more than [`COMPACT_WINDOW`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SizedAsk {
     /// The member whose wake read it.

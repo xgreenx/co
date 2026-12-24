@@ -81,6 +81,8 @@ pub struct RowName(String);
 #[error("{0:?} is no row's name: the first word of its label")]
 pub struct RowNameError(String);
 
+impl Refuses for RowNameError {}
+
 /// A text that names no level wider than a task.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 #[error("{0:?} is no level: owner/repository, project:<name> or company")]

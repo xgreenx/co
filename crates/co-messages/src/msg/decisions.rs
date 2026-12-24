@@ -247,13 +247,7 @@ impl StoreDecisions {
                     if mailroom.decisions_shown(&shown.member) != last {
                         return Ok::<_, Refusal>((Vec::new(), false));
                     }
-                    let notice = text.map(|text| WatcherNotice {
-                        address: shown.member.clone(),
-                        to: vec![shown.member.clone()],
-                        text,
-                        at: shown.at,
-                        wake: Wake::Ride,
-                    });
+                    let notice = text.map(|text| WatcherNotice::to_member(&shown.member, text, shown.at, Wake::Ride));
                     let mut records: Vec<Record> = notice
                         .map(|notice| Record::Sent(notice.sent(mailroom.next_id())))
                         .into_iter()

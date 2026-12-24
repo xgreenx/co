@@ -446,7 +446,7 @@ fn every_stop_of_a_merge_is_listed_with_what_lifts_it() -> Outcome {
         (StopKind::Approval, "needs an approval"),
         (StopKind::Company, "bo asked for changes"),
         (StopKind::Review, "has no approve that counts at its head"),
-        (StopKind::Run, "names a run of `cargo test -p company`"),
+        (StopKind::Run, "holds the words `cargo test -p company`"),
         (StopKind::ToRead, "failed checks: lint"),
     ];
     for (read, expected) in [(None, &all[..]), (Some(LATER.parse()?), &all[..5])] {
@@ -990,7 +990,7 @@ fn a_routine_change_merges_in_the_owners_repo_and_an_asked_one_once_its_check_is
 
 /// GitHub may show a merge only seconds later. Breaks: start it again while it is not shown, and `starts` is 2; take the
 /// first look for the end, and the one shown next is told as unknown; leave out whose login it shows; tell the last look
-/// alone, and what the start met is lost.
+/// alone, and what the start met is lost; keep its line breaks, and whoever reads the last line misses the reason.
 #[test]
 fn a_merge_is_started_once_and_then_read_until_github_tells() -> Outcome {
     let unknown = |until| Seen::Unknown {
@@ -1011,7 +1011,7 @@ fn a_merge_is_started_once_and_then_read_until_github_tells() -> Outcome {
         let why = never.merged()?.expect_err("nobody knows");
         assert_eq!(
             why,
-            format!("GitHub did not answer\nWhether it merged is not known: `co pr state {URL}` tells.")
+            format!("whether {URL} merged is not known: GitHub did not answer. `co pr state {URL}` tells.")
         );
         assert_eq!(never.starts.get(), 1);
         assert!(never.seen.borrow().is_empty(), "it was asked for less often");
@@ -1021,11 +1021,18 @@ fn a_merge_is_started_once_and_then_read_until_github_tells() -> Outcome {
         why: "GitHub shows nothing of it yet".to_owned(),
         until: late,
     };
-    let failed = Answers::of([unknown(late), nothing.clone(), nothing]);
+    let met = Seen::Unknown {
+        why: "GitHub refused it:\nserver error".to_owned(),
+        until: late,
+    };
+    let failed = Answers::of([met, nothing.clone(), nothing]);
     let why = failed.merged()?.expect_err("nobody knows");
-    assert!(
-        why.starts_with("GitHub did not answer\nGitHub shows nothing of it yet\n"),
-        "{why}"
+    assert_eq!(
+        why,
+        format!(
+            "whether {URL} merged is not known: GitHub refused it: server error; then: GitHub shows nothing of it yet. \
+             `co pr state {URL}` tells."
+        )
     );
 
     let not = Answers::of([Seen::NotDone {
@@ -1131,6 +1138,11 @@ impl Unsettled {
 
     /// Why each PR did not merge, the first before the second.
     fn refusals(&self) -> Outcome<Vec<Option<String>>> {
+        self.refusals_of([URL, Self::OTHER])
+    }
+
+    /// Why each of `prs` did not merge, in their order.
+    fn refusals_of(&self, prs: [&str; 2]) -> Outcome<Vec<Option<String>>> {
         let request = |pr: &str| -> Outcome<MergeRequest> {
             Ok(MergeRequest {
                 pr: pr.parse()?,
@@ -1140,13 +1152,40 @@ impl Unsettled {
                 read: None,
             })
         };
-        let requests = [request(URL)?, request(Self::OTHER)?];
+        let requests = [request(prs[0])?, request(prs[1])?];
         let mut co = self.desk.co("manager");
         let attempts = co.merge(self.github.merging(), &requests, |_, _| ());
         Ok(attempts
             .map(|attempt| attempt.merged.err().map(|why| why.to_string()))
             .collect())
     }
+}
+
+/// GitHub works out anew whether the second PR merges once the first did. Break: judge the second PR by the look before
+/// the first merged, or look again without a wait for GitHub, and it is refused; look again though nothing merged, and
+/// the one in front is no longer refused.
+#[test]
+fn a_pr_the_one_before_it_frees_merges_in_the_same_call() -> Outcome {
+    for (first, second, refused) in [
+        (URL, Unsettled::OTHER, [false, false]),
+        (Unsettled::OTHER, URL, [true, false]),
+    ] {
+        let mut unsettled = Unsettled::open(0)?;
+        let clean = unsettled.github.merge_state.clone();
+        let other = |status| -> Outcome<BTreeMap<String, MergeState>> {
+            let mut states = clean.clone();
+            let state = states.get_mut(Unsettled::OTHER).ok_or("the second PR's merge state")?;
+            state.status = status;
+            Ok(states)
+        };
+        let before = other(MergeStatus::Dirty)?;
+        let firsts = [before.clone(), before, other(MergeStatus::Unknown)?];
+        unsettled.github.merge_states_first = Mutex::new(firsts.into());
+        let refusals = unsettled.refusals_of([first, second])?;
+        let was: Vec<bool> = refusals.iter().map(Option::is_some).collect();
+        assert_eq!(was, refused, "{refusals:?}");
+    }
+    Ok(())
 }
 
 /// Break: ask GitHub once, or until it knows of any PR, and PR 9 is refused.

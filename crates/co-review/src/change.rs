@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use co_core::{Command, CommandRunner, Done, Env, Refuses, RunError, System};
-use co_github::{Ancestry, Holds, Merging};
+use co_github::{Ancestry, Fork, Holds, Merging};
 use tempfile::TempDir;
 use thiserror::Error;
 
@@ -213,7 +213,7 @@ impl Checkout {
         if !done.succeeded() {
             return Err(ChangeError::Failed {
                 clone: self.path.clone(),
-                stderr: String::from_utf8_lossy(&done.stderr).trim().to_owned(),
+                stderr: done.said(),
             });
         }
         Ok(String::from_utf8_lossy(&done.stdout).into_owned())
@@ -245,18 +245,14 @@ impl Checkout {
 
     /// Where `head` left `base`'s branch, as GitHub diffs a PR: a base tip ahead of it shows none of its own commits.
     pub fn merge_base(&self, base: &str, head: &str) -> Result<String, ChangeError> {
-        let done = self.git(
-            &["merge-base", "--end-of-options", base, head],
-            Env::current().real().for_repo(),
-        )?;
-        if !done.succeeded() {
-            return Err(ChangeError::NoMergeBase {
+        match self.fork(base, head)? {
+            Fork::At(commit) => Ok(commit),
+            Fork::Apart | Fork::NotHere => Err(ChangeError::NoMergeBase {
                 clone: self.path.clone(),
                 base: base.to_owned(),
                 head: head.to_owned(),
-            });
+            }),
         }
-        Ok(String::from_utf8_lossy(&done.stdout).trim().to_owned())
     }
 
     /// Whether `older` is an ancestor of `newer`; a commit the clone lacks is none.
