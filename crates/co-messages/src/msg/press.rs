@@ -166,10 +166,13 @@ impl Drop for Held {
 
 /// Where a press comes from.
 struct Origin<'a> {
-    /// The browser that sent it, by the name it was let in under.
+    /// The browser that sent it, by the name it gave itself.
     browser: &'a str,
     /// The step of the pressed list that takes it; none for a press on its button alone.
     moved: Option<Moved>,
+    /// Whether it may still start, asked once GitHub was read, right before it is written down; none for a press of the
+    /// owner's own.
+    may: Option<&'a dyn Fn() -> Result<(), NotPressed>>,
 }
 
 /// A press that was written down and not started yet. Dropped, it starts nothing, and [`Pressing::read_again`] tells what
@@ -292,7 +295,12 @@ impl Pressing {
         if ready.mark != press.mark {
             return Err(NotPressed::Changed(n));
         }
-        self.begin(item, ready, Origin { browser, moved: None }, held)
+        let origin = Origin {
+            browser,
+            moved: None,
+            may: None,
+        };
+        self.begin(item, ready, origin, held)
     }
 
     /// Writes down the first step of what `ready` shows of `item`, as a press from `origin`.
@@ -384,12 +392,13 @@ impl Pressing {
     /// stands on the list with the same button. The manager who added it is told of the first step, but for one that a
     /// pressed list takes: of that list they were told whole.
     fn write_down(&self, item: &Item, origin: Origin<'_>, step: usize, act: Act) -> Result<Step, NotPressed> {
-        let Origin { browser, moved } = origin;
+        let Origin { browser, moved, may } = origin;
         let doer = self.acts.of_press(act.kind(), act.repo()).clone();
         let before = self.acting.before(&act, &doer)?;
         let n = item.n;
         let at: At = self.clock.now().into();
         let names = self.staff.reach();
+        may.map_or(Ok(()), |may| may())?;
         let staged = |mailroom: &Mailroom| {
             // What was checked still stands under the log's lock: the item's button, and no other press of it.
             let alone = step == 0 && moved.is_none();
@@ -590,7 +599,12 @@ impl Pressing {
         match self.looks.after_a_step(act).map_err(NotPressed::Unread)? {
             Look::Ready(_) => {
                 let browser = &browser.unwrap_or_default();
-                self.write_down(item, Origin { browser, moved: None }, step, act.clone())
+                let origin = Origin {
+                    browser,
+                    moved: None,
+                    may: None,
+                };
+                self.write_down(item, origin, step, act.clone())
             }
             Look::Stopped(why) => Err(NotPressed::Stopped(item.n, why.join(" "))),
         }

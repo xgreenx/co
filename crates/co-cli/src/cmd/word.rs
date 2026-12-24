@@ -55,6 +55,9 @@ impl fmt::Display for Shown<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Shown(said) = self;
         writeln!(f, "{} at {} from {}", said.id, said.at, WrittenOut(&said.browser))?;
+        for file in &said.files {
+            writeln!(f, "with {file}, sum {}", file.sum)?;
+        }
         let sentence = said.way.tell(&said.sentence);
         match said.typed() {
             Some(typed) => {

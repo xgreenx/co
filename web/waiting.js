@@ -1,6 +1,6 @@
 // What waits on the owner: his list and the blockers to him, as one list.
 
-import { called, day, el, ending, linked } from './dom.js'
+import { called, day, el, ending, linked, moment } from './dom.js'
 
 /** @import { Details, Hold, Item, Parts, Stand, Task, Waits } from './answers.js' */
 
@@ -41,6 +41,10 @@ function held(hold, tasks) {
  * @param {...(Node | string)} children
  */
 const part = (title, ...children) => el('section', '', el('h4', '', title), ...children)
+
+/** What he answered and when, as the list has it. @param {Wait} wait */
+export const answer = ({ answered }) =>
+  answered ? [el('p', '', `You answered at ${moment(answered.at)}${answered.words ? `: “${answered.words}”` : '.'}`)] : []
 
 /** @param {string} text */
 const line = (text) => el('p', '', ...linked(text))

@@ -218,9 +218,23 @@ impl Scene {
     }
 }
 
+/// A member's text inside a message of another's: each line is marked, so none passes for the message's own.
+struct Quoted<'t>(&'t str);
+
+impl fmt::Display for Quoted<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Each character a reader may start a new line at.
+        let breaks = ['\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}'];
+        let mut lines = self.0.lines().flat_map(|line| line.split(breaks));
+        lines.try_for_each(|line| writeln!(f, "> {line}"))
+    }
+}
+
 /// A question as the message that carries it to `to` shows it.
 struct Put<'q> {
     question: &'q Question,
+    /// Its asker's name.
+    asker: &'q str,
     to: &'q str,
     /// The advice of who passed it on, each with its member's name.
     advice: &'q [(String, String)],
@@ -240,7 +254,8 @@ impl fmt::Display for Put<'_> {
             told,
             ..
         } = self.question;
-        writeln!(f, "**{id}, a question of {about}:** {what}\n\n{why}\n")?;
+        let asker = self.asker;
+        writeln!(f, "**{id}, {asker}'s question of {about}:** {what}\n\n{}\n", why)?;
         for choice in choices {
             writeln!(f, "- {choice}")?;
         }
@@ -248,7 +263,7 @@ impl fmt::Display for Put<'_> {
             writeln!(f, "- Recommended: {say}. {because}")?;
         }
         for (by, words) in self.advice {
-            writeln!(f, "- {by} advises: {words}")?;
+            writeln!(f, "- {by} advises:\n{}", Quoted(words))?;
         }
         for (others, of) in [("Waits for the answer too", needs), ("Hears the answer too", told)] {
             if !of.is_empty() {
@@ -320,6 +335,13 @@ impl Asking {
         if self.recommend.is_some() != because {
             return Err(Refusal::new(
                 "an answer you recommend comes with why: give `--recommend` and `--because` together",
+            ));
+        }
+        let because = self.because.as_deref().map(str::trim);
+        let follows = self.choices.iter().map(|choice| choice.then.as_str());
+        if because.into_iter().chain(follows).any(|text| !text.is_one_line()) {
+            return Err(Refusal::new(
+                "`--because` and what follows a choice are one line each: the situation goes in `--why`",
             ));
         }
         if self.choices.is_empty() {
@@ -447,6 +469,7 @@ impl Questioning {
         advised.truncate(0);
         let put = Put {
             question: &open.question,
+            asker: scene.directory().label(&open.question.asker),
             to: &to,
             advice: &advised,
         };
@@ -516,19 +539,34 @@ impl Questioning {
                 .collect()
         };
         let asker = scene.directory().heir(&question.asker).to_owned();
+<<<<<<< HEAD
         let needing = question.needs.iter().filter(kept).take(0).flat_map(|whom| scene.members(whom));
         let woken = new([asker].into_iter().chain(needing).collect());
+=======
+        let needing = question.needs.iter().filter(kept).flat_map(|whom| scene.members(whom));
+        // An answer to its own ask goes also to an asker that is off.
+        let mut woken = new(vec![asker]);
+        woken.extend(self.reachable(scene, new(needing.collect())));
+>>>>>>> ask-record
         let hearing = question.told.iter().filter(kept).flat_map(|whom| scene.members(whom));
         let told = new(scene.holding(TEAM_LEAD).into_iter().chain(hearing).collect());
 
         let settled = Settled::of(question, &words);
         let Question { about, what, why, .. } = question;
-        let whole = format!("**{id}, your question of {about}, is answered:** {settled}\n\n{what}\n\n{why}");
-        let line = format!("{id}, a question of {about}, is answered. {what} {settled}");
+        let named = format!(
+            "{id}, {}'s question of {about}",
+            scene.directory().label(&question.asker)
+        );
+        let whole = format!(
+            "**{named}, is answered:** {settled}\n\n{}\n{}",
+            Quoted(what),
+            Quoted(why)
+        );
+        let line = format!("{named}, is answered: {settled} It asked: {what}");
         let at = self.now();
         let messages = [
             Sent {
-                to: self.reachable(scene, woken),
+                to: woken,
                 answer: true,
                 reply: Some(open.first),
                 ..self.message(by, scene.directory().label(&question.asker), whole, at)
@@ -740,6 +778,7 @@ impl Answer<AskRoute> for Questioning {
             let question = asked(mailroom.questions().next());
             let put = Put {
                 question: &question,
+                asker: by.name.as_str(),
                 to: &to,
                 advice: &[],
             };

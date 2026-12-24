@@ -112,6 +112,87 @@ test('an arrow leads to what lies outside, and one key back', async ({ company, 
   await expect(seen(page, 'T-0003')).toBeVisible()
 })
 
+test('a drag and a held key fly, and the space is seen from below', async ({ company, page }) => {
+  await company.open()
+  await enter(page)
+  const sun = async () => (await page.locator('.space-sun').boundingBox())!
+  const sky = (await page.locator('.space-sky').boundingBox())!
+  const from = { x: sky.x + 40, y: sky.y + sky.height - 90 }
+  const drag = async (right: number, down: number) => {
+    await page.mouse.move(from.x, from.y)
+    await page.mouse.down()
+    await page.mouse.move(from.x + right, from.y + down, { steps: 4 })
+    await page.mouse.up()
+  }
+  const before = await sun()
+  await drag(120, 0)
+  await expect.poll(async () => Math.abs((await sun()).x - before.x - 120)).toBeLessThan(12)
+  await page.keyboard.down('d')
+  await expect.poll(async () => (await sun()).x).toBeLessThan(before.x)
+  await page.keyboard.up('d')
+  await page.keyboard.press('0')
+  await expect.poll(async () => Math.abs((await sun()).x - before.x)).toBeLessThan(3)
+  // From below, what stood lowest stands highest.
+  const ids = ['T-0001', 'T-0002', 'T-0003', 'T-0004', 'T-0005']
+  const down = async (id: string) => (await title(page, id).boundingBox())!.y - (await sun()).y
+  const downs = await Promise.all(ids.map(down))
+  const lowest = ids[downs.indexOf(Math.max(...downs))]
+  await page.keyboard.down('Shift')
+  for (let i = 0; i < 3; i++) await drag(0, -300)
+  await page.keyboard.up('Shift')
+  await expect.poll(() => down(lowest)).toBeLessThan(-60)
+  await expect(seen(page, lowest)).toBeVisible()
+})
+
+test('a key that is let go under Cmd stops', async ({ company, page }) => {
+  await company.open()
+  await enter(page)
+  const x = async () => (await middle(page, '.space-sun')).x
+  const before = await x()
+  const key = (type: string, init: { code: string; key: string; metaKey?: boolean }) =>
+    page.evaluate(([type, init]) => void document.body.dispatchEvent(new KeyboardEvent(type, { ...init, bubbles: true })), [type, init] as const)
+  await key('keydown', { code: 'KeyD', key: 'd' })
+  await expect.poll(x).toBeLessThan(before - 20)
+  await key('keydown', { code: 'MetaLeft', key: 'Meta', metaKey: true })
+  // Else the sun would be out of the picture by then.
+  await page.waitForTimeout(1500)
+  await expect(page.locator('.space-sun:not(.space-unseen)')).toBeVisible()
+})
+
+test('one finger turns the space, two shift it and come closer', async ({ company, page }) => {
+  await company.open()
+  await enter(page)
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 2 })
+  const sky = (await page.locator('.space-sky').boundingBox())!
+  const low = sky.y + sky.height - 60
+  const touch = async (type: 'touchStart' | 'touchMove' | 'touchEnd', ...at: [number, number][]) => {
+    await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at.map(([x, y], id) => ({ x: sky.x + x, y, id })) })
+  }
+  const at = (selector: string) => middle(page, selector)
+  const apart = async () => {
+    const [sun, planet] = [await at('.space-sun'), await at('.space-title[data-task="T-0002"]')]
+    return { x: planet.x - sun.x, y: planet.y - sun.y }
+  }
+  const [sun, before] = [await at('.space-sun'), await apart()]
+  await touch('touchStart', [200, low])
+  for (let i = 1; i <= 8; i++) await touch('touchMove', [200 + i * 30, low])
+  await touch('touchEnd')
+  await expect.poll(async () => Math.hypot((await apart()).x - before.x, (await apart()).y - before.y)).toBeGreaterThan(40)
+  // Its words may change their side; a shift would carry it the finger's 240.
+  const turned = await at('.space-sun')
+  expect(Math.abs(turned.x - sun.x)).toBeLessThan(120)
+  await touch('touchStart', [400, low], [500, low])
+  for (let i = 1; i <= 8; i++) await touch('touchMove', [400 + i * 12, low], [500 + i * 12, low])
+  await touch('touchEnd')
+  await expect.poll(async () => (await at('.space-sun')).x - turned.x).toBeGreaterThan(60)
+  await expect(page.locator('.space-arrow:visible')).toHaveCount(0)
+  await touch('touchStart', [400, low], [500, low])
+  for (let i = 1; i <= 8; i++) await touch('touchMove', [400 - i * 18, low], [500 + i * 18, low])
+  await touch('touchEnd')
+  await expect(page.locator('.space-arrow:visible').first()).toBeVisible()
+})
+
 test('the keyboard reaches every task and opens it', async ({ company, page }) => {
   await company.open()
   await enter(page)
@@ -187,7 +268,7 @@ test('a member has its name near by, and none from far', async ({ company, page 
   await page.mouse.move(words.x, words.y)
   const name = page.locator('.space-name:not(.space-unseen)', { hasText: 'dev-1' })
   // Right at the planet a member may fly outside the window.
-  for (let i = 0; i < 60 && !(await name.isVisible()); i++) await page.mouse.wheel(0, -60)
+  for (let i = 0; i < 60 && !(await name.isVisible()); i++) await page.mouse.wheel(0, -100)
   await expect(name).toBeVisible()
 })
 

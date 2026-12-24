@@ -7,7 +7,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use co_core::{At, Clock, HookRoom, MemberName, Refusal, RunRef};
+use co_core::{At, Clock, CompanySession, HookRoom, MemberName, Refusal, RunRef};
 use co_store::roster::Directory;
 use jiff::Timestamp;
 
@@ -17,6 +17,7 @@ use crate::members::Staff;
 use crate::messages::record::Sent;
 use crate::messages::room::Room;
 use crate::msg::begun::Begun;
+use crate::msg::decisions::{Decisions, LogEnd};
 use crate::msg::delivered::{Delivered, Deliveries, Seen};
 use crate::msg::reads::Reading;
 use crate::msg::shown::Shown;
@@ -49,6 +50,8 @@ pub struct Prompting {
     pub deliveries: Arc<Deliveries>,
     /// Which asks their members have begun.
     pub begun: Arc<Begun>,
+    /// The owner's decisions for each member's open rows.
+    pub decisions: Arc<dyn Decisions>,
     /// What hears of the runs their commands start.
     pub starts: Arc<dyn Starts>,
     /// The daemon's clock.
@@ -143,6 +146,9 @@ impl Prompting {
         self.deliveries
             .settle(asking, Seen::In(ask.conversation.as_ref()), &self.room, now.into());
         parts.settled = parts.lap();
+        // Under a stop their notice stays unread, as any other message.
+        let decisions = self.decided(member);
+        parts.decided = parts.lap();
         let held = self.deliveries.of(&asking.session);
         parts.delivered = parts.lap();
         let (locked, unread, mut posted) = self.room.read(|mailroom| {
@@ -159,6 +165,7 @@ impl Prompting {
                 pending: !held.marks.is_empty(),
                 log: mailroom.file().to_owned(),
                 end: mailroom.end(),
+                decisions,
             };
             (locked, unread, posted)
         });
@@ -201,6 +208,18 @@ impl Prompting {
         self.record(delivered, &reach.directory);
         parts.recorded = parts.lap();
         Ok(posted)
+    }
+
+    /// Sends `member` the owner's decisions that are new for its open rows, so that this post finds them unread; the
+    /// decisions log as far as it was read. Decisions that do not read are warned of and hold back no message.
+    fn decided(&self, member: &CompanySession) -> Option<LogEnd> {
+        self.decisions
+            .tell(member)
+            .inspect_err(|error| {
+                tracing::warn!(%member, %error, "co daemon: the decisions of a member were not read");
+            })
+            .ok()
+            .flatten()
     }
 }
 
@@ -249,6 +268,8 @@ struct PostParts {
     shaped: Duration,
     /// The record of what was posted.
     recorded: Duration,
+    /// The decisions for the member's open rows.
+    decided: Duration,
 }
 
 impl PostParts {
@@ -268,6 +289,7 @@ impl PostParts {
             heard: Duration::ZERO,
             shaped: Duration::ZERO,
             recorded: Duration::ZERO,
+            decided: Duration::ZERO,
         }
     }
 
@@ -316,7 +338,7 @@ impl fmt::Display for PostParts {
         write!(
             f,
             "settled {:?}, look {:?}, wake {:?}, stop {:?}, delivered {:?}, locking {:?}, read {:?}, heard {:?}, \
-             shaped {:?}, recorded {:?}",
+             shaped {:?}, recorded {:?}, decided {:?}",
             self.settled,
             self.look,
             self.wake,
@@ -326,7 +348,8 @@ impl fmt::Display for PostParts {
             self.read,
             self.heard,
             self.shaped,
-            self.recorded
+            self.recorded,
+            self.decided
         )
     }
 }

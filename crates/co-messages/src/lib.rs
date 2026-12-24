@@ -16,6 +16,7 @@ pub mod awaited;
 pub mod button;
 pub mod door;
 pub mod envelope;
+pub mod files;
 pub mod members;
 pub mod messages;
 pub mod msg;

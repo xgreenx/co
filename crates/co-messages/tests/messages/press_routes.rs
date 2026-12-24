@@ -1,24 +1,25 @@
-//! A press as the daemon takes it: whose pass starts something, and what a browser that is taken out leaves behind.
+//! A press as the daemon takes it: whose pass starts something, and what a browser leaves behind whose sign-in ended.
 
 use std::fs;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use co_core::daemon::Serves as _;
-use co_messages::answer::Answer as _;
-use co_messages::button::list::ListStand;
-use co_messages::button::{Sent, Stand};
-use co_messages::door::Pass;
+use co_core::{At, Refusal, Way};
+use co_fixtures::tasks::AT;
+use co_messages::button::{Mark, Sent, Stand};
+use co_messages::door::{Let, Pass, Through};
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::msg::buttons::KeptButtons;
-use co_messages::msg::press::routes::{Became, FromBrowser, Presses};
-use co_messages::word::{Asked, Form, Word, Worded};
+use co_messages::msg::press::routes::{Became, FreesDisk, FromBrowser, Presses};
+use co_messages::word::{Asked, FileRoom, FileRooms, Form, Word, Worded};
 use co_store::roster::{FOLDER as STAFF, Roster};
 use co_store::store::CURRENT;
+use jiff::SignedDuration;
 
-use crate::door::{BOSS, Desk, asking, label};
 use crate::press_list::{Page, done, pages, runs};
-use crate::word::{Press as _, inside};
+use crate::signed_in::Desk;
+use crate::word::Press as _;
 use crate::word_mail::{Post, line, pause};
 
 /// How long a list has to end.
@@ -31,21 +32,40 @@ struct Office {
     post: Post,
 }
 
+/// A disk that frees for one mark alone.
+pub(crate) struct Disk;
+
+impl Disk {
+    fn mark() -> Mark {
+        Mark::of(&"read").expect("a mark")
+    }
+}
+
+impl FreesDisk for Disk {
+    fn free(&self, marks: &[Mark]) -> Result<At, Refusal> {
+        match marks == [Disk::mark()] {
+            true => Ok(AT.parse().expect("a moment")),
+            false => Err(Refusal::new("an older look")),
+        }
+    }
+}
+
 impl Office {
     fn new() -> Office {
         Office {
             page: Page::new(),
-            desk: Desk::new(),
+            desk: Desk::with_two().0,
             post: Post::new(),
         }
     }
 
     fn presses(&self) -> Presses {
         Presses {
-            door: self.desk.door.clone(),
+            door: Some(Arc::clone(&self.desk.page)),
             pressing: self.page.pressing.clone(),
             buttons: Arc::new(KeptButtons::of(self.page.pressing.clone())),
             words: Arc::clone(&self.post.mail),
+            disk: Arc::new(Disk),
         }
     }
 
@@ -55,7 +75,9 @@ impl Office {
             pass: pass.clone(),
             sent,
         };
-        self.presses().serve(ask).expect("an answer")
+        self.presses()
+            .serve(Through { way: Way::Inside, ask })
+            .expect("an answer")
     }
 
     /// The browser that presses with `pass` presses the items 1 and 2 together.
@@ -67,19 +89,15 @@ impl Office {
         );
         assert_eq!(self.page.world.await_started(1), pages(&[1]));
     }
-
-    fn has_ended(&self) -> bool {
-        matches!(self.page.list().stand, ListStand::Ended { .. })
-    }
 }
 
 /// Break: take the pass that the browser looks with, and whoever reads its cookie presses for the owner.
 #[test]
 fn only_the_pass_for_presses_starts_an_act() {
     let office = Office::new();
-    let (look, press, knock) = office.desk.inside("Safari");
+    let Let { look, press, known } = office.desk.inside("Safari");
     let made_up = "a".repeat(64).try_into().expect("a pass");
-    for pass in [look, knock, made_up] {
+    for pass in [look, known, made_up] {
         assert_eq!(office.takes(&pass, Sent::Press(office.page.alone(1))), None);
         let list = Sent::PressList(office.page.press(&[1, 2]));
         assert_eq!(office.takes(&pass, list), None);
@@ -92,43 +110,22 @@ fn only_the_pass_for_presses_starts_an_act() {
     assert_eq!(office.page.world.await_started(1), pages(&[1]));
 }
 
-/// Break: tell browsers apart by their names alone, and one let in later under the same name keeps the list going.
-#[test]
-fn a_browser_that_is_taken_out_starts_no_more_of_its_list() {
-    let office = Office::new();
-    let (_, press, _) = office.desk.inside("Safari");
-    office.page.starts(1, runs(false));
-    office.presses_two(&press);
-    let other = office.desk.inside("Firefox");
-    office
-        .presses()
-        .answer(&asking(BOSS), label("Firefox"))
-        .expect("it is out");
-    assert!(!office.has_ended(), "another browser pressed it: {other:?}");
-
-    office
-        .presses()
-        .answer(&asking(BOSS), label("Safari"))
-        .expect("it is out");
-    assert!(office.has_ended());
-    office.desk.inside("Safari");
-    office.page.reads(1, done());
-    office.presses().tend();
-    assert_eq!(office.page.started(), pages(&[1]));
-}
-
-/// Breaks, each in turn: go on at once after a restart, and a list outlives its browser where the daemon stopped between
-/// the two; or skip an act whose start still runs, and the news of its end is lost.
+/// Breaks, each in turn: go on without a look at the sign-in, and a list outlives its browser; tell browsers apart by
+/// their names alone, and one that signs in later under the same name keeps the list going; or skip an act whose start
+/// still runs, and the news of its end is lost.
 #[test]
 fn a_daemon_that_starts_runs_the_list_of_a_browser_that_is_still_in() {
     for out in [false, true] {
         let office = Office::new();
-        let (_, press, _) = office.desk.inside("Safari");
+        let press = office.desk.inside("Safari").press;
         office.page.starts(1, runs(false));
         office.presses_two(&press);
         if out {
-            let door = &office.desk.door;
-            door.put_out(&asking(BOSS), &label("Safari")).expect("it is out");
+            let door = &office.desk.page;
+            let browser = door.press(Way::Inside, &press).expect("an answer").expect("it is in");
+            door.end(&browser).expect("ended");
+            office.desk.wind(SignedDuration::from_mins(1));
+            office.desk.inside("Safari");
         }
         office.page.reads(1, done());
         office.presses().tend();
@@ -140,11 +137,28 @@ fn a_daemon_that_starts_runs_the_list_of_a_browser_that_is_still_in() {
     }
 }
 
+/// Break: look at the sign-in as a list starts alone, and what was pressed together runs to its end on a page that the
+/// owner closed after the first of it.
+#[test]
+fn a_list_goes_no_further_once_the_page_is_closed() {
+    let office = Office::new();
+    let press = office.desk.inside("Safari").press;
+    let door = Arc::clone(&office.desk.page);
+    office.page.world.during(move || {
+        door.close().expect("closed");
+    });
+    office.takes(&press, Sent::PressList(office.page.press(&[1, 2, 3])));
+    let ends = |mailroom: &Mailroom| mailroom.lists().all(|kept| kept.list.is_ended()).then_some(());
+    let deadline = Instant::now() + PATIENCE;
+    office.page.pressing.room.wait(deadline, ends).expect("the list ends");
+    assert_eq!(office.page.started(), pages(&[1]));
+}
+
 /// Break: answer the daemon's refusal in place of the reason, and the owner reads that nothing answered.
 #[test]
 fn a_press_that_is_not_taken_says_why() {
     let office = Office::new();
-    let (_, press, _) = office.desk.inside("Safari");
+    let press = office.desk.inside("Safari").press;
     let mut old = office.page.alone(1);
     old.mark = office.page.alone(2).mark;
     let became = office.takes(&press, Sent::Press(old)).expect("the pass is good");
@@ -159,6 +173,7 @@ fn form(asked: &Asked, n: u8, word: Word) -> Sent {
     Sent::Word(Form {
         form: format!("{n:032x}").parse().expect("a form's number"),
         word,
+        files: Vec::new(),
         mark: asked.mark.clone(),
     })
 }
@@ -167,9 +182,12 @@ fn form(asked: &Asked, n: u8, word: Word) -> Sent {
 #[test]
 fn a_word_goes_out_from_the_pass_for_presses_alone() {
     let office = Office::new();
-    let (look, press, _) = office.desk.inside("Safari");
+    let Let { look, press, .. } = office.desk.inside("Safari");
     let word = line("me", "is the oven off?");
-    let ask = Sent::Ask { word: word.clone() };
+    let ask = Sent::Ask {
+        word: word.clone(),
+        files: Vec::new(),
+    };
     assert_eq!(office.takes(&look, ask.clone()), None);
     let Some(Became::Word(Worded::Ask(asked))) = office.takes(&press, ask) else {
         panic!("no sentence")
@@ -200,11 +218,7 @@ fn a_word_that_did_not_go_out_goes_with_the_next_look() {
     let office = Office::new();
     let word = line("me", "is the oven off?");
     let words = &office.post.mail.words;
-    let asked = words.ask(word.clone()).expect("a sentence");
-    let number = "1".repeat(32).parse().expect("a form's number");
-    let said = words
-        .say(inside("Safari"), number, &asked.mark, word)
-        .expect("it is written");
+    let said = words.press("Safari", 1, word).expect("it is written");
     assert_eq!(office.post.messages(said.id), []);
     for _ in 0..2 {
         office.presses().tend();
@@ -216,10 +230,10 @@ fn a_word_that_did_not_go_out_goes_with_the_next_look() {
 #[test]
 fn a_stop_from_the_page_stands_in_the_staff_log_before_the_page_says_so() {
     let office = Office::new();
-    let (_, press, _) = office.desk.inside("Safari");
+    let press = office.desk.inside("Safari").press;
     let words = &office.post.mail.words;
     let pressed = |number, word: Word| {
-        let asked = words.ask(word.clone()).expect("a sentence");
+        let asked = words.ask(word.clone(), &[]).expect("a sentence");
         office.takes(&press, form(&asked, number, word))
     };
     let log = office.post.tasks.root().join(STAFF).join(CURRENT);
@@ -250,8 +264,8 @@ fn a_stop_from_the_page_stands_in_the_staff_log_before_the_page_says_so() {
 #[test]
 fn a_pause_stands_in_the_task_before_the_page_says_so() {
     let office = Office::new();
-    let (_, press, _) = office.desk.inside("Safari");
-    let asked = office.post.mail.words.ask(pause()).expect("a sentence");
+    let press = office.desk.inside("Safari").press;
+    let asked = office.post.mail.words.ask(pause(), &[]).expect("a sentence");
     let said = office.takes(&press, form(&asked, 1, pause()));
     let Some(Became::Word(Worded::Said { id, undoable: true, .. })) = said else {
         panic!("not said: {said:?}")
@@ -288,9 +302,9 @@ fn a_word_that_changes_nothing_is_refused_and_the_managers_hear_why() {
     words.press("Safari", 2, go_on).expect("a word");
     office.presses().tend();
 
-    let (_, press, _) = office.desk.inside("Safari");
+    let press = office.desk.inside("Safari").press;
     let undo = Word::Undo { word: first.id };
-    let asked = words.ask(undo.clone()).expect("a sentence");
+    let asked = words.ask(undo.clone(), &[]).expect("a sentence");
     let became = office.takes(&press, form(&asked, 3, undo));
     let Some(Became::Word(Worded::Refused(why))) = became else {
         panic!("not refused: {became:?}")
@@ -326,11 +340,34 @@ fn a_word_that_cannot_be_done_yet_holds_up_no_other() {
 #[test]
 fn a_refused_word_says_why_and_repeats_nothing_typed() {
     let office = Office::new();
-    let (_, press, _) = office.desk.inside("Safari");
+    let press = office.desk.inside("Safari").press;
     let word = line("me", &"a".repeat(4_001));
-    let became = office.takes(&press, Sent::Ask { word });
+    let became = office.takes(
+        &press,
+        Sent::Ask {
+            word,
+            files: Vec::new(),
+        },
+    );
     let why = "a text of 4001 characters: at most 4000 fit".to_owned();
     assert_eq!(became, Some(Became::Word(Worded::Refused(why))));
+}
+
+/// Breaks: begin for a pass that no browser holds; or keep the reason for a refusal from the page.
+#[test]
+fn the_disk_is_freed_for_the_owner_s_browser_alone_and_a_refusal_says_why() {
+    let office = Office::new();
+    let Let { look, press, .. } = office.desk.inside("Safari");
+    let free = |mark: Mark| Sent::FreeDisk { marks: vec![mark] };
+    let freeing = AT.parse().expect("a moment");
+    assert_eq!(
+        office.takes(&press, free(Disk::mark())),
+        Some(Became::Freeing { freeing })
+    );
+    let why = Became::Word(Worded::Refused("an older look".to_owned()));
+    let older = Mark::of(&"before").expect("a mark");
+    assert_eq!(office.takes(&press, free(older)), Some(why));
+    assert_eq!(office.takes(&look, free(Disk::mark())), None);
 }
 
 /// Break: rename a field or a kind, and a page that stands open says nothing any more.
@@ -341,6 +378,7 @@ fn a_word_and_its_answers_have_the_page_s_shape() {
     let word = r#"{"says":"line","to":"me","text":"hello"}"#;
     for sent in [
         format!(r#"{{"send":"ask","word":{word}}}"#),
+        format!(r#"{{"send":"free_disk","marks":["{mark}"]}}"#),
         format!(r#"{{"send":"word","form":"{number}","word":{word},"mark":"{mark}"}}"#),
     ] {
         let read: Sent = serde_json::from_str(&sent).expect("a word");
@@ -355,4 +393,30 @@ fn a_word_and_its_answers_have_the_page_s_shape() {
         assert!(matches!(read, Became::Word(_)), "{read:?}");
         assert_eq!(serde_json::to_string(&read).expect("its line"), became);
     }
+}
+
+/// Breaks: judge the pass that looks, and whoever reads the cookie fills the disk; take a pass at the other door than its
+/// own; or let a browser send whose sign-in ended.
+#[test]
+fn only_the_pass_for_presses_sends_files() {
+    let office = Office::new();
+    let Let { look, press, .. } = office.desk.inside("Safari");
+    let rooms = FileRooms {
+        door: Some(Arc::clone(&office.desk.page)),
+        words: Arc::clone(&office.post.mail.words),
+    };
+    let asks = |rooms: &FileRooms, way: Way, pass: &Pass| {
+        let ask = pass.clone();
+        rooms.serve(Through { way, ask }).expect("an answer")
+    };
+    let made_up = "a".repeat(64).try_into().expect("a pass");
+    for (way, pass) in [(Way::Inside, &look), (Way::Inside, &made_up), (Way::Internet, &press)] {
+        assert_eq!(asks(&rooms, way, pass), FileRoom::Stranger);
+    }
+    assert_eq!(asks(&rooms, Way::Inside, &press), FileRoom::Free);
+    office.desk.wind(SignedDuration::from_hours(25));
+    assert_eq!(asks(&rooms, Way::Inside, &press), FileRoom::Stranger);
+    let nowhere = FileRooms { door: None, ..rooms };
+    let pass = office.desk.inside("Safari").press;
+    assert_eq!(asks(&nowhere, Way::Inside, &pass), FileRoom::Stranger);
 }
