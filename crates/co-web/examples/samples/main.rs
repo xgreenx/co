@@ -634,6 +634,7 @@ impl Company {
     /// What `page.tasks` answers of it.
     fn standing(&self) -> Outcome<Standing> {
         let route = OpenTasks {
+            questions: self.room(Vec::new())?,
             staff: self.staff(),
             screens: self.screens(),
             build: self.build(),

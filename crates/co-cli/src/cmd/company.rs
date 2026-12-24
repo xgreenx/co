@@ -1134,7 +1134,7 @@ impl fmt::Display for Tagged<'_> {
     }
 }
 
-/// The holds and the questions as the daemon tells them.
+/// The holds as the daemon tells them.
 struct Told<'c, 'a>(&'c crate::Company<'a>);
 
 impl Holds for Told<'_, '_> {
@@ -1144,9 +1144,9 @@ impl Holds for Told<'_, '_> {
     }
 }
 
-impl TellsQuestions for Told<'_, '_> {
+impl TellsQuestions for crate::Company<'_> {
     fn of(&self, tasks: &[TaskId]) -> Result<TaskQuestions, Refusal> {
-        let asked = ask::<question::RaisedRoute>(self.0.daemon()?, &tasks.to_vec(), ANSWER);
+        let asked = ask::<question::RaisedRoute>(self.daemon()?, &tasks.to_vec(), ANSWER);
         asked.map_err(|e| Refusal::new(format!("cannot tell the open questions: {e}")))
     }
 }
@@ -1163,7 +1163,7 @@ impl crate::Company<'_> {
             session: self.session()?.clone(),
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Told(self)),
-            questions: Box::new(Told(self)),
+            questions: Box::new(self),
         })
     }
 

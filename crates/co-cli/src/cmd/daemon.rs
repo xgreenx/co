@@ -29,7 +29,7 @@ use co_command::git::GitValue;
 use co_core::daemon::{Socket, StoreId, StoreKind};
 use co_core::{
     At, Build, Clock, Command, CommandRunner, Config, Env, Home, PrState, Refusal, SessionRecords, StaffLimits, System,
-    SystemClock, TaskId, Unwound, WATCHER, Wakes,
+    SystemClock, Unwound, WATCHER, Wakes,
 };
 use co_github::{Carry, Gh, Known, Mirrors, Source};
 use co_messages::members::KeptStaff;
@@ -49,7 +49,6 @@ use co_session::conversation::Reads;
 use co_staff::harness::Launchers;
 use co_staff::staff::Standings;
 use co_store::publish::{LOG, Spawn};
-use co_store::raised::{TaskQuestions, TellsQuestions};
 use co_store::roster::Session;
 use co_store::store::{Store, Writers};
 use co_store::task::Task;
@@ -125,15 +124,6 @@ struct StoreSettles {
     room: Arc<Room>,
 }
 
-/// The questions in the daemon's own mailroom.
-struct RoomQuestions<'r>(&'r Room);
-
-impl TellsQuestions for RoomQuestions<'_> {
-    fn of(&self, tasks: &[TaskId]) -> Result<TaskQuestions, Refusal> {
-        Ok(self.0.read(|mailroom| mailroom.questions().of(tasks)))
-    }
-}
-
 impl TaskSettles for StoreSettles {
     fn settled(&self, task: &Task, states: &[(&str, PrState)]) -> Result<(), Refusal> {
         let company = Company {
@@ -146,7 +136,7 @@ impl TaskSettles for StoreSettles {
             },
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Untold),
-            questions: Box::new(RoomQuestions(&self.room)),
+            questions: Box::new(&*self.room),
         };
         company.advance(&task.id, &Seen::reported(task, states.iter().copied()))?;
         Ok(())

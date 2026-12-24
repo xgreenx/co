@@ -1,6 +1,7 @@
 //! A task's open blockers.
 
 use co_core::{At, Line, MemberName, Repo};
+use co_store::raised::{Stands, TaskQuestions};
 use co_store::task::Task;
 use serde::{Deserialize, Serialize};
 
@@ -9,7 +10,7 @@ use crate::reader::Reader;
 /// A blocker nobody has resolved yet.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpenBlocker {
-    /// Its id in its task, `B1`.
+    /// Its id: `B1` in its task, or a question's, `Q-0007`.
     pub id: Option<Line>,
     /// The member that raised it.
     pub by: Option<MemberName>,
@@ -22,26 +23,25 @@ pub struct OpenBlocker {
 }
 
 impl Reader {
-    /// The open blockers of `task`, in the order raised. One is missing where any text of it, or its member's name, names
-    /// what the page never shows.
-    pub(super) fn blockers(&self, task: &Task, repos: &[Repo]) -> Vec<OpenBlocker> {
-        let open = task
-            .blockers
-            .iter()
-            .filter(|(id, _)| !task.resolutions.contains_key(*id));
-        open.filter_map(|(_, raised)| {
-            let blocker = &raised.body;
-            let by = self.member(&raised.session);
-            let texts = [task.id.as_str()].into_iter().chain(blocker.texts());
+    /// What holds the other moves of `task`: its open blockers, then those of `questions` that block. One is missing where
+    /// any text of it, or its member's name, names what the page never shows.
+    pub(super) fn blockers(&self, task: &Task, questions: &TaskQuestions, repos: &[Repo]) -> Vec<OpenBlocker> {
+        let open = questions.holding(task).into_iter().filter_map(|raised| {
+            let Stands::Open { asker, what, beside } = &raised.stands else {
+                return None;
+            };
+            let (id, by) = (raised.id.to_string(), self.member(asker));
+            let texts = [task.id.as_str(), &id, what, &raised.to].into_iter();
+            let texts = texts.chain(beside.iter().map(String::as_str));
             let name = by.as_ref().map(MemberName::as_str);
             (!self.screen.names(texts.chain(name), repos)).then(|| OpenBlocker {
-                id: self.line(&blocker.id, repos),
+                id: self.line(&id, repos),
                 by,
-                what: self.line(&blocker.what, repos),
-                to: self.line(&blocker.to, repos),
-                since: raised.at,
+                what: self.line(what, repos),
+                to: self.line(&raised.to, repos),
+                since: raised.since,
             })
-        })
-        .collect()
+        });
+        open.collect()
     }
 }

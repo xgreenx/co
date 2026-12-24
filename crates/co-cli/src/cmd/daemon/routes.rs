@@ -563,6 +563,7 @@ impl<'d> Routes<'d> {
             github: self.github.clone(),
             publish_log: home.state_dir(id).join(LOG),
             limits: StaffLimits::clone(&self.limits),
+            questions: self.room.clone(),
             decisions: Box::new(move |store| {
                 let counts = build.projects().map_err(CompanyError::from);
                 let counts = counts.and_then(|projects| holding_counts(store, &projects));
@@ -579,6 +580,7 @@ impl<'d> Routes<'d> {
         };
         let standings = self.daemon.standings(&self.room, StaffLimits::clone(&self.limits));
         let open = OpenTasks {
+            questions: self.room.clone(),
             store: store.clone(),
             staff: self.staff.clone(),
             screens: self.screens.clone(),
@@ -638,6 +640,7 @@ impl<'d> Routes<'d> {
             screens: self.screens.clone(),
         };
         let steps = TaskSteps {
+            questions: self.room.clone(),
             staff: self.staff.clone(),
             screens: self.screens.clone(),
         };

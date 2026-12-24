@@ -7,6 +7,7 @@ use co_core::{EveryLine as _, Plan, Row};
 use co_github::github::GitHub;
 
 use crate::board::Links;
+use crate::raised::TaskQuestions;
 use crate::roster::{Directory, DirectoryError};
 use crate::store::{Store, StoreError};
 use crate::task::Task;
@@ -28,8 +29,13 @@ pub enum PageError {
 
 impl Page {
     /// The page of `task` in `store`, its PRs' states read from `github`; without one, each PR shows by
-    /// its turn.
-    pub fn of(store: &Store, task: &Task, github: Option<&dyn GitHub>) -> Result<Page, PageError> {
+    /// its turn. Without `questions` it says that they are not known.
+    pub fn of(
+        store: &Store,
+        task: &Task,
+        github: Option<&dyn GitHub>,
+        questions: Option<&TaskQuestions>,
+    ) -> Result<Page, PageError> {
         let directory = Directory::load(store)?;
         let plan = Plan::from(store.snapshot()?.planned(&task.id)?.as_str());
         let mut page = format!("{}  {}  {}\n", task.id, task.step(), task.title);
@@ -45,7 +51,11 @@ impl Page {
         let open = links.open(task);
         page += &format!("pull requests, {} open of {}\n", open.len(), task.prs.len());
         page.extend(open);
-        let blockers = task.open_blockers();
+        if questions.is_none() {
+            page += "whether a question holds it is not known: the daemon did not tell\n";
+        }
+        let none = TaskQuestions::default();
+        let blockers = questions.unwrap_or(&none).holding(task);
         if !blockers.is_empty() {
             page += "open blockers\n";
         }
@@ -54,7 +64,7 @@ impl Page {
                 "  {} to {}: {}\n",
                 blocker.id,
                 blocker.to,
-                blocker.what.every_line().join(" ")
+                blocker.what().unwrap_or_default().every_line().join(" ")
             );
         }
         let rows = plan.open_rows();

@@ -885,6 +885,7 @@ fn only_a_question_that_blocks_takes_the_place_of_the_other_moves() {
             stands: Stands::Open {
                 asker: DEV.to_owned(),
                 what: "which chain?".to_owned(),
+                beside: Vec::new(),
             },
         };
         let task = task_.id.parse().expect("an id");

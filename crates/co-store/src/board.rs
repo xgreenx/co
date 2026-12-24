@@ -7,12 +7,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Body, Group, Orbit, PrState, PullRequestRef, Refusal, RouteName, StaffLimits, StoreJson};
+use co_core::{At, Body, Group, Orbit, PrState, PullRequestRef, Refusal, RouteName, StaffLimits, StoreJson, TaskId};
 use co_github::LinkState;
 use co_github::github::{ByPr, GitHub};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
+use crate::raised::{RaisedId, Stands, TaskQuestions, TellsQuestions};
 use crate::roster::{Roster, RosterError, Seating};
 use crate::store::{Store, StoreError};
 use crate::task::{NoCarry, Round, Seat, Seated, Step, Stepped, Task, Tasks, Turn};
@@ -62,6 +63,8 @@ pub struct Boards {
     pub limits: StaffLimits,
     /// The decisions' counts, read at each ask.
     pub decisions: Box<DecisionCounts>,
+    /// The questions asked in the tasks.
+    pub questions: Arc<dyn TellsQuestions + Send + Sync>,
 }
 
 impl Boards {
@@ -69,7 +72,7 @@ impl Boards {
     pub fn printed(&self, form: Form) -> Result<Printed, BoardError> {
         let decisions = (self.decisions)(&self.store);
         Ok(Printed(match form {
-            Form::Json => Board::of(&self.store, &self.limits)?
+            Form::Json => Board::asked(&self.store, &self.limits, |tasks| self.questions.of(tasks))?
                 .with_decisions(&decisions)
                 .to_json()?,
             Form::Table => Table::of(&self.store, self.github.as_ref(), &self.publish_log, &decisions)?.to_string(),
@@ -132,6 +135,29 @@ pub struct OpenBlocker {
     pub to: String,
     /// When it was raised.
     pub at: At,
+}
+
+impl OpenBlocker {
+    /// What holds the other moves of `task`, by its blockers and `questions`.
+    fn all(task: &Task, questions: &TaskQuestions) -> Vec<OpenBlocker> {
+        let role = |asker: &str| task.members.get(asker).cloned().unwrap_or_default();
+        let open = questions.holding(task).into_iter().filter_map(|raised| {
+            let Stands::Open { asker, what, .. } = raised.stands else {
+                return None;
+            };
+            Some(OpenBlocker {
+                role: match &raised.id {
+                    RaisedId::Blocker(id) => task.blockers.get(id)?.body.role.clone(),
+                    RaisedId::Question(_) => role(&asker),
+                },
+                id: raised.id.to_string(),
+                what,
+                to: raised.to,
+                at: raised.since,
+            })
+        });
+        open.collect()
+    }
 }
 
 /// A task as the board shows it, and as `co task list --json` writes it.
@@ -201,18 +227,6 @@ impl Listed {
                 })
             })
             .collect();
-        let blockers = task
-            .blockers
-            .iter()
-            .filter(|(id, _)| !task.resolutions.contains_key(*id))
-            .map(|(_, raised)| OpenBlocker {
-                id: raised.body.id.clone(),
-                role: raised.body.role.clone(),
-                what: raised.body.what.clone(),
-                to: raised.body.to.clone(),
-                at: raised.at,
-            })
-            .collect();
         Listed {
             id: task.id.clone(),
             title: task.title.clone(),
@@ -221,7 +235,7 @@ impl Listed {
             steps: task.steps.iter().map(ListedStep::from).collect(),
             members: task.members.iter().map(member).collect(),
             prs,
-            blockers,
+            blockers: OpenBlocker::all(task, &TaskQuestions::default()),
             orbit: place.map(|place| place.orbit),
             placed: place.map(|place| place.since),
             decisions: 0,
@@ -250,6 +264,9 @@ pub enum BoardError {
     /// The board does not write as JSON.
     #[error("the board writes as no JSON: {0}")]
     Json(#[from] serde_json::Error),
+    /// Nobody told the questions of its tasks.
+    #[error(transparent)]
+    Questions(#[from] Refusal),
 }
 
 impl From<BoardError> for Refusal {
@@ -279,13 +296,28 @@ impl Lineup {
 }
 
 impl Board {
-    /// The board of `store`, read without its lock; `limits` keep a standing member from the seats it never takes.
+    /// The board of `store`, read without its lock; `limits` keep a standing member from the seats it never takes. Its
+    /// open blockers are those of the tasks' own logs.
     pub fn of(store: &Store, limits: &StaffLimits) -> Result<Board, BoardError> {
+        Board::asked(store, limits, |_| Ok(TaskQuestions::default()))
+    }
+
+    /// The board as [`Board::of`] reads it, with the `questions` that hold a task's moves among its blockers.
+    fn asked(
+        store: &Store,
+        limits: &StaffLimits,
+        questions: impl FnOnce(&[TaskId]) -> Result<TaskQuestions, Refusal>,
+    ) -> Result<Board, BoardError> {
         let standing = Roster::of(store)?.seating(limits);
         let lineup = Lineup::of(store)?;
-        let tasks = lineup.tasks.iter().map(|task| Listed::of(task, &standing)).collect();
+        let ids: Vec<TaskId> = lineup.tasks.iter().filter_map(|task| task.id.parse().ok()).collect();
+        let questions = questions(&ids)?;
+        let listed = lineup.tasks.iter().map(|task| Listed {
+            blockers: OpenBlocker::all(task, &questions),
+            ..Listed::of(task, &standing)
+        });
         Ok(Board {
-            tasks,
+            tasks: listed.collect(),
             unreadable: lineup.broken,
         })
     }

@@ -63,6 +63,8 @@ pub enum Stands {
         asker: String,
         /// Its line.
         what: String,
+        /// Its other texts, for whoever judges whether it may show.
+        beside: Vec<String>,
     },
     /// It ended then.
     Ended(At),
@@ -127,6 +129,7 @@ impl TaskQuestions {
                 None => Stands::Open {
                     asker: raised.session.clone(),
                     what: raised.body.what.clone(),
+                    beside: raised.body.texts().map(str::to_owned).collect(),
                 },
             },
         });
@@ -138,4 +141,10 @@ impl TaskQuestions {
 pub trait TellsQuestions {
     /// The questions of `tasks`, the ended ones too, in the order asked. An error where nobody tells them.
     fn of(&self, tasks: &[TaskId]) -> Result<TaskQuestions, Refusal>;
+}
+
+impl<T: TellsQuestions + ?Sized> TellsQuestions for &T {
+    fn of(&self, tasks: &[TaskId]) -> Result<TaskQuestions, Refusal> {
+        T::of(self, tasks)
+    }
 }

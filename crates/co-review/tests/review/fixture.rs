@@ -108,10 +108,11 @@ pub(crate) fn unanswered() -> Stands {
     Stands::Open {
         asker: "local_asker".to_owned(),
         what: "Which colour?".to_owned(),
+        beside: Vec::new(),
     }
 }
 
-impl TellsQuestions for &AskedOf {
+impl TellsQuestions for AskedOf {
     fn of(&self, tasks: &[TaskId]) -> Result<TaskQuestions, Refusal> {
         let told = self.0.borrow().clone();
         let told = told.ok_or_else(|| Refusal::new("nobody tells the open questions"))?;

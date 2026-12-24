@@ -47,6 +47,31 @@ pub struct Question {
     pub told: Vec<Whom>,
 }
 
+impl Question {
+    /// Each text it holds.
+    fn texts(&self) -> Vec<String> {
+        // Every field is named: a new one does not build before its texts are here.
+        let Question {
+            id: _,
+            at: _,
+            asker: _,
+            about,
+            what,
+            why,
+            choices,
+            recommend,
+            because,
+            blocks: _,
+            needs: _,
+            told: _,
+        } = self;
+        let said = choices.iter().flat_map(|choice| [choice.say.as_str(), &choice.then]);
+        let written = [what.as_str(), why, because].into_iter().chain(said);
+        let written = written.chain(recommend.as_ref().map(Say::as_str)).map(str::to_owned);
+        written.chain(about.row.as_ref().map(ToString::to_string)).collect()
+    }
+}
+
 /// A question asked, with the ask that carries it to who answers it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Asked {
@@ -193,6 +218,7 @@ impl From<&Open> for Raised {
             stands: Stands::Open {
                 asker: open.question.asker.clone(),
                 what: open.question.what.clone(),
+                beside: open.question.texts(),
             },
         }
     }

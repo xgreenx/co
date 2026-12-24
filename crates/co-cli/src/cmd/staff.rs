@@ -10,7 +10,7 @@ use co_core::company::OWNER;
 use co_core::daemon::{self, Daemon, Unanswered};
 use co_core::{
     At, Build, Clock, CompanySession, Home, HookRoom, LauncherRecord, MANAGER, MemberName, PlanLimit, Refusal,
-    SessionRecords, StaffRoute, Unwound, WordId,
+    SessionRecords, StaffRoute, TaskId, Unwound, WordId,
 };
 use co_messages::envelope::{Delivery, HeldRoute, Kind, Outgoing, PromptRoute, SendRoute, StandsRoute, Told};
 use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute};
@@ -22,6 +22,7 @@ use co_staff::doorbell::Doorbell;
 use co_staff::harness::launcher::{Exit, Launch, Mail, Timing, Unread};
 use co_staff::wake::{BESIDE, WAKE};
 use co_staff::wakes::Wakes;
+use co_store::raised::{TaskQuestions, TellsQuestions as _};
 use co_store::roster::{Change, Directory, FOLDER, Hire, Proof, Quieted, Roster, Session};
 use co_store::store::Store;
 use jiff::Timestamp;
@@ -786,6 +787,9 @@ pub trait Stands {
     /// answer and its owed answers on what it learned.
     fn items(&self) -> Result<Vec<Item>, Refusal>;
 
+    /// The questions asked in `tasks`.
+    fn questions(&self, tasks: &[TaskId]) -> Result<TaskQuestions, Refusal>;
+
     /// The owner's decisions that hold for the member's open rows, as `room` takes them; none when none holds.
     fn decided(&self, room: HookRoom) -> Result<Option<String>, Refusal>;
 }
@@ -799,6 +803,10 @@ impl Stands for Company<'_> {
 
     fn items(&self) -> Result<Vec<Item>, Refusal> {
         self.queue()
+    }
+
+    fn questions(&self, tasks: &[TaskId]) -> Result<TaskQuestions, Refusal> {
+        self.of(tasks)
     }
 
     fn decided(&self, room: HookRoom) -> Result<Option<String>, Refusal> {
@@ -876,7 +884,7 @@ impl CardArgs {
                 if manages {
                     let mut room = self.room();
                     room.take(&text);
-                    text.push_str(&ManagerCard::of(desk.store, desk.stands.items(), co)?.text(room));
+                    text.push_str(&ManagerCard::of(desk.store, desk.stands, co)?.text(room));
                 }
             }
         }
