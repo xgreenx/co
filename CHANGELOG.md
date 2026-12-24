@@ -32,7 +32,7 @@ The first version with a number of its own. "Before" means a program built from 
 **What you may add,** each with an example in the sample's `build` folder
 
 - `[[gate.merge.marked]]`, `[[gate.merge.asked]]` and `[[gate.merge.reasons]]` in `approvals.toml`: which files the owner merges and which the company does, after whose check.
-- `[gate.merge.self]` in `approvals.toml`: which merge lines could merge by themselves, and which importances and paths stay a person's. `co self-merge try <link>` says what keeps a pull request from it, and merges nothing. A `co` from before this version leaves every merge to the owner while the table stands: update each first.
+- `[gate.merge.self]` in `approvals.toml`: which merge lines could merge by themselves, and which importances and paths stay a person's. `co self-merge try <link>` says what keeps a pull request from it, and merges nothing. `co self-merge on` and `off` keep the switch: a manager turns it on, any member off, and no version merges by it yet. A `co` from before this version leaves every merge to the owner while the table stands: update each first.
 - `[gate.merge.own_checks]` in `approvals.toml`: the tasks in which an author's own approve is enough where no path and no tag asks for more.
 - `wake.toml`: the MCP servers a woken session starts with.
 - `budget.toml`: where `co` reads how much of the weekly budget is used, so that the manager hears when it runs out early.
