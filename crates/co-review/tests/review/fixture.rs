@@ -20,6 +20,7 @@ use co_messages::queue::HeldPr;
 use co_review::company::{Company, CompanyError};
 use co_review::holds::Holds;
 use co_review::plan::{HandFile, Rewrite};
+use co_store::log::LogRow as _;
 use co_store::raised::{Raised, RaisedId, Stands, TaskQuestions, TellsQuestions};
 use co_store::roster::{Change, FOLDER, Session};
 use co_store::store::{Store, StoreError, Writer, Writers};
@@ -501,30 +502,13 @@ impl<T> Refused for Result<T, CompanyError> {
 
 /// git and files in a folder of the test's.
 pub(crate) trait Tree {
-    /// [`co_fixtures::github::Repo::git`]'s output, trimmed.
-    fn git(&self, args: &[&str]) -> Outcome<String>;
-
     /// Writes `name` with `text`.
     fn put(&self, name: &str, text: &str) -> Outcome;
-
-    /// Commits every file here with `message`; the new commit's sha.
-    fn commit(&self, message: &str) -> Outcome<String>;
 }
 
 impl Tree for Path {
-    fn git(&self, args: &[&str]) -> Outcome<String> {
-        use co_fixtures::github::Repo;
-        Ok(Repo::git(self, args)?.trim().to_owned())
-    }
-
     fn put(&self, name: &str, text: &str) -> Outcome {
         fs::write(self.join(name), text)?;
         Ok(())
-    }
-
-    fn commit(&self, message: &str) -> Outcome<String> {
-        self.git(&["add", "-A"])?;
-        self.git(&["commit", "-qm", message])?;
-        self.git(&["rev-parse", "HEAD"])
     }
 }

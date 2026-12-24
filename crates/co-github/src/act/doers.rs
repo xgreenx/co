@@ -12,7 +12,7 @@ use co_core::{Account, At, Clock, Doer, Repo, RunError};
 use co_sys::FileLock;
 use jiff::Timestamp;
 
-use crate::act::program::Programs;
+use crate::act::program::{Programs, Runnable as _};
 use crate::act::pull_request::OnPull;
 use crate::act::release::OnRelease;
 use crate::act::workflow::OnRun;
@@ -171,7 +171,7 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
                 Some(APP_LOGIN.to_owned())
             }
             Doer::Program { file, login } => {
-                self.programs.ready(file)?;
+                file.ready(&self.programs.folder)?;
                 login.clone()
             }
         };

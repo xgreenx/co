@@ -16,6 +16,7 @@ use co_core::{
     Assigned, Body, Build, CompanyRoles, Config, Decision, Event, Fix, GateName, Group, Joined, MANAGER, PrLinked,
     PrState, PullRequestRef, Scope, Sha, Subject, Tags, Trigger, Verdict,
 };
+use co_fixtures::github::Repo as _;
 use co_fixtures::github::{FakeGitHub, opened};
 use co_fixtures::store::{command, repository};
 use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, commit_id, pull, subject};
@@ -29,6 +30,7 @@ use co_review::findings::Findings;
 use co_review::holds::Untold;
 use co_review::live::{AtHead, Live, Read};
 use co_review::verdict::{Judgment, Word};
+use co_store::log::LogRow as _;
 use co_store::roster::{CLAUDE, Change, FOLDER, Session};
 use co_store::store::StoreError;
 use co_store::task::{Carries, Entry, NoCarry, Task, Tasks};
@@ -1426,7 +1428,7 @@ impl Clone {
             2000 => TWO_THOUSAND.copy(&path)?,
             _ => return Err(format!("no prepared clone has {lines} lines").into()),
         }
-        let commits = path.git(&["log", "--reverse", "--format=%H"])?;
+        let commits = path.run(&["log", "--reverse", "--format=%H"]);
         let mut commits = commits.lines().map(str::to_owned);
         Ok(Clone {
             bench,
@@ -1439,16 +1441,16 @@ impl Clone {
     /// Commits a base whose a.txt has `lines` lines, a head that changes each of them, and five heads that each add a
     /// file.
     fn fill(path: &Path, lines: usize) -> Outcome {
-        path.git(&["init", "-q", "-b", "main"])?;
+        path.run(&["init", "-q", "-b", "main"]);
         let text = |suffix: &str| (0..lines).map(|n| format!("line {n}{suffix}\n")).collect::<String>();
         path.put("a.txt", &text(""))?;
-        path.commit("base")?;
+        path.commit_all("base");
         path.put("a.txt", &text(" two"))?;
-        path.commit("head 0")?;
+        path.commit_all("head 0");
         for n in 1..6 {
             let added = (0..40).map(|k| format!("b{n} line {k}\n")).collect::<String>();
             path.put(&format!("b{n}.txt"), &added)?;
-            path.commit(&format!("head {n}"))?;
+            path.commit_all(&format!("head {n}"));
         }
         Ok(())
     }
@@ -1602,14 +1604,14 @@ fn a_since_read_over_a_merge_of_the_base_records_and_prints_one_change() -> Outc
     let mut clone = Clone::open(100)?;
     let path = clone.path.clone();
     clone.typed("peer", clone.heads.last().ok_or("a head")?, Typed::whole())?;
-    path.git(&["checkout", "-q", "-b", "trunk", &clone.base])?;
+    path.run(&["checkout", "-q", "-b", "trunk", &clone.base]);
     path.put("d.txt", &"on the base\n".repeat(2000))?;
-    let tip = path.commit("the base moves on")?;
-    path.git(&["checkout", "-q", "main"])?;
-    path.git(&["merge", "-q", "--no-edit", "trunk"])?;
+    let tip = path.commit_all("the base moves on");
+    path.run(&["checkout", "-q", "main"]);
+    path.run(&["merge", "-q", "--no-edit", "trunk"]);
     path.put("c.txt", "the PR's own\n")?;
-    let head = path.commit("one more file")?;
-    let start = path.git(&["rev-parse", "HEAD~"])?.trim().to_owned();
+    let head = path.commit_all("one more file");
+    let start = path.run(&["rev-parse", "HEAD~"]);
     clone.base = tip.clone();
     clone.heads.push(head.clone());
     let own = clone.tree_diff(&start, &head)?;
@@ -1746,7 +1748,7 @@ fn every_path_prints_as_the_tree_names_it() -> Outcome {
     fs::write(&held, "x\n")?;
     let blob = clone
         .path
-        .git(&["hash-object", "-w", held.to_str().ok_or("a UTF-8 path")?])?;
+        .run(&["hash-object", "-w", held.to_str().ok_or("a UTF-8 path")?]);
     let paths: [&[u8]; 5] = [
         b".claude/x.md",
         b"CLAUDE.md",
@@ -1762,8 +1764,8 @@ fn every_path_prints_as_the_tree_names_it() -> Outcome {
             .status()?;
         assert!(added.success(), "{}", String::from_utf8_lossy(path));
     }
-    clone.path.git(&["commit", "-qm", "paths the copy cannot hold"])?;
-    let head = clone.path.git(&["rev-parse", "HEAD"])?;
+    clone.path.run(&["commit", "-qm", "paths the copy cannot hold"]);
+    let head = clone.path.run(&["rev-parse", "HEAD"]);
     clone.heads.push(head);
     let printed = clone.diff("peer", false, None)?;
     for path in [".claude/x.md", "CLAUDE.md", "review-config/y.md", "A.txt"] {
@@ -1783,18 +1785,18 @@ fn a_partial_clone_prints_the_diff_and_reads_since() -> Outcome {
     let root = clone.bench.folder.suite().root().to_path_buf();
     let origin = root.join("origin.git");
     let named = |path: &Path| path.to_str().map(str::to_owned).ok_or("a UTF-8 path");
-    root.git(&["clone", "-q", "--bare", &named(&clone.path)?, &named(&origin)?])?;
-    origin.git(&["config", "uploadpack.allowFilter", "true"])?;
+    root.run(&["clone", "-q", "--bare", &named(&clone.path)?, &named(&origin)?]);
+    origin.run(&["config", "uploadpack.allowFilter", "true"]);
     let partial = root.join("partial");
     let url = format!("file://{}", named(&origin)?);
-    root.git(&[
+    root.run(&[
         "clone",
         "-q",
         "--no-checkout",
         "--filter=blob:none",
         &url,
         &named(&partial)?,
-    ])?;
+    ]);
     let full = clone.diff("peer", false, None)?;
     clone.path = partial;
     assert_eq!(clone.diff("peer", false, None)?, full);

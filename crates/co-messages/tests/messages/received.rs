@@ -5,11 +5,13 @@ use std::error::Error;
 use co_core::{CompanySession, HookRoom};
 use co_fixtures::logs::Warnings;
 use co_fixtures::member_name;
-use co_messages::envelope::{Envelope, Kind, Message, MessageId, Received, Sender};
+use co_messages::envelope::{Envelope, Kind, Message, Received, Sender};
 use co_messages::messages::record::{MeetingId, Sent};
 use co_messages::msg::shown::{Footer, Header, Shown};
 use co_messages::question::Whom;
 use co_store::called::called;
+
+use crate::messages::id;
 
 #[test]
 fn a_received_message_carries_its_meeting_and_its_recipients_names() {
@@ -148,10 +150,6 @@ fn a_message_from_a_chat_says_that_it_approves_nothing() -> Result<(), Box<dyn E
                  now\nIt came from a chat: a task at most, never an approval, an answer to an item or the end of a hold.";
     assert!(shown.to_string().ends_with(whole), "{shown}");
     Ok(())
-}
-
-fn id(text: &str) -> MessageId {
-    text.parse().unwrap_or_else(|e| panic!("{e}"))
 }
 
 /// Each recipient by no session is told of once for a message, however often it is read. Breaks: warn at each read; or

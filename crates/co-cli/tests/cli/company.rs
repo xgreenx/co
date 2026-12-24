@@ -31,6 +31,7 @@ use co_messages::messages::record::Wake;
 use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute};
 use co_messages::question::{self, AskRoute, Asking, Placed};
 use co_messages::queue::{Item, QueueCheck, Resolve, ResolveRoute, Resolved, ReviewAsk, Stop};
+use co_store::log::LogRow as _;
 use co_store::raised::TaskQuestions;
 use co_store::roster::{Change, FOLDER};
 use co_store::store::{Store, StoreError};

@@ -17,6 +17,7 @@ use co_ledger::decisions::{
     SourceError, Unit, WORDS_DECIDE,
 };
 use co_ledger::{LogError, Projects, Signature};
+use co_store::log::LogRow as _;
 use co_store::store::{CURRENT, Store, StoreError};
 use co_store::task::{Task, TaskFile, Tasks};
 use jiff::civil::date;
@@ -33,7 +34,7 @@ const TASK_FILES: [TaskFile; 4] = [
 ];
 
 /// This checkout's approvals, whose credential patterns `co decision add` refuses.
-fn approvals() -> Approvals {
+pub(crate) fn approvals() -> Approvals {
     Config::load(&Build::compiled())
         .expect("this checkout's build files load")
         .approvals
@@ -158,7 +159,7 @@ impl Disk {
             .create(true)
             .append(true)
             .open(folder.join(CURRENT))?;
-        writeln!(log, "{line}")?;
+        writeln!(log, "{}", line.line()?)?;
         Ok(decision)
     }
 }
@@ -220,7 +221,7 @@ impl Records {
         let (decision, line) = self
             .ledger()?
             .add(checked, "2026-12-17T10:00:00+00:00".parse::<At>()?)?;
-        self.log.push_str(&format!("{line}\n"));
+        self.log.push_str(&format!("{}\n", line.line()?));
         Ok(decision)
     }
 
@@ -229,7 +230,7 @@ impl Records {
         let (decision, line) = self
             .ledger()?
             .correct(id, said.parse()?, "2026-12-19T00:30:00+00:00".parse::<At>()?)?;
-        self.log.push_str(&format!("{line}\n"));
+        self.log.push_str(&format!("{}\n", line.line()?));
         Ok(decision)
     }
 
@@ -745,7 +746,7 @@ fn a_rewritten_line_is_found_by_the_question_it_replaced() -> Outcome {
         },
         &records.approvals,
     )?;
-    records.log.push_str(&format!("{line}\n"));
+    records.log.push_str(&format!("{}\n", line.line()?));
 
     let printed = records.recalled(&[asked])?;
 

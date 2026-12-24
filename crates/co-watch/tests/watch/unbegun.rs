@@ -163,7 +163,7 @@ impl Asks {
             panic!("the turn did not run: {passed:?}")
         };
         ids.into_iter()
-            .map(|id| self.desk.logged(id))
+            .map(|id| self.desk.room.logged(id))
             .map(|sent| (sent.to.join(" "), sent.wake, sent.text))
             .collect()
     }

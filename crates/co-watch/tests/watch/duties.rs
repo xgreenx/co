@@ -13,14 +13,15 @@ use std::time::{Duration, Instant};
 
 use co_core::company::{DAILY_ALERT, OWNER};
 use co_core::{At, Clock, Command, CommandRunner, Done, RunError};
+use co_fixtures::clock::Hands;
 use co_fixtures::tasks::TaskFolder;
-use co_messages::envelope::MessageId;
 use co_messages::messages::WATCHER;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Sent, Wake};
 use co_messages::messages::room::Room;
 use co_messages::msg::notices::WatcherSends;
 use co_store::called::called;
+use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER};
 use co_store::store::Store;
 use co_watch::alertwatch::{AlertSource, AlertsTold, ClusterError, DailyLine, Kube, Kubectl, SiteAlerts};
@@ -148,16 +149,6 @@ impl Kube for Clusters {
     }
 }
 
-/// A clock a test moves.
-#[derive(Clone)]
-pub struct Moved(pub Arc<Mutex<Timestamp>>);
-
-impl Clock for Moved {
-    fn now(&self) -> Timestamp {
-        *self.0.lock().unwrap()
-    }
-}
-
 /// A duty's record as the daemon saved it.
 #[derive(Debug, Deserialize)]
 struct Saved<T> {
@@ -222,7 +213,7 @@ pub(crate) struct Desk {
     state: TempDir,
     pub(crate) room: Arc<Room>,
     clusters: Clusters,
-    now: Moved,
+    now: Hands,
     pub(crate) duties: Arc<Duties>,
     source: Arc<AlertSource>,
     /// The mailroom's seq once it started, before any message.
@@ -240,7 +231,7 @@ impl Desk {
         tasks.staffed();
         let store = Arc::new(Store::folder(tasks.root().to_owned()));
         let state = tempfile::tempdir().unwrap();
-        let now = Moved(Arc::new(Mutex::new(MORNING.parse().unwrap())));
+        let now = Hands::at(MORNING.parse().unwrap());
         let history = History {
             tasks: "9a8b7c".into(),
             log: Vec::new(),
@@ -304,18 +295,9 @@ impl Desk {
     /// The texts of the messages a turn sent.
     fn texts(&self, passed: Passed) -> Vec<String> {
         match passed {
-            Passed::Told(ids) => ids.into_iter().map(|id| self.logged(id).text).collect(),
+            Passed::Told(ids) => ids.into_iter().map(|id| self.room.logged(id).text).collect(),
             other => panic!("the turn did not run: {other:?}"),
         }
-    }
-
-    /// The message logged as `id`.
-    pub(crate) fn logged(&self, id: MessageId) -> Sent {
-        self.room
-            .read(|mailroom| mailroom.line(id))
-            .unwrap_or_else(|| panic!("{id} is not logged"))
-            .message()
-            .unwrap_or_else(|e| panic!("{e}"))
     }
 
     /// How many messages the mailroom logged since it started.
@@ -324,7 +306,7 @@ impl Desk {
     }
 
     pub(crate) fn at(&self, now: &str) {
-        *self.now.0.lock().unwrap() = now.parse().unwrap();
+        self.now.set(now.parse().unwrap());
     }
 
     /// A change, such as the owner's hold or its lift, appended to the roster.
@@ -364,7 +346,7 @@ fn an_alert_that_starts_firing_tells_the_team_lead_once() {
     let Passed::Told(ids) = desk.alerts_turn() else {
         panic!("the turn did not run")
     };
-    let sent: Vec<Sent> = ids.into_iter().map(|id| desk.logged(id)).collect();
+    let sent: Vec<Sent> = ids.into_iter().map(|id| desk.room.logged(id)).collect();
     let shape: Vec<_> = sent
         .iter()
         .map(|m| {
@@ -400,7 +382,7 @@ fn the_daily_line_goes_to_the_managers_once_a_day_from_its_time() {
     let Passed::Told(ids) = desk.daily_turn() else {
         panic!("the turn did not run")
     };
-    let sent: Vec<Sent> = ids.into_iter().map(|id| desk.logged(id)).collect();
+    let sent: Vec<Sent> = ids.into_iter().map(|id| desk.room.logged(id)).collect();
     let shape: Vec<_> = sent
         .iter()
         .map(|m| (m.address.as_str(), m.notice, m.to.clone()))
@@ -693,7 +675,7 @@ fn the_run_watch_starts_from_its_record_and_asks_the_managers_about_a_billing_bl
     let Passed::Told(ids) = desk.duties.turn(&mut runs) else {
         panic!("the turn did not run")
     };
-    let sent: Vec<Sent> = ids.into_iter().map(|id| desk.logged(id)).collect();
+    let sent: Vec<Sent> = ids.into_iter().map(|id| desk.room.logged(id)).collect();
     let shape: Vec<_> = sent
         .iter()
         .map(|m| (m.sender.as_str(), m.address.as_str(), m.notice, m.to.clone()))

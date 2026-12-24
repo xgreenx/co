@@ -286,7 +286,7 @@ impl Pressing {
     /// Refuses the next item of `kept` where the owner stopped all work after he last let the list run, and where that
     /// can't be read. A list that he lets run while the stop stands goes on: his later word counts.
     fn may_start(&self, kept: &KeptList) -> Result<(), NotPressed> {
-        match Roster::of(&self.store)?.hold {
+        match Roster::of(&*self.store)?.hold {
             Some(hold) if hold.at >= kept.said_at() => Err(NotPressed::AllStopped),
             Some(_) | None => Ok(()),
         }

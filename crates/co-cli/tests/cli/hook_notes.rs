@@ -10,8 +10,9 @@ use co_cli::cmd::hook::lines::Lines;
 use co_core::{Approvals, Build, Config, Home};
 use co_ledger::Signature;
 use co_ledger::notes::{
-    AnyOf, Event, Form, LOG, Move, Moving, Needed, Notes, On, Showing, Showings, Shown, Source, Without,
+    AnyOf, Event, Form, Line, Move, Moving, Needed, Notes, On, Showing, Showings, Shown, Source, Without,
 };
+use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER};
 use tempfile::TempDir;
 
@@ -79,7 +80,7 @@ impl Desk {
             },
             &approvals,
         )?;
-        self.append(LOG.folder, &line)
+        self.append(Line::FOLDER, &line.line()?)
     }
 
     /// Adds a note, which waits for its reader: its id.
@@ -87,7 +88,7 @@ impl Desk {
         let checked = form.checked(&self.approvals()?)?;
         let notes: Notes = self.log()?.parse()?;
         let (standing, line) = notes.add(checked, "dry-writer", None, "2026-12-22T08:30:00+00:00".parse()?)?;
-        self.append(LOG.folder, &line)?;
+        self.append(Line::FOLDER, &line.line()?)?;
         Ok(standing.note.id.to_string())
     }
 
@@ -98,7 +99,7 @@ impl Desk {
 
     /// The notes' log.
     fn log(&self) -> Result<String, Box<dyn Error>> {
-        let path = self.tasks.path().join(LOG.folder).join("events.jsonl");
+        let path = self.tasks.path().join(Line::FOLDER).join("events.jsonl");
         Ok(if path.exists() {
             fs::read_to_string(path)?
         } else {
@@ -319,12 +320,12 @@ fn the_next_hook_brings_the_note_of_a_refused_call() -> Outcome {
 #[test]
 fn a_line_that_does_not_read_costs_itself_alone() -> Outcome {
     let desk = Desk::open()?;
-    desk.append(LOG.folder, r#"{"v": 2, "kind": "judged"}"#)?;
-    desk.append(LOG.folder, "no line")?;
+    desk.append(Line::FOLDER, r#"{"v": 2, "kind": "judged"}"#)?;
+    desk.append(Line::FOLDER, "no line")?;
     let sound = Desk::open()?;
     sound.live(workflow()?)?;
     for line in sound.log()?.lines() {
-        desk.append(LOG.folder, line)?;
+        desk.append(Line::FOLDER, line)?;
     }
     assert_eq!(desk.refused_push("developer", CONVERSATION)?.as_deref(), Some(SHOWN));
     Ok(())

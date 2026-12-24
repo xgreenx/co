@@ -6,9 +6,10 @@ use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
 use co_core::{At, MemberName, NoteId, Refusal};
-use co_ledger::notes::{AnyOf, LOG, Needed, Notes, On, Showing, Showings, Standing, Topic};
+use co_ledger::notes::{AnyOf, Line as NoteLine, Needed, Notes, On, Showing, Showings, Standing, Topic};
 use co_messages::members::KeptStaff;
 use co_shown::{Line, Screens};
+use co_store::log::LogRow as _;
 use co_store::store::Store;
 use serde::{Deserialize, Serialize};
 
@@ -112,7 +113,7 @@ impl Serves for LiveNotes {
     /// The live notes. One that names what the list holds, in a field the page does not show too, is missing.
     fn serve(&self, (): ()) -> Result<Learned, Refusal> {
         let reader = Reader::of(&self.staff, &*self.screens)?;
-        let (notes, lost) = Notes::readable(&LOG.text(&*self.store)?);
+        let (notes, lost) = Notes::readable(&NoteLine::log_text(&*self.store)?);
         let shown =
             Showings::at(&self.shown).map_err(|error| Refusal::new(format!("{}: {error}", self.shown.display())))?;
         let mut of: HashMap<NoteId, Vec<Showing>> = HashMap::new();

@@ -127,7 +127,7 @@ impl Merges {
             panic!("the turn did not run")
         };
         ids.into_iter()
-            .map(|id| self.desk.logged(id))
+            .map(|id| self.desk.room.logged(id))
             .map(|sent| {
                 assert_eq!((sent.notice, sent.wake), (true, Some(Wake::Ride)));
                 let (_, lines) = sent.text.split_once('\n').expect("a first line");

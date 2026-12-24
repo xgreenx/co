@@ -6,14 +6,14 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use co_core::{At, Command, CommandRunner, Done, Home, MANAGER, Refusal, RunError};
 use co_docker::{AskExtend, AskHold, DockerRules, DoneRoute, ExtendRoute, Holder, OwnersMachine as _, Power, Wish};
 use co_messages::answer::Answer;
+use co_messages::doubles::Planted;
 use co_messages::envelope::Asking;
 use co_messages::messages::room::Part;
-use co_messages::send::Secrets;
 use co_store::roster::Change;
 use co_watch::dockerkeep::{Coming, DockerDesk, DockerKeep, Keeping};
 use jiff::{SignedDuration, Timestamp};
@@ -24,15 +24,6 @@ const TASK: &str = "T-0001";
 const FIRST: &str = "2100-01-01T10:00:00Z";
 /// Long enough for a loaded Mac.
 const SOON: Duration = Duration::from_secs(30);
-
-/// No text holds a credential but one that names it.
-struct Planted;
-
-impl Secrets for Planted {
-    fn secret(&self, text: &str) -> Option<String> {
-        text.contains("ghp_planted").then(|| "ghp_…".to_owned())
-    }
-}
 
 /// What goes wrong, or on, in the machine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -227,8 +218,11 @@ impl Bench {
     fn end(&mut self) {
         let desk = self.asks();
         drop(self.keep.take());
-        // Its answers end only once it has.
-        while Bench::done_at(&desk, "nobody").is_ok() {}
+        // Its answers end only once it has, and each ask waits for one.
+        let told = Instant::now();
+        while Bench::done_at(&desk, "nobody").is_ok() {
+            assert!(told.elapsed() < SOON, "the keeper goes on after its stop");
+        }
     }
 
     /// The daemon ends and starts again.

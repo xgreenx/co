@@ -5,6 +5,10 @@
 #![deny(missing_docs)]
 
 #[cfg(feature = "test-helpers")]
+pub mod clock;
+#[cfg(feature = "test-helpers")]
+pub mod daemon;
+#[cfg(feature = "test-helpers")]
 mod exits;
 #[cfg(feature = "test-helpers")]
 pub mod github;
@@ -22,6 +26,8 @@ mod program;
 pub mod renamed;
 #[cfg(feature = "test-helpers")]
 pub mod roles;
+#[cfg(feature = "test-helpers")]
+pub mod staff;
 #[cfg(feature = "test-helpers")]
 pub mod store;
 #[cfg(feature = "test-helpers")]

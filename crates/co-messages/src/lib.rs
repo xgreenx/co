@@ -15,6 +15,8 @@ pub mod answer;
 pub mod awaited;
 pub mod button;
 pub mod door;
+#[cfg(feature = "test-helpers")]
+pub mod doubles;
 pub mod envelope;
 pub mod files;
 pub mod members;

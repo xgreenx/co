@@ -10,7 +10,7 @@ import { crew, everyone, mates } from './team.js'
 import { SETTLES, another, called, day, el, ending, linked, moment, prLink, style, swap } from './dom.js'
 import { loose, opens } from './needs.js'
 import { past } from './past.js'
-import { history, plan, said } from './source.js'
+import { history, plan, reading, said } from './source.js'
 import { svg } from './svg.js'
 import { talk } from './talk.js'
 import { answer, listed, missing, whole } from './waiting.js'
@@ -162,29 +162,25 @@ function finished() {
   const all = fold()
   /** Whose they are, and how many. @type {{ task: string, done: number } | undefined} */
   let of
-  /** The names that stand here, by what they were read for. */
-  let stands = ''
-  /** @type {AbortController | undefined} */
-  let reads
-  async function draw() {
-    if (!of || !all.place.open) return
-    const { task, done } = of
-    const key = `${task} ${done}`
-    if (stands === key) return
-    reads?.abort()
-    const { signal } = (reads = new AbortController())
-    /** @param {HTMLElement} lines */
-    const put = (lines) => signal.aborted || all.fill(`${done} done`, [lines])
-    try {
-      const { rows } = await plan(task, signal)
-      const names = rows.filter((row) => row.state === 'done').map((row) => el('li', '', row.label ?? row.id ?? 'A piece not shown here'))
-      put(el('ul', 'pieces', ...names))
-      if (!signal.aborted) stands = key
-    } catch {
-      put(el('p', 'quiet', 'The plan has no answer now.'))
-    }
+  /** For how many the names here were read; none while none stand. @type {number | undefined} */
+  let stands
+  /** @param {HTMLElement} lines */
+  const put = (lines) => all.fill(`${of?.done} done`, [lines])
+  const reads = reading(async (signal) => {
+    const { task, done } = /** @type {NonNullable<typeof of>} */ (of)
+    return { done, ...(await plan(task, signal)) }
+  }, ({ done, rows }) => {
+    const names = rows.filter((row) => row.state === 'done').map((row) => el('li', '', row.label ?? row.id ?? 'A piece not shown here'))
+    put(el('ul', 'pieces', ...names))
+    stands = done
+  }, () => {
+    if (stands === undefined) put(el('p', 'quiet', 'The plan has no answer now.'))
+  })
+  function draw() {
+    if (!all.place.open) reads.stop()
+    else if (of && stands !== of.done) reads.again()
   }
-  all.place.addEventListener('toggle', () => void draw())
+  all.place.addEventListener('toggle', draw)
   return {
     place: all.place,
     /** @param {string} task @param {number} done */
@@ -195,15 +191,14 @@ function finished() {
       }
       const moved = of?.done !== done
       of = { task, done }
-      if (all.place.open) return void draw()
+      if (all.place.open) return void (moved && draw())
       if (!moved) return
-      stands = ''
+      stands = undefined
       all.fill(`${done} done`, done ? [el('p', 'quiet', 'Reading the plan…')] : [])
     },
     clear() {
-      reads?.abort()
-      of = undefined
-      stands = ''
+      reads.stop()
+      of = stands = undefined
       all.fill('', [])
     },
   }

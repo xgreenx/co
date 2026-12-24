@@ -5,7 +5,7 @@ use std::fmt;
 use clap::Args;
 use co_core::company::OWNER;
 use co_core::{DecisionId, Refusal};
-use co_ledger::decisions::{self, Decision, Hold, Ledger, Moment};
+use co_ledger::decisions::{Decision, Hold, Ledger, Moment};
 
 use crate::cmd::ledger::Office;
 use crate::cmd::word::Quoted;
@@ -29,7 +29,7 @@ pub(crate) struct Whole<'d> {
 impl DecisionShow {
     /// The decision whole, and whether it holds at this moment.
     pub fn run(self, office: &Office<'_>) -> Result<String, Refusal> {
-        let ledger = office.store.read_log(decisions::LOG.folder)?.parse::<Ledger>()?;
+        let ledger = Ledger::of(office.store)?;
         let decision = ledger
             .recorded(self.id)
             .ok_or_else(|| Refusal::new(format!("{} is no decision of the ledger", self.id)))?;

@@ -26,8 +26,9 @@ use co_command::ghapp::{
 };
 use co_command::git::GitSettings;
 use co_core::company::{CHECKOUT, OWNER};
-use co_core::{Acts, ActsError, Build, Clock, Command, CommandRunner, Env, System};
+use co_core::{Acts, ActsError, Build, Command, CommandRunner, Env, System};
 use co_fixtures::Program;
+use co_fixtures::clock::StoppedAt;
 use jiff::{SignedDuration, Timestamp};
 use nix::fcntl::{Flock, FlockArg};
 use nix::unistd::{Uid, getuid};
@@ -171,15 +172,6 @@ fn token(n: usize) -> String {
     format!("ghs_{n:036}")
 }
 
-/// A clock stopped at one time.
-struct Fixed(Timestamp);
-
-impl Clock for Fixed {
-    fn now(&self) -> Timestamp {
-        self.0
-    }
-}
-
 /// A throwaway RSA key at mode 600, as the App's would be, in a folder of its own beside the App's token cache.
 struct Key {
     dir: TempDir,
@@ -208,8 +200,8 @@ impl Key {
     }
 
     /// The App with this key, asking `github` at the time it tells.
-    fn app<'g>(&self, github: &'g FakeGitHub) -> App<&'g FakeGitHub, Fixed> {
-        App::with(self.config.clone(), github, Fixed(github.now))
+    fn app<'g>(&self, github: &'g FakeGitHub) -> App<&'g FakeGitHub, StoppedAt> {
+        App::with(self.config.clone(), github, StoppedAt(github.now))
     }
 
     /// A token for `repo` from another process's App: what it keeps is in the cache.
@@ -404,7 +396,7 @@ fn a_key_that_is_missing_a_link_another_users_or_not_mode_600_is_refused_before_
                 ..key.config.clone()
             },
             &github,
-            Fixed(github.now),
+            StoppedAt(github.now),
         )
     };
     let missing = with_key(key.dir.path().join("missing.pem")).token(REPO).refusal();
@@ -488,7 +480,7 @@ fn the_jwt_is_signed_by_the_key_for_the_app_and_lives_nine_minutes() {
     let app = App::with(
         key.config.clone(),
         &github,
-        Fixed(Timestamp::from_second(1_000_000).expect("a time")),
+        StoppedAt(Timestamp::from_second(1_000_000).expect("a time")),
     );
     let jwt = app.jwt(app.key().expect("a usable key")).expect("a signed JWT");
     let [head, claims, signature] = jwt.split('.').collect::<Vec<_>>()[..] else {
@@ -1082,12 +1074,12 @@ impl Deliveries {
     }
 
     /// An App reading this list, that last asked `ago` minutes before now, and where it keeps that.
-    fn app(&self, key: &Key, ago: i64) -> (App<&Deliveries, Fixed>, Asked) {
+    fn app(&self, key: &Key, ago: i64) -> (App<&Deliveries, StoppedAt>, Asked) {
         let asked = Asked::of(key.dir.path());
         let earlier = App::with(
             key.config.clone(),
             self,
-            Fixed(self.now - SignedDuration::from_mins(ago)),
+            StoppedAt(self.now - SignedDuration::from_mins(ago)),
         );
         assert_eq!(
             earlier.redeliver(&asked).expect("the first ask"),
@@ -1095,7 +1087,7 @@ impl Deliveries {
             "it only starts the time"
         );
         assert_eq!(*self.pages.borrow(), 0, "and reads nothing");
-        (App::with(key.config.clone(), self, Fixed(self.now)), asked)
+        (App::with(key.config.clone(), self, StoppedAt(self.now)), asked)
     }
 }
 
@@ -1188,7 +1180,7 @@ fn an_event_no_attempt_brought_is_asked_for_once_oldest_first() {
     let app = App::with(
         key.config.clone(),
         &later,
-        Fixed(github.now + SignedDuration::from_mins(1)),
+        StoppedAt(github.now + SignedDuration::from_mins(1)),
     );
     assert_eq!(app.redeliver(&asked).expect("the next ask"), 0);
 }
@@ -1205,7 +1197,7 @@ fn a_refused_attempt_holds_up_no_newer_one_and_the_next_ask_covers_it() {
 
     // The third came meanwhile.
     let github = Deliveries::of(&[(4, "third", 0, 202), listed[0], listed[1], listed[2]]);
-    let app = App::with(key.config.clone(), &github, Fixed(github.now));
+    let app = App::with(key.config.clone(), &github, StoppedAt(github.now));
     assert_eq!(app.redeliver(&asked).expect("the next ask"), 1);
     assert_eq!(*github.asked.borrow(), [2], "nothing older than the refused one");
 }
@@ -1295,7 +1287,7 @@ fn an_attempt_still_unanswered_at_one_ask_is_asked_for_at_the_next() {
     let app = App::with(
         key.config.clone(),
         &later,
-        Fixed(github.now + SignedDuration::from_secs(10)),
+        StoppedAt(github.now + SignedDuration::from_secs(10)),
     );
     assert_eq!(app.redeliver(&asked).expect("the next ask"), 1);
 }

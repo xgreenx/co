@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use co_core::{Approvals, At, NoteId, Refusal, Repo, WATCHER};
 use co_github::{GitHub, GitHubError};
-use co_ledger::notes::{self, Move, Moving, Notes, Quotation, Source};
+use co_ledger::notes::{Move, Moving, Notes, Quotation, Source};
 use co_ledger::{LogError, Signature};
 use co_store::store::{Store, StoreError};
 use jiff::Timestamp;
@@ -132,7 +132,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for NoteSources<G> {
             return Ok(Vec::new());
         }
         self.store.write(|write| {
-            let notes = write.read_log(notes::LOG.folder)?.parse::<Notes>()?;
+            let notes = Notes::of(write)?;
             let mut lines = Vec::new();
             for standing in notes.live() {
                 let id = standing.note.id;
@@ -149,7 +149,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for NoteSources<G> {
                     lines.push(line);
                 }
             }
-            write.add_lines(notes::LOG.folder, &lines, "notes whose source changed")?;
+            write.add_rows(&lines, "notes whose source changed")?;
             Ok(Vec::new())
         })
     }

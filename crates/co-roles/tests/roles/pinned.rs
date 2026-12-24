@@ -72,7 +72,7 @@ impl Pinned {
             commit,
         };
         company.roles(true)?;
-        let templates = Path::new(env!("CARGO_MANIFEST_DIR")).join("../co-fixtures/build/templates");
+        let templates = Build::compiled().path().join("templates");
         let copied = Command::new("cp")
             .arg("-R")
             .arg(&templates)

@@ -11,18 +11,19 @@ use super::pinned::{Files, Pinned};
 /// The pin a brief names.
 const PIN: &str = "cccccccccccccccccccccccccccccccccccccccc";
 
-/// The process contractor's company brief, its row in `docs/org.md` and its role.
-fn contract(company: &Pinned) -> Outcome {
-    company
-        .root
-        .join("build/briefs/process-contractor.md")
-        .write("# Process contractor\n\nFind where time goes.\n")?;
-    let row = "| **Process contractor** | `process-contractor`, a company brief | manager | none | nothing |\n";
-    fs::write(company.root.join("docs/org.md"), format!("{ORG}{row}"))?;
-    let toml = company.root.join("build/roles.toml");
-    let role = "\n[role.process-contractor]\nbrief = \"build/briefs/process-contractor.md\"\nmodel = \"opus\"\n\
+impl Pinned {
+    /// Adds the process contractor's company brief, its row in `docs/org.md` and its role.
+    fn contract(&self) -> Outcome {
+        self.root
+            .join("build/briefs/process-contractor.md")
+            .write("# Process contractor\n\nFind where time goes.\n")?;
+        let row = "| **Process contractor** | `process-contractor`, a company brief | manager | none | nothing |\n";
+        fs::write(self.root.join("docs/org.md"), format!("{ORG}{row}"))?;
+        let toml = self.root.join("build/roles.toml");
+        let role = "\n[role.process-contractor]\nbrief = \"build/briefs/process-contractor.md\"\nmodel = \"opus\"\n\
                 tools = [\"Read\"]\ndescription = \"Finds delays.\"\n";
-    Ok(fs::write(&toml, fs::read_to_string(&toml)? + role)?)
+        Ok(fs::write(&toml, fs::read_to_string(&toml)? + role)?)
+    }
 }
 
 #[test]
@@ -140,7 +141,7 @@ fn a_role_with_its_own_text_carries_it_in_place_of_core_and_card() -> Outcome {
 #[test]
 fn a_role_with_a_company_brief_carries_the_brief_and_none_of_the_owners_text() -> Outcome {
     let company = Pinned::open()?;
-    contract(&company)?;
+    company.contract()?;
     let catalog = company.catalog()?;
     let personality = company.personality(&catalog);
     personality.sync()?;
