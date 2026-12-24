@@ -2,7 +2,7 @@
 
 import { called, day, el, ending, linked, moment } from './dom.js'
 
-/** @import { Details, Ended, Hold, Item, Parts, Stand, Task, Waits } from './answers.js' */
+/** @import { Details, Ended, Hold, Item, Owned, Parts, Stand, Task, Waits } from './answers.js' */
 
 /** @typedef {{ key: string, n?: number, by: string | null, what: string, recommend: string | null, since: string, task?: string, link?: string, mark?: string | null, details?: Details, stand?: Stand | null, answered?: Item['answered'] }} Wait */
 
@@ -61,6 +61,12 @@ const line = (text) => el('p', '', ...linked(text))
 /** What an answer ends, as the end of a sentence. @param {Ended} ends */
 export const ended = (ends) => (ends === 'earlier' ? 'an earlier decision.' : `${ends.decision.id}: ${ends.decision.settles}`)
 
+/** Why it is the owner's to decide, as a sentence. @param {Owned} his */
+export function owned(his) {
+  if (his === 'earlier') return 'An earlier decision keeps this for you.'
+  return 'topic' in his ? `You decide on ${his.topic}.` : `${his.decision.id} keeps this for you: ${his.decision.keeps}`
+}
+
 /**
  * All that is known about one, in full: nothing the owner decides on is shortened.
  * @param {Wait} wait
@@ -73,9 +79,10 @@ export function whole({ by: asker, recommend, link, since, details }, { tasks },
   if (!details) {
     return [part(advice), ...ends, el('p', 'quiet', `${asked}, without more details.`)]
   }
-  const { step, why, act, because, choices, takes, by, undo, holds } = details
+  const { step, why, act, because, choices, takes, by, undo, holds, his } = details
   return [
     el('p', 'quiet', step),
+    ...(his ? [part('Why you', line(owned(his)))] : []),
     part('What happened', line(why)),
     part(`What to do: ${takes}`, el('ol', '', ...act.map((one) => el('li', '', ...linked(one))))),
     ...ends,

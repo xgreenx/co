@@ -14,7 +14,7 @@ use crate::github::error::GitHubError;
 use crate::github::gh::Gh;
 use crate::github::graphql::Author;
 use crate::github::process::Run as _;
-use crate::github::rest::{ApprovalState, CommitName, Run};
+use crate::github::rest::{Approval, ApprovalState, CommitName, MergeBase, Run};
 
 /// An environment a run waits for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -154,20 +154,6 @@ struct TriggeredRuns {
     workflow_runs: Vec<Triggered>,
 }
 
-/// An answer to a run that waited for an approval, as GitHub lists it.
-#[derive(Deserialize)]
-struct Answered {
-    environments: Vec<EnvironmentName>,
-    state: ApprovalState,
-    user: Option<Author>,
-}
-
-/// An environment by its name.
-#[derive(Deserialize)]
-struct EnvironmentName {
-    name: String,
-}
-
 /// An environment a run waits for, as GitHub tells it.
 #[derive(Deserialize)]
 struct Pending {
@@ -184,12 +170,6 @@ pub enum Placed {
     Behind(Sha),
     /// The branch doesn't hold it, or there is no such branch.
     Elsewhere,
-}
-
-/// The commit that two others share.
-#[derive(Deserialize)]
-struct Shared {
-    merge_base_commit: CommitName,
 }
 
 /// An environment by its number and name.
@@ -224,7 +204,7 @@ impl Gh {
             Some(last) if last == *commit => return Ok(Placed::Last),
             Some(last) => last,
         };
-        let shared: Shared = self.api.seen(&format!("repos/{repo}/compare/{commit}...{last}"))?;
+        let shared: MergeBase = self.api.seen(&format!("repos/{repo}/compare/{commit}...{last}"))?;
         Ok(match shared.merge_base_commit.sha == *commit {
             true => Placed::Behind(last),
             false => Placed::Elsewhere,
@@ -269,7 +249,7 @@ impl Gh {
     /// Every answer a run got that waited for an approval, one for each environment.
     pub(crate) fn approvals(&self, run: &RunRef) -> Result<Vec<RunApproval>> {
         let route = format!("repos/{}/actions/runs/{}/approvals", run.repo, run.id);
-        let answers: Vec<Answered> = self.api.seen(&route)?;
+        let answers: Vec<Approval> = self.api.seen(&route)?;
         let answers = answers.into_iter().flat_map(|answer| {
             let by = answer.user.map(|user| user.login.to_string()).unwrap_or_default();
             let approved = answer.state == ApprovalState::Approved;

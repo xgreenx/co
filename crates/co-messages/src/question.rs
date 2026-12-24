@@ -121,11 +121,14 @@ pub struct Asking {
     pub because: Option<String>,
     /// The topic whose owner answers it; none asks whom the asker's role escalates to.
     pub topic: Option<String>,
+    /// The decision that keeps it for the owner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_by: Option<DecisionId>,
     /// Who else is blocked until the answer.
     pub needs: Vec<Whom>,
     /// Who else hears the answer.
     pub told: Vec<Whom>,
-    /// What the owner needs beside the question; a manager's alone, whose question goes to the owner.
+    /// What the owner needs beside the question; for one that goes to the owner alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<Box<Draft>>,
 }

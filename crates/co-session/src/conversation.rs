@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError, TryLockError};
 use std::time::SystemTime;
 
-use co_core::Replace as _;
 use co_core::pattern;
+use co_core::{IfThere as _, Replace as _};
 use hex::FromHexError;
 use regex::bytes::Regex;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
@@ -196,19 +196,17 @@ impl Transcript {
 
     /// Whether the transcript was last written at `since` or after; not when it is gone.
     fn written_since(&self, since: SystemTime) -> io::Result<bool> {
-        match fs::metadata(self.path()) {
-            Ok(metadata) => Ok(metadata.modified()? >= since),
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
-            Err(error) => Err(error),
-        }
+        let Some(metadata) = fs::metadata(self.path()).if_there()? else {
+            return Ok(false);
+        };
+        Ok(metadata.modified()? >= since)
     }
 
     /// The ids of the transcript's entries: those `kept` holds and those of the lines past its place, or all of them
     /// when it no longer holds; none of a transcript removed before the read.
     fn ids(&self, kept: Option<Ids>) -> io::Result<Ids> {
-        let file = match File::open(self.path()) {
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Ids::default()),
-            file => file?,
+        let Some(file) = File::open(self.path()).if_there()? else {
+            return Ok(Ids::default());
         };
         let kept = kept.unwrap_or_default();
         let mut lines = Forward::open(file, kept.place.as_ref())?;
@@ -247,10 +245,8 @@ impl Reads {
     /// The reads [`Reads::save`] wrote at `path`; none when there is no file there, or a build whose code reads
     /// transcripts otherwise wrote it.
     pub fn saved(path: &Path) -> io::Result<Reads> {
-        let text = match fs::read(path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Reads::default()),
-            Err(error) => return Err(error),
+        let Some(text) = fs::read(path).if_there()? else {
+            return Ok(Reads::default());
         };
         let Some(end) = memchr::memchr(b'\n', &text) else {
             return Err(io::Error::new(
@@ -406,15 +402,14 @@ struct Stat {
 impl Stat {
     /// The stat of the file at `path`; none once it is removed.
     fn of(path: &Path) -> io::Result<Option<Self>> {
-        match fs::metadata(path) {
-            Ok(metadata) => Ok(Some(Self {
-                ino: metadata.ino(),
-                len: metadata.len(),
-                modified: metadata.modified()?,
-            })),
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error),
-        }
+        let Some(metadata) = fs::metadata(path).if_there()? else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            ino: metadata.ino(),
+            len: metadata.len(),
+            modified: metadata.modified()?,
+        }))
     }
 }
 

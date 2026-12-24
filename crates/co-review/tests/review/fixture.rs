@@ -87,6 +87,10 @@ impl Holds for &Told {
         let told = told.ok_or_else(|| Refusal::new(format!("nobody tells whether {pr} is held")))?;
         Ok(told.into_iter().filter(|hold| hold.pr == *pr).collect())
     }
+
+    fn may_be(&self) -> bool {
+        self.0.borrow().as_ref().is_some_and(|told| !told.is_empty())
+    }
 }
 
 /// The questions a test sets; none, and nobody tells them.

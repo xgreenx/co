@@ -12,7 +12,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use co_core::{At, Home, Refusal, Replace as _};
+use co_core::{At, Home, IfThere as _, Refusal, Replace as _};
 use co_sys::{NewSession as _, OwnFolder as _};
 use jiff::{SignedDuration, Timestamp};
 use rustix::io::Errno;
@@ -226,10 +226,7 @@ impl Runs {
         // Its own file goes last: it is what the folder lists a run by.
         for kind in ["log", "build", "out", "lock", "json"] {
             let path = self.file(id, kind);
-            match fs::remove_file(&path) {
-                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(RunsError::io(&path)(error)),
-                _ => {}
-            }
+            fs::remove_file(&path).if_there().map_err(RunsError::io(&path))?;
         }
         Ok(())
     }
@@ -248,9 +245,8 @@ impl Runs {
 
     /// A document of the folder; none where there is no such file.
     fn read<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, RunsError> {
-        let bytes = match fs::read(path) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            read => read.map_err(RunsError::io(path))?,
+        let Some(bytes) = fs::read(path).if_there().map_err(RunsError::io(path))? else {
+            return Ok(None);
         };
         serde_json::from_slice(&bytes)
             .map(Some)
@@ -262,9 +258,8 @@ impl Runs {
 
     /// Whether somebody holds the lock at `path`.
     fn held(path: &Path) -> Result<bool, RunsError> {
-        let file = match File::open(path) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-            opened => opened.map_err(RunsError::io(path))?,
+        let Some(file) = File::open(path).if_there().map_err(RunsError::io(path))? else {
+            return Ok(false);
         };
         match file.try_lock_shared() {
             Ok(()) => Ok(false),
@@ -275,10 +270,10 @@ impl Runs {
 
     /// Waits until nobody holds the lock at `path`.
     fn freed(path: &Path) -> Result<(), RunsError> {
-        match File::open(path) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            opened => opened.and_then(|file| file.lock_shared()).map_err(RunsError::io(path)),
-        }
+        let Some(file) = File::open(path).if_there().map_err(RunsError::io(path))? else {
+            return Ok(());
+        };
+        file.lock_shared().map_err(RunsError::io(path))
     }
 
     /// Whether `lock` is the lock file of run `id`.

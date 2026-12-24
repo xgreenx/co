@@ -79,117 +79,85 @@ impl From<&Unanswered> for NoAnswer {
     }
 }
 
-/// The routes a page may ask. Each only reads.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Question {
-    /// The open tasks.
-    Tasks,
-    /// Every row of one task's plan.
-    Rows,
-    /// What waits on the owner.
-    Waits,
-    /// Who the members are.
-    Members,
-    /// What happened in the tasks.
-    Day,
-    /// Who wrote to whom.
-    Traffic,
-    /// How the company's own switches stand.
-    Switches,
-    /// What could go from the machine's disk.
-    Disk,
-    /// What was said about a task.
-    Talk,
-    /// What was done in one task.
-    History,
-    /// What the members learned.
-    Notes,
-    /// What the owner decided.
-    Decisions,
-    /// How each role is set up.
-    Roles,
-    /// Which versions the networks pin.
-    Versions,
-    /// How the page draws and names the company.
-    Look,
-    /// The deployments of a task.
-    Deploys,
-    /// The steps a task went through.
-    Steps,
-    /// What the owner wished for.
-    Wishes,
-    /// Which parts of the page changed.
-    Follow,
+/// How the answer to a question is read, as JSON, from the fields of its query.
+type Read = fn(Fields, &dyn Daemon, &Follower) -> Result<String, NoAnswer>;
+
+/// A route a page may ask. It only reads.
+#[derive(Clone, Copy)]
+pub(crate) struct Question {
+    /// The route's name.
+    pub(crate) name: &'static str,
+    read: Read,
 }
 
+/// Every one a page may ask.
+const QUESTIONS: [Question; 19] = [
+    Question::whole::<TasksRoute>(),
+    Question::of::<RowsRoute>(),
+    Question::whole::<WaitsRoute>(),
+    Question::whole::<MembersRoute>(),
+    Question::of::<DayRoute>(),
+    Question::of::<TrafficRoute>(),
+    Question::whole::<SwitchesRoute>(),
+    Question {
+        name: DiskRoute::NAME,
+        read: |fields, daemon, _| answer::<DiskRoute>(&fields.disk()?, daemon),
+    },
+    Question::of::<TalkRoute>(),
+    Question::of::<HistoryRoute>(),
+    Question::whole::<NotesRoute>(),
+    Question::of::<DecisionsRoute>(),
+    Question::whole::<RolesRoute>(),
+    Question::of::<DeploysRoute>(),
+    Question::of::<StepsRoute>(),
+    Question::whole::<VersionsRoute>(),
+    Question::whole::<LookRoute>(),
+    Question::whole::<WishesRoute>(),
+    Question {
+        name: FollowRoute::NAME,
+        read: |fields, daemon, follower| json(&follower.follow(fields.marks()?, daemon)?),
+    },
+];
+
 impl Question {
+    /// A route that takes no field.
+    const fn whole<R: Route<Ask = ()>>() -> Question {
+        Question {
+            name: R::NAME,
+            read: |fields, daemon, _| fields.none().and_then(|ask| answer::<R>(&ask, daemon)),
+        }
+    }
+
+    /// A route whose ask is the query's fields.
+    const fn of<R: Route>() -> Question {
+        Question {
+            name: R::NAME,
+            read: |fields, daemon, _| fields.ask().and_then(|ask| answer::<R>(&ask, daemon)),
+        }
+    }
+
     /// The route `name` names, if a page may ask it.
     pub(crate) fn named(name: &str) -> Option<Question> {
-        match name {
-            TasksRoute::NAME => Some(Question::Tasks),
-            RowsRoute::NAME => Some(Question::Rows),
-            WaitsRoute::NAME => Some(Question::Waits),
-            MembersRoute::NAME => Some(Question::Members),
-            DayRoute::NAME => Some(Question::Day),
-            TrafficRoute::NAME => Some(Question::Traffic),
-            SwitchesRoute::NAME => Some(Question::Switches),
-            DiskRoute::NAME => Some(Question::Disk),
-            TalkRoute::NAME => Some(Question::Talk),
-            HistoryRoute::NAME => Some(Question::History),
-            NotesRoute::NAME => Some(Question::Notes),
-            DecisionsRoute::NAME => Some(Question::Decisions),
-            RolesRoute::NAME => Some(Question::Roles),
-            DeploysRoute::NAME => Some(Question::Deploys),
-            StepsRoute::NAME => Some(Question::Steps),
-            VersionsRoute::NAME => Some(Question::Versions),
-            LookRoute::NAME => Some(Question::Look),
-            WishesRoute::NAME => Some(Question::Wishes),
-            FollowRoute::NAME => Some(Question::Follow),
-            _ => None,
-        }
+        QUESTIONS.into_iter().find(|question| question.name == name)
     }
 
     /// The daemon's answer as JSON to the ask that `query` holds, the text behind the address's `?`.
     pub(crate) fn ask(self, query: &str, daemon: &dyn Daemon, shared: &Shared) -> Result<Arc<Text>, NoAnswer> {
         let read = || {
-            let json = self.read(Fields::read(query)?, daemon, &shared.follower)?;
+            let json = (self.read)(Fields::read(query)?, daemon, &shared.follower)?;
             Ok(Arc::new(Text::from(json)))
         };
-        match self {
+        match self.name {
             // A copy would begin no new look, and hold an old free space.
-            Question::Follow | Question::Disk => read(),
-            _ => shared.copies.outcome((self, query.to_owned()), &shared.follower, read),
+            FollowRoute::NAME | DiskRoute::NAME => read(),
+            name => shared.copies.outcome((name, query.to_owned()), &shared.follower, read),
         }
     }
 
     /// Whether its answer goes out packed. The length of a packed answer tells whether what somebody outside wrote stands
     /// in it twice, so an answer that also holds a secret never joins these.
     pub(crate) fn packs(self) -> bool {
-        matches!(self, Question::Tasks)
-    }
-
-    fn read(self, fields: Fields, daemon: &dyn Daemon, follower: &Follower) -> Result<String, NoAnswer> {
-        match self {
-            Question::Tasks => fields.none().and_then(|ask| answer::<TasksRoute>(&ask, daemon)),
-            Question::Rows => fields.ask().and_then(|ask| answer::<RowsRoute>(&ask, daemon)),
-            Question::Waits => fields.none().and_then(|ask| answer::<WaitsRoute>(&ask, daemon)),
-            Question::Members => fields.none().and_then(|ask| answer::<MembersRoute>(&ask, daemon)),
-            Question::Day => fields.ask().and_then(|ask| answer::<DayRoute>(&ask, daemon)),
-            Question::Traffic => fields.ask().and_then(|ask| answer::<TrafficRoute>(&ask, daemon)),
-            Question::Switches => fields.none().and_then(|ask| answer::<SwitchesRoute>(&ask, daemon)),
-            Question::Disk => answer::<DiskRoute>(&fields.disk()?, daemon),
-            Question::Talk => fields.ask().and_then(|ask| answer::<TalkRoute>(&ask, daemon)),
-            Question::History => fields.ask().and_then(|ask| answer::<HistoryRoute>(&ask, daemon)),
-            Question::Notes => fields.none().and_then(|ask| answer::<NotesRoute>(&ask, daemon)),
-            Question::Decisions => fields.ask().and_then(|ask| answer::<DecisionsRoute>(&ask, daemon)),
-            Question::Roles => fields.none().and_then(|ask| answer::<RolesRoute>(&ask, daemon)),
-            Question::Deploys => fields.ask().and_then(|ask| answer::<DeploysRoute>(&ask, daemon)),
-            Question::Steps => fields.ask().and_then(|ask| answer::<StepsRoute>(&ask, daemon)),
-            Question::Versions => fields.none().and_then(|ask| answer::<VersionsRoute>(&ask, daemon)),
-            Question::Look => fields.none().and_then(|ask| answer::<LookRoute>(&ask, daemon)),
-            Question::Wishes => fields.none().and_then(|ask| answer::<WishesRoute>(&ask, daemon)),
-            Question::Follow => json(&follower.follow(fields.marks()?, daemon)?),
-        }
+        self.name == TasksRoute::NAME
     }
 }
 

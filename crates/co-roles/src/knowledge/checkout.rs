@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Done, Env, Home, OneLine as _, Repo, RunError, System};
+use co_core::{Command, CommandRunner, Done, Env, Home, IfThere as _, OneLine as _, Repo, RunError, System};
 use co_github::{Ancestry, Holds};
 use indexmap::IndexMap;
 use thiserror::Error;
@@ -278,10 +278,8 @@ impl Checkout {
         let mut folders = vec![self.path.clone()];
         while let Some(folder) = folders.pop() {
             let unreadable = |e: io::Error| CheckoutError::unreadable(&folder, &e);
-            let listing = match fs::read_dir(&folder) {
-                Ok(listing) => listing,
-                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-                Err(e) => return Err(unreadable(e)),
+            let Some(listing) = fs::read_dir(&folder).if_there().map_err(unreadable)? else {
+                continue;
             };
             for entry in listing {
                 let entry = entry.map_err(unreadable)?;

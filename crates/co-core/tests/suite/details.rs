@@ -1,6 +1,6 @@
 //! What an item that waits for the owner says of itself: read from a command's options, and whole or refused.
 
-use co_core::details::{Choice, ChoiceError, Details, Draft, DraftError, Hint, Hold, Say};
+use co_core::details::{Choice, ChoiceError, Details, Draft, DraftError, Hint, His, Hold, Say};
 use co_core::{DecisionId, LONGEST_TEXT};
 
 /// The answer `text`.
@@ -151,6 +151,23 @@ fn details_without_an_end_are_read_and_an_edit_asks_for_it() {
         whole.over(Some(&old), &say("yes")),
         Err(DraftError::Missing(vec!["--by"]))
     );
+}
+
+/// A later co may write another reason. Break: refuse one, and a log with it doesn't open after a step back.
+#[test]
+fn details_whose_reason_this_co_does_not_know_are_read_without_it() {
+    let plain = draft(&["yes: it goes live", "no: it waits"])
+        .over(None, &say("yes"))
+        .expect("whole details");
+    let named = Details {
+        his: Some(His::Topic("deploy".to_owned())),
+        ..plain.clone()
+    };
+    let line = serde_json::to_string(&named).expect("JSON");
+    assert_eq!(serde_json::from_str::<Details>(&line).expect("details"), named);
+    let later = line.replace(r#"{"topic":"deploy"}"#, r#"{"weather":["rain"]}"#);
+    assert_ne!(later, line);
+    assert_eq!(serde_json::from_str::<Details>(&later).expect("later details"), plain);
 }
 
 /// Break: take a task left out for none, and an item stands without its task by mistake.

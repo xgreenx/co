@@ -24,8 +24,6 @@ hex.workspace = true
 indexmap.workspace = true
 # jiff's serde: a kept turn's times and the counted history's days, as RFC 3339 text.
 jiff = { workspace = true, features = ["serde"] }
-# libc: the O_NOFOLLOW and O_NONBLOCK constants only; the workspace forbids `unsafe` calls.
-libc.workspace = true
 memchr.workspace = true
 # memmap2: the read buffer's pages, which leave the process's footprint when the reader lets them go; a freed
 # allocation that size stays in it on macOS.

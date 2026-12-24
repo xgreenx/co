@@ -78,6 +78,7 @@ export const disk: DiskLook = {
     }
   ],
   "docker_off": false,
+  "by_settings": false,
   "freeing": null,
   "run": null,
   "run_failed": null,

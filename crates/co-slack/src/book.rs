@@ -8,7 +8,8 @@ use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
 use co_core::{
-    At, ChatMessage, ChatPerson, ChatRecord, ChatRecordError, ChatStep, SlackConversation, SlackPerson, SlackTime,
+    At, ChatMessage, ChatPerson, ChatRecord, ChatRecordError, ChatStep, IfThere as _, SlackConversation, SlackPerson,
+    SlackTime,
 };
 use co_sys::FileLock;
 use jiff::{SignedDuration, Timestamp};
@@ -85,10 +86,7 @@ impl Book {
         let held = File::open(folder).and_then(FileLock::try_of).map_err(disk(folder))?;
         let held = held.ok_or_else(|| BookError::Held(folder.to_owned()))?;
         let path = folder.join(FILE);
-        let mut written = match fs::read(&path) {
-            Err(error) if error.kind() == ErrorKind::NotFound => Vec::new(),
-            written => written.map_err(disk(&path))?,
-        };
+        let mut written = fs::read(&path).if_there().map_err(disk(&path))?.unwrap_or_default();
         // A death can leave a last line without its end, cut even inside a letter. What it names was not done, so it
         // goes before the rest is read as text.
         let whole = written.iter().rposition(|byte| *byte == b'\n').map_or(0, |end| end + 1);
@@ -133,10 +131,7 @@ impl Book {
 
     /// No file at `path`.
     fn cleared(path: &Path) -> io::Result<()> {
-        match fs::remove_file(path) {
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
-            removed => removed,
-        }
+        fs::remove_file(path).if_there().map(drop)
     }
 
     fn disk(&self, source: io::Error) -> BookError {

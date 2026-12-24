@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use co_core::company::OWNER;
-use co_core::{Home, json_lines, pattern};
+use co_core::{Home, IfThere as _, json_lines, pattern};
 use globset::{GlobBuilder, GlobMatcher};
 use indexmap::IndexMap;
 use regex::Regex;
@@ -280,10 +280,8 @@ impl Glob {
             folder: at.to_path_buf(),
             source,
         };
-        let listing = match fs::read_dir(at) {
-            Ok(listing) => listing,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Err(e) => return Err(unlisted(e)),
+        let Some(listing) = fs::read_dir(at).if_there().map_err(unlisted)? else {
+            return Ok(());
         };
         for entry in listing {
             let entry = entry.map_err(unlisted)?;

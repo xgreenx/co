@@ -157,6 +157,7 @@ impl Hall {
             words: Some(words.to_owned()),
             words_file: None,
             word: None,
+            keeps: None,
         }
     }
 

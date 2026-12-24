@@ -9,10 +9,10 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::slice;
 use std::sync::LazyLock;
-use std::{process, slice};
 
-use co_core::{At, Refusal, ShortSha as _, pattern};
+use co_core::{At, Refusal, Sha, ShortSha as _, pattern};
 use co_github::{GitHubError, PinState};
 use jiff::Timestamp;
 use regex::Regex;
@@ -34,7 +34,6 @@ const LOG: &str = "--format=%x01%ct%x02%s%x02%b%x02";
 static SQUASH: LazyLock<Regex> = pattern!(r"^(?P<title>.+) \(#(?P<number>[0-9]+)\)$");
 /// `Merge pull request #546 from ada/shop`
 static MERGE: LazyLock<Regex> = pattern!(r"^Merge pull request #(?P<number>[0-9]+) from ");
-static SHA: LazyLock<Regex> = pattern!(r"^[0-9a-f]{40}$");
 
 /// Whether a company commit is on origin's main, asked of GitHub's checkout only for a pin not served yet.
 pub type PinStates<'p> = &'p dyn Fn(&Path, &str) -> Result<PinState, PinStateError>;
@@ -59,7 +58,7 @@ struct Roles {
 /// The personality pin `build/roles.toml` names.
 #[derive(Deserialize)]
 struct Personality {
-    commit: String,
+    commit: Sha,
 }
 
 /// What a pin commits for its prompts folder.
@@ -68,7 +67,7 @@ pub struct Committed {
     /// The blob id of each `.claude/agents/*.md`, by file name.
     pub prompts: BTreeMap<String, String>,
     /// The personality commit `build/roles.toml` pins.
-    pub personality: String,
+    pub personality: Sha,
 }
 
 /// What changed a prompt on main.
@@ -122,11 +121,10 @@ impl TaskPin {
     /// The pin of a company commit on origin's main, fetched when this clone does not have it yet. Only main's
     /// commits passed review, so a branch head, even one in this clone, is refused.
     pub fn resolve(root: &Path, commit: &str, pin_state: PinStates<'_>) -> Result<TaskPin, PersonalityError> {
-        if !SHA.is_match(commit) {
-            return Err(PersonalityError::Pin(format!(
-                "a pin is a full 40-character company commit, not {commit:?}"
-            )));
-        }
+        let commit: Sha = commit.parse().map_err(|_| {
+            PersonalityError::Pin(format!("a pin is a full 40-character company commit, not {commit:?}"))
+        })?;
+        let commit = commit.as_str();
         match pin_state(root, commit) {
             Ok(PinState::Merged) => Ok(TaskPin::new(root, commit)),
             Ok(PinState::Unknown) => Err(PersonalityError::NotACommit(commit.to_owned())),
@@ -160,12 +158,12 @@ impl TaskPin {
     }
 
     /// The personality commit `build/roles.toml` pins at this commit.
-    pub fn personality(&self) -> Result<String, PersonalityError> {
+    pub fn personality(&self) -> Result<Sha, PersonalityError> {
         self.personality_in(&self.show("build/roles.toml")?)
     }
 
     /// The personality commit a `build/roles.toml` of this pin names.
-    fn personality_in(&self, text: &str) -> Result<String, PersonalityError> {
+    fn personality_in(&self, text: &str) -> Result<Sha, PersonalityError> {
         let roles: Roles = toml::from_str(text)
             .map_err(|e| PersonalityError::Pin(format!("build/roles.toml at {}: {e}", self.short())))?;
         Ok(roles.personality.commit)
@@ -301,13 +299,12 @@ impl TaskPin {
 
     /// The personality commit the prompts folder is stamped with, when it is a folder written whole: none for one
     /// never written, a link, or one an older co wrote without a stamp.
-    pub fn served(&self) -> Option<String> {
+    pub fn served(&self) -> Option<Sha> {
         if !fs::symlink_metadata(&self.prompts).is_ok_and(|meta| meta.is_dir()) {
             return None;
         }
         let stamp = fs::read_to_string(self.prompts.join(STAMP)).ok()?;
-        let commit = stamp.strip_suffix('\n')?;
-        SHA.is_match(commit).then(|| commit.to_owned())
+        stamp.strip_suffix('\n')?.parse().ok()
     }
 
     /// Whether the prompts folder is a folder: written, stamped or not.
@@ -316,7 +313,7 @@ impl TaskPin {
     }
 
     /// Stamps a folder an older co wrote whole with the personality commit the pin names.
-    pub fn stamp(&self, personality: &str) -> Result<(), PersonalityError> {
+    pub fn stamp(&self, personality: &Sha) -> Result<(), PersonalityError> {
         let stamp = self.prompts.join(STAMP);
         stamp.delete()?;
         fs::write(&stamp, format!("{personality}\n")).map_err(PersonalityError::io(&stamp))?;
@@ -325,39 +322,18 @@ impl TaskPin {
 
     /// Writes the pin's role prompts, stamped with `personality`, to a new folder, then swaps it in for
     /// `personality/<commit>.agents/`: a reader sees the whole folder or none, never a link's target.
-    pub fn write(&self, personality: &str) -> Result<(), PersonalityError> {
+    pub fn write(&self, personality: &Sha) -> Result<(), PersonalityError> {
         let want = self.roles()?;
         let checkout = Checkout(self.root.clone());
-        let folder = checkout.folder()?;
         let lock = checkout.lock()?;
-        let tmp = self
-            .root
-            .join(format!(".{EXPORT}.{}{PROMPTS}.{}", self.commit, process::id()));
-        let old = self.root.join(format!(".{EXPORT}.old{PROMPTS}.{}", process::id()));
-        tmp.delete()?;
-        old.delete()?;
-        fs::create_dir_all(&tmp).map_err(PersonalityError::io(&tmp))?;
-        let written = want
-            .iter()
-            .map(|(name, text)| (tmp.join(name), text.clone()))
-            .chain(std::iter::once((tmp.join(STAMP), format!("{personality}\n"))))
-            .try_for_each(|(path, text)| fs::write(&path, text).map_err(PersonalityError::io(&path)));
-        if let Err(e) = written {
-            tmp.delete()?;
-            return Err(e);
-        }
-        tmp.read_only()?;
-        fs::create_dir_all(&folder).map_err(PersonalityError::io(&folder))?;
-        match fs::symlink_metadata(&self.prompts) {
-            Ok(meta) if meta.is_dir() => fs::rename(&self.prompts, &old),
-            Ok(_) => fs::remove_file(&self.prompts),
-            Err(_) => Ok(()),
-        }
-        .map_err(PersonalityError::io(&self.prompts))?;
-        fs::rename(&tmp, &self.prompts).map_err(PersonalityError::io(&tmp))?;
-        let cleared = old.delete();
+        let laid = checkout.lay(&self.prompts, &format!("{personality}\n"), |folder| {
+            want.iter().try_for_each(|(name, text)| {
+                let path = folder.join(name);
+                fs::write(&path, text).map_err(PersonalityError::io(&path))
+            })
+        });
         drop(lock);
-        cleared
+        laid
     }
 
     /// Prompts that are missing, extra or different from the files committed at the pin.

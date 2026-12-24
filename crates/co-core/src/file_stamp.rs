@@ -5,6 +5,8 @@ use std::path::Path;
 use std::time::SystemTime;
 use std::{fs, io};
 
+use crate::IfThere as _;
+
 /// A file's identity, length and last write: another one means that its text may differ.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FileStamp {
@@ -18,15 +20,14 @@ pub struct FileStamp {
 impl FileStamp {
     /// How the file at `path` stands; none where there is none.
     pub fn of(path: &Path) -> io::Result<Option<FileStamp>> {
-        match fs::metadata(path) {
-            Ok(file) => Ok(Some(FileStamp {
-                device: file.dev(),
-                inode: file.ino(),
-                length: file.len(),
-                written: file.modified()?,
-            })),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error),
-        }
+        let Some(file) = fs::metadata(path).if_there()? else {
+            return Ok(None);
+        };
+        Ok(Some(FileStamp {
+            device: file.dev(),
+            inode: file.ino(),
+            length: file.len(),
+            written: file.modified()?,
+        }))
     }
 }

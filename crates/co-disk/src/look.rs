@@ -5,7 +5,7 @@ use std::io;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Component, Path, PathBuf};
 
-use co_core::{At, CommandRunner, RunError};
+use co_core::{At, CommandRunner, IfThere as _, RunError};
 use co_sys::FreeSpace as _;
 use serde::{Deserialize, Serialize};
 
@@ -253,7 +253,7 @@ impl Disk<'_> {
         folder: &Path,
         used: &dyn Fn(&Path) -> Option<String>,
     ) -> io::Result<Examined> {
-        if fs::symlink_metadata(folder).is_err_and(|error| error.kind() == io::ErrorKind::NotFound) {
+        if let Ok(None) = fs::symlink_metadata(folder).if_there() {
             return Ok(Examined::Nothing);
         }
         if let Some(why) = self.fenced(folder)? {
@@ -424,6 +424,6 @@ impl Disk<'_> {
         if let Some(open) = users.process_in(folder) {
             return Some(format!("{} uses it (process {})", open.program, open.pid));
         }
-        users.mounts_near(folder).then(|| "a container mounts it".to_owned())
+        users.container_near(folder).map(str::to_owned)
     }
 }
