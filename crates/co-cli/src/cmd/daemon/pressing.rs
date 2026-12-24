@@ -24,7 +24,7 @@ use co_store::store::Store;
 use co_watch::event::GitHubEvent;
 use co_watch::prs::Hears;
 
-use super::Daemon;
+use super::{Daemon, RoomQuestions};
 
 /// The folder of the acts' locks in the daemon's state folder.
 const LOCKS: &str = "acts";
@@ -114,6 +114,7 @@ impl Looks for LiveLooks {
             },
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(RoomHolds(self)),
+            questions: Box::new(RoomQuestions(&self.room)),
         };
         let carry = Carry::new(&*self.github, self.known.clone(), Carry::monotonic());
         // A sentence that can't be read is left out; the act stays what it is.

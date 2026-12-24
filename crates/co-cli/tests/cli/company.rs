@@ -15,7 +15,9 @@ use co_cli::cmd::company::{CompanyArgs, VerdictReads};
 use co_cli::{Command as _, Context};
 use co_core::company::{CHECKOUT, OWNER};
 use co_core::daemon::{Request, Route as _};
-use co_core::{At, Body, Build, Env, PrLinked, PrSettled, PrState, Refusal, SessionRecord, SystemClock};
+use co_core::{
+    At, Body, Build, Env, PrLinked, PrSettled, PrState, QuestionId, Refusal, SessionRecord, SystemClock, TaskId,
+};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::member_name;
 use co_fixtures::name;
@@ -28,6 +30,7 @@ use co_messages::envelope::{
 };
 use co_messages::messages::record::Wake;
 use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute};
+use co_messages::question;
 use co_messages::queue::{Item, QueueCheck, Resolve, ResolveRoute, Resolved, ReviewAsk, Stop};
 use co_store::roster::{Change, FOLDER};
 use co_store::store::{Store, StoreError};
@@ -87,7 +90,7 @@ struct Queue {
     decided: bool,
 }
 
-/// What a route is asked: a message, a resolution of an ask, or the id of a message to show.
+/// What a route is asked: a message, a resolution of an ask, the id of a message to show, or a task.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Written {
@@ -96,6 +99,7 @@ enum Written {
     Resolution(Resolve),
     Shown(MessageId),
     Read(Vec<MessageId>),
+    Task(TaskId),
 }
 
 impl Post {
@@ -131,6 +135,7 @@ impl Post {
             to: vec![recipient],
             unopened: Vec::new(),
             passed_over: Vec::new(),
+            question: None,
         }
     }
 
@@ -215,14 +220,18 @@ impl Case {
         };
         let post = Post::default();
         let (taken, stands, refusal) = (post.clone(), stands.map(str::to_owned), refusal.map(str::to_owned));
-        // A notice's ask is the message, a resolution's the resolution and a shown message's its id, a read mark's the ids; every other route
-        // asks nothing.
+        let tasks = self.folder.root().to_owned();
+        // A notice's ask is the message, a resolution's the resolution and a shown message's its id, a read mark's the
+        // ids, an open question's the task; every other route asks nothing.
         stand_in.serve(
             move |asked: Request<Option<Written>>| match (asked.route.as_str(), asked.ask, &refusal) {
                 (StandsRoute::NAME, _, _) => Answer::of(&stands),
                 (SendRoute::NAME, Some(_), Some(refusal)) => Answer::refused(refusal),
                 (SendRoute::NAME, Some(Written::Message(outgoing)), None) => Answer::of(&taken.take(outgoing)),
                 (ResolveRoute::NAME, Some(Written::Resolution(resolve)), None) => Answer::of(&taken.resolve(resolve)),
+                (question::OpenRoute::NAME, Some(Written::Task(task)), _) if tasks.join(task.as_str()).is_dir() => {
+                    Answer::of(&Vec::<QuestionId>::new())
+                }
                 (DecisionsRoute::NAME, Some(Written::Decisions(DecisionsAsk::New)), _) => {
                     taken.1.lock().expect("the queue").decided = true;
                     Answer::of(&None::<String>)
@@ -891,8 +900,8 @@ fn a_brief_that_fails_is_said_and_the_plan_stays() {
     assert_eq!(case.file("plan.md"), OWNED);
 }
 
-/// Breaks: print `B1` with no addressee, and the member does not learn who answers; check the queue for a blocker or
-/// its answer, and neither runs while the daemon is down.
+/// Breaks: print `B1` with no addressee, and the member does not learn who answers; leave out the line of `co ask`;
+/// check the queue for a blocker or its answer, and neither runs while the daemon is down.
 #[test]
 fn a_blocker_names_its_addressee_and_it_and_its_answer_run_with_no_daemon() {
     let case = Case::new();
@@ -910,7 +919,10 @@ fn a_blocker_names_its_addressee_and_it_and_its_answer_run_with_no_daemon() {
     let ran = case.co("developer", &args, "");
     assert_eq!(
         (ran.code, ran.out.as_str()),
-        (Some(0), "B1 to team-lead\n"),
+        (
+            Some(0),
+            "B1 to team-lead\nA question of a task goes with `co ask`: its answer comes back to you by itself.\n"
+        ),
         "{}",
         ran.err
     );

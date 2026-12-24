@@ -84,7 +84,8 @@ impl Sending {
             answers: Some(asker),
             own,
         });
-        let logged = self.send(asking, answer, resolves)?;
+        let mut logged = self.send(asking, answer, resolves)?;
+        logged.sent.question = self.room.read(|mailroom| mailroom.question_of(item));
         Ok(match logged.resolved || own {
             true => Resolved::Sent(logged.sent),
             false => Resolved::Plain(logged.sent),
