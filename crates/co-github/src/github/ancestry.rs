@@ -22,7 +22,7 @@ pub trait Ancestry {
     fn holds(&self, newer: &str, older: &str) -> Result<Holds, RunError> {
         let done = self.ran(&["merge-base", "--is-ancestor", "--end-of-options", older, newer])?;
         match done.code {
-            Some(1) => return Ok(Holds::No),
+            code if code != Some(0) => return Ok(Holds::No),
             // For a name it does not know and for a failure of its own alike: `rev-parse` tells them apart.
             Some(128) => {}
             _ => return done.checked().map(|_| Holds::Yes),

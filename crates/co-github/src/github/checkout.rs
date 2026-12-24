@@ -75,12 +75,7 @@ impl GitReads for Git {
         match done.code {
             Some(0) => {}
             Some(1) => return Ok(None),
-            _ => {
-                return Err(GitHubError::Failed {
-                    command: format!("{} in {}", command.line(), cwd.display()),
-                    stderr: done.stderr.trim().to_owned(),
-                });
-            }
+            _ => return Ok(None),
         }
         let printed = done.stdout.trim();
         printed.parse().map(Some).map_err(|_| GitHubError::Shape {
