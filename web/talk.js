@@ -287,6 +287,8 @@ export function talk(send) {
         const from = 'since' in entry ? '' : JSON.stringify(entry)
         const stood = lines.get(entry.place)
         const one = stood?.from === from ? stood : { from, line: 'since' in entry ? waits(entry) : line(entry) }
+        // A question grows, and a picture that does not come leaves its name alone.
+        if (one !== stood) grows.observe(one.line)
         drawn.set(entry.place, one)
         return one.line
       })
@@ -317,12 +319,7 @@ export function talk(send) {
   }
 
   /** @param {Asked} one */
-  const waits = ({ place }) => {
-    if (place.parentElement) return place.parentElement
-    const line = el('li', 'asked', place)
-    grows.observe(line)
-    return line
-  }
+  const waits = ({ place }) => place.parentElement ?? el('li', 'asked', place)
 
   /** Goes to the oldest question that is open, else to the newest sentence. */
   function stand() {

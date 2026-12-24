@@ -350,6 +350,8 @@ async function long(company: Company, tab: Page) {
   const place = await opened(company, tab)
   const log = place.locator('.log')
   await expect(place.locator('.asked').first().locator('.what')).toBeInViewport({ ratio: 1 })
+  // The page grows into its place for a moment.
+  await tab.locator('#card .page').evaluate((one) => Promise.all(one.getAnimations().map(({ finished }) => finished)))
   const top = (words: string) => log.getByText(words, { exact: true }).evaluate((one) => Math.round(one.getBoundingClientRect().top))
   /** Another way to say the first question, of many lines. */
   const grows = (words: string) => {
@@ -403,6 +405,20 @@ test('a sentence that comes takes no line out of the page', async ({ company, pa
   says(61)
   await expect(log.getByText('Sentence 61', { exact: true })).toBeAttached()
   expect(await tab.evaluate(() => (globalThis as unknown as { gone: number }).gone)).toBe(0)
+})
+
+/** Break: watch the questions alone, and no sentence. */
+test('a sentence above that grows once it stands moves nothing the reader sees', async ({ company, page: tab }) => {
+  const { log, top } = await long(company, tab)
+  await log.getByText('Sentence 50', { exact: true }).evaluate((one) => one.scrollIntoView({ block: 'center' }))
+  await tab.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+  const before = await top('Sentence 50')
+  // As pictures do that take a second row.
+  for (const high of ['200px', '0px']) {
+    await log.getByText('Sentence 40', { exact: true }).evaluate((one, high) => (one.style.marginBottom = high), high)
+    await tab.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+    expect(Math.abs((await top('Sentence 50')) - before), high).toBeLessThan(3)
+  }
 })
 
 /** Break: leave out the listener for `click`. */
