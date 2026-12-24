@@ -310,17 +310,18 @@ fn ci_goes_on_until_a_suite_or_a_run_ends_or_a_check_fails() {
     }
 }
 
-/// Break: hand on the path as it stands, or name no workflow, and each run of any reads the deployments.
+/// Break: hand on the path as it stands, or with the branch behind it, or name no workflow, and each run of any reads the deployments.
 #[test]
 fn a_run_names_the_file_of_its_workflow() {
     let run = CHECK_SUITE.replace(r#""check_suite""#, r#""workflow_run""#);
-    let of_file = run.replacen(
-        r#""conclusion": "failure""#,
-        r#""conclusion": "failure", "path": ".github/workflows/ship.yml""#,
-        1,
-    );
+    let at = |path: &str| {
+        let ended = r#""conclusion": "failure""#;
+        run.replacen(ended, &format!(r#"{ended}, "path": "{path}""#), 1)
+    };
+    let (plain, on_branch) = (at(".github/workflows/ship.yml"), at(".github/workflows/ship.yml@a/b"));
     for (kind, body, workflow) in [
-        ("workflow_run", of_file.as_str(), Some("ship.yml")),
+        ("workflow_run", plain.as_str(), Some("ship.yml")),
+        ("workflow_run", on_branch.as_str(), Some("ship.yml")),
         ("check_suite", CHECK_SUITE, None),
     ] {
         let hook = Hook::start();

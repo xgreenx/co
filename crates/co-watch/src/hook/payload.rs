@@ -118,9 +118,10 @@ impl Suite {
         (number, Some(self.head_sha))
     }
 
-    /// The name of its workflow's file.
+    /// The name of its workflow's file, without the branch GitHub may write behind it, as in `ci.yml@a/b`.
     fn file(&self) -> Option<String> {
-        let name = self.path.as_deref()?.rsplit('/').next()?;
+        let path = self.path.as_deref()?.split('@').next()?;
+        let name = path.rsplit('/').next()?;
         Some(name.to_owned())
     }
 
