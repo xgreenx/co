@@ -3,13 +3,14 @@
 
 use std::convert::Infallible;
 use std::error::Error;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, OpenOptions, Permissions};
 use std::io::{self, Write as _};
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use co_cli::cmd::hook::call::{ToolCall, ToolInput, ToolResponse};
-use co_cli::cmd::hook::lines::Lines;
+use co_cli::cmd::hook::lines::{Lines, LinesError};
 use co_cli::cmd::hook::post::Conversation;
 use co_cli::cmd::hook::triggers::Table;
 use co_core::daemon::StoreId;
@@ -38,6 +39,14 @@ impl Desk {
 
     fn lines(&self) -> Lines {
         Lines::of(&Home::at(self.home.path()))
+    }
+
+    /// The file `name` among the marks of [`CONVERSATION`].
+    fn mark(&self, name: &str) -> PathBuf {
+        Home::at(self.home.path())
+            .cache("co/lines")
+            .join(CONVERSATION)
+            .join(name)
     }
 
     /// The line `call` adds to `conversation`.
@@ -893,6 +902,20 @@ fn the_hooks_read_the_daemon_s_record_of_the_power() -> Result<(), Box<dyn Error
     Ok(())
 }
 
+/// Break: count a role that did not read as none; the line that a manager's reply owes is dropped without a word.
+#[test]
+fn a_reply_says_when_the_role_does_not_read() -> Result<(), Box<dyn Error>> {
+    let desk = Desk::open(Table::of(&Build::compiled())?);
+    let conversation: Conversation = CONVERSATION.parse()?;
+    desk.lines().renew(CONVERSATION, Some(MANAGER))?;
+    let role = desk.mark("member.role");
+    fs::remove_file(&role)?;
+    fs::create_dir(&role)?;
+    let refused = desk.lines().replied(&desk.table, &conversation, "Done.");
+    assert!(matches!(refused, Err(LinesError::Io { path, .. }) if path == role));
+    Ok(())
+}
+
 /// Claude Code's transcript of one conversation, as its hooks name it.
 struct Recorded {
     desk: Desk,
@@ -961,6 +984,24 @@ fn the_next_hook_says_the_line_of_a_refused_call() -> Result<(), Box<dyn Error>>
     conversation.write(&Recorded::answer("ls ~/.claude/skills; ls ~/.claude/plugins", true))?;
     let told = conversation.next()?;
     assert!(told.contains("run the others as plain commands"), "{told}");
+    Ok(())
+}
+
+/// Break: count a place that did not read as none; the read starts at the transcript's end, and the refusal is lost.
+#[test]
+fn a_refusal_waits_while_the_place_read_last_does_not_read() -> Result<(), Box<dyn Error>> {
+    let conversation = Recorded::open()?;
+    conversation.write("{}\n")?;
+    assert_eq!(conversation.next()?, "", "the first hook keeps the length");
+    let read = conversation.desk.mark("transcript.read");
+    let kept = fs::read(&read)?;
+    fs::set_permissions(&read, Permissions::from_mode(0o000))?;
+    conversation.write(&Recorded::answer("sed -n 5p .tasks/T-0071/plan.md", true))?;
+    assert_eq!(conversation.next()?, "", "nothing says how far it was read");
+    fs::set_permissions(&read, Permissions::from_mode(0o600))?;
+    assert_eq!(fs::read(&read)?, kept, "the place stays");
+    let told = conversation.next()?;
+    assert!(told.contains("Read the file with Read, `cat` or `tail`."), "{told}");
     Ok(())
 }
 

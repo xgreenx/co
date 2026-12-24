@@ -165,9 +165,13 @@ impl Lines {
         self.take(conversation, table.said_of(text), &mut room)
     }
 
-    /// The rules of `build` for the role of `conversation`'s member; none, logged, when the table does not read.
+    /// The rules of `build` for the role of `conversation`'s member, those for any role where it does not read; none when
+    /// the table does not. Either is logged.
     fn table(&self, build: &Build, conversation: &Conversation) -> Option<Table> {
-        let role = self.role(conversation);
+        let role = self.role(conversation).unwrap_or_else(|error| {
+            tracing::warn!(%error, "co hook: the member's role did not read");
+            None
+        });
         Table::of(build)
             .inspect_err(|error| tracing::warn!(%error, "co hook: the trigger rules did not read"))
             .ok()
@@ -289,14 +293,15 @@ impl Lines {
     }
 
     /// The role of `conversation`'s member; none for a session off the staff.
-    fn role(&self, conversation: &Conversation) -> Option<String> {
-        fs::read_to_string(self.folder(conversation).join(ROLE)).ok()
+    fn role(&self, conversation: &Conversation) -> Result<Option<String>, LinesError> {
+        let path = self.folder(conversation).join(ROLE);
+        fs::read_to_string(&path).if_there().map_err(LinesError::at(&path))
     }
 
     /// Keeps the line `reply`, the last words of a turn, owes `conversation`, a manager's, whose replies the owner
     /// reads.
     pub fn replied(&self, table: &Table, conversation: &Conversation, reply: &str) -> Result<(), LinesError> {
-        if self.role(conversation).as_deref() != Some(MANAGER) {
+        if self.role(conversation)?.as_deref() != Some(MANAGER) {
             return Ok(());
         }
         match table.owed_on(reply) {
