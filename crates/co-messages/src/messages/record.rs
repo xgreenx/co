@@ -53,23 +53,11 @@ macro_rules! numbered {
             }
         }
 
-        impl TryFrom<String> for $name {
-            type Error = IdError;
-
-            fn try_from(text: String) -> Result<Self, Self::Error> {
-                text.parse()
-            }
-        }
+        co_core::as_text!($name);
 
         impl fmt::Display for $name {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 write!(f, concat!($kind, "-{:04}"), self.0)
-            }
-        }
-
-        impl From<$name> for String {
-            fn from(id: $name) -> Self {
-                id.to_string()
             }
         }
     };
@@ -295,19 +283,7 @@ impl fmt::Display for Until {
     }
 }
 
-impl TryFrom<String> for Until {
-    type Error = UntilError;
-
-    fn try_from(text: String) -> Result<Self, Self::Error> {
-        text.parse()
-    }
-}
-
-impl From<Until> for String {
-    fn from(until: Until) -> Self {
-        until.to_string()
-    }
-}
+co_core::as_text!(Until);
 
 /// A member's park of an ask in its queue: out of the queue until an event, for a reason it gives.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

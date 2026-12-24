@@ -448,19 +448,7 @@ impl FromStr for Known {
     }
 }
 
-impl TryFrom<String> for Known {
-    type Error = KnownError;
-
-    fn try_from(text: String) -> Result<Self, Self::Error> {
-        text.parse()
-    }
-}
-
-impl From<Known> for String {
-    fn from(known: Known) -> String {
-        known.to_string()
-    }
-}
+co_core::as_text!(Known);
 
 /// Refuses `texts` when one holds a credential `approvals` names.
 pub(crate) fn refuse_secret<'a>(
