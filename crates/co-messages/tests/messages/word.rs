@@ -170,6 +170,7 @@ fn question(what: &str) -> Item {
         details: None,
         button: None,
         until: None,
+        question: None,
     }
 }
 

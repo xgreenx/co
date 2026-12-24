@@ -573,8 +573,9 @@ async function take(part, route, signal, fields) {
     old = mine
     awaitNext(/** @type {Parts['waits']} */ (answer))
   }
-  // An equal answer leaves the long text, and what is marked in it, as it is.
-  const same = part === 'roles' && JSON.stringify(answer) === JSON.stringify(parts.roles)
+  // What is read beside the others is asked for without a change. An equal answer leaves it as it stands, with what is
+  // marked in it and a press that has begun.
+  const same = !PARTS.some(([one]) => one === part) && JSON.stringify(answer) === JSON.stringify(parts[part])
   if (!same) parts = { ...parts, [part]: answer }
   draw()
   if (part === 'traffic') play()

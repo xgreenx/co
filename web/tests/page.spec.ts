@@ -147,6 +147,16 @@ for (const file of ['card.js', 'press.js', 'say/ways.js'])
     await expect(card).toContainText('18 of 25 pieces done')
   })
 
+/** Break: let the steps in `web/card.css` take the press, and it opens nothing. */
+test('a press on a step opens its tile', async ({ company, page }) => {
+  const [task] = company.answers['page.tasks']!.tasks
+  Object.assign(task, { orbit: 'now', paused: null, rows: [] })
+  await company.open('/#task/T-0001')
+  const card = page.locator('#card')
+  await card.locator('.status .road .goes').click({ force: true })
+  await expect(card.getByRole('button', { name: 'Pause it' })).toBeVisible()
+})
+
 test('the tasks are read at once for a first change, and together for what follows', async ({ company, page }) => {
   await page.clock.install()
   await company.open('/#waits')

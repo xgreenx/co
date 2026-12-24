@@ -30,6 +30,7 @@ use tempfile::TempDir;
 pub(crate) const HEAD: &str = "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c";
 const LATER: &str = "5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d";
 pub(crate) const PR: &str = "https://github.com/acme/site/pull/12";
+pub(crate) const PART: &str = "https://github.com/acme/site/pull/11";
 const RUN: &str = "https://github.com/acme/site/actions/runs/7";
 const BROWSER: &str = "the laptop";
 const BOSS: &str = "local_boss";
@@ -83,6 +84,7 @@ pub fn warned() -> Details {
         by: None,
         undo: "Merge it later.".to_owned(),
         holds: Vec::new(),
+        his: None,
     }
 }
 
@@ -149,6 +151,8 @@ pub(crate) struct World {
     /// Whether it gives no answer.
     pub(crate) silent: Mutex<bool>,
     pub(crate) stops: Mutex<Vec<String>>,
+    /// The holds on requests that the merge joins.
+    joined: Mutex<Vec<HeldPr>>,
     stops_next: Mutex<Vec<String>>,
     notes: Mutex<Vec<String>>,
     starts: Mutex<Vec<Seen>>,
@@ -160,6 +164,10 @@ pub(crate) struct World {
 impl World {
     fn shown(&self, act: &Act, stops: &Mutex<Vec<String>>) -> Look {
         let stops = stops.lock().expect("the stops").clone();
+        let by = self.joined.lock().expect("the holds").clone();
+        if !by.is_empty() {
+            return Look::Held { by, why: stops };
+        }
         match stops.is_empty() {
             true => {
                 let notes = self.notes.lock().expect("the notes").clone();
@@ -318,6 +326,16 @@ impl Page {
         self.pressing.room.add(vec![hold(PR)]).expect("the hold");
     }
 
+    /// A member holds a request it joins from now on.
+    fn joins_a_held_one(&self) {
+        *self.world.joined.lock().expect("the holds") = vec![HeldPr {
+            pr: PART.parse().expect("a pull request"),
+            by: "dev-1".to_owned(),
+            at: Noon.now().into(),
+            reason: "It drops the old column.".to_owned(),
+        }];
+    }
+
     /// What the owner reads from now on, besides the act.
     fn reads(&self, notes: &[&str]) {
         *self.world.notes.lock().expect("the notes") = notes.iter().map(|note| (*note).to_owned()).collect();
@@ -426,7 +444,8 @@ fn a_press_that_failed_is_not_taken_twice() {
     assert_eq!(page.started().len(), 2);
 }
 
-/// Break: leave the hold out of where the button stands or of the press, and the owner merges what a member holds.
+/// Break: leave the hold of the request, or that of one it joins, out of where the button stands or of the press, and the
+/// owner merges what a member holds.
 #[test]
 fn a_held_merge_says_who_holds_it_and_takes_no_press() {
     let page = Page::with(merge(false), vec![done()]);
@@ -441,7 +460,13 @@ fn a_held_merge_says_who_holds_it_and_takes_no_press() {
     assert!(matches!(page.refused(&press), NotPressed::OnHold(1, why) if why == [line.as_str()]));
     assert_eq!((page.started(), page.told()), (Vec::new(), Vec::new()));
 
+    page.joins_a_held_one();
+    assert!(matches!(page.stand(), Stand::Held { by, .. } if by.len() == 2));
     page.pressing.room.add(vec![lifted(PR)]).expect("the lift");
+    let line = format!("On hold: dev-1 holds {PART} since 2026-05-04T12:00:00+00:00: It drops the old column.");
+    assert!(matches!(page.stand(), Stand::Held { by, .. } if HeldPr::closes(&by) == [line.as_str()]));
+    assert!(matches!(page.refused(&press), NotPressed::OnHold(1, why) if why == [line.as_str()]));
+    page.world.joined.lock().expect("the holds").clear();
     page.pressing
         .press(&press, BROWSER, Grade::Full)
         .expect("a press")
@@ -449,7 +474,8 @@ fn a_held_merge_says_who_holds_it_and_takes_no_press() {
     assert_eq!(page.started(), [(merge(false), true)]);
 }
 
-/// Break: tell of a hold or a conflict alone, and the owner never learns that his last press failed, when, nor where to look.
+/// Break: tell of a hold, that of a request it joins too, or of a conflict alone, and the owner never learns that his
+/// last press failed, when, nor where to look.
 #[test]
 fn a_merge_that_waits_for_a_member_keeps_how_its_last_press_failed() {
     let page = Page::with(merge(false), vec![not_done("A rule holds it back.")]);
@@ -472,7 +498,13 @@ fn a_merge_that_waits_for_a_member_keeps_how_its_last_press_failed() {
     let Stand::Held { why: more, failed, .. } = page.stand() else {
         panic!("it is held: {:?}", page.stand());
     };
-    assert_eq!((more, failed), (Vec::new(), last));
+    assert_eq!((more, failed), (Vec::new(), last.clone()));
+    page.pressing.room.add(vec![lifted(PR)]).expect("the lift");
+    page.joins_a_held_one();
+    let Stand::Held { failed, .. } = page.stand() else {
+        panic!("a request it joins is held: {:?}", page.stand());
+    };
+    assert_eq!(failed, last);
 }
 
 /// Names that read only while another thread can read the log.

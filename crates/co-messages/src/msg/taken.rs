@@ -40,8 +40,9 @@ impl Answer<TakenRoute> for Sending {
     fn answer(&self, asking: &Asking, id: MessageId) -> Result<Marked, Refusal> {
         let member = asking.member.as_str();
         let sent = self
+            .room
             .message(id)?
-            .filter(|sent| sent.to.iter().any(|to| to == member))
+            .filter(|sent| sent.reaches(member))
             .ok_or_else(|| Refusal::new(format!("{id} is no message to you")))?;
         if sent.word().is_some() {
             return Err(Refusal::new(format!(

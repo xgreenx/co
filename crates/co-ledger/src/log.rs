@@ -61,8 +61,7 @@ impl From<LogError> for Refusal {
 impl Log {
     /// The log's text in `tasks`; empty when there is none yet.
     pub fn text(self, tasks: &(impl Tasks + ?Sized)) -> Result<String, StoreError> {
-        let data = tasks.read(&format!("{}/{CURRENT}", self.folder))?.unwrap_or_default();
-        Ok(String::from_utf8_lossy(&data).into_owned())
+        tasks.text_at(&format!("{}/{CURRENT}", self.folder))
     }
 
     /// Each row of the log's text, its blank lines left out. A row of another version is refused by its id before

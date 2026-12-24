@@ -16,7 +16,9 @@ use yaml_rust2::yaml::Hash;
 use yaml_rust2::{Yaml, YamlEmitter};
 
 use crate::usage::{ReadUsage, USAGE_WITHIN, UsageRead};
-use crate::{Adapter, AdapterError, Card, Conversation, Ended, Heard, Install, Output, Turn, Vendor, Written};
+use crate::{
+    Adapter, AdapterError, Card, Conversation, Ended, Heard, Install, MemberEnv as _, Output, Turn, Vendor, Written,
+};
 
 /// The folder of agy's agents under the CLI's home: the member's card is the main agent there, named by its role.
 const AGENTS: &str = ".gemini/config/agents";
@@ -187,10 +189,6 @@ impl AgyUsage {
 
 impl ReadUsage for AgyUsage {
     fn read(&self, home: &Path, env: &[(&'static str, String)]) -> Result<UsageRead, AdapterError> {
-        let mut vars = Env::current();
-        vars.0.insert("HOME".into(), home.into());
-        vars.0
-            .extend(env.iter().map(|(name, value)| ((*name).into(), value.into())));
         let argv = [
             self.executable.display().to_string(),
             "usage".to_owned(),
@@ -201,7 +199,7 @@ impl ReadUsage for AgyUsage {
             source,
         };
         let done = System::default()
-            .run(&Command::new(argv, USAGE_WITHIN).env(vars))
+            .run(&Command::new(argv, USAGE_WITHIN).env(Env::of_member(home, env)))
             .and_then(|done| done.checked())
             .map_err(ran)?;
         let answer = String::from_utf8_lossy(&done.stdout).trim().to_owned();
@@ -223,12 +221,7 @@ struct Antigravity {
 
 impl Antigravity {
     fn of(install: Install) -> Result<Antigravity, AdapterError> {
-        if !install.executable.is_file() {
-            return Err(AdapterError::Missing {
-                vendor: Vendor::Antigravity,
-                path: install.executable,
-            });
-        }
+        install.stands(Vendor::Antigravity)?;
         Ok(Antigravity {
             executable: install.executable,
             model: install.model,
@@ -378,7 +371,7 @@ impl Adapter for Antigravity {
                 }
                 Ok(Event::Result { result }) => Some(result.heard()),
                 Ok(Event::Init { .. } | Event::Progress) => None,
-                Err(_) => (!line.trim().is_empty()).then(|| Heard::Unread(line.to_owned())),
+                Err(_) => Heard::unread(line),
             },
         }
     }

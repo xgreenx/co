@@ -1,6 +1,6 @@
 //! The file Claude Code sources before each Bash command of a session.
 
-use co_core::Env;
+use co_core::{Env, IfThere as _};
 use std::ffi::OsStr;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};
@@ -30,11 +30,7 @@ impl EnvFile {
     /// Appends `line`, making the file if missing; a line the file holds already is left out, as the hooks run again at
     /// each resume and compaction of the session.
     pub fn append(&self, line: &[u8]) -> io::Result<()> {
-        let held = match fs::read(&self.0) {
-            Ok(held) => held,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
-            Err(error) => return Err(error),
-        };
+        let held = fs::read(&self.0).if_there()?.unwrap_or_default();
         if held.split_inclusive(|byte| *byte == b'\n').any(|one| one == line) {
             return Ok(());
         }

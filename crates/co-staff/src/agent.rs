@@ -239,7 +239,7 @@ answer the job, say what is missing.";
         let Ok(ending) = serde_json::from_slice::<HeadlessEnd<IgnoredAny>>(&done.stdout) else {
             return Err(AgentError::Unanswered {
                 code: done.code,
-                said: String::from_utf8_lossy(&done.stderr).trim().to_owned(),
+                said: done.said(),
             });
         };
         let spent = Spent {

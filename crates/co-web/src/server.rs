@@ -8,9 +8,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use co_core::Way;
-use co_core::daemon::Daemon;
+use co_core::daemon::{Daemon, Route as _};
 use co_messages::files::{Files, LARGEST, MOST, Stored};
 use co_messages::word::LONGEST;
+use co_page::follow::FollowRoute;
 use co_shown::Site;
 use co_watch::request::{Bodies, Connection, RequestError, RequestHead};
 use co_watch::slots::Slots;
@@ -269,14 +270,14 @@ impl<D: Daemon + Sync> Doorway<'_, D> {
         let gzip = question.packs() && head.one("accept-encoding")?.is_some_and(names_gzip);
         let answer = question.ask(query, &self.server.daemon, &self.server.shared);
         // A wait for a change is long enough for the browser's sign-in to end meanwhile.
-        if matches!(question, Question::Follow)
+        if question.name == FollowRoute::NAME
             && let Some(shut) = door.shut()?
         {
             return Ok(shut);
         }
         Ok(answer.map_or_else(
             |reason| {
-                tracing::debug!(?question, %reason, "co web: a question has no answer");
+                tracing::debug!(question = question.name, %reason, "co web: a question has no answer");
                 Answer::Without(reason)
             },
             |text| Answer::Json { text, gzip },

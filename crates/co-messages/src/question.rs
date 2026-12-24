@@ -5,9 +5,9 @@ use std::fmt;
 use std::str::FromStr;
 
 use co_core::daemon::Route;
-use co_core::details::{Choice, Draft, Say};
+use co_core::details::{Choice, Draft, Hold, Say};
 use co_core::{At, DecisionId, MemberName, QuestionId, TaskId};
-use co_ledger::decisions::RowName;
+use co_ledger::decisions::{RowName, RowNameError};
 use co_store::raised::TaskQuestions;
 use serde::{Deserialize, Serialize};
 
@@ -63,6 +63,17 @@ pub enum Whom {
     Row(RowName),
     /// Who has this role in the question's task, or on the staff where nobody has it there.
     Role(String),
+}
+
+impl Whom {
+    /// Whom `hold` names in `task`; none for another task's row and for an item of the owner's list.
+    pub fn held(hold: &Hold, task: &TaskId) -> Option<Result<Whom, RowNameError>> {
+        match hold {
+            Hold::Member(name) => Some(Ok(Whom::Member(name.clone()))),
+            Hold::Row { task: of, row } if of == task => Some(row.parse().map(Whom::Row)),
+            Hold::Row { .. } | Hold::Wait(_) => None,
+        }
+    }
 }
 
 /// A text that names nobody to give an answer to.
@@ -121,13 +132,19 @@ pub struct Asking {
     pub because: Option<String>,
     /// The topic whose owner answers it; none asks whom the asker's role escalates to.
     pub topic: Option<String>,
+    /// The decision that keeps it for the owner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_by: Option<DecisionId>,
     /// Who else is blocked until the answer.
     pub needs: Vec<Whom>,
     /// Who else hears the answer.
     pub told: Vec<Whom>,
-    /// What the owner needs beside the question; a manager's alone, whose question goes to the owner.
+    /// What the owner needs beside the question; for one that goes to the owner alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<Box<Draft>>,
+    /// Whether the task's other moves wait for the answer. A daemon older than this field refuses a question with it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub blocks: bool,
 }
 
 /// Where a question is now.

@@ -4,7 +4,6 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::github::Result;
-use crate::github::error::GitHubError;
 use crate::github::process::{Run, Tool};
 
 /// How long one merge may take.
@@ -37,10 +36,7 @@ impl Merging {
         match (done.code, tree) {
             (Some(0), Some(tree)) => Ok(Merging::Clean(tree)),
             (Some(1), Some(_)) => Ok(Merging::Conflicts(parts.map(str::to_owned).collect())),
-            _ => Err(GitHubError::Failed {
-                command: command.line(),
-                stderr: done.stderr.trim().to_owned(),
-            }),
+            _ => Err(done.failed(command.line())),
         }
     }
 }

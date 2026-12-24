@@ -8,7 +8,8 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::process::{Child, Command, Stdio};
 
 use co_core::{HOST_SESSION, Pid, SessionRecords, Sessions};
-use co_staff::wake::{CLAUDE_CHILD, COMPACT_WINDOW, WakeEnv};
+use co_messages::envelope::COMPACT_WINDOW;
+use co_staff::wake::{CLAUDE_CHILD, WakeEnv};
 use co_staff::wakes::{Kernel, Processes, Wakes};
 use co_sys::Entry;
 use tempfile::TempDir;

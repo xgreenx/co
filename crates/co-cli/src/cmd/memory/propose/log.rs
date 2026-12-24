@@ -1,12 +1,10 @@
 //! The calls of `co memory propose`: how many notes come, and what is sent back.
 
-use std::fs::OpenOptions;
-use std::io::{self, Write as _};
-use std::os::unix::fs::OpenOptionsExt as _;
+use std::io;
 use std::path::Path;
 
 use co_core::{At, NoteId};
-use co_sys::OwnFolder as _;
+use co_sys::PlainFile as _;
 use serde::Serialize;
 
 /// The log's file in the memory folder.
@@ -47,14 +45,6 @@ pub enum Outcome {
 impl Call {
     /// Adds the call to the log in `folder`.
     pub fn log(&self, folder: &Path) -> io::Result<()> {
-        folder.make_own()?;
-        let mut line = serde_json::to_vec(self)?;
-        line.push(b'\n');
-        OpenOptions::new()
-            .create(true)
-            .append(true)
-            .mode(0o600)
-            .open(folder.join(FILE))?
-            .write_all(&line)
+        folder.join(FILE).append_line(serde_json::to_vec(self)?)
     }
 }

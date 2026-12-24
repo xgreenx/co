@@ -13,6 +13,7 @@ use crate::pattern;
 use crate::seen::AsSeen;
 use crate::sha::Sha;
 use crate::subject::{PullRequestRef, Repo};
+use crate::url_path::UrlPath;
 
 /// The most characters of a text that leaves.
 const MOST: usize = 3_000;
@@ -61,16 +62,7 @@ impl fmt::Display for Proof {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Proof::File { repo, at, path, line } => {
-                write!(f, "https://github.com/{repo}/blob/{at}/")?;
-                for byte in path.bytes() {
-                    match byte {
-                        b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' | b'~' => {
-                            write!(f, "{}", char::from(byte))?;
-                        }
-                        other => write!(f, "%{other:02X}")?,
-                    }
-                }
-                write!(f, "#L{line}")
+                write!(f, "https://github.com/{repo}/blob/{at}/{}#L{line}", UrlPath(path))
             }
             Proof::Request(request) => write!(f, "{request}"),
             Proof::Page(name) => f.write_str(name),

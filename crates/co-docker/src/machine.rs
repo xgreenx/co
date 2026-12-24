@@ -5,7 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Done, Env, Home, RunError};
+use co_core::{Command, CommandRunner, Done, Env, Home, IfThere as _, RunError};
 use serde::Deserialize;
 use yaml_rust2::{ScanError, Yaml, YamlLoader};
 
@@ -153,16 +153,16 @@ impl Machine<'_> {
     fn own(&self) -> Result<Option<(PathBuf, Vec<Yaml>)>, MachineError> {
         for name in ADDED {
             let path = self.home.path().join(".colima/_lima/_config").join(name);
-            match fs::symlink_metadata(&path) {
-                Ok(_) => return Err(MachineError::Added(path)),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            match fs::symlink_metadata(&path).if_there() {
+                Ok(None) => {}
+                Ok(Some(_)) => return Err(MachineError::Added(path)),
                 Err(error) => return Err(MachineError::Unread { path, error }),
             }
         }
         let path = self.folder().join("colima.yaml");
-        let text = match fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        let text = match fs::read_to_string(&path).if_there() {
+            Ok(Some(text)) => text,
+            Ok(None) => return Ok(None),
             Err(error) => return Err(MachineError::Unread { path, error }),
         };
         let documents = match YamlLoader::load_from_str(&text) {

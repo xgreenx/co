@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use co_core::At;
+use co_core::{At, Deadline as _};
 use jiff::{SignedDuration, Timestamp};
 
 use crate::attendant::{Attendant, Unsettled};
@@ -76,10 +76,7 @@ fn now() -> At {
 /// Waits for `wait` at least. Nothing announces that a machine elsewhere is back.
 fn pause(wait: Duration) {
     let until = Instant::now() + wait;
-    while let Some(left) = until
-        .checked_duration_since(Instant::now())
-        .filter(|left| !left.is_zero())
-    {
+    while let Some(left) = until.left() {
         thread::park_timeout(left);
     }
 }

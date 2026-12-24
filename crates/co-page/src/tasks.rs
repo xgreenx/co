@@ -142,11 +142,9 @@ impl Serves for OpenTasks {
                 .into_iter()
                 .filter_map(|task| Head::of(task, &questions, &reader))
                 .collect();
-            let broken = index.broken().keys();
-            let unread = broken.filter(|id| !reader.screen.names([id.as_str()], &[]));
             (
                 heads,
-                unread.count(),
+                reader.unread(index).count(),
                 projects.map(|projects| Places::of(index, projects)),
             )
         })?;

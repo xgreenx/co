@@ -234,7 +234,7 @@ impl Pressing {
             return Ok(Some(Stand::Listed { list }));
         }
         let names = self.staff.reach();
-        let held = self.room.read(|mailroom| Self::held(mailroom, &names, item))?;
+        let mut held = self.room.read(|mailroom| Self::held(mailroom, &names, item))?;
         let conflict = Self::conflict(&self.room, item);
         let stand = self.ready_or_not(item, look)?;
         if held.is_empty() && conflict.is_none() {
@@ -243,6 +243,10 @@ impl Pressing {
         let (why, failed) = match stand {
             Some(Stand::Ready(_)) => (Vec::new(), None),
             Some(Stand::Stopped { why }) => (why, None),
+            Some(Stand::Held { by, why, failed }) => {
+                held.extend(by);
+                (why, failed)
+            }
             Some(Stand::Failed {
                 at,
                 why,
@@ -305,6 +309,13 @@ impl Pressing {
                 Ok(Ready { shown, mark })
             }
             Look::Stopped(why) => Err(why),
+            Look::Held { by, why } => {
+                let failed = press.and_then(|press| match press.stand(None) {
+                    Stand::Failed { at, why, link, .. } => Some(LastFailure { at, why, link }),
+                    _ => None,
+                });
+                return Ok(Some(Stand::Held { by, why, failed }));
+            }
         };
         Ok(Some(match (press, ready) {
             (Some(failed), ready) => failed.stand(ready.ok()),
@@ -541,22 +552,12 @@ impl Pressing {
 
     /// The watcher's message with `text` to the manager at the address `by`, who added the item. It prompts.
     fn to_the_adder(by: &str, text: String, at: At) -> WatcherNotice {
-        WatcherNotice {
-            address: by.to_owned(),
-            to: vec![by.to_owned()],
-            text,
-            at,
-            wake: Wake::Now,
-        }
+        WatcherNotice::to_member(by, text, at, Wake::Now)
     }
 
     /// The watcher's message with `text` to each manager of `by`.
     fn to_each(mailroom: &Mailroom, by: &[String], text: &str, at: At) -> Vec<Record> {
-        let ids = iter::successors(Some(mailroom.next_id()), |id| Some(id.next()));
-        by.iter()
-            .zip(ids)
-            .map(|(by, id)| Record::Sent(Self::to_the_adder(by, text.to_owned(), at).sent(id)))
-            .collect()
+        mailroom.numbered(by.iter().map(|by| Self::to_the_adder(by, text.to_owned(), at)))
     }
 
     /// Why a press starts nothing, for the page.
@@ -642,6 +643,7 @@ impl Pressing {
                 self.write_down(item, origin, step, act.clone())
             }
             Look::Stopped(why) => Err(NotPressed::Stopped(item.n, why.join(" "))),
+            Look::Held { by, .. } => Err(NotPressed::OnHold(item.n, HeldPr::closes(&by))),
         }
     }
 }

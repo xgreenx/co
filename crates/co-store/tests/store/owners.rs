@@ -896,8 +896,8 @@ fn only_a_question_that_blocks_takes_the_place_of_the_other_moves() {
         around.owners(&task_)
     };
     asking("team-lead", false).is(&[(LEAD, "name the next PR or step on")], "");
-    asking("manager", true).is(&[(MGR, "answer blocker Q-0003")], "");
-    asking(OWNER_WORD, true).is(&[], &format!("blocker Q-0003 to {OWNER}"));
+    asking("manager", true).is(&[(MGR, "answer question Q-0003")], "");
+    asking(OWNER_WORD, true).is(&[], &format!("question Q-0003 to {OWNER}"));
 }
 
 #[test]

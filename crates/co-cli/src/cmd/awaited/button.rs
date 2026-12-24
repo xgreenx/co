@@ -240,6 +240,10 @@ impl fmt::Display for Now {
             Some(Ok(Look::Stopped(why))) => {
                 return why.iter().try_for_each(|why| writeln!(f, "button, closed now: {why}"));
             }
+            Some(Ok(Look::Held { by, why })) => {
+                let mut why = HeldPr::closes(by).into_iter().chain(why.iter().cloned());
+                return why.try_for_each(|why| writeln!(f, "button, closed now: {why}"));
+            }
             Some(Ok(Look::Ready(shown))) => shown,
         };
         writeln!(f, "button: {}", shown.words)?;

@@ -9,7 +9,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use co_core::{CompanySession, Home, StoreJson};
+use co_core::{CompanySession, Home, IfThere as _, StoreJson};
 use co_messages::messages::Ring;
 use co_sys::OwnFolder as _;
 #[cfg(target_vendor = "apple")]
@@ -112,10 +112,7 @@ impl Doorbell {
         self.sockets.make_own()?;
         fs::set_permissions(&self.sockets, Permissions::from_mode(0o700))?;
         let path = self.path(session);
-        match fs::remove_file(&path) {
-            Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
-            Ok(()) | Err(_) => {}
-        }
+        fs::remove_file(&path).if_there()?;
         let listener = UnixListener::bind(&path)?;
         fs::set_permissions(&path, Permissions::from_mode(0o600))?;
         Ok(listener)
