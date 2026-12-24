@@ -5,9 +5,9 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::path::Path;
 
-use co_core::{MANAGER, 
-    At, CompanySession, DEVELOPER, Decision, Plan, PullRequestRef, PushRef, Refusal, SECURITY_AUDITOR, Scope, Sha,
-    Subject, SubjectError, System, TEAM_LEAD, Tags, TaskId, Verdict,
+use co_core::{
+    At, CompanySession, DEVELOPER, Decision, MANAGER, Plan, PullRequestRef, PushRef, Refusal, SECURITY_AUDITOR, Scope,
+    Sha, Subject, SubjectError, System, TEAM_LEAD, Tags, TaskId, Verdict,
 };
 use co_store::called::called;
 use co_store::roster::Roster;
@@ -410,7 +410,8 @@ impl Company<'_> {
                 return Err(Refusal::new(format!(
                     "the route of {task_id} asks no agreement from {}.",
                     called(&role)
-                )).into());
+                ))
+                .into());
             }
             _ => {}
         }

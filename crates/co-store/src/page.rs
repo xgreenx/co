@@ -7,6 +7,7 @@ use co_core::{EveryLine as _, Plan, Row};
 use co_github::github::GitHub;
 
 use crate::board::Links;
+use crate::called::called;
 use crate::raised::TaskQuestions;
 use crate::roster::{Directory, DirectoryError};
 use crate::store::{Store, StoreError};
@@ -48,7 +49,11 @@ impl Page {
         }
         page += "members\n";
         for (role, names) in roles {
-            page += &format!("  {role}: {}\n", names.into_iter().collect::<Vec<_>>().join(", "));
+            page += &format!(
+                "  {}: {}\n",
+                called(role),
+                names.into_iter().collect::<Vec<_>>().join(", ")
+            );
         }
         let links = github.map_or_else(Links::default, |github| Links::of(github, [task]));
         let open = links.open(task);

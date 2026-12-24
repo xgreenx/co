@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use co_core::{Command, CommandRunner, Done, Env, Refusal, RunError, System};
 use co_github::{Ancestry, Holds, Merging};
-use tempfile::TempDir;
 use co_store::called::called;
+use tempfile::TempDir;
 use thiserror::Error;
 
 /// A git in the clone that runs this long is hung.

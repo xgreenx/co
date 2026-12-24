@@ -32,3 +32,17 @@ impl Display for Called<'_> {
         }
     }
 }
+
+/// A plan's row as people read it: the file keeps a role's key in `free (<role>)`, and this names it as the company does.
+pub fn row(line: &str) -> String {
+    let mut parts = line.split("free (");
+    let mut read = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        read += "free (";
+        match part.split_once(')') {
+            Some((key, rest)) => read += &format!("{}){rest}", called(key)),
+            None => read += part,
+        }
+    }
+    read
+}

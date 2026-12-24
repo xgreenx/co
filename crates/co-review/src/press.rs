@@ -2,7 +2,7 @@
 //! and what stops it.
 
 use co_core::company::OWNER;
-use co_core::{REVIEWER, Critical, PullRequestRef, Refusal, Ruling, Sha};
+use co_core::{Critical, PullRequestRef, REVIEWER, Refusal, Ruling, Sha};
 use co_github::{Carry, FileDiff, Gh, GitHub, MergeMethod, MergeStatus};
 use co_messages::button::fixed::{Fixed, Look};
 use co_messages::button::{Act, Buttons, Doing, Shown, ShownPart};

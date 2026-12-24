@@ -21,7 +21,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use co_core::{TEAM_LEAD, Decision, Fix, Refusal, Scope, Tags, Trigger, VerdictText};
+use co_core::{Decision, Fix, Refusal, Scope, TEAM_LEAD, Tags, Trigger, VerdictText};
 use co_store::called::called;
 use serde::de::{DeserializeOwned, IntoDeserializer};
 use serde::{Deserialize, Deserializer};

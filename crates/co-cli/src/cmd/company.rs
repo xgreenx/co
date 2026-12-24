@@ -42,6 +42,7 @@ use co_review::merge::{Attempt, MergeRequest, Merged, Merging};
 use co_review::plan::{Freed, HandFile, Planned, Rewrite};
 use co_review::verdict::{Judgment, Word};
 use co_staff::card::RECENT_ASK;
+use co_store::called::{self, called};
 use co_store::raised::{TaskQuestions, TellsQuestions};
 use co_store::roster::{Directory, Member, Roster};
 use co_store::store::Store;
@@ -462,8 +463,8 @@ impl BeforeCode<'_> {
             names = staff.map(|member| member.name.as_str()).collect();
         }
         match names.is_empty() {
-            true => format!("{role} (nobody yet)"),
-            false => format!("{role} ({})", names.join(", ")),
+            true => format!("{} (nobody yet)", called(role)),
+            false => format!("{} ({})", called(role), names.join(", ")),
         }
     }
 }
@@ -477,7 +478,7 @@ impl fmt::Display for BeforeCode<'_> {
             false => repos.join(", "),
         };
         writeln!(f, "{}: you took row {}, working in {working}.", task.id, self.row.id())?;
-        writeln!(f, "{}", self.row.line)?;
+        writeln!(f, "{}", called::row(&self.row.line))?;
         for role in task.route.iter().flat_map(|route| &route.agree) {
             writeln!(f, "Agrees the route: {}", self.holders(role))?;
         }
@@ -499,7 +500,8 @@ impl fmt::Display for BeforeCode<'_> {
         }
         writeln!(
             f,
-            "Ask whoever the row needs before code; {OWNER}'s questions go through the manager."
+            "Ask whoever the row needs before code; {OWNER}'s questions go through the {}.",
+            called(MANAGER)
         )
     }
 }
@@ -578,7 +580,8 @@ impl VerdictArgs {
             let Received { at, message, .. } = ask::<ShowRoute>(place.daemon()?, &named, ANSWER)?;
             let Sender::Member(from) = message.envelope.sender else {
                 return Err(Refusal::new(format!(
-                    "{id} is from no member: name the team lead's message"
+                    "{id} is from no member: name the {:#}'s message",
+                    called(TEAM_LEAD)
                 )));
             };
             words.push(Word {
@@ -1025,7 +1028,8 @@ impl PrArgs {
                 ask::<HoldRoute>(post.place.daemon()?, &hold, ANSWER)?;
                 let pr = &hold.pr;
                 post.out.print(format_args!(
-                    "held {pr}, at every head, until you or the manager run co pr unhold {pr}\n"
+                    "held {pr}, at every head, until you or the {} run co pr unhold {pr}\n",
+                    called(MANAGER)
                 ))?;
             }
             PrArgs::Unhold { url } => {
@@ -1271,7 +1275,7 @@ impl Post<'_, '_> {
             .iter()
             .filter(|(lead, held)| *held == TEAM_LEAD && *lead != member);
         for (lead, _) in leads {
-            let text = format!("{name} joined {} as {role}.", task.id);
+            let text = format!("{name} joined {} as {}.", task.id, called(role));
             Post::landed(
                 self.tell(lead, text, Kind::Notice),
                 format!("the notice to {lead} that {name} joined {}", task.id),
@@ -1346,9 +1350,10 @@ impl Post<'_, '_> {
         let id = &task.id;
         let keys = route.answers.keys().map(String::as_str).collect::<Vec<_>>().join(", ");
         let text = format!(
-            "{id}: linking {url} routed it as {name}, every triage answer no, as no manager routed it; its manager sets \
+            "{id}: linking {url} routed it as {name}, every triage answer no, as no {manager} routed it; its {manager} sets \
              its own route before learning with `co route {id} --yes <keys>` ({keys}).",
-            name = route.name
+            name = route.name,
+            manager = called(MANAGER)
         );
         self.out.print(format_args!("{text}\n"))?;
         let holding = |role: &str| -> Vec<&str> {
@@ -1451,7 +1456,7 @@ impl Post<'_, '_> {
                 }
         };
         for one in &freed {
-            let (row, free_for) = (one.row.id(), &one.free_for);
+            let (row, free_for) = (one.row.id(), called(&one.free_for));
             for over in &one.passed_over {
                 self.out.print(format_args!("{id} row {row} passes over {over}.\n"))?;
             }
@@ -1529,10 +1534,10 @@ impl fmt::Display for Offered<'_> {
             f,
             "{task} row {} is free for a {}: run `{} take {task} {}`.\n{}",
             row.id(),
-            self.freed.free_for,
+            called(&self.freed.free_for),
             self.co.display(),
             row.id(),
-            row.line
+            called::row(&row.line)
         )
     }
 }
@@ -1543,7 +1548,7 @@ struct Recorded<'a>(&'a Verdict);
 impl fmt::Display for Recorded<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let verdict = self.0;
-        write!(f, "recorded: {}", verdict.role)?;
+        write!(f, "recorded: {}", called(&verdict.role))?;
         if !verdict.name.is_empty() {
             write!(f, " ({})", verdict.name)?;
         }
@@ -1673,8 +1678,8 @@ impl Written<'_> {
             .or_else(|| self.task.names.get(member).map(String::as_str))
             .filter(|name| !name.is_empty());
         match name {
-            Some(name) => format!("{role} ({name})"),
-            None => role.to_owned(),
+            Some(name) => format!("{} ({name})", called(role)),
+            None => called(role).to_string(),
         }
     }
 
@@ -1737,14 +1742,16 @@ impl Written<'_> {
             let unseen = self.unseen(&entries, member);
             let text = format!(
                 "{}: {url} at {short}: every required approval is in.{unseen} The merge step is yours, with no word of \
-                 the manager.",
-                task.id
+                 the {}.",
+                task.id,
+                called(MANAGER)
             );
             match post.tell(member, text, Kind::Notice) {
                 Ok(()) => told.push(member.to_owned()),
                 Err(e) => {
-                    let what = "the message to the team lead that every required approval is in";
-                    Post::landed(Err(e), what.to_owned());
+                    let lead = called(TEAM_LEAD);
+                    let what = format!("the message to the {lead:#} that every required approval is in");
+                    Post::landed(Err(e), what);
                     break;
                 }
             }

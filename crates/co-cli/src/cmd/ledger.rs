@@ -21,6 +21,7 @@ use co_ledger::{Day, Guide, Projects};
 use co_messages::awaited::{Item, ListRoute};
 use co_messages::envelope::{InboxAsk, InboxRoute, Received};
 use co_messages::queue::QueueCheck;
+use co_store::called::called;
 use co_store::roster::{Directory, Roster, Session};
 use co_store::store::Store;
 use co_store::task::{Judge, Task, TaskFile, Tasks};
@@ -312,7 +313,7 @@ impl Office<'_> {
         });
         match manages {
             true => Ok(()),
-            false => Err(Refusal::new(format!("{what} to the manager")).into()),
+            false => Err(Refusal::new(format!("{what} to the {}", called(MANAGER))).into()),
         }
     }
 

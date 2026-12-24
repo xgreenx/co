@@ -6,6 +6,7 @@ use std::fmt;
 use co_core::{Home, HookRoom, Repo};
 use co_ledger::notes::{LOG, Notes, Source, Standing};
 use co_memory::{Backend, Passage, Search, SearchError, SearchFiles};
+use co_store::called::called;
 use co_store::roster::{Directory, Roster, Session};
 use co_store::store::Store;
 
@@ -150,7 +151,8 @@ impl fmt::Display for Entry<'_> {
         let Entry(Standing { note, .. }) = self;
         write!(f, "{} ", note.id)?;
         if !note.form.roles.is_empty() {
-            write!(f, "({}) ", note.form.roles.join(", "))?;
+            let roles: Vec<String> = note.form.roles.iter().map(|role| called(role).to_string()).collect();
+            write!(f, "({}) ", roles.join(", "))?;
         }
         let places: Vec<&str> = note.places().collect();
         if !places.is_empty() {

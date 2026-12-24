@@ -27,7 +27,12 @@ impl Company<'_> {
             };
             let to = &blocker.body.to;
             if role != *to && role != MANAGER {
-                return Err(Refusal::new(format!("{id} is addressed to {}; this session is {}.", called(to), called(&role))).into());
+                return Err(Refusal::new(format!(
+                    "{id} is addressed to {}; this session is {}.",
+                    called(to),
+                    called(&role)
+                ))
+                .into());
             }
             let resolved = Resolved {
                 blocker: id.to_owned(),

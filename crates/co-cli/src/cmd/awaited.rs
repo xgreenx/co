@@ -11,7 +11,7 @@ use clap::{Args, Subcommand};
 use co_command::ghapp::AppConfig;
 use co_core::daemon::{Daemon, Unanswered, ask};
 use co_core::details::{Belongs, Choice, Details, Draft, His, Hold, Say};
-use co_core::{Build, PullRequestRef, Refusal, Repo, RunRef};
+use co_core::{Build, MANAGER, PullRequestRef, Refusal, Repo, RunRef};
 use co_messages::awaited::{
     Add, AddRoute, BlockersRoute, DoneRoute, Edit, EditRoute, Follow, FollowRoute, Followed, Item, Line, Link,
     ListRoute, NotListed, OwnersBlocker,
@@ -21,6 +21,7 @@ use co_messages::queue::QueueCheck;
 use self::button::{Acts, ButtonArgs, Now};
 use super::msg::{ANSWER, ANSWER_MARGIN, Print as _, Wait};
 use crate::{Checked, Command, Context, NO};
+use co_store::called::called;
 
 pub mod button;
 
@@ -440,7 +441,8 @@ impl fmt::Display for Whole<'_> {
         let Some(details) = &item.details else {
             return write!(
                 f,
-                "\nNo details yet: a manager gives them with `co wait edit {}`.",
+                "\nNo details yet: a {} gives them with `co wait edit {}`.",
+                called(MANAGER),
                 item.n
             );
         };

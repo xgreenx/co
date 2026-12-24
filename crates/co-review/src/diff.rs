@@ -3,6 +3,7 @@
 
 use co_core::{Refusal, Tags};
 use co_github::PullRequest;
+use co_store::called::called;
 
 use crate::change::{ChangeError, Checkout};
 use crate::company::{Company, CompanyError};
@@ -66,7 +67,11 @@ impl Company<'_> {
             };
             match read.measure(task, clone) {
                 Ok(base) => {
-                    lines.push(format!("since: {}, the head of your last {} verdict", base.sha, called(role)));
+                    lines.push(format!(
+                        "since: {}, the head of your last {} verdict",
+                        base.sha,
+                        called(role)
+                    ));
                     if let Some(merged) = &base.step.merged {
                         lines.push(format!(
                             "merged since: {merged} of {}; shown is only what differs from git's own merge",

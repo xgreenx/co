@@ -521,7 +521,8 @@ impl Checks<'_> {
         let roles: Vec<String> = roles.into_iter().map(keyed).collect();
         match roles.iter().find(|role| !self.roles.contains(role)) {
             Some(role) => {
-                let ours = self.roles.join(", ");
+                let ours: Vec<&str> = self.roles.iter().map(|role| self.called.called(role)).collect();
+                let ours = ours.join(", ");
                 Err(Field::Roles.wrong(format!("there is no role {role:?}; ours are {ours}")))
             }
             None => Ok(roles),

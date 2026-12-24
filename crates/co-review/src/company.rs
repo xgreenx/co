@@ -5,10 +5,11 @@ use std::path::Path;
 use std::str::FromStr;
 
 use co_core::company::OWNER;
-use co_core::{REVIEWER, 
+use co_core::{
     Assigned, At, Body, Build, CODE_OWNER, Config, ConfigError, DEVELOPER, DecisionId, Event, GateName, Joined,
-    KeptBack, LearnedOwed, MANAGER, MergesWithoutOwner, Moved, Orbit, Pinned, Plan, PullRequestRef, Refusal, Released,
-    Repo, ReposAdded, ReposRemoved, Row, SECURITY_AUDITOR, SessionRecords, Sha, TEAM_LEAD, Taken, TaskId, Unassigned,
+    KeptBack, LearnedOwed, MANAGER, MergesWithoutOwner, Moved, Orbit, Pinned, Plan, PullRequestRef, REVIEWER, Refusal,
+    Released, Repo, ReposAdded, ReposRemoved, Row, SECURITY_AUDITOR, SessionRecords, Sha, TEAM_LEAD, Taken, TaskId,
+    Unassigned,
 };
 use co_github::{GitHubError, GitReads, PinState};
 use co_ledger::LogError;
@@ -208,7 +209,11 @@ impl Company<'_> {
         if !roles.is_empty() && !roles.contains(&role) {
             return Err(Refusal::new(format!(
                 "this belongs to {}; this session is {role} in {}.",
-                roles.iter().map(|role| called(role).to_string()).collect::<Vec<_>>().join(" or "),
+                roles
+                    .iter()
+                    .map(|role| called(role).to_string())
+                    .collect::<Vec<_>>()
+                    .join(" or "),
                 task.id,
                 role = called(role)
             )));
@@ -566,7 +571,8 @@ impl Company<'_> {
                 return Err(Refusal::new(format!(
                     "only the {} opens a task: this session manages no open task.",
                     called(MANAGER)
-                )).into());
+                ))
+                .into());
             }
             let build = self.build;
             let task = write.create(title, &names, self.writer(), build)?;
@@ -621,10 +627,9 @@ impl Company<'_> {
                 .transpose()
                 .map_err(Refusal::from)?;
             if role == CODE_OWNER && repo.is_none() {
-                return Err(Refusal::new(format!(
-                    "a {:#} owns one repo: --repo <owner/name>",
-                    called(CODE_OWNER)
-                )).into());
+                return Err(
+                    Refusal::new(format!("a {:#} owns one repo: --repo <owner/name>", called(CODE_OWNER))).into(),
+                );
             }
             if let Some(repo) = repo.as_ref().filter(|repo| !task.repos.contains(repo)) {
                 return Err(Refusal::new(format!(
@@ -825,7 +830,8 @@ impl Company<'_> {
                         "its {} or its {:#} releases {task_id}.",
                         called(MANAGER),
                         called(TEAM_LEAD)
-                    )).into());
+                    ))
+                    .into());
                 }
                 (Telling::KeptBack, _) if manages || leads => KeptBack::default().into(),
                 (Telling::KeptBack, _) if has(SECURITY_AUDITOR) => {

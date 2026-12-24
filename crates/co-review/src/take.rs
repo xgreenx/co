@@ -1,7 +1,7 @@
 //! Why `co take` gives or refuses a task's open plan row to a standing member, as the row offers of `co plan` and
 //! `co unassign` read it too, so nobody is offered a row a take refuses.
 
-use co_core::{MANAGER, REVIEWER, CODE_OWNER, Plan, Refusal, Row, StaffLimits, Work};
+use co_core::{CODE_OWNER, MANAGER, Plan, REVIEWER, Refusal, Row, StaffLimits, Work};
 use co_store::called::called;
 use co_store::roster::{CLAUDE, Member, Roster, Session};
 use co_store::task::Task;

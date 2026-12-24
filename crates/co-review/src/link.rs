@@ -2,9 +2,9 @@
 //! paths'.
 
 use co_core::company::OWNER;
-use co_core::{MANAGER, 
-    Account, DEVELOPER, GateName, Group, PrLinked, PrTagged, PrUntagged, PullRequestRef, Refusal, ShortSha as _,
-    TEAM_LEAD,
+use co_core::{
+    Account, DEVELOPER, GateName, Group, MANAGER, PrLinked, PrTagged, PrUntagged, PullRequestRef, Refusal,
+    ShortSha as _, TEAM_LEAD,
 };
 use co_github::PullRequest;
 use co_store::called::called;
