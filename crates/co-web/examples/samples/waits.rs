@@ -5,10 +5,10 @@ use std::sync::Arc;
 
 use co_core::daemon::Serves as _;
 use co_core::details::Details;
-use co_core::{Acts, Blocker, Config, Doer, Doing, Refusal};
+use co_core::{Acts, Blocker, Config, Doer, Refusal};
 use co_github::{ActError, Acting, Before, MergeMethod, Seen};
 use co_messages::button::fixed::Look;
-use co_messages::button::{Act, Shown, ShownPart};
+use co_messages::button::{Act, Buttons, Doing, Shown, ShownPart};
 use co_messages::messages::record::{Awaited, Record};
 use co_messages::messages::room::Room;
 use co_messages::msg::buttons::KeptButtons;
@@ -28,7 +28,7 @@ impl Looks for Ready {
         let Act::Merge { pr, base, .. } = act else {
             return Err(Refusal::new("the one button merges"));
         };
-        let buttons = Build::compiled().buttons()?;
+        let buttons = Buttons::of(&Build::compiled())?;
         let meaning = buttons.meaning(Doing::Merge {
             repo: &pr.repo,
             branch: base,
@@ -181,6 +181,7 @@ pub(crate) fn sample() -> Outcome<OnOwner> {
         clock.clone(),
     );
     let route = OwnerWaits {
+        store: company.store(),
         buttons: Some(company.buttons(&room)?),
         room,
         words: Arc::new(words),

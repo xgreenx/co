@@ -9,6 +9,8 @@ use co_core::{Build, Clock, LauncherRoots, Refusal, SessionRecords, StaffLimits,
 use co_disk::RunLog;
 use co_docker::OwnersMachine;
 use co_github::{Gh, KeptCarry, Known};
+use co_ledger::Projects;
+use co_ledger::notes::Showings;
 use co_messages::answer::{Identify, Served};
 use co_messages::awaited;
 use co_messages::door::{Company as SignInCompany, DoorNews, Passkeys, Providers, SignInDesk, SignIns, Turns};
@@ -79,6 +81,8 @@ use co_watch::next::{NextRoute, Nexts};
 use co_watch::prs::{Hears, Prs};
 use co_watch::unnamed::StoreScreens;
 use co_watch::versions::Versions;
+
+use crate::cmd::page::secret::PageSecretAt;
 
 use super::deciding::LedgerDecides;
 use super::hearing::StoreHearing;
@@ -319,7 +323,7 @@ impl<'d> Routes<'d> {
         let providers = Providers {
             all: sign_in.providers.clone(),
             hosts,
-            secrets: home.provider_secrets(),
+            secrets: PageSecretAt::folder(home),
             runner,
             turns: Turns::default(),
             clock: self.clock.clone(),
@@ -570,7 +574,7 @@ impl<'d> Routes<'d> {
             publish_log: home.state_dir(id).join(LOG),
             limits: StaffLimits::clone(&self.limits),
             decisions: Box::new(move |store| {
-                let counts = build.projects().map_err(CompanyError::from);
+                let counts = Projects::of(&build).map_err(CompanyError::from);
                 let counts = counts.and_then(|projects| holding_counts(store, &projects));
                 counts.unwrap_or_else(|error| {
                     tracing::warn!(%error, "co daemon: the board shows no count of decisions");
@@ -599,7 +603,7 @@ impl<'d> Routes<'d> {
             store: store.clone(),
             staff: self.staff.clone(),
             screens: self.screens.clone(),
-            shown: self.daemon.home.notes_shown(),
+            shown: Showings::log(&self.daemon.home),
         };
         let decisions = EveryDecision {
             store: store.clone(),
@@ -615,6 +619,7 @@ impl<'d> Routes<'d> {
             build: self.daemon.build.clone(),
         };
         let waits = OwnerWaits {
+            store: store.clone(),
             room: self.room.clone(),
             words: self.words.clone(),
             buttons,

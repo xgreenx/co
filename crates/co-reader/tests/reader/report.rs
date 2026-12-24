@@ -5,8 +5,8 @@ use std::error::Error;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use co_core::{Command, CommandRunner, Done, Env, FieldList, RunError, System};
-use co_reader::{ReportError, ReportReader, Told};
+use co_core::{Command, CommandRunner, Done, Env, RunError, System};
+use co_reader::{FieldList, ReportError, ReportReader, Told};
 
 use crate::caught::Caught;
 

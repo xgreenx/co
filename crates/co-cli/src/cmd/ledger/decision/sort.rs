@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 
 use clap::Args;
 use co_core::{DecisionId, Refusal};
-use co_ledger::Signature;
 use co_ledger::decisions::{self, Ends, Ledger, Level, Reach, Settles as _, Sorting};
+use co_ledger::{Projects, Signature};
 use serde::Deserialize;
 
 use super::{ForRows, ReachFlags, Until, Whom};
@@ -65,7 +65,7 @@ impl DecisionSort {
     /// then nothing is written.
     pub fn run(self, office: &Office<'_>) -> Result<String, LedgerError> {
         let sorted = self.sorted()?;
-        let projects = office.build.projects()?;
+        let projects = Projects::of(office.build)?;
         let approvals = &office.config.approvals;
         office.store.write(|write| {
             office.managers("the decision ledger belongs")?;

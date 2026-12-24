@@ -4,9 +4,9 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use co_core::{At, Lane};
+use co_core::At;
 use co_messages::members::KeptStaff;
-use co_run::{End, Entry, Out, Place, Runs, What};
+use co_run::{End, Entry, Lane, Out, Place, Runs, What};
 use co_watch::duty::Passed;
 use co_watch::runends::RunEnds;
 use tempfile::TempDir;

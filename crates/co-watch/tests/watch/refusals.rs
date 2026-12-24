@@ -1,17 +1,22 @@
-//! What `co webhook` logs of the requests it refuses. Its lines come from threads of its own, so this one test has
-//! the process's log to itself.
+//! What `co webhook` logs of the requests it refuses. Its lines come from threads of its own, so the test runs
+//! itself in a child, which has its process's log to itself.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
+use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
-use std::{fs, thread};
+use std::{env, fs, thread};
 
 use co_core::daemon::{Daemon, Unanswered};
 use co_fixtures::logs::Warnings;
 use co_watch::hook::{Listener, Secret, Status};
 use serde_json::value::RawValue;
+
+/// Set in the child the test runs itself in.
+const CHILD: &str = "CO_TEST_REFUSALS_CHILD";
+const TEST: &str = "refusals::a_thousand_unsigned_requests_are_one_line_a_minute_with_their_count";
 
 /// A daemon that no request here reaches.
 struct Down;
@@ -26,6 +31,16 @@ impl Daemon for Down {
 /// with, and the last minute's are in none.
 #[test]
 fn a_thousand_unsigned_requests_are_one_line_a_minute_with_their_count() {
+    if env::var_os(CHILD).is_none() {
+        let ran = Command::new(env::current_exe().expect("this program"))
+            .args(["--exact", TEST])
+            .env(CHILD, "1")
+            .output()
+            .expect("the test in its own process");
+        let said = String::from_utf8_lossy(&ran.stdout);
+        assert!(ran.status.success() && said.contains("1 passed"), "{said}");
+        return;
+    }
     let secrets = tempfile::tempdir().expect("a folder");
     let path = secrets.path().join("secret");
     fs::write(&path, "5c".repeat(32)).expect("a secret");

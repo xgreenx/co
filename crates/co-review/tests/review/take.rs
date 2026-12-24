@@ -329,7 +329,7 @@ fn a_plan_body_built_before_a_take_is_refused() -> Outcome {
     let stale = base.replace("the docs", "the flow docs");
     let refused = desk
         .co("team-lead")
-        .plan(&desk.rewrite(co_review::plan::HandFile::Plan, &stale, Some(&base)))
+        .plan(&desk.rewrite(HandFile::Plan, &stale, Some(&base)))
         .refused();
     assert!(
         refused.contains("moved since the text your body was built from"),
@@ -450,7 +450,7 @@ const COMMITTED: &str = concat!(
 fn committed() -> Outcome<Desk> {
     let desk = Desk::committed()?;
     desk.co("manager")
-        .plan(&desk.rewrite(co_review::plan::HandFile::Plan, COMMITTED, None))?;
+        .plan(&desk.rewrite(HandFile::Plan, COMMITTED, None))?;
     desk.hire("dev-9", "developer", "claude")?;
     Ok(desk)
 }
