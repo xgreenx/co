@@ -55,29 +55,13 @@ pub(crate) struct File {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct List {
-    version: Version,
+    version: u32,
     /// What `/` shows to a browser that is signed in.
     owner: String,
     /// What every other browser gets, at any address.
     stranger: String,
     /// The files that load without a sign-in.
     open: Vec<String>,
-}
-
-/// The one version of the list that this server reads.
-#[derive(Deserialize)]
-#[serde(try_from = "u32")]
-struct Version;
-
-impl TryFrom<u32> for Version {
-    type Error = String;
-
-    fn try_from(version: u32) -> Result<Version, String> {
-        match version {
-            VERSION => Ok(Version),
-            other => Err(format!("version {other}, where this co reads version {VERSION}")),
-        }
-    }
 }
 
 /// Why a folder is no page.
@@ -94,6 +78,9 @@ pub enum WebPageError {
     /// Its list is none.
     #[error("{LIST}: {0}")]
     List(#[from] serde_json::Error),
+    /// Its list is of a version that this server doesn't read.
+    #[error("{LIST} has version {0}, where this co reads version {VERSION}")]
+    Version(u32),
     /// It holds something that is neither a folder nor a file, a link among them.
     #[error("{0} is neither a file nor a folder")]
     NotPlain(String),
@@ -135,7 +122,7 @@ impl WebPage {
             (path.to_owned(), File { kind, body })
         });
         let list = List {
-            version: Version,
+            version: VERSION,
             owner: "index.html".to_owned(),
             stranger: "door.html".to_owned(),
             open: ["door.js", "passkey.js", "door.css", "look.css", "dom.js"]
@@ -210,6 +197,9 @@ impl WebPage {
     }
 
     fn of(files: BTreeMap<String, File>, list: List) -> Result<WebPage, WebPageError> {
+        if list.version != VERSION {
+            return Err(WebPageError::Version(list.version));
+        }
         let own = |path: &&String| OWN.contains(&path.split('/').next().unwrap_or_default());
         if let Some(taken) = files.keys().find(own) {
             return Err(WebPageError::Taken(taken.clone()));
