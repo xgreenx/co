@@ -412,11 +412,9 @@ async function drawCard() {
     const id = location.hash.match(/^#task\/([^/]+)/)?.[1]
     return parts.tasks?.tasks.find((one) => one.id === id)
   }
-  // The card's own files load while the tasks are read, and its place says that it comes.
-  const comes = parts.tasks === undefined && /^#task\/T-/.test(location.hash)
-  if (comes) {
+  // While the tasks are read the card's files load, and no card stands with what may no longer be shown.
+  if (parts.tasks === undefined && /^#task\/T-/.test(location.hash)) {
     void import('./card.js').catch(() => null)
-    // A card that stands here shows what may no longer be shown.
     if (shown || rests || !dialog.open) {
       shown?.clear()
       rests?.clear()
