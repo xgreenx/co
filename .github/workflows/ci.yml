@@ -85,8 +85,8 @@ jobs:
       - name: Choose the tests
         # A pull request tests the crates it touches and all that depend on them, on every other change the whole. The
         # test of the layers reads every crate's manifest, and `co-web` builds `web/` in. No test reads `README.md` or
-        # `CHANGELOG.md`. A `Cargo.lock` where only lists of dependencies change follows the manifest of the crate they
-        # belong to; any other line, a version among them, may change every crate.
+        # `CHANGELOG.md`. A `Cargo.lock` where only names in lists of dependencies change follows the manifest of the crate
+        # they belong to; any other line, a name with its version among them, may change every crate.
         if: matrix.nextest
         run: |
           tests='all()'
@@ -94,7 +94,7 @@ jobs:
             files=$(git diff --name-only --no-renames 'HEAD^1' HEAD) && [ -n "$files" ] &&
             lock=$(git diff --unified=0 'HEAD^1' HEAD -- Cargo.lock | sed '1,/^+++ /d'); then
             aside='README\.md|CHANGELOG\.md'
-            if ! grep -qvE '^(@@ .*|[+-](dependencies = \[|\]| ".*",))?$' <<< "$lock"; then
+            if ! grep -qvE '^(@@ .*|[+-](dependencies = \[|\]| "[^" ]+",))?$' <<< "$lock"; then
               aside+='|Cargo\.lock'
             fi
             files=$(grep -vxE "$aside" <<< "$files" || true)
