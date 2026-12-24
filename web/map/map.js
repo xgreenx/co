@@ -103,7 +103,7 @@ export function map(place, open, beside = []) {
     ].map((one) => ({ ...view.onScreen(one), radius: one.radius * at.zoom }))
     const over = covered()
     // The name of an orbit goes where no task has its own.
-    orbits.draw(round, small ? [over, ...under.draw(planets, round, over)] : [over], !small)
+    orbits.draw(round, small ? [over, ...under.draw(planets, round, over)] : [over])
   }
 
   /** Puts a planet behind another; one that is there already keeps the focus, and its flight where the browser can. */

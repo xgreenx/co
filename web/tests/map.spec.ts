@@ -77,7 +77,7 @@ for (const late of ['page.tasks', 'page.waits'] as const)
     }
   })
 
-// Break: let the name of the orbit stand over its planets at every zoom.
+// Break: place the names of the orbits without those of the tasks and the planets.
 test('the orbit of now has its name on a phone, and gives way to the names of its tasks when it is full', async ({ company, page }) => {
   await page.setViewportSize({ width: 393, height: 659 })
   await company.open()
@@ -91,17 +91,6 @@ test('the orbit of now has its name on a phone, and gives way to the names of it
   await expect(name).toHaveText('Now · 10')
   await expect(name).toBeHidden()
   expect(await page.locator('.map-label:not(.map-unseen):visible').count()).toBeGreaterThan(3)
-  // Close by, where a planet holds its own name, the orbit has its name again, over its planets.
-  await page.setViewportSize({ width: 1280, height: 800 })
-  while (await page.locator('.map-small').count()) await page.getByRole('button', { name: 'Larger' }).click()
-  await expect(name).toBeInViewport({ ratio: 1 })
-  const onTop = await name.evaluate((words) => {
-    words.style.pointerEvents = 'auto'
-    const { left, right, top, bottom } = words.getBoundingClientRect()
-    const middle = (top + bottom) / 2
-    return [left + 12, (left + right) / 2, right - 12].every((x) => document.elementFromPoint(x, middle) === words)
-  })
-  expect(onTop).toBe(true)
 })
 
 test('the tasks come into view after a drag of the empty sky', async ({ company, page }) => {
