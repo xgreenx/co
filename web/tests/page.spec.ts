@@ -145,8 +145,9 @@ test('a card that does not load says so on a ground of its own, and the page can
 
 test('the tasks are read at once for a first change, and together for what follows', async ({ company, page }) => {
   await page.clock.install()
-  await company.open('/#task/T-0001')
+  await company.open('/#waits')
   await expect(page.locator('#read')).toContainText('Read at')
+  await page.evaluate(() => { location.hash = '#task/T-0001' })
   const card = page.getByRole('dialog')
   await card.getByRole('button', { name: 'Open Status' }).click({ position: { x: 20, y: 12 } })
   const { prs } = company.answers['page.tasks']!.tasks[0]

@@ -7,9 +7,7 @@ import { buttons } from './press.js'
 import { forms } from './say/say.js'
 import { askWord, follow, lately, press, pressList, read, say } from './source.js'
 import { arrive, leave, readTo } from './visit.js'
-import { together } from './together.js'
 import { waiting } from './waiting.js'
-import { waits as waitsPage } from './waits.js'
 
 /** @import { Life, Marks, Parts, Routes } from './answers.js' */
 
@@ -67,13 +65,13 @@ const answered = (press) =>
 /** The items with a press on its way, alone or in a list: none takes another. @type {Set<number>} */
 const sending = new Set()
 const acts = buttons((sent) => answered(press(sent)), look, draw, sending)
-const several = el('div', 'several')
-const lists = together(several, (sent) => answered(pressList(sent)), look, draw, sending, acts.stand)
 const says = forms(askWord, (sent) => answered(say(sent)), draw)
 byId('say').append(...says.company)
-const list = waitsPage(byId('waits'), acts, several, says)
 
-/** A view draws the answers, and the roles' view the one that the address names. @typedef {{ update(parts: Parts, role?: string): void }} View */
+/**
+ * A view draws the answers, and the roles' view the one that the address names. One that holds a list can show an entry.
+ * @typedef {{ update(parts: Parts, role?: string): void, show?(key: string): void }} View
+ */
 
 /** Each view's place and its link; the address names it, and the first where it names none. */
 const VIEWS = /** @type {const} */ ([
@@ -93,6 +91,19 @@ const VIEWS = /** @type {const} */ ([
  * @type {Partial<Record<typeof VIEWS[number][0], (place: HTMLElement) => Promise<View>>>}
  */
 const LATER = {
+  waits: async (place) => {
+    const [{ waits }, { together }] = await Promise.all([import('./waits.js'), import('./together.js')])
+    const several = el('div', 'several')
+    const lists = together(several, (sent) => answered(pressList(sent)), look, draw, sending, acts.stand)
+    const list = waits(place, acts, several, says)
+    return {
+      update(parts) {
+        lists.update(parts.waits)
+        list.update(parts, named())
+      },
+      show: list.show,
+    }
+  },
   priorities: async (place) => (await import('./priorities.js')).priorities(place, open),
   ring: async (place) => (await import('./ring/ring.js')).ring(place, open),
   versions: async (place) => (await import('./versions.js')).versions(place),
@@ -114,6 +125,7 @@ async function load(name) {
   const one = await later(place).catch(() => null)
   opened.set(name, one)
   one?.update(parts, role)
+  if (name === 'waits') showNamed()
   if (!one) {
     const again = el('button', 'button', 'Load the page again')
     again.addEventListener('click', () => location.reload())
@@ -158,8 +170,6 @@ function draw() {
   shape.update(parts)
   says.update(parts)
   acts.update(waits?.items ?? [])
-  lists.update(waits)
-  list.update(parts, named())
   for (const one of opened.values()) one?.update(parts, role)
   drawRole()
   drawView()
@@ -231,6 +241,10 @@ depth.addEventListener('click', () => {
 
 /** The question that the address names. */
 const named = () => location.hash.match(/^#waits\/(.+)$/)?.[1]
+function showNamed() {
+  const key = named()
+  if (key) opened.get('waits')?.show?.(key)
+}
 
 /** Shows the view that the address names; a card opens over the view that stands. */
 function drawView() {
@@ -463,8 +477,7 @@ addEventListener('popstate', () => {
   drawRole()
   readOpened(view !== before)
   void drawCard()
-  const key = named()
-  if (key) list.show(key)
+  showNamed()
 })
 
 /**
