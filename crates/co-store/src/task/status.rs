@@ -134,7 +134,7 @@ impl Page<'_> {
 
     fn verdicts<C: Carries + ?Sized>(&mut self, carry: &mut C) {
         let task = self.task;
-        let judged = task.verdicts.iter().map(|v| &v.body.subject);
+        let judged = task.verdicts().map(|v| &v.body.subject);
         let subjects: IndexSet<&String> = task.prs.keys().chain(judged).collect();
         if subjects.is_empty() {
             return;
@@ -171,8 +171,8 @@ impl Page<'_> {
                 "| at | commit | role | verdict | checks | note |",
                 "|---|---|---|---|---|---|",
             ]);
-            for recorded in task.verdicts.iter().filter(|v| v.body.subject == *subject) {
-                let verdict = &recorded.body;
+            for recorded in task.verdicts().filter(|v| v.body.subject == *subject) {
+                let verdict = recorded.body;
                 let sha: String = verdict.sha.as_deref().unwrap_or_default().chars().take(12).collect();
                 self.lines.push(format!(
                     "| {} | {sha} | {} | {} | {} | {} |",
