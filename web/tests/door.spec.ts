@@ -81,7 +81,7 @@ test('a browser without its pass for presses is let in anew', async ({ company, 
   await page.evaluate(async () => {
     localStorage.removeItem('press')
     const { press } = await import('/source.js' as string)
-    await press({ item: 1, mark: 'a', again: false }).catch(() => {})
+    await press({ item: 1, mark: 'a' }).catch(() => {})
   })
   await page.getByRole('button', { name: 'Ask for a code' }).click()
   await expect(page.getByRole('navigation', { name: 'Views' })).toBeVisible()
