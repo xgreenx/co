@@ -36,7 +36,7 @@ test('the chat opens over the card with all that was said, the newest last', asy
   await expect(talk.locator('.settled')).toHaveText(['Decision, replaced by P-0002P-0001, not shown here', 'DecisionCustomers pay at the door.'])
   await expect(talk.locator('.log h3')).toHaveText(['1 May', '2 May', '4 May'])
   await expect(talk.getByText('Read by lead-1')).toBeAttached()
-  await expect(talk.getByText('Not read yet by lead-1')).toBeAttached()
+  await expect(talk.getByText('Nobody has read it yet, it waits for lead-1')).toBeAttached()
   expect(company.queries['page.talk']).toBe('?task=T-0001')
   expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false)
   await page.screenshot({ path: info.outputPath('talk.png') })
@@ -469,7 +469,7 @@ test('under each message stands who has it, with a moving sign while a member is
   company.answers['page.talk'] = talk({ is: 'writing', ...by, since: '2026-05-04T11:09:00Z' })
   const place = await opened(company, tab)
   const under = (n: number) => place.locator('.yours', { hasText: `Message ${n}` }).locator('small')
-  await expect(under(1)).toContainText('Not read yet by lead-1')
+  await expect(under(1)).toContainText('Nobody has read it yet, it waits for lead-1')
   await expect(under(2)).toContainText(/lead-1 has it since 3 May, \d\d:08/)
   await expect(under(3)).toContainText('lead-1 has it')
   await expect(under(4)).toContainText(/lead-1 is on it since \d\d:09/)
@@ -483,4 +483,18 @@ test('under each message stands who has it, with a moving sign while a member is
   company.answers['page.talk'] = talk()
   company.move('mail')
   await expect(under(4)).toContainText('Read by lead-1')
+})
+
+/** Break: leave out the timer of `draw`. */
+test('a message says where it went, and after two minutes that nobody has read it', async ({ company, page: tab }) => {
+  await tab.clock.install({ time: '2026-05-04T12:00:00Z' })
+  company.answers['page.talk'] = {
+    entries: [{ place: 'p1', day: '2026-05-04', at: '2026-05-04T11:59:30Z', kind: 'word', id: 'W-0001', text: 'Hello', task: 'T-0001', readers: [], stands: { is: 'sent', to: 'lead-1', since: '2026-05-04T11:59:30Z' }, settled: [] }],
+    next: null,
+    hidden: 0,
+  }
+  const place = await opened(company, tab)
+  await expect(place.locator('.yours small')).toContainText('Sent to lead-1')
+  await tab.clock.runFor(100_000)
+  await expect(place.locator('.yours small')).toContainText('Nobody has read it yet')
 })

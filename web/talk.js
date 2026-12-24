@@ -13,6 +13,11 @@ import { svg } from './svg.js'
 /** Reads a talk, below `before` where that is given. @typedef {(before: string | undefined, signal: AbortSignal) => Promise<Talk>} Read */
 
 const SENDING = 'Sent. Waiting for the answer\u2026'
+/** A member reads a word within seconds, or at the end of the step it is in. */
+const LATE_MS = 2 * 60_000
+
+/** How long until a word that nobody has read is late, in ms; none for any other. @param {Said} entry */
+const patience = (entry) => (entry.kind === 'word' && entry.stands?.is === 'sent' ? Date.parse(entry.stands.since) + LATE_MS - Date.now() : undefined)
 
 /** The decisions that stand on a sentence. @param {Settled[]} settled */
 const outcome = (settled) =>
@@ -40,6 +45,9 @@ function having({ is, by, since }, readers) {
   return said
 }
 
+/** @param {string | null} to @param {boolean} late */
+const sent = (to, late) => (late ? `Nobody has read it yet${to ? `, it waits for ${nameOf(to)}` : ''}` : to ? `Sent to ${nameOf(to)}` : 'On its way')
+
 /** @param {Said} entry */
 function line(entry) {
   const time = entry.at ? clock(new Date(entry.at)) : ''
@@ -48,9 +56,11 @@ function line(entry) {
   if (entry.kind === 'answer') {
     return el('li', 'theirs', el('p', '', ...(entry.text === null ? ['An answer that is not shown here'] : linked(entry.text))), foot(entry.by ? nameOf(entry.by) : 'A member'))
   }
-  const stands = entry.kind === 'word' && entry.stands && entry.stands.is !== 'sent' ? entry.stands : undefined
-  const words = entry.kind === 'word' && !stands ? foot(reading(entry.readers)) : foot()
-  if (stands && entry.kind === 'word') words.prepend(having(stands, entry.readers), ...(time ? [' · '] : []))
+  const words = entry.kind === 'word' && !entry.stands ? foot(reading(entry.readers)) : foot()
+  if (entry.kind === 'word' && entry.stands) {
+    const { stands, readers } = entry
+    words.prepend(stands.is === 'sent' ? el('strong', 'sent', sent(stands.to, Number(patience(entry)) <= 0)) : having(stands, readers), ...(time ? [' · '] : []))
+  }
   return el('li', 'yours', el('p', '', ...linked(entry.text)), ...attached((entry.kind === 'word' && entry.files) || []), words, ...outcome(entry.settled))
 }
 
@@ -184,6 +194,8 @@ export function talk(send) {
   let stood = 0
   /** Whether he is at the end. */
   let down = false
+  /** Until the next word that nobody has read is late. @type {ReturnType<typeof setTimeout> | undefined} */
+  let ages
   /** What came below while he read, and he has not seen. @type {Set<string | HTMLElement>} */
   const unseen = new Set()
   /** What waits on the owner in it, the oldest first. @type {Asked[]} */
@@ -296,7 +308,7 @@ export function talk(send) {
     }
     for (const [date, own] of Map.groupBy(all, (one) => day('since' in one ? one.since : (one.at ?? one.day)))) {
       const list = own.map((entry) => {
-        const from = 'since' in entry ? '' : JSON.stringify(entry)
+        const from = 'since' in entry ? '' : JSON.stringify([entry, Number(patience(entry)) <= 0])
         const stood = lines.get(entry.place)
         const one = stood?.from === from ? stood : { from, line: 'since' in entry ? waits(entry) : line(entry) }
         // A question grows, and a picture that does not come leaves its name alone.
@@ -308,6 +320,9 @@ export function talk(send) {
       fill(body, list)
       dated.set(date, [head, body])
     }
+    clearTimeout(ages)
+    const soon = entries.map(patience).filter((ms) => ms !== undefined && ms > 0)
+    if (soon.length) ages = setTimeout(draw, Math.min(...soon.map(Number)) + 50)
     const order = [...drawn.keys()]
     const last = Math.max(...[...lines.keys()].map((key) => order.indexOf(key)))
     /** What came at the end. */
@@ -347,6 +362,7 @@ export function talk(send) {
     lines = new Map()
     days = new Map()
     tops = []
+    clearTimeout(ages)
     unseen.clear()
     sign.hidden = true
   }
