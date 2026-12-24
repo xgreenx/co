@@ -9,6 +9,7 @@ pub mod presses;
 pub(crate) mod recent;
 pub mod record;
 pub mod room;
+pub mod shown;
 pub mod taken;
 pub mod traffic;
 
