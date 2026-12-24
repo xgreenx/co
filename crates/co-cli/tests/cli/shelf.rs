@@ -54,19 +54,19 @@ impl Company {
         fs::create_dir_all(&main)?;
         main.init("main");
         let newest = |repository: &&str| {
-            let headline = |number: u64, association: Association| -> Result<Headline, Box<dyn Error>> {
+            let headline = |number: u64, author: &str, association: Association| -> Result<Headline, Box<dyn Error>> {
                 Ok(Headline {
                     pr: format!("https://github.com/{repository}/pull/{number}").parse()?,
                     title: format!("Change {number}"),
                     state: PrState::Merged,
                     since: AT.parse::<At>()?,
-                    author: Login::from("ada"),
+                    author: Login::from(author),
                     association,
                 })
             };
             let headlines = vec![
-                headline(1, Association::Member)?,
-                headline(2, Association::Contributor)?,
+                headline(1, "ada", Association::Member)?,
+                headline(2, "stranger", Association::Contributor)?,
             ];
             Ok(((*repository).to_owned(), headlines))
         };
