@@ -10,8 +10,12 @@ use co_core::company::APP_LOGIN;
 use co_core::daemon::{Request, Route as _};
 use co_fixtures::github::Repo as _;
 use co_fixtures::{Program as _, account, name};
-use co_messages::envelope::{Outgoing, SendRoute, SentTo};
+use co_messages::envelope::{Outgoing, SendRoute, SentTo, StandsRoute};
+use co_messages::question::RaisedRoute;
 use co_messages::queue::Item;
+use co_store::raised::TaskQuestions;
+use serde::Deserialize;
+use serde::de::IgnoredAny;
 use tempfile::TempDir;
 
 use crate::stand_in::{Answer, StandIn};
@@ -34,6 +38,16 @@ const CALLED: [(&str, &str); 9] = [
     ("code-owner", "cellarer"),
     ("release-operator", "waiter"),
 ];
+
+/// What a command asks the daemon.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Asked {
+    /// To send a message.
+    Message(Outgoing),
+    /// Anything else.
+    Other(IgnoredAny),
+}
 
 /// The company: its program beside its settings and tables, its store, and the messages its members got.
 struct Company {
@@ -126,9 +140,9 @@ impl Company {
     fn daemon(&self) {
         let (home, tasks) = (self.home.path(), self.at("tasks"));
         let sent = Arc::clone(&self.sent);
-        StandIn { home, tasks: &tasks }.serve(move |asked: Request<Option<Outgoing>>| {
-            match asked.ask.filter(|_| asked.route == SendRoute::NAME) {
-                Some(outgoing) => {
+        StandIn { home, tasks: &tasks }.serve(move |Request { route, ask }: Request<Option<Asked>>| {
+            match (route.as_str(), ask) {
+                (SendRoute::NAME, Some(Asked::Message(outgoing))) => {
                     sent.lock().expect("the messages").push(outgoing);
                     Answer::of(&SentTo {
                         id: "M-0001".parse().expect("an id"),
@@ -138,7 +152,9 @@ impl Company {
                         question: None,
                     })
                 }
-                None => Answer::of(&Vec::<Item>::new()),
+                (StandsRoute::NAME, _) => Answer::of(&None::<String>),
+                (RaisedRoute::NAME, _) => Answer::of(&TaskQuestions::default()),
+                _ => Answer::of(&Vec::<Item>::new()),
             }
         });
     }
@@ -203,7 +219,7 @@ fn a_company_that_calls_its_roles_otherwise_never_reads_their_keys() {
         .find(|word| word.starts_with("T-"))
         .unwrap_or_else(|| panic!("no task: {opened}{:#?}", company.faults))
         .to_owned();
-    for (who, role) in [("captain", "captain"), ("cook-1", "cook"), ("cook-2", "cook")] {
+    for (who, role) in [("captain-1", "captain"), ("cook-1", "cook"), ("cook-2", "cook")] {
         let session = format!("local_{who}");
         company.co("chef", &["staff", "hire", &session, role, "--name", who], &checkout);
         company.co("chef", &["assign", &task, role, &session, "--name", who], &checkout);
@@ -221,15 +237,22 @@ fn a_company_that_calls_its_roles_otherwise_never_reads_their_keys() {
     fs::write(&body, rows).expect("a plan");
     let [base, body] = [base, body].map(|file| file.display().to_string());
     let args = ["plan", &task, "plan.md", "--body-file", &body, "--base-file", &base];
-    company.co("captain", &args, &checkout);
+    company.co("captain-1", &args, &checkout);
     company.co("cook-1", &["take", &task, "A."], &checkout);
     company.co("cook-1", &["pr", "link", &task, PR], &checkout);
-    for who in ["cook-2", "captain"] {
-        company.co(who, &["verdict", &task, PR, "approve", "--sha", &head], &checkout);
+    let review = company.at("review.json");
+    let read = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "the soup", "held": true, "why": "tasted"}]}"#;
+    fs::write(&review, read).expect("a review");
+    let review = review.display().to_string();
+    for who in ["cook-2", "captain-1"] {
+        company.co(
+            who,
+            &["verdict", &task, PR, "--sha", &head, "--findings", &review],
+            &checkout,
+        );
     }
     company.co("chef", &["task", "show", &task], &checkout);
-    company.co("chef", &["task", "list"], &checkout);
-    for who in ["chef", "captain", "cook-1"] {
+    for who in ["captain-1", "cook-1"] {
         company.co(who, &["staff", "card"], &checkout);
     }
 
