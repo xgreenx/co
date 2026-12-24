@@ -74,6 +74,8 @@ export interface PlanRow {
   id: string | null
   label: string | null
   owners: string[]
+  /** Since when the member that took it holds it; none where the plan names its owner itself. */
+  taken: string | null
   state: 'waiting' | 'held' | 'done' | 'dropped'
   /** The ids of the rows of this plan that come first. */
   after: string[]

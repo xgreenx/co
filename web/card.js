@@ -2,6 +2,8 @@
 // the owner acts in place. Its layout follows its own size, so it stands in any place.
 
 import { deployments } from './deploys.js'
+import { held } from './held.js'
+import { crew, everyone, mates } from './team.js'
 import { called, day, el, ending, linked, moment, prLink, swap } from './dom.js'
 import { settled } from './press.js'
 import { plan, said } from './source.js'
@@ -9,7 +11,7 @@ import { svg } from './svg.js'
 import { talk } from './talk.js'
 import { waiting, whole } from './waiting.js'
 
-/** @import { Member, Parts, Row, Task } from './answers.js' */
+/** @import { Parts, Row, Task } from './answers.js' */
 /** @import { buttons } from './press.js' */
 /** @import { forms } from './say/say.js' */
 /** @import { Wait } from './waiting.js' */
@@ -30,15 +32,6 @@ const state = ({ owners, free_for, on_hold }) =>
 
 /** Who moves next on a pull request, in words. */
 const MOVES = { author: 'its author goes on', reviewers: 'waits for its reviewers', merge: 'ready to merge' }
-
-/** What a member does, in words. */
-const STATES = {
-  working: 'at work',
-  idle: 'at rest',
-  headless: 'wakes for messages',
-  down: 'not running',
-  off: 'held by its limits',
-}
 
 /** So many lines a tile holds at most; a small one shows fewer. */
 const SHOWN = 6
@@ -121,15 +114,6 @@ function tile(name, open) {
       swap(body, el('div', '', ...lines))
     },
   }
-}
-
-/**
- * @param {string} name
- * @param {Member | undefined} member
- */
-function person(name, member) {
-  const now = member ? `${STATES[member.state]}${member.since ? ` since ${moment(member.since)}` : ''}` : ''
-  return el('li', '', el('span', '', name), el('span', 'quiet', now))
 }
 
 /** A part under its title, which is gone while nothing stands in it. @param {string} title @param {string} name */
@@ -360,8 +344,15 @@ export function card(place, acts, says, close) {
   const decided = el('ul', 'decided')
   const rows = part('Open', 'rows')
   const done = finished()
-  const people = el('ul', 'pieces')
+  const people = el('ul', 'mates')
   const words = talk()
+  let drawTeam = () => {}
+  /** Since when each row is taken. @type {Map<string | null, string | null>} */
+  let since = new Map()
+  const takes = held(plan, ({ rows }) => {
+    since = new Map(rows.map((row) => [row.id, row.taken]))
+    drawTeam()
+  })
   let drawDeploys = () => {}
   const deploys = deployments(() => drawDeploys())
   /** What each page holds. @type {Record<Name, HTMLElement[]>} */
@@ -435,8 +426,7 @@ export function card(place, acts, says, close) {
 
     const own = waiting(waits).filter((wait) => wait.task === task.id)
     const on = [...new Set(task.rows.flatMap((row) => row.owners))]
-    const who = on.map((name) => ({ name, member: members?.members.find((member) => member.name === name) }))
-    const busy = new Set(who.filter(({ member }) => member?.state === 'working').map(({ name }) => name))
+    const busy = new Set(on.filter((name) => members?.members.find((member) => member.name === name)?.state === 'working'))
     const working = !task.paused && busy.size > 0
     deploys.show(task.id)
     drawDeploys = () => {
@@ -480,8 +470,13 @@ export function card(place, acts, says, close) {
     if (at === 'needs' && !own.length) shut()
 
     team.more.textContent = on.length ? `${on.length}` : ''
-    team.fill(el('p', 'some', who.length ? (busy.size ? [...busy].join(', ') : 'all at rest') : 'nobody'))
-    swap(people, el('ul', '', ...(who.length ? who.map(({ name, member }) => person(name, member)) : [el('li', 'quiet', 'Nobody is on it.')])))
+    takes.show(task.id)
+    drawTeam = () => {
+      const all = mates(task, parts, since)
+      team.fill(crew(all))
+      swap(people, everyone(all))
+    }
+    drawTeam()
 
     pieces.fill(el('p', '', el('b', '', `${task.rows.length}`), ' open'), el('p', 'quiet', `${task.filled?.done ?? 0} done`))
     rows.fill(task.rows.length ? [el('ul', 'pieces', ...task.rows.map((row) => el('li', '', el('span', '', pieceName(row)), el('span', 'quiet', state(row)))))] : [])
@@ -503,7 +498,10 @@ export function card(place, acts, says, close) {
   return {
     show,
     /** Reads what was said since. */
-    again: words.again,
+    again() {
+      words.again()
+      takes.again()
+    },
     /** Reads its deployments anew. */
     deployed: deploys.again,
     back: shut,
@@ -513,6 +511,7 @@ export function card(place, acts, says, close) {
       done.clear()
       words.clear()
       deploys.clear()
+      takes.clear()
       place.replaceChildren()
     },
   }

@@ -1,6 +1,7 @@
 // A task's deployments on its card: the steps of the one that goes on, how long each took and what is left.
 
 import { clock, el, moment, onGitHub } from './dom.js'
+import { held } from './held.js'
 import { deploys as ask } from './source.js'
 import { svg } from './svg.js'
 
@@ -12,8 +13,8 @@ const MINUTE = 60_000
 /** With more steps than this the tile names the one that goes on alone. */
 const NAMED = 5
 
-/** @param {number} ms */
-function lasted(ms) {
+/** So long, in words. @param {number} ms */
+export function lasted(ms) {
   const minutes = Math.round(ms / MINUTE)
   if (ms < MINUTE) return `${Math.max(1, Math.round(ms / 1000))} s`
   if (minutes < 60) return `${minutes} min`
@@ -77,48 +78,37 @@ function whole(deploy) {
 
 /** @param {() => void} draw runs when an answer came, or the time that is left has changed */
 export function deployments(draw) {
-  /** @type {string | undefined} */
-  let id
   /** @type {Deploy[]} */
-  let held = []
-  /** @type {AbortController | undefined} */
-  let reads
+  let all = []
   /** @type {ReturnType<typeof setInterval> | undefined} */
   let counts
 
-  async function again() {
-    if (!id) return
-    reads?.abort()
-    const { signal } = (reads = new AbortController())
-    const answer = await ask(id, signal).catch(() => null)
-    // What was read stays when a later answer does not come.
-    if (signal.aborted || !answer) return
-    held = answer.deploys
+  const reads = held(ask, ({ deploys }) => {
+    all = deploys
     clearInterval(counts)
-    counts = held.some(goes) ? setInterval(draw, COUNTS) : undefined
+    counts = all.some(goes) ? setInterval(draw, COUNTS) : undefined
     draw()
-  }
+  })
 
-  function clear() {
-    reads?.abort()
+  function forget() {
     clearInterval(counts)
-    id = counts = undefined
-    held = []
+    counts = undefined
+    all = []
   }
 
   return {
     /** @param {string} task */
     show(task) {
-      if (task === id) return
-      clear()
-      id = task
-      void again()
+      if (reads.show(task)) forget()
     },
-    again: () => void again(),
-    clear,
+    again: reads.again,
+    clear() {
+      reads.clear()
+      forget()
+    },
     /** The one that goes on, as its tile shows it. */
     now() {
-      const deploy = held.find(goes)
+      const deploy = all.find(goes)
       if (!deploy) return
       const step = deploy.steps.findLast(({ stands }) => stands.kind !== 'queued')
       const { stands } = deploy
@@ -131,6 +121,6 @@ export function deployments(draw) {
       }
     },
     /** All of them, for the page of the tile. */
-    all: () => held.map(whole),
+    all: () => all.map(whole),
   }
 }
