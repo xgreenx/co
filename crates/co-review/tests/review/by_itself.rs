@@ -186,14 +186,25 @@ impl Complete {
     }
 
     fn leaves(&self) -> Outcome<Vec<String>> {
-        Ok(self.found()?.leaves.iter().map(Leaves::to_string).collect())
+        Ok(Complete::told(&self.found()?))
+    }
+
+    /// What `co self-merge try` finds.
+    fn tried(&self) -> Outcome<Found> {
+        let mut co = self.desk.co("manager");
+        Ok(co.tried(&self.github, &self.lines, &self.mains, &self.pr.parse()?)?)
+    }
+
+    fn told(found: &Found) -> Vec<String> {
+        found.leaves.iter().map(Leaves::to_string).collect()
     }
 }
 
 /// A change to a complete request.
 type Edit = fn(&mut Complete) -> Outcome;
 
-/// Break: leave out any one reason, and its request merges by itself.
+/// Without a line each reason that is not of the line is told too, and nothing merges. Break: leave out any one reason,
+/// and its request merges by itself; or end `Company::tried` at the missing line.
 #[test]
 fn each_reason_alone_keeps_a_complete_request_from_merging_by_itself() -> Outcome {
     assert_eq!(Complete::open()?.leaves()?, Vec::<String>::new());
@@ -223,6 +234,8 @@ fn each_reason_alone_keeps_a_complete_request_from_merging_by_itself() -> Outcom
             request.github.issue_texts.insert(URL.to_owned(), text);
             Ok(())
         }),
+    ];
+    let others: &[(&str, Edit)] = &[
         ("all work is held by", Complete::stop_all_work),
         ("is a draft", |request| {
             request.github.ci.get_mut(URL).ok_or("PR 9's checks")?.draft = true;
@@ -317,10 +330,6 @@ fn each_reason_alone_keeps_a_complete_request_from_merging_by_itself() -> Outcom
             };
             request.desk.write_as("manager", asks)
         }),
-        ("no task links it", |request| {
-            request.pr = SECOND;
-            Ok(())
-        }),
         ("tagged security", |request| {
             let tag = PrTagged {
                 url: URL.to_owned(),
@@ -330,12 +339,31 @@ fn each_reason_alone_keeps_a_complete_request_from_merging_by_itself() -> Outcom
             request.desk.write_as("team-lead", tag)
         }),
     ];
-    for (why, change) in cases {
+    for (why, change) in cases.iter().chain(others) {
         let mut request = Complete::open()?;
         change(&mut request)?;
         let leaves = request.leaves()?;
         assert!(leaves.iter().any(|told| told.contains(why)), "{why}: {leaves:?}");
+        assert_eq!(Complete::told(&request.tried()?), leaves);
     }
+    let missing = "its author has no merge line open on it";
+    for (why, change) in others {
+        let mut request = Complete::open()?;
+        change(&mut request)?;
+        request.lines = Lines(BTreeMap::new());
+        assert_eq!(request.leaves()?.len(), 1, "{why}");
+        let tried = request.tried()?;
+        assert!(tried.merge.is_none(), "{why}");
+        let told = Complete::told(&tried);
+        assert!(told.iter().any(|told| told.contains(why)), "{why}: {told:?}");
+        assert_eq!(told[0], missing, "{why}");
+    }
+    let mut bare = Complete::open()?;
+    bare.lines = Lines(BTreeMap::new());
+    assert_eq!(Complete::told(&bare.tried()?), [missing]);
+    let mut unlinked = Complete::open()?;
+    unlinked.pr = SECOND;
+    assert_eq!(unlinked.leaves()?, ["no task links it"]);
     let mut old = Complete::open()?;
     let note = comment("eve", false, BEFORE, None)?;
     old.touched()?.notes.push(note);
