@@ -449,7 +449,7 @@ impl Mailroom {
         (reads, marked)
     }
 
-    /// The log as written so far: what [`Written::messages`] reads once the mailroom's lock is
+    /// The log as written so far: what [`Written::messages`] and [`Written::told`] read once the mailroom's lock is
     /// let go. No write changes a byte before this end, so the read needs no lock.
     pub fn written(&self) -> Written {
         Written {
@@ -987,6 +987,17 @@ impl Written {
             }
         })?;
         Ok(found)
+    }
+
+    /// Who heard each text the watcher ever sent, from the whole log; [`Mailroom::watcher_lines`] has those of late.
+    pub fn told(&self) -> Result<HashMap<String, HashSet<String>>, MailroomError> {
+        let mut told: HashMap<String, HashSet<String>> = HashMap::new();
+        self.sent(|sent| {
+            if sent.sender == WATCHER {
+                told.entry(sent.text).or_default().extend(sent.to);
+            }
+        })?;
+        Ok(told)
     }
 
     /// Runs `each` on every message of the history, then of the daemon's own file up to `end`.
