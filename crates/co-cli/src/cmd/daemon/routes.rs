@@ -65,7 +65,7 @@ use co_page::tasks::OpenTasks;
 use co_page::waits::OwnerWaits;
 use co_page::wishes::WishList;
 use co_review::company::CompanyError;
-use co_review::decided::holding_counts;
+use co_review::decided::Holdings as _;
 use co_shown::{PageFile, Site};
 use co_store::board::Boards;
 use co_store::publish::LOG;
@@ -599,7 +599,7 @@ impl<'d> Routes<'d> {
             questions: self.room.clone(),
             decisions: Box::new(move |store| {
                 let counts = Projects::of(&build).map_err(CompanyError::from);
-                let counts = counts.and_then(|projects| holding_counts(store, &projects));
+                let counts = counts.and_then(|projects| store.holding_counts(&projects));
                 counts.unwrap_or_else(|error| {
                     tracing::warn!(%error, "co daemon: the board shows no count of decisions");
                     BTreeMap::new()

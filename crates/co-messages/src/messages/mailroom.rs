@@ -13,7 +13,7 @@ use std::os::unix::fs::FileExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use crate::messages::WatcherNotice;
+use crate::messages::{TakenOff, WatcherNotice};
 use co_core::details::Details;
 use co_core::{At, PullRequestRef, QuestionId, Refuses, Repo, RunRef, Sha, TaskId, WATCHER, WordId};
 use co_github::Act;
@@ -798,7 +798,7 @@ impl Mailroom {
                     RunEnding::Approved(_) => Wake::Ride,
                     RunEnding::Rejected(_) | RunEnding::Ended(_) => Wake::Now,
                 };
-                Awaited::off(by, items, format!("{run} {ending}, seen at {at}"), at, wake)
+                TakenOff { by, items }.off(format!("{run} {ending}, seen at {at}"), at, wake)
             })
             .collect();
         if let Some(how) = &now.ended
@@ -844,7 +844,7 @@ impl Mailroom {
         }
         let told = adders
             .iter()
-            .map(|(by, items)| Awaited::ended(by, items, pr, ending, at));
+            .map(|(by, items)| TakenOff { by, items }.ended(pr, ending, at));
         records.extend(self.numbered(told));
         records
     }
@@ -1569,8 +1569,8 @@ type Syncs = dyn Fn(&File) -> io::Result<()> + Send + Sync;
 struct HeldSync(Box<Syncs>);
 
 #[cfg(feature = "test-helpers")]
-impl std::fmt::Debug for HeldSync {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for HeldSync {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("HeldSync")
     }
 }

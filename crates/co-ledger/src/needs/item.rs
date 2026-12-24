@@ -1,12 +1,10 @@
 //! An open PR or issue on the board, as `gh search` gives it, with the task that owns it, the comment that waits on
 //! our answer and what keeps it from merging.
 
-use co_core::{At, PullRequestRef};
+use co_core::{At, PullRequestRef, blank};
 use co_github::{MergeState, MergeStatus, Note, ReviewDecision, SearchHit};
 use serde::{Serialize, Serializer};
 use std::fmt;
-
-use crate::blank;
 
 /// The label a person puts on a PR of ours to keep it off the board until they take it up again.
 const PARKED: &str = "parked";

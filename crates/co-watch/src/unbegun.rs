@@ -9,7 +9,7 @@ use std::io;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use co_core::{Presence, PullRequestRef, Refusal, StaffRow, TEAM_LEAD, Work};
+use co_core::{DecisionId, Presence, PullRequestRef, Refusal, StaffRow, TEAM_LEAD, Work};
 use co_github::NoCarry;
 use co_messages::envelope::{MessageId, Seq};
 use co_messages::members::KeptStaff;
@@ -209,13 +209,6 @@ impl fmt::Display for Doing {
     }
 }
 
-/// Whether `text` names a decision of the owner's, `P-` and its number: an ask that does is its reader's alone.
-fn decided(text: &str) -> bool {
-    text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
-        .filter_map(|word| word.strip_prefix("P-"))
-        .any(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
-}
-
 /// An ask whose time is over, as its member holds it.
 struct Over {
     ask: Sent,
@@ -273,7 +266,8 @@ impl<A: Attendance> Unbegun<A> {
         let stays = over.kept
             || ask.to.len() != 1
             || ask.moved_from.is_some()
-            || decided(&ask.text)
+            // An ask that names a decision of the owner's is its reader's alone.
+            || DecisionId::named_in(&ask.text).next().is_some()
             || review.judged.contains(&reader.session);
         if stays {
             return Ok(false);

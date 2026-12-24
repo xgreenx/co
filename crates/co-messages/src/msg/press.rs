@@ -19,11 +19,11 @@ use crate::button::fixed::Look;
 use crate::button::list::{NoList, NotNow};
 use crate::button::{Grade, LastFailure, Press, Ready, Shown, Stand};
 use crate::members::{Reach, Staff};
-use crate::messages::WatcherNotice;
 use crate::messages::mailroom::{Mailroom, MailroomError};
 use crate::messages::presses::PressedAct;
-use crate::messages::record::{Awaited, PressSeen, Pressed, Record, Wake};
+use crate::messages::record::{PressSeen, Pressed, Record, Wake};
 use crate::messages::room::Room;
+use crate::messages::{TakenOff, WatcherNotice};
 use crate::queue::HeldPr;
 use crate::send::Secrets;
 
@@ -521,13 +521,11 @@ impl Pressing {
                         // One that is off the list already was told of as it left.
                         let item = mailroom.awaited_item(n)?;
                         let link = link.as_ref().unwrap_or(&page);
-                        Awaited::off(
-                            &item.by,
-                            &[item],
-                            format!("Done by the owner's press: {link}"),
-                            at,
-                            Wake::Now,
-                        )
+                        TakenOff {
+                            by: &item.by,
+                            items: &[item],
+                        }
+                        .off(format!("Done by the owner's press: {link}"), at, Wake::Now)
                     }
                     Seen::NotDone { why } => {
                         let why = press.failure(why);

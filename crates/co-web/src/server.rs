@@ -16,7 +16,7 @@ use co_shown::Site;
 use co_watch::request::{Bodies, Connection, RequestError, RequestHead};
 use co_watch::slots::Slots;
 
-use crate::answer::{Answer, file_head};
+use crate::answer::{Answer, Answers as _};
 use crate::door::{Door, PAGE, STEPS};
 use crate::files::File as PageFile;
 use crate::question::{NoAnswer, Question, Shared};
@@ -127,7 +127,7 @@ impl<D: Daemon + Sync> Doorway<'_, D> {
         let sent = match answer {
             Takes::Answer(answer) => connection.answer(&answer.bytes(), Instant::now() + ANSWER_DEADLINE),
             Takes::File(stored, mut file) => {
-                connection.answer_from(&file_head(&stored), &mut file, Instant::now() + FILE_DEADLINE)
+                connection.answer_from(&stored.head(), &mut file, Instant::now() + FILE_DEADLINE)
             }
         };
         if let Err(error) = sent {

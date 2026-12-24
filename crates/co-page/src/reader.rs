@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use co_core::{MemberName, Refusal, Repo, TaskId};
+use co_core::{At, MemberName, PrState, PullRequestRef, Refusal, Repo, TaskId};
 use co_messages::members::{KeptStaff, Members};
 use co_shown::{Line, PageScreen, Screens};
 use co_store::index::Index;
@@ -59,7 +59,23 @@ impl Reader {
     }
 }
 
-/// The repositories of `task`: a bare `#7` in its texts is a pull request of one of them.
-pub(crate) fn repos(task: &Task) -> Vec<Repo> {
-    task.repos.iter().filter_map(|repo| repo.parse().ok()).collect()
+/// What a task names on GitHub.
+pub(crate) trait Links {
+    /// Its repositories: a bare `#7` in its texts is a pull request of one of them.
+    fn repos(&self) -> Vec<Repo>;
+
+    /// Each pull request that it links and that merged, with when its log wrote that down.
+    fn merges(&self) -> Vec<(PullRequestRef, At)>;
+}
+
+impl Links for Task {
+    fn repos(&self) -> Vec<Repo> {
+        self.repos.iter().filter_map(|repo| repo.parse().ok()).collect()
+    }
+
+    fn merges(&self) -> Vec<(PullRequestRef, At)> {
+        let settled = self.settled.values();
+        let merged = settled.filter(|settled| settled.body.state == PrState::Merged);
+        merged.map(|settled| (settled.body.url.clone(), settled.at)).collect()
+    }
 }
