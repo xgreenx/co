@@ -60,6 +60,8 @@ main:has(> .space:not([hidden])) { display: grid; grid-template-rows: minmax(0, 
 .space-title strong { font-size: 1rem; font-weight: 500; }
 .space-title span { color: #b4c0cd; font-size: 0.875rem; font-variant-numeric: tabular-nums; }
 .space-title em { color: #ff7585; font-size: 0.875rem; font-style: normal; font-weight: 700; }
+/* On a full small screen a mark finds no other place: it goes under the number. */
+.space-sun { --ground: rgb(5 7 12 / 0.94); z-index: 1; }
 .space-sun b { font-size: 2.5rem; font-weight: 700; letter-spacing: -0.03em; line-height: 1; }
 .space-sun.space-asks b { color: #ff5d70; }
 .space-sun span { color: var(--ink); font-size: 1rem; font-weight: 600; }
