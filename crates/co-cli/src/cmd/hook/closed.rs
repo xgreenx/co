@@ -145,6 +145,7 @@ impl Closed {
             home,
             folder: folder.to_owned(),
             depth: 0,
+            piped: false,
         }
         .line(line)
     }
@@ -192,6 +193,8 @@ struct Look<'c> {
     folder: PathBuf,
     /// How many lines the one it reads stands in, itself among them.
     depth: usize,
+    /// Whether a command writes to the one it reads.
+    piped: bool,
 }
 
 impl Look<'_> {
@@ -213,7 +216,11 @@ impl Look<'_> {
     /// The closed path in the commands of `line`, which is `filled` with its variables in place.
     fn commands(&mut self, line: &str, filled: &str) -> Option<Named> {
         let started = self.folder.clone();
-        let named = Ran::all(filled).into_iter().find_map(|ran| self.command(ran));
+        let mut before = Then::Other;
+        let named = Ran::all(filled).into_iter().find_map(|ran| {
+            self.piped = mem::replace(&mut before, ran.then) == Then::Pipe;
+            self.command(ran)
+        });
         let named = named.or_else(|| self.inner(&Text::Line.inner(filled), &started));
         let script = Script::from(line);
         let named = named.or_else(|| script.heredocs.iter().find_map(|heredoc| self.heredoc(heredoc)));
@@ -347,32 +354,17 @@ impl Look<'_> {
         named
     }
 
-    /// The closed path below a folder whose files `ran`, a `grep`, prints lines of.
+    /// The closed path below a folder whose files `ran` searches.
     fn above(&self, ran: &Ran) -> Option<Named> {
-        let recursive = |arg: &str| match arg.strip_prefix('-') {
-            Some("-recursive" | "-dereference-recursive") => true,
-            Some(letters) => !letters.starts_with('-') && letters.contains(['r', 'R']),
-            None => false,
-        };
-        let (_, valued) = SEARCHERS
-            .iter()
-            .find(|(name, _)| ran.program == *name && *name != "rg")?;
-        if !ran.args.iter().any(|arg| recursive(arg)) || ran.args.iter().any(|arg| arg.starts_with("--exclude-dir")) {
-            return None;
-        }
-        let args = searched(ran.args.iter().map(String::as_str), valued);
-        let mut folders: Vec<&str> = args.into_iter().filter(|arg| !arg.starts_with('-')).collect();
-        if folders.is_empty() {
-            folders.push(".");
-        }
+        let Search { folders, hidden } = Search::of(ran, self.piped)?;
         folders.into_iter().find_map(|folder| {
             let folder = at(self.home, &self.folder, start(folder));
             let folder = format!("{}/", folder.to_string_lossy().to_lowercase().trim_end_matches('/'));
-            let rule = self
-                .closed
-                .0
-                .iter()
-                .find(|rule| rule.reads && rule.whole && rule.stem.starts_with(&folder))?;
+            let mut rules = self.closed.0.iter().filter(|rule| rule.reads && rule.whole);
+            let rule = rules.find(|rule| {
+                let below = rule.stem.strip_prefix(&folder);
+                below.is_some_and(|below| hidden || !below.split('/').any(|part| part.starts_with('.')))
+            })?;
             Some(Named {
                 path: rule.stem.clone(),
                 rule: rule.spelled.clone(),
@@ -447,6 +439,62 @@ impl Look<'_> {
 /// The first [`LONGEST`] bytes of `path`, or a little less where a character stands across the end.
 fn start(path: &str) -> &str {
     &path[..path.floor_char_boundary(LONGEST)]
+}
+
+/// A search through all files of its folders.
+struct Search<'r> {
+    folders: Vec<&'r str>,
+    /// Whether it goes into hidden folders too.
+    hidden: bool,
+}
+
+impl<'r> Search<'r> {
+    /// What `ran` searches; none where it goes through no folder, or leaves some out by name. `piped` says whether a
+    /// command before it writes to it.
+    fn of(ran: &'r Ran, piped: bool) -> Option<Search<'r>> {
+        let args = || ran.args.iter().map(String::as_str);
+        let has = |options: &[&str]| args().any(|arg| options.contains(&arg));
+        // Whether one of `letters` stands among short options written together.
+        let short = |letters: &[char]| {
+            let mut together = args().filter_map(|arg| arg.strip_prefix('-'));
+            together.any(|arg| {
+                let mut options = arg.chars().take_while(|c| c.is_ascii_alphabetic() || *c == '.');
+                options.any(|option| letters.contains(&option))
+            })
+        };
+        let named = |valued| -> Vec<&'r str> {
+            let args = searched(args(), valued).into_iter();
+            args.filter(|arg| !arg.starts_with('-')).collect()
+        };
+        let program = ran.program.as_str();
+        let (mut folders, hidden) = match (program, SEARCHERS.iter().find(|(name, _)| *name == program)) {
+            ("rg", Some((_, valued))) => {
+                let folders = named(valued);
+                if folders.is_empty() && piped {
+                    return None;
+                }
+                (folders, has(&["--hidden", "--unrestricted"]) || short(&['.', 'u']))
+            }
+            (_, Some((_, valued))) => {
+                let through = has(&["--recursive", "--dereference-recursive"]) || short(&['r', 'R']);
+                if !through || args().any(|arg| arg.starts_with("--exclude-dir")) {
+                    return None;
+                }
+                (named(valued), true)
+            }
+            ("find", None) => {
+                if !has(&["-exec", "-execdir"]) || has(&["-prune", "-not", "!"]) {
+                    return None;
+                }
+                (args().take_while(|arg| !arg.starts_with('-')).collect(), true)
+            }
+            _ => return None,
+        };
+        if folders.is_empty() {
+            folders.push(".");
+        }
+        Some(Search { folders, hidden })
+    }
 }
 
 /// The arguments of a searcher that name a file: all but its pattern. `valued` are its short options that take a value.

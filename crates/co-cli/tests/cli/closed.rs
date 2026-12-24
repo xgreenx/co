@@ -19,8 +19,7 @@ use tempfile::TempDir;
 type Outcome = Result<(), Box<dyn Error>>;
 
 /// One path closed to reading and one to a change alone, beside a rule that closes no path.
-const SETTINGS: &str =
-    r#"{"permissions":{"deny":["Read(~/.vault/**)","Read(~/.keyrc)","Edit(/ledger/*.toml)","SomeTool"]}}"#;
+const SETTINGS: &str = r#"{"permissions":{"deny":["Read(~/.vault/**)","Read(~/.keyrc)","Read(//open/safe/**)","Edit(/ledger/*.toml)","SomeTool"]}}"#;
 
 /// A home, a company's checkout and a store of one developer.
 struct Desk {
@@ -237,6 +236,11 @@ fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
         "grep -rn key docs ~/",
         "cd ~ && grep -R key .",
         "cd ~ && grep --recursive key",
+        "rg key /open",
+        "cd /open && rg key",
+        "rg --hidden key ~",
+        "rg -uu key ~",
+        "find ~ -type f -exec cat {} +",
     ] {
         assert!(desk.refuses(line)?, "runs: {line}");
     }
@@ -311,6 +315,10 @@ fn text_for_a_reader_and_a_path_beside_a_closed_one_run() -> Outcome {
         "grep key ~/*.md",
         "grep -r key ~/notes",
         "grep -r --exclude-dir=.vault key ~",
+        "rg key ~",
+        "cd /open && ls | rg key",
+        "find ~ -name notes.md",
+        "find ~ -name .vault -prune -o -exec cat {} +",
         "ls ~",
         "tool 'see ~/.vault/a'",
     ] {
