@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::LazyLock;
 
-use regex::Regex;
+use regex::{Match, Regex};
 use thiserror::Error;
 use unicode_normalization::UnicodeNormalization as _;
 
@@ -157,11 +157,26 @@ impl Leaving {
             .iter()
             .flat_map(|names| names.find_iter(text))
             .chain(hosts)
-            .map(|name| name.as_str().trim_start_matches(['.', '-', '_']))
-            .map(|name| name.trim_end_matches(|c: char| !c.is_alphanumeric()))
+            .map(|name| Leaving::bare(text, name))
             .filter(word)
             .map(str::to_lowercase)
             .collect()
+    }
+
+    /// `name`, found in `text`, without the marks of a sentence behind it and the `_` that stand on both sides of it. A
+    /// `_` behind it alone is its own: anybody can take the name `@shop_` beside `@shop`.
+    fn bare<'t>(text: &str, name: Match<'t>) -> &'t str {
+        let whole = name
+            .as_str()
+            .trim_end_matches(['.', ',', ';', ':', '!', '?', '\'', '"', '*', '~', '/']);
+        let inner = whole.trim_start_matches('_');
+        let ahead = &text[..name.start()];
+        let opening = ahead.len() - ahead.trim_end_matches('_').len() + whole.len() - inner.len();
+        let closing = inner.len() - inner.trim_end_matches('_').len();
+        match opening.min(closing) {
+            0 => whole,
+            pairs => &inner[..inner.len() - pairs],
+        }
     }
 
     /// The text.
