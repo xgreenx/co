@@ -1353,14 +1353,14 @@ impl Index {
             }
             Record::QuestionAsked(asked) => self.questions.asked(asked),
             Record::QuestionPassed(passed) => {
-                // Whoever else its ask reached has it no more.
-                if let Some(ask) = self.questions.passed(passed) {
-                    let ask = self.latest(ask);
-                    for inbox in self.inboxes.values_mut() {
-                        inbox.resolved(ask);
-                    }
-                }
+                let ask = self.questions.passed(passed);
+                self.moved_on(ask);
             }
+            Record::QuestionPutToOwner(put) => {
+                let ask = self.questions.put_to_owner(put);
+                self.moved_on(ask);
+            }
+            Record::QuestionDecided(decided) => self.questions.decided(decided),
             Record::QuestionEnded(ended) => {
                 if let Some(ask) = self.questions.end(ended) {
                     self.closed(ask);
@@ -1386,6 +1386,17 @@ impl Index {
 
     fn inbox(&mut self, member: &str) -> &mut Inbox {
         self.inboxes.entry(member.to_owned()).or_default()
+    }
+
+    /// Takes `ask`, which carried a question until it went on, out of every queue: whoever it reached has it no more.
+    fn moved_on(&mut self, ask: Option<MessageId>) {
+        let Some(ask) = ask else {
+            return;
+        };
+        let ask = self.latest(ask);
+        for inbox in self.inboxes.values_mut() {
+            inbox.resolved(ask);
+        }
     }
 
     /// Answers the ask `id` by what it asked for, a merge or a question's end: it leaves the queue of whoever holds it,

@@ -77,9 +77,10 @@ export function labels(view, open) {
      * @param {{ id: string, place: Place, asks: number }[]} planets
      * @param {(Point & { radius: number })[]} round what no name covers, on the screen
      * @param {Box} covered what lies over the map
+     * @param {Set<string>} flying the tasks whose planet is on its way: each has its name where it lands
      * @returns {Box[]} where the names stand
      */
-    draw(planets, round, covered) {
+    draw(planets, round, covered, flying) {
       const { half, at } = view
       if (was !== narrow.matches) for (const [id, { title }] of [...all]) make(id, title)
       was = narrow.matches
@@ -105,7 +106,7 @@ export function labels(view, open) {
         .flatMap(({ id, x, y, r }) => {
           const element = all.get(id)?.label
           const off = r + GAP
-          const seen = x > 0 && y > 0 && x < w && y < h
+          const seen = !flying.has(id) && x > 0 && y > 0 && x < w && y < h
           const spots = [
             ...ASIDE.map((side) => ({ x, y: y + off, up: 0, side })),
             ...ASIDE.map((side) => ({ x, y: y - off, up: 1, side })),

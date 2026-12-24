@@ -36,6 +36,7 @@ mod roles;
 mod run;
 mod settings;
 mod shims;
+mod slack;
 mod staff;
 mod stand_in;
 mod task;

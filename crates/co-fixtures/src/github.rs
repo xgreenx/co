@@ -8,13 +8,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
-use co_core::{PrState, PullRequestRef, Repo as RepoName, RunRef, Sha};
+use co_core::{Doer, PrState, PullRequestRef, Repo as RepoName, RunRef, Sha};
 use co_github::github::Result;
 use co_github::{
-    ActionsRun, Activity, Annotation, Base, ByPr, Ci, Compare, FileDiff, Gh, GitHub, GitHubError, GitHubReview,
-    GitReads, Head, Issue, IssueText, JobAttempt, Landed, LinkState, Login, MergeMethod, MergeMethods, MergeState,
-    Merged, Merger, Note, PR_FILES, PinState, PostId, PrText, PullRequest, RollupState, RunStand, SearchHit,
-    SearchKind, Settlement, WorkflowRun,
+    Act, ActError, Acting, ActionsRun, Activity, Annotation, Base, Before, ByPr, Ci, Compare, FileDiff, Gh, GitHub,
+    GitHubError, GitHubReview, GitReads, Head, Issue, IssueText, JobAttempt, Landed, LinkState, Login, MergeMethod,
+    MergeMethods, MergeState, Merged, Note, PR_FILES, PinState, PostId, PrText, PullRequest, RollupState, RunStand,
+    SearchHit, SearchKind, Seen, Settlement, WorkflowRun,
 };
 use tempfile::TempDir;
 
@@ -554,13 +554,40 @@ impl GitReads for FakeGitHub {
     }
 }
 
-impl Merger for FakeGitHub {
-    fn merge(&self, pr: &PullRequestRef, sha: &Sha, method: MergeMethod) -> Result<()> {
-        self.merged
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push((pr.to_string(), sha.to_string(), method));
-        Ok(())
+/// Each start of a merge is kept in [`FakeGitHub::merged`] and done; no other act is.
+impl Acting for FakeGitHub {
+    fn before(&self, _: &Act, _: &Doer) -> std::result::Result<Before, ActError> {
+        Ok(Before {
+            at: tasks::AT.parse().expect("the fixtures' time"),
+            by: None,
+            program: false,
+            newest: None,
+            approvals: Vec::new(),
+            base: None,
+            draft: false,
+        })
+    }
+
+    fn start(&self, act: &Act, _: &Doer, before: &Before) -> Seen {
+        if let Act::Merge { pr, head, how, .. } = act {
+            self.merged
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push((pr.to_string(), head.to_string(), *how));
+        }
+        self.seen(act, before, None)
+    }
+
+    fn seen(&self, act: &Act, _: &Before, _: Option<&str>) -> Seen {
+        match act {
+            Act::Merge { pr, .. } => Seen::Done {
+                link: Some(pr.to_string()),
+                by: None,
+            },
+            _ => Seen::NotDone {
+                why: "the fake only merges".into(),
+            },
+        }
     }
 }
 

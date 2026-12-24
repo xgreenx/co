@@ -67,18 +67,19 @@ impl<'a> OnPull<'a> {
         self.merges.map(|(_, base)| base).or(before.base.as_deref())
     }
 
-    /// Why the act can't be done on `pull` now, which has to go into `base` where that is known. An account marks a draft
-    /// ready before it merges it; a program of the company's own does not.
-    fn stops(self, pull: &Pulled, base: Option<&str>, by_program: bool) -> Option<String> {
+    /// Why the act can't be done on `pull` now, for what stood there `before`. An account marks a draft ready before it
+    /// merges it, where it was one at that look; a program of the company's own does not.
+    fn stops(self, pull: &Pulled, before: &Before) -> Option<String> {
         let into = &pull.base.name;
         match pull {
             _ if pull.merged => Some("it is merged already".into()),
             _ if pull.state != "open" => Some("it is closed".into()),
             _ if pull.head.sha != *self.head => Some(format!("its newest commit is {} now", pull.head.sha)),
-            _ => match base.filter(|base| *base != into) {
+            _ => match self.goes_into(before).filter(|base| *base != into) {
                 Some(base) => Some(format!("it goes into {into} now, not into {base}")),
                 None if self.merges.is_none() => None,
-                None if by_program && pull.draft => Some("it is a draft".into()),
+                None if before.program && pull.draft => Some("it is a draft".into()),
+                None if pull.draft && !before.draft => Some("it was made a draft since".into()),
                 None => pull.held(),
             },
         }
@@ -116,9 +117,10 @@ impl OnGitHub for OnPull<'_> {
         let before = Before {
             newest,
             base: Some(pull.base.name.clone()),
+            draft: pull.draft,
             ..before
         };
-        match self.stops(&pull, self.goes_into(&before), before.program) {
+        match self.stops(&pull, &before) {
             Some(why) => Err(ActError::Stands(why)),
             None => Ok(before),
         }
@@ -159,20 +161,29 @@ impl OnGitHub for OnPull<'_> {
                 ))
             });
         }
-        Ok(match self.stops(&pull, self.goes_into(before), before.program) {
+        Ok(match self.stops(&pull, before) {
             Some(why) if pull.merged || pull.state != "open" => Stood::Never(why),
             why => Stood::Waits(why),
         })
     }
 
     /// Marks a draft ready, since GitHub merges none, and reads it again: what holds it back shows only then.
-    fn prepare(&self, github: &Gh, again: AskAgain, sign: Sign<'_>) -> Result<Option<String>, GitHubError> {
-        let Some((_, base)) = self.merges else {
+    fn prepare(
+        &self,
+        github: &Gh,
+        again: AskAgain,
+        sign: Sign<'_>,
+        before: &Before,
+    ) -> Result<Option<String>, GitHubError> {
+        if self.merges.is_none() {
             return Ok(None);
-        };
+        }
         let mut pull = github.pulled(self.pr)?;
         if !pull.draft {
             return Ok(None);
+        }
+        if !before.draft {
+            return Ok(self.stops(&pull, before));
         }
         let ready = MarkedReady {
             query: MARK_READY,
@@ -183,7 +194,7 @@ impl OnGitHub for OnPull<'_> {
             pull.draft || pull.mergeable_state == UNKNOWN
         });
         let still = pull.draft.then(|| "GitHub still shows a draft".to_owned());
-        let why = still.or_else(|| self.stops(&pull, Some(base), false));
+        let why = still.or_else(|| self.stops(&pull, before));
         Ok(why.map(|why| format!("it was marked ready, and {why}")))
     }
 

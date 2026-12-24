@@ -1,0 +1,1 @@
+{"type":"object","properties":{"kind":{"enum":["told","unknown","security"]},"text":{"type":"string"},"proof":{"type":"array","maxItems":5,"items":{"type":"object","properties":{"look":{"type":"integer","minimum":1},"line":{"type":"integer","minimum":1}},"required":["look","line"],"additionalProperties":false}}},"required":["kind","text","proof"],"additionalProperties":false}

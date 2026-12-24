@@ -4,9 +4,9 @@
 use std::sync::Arc;
 
 use co_core::company::{APP_LOGIN, OWNER};
-use co_core::{Blocker, Body, Build, Config, Decision, Group, PrLinked, PrState, Resolved, Verdict};
+use co_core::{Body, Build, Config, Decision, Group, PrLinked, PrState, Verdict};
 use co_fixtures::github::{ALL_METHODS, FakeGitHub};
-use co_fixtures::tasks::{HEAD, URL, session, verdict_of};
+use co_fixtures::tasks::{HEAD, URL, blocker, resolved, session, verdict_of};
 use co_github::{Head, Known, Login, MergeState, MergeStatus};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::{PrHold, Record, Wake};
@@ -353,25 +353,9 @@ fn a_draft_is_told_a_day_after_it_is_marked_ready() {
 #[test]
 fn a_block_that_links_the_pr_keeps_its_line_back_until_it_is_resolved() {
     let merges = Merges::approved();
-    merges.write(
-        "team-lead",
-        Blocker {
-            id: "B1".into(),
-            role: "team-lead".into(),
-            what: format!("{URL} waits on its outside author ({OWNER})."),
-            to: "manager".into(),
-            options: Vec::new(),
-            recommend: String::new(),
-            details: None,
-        },
-    );
+    let what = format!("{URL} waits on its outside author ({OWNER}).");
+    merges.write("team-lead", blocker("B1", &what));
     assert_eq!(merges.told(DUE), vec![]);
-    merges.write(
-        "manager",
-        Resolved {
-            blocker: "B1".into(),
-            decision: "Answered.".into(),
-        },
-    );
+    merges.write("manager", resolved("B1"));
     assert_eq!(merges.told(DUE).len(), 1);
 }

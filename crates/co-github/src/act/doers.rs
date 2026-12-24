@@ -44,6 +44,34 @@ pub struct Doers<'a, S, C> {
     pub clock: C,
 }
 
+/// The lock of an act's page, held until dropped.
+struct PageLock(File);
+
+impl AsFd for PageLock {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.0.as_fd()
+    }
+}
+
+impl Drop for PageLock {
+    /// Closing the file would not do: a child that another thread starts holds a copy of it until it runs its program,
+    /// and the next start would be refused for as long.
+    fn drop(&mut self) {
+        if let Err(error) = self.0.unlock() {
+            tracing::warn!(%error, "co_github::act::doers::PageLock::drop: the lock stays until its file closes");
+        }
+    }
+}
+
+/// One start of an act.
+#[derive(Clone, Copy)]
+struct Start<'s> {
+    act: &'s Act,
+    doer: &'s Doer,
+    /// What stood there at the look before it.
+    before: &'s Before,
+}
+
 impl Act {
     /// It as GitHub takes it; none for an act of several steps.
     fn on_github(&self) -> Option<Box<dyn OnGitHub + '_>> {
@@ -59,7 +87,7 @@ impl Act {
 
 impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
     /// The lock of `act`'s page; none while another start holds it.
-    fn lock(&self, act: &Act) -> io::Result<Option<File>> {
+    fn lock(&self, act: &Act) -> io::Result<Option<PageLock>> {
         fs::create_dir_all(&self.locks)?;
         let name: String = act
             .page()
@@ -72,14 +100,15 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
             .write(true)
             .open(self.locks.join(name))?;
         match file.try_lock() {
-            Ok(()) => Ok(Some(file)),
+            Ok(()) => Ok(Some(PageLock(file))),
             Err(TryLockError::WouldBlock) => Ok(None),
             Err(TryLockError::Error(e)) => Err(e),
         }
     }
 
-    /// Has `doer` do `on`, which is `act`, while `lock` is held.
-    fn run(&self, act: &Act, on: &dyn OnGitHub, doer: &Doer, lock: BorrowedFd<'_>) -> Ended {
+    /// Has the doer of `start` do its act, which is `on`, while `lock` is held.
+    fn run(&self, start: Start<'_>, on: &dyn OnGitHub, lock: BorrowedFd<'_>) -> Ended {
+        let Start { act, doer, before } = start;
         let token = match doer {
             Doer::Program { file, .. } => return self.programs.run(file, act, lock),
             Doer::Account(Account::Owner) => None,
@@ -92,7 +121,7 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
             token: token.as_deref(),
             lock,
         };
-        match on.prepare(self.github, self.again, sign) {
+        match on.prepare(self.github, self.again, sign, before) {
             Ok(None) => {}
             Ok(Some(why)) => return Ended::Refused(why),
             Err(e) => return Ended::Refused(format!("GitHub did not make it ready for the act: {e}")),
@@ -174,6 +203,7 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
             newest: None,
             approvals: Vec::new(),
             base: None,
+            draft: false,
         };
         on.before(self.github, self.again, empty)
     }
@@ -199,7 +229,7 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
                 ));
             }
         }
-        let ended = self.run(act, on.as_ref(), doer, lock.as_fd());
+        let ended = self.run(Start { act, doer, before }, on.as_ref(), lock.as_fd());
         let link = match &ended {
             Ended::Took { link } => link.clone(),
             _ => None,

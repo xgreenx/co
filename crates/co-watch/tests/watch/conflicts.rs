@@ -6,9 +6,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use co_core::company::{APP_LOGIN, OWNER};
-use co_core::{PrLinked, PrState, PullRequestRef, Repo, Sha};
+use co_core::{Body, PrLinked, PrState, PullRequestRef, Repo, Sha};
 use co_fixtures::github::{Batch, FakeGitHub, Repo as _};
-use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, session};
+use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, blocker, resolved, session};
 use co_github::{Act, Head, Login, MergeMethod, Mirrors, Source};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::{Awaited, Record, Wake};
@@ -236,7 +236,7 @@ fn the_merge_that_breaks_a_request_is_told_to_its_author_once() {
 }
 
 /// Break: leave the item out, and the author gets approvals at a head that no button merges; or name one whose button
-/// does something else.
+/// does something else; or keep it back for the open block, which the press alone ends.
 #[test]
 fn the_author_of_a_request_on_the_owner_s_list_hears_what_its_new_head_needs() {
     let mut desk = Desk::open();
@@ -268,6 +268,11 @@ fn the_author_of_a_request_on_the_owner_s_list_hears_what_its_new_head_needs() {
     desk.room
         .add(vec![item(1, approve), item(2, merge)])
         .expect("the items");
+    let block = blocker("B1", &format!("{URL} waits on {OWNER}'s press."));
+    let written = desk
+        .tasks
+        .append("T-0001", &session("local_team-lead"), block.into(), None);
+    written.expect("the block");
     desk.put(FILE, "the base\ntwo\n");
     desk.lands("The first line (#11)");
     let mut told = conflict(&format!("{} merged", URL.replace("/9", "/11")));
@@ -313,6 +318,50 @@ fn a_draft_s_author_gets_a_notice_and_the_message_once_it_is_ready() {
         desk.news.hear(&event(Kind::PullRequest, Some(9), None));
         assert_eq!(desk.look(), told);
     }
+}
+
+/// Breaks: tell while the block stands; forget the conflict that nobody heard of; read the blocks again only with the next
+/// look at every request; tell a conflict that was mended before the block ended; or leave one
+/// that was told before the block opened as told.
+#[test]
+fn a_conflict_of_a_blocked_request_is_told_once_the_block_has_ended() {
+    let mut desk = Desk::open();
+    let by = URL.replace("/9", "/11");
+    let writes = |desk: &Desk, body: Body| {
+        let written = desk.tasks.append("T-0001", &session("local_team-lead"), body, None);
+        written.expect("a write");
+    };
+    writes(
+        &desk,
+        blocker("B1", &format!("{URL} waits on its outside author.")).into(),
+    );
+    desk.put(FILE, "the base\ntwo\n");
+    desk.lands("The first line (#11)");
+    assert_eq!(desk.look(), []);
+    assert_eq!(desk.files(), Some(&[FILE.to_owned()][..]));
+    assert_eq!(desk.duty.every(now()), Duration::from_secs(3_600));
+    writes(&desk, resolved("B1").into());
+    let told = [conflict(&format!("{by} merged"))];
+    assert_eq!(desk.look(), told);
+    assert_eq!(desk.look(), []);
+
+    writes(&desk, blocker("B2", &format!("{URL} waits again.")).into());
+    assert_eq!(desk.look(), []);
+    assert!(desk.told.of(URL).is_some_and(|conflict| conflict.untold));
+    writes(&desk, resolved("B2").into());
+    assert_eq!(desk.look(), told, "it stands after the second wait too");
+
+    writes(&desk, blocker("B3", &format!("{URL} waits once more.")).into());
+    desk.put(FILE, "both\ntwo\n");
+    desk.pushes();
+    assert_eq!(desk.look(), []);
+    desk.put(FILE, "the base again\ntwo\n");
+    desk.lands("The first line once more (#12)");
+    assert_eq!(desk.look(), []);
+    desk.put(FILE, "both again\ntwo\n");
+    desk.pushes();
+    writes(&desk, resolved("B3").into());
+    assert_eq!(desk.look(), [], "it is mended");
 }
 
 /// Break: take a failure of git for a conflict, or forget what was not looked at.
