@@ -35,11 +35,11 @@ impl Bench {
 
     /// Owes `local_peer` `n` messages and runs the wake a tick claims for the newest.
     fn wake_for(&self, ringer: &Ringer, n: usize) -> Ran {
-        let owed: Vec<String> = (1..=n).map(|i| format!("M-{:06}", 400_000 + i)).collect();
+        let owed: Vec<String> = (1..=n).map(|i| format!("M-{:06}", 200_000 + i)).collect();
         let ids: Vec<(&str, bool)> = owed.iter().map(|i| (i.as_str(), false)).collect();
         self.mail.owes("peer", &ids);
         let mut ran = self.tick(ringer);
-        assert_eq!(ran.len(), 1, "one wake for M-{:06}", 400_000 + n);
+        assert_eq!(ran.len(), 1, "one wake for M-{:06}", 200_000 + n);
         ran.remove(0).1
     }
 }
@@ -108,7 +108,7 @@ fn a_hand_over_names_at_most_the_limit_of_woken_messages() {
     let n = WOKEN_LIMIT + 1;
     assert_eq!(bench.wake_for(&ringer, n), Ran::Woke);
     let first: Vec<MessageId> = (1..=WOKEN_LIMIT)
-        .map(|i| id(&format!("M-{:06}", 400_000 + i)))
+        .map(|i| id(&format!("M-{:06}", 200_000 + i)))
         .collect();
     assert_eq!(bench.launched()[0].1.len(), n);
     assert_eq!(

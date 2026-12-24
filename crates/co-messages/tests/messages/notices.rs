@@ -535,7 +535,7 @@ fn a_refused_notice_reaches_the_peer_with_its_reason() {
     });
     assert_eq!(
         refused,
-        Err("5 tokens is no large context: the notice is for more than 120000".to_owned())
+        Err("5 tokens is no large context: the notice is for more than 350000".to_owned())
     );
     let answer: Result<HandedOver, String> = desk.wire::<HandoverRoute>(&ask(ME, &[3], since()));
     assert_eq!(answer, Err("M-0003 is no message to local_me".to_owned()));
