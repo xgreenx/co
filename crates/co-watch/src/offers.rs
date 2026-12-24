@@ -187,11 +187,11 @@ impl Subject {
         let mut followed = room.read(Subject::logged);
         staff.read(|index, _| {
             for (pr, subject) in &mut followed {
-                let url = pr.to_string();
-                let task = index.task_of(&url).ok().flatten();
-                let author = task.and_then(|task| task.linked(&url)).map(|(_, by)| by);
-                subject.lines.retain(|line| author == Some(line.by.as_str()));
-                subject.said = task.map_or(0, |task| task.thread(&url).len());
+                let on = pr.into();
+                let task = index.task_of(&on).ok().flatten();
+                let author = task.and_then(|task| task.prs.get(pr));
+                subject.lines.retain(|line| author == Some(&line.by));
+                subject.said = task.map_or(0, |task| task.thread(&on).len());
                 subject.asks = task.is_some_and(|task| !task.merges_without_owner());
             }
         })?;

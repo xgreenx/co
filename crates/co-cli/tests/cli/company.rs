@@ -21,7 +21,7 @@ use co_core::{
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::member_name;
 use co_fixtures::name;
-use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, session};
+use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, pull, session};
 use co_fixtures::transcript::StopMark;
 use co_github::{Carry, Known};
 use co_messages::envelope::{
@@ -825,7 +825,7 @@ fn a_freed_row_is_offered_only_to_developers_with_no_open_pr_or_taken_row() {
         case.hire(key, "developer");
     }
     let linked = PrLinked {
-        url: URL.into(),
+        url: pull(URL),
         author: String::new(),
     };
     case.folder
@@ -1627,7 +1627,7 @@ fn a_late_verdict_on_a_merged_pr_wakes_no_one() {
     let desk = Desk::new();
     desk.approve(&["developer", "team-lead"]);
     let settled = Body::PrSettled(PrSettled {
-        url: URL.to_owned(),
+        url: pull(URL),
         state: PrState::Merged,
     });
     desk.case
@@ -1657,7 +1657,7 @@ fn a_verdict_on_a_pr_github_reports_merged_records_it_settled_and_wakes_no_one()
     assert!(!out.contains("notify"), "{out}");
     assert!(out.contains("\nmerged: no one to wake\n"), "{out}");
     let task = desk.case.folder.store().load(&desk.case.task).expect("the task");
-    let settled = task.settled.get(URL).map(|settled| settled.body.state);
+    let settled = task.settled.get(&pull(URL)).map(|settled| settled.body.state);
     assert_eq!(settled, Some(PrState::Merged));
 }
 

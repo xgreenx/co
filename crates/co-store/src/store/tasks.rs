@@ -243,9 +243,9 @@ impl Write<'_> {
         };
         if let Some(entry) = Entry::of(&event) {
             let before = self.load(&task_id)?;
-            let thread = Task::thread_path(entry.subject()).filter(|_| before.prs.contains_key(entry.subject()));
-            if let Some(thread) = thread {
-                let path = format!("{task_id}/{thread}");
+            let pr = entry.subject().pull_request().filter(|pr| before.prs.contains_key(*pr));
+            if let Some(pr) = pr {
+                let path = format!("{task_id}/{}", Task::thread_path(pr));
                 let new = Write::read(self, &path)?.is_none();
                 self.add(&path, &before.thread_entry(&entry, text.unwrap_or_default(), new))?;
             }

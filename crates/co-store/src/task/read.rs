@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use co_core::{Event, EventError, Refuses, json_lines};
+use co_core::{Event, EventError, Refuses, Subject, json_lines};
 use thiserror::Error;
 
 use super::{Task, TaskError, TaskFile};
@@ -65,8 +65,8 @@ pub struct Listing {
 impl Listing {
     /// The task that links a PR or holds verdicts on `subject`: the first open one, else the first closed one, since a
     /// PR only closed tasks hold may link to a new task.
-    pub fn task_of(&self, subject: &str) -> Option<&Task> {
-        let mut holding = self.tasks.iter().filter(|task| task.subjects().contains(subject));
+    pub fn task_of(&self, subject: &Subject) -> Option<&Task> {
+        let mut holding = self.tasks.iter().filter(|task| task.holds(subject));
         let first = holding.next()?;
         if first.open() {
             return Some(first);

@@ -2,6 +2,7 @@
 
 use co_core::daemon::Serves as _;
 use co_core::{Blocker, Created, Moved, Orbit, PrLinked, PrSettled, PrState, Taken};
+use co_fixtures::tasks::pull;
 use co_page::day::{Ask, Day, Days};
 
 use crate::{Company, LEAD, MEMBERS, Outcome};
@@ -26,11 +27,11 @@ pub(crate) fn sample() -> Outcome<Day> {
         company.log(task, "2026-05-01T07:00:00+00:00", LEAD, created(title).into())?;
     }
     let link = PrLinked {
-        url: PULL.into(),
+        url: pull(PULL),
         author: String::new(),
     };
     let merged = PrSettled {
-        url: PULL.into(),
+        url: pull(PULL),
         state: PrState::Merged,
     };
     let next = Moved {

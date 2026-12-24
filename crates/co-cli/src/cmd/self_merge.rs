@@ -24,7 +24,8 @@ pub enum SelfMergeCommand {
     On,
     /// Ends that at once: any member's.
     Off,
-    /// Tells whether a pull request would merge by itself now, and all that keeps it from it. It merges nothing.
+    /// Tells whether a pull request would merge by itself now, and all that keeps it from it, at its head where it has no
+    /// merge line. It merges nothing.
     Try {
         /// The pull request's link.
         url: PullRequestRef,
@@ -73,7 +74,7 @@ impl SelfMergeCommand {
             carry: Box::new(place.carry(&github)?),
             ..place.acting(place.store(&checked)?)?
         };
-        let found = co.by_itself(&github, &Told(place), &mains, &url)?;
+        let found = co.tried(&github, &Told(place), &mains, &url)?;
         let stands = ask::<SelfMergeRoute>(place.daemon()?, &(), ANSWER)?;
         ctx.out.print(Tried { url, found })?;
         ctx.out.print(Stands(stands))?;

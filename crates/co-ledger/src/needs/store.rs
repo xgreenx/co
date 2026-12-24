@@ -2,7 +2,7 @@
 //! their approvals in.
 
 use co_core::company::BOARD_ACCOUNTS;
-use co_core::{At, PullRequestRef, SubjectError, pattern};
+use co_core::{At, PullRequestRef, pattern};
 use co_store::roster::Roster;
 use co_store::store::Store;
 use co_store::task::{NoCarry, Task, TaskFile, Tasks, Who};
@@ -175,23 +175,23 @@ pub struct Approved {
 impl Approved {
     /// Every PR of the open `tasks` with its approvals in, oldest first, from the store alone: one merged or closed on
     /// GitHub stays until the store hears of it.
-    pub fn listed(tasks: &[&Task], roster: &Roster) -> Result<Vec<Approved>, SubjectError> {
+    pub fn listed(tasks: &[&Task], roster: &Roster) -> Vec<Approved> {
         let mut listed = Vec::new();
         for task in tasks.iter().filter(|task| task.open()) {
-            for url in task.prs.keys() {
+            for pr in task.prs.keys() {
                 let mut carry = NoCarry;
                 let mut turns = task.turns(&mut carry);
-                let Ok(turn) = turns.turn(url);
+                let Ok(turn) = turns.turn(pr);
                 let Some(turn) = turn.filter(|turn| turn.who == Who::Merge) else {
                     continue;
                 };
-                let Ok(leads) = turns.leads(url);
+                let Ok(leads) = turns.leads(pr);
                 let leads = leads
                     .into_iter()
                     .map(|member| Approved::name(task, roster, member))
                     .collect();
                 listed.push(Approved {
-                    pr: url.parse()?,
+                    pr: pr.clone(),
                     task: task.id.clone(),
                     task_title: task.title.clone(),
                     since: turn.since,
@@ -200,7 +200,7 @@ impl Approved {
             }
         }
         listed.sort_by_key(|approved| approved.since);
-        Ok(listed)
+        listed
     }
 
     /// `member`'s name on `task`, else on the staff, else its session.

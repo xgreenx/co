@@ -8,7 +8,7 @@ use std::time::Duration;
 use co_core::{Acts, Build, Decision, Doer, PrLinked, PrState, PullRequestRef, Refusal, RunRef};
 use co_fixtures::github::{Batch, FakeGitHub};
 use co_fixtures::pr;
-use co_fixtures::tasks::{HEAD, TaskFolder, URL, session, verdict_of};
+use co_fixtures::tasks::{HEAD, TaskFolder, URL, pull, session, verdict_of};
 use co_github::{Act, ActError, Acting, AskAgain, Before, MergeMethod, Seen};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::{
@@ -285,7 +285,7 @@ impl Desk {
             now,
         };
         let second = PrLinked {
-            url: SECOND.to_owned(),
+            url: pull(SECOND),
             author: String::new(),
         };
         desk.tasks

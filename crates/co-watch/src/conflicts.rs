@@ -186,9 +186,9 @@ pub enum Cause {
 }
 
 impl ConflictsTold {
-    /// The conflict of the request at `url`.
-    pub fn of(&self, url: &str) -> Option<&Conflict> {
-        self.0.get(&url.parse().ok()?)?.conflict.as_ref()
+    /// The conflict of the request `pr`.
+    pub fn of(&self, pr: &PullRequestRef) -> Option<&Conflict> {
+        self.0.get(pr)?.conflict.as_ref()
     }
 
     /// Whether a block keeps any conflict back.
@@ -297,16 +297,12 @@ impl Owned {
     fn all(index: &Index, gone: &BTreeSet<String>, questions: &TaskQuestions) -> BTreeMap<PullRequestRef, Owned> {
         let mut owned = BTreeMap::new();
         for task in index.open() {
-            for url in task.unsettled() {
-                let ours = task.self_reviewer(url).is_some();
-                let Some(pr) = url.parse().ok().filter(|_| ours) else {
-                    continue;
-                };
-                let blocked = questions.blocks(task, &pr);
-                owned.entry(pr).or_insert_with(|| Owned {
+            for pr in task.unsettled().filter(|pr| task.self_reviewer(pr).is_some()) {
+                let blocked = questions.blocks(task, pr);
+                owned.entry(pr.clone()).or_insert_with(|| Owned {
                     task: task.id.clone(),
                     blocked,
-                    to: task.developer(url, gone).unwrap_or(MANAGER).to_owned(),
+                    to: task.developer(pr, gone).unwrap_or(MANAGER).to_owned(),
                 });
             }
         }

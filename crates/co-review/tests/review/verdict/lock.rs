@@ -5,7 +5,7 @@
 use std::cell::Cell;
 use std::time::Duration;
 
-use co_core::{Decision, Verdict};
+use co_core::{Decision, PullRequestRef, Verdict};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::tasks::{HEAD, URL, verdict_of};
 use co_github::carry::FRESH;
@@ -57,19 +57,19 @@ impl<'g> Watched<'g> {
 impl Carries for Watched<'_> {
     type Error = CarryError;
 
-    fn heads(&mut self, url: &str, sha: &str) -> Result<Vec<String>, CarryError> {
+    fn heads(&mut self, url: &PullRequestRef, sha: &str) -> Result<Vec<String>, CarryError> {
         self.read(|carry| carry.heads(url, sha))
     }
 
-    fn kept(&mut self, url: &str, sha: &str, verdict: &Verdict) -> Result<bool, CarryError> {
+    fn kept(&mut self, url: &PullRequestRef, sha: &str, verdict: &Verdict) -> Result<bool, CarryError> {
         self.read(|carry| carry.kept(url, sha, verdict))
     }
 
-    fn on_base(&mut self, _url: &str, _verdict: &Verdict) -> Result<bool, CarryError> {
+    fn on_base(&mut self, _url: &PullRequestRef, _verdict: &Verdict) -> Result<bool, CarryError> {
         Ok(true)
     }
 
-    fn reads_on(&mut self, _url: &str, _before: &Verdict, _after: &Verdict) -> Result<bool, CarryError> {
+    fn reads_on(&mut self, _url: &PullRequestRef, _before: &Verdict, _after: &Verdict) -> Result<bool, CarryError> {
         Ok(true)
     }
 
@@ -77,7 +77,7 @@ impl Carries for Watched<'_> {
         self.carry.hold(held);
     }
 
-    fn expect(&mut self, urls: &[&str]) {
+    fn expect(&mut self, urls: &[&PullRequestRef]) {
         self.carry.expect(urls);
     }
 }

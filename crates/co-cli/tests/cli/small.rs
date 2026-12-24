@@ -14,7 +14,7 @@ use std::time::Duration;
 use co_core::company::OWNER_LOGIN;
 use co_core::{Acts, At, Build, Config, Decision, PrState, PullRequestRef, Refusal, TaskId};
 use co_fixtures::github::{ALL_METHODS, FakeGitHub, Repo as _, ci_at, opened};
-use co_fixtures::tasks::{HEAD, session};
+use co_fixtures::tasks::{HEAD, pull, session, subject};
 use co_github::{Activity, AskAgain, Carry, Login, MergeMethod, MergeState, MergeStatus, RollupState};
 use co_messages::queue::HeldPr;
 use co_review::company::{Assignment, Company, CompanyError};
@@ -202,7 +202,7 @@ impl Office {
         let live = Live::read(github, &self.config, &FIRST.parse()?, Some(HEAD));
         let judged = self.member(key).verdict(&Judgment {
             task_id,
-            subject: FIRST,
+            subject: &subject(FIRST),
             decision: Some(Decision::Approve),
             sha: Some(HEAD),
             checks: &[],
@@ -340,7 +340,7 @@ fn a_copy_of_the_small_company_takes_a_request_to_its_merge() -> Outcome {
     office.approve(&github, "rev-1", task)??;
     assert_eq!(missing()?, Some(Vec::new()));
     let judged = office.store.load(task)?;
-    let turn = judged.turns(&mut NoCarry).turn(FIRST)?.ok_or("no turn")?;
+    let turn = judged.turns(&mut NoCarry).turn(&pull(FIRST))?.ok_or("no turn")?;
     assert_eq!((turn.who, turn.notify), (Who::Merge, vec!["local_manager".to_owned()]));
 
     assert_eq!(

@@ -3,21 +3,15 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use co_core::{Cell as _, PullRequestRef, Routing, ShortSha as _};
+use co_core::{Cell as _, PullRequestRef, Routing, ShortSha as _, Subject};
 use indexmap::IndexSet;
 
 use super::{Carries, Task};
 
 impl Task {
-    /// A PR's review thread inside its task folder: `threads/<owner>-<repo>-<n>.md`; none for a subject that is no
-    /// PR link.
-    pub fn thread_path(url: &str) -> Option<String> {
-        let pr: PullRequestRef = url.parse().ok()?;
-        Some(format!(
-            "threads/{}-{}.md",
-            pr.repo.as_str().replace('/', "-"),
-            pr.number
-        ))
+    /// A PR's review thread inside its task folder: `threads/<owner>-<repo>-<n>.md`.
+    pub fn thread_path(pr: &PullRequestRef) -> String {
+        format!("threads/{}-{}.md", pr.repo.as_str().replace('/', "-"), pr.number)
     }
 
     /// `status.md`: its step, route, repos, pin, steps, members, triage answers, verdicts by subject with each PR's
@@ -133,8 +127,8 @@ impl Page<'_> {
 
     fn verdicts<C: Carries + ?Sized>(&mut self, carry: &mut C) {
         let task = self.task;
-        let judged = task.verdicts().map(|v| &v.body.subject);
-        let subjects: IndexSet<&String> = task.prs.keys().chain(judged).collect();
+        let judged = task.verdicts().map(|v| v.body.subject.clone());
+        let subjects: IndexSet<Subject> = task.prs.keys().map(Subject::from).chain(judged).collect();
         if subjects.is_empty() {
             return;
         }
@@ -146,31 +140,35 @@ impl Page<'_> {
         ]);
         let mut turns = task.turns(carry);
         for subject in subjects {
-            let author = match task.prs.get(subject) {
+            let pr = subject.pull_request();
+            let author = match pr.and_then(|pr| task.prs.get(pr)) {
                 Some(author) => format!(" (author {})", task.names.get(author).unwrap_or(author)),
                 None => String::new(),
             };
             self.lines
                 .extend([String::new(), format!("### {subject}{author}"), String::new()]);
-            let waiting = turns.turn(subject).map_or_else(
-                |error| {
-                    tracing::warn!(%error, "co_store::task::Page::verdicts: whom the PR waits on is not known");
-                    Some("not known, as GitHub did not tell which earlier verdicts count".to_owned())
-                },
-                |turn| turn.map(|turn| format!("{} since {}", turn.who, turn.since)),
-            );
-            if let (Some(waiting), Some(path)) = (waiting, Task::thread_path(subject)) {
-                self.lines.extend([
-                    format!("- **Thread**: [{path}]({path})"),
-                    format!("- **Waiting on**: {waiting}"),
-                    String::new(),
-                ]);
+            if let Some(pr) = pr {
+                let waiting = turns.turn(pr).map_or_else(
+                    |error| {
+                        tracing::warn!(%error, "co_store::task::Page::verdicts: whom the PR waits on is not known");
+                        Some("not known, as GitHub did not tell which earlier verdicts count".to_owned())
+                    },
+                    |turn| turn.map(|turn| format!("{} since {}", turn.who, turn.since)),
+                );
+                if let Some(waiting) = waiting {
+                    let path = Task::thread_path(pr);
+                    self.lines.extend([
+                        format!("- **Thread**: [{path}]({path})"),
+                        format!("- **Waiting on**: {waiting}"),
+                        String::new(),
+                    ]);
+                }
             }
             self.text(&[
                 "| at | commit | role | verdict | checks | note |",
                 "|---|---|---|---|---|---|",
             ]);
-            for recorded in task.verdicts().filter(|v| v.body.subject == *subject) {
+            for recorded in task.verdicts().filter(|v| v.body.subject == subject) {
                 let verdict = recorded.body;
                 let sha = verdict.sha.as_deref().unwrap_or_default().short_sha();
                 self.lines.push(format!(

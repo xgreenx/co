@@ -452,8 +452,7 @@ impl Company<'_> {
     pub(crate) fn unstopped_since(&self, github: &impl GitHub, request: &MergeRequest) -> Result<(), CompanyError> {
         let MergeRequest { pr, sha, .. } = request;
         let look = request.look(At::from(self.store.now()));
-        let url = pr.to_string();
-        if let Some(task) = self.store.tasks()?.tasks.iter().find(|task| task.asks_owner(&url)) {
+        if let Some(task) = self.store.tasks()?.tasks.iter().find(|task| task.asks_owner(pr)) {
             let why = Critical::Task(task.id.clone());
             return Err(Refusal::new(format!("{OWNER} merges {pr}: {why}.")).into());
         }
@@ -496,8 +495,7 @@ impl Company<'_> {
         let mut parts = Vec::new();
         for part in linked {
             let mut stops: Vec<PartStop> = self.holds.on(&part)?.into_iter().map(PartStop::Held).collect();
-            let url = part.to_string();
-            let asking = tasks.iter().find(|task| task.asks_owner(&url));
+            let asking = tasks.iter().find(|task| task.asks_owner(&part));
             stops.extend(asking.map(|task| PartStop::AsksOwner {
                 part: part.clone(),
                 task: task.id.clone(),
@@ -713,9 +711,8 @@ impl Company<'_> {
         if let Some(hold) = &staff.hold {
             return Err(Refusal::new(format!("{pr} is not merged, all work is {hold}.")).into());
         }
-        let url = pr.to_string();
         let listing = self.store.tasks()?;
-        let Some(task) = listing.task_of(&url) else {
+        let Some(task) = listing.task_of(&pr.into()) else {
             return Err(Refusal::new(format!("no task links {pr}; its author links it first: co pr link.")).into());
         };
         let owners = self

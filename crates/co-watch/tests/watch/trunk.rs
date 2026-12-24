@@ -112,7 +112,7 @@ impl Branch {
         let task = folder.staffed().id;
         for n in [10, 12, 14, 16] {
             let linked = PrLinked {
-                url: pr(n).to_string(),
+                url: pr(n),
                 author: String::new(),
             };
             folder
