@@ -1,0 +1,423 @@
+//! The questions a change is asked about its calls to other services: the author's answers, the reviewer's judgements
+//! and what an approve and a merge wait for.
+
+use std::path::Path;
+
+use co_core::{Sha, Subject};
+use co_fixtures::Suite;
+use co_fixtures::github::FakeGitHub;
+use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, pull, subject};
+use co_review::answers::{AskedAt, GivenAnswers, Weighed};
+use co_review::findings::Findings;
+use co_review::live::Live;
+use co_review::merge::MergeRequest;
+use co_review::verdict::Judgment;
+use serde::Serialize;
+
+use crate::findings::{DROPPED, Doc, Found};
+use crate::fixture::{Desk, LATER, Outcome};
+use crate::merge;
+
+/// One kind of call with two questions; `MODE` is filled in.
+const SETTINGS: &str = r#"
+mode = "MODE"
+author = "Answer each."
+reviewer = "Open each place."
+skip = ['(^|/)tests/']
+[question]
+silent = "It never answers?"
+refusing = "It refuses?"
+[kind.site-read]
+what = "a page"
+asks = ["silent", "refusing"]
+[example]
+call = "a read"
+question = "silent"
+good = "shown: a.rs:1"
+bad = "cannot: it answers."
+why = "It hopes."
+[language.rust]
+files = [".rs"]
+comment = '^\s*//'
+[[language.rust.call]]
+kind = "site-read"
+find = ['http\.get\(']
+"#;
+/// The file the change adds, with one call and the line that bounds it.
+const ONE: &[&str] = &["fn go() {", "    http.get(first);", "    within(LIMIT);", "}"];
+/// The file with a second call.
+const TWO: &[&str] = &[
+    "fn go() {",
+    "    http.get(first);",
+    "    within(LIMIT);",
+    "    http.get(second);",
+    "}",
+];
+/// The file without the line that bounds the first call.
+const UNBOUND: &[&str] = &["fn go() {", "    http.get(first);", "    http.get(second);", "}"];
+
+/// An entry of the list, as each side writes it.
+#[derive(Clone, Copy, Default, Serialize)]
+struct Entry {
+    set: &'static str,
+    place: usize,
+    question: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shown: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cannot: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    held: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    finding: Option<usize>,
+}
+
+/// A list on its own, as an author writes it.
+#[derive(Serialize)]
+struct List<'e> {
+    answers: &'e [Entry],
+}
+
+/// A review with a list, as its reviewer writes it.
+#[derive(Serialize)]
+struct Review<'e> {
+    #[serde(flatten)]
+    doc: Doc<'e>,
+    answers: &'e [Entry],
+}
+
+const SILENT: Entry = Entry {
+    set: "calls",
+    place: 1,
+    question: "silent",
+    shown: None,
+    cannot: None,
+    held: None,
+    finding: None,
+};
+const REFUSING: Entry = Entry {
+    question: "refusing",
+    ..SILENT
+};
+/// The author's answers for the first call.
+const ANSWERS: [Entry; 2] = [
+    Entry {
+        shown: Some("src/net.rs:3"),
+        ..SILENT
+    },
+    Entry {
+        cannot: Some("the caller sends nothing"),
+        ..REFUSING
+    },
+];
+/// The reviewer's judgements of them.
+const HELD: [Entry; 2] = [
+    Entry {
+        held: Some(true),
+        ..SILENT
+    },
+    Entry {
+        held: Some(true),
+        ..REFUSING
+    },
+];
+
+/// PR 9, which adds `src/net.rs`, on a desk whose settings ask in a mode.
+struct Case {
+    desk: Desk,
+    github: FakeGitHub,
+    nine: Subject,
+    head: Sha,
+    suite: Suite,
+}
+
+impl Case {
+    fn open(mode: &str) -> Outcome<Case> {
+        let suite = Suite::open()?;
+        let settings = SETTINGS.replace("MODE", mode);
+        let at = suite.root().join("build");
+        std::fs::create_dir(&at)?;
+        let mut case = Case {
+            desk: Desk::open()?.with_settings(&at, "outside.toml", &settings)?,
+            github: FakeGitHub::new(),
+            nine: subject(URL),
+            head: commit_id(HEAD),
+            suite,
+        };
+        case.push(HEAD, ONE);
+        Ok(case)
+    }
+
+    /// The change at `head` adds `src/net.rs` with `lines`.
+    fn push(&mut self, head: &str, lines: &[&str]) {
+        self.head = commit_id(head);
+        self.github.add(URL, head, &["src/net.rs"]);
+        let added: String = lines.iter().map(|line| format!("+{line}\n")).collect();
+        let patch = format!("@@ -0,0 +1,{} @@\n{added}", lines.len());
+        self.github.patches.insert("src/net.rs".to_owned(), patch);
+        let key = (REPO.to_owned(), "src/net.rs".to_owned(), head.to_owned());
+        self.github.texts.insert(key, lines.join("\n"));
+    }
+
+    /// What `co pr link` prints for `key`, once `answers` are recorded.
+    fn link(&self, key: &str, answers: Option<&[Entry]>) -> Outcome<String> {
+        let answers = answers
+            .map(|answers| serde_json::to_string(&List { answers }))
+            .transpose()?;
+        let given: Option<GivenAnswers> = answers.map(|text| text.parse()).transpose()?;
+        let at = AskedAt {
+            task_id: &self.desk.task,
+            pr: &pull(URL),
+            sha: &self.head,
+        };
+        let asked = self.desk.co(key).ask_author(&self.github, at, given.as_ref())?;
+        Ok(asked.map(|asked| asked.to_string()).unwrap_or_default())
+    }
+
+    /// An approve of `key` with `findings` and `answers`, weighed.
+    fn weigh(&self, key: &str, findings: &[Found<'_>], answers: &[Entry]) -> Outcome<Weighed> {
+        let review = Review {
+            doc: Doc::of("approve", findings),
+            answers,
+        };
+        let path = self.suite.root().join("review.json");
+        std::fs::write(&path, serde_json::to_string(&review)?)?;
+        self.weighed(key, &path)
+    }
+
+    fn weighed(&self, key: &str, review: &Path) -> Outcome<Weighed> {
+        let typed = Findings::load(review)?;
+        let live = Live::read(&self.github, self.desk.config(), &pull(URL), Some(&self.head));
+        let judgment = Judgment {
+            task_id: &self.desk.task,
+            subject: &self.nine,
+            decision: None,
+            sha: Some(&self.head),
+            checks: &[],
+            note: "",
+            on_behalf: None,
+            name: "",
+            text: None,
+            live: live.as_ref(),
+            typed: Some(&typed),
+            words: &[],
+            clone: None,
+        };
+        Ok(self.desk.co(key).weigh(&self.github, &judgment)?)
+    }
+
+    /// Why the peer's approve with `answers` is refused; empty where it goes through.
+    fn refused(&self, answers: &[Entry]) -> Outcome<String> {
+        let weighed = self.weigh("peer", &[], answers)?;
+        Ok(weighed.refused.map(|why| why.to_string()).unwrap_or_default())
+    }
+}
+
+/// The lines of `text` that number a place.
+fn places(text: &str) -> Vec<&str> {
+    let numbered = |line: &&str| line.split_once(". ").is_some_and(|(n, _)| n.parse::<usize>().is_ok());
+    text.lines().filter(numbered).collect()
+}
+
+/// Breaks: let an approve through with an answer unjudged; ask at a later head for what is judged already; keep an
+/// answer whose shown line is gone.
+#[test]
+fn an_approve_waits_for_the_answers_and_a_later_head_asks_for_what_is_new() -> Outcome {
+    let mut case = Case::open("held")?;
+    let first = "1. src/net.rs:2 `http.get(first);` (site-read): silent, refusing";
+    let asked = case.link("developer", None)?;
+    assert_eq!(places(&asked), [first], "{asked}");
+    assert!(asked.contains("silent: It never answers?"), "{asked}");
+
+    let waits = case.weigh("peer", &[], &[])?;
+    let why = waits.refused.ok_or("an approve without answers")?.to_string();
+    assert_eq!(places(&why), [first], "{why}");
+    let rung = waits.rings.ok_or("nobody is rung")?;
+    assert_eq!(rung.member, "local_developer");
+
+    let done = case.link("developer", Some(&ANSWERS))?;
+    assert_eq!(done, format!("each question on {URL} is answered.\n"));
+    let why = case.refused(&[])?;
+    assert!(
+        why.contains("silent of calls: shown at src/net.rs:3 `within(LIMIT);`"),
+        "{why}"
+    );
+    assert!(
+        why.contains("refusing of calls: cannot: \"the caller sends nothing\""),
+        "{why}"
+    );
+    assert_eq!(case.refused(&HELD)?, "");
+    assert_eq!(case.refused(&[])?, "", "the judgements stand");
+
+    let second = "2. src/net.rs:4 `http.get(second);` (site-read): silent, refusing";
+    case.push(&"b".repeat(40), TWO);
+    assert_eq!(places(&case.refused(&[])?), [second]);
+    assert_eq!(places(&case.link("developer", None)?), [second]);
+
+    case.push(&"c".repeat(40), UNBOUND);
+    let asked = case.link("developer", None)?;
+    assert_eq!(
+        places(&asked),
+        [
+            "1. src/net.rs:2 `http.get(first);` (site-read): silent",
+            "2. src/net.rs:3 `http.get(second);` (site-read): silent, refusing"
+        ]
+    );
+    Ok(())
+}
+
+/// A finding answers for its question at its own head alone, and a new answer takes the judgement of the old one away.
+///
+/// Breaks: carry a finding to a later head; keep a judgement under a new answer.
+#[test]
+fn a_judgement_ends_with_its_answer_and_a_finding_with_its_head() -> Outcome {
+    let mut case = Case::open("held")?;
+    case.link("developer", Some(&ANSWERS))?;
+    let found = [
+        Entry {
+            finding: Some(1),
+            ..SILENT
+        },
+        HELD[1],
+    ];
+    let weighed = case.weigh("peer", &[DROPPED], &found)?;
+    assert!(weighed.refused.is_none(), "{weighed:?}");
+    case.push(&"b".repeat(40), ONE);
+    let why = case.refused(&[])?;
+    assert!(
+        why.contains("silent of calls") && !why.contains("refusing of calls"),
+        "{why}"
+    );
+    assert_eq!(case.refused(&HELD[..1])?, "");
+    case.link("developer", Some(&ANSWERS[1..]))?;
+    let why = case.refused(&[])?;
+    assert!(
+        why.contains("refusing of calls") && !why.contains("silent of calls"),
+        "{why}"
+    );
+    Ok(())
+}
+
+/// Break: refuse in `told`, or ask in `off`.
+#[test]
+fn a_mode_that_tells_refuses_nothing_and_off_asks_nothing() -> Outcome {
+    let told = Case::open("told")?;
+    let weighed = told.weigh("peer", &[], &[])?;
+    assert!(weighed.refused.is_none() && weighed.rings.is_none(), "{weighed:?}");
+    assert_eq!(places(&weighed.said).len(), 1, "{}", weighed.said);
+    let off = Case::open("off")?;
+    assert_eq!(off.link("developer", None)?, "");
+    assert_eq!(off.weigh("peer", &[], &[])?.said, "");
+    Ok(())
+}
+
+/// Only the author answers, and only the one reviewer judges; every other approve waits for nothing.
+///
+/// Break: take an answer or a judgement from anybody.
+#[test]
+fn the_author_answers_and_one_reviewer_judges() -> Outcome {
+    let case = Case::open("held")?;
+    let refused = |done: Outcome<String>| done.err().map(|e| e.to_string()).unwrap_or_default();
+    assert!(refused(case.link("peer", Some(&ANSWERS))).contains("only the author"));
+    assert!(case.weigh("team-lead", &[], &[])?.refused.is_none());
+    case.link("developer", Some(&ANSWERS))?;
+    let by_lead = case.weigh("team-lead", &[], &HELD).err().map(|e| e.to_string());
+    assert!(by_lead.is_some_and(|why| why.contains("judges the author's answers")));
+    Ok(())
+}
+
+/// Break: take the entry it names.
+#[test]
+fn an_entry_that_fits_no_question_is_refused_with_why() -> Outcome {
+    let case = Case::open("held")?;
+    let cases = [
+        (Entry { place: 2, ..ANSWERS[0] }, "the places are 1 to 1"),
+        (
+            Entry {
+                question: "empty",
+                ..ANSWERS[0]
+            },
+            "is asked silent of calls, refusing of calls",
+        ),
+        (
+            Entry {
+                shown: Some("src/net.rs:9"),
+                ..SILENT
+            },
+            "is no line with text",
+        ),
+        (
+            Entry {
+                shown: Some("src/net.rs"),
+                ..SILENT
+            },
+            "one `file:line`",
+        ),
+        (
+            Entry {
+                shown: Some(" "),
+                ..SILENT
+            },
+            "is blank",
+        ),
+        (SILENT, "an entry holds one of"),
+        (HELD[0], "the reviewer judges"),
+    ];
+    for (entry, why) in cases {
+        let said = case.link("developer", Some(&[entry])).err().map(|e| e.to_string());
+        assert!(said.as_ref().is_some_and(|said| said.contains(why)), "{why}: {said:?}");
+    }
+    let open = case.weigh("peer", &[], &HELD).err().map(|e| e.to_string());
+    assert!(open.is_some_and(|why| why.contains("the author has not answered it")));
+    case.link("developer", Some(&ANSWERS))?;
+    let nothing = Entry {
+        finding: Some(1),
+        ..SILENT
+    };
+    let stray = case.weigh("peer", &[], &[nothing]).err().map(|e| e.to_string());
+    assert!(stray.is_some_and(|why| why.contains("this review has no finding 1")));
+    Ok(())
+}
+
+/// A merge of the approves alone waits for the judgement, at a head nobody was asked at too.
+///
+/// Break: read only heads the log holds.
+#[test]
+fn a_merge_waits_for_a_call_nobody_judged() -> Outcome {
+    let mut case = Case::open("held")?;
+    case.github = merge::github();
+    case.push(HEAD, ONE);
+    case.desk = case.desk.approved(URL)?.later();
+    let request = MergeRequest {
+        pr: pull(URL),
+        sha: case.head.clone(),
+        joint: false,
+        unnamed: None,
+        read: Some(LATER.parse()?),
+    };
+    let stops = |case: &Case| -> Outcome<Vec<String>> {
+        let mut co = case.desk.co("manager");
+        let state = co.state(&case.github, &request.pr)?;
+        let stops = co.stops(&case.github, &request, &state)?;
+        Ok(stops.into_iter().map(|stop| stop.why).collect())
+    };
+    let stopped = stops(&case)?;
+    assert!(
+        matches!(&stopped[..], [why] if why.contains("wait for the author's answers")),
+        "{stopped:?}"
+    );
+    case.link("developer", Some(&ANSWERS))?;
+    assert_eq!(case.refused(&HELD)?, "");
+    assert_eq!(stops(&case)?, Vec::<String>::new());
+    Ok(())
+}
+
+/// Break: drop a file without a patch in silence.
+#[test]
+fn a_file_github_gives_no_patch_of_is_named() -> Outcome {
+    let mut case = Case::open("told")?;
+    case.github.patches.clear();
+    let said = case.weigh("peer", &[], &[])?.said;
+    assert_eq!(said, "not read for calls: src/net.rs, GitHub gives no patch\n");
+    Ok(())
+}

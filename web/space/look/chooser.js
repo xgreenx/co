@@ -86,7 +86,7 @@ export function chooser(bar, changed) {
   opener.popoverTargetElement = panel
   // In a narrow window the bar is a menu over the space: it goes, so that the space is seen as its colours change.
   opener.addEventListener('click', (press) => {
-    if (!bar.matches(':popover-open')) return
+    if (!bar.closest(':popover-open')) return
     press.preventDefault()
     // Opened from no button, it closes the menu.
     panel.showPopover()
@@ -99,7 +99,8 @@ export function chooser(bar, changed) {
   })
   mark()
   bar.prepend(opener)
-  bar.after(panel)
+  // Within the menu it would hold it open.
+  ;(bar.closest('[popover]') ?? bar).after(panel)
 
   return {
     decisions: () => now.decisions,

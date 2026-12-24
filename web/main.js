@@ -139,15 +139,15 @@ async function free(marks) {
 const VIEWS = /** @type {const} */ ([
   ['shape', 'to-tasks'],
   ['waits', 'to-waits'],
-  ['priorities', 'to-priorities'],
-  ['ring', 'to-ring'],
-  ['versions', 'to-versions'],
   ['missed', 'to-missed'],
-  ['notes', 'to-notes'],
-  ['roles', 'to-roles'],
-  ['wishes', 'to-wishes'],
+  ['priorities', 'to-priorities'],
   ['merges', 'to-merges'],
   ['runs', 'to-runs'],
+  ['ring', 'to-ring'],
+  ['wishes', 'to-wishes'],
+  ['versions', 'to-versions'],
+  ['notes', 'to-notes'],
+  ['roles', 'to-roles'],
   ['disk', 'to-disk'],
 ])
 /** A script whose style comes beside it. @template T @param {Promise<T>} script @param {string} href */
@@ -189,7 +189,7 @@ const LATER = {
     const [{ roles }, { says }] = await Promise.all([import('./roles.js'), tools()])
     return roles(place, says)
   },
-  wishes: async (place) => (await import('./wishes.js')).wishes(place),
+  wishes: async (place) => (await styled(import('./wishes.js'), 'wishes.css')).wishes(place),
   merges: async (place) => (await styled(import('./merges.js'), 'merges.css')).merges(place, switchSelf, expectMerges),
   runs: async (place) => (await styled(import('./runs.js'), 'runs.css')).runs(place, open),
   disk: async (place) => (await import('./disk.js')).disk(place, measure, free, wishMachine),
@@ -347,10 +347,53 @@ function showNamed() {
   if (key) opened.get('waits')?.show?.(key)
 }
 
+/** The views in the menu until the owner chooses. @type {string[]} */
+const FIRST = VIEWS.slice(0, 8).map(([name]) => name)
+/** Those he chose, in his order. A view that a later version brings is none of them, so it stands under "More". */
+let chosen = FIRST
+try {
+  // Only this browser keeps them.
+  const kept = JSON.parse(localStorage.getItem('menu') ?? '[]').filter((/** @type {string} */ name) => VIEWS.some(([one]) => one === name))
+  if (kept.length) chosen = kept
+} catch {
+  // What is no choice is none.
+}
+/** Puts the tabs in his order. */
+function arrange() {
+  const tabs = byId('to-tasks').parentElement
+  for (const name of chosen) for (const [one, link] of VIEWS) if (one === name) tabs?.append(byId(link))
+  for (const [name, link] of VIEWS) if (!chosen.includes(name)) tabs?.append(byId(link))
+  tuck()
+}
+/** The open view has its tab, chosen or not. */
+function tuck() {
+  for (const [name, link] of VIEWS) byId(link).hidden = name !== view && !chosen.includes(name)
+}
+const panel = byId('under')
+/** @type {Promise<ReturnType<typeof import('./menu.js').menu>> | undefined} */
+let menu
+panel.addEventListener('beforetoggle', (event) => {
+  if (/** @type {ToggleEvent} */ (event).newState !== 'open') return
+  panel.style.setProperty('--at', `${byId('more').offsetLeft}px`)
+  menu ??= styled(import('./menu.js'), 'menu.css').then(({ menu }) =>
+    menu(byId('views'), VIEWS.map(([name, link]) => ({ name, tab: byId(link) })), FIRST, chosen, (names) => {
+      chosen = names
+      arrange()
+    }))
+  menu.then((it) => it.opens(), () => (menu = undefined))
+})
+/** In a narrow window the buttons in the head's row stand under "More" too. */
+const narrow = matchMedia('(max-width: 37.5rem)')
+const fold = () => (narrow.matches ? panel.append(byId('rest')) : panel.after(byId('rest')))
+narrow.addEventListener('change', fold)
+fold()
+arrange()
+
 /** Shows the view that the address names; a card opens over the view that stands. */
 function drawView() {
   const name = location.hash.slice(1).split('/')[0]
   if (name !== 'task') view = VIEWS.find(([place]) => place === name)?.[0] ?? 'shape'
+  tuck()
   for (const [place, link] of VIEWS) {
     byId(place).hidden = place !== view
     const tab = byId(link)

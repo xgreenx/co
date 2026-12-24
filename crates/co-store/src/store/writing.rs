@@ -25,8 +25,9 @@ use crate::publish::Spawn;
 use crate::task::TaskFile;
 
 /// The files only co writes; everything else in the store is also edited by hand.
-const OWNED: [&str; 6] = [
+const OWNED: [&str; 7] = [
     "*/events.jsonl",
+    "*/answers.jsonl",
     "messages/*.jsonl",
     "*/status.md",
     "*/.status-*",

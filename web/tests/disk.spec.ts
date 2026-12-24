@@ -125,7 +125,7 @@ test('the disk is measured when its view opens and when it is asked again', asyn
   await company.open()
   await expect(page.locator('#read')).toContainText('Read at')
   expect(company.reads()).not.toContain('disk.look')
-  await page.getByRole('link', { name: 'Disk' }).click()
+  await company.see('Disk')
   await expect(view(page).getByRole('heading').first()).toHaveText('61 GB free')
   company.reads()
   company.move('waits')

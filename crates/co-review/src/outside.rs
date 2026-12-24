@@ -189,11 +189,31 @@ pub struct OutsideCall {
     pub line: usize,
 }
 
+impl CallId {
+    /// Line `number` of `text`, the content of `file`; none past its end and for a blank line.
+    pub(crate) fn of(file: &str, text: &str, number: usize) -> Option<CallId> {
+        let line = text.lines().nth(number.checked_sub(1)?)?.trim();
+        let before = text.lines().take(number);
+        (!line.is_empty()).then(|| CallId {
+            file: file.to_owned(),
+            text: line.to_owned(),
+            nth: before.filter(|other| other.trim() == line).count(),
+        })
+    }
+
+    /// Whether `text`, the content of its file, holds the line still.
+    pub(crate) fn stands_in(&self, text: &str) -> bool {
+        text.lines().filter(|line| line.trim() == self.text).count() >= self.nth
+    }
+}
+
 impl OutsideCalls {
-    /// The settings of the build folder.
-    pub fn of(build: &Build) -> Result<OutsideCalls, OutsideCallsError> {
-        let outside: OutsideCalls = build.read(OUTSIDE)?;
-        outside.holds_its_names()?;
+    /// The settings of the build folder; none where it has no such file.
+    pub fn of(build: &Build) -> Result<Option<OutsideCalls>, OutsideCallsError> {
+        let outside = build.read_if_there::<OutsideCalls>(OUTSIDE)?;
+        if let Some(outside) = &outside {
+            outside.holds_its_names()?;
+        }
         Ok(outside)
     }
 
