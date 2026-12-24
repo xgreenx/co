@@ -9,8 +9,8 @@ use co_ledger::decisions::{Draft, Spoken};
 use co_messages::awaited::Item;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Awaited, AwaitedDone, Ending, MessageId, Parked, Record, Sent, Until};
-use co_messages::messages::room::Room;
-use co_messages::word::{Came, Company, Form, PauseNotices, Word, WordMail, Words};
+use co_messages::messages::room::{Part, Room};
+use co_messages::word::{Came, Company, Form, PauseNotices, Word, WordMail, Worded, Words};
 use co_page::talk::{Ask, Entry, Settled, Talk, TalkRoute, TaskTalk, What, WordReader};
 use co_store::store::Store;
 
@@ -28,12 +28,12 @@ fn question() -> Awaited {
     }
 }
 
-/// A company that has every member, kind of worker and task a word names, and [`question`] alone on the owner's list.
-struct Everybody;
+/// A company that has every member, kind of worker and task a word names, and its item alone on the owner's list.
+pub(crate) struct Everybody(pub(crate) Awaited);
 
 impl Company for Everybody {
     fn item(&self, n: u32) -> Option<Item> {
-        (n == 1).then(|| Item::from(&question()))
+        (n == self.0.n).then(|| Item::from(&self.0))
     }
 
     fn member(&self, _: &MemberName) -> Result<bool, Refusal> {
@@ -78,7 +78,12 @@ impl Said {
         page.log("T-0001", 1, "local_manager", assigned("developer", DEV, "dev-1"));
         let Config { approvals, routing, .. } = Config::load(&Build::compiled()).expect("the settings");
         let folder = page.home.path().join("words");
-        let words = Words::open(&folder, Arc::new(Everybody), approvals, Arc::new(SystemClock));
+        let words = Words::open(
+            &folder,
+            Arc::new(Everybody(question())),
+            approvals,
+            Arc::new(SystemClock),
+        );
         let history = History {
             tasks: "0f1e2d".into(),
             log: Vec::new(),
@@ -221,6 +226,30 @@ fn reader(member: &str, asked: bool, read: bool) -> WordReader {
         read,
         until: None,
     }
+}
+
+/// Break: leave the followers of the list untold, so an open page shows the item as open until something else happens.
+#[test]
+fn an_answer_moves_the_owners_list() {
+    let said = Said::open();
+    let word = Word::Answer {
+        item: 1,
+        mark: Item::from(&question()).mark().expect("a mark"),
+        text: "Blue".into(),
+    };
+    let form = Form {
+        form: format!("{:032x}", 1).parse().expect("a form's number"),
+        mark: said.mail.words.ask(word.clone(), &[]).expect("a sentence").mark,
+        files: Vec::new(),
+        word,
+    };
+    let came = Came {
+        browser: "browser",
+        way: Way::Inside,
+    };
+    let answer = said.mail.say(came, &form);
+    assert!(matches!(answer, Worded::Said { .. }), "{answer:?}");
+    assert_eq!(said.mail.room.moves(Part::Answers), 1);
 }
 
 /// Break: put a decision at a saying of another day that holds its words, at the first of its day before the one of its
@@ -377,7 +406,7 @@ fn a_long_talk_comes_in_parts_the_newest_first() {
         before: Some(place.parse().expect("a place")),
     });
     let rest = rest.expect("a talk");
-    assert_eq!((texts(&rest), rest.next), (vec!["line 0"], None));
+    assert_eq!((texts(&rest), &rest.next), (vec!["line 0"], &None));
 }
 
 /// Break: answer the copy as read once the member read its own message, leave the answer out, or show what a parked ask

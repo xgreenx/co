@@ -613,11 +613,17 @@ fn a_word_keeps_the_files_it_was_sent_with() {
 fn files_without_a_text_are_a_word_that_quotes_nothing() {
     let desk = Desk::open();
     let note = desk.picked("note.md", b"# Blue");
-    let one = desk.send(1, line(" "), vec![note.clone()]).expect("written");
+    let one_file = vec![note.clone()];
+    let one = desk.send(1, line(" "), one_file.clone()).expect("written");
     assert_eq!((one.sentence.as_str(), one.typed()), ("To ada: a file", None));
     assert!(one.quote().is_err());
     let two = desk.send(2, line(""), vec![note.clone(), note]).expect("written");
     assert_eq!(two.sentence, "To ada: 2 files");
+    let answer = desk.send(3, answer("Which colour?", ""), one_file).expect("written");
+    let Some(Word::Answer { item, .. }) = answer.word else {
+        panic!("{answer:?}")
+    };
+    assert_eq!(desk.words.answers().expect("the answers")[&item].text, "a file");
 }
 
 /// Break: write the word down first, and it names a file nobody can open.

@@ -22,7 +22,7 @@ mod tell;
 pub use change::{Applied, Changes, NotChanged};
 pub use log::LogError;
 pub use mail::WordMail;
-pub use said::{Came, Company, FileRooms, LONGEST, NotSaid, Words};
+pub use said::{Answered, Came, Company, FileRooms, LONGEST, NotSaid, Words};
 pub use tell::PauseNotices;
 
 /// What the owner says with a form of the page.

@@ -5,17 +5,20 @@ use std::sync::Arc;
 use co_core::company::OWNER_WORD;
 use co_core::daemon::Serves as _;
 use co_core::details::Details;
-use co_core::{Blocker, Clock, Created, Line};
+use co_core::{Blocker, Build, Clock, Config, Created, Line, Way};
+use co_messages::awaited::Item;
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Awaited, AwaitedLater, Record};
+use co_messages::messages::record::{Awaited, AwaitedEdited, AwaitedLater, Record};
 use co_messages::messages::room::Room;
 use co_messages::msg::buttons::KeptButtons;
+use co_messages::word::{Came, Form, Word, Words};
 use co_page::waits::{OnOwner, OwnerWaits, WaitingHold};
 
 use jiff::Timestamp;
 
 use crate::button::Told;
 use crate::day::{Page, assigned, at, blocker, created, linked, resolved, step};
+use crate::talk::Everybody;
 
 /// A text that shows nothing of what turns it around, and carries its markup as it is.
 const TURNED: &str = "Open <b>the\u{202e} shop</b>\u{200b}";
@@ -78,6 +81,19 @@ pub(crate) fn item(n: u32, what: &str) -> Awaited {
     }
 }
 
+/// `item` written anew at the second `second`, asking `what`.
+fn anew(item: &Awaited, second: u32, what: &str) -> Record {
+    Record::AwaitedEdited(AwaitedEdited {
+        n: item.n,
+        by: item.by.clone(),
+        at: at(second),
+        what: what.into(),
+        recommend: item.recommend.clone(),
+        details: details("Close it again."),
+        button: None,
+    })
+}
+
 /// The question `what` to the owner, `id` in its task.
 fn asked(id: &str, what: &str) -> Blocker {
     Blocker {
@@ -99,7 +115,35 @@ impl Page {
         self.owner_waits(records, told).serve(()).expect("an answer")
     }
 
-    /// The route over a list that holds `records`.
+    /// The owner's words as their log holds them, for a company with `item` on the owner's list.
+    fn words(&self, item: Awaited) -> Words {
+        let Config { approvals, .. } = Config::load(&Build::compiled()).expect("the settings");
+        let folder = self.home.path().join("words");
+        Words::open(&folder, Arc::new(Everybody(item)), approvals, Arc::new(Now))
+    }
+
+    /// Has the owner answer `text` to `item` at [`NOW`].
+    fn answer(&self, item: &Awaited, text: &str) {
+        let words = self.words(item.clone());
+        let word = Word::Answer {
+            item: item.n,
+            mark: Item::from(item).mark().expect("a mark"),
+            text: text.to_owned(),
+        };
+        let form = Form {
+            form: format!("{:032x}", item.n).parse().expect("a form's number"),
+            mark: words.ask(word.clone(), &[]).expect("a sentence").mark,
+            files: Vec::new(),
+            word,
+        };
+        let came = Came {
+            browser: "browser",
+            way: Way::Inside,
+        };
+        words.say(came, form).expect("a word");
+    }
+
+    /// The route over a list that holds `records`, with the answers the owner gave before.
     pub(crate) fn owner_waits(&self, records: Vec<Record>, told: Option<Told>) -> OwnerWaits {
         let history = History {
             tasks: "0f1e2d".into(),
@@ -116,6 +160,7 @@ impl Page {
         });
         OwnerWaits {
             room,
+            words: Arc::new(self.words(item(1, "Pick a name"))),
             buttons,
             staff: Arc::clone(&self.days.staff),
             screens: Arc::clone(&self.days.screens),
@@ -153,6 +198,62 @@ fn an_item_comes_whole_with_who_asks() {
     let read: Option<Details> = serde_json::from_str(&shown).expect("the same shape");
     assert_eq!(read, Some(details("Close it again.")));
     assert_eq!((waits.hidden, waits.unread), (0, 0));
+}
+
+/// Break: leave the answer out, or read it from anything else than the log.
+#[test]
+fn an_answered_item_says_so_with_the_owners_words() {
+    let page = Page::open();
+    let (named, open) = (item(1, "Pick a name"), item(2, "Pick a colour"));
+    page.answer(&named, "The short one");
+    let waits = page.waits(vec![named, open]);
+    let [named, open] = waits.items.as_slice() else {
+        panic!("two items: {:?}", waits.items);
+    };
+    let answered = named.answered.as_ref().expect("an answer");
+    assert_eq!(answered.at, at(NOW));
+    assert_eq!(answered.words.as_ref().map(Line::as_str), Some("The short one"));
+    assert_eq!(open.answered, None);
+}
+
+/// Break: go by the mark alone, or by the moment alone.
+#[test]
+fn an_item_asked_again_is_open_again() {
+    let asked = Awaited {
+        details: Some(details("Close it again.")),
+        ..item(1, "Pick a name")
+    };
+    let open = |second, what| {
+        let page = Page::open();
+        page.answer(&asked, "The short one");
+        let records = vec![asked.clone().into(), anew(&asked, second, what)];
+        let waits = page.waits_with(records, Some(Told::Nothing));
+        waits.items[0].answered.is_none()
+    };
+    assert!(
+        open(NOW + 1, "Pick a name"),
+        "the same question, asked after the answer"
+    );
+    assert!(
+        open(NOW, "Pick a longer name"),
+        "another question in the second of the answer"
+    );
+    assert!(!open(NOW - 1, "Pick a name"), "the question as the owner answered it");
+}
+
+/// Break: count it as hidden, which reads as waiting, or show the words.
+#[test]
+fn an_answer_shows_no_more_than_the_page_may() {
+    let page = Page::open();
+    let (hidden, plain) = (item(1, "Open T-0008"), item(2, "Pick a colour"));
+    page.answer(&hidden, "Yes");
+    page.answer(&plain, "As in T-0008");
+    let waits = page.waits(vec![hidden, plain]);
+    let [plain] = waits.items.as_slice() else {
+        panic!("one item: {:?}", waits.items);
+    };
+    assert_eq!(plain.answered.as_ref().map(|answer| &answer.words), Some(&None));
+    assert_eq!(waits.hidden, 0);
 }
 
 /// Break: count an item that is put off among those that wait, or leave one whose time has come among those put off.
