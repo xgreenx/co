@@ -1,6 +1,6 @@
 //! `page.tasks`: a task's pull requests, decisions and blockers, and what it says when a file cannot be read.
 
-use co_fixtures::tasks::commit_id;
+use co_fixtures::tasks::{assigned, commit_id, linked};
 use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt as _;
 
@@ -11,7 +11,7 @@ use co_page::tasks::{Next, OpenTask, Standing};
 use co_store::raised::{Raised, RaisedId, Stands};
 use co_store::store::CURRENT;
 
-use crate::day::{OPEN, Page, assigned, at, blocker, created, linked, resolved, settled, verdict};
+use crate::day::{OPEN, Page, at, blocker, created, resolved, settled, verdict};
 use crate::tasks::texts;
 
 /// The commit each verdict is on.

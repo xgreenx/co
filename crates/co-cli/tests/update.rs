@@ -28,19 +28,17 @@ use co_cli::cmd::update::{
 use co_cli::{Cli, Company, Context};
 use co_core::company::PROGRAM_REPOSITORY;
 use co_core::daemon::{Route, Socket, Unanswered, ask};
-use co_core::{
-    Acts, At, Build, Env, Home, IfThere as _, PullRequestRef, Refusal, RunRef, Sha, SystemClock, Unwound, WATCHER,
-};
+use co_core::{Acts, At, Build, Env, Home, IfThere as _, Refusal, Sha, SystemClock, Unwound, WATCHER};
 use co_fixtures::github::{FakeGitHub, Repo};
 use co_fixtures::store::GitStore;
 use co_fixtures::tasks::{AT, Stopped};
 use co_fixtures::{Prepared, Program};
 use co_github::{ActionsRun, Conclusion, JobAttempt, RunEvent, RunStatus};
+use co_messages::doubles::{OpenPrs, Planted, Unasked};
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Ending, RunNow, Sent};
+use co_messages::messages::record::Sent;
 use co_messages::messages::room::Room;
-use co_messages::msg::wait::{Heard as Hears, Hearing};
-use co_messages::send::{Secrets, Sending, Settlements};
+use co_messages::send::{Secrets, Sending};
 use co_store::store::Store;
 use rustix::process::getuid;
 use serde::{Deserialize, Serialize};
@@ -2269,15 +2267,6 @@ fn every_job_keeps_a_marker_until_it_restarted() {
     );
 }
 
-/// What finds a credential: a planted token.
-struct Planted;
-
-impl Secrets for Planted {
-    fn secret(&self, text: &str) -> Option<String> {
-        text.contains("ghp_planted").then(|| "ghp_…".to_owned())
-    }
-}
-
 /// Secrets that holds none and counts the texts it checks: one per log tail read.
 #[derive(Default)]
 struct Counted(AtomicUsize);
@@ -2286,28 +2275,6 @@ impl Secrets for Counted {
     fn secret(&self, _: &str) -> Option<String> {
         self.0.fetch_add(1, Ordering::Relaxed);
         None
-    }
-}
-
-/// GitHub where every pull request is open.
-struct OpenPrs;
-
-impl Settlements for OpenPrs {
-    fn settled(&self, _: &PullRequestRef) -> Result<Option<Ending>, Refusal> {
-        Ok(None)
-    }
-
-    fn run(&self, _: &RunRef) -> Result<RunNow, Refusal> {
-        Ok(RunNow::default())
-    }
-}
-
-/// No test here parks a wait, so no send asks what keeps one.
-struct Unasked;
-
-impl Hearing for Unasked {
-    fn look(&self) -> Box<dyn Hears + '_> {
-        panic!("a send asked for a look with no wait parked")
     }
 }
 

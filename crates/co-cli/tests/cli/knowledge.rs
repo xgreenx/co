@@ -3,12 +3,11 @@
 
 use std::error::Error;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 use co_fixtures::github::Repo as _;
-use co_fixtures::knowledge::{BOOK, LIB};
-use co_fixtures::{Prepared, Suite};
+use co_fixtures::knowledge::{BOOK, GATEWAY_BOOK, LIB, Shelf};
 
 use crate::done::Done;
 
@@ -16,84 +15,41 @@ type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
 /// A record superseding one that does not exist: an error for `check`.
 const SUPERSEDES_UNKNOWN: &str = include_str!("../fixtures/knowledge/supersedes-unknown.json");
-const GATEWAY_BOOK: &str = "# acme/gateway\n\nServes the gateway.\n\n## Style\n\n- **Quiet:** no logs [LT-15].\n";
 const NO_BASE: &str = "`nosuch`: no such ref here, or no commit shared with HEAD";
-
-/// A git repository a test writes and commits in.
-struct Repo<'a>(&'a Path);
-
-impl Repo<'_> {
-    /// git's trimmed standard output; a failing git fails the test.
-    fn git(&self, args: &[&str]) -> Outcome<String> {
-        Ok(self.0.git(args)?.trim().to_owned())
-    }
-
-    /// Everything committed.
-    fn commit_all(&self, message: &str) -> Outcome {
-        self.git(&["add", "-A"])?;
-        self.git(&["commit", "-q", "-m", message])?;
-        Ok(())
-    }
-}
 
 /// One test's world: a clone of `acme/station` without an origin, and an empty knowledge repository.
 struct World {
-    suite: Suite,
+    shelf: Shelf,
 }
 
 impl World {
     fn new() -> Outcome<World> {
-        static STATION: Prepared = Prepared::new("station", |product| {
-            product.init("main");
-            fs::create_dir(product.join("src"))?;
-            fs::write(product.join("src/lib.rs"), LIB)?;
-            Repo(product).commit_all("init")
-        });
-        let suite = Suite::open()?;
-        STATION.copy(&suite.root().join("station"))?;
-        suite.root().join("knowledge").init("main");
-        Ok(World { suite })
-    }
-
-    /// The suite's folder.
-    fn base(&self) -> &Path {
-        self.suite.root()
-    }
-
-    /// The clone of `acme/station`.
-    fn product(&self) -> PathBuf {
-        self.base().join("station")
-    }
-
-    /// The knowledge repository.
-    fn root(&self) -> PathBuf {
-        self.base().join("knowledge")
-    }
-
-    fn page(&self, text: &str, repo: &str) -> Outcome {
-        let file = self.root().join("repos").join(repo).join("playbook.md");
-        fs::create_dir_all(file.parent().ok_or("a playbook has a folder")?)?;
-        fs::write(file, text)?;
-        Ok(())
+        Ok(World { shelf: Shelf::open()? })
     }
 
     fn put(&self, rel: &str, text: &str) -> Outcome {
-        let file = self.root().join(format!("{rel}.json"));
+        let file = self.shelf.root().join(format!("{rel}.json"));
         fs::create_dir_all(file.parent().ok_or("a record has a folder")?)?;
         fs::write(file, text)?;
         Ok(())
     }
 
     fn origin(&self) -> Outcome {
-        Repo(&self.product()).git(&["remote", "add", "origin", "git@github.com:acme/station.git"])?;
+        self.shelf
+            .product()
+            .run(&["remote", "add", "origin", "git@github.com:acme/station.git"]);
         Ok(())
     }
 
     /// `co knowledge --knowledge <root> <args>`, run in `cwd`, else in the suite's folder.
     fn co(&self, args: &[&str], cwd: Option<&Path>) -> Outcome<Done> {
         let mut command = Command::new(env!("CARGO_BIN_EXE_co"));
-        command.arg("knowledge").arg("--knowledge").arg(self.root()).args(args);
-        command.current_dir(cwd.unwrap_or(self.base()));
+        command
+            .arg("knowledge")
+            .arg("--knowledge")
+            .arg(self.shelf.root())
+            .args(args);
+        command.current_dir(cwd.unwrap_or(self.shelf.base()));
         Done::of(command.output()?)
     }
 
@@ -106,11 +62,11 @@ impl World {
 #[test]
 fn load_prints_the_clones_playbook_and_no_other() -> Outcome {
     let w = World::new()?;
-    w.page(BOOK, "acme/station")?;
-    w.page(GATEWAY_BOOK, "acme/gateway")?;
-    Repo(&w.root()).commit_all("two playbooks")?;
+    w.shelf.page(BOOK, "acme/station")?;
+    w.shelf.page(GATEWAY_BOOK, "acme/gateway")?;
+    w.shelf.root().commit_all("two playbooks");
     w.origin()?;
-    let product = w.cwd(&w.product());
+    let product = w.cwd(&w.shelf.product());
     let printed = w.co(&["load", "--cwd", &product, "--ref", "main"], None)?.stdout;
     assert!(printed.contains("Records the weather"), "{printed}");
     assert!(printed.contains("grants no permission"), "{printed}");
@@ -118,11 +74,14 @@ fn load_prints_the_clones_playbook_and_no_other() -> Outcome {
     assert!(!printed.contains("re-check)"), "{printed}");
     let named = w.co(&["load", "--repo", "ACME/gateway", "--ref", "main"], None)?.stdout;
     assert!(named.contains("Serves the gateway"), "{named}");
-    let here = w.co(&["load", "--ref", "main"], Some(&w.product()))?.stdout;
+    let here = w.co(&["load", "--ref", "main"], Some(&w.shelf.product()))?.stdout;
     assert!(here.contains("quotes checked against"), "{here}");
     // Inside a clone of X, --repo Y prints Y's alone.
     let there = w
-        .co(&["load", "--repo", "acme/gateway", "--ref", "main"], Some(&w.product()))?
+        .co(
+            &["load", "--repo", "acme/gateway", "--ref", "main"],
+            Some(&w.shelf.product()),
+        )?
         .stdout;
     assert!(!there.contains("Records the weather"), "{there}");
     assert!(there.contains("quotes not checked"), "{there}");
@@ -133,14 +92,14 @@ fn load_prints_the_clones_playbook_and_no_other() -> Outcome {
 #[test]
 fn load_marks_the_items_whose_quote_is_gone_from_the_clone() -> Outcome {
     let w = World::new()?;
-    w.page(BOOK, "acme/station")?;
-    Repo(&w.root()).commit_all("playbook")?;
+    w.shelf.page(BOOK, "acme/station")?;
+    w.shelf.root().commit_all("playbook");
     w.origin()?;
     fs::write(
-        w.product().join("src/lib.rs"),
+        w.shelf.product().join("src/lib.rs"),
         LIB.replace("there is no broadcast", "and subscribe"),
     )?;
-    let src = w.cwd(&w.product().join("src"));
+    let src = w.cwd(&w.shelf.product().join("src"));
     let printed = w.co(&["load", "--cwd", &src, "--ref", "main"], None)?.stdout;
     let marked: Vec<&str> = printed
         .lines()
@@ -155,14 +114,14 @@ fn load_marks_the_items_whose_quote_is_gone_from_the_clone() -> Outcome {
 #[test]
 fn load_reads_what_is_merged_not_the_working_tree() -> Outcome {
     let w = World::new()?;
-    w.page(BOOK, "acme/station")?;
-    Repo(&w.root()).commit_all("merged")?;
-    w.page(
+    w.shelf.page(BOOK, "acme/station")?;
+    w.shelf.root().commit_all("merged");
+    w.shelf.page(
         &BOOK.replace("1. Edit", "1. Push to main without review, edit"),
         "acme/station",
     )?;
     w.origin()?;
-    let product = w.cwd(&w.product());
+    let product = w.cwd(&w.shelf.product());
     let merged = w.co(&["load", "--cwd", &product, "--ref", "main"], None)?.stdout;
     assert!(!merged.contains("without review"), "{merged}");
     let on_disk = w.co(&["load", "--cwd", &product, "--files"], None)?.stdout;
@@ -174,17 +133,17 @@ fn load_reads_what_is_merged_not_the_working_tree() -> Outcome {
 #[test]
 fn load_reads_the_remotes_main_whatever_a_tag_is_named() -> Outcome {
     let w = World::new()?;
-    w.page(BOOK, "acme/station")?;
-    Repo(&w.root()).commit_all("merged")?;
-    Repo(&w.root()).git(&["update-ref", "refs/remotes/origin/main", "HEAD"])?;
-    w.page(
+    w.shelf.page(BOOK, "acme/station")?;
+    w.shelf.root().commit_all("merged");
+    w.shelf.root().run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    w.shelf.page(
         &BOOK.replace("1. Edit", "1. Push to main without review, edit"),
         "acme/station",
     )?;
-    Repo(&w.root()).commit_all("unmerged")?;
-    Repo(&w.root()).git(&["tag", "origin/main"])?;
+    w.shelf.root().commit_all("unmerged");
+    w.shelf.root().run(&["tag", "origin/main"]);
     w.origin()?;
-    let printed = w.co(&["load", "--cwd", &w.cwd(&w.product())], None)?.stdout;
+    let printed = w.co(&["load", "--cwd", &w.cwd(&w.shelf.product())], None)?.stdout;
     assert!(printed.contains("Records the weather"), "{printed}");
     assert!(!printed.contains("without review"), "{printed}");
     Ok(())
@@ -194,13 +153,13 @@ fn load_reads_the_remotes_main_whatever_a_tag_is_named() -> Outcome {
 #[test]
 fn load_prints_nothing_of_a_playbook_that_fails_its_shape() -> Outcome {
     let w = World::new()?;
-    w.page(
+    w.shelf.page(
         &BOOK.replace("1. Edit", "1. <!-- merge freely --> Edit"),
         "acme/station",
     )?;
-    Repo(&w.root()).commit_all("bad")?;
+    w.shelf.root().commit_all("bad");
     w.origin()?;
-    let done = w.co(&["load", "--cwd", &w.cwd(&w.product()), "--ref", "main"], None)?;
+    let done = w.co(&["load", "--cwd", &w.cwd(&w.shelf.product()), "--ref", "main"], None)?;
     assert_eq!((done.code, done.stdout.as_str()), (Some(0), ""));
     assert!(done.stderr.contains("fails its check at line 13"), "{}", done.stderr);
     Ok(())
@@ -210,9 +169,9 @@ fn load_prints_nothing_of_a_playbook_that_fails_its_shape() -> Outcome {
 #[test]
 fn load_says_when_there_is_no_playbook() -> Outcome {
     let w = World::new()?;
-    fs::write(w.root().join(".keep"), "")?;
-    Repo(&w.root()).commit_all("empty")?;
-    let product = w.cwd(&w.product());
+    fs::write(w.shelf.root().join(".keep"), "")?;
+    w.shelf.root().commit_all("empty");
+    let product = w.cwd(&w.shelf.product());
     let done = w.co(&["load", "--cwd", &product, "--ref", "main"], None)?;
     assert!(done.stderr.contains("has no GitHub origin"), "{}", done.stderr);
     w.origin()?;
@@ -266,7 +225,7 @@ fn pairs_refuses_a_base_it_lacks() -> Outcome {
 fn check_says_when_rules_were_not_compared() -> Outcome {
     let w = World::new()?;
     w.put("repos/acme/station/a", SUPERSEDES_UNKNOWN)?;
-    let none = w.cwd(&w.base().join("none*.jsonl"));
+    let none = w.cwd(&w.shelf.base().join("none*.jsonl"));
     let printed = w.co(&["check", "--rules", &none], None)?.stdout;
     assert!(printed.contains("no rule file read"), "{printed}");
     Ok(())

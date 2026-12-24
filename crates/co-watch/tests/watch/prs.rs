@@ -1,7 +1,8 @@
 //! `prs.read`: which PRs GitHub is asked about, in how many reads and when, and what is answered when it does not.
 
 use co_core::daemon::Serves as _;
-use co_core::{At, Clock, PrSettled, PrState, PullRequestRef};
+use co_core::{At, PrSettled, PrState, PullRequestRef};
+use co_fixtures::clock::Hands;
 use co_fixtures::github::{Answer, Batch, FakeGitHub, ScriptedGh, ci_at};
 use co_fixtures::tasks::{AT, REPO, TaskFolder, URL, commit_id, pull, session};
 use co_github::{Ci, RollupState, Settlement, Title};
@@ -12,9 +13,8 @@ use co_watch::event::GitHubEvent;
 use co_watch::headchecks::{HeadChecks, PERIOD};
 use co_watch::hook::Kind;
 use co_watch::prs::{Ask, Checks, Document, Hears as _, Prs, Standing, TITLES, Titled, VERSION};
-use jiff::Timestamp;
 use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 use tempfile::TempDir;
 
@@ -30,22 +30,6 @@ const HIDDEN: &str = "https://github.com/acme/shop/pull/70";
 /// The head of [`URL`], and of every other PR.
 const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
 const OTHER: &str = "89abcdef0123456789abcdef0123456789abcdef";
-
-/// A clock the test moves, started at [`AT`].
-struct Hands(Mutex<Timestamp>);
-
-impl Hands {
-    fn pass(&self, time: Duration) {
-        let mut now = self.0.lock().expect("an unpoisoned clock");
-        *now += time;
-    }
-}
-
-impl Clock for Hands {
-    fn now(&self) -> Timestamp {
-        *self.0.lock().expect("an unpoisoned clock")
-    }
-}
 
 /// The failed checks of [`URL`]: one names a listed task, one holds a mark that turns text.
 const RED: [&str; 3] = ["Tests", "Follow T-0008", "Lint\u{202e}s"];
@@ -100,7 +84,7 @@ impl Board {
         ]
         .into();
         let github = Arc::new(github);
-        let clock = Arc::new(Hands(Mutex::new(AT.parse().expect("a moment"))));
+        let clock = Arc::new(Hands::at(AT.parse().expect("a moment")));
         let staff = Arc::new(KeptStaff::of(Arc::clone(folder.shared())));
         let judge = Arc::new(Judge::sample());
         let messages = tempfile::tempdir().expect("a folder");
@@ -513,7 +497,7 @@ fn a_failed_read_names_no_hidden_pr_to_the_page() {
     let script = ScriptedGh::new(&[Answer::hung(30)]);
     let gh = script.gh().with_deadline(Duration::from_millis(300));
     let checks = Arc::new(HeadChecks::of(Arc::new(gh)));
-    let clock = Arc::new(Hands(Mutex::new(AT.parse().expect("a moment"))));
+    let clock = Arc::new(Hands::at(AT.parse().expect("a moment")));
     let staff = Arc::new(KeptStaff::of(Arc::clone(folder.shared())));
     let messages = tempfile::tempdir().expect("a folder");
     let prs = Prs::of(staff, checks, Arc::new(Judge::sample()), clock, room(messages.path()));

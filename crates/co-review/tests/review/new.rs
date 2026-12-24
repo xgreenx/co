@@ -10,6 +10,7 @@ use co_review::plan::{HandFile, Rewrite};
 use co_store::task::{Task, TaskFile, Tasks};
 
 use crate::fixture::{Desk, HOLDS_TOKEN, Outcome, Refused, SECOND_REPO, member, token};
+use crate::repos::repos;
 
 /// A commit on origin's main.
 pub(crate) const PIN: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -25,11 +26,6 @@ fn github() -> FakeGitHub {
         main: [PIN.to_owned()].into(),
         ..FakeGitHub::default()
     }
-}
-
-/// `names` as the command takes them.
-fn repos(names: &[&str]) -> Vec<String> {
-    names.iter().map(|name| (*name).to_owned()).collect()
 }
 
 /// `key` opening "Postcards" on [`SECOND_REPO`] at `pin`.

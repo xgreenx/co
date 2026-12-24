@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use std::mem;
 use std::time::Duration;
 
-fn id(text: &str) -> MessageId {
+pub(crate) fn id(text: &str) -> MessageId {
     text.parse().unwrap()
 }
 
@@ -38,10 +38,15 @@ fn a_park_s_moment_is_any_full_time() {
     }
 }
 
+/// The id `M-0007` of 7: one the history gave.
+pub(crate) fn numbered(n: u32) -> MessageId {
+    id(&format!("M-{n:04}"))
+}
+
 /// Message `n`, sent `s` seconds after 10:00 from `sender` to `to`, the first recipient its address.
 pub(crate) fn sent(n: u32, s: u32, sender: &str, to: &[&str]) -> Sent {
     Sent {
-        id: id(&format!("M-{n:04}")),
+        id: numbered(n),
         at: at(s),
         sender: sender.into(),
         name: sender.into(),

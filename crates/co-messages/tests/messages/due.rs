@@ -2,8 +2,10 @@
 
 use co_core::daemon::{Reply, Route};
 use co_fixtures::member_name;
-use co_messages::envelope::{Due, DueAsk, DueRoute, DueSet, MessageId, Prompting, Seq};
+use co_messages::envelope::{Due, DueAsk, DueRoute, DueSet, Prompting, Seq};
 use jiff::Timestamp;
+
+use crate::messages::id;
 
 #[test]
 fn a_due_ring_names_each_member_its_session_and_its_prompting_ids_alone() {
@@ -47,8 +49,4 @@ fn a_due_ask_carries_the_append_it_saw_and_its_time() {
     let again: DueAsk = serde_json::from_str(&serde_json::to_string(&typed).unwrap_or_else(|e| panic!("{e}")))
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(again, typed, "written as read");
-}
-
-fn id(text: &str) -> MessageId {
-    text.parse().unwrap_or_else(|e| panic!("{e}"))
 }

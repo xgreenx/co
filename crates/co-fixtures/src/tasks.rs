@@ -108,6 +108,11 @@ impl TaskFolder {
             .expect("a new task")
     }
 
+    /// Tasks `title` opened by `session` until one is `id`, which none may have yet.
+    pub fn create_up_to(&self, id: &str, title: &str, session: &Session) {
+        while self.create(title, session).id != id {}
+    }
+
     /// `body` appended to `task_id` by `session`, with `text` for its thread.
     pub fn append(&self, task_id: &str, session: &Session, body: Body, text: Option<&str>) -> Result<Task, LoadError> {
         let writer = Writer {
@@ -228,6 +233,27 @@ pub fn step(step: Step, note: &str) -> Body {
     StepTaken {
         step: step.name().into(),
         note: note.into(),
+    }
+    .into()
+}
+
+/// `member`, called `name`, in `role`.
+pub fn assigned(role: &str, member: &str, name: &str) -> Body {
+    Assigned {
+        role: role.into(),
+        member: member.into(),
+        name: name.into(),
+        repo: None,
+        reviews: String::new(),
+    }
+    .into()
+}
+
+/// The pull request at `url`, linked to the task.
+pub fn linked(url: &str) -> Body {
+    PrLinked {
+        url: pull(url),
+        author: String::new(),
     }
     .into()
 }

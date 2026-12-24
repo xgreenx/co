@@ -289,6 +289,13 @@ pub trait Repo {
         self.git(args).unwrap_or_else(|e| panic!("{e}")).trim().to_owned()
     }
 
+    /// Commits every file here with `message`; the new commit.
+    fn commit_all(&self, message: &str) -> String {
+        self.run(&["add", "-A"]);
+        self.run(&["commit", "-q", "-m", message]);
+        self.run(&["rev-parse", "HEAD"])
+    }
+
     /// Makes this folder, files it holds included, a repository on `branch` with no commit, as `git init` does; its
     /// `.git` is a copy of one prepared repository's.
     fn init(&self, branch: &str);

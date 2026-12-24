@@ -1,6 +1,5 @@
 //! The daemon's `watch.github` route: which events reach a member as a notice, to whom, in what words, and once.
 
-use crate::duties::Moved;
 use co_core::company::{OWNER, OWNER_LOGIN};
 use co_core::daemon::{Caller, Handler, Reply, Route as _};
 use co_core::{
@@ -8,6 +7,7 @@ use co_core::{
     Limit, MANAGER, MainRow, MergesWithoutOwner, Never, PrLinked, PrSettled, PrState, PullRequestRef, Refusal, Repo,
     Routing, RunError, RunRef, StaffLimits, Unassigned, Verdict,
 };
+use co_fixtures::clock::Hands;
 use co_fixtures::github::{Batch, FakeGitHub, ci_at};
 use co_fixtures::member_name;
 use co_fixtures::tasks::{AT, REPO, Stopped, TaskFolder, URL, commit_id, pull, session, step, subject, verdict_of};
@@ -267,7 +267,7 @@ pub(crate) struct Ground {
     logged: Logged,
     home: Home,
     reviewing: Option<String>,
-    pub(crate) clock: Moved,
+    pub(crate) clock: Hands,
     reach: Arc<dyn Reach>,
     limits: StaffLimits,
     claude: Prints,
@@ -284,7 +284,7 @@ impl Ground {
             logged: Logged::default(),
             home: Home::at(folder.suite().root().join("home")),
             reviewing: None,
-            clock: Moved(Arc::new(Mutex::new(Stopped.now()))),
+            clock: Hands::at(Stopped.now()),
             reach: Arc::new(Lost::default()),
             limits: StaffLimits::default(),
             claude: Prints::default(),
@@ -2138,7 +2138,7 @@ fn past_six_issues_an_hour_one_line_says_how_many_more_are_open_and_they_wait_fo
     watched.event(Kind::PullRequestReview, Some(9));
     assert_eq!(watched.next(), watched.reviewed());
 
-    *watched.ground.clock.0.lock().expect("an unpoisoned clock") += SignedDuration::from_hours(1);
+    watched.ground.clock.pass(SignedDuration::from_hours(1));
     watched.event(Kind::CheckSuite, Some(9));
     for number in 7..=9 {
         assert!(staffs(&watched.next(), number), "{number}");
@@ -2200,7 +2200,7 @@ fn an_issue_is_told_as_not_read_after_three_readings_ten_minutes_apart() {
             assert_eq!(watched.next(), watched.commented("bo", minute));
         }
         assert_eq!(claude.runs.load(Ordering::SeqCst), readings);
-        *watched.ground.clock.0.lock().expect("an unpoisoned clock") += AGAIN;
+        watched.ground.clock.pass(AGAIN);
     }
     watched.event(Kind::CheckSuite, Some(9));
 
@@ -2521,7 +2521,7 @@ fn comments_from_outside_give_one_link_an_hour_and_no_read() {
     assert_eq!(github.conversation_reads.load(Ordering::Relaxed), 1);
     assert_eq!(github.writer_reads.load(Ordering::Relaxed), 0);
 
-    *watched.ground.clock.0.lock().expect("an unpoisoned clock") += SignedDuration::from_hours(1);
+    watched.ground.clock.pass(SignedDuration::from_hours(1));
     assert_eq!(watched.ask(&outside(By::Other, 22)), Reply::Answer(()));
     assert_eq!(watched.next(), watched.linked(22));
 }
@@ -2601,7 +2601,7 @@ fn two_contributors_whose_lookups_failed_are_both_told() {
     assert_eq!(watched.ask(&outside(By::Other, 2)), Reply::Answer(()));
     assert_eq!(watched.next(), watched.linked(2));
 
-    *watched.ground.clock.0.lock().expect("an unpoisoned clock") += SignedDuration::from_hours(1);
+    watched.ground.clock.pass(SignedDuration::from_hours(1));
     watched.fail_next(Batch::Writer);
     assert_eq!(watched.ask(&outside(By::Contributor(42), 3)), Reply::Answer(()));
     watched.event(Kind::PullRequest, Some(9));

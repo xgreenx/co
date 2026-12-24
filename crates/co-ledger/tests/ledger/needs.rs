@@ -3,13 +3,14 @@
 
 use std::error::Error;
 use std::fs;
-use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::sync::LazyLock;
 
 use co_core::company::{
     APP_LOGIN, BLOCKING_LABEL, BOARD_ACCOUNTS, BOARD_FIXTURES, OWNER, OWNER_LOGIN, OWNER_NAME_WORD, OWNER_WORD, Setting,
 };
 use co_core::details::Details;
-use co_core::{At, Blocker, Body, Clock, Decision, Message, PrLinked, PrState, PullRequestRef, Resolved, Verdict};
+use co_core::{At, Blocker, Body, Decision, Message, PrLinked, PrState, PullRequestRef, Resolved, Verdict};
+use co_fixtures::clock::Hands;
 use co_fixtures::github::{ALL_METHODS, Batch, FakeGitHub, Read, Together};
 use co_fixtures::tasks::{AT as STOPPED, TaskFolder, URL, commit_id, pull, session, step, subject, verdict_of};
 use co_github::github::pull_request::{Account, Label};
@@ -40,16 +41,6 @@ static FIXTURE: LazyLock<String> = LazyLock::new(|| format!("https://github.com/
 static APP: &Setting = &APP_LOGIN;
 const STACKED: &str = "https://github.com/ada/company/pull/10";
 
-/// A clock a test sets.
-#[derive(Clone)]
-struct Set(Arc<Mutex<Timestamp>>);
-
-impl Clock for Set {
-    fn now(&self) -> Timestamp {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
 /// Who merges a PR at its merge turn, as `Gate.merge_owner` answers where only the merge table decides.
 #[derive(Clone, Copy)]
 enum Table {
@@ -69,7 +60,7 @@ impl Table {
 struct Case {
     folder: TaskFolder,
     store: Store,
-    clock: Set,
+    clock: Hands,
     task: String,
     github: FakeGitHub,
 }
@@ -78,7 +69,7 @@ impl Case {
     fn new() -> Case {
         let folder = TaskFolder::open();
         let task = folder.staffed().id;
-        let clock = Set(Arc::new(Mutex::new(at(STOPPED).into())));
+        let clock = Hands::at(at(STOPPED).into());
         let store = Store::folder(folder.root()).with_clock(clock.clone());
         Case {
             folder,
@@ -90,7 +81,7 @@ impl Case {
     }
 
     fn at(&self, moment: &str) {
-        *self.clock.0.lock().unwrap_or_else(PoisonError::into_inner) = at(moment).into();
+        self.clock.set(at(moment).into());
     }
 
     fn needs_at(&self, now: At, table: Table) -> Result<Needs, Box<dyn Error>> {

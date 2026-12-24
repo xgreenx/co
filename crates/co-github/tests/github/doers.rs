@@ -8,8 +8,9 @@ use std::process::Command;
 use std::time::Duration;
 
 use co_core::company::{APP_LOGIN, OWNER_LOGIN};
-use co_core::{Approvals, At, Build, Clock, Config, Doer, Repo};
+use co_core::{Approvals, At, Build, Config, Doer, Repo};
 use co_fixtures::Program;
+use co_fixtures::clock::StoppedAt;
 use co_fixtures::github::{Answer, ScriptedGh};
 use co_github::{Act, ActError, Acting, AppSignIn, AskAgain, Before, Doers, Gh, MergeMethod, Programs, Seen};
 use jiff::Timestamp;
@@ -26,15 +27,6 @@ const OTHER: &str = "6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d";
 const START: &str = "2026-12-03T08:00:00Z";
 /// Ten minutes and a second after [`START`].
 const LATE: &str = "2026-12-03T08:10:01Z";
-
-/// A clock that stands.
-struct Stopped(Timestamp);
-
-impl Clock for Stopped {
-    fn now(&self) -> Timestamp {
-        self.0
-    }
-}
 
 /// The App, with a token or none.
 struct App(Option<&'static str>);
@@ -78,7 +70,7 @@ impl Company {
         file
     }
 
-    fn doers(&self) -> Doers<'_, App, Stopped> {
+    fn doers(&self) -> Doers<'_, App, StoppedAt> {
         Doers {
             github: &self.gh,
             app: App(self.app.0),
@@ -92,7 +84,7 @@ impl Company {
                 times: 1,
                 apart: Duration::ZERO,
             },
-            clock: Stopped(self.now.parse().expect("a time")),
+            clock: StoppedAt(self.now.parse().expect("a time")),
         }
     }
 }

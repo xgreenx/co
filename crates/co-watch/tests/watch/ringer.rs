@@ -32,6 +32,8 @@ use jiff::{SignedDuration, Timestamp};
 use serde_json::value::{RawValue, to_raw_value};
 use tracing::Level;
 
+use crate::ring::{conversation, member};
+
 mod idle;
 mod notices;
 
@@ -50,14 +52,6 @@ const NEVER_RESUMED: &str = r#"{"woken": {}, "resumed": {}, "wakes": {}}"#;
 const FIVE_RESUMED: &str = r#"{"woken": {}, "resumed": {"local_a": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3cc2",
 "local_b": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3cc2", "local_c": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3cc2",
 "local_d": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3cc2", "local_e": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3cc2"}, "wakes": {}}"#;
-
-fn member(session: &str) -> CompanySession {
-    session.parse().unwrap()
-}
-
-fn conversation(id: &str) -> SessionId {
-    id.parse().unwrap()
-}
 
 fn id(id: &str) -> MessageId {
     id.parse().unwrap()

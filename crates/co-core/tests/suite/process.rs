@@ -4,6 +4,7 @@
 //! A child these tests start is this test binary again, running one of the ignored entry points below by name.
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::fd::{AsFd, AsRawFd};
@@ -22,13 +23,13 @@ use rustix::process::{Pid as RawPid, Signal, WaitId, WaitIdOptions, waitid};
 const ARGUMENT: &str = "CO_CORE_TEST_ARGUMENT";
 
 /// A child running the ignored test `entry` with `argument`, its standard output read up to `ready:`.
-struct Helper {
-    child: Child,
+pub(crate) struct Helper {
+    pub(crate) child: Child,
     out: BufReader<ChildStdout>,
 }
 
 impl Helper {
-    fn start(entry: &str, argument: &str) -> Helper {
+    pub(crate) fn start(entry: &str, argument: impl AsRef<OsStr>) -> Helper {
         let mut child = Spawn::new(std::env::current_exe().expect("this test binary"))
             .args(["--ignored", "--exact", "--nocapture", "--test-threads=1", entry])
             .env(ARGUMENT, argument)
@@ -41,7 +42,7 @@ impl Helper {
     }
 
     /// What follows `ready:` in the child's output; the test harness writes the test's name before it on its line.
-    fn ready(&mut self) -> String {
+    pub(crate) fn ready(&mut self) -> String {
         let mut line = String::new();
         loop {
             line.clear();
@@ -79,7 +80,7 @@ impl Drop for Helper {
     }
 }
 
-fn argument() -> String {
+pub(crate) fn argument() -> String {
     std::env::var(ARGUMENT).expect("started by a test of this file")
 }
 

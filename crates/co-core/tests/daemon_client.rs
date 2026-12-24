@@ -16,6 +16,7 @@ use co_core::daemon::{
     StoreKind, Unanswered, ask,
 };
 use co_core::{Home, Refusal};
+use co_fixtures::daemon::Played;
 use nix::sys::socket::{AddressFamily, SockFlag, SockType, UnixAddr, bind, socket};
 use serde::{Deserialize, Serialize};
 use serde_json::value::to_raw_value;
@@ -98,23 +99,6 @@ impl Fake {
         let socket = socket(AddressFamily::Unix, SockType::Stream, SockFlag::empty(), None).expect("a socket");
         let address = UnixAddr::new(path).expect("a short path");
         bind(socket.as_raw_fd(), &address).expect("the stopped daemon's socket");
-    }
-
-    /// Binds the socket as `co daemon` does, under a name of its own renamed over the socket's, replacing a file a
-    /// stopped daemon left.
-    fn bind(path: &Path) -> UnixListener {
-        let staged = path.with_extension("sock.next");
-        let listener = UnixListener::bind(&staged).expect("the socket binds");
-        std::fs::rename(&staged, path).expect("the socket takes its name");
-        listener
-    }
-
-    /// Takes one connection on `listener` and its request line.
-    fn take(listener: &UnixListener) -> (UnixStream, String) {
-        let (stream, _) = listener.accept().expect("a connection");
-        let mut request = String::new();
-        BufReader::new(&stream).read_line(&mut request).expect("a request line");
-        (stream, request)
     }
 
     /// Serves one connection with `serve`, which reads the request line itself; the handle gives what it returns.
@@ -637,8 +621,8 @@ fn a_daemon_that_binds_after_the_ask_found_none_answers_it() {
     let server = thread::spawn(move || {
         #[expect(clippy::disallowed_methods, reason = "the daemon stays down a while")]
         thread::sleep(START);
-        let listener = Fake::bind(&path);
-        let (stream, request) = Fake::take(&listener);
+        let listener = Played::bind(&path);
+        let (stream, request) = Played::hear(&listener);
         (&stream)
             .write_all(Fake::line(&Reply::Answer(said("back"))).as_bytes())
             .expect("the reply is written");
@@ -654,15 +638,15 @@ fn a_daemon_that_binds_after_the_ask_found_none_answers_it() {
 #[test]
 fn a_route_that_writes_nothing_cut_after_its_ask_is_asked_again_once_the_daemon_is_back() {
     let fake = Fake::new();
-    let first = Fake::bind(&fake.path);
+    let first = Played::bind(&fake.path);
     let path = fake.path.clone();
     let server = thread::spawn(move || {
-        let (cut, one) = Fake::take(&first);
+        let (cut, one) = Played::hear(&first);
         drop((cut, first));
         #[expect(clippy::disallowed_methods, reason = "the daemon stays down a while")]
         thread::sleep(START);
-        let second = Fake::bind(&path);
-        let (stream, two) = Fake::take(&second);
+        let second = Played::bind(&path);
+        let (stream, two) = Played::hear(&second);
         (&stream)
             .write_all(Fake::line(&Reply::Answer(said("back"))).as_bytes())
             .expect("the reply is written");

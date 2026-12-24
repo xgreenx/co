@@ -652,7 +652,7 @@ fn recall_says_where_else_to_look() -> Outcome {
 fn recall_leaves_out_a_task_that_stays_with_its_members() -> Outcome {
     let desk = Desk::open();
     let manager = session("local_manager");
-    while desk.folder.create("Sealed", &manager).id != "T-0008" {}
+    desk.folder.create_up_to("T-0008", "Sealed", &manager);
     let task = desk.folder.root().join("T-0008");
     fs::write(task.join("plan.md"), "- The cellar key hangs behind the clock.\n")?;
     fs::create_dir_all(task.join("threads"))?;
@@ -904,7 +904,7 @@ fn needs_opens_with_the_owner_s_list() -> Outcome {
 fn needs_tells_a_closed_tasks_blocker_by_its_number_to_who_is_no_member() -> Outcome {
     let desk = Desk::open();
     let manager = session("local_manager");
-    while desk.folder.create("Sealed", &manager).id != "T-0008" {}
+    desk.folder.create_up_to("T-0008", "Sealed", &manager);
     let blocker = Blocker {
         id: "B1".to_owned(),
         role: "manager".to_owned(),
@@ -1210,7 +1210,7 @@ fn recall_answers_everybody_from_the_live_notes() -> Outcome {
 fn a_closed_tasks_decisions_stay_with_its_members() -> Outcome {
     let desk = Desk::open();
     let manager = session("local_manager");
-    while desk.folder.create("Sealed", &manager).id != "T-0008" {}
+    desk.folder.create_up_to("T-0008", "Sealed", &manager);
     let task: TaskId = "T-0008".parse()?;
     let settled = |words: &str, settles: &str, reach: ReachFlags| DecisionAdd {
         task: Some(task.clone()),

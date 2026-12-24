@@ -29,7 +29,7 @@ fn at() -> At {
 }
 
 /// Ids in the daemon's range, as the mailroom appends them.
-fn id(n: u32) -> MessageId {
+pub(crate) fn id(n: u32) -> MessageId {
     format!("M-{}", 200_000 + n).parse().expect("an id")
 }
 

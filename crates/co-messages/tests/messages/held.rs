@@ -9,20 +9,19 @@ use std::time::Duration;
 
 use co_core::company::OWNER;
 use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{At, Clock, Refusal};
+use co_core::{At, Refusal};
+use co_fixtures::clock::StoppedAt;
 use co_fixtures::member_name;
 use co_messages::answer::{Asking, Identify, Served};
 use co_messages::envelope::{HeldRoute, MessageId, Told};
 use co_messages::members::{Reach, Staff};
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::Sent;
 use co_messages::messages::room::Room;
 use co_messages::messages::{HELD, LIFTED, WATCHER};
 use co_messages::msg::held::{HoldNotices, Present};
 use co_store::called::called;
 use co_store::roster::Directory;
 use co_store::store::Store;
-use jiff::Timestamp;
 use serde_json::value::RawValue;
 use tempfile::TempDir;
 
@@ -78,15 +77,6 @@ impl Staff for Fixed {
         Ok(Reach {
             directory: Arc::new(directory()),
         })
-    }
-}
-
-/// A clock stopped at one moment.
-struct Stopped(At);
-
-impl Clock for Stopped {
-    fn now(&self) -> Timestamp {
-        self.0.into()
     }
 }
 
@@ -214,7 +204,7 @@ impl Desk {
             staff: Arc::new(Fixed),
             store: Arc::new(Store::folder(self.folder.path().join("store"))),
             present,
-            clock: Arc::new(Stopped(at)),
+            clock: Arc::new(StoppedAt(at.into())),
             turn: Mutex::new(()),
         }
     }
@@ -225,15 +215,6 @@ impl Desk {
             Reply::Answer(answer) => Ok(serde_json::from_str(answer.get()).unwrap_or_else(|e| panic!("{e}"))),
             Reply::Refused(reason) => Err(reason),
         }
-    }
-
-    /// The message logged as `id`.
-    fn logged(&self, id: MessageId) -> Sent {
-        self.room
-            .read(|mailroom| mailroom.line(id))
-            .unwrap_or_else(|| panic!("{id} is not logged"))
-            .message()
-            .unwrap_or_else(|e| panic!("{e}"))
     }
 
     /// Every watcher's notice in the log, oldest first, as (text, recipients).
@@ -268,7 +249,7 @@ fn a_hold_posts_held_once_to_each_live_member_and_each_woken_one() {
     assert_eq!(to, [DEV, LEAD]);
     let names: Vec<&str> = told.sent.to.iter().map(|r| r.name.as_str()).collect();
     assert_eq!(names, ["dev-1", "lead-1"]);
-    let sent = desk.logged(told.sent.id);
+    let sent = desk.room.logged(told.sent.id);
     assert_eq!((sent.text.as_str(), sent.notice, sent.at), (HELD.as_str(), true, now()));
     assert_eq!(sent.address, "every live member");
 }

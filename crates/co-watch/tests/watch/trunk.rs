@@ -409,9 +409,7 @@ fn a_red_main_nobody_repairs_is_told_to_the_lead_without_news() {
     let daemon = branch.daemon();
     daemon.next_to(2);
     daemon.quiet();
-    let mut now = branch.ground.clock.0.lock().expect("an unpoisoned clock");
-    *now += repair;
-    drop(now);
+    branch.ground.clock.pass(repair);
     let still = format!(
         "`ci` is still red on main of {REPO}, {}: nobody repaired it in 200ms. dry-developer was told.",
         link(9)
@@ -431,9 +429,7 @@ fn a_repaired_failure_is_not_told_as_standing_while_another_keeps_main_red() {
     branch.list(&runs);
     daemon.run_ends();
     daemon.next_to(2);
-    let mut now = branch.ground.clock.0.lock().expect("an unpoisoned clock");
-    *now += REPAIR;
-    drop(now);
+    branch.ground.clock.pass(REPAIR);
     daemon.run_ends();
     let (to, text, _) = daemon.next();
     assert_eq!(to, "local_team-lead", "{text}");
@@ -455,9 +451,7 @@ fn a_red_run_whose_second_attempt_passes_is_told_as_passing_and_never_as_standin
         daemon.next_to(2),
         told(&["developer", "team-lead"], &passes, Wake::Ride)
     );
-    let mut now = branch.ground.clock.0.lock().expect("an unpoisoned clock");
-    *now += REPAIR;
-    drop(now);
+    branch.ground.clock.pass(REPAIR);
     daemon.run_ends();
     daemon.quiet();
 }

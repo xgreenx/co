@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
-use co_core::{Clock, Refusal};
+use co_core::Refusal;
 use co_fixtures::member_name;
 use co_messages::answer::Asking;
 use co_messages::door::{BrowserLabel, Chats, EntryCode};
@@ -15,15 +15,6 @@ use jiff::Timestamp;
 
 pub(crate) const BOSS: &str = "local_boss";
 pub(crate) const DEV: &str = "local_dev";
-
-/// A clock the test moves.
-pub(crate) struct Hands(pub(crate) Mutex<Timestamp>);
-
-impl Clock for Hands {
-    fn now(&self) -> Timestamp {
-        *self.0.lock().expect("the clock")
-    }
-}
 
 /// The company: one manager, one developer, and what a person typed to each.
 #[derive(Default)]

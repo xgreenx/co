@@ -6,27 +6,15 @@ use std::fs::{self, File};
 use std::io;
 use std::path::Path;
 
-use co_command::ghapp::{Age, AppError, Mint};
 use co_command::shim::{Public, Shim, ShimError};
 use co_core::{Acts, Env};
 use co_fixtures::Program;
 use tempfile::TempDir;
 
+use crate::gh_text::App;
+
 const PUBLIC: &str = "ada/co";
 const LINK: &str = "https://github.com/ada/co/pull/9";
-
-/// The App as a double, which gives every repository a token.
-struct App;
-
-impl Mint for App {
-    fn token(&self, repo: &str) -> Result<String, AppError> {
-        Ok(format!("app-token-for-{repo}"))
-    }
-
-    fn reading(&self, account: &str, _: Age) -> Result<String, AppError> {
-        Ok(format!("reads-{account}"))
-    }
-}
 
 /// A folder of the repository `repo`, with a fake gh that prints its standard input, and a search that keeps what it
 /// reads in `searched` and finds the word `hidden`.

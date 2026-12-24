@@ -8,8 +8,9 @@ use co_cli::cmd::msg::{
     BodyFile, EmptyPlaces, Inbox, Mail, MarkRead, Msg, Opener, Prompt, Send, Show, Since, Take, Timeout, Unread, Wait,
 };
 use co_core::company::OWNER;
-use co_core::daemon::{Daemon, Reply, Request, Route, Socket, Stamp, StoreId, Unanswered};
+use co_core::daemon::{Daemon, Reply, Request, Route, Stamp, StoreId, Unanswered};
 use co_core::{Build, CompanySession, Config, Group, Home, MergeTable, PullRequestRef, Refusal, Sha};
+use co_fixtures::daemon::Played;
 use co_fixtures::github::{Batch, FakeGitHub, REPO, Repo as _, ci_at};
 use co_fixtures::store::GitStore;
 use co_fixtures::tasks::commit_id;
@@ -30,7 +31,7 @@ use std::collections::VecDeque;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::fs::symlink;
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1639,60 +1640,12 @@ fn inbox() -> Msg {
 /// How long the test's daemon takes from its stop to its bind.
 const START: Duration = Duration::from_millis(200);
 
-/// A daemon the test plays on a real socket, in a folder short enough for a socket's address.
-struct Played {
-    _folder: TempDir,
-    path: PathBuf,
-}
-
-impl Played {
-    fn new() -> Played {
-        let folder = tempfile::Builder::new()
-            .prefix("co-")
-            .tempdir_in("/tmp")
-            .expect("a short folder");
-        let path = folder.path().join("d.sock");
-        Played { _folder: folder, path }
-    }
-
-    fn socket(&self) -> Socket {
-        Socket::at(self.path.clone()).expect("a short path")
-    }
-
-    /// Binds the socket as `co daemon` does, under a name of its own renamed over the socket's, replacing a file a
-    /// stopped daemon left.
-    fn bind(path: &Path) -> UnixListener {
-        let staged = path.with_extension("sock.next");
-        let listener = UnixListener::bind(&staged).expect("the socket binds");
-        fs::rename(&staged, path).expect("the socket takes its name");
-        listener
-    }
-
-    /// Takes one connection on `listener` and the route its request line names.
-    fn take(listener: &UnixListener) -> (UnixStream, String) {
-        let (stream, _) = listener.accept().expect("a connection");
-        let mut line = String::new();
-        BufReader::new(&stream).read_line(&mut line).expect("a request line");
-        let request: Request<IgnoredAny> = serde_json::from_str(&line).expect("a request");
-        (stream, request.route)
-    }
-
-    /// Answers the request `stream` carried.
-    fn answer<A: Serialize>(stream: &UnixStream, answer: &A) {
-        let line = serde_json::to_string(&Reply::Answer(answer)).expect("a reply serializes");
-        let mut stream = stream;
-        stream
-            .write_all(format!("{line}\n").as_bytes())
-            .expect("the reply is written");
-    }
-}
-
 /// Break: `WaitRoute::WRITES` true; the cut wait ends "closed the connection after the ask".
 #[test]
 fn a_wait_a_daemon_restart_cuts_asks_again_and_wakes_for_a_message_after_it() {
     let played = Played::new();
-    let first = Played::bind(&played.path);
-    let path = played.path.clone();
+    let first = Played::bind(&played.path());
+    let path = played.path();
     let daemon = thread::spawn(move || {
         let (cut, one) = Played::take(&first);
         // The daemon's process ends: its socket's file stays until the next one replaces it.
@@ -1733,8 +1686,8 @@ fn a_wait_a_daemon_restart_cuts_asks_again_and_wakes_for_a_message_after_it() {
 #[test]
 fn an_inbox_a_daemon_restart_cuts_after_its_ask_refuses_and_asks_once() {
     let played = Played::new();
-    let first = Played::bind(&played.path);
-    let path = played.path.clone();
+    let first = Played::bind(&played.path());
+    let path = played.path();
     let (rebound, back) = mpsc::channel();
     let daemon = thread::spawn(move || {
         let (cut, route) = Played::take(&first);

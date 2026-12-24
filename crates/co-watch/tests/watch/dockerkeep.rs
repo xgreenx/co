@@ -11,9 +11,9 @@ use std::time::{Duration, Instant};
 use co_core::{At, Command, CommandRunner, Done, Home, MANAGER, Refusal, RunError};
 use co_docker::{AskExtend, AskHold, DockerRules, DoneRoute, ExtendRoute, Holder, OwnersMachine as _, Power, Wish};
 use co_messages::answer::Answer;
+use co_messages::doubles::Planted;
 use co_messages::envelope::Asking;
 use co_messages::messages::room::Part;
-use co_messages::send::Secrets;
 use co_store::roster::Change;
 use co_watch::dockerkeep::{Coming, DockerDesk, DockerKeep, Keeping};
 use jiff::{SignedDuration, Timestamp};
@@ -24,15 +24,6 @@ const TASK: &str = "T-0001";
 const FIRST: &str = "2100-01-01T10:00:00Z";
 /// Long enough for a loaded Mac.
 const SOON: Duration = Duration::from_secs(30);
-
-/// No text holds a credential but one that names it.
-struct Planted;
-
-impl Secrets for Planted {
-    fn secret(&self, text: &str) -> Option<String> {
-        text.contains("ghp_planted").then(|| "ghp_…".to_owned())
-    }
-}
 
 /// What goes wrong, or on, in the machine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

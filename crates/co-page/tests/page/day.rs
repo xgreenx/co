@@ -1,6 +1,6 @@
 //! `page.day`: which events it answers, to whom, and what it keeps off the page.
 
-use co_fixtures::tasks::{pull, subject};
+use co_fixtures::tasks::{linked, pull, subject};
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
 use std::sync::{Arc, Mutex};
@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex};
 use co_core::daemon::Serves as _;
 use co_core::details::Details;
 use co_core::{
-    Assigned, At, Blocker, Body, Build, Config, Created, Decision, Event, Fix, Moved, Orbit, PrLinked, PrSettled,
-    PrState, Refusal, ReposAdded, Resolved, StepTaken, Tags, Taken, TaskId, Trigger, Verdict,
+    At, Blocker, Body, Build, Config, Created, Decision, Event, Fix, Moved, Orbit, PrSettled, PrState, Refusal,
+    ReposAdded, Resolved, StepTaken, Tags, Taken, TaskId, Trigger, Verdict,
 };
 use co_messages::members::KeptStaff;
 use co_page::day::{Ask, Day, DayRoute, Days, Did, Happened};
@@ -151,25 +151,6 @@ pub(crate) fn created() -> Body {
     Created {
         title: "Shop".into(),
         repos: vec!["acme/shop".into()],
-    }
-    .into()
-}
-
-pub(crate) fn assigned(role: &str, member: &str, name: &str) -> Body {
-    Assigned {
-        role: role.into(),
-        member: member.into(),
-        name: name.into(),
-        repo: None,
-        reviews: String::new(),
-    }
-    .into()
-}
-
-pub(crate) fn linked(url: &str) -> Body {
-    PrLinked {
-        url: pull(url),
-        author: String::new(),
     }
     .into()
 }

@@ -6,11 +6,11 @@ use co_session::session::SessionId;
 use co_watch::ring::{RingState, Rung, Step, Waking};
 use co_watch::state::{StateError, StateFile};
 
-fn conversation(id: &str) -> SessionId {
+pub(crate) fn conversation(id: &str) -> SessionId {
     id.parse().unwrap()
 }
 
-fn member(session: &str) -> CompanySession {
+pub(crate) fn member(session: &str) -> CompanySession {
     session.parse().unwrap()
 }
 

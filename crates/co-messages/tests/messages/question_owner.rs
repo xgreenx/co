@@ -255,14 +255,6 @@ fn level(task: &TaskId, row: Option<&str>) -> Level {
     }
 }
 
-fn up(advice: &str) -> Reply {
-    Reply::Up {
-        advice: advice.to_owned(),
-        details: Box::default(),
-        recommend: None,
-    }
-}
-
 /// What the owner needs beside a question.
 pub(crate) fn beside() -> Draft {
     Draft {

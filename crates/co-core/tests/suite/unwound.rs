@@ -4,10 +4,9 @@
 //! A child these tests start is this test binary again, running one of the ignored entry points below by name.
 
 use std::fs;
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, Write};
 use std::os::unix::process::ExitStatusExt;
-use std::path::Path;
-use std::process::{Child, ChildStdout, Command as Spawn, ExitStatus, Stdio};
+use std::process::ExitStatus;
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -15,54 +14,17 @@ use co_core::Unwound;
 use co_fixtures::ExitsWithin as _;
 use rustix::process::{Pid as RawPid, Signal, kill_process};
 
-/// The environment variable that names the child's scratch file.
-const ARGUMENT: &str = "CO_CORE_TEST_ARGUMENT";
-
-/// A child running the ignored test `entry`, its standard output read up to `ready:`.
-struct Helper {
-    child: Child,
-    out: BufReader<ChildStdout>,
-}
+use crate::process::{Helper, argument};
 
 impl Helper {
-    fn start(entry: &str, argument: &Path) -> Helper {
-        let mut child = Spawn::new(std::env::current_exe().expect("this test binary"))
-            .args(["--ignored", "--exact", "--nocapture", "--test-threads=1", entry])
-            .env(ARGUMENT, argument)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("the child starts");
-        let out = BufReader::new(child.stdout.take().expect("its output"));
-        Helper { child, out }
-    }
-
-    fn ready(&mut self) {
-        let mut line = String::new();
-        while !line.contains("ready:") {
-            line.clear();
-            assert_ne!(
-                self.out.read_line(&mut line).expect("its output reads"),
-                0,
-                "the child ended first"
-            );
-        }
-    }
-
     fn signal(&self, signal: Signal) {
         kill_process(RawPid::from_child(&self.child), signal).expect("the child is ours");
     }
 
     /// How it ended, waiting at most ten seconds; none when it ran on.
-    fn ended(self) -> Option<ExitStatus> {
-        let Helper { mut child, out } = self;
-        drop(out);
-        child.exits_within(Duration::from_secs(10))
+    fn ended(&mut self) -> Option<ExitStatus> {
+        self.child.exits_within(Duration::from_secs(10))
     }
-}
-
-fn argument() -> String {
-    std::env::var(ARGUMENT).expect("started by a test of this file")
 }
 
 /// The child of the unwinding case: holds the signals, waits to be told of one, records its teardown and exits as the

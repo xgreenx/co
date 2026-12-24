@@ -74,7 +74,7 @@ impl Case {
             panic!("the pass did not run")
         };
         ids.into_iter()
-            .map(|id| self.desk.logged(id))
+            .map(|id| self.desk.room.logged(id))
             .map(|sent| (sent.to.join(" "), sent.text))
             .collect()
     }

@@ -1,13 +1,14 @@
 //! The sign-in at the owner's page through the daemon's routes, and what the managers hear of it.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use co_core::daemon::{Caller, Handler, Reply, Route};
 use co_core::{Clock as _, EachWay, Refusal, Way};
+use co_fixtures::clock::Hands;
 use co_messages::answer::{Asking, Identify};
 use co_messages::door::{
     BringRoute, Brings, BroughtBy, CloseRoute, Company, DoorNews, EnrollRoute, EntryCode, Errand, Holds, Joined, Joins,
-    JoinsRoute, Knock, Look, LookRoute, Made, Pass, Passkeys, ProveRoute, ProvenWith, Proves, ReopenRoute, SignInDesk,
+    JoinsRoute, Look, LookRoute, Made, Pass, Passkeys, ProveRoute, ProvenWith, Proves, ReopenRoute, SignInDesk,
     SignIns, SignOut, SignOutRoute, SignedInRoute, SignsOut, StartRoute, Stood, TakeNewRoute, TakeOffRoute, Through,
 };
 use co_messages::messages::mailroom::{History, Mailroom};
@@ -16,7 +17,7 @@ use co_shown::{Line, SignIn, SiteName};
 use serde_json::value::to_raw_value;
 use tempfile::TempDir;
 
-use crate::door::{BOSS, DEV, Hands, Office, asking, label};
+use crate::door::{BOSS, DEV, Office, asking, label};
 use crate::passkey::{AWAY, PAGE, Phone};
 use crate::provider::{Page, back, says};
 
@@ -41,7 +42,7 @@ impl Desk {
     /// One that asks a new browser for two kinds of proofs, over a provider that vouches for one account.
     fn open() -> Desk {
         let folder = tempfile::tempdir().expect("a folder");
-        let clock = Arc::new(Hands(Mutex::new("2026-12-18T12:00:00Z".parse().expect("a moment"))));
+        let clock = Arc::new(Hands::at("2026-12-18T12:00:00Z".parse().expect("a moment")));
         let office = Arc::new(Office::default());
         let history = History {
             tasks: "9a8b7c".into(),
@@ -115,20 +116,6 @@ impl Desk {
 
     fn types(&self, code: &EntryCode) {
         self.office.said(BOSS, &code.to_string(), true, self.clock.now());
-    }
-
-    /// What the managers were told, oldest first.
-    fn told(&self) -> Vec<String> {
-        let written = self.room.read(Mailroom::written);
-        let sent = written.messages(BOSS).expect("the log");
-        sent.into_iter().map(|sent| sent.text).collect()
-    }
-}
-
-fn safari() -> Knock {
-    Knock {
-        device: "100.64.0.7".parse().expect("an address"),
-        browser: label("Safari, iPhone"),
     }
 }
 

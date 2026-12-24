@@ -6,6 +6,7 @@ use co_core::company::OWNER_WORD;
 use co_core::daemon::Serves as _;
 use co_core::details::{Details, His};
 use co_core::{Blocker, Build, Clock, Config, Created, DecisionId, Way};
+use co_fixtures::tasks::{assigned, linked};
 use co_ledger::decisions::Draft;
 use co_messages::awaited::Item;
 use co_messages::messages::mailroom::{History, Mailroom};
@@ -20,7 +21,7 @@ use co_store::store::Store;
 use jiff::Timestamp;
 
 use crate::button::Told;
-use crate::day::{Page, assigned, at, blocker, created, linked, resolved, step};
+use crate::day::{Page, at, blocker, created, resolved, step};
 use crate::decisions::cart;
 use crate::talk::Everybody;
 

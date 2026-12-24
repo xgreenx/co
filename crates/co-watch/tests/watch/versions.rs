@@ -2,13 +2,13 @@
 //! fails, and what of it the page never shows.
 
 use co_core::daemon::Serves as _;
-use co_core::{At, Build, Clock};
+use co_core::{At, Build};
+use co_fixtures::clock::Hands;
 use co_fixtures::github::{Asked, FakeGitHub};
 use co_fixtures::tasks::AT;
 use co_github::{Conclusion, WorkflowRun};
 use co_shown::Line;
 use co_watch::versions::{Document, Failed, Gap, PERIOD, Versions};
-use jiff::Timestamp;
 use std::fs;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -22,15 +22,6 @@ const ARTIFACT: &str = "versions";
 
 /// A report as the check writes it: one image testnet is ahead on with leave to be, one the same on both.
 const REPORT: &str = include_str!("fixtures/pinned-versions.json");
-
-/// A clock the test moves, started at [`AT`].
-struct Hands(Mutex<Timestamp>);
-
-impl Clock for Hands {
-    fn now(&self) -> Timestamp {
-        *self.0.lock().expect("an unpoisoned clock")
-    }
-}
 
 /// The route over a GitHub whose workflow ran as `pushed` and `scheduled` tell, newest first.
 struct Desk {
@@ -59,7 +50,7 @@ impl Desk {
             run_files: files.collect(),
             ..FakeGitHub::default()
         });
-        let clock = Arc::new(Hands(Mutex::new(AT.parse().expect("a moment"))));
+        let clock = Arc::new(Hands::at(AT.parse().expect("a moment")));
         let judge = Arc::new(Judge::sample());
         Desk {
             versions: Versions::of(build, Arc::clone(&github), judge.clone(), clock.clone()),
@@ -85,7 +76,7 @@ impl Desk {
     }
 
     fn pass(&self, time: Duration) {
-        *self.clock.0.lock().expect("an unpoisoned clock") += time;
+        self.clock.pass(time);
     }
 }
 

@@ -14,6 +14,7 @@ use co_messages::button::fixed::Look;
 use co_messages::button::list::{ListPress, ListStand, NotNow, Pick, PressedList};
 use co_messages::button::{Grade, Mark, Meaning, Press, Shown, Stand};
 use co_messages::door::Browser;
+use co_messages::doubles::Password;
 use co_messages::messages::lists::ListLine;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Awaited, AwaitedDone, AwaitedEdited, Ending, Record};
@@ -23,7 +24,7 @@ use co_store::store::Store;
 use jiff::Timestamp;
 use tempfile::TempDir;
 
-use crate::press::{Crew, Noon, Password, hold, warned};
+use crate::press::{Crew, Noon, done, hold, not_done, warned};
 
 /// An hour after [`Noon`].
 struct Hour;
@@ -71,19 +72,11 @@ fn merge_at(byte: &str, item: u32) -> Act {
     }
 }
 
-pub(crate) fn done() -> Seen {
-    Seen::Done { link: None, by: None }
-}
-
 pub(crate) fn runs(waits: bool) -> Seen {
     Seen::Runs {
         link: RUN.to_owned(),
         waits,
     }
-}
-
-fn not_done(why: &str) -> Seen {
-    Seen::NotDone { why: why.to_owned() }
 }
 
 fn unknown() -> Seen {
@@ -391,9 +384,7 @@ impl Page {
 
     /// What the manager was told, oldest first.
     fn told(&self) -> Vec<String> {
-        let written = self.pressing.room.read(Mailroom::written);
-        let messages = written.messages(BOSS).expect("the log reads");
-        messages.into_iter().map(|message| message.text).collect()
+        self.pressing.room.texts(BOSS).expect("the log reads")
     }
 
     /// The manager takes `item` off the list.

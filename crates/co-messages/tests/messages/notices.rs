@@ -8,14 +8,14 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{At, Clock, CompanySession, Limit, Never, Refusal, StaffLimits};
+use co_core::{At, Clock, CompanySession, Limit, Never, StaffLimits};
 use co_fixtures::member_name;
 use co_fixtures::store::{command, repository};
 use co_messages::envelope::{
     COMPACT_WINDOW, HandedOver, HandoverAsk, HandoverRoute, LimitedAsk, LimitedRoute, MessageId, Recipient, SentTo,
     SizedAsk, SizedRoute, UnheardAsk, UnheardRoute, UnpublishedAsk, UnpublishedRoute, WOKEN_LIMIT,
 };
-use co_messages::members::{Reach, Staff};
+use co_messages::members::Reach;
 use co_messages::messages::WATCHER;
 use co_messages::messages::mailroom::{History, Mailroom, MailroomError};
 use co_messages::messages::record::{Record, Sent, Wake};
@@ -28,6 +28,9 @@ use co_store::store::{Store, Writers};
 use jiff::Timestamp;
 use serde_json::value::to_raw_value;
 use tempfile::TempDir;
+
+use crate::messages::numbered as id;
+use crate::resolve::Fixed;
 
 const ME: &str = "local_me";
 const LEAD: &str = "local_lead";
@@ -60,10 +63,6 @@ fn minutes(n: u64) -> Duration {
     Duration::from_secs(60 * n)
 }
 
-fn id(n: u32) -> MessageId {
-    format!("M-{n:04}").parse().unwrap_or_else(|e| panic!("{e}"))
-}
-
 fn session(key: &str) -> CompanySession {
     key.parse().unwrap_or_else(|e| panic!("{e}"))
 }
@@ -85,14 +84,6 @@ fn directory() -> Directory {
         former: Default::default(),
         staff: [ME, LEAD, BOSS].map(str::to_owned).into_iter().collect::<BTreeSet<_>>(),
         ..Directory::default()
-    }
-}
-
-struct Fixed(Reach);
-
-impl Staff for Fixed {
-    fn reach(&self) -> Result<Reach, Refusal> {
-        Ok(self.0.clone())
     }
 }
 
@@ -243,15 +234,6 @@ impl Desk {
             .unwrap_or_else(|e| panic!("{}", e.flat()))
     }
 
-    /// The message the mailroom logged as `id`, as its log file holds it.
-    fn logged(&self, id: MessageId) -> Sent {
-        self.room
-            .read(|mailroom| mailroom.line(id))
-            .unwrap_or_else(|| panic!("{id} is not logged"))
-            .message()
-            .unwrap_or_else(|e| panic!("{e}"))
-    }
-
     /// `route`'s answer to `ask` through the handler, as a peer asks it.
     fn wire<R: Route>(&self, ask: &R::Ask) -> Result<R::Answer, String> {
         let ask = to_raw_value(ask).unwrap_or_else(|e| panic!("{e}"));
@@ -289,7 +271,7 @@ fn a_handover_names_the_woken_messages_and_what_the_member_sent_since() {
         .unwrap_or_else(|why| panic!("{why}"));
     assert_eq!(answer.sent, [reply]);
     assert_eq!(answer.notice.to, [recipient(ME, "me")]);
-    let notice = desk.logged(answer.notice.id);
+    let notice = desk.room.logged(answer.notice.id);
     assert_eq!(
         notice.text,
         format!(
@@ -320,7 +302,7 @@ fn a_handover_of_a_wake_that_sent_nothing_says_so() {
         .handover(ask(ME, &[1], since()))
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(answer.sent.is_empty());
-    let text = desk.logged(answer.notice.id).text;
+    let text = desk.room.logged(answer.notice.id).text;
     assert!(
         text.contains("Its work is not in your conversation: it sent no message. Read your threads"),
         "{text}"
@@ -418,7 +400,7 @@ fn a_taken_over_wake_is_handed_over_as_python_s_watcher_does() {
     let asked = ask(ME, &[1], start);
     let answer = desk.notices.handover(asked.clone()).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(answer.sent, [id(3), id(5)]);
-    let notice = desk.logged(answer.notice.id);
+    let notice = desk.room.logged(answer.notice.id);
     assert_eq!(notice.text, TAKEN_OVER);
     assert_eq!(notice.to, [ME]);
 }
@@ -435,7 +417,7 @@ fn sized_tells_the_managers_of_a_wake_past_the_window() {
         })
         .unwrap_or_else(|why| panic!("{why}"));
     assert_eq!(told.to, [recipient(BOSS, "manager")]);
-    let notice = desk.logged(told.id);
+    let notice = desk.room.logged(told.id);
     assert_eq!(
         notice.text,
         "me (local_me)'s wake read 1,234,567 tokens of context in its last call, past \
@@ -471,7 +453,7 @@ fn limited_tells_the_member_to_go_on() {
         .wire::<LimitedRoute>(&LimitedAsk { member: session(ME) })
         .unwrap_or_else(|why| panic!("{why}"));
     assert_eq!(told.to, [recipient(ME, "me")]);
-    let notice = desk.logged(told.id);
+    let notice = desk.room.logged(told.id);
     assert_eq!(
         notice.text,
         "The plan's usage limit ended your last turn, and the plan answers again. Go on with what that turn left \
@@ -509,7 +491,7 @@ fn unheard_tells_each_sender_of_its_unread_messages() {
         .unwrap_or_else(|why| panic!("{why}"));
     let told: Vec<(Vec<Recipient>, String)> = told
         .into_iter()
-        .map(|sent| (sent.to, desk.logged(sent.id).text))
+        .map(|sent| (sent.to, desk.room.logged(sent.id).text))
         .collect();
     let text = |ids: &str| {
         format!(
@@ -597,7 +579,7 @@ fn a_refused_publish_is_told_to_the_managers_once() {
         .wire::<UnpublishedRoute>(&UnpublishedAsk { stall: Stall::Refused })
         .unwrap_or_else(|why| panic!("{why}"));
     assert_eq!(told.to, [recipient(BOSS, "manager")]);
-    let notice = desk.logged(told.id);
+    let notice = desk.room.logged(told.id);
     assert_eq!(
         notice.text,
         "The tasks branch on origin has commits this store does not, so nothing is published: 1 unpublished since \
@@ -630,7 +612,7 @@ fn a_failing_publish_is_told_once_it_is_late() {
         .unwrap_or_else(|why| panic!("{why}"));
     let log = late.folder.path().join("publish.log");
     assert_eq!(
-        late.logged(told.id).text,
+        late.room.logged(told.id).text,
         format!(
             "The task store is not published: 1 unpublished since 03:00 UTC. Its pushes fail; `co publish` logs why in \
              {}.",
@@ -677,7 +659,7 @@ fn a_watcher_s_ask_to_the_managers_waits_on_an_answer() {
     let id = sends
         .send("manager", "billing stopped the runs", false, Wake::Now)
         .unwrap_or_else(|e| panic!("{e}"));
-    let sent = desk.logged(id);
+    let sent = desk.room.logged(id);
     let shape = (
         sent.sender.as_str(),
         sent.name.as_str(),
@@ -712,7 +694,7 @@ fn a_watcher_s_message_to_a_role_goes_to_its_member_and_wakes_as_named() {
     let id = sends
         .send("developer", "an alert fires", true, Wake::Ride)
         .unwrap_or_else(|e| panic!("{e}"));
-    let sent = desk.logged(id);
+    let sent = desk.room.logged(id);
     assert_eq!(
         (sent.address.as_str(), sent.to.clone(), sent.notice, sent.wakes()),
         ("developer", vec![ME.to_owned()], true, Wake::Ride),
@@ -752,7 +734,7 @@ fn a_watcher_s_message_to_a_team_lead_nobody_is_goes_to_the_managers_once() {
             .unwrap_or_else(|e| panic!("{e}"))
     };
     let drill = send("team-lead", "the drill failed");
-    let sent = desk.logged(drill);
+    let sent = desk.room.logged(drill);
     assert_eq!((sent.address.as_str(), sent.to), ("manager", vec![BOSS.to_owned()]));
     let alert = send("manager", "the disk is full");
     assert_eq!(send("team-lead", "the disk is full"), alert);
@@ -781,6 +763,6 @@ fn a_watcher_s_message_to_a_member_that_is_off_goes_to_the_managers() {
     let id = sends
         .send(&name, "an alert fires", true, Wake::Now)
         .unwrap_or_else(|e| panic!("{e}"));
-    let sent = desk.logged(id);
+    let sent = desk.room.logged(id);
     assert_eq!((sent.address.as_str(), sent.to), ("manager", vec![BOSS.to_owned()]));
 }

@@ -7,6 +7,8 @@ use co_messages::envelope::{Arrived, Kind, MessageId, Outgoing, ReadRoute};
 use co_messages::messages::record::{MeetingId, Wake};
 use co_messages::queue::{Item, OpenRoute};
 
+use crate::messages::id;
+
 #[test]
 fn what_a_wait_receives_has_no_body() {
     let arrived = Arrived {
@@ -77,10 +79,6 @@ fn a_send_names_what_it_asks_of_its_recipients() {
             format!("\"{text}\"")
         );
     }
-}
-
-fn id(text: &str) -> MessageId {
-    text.parse().unwrap_or_else(|e| panic!("{e}"))
 }
 
 #[test]

@@ -297,6 +297,23 @@ impl Room {
         self.append(|_| Ok((records, ())), |_, ()| ()).map_err(Unappended::flat)
     }
 
+    /// The message logged as `id`.
+    #[cfg(feature = "test-helpers")]
+    #[expect(clippy::panic, reason = "a test that reads a message nobody logged fails")]
+    pub fn logged(&self, id: MessageId) -> Sent {
+        self.read(|mailroom| mailroom.line(id))
+            .unwrap_or_else(|| panic!("{id} is not logged"))
+            .message()
+            .unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    /// What `member` was sent, oldest first.
+    #[cfg(feature = "test-helpers")]
+    pub fn texts(&self, member: &str) -> Result<Vec<String>, MailroomError> {
+        let sent = self.read(Mailroom::written).messages(member)?;
+        Ok(sent.into_iter().map(|sent| sent.text).collect())
+    }
+
     /// The first `Some` that `ready` finds, looking now and after each change, or `None` once `deadline` passes. The
     /// lock is let go while it waits, and `ready` runs under it. Every wait ends by its deadline, so a waiter whose
     /// caller hung up holds its thread no longer than that.

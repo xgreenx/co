@@ -140,7 +140,7 @@ impl Post {
             .desk
             .room
             .read(|mailroom| mailroom.traffic().sent_since(&word.to_string(), start().into()));
-        ids.into_iter().map(|id| self.desk.logged(id)).collect()
+        ids.into_iter().map(|id| self.desk.room.logged(id)).collect()
     }
 
     /// `who`'s answer `text` to `item`, addressed to the owner.
@@ -335,7 +335,7 @@ fn an_answer_goes_to_its_word_and_rings_nobody() {
         panic!("the answer did not go")
     };
     assert_eq!(answered.to, []);
-    let answer = post.desk.logged(answered.id);
+    let answer = post.desk.room.logged(answered.id);
     assert_eq!(
         (answer.to.as_slice(), answer.reply),
         (["W-0001".to_owned()].as_slice(), Some(sent[0].id))
@@ -347,7 +347,7 @@ fn an_answer_goes_to_its_word_and_rings_nobody() {
         let Ok(Resolved::Sent(more)) = post.answer(who, item.id, "And it is clean.", false) else {
             panic!("{who} may not answer")
         };
-        let more = post.desk.logged(more.id);
+        let more = post.desk.room.logged(more.id);
         assert_eq!(
             (more.to.as_slice(), more.follows),
             (["W-0001".to_owned()].as_slice(), Some(item.id))

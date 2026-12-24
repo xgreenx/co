@@ -10,12 +10,12 @@ use co_github::{ActError, Acting, Before, MergeMethod, Seen};
 use co_messages::awaited::Item;
 use co_messages::button::fixed::Look;
 use co_messages::button::{Act, Grade, Press, Shown, ShownPart};
+use co_messages::doubles::NoSecret;
 use co_messages::members::{Reach, Staff};
 use co_messages::messages::record::{Awaited, AwaitedEdited, PrHold, PressSeen, Pressed, Record};
 use co_messages::messages::room::{Mending, Room};
 use co_messages::msg::press::{Busy, Looks, NotPressed, Pressing};
 use co_messages::queue::HeldPr;
-use co_messages::send::Secrets;
 use co_page::waits::button::{WaitingPress, WaitingStand};
 use co_page::waits::{OnOwner, OwnerWaits, WaitingItem};
 use co_shown::Line;
@@ -52,7 +52,7 @@ impl Told {
             acts: Arc::new(Acts::read(&none, false).expect("the owner does each")),
             looks: Arc::new(self),
             acting: Arc::new(Nobody),
-            secrets: Arc::new(Nobody),
+            secrets: Arc::new(NoSecret),
             busy: Busy::default(),
         }
     }
@@ -122,12 +122,6 @@ impl Staff for Nobody {
         Ok(Reach {
             directory: Arc::new(directory),
         })
-    }
-}
-
-impl Secrets for Nobody {
-    fn secret(&self, _: &str) -> Option<String> {
-        None
     }
 }
 
