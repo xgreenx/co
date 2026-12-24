@@ -975,10 +975,9 @@ pub enum GhApp {
 
 impl GhApp {
     /// Answers the call on `out`, reading git's request from `input`; `acts` says who pushes.
-    pub fn answer(
+    pub fn answer<H: Http, C: Clock>(
         &self,
-        app: &impl Mint,
-        cache: &TokenCache,
+        app: &App<H, C>,
         acts: &Result<Acts, ActsError>,
         input: &mut dyn Read,
         out: &mut dyn Write,
@@ -990,7 +989,7 @@ impl GhApp {
                 input.read_to_string(&mut request)?;
                 match operation {
                     Operation::Get => Ok(out.write_all(app.credential(acts, &request)?.as_bytes())?),
-                    Operation::Erase => cache.erase(&request),
+                    Operation::Erase => app.cache.erase(&request),
                     // store: the token git used was kept when it was minted.
                     Operation::Store | Operation::Other(_) => Ok(()),
                 }
