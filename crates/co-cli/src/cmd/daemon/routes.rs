@@ -47,6 +47,7 @@ use co_page::members::Crews;
 use co_page::notes::LiveNotes;
 use co_page::roles::RoleSetups;
 use co_page::rows::TaskPlan;
+use co_page::steps::TaskSteps;
 use co_page::switches::Switched;
 use co_page::talk::TaskTalk;
 use co_page::tasks::OpenTasks;
@@ -512,6 +513,10 @@ impl<'d> Routes<'d> {
             staff: self.staff.clone(),
             screens: self.screens.clone(),
         };
+        let steps = TaskSteps {
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+        };
         let wishes = WishList {
             build: self.daemon.build.clone(),
             store: store.clone(),
@@ -538,6 +543,7 @@ impl<'d> Routes<'d> {
             Arc::new(setups),
             Arc::new(boards),
             Arc::new(deploys),
+            Arc::new(steps),
             Arc::new(wishes),
             Arc::new(queues),
             Arc::new(standings),
