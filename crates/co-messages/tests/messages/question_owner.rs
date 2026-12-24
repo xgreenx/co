@@ -330,8 +330,7 @@ fn the_owners_own_words_reach_the_asker_whole() {
 }
 
 /// Breaks: let a manager answer for the owner; take the item off and leave the question; keep the item when the question
-/// is taken back, or
-/// tell the managers nothing of it.
+/// is taken back, or tell the managers nothing of it.
 #[test]
 fn no_member_answers_for_the_owner_and_its_asker_takes_it_back() {
     let office = Office::new();
