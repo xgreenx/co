@@ -30,11 +30,12 @@
 
 #runs .time { position: relative; height: 0.625rem; margin-top: 0.4rem; border-radius: 1rem; background: var(--soft); }
 #runs .time span { position: absolute; inset-block: 0; box-sizing: border-box; min-width: 0.25rem; border-radius: 1rem; }
+#runs .time + p { margin-top: 0.8rem; }
 #runs .waited { left: var(--added); width: calc(var(--began) - var(--added)); border: 1.5px solid var(--quiet); }
 #runs .ran { left: var(--began); width: calc(var(--known) - var(--began)); background: var(--work); }
 
-/* On a phone the times stand at the left, clear of the button at the right edge. */
+/* On a phone the times stand at the left and wrap early, clear of the button at the right edge. */
 @media (width < 40rem) {
-  #runs .pair, #runs .ended li { flex-direction: column; align-items: start; }
+  #runs .pair, #runs .ended li { flex-direction: column; align-items: start; padding-right: 3rem; }
   #runs .ended li > :first-child { flex: none; }
 }
