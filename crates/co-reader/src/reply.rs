@@ -18,8 +18,6 @@ use crate::sources::Shelf;
 /// The session's system prompt, before the rules of whoever runs it, and its answer's schema.
 const PROMPT: &str = include_str!("reply.md");
 const SCHEMA: &str = include_str!("reply.json");
-/// How long one answer may take.
-const DEADLINE: Duration = Duration::from_secs(3 * 60);
 /// The most characters of the question, and of each word before it, that the session is given.
 const GIVEN: usize = 8_000;
 /// The most words of the thread that the session is given, the newest.
@@ -40,6 +38,8 @@ pub struct Asking<'q> {
     pub rules: &'q str,
     /// The most the answer may cost, in dollars at list price.
     pub dollars: f64,
+    /// How long it may take.
+    pub within: Duration,
     /// The command line that serves the look-ups; the file that holds the shelf follows it.
     pub server: &'q [String],
     /// The patterns of a credential, which no answer may hold.
@@ -228,7 +228,7 @@ impl Answerer {
         file.flush()?;
         let mut server = asking.server.to_vec();
         server.push(file.path().display().to_string());
-        let command = Command::new(self.replying(asking, &served(&server)?), DEADLINE)
+        let command = Command::new(self.replying(asking, &served(&server)?), asking.within)
             .env(self.key.session(&self.env, &self.home))
             .cwd(&self.home)
             .input(input(&asking.given(&shelf))?);
