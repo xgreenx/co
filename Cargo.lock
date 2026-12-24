@@ -860,7 +860,6 @@ dependencies = [
  "hex",
  "indexmap",
  "jiff",
- "libc",
  "memchr",
  "memmap2",
  "regex",

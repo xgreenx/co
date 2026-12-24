@@ -17,8 +17,7 @@ use co_core::daemon::{Unanswered, ask};
 use co_core::{Home, HookRoom, Refusal, Replace as _, ToolUseId};
 use co_messages::envelope::{PostAsk, PostRoute, Posted};
 use co_messages::msg::shown::Shown;
-use co_sys::OwnFolder as _;
-use rustix::fs::{Mode, OFlags};
+use co_sys::{OwnFolder as _, PlainFile as _};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -190,9 +189,9 @@ impl Cursor {
 
     /// The cursor saved at `path`, opened never through a link; none while it is missing or does not parse.
     fn saved(path: &Path) -> Option<Cursor> {
-        let fd = rustix::fs::open(path, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty()).ok()?;
+        let mut file = path.open_plain().ok()??;
         let mut text = Vec::new();
-        File::from(fd).read_to_end(&mut text).ok()?;
+        file.read_to_end(&mut text).ok()?;
         serde_json::from_slice(&text).ok()
     }
 
