@@ -312,6 +312,11 @@ impl Desk {
         self.room.read(|mailroom| mailroom.seq()).0 - self.started
     }
 
+    /// The id of the message logged next.
+    fn next_id(&self) -> MessageId {
+        self.room.read(|mailroom| mailroom.next_id())
+    }
+
     pub(crate) fn at(&self, now: &str) {
         self.now.set(now.parse().unwrap());
     }
@@ -466,32 +471,29 @@ fn turns_that_fail_twice_keep_every_post() {
 #[test]
 fn a_cluster_that_does_not_read_for_an_hour_is_told_once_and_once_when_it_reads() {
     let desk = Desk::new();
-    let texts = |from: u64| {
-        let told = (from + 1)..=desk.started + desk.messages();
-        told.map(|seq| desk.room.logged(MessageId::from(seq)).text)
-            .collect::<Vec<_>>()
-    };
     desk.clusters.down.lock().unwrap().push("acme-mainnet".into());
     desk.alerts_turn();
     desk.at("2026-12-06T08:04:00Z");
     desk.alerts_turn();
     assert_eq!(desk.messages(), 0);
     desk.at("2026-12-06T08:05:00Z");
+    let id = desk.next_id();
     desk.alerts_turn();
     desk.alerts_turn();
-    let failing = texts(desk.started);
-    assert_eq!(failing.len(), 1, "{failing:?}");
+    assert_eq!(desk.messages(), 1);
+    let failing = desk.room.logged(id).text;
     assert!(
-        failing[0].contains("- the alerts of mainnet, since 2026-12-06 07:05 UTC.") && !failing[0].contains("testnet"),
-        "{failing:?}"
+        failing.contains("- the alerts of mainnet, since 2026-12-06 07:05 UTC.") && !failing.contains("testnet"),
+        "{failing}"
     );
     desk.clusters.down.lock().unwrap().clear();
+    let id = desk.next_id();
     desk.alerts_turn();
-    let works = texts(desk.started + 1);
-    assert_eq!(works.len(), 1, "{works:?}");
+    assert_eq!(desk.messages(), 2);
+    let works = desk.room.logged(id).text;
     assert!(
-        works[0].starts_with("**Works again:**\n- the alerts of mainnet,"),
-        "{works:?}"
+        works.starts_with("**Works again:**\n- the alerts of mainnet,"),
+        "{works}"
     );
 }
 
@@ -503,10 +505,11 @@ fn a_duty_that_fails_for_an_hour_is_told_to_a_team_lead_once() {
     *desk.clusters.broken.lock().unwrap() = true;
     assert_eq!(desk.alerts_turn(), Passed::Failed);
     desk.at("2026-12-06T08:05:00Z");
+    let id = desk.next_id();
     assert_eq!(desk.alerts_turn(), Passed::Failed);
     assert_eq!(desk.alerts_turn(), Passed::Failed);
     assert_eq!(desk.messages(), 1);
-    let told = desk.room.logged(MessageId::from(desk.started + 1));
+    let told = desk.room.logged(id);
     assert_eq!(told.to, [LEAD]);
     assert!(
         told.text
