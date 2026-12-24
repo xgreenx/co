@@ -125,15 +125,21 @@ fn decision(before: &str, line: &str, approvals: &Approvals, store: &Store) -> R
     let ledger = before.parse::<Ledger>()?;
     match serde_json::from_str(line)? {
         Written::Added {} => {}
-        Written::Corrected { at, id, said } => return Ok(ledger.correct(id, said, at)?.1),
+        Written::Corrected { at, id, said } => return Ok(ledger.correct(id, said, at)?.1.line()?),
         Written::Sorted {
             id,
             reach,
             settles,
             by,
             at,
-        } => return Ok(ledger.sort(id, Sorting { reach, settles }, Signature { by: &by, at }, approvals)?),
-        Written::Ended { id, why, by, at } => return Ok(ledger.end(id, &why, Signature { by: &by, at }, approvals)?),
+        } => {
+            return Ok(ledger
+                .sort(id, Sorting { reach, settles }, Signature { by: &by, at }, approvals)?
+                .line()?);
+        }
+        Written::Ended { id, why, by, at } => {
+            return Ok(ledger.end(id, &why, Signature { by: &by, at }, approvals)?.line()?);
+        }
     }
     let read: Ledger = line.parse()?;
     let decision = (*read.newest().first().ok_or("the line records no decision")?).clone();
@@ -152,7 +158,7 @@ fn decision(before: &str, line: &str, approvals: &Approvals, store: &Store) -> R
         keeps: None,
     };
     let (_, written) = ledger.add(draft.checked(approvals, store)?, decision.at)?;
-    Ok(written)
+    Ok(written.line()?)
 }
 
 /// A reminders log line by its kind.

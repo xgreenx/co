@@ -31,7 +31,7 @@ pub struct Standings {
 impl Standings {
     /// The list now: by role, then name.
     pub fn list(&self) -> Result<StaffList, RosterError> {
-        let roster = Roster::of(&self.store)?;
+        let roster = Roster::of(&*self.store)?;
         let sessions = self.records.all();
         let mut members: Vec<&Member> = roster.members().iter().collect();
         members.sort_by(|a, b| (&a.role, &a.name).cmp(&(&b.role, &b.name)));

@@ -151,7 +151,7 @@ impl Staff for Company {
             Ok(Members { directory, roster }) => (Some(directory), Some(roster)),
             Err(error) => {
                 tracing::warn!(%error, "co_cli::cmd::msg::ring: the tasks did not read; no member is found");
-                let roster = Roster::of(&self.store)
+                let roster = Roster::of(&*self.store)
                     .inspect_err(|error| tracing::warn!(%error, "co_cli::cmd::msg::ring: the roster did not read"))
                     .ok();
                 (None, roster.map(Arc::new))

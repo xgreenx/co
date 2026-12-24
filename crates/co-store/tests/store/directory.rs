@@ -11,6 +11,7 @@ use co_core::{
     StepTaken, Verdict,
 };
 use co_fixtures::Suite;
+use co_store::log::LogRow as _;
 use co_store::raised::{Raised, RaisedId, Stands, TaskQuestions};
 use co_store::roster::{CLAUDE, Change, Directory, Roster, Session};
 use co_store::task::Task;

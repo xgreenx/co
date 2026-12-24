@@ -566,7 +566,7 @@ impl Keeper {
 
     /// Refused while the owner's stop of all work stands.
     fn may_run(&self) -> Result<(), NotHeld> {
-        match Roster::of(&self.keeping.store) {
+        match Roster::of(&*self.keeping.store) {
             Ok(roster) if roster.hold.is_some() => Err(NotHeld::Stopped),
             Ok(_) => Ok(()),
             Err(error) => Err(NotHeld::Daemon(format!(

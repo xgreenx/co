@@ -21,6 +21,7 @@ use co_messages::messages::record::{Sent, Wake};
 use co_messages::messages::room::Room;
 use co_messages::msg::notices::WatcherSends;
 use co_store::called::called;
+use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER};
 use co_store::store::Store;
 use co_watch::alertwatch::{AlertSource, AlertsTold, ClusterError, DailyLine, Kube, Kubectl, SiteAlerts};

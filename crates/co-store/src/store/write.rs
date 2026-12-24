@@ -10,7 +10,7 @@ use jiff::Timestamp;
 
 use super::files::OnDisk;
 use super::{CURRENT, MESSAGES, Store, StoreError};
-use crate::log::{Log, LogRow};
+use crate::log::LogRow;
 use crate::task::TaskFile;
 
 /// One write in progress, under the store lock. Each method that adds to the store takes it, so nothing writes
@@ -66,11 +66,6 @@ impl<'s> Write<'s> {
         self.store.read_log_through(folder, |path| self.read(path))
     }
 
-    /// A log outside every task as this write has it.
-    pub fn log<L: Log>(&self) -> Result<L, L::Err> {
-        self.read_log(L::Row::FOLDER)?.parse()
-    }
-
     /// Appends `rows` to their log; `kind` names the part in the commit. No row, no part.
     pub fn add_rows<R: LogRow>(&mut self, rows: &[R], kind: &str) -> Result<(), StoreError> {
         let lines = rows.iter().map(R::line).collect::<Result<Vec<_>, _>>();
@@ -78,12 +73,18 @@ impl<'s> Write<'s> {
             folder: R::FOLDER,
             source,
         })?;
-        self.add_lines(R::FOLDER, &lines, kind)
+        self.append_lines(R::FOLDER, &lines, kind)
+    }
+
+    /// Appends `lines` to `folder`'s log, damaged ones too.
+    #[cfg(feature = "test-helpers")]
+    pub fn add_lines(&mut self, folder: &str, lines: &[String], kind: &str) -> Result<(), StoreError> {
+        self.append_lines(folder, lines, kind)
     }
 
     /// Appends `lines` to `folder`'s log outside every task, each line ended; `kind` names the part in the commit.
     /// No line, no part.
-    pub fn add_lines(&mut self, folder: &str, lines: &[String], kind: &str) -> Result<(), StoreError> {
+    fn append_lines(&mut self, folder: &str, lines: &[String], kind: &str) -> Result<(), StoreError> {
         if lines.is_empty() {
             return Ok(());
         }

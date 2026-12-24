@@ -2,7 +2,7 @@
 //! outside every task, `reminders/events.jsonl` on the tasks branch.
 
 use co_core::{At, Refusal, ReminderId, pattern};
-use co_store::log::{self, LogRow};
+use co_store::log::LogRow;
 use co_store::task::Tasks;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -12,9 +12,7 @@ use std::sync::LazyLock;
 
 use crate::blank;
 use crate::day::Day;
-use crate::log::{Log, LogError, Version};
-
-const LOG: Log = Log { folder: Line::FOLDER };
+use crate::log::{LogError, Rows, Version};
 
 /// A link written into a reminder's text, as reminders written before they kept one apart carry it: "…: <url>" or
 /// "… (<url>)".
@@ -58,8 +56,8 @@ impl LogRow for Line {
     const FOLDER: &'static str = "reminders";
 }
 
-impl log::Log for Reminders {
-    type Row = Line;
+impl Rows for Line {
+    const LOG: &'static str = Self::FOLDER;
 }
 
 /// What a line of the reminders log records.
@@ -131,7 +129,7 @@ impl FromStr for Reminders {
     /// The reminders the log's text records.
     fn from_str(log: &str) -> Result<Self, Self::Err> {
         let mut reminders = Reminders::default();
-        for Line { row, .. } in LOG.rows(log)? {
+        for Line { row, .. } in Line::rows(log)? {
             match row {
                 Row::Added(added) => {
                     reminders.added += 1;
@@ -154,7 +152,7 @@ impl FromStr for Reminders {
 impl Reminders {
     /// The reminders the store's log records.
     pub fn of(tasks: &(impl Tasks + ?Sized)) -> Result<Reminders, LogError> {
-        LOG.text(tasks)?.parse()
+        Line::log_text(tasks)?.parse()
     }
 
     /// The open reminders, soonest due first, then by id.

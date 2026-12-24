@@ -18,9 +18,10 @@ use serde::de::Error as SerdeError;
 use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
+use crate::log::LogRow;
 use crate::raised::TaskQuestions;
-use crate::store::{Store, StoreError, Write};
-use crate::task::{Staffing, Task};
+use crate::store::StoreError;
+use crate::task::{Staffing, Task, Tasks};
 use proof::{Proven, Unlifted};
 
 mod directory;
@@ -180,10 +181,11 @@ fn in_claude(harness: &str) -> bool {
     harness == CLAUDE
 }
 
-impl Change {
-    /// The change as its line in the staff log's layout, without the line end: the members' changes escape every
-    /// character past `~`, the owner's words are written as typed.
-    pub fn line(&self) -> Result<String, RosterError> {
+impl LogRow for Change {
+    const FOLDER: &'static str = FOLDER;
+
+    /// The members' changes escape every character past `~`, the owner's words are written as typed.
+    fn line(&self) -> Result<String, serde_json::Error> {
         let ascii = matches!(
             self,
             Change::Hired { .. } | Change::Persona { .. } | Change::Fired { .. }
@@ -192,7 +194,7 @@ impl Change {
             v: VERSION,
             change: self,
         };
-        StoreJson { ascii }.write(&line).map_err(RosterError::Unwritten)
+        StoreJson { ascii }.write(&line)
     }
 }
 
@@ -253,9 +255,6 @@ pub enum RosterError {
         /// Why.
         source: serde_json::Error,
     },
-    /// A change is no line.
-    #[error("a change of the staff is no line of {FOLDER}/events.jsonl: {0}")]
-    Unwritten(#[source] serde_json::Error),
     /// The store could not read the log.
     #[error(transparent)]
     Store(#[from] StoreError),
@@ -344,14 +343,9 @@ impl FromStr for Roster {
 }
 
 impl Roster {
-    /// The roster of `store`.
-    pub fn of(store: &Store) -> Result<Roster, RosterError> {
-        store.read_log(FOLDER)?.parse()
-    }
-
-    /// The roster as `write` has it.
-    pub fn in_write(write: &Write<'_>) -> Result<Roster, RosterError> {
-        write.read_log(FOLDER)?.parse()
+    /// The roster the store's log records.
+    pub fn of(tasks: &(impl Tasks + ?Sized)) -> Result<Roster, RosterError> {
+        Change::log_text(tasks)?.parse()
     }
 
     fn apply(&mut self, change: Change) {

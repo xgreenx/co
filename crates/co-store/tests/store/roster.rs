@@ -10,6 +10,7 @@ use co_core::{At, Build, CompanyRoles, Env, Home, PANEL, Refusal, WATCHER};
 use co_fixtures::Suite;
 use co_fixtures::store::GitStore;
 use co_session::prompt::Prompted;
+use co_store::log::LogRow as _;
 use co_store::roster::{
     CLAUDE, Change, FOLDER, Hire, Hold, Member, Proof, Roster, RosterError, Session, SessionError, Stops,
 };

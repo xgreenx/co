@@ -1,26 +1,35 @@
-//! The logs outside every task as typed tables: a log is read as what its rows add up to, and a row goes only into the
-//! log it belongs to.
-
-use std::str::FromStr;
+//! The logs outside every task, `<folder>/events.jsonl` on the tasks branch: each a table of rows of one type.
 
 use co_core::StoreJson;
 use serde::Serialize;
 
-use crate::store::StoreError;
+use crate::store::{CURRENT, StoreError};
+use crate::task::Tasks;
 
-/// A row of a log outside every task.
+/// A row of a log outside every task. The type names its log, so [`Write::add_rows`] takes no folder and a row can't go
+/// into another log.
+///
+/// A text is no row:
+///
+/// ```compile_fail,E0277
+/// # use co_store::store::{StoreError, Write};
+/// fn add(write: &mut Write<'_>) -> Result<(), StoreError> {
+///     write.add_rows(&["{}".to_owned()], "staff")
+/// }
+/// ```
+///
+/// [`Write::add_rows`]: crate::store::Write::add_rows
 pub trait LogRow: Serialize {
-    /// The log's folder in the store.
+    /// Its log's folder.
     const FOLDER: &'static str;
 
-    /// The row as its line, without the line end: every character as it was typed.
+    /// Its line, without the line end: the letters as typed, unless its log escapes them.
     fn line(&self) -> Result<String, serde_json::Error> {
         StoreJson { ascii: false }.write(self)
     }
-}
 
-/// A log outside every task, as its rows add up.
-pub trait Log: FromStr<Err: From<StoreError>> {
-    /// A row of it.
-    type Row: LogRow;
+    /// The text of its log in `tasks`, a write included; empty when there is none yet.
+    fn log_text(tasks: &(impl Tasks + ?Sized)) -> Result<String, StoreError> {
+        tasks.text_at(&format!("{}/{CURRENT}", Self::FOLDER))
+    }
 }

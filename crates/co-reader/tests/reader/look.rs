@@ -13,6 +13,7 @@ use co_github::github::pull_request::Account;
 use co_github::{Association, Head, Login, SearchHit, SearchKind};
 use co_ledger::decisions::{Draft, Ledger};
 use co_reader::{Server, World};
+use co_store::log::LogRow as _;
 use co_store::store::{CURRENT, Store};
 use serde::Deserialize;
 
@@ -129,7 +130,7 @@ impl Desk {
             let checked = draft.checked(&self.approvals, &self.store).expect("a sound draft");
             let ledger = lines.parse::<Ledger>().expect("a ledger");
             let (_, line) = ledger.add(checked, now).expect("a decision");
-            lines.push_str(&line);
+            lines.push_str(&line.line().expect("a line"));
             lines.push('\n');
             fs::write(&log, &lines).expect("the ledger");
         }

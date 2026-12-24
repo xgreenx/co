@@ -639,6 +639,7 @@ impl Store {
 
     /// `write` of the lines `lines` makes from `folder`'s log as it stands under the store lock; a refusal from
     /// `lines` writes nothing.
+    #[cfg(feature = "test-helpers")]
     pub fn log<E: From<StoreError>>(
         &self,
         folder: &str,

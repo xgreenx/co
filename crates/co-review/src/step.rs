@@ -149,7 +149,7 @@ impl Company<'_> {
                 if !open.is_empty() {
                     return Err(Refusal::new(format!("open questions: {}", open.join(", "))).into());
                 }
-                let roster = Roster::in_write(write)?;
+                let roster = Roster::of(write)?;
                 let members = match note.starts_with(STOPPED) {
                     true => Vec::new(),
                     false => self.unanswered(&task, &roster, &questions)?,
@@ -290,7 +290,7 @@ impl Company<'_> {
                 let Some(questions) = self.all_ended(&task.id) else {
                     return Ok(None);
                 };
-                let roster = Roster::in_write(write)?;
+                let roster = Roster::of(write)?;
                 let members = self.unanswered(task, &roster, &questions)?;
                 match task.learned_owed.is_none() && !members.is_empty() {
                     true => Some(LearnedOwed { members }.into()),

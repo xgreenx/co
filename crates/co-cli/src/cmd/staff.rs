@@ -23,7 +23,7 @@ use co_staff::wake::{BESIDE, WAKE};
 use co_staff::wakes::Wakes;
 use co_store::called::called;
 use co_store::raised::{TaskQuestions, TellsQuestions as _};
-use co_store::roster::{Change, Directory, FOLDER, Hire, Proof, Quieted, Roster, Session};
+use co_store::roster::{Change, Directory, Hire, Proof, Quieted, Roster, Session};
 use co_store::store::Store;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -295,10 +295,7 @@ impl QuietArgs {
             by: MANAGER.to_owned(),
             word: None,
         };
-        let line = Change::Quiet(quieted)
-            .line()
-            .map_err(|error| Refusal::new(format!("the line of the pace: {error}")))?;
-        store.log(FOLDER, QUIET, |_| Ok::<_, Refusal>(vec![line]))?;
+        store.write(|write| write.add_rows(&[Change::Quiet(quieted)], QUIET))?;
         ctx.out.print(match self.to {
             Pace::On => "this machine builds one thing at a time, slowly\n",
             Pace::Off => "this machine builds at full speed\n",
@@ -341,10 +338,10 @@ impl HireArgs {
                 "{name} is session {holder} in an open task, whose messages the member would get: give another name"
             )));
         }
-        store.log(FOLDER, HIRE, |log| {
+        store.write(|write| {
             let hire = Hire { session, name, role };
-            let hired = log.parse::<Roster>()?.hire(hire, company.build(), company.now())?;
-            Ok::<_, Refusal>(vec![hired.line()?])
+            let hired = Roster::of(write)?.hire(hire, company.build(), company.now())?;
+            Ok::<_, Refusal>(write.add_rows(&[hired], HIRE)?)
         })?;
         let co = company.records_home()?.co();
         ctx.out.print(format!(
@@ -369,9 +366,9 @@ impl FireArgs {
         let company = &ctx.company;
         let store = company.store(checked)?;
         company.managing(store, "a fire belongs")?;
-        store.log(FOLDER, FIRE, |log| {
-            let fired = log.parse::<Roster>()?.fire(&self.name, company.now())?;
-            Ok::<_, Refusal>(vec![fired.line()?])
+        store.write(|write| {
+            let fired = Roster::of(write)?.fire(&self.name, company.now())?;
+            Ok::<_, Refusal>(write.add_rows(&[fired], FIRE)?)
         })?;
         ctx.out.print(format!("{} left the staff\n", self.name))?;
         Ok(ExitCode::SUCCESS)
@@ -505,15 +502,11 @@ impl<'w> Words<'w> {
     where
         Change: From<T>,
     {
-        let mut made = None;
-        self.store.log(FOLDER, kind, |log| {
-            let roster: Roster = log.parse()?;
-            let change = make(&roster, &self.spoken.proof(), self.clock.now())?;
-            let line = Change::from(change.clone()).line()?;
-            made = Some(change);
-            Ok::<_, Refusal>(vec![line])
-        })?;
-        made.ok_or_else(|| Refusal::new("the staff log took no change"))
+        self.store.write(|write| {
+            let change = make(&Roster::of(write)?, &self.spoken.proof(), self.clock.now())?;
+            write.add_rows(&[Change::from(change.clone())], kind)?;
+            Ok(change)
+        })
     }
 
     /// Asks the daemon to tell the members of the hold or the lift the roster holds now, once each: a change just
@@ -582,7 +575,8 @@ impl UsageArgs {
     fn run(self, ctx: &mut Context<'_>, checked: &Checked<StaffArgs>) -> Result<ExitCode, Refusal> {
         let company = &ctx.company;
         let home = company.home()?;
-        let roster = Roster::of(company.store(checked)?).map_err(|e| Refusal::new(format!("co harness usage: {e}")))?;
+        let roster =
+            Roster::of(&**company.store(checked)?).map_err(|e| Refusal::new(format!("co harness usage: {e}")))?;
         let usages: Vec<HarnessUsage<'_>> = roster
             .members()
             .iter()
@@ -615,7 +609,7 @@ impl RunArgs {
         let company = &ctx.company;
         let home = company.home()?;
         let build = company.build().pinned().map_err(|e| refused(&e))?;
-        let roster = Roster::of(company.store(checked)?).map_err(|e| refused(&e))?;
+        let roster = Roster::of(&**company.store(checked)?).map_err(|e| refused(&e))?;
         let member = roster
             .member(&self.member)
             .ok_or_else(|| refused(&"no member of the staff has that name"))?;
@@ -826,7 +820,7 @@ impl CardArgs {
         co: &str,
         pin: impl FnOnce() -> Result<String, Refusal>,
     ) -> Result<CardText, Refusal> {
-        let roster = Roster::of(desk.store)?;
+        let roster = Roster::of(&**desk.store)?;
         // The roster names a standing member's own session; any other is looked up in every task's log.
         let directory = match roster.by_session(&desk.session.id) {
             Some(_) => None,

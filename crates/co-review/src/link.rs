@@ -357,7 +357,7 @@ impl Company<'_> {
         groups: &[Group],
         author: &str,
     ) -> Result<(), CompanyError> {
-        let roster = Roster::in_write(write)?;
+        let roster = Roster::of(write)?;
         for group in groups {
             let holds = |role: &str| group.iter().any(|position| position == CompanyRoles::position_of(role));
             let holders: Vec<_> = roster.members().iter().filter(|member| holds(&member.role)).collect();

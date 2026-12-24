@@ -8,7 +8,7 @@ use co_core::company::OWNER;
 use co_core::details::{Belongs, Choice, Draft, His, Hold};
 use co_core::{Build, Config, DecisionId, MemberName, QuestionId, Refusal, TaskId, WordId};
 use co_fixtures::tasks::{HEAD, TaskFolder, URL, session, step};
-use co_ledger::decisions::{self, Ends, LOG, Ledger, Level, Reach, RowName};
+use co_ledger::decisions::{self, Ends, Ledger, Level, Reach, RowName};
 use co_messages::awaited::{Add, AddRoute, DoneRoute, Edit, EditRoute, Item, Link};
 use co_messages::button::Act;
 use co_messages::messages::questions::{Asked, Question};
@@ -232,10 +232,10 @@ impl Office {
                 word: None,
                 keeps: keeps.map(str::to_owned),
             };
-            let ledger: Ledger = write.read_log(LOG.folder).expect("the log").parse().expect("a ledger");
+            let ledger = Ledger::of(write).expect("a ledger");
             let checked = draft.checked(&approvals, &*write)?;
             let (decision, line) = ledger.add(checked, said.into())?;
-            write.add_lines(LOG.folder, &[line], "decision").expect("it is written");
+            write.add_rows(&[line], "decision").expect("it is written");
             Ok::<_, Refusal>(decision.id)
         });
         written.expect("it is recorded")

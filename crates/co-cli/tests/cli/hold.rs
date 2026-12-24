@@ -25,6 +25,7 @@ use co_messages::members::KeptStaff;
 use co_messages::queue::{Item, OpenRoute};
 use co_messages::word::{NotSaid, Said, ShowRoute, Word};
 use co_staff::card::Card;
+use co_store::log::LogRow as _;
 use co_store::roster::{Change, Directory, FOLDER, Roster};
 use co_store::store::{Store, StoreError};
 use co_watch::ring::Staff as _;

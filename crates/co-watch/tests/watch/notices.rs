@@ -25,6 +25,7 @@ use co_messages::messages::record::{
 };
 use co_messages::messages::room::Room;
 use co_reader::{FieldList, ReportReader};
+use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER};
 use co_store::store::{Store, Writer};
 use co_store::task::{LoadError, NoCarry, Step, Task, Tasks as _};

@@ -458,7 +458,7 @@ impl RemindCommand {
     pub fn run(self, office: &Office<'_>) -> Result<String, Refusal> {
         office.store.write(|write| {
             office.managers(&format!("reminders for {OWNER} belong"))?;
-            let open = write.log::<Reminders>()?;
+            let open = Reminders::of(write)?;
             let (said, line, kind) = match self {
                 RemindCommand::Add(add) => {
                     let (r, line) = open.add(add.due, &add.text, add.link.as_deref(), office.now)?;

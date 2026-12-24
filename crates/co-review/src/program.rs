@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 use co_core::company::PROGRAM_REPOSITORY;
 use co_core::{Cell as _, NoteId, OneLine as _, pattern};
 use co_ledger::Signature;
-use co_ledger::notes::{Ending, LOG, Move, Moving, Note, Notes, Program, State, Without};
+use co_ledger::notes::{Ending, Move, Moving, Note, Notes, Program, State, Without};
 use co_store::store::Write;
 use co_store::{Plan, Row};
 use regex::Regex;
@@ -172,7 +172,7 @@ impl Company<'_> {
     pub fn note_tasks(&self, task_id: &str) -> Result<Planned, CompanyError> {
         let store = self.store;
         store.write(|write| {
-            let notes: Notes = write.read_log(LOG.folder)?.parse()?;
+            let notes = Notes::of(write)?;
             let last = LastPlanned::of(store, task_id)?;
             let file = HandFile::Plan;
             let with_rows = |held: &str| {
@@ -198,7 +198,7 @@ impl Company<'_> {
         (before, after): (&str, &str),
     ) -> Result<(), CompanyError> {
         for id in built(before, after) {
-            let notes: Notes = write.read_log(LOG.folder)?.parse()?;
+            let notes = Notes::of(write)?;
             if notes
                 .note(id)
                 .is_ok_and(|standing| !matches!(standing.state, State::Ended(_)))
@@ -213,7 +213,7 @@ impl Company<'_> {
                     at: write.now().into(),
                 };
                 let (_, line) = notes.move_to(id, moving, signature, &self.config.approvals)?;
-                write.add_lines(LOG.folder, &[line], &format!("{id} built"))?;
+                write.add_rows(&[line], &format!("{id} built"))?;
             }
         }
         Ok(())

@@ -29,6 +29,7 @@ use co_review::findings::Findings;
 use co_review::holds::Untold;
 use co_review::live::{AtHead, Live, Read};
 use co_review::verdict::{Judgment, Word};
+use co_store::log::LogRow as _;
 use co_store::roster::{CLAUDE, Change, FOLDER, Session};
 use co_store::store::StoreError;
 use co_store::task::{Carries, Entry, NoCarry, Task, Tasks};

@@ -4,10 +4,11 @@ use std::error::Error;
 
 use co_core::{Approvals, At, Build, Config, HookRoom, NoteId, Refusal};
 use co_ledger::notes::{
-    AnyOf, End, Ending, Event, Form, How, Known, Move, Moving, Needed, NoForm, Notes, On, Place, Program, Shown,
+    AnyOf, End, Ending, Event, Form, How, Known, Line, Move, Moving, Needed, NoForm, Notes, On, Place, Program, Shown,
     Source, Standing, State, Text, TextError, Topic, Touch, Without,
 };
 use co_ledger::{LogError, Signature};
+use co_store::log::LogRow as _;
 
 /// The move of a note its reader takes as written.
 const LIVE: Move = Move::Live {
@@ -119,8 +120,8 @@ impl Log {
     }
 
     /// The note a change returns, its line appended; the log read again holds the same.
-    fn kept(&mut self, (standing, line): (Standing, String)) -> NoteId {
-        self.text.push_str(&format!("{line}\n"));
+    fn kept(&mut self, (standing, line): (Standing, Line)) -> NoteId {
+        self.text.push_str(&format!("{}\n", line.line().expect("a line")));
         let id = standing.note.id;
         assert_eq!(self.notes().note(id).ok(), Some(&standing));
         id

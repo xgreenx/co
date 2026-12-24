@@ -19,6 +19,7 @@ use co_fixtures::github::{Batch, FakeGitHub};
 use co_fixtures::logs::Warnings;
 use co_fixtures::{Suite, member_name};
 use co_store::board::{Board, BoardError, Boards, Form, Listed, ListedSeat, Member, OpenBlocker, Pr, Table};
+use co_store::log::LogRow as _;
 use co_store::page::Page;
 use co_store::publish::LOG;
 use co_store::raised::{Raised, RaisedId, Stands, TaskQuestions, TellsQuestions};

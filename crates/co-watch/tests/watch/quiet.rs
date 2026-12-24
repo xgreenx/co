@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use co_core::At;
+use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER, Quieted};
 use co_store::store::{Store, StoreError};
 use co_watch::duty::Duty;

@@ -1,11 +1,12 @@
 //! The owner's answers in the ledger of the company's store: each stands there once, for the row that asked.
 
+use co_store::log::LogRow as _;
 use std::sync::Arc;
 
 use co_cli::cmd::daemon::deciding::LedgerDecides;
 use co_core::{Build, Config, DecisionId, Way};
 use co_fixtures::tasks::{TaskFolder, session};
-use co_ledger::decisions::{LOG, Ledger, Level};
+use co_ledger::decisions::{Ledger, Level, Line};
 use co_messages::button::Mark;
 use co_messages::msg::question::{Decides as _, OwnersAnswer};
 use co_messages::question::About;
@@ -62,7 +63,7 @@ fn an_answer_is_one_decision_however_often_it_is_recorded() {
     let second = decide(&answer(2), "Gone", None);
     assert_ne!(second, first);
 
-    let log = folder.shared().read_log(LOG.folder).expect("the log");
+    let log = folder.shared().read_log(Line::FOLDER).expect("the log");
     let ledger: Ledger = log.parse().expect("a ledger");
     let rows = |id: DecisionId| {
         let decision = ledger.recorded(id).expect("it stands");
@@ -80,7 +81,7 @@ fn an_answer_is_one_decision_however_often_it_is_recorded() {
     // Two answers end the same decision: the later one finds it replaced, and stands all the same.
     let third = decide(&answer(3), "Menu", Some(first));
     let fourth = decide(&answer(4), "Menu", Some(first));
-    let log = folder.shared().read_log(LOG.folder).expect("the log");
+    let log = folder.shared().read_log(Line::FOLDER).expect("the log");
     let ledger: Ledger = log.parse().expect("a ledger");
     let supersedes = |id| ledger.recorded(id).expect("it stands").supersedes;
     assert_eq!((supersedes(third), supersedes(fourth)), (Some(first), None));

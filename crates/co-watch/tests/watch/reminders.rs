@@ -22,7 +22,7 @@ impl Desk {
     fn remind(&self, line: impl FnOnce(&Reminders, Timestamp) -> Line) {
         self.store
             .write(|write| {
-                let open: Reminders = write.log().unwrap();
+                let open = Reminders::of(write).unwrap();
                 write.add_rows(&[line(&open, SET.parse().unwrap())], "reminder")
             })
             .unwrap();

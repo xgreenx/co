@@ -27,9 +27,9 @@ use co_core::{
     PrLinked, Presence, Refusal, StaffList, StaffRoute, StaffRow, StepTaken, TaskId, Verdict,
 };
 use co_ledger::Signature;
-use co_ledger::decisions::{Draft, Ends, LOG, Ledger, Level, Reach};
+use co_ledger::decisions::{Draft, Ends, Ledger, Level, Line, Reach};
 use co_ledger::notes::{
-    AnyOf, Event as Trigger, Form, LOG as NOTES, Move, Moving, Needed, Notes, On, Program, Showing, Shown, Source,
+    AnyOf, Event as Trigger, Form, Line as NoteLine, Move, Moving, Needed, Notes, On, Program, Showing, Shown, Source,
     Topic, Without,
 };
 use co_messages::members::KeptStaff;
@@ -52,6 +52,7 @@ use co_page::tasks::{OpenTasks, Standing, TasksRoute};
 use co_page::waits::WaitsRoute;
 use co_page::wishes::WishesRoute;
 use co_shown::{PageList, PageScreen, Screens, Stored};
+use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER as STAFF};
 use co_store::store::{CURRENT, Store};
 use co_watch::versions::VersionsRoute;
@@ -510,7 +511,7 @@ impl Company {
 
     /// Records the decision `draft`.
     fn record(&self, draft: Draft) -> Outcome {
-        let folder = self.tasks().join(LOG.folder);
+        let folder = self.tasks().join(Line::FOLDER);
         fs::create_dir_all(&folder)?;
         let log = folder.join(CURRENT);
         let text = if log.exists() {
@@ -523,7 +524,7 @@ impl Company {
         let (_, line) = text
             .parse::<Ledger>()?
             .add(checked, "2026-05-04T09:00:00+00:00".parse()?)?;
-        Ok(fs::write(log, format!("{text}{}\n", line.trim_end()))?)
+        Ok(fs::write(log, format!("{text}{}\n", line.line()?))?)
     }
 
     /// `body` at the end of the log of `task`, by `session`.
@@ -547,7 +548,7 @@ impl Company {
 
     /// Adds the note `form`, written at `at`; its reader lets it in when `live`, found by `found` too.
     fn learn(&self, at: &str, form: Form, live: bool, found: Option<Topic>) -> Outcome<NoteId> {
-        let folder = self.tasks().join(NOTES.folder);
+        let folder = self.tasks().join(NoteLine::FOLDER);
         fs::create_dir_all(&folder)?;
         let log = folder.join(CURRENT);
         let mut text = if log.exists() {
@@ -560,7 +561,7 @@ impl Company {
         let (standing, line) = text
             .parse::<Notes>()?
             .add(form.checked(&approvals)?, "dev-1", None, written)?;
-        text = format!("{text}{}\n", line.trim_end());
+        text = format!("{text}{}\n", line.line()?);
         if live {
             let moving = Moving {
                 to: Move::Live {
@@ -576,7 +577,7 @@ impl Company {
             };
             let notes = text.parse::<Notes>()?;
             let (_, line) = notes.move_to(standing.note.id, moving, signature, &approvals)?;
-            text = format!("{text}{}\n", line.trim_end());
+            text = format!("{text}{}\n", line.line()?);
         }
         fs::write(log, text)?;
         Ok(standing.note.id)

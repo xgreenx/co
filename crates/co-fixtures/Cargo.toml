@@ -31,6 +31,7 @@ tracing-subscriber = { workspace = true, optional = true }
 [features]
 # The test drivers, which the suites' dev-dependencies enable.
 test-helpers = [
+    "co-store/test-helpers",
     "dep:indexmap",
     "dep:jiff",
     "dep:rustix",
