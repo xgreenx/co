@@ -277,7 +277,9 @@ export function hands(sky, V, does, close, signal) {
           if (down) down.last = left
           return
         }
-        const pressed = down && !down.moved && end === 'pointerup' ? down.thing : null
+        // A finger that took a member and lifts before it pulled is a slow tap.
+        const tapped = down && (!down.moved || (does.carry.busy() && !down.pulled))
+        const pressed = tapped && end === 'pointerup' ? down?.thing : null
         held?.touch?.free()
         held = undefined
         down = undefined
