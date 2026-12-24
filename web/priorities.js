@@ -31,7 +31,7 @@ export function priorities(place, open, send) {
   let parts = {}
   /** The orbits of the tasks he moved, until the answers have them, the latest last. @type {Map<string, Orbit | null>} */
   const moved = new Map()
-  /** The moves that were written down since the tasks were last read. @type {Set<Move>} */
+  /** The moves that were written down, or may have been, since the tasks were last read. @type {Set<Move>} */
   const written = new Set()
   /** The latest move. @type {Move | undefined} */
   let last
@@ -64,6 +64,8 @@ export function priorities(place, open, send) {
    * @param {string} id @param {string} name @param {Orbit | null} from @param {Orbit | null} to @param {Word} word
    */
   function start(id, name, from, to, word) {
+    // The next move takes the button that sends an unanswered one again, so that task goes back to where the answers have it.
+    if (last?.is === 'lost') moved.delete(last.id)
     const real = parts.tasks?.tasks ?? []
     const before = firstTasks(after(real, moved))
     moved.delete(id)
@@ -88,7 +90,11 @@ export function priorities(place, open, send) {
         written.add(move)
       } else {
         Object.assign(move, { is: 'lost', again: went.again })
+        // It may have been written down all the same: the next answers say it.
+        written.add(move)
       }
+      // What went wrong is told, also once he has moved another task.
+      if (move.is !== 'said' && last?.id !== move.id) last = move
       draw()
     })
   }

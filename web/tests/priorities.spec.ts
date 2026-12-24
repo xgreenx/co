@@ -46,7 +46,8 @@ test('another orbit moves the task at once, shows who switches, and can be undon
   await expect(orbit(page, 'Later').locator('.name')).toContainText(['Garden shop'])
 })
 
-// Breaks: leave a refused task on its new orbit; or send a line without an answer as a new one.
+// Breaks: leave a refused task on its new orbit; send a line without an answer as a new one; or keep
+// it on its new orbit once the next answers have it elsewhere.
 test('a refused move goes back and says why, and one without an answer goes again as the same', async ({ company, page }) => {
   company.press = (sent) => (sent.send === 'ask' ? { refused: 'All work stands still.' } : undefined)
   await company.open('/#priorities')
@@ -60,12 +61,44 @@ test('a refused move goes back and says why, and one without an answer goes agai
   company.press = (sent) => (sent.send === 'ask' ? { ask: { sentence: 'Garden shop to Next', mark: 'c4' } } : undefined)
   await choice.selectOption('Next')
   await expect(follows).toContainText('No answer came.')
+  await expect(orbit(page, 'Next').locator('.name')).toHaveText(['Recipe book', 'Garden shop'])
+  company.move('store')
+  await expect(orbit(page, 'Now').locator('.name')).toHaveText(['Garden shop', 'Bus times'])
   company.press = writes
   await follows.getByRole('button', { name: 'Send it again' }).click()
   await expect(follows).toContainText('Moved.')
   const forms = company.sent.flatMap((sent) => (sent.send === 'word' ? [sent.form] : []))
   expect(forms).toHaveLength(2)
   expect(new Set(forms).size).toBe(1)
+})
+
+// Breaks: keep an unanswered task on its new orbit after another move; or tell of the latest move alone.
+test('a move that failed is told, and leaves its task in place, also after another move', async ({ company, page }) => {
+  const asked = { ask: { sentence: 'Garden shop to Next', mark: 'c4' } }
+  company.press = (sent) => (sent.send === 'ask' ? asked : undefined)
+  await company.open('/#priorities')
+  const follows = page.locator('#priorities aside')
+  await page.getByRole('combobox', { name: 'Orbit of Garden shop' }).selectOption('Next')
+  await expect(follows).toContainText('No answer came.')
+  company.press = writes
+  await page.getByRole('combobox', { name: 'Orbit of Old maps' }).selectOption('Now')
+  await expect(follows).toContainText('Moved.')
+  await expect(orbit(page, 'Now').locator('.name')).toHaveText(['Garden shop', 'Bus times', 'Old maps'])
+
+  let refuse = () => {}
+  company.press = (sent) => {
+    if (sent.send !== 'ask' || !('task' in sent.word) || sent.word.task !== 'T-0001') return writes(sent)
+    return new Promise((done) => {
+      refuse = () => done({ refused: 'All work stands still.' })
+    })
+  }
+  await page.getByRole('combobox', { name: 'Orbit of Garden shop' }).selectOption('Later')
+  await page.getByRole('combobox', { name: 'Orbit of Recipe book' }).selectOption('Later')
+  await expect(follows).toContainText('Recipe book to Later')
+  refuse()
+  await expect(follows).toContainText('All work stands still.')
+  await expect(orbit(page, 'Now').locator('.name')).toHaveText(['Garden shop', 'Bus times', 'Old maps'])
+  await expect(orbit(page, 'Later').locator('.name')).toHaveText(['Recipe book'])
 })
 
 test('a task is unplaced only as long as nobody has placed it', async ({ company, page }) => {
