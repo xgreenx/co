@@ -231,7 +231,6 @@ impl Merged<'_, '_> {
 /// One `roles` call: its checkout, the catalog there and its personality.
 struct Run<'r, 'c> {
     company: &'r Company<'c>,
-    checked: &'r Checked<RolesArgs>,
     merged: &'r Merged<'r, 'c>,
     root: &'r PathBuf,
     catalog: &'r Catalog,
