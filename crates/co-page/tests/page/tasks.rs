@@ -85,8 +85,8 @@ fn a_piece_that_is_done_with_a_note_is_done() {
     assert_eq!(task.filled, Some(Filled { done: 1, all: 2 }));
 }
 
-/// The name of a piece and the sentence on it are whole, and a name it may not show hides both. Break: show the label as
-/// it is written, or judge its name alone.
+/// The name of a piece and the sentence on it are whole, and a piece that names what is listed is missing. Break: show the
+/// label as it is written.
 #[test]
 fn a_piece_has_a_name_and_a_whole_sentence() {
     let page = Page::open();
