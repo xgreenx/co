@@ -18,6 +18,7 @@ import { chipless, rested } from './look/chip.js'
 import { plain } from './look/plain.js'
 import { beat, mark, marked, past, spots } from './marks.js'
 import { names } from './names.js'
+import { said } from './said.js'
 import { signs } from './signs.js'
 import { titles } from './titles.js'
 import { touch } from './touch.js'
@@ -27,7 +28,7 @@ import { view } from './view.js'
 await style('space.css')
 
 /** @import { Object3D } from 'three' */
-/** @import { Parts, Shape, Task } from '../answers.js' */
+/** @import { Parts, Shape, Task, Tasks } from '../answers.js' */
 /** @import { Places } from '../map/places.js' */
 /** @import { Put } from './carry.js' */
 /** @import { Thing } from './hands.js' */
@@ -54,6 +55,8 @@ const COMPANY = 12
 const STEP_OUT = 34
 /** What a planet from far takes up at least, px of radius. */
 const LIGHT = 5
+/** A pointer this close to its middle means a planet, however small it is, px. */
+const LEAST = 20
 /** Dots a point, each way: at most, and where a processor draws. */
 const SHARPEST = 1.35
 const COARSE = 0.5
@@ -109,7 +112,10 @@ export function space(place, open, { bar, over, beside = [], put }, lost, look =
   sky.tabIndex = -1
   place.classList.add('space')
   place.append(sky, outside.layer, none)
-  const chooser = look.chooser?.(bar, () => moved())
+  const chooser = look.chooser?.(bar, () => {
+    decided.show(chooser?.decisions() ?? true)
+    moved()
+  })
   bar.prepend(home)
   const setTitles = titles()
   const named = names(layer)
@@ -203,6 +209,16 @@ export function space(place, open, { bar, over, beside = [], put }, lost, look =
     signal,
   )
 
+  /** Whether a planet or a member is meant at a place of the screen. @param {{ x: number, y: number }} q @param {boolean} finger */
+  const meant = (q, finger) => !!carried.under(q, finger) || [sun, ...order].some((one) => one.seen && Math.hypot(one.x - q.x, one.y - q.y) < Math.max(LEAST, one.px))
+  const decided = said(sky, layer, V, (task) => bodies.get(task), (task) => called(/** @type {Body} */ (bodies.get(task)).task), meant, moved)
+  decided.show(chooser?.decisions() ?? true)
+  scene.add(decided.object)
+  /** The answer of the tasks with which the decisions were asked last. @type {Tasks | null | undefined} */
+  let askedWith
+  /** What was written over the last picture. @type {ReturnType<typeof setTitles>} */
+  let written = []
+
   const travels = () => !still.matches && !document.hidden && (front || !!behind)
 
   /** He has done something. */
@@ -288,6 +304,7 @@ export function space(place, open, { bar, over, beside = [], put }, lost, look =
     const members = crew.frame(travels() ? dt : 0, still.matches, balls, V.eye, V.size.h, clock)
     const fastest = write(members.drawn)
     carried.frame()
+    if (decided.frame(clock, renderer.getPixelRatio(), sun, written)) lively = true
     if (ready) renderer.render(scene, V.eye)
     if (lively) {
       watch(gap)
@@ -363,7 +380,8 @@ export function space(place, open, { bar, over, beside = [], put }, lost, look =
       ...named(fliers, V),
     ]
     const covered = [...head, ...covers(beside)]
-    const written = setTitles(shown, covered)
+    written = setTitles(shown, covered)
+    decided.write(covered, edges(head))
     const fastest = signed(fliers, V)
 
     const turn = { cos: Math.cos(V.at.turn), sin: Math.sin(V.at.turn), slant: Math.sin(V.at.slant), flat: Math.cos(V.at.slant) }
@@ -590,6 +608,13 @@ export function space(place, open, { bar, over, beside = [], put }, lost, look =
       none.textContent = tasks ? 'No open task.' : tasks === null ? 'The tasks have no answer now.' : 'Reading the tasks…'
       lay(parts)
       crew.update(parts)
+      // One mark tells of tasks and decisions, and the page reads the tasks anew when it moves, not too often. With no
+      // tasks the page has put away all it read: what may be shown has changed.
+      if (tasks !== askedWith) {
+        askedWith = tasks
+        if (tasks) decided.ask()
+        else decided.clear()
+      }
       ask()
     },
     live(life) {
@@ -633,6 +658,7 @@ export function space(place, open, { bar, over, beside = [], put }, lost, look =
       for (const one of [...bodies.values()]) drop(one)
       heaven.close()
       small.close()
+      decided.close()
       carried.close()
       crew.close()
       floor.close()
