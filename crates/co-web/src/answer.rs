@@ -36,8 +36,7 @@ pub(crate) enum Answer {
     /// 200: where a browser at the door stands, as JSON, and the cookie it looks with from now on.
     AtDoor { json: String, cookie: Option<String> },
     /// 400 where the question does not fit its route, 502 where the daemon has no answer, 503 where too many wait, 507
-    /// where no file has room;
-    /// each with its reason.
+    /// where no file has room; each with its reason.
     Without(NoAnswer),
     /// 400: a request that was not read whole, or carries a body.
     BadRequest,

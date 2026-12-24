@@ -300,9 +300,14 @@ impl Files {
         Ok(None)
     }
 
+    /// Makes the folder where there is none: nobody else reads in it.
+    fn make(&self) -> io::Result<()> {
+        DirBuilder::new().recursive(true).mode(0o700).create(&self.folder)
+    }
+
     /// A new file, which takes its bytes as they are written to it.
     pub fn receive(&self) -> io::Result<Incoming<'_>> {
-        DirBuilder::new().recursive(true).mode(0o700).create(&self.folder)?;
+        self.make()?;
         let path = self
             .folder
             .join(format!("{}.{PART}", hex::encode(<[u8; 16]>::random()?)));
@@ -324,12 +329,9 @@ impl Files {
     /// Deletes each file that no word of `named` names for a day, and each that stopped arriving an hour ago. Whether
     /// there is room for one more that waits, on the disk too.
     pub(crate) fn tidy(&self, named: &BTreeSet<&Sum>, now: Timestamp) -> io::Result<bool> {
-        let listed = match fs::read_dir(&self.folder) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(true),
-            listed => listed?,
-        };
+        self.make()?;
         let mut waiting = 0;
-        for entry in listed {
+        for entry in fs::read_dir(&self.folder)? {
             let entry = entry?;
             let name = entry.file_name();
             let Some((stem, ending)) = name.to_str().and_then(|name| name.split_once('.')) else {
