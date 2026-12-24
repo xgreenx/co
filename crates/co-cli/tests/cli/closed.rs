@@ -648,6 +648,12 @@ fn a_folder_that_holds_a_closed_path_goes_to_no_command_that_goes_through_it() -
         "watch 'grep -r x ~/team'",
         "watch -n 5 'rg --hidden --color=never x ~/team'",
         "grep -r x $(find ~ -name .vault | sort)",
+        "find ~ -name .vault | { wc -l < notes; xargs grep -r x; }",
+        "find ~ -name .vault | wc -l $(xargs grep -rl x)",
+        "flock 9 grep -r x ~/team",
+        "watch 'FOO=1 grep -r x ~/team'",
+        "env A='b c' grep -r x ~/team",
+        "env --unset A grep -r x ~/team",
     ] {
         assert!(desk.refuses(line)?, "runs: {line}");
     }

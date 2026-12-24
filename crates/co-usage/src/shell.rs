@@ -159,7 +159,10 @@ impl Ran {
                 opens = word.ends_with(OPENERS);
                 return true;
             }
-            if mem::replace(&mut unsets, run_by_another && word.as_str() == "-u") {
+            if mem::replace(
+                &mut unsets,
+                run_by_another && ["-u", "--unset"].contains(&word.as_str()),
+            ) {
                 // `env -u` takes the name after it.
                 return true;
             }

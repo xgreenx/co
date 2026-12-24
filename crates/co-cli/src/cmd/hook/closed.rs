@@ -95,6 +95,8 @@ const HANDED: [&str; 7] = [
 ];
 /// Those that name a file of their own before the command.
 const FILE_FIRST: [&str; 2] = ["flock", "script"];
+/// Those that set variables for the command.
+const SETTERS: [&str; 2] = ["env", "sudo"];
 /// Those whose print a command around them can take for the names of files.
 const NAMERS: [&str; 5] = ["echo", "find", "ls", "printf", "readlink"];
 /// The options that keep a search to files of some names.
@@ -512,7 +514,7 @@ impl Look<'_> {
             true => outer.clone(),
             false => takers,
         };
-        let counted = |(ran, next): (&Ran, &Ran)| ran.then == Then::Pipe && next.program == "wc";
+        let counted = |(ran, next): (&Ran, &Ran)| ran.then == Then::Pipe && tallies(next);
         let counted = all.iter().zip(all.iter().skip(1)).map(counted).collect::<Vec<_>>();
         let named = all.into_iter().enumerate().find_map(|(at, ran)| {
             self.piped = mem::replace(&mut before, ran.then) == Then::Pipe;
@@ -1248,6 +1250,12 @@ fn opens_named(ran: &Ran) -> bool {
     TAKERS.contains(&ran.program.as_str()) && (ran.program == "read" || !started_by(ran).is_some_and(lists))
 }
 
+/// Whether `ran` counts all that is written to it: a `wc` that reads nothing else.
+fn tallies(ran: &Ran) -> bool {
+    let short = |arg: &String| arg.starts_with('-') && !arg.starts_with("--");
+    ran.program == "wc" && ran.from.is_empty() && ran.args.iter().all(short)
+}
+
 /// The line that `started` is, where it stands in quotes as one word, as in `watch 'grep x notes'`.
 fn in_quotes(started: &Ran) -> Option<String> {
     let words = iter::once(&started.spelled).chain(&started.args);
@@ -1277,11 +1285,12 @@ fn started_by(ran: &Ran) -> Option<Ran> {
         };
         let option = mem::replace(&mut before, arg);
         let short = option.len() == 2 && option.starts_with('-') && option.ends_with(|c| valued.contains(c));
-        // A line in quotes can hold a `=` past its first word.
-        let sets = arg
-            .split_once('=')
-            .is_some_and(|(name, _)| !name.contains(char::is_whitespace));
-        if short || HANDED.contains(&option) || counts(arg) || arg.starts_with('-') || sets || mem::take(&mut file) {
+        if short || HANDED.contains(&option) || arg.starts_with('-') || mem::take(&mut file) {
+            continue;
+        }
+        // Any other with a blank in it is a line in quotes.
+        let sets = arg.contains('=') && (SETTERS.contains(&program) || !arg.contains(char::is_whitespace));
+        if sets || counts(arg) {
             continue;
         }
         at = Some(place);
