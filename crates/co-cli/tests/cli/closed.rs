@@ -686,7 +686,7 @@ fn a_wildcard_is_refused_where_the_disk_holds_the_closed_path_it_can_stand_for()
         "find ~ -name app",
         "find ~ -type l | xargs readlink",
         "find ~ -type d | xargs ls",
-        "find ~ -name none -o -name gone | xargs cat",
+        "find ~ -name none -o -name lost | xargs cat",
         "find ~ -type d \\( -name a -o -name b \\) -prune -o -type d -name c | while read d; do du $d; done",
         "cat ~/team/*/app/none",
         "cd ~/team && cat */none",
