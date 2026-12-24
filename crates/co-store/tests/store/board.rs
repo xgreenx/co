@@ -99,6 +99,7 @@ impl On<'_> {
             base_sha: None,
             since: None,
             since_bytes: 0,
+            unled: false,
             findings: Vec::new(),
             read: None,
             since_base: None,

@@ -154,6 +154,10 @@ fn is_zero(n: &u64) -> bool {
     *n == 0
 }
 
+fn is_false(held: &bool) -> bool {
+    !held
+}
+
 /// A task's creation: its title and the repos it starts in.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Created {
@@ -490,6 +494,9 @@ pub struct Verdict {
     /// The length of the diff since that commit.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub since_bytes: u64,
+    /// Whether the company had no team lead when it was given, so that the manager has the lead's part in the review.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub unled: bool,
 }
 
 impl Verdict {

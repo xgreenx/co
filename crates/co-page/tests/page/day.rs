@@ -233,6 +233,7 @@ pub(crate) fn verdict(on: &str) -> Verdict {
         since_base: None,
         since: None,
         since_bytes: 0,
+        unled: false,
     }
 }
 

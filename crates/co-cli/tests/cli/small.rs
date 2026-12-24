@@ -14,7 +14,7 @@ use std::time::Duration;
 use co_core::company::OWNER_LOGIN;
 use co_core::{Acts, At, Build, Config, Decision, PrState, PullRequestRef, Refusal, TaskId};
 use co_fixtures::github::{ALL_METHODS, FakeGitHub, Repo as _, ci_at, opened};
-use co_fixtures::tasks::{HEAD, session, subject};
+use co_fixtures::tasks::{HEAD, pull, session, subject};
 use co_github::{Activity, AskAgain, Carry, Login, MergeMethod, MergeState, MergeStatus, RollupState};
 use co_messages::queue::HeldPr;
 use co_review::company::{Assignment, Company, CompanyError};
@@ -26,6 +26,7 @@ use co_review::verdict::Judgment;
 use co_store::raised::{TaskQuestions, TellsQuestions};
 use co_store::roster::{Change, FOLDER};
 use co_store::store::{Store, StoreError};
+use co_store::task::{NoCarry, Tasks as _, Who};
 use tempfile::TempDir;
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
@@ -277,7 +278,7 @@ fn github() -> Outcome<FakeGitHub> {
 }
 
 /// Breaks, each in turn, in `sample`: empty `always` in `routing.toml`, and no review is missing;
-/// take `agents/reviewer.md` away, and no prompt is written; take `sample = true` out of `company.toml`, and an untouched
+/// leave `unled` out of a verdict, and its turn waits for a team lead; take `agents/reviewer.md` away, and no prompt is written; take `sample = true` out of `company.toml`, and an untouched
 /// copy is served.
 #[test]
 fn a_copy_of_the_small_company_takes_a_request_to_its_merge() -> Outcome {
@@ -332,7 +333,54 @@ fn a_copy_of_the_small_company_takes_a_request_to_its_merge() -> Outcome {
     assert_eq!(missing()?, Some(vec![vec!["developer".to_owned()]]));
     office.approve(&github, "rev-1", task)??;
     assert_eq!(missing()?, Some(Vec::new()));
+    let judged = office.store.load(task)?;
+    let turn = judged.turns(&mut NoCarry).turn(&pull(FIRST))?.ok_or("no turn")?;
+    assert_eq!((turn.who, turn.notify), (Who::Merge, vec!["local_manager".to_owned()]));
 
     assert_eq!(office.merge(&github)?, Ok(MergeMethod::Squash));
+    Ok(())
+}
+
+/// The small company without its reviewer: a developer reads a colleague's pull request by its own card. Breaks, each in
+/// turn, in `co roles review`: ask the pin for the reviewer's prompt; send its reader to `agents/reviewer.md`.
+#[test]
+fn a_company_without_a_reviewer_has_a_developer_review() -> Outcome {
+    let small = Small::open()?;
+    let root = small.root();
+    let edit = |file: &str, change: &dyn Fn(String) -> Option<String>| -> Outcome {
+        let path = root.join(file);
+        let text = change(fs::read_to_string(&path)?).ok_or("the sample reads otherwise")?;
+        Ok(fs::write(&path, text)?)
+    };
+    fs::remove_file(root.join("agents/reviewer.md"))?;
+    edit("docs/org.md", &|text| {
+        let row = text.lines().find(|line| line.starts_with("| **Reviewer** |"))?;
+        Some(text.replace(&format!("{row}\n"), ""))
+    })?;
+    edit("build/company.toml", &|text| Some(text.replace("sample = true\n", "")))?;
+    let commit = small.push(&["build", "docs", "agents"], "The company");
+    edit("build/roles.toml", &|text| {
+        let (before, _) = text.split_once("[role.reviewer]")?;
+        Some(before.replace(NO_COMMIT, &commit))
+    })?;
+    small.co(&["settings"])?;
+    small.co(&["roles", "gen"])?;
+    let pin = small.push(&["build", ".claude"], "The prompts");
+    let review = [
+        "roles",
+        "review",
+        FIRST,
+        "--name",
+        "review-1",
+        "--manager",
+        "local_manager",
+        "--pin",
+        &pin,
+    ];
+    let prompt = small.co(&review)?;
+    assert!(
+        prompt.contains(FIRST) && !prompt.contains("agents/reviewer.md"),
+        "{prompt}"
+    );
     Ok(())
 }

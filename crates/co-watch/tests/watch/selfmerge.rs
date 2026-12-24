@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use co_core::{Acts, Decision, Doer, PrLinked, PrState, PullRequestRef, Refusal, RunRef};
+use co_core::{Acts, Build, Decision, Doer, PrLinked, PrState, PullRequestRef, Refusal, RunRef};
 use co_fixtures::github::{Batch, FakeGitHub};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, TaskFolder, URL, pull, session, verdict_of};
@@ -260,6 +260,7 @@ impl Desk {
                 hearing: Arc::new(Unasked),
                 clock: Arc::new(At(now)),
                 limits: Arc::default(),
+                roles: Arc::new(Build::compiled().roles().expect("the roles")),
             },
             staff,
             github: Arc::new(github),

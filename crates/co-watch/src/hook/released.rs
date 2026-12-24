@@ -2,7 +2,7 @@
 //! tag ended.
 
 use crate::hook::notices::{Linked, Present};
-use co_core::{Decision, RELEASE_OPERATOR, ReleaseRef, Sha, Subject};
+use co_core::{CompanyRoles, Decision, RELEASE_OPERATOR, ReleaseRef, Sha, Subject};
 use co_github::ActionsRun;
 use co_store::index::Index;
 use std::collections::BTreeMap;
@@ -12,15 +12,16 @@ use std::fmt;
 pub(crate) struct Approved(pub(crate) BTreeMap<ReleaseRef, Linked>);
 
 impl Approved {
-    /// Those at `sha` in the open tasks of `index`: the operator hears, or its task's team lead when it left or is not
-    /// `present`.
-    pub(crate) fn at(index: &Index, sha: &Sha, present: &Present<'_>) -> Approved {
+    /// Those at `sha` in the open tasks of `index`, by whoever is the release operator of a company with `roles`: that
+    /// member hears, or its task's team lead when it left or is not `present`.
+    pub(crate) fn at(index: &Index, sha: &Sha, roles: &CompanyRoles, present: &Present<'_>) -> Approved {
+        let operator = roles.holder(RELEASE_OPERATOR);
         let sha = sha.to_string();
         let mut approved = BTreeMap::new();
         for task in index.open() {
             for given in task.verdicts() {
                 let verdict = given.body;
-                if verdict.role == RELEASE_OPERATOR
+                if verdict.role == operator
                     && verdict.decision == Decision::Approve
                     && verdict.sha.as_ref() == Some(&sha)
                     && let Subject::Release(release) = &verdict.subject

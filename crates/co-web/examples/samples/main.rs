@@ -480,6 +480,7 @@ impl Company {
             since_base: None,
             since: None,
             since_bytes: 0,
+            unled: false,
         };
         self.log(task, "2026-05-04T09:30:00+00:00", author, verdict("developer").into())?;
         if approved {

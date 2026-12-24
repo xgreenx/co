@@ -733,6 +733,29 @@ fn a_watcher_s_message_to_no_member_is_refused_and_logs_nothing() {
     assert_eq!(desk.seq(), before);
 }
 
+/// A watcher's message to a role of co's own that nobody has goes to the manager, once where the duty tells the managers
+/// the same.
+///
+/// Breaks, each in turn: refuse it, and a duty that tells the team lead fails at every pass; send it whatever the
+/// managers were told, and they read each alert twice.
+#[test]
+fn a_watcher_s_message_to_a_team_lead_nobody_is_goes_to_the_managers_once() {
+    let desk = Desk::new();
+    let sends = desk.watcher(Reach {
+        directory: Arc::new(directory()),
+    });
+    let send = |address: &str, text: &str| {
+        sends
+            .send(address, text, true, Wake::Now)
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
+    let drill = send("team-lead", "the drill failed");
+    let sent = desk.logged(drill);
+    assert_eq!((sent.address.as_str(), sent.to), ("manager", vec![BOSS.to_owned()]));
+    let alert = send("manager", "the disk is full");
+    assert_eq!(send("team-lead", "the disk is full"), alert);
+}
+
 /// A watcher's message to a member that is off goes to the managers, so what it tells reaches a reader.
 ///
 /// Break: refuse it as `co msg send` does, and the duty fails at every pass.

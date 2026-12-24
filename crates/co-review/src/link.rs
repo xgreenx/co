@@ -3,8 +3,8 @@
 
 use co_core::company::OWNER;
 use co_core::{
-    Account, DEVELOPER, GateName, Group, PrLinked, PrTagged, PrUntagged, PullRequestRef, Refusal, ShortSha as _,
-    TEAM_LEAD,
+    Account, CompanyRoles, DEVELOPER, GateName, Group, PrLinked, PrTagged, PrUntagged, PullRequestRef, Refusal,
+    ShortSha as _, TEAM_LEAD,
 };
 use co_github::PullRequest;
 use co_store::roster::{FOLDER, Roster};
@@ -311,7 +311,7 @@ impl Company<'_> {
         })
     }
 
-    /// The open task an open PR belongs to, for its team lead, and the PR's link.
+    /// The open task an open PR belongs to, for its team lead.
     fn taggable(&self, write: &Write<'_>, pr: &PullRequestRef) -> Result<Task, CompanyError> {
         let listing = write.tasks()?;
         let open = |owner: &&Task| owner.open() && owner.prs.contains_key(pr) && !owner.settled.contains_key(pr);
@@ -319,7 +319,7 @@ impl Company<'_> {
             return Err(Refusal::new(format!("{pr} is no open PR of an open task; link it first.")).into());
         };
         let task = write.load(&owner.id)?;
-        self.member(&task, &[TEAM_LEAD])?;
+        self.member(&task, &[self.config.roles.holder(TEAM_LEAD)])?;
         Ok(task)
     }
 
@@ -356,7 +356,7 @@ impl Company<'_> {
     ) -> Result<(), CompanyError> {
         let roster: Roster = write.read_log(FOLDER)?.parse()?;
         for group in groups {
-            let holds = |role: &str| group.iter().any(|position| position == Roster::position_of(role));
+            let holds = |role: &str| group.iter().any(|position| position == CompanyRoles::position_of(role));
             let holders: Vec<_> = roster.members().iter().filter(|member| holds(&member.role)).collect();
             if let Some(first) = holders.first()
                 && holders.iter().all(|member| member.session == author)

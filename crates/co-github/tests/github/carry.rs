@@ -161,6 +161,7 @@ fn verdict(sha: &str, base_sha: Option<&str>) -> Verdict {
         base_sha: base_sha.map(str::to_owned),
         since: None,
         since_bytes: 0,
+        unled: false,
         since_base: None,
         findings: Vec::new(),
         read: None,

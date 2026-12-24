@@ -552,6 +552,7 @@ impl Daemon {
             limits: self.limits()?,
             checks,
             merges: self.config.approvals.merge.clone(),
+            roles: self.config.roles.clone(),
             ledgers: Ledgers {
                 notices: notify.clone(),
                 settles: notify,

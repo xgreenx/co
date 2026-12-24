@@ -256,8 +256,6 @@ impl Built {
 pub enum Job {
     /// `co webhook`, which hands GitHub's deliveries to the daemon.
     Webhook,
-    /// The same listener under the label it had before.
-    HookListen,
     /// `co msg ring`, which rings members who are down.
     Ring,
     /// `co page`, the server of the owner's page.
@@ -269,13 +267,12 @@ pub enum Job {
 impl Job {
     /// Every job, in restart order. The daemon answers only a client of its own tree, so it restarts last: the
     /// managers hear of another job's failed restart through the daemon the update started with.
-    const ALL: [Job; 5] = [Job::Webhook, Job::HookListen, Job::Ring, Job::Page, Job::Daemon];
+    const ALL: [Job; 4] = [Job::Webhook, Job::Ring, Job::Page, Job::Daemon];
 
     /// Its launchd label.
     fn label(self) -> String {
         let job = match self {
             Job::Webhook => "webhook",
-            Job::HookListen => "hook-listen",
             Job::Ring => "ring",
             Job::Page => "page",
             Job::Daemon => "daemon",
@@ -289,7 +286,6 @@ impl Job {
     fn marker(self) -> &'static str {
         match self {
             Job::Webhook => ".co-restart-webhook",
-            Job::HookListen => ".co-restart-hook-listen",
             Job::Ring => ".co-restart-ring",
             Job::Page => ".co-restart-page",
             Job::Daemon => ".co-restart-daemon",

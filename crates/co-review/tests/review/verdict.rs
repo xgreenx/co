@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use co_core::{
-    Assigned, Body, Build, Config, Decision, Event, Fix, GateName, Group, Joined, PrLinked, PrState, PullRequestRef,
-    Scope, Subject, Tags, Trigger, Verdict,
+    Assigned, Body, Build, CompanyRoles, Config, Decision, Event, Fix, GateName, Group, Joined, MANAGER, PrLinked,
+    PrState, PullRequestRef, Scope, Subject, Tags, Trigger, Verdict,
 };
 use co_fixtures::github::{FakeGitHub, opened};
 use co_fixtures::store::{command, repository};
@@ -30,7 +30,7 @@ use co_review::live::{AtHead, Live, Read};
 use co_review::verdict::{Judgment, Word};
 use co_store::roster::{CLAUDE, Change, FOLDER, Session};
 use co_store::store::StoreError;
-use co_store::task::{Carries, NoCarry, Task, Tasks};
+use co_store::task::{Carries, Entry, NoCarry, Task, Tasks};
 
 use crate::findings::{Doc, FIXED, Found, Judged, KEPT};
 use crate::fixture::{HOLDS_TOKEN, Outcome, Refused, Tree, member, token};
@@ -603,6 +603,60 @@ fn after_its_own_changes_a_seat_judges_each_finding_and_names_the_one_carrying_a
             ..bench.ask()
         },
     )?;
+    Ok(())
+}
+
+/// Where the company has no team lead, its manager leaves a finding open, and each verdict says that there is none. Breaks,
+/// each in turn: take the word of the task's team lead there too; write `unled` in no verdict.
+#[test]
+fn the_manager_leaves_a_finding_open_where_the_company_has_no_team_lead() -> Outcome {
+    let mut bench = Bench::shipped()?;
+    let changes = bench.typed(&Doc::of("changes", &[KEPT]))?;
+    let ask = Judgment {
+        typed: Some(&changes),
+        ..bench.ask()
+    };
+    let unled = |task: &Task| {
+        let thread = task.thread(&subject(URL));
+        let last = thread.iter().rev().find_map(Entry::verdict);
+        last.map(|verdict| verdict.unled)
+    };
+    assert_eq!(unled(&bench.verdict("peer", ask)?), Some(false));
+    bench.config.roles = CompanyRoles::of([MANAGER, "developer", "security-auditor"].map(|role| (role, false)));
+    let left = bench.typed(&Doc::of("approve", &[]).after(&[Judged {
+        fixed: false,
+        decided: Some("M-0007"),
+        ..FIXED
+    }]))?;
+    let approve = |key: &str| -> Outcome<Result<Task, CompanyError>> {
+        let words = [Word {
+            id: "M-0007".to_owned(),
+            from: format!("local_{key}").parse()?,
+            at: "2999-01-01T00:00:00+00:00".parse()?,
+            text: format!("Finding 1 of {URL} stays open."),
+        }];
+        Ok(bench.verdict(
+            "peer",
+            Judgment {
+                typed: Some(&left),
+                words: &words,
+                ..bench.ask()
+            },
+        ))
+    };
+    assert_eq!(
+        approve("team-lead")?.refused(),
+        format!(
+            "M-0007 is no word of the manager of {}: only the manager leaves a finding open",
+            bench.task
+        )
+    );
+    assert_eq!(unled(&approve("manager")??), Some(true));
+    let thread = bench.thread();
+    assert!(
+        thread.contains("not fixed, the manager leaves it open in M-0007"),
+        "{thread}"
+    );
     Ok(())
 }
 

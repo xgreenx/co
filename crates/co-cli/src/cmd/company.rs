@@ -624,7 +624,10 @@ impl VerdictArgs {
         let times = task.verdict_times(pr, task.member_id(recorded.session), &recorded.body.role);
         if let [.., found, _] = times.as_slice() {
             for word in &words {
-                out.print(format_args!("left open by {}\n", word.said(&task, pr, *found)))?;
+                out.print(format_args!(
+                    "left open by {}\n",
+                    word.said(&task, task.judge(pr), pr, *found)
+                ))?;
             }
         }
         if !task.prs.contains_key(pr) {
@@ -1633,7 +1636,7 @@ impl Written<'_> {
         let entries = task.thread(&pr.into());
         let sha = Task::head(&entries);
         let mut turns = task.turns(carry);
-        let lead = turns.reviews(pr, sha)?.get(TEAM_LEAD).map(|lead| lead.decision);
+        let lead = turns.reviews(pr, sha)?.get(task.judge(pr)).map(|lead| lead.decision);
         if lead == Some(Decision::Approve) {
             return Ok(None);
         }
