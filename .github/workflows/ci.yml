@@ -119,9 +119,26 @@ jobs:
         run: echo "$JOB=yes" >> "$GITHUB_OUTPUT"
 
   web:
-    name: The owner's page
+    name: ${{ matrix.name }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # Each project of `playwright.config.ts` stands in one of them, WebKit's in two halves, since it is the slowest.
+        include:
+          - name: The page in Chromium
+            id: chromium
+            browser: --only-shell chromium
+            tests: --project=laptop --project=android
+          - name: The page in WebKit, 1 of 2
+            id: webkit-1
+            browser: webkit
+            tests: --project=safari --shard=1/2
+          - name: The page in WebKit, 2 of 2
+            id: webkit-2
+            browser: webkit
+            tests: --project=safari --shard=2/2
     defaults:
       run:
         working-directory: web
@@ -154,28 +171,35 @@ jobs:
         run: npm ci --ignore-scripts
 
       - name: Check the types
-        if: steps.page.outputs.untouched != 'yes'
+        if: steps.page.outputs.untouched != 'yes' && matrix.id == 'chromium'
         run: npm run check
 
       - name: Pack three.js from its locked package again, and compare
-        if: steps.page.outputs.untouched != 'yes'
+        if: steps.page.outputs.untouched != 'yes' && matrix.id == 'chromium'
         run: |
           npm run three
           git diff --exit-code three/three.js
 
-      - name: Install Chromium and WebKit
-        if: steps.page.outputs.untouched != 'yes'
-        run: npx playwright install --with-deps chromium webkit
+      - name: Look for a project that no job tests
+        if: steps.page.outputs.untouched != 'yes' && matrix.id == 'chromium'
+        run: |
+          projects=$(npx playwright test --list | sed -nE 's/^ +\[([^]]+)\].*/\1/p' | sort -u | xargs)
+          echo "$projects"
+          [ "$projects" = "android laptop safari" ]
 
-      - name: Test in each browser
+      - name: Install the browser
         if: steps.page.outputs.untouched != 'yes'
-        run: npm test
+        run: npx playwright install --with-deps ${{ matrix.browser }}
+
+      - name: Test
+        if: steps.page.outputs.untouched != 'yes'
+        run: npm test -- ${{ matrix.tests }}
 
       - name: Keep the pictures
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: page
+          name: page-${{ matrix.id }}
           path: web/test-results
           if-no-files-found: ignore
           retention-days: 7
