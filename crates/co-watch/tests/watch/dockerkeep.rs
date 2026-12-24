@@ -66,6 +66,11 @@ struct Mac {
 }
 
 impl Mac {
+    /// The machine's folder.
+    fn folder(&self) -> PathBuf {
+        self.file.with_file_name(".colima").join("default")
+    }
+
     /// What `argv` is, in a word or two; none for a question to Docker.
     fn verb(argv: &[String]) -> Option<&'static str> {
         let has = |word: &str| argv.iter().any(|arg| arg == word);
@@ -113,6 +118,7 @@ impl CommandRunner for Mac {
             Some("start") => {
                 *self.written.lock().expect("the file") = fs::read(&self.file).ok();
                 *self.on() = true;
+                fs::create_dir_all(self.folder()).expect("the machine's folder");
                 code = i32::from(self.fault(Fault::Start));
             }
             Some("stop") => *self.on() = self.fault(Fault::Stop),
@@ -264,6 +270,17 @@ impl Bench {
         self.asks().stands().power
     }
 
+    /// Somebody starts the machine by hand at `now`, and the keeper has seen it.
+    fn started_by_hand(&self, now: &str) {
+        *self.mac.on() = true;
+        self.desk.at(&format!("2100-01-01T{now}:00Z"));
+        while self.heard.try_recv().is_ok() {}
+        fs::create_dir_all(self.mac.folder()).expect("the machine's folder");
+        fs::write(self.mac.folder().join("docker.sock"), "").expect("the socket");
+        self.hears("list");
+        self.settle();
+    }
+
     /// Waits for the call `verb`.
     fn hears(&self, verb: &str) {
         while self.heard.recv_timeout(SOON).expect("the call") != verb {}
@@ -378,15 +395,33 @@ fn a_machine_that_somebody_else_started_goes_off_after_the_grace() {
     bench.at("10:05");
     assert_eq!(bench.power(), Power::Off);
 
-    *bench.mac.on() = true;
-    bench.desk.at("2100-01-01T11:00:00Z");
-    while bench.heard.try_recv().is_ok() {}
-    fs::write(bench.home.path().join(".colima/default/docker.sock"), "").expect("the socket");
-    bench.hears("list");
-    bench.settle();
+    bench.started_by_hand("11:00");
     assert_eq!(bench.asks().stands().off_at, Some(moment("11:05")));
     bench.at("11:05");
     assert_eq!(bench.power(), Power::Off);
+}
+
+/// Breaks: follow the machine's folder once, as the keeper starts; or that folder alone.
+#[test]
+fn a_machine_whose_folder_came_later_is_seen_too() {
+    let mut bench = Bench::new();
+    fs::remove_dir_all(bench.home.path().join(".colima")).expect("no folder yet");
+    bench.restart();
+    bench.hold("dry-developer").expect("a hold");
+    bench.at("10:35");
+    assert_eq!(bench.power(), Power::Off);
+    bench.started_by_hand("11:00");
+    assert_eq!(bench.asks().stands().off_at, Some(moment("11:05")));
+    bench.at("11:05");
+    assert_eq!(bench.power(), Power::Off);
+
+    // `colima delete` takes the folder away.
+    while bench.heard.try_recv().is_ok() {}
+    fs::remove_dir_all(bench.mac.folder()).expect("the folder goes");
+    bench.hears("list");
+    bench.settle();
+    bench.started_by_hand("12:00");
+    assert_eq!(bench.asks().stands().off_at, Some(moment("12:05")));
 }
 
 /// Breaks: make the keeper stand still under the owner's stop of all work; or start the machine under it.

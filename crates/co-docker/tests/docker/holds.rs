@@ -54,6 +54,17 @@ fn the_machine_goes_off_the_grace_after_the_last_hold_ended() {
     assert_eq!(again.due(false, at(36), &rules()), Due::default());
 }
 
+/// Break: move the end alone, and everybody reads the reason of an hour ago.
+#[test]
+fn a_second_hold_says_anew_what_it_is_for() {
+    let mut holds = held();
+    let because = Because::try_from("the page's test".to_owned()).expect("a reason");
+    let until = holds.hold(ada(), Some(because.clone()), mins(30), (at(5), &rules()));
+    assert_eq!(until, Ok(at(35)));
+    let [hold] = holds.all() else { panic!("{holds:?}") };
+    assert_eq!(hold.because, Some(because));
+}
+
 /// Breaks: remind at every look; remind of an end that was moved; or not of the new one.
 #[test]
 fn a_holder_is_reminded_once_for_each_end() {

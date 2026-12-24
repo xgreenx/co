@@ -97,7 +97,7 @@ impl Holds {
     }
 
     /// Holds it for `holder` until `span` from `now`; a second hold of the same holder moves the end of the first, never
-    /// to an earlier one. Gives the end.
+    /// to an earlier one, and says anew what it is for. Gives the end.
     pub fn hold(
         &mut self,
         holder: Holder,
@@ -106,7 +106,8 @@ impl Holds {
         (now, rules): (Timestamp, &DockerRules),
     ) -> Result<Timestamp, HoldError> {
         let until = Self::end(span, now, rules)?;
-        if self.holds.iter().any(|hold| hold.holder == holder) {
+        if let Some(hold) = self.holds.iter_mut().find(|hold| hold.holder == holder) {
+            hold.because = because;
             return self.extend(&holder, span, (now, rules));
         }
         self.holds.push(Hold {

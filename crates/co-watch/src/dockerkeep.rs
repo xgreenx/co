@@ -277,10 +277,6 @@ impl Keeper {
     }
 
     fn run(mut self, heard: &Receiver<Input>) {
-        let folder = self.machine().folder();
-        if let Err(error) = self.kernel.follow(&folder) {
-            tracing::warn!(%error, "docker: a machine that somebody else starts is seen at the next look alone");
-        }
         self.look();
         loop {
             self.serve(true);
@@ -311,8 +307,20 @@ impl Keeper {
         }
     }
 
+    /// Hears of a machine that somebody else starts. Its folder comes with its first start and goes with
+    /// `colima delete`, so the one above it is followed too, and both anew at each look.
+    fn follow(&self) {
+        let own = self.machine().folder();
+        for folder in own.ancestors().take(2) {
+            if let Err(error) = self.kernel.follow(folder) {
+                tracing::debug!(%error, "docker: not followed until the next look");
+            }
+        }
+    }
+
     /// Asks the machine whether it runs. One that does not say counts as on: it must not run on unseen.
     fn look(&mut self) {
+        self.follow();
         self.power = match self.machine().running() {
             Ok(on) if on.is_empty() => Power::Off,
             Ok(_) => Power::On,
