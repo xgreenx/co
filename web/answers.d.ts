@@ -511,13 +511,13 @@ export interface DiskLook {
 export interface DiskKind {
   kind: string
   name: string
-  /** Whose disk gets the room, the Mac's where it is missing: Docker keeps one of its own. */
-  frees?: 'mac' | 'docker'
   /** Whether it stands chosen before the owner has said anything. */
   ticked: boolean
   /** The mark of the names in `goes`. */
   mark: string
   bytes: number
+  /** Whether less than `bytes` may come back, as files that several share go only with the last of them. */
+  up_to?: boolean
   things: number
   goes: { name: string; bytes: number }[]
   stays: { name: string; why: string }[]
@@ -530,6 +530,8 @@ export interface DiskRun {
   free_after: number | null
   went: { kind: string; things: number; bytes: number }[]
   stays: { kind: string; name: string; why: string }[]
+  /** What Docker gave back to the machine, or why nothing; none where the run ended before that. */
+  docker?: { bytes: number } | { nothing: string } | null
 }
 
 /** `page.wishes`: what the owner wished for, in the list's order. */

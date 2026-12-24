@@ -11,8 +11,8 @@ export function size(bytes) {
   return `${many >= 10 ? Math.round(many) : Math.round(many * 10) / 10} ${words}`
 }
 
-/** @param {{ bytes: number }[]} parts */
-const sum = (parts) => parts.reduce((all, { bytes }) => all + bytes, 0)
+/** What `kinds` hold together, as a most where less may come back. @param {DiskKind[]} kinds */
+const held = (kinds) => `${kinds.some((one) => one.up_to) ? 'up to ' : ''}${size(kinds.reduce((all, { bytes }) => all + bytes, 0))}`
 
 /**
  * A list behind one line.
@@ -29,12 +29,13 @@ function behind(id, words, lines) {
 }
 
 /** @param {DiskRun} run @param {DiskKind[]} kinds @param {boolean} runs */
-function ran({ began, ended, free_before, free_after, went, stays }, kinds, runs) {
+function ran({ began, ended, free_before, free_after, went, stays, docker }, kinds, runs) {
   const name = (/** @type {string} */ kind) => kinds.find((one) => one.kind === kind)?.name ?? kind
   const free = free_after === null ? '' : ` Free space went from ${size(free_before)} to ${size(free_after)}.`
+  const back = !docker ? '' : 'bytes' in docker ? ` Docker gave ${size(docker.bytes)} back to the Mac.` : ` Docker gave nothing back to the Mac: ${docker.nothing}.`
   return [
     el('h3', '', ended ? `Done, ${moment(ended)}` : runs ? `It deletes since ${moment(began)}` : `Cut off, begun ${moment(began)}`),
-    el('p', '', `${went.length ? `Gone: ${went.map((one) => `${name(one.kind)}, ${size(one.bytes)}`).join('; ')}.` : ended || !runs ? 'Nothing went.' : 'Nothing has gone yet.'}${free}`),
+    el('p', '', `${went.length ? `Gone: ${went.map((one) => `${name(one.kind)}, ${size(one.bytes)}`).join('; ')}.` : ended || !runs ? 'Nothing went.' : 'Nothing has gone yet.'}${back}${free}`),
     ...(stays.length
       ? [behind('disk-stayed', `${stays.length} stayed`, stays.map((one) => [el('strong', '', one.name), ` ${one.why}`]))]
       : []),
@@ -69,7 +70,7 @@ export function disk(place, look, press) {
       ticks.set(kind.kind, box.checked)
       draw()
     })
-    const label = el('label', '', box, el('strong', '', kind.name), el('span', '', kind.things ? size(kind.bytes) : 'nothing to delete'))
+    const label = el('label', '', box, el('strong', '', kind.name), el('span', '', kind.things ? held([kind]) : 'nothing to delete'))
     return el(
       'li',
       '',
@@ -114,11 +115,7 @@ export function disk(place, look, press) {
     const { looked_at, looking, failed, kinds, freeing, run, run_failed, docker_off } = now
     const missed = failed && !looking ? [el('p', 'late', `The newest look came to nothing: ${failed}.`)] : []
     if (!looked_at) return looking ? [el('p', 'none quiet', 'Measuring the disk for the first time. That takes minutes.')] : [...(missed.length ? missed : [el('p', 'none quiet', 'Nobody has measured the disk yet.')]), el('p', 'buttons', again)]
-    const mac = kinds.filter((one) => one.frees !== 'docker')
-    const docker = kinds.filter((one) => one.frees === 'docker')
     const all = chosen()
-    const [here, there] = [mac, docker].map((some) => sum(some.filter((one) => all.includes(one))))
-    const words = [...(here ? [size(here)] : []), ...(there ? [`${size(there)} of Docker’s`] : [])].join(' and ')
     return [
       el('h2', '', `${size(now.free)} free`),
       el('p', 'quiet', `Measured ${moment(looked_at)}${looking ? '; a new look is on its way and takes minutes' : ''}. All that goes can be made or fetched again, and nothing in use goes; the next build of each folder starts from nothing.`),
@@ -126,12 +123,10 @@ export function disk(place, look, press) {
       ...(freeing && run?.ended !== null ? [el('h3', '', `It deletes since ${moment(freeing)}`)] : []),
       ...(run && !(freeing && run.ended) ? ran(run, kinds, !!freeing) : []),
       ...(run_failed && !freeing ? [el('p', 'late', `The last run came to nothing: ${run_failed}.`)] : []),
-      el('ul', '', ...mac.map(line)),
-      el('h3', '', 'Inside Docker’s own disk'),
-      el('p', 'quiet', docker_off ? 'Docker gave no answer. Nobody knows what its containers use, so every folder stays.' : 'This gives room to Docker, not to the Mac. Containers and volumes hold data and always stay.'),
-      ...(docker.length ? [el('ul', '', ...docker.map(line))] : []),
+      el('ul', '', ...kinds.map(line)),
+      el('p', 'quiet', docker_off ? 'Docker gave no answer. Nobody knows what its containers use, so every folder stays.' : 'Docker then gives its unused space back to the Mac. Containers and volumes hold data and always stay.'),
       ...(all.length ? [el('p', '', `One press deletes ${all.map((one) => `${one.name.toLowerCase()} (${one.things})`).join(', ')}.`)] : []),
-      el('p', 'buttons', button('free-disk', runs() || busy ? 'It runs' : words ? `Free ${words}` : 'Choose something first', () => void free(), busy || runs() || !all.length), again),
+      el('p', 'buttons', button('free-disk', runs() || busy ? 'It runs' : all.length ? `Free ${held(all)}` : 'Choose something first', () => void free(), busy || runs() || !all.length), again),
       ...(note ? [el('p', 'late', note)] : []),
     ]
   }

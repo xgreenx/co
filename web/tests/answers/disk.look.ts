@@ -5,7 +5,6 @@ import type { DiskKind, DiskLook } from '../../answers.js'
 const kind = (kind: string, name: string, more: Partial<DiskKind>): DiskKind => ({
   kind,
   name,
-  frees: 'mac',
   ticked: true,
   mark: `${kind}-1`,
   bytes: 0,
@@ -32,8 +31,7 @@ export const disk: DiskLook = {
       stays: [{ name: 'work/calendar/target', why: 'a build runs in it' }],
     }),
     kind('caches', 'Caches', { bytes: 4_300_000_000, things: 1, goes: [{ name: 'downloads of npm', bytes: 4_300_000_000 }] }),
-    kind('images', 'Images', { frees: 'docker', bytes: 850_000_000, things: 1, goes: [{ name: 'postgres:17', bytes: 850_000_000 }] }),
-    kind('build_cache', 'Build cache', { frees: 'docker', ticked: false, bytes: 6_000_000_000, things: 1, goes: [{ name: 'a layer of the shop', bytes: 6_000_000_000 }] }),
+    kind('packages', 'Installed packages', { up_to: true, bytes: 12_400_000_000, things: 1, goes: [{ name: 'work/site/node_modules', bytes: 12_400_000_000 }] }),
   ],
   freeing: null,
   run: null,
