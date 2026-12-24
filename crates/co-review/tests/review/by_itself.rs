@@ -537,26 +537,35 @@ fn a_line_merges_waits_for_time_or_for_somebody_or_is_merged_by_hand() -> Outcom
     );
     assert!(!complete.approved.is_empty());
 
-    let waits: [Edit; 3] = [
-        |request| {
-            request.line()?.by_itself = line(URL, &[SECOND])?.by_itself;
-            request.github.states.insert(SECOND.to_owned(), PrState::Open);
-            Ok(())
-        },
-        |request| {
-            request.github.ci.get_mut(URL).ok_or("PR 9's checks")?.state = Some(RollupState::Pending);
-            Ok(())
-        },
-        |request| {
-            let merge = request.github.merge_state.get_mut(URL).ok_or("PR 9's merge state")?;
-            merge.status = MergeStatus::Unknown;
-            Ok(())
-        },
+    let waits: [(Edit, Standing); 3] = [
+        (
+            |request| {
+                request.line()?.by_itself = line(URL, &[SECOND])?.by_itself;
+                request.github.states.insert(SECOND.to_owned(), PrState::Open);
+                Ok(())
+            },
+            Standing::Waits,
+        ),
+        (
+            |request| {
+                request.github.ci.get_mut(URL).ok_or("PR 9's checks")?.state = Some(RollupState::Pending);
+                Ok(())
+            },
+            Standing::Waits,
+        ),
+        (
+            |request| {
+                let merge = request.github.merge_state.get_mut(URL).ok_or("PR 9's merge state")?;
+                merge.status = MergeStatus::Unknown;
+                Ok(())
+            },
+            Standing::Untold,
+        ),
     ];
-    for (at, change) in waits.into_iter().enumerate() {
+    for (change, standing) in waits {
         let mut request = Complete::open()?;
         change(&mut request)?;
-        assert_eq!(request.found()?.standing(), Standing::Waits, "wait {at}");
+        assert_eq!(request.found()?.standing(), standing);
     }
 
     let mut closed = Complete::open()?;

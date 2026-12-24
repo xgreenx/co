@@ -630,7 +630,7 @@ fn what_somebody_has_to_clear_is_told_once_a_head() {
 /// Breaks: tell of what only takes time, or of a repository that merges none by itself; or judge a line without the word.
 #[test]
 fn what_nobody_has_to_clear_is_told_to_nobody() {
-    for standing in [Standing::Waits, Standing::ByHand] {
+    for standing in [Standing::Waits, Standing::Untold, Standing::ByHand] {
         let mut desk = Desk::open();
         desk.says(URL, Ok(standing));
         assert_eq!(desk.passes(0), Vec::<String>::new());
@@ -659,7 +659,7 @@ fn a_line_is_judged_again_when_something_moved() {
     };
     let nothing: fn(&Desk) = |_| ();
     let of_base: fn(&Desk) = |desk| desk.hears_of(None, Some(LATER));
-    assert_eq!(judged(cleared(false), nothing, 600), 0, "nothing moved");
+    assert_eq!(judged(cleared(false), nothing, 300), 0, "nothing moved");
     assert_eq!(judged(cleared(false), |desk| desk.hears_of(Some(9), None), 0), 1);
     assert_eq!(judged(cleared(false), |desk| desk.hears_of(None, Some(HEAD)), 0), 1);
     assert_eq!(judged(cleared(false), |desk| desk.hears_of(Some(8), None), 0), 0);
@@ -673,8 +673,11 @@ fn a_line_is_judged_again_when_something_moved() {
             .expect("a verdict");
     };
     assert_eq!(judged(cleared(false), verdict, 0), 1);
-    assert_eq!(judged(Standing::Waits, nothing, 1), 0);
-    assert_eq!(judged(Standing::Waits, nothing, 10), 1, "an event may be lost");
+    assert_eq!(judged(Standing::Waits, nothing, 300), 0);
+    assert_eq!(judged(Standing::Waits, nothing, 360), 1, "an event may be lost");
+    assert_eq!(judged(Standing::Untold, nothing, 9), 0);
+    assert_eq!(judged(Standing::Untold, nothing, 10), 1, "no event tells it");
+    assert_eq!(judged(Standing::ByHand, |desk| desk.hears_of(Some(9), None), 600), 0);
 }
 
 /// Breaks: tell a read that failed at once; ask for ever; or print a credential that stands in the answer.
@@ -692,6 +695,6 @@ fn a_line_that_cannot_be_judged_is_tried_three_times_and_then_told() {
     };
     assert_eq!((desk.judged(), tells.len()), (3, 1));
     assert!(!tells[0].text.contains("password"), "{}", tells[0].text);
-    desk.passes(600);
+    desk.passes(300);
     assert_eq!(desk.judged(), 3);
 }

@@ -143,16 +143,14 @@ fn a_merge_that_waits_for_something_else_is_not_offered() -> Outcome {
         ("no check ran that must", with(|ci, _, _| ci.state = None)?),
         ("a draft", with(|ci, _, _| ci.draft = true)?),
         ("a conflict", with(|_, merge, _| merge.status = MergeStatus::Dirty)?),
-        (
-            "not worked out",
-            with(|_, merge, _| merge.status = MergeStatus::Unknown)?,
-        ),
         ("merged", with(|_, merge, _| merge.state = PrState::Merged)?),
         ("a new head", with(|ci, _, _| ci.head = "b".repeat(40))?),
     ];
     for (why, github) in cases {
         assert_eq!(desk.whose(&titled(github, false)?, &line()?)?, Whose::NotYet, "{why}");
     }
+    let unknown = with(|_, merge, _| merge.status = MergeStatus::Unknown)?;
+    assert_eq!(desk.whose(&titled(unknown, false)?, &line()?)?, Whose::Untold);
     let own = with(|ci, merge, _| {
         ci.opener = Login::from(&*OWNER_LOGIN);
         merge.status = MergeStatus::Blocked;
@@ -239,12 +237,12 @@ fn no_merge_is_offered_while_the_owner_stops_all_work() -> Outcome {
         entry: "P-1".to_owned(),
         words: "stop".to_owned(),
     })?;
-    assert_eq!(desk.whose(&titled(github(), false)?, &line()?)?, Whose::NotYet);
+    assert_eq!(desk.whose(&titled(github(), false)?, &line()?)?, Whose::Untold);
     Ok(())
 }
 
-/// Breaks: keep each head without a check back, and no request of a repository without checks is ever offered; or say
-/// that its checks passed.
+/// Breaks: keep each head without a check back, and no request of a repository without checks is ever offered; offer
+/// what nothing tested, where no run is asked for either; or say that its checks passed.
 #[test]
 fn where_github_runs_no_check_the_runs_that_the_line_names_stand_for_them() -> Outcome {
     let desk = Desk::asking()?;
@@ -261,6 +259,7 @@ fn where_github_runs_no_check_the_runs_that_the_line_names_stand_for_them() -> O
         ..line()?
     };
     assert_eq!(desk.whose(&github, &unnamed)?, Whose::NotYet);
+    assert_eq!(desk.asking_no_run()?.whose(&github, &line()?)?, Whose::NotYet);
     Ok(())
 }
 

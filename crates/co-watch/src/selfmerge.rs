@@ -7,17 +7,17 @@ use std::mem;
 use std::sync::Arc;
 use std::time::Duration;
 
-use co_core::{Acts, MANAGER, PrState, PullRequestRef, Refusal, Repo, Sha};
+use co_core::{Acts, MANAGER, PrState, PullRequestRef, Refusal, Repo};
 use co_github::{Acting, AskAgain, GitHub, Seen};
 use co_messages::members::KeptStaff;
-use co_messages::messages::mailroom::Mailroom;
-use co_messages::messages::record::Wake;
+use co_messages::messages::record::{MergeLine, Wake};
 use co_messages::messages::self_merges::StartedMerge;
 use co_messages::msg::self_merge::{Complete, MergeEnd, NotStarted, Standing};
 use co_messages::send::Sending;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
+use crate::conflicts::WHOLE;
 use crate::duty::{Duty, News, Tell};
 use crate::offers::{Moved, Named, OfferNews, Subject};
 
@@ -29,7 +29,7 @@ const IDLE: Duration = Duration::from_secs(24 * 60 * 60);
 const RETRY: SignedDuration = SignedDuration::from_mins(5);
 /// How many reads in a row may fail before a person hears of it.
 const TRIES: u32 = 3;
-/// How long after a read a line that only waits is read again without an event, since one may be lost.
+/// How long after a read a line is read again whose change no event tells.
 const AGAIN: SignedDuration = SignedDuration::from_mins(10);
 
 /// Judges merge lines.
@@ -42,7 +42,8 @@ pub trait Judges: Send + 'static {
 /// The last judgement of a line.
 struct Read {
     subject: Subject,
-    /// When it is judged again though nothing was heard; none for one that a member clears first.
+    /// When it is judged again though nothing was heard; none where its repository merges none by itself, which no event
+    /// changes.
     again: Option<Timestamp>,
     /// Whether the branch it goes into keeps it.
     base: bool,
@@ -92,38 +93,9 @@ impl Read {
         // The news of a branch's checks name its commit alone.
         let base = || self.base && named.commits.iter().any(|(repo, _)| *repo == pr.repo);
         self.subject != *subject
-            || subject.is_named(pr, named)
-            || self.again.is_some_and(|again| again <= now)
-            || base()
-    }
-}
-
-/// A line that says it may merge by itself, and has not been started at its head.
-struct Line {
-    pr: PullRequestRef,
-    head: String,
-}
-
-impl Line {
-    /// Those of the log, the oldest first.
-    fn all(mailroom: &Mailroom) -> Vec<Line> {
-        let mut lines: Vec<_> = mailroom
-            .last_lines()
-            .filter_map(|last| {
-                let line = mailroom
-                    .last_merge_lines(&last.pr)
-                    .find(|line| line.by_itself.is_some())?;
-                let started = |head: Sha| mailroom.was_self_merged(&line.pr, &head);
-                let started = line.sha.parse().is_ok_and(started);
-                let of = || Line {
-                    pr: line.pr.clone(),
-                    head: line.sha.clone(),
-                };
-                (!started).then(|| (line.id, of()))
-            })
-            .collect();
-        lines.sort_by_key(|(id, _)| *id);
-        lines.into_iter().map(|(_, line)| line).collect()
+            || self
+                .again
+                .is_some_and(|again| again <= now || subject.is_named(pr, named) || base())
     }
 }
 
@@ -218,7 +190,7 @@ impl<G, J, A> SelfMerging<G, J, A> {
     /// Keeps what `looked` at `line` found, and gives what a member has to clear.
     fn keep(
         &mut self,
-        line: &Line,
+        line: &MergeLine,
         subject: Subject,
         looked: Result<Standing, Refusal>,
         now: Timestamp,
@@ -226,14 +198,18 @@ impl<G, J, A> SelfMerging<G, J, A> {
         let before = self.judged.reads.get(&line.pr).map_or(0, |read| read.failed);
         let (again, base, failed, why) = match looked {
             Ok(Standing::ByHand) => (None, false, 0, Vec::new()),
-            Ok(Standing::Waits | Standing::Merges(_)) => (Some(now + AGAIN), false, 0, Vec::new()),
-            Ok(Standing::Left { why, base }) => (None, base, 0, why),
+            Ok(Standing::Waits | Standing::Merges(_)) => (Some(now + WHOLE), false, 0, Vec::new()),
+            Ok(Standing::Untold) => (Some(now + AGAIN), false, 0, Vec::new()),
+            Ok(Standing::Left { why, base }) => (Some(now + WHOLE), base, 0, why),
             Err(error) => {
                 tracing::warn!(%error, pr = %line.pr, "co_watch::selfmerge: a merge line was not judged");
                 let failed = before + 1;
                 match failed < TRIES {
                     true => (Some(now + RETRY), false, failed, Vec::new()),
-                    false => (None, false, failed, vec![format!("it can't be judged: {error}")]),
+                    false => {
+                        let why = vec![format!("it can't be judged: {error}")];
+                        (Some(now + WHOLE), false, failed, why)
+                    }
                 }
             }
         };
@@ -250,13 +226,13 @@ impl<G, J, A> SelfMerging<G, J, A> {
 
 impl Told {
     /// What of `why` the managers have not been told of `line`'s head, which `told` holds from here.
-    fn news(told: &mut BTreeMap<PullRequestRef, Told>, line: &Line, why: Vec<String>) -> Vec<String> {
+    fn news(told: &mut BTreeMap<PullRequestRef, Told>, line: &MergeLine, why: Vec<String>) -> Vec<String> {
         let told = told.entry(line.pr.clone()).or_insert_with(|| Told {
-            head: line.head.clone(),
+            head: line.sha.clone(),
             why: BTreeSet::new(),
         });
-        if told.head != line.head {
-            told.head.clone_from(&line.head);
+        if told.head != line.sha {
+            told.head.clone_from(&line.sha);
             told.why.clear();
         }
         why.into_iter().filter(|why| told.why.insert(why.clone())).collect()
@@ -299,16 +275,12 @@ where
             told.clear();
             return Ok(Vec::new());
         }
-        let mut followed = Subject::followed(&self.sending.room, &self.staff)?;
-        let lines = self.sending.room.read(Line::all);
-        let stands = |pr: &PullRequestRef| lines.iter().any(|line| line.pr == *pr);
+        let lines = self.lines()?;
+        let stands = |pr: &PullRequestRef| lines.iter().any(|(line, _)| line.pr == *pr);
         self.judged.reads.retain(|pr, _| stands(pr));
         told.retain(|pr, _| stands(pr));
         let mut left = Vec::new();
-        for line in lines {
-            let Some(subject) = followed.remove(&line.pr) else {
-                continue;
-            };
+        for (line, subject) in lines {
             let read = self.judged.reads.get(&line.pr);
             if read.is_some_and(|read| !read.is_due(&line.pr, &subject, &named, now)) {
                 continue;
@@ -324,7 +296,7 @@ where
             }
             let why = self.keep(&line, subject, looked, now);
             for why in Told::news(told, &line, why) {
-                left.push(format!("- {} at {}: {why}", line.pr, line.head));
+                left.push(format!("- {} at {}: {why}", line.pr, line.sha));
             }
         }
         if left.is_empty() {
@@ -336,6 +308,24 @@ where
 }
 
 impl<G, J, A> SelfMerging<G, J, A> {
+    /// The authors' lines that say they may merge by themselves and were not started at their heads, the oldest first.
+    fn lines(&self) -> Result<Vec<(MergeLine, Subject)>, Refusal> {
+        let room = &self.sending.room;
+        let mut lines: Vec<(MergeLine, Subject)> = Subject::followed(room, &self.staff)?
+            .into_values()
+            .filter_map(|subject| Some((subject.line()?.clone(), subject)))
+            .filter(|(line, _)| line.by_itself.is_some())
+            .collect();
+        room.read(|mailroom| {
+            lines.retain(|(line, _)| {
+                let head = line.sha.parse();
+                !head.is_ok_and(|head| mailroom.was_self_merged(&line.pr, &head))
+            });
+        });
+        lines.sort_by_key(|(line, _)| line.id);
+        Ok(lines)
+    }
+
     /// Whether a merge in `repo` was started and has not ended.
     fn is_busy(&self, repo: &Repo) -> bool {
         self.sending.room.read(|mailroom| mailroom.self_merges_in(repo))

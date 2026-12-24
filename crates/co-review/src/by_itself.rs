@@ -128,14 +128,6 @@ pub enum Leaves {
 }
 
 impl Leaves {
-    /// Whether it passes without anybody clearing it.
-    fn passes(&self) -> bool {
-        matches!(
-            self,
-            Leaves::After(_) | Leaves::Work(_) | Leaves::Unsettled | Leaves::Running
-        )
-    }
-
     /// Whether it is of the branch the request goes into, not of the request.
     fn of_base(&self) -> bool {
         matches!(self, Leaves::Red { .. } | Leaves::Unwatched(_) | Leaves::Unsaid { .. })
@@ -286,7 +278,18 @@ impl Found {
         }
         match merge {
             Some(complete) if leaves.is_empty() => Standing::Merges(Box::new(complete)),
-            _ if leaves.iter().any(Leaves::passes) => Standing::Waits,
+            _ if leaves
+                .iter()
+                .any(|why| matches!(why, Leaves::Work(_) | Leaves::Unsettled)) =>
+            {
+                Standing::Untold
+            }
+            _ if leaves
+                .iter()
+                .any(|why| matches!(why, Leaves::After(_) | Leaves::Running)) =>
+            {
+                Standing::Waits
+            }
             _ => Standing::Left {
                 base: leaves.iter().any(Leaves::of_base),
                 why: leaves.iter().map(|why| format!("{why} ({})", why.clears())).collect(),

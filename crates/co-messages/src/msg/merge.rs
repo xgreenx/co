@@ -34,13 +34,15 @@ pub enum Whose {
     Company,
     /// The owner's or nobody's yet: something else than the owner's word is missing, or the line can't tell.
     NotYet,
+    /// Not yet, and no event tells when that ends: GitHub works out whether it merges, or the owner stops all work.
+    Untold,
     /// The owner's, and nothing else is missing.
     Owner(Box<Offer>),
 }
 
 impl Sending {
     /// Puts `offer` on the owner's list for `line`, and tells the managers in the same write. None, and nothing is
-    /// written, where the line is answered or a later one stands, a member holds the pull request, an item of the list
+    /// written, where the line is answered or its author sent a later one, a member holds the pull request, an item of the list
     /// waits on it already, or the list ever had a button for this head.
     pub fn offer_merge(&self, line: &MergeLine, offer: Offer) -> Result<Option<Item>, Refusal> {
         let Offer {
@@ -56,7 +58,7 @@ impl Sending {
         let pr = &line.pr;
         let at: At = self.clock.now().into();
         let staged = |mailroom: &Mailroom| {
-            let stands = mailroom.last_lines().any(|last| last.id == line.id);
+            let stands = mailroom.last_merge_lines(pr).any(|last| last.id == line.id);
             let listed = mailroom.items_on(pr).next().is_some() || mailroom.was_offered(pr, act.head());
             if !stands || listed || !mailroom.pr_holds(pr).is_empty() {
                 return Ok::<_, Refusal>((Vec::new(), None));
