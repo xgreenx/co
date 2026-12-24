@@ -886,7 +886,7 @@ fn a_managers_item_of_an_open_task_is_a_question_unless_its_link_ends_it() {
         ..
     } = &office.kitchen;
     let own = office.kitchen.question();
-    let add = |link: Option<&str>| {
+    let add = |task: &TaskId, link: Option<&str>| {
         let add = Add {
             what: own.what.clone(),
             recommend: "no".parse().expect("an answer"),
@@ -905,10 +905,10 @@ fn a_managers_item_of_an_open_task_is_a_question_unless_its_link_ends_it() {
         };
         Desk::ask::<AddRoute, _>(questioning.clone(), MANAGER, &add)
     };
-    let linked = add(Some(URL)).expect("an item");
+    let linked = add(task, Some(URL)).expect("an item");
     assert_eq!((linked.question, office.kitchen.open()), (None, Vec::new()));
 
-    let item = add(None).expect("a question");
+    let item = add(task, None).expect("a question");
     let id = item.question.expect("its question");
     assert_eq!(office.kitchen.open(), [id]);
     let details = item.details.as_ref().expect("its details");
@@ -925,14 +925,11 @@ fn a_managers_item_of_an_open_task_is_a_question_unless_its_link_ends_it() {
     assert!(office.last(DEVELOPER).text.contains("The menu goes live."));
     assert_eq!(office.kept(), [(said.id, "The menu goes live.".to_owned(), None)]);
 
+    let manager = session(MANAGER);
+    let ended = folder.create("Another menu", &manager).id;
     folder
-        .append(
-            task.as_str(),
-            &session(MANAGER),
-            step(Step::Done, "stopped: no menu"),
-            None,
-        )
+        .append(&ended, &manager, step(Step::Done, "stopped: no menu"), None)
         .expect("it closes");
-    let late = add(None).expect("an item");
+    let late = add(&ended.parse().expect("a task"), None).expect("an item");
     assert_eq!((late.question, office.kitchen.open()), (None, Vec::new()));
 }

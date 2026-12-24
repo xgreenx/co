@@ -538,7 +538,7 @@ fn a_closed_tasks_question_tells_its_texts_to_the_tasks_members_alone() {
     let manager = session(MANAGER);
     let closed = (0..7)
         .map(|_| kitchen.folder.create("Another menu", &manager).id)
-        .last();
+        .next_back();
     let closed: TaskId = closed.expect("a task").parse().expect("a task's id");
     assert_eq!(closed.as_str(), "T-0008");
     let question = Asking {
