@@ -519,6 +519,7 @@ fn line(id: &str, url: &str, sha: &str, joint: bool) -> MergeLine {
         tested_on: None,
         joint,
         unnamed: None,
+        by_itself: None,
     }
 }
 
@@ -532,6 +533,7 @@ fn each_merge_line_gives_its_link_its_head_and_whether_it_is_joint() {
         sha: head.parse().expect("a sha"),
         joint,
         unnamed: None,
+        by_itself: None,
         read: None,
     };
     let lines = [
@@ -560,6 +562,7 @@ fn two_lines_of_one_merge_leave_out_only_the_run_neither_names() {
     let head = "a".repeat(40);
     let leaving = |id: &str, runs: Option<&[&str]>| MergeLine {
         unnamed: runs.map(|runs| runs.iter().map(|&run| run.to_owned()).collect()),
+        by_itself: None,
         ..line(id, URL, &head, false)
     };
     let lines = [

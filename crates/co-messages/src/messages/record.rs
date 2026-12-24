@@ -355,6 +355,27 @@ pub struct MergeLine {
     /// the table asks none of the repository, or GitHub did not list the files, or in a line that does not say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unnamed: Option<Vec<String>>,
+    /// Its author's word that nothing else has to happen before the merge; none where they gave none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by_itself: Option<ByItself>,
+}
+
+/// The author's word on a merge line that nothing else has to happen before its merge, but for the merges it names.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ByItself {
+    /// The pull requests that merge first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub after: Vec<PullRequestRef>,
+}
+
+impl fmt::Display for ByItself {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("by itself")?;
+        for (n, pr) in self.after.iter().enumerate() {
+            write!(f, "{}{pr}", if n == 0 { ", after " } else { " and " })?;
+        }
+        f.write_str(": nothing else has to happen first")
+    }
 }
 
 /// How a pull request merged, as GitHub reads it: the head it merged and the commit the merge made on its base.
