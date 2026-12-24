@@ -8,7 +8,7 @@ use co_core::{At, PullRequestRef};
 use co_messages::messages::WATCHER;
 use co_messages::messages::inbox::Inbox;
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{MessageId, Parked, Read, Record, Sent, Settling, Until};
+use co_messages::messages::record::{Merge, MergeLine, MessageId, Parked, Read, Record, Sent, Settling, Until};
 use co_messages::messages::room::{Room, Unappended};
 use tempfile::TempDir;
 
@@ -289,6 +289,50 @@ fn a_settle_wakes_who_parked_until_it_with_one_word_for_all_it_parked() {
         );
         assert_eq!(told(&room, DEV), [(back, true)]);
         assert_eq!(told(&room, LEAD), []);
+    }
+}
+
+/// A merge line that its member parked until its own pull request ends with it. Break: name every ask that was parked
+/// until the event, and the member is woken for one that is in no queue.
+#[test]
+fn a_settle_that_ends_a_parked_merge_line_names_only_what_is_back() {
+    let pr: PullRequestRef = PR.parse().expect("a pull request");
+    let line = Record::MergeLine(MergeLine {
+        id: id(1),
+        by: LEAD.to_owned(),
+        pr: pr.clone(),
+        sha: "abc".to_owned(),
+        tested_on: None,
+        joint: false,
+        unnamed: None,
+        by_itself: None,
+        what: None,
+    });
+    let merge = Merge {
+        head: "abc".to_owned(),
+        commit: "def".to_owned(),
+    };
+    let until = Until::Settled(pr.clone());
+    for (how, word) in [
+        (Settling::Closed, "was closed unmerged"),
+        (Settling::Merged(Some(merge)), "merged"),
+    ] {
+        let alone = [
+            Record::Sent(sent(1, LEAD, &[DEV])),
+            line.clone(),
+            park(1, DEV, until.clone()),
+        ];
+        let (_folder, room) = started(&[], &alone);
+        assert!(room.settle(&pr, at(5), how.clone()).expect("a settle"));
+        assert_eq!(room.queue(DEV, at(10)), []);
+        assert_eq!(told(&room, DEV), []);
+
+        let begins = [&both_parked(&until)[..], &[line.clone()]].concat();
+        let (_folder, room) = started(&[], &begins);
+        assert!(room.settle(&pr, at(5), how).expect("a settle"));
+        assert_eq!(room.queue(DEV, at(10)), [id(2)]);
+        let back = format!("{PR} {word}. Back in your queue, parked until then: {}.", id(2));
+        assert_eq!(told(&room, DEV), [(back, true)]);
     }
 }
 

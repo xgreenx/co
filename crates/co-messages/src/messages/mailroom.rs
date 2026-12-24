@@ -643,7 +643,8 @@ impl Mailroom {
     }
 
     /// The word to each member whose parked asks `records` return, once they are folded in: one for all that one event
-    /// returned to it. None to a member that brought the event, or that a message among them reaches and prompts.
+    /// returned to it, but for those that `records` end. None to a member that brought the event, or that a message
+    /// among them reaches and prompts.
     pub(crate) fn returning(&self, records: &[Record]) -> Vec<Record> {
         if self.index.waiting.is_empty() {
             return Vec::new();
@@ -655,21 +656,21 @@ impl Mailroom {
                 _ => false,
             })
         };
+        let comes: Vec<(Came, At)> = records.iter().flat_map(|record| self.index.comes(record)).collect();
+        let ended = |ask: &MessageId| comes.iter().any(|(came, _)| *came == Came::Answered(*ask));
         let mut returned = BTreeMap::new();
-        for record in records {
-            for (came, at) in self.index.comes(record) {
-                let until = came.until();
-                for member in self
-                    .index
-                    .waiting
-                    .get(&until)
-                    .into_iter()
-                    .flatten()
-                    .filter(|m| !told(m))
-                {
-                    let asks: Vec<MessageId> = self.inbox(member).until(&until).collect();
-                    returned.entry((member, came.clone())).or_insert((asks, at));
-                }
+        for (came, at) in &comes {
+            let until = came.until();
+            for member in self
+                .index
+                .waiting
+                .get(&until)
+                .into_iter()
+                .flatten()
+                .filter(|m| !told(m))
+            {
+                let asks: Vec<MessageId> = self.inbox(member).until(&until).filter(|ask| !ended(ask)).collect();
+                returned.entry((member, came)).or_insert((asks, *at));
             }
         }
         let staged = records.iter().filter_map(|record| match record {
