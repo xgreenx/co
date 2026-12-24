@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use std::{env, fs};
 
-use co_core::{Approvals, Command, CommandRunner, Env, ProgramFile, Repo, RunError, System};
+use co_core::{Approvals, Command, CommandRunner, Env, OneLine as _, ProgramFile, Repo, RunError, System};
 use rustix::process::geteuid;
 use serde::{Deserialize, Serialize};
 
@@ -156,7 +156,7 @@ impl Programs<'_> {
         if self.approvals.secret(text).is_some() {
             return "what it says holds a credential".into();
         }
-        let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let line = text.one_line();
         line.chars().filter(|c| !c.is_control()).take(TOLD).collect()
     }
 }

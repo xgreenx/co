@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::path::Path;
 
-use co_core::Build;
+use co_core::{Build, OneLine as _, ShortSha as _};
 
 use super::catalog::Catalog;
 use super::compose::Compose;
@@ -37,12 +37,7 @@ pub enum Pass {
 
 /// An error as one line, its whitespace runs single spaces.
 fn line(e: &dyn fmt::Display) -> String {
-    e.to_string().split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// The first seven characters of a commit.
-fn short(commit: &str) -> &str {
-    commit.get(..7).unwrap_or(commit)
+    e.to_string().one_line()
 }
 
 /// A checkout's role files at its personality pin, with what tells which task pins are merged.
@@ -81,14 +76,14 @@ impl Roles<'_> {
                         served.changed.push(format!(
                             "dropped pin {} of {tasks}: not a company commit, so an old personality pin; sync again \
                              with the task's pin",
-                            short(&commit)
+                            commit.short_sha()
                         ));
                         continue;
                     }
                     Err(e) => {
                         served.problems.push(format!(
                             "task pin {} of {tasks} cannot be read: {}",
-                            short(&commit),
+                            commit.short_sha(),
                             line(&e)
                         ));
                         continue;
@@ -227,7 +222,7 @@ impl Roles<'_> {
                 Ok(found) => problems.extend(found),
                 Err(e) => problems.push(format!(
                     "task pin {} of {}: {}",
-                    short(&commit),
+                    commit.short_sha(),
                     tasks.join(", "),
                     line(&e)
                 )),
