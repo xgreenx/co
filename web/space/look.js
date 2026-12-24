@@ -11,6 +11,7 @@
  * @property {number} reach how many radii it takes up with what circles it
  * @property {string} tone its colour from far
  * @property {(share: number) => void} part how much of the task is done, 0 to 1
+ * @property {(radius: number) => void} [grow] it is this large from now on
  * @property {(awake: boolean) => void} wake whether it shines or steps back
  * @property {(touch: Touch) => void} move called for each picture it is in
  * @property {(renderer: WebGLRenderer) => Promise<void>} [paint] what is painted once, before the first picture
@@ -23,7 +24,8 @@
  * @property {(lights: Light[], eye: PerspectiveCamera, height: number, seconds: number) => void} frame height: of the screen in px
  * @property {() => void} close
  *
- * @typedef {{ at: { x: number, y: number, z: number }, px: number, tone: string, awake: boolean }} Light px: its radius on the screen
+ * @typedef {{ at: { x: number, y: number, z: number }, px: number, tone: string, awake: boolean, least?: number, alone?: boolean }} Light px: its radius on the
+ *   screen; least: what it has at least there; alone: no planet takes its place close by
  */
 
 /**
@@ -36,7 +38,8 @@
  * @property {() => void} close
  */
 
-/** @typedef {Flier & { kind?: string }} Drawn kind: the creature the company gives its role, if any */
+/** @typedef {Flier & { kind?: string, share?: number }} Drawn kind: the creature the company gives its role, if any; share: of
+ *   its usual size */
 
 /**
  * @typedef {object} Flock the members as they fly
@@ -68,7 +71,9 @@
 
 /**
  * @typedef {object} Look
- * @property {(of: { id: string, seed: number }) => Planet} planet
+ * @property {(of: { id: string, seed: number, lit?: { x: number, y: number, z: number } }) => Planet} planet lit: where its
+ *   light comes from, the sun without it
+ * @property {(of: { id: string, seed: number }) => Planet} star the star of a big task
  * @property {() => Far} far whole up to `FULL` px of radius, gone at `GONE`
  * @property {(of: { radius: number }) => Sky} sky
  * @property {() => Flock} flock

@@ -1,133 +1,100 @@
-// A planet pulled onto another orbit: past a clear distance it comes along with the hand, and the orbit it would go to lights up.
+// A planet in the hand: past a clear distance it comes along, and the orbit where it can be let go lights up.
 
-import { called, el } from '../dom.js'
+import { called } from '../dom.js'
 import { ORBITS } from '../orbits.js'
 import { Vector3 } from '../three/three.js'
 
 /** @import { Orbit, Task } from '../answers.js' */
 /** @import { Thing } from './hands.js' */
+/** @import { line, Point } from './line.js' */
+/** @import { Hold, Planet } from './pull.js' */
 /** @import { view } from './view.js' */
 
-/** @typedef {Thing & { task: Task }} Planet */
 /** @typedef {(task: Task, to: Orbit) => Promise<boolean>} Move whether its form could open */
 
-/** So far the hand only strokes and stretches it, px, and in its own radii. */
+/** So far the hand only stretches it, px, and in its own radii. */
 const CLEAR = { mouse: 48, touch: 32 }
 const CLEAR_RADII = 1.3
-/** Further out than the last orbit by this much it is on none. */
+/** So many times further out than the last orbit it is let go on none. */
 const OUTSIDE = 1.3
-const OVER = { mouse: 34, touch: 72 }
 const DOTS = 96
-const TOLD_MS = 4000
+const SVG = 'http://www.w3.org/2000/svg'
 
 /**
  * @param {HTMLElement} sky
  * @param {ReturnType<typeof view>} V
- * @param {Move} [move] without it no planet comes along
+ * @param {ReturnType<typeof line>} words
+ * @param {() => Planet[]} planets
+ * @param {() => number[]} radii how far each orbit is from the sun
+ * @param {Move} [move] without it no planet can be taken
  */
-export function shift(sky, V, move) {
-  const words = el('span', 'space-carry')
-  words.ariaLive = 'polite'
-  const light = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+export function shift(sky, V, words, planets, radii, move) {
+  const light = document.createElementNS(SVG, 'svg')
   light.classList.add('space-lit')
-  const way = document.createElementNS('http://www.w3.org/2000/svg', 'path')
-  light.append(way)
-  words.hidden = true
-  light.style.display = 'none'
-  sky.append(light, words)
-  /** How far each orbit is from the sun. @type {number[]} */
-  let rings = []
-  /** @type {{ planet: Planet, from: { x: number, y: number }, q: { x: number, y: number }, touch: boolean, along: boolean, to: number } | undefined} */
-  let held
-  let telling = 0
+  const ring = document.createElementNS(SVG, 'path')
+  light.append(ring)
+  sky.prepend(light)
   const spot = new Vector3()
-  const by = new Vector3()
 
-  /** @param {string} text @param {{ x: number, y: number }} q @param {boolean} touch */
-  function say(text, { x, y }, touch) {
-    clearTimeout(telling)
-    words.textContent = text
-    words.hidden = false
-    const half = words.offsetWidth / 2 + 8
-    const at = Math.min(Math.max(x, half), Math.max(V.size.w - half, half))
-    words.style.transform = `translate(${at}px, ${Math.max(y - OVER[touch ? 'touch' : 'mouse'], 24)}px) translate(-50%, -50%)`
-  }
-
-  /** The orbit nearest to a place, by its number; -1 for none. @param {number} far from the sun */
+  /** The number of the orbit nearest to a place; none far outside. @param {number} far from the sun */
   function nearest(far) {
-    if (far > rings[ORBITS.length - 1] * OUTSIDE) return -1
-    const away = rings.slice(0, ORBITS.length).map((ring) => Math.abs(ring - far))
+    const rings = radii().slice(0, ORBITS.length)
+    if (far > Math.max(...rings) * OUTSIDE) return undefined
+    const away = rings.map((ring) => (ring ? Math.abs(ring - far) : Infinity))
     return away.indexOf(Math.min(...away))
   }
 
-  /** @param {number} radius */
-  function draw(radius) {
-    const dots = Array.from({ length: DOTS }, (_, i) => {
+  /** @param {number | undefined} orbit */
+  function lit(orbit) {
+    const radius = orbit === undefined ? 0 : radii()[orbit]
+    if (!radius) return ring.removeAttribute('d')
+    const dots = Array.from({ length: DOTS + 1 }, (_, i) => {
       const turn = (i / DOTS) * 2 * Math.PI
       return V.seen(spot.set(Math.cos(turn) * radius, 0, Math.sin(turn) * radius))
     })
-    // An orbit that goes past the viewer is drawn where it lies ahead.
-    way.setAttribute('d', dots.map(({ x, y, deep }, i) => (deep > V.eye.near ? `${i && dots[i - 1].deep > V.eye.near ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}` : '')).join('') + (dots.every(({ deep }) => deep > V.eye.near) ? 'Z' : ''))
-  }
-
-  /** @param {boolean} [lets] */
-  async function end(lets = false) {
-    if (!held) return
-    const { planet, q, touch, along, to } = held
-    held = undefined
-    words.hidden = true
-    light.style.display = 'none'
-    planet.touch?.free()
-    const orbit = ORBITS[to]?.[0]
-    if (!lets || !along || !move || !orbit || orbit === planet.task.orbit) return
-    if (await move(planet.task, orbit)) return
-    say('The form did not load. Load the page again', q, touch)
-    telling = window.setTimeout(() => { words.hidden = true }, TOLD_MS)
-  }
-
-  /** The planet follows the hand over the plane of the orbits. */
-  function follow() {
-    if (!held?.along) return
-    const { planet, q, touch } = held
-    const at = V.under(q.x, q.y)
-    if (!at) return
-    planet.touch?.hold(by.set(at.x, 0, at.z).sub(planet.at))
-    held.to = nearest(Math.hypot(at.x, at.z))
-    const name = called(planet.task)
-    const to = ORBITS[held.to]
-    light.style.display = to ? '' : 'none'
-    if (to) draw(rings[held.to])
-    say(!to ? `${name}: let go on an orbit` : to[0] === planet.task.orbit ? `${name} stays on ${to[1]}` : `Move ${name} to ${to[1]}`, q, touch)
+    // What lies behind the viewer is left out.
+    const ahead = dots.map(({ deep }) => deep > V.eye.near)
+    ring.setAttribute('d', dots.flatMap(({ x, y }, i) => (ahead[i] ? [`${ahead[i - 1] ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`] : [])).join(''))
   }
 
   return {
-    /** @param {number[]} radii by the orbit's number */
-    orbits(radii) {
-      rings = radii
-    },
-    /** @param {Thing} thing @returns {thing is Planet} */
-    takes: (thing) => !!move && 'task' in thing,
-    /** @param {Planet} planet @param {{ x: number, y: number }} from @param {boolean} touch */
+    /** @param {Thing | null} thing */
+    find: (thing) => (move ? planets().find((one) => one === thing) : undefined),
+    /** @param {Planet} planet @param {Point} from @param {boolean} touch @returns {Hold} */
     take(planet, from, touch) {
-      held = { planet, from, q: from, touch, along: false, to: -1 }
-      if (touch) say(`${called(planet.task)}: pull it to an orbit`, from, touch)
+      let q = from
+      let along = false
+      /** @type {number | undefined} */
+      let to
+      function follow() {
+        if (!along) return
+        const at = V.under(q.x, q.y)
+        if (at) planet.touch?.hold(spot.set(at.x, 0, at.z).sub(planet.at))
+        to = at ? nearest(Math.hypot(at.x, at.z)) : undefined
+        const goal = to === undefined ? undefined : ORBITS[to]
+        const name = called(planet.task)
+        lit(to)
+        words.say(!goal ? `${name}: let go on an orbit` : goal[0] === planet.task.orbit ? `${name} stays on ${goal[1]}` : `Move ${name} to ${goal[1]}`, q, touch)
+      }
+      if (touch) words.say(`${called(planet.task)}: pull it to an orbit`, from, touch)
+      return {
+        planet,
+        move(now) {
+          q = now
+          along ||= Math.hypot(q.x - from.x, q.y - from.y) > Math.max(CLEAR[touch ? 'touch' : 'mouse'], planet.px * CLEAR_RADII)
+          follow()
+          return along
+        },
+        // The planet goes on along its orbit, and the view may turn.
+        frame: follow,
+        hides: () => (along ? [planet.title, planet.mark] : []),
+        end() {
+          lit(undefined)
+          const orbit = along && to !== undefined ? ORBITS[to][0] : undefined
+          return orbit && orbit !== planet.task.orbit && move ? () => move(planet.task, orbit) : undefined
+        },
+        drop: (thing) => thing === planet,
+      }
     },
-    /** True once the planet comes along. @param {{ x: number, y: number }} q */
-    move(q) {
-      if (!held) return false
-      const { from, planet, touch } = held
-      held.q = q
-      held.along ||= Math.hypot(q.x - from.x, q.y - from.y) > Math.max(CLEAR[touch ? 'touch' : 'mouse'], planet.px * CLEAR_RADII)
-      follow()
-      return held.along
-    },
-    frame: follow,
-    end,
-    busy: () => !!held,
-    /** @param {Thing} thing */
-    drop(thing) {
-      if (held?.planet === thing) void end()
-    },
-    close: () => clearTimeout(telling),
   }
 }

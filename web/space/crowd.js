@@ -13,7 +13,8 @@ import { trails } from './trails.js'
 /** @import { Flock, Pods } from './look.js' */
 /** @import { Flier, Spot } from './members.js' */
 
-/** @typedef {{ at: Spot, radius: number }} Ball */
+/** @typedef {{ at: Spot, radius: number, planet?: { radius: number } }} Ball planet: how large it is as seen from home; who works on a
+ *   star that has grown smaller than that is smaller too */
 
 /** The radius of a ring: in the radii of what it goes round, and at least so many px for a planet far away. */
 export const RING = { planet: 2.1, sun: 2.2, px: 32 }
@@ -49,6 +50,12 @@ export function crowd(flock, pods, spot) {
   let parts = {}
   /** @type {Life} */
   let life = {}
+
+  /** @param {string | null} place */
+  const share = (place) => {
+    const ball = spot(place)
+    return ball?.planet ? ball.radius / ball.planet.radius : 1
+  }
 
   function stand() {
     const { members: staff, tasks } = parts
@@ -101,7 +108,7 @@ export function crowd(flock, pods, spot) {
       const drawn = fliers.filter(({ at }) => !balls.some((ball) => hides(ball, at, eye.position)))
       shown = drawn
       const kinds = parts.look?.creatures ?? {}
-      const reaches = flock.frame(drawn.map((one) => ({ ...one, kind: kinds[one.role ?? ''] })), eye, height, seconds)
+      const reaches = flock.frame(drawn.map((one) => ({ ...one, kind: kinds[one.role ?? ''], share: share(one.place) })), eye, height, seconds)
       const emblems = parts.look?.sigils ?? {}
       /** @param {{ role: string | null }} one */
       const sign = ({ role }) => (role !== null && Object.hasOwn(emblems, role) ? emblems[role] : undefined)

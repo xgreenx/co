@@ -7,7 +7,7 @@ import { colour, MIXED } from './square.js'
 
 /** @import { Far } from '../look.js' */
 
-const MOST = 256
+const MOST = 1024
 /** The least radius of a light, px. */
 const LEAST = 3
 /** How strong the light of one that steps back is. */
@@ -55,12 +55,12 @@ void main() {
   return {
     object,
     frame(lights) {
-      const drawn = lights.filter(({ px }) => px < GONE).slice(0, MOST)
-      drawn.forEach(({ at, px, tone, awake }, i) => {
-        const { x, y, z } = colour(tone).multiplyScalar(within((GONE - px) / (GONE - FULL), 0, 1) * (awake ? 1 : BACK))
+      const drawn = lights.filter(({ px, alone }) => alone || px < GONE).slice(0, MOST)
+      drawn.forEach(({ at, px, tone, awake, least = LEAST, alone = false }, i) => {
+        const { x, y, z } = colour(tone).multiplyScalar((alone ? 1 : within((GONE - px) / (GONE - FULL), 0, 1)) * (awake ? 1 : BACK))
         places.setXYZ(i, at.x, at.y, at.z)
         tones.setXYZ(i, x, y, z)
-        sizes.setX(i, Math.max(LEAST, px))
+        sizes.setX(i, Math.max(least, px))
       })
       geometry.setDrawRange(0, drawn.length)
       for (const one of [places, tones, sizes]) one.needsUpdate = true

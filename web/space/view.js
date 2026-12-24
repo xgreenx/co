@@ -216,9 +216,10 @@ export function view() {
     /**
      * Flies in one smooth curve: out first when the way is long, then down.
      * @param {Spot | null} to what the flight ends at, none for the sun
-     * @param {{ x?: number, y?: number, z?: number, far: number, usual?: boolean, still: boolean }} goal seen from there
+     * @param {{ x?: number, y?: number, z?: number, far: number, usual?: boolean, still: boolean, most?: number }} goal seen from
+     *   there; most: ms that it may take
      */
-    fly(to, { x = 0, y = 0, z = 0, far, usual = false, still }) {
+    fly(to, { x = 0, y = 0, z = 0, far, usual = false, still, most = LONGEST_MS }) {
       zoom = undefined
       flight = undefined
       wish.set(0, 0, 0)
@@ -235,7 +236,7 @@ export function view() {
         return place()
       }
       const { long, path } = curve(from.far, far, Math.hypot(x - from.x, y - from.y, z - from.z))
-      const ms = within((long / SPEED) * 1000, SHORTEST_MS, LONGEST_MS)
+      const ms = within((long / SPEED) * 1000, SHORTEST_MS, most)
       let start = 0
       flight = (now) => {
         start ||= now

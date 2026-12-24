@@ -166,7 +166,7 @@ function drawn(kind) {
 uniform samplerCube skin, mist;
 uniform float time, size, reach, firm, spin, twist, awake;
 uniform int steps;
-uniform vec3 torn, white, mid;
+uniform vec3 torn, white, mid, lit;
 uniform mat3 turned;
 varying vec3 w;
 ${NOISE}
@@ -176,7 +176,7 @@ float high(vec3 p) { ${high} }
 ${belted ? BELT : ''}${swirl ? SHEET : ''}
 void main() {
   // All in the planet's own axes, its radius being 1.
-  vec3 o = turned * (cameraPosition - mid) / size, d = normalize(turned * (w - cameraPosition)), l = normalize(turned * -mid);
+  vec3 o = turned * (cameraPosition - mid) / size, d = normalize(turned * (w - cameraPosition)), l = normalize(turned * (lit - mid));
   float near = -dot(o, d), off = sqrt(max(0., dot(o, o) - near * near)), ball_ = ${swirl ? '.36' : 'mix(.52, 1., firm)'};
   float px = max(fwidth(off), 1e-5), cover = 1. - smoothstep(ball_ - px, ball_ + px * .2, off), hit = near - sqrt(max(0., ball_ * ball_ - off * off));
   vec4 c = vec4(0.);
@@ -256,8 +256,8 @@ void main() {
   brush.dispose()
 }
 
-/** @param {{ id: string, seed: number }} of @returns {Planet} */
-export function worlds({ id, seed }) {
+/** @param {{ id: string, seed: number, lit?: { x: number, y: number, z: number } }} of @returns {Planet} */
+export function worlds({ id, seed, lit = { x: 0, y: 0, z: 0 } }) {
   const kind = kindOf(id)
   const { radius, reach, lean, spin } = GROUNDS[kind]
   /** Its own numbers, 0 to 1, say how its cloud is torn. @param {number} nth */
@@ -267,6 +267,7 @@ export function worlds({ id, seed }) {
     mist: { value: /** @type {WebGLCubeRenderTarget['texture'] | null} */ (null) },
     time: { value: 0 },
     mid: { value: new Vector3() },
+    lit: { value: lit },
     size: { value: radius },
     reach: { value: reach },
     firm: { value: 0 },
@@ -300,6 +301,9 @@ export function worlds({ id, seed }) {
     part(share) {
       const soft = Math.min(1, Math.max(0, (share - 0.1) / 0.8))
       uniforms.firm.value = soft * soft * (3 - 2 * soft)
+    },
+    grow(radius) {
+      uniforms.size.value = radius
     },
     wake(now) {
       awake = now ? 1 : 0
