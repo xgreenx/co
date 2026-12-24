@@ -85,7 +85,7 @@ fn without_notes(text: &str) -> String {
 }
 
 /// `text` without what stands in parentheses, however deep.
-pub(super) fn without_parens(mut text: String) -> String {
+pub(crate) fn without_parens(mut text: String) -> String {
     loop {
         let bare = PARENS.replace_all(&text, "").into_owned();
         if bare == text {
