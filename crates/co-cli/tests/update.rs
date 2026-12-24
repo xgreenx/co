@@ -56,7 +56,8 @@ use tempfile::TempDir;
 /// built from, lists `msg`, `msg send` and `msg wait` as its commands, and like clap refuses an unknown flag; its
 /// --help fails when BROKEN is set, and the --help of the words LACKS names fails. Its `settings` lists `acts/acts.toml`,
 /// `limits.toml` and `roles.toml`, refuses with UNREAD's words when set, and is not among its commands when OLD is set. Its `settings
-/// acts` refuses a folder whose table holds the word `unread`, and is not among its commands when UNCHECKED is set.
+/// acts` and `settings web` refuse a folder whose list holds the word `unread`, and are not among its commands when
+/// UNCHECKED is set.
 const CARGO: &str = r#"#!/bin/sh
 echo build >> "$BUILDS"
 echo "$PWD $*" > "$SETTINGS.argv"
@@ -64,7 +65,7 @@ echo "$PWD $*" > "$SETTINGS.argv"
 out="${CARGO_TARGET_DIR:-target}/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}release"
 [ "$1" != install ] || out=$CARGO_INSTALL_ROOT/bin
 mkdir -p "$out"
-printf '#!/bin/sh\n[ "$*" != "$LACKS --help" ] || exit 2\ncase "$1" in --help) [ -z "$BROKEN" ] || exit 1 ;; commands) printf "msg\\nmsg send\\nmsg wait\\n"; [ -n "$OLD" ] || echo settings; [ -n "$OLD$UNCHECKED" ] || echo settings acts; exit ;; settings) [ "$2" != acts ] || { ! grep -qs unread "$3/acts.toml"; exit; }; [ -z "$2" ] || exit 0; [ -z "$UNREAD" ] || { echo "$UNREAD" >&2; exit 1; }; printf "acts/acts.toml\\nlimits.toml\\nroles.toml\\n"; exit ;; -*) exit 2 ;; esac\necho "built %s"\n' \
+printf '#!/bin/sh\n[ "$*" != "$LACKS --help" ] || exit 2\ncase "$1" in --help) [ -z "$BROKEN" ] || exit 1 ;; commands) printf "msg\\nmsg send\\nmsg wait\\n"; [ -n "$OLD" ] || echo settings; [ -n "$OLD$UNCHECKED" ] || printf "settings acts\\nsettings web\\n"; exit ;; settings) [ "$2" != acts ] || { ! grep -qs unread "$3/acts.toml"; exit; }; [ "$2" != web ] || { ! grep -qs unread "$3/page.json"; exit; }; [ -z "$2" ] || exit 0; [ -z "$UNREAD" ] || { echo "$UNREAD" >&2; exit 1; }; printf "acts/acts.toml\\nlimits.toml\\nroles.toml\\n"; exit ;; -*) exit 2 ;; esac\necho "built %s"\n' \
   "$CO_TREE" > "$out/co"
 [ -z "$EDIT" ] || echo edited > ../company.toml
 cp "$CO_SETTINGS" "$SETTINGS"
@@ -122,10 +123,24 @@ case "$*" in rev-parse*build/company.toml)
 esac
 "#;
 
+/// A stand-in for git: the system's, for which each repository of GitHub's is a folder of PAGES.
+const PAGES: &str = r#"#!/bin/sh
+export PATH="${PATH#*:}"
+for arg; do
+  shift
+  case "$arg" in https://github.com/*) arg="$PAGES/${arg#https://github.com/}" ;; esac
+  set -- "$@" "$arg"
+done
+exec git "$@"
+"#;
+
 /// The program of a release: like the one [`CARGO`] writes, it answers what an update asks of it.
 const RELEASED: &str = r#"#!/bin/sh
 case "$1" in --help) ;; commands) printf "msg\nmsg send\nsettings\n" ;; settings) printf "limits.toml\n" ;; msg) ;; *) echo "built by GitHub" ;; esac
 "#;
+
+/// What the names of the files beside a binary end with.
+const ITS: [&str; 3] = [".toml", ".acts", ".web"];
 
 /// A free-space floor no disk meets.
 const NO_DISK: u64 = u64::MAX;
@@ -471,7 +486,7 @@ impl Checkout {
     /// The binaries in bin.
     fn binaries(&self) -> BTreeSet<String> {
         let mut binaries = self.names("co-");
-        binaries.retain(|name| name != "co-current" && !name.ends_with(".toml") && !name.ends_with(".acts"));
+        binaries.retain(|name| name != "co-current" && ITS.iter().all(|its| !name.ends_with(its)));
         binaries
     }
 
@@ -2192,6 +2207,205 @@ fn the_acts_leave_with_their_binary() {
 
     assert_eq!([&one, &two, &three].map(|tree| checkout.acts(tree).len()), [0, 1, 1]);
     assert_eq!(checkout.names(".co-").len(), 2);
+}
+
+/// A main checkout whose settings name a page, and that page's repository.
+struct Paged {
+    checkout: Checkout,
+    /// The folder of GitHub's repositories.
+    pages: PathBuf,
+}
+
+impl Paged {
+    /// The page's repository.
+    const REPO: &str = "example/page";
+
+    fn open() -> Paged {
+        let checkout = Checkout::open();
+        let folder = checkout._folder.path();
+        folder.join("tools").join("git").script(PAGES).expect("git");
+        let pages = folder.join("pages");
+        let paged = Paged { checkout, pages };
+        fs::create_dir_all(paged.repo().join("page")).expect("the page's folder");
+        paged.repo().init("main");
+        paged
+    }
+
+    fn repo(&self) -> PathBuf {
+        self.pages.join(Paged::REPO)
+    }
+
+    /// Commits `text` as the page's list, and a file in a folder of its own.
+    fn draw(&self, text: &str) -> String {
+        let page = self.repo().join("page");
+        fs::create_dir_all(page.join("shared")).expect("a folder");
+        fs::write(page.join("shared").join("a.js"), "a").expect("a file");
+        fs::write(page.join("page.json"), text).expect("the list");
+        fs::write(self.repo().join("README.md"), "no part of the page").expect("a file");
+        self.repo().commit_all(text)
+    }
+
+    /// Names `rev` of the page in the settings.
+    fn name(&self, rev: &str) {
+        let text = format!("repository = \"{}\"\ncommit = \"{rev}\"\n", Paged::REPO);
+        fs::write(self.checkout.root.join("build").join("web.toml"), text).expect("the settings");
+        self.checkout.git(&["add", "-A", "build"]);
+        self.checkout.git(&["commit", "-qm", "the page"]);
+        self.checkout.merged();
+    }
+
+    /// An update with `vars` set, where GitHub says that `proven` is on the page's main with its checks passed.
+    fn update(&self, vars: &[(&str, &str)], proven: &[&str]) -> Ran {
+        let checkout = &self.checkout;
+        let mut env = checkout.env.clone();
+        let pages = [("PAGES", self.pages.as_os_str())].into_iter();
+        for (name, value) in pages.chain(vars.iter().map(|&(name, value)| (name, value.as_ref()))) {
+            env.0.insert(OsString::from(name), value.to_owned());
+        }
+        let mut github = FakeGitHub::cloned(self.repo());
+        for rev in proven {
+            let run = ActionsRun {
+                head_repo: Paged::REPO.to_owned(),
+                ..checked(rev)
+            };
+            let at = Paged::REPO.to_owned();
+            github.holds.insert((at.clone(), (*rev).to_owned(), "main".to_owned()));
+            github.attempts.insert((at.clone(), run.id), jobs(&run));
+            github.head_runs_at.insert((at, (*rev).to_owned()), vec![run]);
+        }
+        let heard = Heard {
+            launches: checkout.launches.clone(),
+            deaf: false,
+            failures: Mutex::new(Vec::new()),
+        };
+        checkout.update_by(&env, &heard, 0, &github)
+    }
+
+    /// The folder that `tree`'s page stands in, and its list; none without a page.
+    fn serves(&self, tree: &Tree) -> Option<(String, String)> {
+        let link = self.checkout.bin.join(format!("co-{tree}.web"));
+        let folder = fs::read_link(&link).if_there().expect("a link or none")?;
+        let list = fs::read_to_string(link.join("page.json")).expect("the page's list");
+        Some((folder.display().to_string(), list))
+    }
+}
+
+/// Each program finds the page that the settings name beside it, though the page is fetched once; a new page restarts
+/// its server alone. Breaks, each in turn: link a page only when it was fetched; mark every job for a page; leave the
+/// link that no settings name; remove the folder of a page that the program before still has.
+#[test]
+fn the_page_that_the_settings_name_is_laid_beside_each_program() {
+    let paged = Paged::open();
+    let checkout = &paged.checkout;
+    let (first, second) = (paged.draw("first"), paged.draw("second"));
+    let laid = |rev: &str, list: &str| Some((format!("web-{rev}"), list.to_owned()));
+    let one = checkout.tree();
+    paged.name(&first);
+    let ran = paged.update(&[], &[&first]);
+    assert_eq!(ran.stopped(), None, "{}", ran.err);
+    assert_eq!(paged.serves(&one), laid(&first, "first"));
+    let folder = checkout.bin.join(format!("web-{first}"));
+    assert_eq!(
+        fs::read_to_string(folder.join("shared").join("a.js")).expect("a file"),
+        "a"
+    );
+    assert_eq!(fs::read_dir(&folder).expect("the page").count(), 2, "the page alone");
+
+    let two = checkout.commit("two");
+    let ran = paged.update(&[], &[]);
+    assert_eq!(ran.stopped(), None, "{}", ran.err);
+    assert_eq!(paged.serves(&two), laid(&first, "first"), "nobody asked GitHub again");
+
+    paged.name(&second);
+    let ran = paged.update(&[("LOADED", "1")], &[&second]);
+    assert_eq!(ran.stopped(), None, "{}", ran.err);
+    assert_eq!(
+        (paged.serves(&one), paged.serves(&two)),
+        (laid(&first, "first"), laid(&second, "second"))
+    );
+    assert_eq!(checkout.kicks(), [Job::Page.kickstart()]);
+
+    let three = checkout.commit("three");
+    paged.update(&[], &[]);
+    assert_eq!(checkout.names("web-"), [format!("web-{second}")].into());
+
+    checkout.git(&["rm", "-qf", "build/web.toml"]);
+    checkout.git(&["commit", "-qm", "no page"]);
+    checkout.merged();
+    let ran = paged.update(&[("LOADED", "1")], &[]);
+    assert_eq!(ran.stopped(), None, "{}", ran.err);
+    assert_eq!(paged.serves(&three), None);
+    assert_eq!(checkout.kicks(), [Job::Page.kickstart(), Job::Page.kickstart()]);
+}
+
+/// Whatever is wrong with a page, the program and the page of before go on serving. Breaks, each in turn: prove
+/// nothing; link the folder before the program read it; write a link's target as a file; fetch without `fsckObjects`.
+#[test]
+fn a_page_that_cannot_be_served_leaves_the_one_before() {
+    let paged = Paged::open();
+    let checkout = &paged.checkout;
+    let repo = paged.repo();
+    let good = paged.draw("good");
+    let one = checkout.tree();
+    paged.name(&good);
+    assert_eq!(paged.update(&[], &[&good]).stopped(), None);
+    let stands = paged.serves(&one);
+    assert!(stands.is_some());
+
+    let unread = paged.draw("unread");
+    symlink("/usr/bin/true", repo.join("page").join("roll.js")).expect("a link");
+    let linked = paged.draw("linked");
+    let list = repo.run(&["rev-parse", &format!("{good}:page/page.json")]);
+    let planted = |entries: &str| {
+        let file = repo.join("entries");
+        fs::write(&file, entries).expect("the entries");
+        let made = Command::new("git")
+            .arg("mktree")
+            .arg("--missing")
+            .current_dir(&repo)
+            .stdin(fs::File::open(&file).expect("the entries"))
+            .output()
+            .expect("git runs");
+        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+        String::from_utf8(made.stdout).expect("an id").trim().to_owned()
+    };
+    let page = |entries: &str| {
+        let root = planted(&format!("040000 tree {}\tpage\n", planted(entries)));
+        repo.run(&["commit-tree", "-m", "planted", &root])
+    };
+    let submodule = page(&format!("160000 commit {good}\tother\n100644 blob {list}\tpage.json\n"));
+    let above = planted(&format!("100644 blob {list}\tout.js\n"));
+    let above = page(&format!("040000 tree {above}\t..\n100644 blob {list}\tpage.json\n"));
+
+    let two = checkout.commit("two");
+    for (rev, proven, why) in [
+        (&unread, vec![], "has no run of"),
+        (&unread, vec![unread.as_str()], "settings web"),
+        (&linked, vec![linked.as_str()], "page/roll.js is no plain file"),
+        (&submodule, vec![submodule.as_str()], "page/other is no plain file"),
+        (&above, vec![above.as_str()], "was not fetched"),
+    ] {
+        paged.name(rev);
+        let ran = paged.update(&[("LOADED", "1")], &proven);
+        assert_eq!(ran.told(), [two.failed(Step::Page)], "{why}: {}", ran.err);
+        assert!(ran.err.contains(why), "{why}: {}", ran.err);
+        assert_eq!(checkout.current(), format!("co-{one}"));
+        assert_eq!((paged.serves(&one), paged.serves(&two)), (stands.clone(), None));
+        assert_eq!(checkout.names(".web-"), BTreeSet::new(), "{why}");
+    }
+    assert_eq!(checkout.kicks(), Vec::<String>::new());
+    assert!(!checkout.bin.join("out.js").exists());
+}
+
+/// A pin that goes back brings a program that knows no page. Break: lay it all the same, unread.
+#[test]
+fn a_program_that_knows_no_page_gets_none() {
+    let paged = Paged::open();
+    let rev = paged.draw("a page");
+    paged.name(&rev);
+    let ran = paged.update(&[("UNCHECKED", "1")], &[&rev]);
+    assert_eq!(ran.stopped(), None, "{}", ran.err);
+    assert_eq!(paged.serves(&paged.checkout.tree()), None);
 }
 
 /// Break: name the binary by `build/rust` alone, and changed settings build nothing. Break: hand cargo the checkout's
