@@ -3,13 +3,9 @@
 
 use std::fmt::{Display, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
 use std::time::Duration;
 
-use co_core::{
-    Approvals, At, Command, CommandRunner, Env, PrState, Proof, PullRequestRef, Repo, Sha, SlackSource, pattern,
-};
-use regex::Regex;
+use co_core::{Approvals, At, Command, CommandRunner, Env, PrState, PullRequestRef, Sha, SlackSource};
 use serde::{Deserialize, Serialize};
 
 use crate::look::{ANSWER, FOUND, LINES, Lines, LookError, World};
@@ -25,15 +21,12 @@ const A_FILE: &str = "--max-count=20";
 /// else count as shown.
 const NONE: &str = "none: nothing of that name is there";
 
-/// The first word of an answer, by which [`Shelf::place`] knows how to read its lines.
+/// The first word of an answer, which says what its lines are.
 const FILE: &str = "file";
 const FOLDER: &str = "folder";
 const HITS: &str = "found";
 const REQUESTS: &str = "requests";
 const PAGE: &str = "page";
-
-/// A search's hit behind its number: repository, path and line.
-static HIT: LazyLock<Regex> = pattern!(r"^(\S+) ([^:]+):(\d+): ");
 
 /// The sources of one question.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,44 +97,6 @@ impl Shelf {
         self.files.iter().filter(move |files| {
             let repo = &files.source.repository;
             repo.as_str().eq_ignore_ascii_case(repository) || repo.name().eq_ignore_ascii_case(repository)
-        })
-    }
-
-    /// The place that the line numbered `line` of `answer`, a look-up's, shows; none where it shows no such line.
-    pub(crate) fn place(&self, answer: &str, line: usize) -> Option<Proof> {
-        let (head, lines) = answer.split_once('\n')?;
-        let number = format!("{line}: ");
-        let shown = lines.lines().find_map(|text| text.strip_prefix(&number))?;
-        let (kind, name) = head.split_once(' ').unwrap_or((head, ""));
-        match kind {
-            FILE => {
-                let (repo, path) = name.split_once(' ')?;
-                self.file(repo, path, line)
-            }
-            HITS => {
-                let hit = HIT.captures(shown)?;
-                self.file(&hit[1], &hit[2], hit[3].parse().ok()?)
-            }
-            REQUESTS => {
-                let link = shown.split(' ').next()?.parse().ok()?;
-                let listed = self.requests.iter().any(|request| request.link == link);
-                listed.then_some(Proof::Request(link))
-            }
-            PAGE => {
-                let page = self.pages.iter().find(|page| page.name == name)?;
-                Some(Proof::Page(page.name.clone()))
-            }
-            _ => None,
-        }
-    }
-
-    fn file(&self, repository: &str, path: &str, line: usize) -> Option<Proof> {
-        let files = self.of(repository).find(|files| files.source.holds(Path::new(path)))?;
-        Some(Proof::File {
-            repo: files.source.repository.clone(),
-            at: files.commit.clone(),
-            path: path.to_owned(),
-            line,
         })
     }
 }
@@ -304,7 +259,12 @@ impl ShelfLooks<'_> {
         let mut open = Vec::new();
         for files in self.shelf.of(&read.repository) {
             if !files.source.holds(Path::new(&path)) {
-                open.extend(files.open(&path));
+                let below = files.open(&path);
+                // The repository's root is no path of its own, and all of it is open.
+                if below.iter().any(String::is_empty) {
+                    return self.folder_of(files, "");
+                }
+                open.extend(below);
                 continue;
             }
             let commit = files.commit.as_str();
@@ -313,11 +273,7 @@ impl ShelfLooks<'_> {
             let object = format!("{commit}:{path}");
             // A link, whose mode is 120000, would name a place outside the list.
             return match entry.split(' ').next() {
-                Some("040000") => {
-                    let entries = self.git(files, &["ls-tree", "--name-only", &object], &[0])?;
-                    let entries = Lines(entries.lines()).cut("entries", ANSWER);
-                    Ok(format!("{FOLDER} {repo} {path}\n{entries}"))
-                }
+                Some("040000") => self.folder_of(files, &path),
                 Some("100644" | "100755") => {
                     let text = self.git(files, &["cat-file", "blob", &object], &[0])?;
                     let start = read.start.unwrap_or(1).max(1);
@@ -333,6 +289,15 @@ impl ShelfLooks<'_> {
             true => Ok(NONE.to_owned()),
             false => Ok(format!("{FOLDER}\n{}", Lines(open.iter()).cut("entries", ANSWER))),
         }
+    }
+
+    /// The entries of the folder `path` of `files`.
+    fn folder_of(&self, files: &Files, path: &str) -> Result<String, LookError> {
+        let object = format!("{}:{path}", files.commit.as_str());
+        let entries = self.git(files, &["ls-tree", "--name-only", &object], &[0])?;
+        let entries = Lines(entries.lines()).cut("entries", ANSWER);
+        let head = format!("{FOLDER} {} {path}", files.source.repository);
+        Ok(format!("{}\n{entries}", head.trim_end()))
     }
 
     fn pulls(&self, pulls: &Pulls) -> String {
