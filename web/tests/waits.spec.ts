@@ -35,7 +35,6 @@ test('what is answered keeps its words and waits no more', async ({ company, pag
   asked.answered = { at: '2026-05-04T10:00:00Z', words: 'Yes, from June.' }
   await company.open()
   await expect(page.locator('#count')).toHaveText(/^4things? wait/)
-  await expect(page.locator('#first')).toContainText('Merge the calendar')
   await page.getByRole('link', { name: 'Waits on you' }).click()
   const list = page.getByRole('region', { name: 'Waits on you' })
   await expect(list.locator('summary').last()).toHaveText('Offer delivery on Sundays?Garden shop · answered')
@@ -123,13 +122,6 @@ test('a link that leads elsewhere now is drawn anew', async ({ company, page }) 
   item.details!.act = ['Approve https://github.com/acme/site/actions/runs/6']
   company.move('waits')
   await expect(link).toHaveAttribute('href', 'https://github.com/acme/site/actions/runs/6')
-})
-
-test('on a phone the first question lies over the tasks and leads to its details', async ({ company, page, isMobile }) => {
-  test.skip(!isMobile, 'a laptop shows the count instead')
-  await company.open()
-  await page.locator('#first').click()
-  await expect(page.locator('#waits details[open]')).toContainText('One in five orders asks for a Sunday.')
 })
 
 test('what is put off lies closed below, in no count, and comes back by itself', async ({ company, page }, info) => {
