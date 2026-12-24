@@ -68,7 +68,8 @@ impl From<Unnamed> for Right {
 }
 
 /// How Slack lists somebody.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SlackStanding {
     /// A full member of their workspace.
     Member,
@@ -77,7 +78,8 @@ pub enum SlackStanding {
 }
 
 /// Where a message stands.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SlackPlace {
     /// A channel, or a message to several people at once.
     Channel(SlackChannel),
