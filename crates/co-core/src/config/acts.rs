@@ -348,14 +348,8 @@ impl Acts {
     /// them alone has the file, an App counts as there, so that no removal in a checkout moves an act to the owner's
     /// account.
     pub fn has_app(folder: &Path, build: &Path) -> Result<bool, ActsError> {
-        for path in [folder.join(APP), build.join(APP)] {
-            match path.try_exists() {
-                Ok(true) => return Ok(true),
-                Ok(false) => {}
-                Err(source) => return Err(ActsError::Unread { path, source }),
-            }
-        }
-        Ok(false)
+        let stands = |path: PathBuf| path.try_exists().map_err(|source| ActsError::Unread { path, source });
+        Ok(stands(folder.join(APP))? || stands(build.join(APP))?)
     }
 
     /// The folder of the tables and the programs of the installed `program`.
