@@ -1,16 +1,11 @@
 # A function with more parameters takes a type that holds them.
-too-many-arguments-threshold = 4
+too-many-arguments-threshold = 5
+# Two flags side by side swap without a word: they stand in a type that names them.
+max-fn-params-bools = 1
 disallowed-macros = [
     { path = "serde_json::json", reason = "a serde type owns each JSON document" },
 ]
 disallowed-methods = [
-    { path = "core::result::Result::ok", reason = "counted" },
-    { path = "core::result::Result::unwrap_or_default", reason = "counted" },
-    { path = "core::result::Result::is_ok", reason = "counted" },
-    { path = "std::process::Command::output", reason = "counted" },
-    { path = "std::process::Command::status", reason = "counted" },
-    { path = "std::process::Command::spawn", reason = "counted" },
-    { path = "jiff::Timestamp::now", reason = "counted" },
     { path = "std::thread::sleep", reason = "wait on the event that means it happened" },
     { path = "std::thread::yield_now", reason = "wait on the event that means it happened" },
 ]
@@ -19,8 +14,3 @@ disallowed-types = [
 ]
 # The crates whose items may be named by their path where they are used; another crate's are imported.
 absolute-paths-allowed-crates = ["core", "std", "tracing"]
-allow-unwrap-in-tests = true
-allow-expect-in-tests = true
-allow-print-in-tests = true
-allow-panic-in-tests = true
-allow-indexing-slicing-in-tests = true

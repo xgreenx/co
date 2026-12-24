@@ -666,7 +666,7 @@ fn line<Q: serde::Serialize>(route: &str, ask: Q) -> Vec<u8> {
 #[test]
 fn a_send_answers_while_another_connections_handler_is_held() {
     let desk = Desk::new();
-    let send: Arc<dyn Handler> = desk.served.clone();
+    let send: Arc<dyn Handler> = desk.served;
     let (holder, started, release) = Holder::of();
     let server = Arc::new(
         Server::of([send, Arc::new(holder) as Arc<dyn Handler>], Limits::DAEMON).unwrap_or_else(|e| panic!("{e}")),

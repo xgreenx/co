@@ -366,9 +366,9 @@ fn a_replaced_transcript_is_read_from_its_start() {
     asked.write(&[&first], "");
     let place = asked.read(None).place.expect("a place");
     let moved = asked.transcript_path().with_extension("old");
-    std::fs::rename(asked.transcript_path(), &moved).expect("a rename");
+    fs::rename(asked.transcript_path(), &moved).expect("a rename");
     asked.write(&[&first], "");
-    std::fs::remove_file(moved).expect("a removal");
+    fs::remove_file(moved).expect("a removal");
     assert_eq!(Asked::seen(&asked.read(Some(&place))), [Seen::typed("first")]);
 }
 
@@ -377,7 +377,7 @@ fn a_removed_transcript_holds_nothing_and_keeps_its_place() {
     let asked = Asked::new();
     asked.write(&[&String::from(&Fields::person(Shape::text("first")))], "");
     let place = asked.read(None).place.expect("a place");
-    std::fs::remove_file(asked.transcript_path()).expect("a removal");
+    fs::remove_file(asked.transcript_path()).expect("a removal");
     let read = asked.read(Some(&place));
     assert!(read.said.is_empty() && read.unparsed.is_empty());
     assert!(read.place == Some(place));

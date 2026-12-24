@@ -387,7 +387,7 @@ impl RecallArgs {
         let every = InboxAsk { all: true, after: None };
         let mail = self
             .all
-            .then(|| daemon::ask::<InboxRoute>(daemon, &every, ANSWER))
+            .then(|| ask::<InboxRoute>(daemon, &every, ANSWER))
             .transpose()?;
         let staffed = Staffed::of(office.store, office.build)?;
         let units = office.units(&staffed, mail.as_deref())?;

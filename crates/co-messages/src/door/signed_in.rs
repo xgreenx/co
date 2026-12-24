@@ -451,7 +451,7 @@ impl State {
 
 impl File {
     fn read(path: &Path) -> Result<File, String> {
-        let unread = |why: &dyn std::fmt::Display| format!("{}: {why}", path.display());
+        let unread = |why: &dyn fmt::Display| format!("{}: {why}", path.display());
         let Some(bytes) = fs::read(path).if_there().map_err(|e| unread(&e))? else {
             return Ok(File {
                 v: VERSION,

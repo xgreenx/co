@@ -134,7 +134,7 @@ impl Said {
             sending: Sending {
                 room: Arc::clone(&room),
                 staff: page.days.staff.clone(),
-                secrets: Arc::new(approvals.clone()),
+                secrets: Arc::new(approvals),
                 settlements: Arc::new(OpenPrs),
                 hearing: Arc::new(Unasked),
                 clock: Arc::new(SystemClock),
@@ -276,11 +276,11 @@ fn texts(talk: &Talk) -> Vec<&str> {
     talk.entries.iter().map(|entry| heard(entry).0).collect()
 }
 
-fn reader(member: &str, asked: bool, read: bool) -> WordReader {
+fn asked(member: &str) -> WordReader {
     WordReader {
         member: Some(member.parse().expect("a name")),
-        asked,
-        read,
+        asked: true,
+        read: false,
         until: None,
     }
 }
@@ -484,11 +484,20 @@ fn a_word_shows_who_got_it_who_read_it_and_what_came_back() {
     said.mail.deliver().expect("it goes");
     let manager = word().2.pop().expect("the manager's copy");
     assert!(!manager.asked && !manager.read, "{manager:?}");
-    assert_eq!(word().2, [reader("dev-1", true, false), manager.clone()]);
+    assert_eq!(word().2, [asked("dev-1"), manager.clone()]);
 
     let item = said.unread()[0];
     said.mail.room.mark_read(DEV, &[item], at(30)).expect("a read");
-    assert_eq!(word().2, [reader("dev-1", true, true), manager]);
+    assert_eq!(
+        word().2,
+        [
+            WordReader {
+                read: true,
+                ..asked("dev-1")
+            },
+            manager
+        ]
+    );
 
     let until = |until: Until| {
         let parked = Parked {
@@ -531,7 +540,7 @@ fn an_ask_that_was_passed_on_shows_who_holds_it_now() {
     let What::Word { readers, .. } = &talk.entries[0].what else {
         panic!("a word in {talk:?}")
     };
-    assert_eq!(readers[0], reader("rev-2", true, false));
+    assert_eq!(readers[0], asked("rev-2"));
 }
 
 /// Break: drop an answer the page may not show, and the owner waits for one that came, or show one to a held word.

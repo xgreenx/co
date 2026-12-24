@@ -416,7 +416,7 @@ fn a_taken_over_wake_is_handed_over_as_python_s_watcher_does() {
         Record::Sent(sent(5, ME, LEAD, start + minutes(270))),
     ]);
     let asked = ask(ME, &[1], start);
-    let answer = desk.notices.handover(asked.clone()).unwrap_or_else(|e| panic!("{e}"));
+    let answer = desk.notices.handover(asked).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(answer.sent, [id(3), id(5)]);
     let notice = desk.logged(answer.notice.id);
     assert_eq!(notice.text, TAKEN_OVER);

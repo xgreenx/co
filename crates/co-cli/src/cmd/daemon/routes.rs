@@ -502,7 +502,7 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<EndedRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<MergeLinesRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<LastMergeLinesRoute, _>::of(reading.clone(), identify.clone())),
-            Arc::new(Served::<OpenRoute, _>::of(reading.clone(), identify.clone())),
+            Arc::new(Served::<OpenRoute, _>::of(reading, identify.clone())),
             Arc::new(Served::<question::AskRoute, _>::of(
                 questioning.clone(),
                 identify.clone(),

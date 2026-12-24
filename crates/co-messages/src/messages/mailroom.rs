@@ -1569,8 +1569,8 @@ type Syncs = dyn Fn(&File) -> io::Result<()> + Send + Sync;
 struct HeldSync(Box<Syncs>);
 
 #[cfg(feature = "test-helpers")]
-impl std::fmt::Debug for HeldSync {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for HeldSync {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("HeldSync")
     }
 }

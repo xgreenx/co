@@ -90,7 +90,7 @@ fn argument() -> String {
 fn held_child() {
     let own = Own::new(argument());
     let held = own.hold().expect("the record is written");
-    writeln!(std::io::stdout(), "ready:").expect("the parent reads");
+    writeln!(io::stdout(), "ready:").expect("the parent reads");
     io::copy(&mut io::stdin(), &mut io::sink()).expect("its input reads");
     drop(held);
 }
@@ -106,7 +106,7 @@ fn locking_child() {
     let script = "{ echo started > \"$1\"; read line; } < \"$2\"";
     let argv = ["sh", "-c", script, "sh", &started, &end].map(String::from);
     let command = Command::new(argv, Duration::from_secs(30)).hold(lock.as_fd());
-    writeln!(std::io::stdout(), "ready:").expect("the parent reads");
+    writeln!(io::stdout(), "ready:").expect("the parent reads");
     System::default().run(&command).expect("it runs");
 }
 

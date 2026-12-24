@@ -442,7 +442,7 @@ fn a_merge_git_cannot_make_leaves_the_step_whole() -> Outcome {
         base_sha: &commit_id(&tip),
         read_on: Some(&commit_id(&c.base)),
     };
-    assert_eq!(c.checkout().measure(&since)?.step.merged, Some(tip.clone()));
+    assert_eq!(c.checkout().measure(&since)?.step.merged, Some(tip));
     let blob = path.git(&["rev-parse", &format!("{fork}:e.txt")])?;
     let (folder, file) = blob.trim().split_at(2);
     fs::remove_file(path.join(".git/objects").join(folder).join(file))?;

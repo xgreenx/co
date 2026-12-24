@@ -282,7 +282,7 @@ fn a_refused_press_has_its_button_read_again_soon() {
     let desk = Desk::with_two().0;
     let pass = desk.inside("Safari").press;
     let presses = Presses {
-        door: Some(desk.page.clone()),
+        door: Some(desk.page),
         pressing: list.page.pressing.clone(),
         buttons: list.buttons.clone(),
         words: Post::new().mail,

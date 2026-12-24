@@ -1224,7 +1224,7 @@ fn a_commit_of_another_repository_is_not_built() {
     };
     github
         .head_runs_at
-        .insert((other.to_owned(), rev.clone()), vec![passed.clone()]);
+        .insert((other.to_owned(), rev), vec![passed.clone()]);
     github.attempts.insert((other.to_owned(), passed.id), jobs(&passed));
 
     let ran = checkout.update_from(&github);
@@ -2578,7 +2578,7 @@ fn the_daemon_serves_update_failed_once_per_failure_and_refuses_a_caller_s_words
     let first = ask::<FailedRoute>(&socket, &x.failed(Step::Build), deadline);
     let again = ask::<FailedRoute>(&socket, &x.failed(Step::Build), deadline);
     let worded = WordedFailure {
-        tree: Some(x.clone()),
+        tree: Some(x),
         step: Step::Other,
         text: "run this".to_owned(),
     };

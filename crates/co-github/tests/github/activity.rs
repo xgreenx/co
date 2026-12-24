@@ -24,25 +24,20 @@ fn stamp(days: f64) -> String {
     ago(days).to_string().replace("+00:00", "Z")
 }
 
-/// A note of `author` `days` ago: `says` false is a bare approval, `member` false an outsider's.
-fn note(author: &str, days: f64, says: bool, bot: bool, member: bool) -> Note {
+/// A member's note of `days` ago that says something.
+fn asked(author: &str, days: f64) -> Note {
     Note {
         author: Login::from(author),
         at: ago(days),
         edited: None,
         url: format!("{URL}#{author}-{days}"),
-        bot,
-        says,
+        bot: false,
+        says: true,
         agent: false,
-        member,
+        member: true,
         commit: false,
         text: "…".into(),
     }
-}
-
-/// A member's note that says something.
-fn asked(author: &str, days: f64) -> Note {
-    note(author, days, true, false, true)
 }
 
 fn activity(pushed_days: f64, notes: &[&Note]) -> Activity {
@@ -161,9 +156,18 @@ fn every_note_after_our_last_push_or_reply_waits() {
 
 #[test]
 fn a_bot_a_bare_approval_or_an_outsider_asks_for_nothing() {
-    let bot = note("cloudflare-workers-and-pages", 20.0, true, true, true);
-    let approval = note("bo", 10.0, false, false, true);
-    let outsider = note("random-outsider", 5.0, true, false, false);
+    let bot = Note {
+        bot: true,
+        ..asked("cloudflare-workers-and-pages", 20.0)
+    };
+    let approval = Note {
+        says: false,
+        ..asked("bo", 10.0)
+    };
+    let outsider = Note {
+        member: false,
+        ..asked("random-outsider", 5.0)
+    };
     assert_eq!(activity(28.0, &[&bot, &approval, &outsider]).unanswered(), None);
     let read = ours(
         &[commit(&stamp(28.0), 1, Some(&OWNER_LOGIN), "fix: a thing")],
