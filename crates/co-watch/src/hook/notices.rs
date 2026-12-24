@@ -5,19 +5,19 @@
 //! may have moved it: a title, a label or an asked review reads none, and a push only where a reviewer judged the PR.
 //! A merge's notice rides; it wakes only a member whose own open PR was stacked on the merged one, as a close unmerged
 //! wakes that member.
-//! Passed CI rides too, but wakes each reviewer whose verdict the head left behind. A push is told to each reviewer
-//! whose verdict it left behind, in a notice that rides ([`Pushed`]). The end of a release's runs wakes the release
-//! operator who approved its commit ([`Approved`]). Of a PR no open task links it reads only, where its state moved,
-//! whether it requests the owner's review ([`Requests`]). A PR an ask is parked until is read for its merge or close
-//! first, linked or not, and its settle logged returns those asks to their queues; the same read, and an approval by
-//! the owner, takes the items that wait on the PR off the owner's list. A PR the owner merged where he alone merges is
-//! told to the managers too. The same read records the PR's merge, close or reopening in each open task linking it, and
-//! the worker's start takes as moved each PR that merged or closed with an ask or an item still waiting on it or its
-//! task still holding it open, for what no webhook said; that read is tried again at each event until GitHub answers.
-//! Of a comment or a review from outside the repository it reads nothing: the member who linked the PR gets its link
-//! from the event alone, one in an [`HOUR`] for each PR. News a failed read or notice left untold is kept, each once,
-//! and told first at the next event the worker takes. A panic while telling drops the news it held, and the worker goes
-//! on to the next.
+//! Passed CI rides too, and is told to each reviewer whose verdict the head left behind: one with an open ask for the
+//! PR's review wakes. A push is told to each reviewer whose verdict it left behind, in a notice that rides
+//! ([`Pushed`]). The end of a release's runs wakes the release operator who approved its commit ([`Approved`]). Of a PR
+//! no open task links it reads only, where its state moved, whether it requests the owner's review ([`Requests`]). A PR
+//! an ask is parked until is read for its merge or close first, linked or not, and its settle logged returns those asks
+//! to their queues; the same read, and an approval by the owner, takes the items that wait on the PR off the owner's
+//! list. A PR the owner merged where he alone merges is told to the managers too. The same read records the PR's merge,
+//! close or reopening in each open task linking it, and the worker's start takes as moved each PR that merged or closed
+//! with an ask or an item still waiting on it or its task still holding it open, for what no webhook said; that read is
+//! tried again at each event until GitHub answers. Of a comment or a review from outside the repository it reads
+//! nothing: the member who linked the PR gets its link from the event alone, one in an [`HOUR`] for each PR. News a
+//! failed read or notice left untold is kept, each once, and told first at the next event the worker takes. A panic
+//! while telling drops the news it held, and the worker goes on to the next.
 
 use crate::event::{By, GitHubEvent, GitHubRoute, OutsidePost, PrChange};
 use crate::headchecks::HeadChecks;
@@ -83,6 +83,9 @@ pub trait Notify: Send + Sync {
 pub trait Settles: Send + Sync {
     /// Whether an ask waits for `pr` to merge or close.
     fn waits_on(&self, pr: &PullRequestRef) -> bool;
+
+    /// Whether an open ask of `member`'s names `pr` alone, as one for its review does.
+    fn asked(&self, member: &str, pr: &PullRequestRef) -> bool;
 
     /// Each pull request an ask waits on to merge or close.
     fn waited(&self) -> Vec<PullRequestRef>;
@@ -191,6 +194,14 @@ pub struct RoomNotices {
 impl Settles for RoomNotices {
     fn waits_on(&self, pr: &PullRequestRef) -> bool {
         self.room.read(|mailroom| mailroom.waits_on(pr))
+    }
+
+    fn asked(&self, member: &str, pr: &PullRequestRef) -> bool {
+        let now: At = self.clock.now().into();
+        self.room.read(|mailroom| {
+            let mut asks = mailroom.inbox(member).queue(now);
+            asks.any(|ask| mailroom.review_ask(ask).is_some_and(|ask| ask.pr == *pr))
+        })
     }
 
     fn waited(&self) -> Vec<PullRequestRef> {
@@ -815,7 +826,7 @@ impl<G: GitHub> Teller<G> {
             untold = self.say(&linked, &url, &told).and(untold);
         }
         match passed {
-            Some(head) => self.passed(&url, &head).and(untold),
+            Some(head) => self.passed(pr, &url, &head).and(untold),
             None => untold,
         }
     }
@@ -1030,27 +1041,43 @@ impl<G: GitHub> Teller<G> {
         let gone = self.gone()?;
         for (task, url) in linking {
             let pushed = Pushed { task, url, head };
-            self.tell_behind(&pushed, &gone, &pushed.text(&self.co), Wake::Ride)?;
-        }
-        Ok(())
-    }
-
-    /// Tells each reviewer the open PR at `url` left behind that CI passed at `head`, in every open task linking it:
-    /// the verdict it waits for can be given now, so the notice wakes.
-    fn passed(&mut self, url: &str, head: &str) -> Result<(), Untold> {
-        let gone = self.gone()?;
-        for (task, url) in &self.linking(url) {
-            let pushed = Pushed { task, url, head };
-            if !pushed.over() {
-                self.tell_behind(&pushed, &gone, &pushed.passed(), Wake::Now)?;
+            let text = pushed.text(&self.co);
+            for member in self.behind(&pushed, &gone, &text)? {
+                self.log.once(member, &text, Wake::Ride)?;
             }
         }
         Ok(())
     }
 
-    /// Tells `text` once to each reviewer `pushed` left behind, those `gone` aside. GitHub is read for what the head
-    /// keeps of an earlier one only while such a reviewer was not told.
-    fn tell_behind(&mut self, pushed: &Pushed, gone: &BTreeSet<String>, text: &str, wake: Wake) -> Result<(), Untold> {
+    /// Tells each reviewer the open PR `pr`, linked at `url`, left behind that CI passed at `head`, in every open task
+    /// linking it. The notice rides, but wakes one who was asked for that PR's review: it can be given now.
+    fn passed(&mut self, pr: &PullRequestRef, url: &str, head: &str) -> Result<(), Untold> {
+        let gone = self.gone()?;
+        for (task, url) in &self.linking(url) {
+            let pushed = Pushed { task, url, head };
+            if pushed.over() {
+                continue;
+            }
+            let text = pushed.passed();
+            for member in self.behind(&pushed, &gone, &text)? {
+                let wake = match self.settles.asked(member, pr) {
+                    true => Wake::Now,
+                    false => Wake::Ride,
+                };
+                self.log.once(member, &text, wake)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The reviewers `pushed` left behind who were not told `text`, those `gone` aside. GitHub is read for what the
+    /// head keeps of an earlier one only while there may be one.
+    fn behind<'p>(
+        &mut self,
+        pushed: &Pushed<'p>,
+        gone: &BTreeSet<String>,
+        text: &str,
+    ) -> Result<BTreeSet<&'p str>, Untold> {
         let mut reviewers = BTreeSet::new();
         for member in pushed.reviewers(gone) {
             if !self.log.holds(member, text)? {
@@ -1058,17 +1085,13 @@ impl<G: GitHub> Teller<G> {
             }
         }
         if reviewers.is_empty() {
-            return Ok(());
+            return Ok(reviewers);
         }
         let mut carry = Carry::new(&*self.github, self.known.clone(), Carry::monotonic());
-        let behind = pushed.behind(reviewers, &mut carry).map_err(|e| {
+        pushed.behind(reviewers, &mut carry).map_err(|e| {
             tracing::warn!(error = %e, "co watch.github: whose verdicts count at the new head was not read");
             Untold
-        })?;
-        for member in behind {
-            self.log.once(member, text, wake)?;
-        }
-        Ok(())
+        })
     }
 
     /// Tells that `pr` merged or closed, as `settlement` reads it: each member whose open PRs waited on it, naming
