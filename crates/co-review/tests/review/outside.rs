@@ -18,6 +18,9 @@ asks = ["silent"]
 [kind.site-read]
 what = "a page"
 asks = ["silent"]
+[kind.site-write]
+what = "a post"
+asks = ["silent"]
 [example]
 call = "a read"
 question = "silent"
@@ -39,6 +42,9 @@ find = ['http\.get\(']
 [language.script]
 files = [".ts"]
 comment = '^\s*//'
+[[language.script.call]]
+kind = "site-write"
+find = ['method: .POST']
 [[language.script.call]]
 kind = "site-read"
 find = ['\bfetch\(']
@@ -96,6 +102,15 @@ fn the_lines_of_one_statement_are_one_call() {
     assert_eq!(calls_in("src/a.ts", bare).len(), 2, "no semicolon ends these");
 }
 
+/// Breaks: end a statement at each `{`, and the post is two calls; keep the first line's kind, and it is a read.
+#[test]
+fn the_first_pattern_that_a_line_of_the_statement_matches_gives_its_kind() {
+    let text = "const a = await fetch(url, {\n  headers: {\n    accept: '*',\n  },\n  method: 'POST',\n})\nif (a) {\n  \
+                await fetch(url)\n}\n";
+    let kinds = [("site-write", 1), ("site-read", 8)].map(|(kind, line)| (kind.to_owned(), line));
+    assert_eq!(found(&calls_in("src/a.ts", text)), kinds);
+}
+
 /// Break: take each added line for a new one, and the moved call is found.
 #[test]
 fn a_line_that_only_moves_is_no_change() {
@@ -124,10 +139,10 @@ fn settings_that_name_a_kind_or_a_question_they_lack_are_refused() {
             .expect_err("a refusal")
             .to_string()
     };
-    let kind = refused("kind = \"site-read\"", "kind = \"site-write\"");
+    let kind = refused("kind = \"site-read\"", "kind = \"key\"");
     assert_eq!(
         kind,
-        "outside.toml: a call of rust has the kind site-write, which [kind] does not hold"
+        "outside.toml: a call of rust has the kind key, which [kind] does not hold"
     );
     let asked = refused("asks = [\"silent\"]", "asks = [\"behind\"]");
     assert_eq!(

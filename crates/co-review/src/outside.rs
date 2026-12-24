@@ -113,7 +113,7 @@ struct Language {
     /// The line above an item that only tests hold.
     #[serde(default)]
     tests: AnyOf,
-    /// Its calls; the first that matches a line gives the call's kind.
+    /// Its calls; the first in this order that matches a line of a statement gives the call's kind.
     call: Vec<CallPattern>,
 }
 
@@ -219,32 +219,33 @@ impl OutsideCalls {
     /// The settings of the build folder.
     pub fn of(build: &Build) -> Result<OutsideCalls, OutsideCallsError> {
         let outside: OutsideCalls = build.read(OUTSIDE)?;
-        for (language, kind) in outside
-            .language
-            .iter()
-            .flat_map(|(name, l)| l.call.iter().map(move |c| (name, &c.kind)))
-        {
-            if !outside.kind.contains_key(kind) {
+        outside.holds_its_names()?;
+        Ok(outside)
+    }
+
+    /// Refuses a pattern's kind, or a question asked, that the settings don't hold.
+    fn holds_its_names(&self) -> Result<(), OutsideCallsError> {
+        for (language, Language { call, .. }) in &self.language {
+            if let Some(CallPattern { kind, .. }) = call.iter().find(|call| !self.kind.contains_key(&call.kind)) {
                 return Err(OutsideCallsError::NoKind {
                     language: language.clone(),
                     kind: kind.clone(),
                 });
             }
         }
-        let example = [("[example]".to_owned(), &outside.example.question)];
-        let asked = outside
-            .kind
-            .iter()
-            .flat_map(|(name, kind)| kind.asks.iter().map(move |q| (name.to_string(), q)));
-        match asked
-            .chain(example)
-            .find(|(_, question)| !outside.question.contains_key(*question))
-        {
-            Some((by, question)) => Err(OutsideCallsError::NoQuestion {
-                by,
-                question: question.clone(),
-            }),
-            None => Ok(outside),
+        let missing = |question: &&QuestionName| !self.question.contains_key(*question);
+        let by_kind = self.kind.iter().find_map(|(name, kind)| {
+            let question = kind.asks.iter().find(missing)?;
+            Some((name.to_string(), question.clone()))
+        });
+        let by_example = || {
+            Some(&self.example.question)
+                .filter(missing)
+                .map(|q| ("[example]".to_owned(), q.clone()))
+        };
+        match by_kind.or_else(by_example) {
+            Some((by, question)) => Err(OutsideCallsError::NoQuestion { by, question }),
+            None => Ok(()),
         }
     }
 
@@ -271,25 +272,29 @@ impl OutsideCalls {
                 continue;
             }
             statement.goes_to(line);
-            let new = changed.contains(&(at + 1));
-            if !new || statement.called || tests.iter().any(|tests| tests.contains(&at)) {
+            let Some(rank) = language.rank_of(line) else {
                 continue;
-            }
-            if let Some(kind) = language.kind_of(line) {
-                statement.called = true;
+            };
+            let rank = statement.rank.map_or(rank, |before| before.min(rank));
+            statement.rank = Some(rank);
+            if statement.call.is_none() && changed.contains(&(at + 1)) && !tests.iter().any(|tests| tests.contains(&at))
+            {
+                statement.call = Some(calls.len());
                 let id = CallId {
                     file: file.path.to_owned(),
                     text: text.to_owned(),
                     nth: *nth,
                 };
-                calls.push(OutsideCall {
-                    id,
-                    kind: kind.clone(),
-                    line: at + 1,
-                });
+                calls.push((rank, id, at + 1));
+            } else if let Some((first, ..)) = statement.call.and_then(|call| calls.get_mut(call)) {
+                *first = rank;
             }
         }
-        calls
+        let of_kind = |(rank, id, line): (usize, CallId, usize)| {
+            let kind = language.call.get(rank)?.kind.clone();
+            Some(OutsideCall { id, kind, line })
+        };
+        calls.into_iter().filter_map(of_kind).collect()
     }
 
     /// The questions the author of a call of `kind` answers; none for a kind the settings no longer hold.
@@ -307,14 +312,13 @@ impl OutsideCalls {
 }
 
 impl Language {
-    /// The kind of the call in `line`, if it calls.
-    fn kind_of(&self, line: &str) -> Option<&CallKind> {
-        let calls = |call: &&CallPattern| call.find.0.is_match(line) && !call.unless.0.is_match(line);
+    /// Which of its patterns, from 0, is the first to match `line`.
+    fn rank_of(&self, line: &str) -> Option<usize> {
+        let calls = |call: &CallPattern| call.find.0.is_match(line) && !call.unless.0.is_match(line);
         self.call
             .iter()
-            .find(calls)
+            .position(calls)
             .filter(|_| !self.names.0.is_match(line))
-            .map(|call| &call.kind)
     }
 
     /// The lines, from 0, of the items that only tests hold: each from its mark to the line that closes it, no deeper
@@ -340,8 +344,10 @@ struct Statement {
     depth: Option<usize>,
     /// Whether the line before ended it.
     ended: bool,
-    /// Whether a call was found in it.
-    called: bool,
+    /// The first of its language's patterns that a line of it matches.
+    rank: Option<usize>,
+    /// Its call's place among those found, once a changed line of it calls.
+    call: Option<usize>,
 }
 
 impl Statement {
@@ -355,7 +361,9 @@ impl Statement {
                 ..Statement::default()
             };
         }
-        self.ended = text.ends_with([';', '{', '}']);
+        // An object or a struct among a call's arguments goes on with the call.
+        let opens_argument = |before: &str| before.trim_end().ends_with(['(', ',', ':', '=']);
+        self.ended = text.ends_with([';', '}']) || text.strip_suffix('{').is_some_and(|before| !opens_argument(before));
     }
 }
 
