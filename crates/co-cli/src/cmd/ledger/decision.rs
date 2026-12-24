@@ -42,7 +42,7 @@ use crate::cmd::msg::{ANSWER, BodyFile};
 pub enum DecisionCommand {
     /// Manager: record the owner's decision word for word. It also goes to memory. Others use
     /// `co memory propose --kind decision`.
-    Add(DecisionAdd),
+    Add(Box<DecisionAdd>),
     /// Correct when the owner said a recorded decision; its own row stays as written.
     Fix(DecisionFix),
     /// Manager: say for whom recorded decisions hold and what ends them; the last word counts.
