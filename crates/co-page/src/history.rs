@@ -8,7 +8,7 @@ use co_core::daemon::{Route, Serves};
 use co_core::{At, Build, DecisionId, Line, PrState, PullRequestRef, Refusal, Repo, Screens, TaskId};
 use co_ledger::Day;
 use co_ledger::decisions::{Decision, Ledger};
-use co_messages::button::Act;
+use co_messages::button::{Act, Shown};
 use co_messages::members::KeptStaff;
 use co_messages::messages::ended::{EndedBy, EndedItem};
 use co_messages::messages::record::{Ending, RunEnding};
@@ -243,7 +243,10 @@ impl Reader {
             }
             Piece::Asked(ended) => {
                 let mut repos = repos.to_vec();
-                self.item(&ended.item, ended.conclusion().as_slice(), &mut repos).ok()?;
+                // What its button did hides it here as it did on the list.
+                let button = ended.item.button.clone().map(Shown::unread);
+                let more: Vec<&str> = button.iter().flat_map(Shown::texts).chain(ended.conclusion()).collect();
+                self.item(&ended.item, &more, &mut repos).ok()?;
                 let what = What::Asked {
                     n: ended.item.n,
                     text: self.line(&ended.item.what, &repos),

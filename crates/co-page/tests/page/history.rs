@@ -6,12 +6,14 @@ use std::sync::Arc;
 use co_core::daemon::Serves as _;
 use co_core::{Build, PrState, Refusal};
 use co_ledger::decisions::Draft;
+use co_messages::button::Act;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Awaited, AwaitedDone, AwaitedRunDone, Ending, Record, RunEnding};
 use co_messages::messages::room::Room;
 use co_page::history::{Ask, Done, HistoryRoute, Past, TaskHistory, What};
 use co_store::store::Store;
 
+use crate::button::HEAD;
 use crate::day::{Page, at, created, linked, settled};
 use crate::decisions::cart;
 use crate::waits::{details, item};
@@ -132,7 +134,7 @@ fn a_request_is_told_once_and_only_while_it_is_merged() {
 }
 
 /// Breaks, each in turn: tell a merge of the task twice, by its pull request and by the item that waited on it; or show an
-/// item whose details name what the page never shows.
+/// item whose details, or the input its button starts a workflow with, name what the page never shows.
 #[test]
 fn what_was_asked_of_the_owner_stands_with_how_it_ended() {
     let page = Page::open();
@@ -155,6 +157,13 @@ fn what_was_asked_of_the_owner_stands_with_how_it_ended() {
         at: at(25),
         ending: RunEnding::Ended("failure".into()),
     };
+    let starts = Act::StartWorkflow {
+        repo: "acme/shop".parse().expect("a repository"),
+        workflow: "bake.yml".parse().expect("a workflow"),
+        branch: "main".into(),
+        head: HEAD.parse().expect("a commit"),
+        inputs: [("reason".to_owned(), "T-0008 is ready".to_owned())].into(),
+    };
     let open = [
         asked(1, "Merge the menu", Some(pull(1))),
         asked(2, "Merge the shop", Some(pull(2))),
@@ -163,6 +172,10 @@ fn what_was_asked_of_the_owner_stands_with_how_it_ended() {
         asked(5, "Look at the run", None),
         asked(6, "Pick a name", None),
         item(7, "Pick a colour"),
+        Awaited {
+            button: Some(starts),
+            ..asked(8, "Start the bake", None)
+        },
     ];
     let mut records: Vec<Record> = open.map(Record::from).into();
     records.extend([
@@ -172,6 +185,7 @@ fn what_was_asked_of_the_owner_stands_with_how_it_ended() {
         ends(4, Ending::Removed("local_manager".into())),
         Record::AwaitedRunDone(failed),
         ends(7, Ending::Closed),
+        ends(8, Ending::Removed("local_manager".into())),
     ]);
     let ask = Ask {
         task: "T-0001".parse().expect("a task"),
@@ -180,7 +194,7 @@ fn what_was_asked_of_the_owner_stands_with_how_it_ended() {
     let past = page.history_with(records, ask).expect("a history");
     let ran = "5 Ran { conclusion: Some(Line(\"failure\")) }".to_owned();
     assert_eq!(told(&past), [pull(1), ran, "3 Closed".into(), "2 Merged".into()]);
-    assert_eq!(past.hidden, 1);
+    assert_eq!(past.hidden, 2);
     let wire = serde_json::to_string(&past.entries[2]).expect("its JSON");
     let place = r#"{"place":"2026-12-18T00:00:23/item-3","day":"2026-12-18","at":"2026-12-18T00:00:23+00:00","#;
     let what = r#""kind":"asked","n":3,"text":"Close the old menu","ended":{"how":"closed"}}"#;
