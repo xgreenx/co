@@ -815,7 +815,7 @@ fn a_word_is_looked_up_in_the_daemon_s_own_log_alone() -> Result<(), Box<dyn Err
     let lab = Lab::open();
     let line = |id: &str, text: &str| {
         format!(
-            r#"{{"v":1,"id":"{id}","form":"{:032x}","at":"2026-12-23T18:00:00+00:00","browser":"this Mac, Safari","sentence":"{text}","word":{{"says":"task","text":"{text}"}}}}
+            r#"{{"v":1,"id":"{id}","form":"{:032x}","at":"2026-12-23T18:00:00+00:00","browser":"this Mac, Safari","way":"inside","sentence":"{text}","word":{{"says":"task","text":"{text}"}}}}
 "#,
             1
         )
