@@ -218,19 +218,22 @@ fn a_request_is_through_once_what_its_base_requires_passed() {
     assert!(!request(&[], &["lints"]));
 }
 
-/// A run says what it is for; one of a task that the page never shows says only whose it is and when. Break: judge
-/// the command without the task.
+/// A run says what it is for, and a command that holds a key stays out; one of a task that the page never shows says only
+/// whose it is and when. Break: judge the command without the task, or take a command that stays out for none.
 #[test]
 fn a_run_of_a_hidden_task_says_only_that_it_goes() {
     let page = Page::open();
+    let mut keyed = run(6, "T-0001", State::Waiting, None, None);
+    keyed.0.what.command = vec!["deploy".into(), format!("ghp_{}", "a1B2".repeat(9))];
     let runs = vec![
         run(4, "T-0001", State::Running, Some(ago(2)), None),
         run(5, "T-0008", State::Waiting, None, None),
+        keyed,
     ];
     let tests = page.tests(Vec::new(), runs);
     let here = tests.here();
-    let [shown, hidden] = here.as_slice() else {
-        panic!("two runs: {here:?}")
+    let [shown, hidden, keyed] = here.as_slice() else {
+        panic!("three runs: {here:?}")
     };
     let work = shown.what.as_ref().expect("what it is for");
     assert_eq!(work.task.as_ref().map(|task| task.as_str()), Some("T-0001"));
@@ -248,6 +251,8 @@ fn a_run_of_a_hidden_task_says_only_that_it_goes() {
         ended: None,
     };
     assert_eq!(*hidden, bare);
+    let kept = keyed.what.as_ref().expect("what it is for");
+    assert_eq!((&kept.command, kept.holds), (&None, false));
 }
 
 /// Each end comes in the owner's words for it, and one from before the time shown is left out. Break: call a run taken
@@ -297,17 +302,24 @@ fn a_run_tells_how_it_ended() {
     );
 }
 
-/// Of the many runs that ended the newest are told of, beside each one that waits. Break: cut the list with the open
-/// ones in it, or its newest end.
+/// Of the many runs that ended the newest ends are told of, beside each run that waits: a long one that ended last too.
+/// Break: cut the list with the open ones in it, or by the runs' numbers.
 #[test]
 fn the_newest_ends_are_told() {
     let page = Page::open();
     let over = |id| run(id, "T-0001", State::Ended(End::Passed), Some(ago(3)), Some(ago(2)));
     let last = u64::try_from(TestRuns::ENDED).expect("a number") + 3;
     let waits = run(1, "T-0001", State::Waiting, None, None);
-    let runs = [waits].into_iter().chain((2..=last).map(over)).collect();
+    let long = run(
+        2,
+        "T-0001",
+        State::Ended(End::Failed(Some(1))),
+        Some(ago(50)),
+        Some(ago(1)),
+    );
+    let runs = [waits, long].into_iter().chain((3..=last).map(over)).collect();
     let told: Vec<u64> = page.tests(Vec::new(), runs).here().iter().map(|run| run.id).collect();
-    assert_eq!(told, Vec::from_iter([1].into_iter().chain(4..=last)));
+    assert_eq!(told, Vec::from_iter([1, 2].into_iter().chain(5..=last)));
 }
 
 /// The queue keeps every run it ever had: one that ended is read once and told of again. Break: ask the queue for all

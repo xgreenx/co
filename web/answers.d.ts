@@ -419,8 +419,8 @@ export interface TestCheck {
 export interface QueuedRun {
   id: number
   owner: string | null
-  /** `null` for a run of a task that the page never shows. */
-  what: { task: string | null; repo: string | null; command: string | null; front: string | null } | null
+  /** `null` for a run of a task that the page never shows. One that `holds` the queue has no command to run. */
+  what: { task: string | null; repo: string | null; holds: boolean; command: string | null; front: string | null } | null
   added: string
   /** When its turn came. */
   started: string | null

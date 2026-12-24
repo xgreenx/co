@@ -42,9 +42,10 @@ test('it tells what goes, what waits, and how the last ones ended', async ({ com
 // Break: write the task or the command that the answer left out, or a time at the right edge of a phone.
 test('a run for a hidden task says only that it goes, and the button covers no time', async ({ company, page }) => {
   const { here } = company.answers['page.runs']!
-  says(company, { here: here!.map((run) => ({ ...run, what: null })) })
+  says(company, { here: here!.map((run, n) => ({ ...run, what: n === here!.length - 1 ? { ...run.what!, holds: false, command: null } : null })) })
   await company.open('/#runs')
   await expect(view(page).getByRole('list').nth(1).getByRole('listitem').first()).toHaveText(/dev-1\s*runs 15 min\s*for a task that is kept off this page$/)
+  await expect(line(page, 'a command kept off this page')).toHaveCount(1)
   const button = (await page.locator('.needs-me').boundingBox())!
   const times = view(page).locator('.runs, .waits, .ends')
   for (const time of await times.all()) {

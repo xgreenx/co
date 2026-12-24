@@ -109,6 +109,7 @@ export const runs: TestRuns = {
       "what": {
         "task": "T-0001",
         "repo": "site",
+        "holds": false,
         "command": "npm test",
         "front": null
       },
@@ -125,6 +126,7 @@ export const runs: TestRuns = {
       "what": {
         "task": "T-0002",
         "repo": "site",
+        "holds": false,
         "command": "npm test",
         "front": null
       },
@@ -141,6 +143,7 @@ export const runs: TestRuns = {
       "what": {
         "task": "T-0001",
         "repo": "site",
+        "holds": false,
         "command": "npm run lint",
         "front": null
       },
@@ -157,6 +160,7 @@ export const runs: TestRuns = {
       "what": {
         "task": "T-0002",
         "repo": "site",
+        "holds": false,
         "command": "npm run pages",
         "front": null
       },
@@ -173,6 +177,7 @@ export const runs: TestRuns = {
       "what": {
         "task": "T-0001",
         "repo": "site",
+        "holds": false,
         "command": "npm test basket",
         "front": null
       },
@@ -189,6 +194,7 @@ export const runs: TestRuns = {
       "what": {
         "task": "T-0002",
         "repo": "site",
+        "holds": false,
         "command": "npm test menu",
         "front": null
       },
@@ -205,6 +211,7 @@ export const runs: TestRuns = {
       "what": {
         "task": "T-0001",
         "repo": "site",
+        "holds": false,
         "command": "npm test",
         "front": null
       },
@@ -218,6 +225,7 @@ export const runs: TestRuns = {
       "what": {
         "task": "T-0002",
         "repo": "site",
+        "holds": false,
         "command": "npm run pages",
         "front": null
       },
@@ -231,6 +239,7 @@ export const runs: TestRuns = {
       "what": {
         "task": "T-0001",
         "repo": "site",
+        "holds": false,
         "command": "npm test basket",
         "front": "The shop is down without it."
       },

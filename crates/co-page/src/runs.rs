@@ -34,7 +34,7 @@ pub struct TestRuns {
     pub since: At,
     /// The checks of each open request, by its link.
     pub requests: Vec<TestedRequest>,
-    /// The runs of this machine's queue, by number, the newest [`TestRuns::ENDED`] of those that ended; none where the queue does not read.
+    /// The runs of this machine's queue, by number, with the newest [`TestRuns::ENDED`] ends; none where the queue does not read.
     pub here: Option<Vec<QueuedRun>>,
 }
 
@@ -120,7 +120,9 @@ pub struct RunWork {
     pub task: Option<TaskId>,
     /// The repository.
     pub repo: Option<Line>,
-    /// The command; none for one that only holds the queue, or that the page may not show.
+    /// Whether it runs no command and only holds the queue.
+    pub holds: bool,
+    /// The command; none where it has none, or the page may not show it.
     pub command: Option<Line>,
     /// Why it goes before the others that wait.
     pub front: Option<Line>,
@@ -250,8 +252,11 @@ impl RecentRuns {
             }
         }
         over.recent.retain(|_, (_, end)| end.at >= since);
-        while over.recent.len() > TestRuns::ENDED {
-            over.recent.pop_first();
+        // A long run may end after many that were asked for later.
+        let mut ends: Vec<(At, u64)> = over.recent.iter().map(|(id, (_, end))| (end.at, *id)).collect();
+        ends.sort_unstable();
+        for (_, id) in ends.iter().rev().skip(TestRuns::ENDED) {
+            over.recent.remove(id);
         }
         let ended = over
             .recent
@@ -420,6 +425,7 @@ impl Reader {
         let shown = !self.screen.names(texts.into_iter().flatten(), repos);
         let work = shown.then(|| RunWork {
             repo: what.repo.as_ref().and_then(|repo| self.line(repo.name(), repos)),
+            holds: what.command.is_empty(),
             command: self.line(&command, repos),
             front: what.front.as_deref().and_then(|why| self.line(why, repos)),
             task: what.task,

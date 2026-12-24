@@ -176,7 +176,7 @@ export function runs(place, open, again) {
   /** What a run is for. @param {QueuedRun} run */
   function work({ what }) {
     if (!what) return el('span', 'quiet', 'for a task that is kept off this page')
-    const does = what.command ? el('code', '', what.command) : 'holds the queue'
+    const does = what.command ? el('code', '', what.command) : what.holds ? 'holds the queue' : 'a command kept off this page'
     return el('span', 'quiet', does, what.repo ? ` in ${what.repo}` : '', ...task(what.task))
   }
 
