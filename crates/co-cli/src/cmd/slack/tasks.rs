@@ -83,7 +83,7 @@ impl ChatTasks {
                 .staff
                 .read(|index, _| index.tasks().flat_map(Happened::all).collect())?;
             let now = self.clock.now().into();
-            let news = self.file.change(|handed| handed.tell(&happened, after, now))?;
+            let news = self.change(|handed| handed.tell(&happened, after, now))?;
             if !news.is_empty() {
                 return Ok(news);
             }

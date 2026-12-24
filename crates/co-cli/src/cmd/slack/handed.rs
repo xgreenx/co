@@ -21,6 +21,9 @@ const FILE: &str = "slack.json";
 const VERSION: u32 = 1;
 /// How long an entry is kept that nothing waits for.
 const KEPT: SignedDuration = SignedDuration::from_hours(30 * 24);
+/// The highest number the count goes on from. No company reaches it, and what counts on from it ends far below
+/// [`u32::MAX`].
+const HIGHEST: u32 = u32::MAX / 2;
 /// The span whose tasks count against a day's.
 const DAY: SignedDuration = SignedDuration::from_hours(24);
 
@@ -283,10 +286,15 @@ impl Handed {
     }
 
     /// The news after `after`, once each thing that `happened` within [`KEPT`] of `now` has its number. What is older has
-    /// none, so nothing that was let go is told again.
+    /// none, so nothing that was let go is told again. An `after` that was never given here comes from a file that is
+    /// gone: the count goes on from it, and what that file held is told once more rather than never.
     pub fn tell(&mut self, happened: &[Happened], after: Option<NewsId>, now: At) -> Vec<News> {
         let old = |at: At| Timestamp::from(at) + KEPT < Timestamp::from(now);
         self.told.retain(|told| !old(told.at));
+        let heard = after.and_then(|after| u32::try_from(after.0).ok());
+        if let Some(heard) = heard.filter(|heard| *heard <= HIGHEST) {
+            self.count_from(heard);
+        }
         for Happened { place, at, news } in happened.iter().filter(|happened| !old(happened.at)) {
             if self.told.iter().all(|told| told.place != *place) {
                 let id = NewsId(self.next().number().into());

@@ -1,7 +1,7 @@
 //! What the threads of the tasks from the chat hear, over a real store.
 
 use std::time::{Duration, Instant};
-use std::{slice, thread};
+use std::{fs, slice, thread};
 
 use co_core::{Body, KeptBack, PrLinked, PrSettled, PrState, Released, TaskId};
 use co_fixtures::tasks::{URL, session, step};
@@ -121,6 +121,35 @@ fn what_is_a_month_old_is_not_told_again() -> Outcome {
     assert_eq!(given.hears(None)?.len(), 1);
     given.office.clock.on(SignedDuration::from_hours(31 * 24));
     assert_eq!(given.hears(None)?, []);
+    Ok(())
+}
+
+/// Break: count from the file alone, and what happens next has a number below the last one heard.
+#[test]
+fn news_after_the_file_is_gone_still_reaches_the_thread() -> Outcome {
+    let given = Given::open()?;
+    given.writes(linked())?;
+    let last = given.hears(None)?.last().map(|(id, _)| *id);
+    fs::remove_file(given.office.folder.path().join("slack.json"))?;
+    given.writes(step(Step::Done, "painted"))?;
+    let heard = given.hears(last)?;
+    assert_eq!(
+        heard.last().map(|(_, kind)| kind),
+        Some(&TaskNewsKind::Done),
+        "{heard:?}"
+    );
+    assert_eq!(given.hears(heard.last().map(|(id, _)| *id))?, []);
+    Ok(())
+}
+
+/// Break: count on from whatever number is asked, and the count ends.
+#[test]
+fn a_number_no_count_reaches_leaves_the_count_alone() -> Outcome {
+    let given = Given::open()?;
+    let first = given.hears(None)?;
+    assert_eq!(given.hears(Some(NewsId(u32::MAX.into())))?, []);
+    given.writes(step(Step::Done, "painted"))?;
+    assert_eq!(given.hears(first.last().map(|(id, _)| *id))?.len(), 1);
     Ok(())
 }
 
