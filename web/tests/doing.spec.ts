@@ -65,5 +65,5 @@ test('on the map the keyboard hears what each member on a planet does, until Esc
   await expect(note).toBeHidden()
   await expect(planet).toHaveAccessibleDescription('')
   await tab(page)
-  await expect(page.locator('.map-planet[data-task="T-0002"]')).toHaveAccessibleDescription(/rev-1.*Stops/)
+  await expect(page.locator('.map-planet[data-task="T-0002"]')).toHaveAccessibleDescription(/^rev-1 .*and 1 more piece/)
 })
