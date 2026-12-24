@@ -725,6 +725,7 @@ fn merging_by_itself_takes_the_passkey_to_begin_and_a_click_to_end() {
         joint: false,
         unnamed: None,
         by_itself: Some(ByItself { after: Vec::new() }),
+        what: None,
     };
     let room = &office.page.pressing.room;
     room.add(vec![Record::Sent(quiet), Record::MergeLine(line)])

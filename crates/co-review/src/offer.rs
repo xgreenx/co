@@ -150,11 +150,10 @@ impl Read<'_> {
                 "On {at} its reviews approved commit {}. Its checks: {checks}.",
                 act.head().as_str().short_sha()
             ),
-            why: match line.by_itself {
-                Some(_) => "Its author asks for this merge, and says that nothing else has to happen first.",
-                None => "Its author asks for this merge. Their line does not say whether something else has to happen first.",
-            }
-            .to_owned(),
+            why: match &line.what {
+                Some(what) => what.to_string(),
+                None => "Its author asks for this merge, and does not say what it is good for.".to_owned(),
+            },
             act: vec![format!("Press the button. {follows}")],
             because: format!("On {at} each review it needs approved this commit, and nobody held it."),
             choices: vec![choice("yes", follows)?, choice("no", "It stays open.")?],

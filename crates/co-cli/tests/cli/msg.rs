@@ -607,6 +607,21 @@ fn a_line_that_merges_by_itself_says_so_and_names_what_merges_first() {
     }
 }
 
+/// Break: leave the hint out; or give it to the author who said it.
+#[test]
+fn a_line_that_does_not_say_what_the_merge_is_good_for_goes_out_and_its_author_reads_so() {
+    for (name, text, hinted) in [
+        ("aimless", "Reviewed.\n", true),
+        ("aimed", "What: parcels arrive on Sundays.\n", false),
+    ] {
+        let (outgoing, out) = Merging::of(name, text).sent(|_, _, _| {});
+        assert!(outgoing.merge.is_some(), "{name}");
+        let hint = "doesn't say what the merge is good for";
+        assert_eq!(out.contains(hint), hinted, "{out}");
+        assert!(!outgoing.text.contains(hint), "{}", outgoing.text);
+    }
+}
+
 /// Break: take the pull request itself for one that merges first, and its line waits for ever.
 #[test]
 fn a_line_that_waits_for_its_own_merge_is_not_sent() {
