@@ -110,6 +110,19 @@ fn a_known_kind_at_no_moment_is_refused() {
     }
 }
 
+/// `fixtures/event/faulty.jsonl`: a verdict, a grant and a run, each with the empty text its line may have for a commit,
+/// and another fault. The fault is told, not passed over.
+///
+/// Break: take the empty text for one that names nothing.
+#[test]
+fn a_line_with_no_commit_and_another_fault_is_refused() {
+    let lines = json_lines(include_str!("../fixtures/event/faulty.jsonl"));
+    assert_eq!(lines.len(), 3);
+    for line in lines {
+        Event::from_json(line).expect_err(line);
+    }
+}
+
 /// `fixtures/event/unread-fields.jsonl`: verdicts as an older co wrote them, with the base branch, the pass, the run and
 /// the sha256 of a since-run's diff, which nothing reads. They read as before, an empty base tip as none.
 ///

@@ -402,7 +402,7 @@ impl fmt::Display for Unnamed {
 /// The pull requests a merge line is about: the one it names, or for a joint request those its text links.
 struct Places {
     pr: PullRequestRef,
-    /// Its head; none where the line names a part of it and GitHub did not show the rest.
+    /// Its head; none where the line names a short one and GitHub showed none that begins with it.
     head: Option<Sha>,
     joint: bool,
     parts: Vec<PullRequestRef>,
@@ -422,7 +422,7 @@ impl Places {
     /// The reviews they lack. The line is sent by now, so a failed read is told and refuses nothing.
     fn read(self, github: &Opener<'_>, places: &EmptyPlaces<'_>) -> Lacking {
         let Some(head) = &self.head else {
-            let why = Refusal::new("the line names no full commit, and GitHub did not show the head");
+            let why = Refusal::new("the line names a short head, and GitHub showed none that begins with it");
             return Lacking(vec![(None, Vacant::Unread(why))]);
         };
         if !self.joint {

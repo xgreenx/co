@@ -826,10 +826,13 @@ struct Named {
 
 impl Named {
     /// Whether `line` of `kind` holds a text that names no pull request, no subject or no commit where it is to name
-    /// one. An empty text is no commit's name: a field that may be without one reads it as none.
+    /// one. An empty text names no commit either, but where the field may be without one.
     fn misnamed(kind: &str, line: &str) -> bool {
         fn names_no<T: FromStr>(text: &Option<String>) -> bool {
             text.as_ref().is_some_and(|text| text.parse::<T>().is_err())
+        }
+        fn names_no_commit(text: &Option<String>) -> bool {
+            text.as_ref().is_some_and(|text| !text.is_empty()) && names_no::<Sha>(text)
         }
         serde_json::from_str(line).is_ok_and(|named: Named| match kind {
             "pr" | "outside" | "settled" | "tagged" | "untagged" => names_no::<PullRequestRef>(&named.url),
@@ -837,12 +840,14 @@ impl Named {
             "act-granted" => names_no::<PullRequestRef>(&named.subject),
             "merged" => names_no::<PullRequestRef>(&named.subject) || names_no::<Sha>(&named.sha),
             "message" | "verdict" => {
-                let commits = [&named.sha, &named.base_sha, &named.since_base, &named.since];
-                names_no::<Subject>(&named.subject) || commits.into_iter().any(names_no::<Sha>)
+                let commits = [&named.sha, &named.since_base, &named.since];
+                names_no::<Subject>(&named.subject)
+                    || commits.into_iter().any(names_no::<Sha>)
+                    || names_no_commit(&named.base_sha)
             }
-            "granted" => names_no::<Sha>(&named.sha),
+            "granted" => names_no_commit(&named.sha),
             "pinned" => names_no::<Sha>(&named.commit),
-            "run-granted" => names_no::<Sha>(&named.head),
+            "run-granted" => names_no_commit(&named.head),
             _ => false,
         })
     }

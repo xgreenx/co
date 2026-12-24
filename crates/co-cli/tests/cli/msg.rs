@@ -427,7 +427,7 @@ fn a_merge_line_names_the_main_its_head_merged_in_after_main_moved_past_it() {
 /// link at the head; answers what the manager and the author read after `merges by`. The line keeps each run it
 /// says it does not name. Break: send it without them.
 fn line_told(name: &str, text: &str, fill: impl Fn(&mut FakeGitHub, &str, &str) + 'static) -> (String, String) {
-    let (outgoing, out) = line_sent(name, text, None, fill);
+    let (outgoing, out) = line_sent(name, text, 40, None, fill);
     let line = outgoing.merge.expect("a merge line");
     let says = |run: &String| outgoing.text.contains(&format!("does not hold the words `{run}`"));
     assert_eq!(
@@ -442,11 +442,12 @@ fn line_told(name: &str, text: &str, fill: impl Fn(&mut FakeGitHub, &str, &str) 
     (after(&outgoing.text), after(&out))
 }
 
-/// Sends that merge line, `by_itself` its author's word on it; answers the message the daemon gets and what the author
-/// reads.
+/// Sends that merge line, with the first `digits` of the head and `by_itself` its author's word on it; answers the
+/// message the daemon gets and what the author reads.
 fn line_sent(
     name: &str,
     text: &str,
+    digits: usize,
     by_itself: Option<Vec<PullRequestRef>>,
     fill: impl Fn(&mut FakeGitHub, &str, &str) + 'static,
 ) -> (Outgoing, String) {
@@ -476,7 +477,7 @@ fn line_sent(
         re: None,
         ask: false,
         merge: Some(pr),
-        sha: Some(head),
+        sha: Some(head[..digits].to_owned()),
         joint: false,
         by_itself: by_itself.is_some(),
         after: by_itself.unwrap_or_default(),
@@ -506,7 +507,7 @@ fn a_line_that_merges_by_itself_says_so_and_names_what_merges_first() {
         ),
     ];
     for (after, says) in cases {
-        let (outgoing, out) = line_sent("by-itself", "Reviewed.\n", Some(after.clone()), |_, _, _| {});
+        let (outgoing, out) = line_sent("by-itself", "Reviewed.\n", 40, Some(after.clone()), |_, _, _| {});
         let line = outgoing.merge.expect("a merge line");
         assert_eq!(line.by_itself, Some(ByItself { after }));
         for read in [&outgoing.text, &out] {
@@ -732,6 +733,23 @@ fn a_merge_line_that_names_no_asked_run_is_sent_and_says_so() {
     let told = format!("does not hold the words `{RUN}`, the run approvals.toml asks for the files it changes\n");
     assert_eq!(author, told);
     assert_eq!(manager, format!("{told}Checks pass.\n"));
+}
+
+/// A short head that begins none GitHub shows goes out, and its author reads why its missing reviews can't be told.
+/// Break: look them up at the head the pull request has moved to.
+#[test]
+fn a_short_head_of_a_request_that_moved_on_says_why_no_review_is_named() {
+    let (outgoing, author) = line_sent("short-moved", "Reviewed.\n", 12, None, |github, url, head| {
+        github.add(url, "", &["src/main.rs"]);
+        let mut ci = ci_at(head, Some(RollupState::Success), "feature", "main");
+        ci.head = commit_id("77aa");
+        github.ci.insert(url.to_owned(), ci);
+    });
+    let moved = "checks: not read: the pull request is at 77aa000000000000000000000000000000000000\n";
+    assert!(outgoing.text.contains(moved), "{}", outgoing.text);
+    let why = "cannot tell which reviews are missing: the line names a short head, and GitHub showed none that begins \
+               with it\n";
+    assert!(author.contains(why), "{author}");
 }
 
 /// A file moved out of a path that asks for a run changes that path too. Break: compare the new paths alone.

@@ -1,0 +1,3 @@
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"verdict","session":"local_s","subject":"https://github.com/o/r/pull/1","sha":"abc0000000000000000000000000000000000000","role":"developer","decision":"maybe","checks":["build","covers:P-1"],"note":"note","required":[["developer"]],"name":"dev-1","base_sha":""}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"granted","session":"local_s","subject":"https://github.com/o/r/pull/1","sha":"","entry":"e","words":"merge it","said":"yesterday","conversation":"conv"}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"run-granted","session":"local_s","entry":"e/1","command":"gh repo create x","cwd":"/tmp","head":"","tree":"t","until":"2026-12-16T10:00:00+00:00","words":"w","said":"yesterday","conversation":"conv"}
