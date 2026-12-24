@@ -48,7 +48,9 @@ impl Company<'_> {
             let to = self.config.routing.escalate(&role, topic)?;
             let details = match (to.as_str(), details) {
                 (OWNER_WORD, given) => {
-                    given.map_or(Ok(()), |given| given.decides_nothing(None))?;
+                    given
+.map_or(Ok(()), |given| given.decides_nothing(None))
+.map_err(Refusal::from)?;
                     TooLong::check(what).map_err(|e| Refusal::new(e.to_string()))?;
                     if !what.is_one_line() {
                         return Err(Refusal::new(
