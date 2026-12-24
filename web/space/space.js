@@ -143,9 +143,9 @@ export function space(place, open, { bar, over }, lost, look = plain) {
     V.fly(thing.at, { far, still: still.matches })
     moved()
   }
+  const covers = () => over.filter((one) => one.offsetWidth).map(box)
   /** How far what lies over the space reaches down from its top, and up from its foot. */
-  function edges() {
-    const boxes = over.filter((one) => one.offsetWidth).map(box)
+  function edges(boxes = covers()) {
     const high = boxes.filter(({ y, bottom }) => y + bottom < V.size.h)
     const low = boxes.filter((one) => !high.includes(one))
     return { top: Math.max(0, ...high.map(({ bottom }) => bottom)), foot: Math.max(0, ...low.map(({ y }) => V.size.h - y)) }
@@ -155,8 +155,10 @@ export function space(place, open, { bar, over }, lost, look = plain) {
     moved()
   }
   /** Whether a thing stands in the last picture with room for its words. @param {Thing} thing */
-  const stands = ({ x, y, seen }) =>
-    seen && x > STEP_OUT && y > STEP_OUT && x < V.size.w - STEP_OUT && y < V.size.h - 2 * STEP_OUT
+  function stands({ x, y, seen }) {
+    const { top, foot } = edges()
+    return seen && x > STEP_OUT && y > top + STEP_OUT && x < V.size.w - STEP_OUT && y < V.size.h - foot - STEP_OUT
+  }
   const near = () => order.find((one) => one.px > NEAR && Math.hypot(one.x - V.size.w / 2, one.y - V.size.h / 2) < one.px)
 
   const hand = hands(
@@ -335,7 +337,7 @@ export function space(place, open, { bar, over }, lost, look = plain) {
       ...byDepth.toSorted((a, b) => rank(b) - rank(a)).map(title),
       ...named(fliers, V),
     ]
-    const covered = over.filter((one) => one.offsetWidth).map(box)
+    const covered = covers()
     const written = setTitles(shown, covered)
 
     const turn = { cos: Math.cos(V.at.turn), sin: Math.sin(V.at.turn), slant: Math.sin(V.at.slant), flat: Math.cos(V.at.slant) }
@@ -351,7 +353,7 @@ export function space(place, open, { bar, over }, lost, look = plain) {
       .sort((a, b) => Number(!!b.one.asks) - Number(!!a.one.asks) || Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y))
       .map(({ one, x, y }) => ({ words: one.asks ? `${called(one.task)} · ${one.asks}` : called(one.task), asks: !!one.asks, x, y, go: () => fly(one) }))
     if (!inside(sun)) out.unshift({ words: `${count.textContent} ${words.textContent}`.trim() || 'Sun', asks: asksAll > 0, ...way(sun), go: () => fly(sun) })
-    outside.draw(out, V.size, [...covered, ...written])
+    outside.draw(out, { ...V.size, ...edges(covered) }, [...covered, ...written])
   }
 
   /** The room that one over the space takes. @param {HTMLElement} one */
