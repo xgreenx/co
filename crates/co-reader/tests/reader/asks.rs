@@ -49,9 +49,9 @@ fn sort(message: &str, answer: &'static str) -> (Result<Ask, AskError>, Vec<Seen
     });
     let env = [
         ("PATH", "/bin"),
-        ("HOME", "/home/somebody"),
-        ("USER", "somebody"),
-        ("CLAUDE_CODE_OAUTH_TOKEN", "the-user-s-sign-in"),
+        ("HOME", "/home/the-user"),
+        ("USER", "the-user"),
+        ("CLAUDE_CODE_OAUTH_TOKEN", "a-sign-in"),
         ("HTTPS_PROXY", "http://other:1"),
     ];
     let answerer = Answerer {
@@ -115,7 +115,7 @@ fn the_session_has_no_tool_and_the_key_is_its_only_sign_in() {
         assert!(!argv.iter().any(|word| word.contains(kept_out)), "{argv:?}");
     }
     assert!(command.contains("ANTHROPIC_API_KEY"), "{command}");
-    for foreign in ["somebody", "the-user-s-sign-in", "other:1"] {
+    for foreign in ["the-user", "a-sign-in", "other:1"] {
         assert!(!command.contains(foreign), "{foreign}: {command}");
     }
 }

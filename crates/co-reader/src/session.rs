@@ -78,12 +78,13 @@ impl fmt::Debug for ApiKey {
 
 impl ApiKey {
     /// The environment of a session this key pays for: [`bare`] of `caller`, at home in `home`, a folder without a
-    /// sign-in, so that a refused key ends the session.
+    /// sign-in, so that a refused key ends the session. It writes nowhere else.
     pub(crate) fn session(&self, caller: &Env, home: &Path) -> Env {
         let mut env = bare(caller);
         env.0.remove(&OsString::from("USER"));
-        env.0.insert("HOME".into(), home.into());
-        env.0.insert("CLAUDE_CONFIG_DIR".into(), home.into());
+        for name in ["HOME", "CLAUDE_CONFIG_DIR", "TMPDIR"] {
+            env.0.insert(name.into(), home.into());
+        }
         env.0.insert("ANTHROPIC_API_KEY".into(), self.0.clone().into());
         env
     }
