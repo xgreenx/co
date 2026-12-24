@@ -52,7 +52,7 @@ mod verdict;
 mod way;
 
 pub use at::{At, AtError};
-pub use chat::ChatWords;
+pub use chat::{ChatMessage, ChatPerson, ChatRecord, ChatRecordError, ChatStep, ChatWords};
 pub use clock::{Clock, SystemClock};
 pub use conclusion::{Conclusion, Unconcluded};
 pub use config::*;

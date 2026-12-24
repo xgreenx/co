@@ -1,0 +1,35 @@
+[package]
+name = "co-slack"
+description = "The company's application in Slack: hears who writes to it, and posts what may leave."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.co]
+layer = 5
+
+[lib]
+test = false
+
+[dependencies]
+# co-command: a value as curl's config takes it.
+co-command.workspace = true
+co-core.workspace = true
+jiff.workspace = true
+percent-encoding.workspace = true
+# rustls: the connection to Slack, with the cryptography of ring.
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+# tungstenite: the WebSocket Slack pushes its events through.
+tungstenite.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
