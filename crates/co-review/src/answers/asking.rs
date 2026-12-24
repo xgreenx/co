@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::path::Path;
 
 use co_core::{At, DEVELOPER, Decision, PullRequestRef, Refusal, SECURITY_AUDITOR, Sha};
 use co_github::GitHub;
@@ -14,7 +15,7 @@ use serde::Serialize;
 
 use super::given::Says;
 use super::{
-    AnswerLog, AnswerRow, Answered, AskedHead, AskedHere, AskedPoint, Given, GivenAnswers, GivenGrounds, Grounds,
+    AnswerLog, AnswerRow, Answered, AskedHead, AskedHere, AskedPoint, Given, GivenAnswers, GivenGrounds, Grounds, Half,
     Judged, Judgement, Question, RowBody, SetName, Standing, Waiting,
 };
 use crate::company::{Company, CompanyError};
@@ -60,7 +61,10 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
 
     /// What the change asks at the head, with the answers of `log` that end there.
     fn asked(&mut self, questions: &Questions, log: &AnswerLog) -> Result<AskedHere, CompanyError> {
-        let mut asked = AskedHere::default();
+        let mut asked = AskedHere {
+            half: self.half(questions, log)?,
+            ..AskedHere::default()
+        };
         let Some(files) = self.github.whole_files(self.at.pr)? else {
             asked.unread.push("the files past the end of GitHub's list".to_owned());
             return Ok(asked);
@@ -87,7 +91,7 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
             .iter()
             .map(|(path, patch, text)| ChangedFile { path, patch, text })
             .collect();
-        asked.points = questions.points(&read);
+        asked.points = questions.points(&read, asked.half);
         for AskedPoint { set, place, .. } in &mut asked.points {
             place.keep_new(&log.touched(set));
         }
@@ -106,6 +110,20 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
             }
         }
         Ok(asked)
+    }
+
+    /// The half of the lot the pull request is in: the one it was first asked in, else the one its branch draws.
+    fn half(&self, questions: &Questions, log: &AnswerLog) -> Result<Option<Half>, CompanyError> {
+        if questions.by_lot().is_none() {
+            return Ok(None);
+        }
+        if let Some(first) = log.first() {
+            return Ok(first.half);
+        }
+        let pr = self
+            .github
+            .pull_request(Some(&self.at.pr.to_string()), None, Path::new("."))?;
+        Ok(Some(Half::of(&pr.head_branch)))
     }
 
     /// The grounds `given` names, its shown line found at the head.
