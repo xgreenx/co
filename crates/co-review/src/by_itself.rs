@@ -323,13 +323,68 @@ impl Company<'_> {
         if line.joint {
             leaves.push(Leaves::Joint);
         }
-        if let Some(hold) = &self.staff()?.hold {
-            leaves.push(Leaves::Work(hold.to_string()));
-        }
+        leaves.extend(self.all_stopped()?);
+        let Ok(sha) = line.sha.parse::<Sha>() else {
+            leaves.push(Leaves::NoCommit(line.sha.clone()));
+            return Ok(Found::short(Some(line), leaves));
+        };
         let tags = task.tags.get(&url).map(Vec::as_slice).unwrap_or_default();
-        let judged = self.judged(github, mains, &line, tags)?;
-        leaves.extend(judged.leaves);
-        Ok(Found { leaves, ..judged })
+        let state = self.state(github, pr)?;
+        let (judged, act) = self.judged(github, mains, &Self::request(&line, sha), &state, tags)?;
+        leaves.extend(judged);
+        let merge = act.map(|act| Complete {
+            line: line.clone(),
+            act,
+            approved: state.approved.by,
+        });
+        Ok(Found {
+            line: Some(line),
+            leaves,
+            merge,
+        })
+    }
+
+    /// As [`Company::by_itself`], and where `pr` has no line to judge, what else keeps it at its head as it stands. Such a
+    /// request never merges by itself: `leaves` holds the missing line, and `merge` is none.
+    pub fn tried(
+        &mut self,
+        github: &impl GitHub,
+        lines: &impl MergeLines,
+        mains: &[MainRow],
+        pr: &PullRequestRef,
+    ) -> Result<Found, CompanyError> {
+        let Found {
+            line,
+            mut leaves,
+            merge,
+        } = self.by_itself(github, lines, mains, pr)?;
+        if line.is_some() {
+            return Ok(Found { line, leaves, merge });
+        }
+        leaves.extend(self.all_stopped()?);
+        let url = pr.to_string();
+        let listing = self.store.tasks()?;
+        let tags = listing.task_of(&url).and_then(|task| task.tags.get(&url));
+        let state = self.state(github, pr)?;
+        let head = &state.standing.ci.head;
+        let sha = head
+            .parse()
+            .map_err(|_| Refusal::new(format!("GitHub names no commit as the head of {pr}: {head:?}.")))?;
+        let request = MergeRequest {
+            pr: pr.clone(),
+            sha,
+            joint: false,
+            unnamed: None,
+            read: None,
+        };
+        let tags = tags.map(Vec::as_slice).unwrap_or_default();
+        leaves.extend(self.judged(github, mains, &request, &state, tags)?.0);
+        Ok(Found::short(None, leaves))
+    }
+
+    /// The owner's stop of all work, while it stands.
+    fn all_stopped(&self) -> Result<Option<Leaves>, CompanyError> {
+        Ok(self.staff()?.hold.as_ref().map(|hold| Leaves::Work(hold.to_string())))
     }
 
     /// Refused where the store holds something against `complete` by now: all work was stopped, or its request was held,
@@ -353,46 +408,38 @@ impl Company<'_> {
         }
     }
 
-    /// What `line`'s request leaves to a person at the head it names, tagged with the importances `tags`, where `mains`
-    /// names the checks on each default branch, and its merge.
+    /// What `request`, which stands as `state` has it, leaves to a person at the head it names, tagged with the
+    /// importances `tags`, where `mains` names the checks on each default branch; and its merge, none where its
+    /// repository allows none of the kind.
     fn judged(
-        &mut self,
+        &self,
         github: &impl GitHub,
         mains: &[MainRow],
-        line: &MergeLine,
+        request: &MergeRequest,
+        state: &State,
         tags: &[String],
-    ) -> Result<Found, CompanyError> {
-        let Ok(sha) = line.sha.parse::<Sha>() else {
-            let leaves = vec![Leaves::NoCommit(line.sha.clone())];
-            return Ok(Found::short(Some(line.clone()), leaves));
-        };
-        let pr = &line.pr;
-        let request = Self::request(line, sha);
-        let state = self.state(github, pr)?;
+    ) -> Result<(Vec<Leaves>, Option<Act>), CompanyError> {
+        let pr = &request.pr;
         state.holds.as_ref().map_err(Refusal::clone)?;
         let mut leaves: Vec<Leaves> = Vec::new();
-        match self.company_merges(github, &request, &state) {
+        match self.company_merges(github, request, state) {
             Ok(()) => {}
             Err(CompanyError::Refused(why)) => leaves.push(Leaves::Owner(why)),
             Err(error) => return Err(error),
         }
-        leaves.extend(self.stops(github, &request, &state)?.into_iter().map(Leaves::Stop));
-        let State { standing, .. } = &state;
+        leaves.extend(self.stops(github, request, state)?.into_iter().map(Leaves::Stop));
+        let State { standing, .. } = state;
         if standing.merge.status == MergeStatus::Unknown {
             leaves.push(Leaves::Unsettled);
         }
         let ci = &standing.ci;
-        let merge = match self.method(&request, &standing.merge) {
-            Ok(how) => Some(Complete {
-                line: line.clone(),
-                act: Act::Merge {
-                    pr: pr.clone(),
-                    head: request.sha.clone(),
-                    base: ci.base.clone(),
-                    how,
-                    approves: false,
-                },
-                approved: state.approved.by.clone(),
+        let merge = match self.method(request, &standing.merge) {
+            Ok(how) => Some(Act::Merge {
+                pr: pr.clone(),
+                head: request.sha.clone(),
+                base: ci.base.clone(),
+                how,
+                approves: false,
             }),
             Err(why) => {
                 leaves.push(Leaves::Method(why));
@@ -422,11 +469,7 @@ impl Company<'_> {
         let by_hand = table.by_hand(&pr.repo, &files, tags.iter().map(String::as_str));
         leaves.extend(by_hand.map(Leaves::ByHand));
         leaves.extend(Leaves::touched(&github.touched(pr)?, &request.sha));
-        Ok(Found {
-            line: Some(line.clone()),
-            leaves,
-            merge,
-        })
+        Ok((leaves, merge))
     }
 
     /// What the requests `after`, which merge before `pr`, still keep it waiting for.
