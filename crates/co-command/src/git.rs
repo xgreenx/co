@@ -67,6 +67,7 @@ impl fmt::Display for PublicClones {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "# Written by `co hook clones` from `public` in company.toml.")?;
         for repo in PUBLIC_REPOSITORIES.iter() {
+            writeln!(f, "# {repo}")?;
             for before in ["**/", "*:"] {
                 for after in ["", "/**", ".git", ".git/**"] {
                     let name = PublicClones::in_any_case(&format!("{repo}{after}"));
