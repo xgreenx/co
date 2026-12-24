@@ -16,7 +16,7 @@ use crate::git_dir::GitDir;
 use crate::home::Home;
 use crate::process::{Command, CommandRunner, Done, Env, RunError};
 use crate::realpath::Realpath;
-use crate::refusal::Refusal;
+use crate::refusal::{Refusal, Refuses};
 use crate::role::{CompanyRoles, MANAGER, RoleNames};
 use crate::sha::ORIGIN_MAIN;
 use crate::subject::Repo;
@@ -159,11 +159,7 @@ fn quoted(names: &[String]) -> String {
         .join(", ")
 }
 
-impl From<ConfigError> for Refusal {
-    fn from(error: ConfigError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for ConfigError {}
 
 /// The `build/` folder of a company checkout, with the launcher's files as it read them at its start where it
 /// pinned them.

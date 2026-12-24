@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{At, Clock, CompanyRoles, CompanySession, MANAGER, Refusal, StaffLimits, WATCHER};
+use co_core::{At, Clock, CompanyRoles, CompanySession, MANAGER, Refusal, Refuses, StaffLimits, WATCHER};
 use co_store::publish::{LATE, Stall};
 use co_store::store::{Store, StoreError, Unpublished};
 use jiff::Timestamp;
@@ -116,6 +116,8 @@ pub enum NoticeError {
     #[error("the notice did not log: {0}")]
     Log(#[from] MailroomError),
 }
+
+impl Refuses for NoticeError {}
 
 impl WakeNotices {
     /// Tells `ask.member` that its wake for `ask.woken`, started at `ask.since`, has ended, and which messages it sent

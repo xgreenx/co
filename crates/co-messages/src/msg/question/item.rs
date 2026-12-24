@@ -19,8 +19,7 @@ impl Add {
         let held = self.details.holds.iter().flatten();
         let needs = held
             .filter_map(|hold| Whom::held(hold, task))
-            .collect::<Result<_, _>>()
-            .map_err(|e| Refusal::new(e.to_string()))?;
+            .collect::<Result<_, _>>()?;
         Ok(Some(Asking {
             about: About {
                 task: task.clone(),

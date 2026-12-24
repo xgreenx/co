@@ -5,8 +5,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, OpenOptions, Permissions};
 use std::io::{self, Write};
+use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -26,7 +27,9 @@ use co_cli::cmd::update::{
 use co_cli::{Cli, Company, Context};
 use co_core::company::PROGRAM_REPOSITORY;
 use co_core::daemon::{Route, Socket, Unanswered, ask};
-use co_core::{At, Build, Env, Home, PullRequestRef, Refusal, RunRef, Sha, SystemClock, Unwound, WATCHER};
+use co_core::{
+    Acts, At, Build, Env, Home, IfThere as _, PullRequestRef, Refusal, RunRef, Sha, SystemClock, Unwound, WATCHER,
+};
 use co_fixtures::github::{FakeGitHub, Repo};
 use co_fixtures::store::GitStore;
 use co_fixtures::tasks::{AT, Stopped};
@@ -50,8 +53,9 @@ use tempfile::TempDir;
 /// before it reads its settings; its `install` writes the binary into cargo's install root, and as cargo does for two
 /// commits of one repository, installs again what its target folder already holds. The binary prints the tree it was
 /// built from, lists `msg`, `msg send` and `msg wait` as its commands, and like clap refuses an unknown flag; its
-/// --help fails when BROKEN is set, and the --help of the words LACKS names fails. Its `settings` lists `limits.toml` and
-/// `roles.toml`, refuses with UNREAD's words when set, and is not among its commands when OLD is set.
+/// --help fails when BROKEN is set, and the --help of the words LACKS names fails. Its `settings` lists `acts/acts.toml`,
+/// `limits.toml` and `roles.toml`, refuses with UNREAD's words when set, and is not among its commands when OLD is set. Its `settings
+/// acts` refuses a folder whose table holds the word `unread`, and is not among its commands when UNCHECKED is set.
 const CARGO: &str = r#"#!/bin/sh
 echo build >> "$BUILDS"
 echo "$PWD $*" > "$SETTINGS.argv"
@@ -59,7 +63,7 @@ echo "$PWD $*" > "$SETTINGS.argv"
 out="${CARGO_TARGET_DIR:-target}/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}release"
 [ "$1" != install ] || out=$CARGO_INSTALL_ROOT/bin
 mkdir -p "$out"
-printf '#!/bin/sh\n[ "$*" != "$LACKS --help" ] || exit 2\ncase "$1" in --help) [ -z "$BROKEN" ] || exit 1 ;; commands) printf "msg\\nmsg send\\nmsg wait\\n"; [ -n "$OLD" ] || echo settings; exit ;; settings) [ -z "$2" ] || exit 0; [ -z "$UNREAD" ] || { echo "$UNREAD" >&2; exit 1; }; printf "limits.toml\\nroles.toml\\n"; exit ;; -*) exit 2 ;; esac\necho "built %s"\n' \
+printf '#!/bin/sh\n[ "$*" != "$LACKS --help" ] || exit 2\ncase "$1" in --help) [ -z "$BROKEN" ] || exit 1 ;; commands) printf "msg\\nmsg send\\nmsg wait\\n"; [ -n "$OLD" ] || echo settings; [ -n "$OLD$UNCHECKED" ] || echo settings acts; exit ;; settings) [ "$2" != acts ] || { ! grep -qs unread "$3/acts.toml"; exit; }; [ -z "$2" ] || exit 0; [ -z "$UNREAD" ] || { echo "$UNREAD" >&2; exit 1; }; printf "acts/acts.toml\\nlimits.toml\\nroles.toml\\n"; exit ;; -*) exit 2 ;; esac\necho "built %s"\n' \
   "$CO_TREE" > "$out/co"
 [ -z "$EDIT" ] || echo edited > ../company.toml
 cp "$CO_SETTINGS" "$SETTINGS"
@@ -408,7 +412,7 @@ impl Checkout {
     /// The binaries in bin.
     fn binaries(&self) -> BTreeSet<String> {
         let mut binaries = self.names("co-");
-        binaries.retain(|name| name != "co-current" && !name.ends_with(".toml"));
+        binaries.retain(|name| name != "co-current" && !name.ends_with(".toml") && !name.ends_with(".acts"));
         binaries
     }
 
@@ -419,6 +423,36 @@ impl Checkout {
             .map(|name| {
                 let text = fs::read_to_string(self.bin.join(&name)).expect("the settings");
                 (name, text)
+            })
+            .collect()
+    }
+
+    /// Commits `files` as all of `build/acts`, each with its permissions.
+    fn act(&self, files: &[(&str, &str, u32)]) {
+        let acts = self.root.join("build").join("acts");
+        fs::remove_dir_all(&acts).if_there().expect("the old ones go");
+        fs::create_dir(&acts).expect("the folder");
+        for (name, text, mode) in files {
+            fs::write(acts.join(name), text).expect("the file");
+            fs::set_permissions(acts.join(name), Permissions::from_mode(*mode)).expect("its permissions");
+        }
+        self.git(&["add", "-A", "build"]);
+        self.git(&["commit", "-qm", "the acts"]);
+        self.merged();
+    }
+
+    /// What stands beside `tree`'s binary for the acts, each file with its text and permissions.
+    fn acts(&self, tree: &Tree) -> BTreeMap<String, (String, u32)> {
+        let folder = Acts::beside(&self.bin.join(format!("co-{tree}")));
+        let entries = fs::read_dir(folder).if_there().expect("the folder reads");
+        entries
+            .into_iter()
+            .flatten()
+            .map(|entry| {
+                let entry = entry.expect("an entry");
+                let text = fs::read_to_string(entry.path()).expect("the file");
+                let mode = entry.metadata().expect("its permissions").permissions().mode() & 0o777;
+                (entry.file_name().to_string_lossy().into_owned(), (text, mode))
             })
             .collect()
     }
@@ -1413,6 +1447,8 @@ impl Sample {
         let sample = Sample(tempfile::tempdir().expect("a folder"));
         for setting in Setting::ALL {
             let file = setting.file();
+            let folder = sample.0.path().join(file);
+            fs::create_dir_all(folder.parent().expect("a folder")).expect("its folder");
             fs::copy(Build::compiled().path().join(file), sample.0.path().join(file)).expect("a copy");
         }
         sample
@@ -1493,6 +1529,7 @@ fn every_file_of_a_companys_settings_is_read() {
         .map(|entry| entry.expect("an entry").file_name().into_string().expect("a name"))
         .filter(|name| name.ends_with(".toml") && name != "company.toml")
         .collect();
+    files.push("acts/acts.toml".to_owned());
     files.sort();
 
     assert_eq!(files, Setting::ALL.map(Setting::file));
@@ -1729,6 +1766,145 @@ fn each_binary_stands_beside_the_settings_of_its_commit() {
         ]
         .into()
     );
+}
+
+/// A table that reads, as far as the binaries here can tell.
+const TABLE: (&str, &str, u32) = ("acts.toml", "[act]\nmerge = \"owner\"\n", 0o644);
+
+/// Who does an act changes with an update alone, to what is merged: tables, programs and the App's settings. Breaks, each
+/// in turn: copy the checkout's folder; copy no `app.toml`; write over the folder instead of putting a new one there.
+#[test]
+fn the_acts_stand_beside_the_binary_as_they_are_merged() {
+    let checkout = Checkout::open();
+    let tree = checkout.tree();
+    checkout.update(&[]);
+    assert_eq!(checkout.acts(&tree), BTreeMap::new());
+
+    let build = checkout.root.join("build");
+    fs::write(build.join("app.toml"), "the App").expect("the App's settings");
+    checkout.act(&[TABLE, ("roll", "#!/bin/sh\n", 0o777)]);
+    let ran = checkout.update(&[("LOADED", "1")]);
+    assert_eq!(ran.stopped(), None, "{}", ran.err);
+    let app = ("app.toml".to_owned(), ("the App".to_owned(), 0o600));
+    let merged: BTreeMap<_, _> = [
+        app.clone(),
+        ("acts.toml".to_owned(), (TABLE.1.to_owned(), 0o600)),
+        ("roll".to_owned(), ("#!/bin/sh\n".to_owned(), 0o700)),
+    ]
+    .into();
+    assert_eq!(checkout.acts(&tree), merged);
+    assert_eq!(
+        checkout.kicks().len(),
+        EVERY_JOB.len(),
+        "the daemon reads the table at its start"
+    );
+
+    fs::write(build.join("acts").join("acts.toml"), "[act]\nmerge = \"app\"\n").expect("an edit");
+    fs::remove_file(build.join("app.toml")).expect("another");
+    let ran = checkout.update(&[("LOADED", "1")]);
+    assert_eq!(ran.stopped(), None, "{}", ran.err);
+    assert_eq!(checkout.acts(&tree), merged, "nobody merged the edits");
+    assert_eq!(checkout.kicks().len(), EVERY_JOB.len());
+
+    fs::write(build.join("app.toml"), "the App").expect("the App's settings");
+    checkout.act(&[("acts.toml", "", 0o644)]);
+    checkout.update(&[]);
+    assert_eq!(
+        checkout.acts(&tree),
+        [app, ("acts.toml".to_owned(), (String::new(), 0o600))].into(),
+        "the program went"
+    );
+
+    checkout.git(&["rm", "-rqf", "build/acts", "build/app.toml"]);
+    checkout.git(&["commit", "-qm", "no acts"]);
+    checkout.merged();
+    checkout.update(&[]);
+    assert!(!Acts::beside(&checkout.bin.join(checkout.current())).exists());
+    assert_eq!(checkout.names(".co-").len(), 2, "no staging folder stays");
+    assert_eq!(checkout.builds(), 1);
+}
+
+/// A table that doesn't read would stop the fetch that brings its mend. Breaks, each in turn: put the folder there before
+/// it is read; read it for the binary that serves and not for a new one.
+#[test]
+fn acts_that_do_not_read_leave_the_last_good_ones() {
+    let checkout = Checkout::open();
+    let one = checkout.tree();
+    checkout.act(&[TABLE]);
+    checkout.update(&[]);
+    let good = checkout.acts(&one);
+    assert_eq!(good.len(), 1);
+
+    checkout.act(&[("acts.toml", "unread", 0o644)]);
+    let ran = checkout.update(&[("LOADED", "1")]);
+    assert_eq!(ran.stopped(), Some(Step::Settings), "{}", ran.err);
+    assert_eq!(ran.told(), [one.failed(Step::Settings)]);
+    assert_eq!(checkout.acts(&one), good);
+
+    let two = checkout.commit("two");
+    let ran = checkout.update(&[("LOADED", "1")]);
+    assert_eq!(ran.stopped(), Some(Step::Settings), "{}", ran.err);
+    assert_eq!(
+        (checkout.current(), checkout.acts(&one)),
+        (format!("co-{one}"), good.clone())
+    );
+    assert_eq!(checkout.kicks(), Vec::<String>::new());
+    assert_eq!(checkout.names(".co-").len(), 2, "no staging folder stays");
+
+    checkout.act(&[TABLE]);
+    let ran = checkout.update(&[]);
+    assert_eq!(ran.stopped(), None, "{}", ran.err);
+    assert_eq!((checkout.current(), checkout.acts(&two)), (format!("co-{two}"), good));
+}
+
+/// A pin that goes back brings a binary that can't be asked. Break: put the folder there unread for it.
+#[test]
+fn acts_are_read_for_a_binary_that_has_no_command_for_it() {
+    let checkout = Checkout::open();
+    let tree = checkout.tree();
+    checkout.act(&[("acts.toml", "[act]\nmerge = \"nobody\"\n", 0o644)]);
+    let ran = checkout.update(&[("UNCHECKED", "1")]);
+    assert_eq!(ran.stopped(), Some(Step::Settings), "{}", ran.err);
+    assert!(ran.err.contains("[act] merge"), "{}", ran.err);
+
+    checkout.act(&[TABLE]);
+    let ran = checkout.update(&[("UNCHECKED", "1")]);
+    assert_eq!(ran.stopped(), None, "{}", ran.err);
+    assert_eq!(checkout.acts(&tree).len(), 1);
+}
+
+/// A link would lead to a file that no review saw. Break: write a link's target as the file's text.
+#[test]
+fn a_link_among_the_acts_stops_the_update() {
+    let checkout = Checkout::open();
+    checkout.act(&[TABLE]);
+    let link = checkout.root.join("build").join("acts").join("roll");
+    symlink("/usr/bin/true", link).expect("the link");
+    checkout.git(&["add", "-A", "build"]);
+    checkout.git(&["commit", "-qm", "a link"]);
+    checkout.merged();
+
+    let ran = checkout.update(&[]);
+
+    assert_eq!(ran.stopped(), Some(Step::Settings), "{}", ran.err);
+    assert!(ran.err.contains("build/acts/roll is no plain file"), "{}", ran.err);
+}
+
+/// Break: remove files alone, and each build leaves its folder for good.
+#[test]
+fn the_acts_leave_with_their_binary() {
+    let checkout = Checkout::open();
+    let one = checkout.tree();
+    checkout.act(&[TABLE]);
+    checkout.update(&[]);
+    let two = checkout.commit("two");
+    checkout.update(&[]);
+    fs::create_dir(Acts::beside(&checkout.bin.join(format!(".co-{one}")))).expect("left by a killed update");
+    let three = checkout.commit("three");
+    checkout.update(&[]);
+
+    assert_eq!([&one, &two, &three].map(|tree| checkout.acts(tree).len()), [0, 1, 1]);
+    assert_eq!(checkout.names(".co-").len(), 2);
 }
 
 /// Break: name the binary by `build/rust` alone, and changed settings build nothing. Break: hand cargo the checkout's

@@ -33,7 +33,7 @@ pub enum Proof<'p> {
 
 /// The newest holds that no lift has ended, one of each kind: a word that lifts was said after both.
 #[derive(Clone, Copy, Default, PartialEq)]
-pub(super) struct Unlifted {
+pub(crate) struct Unlifted {
     /// When the newest one on a prompt was written.
     prompt: Option<At>,
     /// The newest one's word. Its number says when it was said; its line may be written long after.
@@ -42,7 +42,7 @@ pub(super) struct Unlifted {
 
 impl Unlifted {
     /// Counts `hold` in.
-    pub(super) fn add(&mut self, hold: &Hold) {
+    pub(crate) fn add(&mut self, hold: &Hold) {
         match hold.entry.parse() {
             Ok(word) => self.word = self.word.max(Some(word)),
             Err(_) => self.prompt = self.prompt.max(Some(hold.at)),
@@ -51,7 +51,7 @@ impl Unlifted {
 }
 
 /// The owner's words, shown.
-pub(super) struct Proven {
+pub(crate) struct Proven {
     /// The prompt's id, or the word's number.
     pub entry: String,
     /// The words, one space between two.
@@ -62,7 +62,7 @@ pub(super) struct Proven {
 
 impl Proof<'_> {
     /// The words, whenever they were said.
-    pub(super) fn any(&self) -> Result<Proven, Refusal> {
+    pub(crate) fn any(&self) -> Result<Proven, Refusal> {
         match self {
             Proof::Prompt { words, typed } => Proof::newest(words, typed.iter(), ""),
             Proof::Word { id, at, typed } => Ok(Proof::word(*id, *at, typed)),
@@ -70,7 +70,7 @@ impl Proof<'_> {
     }
 
     /// The words, said after `hold` and in none of `lifts`; a word is said after each of `unlifted`.
-    pub(super) fn after_hold(
+    pub(crate) fn after_hold(
         &self,
         hold: &Hold,
         unlifted: Unlifted,
@@ -92,7 +92,7 @@ impl Proof<'_> {
 
     /// The words, said after `since` and in none of `lifts`, the prompts and words that ended a hold or a stop before;
     /// `what` names what they end.
-    pub(super) fn after(&self, since: Timestamp, what: &str, lifts: &BTreeSet<String>) -> Result<Proven, Refusal> {
+    pub(crate) fn after(&self, since: Timestamp, what: &str, lifts: &BTreeSet<String>) -> Result<Proven, Refusal> {
         let began = since.strftime("%Y-%m-%d %H:%M:%S");
         match self {
             Proof::Prompt { words, typed } => {
@@ -141,7 +141,8 @@ impl Proof<'_> {
                  {OWNER}'s message, without what the app put around it"
             ))
         })?;
-        let at = Timestamp::try_from(prompt.at).map_err(|e| Refusal::new(e.to_string()))?;
+        let at = Timestamp::try_from(prompt.at)
+            .map_err(|error| Refusal::new(format!("the prompt's time does not read: {error}")))?;
         Ok(Proven {
             entry: prompt.uuid.clone(),
             words: prompt.words.clone(),

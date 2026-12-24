@@ -17,7 +17,8 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use co_core::{
-    Command, CommandRunner, Env, GitDir, Globs, IfThere as _, Replace as _, RunError, Sha, StoreJson, System, pattern,
+    Command, CommandRunner, Env, GitDir, Globs, IfThere as _, Refuses, Replace as _, RunError, Sha, StoreJson, System,
+    pattern,
 };
 use co_github::{GitObject, GitObjects};
 use co_sys::FileLock;
@@ -105,6 +106,8 @@ pub enum PersonalityError {
     #[error(transparent)]
     Knowledge(#[from] KnowledgeError),
 }
+
+impl Refuses for PersonalityError {}
 
 impl PersonalityError {
     /// The error for `path`.

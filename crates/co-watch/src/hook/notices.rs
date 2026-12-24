@@ -153,15 +153,12 @@ pub struct GitHubSettlements<G>(pub Arc<G>);
 
 impl<G: GitHub + Send + Sync> Settlements for GitHubSettlements<G> {
     fn settled(&self, pr: &PullRequestRef) -> Result<Option<Ending>, Refusal> {
-        let read = self
-            .0
-            .settlements(slice::from_ref(pr))
-            .map_err(|e| Refusal::new(e.to_string()))?;
+        let read = self.0.settlements(slice::from_ref(pr))?;
         Ok(read.values().find_map(Merging::ending))
     }
 
     fn run(&self, run: &RunRef) -> Result<RunNow, Refusal> {
-        let stand = self.0.run_stand(run).map_err(|e| Refusal::new(e.to_string()))?;
+        let stand = self.0.run_stand(run)?;
         Ok(stand.now())
     }
 }
@@ -698,7 +695,7 @@ impl<G: GitHub> Teller<G> {
     fn awaited(&self, repo: &Repo) -> Result<(), Untold> {
         let mut untold = Ok(());
         for run in self.settles.runs().iter().filter(|run| run.repo == *repo) {
-            let read = self.github.run_stand(run).map_err(|e| Refusal::new(e.to_string()));
+            let read = self.github.run_stand(run).map_err(Refusal::from);
             if let Err(e) = read.and_then(|stand| self.settles.run_moved(run, &stand.now())) {
                 tracing::warn!(url = %run, error = %e, "co watch.github: a run somebody waits on was not followed");
                 untold = Err(Untold);

@@ -6,8 +6,9 @@ use std::os::unix::fs::symlink;
 use std::path::Path;
 
 use co_core::company::OWNER;
-use co_core::{At, Build, Template};
+use co_core::{At, Build};
 use co_staff::card::Card;
+use co_store::Template;
 use co_store::roster::Member;
 use tempfile::TempDir;
 

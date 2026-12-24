@@ -36,7 +36,7 @@ impl Sending {
     /// Refused when `what` is empty, too long, of more than one line or holds a credential.
     pub(crate) fn sentence(&self, what: &str) -> Result<(), Refusal> {
         self.check(what)?;
-        TooLong::check(what).map_err(|e| Refusal::new(e.to_string()))?;
+        TooLong::check(what)?;
         match what.is_one_line() {
             true => Ok(()),
             false => Err(Refusal::new(

@@ -35,8 +35,8 @@ impl Company for Now {
     }
 
     fn role(&self, name: &MemberName) -> Result<bool, Refusal> {
-        let catalog = Catalog::load(&self.build).map_err(|e| Refusal::new(e.to_string()))?;
-        let called = self.build.role_names().map_err(|e| Refusal::new(e.to_string()))?;
+        let catalog = Catalog::load(&self.build)?;
+        let called = self.build.role_names()?;
         Ok(called
             .key(name.as_str())
             .is_some_and(|key| catalog.roles.contains_key(key)))

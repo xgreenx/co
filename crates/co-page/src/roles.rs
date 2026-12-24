@@ -10,7 +10,7 @@ use std::sync::Arc;
 use co_core::daemon::{Route, Serves};
 use co_core::{At, Build, Effort, GitDir, IfThere as _, MemberName, ORIGIN_MAIN, Refusal, Repo, RoleSettings, Routing};
 use co_messages::members::KeptStaff;
-use co_roles::roles::{Catalog, Change, Checkout, Committed, PersonalityError, Read, Role, TaskPin};
+use co_roles::roles::{Catalog, Change, Checkout, Committed, Read, Role, TaskPin};
 use co_shown::{Line, Screens};
 use serde::{Deserialize, Serialize};
 
@@ -217,11 +217,10 @@ impl RoleSetups {
 
     /// What `main` commits, and what the pin of each member the checkout keeps one for does.
     fn pinned(&self, main: &TaskPin) -> Result<(Option<Committed>, BTreeMap<String, Committed>), Refusal> {
-        let refused = |e: PersonalityError| Refusal::new(e.to_string());
-        let kept = Checkout(self.main.clone()).kept().map_err(refused)?;
+        let kept = Checkout(self.main.clone()).kept()?;
         let pins = kept.keys().map(|commit| TaskPin::new(&self.main, commit.as_str()));
         let pins: Vec<TaskPin> = [main.clone()].into_iter().chain(pins).collect();
-        let mut read = TaskPin::committed(&self.main, &pins).map_err(refused)?.into_iter();
+        let mut read = TaskPin::committed(&self.main, &pins)?.into_iter();
         let committed = read.next().and_then(Result::ok);
         let mut pinned = BTreeMap::new();
         for (names, committed) in kept.into_values().zip(read) {

@@ -168,7 +168,8 @@ struct Bench {
     mac: Arc<Mac>,
     heard: Receiver<String>,
     home: tempfile::TempDir,
-    keep: DockerKeep,
+    /// None once it ended.
+    keep: Option<DockerKeep>,
 }
 
 impl Bench {
@@ -193,7 +194,7 @@ impl Bench {
             file: home.path().join("holds.json"),
             written: Mutex::default(),
         });
-        let keep = Bench::keeper(&desk, &mac, &home);
+        let keep = Some(Bench::keeper(&desk, &mac, &home));
         let bench = Bench {
             desk,
             mac,
@@ -222,14 +223,29 @@ impl Bench {
         .expect("a keeper")
     }
 
+    /// The daemon ends: from here on its keeper saves no hold, and the file is the test's.
+    fn end(&mut self) {
+        let desk = self.asks();
+        drop(self.keep.take());
+        // Its answers end only once it has.
+        while Bench::done_at(&desk, "nobody").is_ok() {}
+    }
+
     /// The daemon ends and starts again.
     fn restart(&mut self) {
-        self.keep = Bench::keeper(&self.desk, &self.mac, &self.home);
+        if self.keep.is_some() {
+            self.end();
+        }
+        self.keep = Some(Bench::keeper(&self.desk, &self.mac, &self.home));
         self.settle();
     }
 
+    fn keep(&self) -> &DockerKeep {
+        self.keep.as_ref().expect("a daemon that runs")
+    }
+
     fn asks(&self) -> DockerDesk {
-        self.keep.desk()
+        self.keep().desk()
     }
 
     /// Waits until the keeper did all that the moment asks for. It answers asks in batches: the second one is answered
@@ -247,8 +263,12 @@ impl Bench {
     }
 
     fn done(&self, name: &str) -> Result<bool, String> {
+        Bench::done_at(&self.asks(), name)
+    }
+
+    fn done_at(desk: &DockerDesk, name: &str) -> Result<bool, String> {
         let task = TASK.parse().expect("a task");
-        let done = Answer::<DoneRoute>::answer(&self.asks(), &asking(name), task);
+        let done = Answer::<DoneRoute>::answer(desk, &asking(name), task);
         done.map_err(|refused| refused.to_string())
     }
 
@@ -360,7 +380,7 @@ fn the_others_are_asked_to_end_though_one_container_is_gone() {
 #[test]
 fn docker_is_told_of_from_its_answer_to_a_hold_until_the_machine_goes_off() {
     let bench = Bench::new();
-    let heard = bench.keep.heard();
+    let heard = bench.keep().heard();
     bench.mac.break_at(&[Fault::Silent]);
     bench.hold("dry-developer").expect_err("a Docker that says nothing");
     assert!(!heard.answers(), "on, and silent");
@@ -392,16 +412,16 @@ fn docker_is_told_of_from_its_answer_to_a_hold_until_the_machine_goes_off() {
 #[test]
 fn a_daemon_that_starts_amid_a_hold_tells_of_docker() {
     let mut bench = Bench::with(true);
-    assert!(!bench.keep.heard().answers(), "nobody holds it");
+    assert!(!bench.keep().heard().answers(), "nobody holds it");
     bench.hold("dry-developer").expect("a hold");
     bench.restart();
-    let heard = bench.keep.heard();
+    let heard = bench.keep().heard();
     assert!(heard.answers());
     heard.news().expect("a bell").wait().expect("its ring");
 
     bench.mac.break_at(&[Fault::Silent]);
     bench.restart();
-    assert!(!bench.keep.heard().answers(), "it says nothing");
+    assert!(!bench.keep().heard().answers(), "it says nothing");
 }
 
 /// Break: go by the first hold that ends.
@@ -432,6 +452,7 @@ fn a_daemon_that_starts_again_goes_on_with_the_holds() {
     assert_eq!(bench.power(), Power::Off);
 
     // The file as it stood when the daemon ended amid the start.
+    bench.end();
     let amid = bench.mac.written.lock().expect("the file").take();
     fs::write(&bench.mac.file, amid.expect("a file before the start")).expect("the file");
     *bench.mac.on() = true;
@@ -711,6 +732,7 @@ fn a_hold_names_a_task_and_no_credential() {
 fn holds_that_do_not_read_count_as_none_and_the_manager_hears() {
     let mut bench = Bench::new();
     bench.hold("dry-developer").expect("a hold");
+    bench.end();
     fs::write(&bench.mac.file, "{\"holds\": 7").expect("the file");
     bench.restart();
     let stands = bench.asks().stands();

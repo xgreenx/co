@@ -11,7 +11,7 @@ use regex::Regex;
 use crate::company::{BOARD_ACCOUNTS, OWNER_LOGIN};
 use crate::pattern;
 use crate::process::{Command, CommandRunner, Env};
-use crate::refusal::Refusal;
+use crate::refusal::{Refusal, Refuses};
 use crate::text::Fold;
 
 static PR_URL: LazyLock<Regex> = pattern!(r"^https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)$");
@@ -49,11 +49,7 @@ pub struct Repo {
 #[error("not a repo: {0:?}; name it as <owner>/<repo>, with no host or .git")]
 pub struct RepoError(String);
 
-impl From<RepoError> for Refusal {
-    fn from(error: RepoError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for RepoError {}
 
 impl Repo {
     /// The repository a git remote's `url` names; none on another host, or for a folder.
@@ -140,11 +136,7 @@ pub enum SubjectError {
     Subject(String),
 }
 
-impl From<SubjectError> for Refusal {
-    fn from(error: SubjectError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for SubjectError {}
 
 /// A pull request. On the wire it is its link, `https://github.com/<owner>/<repo>/pull/<n>`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]

@@ -76,7 +76,7 @@ impl Addressed for WatcherSends {
     fn tell(&self, address: &str, text: &str) -> Result<(), Refusal> {
         self.send(address, text, true, Wake::Now)
             .map(|_| ())
-            .map_err(|e| Refusal::new(e.to_string()))
+            .map_err(Refusal::from)
     }
 }
 

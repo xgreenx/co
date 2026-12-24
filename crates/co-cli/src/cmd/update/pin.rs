@@ -11,9 +11,9 @@ use serde::Deserialize;
 use toml::de::Error as TomlError;
 
 /// The folder whose crate names the commit, with the toolchain that builds it.
-pub(super) const FOLDER: &str = "build/co";
+pub(crate) const FOLDER: &str = "build/co";
 /// The manifest that names it.
-pub(super) const PIN: &str = "build/co/Cargo.toml";
+pub(crate) const PIN: &str = "build/co/Cargo.toml";
 /// The branch the commit is on.
 const MAIN: &str = "main";
 /// The checks a commit passes before it is built.

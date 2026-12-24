@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use clap::Args;
 use co_command::shim::{Limit, LimitError};
-use co_core::{Build, ConfigError, Refusal, pattern};
+use co_core::{Build, ConfigError, Refusal, Refuses, pattern};
 use co_session::Content;
 use co_sys::{Bytes, FreeSpace as _};
 use jiff::Timestamp;
@@ -30,7 +30,7 @@ use thiserror::Error;
 use crate::Context;
 use crate::cmd::hook::call::{ToolCall, ToolInput, ToolResponse};
 use crate::cmd::hook::heard::commands;
-use co_core::shell::{Ran, Then};
+use co_usage::shell::{Ran, Then};
 
 /// The trigger table's name in the build folder.
 const TABLE: &str = "triggers.toml";
@@ -131,11 +131,7 @@ pub enum TableError {
     Unheard(String),
 }
 
-impl From<TableError> for Refusal {
-    fn from(error: TableError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for TableError {}
 
 /// `build/triggers.toml`: the plain trigger rules.
 #[derive(Debug, Deserialize)]

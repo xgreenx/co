@@ -3,9 +3,10 @@
 use std::collections::BTreeSet;
 use std::fs;
 
-use co_core::{At, Body, Build, Created, Event, IfThere as _, Routing, Template};
+use co_core::{At, Body, Build, Created, Event, IfThere as _, Routing};
 
 use super::{CURRENT, Store, StoreError, Write};
+use crate::Template;
 use crate::roster::Session;
 use crate::task::{Carries, Entry, Judged, LoadError, Task, Tasks};
 

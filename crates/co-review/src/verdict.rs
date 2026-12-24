@@ -6,8 +6,8 @@ use std::fmt;
 use std::path::Path;
 
 use co_core::{
-    At, CompanyRoles, CompanySession, DEVELOPER, Decision, Plan, PullRequestRef, PushRef, Refusal, SECURITY_AUDITOR,
-    Scope, Sha, Subject, SubjectError, System, TEAM_LEAD, Tags, TaskId, Verdict,
+    At, CompanyRoles, CompanySession, DEVELOPER, Decision, Plan, PullRequestRef, PushRef, Refusal, Refuses,
+    SECURITY_AUDITOR, Scope, Sha, Subject, SubjectError, System, TEAM_LEAD, Tags, TaskId, Verdict,
 };
 use co_store::roster::Roster;
 use co_store::store::Write;
@@ -211,11 +211,7 @@ impl Unmeasured {
     }
 }
 
-impl From<Unmeasured> for Refusal {
-    fn from(error: Unmeasured) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for Unmeasured {}
 
 /// Where a since-read starts and the change it reads from there.
 #[derive(Clone, Debug, PartialEq, Eq)]
