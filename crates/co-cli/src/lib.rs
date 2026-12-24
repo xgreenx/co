@@ -229,6 +229,11 @@ mod gate {
         /// write of a new store, a stop, a resolution or a read at once. While only messages its transcript holds are
         /// open, the step waits for the model's line there.
         pub fn run<C: Command>(&mut self, command: C) -> Result<ExitCode, Refusal> {
+            self.run_within(command, Landing::DEADLINE)
+        }
+
+        /// [`Context::run`], the step waiting for the model's line no longer than `deadline`.
+        pub fn run_within<C: Command>(&mut self, command: C, deadline: Duration) -> Result<ExitCode, Refusal> {
             let level = command.queue();
             // A store that holds nothing holds no item either, and its first write may come before its daemon.
             if level == QueueCheck::Forward && !self.company.writer()?.is_new()? {
@@ -239,7 +244,7 @@ mod gate {
                 };
                 let mut open = look()?;
                 if let Some(landing) = Landing::of(&open) {
-                    open = landing.wait(look)?;
+                    open = landing.wait(deadline, look)?;
                 }
                 if !open.is_empty() {
                     return Err(Refusal::new(self.held(open).to_string()));
