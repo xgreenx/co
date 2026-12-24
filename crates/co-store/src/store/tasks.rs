@@ -118,15 +118,15 @@ impl Store {
         let mut stamps = BTreeMap::new();
         for id in self.names()?.into_iter().filter(|name| Task::is_id(name)) {
             let path = self.root.join(&id).join(CURRENT);
-            match fs::metadata(&path) {
-                Ok(file) if file.is_file() => {
-                    let stamp = FileStamp::try_from(&file).map_err(|source| StoreError::Io { path, source })?;
-                    stamps.insert(id, stamp);
-                }
-                Ok(_) => {}
+            let read = match fs::metadata(&path) {
+                Ok(file) if file.is_file() => FileStamp::of(&path),
+                Ok(_) => Ok(None),
                 // A name that is no folder holds no log.
-                Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {}
-                Err(source) => return Err(StoreError::Io { path, source }),
+                Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Ok(None),
+                Err(e) => Err(e),
+            };
+            if let Some(stamp) = read.map_err(|source| StoreError::Io { path, source })? {
+                stamps.insert(id, stamp);
             }
         }
         Ok(stamps)
