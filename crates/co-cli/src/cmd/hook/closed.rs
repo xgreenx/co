@@ -11,7 +11,7 @@ use std::sync::LazyLock;
 
 use co_core::shell::{Heredoc, Ran, Script, Then};
 use co_core::{Globs, Refusal, pattern};
-use regex::Regex;
+use regex::{NoExpand, Regex};
 use serde::Deserialize;
 
 use crate::cmd::hook::heard::{Asked, SAYS, SHELLS, is_interpreter};
@@ -54,7 +54,7 @@ const LISTERS: [&str; 8] = ["[", "basename", "dirname", "du", "echo", "ls", "pri
 /// The programs that take the names of files from what is written to them.
 const TAKERS: [&str; 3] = ["parallel", "read", "xargs"];
 /// Those whose print a command around them can take for the names of files.
-const NAMERS: [&str; 3] = ["echo", "ls", "printf"];
+const NAMERS: [&str; 4] = ["echo", "find", "ls", "printf"];
 /// The options that keep a search to files of some names.
 const KEEPERS: [&str; 3] = ["--glob", "--include", "-g"];
 /// The tests of `find` that a name passes, and those that a whole path does.
@@ -62,6 +62,8 @@ const NAMES: [&str; 2] = ["-iname", "-name"];
 const PATHS: [&str; 3] = ["-ipath", "-path", "-wholename"];
 /// The options of `find` that run a program on what it finds.
 const RUNNERS: [&str; 4] = ["-exec", "-execdir", "-ok", "-okdir"];
+/// Stands for a `/` in a path that a `*` goes across.
+const ACROSS: &str = "\u{1}";
 /// The options that name the folder a program works in.
 const FOLDERS: [&str; 3] = ["--cd", "--directory", "-C"];
 /// What `git log` and its like search the changes for.
@@ -81,6 +83,8 @@ const LONGEST: usize = 1024;
 static QUOTED: LazyLock<Regex> = pattern!(r#"["']([^"'\s]*/[^"'\s]*)["']"#);
 /// How a program asks for the home folder.
 static HOMES: LazyLock<Regex> = pattern!(r#"\bhome\(\)|homedir\(\)|expanduser|\bDir\.home\b|\.HOME\b|\bHOME["']\]"#);
+/// The folder a command runs in, as a line writes it.
+static CURRENT: LazyLock<Regex> = pattern!(r"\$PWD\b|\$\{PWD\}|\$\(pwd\)");
 /// A text in quotes, in code.
 static TEXT: LazyLock<Regex> = pattern!(r#"["']([^"'\s]+)["']"#);
 /// What stands between two parts of a path, in code.
@@ -132,7 +136,8 @@ impl fmt::Display for Named {
         write!(
             f,
             "This command names {}, which `{}` in {SETTINGS} closes to every session. Run it without that path. In a \
-             search, name the folders beside it, or leave it out by its own name. What you need from there, ask your lead.",
+             search, name the folders beside it, or leave out all that is in it: `--exclude-dir=NAME` in `grep`, \
+             `-not -path '*/NAME/*'` in `find`. What you need from there, ask your lead.",
             self.path, self.rule
         )
     }
@@ -344,7 +349,13 @@ impl Look<'_> {
     }
 
     /// The closed path in a command, or in one that it starts.
-    fn command(&mut self, ran: Ran) -> Option<Named> {
+    fn command(&mut self, mut ran: Ran) -> Option<Named> {
+        let folder = self.folder.to_string_lossy();
+        for word in ran.args.iter_mut().chain(&mut ran.from).chain(&mut ran.into) {
+            if CURRENT.is_match(word) {
+                *word = CURRENT.replace_all(word, NoExpand(&folder)).into_owned();
+            }
+        }
         let started = handed_on(&ran);
         let named = self.alone(ran);
         named.or_else(|| started.into_iter().find_map(|ran| self.alone(ran)))
@@ -353,8 +364,7 @@ impl Look<'_> {
     /// The closed path in a command as it stands.
     fn alone(&mut self, ran: Ran) -> Option<Named> {
         let program = ran.program.as_str();
-        let goes_on = self.hands_on && ran.then == Then::Pipe || self.within && NAMERS.contains(&program);
-        self.lists = LISTERS.contains(&program) && !goes_on;
+        self.lists = LISTERS.contains(&program) && !self.goes_on(&ran);
         let named = ran.args.iter().map(String::as_str).filter(|arg| !arg.starts_with('-'));
         let named = named.filter(|_| CHANGERS.contains(&ran.program.as_str()));
         let mut changed = ran.written().into_iter().chain(ran.edited()).chain(named);
@@ -434,23 +444,26 @@ impl Look<'_> {
 
     /// The closed path below a folder whose files `ran` searches or takes along.
     fn above(&self, ran: &Ran) -> Option<Named> {
-        let Search {
-            folders,
-            hidden,
-            names,
-            left,
-        } = Search::of(ran, self.piped)?;
-        folders.into_iter().flat_map(braced).find_map(|folder| {
-            let folder = at(self.home, &self.folder, start(&folder));
+        let mut search = Search::of(ran, self.piped, self.goes_on(ran))?;
+        let run_in = self.folder.to_string_lossy().to_lowercase();
+        let folders = mem::take(&mut search.folders);
+        folders.into_iter().flat_map(braced).find_map(|spelled| {
+            let folder = at(self.home, &self.folder, start(&spelled));
             let folder = folder.to_string_lossy().to_lowercase();
+            let spelled = spelled.to_lowercase();
             let mut rules = self.closed.0.iter().filter(|rule| rule.reads && rule.whole);
             let rule = rules.find(|rule| {
-                let below = rule.below(&folder);
+                let below = rule.below(&folder).filter(|below| !below.is_empty());
                 let name = rule.stem.rsplit('/').next().unwrap_or_default();
+                let names = &search.names;
                 let kept = rule.folder || names.is_empty() || names.iter().any(|kept| stands_for(kept, name));
                 kept && below.is_some_and(|below| {
-                    let out = left.iter().any(|left| left.holds(below, rule.folder));
-                    !below.is_empty() && !out && (hidden || !is_hidden(below))
+                    let (written, searched) = search.written(&spelled, &folder, &run_in, below);
+                    let first = search
+                        .left
+                        .iter()
+                        .find(|left| left.holds(&written, searched, rule.folder));
+                    first.is_none_or(|first| first.taken) && (search.hidden || !is_hidden(below))
                 })
             })?;
             Some(Named {
@@ -458,6 +471,11 @@ impl Look<'_> {
                 rule: rule.spelled.clone(),
             })
         })
+    }
+
+    /// Whether another command takes what `ran` prints for the names of files.
+    fn goes_on(&self, ran: &Ran) -> bool {
+        self.hands_on && ran.then == Then::Pipe || self.within && NAMERS.contains(&ran.program.as_str())
     }
 
     /// The arguments of `ran` that can be a file it reads: not the text of a message, not a pattern, and not what a
@@ -543,51 +561,138 @@ fn start(path: &str) -> &str {
 
 /// A search through all files of its folders, or a copy of them.
 struct Search<'r> {
+    program: &'r str,
     folders: Vec<&'r str>,
     /// Whether it goes into hidden folders too.
     hidden: bool,
     /// The names of the files it keeps to, in small letters: every file where it says none.
     names: Vec<String>,
-    /// The names it leaves out.
+    /// What it leaves out, and what it takes all the same: the first that matches decides.
     left: Vec<LeftOut>,
 }
 
-/// A name that a search leaves out.
+/// A pattern of what a search leaves out.
 struct LeftOut {
     /// In small letters.
-    name: String,
-    /// Whether it leaves out a folder of that name with all that is in it, and not a file alone.
-    folders: bool,
+    pattern: Globs,
+    /// Whether a `*` of it stands for a `/` too.
+    crosses: bool,
+    held: Held,
+    what: What,
+    /// Whether the search takes what matches, and leaves it out only by a later pattern.
+    taken: bool,
+}
+
+/// Which part of a path a pattern is held against.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Held {
+    /// Its last name.
+    Name,
+    /// The path as the program writes it.
+    Start,
+    /// What is left of it from the start or from any `/`.
+    Any,
+}
+
+/// What a pattern leaves out where it matches.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum What {
+    /// That file alone.
+    Files,
+    /// That folder with all that is in it.
+    Folders,
+    /// Either.
+    Both,
 }
 
 impl LeftOut {
-    /// What the shell's `pattern` leaves out: of a path, its last part that is more than a wildcard.
-    fn of(pattern: &str, folders: bool) -> impl Iterator<Item = LeftOut> {
+    /// What `pattern` leaves out of a search of `program`; none where it can match nothing.
+    fn of(program: &str, pattern: &str, held: Held, what: What) -> impl Iterator<Item = LeftOut> {
+        let crosses = !matches!(program, "rg" | "rsync");
         braced(pattern).into_iter().filter_map(move |pattern| {
-            let mut parts = pattern.rsplit('/');
-            let name = parts.find(|part| !part.trim_matches('*').is_empty())?.to_lowercase();
-            Some(LeftOut { name, folders })
+            let pattern = pattern.to_lowercase();
+            let pattern = if crosses { pattern.replace('/', ACROSS) } else { pattern };
+            Some(LeftOut {
+                pattern: Globs::try_from(vec![pattern]).ok()?,
+                crosses,
+                held,
+                what,
+                taken: false,
+            })
         })
     }
 
-    /// Whether the closed path `below` the searched folder, itself a folder or a file, stays out of the search.
-    fn holds(&self, below: &str, folder: bool) -> bool {
-        let mut parts = below.rsplit('/').enumerate();
-        parts.any(|(at, part)| (self.folders || at == 0 && !folder) && stands_for(&self.name, part))
+    /// What the option of `program` that leaves out `pattern` does, as the program reads it.
+    fn option(program: &str, pattern: &str, what: What) -> impl Iterator<Item = LeftOut> {
+        let (pattern, held, what) = match program {
+            // It holds the pattern against whole paths, which it writes without a `/` before them.
+            "zip" => (
+                pattern.trim_start_matches("./").trim_start_matches('/'),
+                Held::Start,
+                What::Files,
+            ),
+            "rg" | "rsync" => {
+                let inner = pattern.trim_end_matches("/***");
+                // One that ends in a `/` is of folders alone.
+                let what = if inner.ends_with('/') { What::Folders } else { what };
+                let inner = inner.trim_end_matches('/');
+                match inner.strip_prefix('/') {
+                    Some(inner) => (inner, Held::Start, what),
+                    None if !inner.contains('/') => (inner, Held::Name, what),
+                    None if program == "rg" => (inner, Held::Start, what),
+                    None => (inner, Held::Any, what),
+                }
+            }
+            "tar" | "bsdtar" | "gtar" => (pattern, Held::Any, what),
+            // `grep` knows names alone.
+            _ => (pattern, Held::Name, what),
+        };
+        LeftOut::of(program, pattern, held, what)
+    }
+
+    /// Whether the closed path `written`, itself a folder or a file, stays out of the search with all that is in it. It
+    /// stands as the program writes it, and the searched folder ends at `searched`.
+    fn holds(&self, written: &str, searched: usize, folder: bool) -> bool {
+        let above = written.match_indices('/').map(|(at, _)| at).filter(|at| *at > searched);
+        let mut folders = above.chain(folder.then_some(written.len()));
+        if self.what != What::Files && folders.any(|end| self.matches(&written[..end])) {
+            return true;
+        }
+        self.what != What::Folders
+            && match folder {
+                // Any name in it, and any name below that.
+                true => ["\u{2}", "\u{2}/\u{2}"]
+                    .iter()
+                    .all(|file| self.matches(&format!("{written}/{file}"))),
+                false => self.matches(written),
+            }
+    }
+
+    fn matches(&self, path: &str) -> bool {
+        let matches = |path: &str| match self.crosses {
+            true => self.pattern.holds(&path.replace('/', ACROSS)),
+            false => self.pattern.holds(path),
+        };
+        match self.held {
+            Held::Name => matches(path.rsplit('/').next().unwrap_or_default()),
+            Held::Start => matches(path),
+            Held::Any => matches(path) || path.match_indices('/').any(|(at, _)| matches(&path[at + 1..])),
+        }
     }
 }
 
 impl<'r> Search<'r> {
     /// What `ran` searches or takes along; none where it goes through no folder. `piped` says whether a command before
     /// it writes to it.
-    fn of(ran: &'r Ran, piped: bool) -> Option<Search<'r>> {
+    /// `goes_on` says whether another command takes what it writes for the names of files.
+    fn of(ran: &'r Ran, piped: bool, goes_on: bool) -> Option<Search<'r>> {
         let args = || ran.args.iter().map(String::as_str);
         let has = |options: &[&str]| args().any(|arg| options.contains(&arg));
         // Whether one of `letters` stands among short options written together.
         let short = |letters: &[char]| {
             let mut together = args().filter_map(|arg| arg.strip_prefix('-'));
             together.any(|arg| {
-                let mut options = arg.chars().take_while(|c| c.is_ascii_alphabetic() || *c == '.');
+                let mut options = arg.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '.');
                 options.any(|option| letters.contains(&option))
             })
         };
@@ -612,7 +717,7 @@ impl<'r> Search<'r> {
                 (named(valued), true)
             }
             ("find", None) => {
-                if !has(&["-exec", "-execdir"]) {
+                if !has(&RUNNERS) && !goes_on {
                     return None;
                 }
                 (args().take_while(|arg| !arg.starts_with('-')).collect(), true)
@@ -627,6 +732,7 @@ impl<'r> Search<'r> {
             _ => Search::chosen(ran),
         };
         Some(Search {
+            program,
             folders,
             hidden,
             names,
@@ -634,11 +740,45 @@ impl<'r> Search<'r> {
         })
     }
 
-    /// The names that options of `ran` keep it to, and those they leave out.
+    /// The closed path `below` its folder, as it writes the path to hold a pattern against, and where the folder ends in
+    /// it. The line calls the folder `spelled`; it is `folder`, and the search runs in `run_in`.
+    fn written(&self, spelled: &str, folder: &str, run_in: &str, below: &str) -> (String, usize) {
+        let spelled = match spelled.starts_with('~') {
+            true => folder,
+            false => spelled,
+        };
+        let searched = match self.program {
+            "zip" => spelled.trim_start_matches("./").trim_start_matches('/'),
+            // From the folder it runs in.
+            "rg" => match folder.strip_prefix(run_in) {
+                Some(inner) => inner.trim_start_matches('/'),
+                None => folder,
+            },
+            // From the folder it copies, under its name or, behind a `/`, without it.
+            "rsync" => spelled.rsplit('/').next().unwrap_or_default(),
+            _ => spelled,
+        };
+        let searched = match (self.program, searched) {
+            ("zip" | "rsync", ".") => "",
+            // The root.
+            (_, "/") => return (format!("/{below}"), 0),
+            _ => searched.trim_end_matches('/'),
+        };
+        match searched {
+            "" => (below.to_owned(), 0),
+            _ => (format!("{searched}/{below}"), searched.len()),
+        }
+    }
+
+    /// The names that options of `ran` keep it to, and what they leave out.
     fn chosen(ran: &Ran) -> (Vec<String>, Vec<LeftOut>) {
         let (mut names, mut left) = (Vec::new(), Vec::new());
+        let program = ran.program.as_str();
         // `grep` leaves folders out with an option of their own.
-        let files_alone = SEARCHERS.iter().any(|(name, _)| *name == ran.program);
+        let excluded = match SEARCHERS.iter().any(|(name, _)| *name == program) {
+            true => What::Files,
+            false => What::Both,
+        };
         let mut before = "";
         for arg in ran.args.iter().map(String::as_str) {
             let (option, name) = match arg.split_once('=') {
@@ -650,10 +790,17 @@ impl<'r> Search<'r> {
                 before = arg;
             }
             match (option, name.strip_prefix('!')) {
-                ("--exclude", _) => left.extend(LeftOut::of(name, !files_alone)),
-                ("--exclude-dir", _) => left.extend(LeftOut::of(name, true)),
-                ("-x", _) if ran.program == "zip" => left.extend(LeftOut::of(name, true)),
-                (option, Some(name)) if KEEPERS.contains(&option) => left.extend(LeftOut::of(name, true)),
+                ("--exclude", _) => left.extend(LeftOut::option(program, name, excluded)),
+                ("--exclude-dir", _) => left.extend(LeftOut::option(program, name, What::Folders)),
+                ("-x", _) if program == "zip" => left.extend(LeftOut::option(program, name, What::Files)),
+                // `rsync` takes all that no option leaves out.
+                ("--include", _) if program == "rsync" => {
+                    let taken = LeftOut::option(program, name, What::Both);
+                    left.extend(taken.map(|taken| LeftOut { taken: true, ..taken }));
+                }
+                (option, Some(name)) if KEEPERS.contains(&option) => {
+                    left.extend(LeftOut::option(program, name, What::Both));
+                }
                 (option, None) if KEEPERS.contains(&option) => names.extend(Search::last(name)),
                 _ => {}
             }
@@ -661,25 +808,44 @@ impl<'r> Search<'r> {
         (names, left)
     }
 
-    /// The names that the tests of a `find` keep it to, and those they leave out.
+    /// The names that the tests of a `find` keep it to, and what they leave out.
     fn found(ran: &Ran) -> (Vec<String>, Vec<LeftOut>) {
         let (mut names, mut left) = (Vec::new(), Vec::new());
         // The names tested since the last `-o` outside brackets: a `-prune` leaves them out.
         let (mut tested, mut brackets) = (Vec::new(), 0);
-        let mut before = ("", "");
-        for arg in ran.args.iter().map(String::as_str) {
-            let (not, test) = before;
-            before = (test, arg);
-            let not = matches!(not, "-not" | "!");
-            match arg {
-                _ if NAMES.contains(&test) && not => left.extend(LeftOut::of(arg, false)),
-                // Only what goes on behind the folder's name leaves out what is in it.
-                _ if PATHS.contains(&test) && not => left.extend(LeftOut::of(arg, arg.ends_with('*'))),
-                _ if NAMES.contains(&test) || PATHS.contains(&test) => tested.push((test, arg)),
-                "(" => brackets += 1,
-                ")" => brackets -= 1,
-                "-prune" => left.extend(tested.drain(..).flat_map(|(_, name)| LeftOut::of(name, true))),
-                "-o" | "-or" if brackets == 0 => names.append(&mut tested),
+        let out = |test, pattern, what| {
+            let held = if NAMES.contains(&test) { Held::Name } else { Held::Start };
+            LeftOut::of("find", pattern, held, what)
+        };
+        let is_test = |test: &str| NAMES.contains(&test) || PATHS.contains(&test);
+        let args = ran.args.iter().map(String::as_str).collect::<Vec<_>>();
+        let mut rest = args.as_slice();
+        while let [arg, after @ ..] = rest {
+            rest = after;
+            match (*arg, after) {
+                ("-not" | "!", ["(", inner @ ..]) => {
+                    let end = inner.iter().position(|arg| *arg == ")").unwrap_or(inner.len());
+                    let (inner, after) = inner.split_at(end);
+                    rest = after.get(1..).unwrap_or_default();
+                    // Each of them is left out only where one alone is enough.
+                    let mut each = inner.split(|arg| matches!(*arg, "-o" | "-or"));
+                    if each.all(|one| matches!(one, [test, _] if is_test(test))) {
+                        let each = inner.split(|arg| matches!(*arg, "-o" | "-or"));
+                        left.extend(each.flat_map(|one| out(one[0], one[1], What::Files)));
+                    }
+                }
+                ("-not" | "!", [test, pattern, after @ ..]) if is_test(test) => {
+                    left.extend(out(test, pattern, What::Files));
+                    rest = after;
+                }
+                (test, [pattern, after @ ..]) if is_test(test) => {
+                    tested.push((test, *pattern));
+                    rest = after;
+                }
+                ("(", _) => brackets += 1,
+                (")", _) => brackets -= 1,
+                ("-prune", _) => left.extend(tested.drain(..).flat_map(|(test, name)| out(test, name, What::Both))),
+                ("-o" | "-or", _) if brackets == 0 => names.append(&mut tested),
                 _ => {}
             }
         }
