@@ -907,7 +907,7 @@ async function take(page: Page) {
   }).toPass()
 }
 
-// Breaks: take a member as the finger comes down; let a finger that rests take none.
+// Breaks: take a member as the finger comes down; let a finger that rests take none; mean a planet before it is pulled.
 test('a finger takes a member once it rested there, and turns the view when it moves at once', async ({ company, page }) => {
   company.press = (sent) => {
     if (sent.send === 'ask') return { ask: { sentence: 'dev-2 for Oven', mark: 'c4' } }
@@ -953,6 +953,8 @@ test('a finger takes a member once it rested there, and turns the view when it m
     await finger('rests')
     await expect(carry).toBeVisible({ timeout: 1000 })
   }).toPass()
+  // It rests before a planet; lifted there it would mean none.
+  await expect(carry).toContainText('let go on a task')
   await finger('goes on')
   await expect(page.locator('dialog.say')).toContainText('Written down as W-0001.')
   const words = company.sent.flatMap((sent) => (sent.send === 'word' ? [sent.word] : []))

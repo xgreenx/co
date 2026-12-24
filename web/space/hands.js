@@ -81,7 +81,7 @@ export function hands(sky, V, does, close, signal) {
   const grip = new Vector3()
   /** @type {{ x: number, y: number } | undefined} */
   let was
-  /** @type {{ q: { x: number, y: number }, last: { x: number, y: number }, thing: Thing | null, member: string | undefined, turn: boolean, moved: boolean } | undefined} */
+  /** @type {{ q: { x: number, y: number }, last: { x: number, y: number }, thing: Thing | null, member: string | undefined, turn: boolean, moved: boolean, pulled: boolean } | undefined} */
   let down
   /** @type {Thing | undefined} */
   let held
@@ -213,12 +213,12 @@ export function hands(sky, V, does, close, signal) {
       const finger = event.pointerType === 'touch'
       const turn = other !== finger
       const member = other ? undefined : does.carry.under(q, finger)
-      down = { q, last: q, thing, member: finger ? undefined : member, turn, moved: false }
+      down = { q, last: q, thing, member: finger ? undefined : member, turn, moved: false, pulled: false }
       if (finger && member) resting = window.setTimeout(() => {
         if (!down) return
         down.moved = true
         does.carry.take(member, true)
-        does.carry.move(fingers.get(event.pointerId) ?? q)
+        does.carry.move(fingers.get(event.pointerId) ?? q, false)
         sky.classList.add('space-held')
         does.moved()
       }, TAKE_RESTS_MS)
@@ -237,14 +237,15 @@ export function hands(sky, V, does, close, signal) {
         if (mate) both(last, q, mate)
         return
       }
-      if (down && !down.moved && Math.hypot(q.x - down.q.x, q.y - down.q.y) >= PRESS) {
+      if (down && Math.hypot(q.x - down.q.x, q.y - down.q.y) >= PRESS) down.pulled = true
+      if (down?.pulled && !down.moved) {
         down.moved = true
         clearTimeout(resting)
         if (down.member) does.carry.take(down.member, false)
         else if (!down.turn && down.thing?.touch && down.thing.px > LARGE) held = down.thing
         sky.classList.add('space-held')
       }
-      if (does.carry.busy()) does.carry.move(q)
+      if (does.carry.busy()) does.carry.move(q, !!down?.pulled)
       else if (held) {
         if (beside(q, held, a)) {
           a.sub(grip).sub(held.at)

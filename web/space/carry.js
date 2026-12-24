@@ -125,11 +125,11 @@ export function carry(sky, V, crew, planets, put) {
       if (!one) return
       held = { name, far: spot.copy(one.at).distanceTo(V.eye.position), touch, aim: undefined }
     },
-    /** @param {{ x: number, y: number }} q */
-    move(q) {
+    /** @param {{ x: number, y: number }} q @param {boolean} pulled not yet, and it means no planet: a finger may rest before one and lift */
+    move(q, pulled) {
       if (!held) return
       const { name, touch } = held
-      const aim = aimed(q)
+      const aim = pulled ? aimed(q) : undefined
       held.aim = aim && !works(name, aim.task) ? aim : undefined
       // Never behind the planet it is held over.
       const far = aim ? Math.min(held.far, aim.seenAt.distanceTo(V.eye.position) - aim.radius * 1.3) : held.far
