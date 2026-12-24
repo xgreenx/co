@@ -185,7 +185,7 @@ struct Looked<'r> {
 
 /// A PR `co pr merge` may merge, every check passed.
 #[derive(Clone, Debug)]
-pub struct Mergeable<'a> {
+pub(crate) struct Mergeable<'a> {
     request: &'a MergeRequest,
     method: MergeMethod,
     /// The branch it goes into, as its merge was judged.

@@ -28,7 +28,7 @@ pub struct Standing {
 
 /// A reviewer's last verdict on a PR.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LastVerdict {
+pub(crate) struct LastVerdict {
     /// The position it was given in.
     pub role: String,
     /// Who gave it.
