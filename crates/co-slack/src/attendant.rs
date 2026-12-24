@@ -440,6 +440,10 @@ impl<T: Team, M: Mind> Attendant<T, M> {
                 tracing::warn!(news = %news.id, "slack: nobody may hear a task's news any more");
                 Ok(())
             }
+            Err(Unsaid::Call(error)) if error.is_gone() => {
+                tracing::warn!(news = %news.id, %error, "slack: a task's news reaches nobody any more");
+                Ok(())
+            }
             Err(Unsaid::Call(error)) => Err(error.into()),
         }
     }

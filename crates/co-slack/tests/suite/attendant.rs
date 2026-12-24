@@ -371,6 +371,18 @@ fn news_whose_thread_a_guest_reads_or_nobody_goes_to_whoever_gave_the_task() {
     }
 }
 
+/// Break: hand on the last refusal, and later news waits behind this one for ever.
+#[test]
+fn news_that_reaches_nobody_any_more_is_passed_over() {
+    const GONE: Reply = Reply(200, "", r#"{"ok":false,"error":"not_in_channel"}"#);
+    const SHUT: Reply = Reply(200, "", r#"{"ok":false,"error":"messages_tab_disabled"}"#);
+    let slack = slack(&[("chat.postMessage", &[GONE, SHUT])]);
+    let office = Office::that_reads(Ask::Question);
+    let told = attendant(&slack, &office).tell(&news(TaskNewsKind::Done));
+    told.expect("passed over");
+    assert_eq!(said(&slack), ["It is done.", "It is done."]);
+}
+
 /// Break: post a member's words as they came.
 #[test]
 fn a_members_words_with_a_link_stay() {

@@ -154,12 +154,13 @@ enum Sent<'a> {
 }
 
 /// Slack's words for a place, a thread or a message that is there no more, or not for the application.
-const GONE: [&str; 5] = [
+const GONE: [&str; 6] = [
     "channel_not_found",
     "not_in_channel",
     "is_archived",
     "thread_not_found",
     "message_not_found",
+    "messages_tab_disabled",
 ];
 
 impl SlackCallError {
