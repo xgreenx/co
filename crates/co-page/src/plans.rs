@@ -15,7 +15,7 @@ pub(crate) use named::{Named, named, tasks};
 use crate::reader::{Reader, repos};
 
 /// The states by which a plan says that somebody works on a row, beside `open`.
-const AT_WORK: [&str; 4] = ["working", "in work", "review", "in review"];
+const AT_WORK: [&str; 3] = ["in work", "review", "in review"];
 
 /// A row of a task's plan.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,7 +98,7 @@ impl From<&Plan> for Planned {
 /// The rows of `plan` with something left to do: one that is done with a note behind it has nothing.
 pub(crate) fn unfinished(plan: &Plan) -> Vec<Row> {
     let open = plan.open_rows().into_iter();
-    open.filter(|row| !row.half_closed()).collect()
+    open.collect()
 }
 
 /// The state of `row` where that says it waits; none for one of [`AT_WORK`].
