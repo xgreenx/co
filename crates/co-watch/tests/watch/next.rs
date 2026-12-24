@@ -519,6 +519,24 @@ fn a_pr_at_merge_is_the_managers_by_its_files_and_unread_without_them() {
     assert_eq!(next(Some("src/lib.rs"), "manager"), Next::default());
 }
 
+/// GitHub works out for each PR asked whether it merges, which takes it seconds. Break: ask of every PR at its merge turn,
+/// whoever reads its moves; or of the manager's alone, and the author hears of no conflict.
+#[test]
+fn whether_a_pr_merges_is_asked_for_its_author_and_its_manager_alone() {
+    let desk = Desk::open();
+    desk.at_merge();
+    for (key, asked) in [
+        ("developer", vec![URL]),
+        ("manager", vec![URL]),
+        ("team-lead", vec![]),
+        ("security-auditor", vec![]),
+    ] {
+        let github = github(ci(HEAD, RollupState::Success, &[]));
+        desk.next(key, Some(&github), &mut NoCarry).expect("the moves");
+        assert_eq!(github.batched(Batch::MergeStates), asked, "{key}");
+    }
+}
+
 /// A PR whose carry GitHub does not tell prints as unread to its author and is nobody's move. Break: take the failed
 /// read for nothing carried, and the auditor is asked for a verdict it gave.
 #[test]
