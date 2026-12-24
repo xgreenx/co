@@ -19,7 +19,7 @@ use co_review::merge::{Attempt, MergeRequest, StopKind};
 use co_store::roster::Change;
 use co_store::task::{Carries, CarryError, Step, Turn};
 
-use crate::fixture::{Desk, LATER, Outcome, SECOND_REPO, Told, approve};
+use crate::fixture::{Desk, LATER, Outcome, RUN, SECOND_REPO, Told, approve};
 
 /// A head PR 9 was at before [`HEAD`].
 pub(crate) const OLD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -257,20 +257,23 @@ fn a_persons_changes_request_is_one_stop_and_names_them() -> Outcome {
 }
 
 /// Break: tell nothing of the run, and a change of these files merges with no word that nobody ran its tests; take the
-/// missing run for a stop that stands, and it does not merge.
+/// missing run or an unread list of files for a stop that stands, and it does not merge.
 #[test]
 fn a_merge_tells_the_run_no_line_names_and_goes_on() -> Outcome {
     let desk = Desk::open()?.approved(URL)?;
-    let run = "cargo test -p company".to_owned();
     let cases = [
-        ("build/checks.toml", None, 1),
-        ("build/checks.toml", Some(vec![run.clone()]), 1),
-        ("build/checks.toml", Some(Vec::new()), 0),
-        ("docs/flow.md", None, 0),
+        (Some("build/checks.toml"), None, Some(RUN)),
+        (Some("build/checks.toml"), Some(vec![RUN.to_owned()]), Some(RUN)),
+        (Some("build/checks.toml"), Some(Vec::new()), None),
+        (Some("docs/flow.md"), None, None),
+        (None, None, Some("cannot read the files it changes")),
     ];
     for (file, unnamed, told) in cases {
         let mut github = github();
-        github.files.insert(URL.to_owned(), vec![file.to_owned()]);
+        github.files.clear();
+        if let Some(file) = file {
+            github.files.insert(URL.to_owned(), vec![file.to_owned()]);
+        }
         let request = MergeRequest {
             pr: URL.parse()?,
             sha: HEAD.parse()?,
@@ -281,8 +284,11 @@ fn a_merge_tells_the_run_no_line_names_and_goes_on() -> Outcome {
         let mut co = desk.co("manager");
         let attempt = co.merge(&github, slice::from_ref(&request), AT_ONCE).next();
         let merged = attempt.ok_or("the attempt")?.merged?;
-        assert_eq!(merged.unnamed.len(), told, "{file} {unnamed:?}: {merged:?}");
-        assert!(merged.unnamed.iter().all(|line| line.contains(&run)), "{merged:?}");
+        match (merged.unnamed.as_slice(), told) {
+            ([], None) => {}
+            ([line], Some(told)) => assert!(line.contains(told), "{line}"),
+            (lines, _) => return Err(format!("{file:?} {unnamed:?}: {lines:?}").into()),
+        }
     }
     Ok(())
 }

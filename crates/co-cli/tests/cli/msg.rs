@@ -404,7 +404,7 @@ fn a_merge_line_names_the_main_its_head_merged_in_after_main_moved_past_it() {
             sha: head,
             tested_on: x,
             joint: false,
-            unnamed: None,
+            unnamed: Some(Vec::new()),
         }),
     };
     assert_eq!(outgoing, want);

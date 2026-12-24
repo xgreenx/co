@@ -435,13 +435,8 @@ impl Company<'_> {
         if let (Some(_), Some(lacks)) = (&state.reviews, state.approved.lacks()) {
             stops.push(Stop::new(StopKind::Review, format!("{pr} has {lacks}.")));
         }
-        let runs = self.unnamed(github, request)?.into_iter();
-        stops.extend(runs.map(|run| {
-            let why = format!(
-                "no merge line given names a run of `{run}`, which build/approvals.toml asks for the files {pr} changes."
-            );
-            Stop::new(StopKind::Run, why)
-        }));
+        let runs = self.unnamed(github, request).into_iter();
+        stops.extend(runs.map(|why| Stop::new(StopKind::Run, why)));
         stops.extend(
             state
                 .unread(request.look(state.at))
@@ -450,20 +445,33 @@ impl Company<'_> {
         Ok(stops)
     }
 
-    /// The test runs the merge table asks for the files `request`'s PR changes that no merge line names; the files are
-    /// read only for a request whose line does not tell, in a repo the table asks one of.
-    fn unnamed(&self, github: &impl GitHub, request: &MergeRequest) -> Result<Vec<String>, CompanyError> {
+    /// A line for each test run the merge table asks for the files `request`'s PR changes that no merge line names, or one
+    /// that says why nobody can tell. The files are read only for a request whose line does not tell, in a repo the table
+    /// asks one of.
+    fn unnamed(&self, github: &impl GitHub, request: &MergeRequest) -> Vec<String> {
         let MergeRequest { pr, unnamed, .. } = request;
         let table = &self.config.approvals.merge;
-        if let Some(runs) = unnamed {
-            return Ok(runs.clone());
-        }
-        if !table.asks_runs(&pr.repo) {
-            return Ok(Vec::new());
-        }
-        let files = github.pr_files(pr)?;
-        let paths: Vec<&str> = files.iter().flat_map(FileDiff::paths).collect();
-        Ok(table.unnamed_runs(&pr.repo, &paths, ""))
+        let runs = match unnamed {
+            Some(runs) => runs.clone(),
+            None if !table.asks_runs(&pr.repo) => Vec::new(),
+            None => match github.pr_files(pr) {
+                Ok(files) => {
+                    let paths: Vec<&str> = files.iter().flat_map(FileDiff::paths).collect();
+                    table.unnamed_runs(&pr.repo, &paths, "")
+                }
+                Err(e) => {
+                    return vec![format!(
+                        "{pr} may lack a run build/approvals.toml asks for: cannot read the files it changes: {e}."
+                    )];
+                }
+            },
+        };
+        let line = |run| {
+            format!(
+                "no merge line given names a run of `{run}`, which build/approvals.toml asks for the files {pr} changes."
+            )
+        };
+        runs.into_iter().map(line).collect()
     }
 
     /// How `request`'s PR merges: by a merge commit for a joint request, else as `build/approvals.toml` asks. Refused
