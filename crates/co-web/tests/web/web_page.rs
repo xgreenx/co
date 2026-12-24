@@ -97,7 +97,7 @@ fn a_folder_with_anything_wrong_in_it_is_no_page() {
         (|laid| laid.put("answers/a.js", ""), "answers/a.js stands at an address"),
         (|laid| laid.put("a b.js", ""), "a b.js: a name holds"),
         (
-            |laid| laid.put("big.js", &"x".repeat(16_000_000)),
+            |laid| laid.put("big.js", "x".repeat(16_000_000)),
             "more than 16000000 bytes",
         ),
         (link, "other.js is neither a file nor a folder"),
