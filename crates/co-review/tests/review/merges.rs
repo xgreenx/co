@@ -12,7 +12,7 @@ const DAY: &str = "2026-11-26T09:00:00+00:00";
 
 impl Desk {
     /// The id of a decision for `level` until `ends`, said on `day` and written to the ledger.
-    fn decision(&self, day: &str, level: Level, ends: Ends) -> Outcome<DecisionId> {
+    pub(crate) fn decision(&self, day: &str, level: Level, ends: Ends) -> Outcome<DecisionId> {
         let draft = Draft {
             said: day.parse()?,
             words: "merge it yourselves".to_owned(),

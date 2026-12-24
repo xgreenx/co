@@ -4,6 +4,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::slice;
 use std::sync::{Arc, Mutex};
 
 use clap::Parser;
@@ -532,6 +533,7 @@ fn each_merge_line_gives_its_link_its_head_and_whether_it_is_joint() {
         joint,
         unnamed: None,
         read: None,
+        decision: None,
     };
     let lines = [
         line("M-0001", URL, &head, false),
@@ -551,6 +553,16 @@ fn each_merge_line_gives_its_link_its_head_and_whether_it_is_joint() {
 
     let args = Merging::of(&[URL, "--at", &head, "--joint"]).expect("a PR without a line");
     assert_eq!(args.requests(&[]).0, [request(URL, true)]);
+
+    let decision = "P-0003".parse().ok();
+    let args = Merging::of(&["--re", "M-0001", "--decision", "P-0003"]).expect("a merge line");
+    let said = MergeRequest {
+        decision,
+        ..request(URL, false)
+    };
+    assert_eq!(args.requests(&lines).0, slice::from_ref(&said));
+    let args = Merging::of(&[URL, "--at", &head, "--decision", "P-0003"]).expect("a PR without a line");
+    assert_eq!(args.requests(&[]).0, [said]);
 }
 
 /// Break: compare what two lines of one merge leave out, and the pull request merges twice.

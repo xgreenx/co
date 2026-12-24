@@ -253,6 +253,7 @@ impl Office {
             joint: false,
             unnamed: None,
             read: None,
+            decision: None,
         };
         let merging = Merging {
             github,
