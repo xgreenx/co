@@ -18,9 +18,9 @@ use co_store::task::Step;
 use crate::day::{Page, at, created, taken};
 use crate::tasks::{plan, texts};
 
-/// A plan of `rows`, each `task | owner | runs in parallel with | state`.
+/// A plan of `rows`, each `task | owner | after | state`.
 fn ordered(rows: &[&str]) -> String {
-    let head = "| task | owner | runs in parallel with | state |\n|---|---|---|---|\n";
+    let head = "| task | owner | after | state |\n|---|---|---|---|\n";
     let rows: String = rows.iter().map(|row| format!("| {row} |\n")).collect();
     format!("# Plan\n\n{head}{rows}")
 }
@@ -51,7 +51,7 @@ fn words(lines: &[Line]) -> String {
     lines.iter().map(Line::as_str).collect::<Vec<_>>().join(" ")
 }
 
-/// Break: leave out a closed row, take a row beside another for one that waits, give the second `Cart` the first one's
+/// Break: leave out a closed row, call a row that waits for none a waiting one, give the second `Cart` the first one's
 /// id, or call a row begun whose cell names a member though nobody took it.
 #[test]
 fn each_row_says_how_far_it_is_and_which_come_first() {
@@ -59,11 +59,11 @@ fn each_row_says_how_far_it_is_and_which_come_first() {
     page.hire("local_dev", "dev-1");
     let rows = [
         "Core the first | dev-1 | any | done",
-        "Cart | dev-1 | Till | done",
-        "Till | dev-1 (took; was free (developer)) | Cart | open",
-        "Cart again | free (developer) | after Core and Till | open",
-        "Sign | dev-1 (took; was free (developer)) | after the paint dries | open",
-        "Attic | dev-1 | before Sign | dropped",
+        "Cart | dev-1 | any | done",
+        "Till | dev-1 (took; was free (developer)) | any | open",
+        "Cart again | free (developer) | Core, Till | open",
+        "Sign | dev-1 (took; was free (developer)) | any | open",
+        "Attic | dev-1 | any | dropped",
         "Porch | dev-1 | any | open",
         "Gate | dev-1 (took; was free (developer)) | any | held (the owner thinks it over)",
     ];
@@ -84,7 +84,7 @@ fn each_row_says_how_far_it_is_and_which_come_first() {
     let after: Vec<String> = rows.iter().map(|row| words(&row.after)).collect();
     assert_eq!(after, ["", "", "", "Core Till", "", "", "", ""]);
     let told: Vec<String> = rows.iter().map(|row| words(&row.words)).collect();
-    assert_eq!(told, ["", "", "", "Core and Till", "the paint dries", "", "", ""]);
+    assert_eq!(told, ["", "", "", "Core Till", "", "", "", ""]);
     let owners: Vec<usize> = rows.iter().map(|row| row.owners.len()).collect();
     assert_eq!(owners, [1, 1, 1, 0, 1, 1, 1, 1]);
 }
@@ -177,10 +177,10 @@ fn a_row_says_since_when_its_taker_holds_it() {
     assert_eq!(since, [Some(at(3)), None, None]);
 }
 
-/// Breaks: read a row of another task beside this one as one it waits for, show one the list holds, or look for what a
+/// Breaks: leave out a row of another task, show one the list holds, or look for what a
 /// row of another task waits for in this one.
 #[test]
-fn a_row_of_another_task_comes_first_where_a_clause_says_so() {
+fn a_row_of_another_task_comes_first_where_the_after_cell_names_it() {
     let page = Page::open();
     page.log("T-0004", 0, "local_manager", created());
     let theirs = [
@@ -196,9 +196,9 @@ fn a_row_of_another_task_comes_first_where_a_clause_says_so() {
         "Nib | dev-1 | any | done",
         "Shelf | dev-1 | after T-0004 Brush | open",
         "Cart | dev-1 | T-0004 Pen | open",
-        "Till | dev-1 | after T-0004 Ink, `till.rs` after T-0004 Pen and T-0004 Ink | open",
-        "Sign | dev-1 | after T-0004 Ink to Quill | open",
-        "Door | dev-1 | after Quill (T-0004) | open",
+        "Till | dev-1 | after T-0004 Ink, T-0004 Pen, T-0004 Ink | open",
+        "Sign | dev-1 | `T-0004 Quill` | open",
+        "Door | dev-1 | T-0004 Paint | open",
     ];
     page.write("T-0001", "plan.md", &ordered(&rows));
 
@@ -216,15 +216,9 @@ fn a_row_of_another_task_comes_first_where_a_clause_says_so() {
     let first: Vec<_> = rows[1..].iter().map(elsewhere).collect();
     assert_eq!(
         first,
-        [
-            vec![brush],
-            vec![],
-            vec![ink.clone(), pen.clone()],
-            vec![ink, pen, quill],
-            vec![]
-        ]
+        [vec![brush], vec![pen.clone()], vec![ink, pen], vec![quill], vec![]]
     );
-    assert_eq!(words(&rows[5].words), "Quill (T-0004)");
+    assert_eq!(words(&rows[5].words), "T-0004 Paint");
 }
 
 /// Breaks: work a row's state out without the questions, call a row whose request is open one that waits, ask for the

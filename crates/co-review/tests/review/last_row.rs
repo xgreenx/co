@@ -28,13 +28,12 @@ fn desk() -> Outcome<Desk> {
 }
 
 impl Desk {
-    /// The plan of `rows`, each its id, owner cell, the rows beside it and state.
+    /// The plan of `rows`, each its id, owner cell, the rows it waits for and state.
     pub(crate) fn plan(&self, rows: &[(&str, &str, &str, &str)]) -> Outcome {
         let mut text =
-            "| task | owner | files it owns | runs in parallel with | state | points |\n|---|---|---|---|---|---|\n"
-                .to_owned();
-        for (id, owner, beside, state) in rows {
-            text += &format!("| {id}. work | {owner} | docs/flow.md | {beside} | {state} | 1 |\n");
+            "| task | owner | files it owns | after | state | points |\n|---|---|---|---|---|---|\n".to_owned();
+        for (id, owner, after, state) in rows {
+            text += &format!("| {id}. work | {owner} | docs/flow.md | {after} | {state} | 1 |\n");
         }
         Ok(fs::write(self.path("plan.md"), text)?)
     }
@@ -124,20 +123,16 @@ fn a_row_that_waits_for_an_open_row_is_named_and_not_counted() -> Outcome {
     Ok(())
 }
 
-/// Break: read the column on the rows beside alone, and a row that waits in another cell counts as one to start.
+/// Break: read a wait from the owner cell, and a row that only its words call a waiting one is none to start.
 #[test]
-fn a_wait_under_an_after_column_or_in_the_owner_cell_is_named_too() -> Outcome {
-    for (owner, after) in [("dev-row", "A"), ("dev-row, after A", "")] {
-        let desk = desk()?;
-        let text = format!(
-            "| task | owner | files it owns | after | state | points |\n|---|---|---|---|---|---|\n| A. work | dev-row | a.rs | | \
-             open |\n| B. work | {owner} | b.rs | {after} | open | 1 |\n"
-        );
-        fs::write(desk.path("plan.md"), text)?;
-        desk.linked(ONE)?;
-        let last = desk.heard(&[])?.ok_or("nobody heard")?.to_string();
-        assert!(last.contains("; `B` waits for `A`."), "{owner}: {last}");
-    }
+fn a_wait_in_the_owner_cell_is_none() -> Outcome {
+    let desk = desk()?;
+    desk.plan(&[
+        ("A", "dev-row", "any", "open"),
+        ("B", "dev-row, after A", "any", "open"),
+    ])?;
+    desk.linked(ONE)?;
+    assert_eq!(desk.heard(&[])?, None);
     Ok(())
 }
 
@@ -179,7 +174,7 @@ fn a_pull_request_takes_a_row_off_in_its_own_task_alone() -> Outcome {
     Ok(())
 }
 
-/// Break: read the wait from the cell on the rows beside it alone, and a parked row is one to start; read every note
+/// Break: read the wait from the `after` cell alone, and a parked row is one to start; read every note
 /// after `open` as a wait, and a row in review is held.
 #[test]
 fn a_row_whose_state_says_it_waits_is_none_to_start() -> Outcome {
@@ -276,7 +271,7 @@ fn the_leads_hear_how_many_of_the_role_rest_and_which_decided_features_have_no_r
     desk.co("team-lead").plan(&desk.rewrite(HandFile::Spec, SPEC, None))?;
     fs::write(
         desk.path("plan.md"),
-        "| task | owner | files it owns | runs in parallel with | feature | state |\n|---|---|---|---|---|---|\n\
+        "| task | owner | files it owns | after | feature | state |\n|---|---|---|---|---|---|\n\
          | A. work | dev-row | docs/flow.md | any | Files | open |\n",
     )?;
     desk.linked(ONE)?;
@@ -302,7 +297,7 @@ fn with_every_decided_feature_in_a_row_none_is_named() -> Outcome {
     desk.co("team-lead").plan(&desk.rewrite(HandFile::Spec, SPEC, None))?;
     fs::write(
         desk.path("plan.md"),
-        "| task | owner | files it owns | runs in parallel with | feature | state |\n|---|---|---|---|---|---|\n\
+        "| task | owner | files it owns | after | feature | state |\n|---|---|---|---|---|---|\n\
          | A. work | dev-row | docs/flow.md | any | Files | open |\n\
          | B. talk | dev-two | docs/flow.md | any | Talk | open |\n",
     )?;
