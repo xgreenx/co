@@ -74,8 +74,8 @@ fn rounds() -> Vec<String> {
         judges("10:25", "bob", "developer", "approve", "a"),
         judges("10:30", "cid", "architect", "changes", "a"),
         judges("10:50", "ada", "developer", "approve", "b"),
-        judges("10:55", "bob", "developer", "approve", "b"),
-        judges("11:00", "cid", "architect", "approve", "b"),
+        judges("10:55", "cid", "architect", "approve", "b"),
+        judges("11:00", "bob", "developer", "approve", "b"),
         merges("11:07"),
         ends("11:30"),
     ]);
