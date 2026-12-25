@@ -3675,6 +3675,7 @@ impl Versions {
             requests: self,
             trial: self,
             work,
+            up_within: Duration::from_secs(3),
         };
         let mut out = Vec::new();
         let args = VersionArgs {
@@ -3867,6 +3868,53 @@ fn a_version_that_fails_its_trial_gets_no_request() {
     );
     assert_eq!(versions.branches(), "");
     assert!(versions.requests.lock().whole().is_empty());
+}
+
+/// A script may say why it fails on its standard output. Breaks: tell a failed command's standard error alone; tell all
+/// that it said.
+#[test]
+fn a_trial_s_command_that_fails_tells_its_last_lines() {
+    let versions = Versions::open("trial = [[\"/bin/sh\", \"-c\", \"seq 100; echo FAILED: no base; exit 3\"]]\n");
+
+    let stopped = versions.go("0.3.0").expect_err("the trial").to_string();
+
+    assert!(stopped.contains("exit 3` exited 3: 82\n"), "{stopped}");
+    assert!(stopped.contains("\n100\nFAILED: no base"), "{stopped}");
+}
+
+/// The services start anew with the program. Breaks: stop at the first try; go on although none passes; leave out which
+/// command failed.
+#[test]
+fn a_look_waits_for_the_services_that_start_anew() {
+    for (look, passes) in [
+        ("test -e up || { touch up; exit 1; }", true),
+        ("echo no page; exit 7", false),
+    ] {
+        let mut versions = Versions::open(&format!("look = [[\"/bin/sh\", \"-c\", \"{look}\"]]\n"));
+        versions.approved = true;
+        versions.go("0.3.0").expect("a request");
+
+        let looked = versions.go("0.3.0").map_err(|e| e.to_string());
+
+        match looked {
+            Ok(said) => assert!(passes && said.contains("live: "), "{said}"),
+            Err(why) => assert!(
+                !passes && why.contains(&format!("the step `look`: `/bin/sh -c {look}` exited 7: no page")),
+                "{why}"
+            ),
+        }
+    }
+}
+
+/// Break: leave the copy's origin/main as the clone made it.
+#[test]
+fn a_trial_finds_origin_s_newest_main_where_the_main_checkout_is_behind() {
+    let versions = Versions::open(
+        "trial = [[\"/bin/sh\", \"-c\", \"test $(git rev-parse origin/main) = $(git rev-parse HEAD^)\"]]\n",
+    );
+    versions.committed("later", "a merge that the main checkout has not");
+
+    versions.go("0.3.0").expect("a request");
 }
 
 /// Break: merge the request at whatever head it has.

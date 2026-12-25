@@ -15,8 +15,8 @@ use std::time::{Duration, Instant};
 use clap::Args;
 use co_core::company::{PROGRAM_REPOSITORY, Settings};
 use co_core::{
-    Build, Clock as _, Command, CommandRunner as _, Done, IfThere as _, PullRequestRef, Refusal, Replace as _, Sha,
-    ShortSha as _, System, SystemClock,
+    Build, Clock as _, Command, CommandRunner as _, Done, IfThere as _, ORIGIN_MAIN, PullRequestRef, Refusal,
+    Replace as _, Sha, ShortSha as _, System, SystemClock,
 };
 use co_github::Commit;
 use co_messages::queue::QueueCheck;
@@ -48,6 +48,9 @@ const TRIAL: &str = "tried.json";
 const FAULTS: &str = "faults.json";
 /// How long one command of a trial or a look may take.
 const TRIED: Duration = Duration::from_secs(60 * 60);
+/// How long the services of a new program may take to answer a look, and the wait between two tries.
+const UP_WITHIN: Duration = Duration::from_secs(60);
+const TRY_AGAIN: Duration = Duration::from_secs(1);
 /// The variable that names a trial's command the program under trial.
 const PROGRAM: &str = "CO_TRIED";
 /// The variable that names the number of the version that passed to a command.
@@ -199,6 +202,8 @@ pub struct Way<'a> {
     pub trial: &'a dyn Tries,
     /// The members' work folder, which holds the log.
     pub work: &'a Path,
+    /// How long the restarted services may take to pass a look.
+    pub up_within: Duration,
 }
 
 impl CliCommand for VersionArgs {
@@ -233,6 +238,7 @@ impl CliCommand for VersionArgs {
             requests: &CompanyRequests { main: &main, env },
             trial: &trial,
             work: &work,
+            up_within: UP_WITHIN,
         };
         way.go(&self, ctx.out)?;
         Ok(ExitCode::SUCCESS)
@@ -414,6 +420,10 @@ impl Way<'_> {
         there
             .git(&["checkout", "--quiet", "--detach", next.on.as_str()])
             .at(Stage::Pin)?;
+        // The clone took the main checkout's own branch for origin's main, and that one may be behind.
+        there
+            .git(&["update-ref", ORIGIN_MAIN, next.on.as_str()])
+            .at(Stage::Pin)?;
         fs::create_dir_all(&bin).at(Stage::Pin)?;
         let laid = bin.join(CURRENT);
         match &next.made {
@@ -569,9 +579,10 @@ impl Way<'_> {
         let program = checkout.join("bin").join(CURRENT);
         let trials = Trials::of(&Build::at(checkout.join(BUILT))).at(Stage::Look)?;
         let reads = [program.display().to_string(), "settings".to_owned()];
-        for command in [&reads[..]].into_iter().chain(trials.look.iter().map(Vec::as_slice)) {
-            self.ran(command, checkout, &[(PROGRAM, program.as_os_str().to_owned())])
-                .at(Stage::Look)?;
+        let named = [(PROGRAM, program.as_os_str().to_owned())];
+        self.ran(&reads, checkout, &named).at(Stage::Look)?;
+        for command in &trials.look {
+            self.passes_once_up(command, checkout, &named).at(Stage::Look)?;
         }
         if let Some(log) = &trials.log {
             let began = self.serves_since().at(Stage::Look)?;
@@ -625,6 +636,19 @@ impl Way<'_> {
         Timestamp::try_from(laid.map_err(|e| unread(e.to_string()))?).map_err(|e| unread(e.to_string()))
     }
 
+    /// Runs `command` as [`Way::ran`] does, again and again while it fails, for as long as the services may take. They
+    /// start anew with the program, and none of them tells when it answers.
+    fn passes_once_up(&self, command: &[String], folder: &Path, vars: &[(&str, OsString)]) -> Result<Done, Refusal> {
+        let began = Instant::now();
+        loop {
+            let ran = self.ran(command, folder, vars);
+            if ran.is_ok() || began.elapsed() + TRY_AGAIN > self.up_within {
+                return ran;
+            }
+            SystemClock.sleep(TRY_AGAIN);
+        }
+    }
+
     /// Runs `command` in `folder` with `vars`; its words where it fails.
     fn ran(&self, command: &[String], folder: &Path, vars: &[(&str, OsString)]) -> Result<Done, Refusal> {
         let mut env = self.update.env.clone().real();
@@ -632,7 +656,34 @@ impl Way<'_> {
             env.0.insert(name.into(), value.clone());
         }
         let run = Command::new(command.iter().cloned(), TRIED).cwd(folder).env(env);
-        Ok(System::default().run(&run).and_then(Done::checked)?)
+        let done = System::default().run(&run)?;
+        if done.succeeded() {
+            return Ok(done);
+        }
+        // A script says why it fails on either output.
+        let said = format!("{}\n{}", String::from_utf8_lossy(&done.stdout), done.said());
+        let ended = done
+            .code
+            .map_or("ended by a signal".to_owned(), |code| format!("exited {code}"));
+        Err(Refusal::new(format!(
+            "`{}` {ended}: {}",
+            command.join(" "),
+            Tail(&said)
+        )))
+    }
+}
+
+/// The last lines of what a command said.
+pub(crate) struct Tail<'a>(pub(crate) &'a str);
+
+impl Tail<'_> {
+    const LINES: usize = 20;
+}
+
+impl fmt::Display for Tail<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let lines: Vec<&str> = self.0.lines().filter(|line| !line.trim().is_empty()).collect();
+        f.write_str(&lines[lines.len().saturating_sub(Self::LINES)..].join("\n"))
     }
 }
 
