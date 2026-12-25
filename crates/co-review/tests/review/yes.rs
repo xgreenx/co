@@ -12,7 +12,7 @@ use co_ledger::Signature;
 use co_ledger::decisions::{Ends, Ledger, Level};
 use co_review::merge::{MergeRequest, Reading};
 
-use crate::fixture::{Desk, LATER, Outcome, SECOND_REPO, Told};
+use crate::fixture::{Desk, LATER, Outcome, SECOND_REPO, Told, approve};
 use crate::merge::{Merges as _, OLD, github, joining, with};
 use crate::merges::DAY;
 
@@ -43,11 +43,27 @@ fn asks() -> MergesWithoutOwner {
     }
 }
 
+/// An approve of the PR `url` at [`HEAD`] in `role` that names `ids`.
+fn naming(url: &str, role: &str, ids: &[DecisionId]) -> Verdict {
+    Verdict {
+        checks: ids.iter().map(|id| format!("{}{id}", Verdict::COVERS)).collect(),
+        ..approve(url, role, &["developer", "team-lead"])
+    }
+}
+
 impl Desk {
     /// The id of a yes for the whole of its task.
     fn say_yes(&self) -> Outcome<DecisionId> {
         let task = self.id().clone();
         self.decision(TODAY, Level::Task { task, rows: Vec::new() }, Ends::Task)
+    }
+
+    /// `id`, which the architect and the security auditor each name in an approve of the PR `url` at [`HEAD`].
+    fn both_name(&self, url: &str, id: DecisionId) -> Outcome<DecisionId> {
+        for role in ["architect", "security-auditor"] {
+            self.write_as(role, naming(url, role, &[id]))?;
+        }
+        Ok(id)
     }
 
     /// The decision `key` merged `request` by, or why it did not merge.
@@ -116,7 +132,7 @@ fn a_manager_merges_what_the_owner_merges_by_their_recorded_yes() -> Outcome {
     let refused = desk.merge_with("manager", &github(), &request(None)?)?.unwrap_err();
     assert!(refused.starts_with(&format!("{OWNER} merges {URL}: ")), "{refused}");
     assert!(refused.contains("--decision P-…"), "{refused}");
-    let yes = desk.say_yes()?;
+    let yes = desk.both_name(URL, desk.say_yes()?)?;
     let refused = desk
         .merge_with("team-lead", &github(), &request(Some(yes))?)?
         .unwrap_err();
@@ -139,8 +155,60 @@ fn it_passes_a_path_of_the_owners_too() -> Outcome {
         })
     };
     assert!(desk.merge_with("manager", &github, &asked(None)?)?.is_err());
-    let yes = desk.say_yes()?;
+    let yes = desk.both_name(&pr.to_string(), desk.say_yes()?)?;
     assert_eq!(desk.merge_with("manager", &github, &asked(Some(yes))?)?, Ok(Some(yes)));
+    Ok(())
+}
+
+/// Breaks, each in turn: ask one of the two alone; take an approve of another commit, one that names another decision or
+/// two of them, or a review beside the seats; judge the names only as the request is read.
+#[test]
+fn the_architect_and_the_security_auditor_both_name_the_decision_at_the_commit() -> Outcome {
+    let desk = Desk::asking()?;
+    let (yes, another) = (desk.say_yes()?, desk.say_yes()?);
+    let refused = || -> Outcome<String> {
+        let merged = desk.merge_with("manager", &github(), &request(Some(yes))?)?;
+        Ok(merged.expect_err("not both name it"))
+    };
+    let says = refused()?;
+    assert!(says.contains(&format!("`--checks covers:{yes}`")), "{says}");
+    assert!(says.contains(": architect: nobody reviewed it; "), "{says}");
+
+    let auditor = |ids: &[DecisionId]| naming(URL, "security-auditor", ids);
+    desk.write_as("architect", naming(URL, "architect", &[yes]))?;
+    let beside = Verdict {
+        beside: Some("over its limit".to_owned()),
+        ..auditor(&[yes])
+    };
+    let old = Verdict {
+        sha: Some(commit_id(OLD)),
+        ..auditor(&[yes])
+    };
+    for (given, why) in [
+        (beside, "nobody reviewed it".to_owned()),
+        (old, "dry-security-auditor approves another commit".to_owned()),
+        (auditor(&[]), "dry-security-auditor names no decision".to_owned()),
+        (auditor(&[another]), format!("dry-security-auditor names {another}")),
+        (
+            auditor(&[yes, another]),
+            format!("dry-security-auditor names {yes}, {another}"),
+        ),
+    ] {
+        desk.write_as("security-auditor", given)?;
+        let says = refused()?;
+        assert!(says.ends_with(&format!("security-auditor: {why}.")), "{says}");
+    }
+
+    desk.write_as("security-auditor", auditor(&[yes]))?;
+    let requests = [request(Some(yes))?, request(Some(yes))?];
+    let github = github();
+    let mut co = desk.co("manager");
+    let mut attempts = co.merge(github.merging(), &requests, |_, _| ());
+    assert!(attempts.next().ok_or("the first")?.merged.is_ok());
+    desk.write_as("architect", naming(URL, "architect", &[another]))?;
+    let second = attempts.next().ok_or("the second")?.merged;
+    let says = second.expect_err("the architect names another").to_string();
+    assert!(says.contains(&format!("dry-architect names {another}")), "{says}");
     Ok(())
 }
 
@@ -198,7 +266,7 @@ fn a_yes_that_does_not_link_the_request_is_read_first() -> Outcome {
     let pr: PullRequestRef = URL.parse()?;
     for level in [Level::Repository(pr.repo), Level::Company] {
         for settles in ["how a text is written", &format!("{URL}0 may merge")] {
-            let id = desk.decision_on(TODAY, level.clone(), Ends::Replaced, settles)?;
+            let id = desk.both_name(URL, desk.decision_on(TODAY, level.clone(), Ends::Replaced, settles)?)?;
             let refused = desk.merge_with("manager", &github(), &unread(id)?)?.unwrap_err();
             assert!(refused.contains(&format!("It settles: {settles}")), "{refused}");
             let read: Reading = refused
@@ -210,6 +278,7 @@ fn a_yes_that_does_not_link_the_request_is_read_first() -> Outcome {
             assert_eq!(read.decision, Some(id));
             let another = desk.decision_on(TODAY, Level::Company, Ends::Replaced, "what is tested")?;
             for (named, read) in [(another, read), (id, Reading::from(read.at))] {
+                desk.both_name(URL, named)?;
                 let asked = MergeRequest {
                     read: Some(read),
                     ..request(Some(named))?
@@ -320,7 +389,7 @@ fn a_yes_lifts_no_other_stop() -> Outcome {
     let desk = Desk::asking()?;
     let asked = MergeRequest {
         read: None,
-        ..request(Some(desk.say_yes()?))?
+        ..request(Some(desk.both_name(URL, desk.say_yes()?)?))?
     };
     for (github, says) in [
         (with(|ci, _, _| ci.draft = true)?, "is a draft"),
@@ -353,15 +422,15 @@ fn a_yes_lifts_no_other_stop() -> Outcome {
 #[test]
 fn a_yes_is_read_again_right_before_the_merge() -> Outcome {
     let (desk, there, path) = Desk::path_of_the_owners()?;
-    let refused = desk.taken_back(&there, &path, desk.say_yes()?)?;
+    let refused = desk.taken_back(&there, &path, desk.both_name(&path.to_string(), desk.say_yes()?)?)?;
     assert!(refused.contains("it is over"), "{refused}");
     let github = github();
     let desk = Desk::asking()?;
-    let refused = desk.taken_back(&github, &URL.parse()?, desk.say_yes()?)?;
+    let refused = desk.taken_back(&github, &URL.parse()?, desk.both_name(URL, desk.say_yes()?)?)?;
     assert!(refused.contains("it is over"), "{refused}");
 
     let desk = Desk::open()?.approved(URL)?;
-    let yes = desk.say_yes()?;
+    let yes = desk.both_name(URL, desk.say_yes()?)?;
     let requests = [request(Some(yes))?, request(Some(yes))?];
     let mut co = desk.co("manager");
     let mut attempts = co.merge(github.merging(), &requests, |_, _| ());
@@ -390,7 +459,7 @@ fn a_joint_request_merges_by_a_yes_that_holds_for_the_part_of_the_owners() -> Ou
         task: another.parse()?,
         rows: Vec::new(),
     };
-    let yes = desk.decision(TODAY, level, Ends::Task)?;
+    let yes = desk.both_name(URL, desk.decision(TODAY, level, Ends::Task)?)?;
     let asked = |decision| -> Outcome<MergeRequest> {
         Ok(MergeRequest {
             joint: true,
