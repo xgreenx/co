@@ -10,7 +10,9 @@ use std::sync::Mutex;
 #[cfg(feature = "test-helpers")]
 use std::time::Duration;
 
-use co_core::{MainRow, PrState, PullRequestRef, ReleaseRef, Repo, RunRef, Sha, UrlWord, Whole as _};
+use co_core::{
+    Clock as _, MainRow, PrState, PullRequestRef, ReleaseRef, Repo, RunRef, Sha, SystemClock, UrlWord, Whole as _,
+};
 use serde::Serialize;
 use serde::de::IgnoredAny;
 use tempfile::TempDir;
@@ -246,10 +248,11 @@ impl GitHub for Gh {
         let read = self.api.pull_requests::<ChecksRaw>(prs)?;
         let failed: Vec<&str> = read.values().flat_map(ChecksRaw::failed_runs).collect();
         let refused = self.api.holder().refused_runs(&failed)?;
+        let now = SystemClock.now().into();
         Ok(read
             .into_iter()
             .filter_map(|(pr, raw)| {
-                let mut ci = Ci::of(raw, &refused)?;
+                let mut ci = Ci::of(raw, &refused, now)?;
                 ci.tests = self.tests(&pr.repo, &ci.base);
                 Some((pr, ci))
             })

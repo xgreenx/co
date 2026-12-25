@@ -516,7 +516,8 @@ pub struct Ci {
     pub last_owed: Option<At>,
     /// The name of each check that was cancelled and never failed otherwise: some of `failing`.
     pub cancelled: Vec<String>,
-    /// The name of each check that has not ended.
+    /// The name of each check that has not ended, and what is still to list its own: a workflow, as `workflow CI`, or the
+    /// head's first one.
     pub running: Vec<String>,
     /// The name of each check the base branch's rules require, whether the head runs it or not.
     pub required: Vec<String>,

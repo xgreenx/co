@@ -1,0 +1,507 @@
+{
+    "data": {
+        "p0": {
+            "pullRequest": {
+                "url": "https://github.com/acme/site/pull/61",
+                "headRefName": "bo/search-page",
+                "baseRefName": "main",
+                "title": "Keep a deal",
+                "isCrossRepository": false,
+                "author": {
+                    "login": "acme-agent",
+                    "__typename": "Bot"
+                },
+                "isDraft": false,
+                "head": {
+                    "nodes": [
+                        {
+                            "commit": {
+                                "oid": "6161616161616161616161616161616161616161",
+                                "checkSuites": {
+                                    "nodes": [
+                                        {
+                                            "id": "s-610",
+                                            "status": "COMPLETED",
+                                            "createdAt": "2026-12-25T05:08:14Z",
+                                            "workflowRun": null
+                                        },
+                                        {
+                                            "id": "s-611",
+                                            "status": "QUEUED",
+                                            "createdAt": "2026-12-25T05:08:17Z",
+                                            "workflowRun": {
+                                                "event": "pull_request",
+                                                "workflow": {
+                                                    "id": "w-CI",
+                                                    "name": "CI"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                },
+                                "statusCheckRollup": {
+                                    "state": "SUCCESS",
+                                    "contexts": {
+                                        "nodes": [
+                                            {
+                                                "__typename": "CheckRun",
+                                                "id": "run-610",
+                                                "name": "DCO",
+                                                "status": "COMPLETED",
+                                                "conclusion": "SUCCESS",
+                                                "startedAt": "2026-12-25T05:08:14Z",
+                                                "completedAt": "2026-12-25T05:08:16Z",
+                                                "checkSuite": {
+                                                    "id": "s-610",
+                                                    "createdAt": "2026-12-25T05:08:14Z",
+                                                    "app": {
+                                                        "slug": "dco"
+                                                    },
+                                                    "workflowRun": null
+                                                }
+                                            }
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    ]
+                }
+            }
+        },
+        "p1": {
+            "pullRequest": {
+                "url": "https://github.com/acme/site/pull/62",
+                "headRefName": "bo/search-page",
+                "baseRefName": "main",
+                "title": "Keep a deal",
+                "isCrossRepository": false,
+                "author": {
+                    "login": "acme-agent",
+                    "__typename": "Bot"
+                },
+                "isDraft": false,
+                "head": {
+                    "nodes": [
+                        {
+                            "commit": {
+                                "oid": "6262626262626262626262626262626262626262",
+                                "checkSuites": {
+                                    "nodes": [
+                                        {
+                                            "id": "s-620",
+                                            "status": "COMPLETED",
+                                            "createdAt": "2026-12-25T05:08:14Z",
+                                            "workflowRun": null
+                                        },
+                                        {
+                                            "id": "s-621",
+                                            "status": "IN_PROGRESS",
+                                            "createdAt": "2026-12-25T05:08:17Z",
+                                            "workflowRun": {
+                                                "event": "pull_request",
+                                                "workflow": {
+                                                    "id": "w-CI",
+                                                    "name": "CI"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                },
+                                "statusCheckRollup": {
+                                    "state": "SUCCESS",
+                                    "contexts": {
+                                        "nodes": [
+                                            {
+                                                "__typename": "CheckRun",
+                                                "id": "run-620",
+                                                "name": "DCO",
+                                                "status": "COMPLETED",
+                                                "conclusion": "SUCCESS",
+                                                "startedAt": "2026-12-25T05:08:14Z",
+                                                "completedAt": "2026-12-25T05:08:16Z",
+                                                "checkSuite": {
+                                                    "id": "s-620",
+                                                    "createdAt": "2026-12-25T05:08:14Z",
+                                                    "app": {
+                                                        "slug": "dco"
+                                                    },
+                                                    "workflowRun": null
+                                                }
+                                            },
+                                            {
+                                                "__typename": "CheckRun",
+                                                "id": "run-621",
+                                                "name": "tests",
+                                                "status": "COMPLETED",
+                                                "conclusion": "SUCCESS",
+                                                "startedAt": "2026-12-25T05:08:14Z",
+                                                "completedAt": "2026-12-25T05:08:16Z",
+                                                "checkSuite": {
+                                                    "id": "s-621",
+                                                    "createdAt": "2026-12-25T05:08:14Z",
+                                                    "app": {
+                                                        "slug": "github-actions"
+                                                    },
+                                                    "workflowRun": {
+                                                        "event": "pull_request",
+                                                        "workflow": {
+                                                            "id": "w-CI"
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    ]
+                }
+            }
+        },
+        "p2": {
+            "pullRequest": {
+                "url": "https://github.com/acme/site/pull/63",
+                "headRefName": "bo/search-page",
+                "baseRefName": "main",
+                "title": "Keep a deal",
+                "isCrossRepository": false,
+                "author": {
+                    "login": "acme-agent",
+                    "__typename": "Bot"
+                },
+                "isDraft": false,
+                "head": {
+                    "nodes": [
+                        {
+                            "commit": {
+                                "oid": "6363636363636363636363636363636363636363",
+                                "checkSuites": {
+                                    "nodes": [
+                                        {
+                                            "id": "s-630",
+                                            "status": "COMPLETED",
+                                            "createdAt": "2026-12-25T05:08:14Z",
+                                            "workflowRun": null
+                                        },
+                                        {
+                                            "id": "s-631",
+                                            "status": "COMPLETED",
+                                            "createdAt": "2026-12-25T05:08:17Z",
+                                            "workflowRun": {
+                                                "event": "pull_request",
+                                                "workflow": {
+                                                    "id": "w-CI",
+                                                    "name": "CI"
+                                                }
+                                            }
+                                        },
+                                        {
+                                            "id": "s-632",
+                                            "status": "QUEUED",
+                                            "createdAt": "2026-12-25T05:08:17Z",
+                                            "workflowRun": {
+                                                "event": "pull_request",
+                                                "workflow": {
+                                                    "id": "w-Browsers",
+                                                    "name": "Browsers"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                },
+                                "statusCheckRollup": {
+                                    "state": "SUCCESS",
+                                    "contexts": {
+                                        "nodes": [
+                                            {
+                                                "__typename": "CheckRun",
+                                                "id": "run-630",
+                                                "name": "DCO",
+                                                "status": "COMPLETED",
+                                                "conclusion": "SUCCESS",
+                                                "startedAt": "2026-12-25T05:08:14Z",
+                                                "completedAt": "2026-12-25T05:08:16Z",
+                                                "checkSuite": {
+                                                    "id": "s-630",
+                                                    "createdAt": "2026-12-25T05:08:14Z",
+                                                    "app": {
+                                                        "slug": "dco"
+                                                    },
+                                                    "workflowRun": null
+                                                }
+                                            },
+                                            {
+                                                "__typename": "CheckRun",
+                                                "id": "run-631",
+                                                "name": "tests",
+                                                "status": "COMPLETED",
+                                                "conclusion": "SUCCESS",
+                                                "startedAt": "2026-12-25T05:08:14Z",
+                                                "completedAt": "2026-12-25T05:08:16Z",
+                                                "checkSuite": {
+                                                    "id": "s-631",
+                                                    "createdAt": "2026-12-25T05:08:14Z",
+                                                    "app": {
+                                                        "slug": "github-actions"
+                                                    },
+                                                    "workflowRun": {
+                                                        "event": "pull_request",
+                                                        "workflow": {
+                                                            "id": "w-CI"
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    ]
+                }
+            }
+        },
+        "p3": {
+            "pullRequest": {
+                "url": "https://github.com/acme/site/pull/64",
+                "headRefName": "bo/search-page",
+                "baseRefName": "main",
+                "title": "Keep a deal",
+                "isCrossRepository": false,
+                "author": {
+                    "login": "acme-agent",
+                    "__typename": "Bot"
+                },
+                "isDraft": false,
+                "head": {
+                    "nodes": [
+                        {
+                            "commit": {
+                                "oid": "6464646464646464646464646464646464646464",
+                                "checkSuites": {
+                                    "nodes": [
+                                        {
+                                            "id": "s-640",
+                                            "status": "COMPLETED",
+                                            "createdAt": "2026-12-25T05:08:14Z",
+                                            "workflowRun": null
+                                        },
+                                        {
+                                            "id": "s-641",
+                                            "status": "COMPLETED",
+                                            "createdAt": "2026-12-25T05:08:17Z",
+                                            "workflowRun": {
+                                                "event": "pull_request",
+                                                "workflow": {
+                                                    "id": "w-CI",
+                                                    "name": "CI"
+                                                }
+                                            }
+                                        },
+                                        {
+                                            "id": "s-642",
+                                            "status": "QUEUED",
+                                            "createdAt": "2026-12-25T05:08:17Z",
+                                            "workflowRun": null
+                                        }
+                                    ]
+                                },
+                                "statusCheckRollup": {
+                                    "state": "SUCCESS",
+                                    "contexts": {
+                                        "nodes": [
+                                            {
+                                                "__typename": "CheckRun",
+                                                "id": "run-640",
+                                                "name": "DCO",
+                                                "status": "COMPLETED",
+                                                "conclusion": "SUCCESS",
+                                                "startedAt": "2026-12-25T05:08:14Z",
+                                                "completedAt": "2026-12-25T05:08:16Z",
+                                                "checkSuite": {
+                                                    "id": "s-640",
+                                                    "createdAt": "2026-12-25T05:08:14Z",
+                                                    "app": {
+                                                        "slug": "dco"
+                                                    },
+                                                    "workflowRun": null
+                                                }
+                                            },
+                                            {
+                                                "__typename": "CheckRun",
+                                                "id": "run-641",
+                                                "name": "tests",
+                                                "status": "COMPLETED",
+                                                "conclusion": "SUCCESS",
+                                                "startedAt": "2026-12-25T05:08:14Z",
+                                                "completedAt": "2026-12-25T05:08:16Z",
+                                                "checkSuite": {
+                                                    "id": "s-641",
+                                                    "createdAt": "2026-12-25T05:08:14Z",
+                                                    "app": {
+                                                        "slug": "github-actions"
+                                                    },
+                                                    "workflowRun": {
+                                                        "event": "pull_request",
+                                                        "workflow": {
+                                                            "id": "w-CI"
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    ]
+                }
+            }
+        },
+        "p4": {
+            "pullRequest": {
+                "url": "https://github.com/acme/site/pull/65",
+                "headRefName": "bo/search-page",
+                "baseRefName": "main",
+                "title": "Keep a deal",
+                "isCrossRepository": false,
+                "author": {
+                    "login": "acme-agent",
+                    "__typename": "Bot"
+                },
+                "isDraft": false,
+                "head": {
+                    "nodes": [
+                        {
+                            "commit": {
+                                "oid": "6565656565656565656565656565656565656565",
+                                "checkSuites": {
+                                    "nodes": [
+                                        {
+                                            "id": "s-650",
+                                            "status": "COMPLETED",
+                                            "createdAt": "2026-12-25T05:08:14Z",
+                                            "workflowRun": null
+                                        },
+                                        {
+                                            "id": "s-651",
+                                            "status": "IN_PROGRESS",
+                                            "createdAt": "2026-12-25T05:08:17Z",
+                                            "workflowRun": {
+                                                "event": "pull_request",
+                                                "workflow": {
+                                                    "id": "w-CI",
+                                                    "name": "CI"
+                                                }
+                                            }
+                                        },
+                                        {
+                                            "id": "s-652",
+                                            "status": "COMPLETED",
+                                            "createdAt": "2026-12-25T05:08:40Z",
+                                            "workflowRun": {
+                                                "event": "pull_request",
+                                                "workflow": {
+                                                    "id": "w-CI",
+                                                    "name": "CI"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                },
+                                "statusCheckRollup": {
+                                    "state": "SUCCESS",
+                                    "contexts": {
+                                        "nodes": [
+                                            {
+                                                "__typename": "CheckRun",
+                                                "id": "run-650",
+                                                "name": "DCO",
+                                                "status": "COMPLETED",
+                                                "conclusion": "SUCCESS",
+                                                "startedAt": "2026-12-25T05:08:14Z",
+                                                "completedAt": "2026-12-25T05:08:16Z",
+                                                "checkSuite": {
+                                                    "id": "s-650",
+                                                    "createdAt": "2026-12-25T05:08:14Z",
+                                                    "app": {
+                                                        "slug": "dco"
+                                                    },
+                                                    "workflowRun": null
+                                                }
+                                            },
+                                            {
+                                                "__typename": "CheckRun",
+                                                "id": "run-652",
+                                                "name": "tests",
+                                                "status": "COMPLETED",
+                                                "conclusion": "SUCCESS",
+                                                "startedAt": "2026-12-25T05:08:14Z",
+                                                "completedAt": "2026-12-25T05:08:16Z",
+                                                "checkSuite": {
+                                                    "id": "s-652",
+                                                    "createdAt": "2026-12-25T05:08:14Z",
+                                                    "app": {
+                                                        "slug": "github-actions"
+                                                    },
+                                                    "workflowRun": {
+                                                        "event": "pull_request",
+                                                        "workflow": {
+                                                            "id": "w-CI"
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    ]
+                }
+            }
+        },
+        "p5": {
+            "pullRequest": {
+                "url": "https://github.com/acme/site/pull/66",
+                "headRefName": "bo/search-page",
+                "baseRefName": "main",
+                "title": "Keep a deal",
+                "isCrossRepository": false,
+                "author": {
+                    "login": "acme-agent",
+                    "__typename": "Bot"
+                },
+                "isDraft": false,
+                "head": {
+                    "nodes": [
+                        {
+                            "commit": {
+                                "oid": "6666666666666666666666666666666666666666",
+                                "checkSuites": {
+                                    "nodes": [
+                                        {
+                                            "id": "s-661",
+                                            "status": "QUEUED",
+                                            "createdAt": "2026-12-25T05:08:17Z",
+                                            "workflowRun": {
+                                                "event": "pull_request",
+                                                "workflow": {
+                                                    "id": "w-CI",
+                                                    "name": "CI"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                },
+                                "statusCheckRollup": null
+                            }
+                        }
+                    ]
+                }
+            }
+        }
+    }
+}

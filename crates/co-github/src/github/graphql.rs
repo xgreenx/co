@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::Hash;
+use std::time::Duration;
 
 use co_core::{At, Conclusion, PrState, PullRequestRef, Repo, Sha};
 use indexmap::{IndexMap, IndexSet};
@@ -369,6 +370,70 @@ struct CheckedNode {
 struct CheckedCommit {
     oid: Sha,
     status_check_rollup: Option<Rollup>,
+    check_suites: Option<Nodes<Started>>,
+}
+
+/// A suite of the commit, by the workflow that runs it; none for another app's, which may never run a check.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Started {
+    id: String,
+    #[serde(default, deserialize_with = "status")]
+    status: Option<RunStatus>,
+    created_at: Option<Stamp>,
+    workflow_run: Option<StartedRun>,
+}
+
+#[derive(Debug, Deserialize)]
+struct StartedRun {
+    event: String,
+    workflow: NamedWorkflow,
+}
+
+#[derive(Debug, Deserialize)]
+struct NamedWorkflow {
+    id: String,
+    name: String,
+}
+
+impl CheckedCommit {
+    /// How long after its last check ended a head without any workflow may still get its first one.
+    const SETTLES: Duration = Duration::from_secs(60);
+
+    /// What the head's checks wait for and GitHub's rollup leaves out: each workflow that goes on while none of its
+    /// listed jobs does, and before the first workflow, that one, while the head's checks are fresh at `now`.
+    fn to_come(&self, now: At) -> Vec<String> {
+        let contexts = self
+            .status_check_rollup
+            .as_ref()
+            .map(Rollup::newest)
+            .unwrap_or_default();
+        let mut newest = IndexMap::new();
+        for suite in self.check_suites.iter().flat_map(|suites| &suites.nodes) {
+            let Some(run) = &suite.workflow_run else { continue };
+            let made = |suite: &Started| suite.created_at.map(|stamp| stamp.0);
+            let held = newest.entry((&run.event, &run.workflow.id)).or_insert((suite, run));
+            if made(suite) >= made(held.0) {
+                *held = (suite, run);
+            }
+        }
+        if newest.is_empty() {
+            let last = contexts.iter().filter_map(|context| context.ended()).max();
+            let fresh = last.is_some_and(|last| now < last + Self::SETTLES);
+            return fresh.then(|| "the first workflow".to_owned()).into_iter().collect();
+        }
+        let goes_on = |id: &str| {
+            let mut own = contexts
+                .iter()
+                .filter(|context| context.suite().is_some_and(|suite| suite.id == id));
+            own.any(|context| !context.failed() && !context.passed())
+        };
+        newest
+            .into_values()
+            .filter(|(suite, _)| suite.status != Some(RunStatus::Completed) && !goes_on(&suite.id))
+            .map(|(_, run)| format!("workflow {}", run.workflow.name))
+            .collect()
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -678,11 +743,15 @@ fn first_of_each<N: Eq + Hash + Into<String>>(names: impl Iterator<Item = N>) ->
 
 impl Ci {
     /// From one PR of the Checks fragment and the ids of the check runs GitHub `refused` to start for the account's
-    /// billing; None for a PR with no commit.
-    pub(crate) fn of(raw: ChecksRaw, refused: &HashSet<String>) -> Option<Self> {
+    /// billing, as they stand at `now`; None for a PR with no commit.
+    pub(crate) fn of(raw: ChecksRaw, refused: &HashSet<String>, now: At) -> Option<Self> {
         let commit = raw.head.nodes.into_iter().next()?.commit;
         let rollup = commit.status_check_rollup.as_ref();
-        let state = rollup.and_then(Rollup::state);
+        let to_come = commit.to_come(now);
+        let state = match rollup.and_then(Rollup::state) {
+            None | Some(RollupState::Success) if !to_come.is_empty() => Some(RollupState::Pending),
+            state => state,
+        };
         let contexts = rollup.map(Rollup::newest).unwrap_or_default();
         let runs = || contexts.iter().copied();
         let refused = |c: &Context| c.run().is_some_and(|run| refused.contains(run));
@@ -705,7 +774,12 @@ impl Ci {
                     .map(Context::name)
                     .filter(|name| !failed_itself(name)),
             ),
-            running: first_of_each(runs().filter(|c| !c.failed() && !c.passed()).map(Context::name)),
+            running: first_of_each(
+                runs()
+                    .filter(|c| !c.failed() && !c.passed())
+                    .map(Context::name)
+                    .chain(to_come.iter().map(String::as_str)),
+            ),
             required: raw.base_ref.map(RuledRef::required).unwrap_or_default(),
             tests: Vec::new(),
             opener: raw.author.map_or_else(Login::ghost, |a| a.login),
