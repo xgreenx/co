@@ -1583,7 +1583,8 @@ fn a_send_with_no_deadline_asks_with_it() {
     assert_eq!((outgoing.kind, outgoing.no_deadline), (Kind::Ask, true));
 }
 
-/// Breaks: read only the body's first line, empty or not; or read a quoted line too.
+/// Breaks, each in turn: read only the body's first line, empty or not; take any first word for `merge`; read a text
+/// that goes with `--merge`.
 #[test]
 fn a_text_that_opens_as_a_merge_line_without_the_flag_is_told_to_its_writer_and_goes_as_it_is() {
     let sent = |text: &str, re: Option<MessageId>| {
@@ -1645,10 +1646,15 @@ fn a_text_that_opens_as_a_merge_line_without_the_flag_is_told_to_its_writer_and_
         "We merge https://github.com/acme/site/pull/12 at 3f2a9c1 next.",
         "The bill prints the day.\nmerge https://github.com/acme/site/pull/12 at 3f2a9c1",
         "merge main into https://github.com/acme/site/pull/12 first.",
+        "See https://github.com/acme/site/pull/12 at 3f2a9c1.",
     ] {
         assert!(sent(text, None).is_empty(), "{text}");
         assert!(sent(text, Some(id("M-0001"))).is_empty(), "{text}");
     }
+    let text = "merge https://github.com/acme/site/pull/12 at 3f2a9c1\nWhat: parcels arrive on Sundays.\n";
+    let (outgoing, out) = Merging::of("merging", text).sent(|_, _, _| {});
+    assert!(outgoing.merge.is_some());
+    assert!(!out.contains("merges nothing"), "{out}");
 }
 
 #[test]
