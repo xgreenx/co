@@ -737,20 +737,14 @@ impl Verdict {
             .collect()
     }
 
-    /// Whether it names any decision as covering its change, even where it names several.
-    pub fn claims_cover(&self) -> bool {
-        self.checks.iter().any(|c| c.starts_with(Self::COVERS))
-    }
-
-    /// The one decision an approve says covers the change; none for none, for several, or for a text that is no id.
-    pub fn covers(&self) -> Option<DecisionId> {
-        let mut named = self
-            .checks
+    /// The one decision that `checks` name as covering the change; none for none, for several, or for a text that is no id.
+    pub fn covers(checks: &[String]) -> Option<DecisionId> {
+        let mut named = checks
             .iter()
             .filter_map(|check| check.strip_prefix(Self::COVERS))
             .map(|id| id.parse::<DecisionId>().ok());
         let one = named.next()??;
-        (self.decision == Decision::Approve && named.all(|id| id == Some(one))).then_some(one)
+        named.all(|id| id == Some(one)).then_some(one)
     }
 
     /// The checks it claims as they stand behind its decision wherever that is shown, on one line: nothing without any.

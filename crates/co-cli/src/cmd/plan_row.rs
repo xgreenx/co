@@ -32,11 +32,13 @@ pub struct PlanStepsArgs {
     pub row: Subtask,
     /// its steps, a line each, in the order they are done: 3 to 7, or 1 for a row of 0 or 1 point; the last says how
     /// one sees that it works; `co` marks by itself a step that begins with `request:`, `merged:` or `live:`, and your
-    /// own before it; a step whose text stays keeps its mark; for a row that had another name or task,
+    /// own before it: with the request whose link the step names, else with the row's next one that was not over when
+    /// its first list was written; a step whose text stays keeps its mark; for a row that had another name or task,
     /// `from T-0001/Page` alone, which takes over the steps and marks it had there; - reads standard input
     #[arg(long, value_name = "path")]
     pub body_file: Option<BodyFile>,
-    /// the step that is done, by its number in the list
+    /// the step that is done, by its number in the list; of those that `co` marks only one for a request that was over
+    /// before the row had steps
     #[arg(long, value_name = "number", conflicts_with = "body_file")]
     pub done: Option<usize>,
     /// the step that is not done after all, by its number in the list
@@ -81,6 +83,15 @@ impl PlanStepsArgs {
             steps: &stepped.steps,
         }
         .to_string();
+        match stepped.steps.merged_before() {
+            0 => {}
+            1 => {
+                told.push_str("1 request merged before these steps were written: mark the step it did with `--done`.\n")
+            }
+            before => told.push_str(&format!(
+                "{before} requests merged before these steps were written: mark each step they did with `--done`.\n"
+            )),
+        }
         for step in stepped.lost {
             told.push_str(&format!("no longer a step, and its mark went with it: {}\n", step.text));
         }
