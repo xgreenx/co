@@ -46,7 +46,8 @@ fn a_command_goes_on_behind_what_runs_among_its_words() {
     assert_eq!(then("a $(b) c | d"), [Then::Pipe, Then::Other, Then::Other]);
 }
 
-/// Breaks: read a list's name without its brackets; or keep the quotes round all its words.
+/// Breaks: read a list's name without its brackets; keep the quotes round all its words; or expand `${=NAME}` on a list
+/// or on a line naming `IFS`.
 #[test]
 fn the_words_of_a_list_stand_where_they_are_read() {
     for read in ["${a[@]}", "\"${a[@]}\"", "${a[*]}", "${a[1]}", "$a"] {
@@ -56,6 +57,56 @@ fn the_words_of_a_list_stand_where_they_are_read() {
             "{read}"
         );
     }
+    assert_eq!(
+        Ran::with_variables("a=(x 'y z'); cat ${=a} w", "/home").trim_end(),
+        "a=(x 'y z'); cat ${=a} w",
+    );
+    assert_eq!(
+        Ran::with_variables("a=(x 'y z'); cat ${=a[@]} w", "/home").trim_end(),
+        "a=(x 'y z'); cat ${=a[@]} w",
+    );
+    assert_eq!(
+        Ran::with_variables("a='x y'; cat ${=a} w", "/home").trim_end(),
+        "a='x y'; cat x y w",
+    );
+    assert_eq!(
+        Ran::with_variables("a=word; cat ${=a} w", "/home").trim_end(),
+        "a=word; cat word w",
+    );
+    assert_eq!(
+        Ran::with_variables("IFS=,; a='x y,z'; cat ${=a} w", "/home").trim_end(),
+        "IFS=,; a='x y,z'; cat ${=a} w",
+    );
+    assert_eq!(
+        Ran::with_known_variables("IFS=,; a='x y,z'; cat ${=a} w", "/home").trim_end(),
+        "IFS=,; a='x y,z'; cat ${=a} w",
+    );
+    assert_eq!(
+        Ran::with_variables("a='x y,z'; cat ${=a} w; IFS=,", "/home").trim_end(),
+        "a='x y,z'; cat ${=a} w; IFS=,",
+    );
+    assert_eq!(
+        Ran::with_variables("IFS=,; a='x y'; cat $a ${=a} w", "/home").trim_end(),
+        "IFS=,; a='x y'; cat x y ${=a} w",
+    );
+    assert_eq!(
+        Ran::with_each_value("a=(x 'y z'); a='p q'; cat ${=a} w", false),
+        Some(vec![
+            "a=(x 'y z'); a='p q'; cat ${=a} w\n".to_owned(),
+            "a=(x 'y z'); a='p q'; cat p q w\n".to_owned(),
+        ])
+    );
+    assert_eq!(
+        Ran::with_each_value("IFS=,; a='x,y'; a='p,q'; cat ${=a} w", false),
+        Some(Vec::new())
+    );
+    assert_eq!(
+        Ran::with_each_value("IFS=,; a='x,y'; a='p,q'; cat $a ${=a} w", false),
+        Some(vec![
+            "IFS=,; a='x,y'; a='p,q'; cat x,y ${=a} w\n".to_owned(),
+            "IFS=,; a='x,y'; a='p,q'; cat p,q ${=a} w\n".to_owned(),
+        ])
+    );
 }
 
 /// Break: count a `$` behind a backslash as the start of `$(`.

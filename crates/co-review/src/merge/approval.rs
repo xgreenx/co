@@ -63,7 +63,7 @@ impl Company<'_, Store> {
         let refused = |why: ActError| request.unapproved(why);
         let reserved = by.acting.reserve(pr).map_err(refused)?;
         // What was read before may be another run's past.
-        let Approvable { state, task, yes } = self.approvable(by.github, request)?;
+        let Approvable { state, task, yes } = self.approvable(by, request)?;
         if !state.asks_approval() {
             return Err(request.unapproved("GitHub asks for no approval any more; merge it again"));
         }
@@ -135,7 +135,7 @@ impl Company<'_, Store> {
         if !settled() {
             by.again.until(settled);
         }
-        let Approvable { state, .. } = self.approvable(by.github, request)?;
+        let Approvable { state, .. } = self.approvable(by, request)?;
         if !self.approval_stands(by.github, request)? {
             return Err(Refusal::new(format!(
                 "{} is not merged: its approval is gone again.",
@@ -156,9 +156,14 @@ impl Company<'_, Store> {
 
     /// `request` as it stands now, refused unless GitHub's approval is all that it may lack: whoever asks is the
     /// manager; nothing else stops its merge, what a merger only reads or is told among it; each reviewer's last word
-    /// is an approve of this very commit; the merge table leaves it to the company, or the owner's yes links it; and
+    /// is an approve of this very commit; no check failed or runs there, whatever the merger read; the merge table leaves it to the company, or the owner's yes links it; and
     /// GitHub's own record of the commit bears it out.
-    fn approvable(&mut self, github: &impl GitHub, request: &MergeRequest) -> Result<Approvable, CompanyError> {
+    fn approvable<G: GitHub, A>(
+        &mut self,
+        by: &Merging<'_, G, A>,
+        request: &MergeRequest,
+    ) -> Result<Approvable, CompanyError> {
+        let github = by.github;
         let MergeRequest { pr, sha, .. } = request;
         let no = |why: String| CompanyError::from(request.unapproved(why));
         if request.joint || request.reverts.is_some() {
@@ -189,6 +194,9 @@ impl Company<'_, Store> {
         if let Some(why) = state.approved_elsewhere(sha) {
             return Err(no(why));
         }
+        if let Some(checks) = state.owed_checks() {
+            return Err(no(checks));
+        }
         // GitHub lets nobody approve their own request, and an outside author's stays with a person.
         if !state.standing.ci.opener.is_app() {
             return Err(no(format!("{} opened it", state.standing.ci.opener)));
@@ -200,7 +208,9 @@ impl Company<'_, Store> {
         if let Some(yes) = yes.as_ref().filter(|yes| !yes.links) {
             return Err(no(format!("{} does not link it", yes.decision)));
         }
-        github.head_record(pr)?.proves(sha).map_err(|why| no(why.to_string()))?;
+        let named = by.acts.passed_checks(&pr.repo);
+        let record = github.head_record(pr)?;
+        record.proves(sha, named).map_err(|why| no(why.to_string()))?;
         Ok(Approvable {
             task: task.id.clone(),
             state,

@@ -28,7 +28,7 @@ use crate::github::pause::{Pauses, Quota};
 use crate::github::process::{Run, Tool};
 use crate::github::pull_request::{
     Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, Headline, LinkState, Look, MergeState, Merged, Note,
-    PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
+    Opened, PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
 };
 use crate::github::reader::ReadTokens;
 use crate::github::record::HeadRecord;
@@ -528,6 +528,13 @@ impl GitHub for Gh {
     fn workflow_run(&self, run: &RunRef, workflow: &str) -> Result<WorkflowRun> {
         let route = format!("repos/{}/actions/runs/{}", run.repo, run.id);
         Ok(self.api.of(&run.repo).rest::<rest::Run>(&route)?.of(workflow))
+    }
+
+    fn opened_by(&self, repo: &Repo, author: &str) -> Result<Vec<Opened>> {
+        let words = ["pr", "list", "-R", repo.as_str(), "--state", "all", "--author", author];
+        let most = Opened::MOST.to_string();
+        let asked = ["--limit", &most, "--json", Opened::FIELDS];
+        self.api.of(repo).json(&[&words[..], &asked].concat())
     }
 
     fn newest(&self, repo: &Repo) -> Result<Vec<Headline>> {
