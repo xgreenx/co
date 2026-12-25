@@ -635,10 +635,10 @@ impl TokenCache {
 }
 
 /// The `key=value` lines of git's credential protocol, the last of a key winning.
-struct Fields(BTreeMap<String, String>);
+pub(crate) struct Fields(BTreeMap<String, String>);
 
 impl Fields {
-    fn of(text: &str) -> Fields {
+    pub(crate) fn of(text: &str) -> Fields {
         Fields(
             text.lines()
                 .filter_map(|line| line.split_once('='))
@@ -657,7 +657,7 @@ impl Fields {
     }
 
     /// The repository a credential request names on github.com over HTTPS; none for any other host or protocol.
-    fn github_repo(&self) -> Result<Option<String>, AppError> {
+    pub(crate) fn github_repo(&self) -> Result<Option<String>, AppError> {
         if self.field("protocol") != Some("https") || self.field("host") != Some("github.com") {
             return Ok(None);
         }
