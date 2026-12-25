@@ -1,6 +1,7 @@
 //! How each repository merges: approvals.toml's `[gate.merge]`.
 
 mod by_itself;
+mod pins;
 mod ruling;
 
 use std::collections::BTreeMap;
@@ -16,6 +17,8 @@ use crate::subject::{Repo, RepoError};
 
 pub use by_itself::ByHand;
 use by_itself::SelfMerges;
+pub use pins::PinMove;
+use pins::Pinned;
 use ruling::Rulings;
 pub use ruling::{Changed, Critical, HeldBy, Ruling};
 
@@ -199,6 +202,9 @@ pub struct MergeTable {
     /// The tasks of a repo whose pull requests merge on their author's own approve.
     #[serde(default)]
     own_checks: BTreeMap<Repo, Vec<String>>,
+    /// The lines that name a commit of another repository.
+    #[serde(default)]
+    pins: Vec<Pinned>,
     /// What merges by itself; none for nothing.
     #[serde(default, rename = "self")]
     by_itself: Option<SelfMerges>,

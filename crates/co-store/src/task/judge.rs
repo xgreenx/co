@@ -5,8 +5,10 @@ use std::fmt;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use co_core::{Changed, Critical, Decision, MergeTable, PullRequestRef, Repo, Ruling, Sha, Verdict, Whole as _};
-use co_github::{FileDiff, GitHub, GitHubError};
+use co_core::{
+    Changed, Critical, Decision, Group, HeldBy, MergeTable, PullRequestRef, Repo, Ruling, Sha, Verdict, Whole as _,
+};
+use co_github::{Commit, CommitError, FileDiff, GitHub, GitHubError};
 use indexmap::IndexMap;
 use jiff::Timestamp;
 
@@ -27,16 +29,11 @@ impl Said {
         self.checks.iter().any(|(by, said)| by == role && said == check)
     }
 
-    /// Whose merge a change of `files` in `repo` is by `table`, where these checks count at its head. One that the table
-    /// leaves to the company is the owner's while a task asks them.
-    pub fn ruling(&self, table: &MergeTable, repo: &Repo, files: &[FileDiff]) -> Ruling {
-        let changed: Vec<Changed<'_>> = files.iter().map(Changed::from).collect();
-        match (
-            table.ruling(repo, &changed, |role, check| self.holds(role, check)),
-            &self.asking,
-        ) {
-            (Ruling::Company, Some(task)) => Ruling::Owner(Critical::Task(task.clone())),
-            (ruling, _) => ruling,
+    /// Whose merge one is that the table leaves to the company: the owner's while a task asks them.
+    fn company(&self) -> Ruling {
+        match &self.asking {
+            Some(task) => Ruling::Owner(Critical::Task(task.clone())),
+            None => Ruling::Company,
         }
     }
 }
@@ -88,15 +85,59 @@ impl<G: GitHub + ?Sized> Judge<'_, G> {
     /// Whose merge `pr` is, when `said` holds the checks that count at its head. A list of files GitHub may have cut
     /// short leaves it to the owner.
     pub fn ruling(&self, pr: &PullRequestRef, said: &Said) -> Result<Ruling, GitHubError> {
-        Ok(self.over(pr, said, self.github.whole_files(pr)?.as_deref()))
+        self.over(pr, said, self.github.whole_files(pr)?.as_deref())
     }
 
     /// Whose merge a change of `files` is, when `said` holds the checks that count; the owner's where the list may be cut
-    /// short.
-    pub fn over(&self, pr: &PullRequestRef, said: &Said, files: Option<&[FileDiff]>) -> Ruling {
-        files.map_or(Ruling::Owner(Critical::Unlisted), |files| {
-            said.ruling(self.table, &pr.repo, files)
+    /// short. A pinned line that moves to a proven commit waits for no check of a reviewer.
+    pub fn over(&self, pr: &PullRequestRef, said: &Said, files: Option<&[FileDiff]>) -> Result<Ruling, GitHubError> {
+        let Some(files) = files else {
+            return Ok(Ruling::Owner(Critical::Unlisted));
+        };
+        let changed: Vec<Changed<'_>> = files.iter().map(Changed::from).collect();
+        let ruling = self
+            .table
+            .ruling(&pr.repo, &changed, |role, check| said.holds(role, check));
+        let asked = matches!(
+            ruling,
+            Ruling::Owner(Critical::Path {
+                why: HeldBy::Asked { .. },
+                ..
+            })
+        );
+        Ok(match ruling {
+            Ruling::Company => said.company(),
+            _ if asked && self.pinned(&pr.repo, files)?.is_some() => said.company(),
+            ruling => ruling,
         })
+    }
+
+    /// The review groups that a change of `files` in `repo` needs in place of all others, where it moves one pinned
+    /// line alone, to a later commit that GitHub proves. None for any other change.
+    pub fn pinned(&self, repo: &Repo, files: &[FileDiff]) -> Result<Option<Vec<Group>>, GitHubError> {
+        let [file] = files else {
+            return Ok(None);
+        };
+        let swapped = file.swapped();
+        let Some(moved) = swapped.and_then(|lines| self.table.pin_move(repo, &file.filename, lines)) else {
+            return Ok(None);
+        };
+        if !self.github.contains(moved.of, &moved.from, moved.to.as_str())? {
+            tracing::info!(of = %moved.of, from = %moved.from, to = %moved.to, "the pinned commit does not follow");
+            return Ok(None);
+        }
+        let commit = Commit {
+            repo: moved.of.clone(),
+            rev: moved.to,
+        };
+        match commit.prove(self.github) {
+            Ok(_) => Ok(Some(moved.requires.to_vec())),
+            Err(CommitError::Unread { error, .. }) => Err(*error),
+            Err(why) => {
+                tracing::info!(%why, "the pinned commit is not proven");
+                Ok(None)
+            }
+        }
     }
 }
 
@@ -127,10 +168,10 @@ impl KeptFiles {
         let mut kept = self.0.lock().whole();
         kept.retain(|_, listed| now.duration_since(listed.at).unsigned_abs() < KEPT);
         if let Some(listed) = kept.get(pr).filter(|listed| listed.head.as_ref() == head) {
-            return Ok(judge.over(pr, said, listed.files.as_deref()));
+            return judge.over(pr, said, listed.files.as_deref());
         }
         let files = judge.github.whole_files(pr)?;
-        let ruling = judge.over(pr, said, files.as_deref());
+        let ruling = judge.over(pr, said, files.as_deref())?;
         let head = head.cloned();
         kept.insert(pr.clone(), Listed { head, at: now, files });
         drop(kept);
