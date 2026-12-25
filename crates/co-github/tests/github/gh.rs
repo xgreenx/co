@@ -7,7 +7,7 @@ use co_core::company::OWNER_LOGIN;
 use co_core::{At, Changed, Conclusion, PrState, RunError};
 use co_fixtures::github::{Answer, ScriptedGh, opened};
 use co_fixtures::tasks::commit_id;
-use co_github::{Commit, Compare, FileDiff, GitHub, GitHubError, PullRequest, PushKind, SearchKind};
+use co_github::{Commit, Compare, FileDiff, GitHub, GitHubError, Opened, PullRequest, PushKind, SearchKind};
 
 use crate::{repo, sha};
 
@@ -143,6 +143,37 @@ mod reads {
 
         assert_eq!(ahead.expect("an answer"), 12);
         assert!(script.calls()[0].contains(&format!("repos/o/r/compare/{MERGE}...main")));
+    }
+
+    /// Break: ask for the open ones alone, and one that merged is never seen.
+    #[test]
+    fn an_account_s_pull_requests_come_in_any_state_with_their_paths() {
+        let answer = format!(
+            r#"[{{"createdAt": "2026-12-01T08:00:00Z", "files": [{{"path": "a", "additions": 1}}, {{"path": "b/c"}}],
+                "headRefOid": "{HEAD}", "mergedAt": "2026-12-02T08:00:00Z", "state": "MERGED",
+                "url": "https://github.com/o/r/pull/7"}}]"#
+        );
+        let script = ScriptedGh::new(&[Answer::ok(answer.replace('\n', " "))]);
+
+        let opened = script.gh().opened_by(&repo("o/r"), "app/dependabot").expect("a list");
+
+        let time = |day: u8| format!("2026-12-0{day}T08:00:00Z").parse().expect("a time");
+        let wanted = Opened {
+            pr: "https://github.com/o/r/pull/7".parse().expect("a link"),
+            head: sha(HEAD),
+            state: PrState::Merged,
+            opened: time(1),
+            merged: Some(time(2)),
+            paths: vec!["a".to_owned(), "b/c".to_owned()],
+        };
+        assert_eq!(opened, [wanted]);
+        assert!(
+            script.calls()[0]
+                .join(" ")
+                .contains("--state all --author app/dependabot"),
+            "{:?}",
+            script.calls()
+        );
     }
 
     #[test]
