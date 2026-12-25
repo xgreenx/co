@@ -283,7 +283,7 @@ fn a_passed_run_says_how_many_tests_ran() {
     }
 }
 
-/// Break: leave the program out.
+/// Breaks: leave the program out; name one of a build that did not pass.
 #[test]
 fn a_build_s_owner_hears_where_its_program_is() {
     let case = Case::new();
@@ -299,6 +299,13 @@ fn a_build_s_owner_hears_where_its_program_is() {
         folder.join("engine").display()
     );
     assert!(text.starts_with(&built), "{text}");
+
+    let cut = case.add_command(ADA, &["cargo", "build"]);
+    case.told();
+    fs::rename(&folder, case.folder.path().join("2.programs")).expect("its programs");
+    case.end(cut, End::Failed(Some(101)));
+    let [(_, text)] = case.told().try_into().expect("one notice");
+    assert!(!text.contains("it built"), "{text}");
 }
 
 /// What an output holds is anybody's. Breaks: take the line whole, or with its control characters; or tell it of a run

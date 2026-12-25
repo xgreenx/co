@@ -425,6 +425,9 @@ impl Display for PastQueue {
             Some(run) => write!(f, "`. {}", run.start())?,
             None => f.write_str("`. It tells you when the run has ended.")?,
         }
+        if run.is_none() && queued.starts_with(&["cargo".to_owned(), "build".to_owned()]) {
+            f.write_str(" Where you need no program, `cargo check` there is quicker.")?;
+        }
         if !self.set.is_empty() {
             f.write_str(match run {
                 Some(_) => " The program needs the variables of your line too.",
