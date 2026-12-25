@@ -131,7 +131,7 @@ fn a_row_that_names_another_is_listed_last_with_that_member() -> Outcome {
 }
 
 /// Breaks: list the tasks by their ids, and the one done now comes behind the older; leave the decisions out, and the
-/// row that cites one of them comes last.
+/// row that cites one of them comes last; or let them count still once the order of the tasks was written.
 #[test]
 fn the_rows_the_owner_asked_for_lately_come_first_then_the_company_s_order() -> Outcome {
     let desk = desk()?;
@@ -161,7 +161,10 @@ fn the_rows_the_owner_asked_for_lately_come_first_then_the_company_s_order() -> 
     };
     let [a, b, c] = [format!("{first} A"), format!("{first} B"), format!("{second} C")];
     assert_eq!(taken(&[])?, [c.clone(), a.clone(), b.clone()]);
-    assert_eq!(taken(&["P-0007".parse()?])?, [b, c, a]);
+    assert_eq!(taken(&["P-0007".parse()?])?, [b.clone(), c.clone(), a.clone()]);
+
+    desk.ordered(&[&first, &second], &[])?;
+    assert_eq!(taken(&["P-0007".parse()?])?, [a, b, c]);
     Ok(())
 }
 

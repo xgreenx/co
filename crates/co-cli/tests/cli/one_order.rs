@@ -379,6 +379,15 @@ fn a_row_stands_where_it_was_set_last_whatever_was_set_before() {
     assert_eq!(global.reads(), "B3* A3* B2* A1 A2 B1");
 }
 
+/// Break: in `weave`, let the one set last stand first behind the end too.
+#[test]
+fn of_two_rows_set_past_the_end_the_later_is_the_last() {
+    let global = Global::new();
+    global.set("A1", "99");
+    global.set("A2", "99");
+    assert_eq!(global.reads(), "A3 B1 B2 B3 A1* A2*");
+}
+
 /// Breaks: let any member set a place; take a place of none, a wrong key or an old base.
 #[test]
 fn a_wrong_place_key_or_base_sets_nothing() {

@@ -410,7 +410,7 @@ impl SetRows {
                 .map(|at| set.remove(at).1)
                 .or_else(|| rest.next().map(|one| &one.key));
             let Some(key) = next else {
-                // Only rows set behind this place are left: they stand in the order of their places.
+                // Only rows set behind this place are left. Of two set past the end, the later is the last.
                 set.sort_by_key(|(place, _)| *place);
                 woven.extend(set.drain(..).map(|(_, key)| key.clone()));
                 break;
@@ -435,6 +435,11 @@ impl Places {
     pub fn of(&self, task: &str, row: &Row) -> usize {
         let place = self.0.get(&format!("{task}/{}", row.id()));
         place.copied().unwrap_or(usize::MAX)
+    }
+
+    /// The place of `key`, counted from 0; none for what is no open row.
+    pub fn place(&self, key: &Subtask) -> Option<usize> {
+        self.0.get(&key.to_string()).copied()
     }
 }
 
