@@ -57,9 +57,9 @@ const ROWS: [(&str, &str, &str); 10] = [
     ("Release", "free (release-operator)", "Names, Docs, Wire"),
 ];
 
-/// The states that `co plan` still takes from the plan's writer, where a command should write each. Whoever builds that
+/// Of the states that a command should write, those that `co plan` still takes from the plan's writer. Whoever builds that
 /// takes them out.
-const STILL_TYPED: [&str; 4] = ["done", "dropped", "in review", "waiting"];
+const STILL_TYPED: [&str; 2] = ["done", "dropped"];
 
 /// What a route is asked.
 #[derive(Deserialize)]
@@ -389,7 +389,7 @@ fn ten_rows_go_from_written_to_closed_and_nobody_types_a_state() {
         "manager hears of the unknown https://github.com/ada/company/pull/21",
     ]);
 
-    let typed = STILL_TYPED.into_iter().filter(|state| {
+    let typed = ["done", "dropped", "in review", "waiting"].into_iter().filter(|state| {
         let typed = plan.replacen("| open |", &format!("| {state} |"), 1);
         let taken = case.plans(&typed).code == Some(0);
         assert!(
