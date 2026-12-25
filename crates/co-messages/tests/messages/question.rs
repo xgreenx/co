@@ -6,7 +6,8 @@ use std::sync::Arc;
 use std::{fs, slice};
 
 use co_core::{Assigned, Build, Config, Limit, Never, QuestionId, StaffLimits, TaskId};
-use co_fixtures::tasks::{TaskFolder, session};
+use co_fixtures::staff::hired;
+use co_fixtures::tasks::{AT, TaskFolder, assigned, session};
 use co_messages::envelope::MessageId;
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::Mailroom;
@@ -15,7 +16,7 @@ use co_messages::msg::question::Questioning;
 use co_messages::msg::resolve::Resolving;
 use co_messages::msg::taken::TakenRoute;
 use co_messages::question::{
-    AnswerRoute, Answered, Answering, AskRoute, Asking, Placed, RaisedRoute, Reply, Waits as _, Whom,
+    AnswerRoute, Answered, Answering, AskRoute, Asking, MineRoute, Placed, RaisedRoute, Reply, Waits as _, Whom,
 };
 use co_messages::queue::{Resolve, ResolveRoute};
 use co_messages::word::Words;
@@ -187,6 +188,36 @@ fn an_answer_wakes_its_asker_and_who_needs_it_and_reaches_the_rest_as_a_line() {
     );
     assert_eq!(kitchen.queued(LEAD), []);
     assert_eq!(kitchen.open(), []);
+}
+
+/// A role that nobody of the question's task has is the staff's: another task gave it to the release operator too, who
+/// reads nothing. Break: ask everybody on the staff who has the role in some task.
+#[test]
+fn an_answer_for_a_role_passes_over_a_standing_member_of_another_role() {
+    let (reviewer, operator) = ("local_reviewer", "local_operator");
+    let kitchen = Kitchen::new();
+    let folder = &kitchen.folder;
+    let other = folder.create("The wine list", &session(MANAGER)).id;
+    let reviews = assigned("reviewer", operator, "rel-1");
+    folder
+        .append(&other, &session(MANAGER), reviews, None)
+        .expect("a reviewer of that task alone");
+    let staff = folder.root().join("staff");
+    fs::create_dir_all(&staff).expect("the staff's folder");
+    let lines = [
+        hired(AT, reviewer, "rev-1", "reviewer"),
+        hired(AT, operator, "rel-1", "release-operator"),
+    ];
+    fs::write(staff.join("events.jsonl"), lines.join("\n") + "\n").expect("the staff");
+
+    let question = Asking {
+        needs: whom(&["role:reviewer"]),
+        ..kitchen.question()
+    };
+    let placed = kitchen.ask(DEVELOPER, &question).expect("a question");
+    kitchen.act(LEAD, placed.id, answer("no")).expect("an answer");
+    assert_eq!(kitchen.unread(reviewer).len(), 1);
+    assert_eq!(kitchen.unread(operator), []);
 }
 
 /// Break: let the limits that keep a message from its member keep the answer from its asker too.
@@ -464,6 +495,22 @@ fn a_question_that_nobody_could_answer_is_refused_and_leaves_no_line() {
     }
     assert_eq!(kitchen.open(), []);
     assert_eq!(kitchen.queued(LEAD), []);
+}
+
+/// Breaks: tell every open question, or the ended ones too.
+#[test]
+fn a_member_hears_which_of_its_own_questions_are_open() {
+    let kitchen = Kitchen::new();
+    let mine = |who| {
+        let told = Desk::ask::<MineRoute, _>(kitchen.questioning.clone(), who, &()).expect("the open questions");
+        told.into_iter().map(|one| (one.id, one.what)).collect::<Vec<_>>()
+    };
+    let id = kitchen.asked();
+    assert_eq!(mine(DEVELOPER), [(id, kitchen.question().what)]);
+    assert_eq!(mine(LEAD), []);
+
+    kitchen.act(LEAD, id, answer("no")).expect("an answer");
+    assert_eq!(mine(DEVELOPER), []);
 }
 
 /// Break: never call a question late, and its asker's next moves hold none.

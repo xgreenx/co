@@ -4,13 +4,14 @@ mod named;
 
 use std::collections::{BTreeMap, HashMap};
 
-use co_core::{MemberName, Repo, TaskId};
+use co_core::{MemberName, Refusal, Repo, TaskId};
+use co_messages::members::KeptStaff;
 use co_shown::Line;
 use co_store::index::Index;
+use co_store::raised::TellsQuestions;
 use co_store::store::ReadStore;
-use co_store::task::{Task, TaskFile, Tasks as _};
-use co_store::{Label, Outside, Plan, Row};
-use jiff::Timestamp;
+use co_store::task::{TaskFile, Tasks as _};
+use co_store::{Label, Plan, Row, RowState, Waits};
 use serde::{Deserialize, Serialize};
 
 pub(crate) use named::{Named, named, tasks};
@@ -25,16 +26,16 @@ pub struct TaskRow {
     /// Its id.
     pub row: Line,
     /// How far it is.
-    pub state: RowState,
+    pub state: Progress,
 }
 
-/// How far a row is.
+/// How far a row is, as the page says it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum RowState {
-    /// Nobody works on it yet.
+pub enum Progress {
+    /// Nobody works on it now: it waits, is on hold, or nobody took it.
     Waiting,
-    /// It is begun: a standing member holds it and it waits for no other row.
+    /// A member took it and works on it, its review included.
     Held,
     /// It is done.
     Done,
@@ -42,13 +43,47 @@ pub enum RowState {
     Dropped,
 }
 
-/// The plans of the tasks a record names.
-#[derive(Default)]
-pub(crate) struct Plans {
-    /// Each one's; none where it cannot be read.
-    read: BTreeMap<TaskId, Option<Planned>>,
-    outside: Outside,
+impl From<RowState<'_>> for Progress {
+    fn from(state: RowState<'_>) -> Progress {
+        match state {
+            RowState::Done => Progress::Done,
+            RowState::Dropped => Progress::Dropped,
+            RowState::Taken(_) | RowState::InReview { .. } => Progress::Held,
+            RowState::Held(_) | RowState::Waits { .. } | RowState::Ready(_) => Progress::Waiting,
+        }
+    }
 }
+
+/// The rows of the open tasks, by which the page says how far a row is.
+pub(crate) struct RowsNow(Waits);
+
+impl RowsNow {
+    /// That of the tasks whose logs `staff` keeps, with their questions as `questions` tells them. An open plan that
+    /// cannot be read has no rows here.
+    pub(crate) fn of(store: &ReadStore, staff: &KeptStaff, questions: &dyn TellsQuestions) -> Result<RowsNow, Refusal> {
+        // The questions have a lock of their own, and the plans are files: both are read once the staff is free again.
+        let (ids, tasks) = staff.read(|index, _| (index.ids(), index.shared()))?;
+        let told = questions.of(&ids)?;
+        let text = |task: &str| {
+            let text = store.text(task, TaskFile::Plan);
+            Ok(text
+                .inspect_err(|error| tracing::warn!(%task, %error, "co-page: a task's plan is not read"))
+                .unwrap_or_default())
+        };
+        Ok(RowsNow(Waits::of(&tasks, text, store.now(), &told)?))
+    }
+
+    /// How far `row` of `task` is. Nobody works on a row that a closed task left without an end.
+    pub(crate) fn progress(&self, task: &TaskId, row: &Row) -> Progress {
+        if self.0.rows(task.as_str()).is_empty() {
+            return RowState::ended(row).map_or(Progress::Waiting, Progress::from);
+        }
+        self.0.state(task.as_str(), row).into()
+    }
+}
+
+/// The plans of the tasks a record names, each none where it cannot be read.
+pub(crate) struct Plans(BTreeMap<TaskId, Option<Planned>>);
 
 /// The rows of a task's plan.
 pub(crate) struct Planned {
@@ -70,29 +105,17 @@ impl Plans {
                     .map(|text| Planned::from(&Plan::from(text.as_str())))
             });
         }
-        Plans {
-            read: plans,
-            outside: Outside::default(),
-        }
-    }
-
-    /// These with how the pull requests and the days stand that their rows and those of `own` name, by the logs of
-    /// `index` at `now`.
-    pub(crate) fn beside(self, own: &[Row], index: &Index, now: Timestamp) -> Plans {
-        let rows = self.read.values().flatten().flat_map(|plan| &plan.rows);
-        let tasks: Vec<&Task> = index.tasks().collect();
-        let outside = Outside::of(rows.chain(own), &tasks, now);
-        Plans { outside, ..self }
+        Plans(plans)
     }
 
     /// The plan of `task`, where it was read.
     pub(crate) fn get(&self, task: &TaskId) -> Option<&Planned> {
-        self.read.get(task)?.as_ref()
+        self.0.get(task)?.as_ref()
     }
 
     /// How many cannot be read.
     pub(crate) fn unread(&self) -> usize {
-        self.read.values().filter(|plan| plan.is_none()).count()
+        self.0.values().filter(|plan| plan.is_none()).count()
     }
 }
 
@@ -150,25 +173,9 @@ impl Reader {
         Some(Label::from(row.label.as_str()))
     }
 
-    /// How far `row` is, `own` the rows of its plan and `plans` those of the tasks it may name.
-    pub(crate) fn row_state(&self, row: &Row, own: &[Row], plans: &Plans) -> RowState {
-        // Behind `done` the plan often writes how it went, which leaves nothing to do.
-        if row.done() || row.half_done() {
-            return RowState::Done;
-        }
-        if row.closed() || row.half_closed() {
-            return RowState::Dropped;
-        }
-        let waits = row.wait(own, |task| Some(plans.get(task)?.rows.as_slice()), &plans.outside);
-        match waits.is_some() || self.owners(row).is_empty() {
-            true => RowState::Waiting,
-            false => RowState::Held,
-        }
-    }
-
     /// The standing members that own `row`.
     pub(crate) fn owners(&self, row: &Row) -> Vec<MemberName> {
-        let standing = self.directory.staff.iter();
+        let standing = self.directory.staff.keys();
         let names = standing.filter_map(|member| self.directory.names.get(member));
         let owning = names.filter(|name| row.owned_by(name));
         owning.filter_map(|name| name.parse().ok()).collect()

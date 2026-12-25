@@ -5,10 +5,10 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 
-use co_core::{Approvals, Build, Config, Env, PrState, SlackLevel, System};
+use co_core::{Approvals, Build, Config, Env, PrState, System};
 use co_fixtures::Suite;
 use co_fixtures::github::Repo as _;
-use co_reader::{Files, Leaving, Page, Request, Server, Shelf, ShelfLooks, Stays};
+use co_reader::{Files, Leaving, Page, Request, Server, Shelf, ShelfLooks, SlackLevel, SlackSource, Stays};
 use serde::Deserialize;
 
 use crate::look::{Asked, Response};
@@ -23,7 +23,7 @@ struct Desk {
 /// A source as the settings write it.
 #[derive(Deserialize)]
 struct Sources {
-    source: Vec<co_core::SlackSource>,
+    source: Vec<SlackSource>,
 }
 
 const SOURCES: &str = r#"
@@ -83,9 +83,7 @@ impl Desk {
                 fs::write(file, text).expect("a file");
             }
             symlink("../src/secret.rs", clone.join("docs/way-out.md")).expect("a link");
-            clone.run(&["add", "."]);
-            clone.run(&["commit", "-q", "-m", "all"]);
-            let commit = clone.run(&["rev-parse", "HEAD"]).parse().expect("a commit");
+            let commit = clone.commit_all("all").parse().expect("a commit");
             fs::write(clone.join("docs/refunds.md"), "A refund takes a year.\n").expect("a later text");
             clone.run(&["commit", "-q", "-am", "later than the commit that is read"]);
             files.push(Files {

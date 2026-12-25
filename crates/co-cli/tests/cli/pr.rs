@@ -11,7 +11,7 @@ use clap::Parser;
 use co_cli::cmd::company::MergeArgs;
 use co_core::company::APP_LOGIN;
 use co_core::daemon::{Request, Route as _};
-use co_core::{Assigned, PrLinked};
+use co_core::{Assigned, Build, PrLinked};
 use co_fixtures::github::Repo;
 use co_fixtures::tasks::{REPO, TaskFolder, URL, pull, session};
 use co_fixtures::{Program, account, name};
@@ -21,8 +21,8 @@ use co_messages::queue::Item;
 use co_review::merge::MergeRequest;
 use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER};
-use co_store::store::StoreError;
-use co_store::task::{Task, Tasks};
+use co_store::store::{StoreError, Writer};
+use co_store::task::{NoCarry, Task, Tasks};
 use serde::Serialize;
 use tempfile::TempDir;
 
@@ -35,6 +35,8 @@ const NEW: &str = concat!("https://github.com/", account!(), "/", name!(), "/pul
 const FIRST: &str = concat!("https://github.com/", account!(), "/", name!(), "/pull/30");
 /// A PR from the same branch, linked after PR 31.
 const LATER: &str = concat!("https://github.com/", account!(), "/", name!(), "/pull/32");
+/// A PR of the repository whose list of licences the build's `consents.toml` names.
+const SHOP: &str = "https://github.com/ada/shop/pull/4";
 /// The branch the checkout and PR 31 share.
 const BRANCH: &str = "t-link";
 
@@ -125,7 +127,12 @@ impl Case {
     /// A task the manager opened and staffed with a developer and a team lead, which no manager routed.
     fn unrouted(&self) -> String {
         let manager = session("local_manager");
-        let task = self.folder.create("Unrouted", &manager).id;
+        self.staffed(self.folder.create("Unrouted", &manager).id)
+    }
+
+    /// `task` with a developer and a team lead: its id.
+    fn staffed(&self, task: String) -> String {
+        let manager = session("local_manager");
         for key in ["developer", "team-lead"] {
             let assigned = Assigned {
                 role: key.to_owned(),
@@ -198,6 +205,13 @@ impl Case {
         let compared = format!(
             r#"{{"status":"ahead","files":[{{"filename":"docs/flow.md","status":"modified","patch":"@@ -1 +1 @@","changes":2}}],"merge_base_commit":{{"sha":"{merge_base}"}}}}"#
         );
+        let changed = r#"[{"filename":"licences.toml","status":"modified","changes":1}]"#;
+        let licences = |list: &str| {
+            format!(
+                r#"{{"data":{{"repository":{{"commit":{{"oid":"{head}"}},"file":{{"text":"accepted = [{list}]"}}}}}}}}"#
+            )
+        };
+        let (added, agreed) = (licences("'MIT', 'Zlib'"), licences("'MIT'"));
         let repository = r#"{"default_branch":"main"}"#;
         let script = [
             "#!/bin/sh".to_owned(),
@@ -205,6 +219,18 @@ impl Case {
             "case \"$*\" in".to_owned(),
             format!("\"pr view {NEW} \"*) echo '{}' ;;", viewed(NEW)),
             format!("\"pr view {LATER} \"*) echo '{}' ;;", viewed(LATER)),
+            format!("\"pr view {SHOP} \"*) echo '{}' ;;", viewed(SHOP)),
+            format!("*\" repos/ada/shop/pulls/4/files\"*) echo '{changed}' ;;"),
+            format!(
+                "*\" at=refs/pull/4/head:licences.toml \"*) echo \"{}\" ;;",
+                added.replace('"', "\\\"")
+            ),
+            format!(
+                "*\" at=HEAD:licences.toml \"*) echo \"{}\" ;;",
+                agreed.replace('"', "\\\"")
+            ),
+            format!("\"api repos/ada/shop/compare/\"*) echo '{compared}' ;;"),
+            format!("\"api repos/ada/shop\") echo '{repository}' ;;"),
             format!("\"api repos/{REPO}/compare/\"*) echo '{compared}' ;;"),
             format!("\"api repos/{REPO}\") echo '{repository}' ;;"),
             "*) echo \"no stand-in for gh $*\" >&2; exit 1 ;;".to_owned(),
@@ -244,17 +270,11 @@ impl Checkout {
         Checkout { folder }
     }
 
-    /// What `git <args>` prints in the checkout.
-    fn git(&self, args: &[&str]) -> String {
-        self.folder.path().run(args)
-    }
-
     /// `text` committed as `file`: the new head.
     fn commit(&self, file: &str, text: &str) -> String {
         fs::write(self.folder.path().join(file), text).expect("the file");
-        self.git(&["add", file]);
-        self.git(&["commit", "-q", "-m", file]);
-        self.git(&["rev-parse", "HEAD"])
+        self.folder.path().commit_paths(&[file], file);
+        self.folder.path().head()
     }
 
     fn path(&self) -> PathBuf {
@@ -279,6 +299,35 @@ fn a_link_from_the_prs_branch_reads_the_pr_and_the_checkout_and_links_it() {
         case.sent.lock().expect("the messages").is_empty(),
         "a first link replaces nobody"
     );
+}
+
+/// Each link prints it, the second of the same PR too. Break: leave the question to the push.
+#[test]
+fn a_link_of_a_pr_that_adds_a_licence_prints_the_command_that_asks_for_a_yes() {
+    let case = Case::new();
+    let manager = session("local_manager");
+    let writer = Writer {
+        session: &manager,
+        routing: case.folder.routing(),
+        carry: &mut NoCarry,
+    };
+    let opened = case
+        .folder
+        .store()
+        .create("The shop", &["ada/shop".into()], writer, &Build::compiled())
+        .expect("a task");
+    let task = case.staffed(opened.id);
+    let checkout = Checkout::on(BRANCH);
+    let head = checkout.commit("a.txt", "one\n");
+    case.gh(&head, &"b".repeat(40));
+
+    for link in ["the first", "the second"] {
+        let ran = case.co("developer", &["pr", "link", &task, SHOP], &checkout.path());
+
+        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{link}: {}", ran.out);
+        let asks = format!("\n  co ask {task} \"May the shop's program carry code under Zlib\" ");
+        assert!(ran.out.contains(&asks), "{link}: {}", ran.out);
+    }
 }
 
 /// The first link of a task no manager routed prints
@@ -307,8 +356,8 @@ fn a_first_link_that_routes_a_task_says_so_and_tells_its_team_lead_once() {
     assert_eq!(case.inbox("team-lead"), [told]);
 }
 
-/// Break: tell the linker or the manager beside the lead, or drop the notice from the link. The staffed task holds one
-/// open PR of the developer already.
+/// Break: tell the linker or the manager beside the lead, drop the notice from the link, or leave its take of the row
+/// untold. The staffed task holds one open PR of the developer already.
 #[test]
 fn a_link_for_a_members_last_row_tells_its_team_lead() {
     let case = Case::new();
@@ -331,12 +380,13 @@ fn a_link_for_a_members_last_row_tells_its_team_lead() {
     case.gh(&head, &"b".repeat(40));
     let ran = case.co("developer", &["pr", "link", &case.task, NEW], &checkout.path());
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    let took = format!("{}: dry-developer took row A.", case.task);
     let last = format!(
         "{}: dry-developer owns 1 open row and has 2 open pull requests; no other row waits for them. Free rows that \
          fit: none.",
         case.task
     );
-    assert_eq!(case.inbox("team-lead"), [last]);
+    assert_eq!(case.inbox("team-lead"), [took, last]);
     assert_eq!((case.inbox("developer"), case.inbox("manager")), (vec![], vec![]));
     let none = format!(
         "{}: no other row of yours is left to work on. No row is free for you now.\n",
@@ -540,6 +590,7 @@ fn each_merge_line_gives_its_link_its_head_and_whether_it_is_joint() {
         unnamed: None,
         read: None,
         decision: None,
+        reverts: None,
     };
     let lines = [
         line("M-0001", URL, &head, false),
@@ -568,7 +619,13 @@ fn each_merge_line_gives_its_link_its_head_and_whether_it_is_joint() {
     };
     assert_eq!(args.requests(&lines).0, slice::from_ref(&said));
     let args = Merging::of(&[URL, "--at", &head, "--decision", "P-0003"]).expect("a PR without a line");
-    assert_eq!(args.requests(&[]).0, [said]);
+    assert_eq!(args.requests(&[]).0, slice::from_ref(&said));
+
+    let undone = ["--at", &head, "--reverts", FIRST];
+    let args = Merging::of(&[&[URL][..], &undone, &["--decision", "P-0003"]].concat()).expect("a revert");
+    let reverts = FIRST.parse().ok();
+    assert_eq!(args.requests(&[]).0, [MergeRequest { reverts, ..said }]);
+    assert!(Merging::of(&[&[URL][..], &undone].concat()).is_err(), "nobody's word");
 }
 
 /// Break: compare what two lines of one merge leave out, and the pull request merges twice.

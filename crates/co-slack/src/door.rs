@@ -7,11 +7,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use co_core::daemon::{Caller, Daemon, Handler, Reply, Route, Unanswered, ask};
-use co_core::{ChatMessage, CommandRunner, LaunchdJob, Pid, SlackSettings, Whole as _};
+use co_core::{ChatMessage, CommandRunner, LaunchdJob, Pid, Whole as _};
 use co_reader::Shelf;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
+use crate::settings::SlackSettings;
 use crate::team::{Cancelled, ChatAsker, ChatTask, Handover, News, NewsId, Team, TeamShut};
 
 /// How long the team has for an answer it need not wait for.

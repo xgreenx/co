@@ -4,10 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard};
 
-use co_core::{
-    Approvals, At, Beginning as _, ChatMessage, ChatPerson, SlackGrant, SlackPerson, SlackPlace, SlackRight,
-    SlackSettings, Whole as _,
-};
+use co_core::{Approvals, At, Beginning as _, ChatMessage, ChatPerson, SlackPerson, Whole as _};
 use co_reader::{Ask, Earlier, Leaving, Proof, Reply};
 use jiff::{SignedDuration, Timestamp};
 
@@ -15,9 +12,11 @@ use crate::book::{Book, BookError};
 use crate::call::{Slack, SlackCallError, SlackSelf};
 use crate::event::Heard;
 use crate::mind::{ChatQuestion, Mind};
+use crate::place::SlackPlace;
 use crate::record::{ChatRecord, ChatStep};
 use crate::room::Room;
 use crate::say::{Spot, Unsaid, Utterance};
+use crate::settings::{SlackGrant, SlackRight, SlackSettings};
 use crate::socket::ConnectionError;
 use crate::team::{
     Cancelled, ChatAsker, ChatTask, Handover, News, NewsId, NewsKind, TaskNews, TaskNewsKind, Team, TeamShut,

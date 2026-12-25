@@ -92,7 +92,7 @@ impl OnGitHub for OnRelease<'_> {
                 ),
                 by: None,
             },
-            (false, Some(why)) => Stood::Never(format!("It was published otherwise. {why}")),
+            (false, Some(why)) => Stood::Never(format!("It was published, but not as you read it. {why}")),
         })
     }
 

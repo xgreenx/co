@@ -1,5 +1,7 @@
 //! A merge and an approval of a pull request: what GitHub shows of each, and how an account does it.
 
+use std::slice;
+
 use co_core::{PrState, PullRequestRef, Sha};
 use serde::Serialize;
 
@@ -7,7 +9,7 @@ use crate::act::{Act, ActError, Before, HeldBack, OnGitHub, Stood, WaitsOn};
 use crate::github::error::GitHubError;
 use crate::github::gh::Sign;
 use crate::github::rest::{MergeableState, Pulled};
-use crate::{AskAgain, Gh, GitHub, MergeMethod, ReviewState};
+use crate::{AskAgain, Gh, GitHub, MergeMethod, RequiredChecks, ReviewState};
 
 /// What marks a draft ready for review: REST has no call for it.
 const MARK_READY: &str = include_str!("../../graphql/mark_ready.graphql");
@@ -31,10 +33,8 @@ impl Pulled {
             state if self.draft && *state != MergeableState::Dirty => return None,
             MergeableState::Clean | MergeableState::HasHooks | MergeableState::Unstable => return None,
             MergeableState::Blocked | MergeableState::Behind if before.passes_rules() => return None,
-            MergeableState::Blocked => {
-                format!("a rule of {into} holds it back, such as a check or an approval that it lacks")
-            }
-            MergeableState::Behind => format!("it is behind {into}, and a rule asks for the newest"),
+            MergeableState::Blocked => "GitHub's rules hold it back: a check or an approval may be missing".into(),
+            MergeableState::Behind => format!("it has to be updated with {into} first"),
             MergeableState::Dirty => format!("it conflicts with {into}"),
             MergeableState::Unknown => "GitHub hasn't worked out yet whether it can merge".into(),
             MergeableState::Other(other) => format!("GitHub calls its merge {other:?}"),
@@ -103,7 +103,7 @@ impl<'a> OnPull<'a> {
             _ if pull.state != PrState::Open => Some("it is closed".into()),
             _ if pull.head.sha != *self.head => Some(format!("its newest commit is {} now", pull.head.sha)),
             _ => match self.goes_into(before).filter(|base| *base != into) {
-                Some(base) => Some(format!("it goes into {into} now, not into {base}")),
+                Some(base) => Some(format!("it now merges into {into}, and you were asked about {base}")),
                 None if self.merges.is_none() => None,
                 None if before.program && pull.draft => Some("it is a draft".into()),
                 None if pull.draft && !before.draft => Some("it was made a draft since".into()),
@@ -190,7 +190,7 @@ impl OnGitHub for OnPull<'_> {
                 }
             } else {
                 Stood::Never(format!(
-                    "it was merged otherwise: {} into {} by {by}",
+                    "{by} merged it otherwise: {} into {}",
                     pull.head.sha, pull.base.name
                 ))
             });
@@ -246,6 +246,25 @@ impl OnGitHub for OnPull<'_> {
             }),
             Err(_) => None,
         }
+    }
+
+    fn unpassed(&self, github: &Gh, before: &Before) -> Result<Option<String>, GitHubError> {
+        if self.merges.is_none() || before.pressed {
+            return Ok(None);
+        }
+        let read = github.checks(slice::from_ref(self.pr))?.remove(self.pr);
+        let Some(ci) = read else {
+            return Ok(Some("GitHub doesn't show how its checks stand".into()));
+        };
+        if ci.head != *self.head {
+            return Ok(Some(format!("its newest commit is {} now", ci.head)));
+        }
+        let lacks = (!ci.required.is_empty()).then(|| ci.required_checks());
+        let lacks = lacks.filter(|checks| *checks != RequiredChecks::Passed);
+        Ok(lacks.map(|checks| {
+            let (into, all) = (&ci.base, ci.required.join(", "));
+            format!("{into} requires {all}, and at this commit its checks are {checks}")
+        }))
     }
 
     fn ruled(&self) -> Option<&PullRequestRef> {

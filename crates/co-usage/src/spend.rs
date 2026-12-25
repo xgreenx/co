@@ -1,10 +1,11 @@
 //! What a member in another vendor's CLI spent as its launcher or the CLI's own store counted it.
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::Path;
+use std::{fs, io};
 
-use co_core::IfThere as _;
+use co_core::{CliTokens, IfThere as _};
+use co_sys::PlainFile as _;
 use jiff::Timestamp;
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
@@ -15,6 +16,30 @@ use crate::tokens::Tokens;
 
 /// The largest whole number a float holds exactly: a count past it is no count a launcher wrote.
 const EXACT: u64 = 1 << 53;
+
+/// The file in a launcher's folder that holds a line for each turn.
+pub(crate) const SPENDS: &str = "usage.jsonl";
+
+/// A turn as its launcher writes it, one line of `usage.jsonl`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TurnLine {
+    /// When the turn ended.
+    pub at: Timestamp,
+    /// The model it ran on.
+    pub model: String,
+    /// The messages it was summoned for.
+    pub asked: Vec<String>,
+    /// What it used, by the CLI's own count.
+    #[serde(flatten)]
+    pub tokens: CliTokens,
+}
+
+impl TurnLine {
+    /// Adds the turn to the file of the launcher whose folder is `folder`.
+    pub fn add_to(&self, folder: &Path) -> io::Result<()> {
+        folder.join(SPENDS).append_line(serde_json::to_vec(self)?)
+    }
+}
 
 /// One turn a launcher's `usage.jsonl` records: when it ended, the messages it was summoned for, and its summed tokens.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

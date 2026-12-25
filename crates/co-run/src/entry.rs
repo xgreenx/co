@@ -4,6 +4,7 @@ use std::fmt;
 use std::path::PathBuf;
 
 use co_core::{At, ProcessStart, Repo, Sha, TaskId};
+use jiff::SignedDuration;
 use serde::{Deserialize, Serialize};
 
 use crate::lanes::Lane;
@@ -39,8 +40,12 @@ pub struct What {
     pub alone: bool,
     /// Why only this machine can answer it.
     pub mac: Option<String>,
-    /// When a hold ends.
-    pub until: Option<At>,
+    /// Why only another machine may run it: with that one silent it waits, and never takes a turn here.
+    #[serde(default)]
+    pub server: Option<String>,
+    /// How long it may take once its turn came; without it a run goes to its end, and a hold until it is taken out.
+    #[serde(default)]
+    pub part: Option<SignedDuration>,
 }
 
 /// A run, as its file tells of it. The file tells and never commands: the process runs what it was started with.
@@ -62,18 +67,24 @@ pub struct Entry {
     /// Which of its lane's places it took then, from 1 on.
     #[serde(default)]
     pub place: Option<usize>,
+    /// Its last try on another machine that ran nothing of it, while it waits for that machine to answer somebody.
+    #[serde(default)]
+    pub shut: Option<Shut>,
     /// When it ended.
     pub ended: Option<At>,
     /// How it ended.
     pub end: Option<End>,
 }
 
-impl Entry {
-    /// Whether it goes before `other` while both wait: those in front first, then by number.
-    pub fn precedes(&self, other: &Entry) -> bool {
-        let place = |entry: &Entry| (entry.what.front.is_none(), entry.id);
-        place(self) < place(other)
-    }
+/// A try on another machine that was closed, silent or lost.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Shut {
+    /// When it ended.
+    pub at: At,
+    /// The number of the last run that was added by then.
+    pub newest: u64,
+    /// The others that were there or on their way since it began.
+    pub others: Vec<u64>,
 }
 
 /// How a run ended.
@@ -94,6 +105,8 @@ pub enum End {
     Answered(String),
     /// A hold reached its time.
     Released,
+    /// It went alone and took longer than this, so it was ended.
+    Over(SignedDuration),
 }
 
 impl fmt::Display for End {
@@ -107,6 +120,10 @@ impl fmt::Display for End {
             End::Refused => f.write_str("not run: its script refused, and its output says why"),
             End::Answered(answer) => write!(f, "not run: {answer}"),
             End::Released => f.write_str("released"),
+            End::Over(part) => write!(
+                f,
+                "ended after {part:#}, the longest that a run may go alone: split it, and others run between the parts"
+            ),
         }
     }
 }

@@ -10,6 +10,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use co_fixtures::company_session;
+use co_fixtures::daemon::Played;
 use co_messages::messages::Ring;
 use co_staff::doorbell::{Doorbell, RING_TIMEOUT};
 use nix::fcntl::{FcntlArg, FdFlag, fcntl};
@@ -98,7 +99,7 @@ fn a_folder_with_nothing_listening_takes_no_ring() {
 #[test]
 fn a_socket_its_session_left_takes_no_ring() {
     let sockets = Sockets::new();
-    drop(sockets.bind("local_x-1"));
+    Played::ended(&sockets.path("local_x-1"));
     assert!(sockets.path("local_x-1").exists());
     assert!(!sockets.doorbell(RING_TIMEOUT).ring(&company_session("local_x-1")));
 }

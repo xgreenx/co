@@ -12,7 +12,7 @@ use crate::envelope::{Kind, MessageId, Outgoing, SentTo};
 use crate::files::Attached;
 use crate::members::Reach;
 use crate::messages::mailroom::{Line, Mailroom};
-use crate::messages::record::{Ending, Parked, Record, Sent, Settling, Until};
+use crate::messages::record::{Parked, Record, Sent, Until};
 use crate::msg::answer_files::AnswerFiles;
 use crate::queue::{Resolve, ResolveRoute, Resolved};
 use crate::send::{Resolves, Sending};
@@ -200,7 +200,7 @@ impl Sending {
         let directory = &reach.directory;
         let named = directory.resolve(to)?;
         let taker = match named.as_slice() {
-            [one] if !directory.is_role(to) && directory.staff.contains(one) => one.clone(),
+            [one] if !directory.is_role(to) && directory.staff.contains_key(one) => one.clone(),
             _ => {
                 return Err(Refusal::new(format!(
                     "{to} names no one member of the staff: hand {item} to a member by name"
@@ -308,23 +308,19 @@ impl Sending {
         Ok(until)
     }
 
-    /// Reads `pr` once more after a park until it logged, and logs its settle when it merged or closed meanwhile: its
-    /// webhook came before any ask waited on it, so `watch.github` logged nothing. One that does not read is left to
-    /// the next webhook or the daemon's next start.
-    fn settled_meanwhile(&self, pr: &PullRequestRef) {
-        match self.settlements.settled(pr) {
+    /// Reads `pr` once more after a park until it or a merge line naming it logged, and logs its settle when it merged or
+    /// closed meanwhile: its webhook came before any ask waited on it, so `watch.github` logged nothing. One that does not
+    /// read is left to the next webhook or the daemon's next start.
+    pub(crate) fn settled_meanwhile(&self, pr: &PullRequestRef) {
+        match self.settlements.settling(pr) {
             Ok(None) => {}
-            Ok(Some(ending)) => {
-                let how = match ending {
-                    Ending::Closed => Settling::Closed,
-                    Ending::Merged(_) | Ending::Approved(_) | Ending::Removed(_) => Settling::Merged(None),
-                };
+            Ok(Some(how)) => {
                 if let Err(error) = self.room.settle(pr, self.now(), how) {
-                    tracing::warn!(%pr, %error, "queue.resolve: a PR that settled during its park did not log");
+                    tracing::warn!(%pr, %error, "queue.resolve: a PR that settled before an ask waited on it did not log");
                 }
             }
             Err(error) => {
-                tracing::warn!(%pr, %error, "queue.resolve: a PR did not read again after its park logged");
+                tracing::warn!(%pr, %error, "queue.resolve: a PR did not read again after an ask that waits on it logged");
             }
         }
     }

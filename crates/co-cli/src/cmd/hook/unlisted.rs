@@ -7,8 +7,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use co_core::daemon::{Daemon, Unanswered, ask};
-use co_core::{Build, ConfigError, Env, Home, Refusal, System};
+use co_core::{Build, ConfigError, Env, Home, MANAGER, Refusal, System};
 use co_messages::awaited::{Item, ListRoute};
+use co_messages::question::{Mine, MineRoute};
 use co_staff::agent::{AgentError, Spent};
 use co_staff::judge::{Judged, Verdict};
 use co_sys::{OwnFolder as _, PlainFile as _};
@@ -70,8 +71,8 @@ pub enum Unjudged {
     /// What the conversation was held on did not read or write.
     #[error(transparent)]
     Held(#[from] LinesError),
-    /// The daemon did not say what stands on the owner's list.
-    #[error("the owner's list did not read: {0}")]
+    /// The daemon did not say what stands on the owner's list, or what the member asked.
+    #[error("the open items did not read: {0}")]
     List(#[source] Unanswered),
     /// The judge gave no answer.
     #[error("the judge: {0}")]
@@ -143,6 +144,8 @@ pub struct JudgedReply {
 
 /// A reply whose turn may be held.
 pub struct Unlisted {
+    /// Whether its member puts items on the owner's list, as a manager does; any other asks the next role.
+    lists: bool,
     lines: Lines,
     conversation: Conversation,
     reply: String,
@@ -169,8 +172,10 @@ impl Unlisted {
         reply: String,
     ) -> Result<Option<Unlisted>, Unjudged> {
         let lines = Lines::of(&home);
-        let held = AsksToml::of(build)?.holds(lines.role(&conversation)?.as_deref());
+        let role = lines.role(&conversation)?;
+        let held = AsksToml::of(build)?.holds(role.as_deref());
         Ok(held.then_some(Unlisted {
+            lists: role.as_deref() == Some(MANAGER),
             lines,
             conversation,
             reply,
@@ -204,7 +209,16 @@ impl Unlisted {
         if let Err(error) = self.log(ctx, &line) {
             tracing::warn!(%error, "co hook stop: the judged reply is not in the log");
         }
-        (went == Went::Held).then(|| Open(sentences).to_string())
+        self.goes_on(went, sentences)
+    }
+
+    /// What a turn that went so goes on with, for `sentences` that stand on no item; none where it ended.
+    pub fn goes_on(&self, went: Went, sentences: &[String]) -> Option<String> {
+        let open = Open {
+            sentences,
+            lists: self.lists,
+        };
+        (went == Went::Held).then(|| open.to_string())
     }
 
     /// The judge's word on the reply and on what the turn was held on before, against the list `daemon` holds. The
@@ -227,7 +241,15 @@ impl Unlisted {
             });
         }
         let items: Vec<Item> = ask::<ListRoute>(daemon, &(), DEADLINE).map_err(Unjudged::List)?;
-        let open: Vec<(u32, &str)> = items.iter().map(|item| (item.n, item.what.as_str())).collect();
+        let mut open: Vec<String> = items.iter().map(|item| format!("{}: {}", item.n, item.what)).collect();
+        // Another role's question goes to the next role first, and stands on the owner's list only once it gets there.
+        if !self.lists {
+            let mine: Vec<Mine> = ask::<MineRoute>(daemon, &(), DEADLINE).map_err(Unjudged::List)?;
+            open.extend(
+                mine.iter()
+                    .map(|question| format!("{}: {}", question.id, question.what)),
+            );
+        }
         room.make_own().map_err(|source| Unjudged::Room {
             path: room.to_owned(),
             source,
@@ -268,13 +290,24 @@ impl Unlisted {
 }
 
 /// What the member reads when the turn goes on.
-struct Open<'s>(&'s [String]);
+struct Open<'s> {
+    sentences: &'s [String],
+    /// Whether the member puts items on the owner's list.
+    lists: bool,
+}
 
 impl fmt::Display for Open<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("The owner still has to act on this, and it stands on no item of their list:\n")?;
-        for sentence in self.0 {
+        for sentence in self.sentences {
             writeln!(f, "> {sentence}")?;
+        }
+        if !self.lists {
+            return f.write_str(
+                "Ask each before the turn ends: `co ask <task> \"<the question, or what they do>\" --why \"<the \
+                 situation>\"`, with a `--choice` for each answer. It goes to whom your role escalates to, who answers or \
+                 passes it on.",
+            );
         }
         f.write_str(
             "Put each on the list before the turn ends: `co wait add \"<what they do>\" --act \"<the act>\"` for an act \

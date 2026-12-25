@@ -42,7 +42,7 @@ use co_page::talk::{self, Talk, TalkRoute};
 use co_page::tasks::{Standing, TasksRoute};
 use co_page::waits::{OnOwner, WaitsRoute};
 use co_page::wishes::{Wishes, WishesRoute};
-use co_shown::{PageLook, SignIn, Site};
+use co_shown::{PageLook, SignIn, Site, Speech};
 use co_watch::versions::{Document, Failed, VersionsRoute};
 use co_web::{AtDoor, CONNECTIONS, PAGES, Server, WebPage};
 use flate2::read::GzDecoder;
@@ -50,6 +50,8 @@ use serde_json::value::RawValue;
 use tempfile::TempDir;
 
 mod sample;
+#[cfg(target_os = "macos")]
+mod speech;
 mod web_page;
 
 use web_page::Laid;
@@ -309,11 +311,21 @@ impl Page {
 
     /// The page of a company with the files of `laid`, or with none.
     fn laid(way: Way, laid: Option<WebPage>, company: impl Daemon + Send + Sync + 'static) -> Page {
+        Page::serving(way, laid, company, None)
+    }
+
+    /// The page of a company with the files of `laid`, or with none, and the microphone of `speech`.
+    fn serving(
+        way: Way,
+        laid: Option<WebPage>,
+        company: impl Daemon + Send + Sync + 'static,
+        speech: Option<Speech>,
+    ) -> Page {
         let folder = tempfile::tempdir().expect("a folder");
         let socket = folder.path().join("page.sock");
         let listener = UnixListener::bind(&socket).expect("the socket binds");
         let files = Files::beside(folder.path());
-        thread::spawn(move || Server::new(Page::site(), laid, company, files).serve(way, &listener));
+        thread::spawn(move || Server::new(Page::site(), laid, company, files, speech).serve(way, &listener));
         Page { socket, folder }
     }
 
@@ -1726,7 +1738,7 @@ fn the_owner_s_own_network_is_served_while_the_internet_s_connections_are_held()
     let ((inner, inside), (outer, internet)) = (at("page.sock"), at("page-internet.sock"));
     let files = Files::beside(folder.path());
     let laid = Laid::small().read().expect("a page");
-    let server = Arc::new(Server::new(Page::site(), Some(laid), Company::default(), files));
+    let server = Arc::new(Server::new(Page::site(), Some(laid), Company::default(), files, None));
     for (way, listener) in [(Way::Inside, inside), (Way::Internet, internet)] {
         let server = Arc::clone(&server);
         thread::spawn(move || server.serve(way, &listener));

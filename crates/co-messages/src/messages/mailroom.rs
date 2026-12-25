@@ -945,6 +945,18 @@ impl Mailroom {
         queues
     }
 
+    /// Whether `member` owes `asker` an answer.
+    pub fn owes(&self, member: &str, asker: &str) -> bool {
+        let inbox = self.index.inboxes.get(member);
+        inbox.is_some_and(|inbox| inbox.open().any(|ask| ask.sent.sender == asker))
+    }
+
+    /// When `asker` sent the last ask that somebody owes it an answer to; none where nobody does.
+    pub fn awaits(&self, asker: &str) -> Option<At> {
+        let open = self.index.inboxes.values().flat_map(Inbox::open);
+        open.filter(|ask| ask.sent.sender == asker).map(|ask| ask.sent.at).max()
+    }
+
     /// Each open ask with the member that owes its answer, by member.
     pub(crate) fn open_asks(&self) -> Vec<(&str, &Ask)> {
         let inboxes = self.index.inboxes.iter();
@@ -1510,6 +1522,12 @@ impl Index {
             Record::DecisionsShown(shown) => {
                 self.decisions_shown.insert(shown.member.clone(), shown.clone());
             }
+            Record::Taken(taken) if taken.by == WATCHER => {
+                for inbox in self.inboxes.values_mut().filter(|inbox| inbox.ask(taken.id).is_some()) {
+                    inbox.withdrawn(taken.id);
+                    self.answered.insert(taken.id);
+                }
+            }
             Record::Taken(taken) => {
                 let inbox = self.inbox(&taken.by);
                 if inbox.ask(taken.id).is_some() {
@@ -1583,10 +1601,9 @@ impl Index {
                 asked.map(|open| (answered(open.ask), ended.at)).into_iter().collect()
             }
             Record::Taken(taken)
-                if self
-                    .inboxes
-                    .get(&taken.by)
-                    .is_some_and(|inbox| inbox.ask(taken.id).is_some()) =>
+                if self.inboxes.iter().any(|(member, inbox)| {
+                    (*member == taken.by || taken.by == WATCHER) && inbox.ask(taken.id).is_some()
+                }) =>
             {
                 vec![(Came::Answered(taken.id), taken.at)]
             }

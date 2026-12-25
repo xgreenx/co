@@ -11,9 +11,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use co_core::daemon::Socket;
-use co_core::{Approvals, At, CommandRunner, Env, Refusal, SlackSettings, System};
+use co_core::{Approvals, At, CommandRunner, Env, Refusal, System};
 use co_reader::{Answerer, ApiKey, Ask, AskError, Asking, Replied, ReplyError};
-use co_slack::{Attendant, Book, ChatQuestion, Door, Mind, Patience, Slack, SlackHost};
+use co_slack::{Attendant, Book, ChatQuestion, Door, Mind, Patience, Slack, SlackHost, SlackSettings};
 use co_sys::OwnFolder as _;
 use jiff::Timestamp;
 

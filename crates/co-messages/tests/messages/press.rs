@@ -370,7 +370,7 @@ impl Page {
         else {
             panic!("{stand:?}");
         };
-        assert!(said.contains("The approval is given") && said.contains(why), "{said}");
+        assert!(said.contains("You approved it") && said.contains(why), "{said}");
     }
 
     /// Why `press` starts nothing.
@@ -865,7 +865,7 @@ fn a_press_that_waits_ends_after_seven_days_by_a_stop_of_all_work_and_with_its_s
         .read_again(|_| Err(Refusal::new("the sign-ins do not read")));
     assert!(page.waits_for().is_some());
     page.restarted().read_again(|browser| Ok(*browser != laptop()));
-    assert!(matches!(page.stand(), Stand::Failed { why, .. } if why.contains("sign-in ended")));
+    assert!(matches!(page.stand(), Stand::Failed { why, .. } if why.contains("signed out")));
     assert_eq!(page.started().len(), 1);
 }
 
@@ -901,7 +901,7 @@ fn a_merge_taken_back_after_its_approval_leaves_the_approval() {
     let page = Page::with(merge(true), vec![done(), waits(WaitsOn::Conflict)]);
     page.press();
     let stand = page.pressing.take_back(1).expect("it waits");
-    let card = "The approval is given. It stays on GitHub. The merge was taken back.";
+    let card = "You approved it. The merge is cancelled; your approval stays on GitHub.";
     assert!(matches!(&stand, Stand::Failed { why, .. } if why == card), "{stand:?}");
 }
 
@@ -936,7 +936,7 @@ fn a_stop_after_the_approval_leaves_the_merge_to_the_next_press() {
     );
     *page.world.reads.lock().expect("the answers") = vec![done()];
     page.pressing.read_again(signed_in);
-    assert!(matches!(page.stand(), Stand::Failed { why, next: Some(_), .. } if why.contains("The approval is given")));
+    assert!(matches!(page.stand(), Stand::Failed { why, next: Some(_), .. } if why.contains("You approved it")));
     assert_eq!(page.started(), []);
 }
 
@@ -998,7 +998,7 @@ fn a_button_changed_or_taken_off_after_the_approval_stops_the_merge() {
     page.pressing.room.add(vec![Record::AwaitedDone(done)]).expect("a log");
     begun.finish();
     assert_eq!(page.started(), [(approval(), true)]);
-    assert!(page.told()[1].contains("The approval is given"), "{:?}", page.told());
+    assert!(page.told()[1].contains("You approved it"), "{:?}", page.told());
     assert_eq!(page.pressing.room.read(|mailroom| mailroom.open_presses().count()), 0);
 }
 
@@ -1089,4 +1089,19 @@ fn an_end_of_an_unknown_kind_reads_as_one_nobody_can_tell() {
         read(r#"{"is": "queued", "place": 3}"#),
         Seen::Unknown { until: None, .. }
     ));
+}
+
+/// Breaks: hand the owner the cause as the program tells it, which only its settings' keeper can mend; or send them to
+/// that keeper where a second press would do.
+#[test]
+fn an_act_that_nobody_is_set_up_to_start_says_who_mends_it() {
+    let refused = NotPressed::from(ActError::NoStart);
+    assert!(
+        refused.to_string().ends_with("The team lead has to mend it"),
+        "{refused}"
+    );
+    let silent = NotPressed::from(ActError::Unanswered("no end in time".into()));
+    assert!(silent.to_string().ends_with("Press again"), "{silent}");
+    let stands = NotPressed::from(ActError::Stands("it is a draft".to_owned()));
+    assert_eq!(stands.to_string(), "it is a draft");
 }

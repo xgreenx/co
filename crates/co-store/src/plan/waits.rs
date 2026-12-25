@@ -4,14 +4,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::{Arc, LazyLock};
 
-use co_core::{Body, Finished, PrState, PullRequestRef, TaskId, pattern};
+use co_core::{Body, Finished, PrState, PullRequestRef, QuestionId, ReleaseRef, Repo, TaskId, pattern};
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
+use percent_encoding::percent_decode_str;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
-use super::{Plan, Row};
+use super::{Plan, Row, RowState};
+use crate::raised::{self, Answer, TaskQuestions};
 use crate::store::StoreError;
 use crate::task::Task;
 
@@ -23,6 +25,10 @@ const NOTHING: [&str; 7] = ["", "-", "–", "—", "none", "any", "now"];
 static OPENING: LazyLock<Regex> = pattern!(r"(?i)^(?:starts after|after|waits for|waits on)\s+");
 /// What stands between two names.
 static BETWEEN: LazyLock<Regex> = pattern!(r"\s*[,;]\s*(?:and\s+)?|\s+and\s+");
+/// The page of a release on GitHub: its repository, and its tag as a browser writes it.
+static RELEASE_PAGE: LazyLock<Regex> = pattern!(r"^https://github\.com/([\w.-]+/[\w.-]+)/releases/tag/([^\s?#]+)$");
+/// What the page of a draft has in the place of a tag begins with.
+const DRAFT: &str = "untagged-";
 
 /// One thing a cell of names says a row waits for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,6 +37,27 @@ pub struct Need {
     pub text: String,
     /// What that is.
     pub what: What,
+}
+
+/// How a question stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Asked {
+    /// Nobody ended it.
+    Open,
+    /// It ended so.
+    Ended(Answer),
+}
+
+impl Asked {
+    /// Whether `words` begin with the word `answer`, in any case: `Yes: the menu goes live` begins with `yes`.
+    fn begins(words: &str, answer: &str) -> bool {
+        let words = words.trim_start();
+        let Some(head) = words.get(..answer.len()) else {
+            return false;
+        };
+        let rest = &words[answer.len()..];
+        head.eq_ignore_ascii_case(answer) && !rest.starts_with(char::is_alphanumeric)
+    }
 }
 
 /// What a name in a cell stands for.
@@ -45,8 +72,34 @@ pub enum What {
     },
     /// A pull request, until it is merged.
     Request(PullRequestRef),
+    /// A release, until GitHub shows it as published.
+    Release(ReleaseRef),
+    /// The page of a draft in this repository, whose address no release that is out has.
+    Draft(Repo),
     /// A day, until it begins in UTC.
     Day(Date),
+    /// A question of a task, until it is answered: with `answer`, by words that begin with it, as `Q-0012 yes`.
+    Question {
+        /// The question.
+        id: QuestionId,
+        /// The answer the row waits for; none for any.
+        answer: Option<String>,
+    },
+}
+
+impl What {
+    /// The release that `name` is, as `release:owner/name@tag` or as the link of its page; none for another name.
+    fn release(name: &str) -> Option<What> {
+        let Some(page) = RELEASE_PAGE.captures(name) else {
+            return name.parse().ok().map(What::Release);
+        };
+        if page[2].starts_with(DRAFT) {
+            return page[1].parse().ok().map(What::Draft);
+        }
+        let tag = percent_decode_str(&page[2]).decode_utf8().ok()?;
+        let release = format!("release:{}@{tag}", &page[1]).parse();
+        release.ok().map(What::Release)
+    }
 }
 
 impl Need {
@@ -63,11 +116,23 @@ impl Need {
         names.filter(|name| !name.is_empty()).map(Need::of).collect()
     }
 
-    /// The one that `name` says: `Mark`, `T-0002 Runs` of another plan, a pull request's link or a day, `2026-12-31`.
+    /// The one that `name` says: `Mark`, `T-0002 Runs` of another plan, the link of a pull request or of
+    /// a release's page, or a day, `2026-12-31`.
     pub fn of(name: &str) -> Need {
         let text = name.to_owned();
+        let (first, answer) = name
+            .split_once(' ')
+            .map_or((name, None), |(id, rest)| (id, Some(rest.trim())));
+        if let Ok(id) = first.parse() {
+            let answer = answer.filter(|answer| !answer.is_empty()).map(str::to_owned);
+            let what = What::Question { id, answer };
+            return Need { text, what };
+        }
         if let Ok(request) = name.parse() {
             let what = What::Request(request);
+            return Need { text, what };
+        }
+        if let Some(what) = What::release(name) {
             return Need { text, what };
         }
         if let Some(day) = name.parse::<Date>().ok().filter(|day| day.to_string() == name) {
@@ -90,7 +155,7 @@ impl Need {
     pub fn row<'n>(&'n self, own: &'n str) -> Option<(&'n str, &'n str)> {
         match &self.what {
             What::Row { task, id } => Some((task.as_ref().map_or(own, TaskId::as_str), id)),
-            What::Request(_) | What::Day(_) => None,
+            What::Request(_) | What::Release(_) | What::Draft(_) | What::Day(_) | What::Question { .. } => None,
         }
     }
 }
@@ -101,12 +166,16 @@ impl Need {
 pub enum Stands {
     /// It has work left.
     Open,
-    /// It is done, merged or begun.
+    /// It is done, merged, published or begun.
     Done,
     /// It was given up or closed without a merge, so what the row waits for never came.
     Dropped,
     /// Its task closed while it had work left.
     Left,
+    /// The question it waits for was taken back by its asker.
+    TakenBack,
+    /// The question it waits for one answer to was answered with no words kept to judge that by.
+    Unjudged,
     /// No plan read here has a row of this name, and no log its end.
     Unknown,
 }
@@ -114,7 +183,10 @@ pub enum Stands {
 impl Stands {
     /// Whether it never comes as things stand.
     pub fn never(self) -> bool {
-        matches!(self, Stands::Dropped | Stands::Left | Stands::Unknown)
+        matches!(
+            self,
+            Stands::Dropped | Stands::Left | Stands::Unknown | Stands::TakenBack | Stands::Unjudged
+        )
     }
 }
 
@@ -145,11 +217,16 @@ impl Stands {
     }
 }
 
-/// How the things that rows name and no plan holds stand: pull requests by the tasks' logs, days by the clock.
+/// How the things that rows name and no plan holds stand: pull requests and releases by the tasks'
+/// logs, days by the clock.
 #[derive(Clone, Debug, Default)]
 pub struct Outside {
     requests: BTreeMap<PullRequestRef, Stands>,
+    /// The releases that are out.
+    published: BTreeSet<ReleaseRef>,
     today: Date,
+    /// How each question of the open tasks stands; none where nobody told them, and every question then waits.
+    questions: Option<BTreeMap<QuestionId, Asked>>,
 }
 
 impl Outside {
@@ -158,12 +235,45 @@ impl Outside {
         let named = rows.into_iter().flat_map(|row| &row.needs);
         let named = named.filter_map(|need| match &need.what {
             What::Request(request) => Some(request),
-            What::Row { .. } | What::Day(_) => None,
+            What::Row { .. } | What::Release(_) | What::Draft(_) | What::Day(_) | What::Question { .. } => None,
         });
         let requests = named.map(|request| (request.clone(), Outside::request(request, tasks)));
         Outside {
             requests: requests.collect(),
+            published: tasks.iter().flat_map(|task| &task.published).cloned().collect(),
             today: now.to_zoned(TimeZone::UTC).date(),
+            questions: None,
+        }
+    }
+
+    /// It with how the questions of `told` stand, and one nobody asked unknown.
+    pub fn told(mut self, told: &TaskQuestions) -> Outside {
+        let asked = |raised: &raised::Raised| match (&raised.id, &raised.stands) {
+            (raised::RaisedId::Question(id), raised::Stands::Open { .. }) => Some((*id, Asked::Open)),
+            (raised::RaisedId::Question(id), raised::Stands::Ended(_)) => {
+                Some((*id, Asked::Ended(told.answer(id).cloned().unwrap_or(Answer::Wordless))))
+            }
+            (raised::RaisedId::Blocker(_), _) => None,
+        };
+        self.questions = Some(told.all().filter_map(asked).collect());
+        self
+    }
+
+    /// How `question` stands for a row that waits for `answer`, or for any where none: open while nobody told the
+    /// questions, dropped once another answer ended it, and unjudged where no words of the answer were kept.
+    fn question(&self, question: &QuestionId, answer: Option<&str>) -> Stands {
+        let Some(told) = &self.questions else {
+            return Stands::Open;
+        };
+        match told.get(question) {
+            None => Stands::Unknown,
+            Some(Asked::Open) => Stands::Open,
+            Some(Asked::Ended(Answer::TakenBack)) => Stands::TakenBack,
+            Some(Asked::Ended(Answer::Wordless)) if answer.is_some() => Stands::Unjudged,
+            Some(Asked::Ended(Answer::Words(words))) if answer.is_some_and(|answer| !Asked::begins(words, answer)) => {
+                Stands::Dropped
+            }
+            Some(Asked::Ended(_)) => Stands::Done,
         }
     }
 
@@ -194,12 +304,19 @@ impl fmt::Display for Needed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "`{}`", self.need.text)?;
         let request = matches!(self.need.what, What::Request(_));
+        let question = matches!(self.need.what, What::Question { .. });
+        let draft = matches!(self.need.what, What::Draft(_));
         f.write_str(match self.stands {
             Stands::Open | Stands::Done => "",
             Stands::Dropped if request => " (closed without a merge)",
+            Stands::Dropped if question => " (answered otherwise)",
+            Stands::TakenBack => " (taken back)",
+            Stands::Unjudged => " (answered with no words to judge it by)",
             Stands::Dropped => " (dropped)",
             Stands::Left => " (open in a closed task)",
             Stands::Unknown if request => " (linked in no task)",
+            Stands::Unknown if question => " (asked in no open task)",
+            Stands::Unknown if draft => " (a draft's page)",
             Stands::Unknown => " (no such row)",
         })
     }
@@ -226,6 +343,22 @@ impl fmt::Display for Wait {
     }
 }
 
+impl Need {
+    /// How it stands: of its plan's rows `own`, of those `others` gives of another task's plan, and of `outside`.
+    fn stands<'p>(&self, own: &[Row], others: &impl Fn(&TaskId) -> Option<&'p [Row]>, outside: &Outside) -> Stands {
+        match &self.what {
+            What::Row { task: None, id } => Stands::of(id, own),
+            What::Row { task: Some(task), id } => others(task).map_or(Stands::Unknown, |rows| Stands::of(id, rows)),
+            What::Request(request) => outside.requests.get(request).copied().unwrap_or(Stands::Unknown),
+            What::Draft(_) => Stands::Unknown,
+            What::Release(release) if outside.published.contains(release) => Stands::Done,
+            What::Day(day) if *day <= outside.today => Stands::Done,
+            What::Release(_) | What::Day(_) => Stands::Open,
+            What::Question { id, answer } => outside.question(id, answer.as_deref()),
+        }
+    }
+}
+
 impl Row {
     /// Whether its state is [`WAITING`] alone: it stands ready once what it names has come.
     pub(crate) fn is_waiting(&self) -> bool {
@@ -247,14 +380,7 @@ impl Row {
             }
         };
         for need in &self.needs {
-            let stands = match &need.what {
-                What::Row { task: None, id } => Stands::of(id, own),
-                What::Row { task: Some(task), id } => others(task).map_or(Stands::Unknown, |rows| Stands::of(id, rows)),
-                What::Request(request) => outside.requests.get(request).copied().unwrap_or(Stands::Unknown),
-                What::Day(day) if *day <= outside.today => Stands::Done,
-                What::Day(_) => Stands::Open,
-            };
-            add(need.clone(), stands);
+            add(need.clone(), need.stands(own, &others, outside));
         }
         let rows = own.iter().filter(|other| other.open() || other.closed());
         for other in rows.filter(|other| self.waits_for(other)) {
@@ -300,14 +426,20 @@ pub struct Waits {
     /// How each row stood that a task's log has ended, by the task and the row's id: a plan may have dropped its line.
     ended: BTreeMap<String, BTreeMap<String, Stands>>,
     outside: Outside,
+    /// What each row of an open task waits for since its member let it go, by the task and the row's id.
+    left: BTreeMap<String, BTreeMap<String, Vec<Need>>>,
+    /// The open requests linked to each row of an open task, by the task and the row's id.
+    linked: BTreeMap<String, BTreeMap<String, Vec<PullRequestRef>>>,
 }
 
 impl Waits {
-    /// Those of `tasks`, a store's, each with the plan that `text` reads for its id, at `now`.
+    /// Those of `tasks`, a store's, each with the plan that `text` reads for its id, at `now`, and the questions as
+    /// `told` tells them.
     pub fn of(
         tasks: &[Arc<Task>],
         text: impl Fn(&str) -> Result<String, StoreError>,
         now: Timestamp,
+        told: &TaskQuestions,
     ) -> Result<Waits, StoreError> {
         let read = |task: &Arc<Task>| Ok((task.id.clone(), Plan::from(text(&task.id)?.as_str()).rows()));
         let open = tasks.iter().filter(|task| task.open()).map(read);
@@ -316,7 +448,7 @@ impl Waits {
         let named: BTreeSet<&str> = needs
             .filter_map(|need| match &need.what {
                 What::Row { task, .. } => task.as_ref().map(TaskId::as_str),
-                What::Request(_) | What::Day(_) => None,
+                What::Request(_) | What::Release(_) | What::Draft(_) | What::Day(_) | What::Question { .. } => None,
             })
             .collect();
         let over = tasks
@@ -326,13 +458,43 @@ impl Waits {
         let known = tasks.iter().filter(|task| task.open() || closed.contains_key(&task.id));
         let ended = known.map(|task| (task.id.clone(), Waits::ends(task))).collect();
         let every: Vec<&Task> = tasks.iter().map(|task| &**task).collect();
-        let outside = Outside::of(open.values().flatten(), &every, now);
+        let outside = Outside::of(open.values().flatten(), &every, now).told(told);
+        let left = tasks
+            .iter()
+            .filter(|task| task.open())
+            .map(|task| (task.id.clone(), Waits::left(task)));
+        let linked = tasks
+            .iter()
+            .filter(|task| task.open())
+            .map(|task| (task.id.clone(), Waits::linked(task)));
         Ok(Waits {
             open,
             closed,
             ended,
             outside,
+            left: left.collect(),
+            linked: linked.collect(),
         })
+    }
+
+    /// The open requests linked to each row of `task`.
+    fn linked(task: &Task) -> BTreeMap<String, Vec<PullRequestRef>> {
+        let mut linked: BTreeMap<String, Vec<PullRequestRef>> = BTreeMap::new();
+        for (pr, _) in task.unsettled_links() {
+            if let Some(row) = task.pr_rows.get(pr) {
+                linked.entry(row.clone()).or_default().push(pr.clone());
+            }
+        }
+        linked
+    }
+
+    /// What each row of `task` waits for since its last let-go.
+    fn left(task: &Task) -> BTreeMap<String, Vec<Need>> {
+        let waits = task
+            .row_lefts
+            .iter()
+            .map(|(row, left)| (row.clone(), left.waits.iter().map(|one| Need::of(one)).collect()));
+        waits.collect()
     }
 
     /// How each row that `task`'s log has ended stood at its last end.
@@ -359,9 +521,30 @@ impl Waits {
         row.held(self.needed(task, row))
     }
 
+    /// How `row` of the open task `task` stands now.
+    pub fn state<'a>(&'a self, task: &str, row: &'a Row) -> RowState<'a> {
+        let linked = self.linked.get(task).and_then(|rows| rows.get(row.id()));
+        RowState::of(row, self.wait(task, row), linked.into_iter().flatten().collect())
+    }
+
     /// What `row` of the open task `task` names to wait for, and how each stands.
     pub fn needed(&self, task: &str, row: &Row) -> Vec<Needed> {
-        let mut needed = row.needed(self.rows(task), |other| self.named(other), &self.outside);
+        let others = |other: &TaskId| self.named(other);
+        let mut needed = row.needed(self.rows(task), others, &self.outside);
+        let left = self.left.get(task).and_then(|rows| rows.get(row.id()));
+        for need in left.into_iter().flatten() {
+            if needed.iter().all(|one| one.need.text != need.text) {
+                // A let-go's need stands in its log alone, where no lead takes the name out: a take-back ends it.
+                let stands = match need.stands(self.rows(task), &others, &self.outside) {
+                    Stands::TakenBack => Stands::Done,
+                    stands => stands,
+                };
+                needed.push(Needed {
+                    need: need.clone(),
+                    stands,
+                });
+            }
+        }
         for one in &mut needed {
             let Some((of, id)) = one.need.row(task) else {
                 continue;

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use co_core::company::OWNER;
-use co_core::{DecisionId, PullRequestRef, Refusal};
+use co_core::{At, DecisionId, PullRequestRef, Refusal};
 use co_ledger::Projects;
 use co_ledger::decisions::{Hold, Holding, Ledger, Level, Line, Moment, Over, PAGE, Reach};
 use co_store::log::LogRow as _;
@@ -26,6 +26,8 @@ fn day(now: Timestamp) -> Date {
 pub struct Yes {
     /// The decision that records it.
     pub decision: DecisionId,
+    /// When it was recorded.
+    pub(crate) at: At,
     /// What it settles.
     pub settles: String,
     /// The request whose merge it says yes to.
@@ -125,20 +127,34 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
 
     /// The owner's yes to the merge of `pr` that `id` records. Refused unless it is recorded and holds for `pr`: for a
     /// task that links it, its repository, a project that has it, or the company. One for a single act counts where it
-    /// links `pr`: the act is that merge, and no other request merges by it.
-    pub(crate) fn yes_to(&self, id: DecisionId, pr: &PullRequestRef) -> Result<Yes, CompanyError> {
+    /// links `pr`: the act is that merge, and no other request merges by it. For a revert it has to link `pr` or the
+    /// request `undone`, and its merger reads the latter first.
+    pub(crate) fn yes_to(
+        &self,
+        id: DecisionId,
+        pr: &PullRequestRef,
+        undone: Option<&PullRequestRef>,
+    ) -> Result<Yes, CompanyError> {
         let refused = |why: String| Refusal::new(format!("{pr} is not merged by {id}: {why}."));
         let store = self.store.as_ref();
         let ledger = Ledger::of(store)?;
         let decision = ledger
             .recorded(id)
             .ok_or_else(|| refused("nobody recorded it".to_owned()))?;
-        let links = [&decision.words, &decision.settles]
-            .into_iter()
-            .any(|text| PullRequestRef::linked(text).any(|linked| linked == *pr));
+        let texts = [&decision.words, &decision.settles];
+        let about = |pr: &PullRequestRef| {
+            texts
+                .iter()
+                .any(|text| PullRequestRef::linked(text).any(|linked| linked == *pr))
+        };
+        let links = about(pr);
+        let reverts = undone.is_some_and(about);
+        if let Some(undone) = undone.filter(|_| !links && !reverts) {
+            return Err(refused(format!("it links neither this request nor {undone}")).into());
+        }
         match ledger.hold(decision, &Moment::at(store, day(store.now()))) {
             Hold::Holds => {}
-            Hold::Over(Over::Used) if links => {}
+            Hold::Over(Over::Used) if links || reverts => {}
             Hold::Over(Over::Used) => {
                 let why = format!(
                     "it is for one act and does not link this request. It settles: {}",
@@ -159,6 +175,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         match reached {
             true => Ok(Yes {
                 decision: id,
+                at: decision.at,
                 settles: decision.settles.clone(),
                 pr: pr.clone(),
                 links,

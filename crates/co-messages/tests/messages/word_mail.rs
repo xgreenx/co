@@ -12,6 +12,7 @@ use co_messages::awaited::Item;
 use co_messages::envelope::{Kind, MessageId, Outgoing, SendRoute};
 use co_messages::files::{Attached, Files, Picked, Sum};
 use co_messages::messages::record::Sent;
+use co_messages::msg::answer_files::{NoteFiles, NoteFilesRoute};
 use co_messages::queue::{Resolve, Resolved};
 use co_messages::word::{Came, Company, Form, PauseNotices, Word, WordMail, Words};
 use co_store::called::called;
@@ -57,8 +58,8 @@ impl Company for Everybody {
         Ok((task.to_string() == "T-0001").then(|| ME.to_owned()))
     }
 
-    fn files(&self) -> BTreeSet<Sum> {
-        BTreeSet::new()
+    fn files(&self) -> Result<BTreeSet<Sum>, Refusal> {
+        Ok(BTreeSet::new())
     }
 }
 
@@ -93,7 +94,6 @@ impl Post {
             pause: PauseNotices {
                 room: Arc::clone(&desk.room),
                 staff: Arc::clone(&desk.sending.staff),
-                store: Arc::clone(tasks.shared().reading()),
                 clock: clock.clone(),
                 turn: Mutex::default(),
             },
@@ -135,7 +135,6 @@ impl Post {
             pause: PauseNotices {
                 room: Arc::clone(&self.mail.room),
                 staff: Arc::clone(&self.mail.staff),
-                store: Arc::clone(self.tasks.shared().reading()),
                 clock: self.mail.clock.clone(),
                 turn: Mutex::default(),
             },
@@ -377,7 +376,8 @@ fn an_answer_goes_to_its_word_and_rings_nobody() {
 }
 
 /// Breaks: judge the names alone, and a text takes a hidden task to the page; leave out what is stored, and the answer
-/// names a file nobody has; or look at the text alone for a repeat, and the same words with a file stay behind.
+/// names a file nobody has; or look at the text alone for a repeat, and the same words with a file stay behind; or let a
+/// note's files by unjudged, and a note shows what an answer may not.
 #[test]
 fn an_answer_takes_the_files_that_the_page_may_show() {
     let post = Post::new();
@@ -418,6 +418,15 @@ fn an_answer_takes_the_files_that_the_page_may_show() {
         let refused = sends(to, &files).expect_err(why);
         assert!(refused.contains(why), "{refused}");
     }
+    let resolving = post.desk.resolving();
+    let notes = NoteFiles {
+        files: resolving.files,
+        room: resolving.sending.room,
+    };
+    let judged = |file: &Attached| Desk::ask::<NoteFilesRoute, _>(notes.clone(), ME, &vec![file.clone().into()]);
+    let refused = judged(&hidden).expect_err("a note's text with a hidden task");
+    assert!(refused.contains("names what the page never shows"), "{refused}");
+    assert_eq!(judged(&picture), Ok(()));
 
     let log = |sent: Result<Resolved, String>| {
         let Ok(Resolved::Sent(sent)) = sent else {

@@ -260,6 +260,11 @@ fn a_signed_delivery_reaches_the_daemon_as_its_kind_repo_number_and_head() {
     assert_eq!(event.kind, Kind::PullRequest);
     assert_eq!(event.repo.as_str(), "ada/company");
     assert_eq!(event.number, Some(67));
+    let base = event.base.as_ref().expect("what it merges into");
+    assert_eq!(
+        (base.branch.as_str(), base.tip.as_str()),
+        ("main", "5bd3dd7ef4d3042d9befce18ff7bb417f0f84dd4")
+    );
     assert_eq!(
         event.head.as_ref().map(ToString::to_string).as_deref(),
         Some("fc6977918744db647f795427d83340b4bfc294fa")
@@ -845,6 +850,7 @@ fn events_are_announced_as_one_until_heard_and_each_still_reaches_its_route() {
         change: None,
         branch: None,
         workflow: None,
+        base: None,
     };
     hand(to_raw_value(&event).expect("an event's JSON"));
     for one in [prs, buttons] {

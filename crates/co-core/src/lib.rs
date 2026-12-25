@@ -11,6 +11,7 @@
 )]
 
 mod at;
+pub mod attached;
 pub mod blank;
 mod chat;
 mod clock;
@@ -54,17 +55,18 @@ mod whole;
 mod written;
 
 pub use at::{At, AtError, Minute};
-pub use chat::{ChatMessage, ChatPerson};
+pub use chat::{ChatMessage, ChatPerson, SlackConversation, SlackIdError, SlackPerson, SlackTime, SlackWorkspace};
 pub use clock::{Clock, SystemClock};
 pub use conclusion::{Conclusion, Unconcluded};
 pub use config::*;
 pub use deadline::Deadline;
 pub use event::{
     ActGranted, Assigned, Blocker, Body, Chatted, Created, Decision, Deployed, DispatchStarted, Dispatched, Event,
-    EventError, Finished, Fix, Granted, Joined, KeptBack, LastRows, Learned, LearnedError, LearnedOwed, Merged,
-    MergesWithoutOwner, Message, Moved, Paused, Pinned, PrHeld, PrLinked, PrOutside, PrRow, PrSettled, PrTagged,
-    PrUntagged, Ran, Released, ReposAdded, ReposRemoved, Resolved, Resumed, RouteName, Routed, RunGranted, Scope,
-    Standing, StepTaken, Tags, Taken, Trigger, Unassigned, Unplaced, Verdict, WindowGranted, json_lines,
+    EventError, Finished, Fix, Granted, Joined, KeptBack, LastRows, Learned, LearnedError, LearnedOwed, Left, Merged,
+    MergesWithoutOwner, Message, Moved, Paused, PieceNamed, Pinned, PrHeld, PrLinked, PrOutside, PrRow, PrSettled,
+    PrTagged, PrUntagged, Published, Ran, Released, ReposAdded, ReposRemoved, Resolved, Resumed, RouteName, Routed,
+    RunGranted, Scope, Standing, StepTaken, Tags, Taken, Told, Trigger, Unassigned, Unplaced, Verdict, WindowGranted,
+    json_lines,
 };
 pub use file_stamp::{FileStamp, LastChange};
 pub use git_dir::GitDir;
@@ -79,9 +81,9 @@ pub use okapi::Okapi;
 pub use orbit::Orbit;
 pub use pr_state::{PrState, PrStateError};
 pub use process::{
-    Attendance, Callers, Command, CommandRunner, Done, Env, Exited, FormerName, HOST_SESSION, HoldError,
+    Attendance, Callers, CliTokens, Command, CommandRunner, Done, Env, Exited, FormerName, HOST_SESSION, HoldError,
     LauncherRecord, LauncherRoots, LimitWindow, Own, Owned, Pid, PlanLimit, Presence, Proc, ProcessStart, RunError,
-    SessionRecord, SessionRecords, Sessions, SessionsError, System, Unwound, Waiting, Wakes,
+    SessionRecord, SessionRecords, Sessions, SessionsError, System, Wakes,
 };
 pub use realpath::Realpath;
 pub use refusal::{Refusal, Refuses};

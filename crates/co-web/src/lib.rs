@@ -13,17 +13,20 @@
 )]
 
 mod answer;
+mod body;
 mod copies;
 mod door;
 mod follow;
 mod question;
 pub mod sample;
+mod served;
 mod server;
 mod site;
-mod text;
+mod speech;
 mod web_page;
 
 pub use door::AtDoor;
 pub use follow::PAGES;
+pub use served::{PageSocket, Served};
 pub use server::{CONNECTIONS, Server};
 pub use web_page::{WebPage, WebPageError};

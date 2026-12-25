@@ -6,7 +6,10 @@ use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
 use co_core::{Build, ConfigError, Refusal, Repo};
+use jiff::SignedDuration;
 use serde::{Deserialize, Serialize};
+
+use crate::entry::What;
 
 /// The file's name in the build folder.
 const FILE: &str = "lanes.toml";
@@ -19,10 +22,64 @@ pub struct Lanes {
     /// How many runs of the main lane go at once.
     #[serde(default = "Lanes::one")]
     main: NonZeroUsize,
+    /// How many runs another machine takes at once.
+    #[serde(default = "Lanes::one")]
+    away: NonZeroUsize,
     #[serde(default)]
     front: BTreeMap<String, Front>,
+    /// What makes only this machine answer a run.
+    #[serde(default)]
+    mac: Mac,
     #[serde(default)]
     repo: BTreeMap<Repo, RepoRun>,
+}
+
+/// Why a run may stay here though GitHub's jobs would answer it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Mac {
+    /// The reasons; any text where there are none.
+    reasons: Vec<String>,
+}
+
+/// The reasons by which only this machine answers a run, on one line.
+impl fmt::Display for Mac {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.reasons.is_empty() {
+            true => f.write_str("a reason in your words"),
+            false => f.write_str(&self.reasons.join(", ")),
+        }
+    }
+}
+
+/// How many runs go at once in the lanes that may take more than one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Places {
+    /// The main lane's.
+    pub main: NonZeroUsize,
+    /// Those on another machine.
+    pub away: NonZeroUsize,
+}
+
+impl Default for Places {
+    /// One in each lane.
+    fn default() -> Places {
+        Places {
+            main: NonZeroUsize::MIN,
+            away: NonZeroUsize::MIN,
+        }
+    }
+}
+
+impl Places {
+    /// How many runs of `lane` go at once.
+    pub(crate) fn of(self, lane: Lane) -> NonZeroUsize {
+        match lane {
+            Lane::Short => NonZeroUsize::MIN,
+            Lane::Main => self.main,
+            Lane::Away => self.away,
+        }
+    }
 }
 
 /// A program the queue may start, with the first word after it where it needs one: `cargo test`.
@@ -49,6 +106,8 @@ pub struct Front {
     /// Whether nothing runs beside it.
     #[serde(default)]
     pub alone: bool,
+    /// How long one that goes alone may take from its turn on; without it, as long as it needs.
+    pub part: Option<SignedDuration>,
 }
 
 /// How a repository's runs start.
@@ -57,6 +116,8 @@ pub struct Front {
 struct RepoRun {
     /// The script that lays out the tree and runs the command, in the company's checkout.
     run: Option<PathBuf>,
+    /// The script that has another machine run the command, in the company's checkout.
+    away: Option<PathBuf>,
     /// The check on GitHub that answers some of its runs.
     ci: Option<Ci>,
 }
@@ -85,14 +146,18 @@ impl Program {
 pub enum Lane {
     /// Tests called by name in one crate or in the test programs of one name, or the check of one crate.
     Short,
-    /// Every other run.
+    /// Every other run here.
     Main,
+    /// A run on another machine, which takes nothing from those here. One that it does not take goes back to its lane.
+    Away,
 }
 
 co_core::named!(Lane);
 
-/// The options of `cargo` and of a test program whose value is the next word.
+/// The options of `cargo` and of a test program whose value is the next word, or stands behind a `=`.
 const VALUED: &[&str] = &[
+    "-p",
+    "--package",
     "--manifest-path",
     "--target-dir",
     "--lockfile-path",
@@ -165,7 +230,7 @@ struct Cargo<'c> {
     crates: Vec<&'c str>,
     /// The words that are neither options nor an option's value: for a test, the names it looks for.
     names: Vec<&'c str>,
-    /// Its other options, each with its value where that is the next word.
+    /// Its other options, each with its value.
     options: Vec<(&'c str, Option<&'c str>)>,
 }
 
@@ -183,17 +248,21 @@ impl<'c> Cargo<'c> {
             options: Vec::new(),
         };
         while let Some(word) = words.next() {
-            match word {
+            if !word.starts_with('-') {
+                cargo.names.push(word);
+                continue;
+            }
+            let (option, value) = match word.split_once('=') {
+                Some((option, value)) => (option, Some(value)),
+                None if VALUED.contains(&word) => (word, words.next()),
+                None => (word, None),
+            };
+            match option {
                 "--workspace" | "--all" => cargo.whole = true,
-                "-p" | "--package" => cargo.crates.extend(words.next()),
+                "-p" | "--package" => cargo.crates.extend(value),
                 "--" => {}
-                _ if let Some(named) = word.strip_prefix("--package=") => cargo.crates.push(named),
-                _ if let Some(named) = word.strip_prefix("-p") => cargo.crates.push(named),
-                _ if word.starts_with('-') => {
-                    let value = if VALUED.contains(&word) { words.next() } else { None };
-                    cargo.options.push((word, value));
-                }
-                _ => cargo.names.push(word),
+                _ if let Some(named) = option.strip_prefix("-p") => cargo.crates.push(named),
+                _ => cargo.options.push((option, value)),
             }
         }
         Some(cargo)
@@ -264,9 +333,19 @@ impl Lanes {
         NonZeroUsize::MIN
     }
 
-    /// How many runs of the main lane go at once; one where the settings say nothing.
-    pub fn main(&self) -> NonZeroUsize {
-        self.main
+    /// How many runs go at once in each lane; one where the settings say nothing.
+    pub fn places(&self) -> Places {
+        Places {
+            main: self.main,
+            away: self.away,
+        }
+    }
+
+    /// Whether `what` asks another machine first: its repository has a script for that, and nothing binds it to this
+    /// machine. The script says no for files that may not go there.
+    pub fn leaves(&self, what: &What) -> bool {
+        let script = what.repo.as_ref().and_then(|repo| self.script(repo, Lane::Away));
+        script.is_some() && !what.alone && what.mac.is_none()
     }
 
     /// Refuses a command the settings do not list, by its program and first word.
@@ -293,9 +372,41 @@ impl Lanes {
         })
     }
 
-    /// The script that starts the runs of `repo`, relative to the company's checkout; none runs them in their clone.
-    pub fn script(&self, repo: &Repo) -> Option<&PathBuf> {
-        self.repo.get(repo)?.run.as_ref()
+    /// Refuses a reason to run here that the settings do not list.
+    pub fn stays(&self, reason: &str) -> Result<(), Refusal> {
+        let reasons = &self.mac.reasons;
+        if reasons.is_empty() || reasons.iter().any(|listed| listed == reason) {
+            return Ok(());
+        }
+        Err(Refusal::new(format!(
+            "`{reason}` is no reason of `[mac]` in `{FILE}`; the reasons: {}",
+            self.mac
+        )))
+    }
+
+    /// Refuses `what`, which GitHub's jobs would answer and have not yet: `why` says what they lack. A run in front, a
+    /// run on another machine and one of tests that it names, the step between two changes, start all the same.
+    pub fn leaves_to_ci(&self, what: &What, why: &str) -> Result<(), Refusal> {
+        let named = NamedTests::of(&what.command).is_some_and(|tests| !tests.whole_crates());
+        if named || what.front.is_some() || what.lane == Lane::Away {
+            return Ok(());
+        }
+        Err(Refusal::new(format!(
+            "not queued: GitHub answers `{}`, and {why}. A test you name runs here at once, and so does all of it with \
+             `--mac <reason>`: {}",
+            what.command.join(" "),
+            self.mac
+        )))
+    }
+
+    /// The script that starts the runs of `repo` in `lane`, relative to the company's checkout. Without one the runs
+    /// here start in their clone, and none leaves.
+    pub fn script(&self, repo: &Repo, lane: Lane) -> Option<&PathBuf> {
+        let scripts = self.repo.get(repo)?;
+        match lane {
+            Lane::Short | Lane::Main => scripts.run.as_ref(),
+            Lane::Away => scripts.away.as_ref(),
+        }
     }
 
     /// The jobs on GitHub that answer `command` for `repo`; none where only a run does.

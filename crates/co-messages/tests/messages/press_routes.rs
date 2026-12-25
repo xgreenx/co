@@ -188,8 +188,8 @@ fn over_the_internet_an_act_that_needs_the_passkey_takes_its_word_for_exactly_it
     let office = Office::new();
     let press = office.desk.lets(Way::Internet, "Safari").press;
     let one = |item| Sent::Press(office.page.alone(item));
-    let unsigned = "your passkey did not sign this press: press again";
-    assert_eq!(office.refuses(&press, one(1), None), "item 1 takes your passkey");
+    let unsigned = "your passkey didn't confirm this press. Press again";
+    assert_eq!(office.refuses(&press, one(1), None), "item 1 needs your passkey");
     let other = office.signs(&press, &one(2));
     assert_eq!(office.refuses(&press, one(1), Some(other)), unsigned);
     let elsewhere = Phone::at(Way::Inside).signs(&office.asks(Way::Internet, &press, &one(1)).expect("a challenge"));
@@ -255,7 +255,7 @@ fn a_list_takes_the_passkey_once_and_a_click_on_one_stops_where_it_is_needed() {
         list: office.page.list().list,
         press: office.page.alone(2),
     };
-    assert_eq!(office.refuses(&press, go_on.clone(), None), "item 2 takes your passkey");
+    assert_eq!(office.refuses(&press, go_on.clone(), None), "item 2 needs your passkey");
     let signed = office.signs(&press, &go_on);
     office.takes_from(Way::Internet, &press, go_on, Some(signed));
     assert_eq!(office.page.world.await_started(2), pages(&[1, 2]));
@@ -326,7 +326,10 @@ fn a_press_that_is_not_taken_says_why() {
     old.mark = office.page.alone(2).mark;
     let became = office.takes(&press, Sent::Press(old)).expect("the pass is good");
     let wire = serde_json::to_string(&became).expect("its JSON");
-    assert_eq!(wire, r#"{"refused":"item 1 has changed since it was read"}"#);
+    assert_eq!(
+        wire,
+        r#"{"refused":"item 1 has changed since you opened it. Close it and open it again"}"#
+    );
     assert_eq!(serde_json::from_str::<Became>(&wire).expect("it reads"), became);
     assert_eq!(office.page.started(), pages(&[]));
 }
@@ -348,7 +351,7 @@ fn a_press_is_answered_without_what_the_page_never_shows() {
     let Some(Became::Word(Worded::Refused(why))) = became else {
         panic!("a member holds it: {became:?}")
     };
-    assert_eq!(why, "The reason is not shown here.");
+    assert_eq!(why, "The reason is hidden on this page. The manager can see it.");
 
     let why = format!("{HIDDEN} is in the way.");
     office.page.starts(1, Seen::NotDone { why });
@@ -395,7 +398,10 @@ fn a_word_is_taken_and_its_sentence_shown_only_where_the_page_may() {
     ) else {
         panic!("no sentence")
     };
-    assert_eq!(asked.sentence, "The sentence is not shown here.");
+    assert_eq!(
+        asked.sentence,
+        "The sentence is hidden on this page. The manager can see it."
+    );
 
     let typed = line("me", &format!("what of {HIDDEN}?"));
     office.screened.now(None);
@@ -405,7 +411,7 @@ fn a_word_is_taken_and_its_sentence_shown_only_where_the_page_may() {
         let Some(Became::Word(Worded::Said { id, sentence, .. })) = became else {
             panic!("not said: {became:?}")
         };
-        assert_eq!(sentence, "The sentence is not shown here.");
+        assert_eq!(sentence, "The sentence is hidden on this page. The manager can see it.");
         assert_eq!(words.get(id).expect("the word").sentence, asked.sentence);
     }
 }
@@ -515,7 +521,7 @@ fn a_copy_takes_the_owner_s_words_and_starts_nothing() {
     for sent in presses {
         let became = takes(&press, sent.clone());
         assert!(
-            matches!(&became, Some(Became::Word(Worded::Refused(why))) if why.starts_with("This is a copy")),
+            matches!(&became, Some(Became::Word(Worded::Refused(why))) if why.starts_with("This is a test copy")),
             "{sent:?}: {became:?}"
         );
     }
@@ -699,7 +705,7 @@ fn a_refused_word_says_why_and_repeats_nothing_typed() {
             files: Vec::new(),
         },
     );
-    let why = "a text of 4001 characters: at most 4000 fit".to_owned();
+    let why = "your text is too long: 4001 characters, 4000 fit".to_owned();
     assert_eq!(became, Some(Became::Word(Worded::Refused(why))));
 }
 
@@ -755,7 +761,7 @@ fn merging_by_itself_takes_the_passkey_to_begin_and_a_click_to_end() {
 
     assert_eq!(office.takes(&home.look, on.clone()), None);
     let why = office.refuses(&press, on.clone(), None);
-    assert_eq!(why, "turning it on takes your passkey");
+    assert_eq!(why, "turning it on needs your passkey");
     assert_eq!(last(), None);
     let signed = office.signs(&press, &on);
     assert_eq!(

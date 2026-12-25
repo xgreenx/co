@@ -24,6 +24,7 @@ use co_review::live::Live;
 use co_review::merge::{MergeRequest, Merging};
 use co_review::verdict::Judgment;
 use co_store::log::LogRow as _;
+use co_store::origin::NAMED;
 use co_store::raised::{TaskQuestions, TellsQuestions};
 use co_store::roster::{Change, FOLDER};
 use co_store::store::{Store, StoreError};
@@ -109,10 +110,9 @@ impl Small {
     /// `paths` committed on `main`, as `origin` has it then: the commit.
     fn push(&self, paths: &[&str], subject: &str) -> String {
         let root = self.root();
-        root.run(&[&["add"], paths].concat());
-        root.run(&["commit", "-q", "-m", subject]);
+        root.commit_paths(paths, subject);
         root.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
-        root.run(&["rev-parse", "HEAD"])
+        root.head()
     }
 
     /// Has its program read folders of acts, as `co update` does: nothing goes to a folder without a table, and a doer
@@ -158,6 +158,7 @@ impl Small {
             ("PATH", path),
             ("HOME", self.home.path().into()),
             ("CO_STORE", self.tasks().into()),
+            (NAMED, self.root().into()),
             ("CLAUDE_CODE_HOST_SESSION_ID", "local_manager".into()),
             ("CLAUDE_CODE_SESSION_ID", "claude-manager".into()),
         ]);
@@ -255,6 +256,7 @@ impl Office {
             unnamed: None,
             read: None,
             decision: None,
+            reverts: None,
         };
         let merging = Merging {
             github,

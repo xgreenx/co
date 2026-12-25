@@ -11,6 +11,7 @@
 )]
 
 pub mod answers;
+pub mod at_rest;
 pub mod block;
 pub mod by_itself;
 pub mod change;
@@ -24,12 +25,15 @@ pub mod free;
 pub mod holds;
 pub mod last_row;
 pub mod learned;
+pub mod leave;
 mod lines;
 pub mod link;
 pub mod live;
 pub mod merge;
+pub mod next_piece;
 pub mod offer;
 pub mod outside;
+pub mod plain;
 pub mod plan;
 pub mod pr_row;
 pub mod press;
@@ -39,4 +43,6 @@ pub mod sets;
 pub mod state;
 pub mod step;
 pub mod take;
+pub mod tell;
+pub mod unread;
 pub mod verdict;

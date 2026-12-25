@@ -6,6 +6,7 @@ mod judge;
 mod judged;
 mod missing;
 mod owners;
+mod pins;
 mod read;
 mod status;
 mod turn;
@@ -18,8 +19,9 @@ use std::str::FromStr;
 use crate::Row;
 use co_core::company::{OWNER, OWNER_WORD, PROGRAM_REPOSITORY, REPOSITORY};
 use co_core::{
-    At, Blocker, Body, Chatted, Event, Group, MANAGER, Minute, NoteId, Orbit, PrSettled, PrState, PullRequestRef,
-    Refusal, Refuses, Resolved, Route, RouteName, RunRef, Sha, Subject, TEAM_LEAD, TaskId, Verdict, WordId,
+    At, Blocker, Body, Chatted, Event, Group, Left, MANAGER, Minute, NoteId, Orbit, PrSettled, PrState, PullRequestRef,
+    Refusal, Refuses, ReleaseRef, Resolved, Route, RouteName, RunRef, Sha, Subject, TEAM_LEAD, TaskId, Told, Verdict,
+    WordId,
 };
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -258,6 +260,8 @@ pub struct Task {
     pub scopes: IndexMap<String, Vec<String>>,
     /// Each plan row's last take, by row id.
     pub row_takes: IndexMap<String, Take>,
+    /// How far its member came with each plan row it last let go, by row id.
+    pub row_lefts: IndexMap<String, Left>,
     /// The member each joined Claude session runs as, by that session.
     pub aliases: IndexMap<String, String>,
     /// Each bound peer reviewer, with the author whose PRs it reviews.
@@ -286,6 +290,8 @@ pub struct Task {
     pub pr_rows: IndexMap<PullRequestRef, String>,
     /// Each linked PR GitHub reported merged or closed and not reopened since, with the event that recorded it.
     pub settled: IndexMap<PullRequestRef, Recorded<PrSettled>>,
+    /// Each release its plan names that GitHub showed as published.
+    pub published: BTreeSet<ReleaseRef>,
     /// Each linked PR's importances its team lead tagged it with, in order: their review groups join its paths'.
     pub tags: IndexMap<PullRequestRef, Vec<String>>,
     /// Each tagged PR's review groups by importance, as routing.toml gave them at the tag: the turn adds those of the
@@ -293,6 +299,8 @@ pub struct Task {
     pub tagged: IndexMap<PullRequestRef, IndexMap<String, Vec<Group>>>,
     /// Where in `events` the verdicts stand, in order.
     pub judged: Vec<usize>,
+    /// Where in `events` the notes to the owner stand, in order.
+    pub told: Vec<usize>,
     /// Each blocker, by its id.
     pub blockers: IndexMap<String, Recorded<Blocker>>,
     /// Each resolution, by the id of the blocker it resolves.
@@ -313,6 +321,19 @@ pub struct Task {
     pub events: Vec<Event>,
     /// Where in `events` the links, messages and verdicts on each PR or other subject stand, in order.
     pub threads: HashMap<Subject, Vec<usize>>,
+}
+
+/// A note to the owner in a task's log.
+#[derive(Clone, Copy, Debug)]
+pub struct Note<'t> {
+    /// Which event of the log it is, from 0.
+    pub line: usize,
+    /// When it was written.
+    pub at: At,
+    /// The session of the member that wrote it.
+    pub by: &'t str,
+    /// What it says.
+    pub told: &'t Told,
 }
 
 impl Task {
@@ -404,6 +425,11 @@ impl Task {
                 };
                 self.row_takes.insert(Row::id_of(&taken.row).to_owned(), take);
             }
+            Body::Left(left) => {
+                let row = Row::id_of(&left.row).to_owned();
+                self.row_takes.shift_remove(&row);
+                self.row_lefts.insert(row, left.clone());
+            }
             Body::Unassigned(unassigned) => {
                 let member = &unassigned.member;
                 self.members.shift_remove(member);
@@ -460,6 +486,9 @@ impl Task {
             Body::PrSettled(settled) => {
                 self.settled.insert(settled.url.clone(), Recorded::of(&event, settled));
             }
+            Body::Published(published) => {
+                self.published.insert(published.release.clone());
+            }
             Body::PrTagged(tagged) => {
                 let tags = self.tags.entry(tagged.url.clone()).or_default();
                 if !tags.contains(&tagged.importance) {
@@ -477,6 +506,7 @@ impl Task {
                 }
             }
             Body::Verdict(_) => self.judged.push(self.events.len()),
+            Body::Told(_) => self.told.push(self.events.len()),
             Body::Blocker(blocker) => {
                 self.blockers.insert(blocker.id.clone(), Recorded::of(&event, blocker));
             }
@@ -514,7 +544,7 @@ impl Task {
             Body::Chatted(chatted) => self.chatted = Some(chatted.clone()),
             Body::ReposAdded(added) => self.repos.extend(added.repos.iter().cloned()),
             Body::ReposRemoved(removed) => self.repos.retain(|r| !removed.repos.contains(r)),
-            // A grant, a window, what they ran, what its leads heard and an old landing order stay in `events`; the
+            // A grant, a window, what they ran, what its leads or a member heard and an old landing order stay in `events`; the
             // task's state does not turn on them.
             Body::Granted(_)
             | Body::Dispatched(_)
@@ -528,6 +558,7 @@ impl Task {
             | Body::PrHeld(_)
             | Body::Finished(_)
             | Body::LastRows(_)
+            | Body::PieceNamed(_)
             | Body::Message(_) => {}
         }
         if let Some(subject) = Entry::threaded(&event) {
@@ -667,6 +698,23 @@ impl Task {
         self.aliases.get(session_id).map_or(session_id, String::as_str)
     }
 
+    /// The notes to the owner, the oldest first.
+    pub fn notes(&self) -> impl Iterator<Item = Note<'_>> {
+        self.told.iter().filter_map(|&line| match self.events.get(line) {
+            Some(Event {
+                at,
+                session,
+                body: Body::Told(told),
+            }) => Some(Note {
+                line,
+                at: *at,
+                by: self.member_id(session),
+                told,
+            }),
+            _ => None,
+        })
+    }
+
     /// The assigned session id `session` runs as.
     pub fn member_of(&self, session: &Session) -> Option<&str> {
         if let Some((member, _)) = self.members.get_key_value(&session.id) {
@@ -781,6 +829,14 @@ impl Task {
         given
             .or_else(|| staff.by_session(id).map(|member| member.name.as_str()))
             .unwrap_or(id)
+    }
+
+    /// The name of `member`, who gave `verdict`.
+    pub fn reviewer<'t>(&'t self, member: &'t str, verdict: &'t Verdict) -> &'t str {
+        match verdict.name.as_str() {
+            "" => self.names.get(member).map_or(member, String::as_str),
+            name => name,
+        }
     }
 
     /// Who runs the task among the members of `roster`: [`Task::lead`] with everyone else gone.

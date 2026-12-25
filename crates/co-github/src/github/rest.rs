@@ -88,6 +88,15 @@ pub(crate) struct Pulled {
     pub(crate) merged: bool,
     /// None while it isn't merged, and for a deleted account.
     pub(crate) merged_by: Option<Author>,
+    /// The commit it was merged by; of an open one it is a merge that GitHub tried.
+    #[serde(default)]
+    pub(crate) merge_commit_sha: Option<Sha>,
+    /// When it was merged.
+    #[serde(default)]
+    pub(crate) merged_at: Option<Stamp>,
+    /// How many commits it has.
+    #[serde(default)]
+    pub(crate) commits: usize,
     /// What GitHub says of its merge.
     pub(crate) mergeable_state: MergeableState,
     pub(crate) draft: bool,

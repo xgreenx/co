@@ -16,16 +16,18 @@ use clap::{Args, Subcommand};
 use co_core::company::OWNER;
 use co_core::daemon::ask;
 use co_core::{
-    Acts, Body, Config, Decision, DecisionId, MANAGER, PullRequestRef, Refusal, RoleKey, Routing, Sha, ShortSha,
-    Subject, TEAM_LEAD, TaskId, Verdict,
+    Acts, Body, Config, Decision, DecisionId, Left, MANAGER, PullRequestRef, PushRef, QuestionId, Refusal, RoleKey,
+    Routing, Sha, ShortSha, Subject, System, TEAM_LEAD, TaskId, Verdict, WATCHER,
 };
 use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known};
 use co_ledger::needs::Question;
+use co_ledger::{Consent, ConsentError};
 use co_messages::envelope::{Kind, MessageId, Outgoing, Received, SendRoute, Sender, SentTo, ShowRoute, StandsRoute};
-use co_messages::members::KeptStaff;
 use co_messages::messages::record::{IdError, MergeLine};
 use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute};
+use co_messages::msg::taken::TakenRoute;
 use co_messages::question;
+use co_messages::question::Whom;
 use co_messages::queue::{
     HeldPr, HoldPr, HoldRoute, HoldsRoute, Item, MergeLinesRoute, QueueCheck, Resolve, ResolveRoute, ReviewAsk, Stop,
     UnholdRoute,
@@ -37,28 +39,29 @@ use co_review::diff::DiffAsk;
 use co_review::findings::Findings;
 use co_review::finish::{Finish, How, Proof};
 use co_review::holds::Holds;
+use co_review::leave::{HowFar, Leaving};
 use co_review::link::{Link, LinkedFrom, Linking};
 use co_review::live::Live;
 use co_review::merge::{Attempt, MergeRequest, Merged, Merging, Reading};
+use co_review::next_piece::{PieceAsk, PieceRoute};
 use co_review::plan::{HandFile, Planned, Rewrite};
-use co_review::pr_row::{OpenRow, RowLine};
+use co_review::pr_row::{OpenRow, RowLine, RowOfPr};
 use co_review::verdict::{Judgment, Word};
+use co_store::Row;
 use co_store::called::{self, called};
-use co_store::raised::{TaskQuestions, TellsQuestions};
-use co_store::roster::{Directory, Member, Roster};
+use co_store::raised::{Answer, RaisedId, Stands, TaskQuestions, TellsQuestions};
+use co_store::roster::{Directory, Roster};
 use co_store::store::{ReadStore, Store};
-use co_store::task::{Carries, CarryError, Entry, Step, Task, TaskFile, Tasks};
-use co_store::{Row, Waits};
+use co_store::task::{Carries, CarryError, Entry, Step, Task, Tasks};
 use co_watch::conflicts::given::{GivenRoute, Landed};
 use co_watch::event::{GitHubEvent, GitHubRoute};
 use jiff::tz::TimeZone;
 use thiserror::Error;
 
 use crate::cmd::doers::CompanyDoers;
-use crate::cmd::msg::ring::Machine;
 use crate::cmd::msg::{ANSWER, BodyFile, Print, Sent};
-use crate::cmd::offer::{Idle, Offered, RecentAsks as _};
-use crate::cmd::question::BlockArgs;
+use crate::cmd::offer::RecentAsks as _;
+use crate::cmd::question::{AskArgs, BlockArgs};
 use crate::cmd::reading::AppReads;
 use crate::main_head::MainHead;
 use crate::{Checked, Command, Context};
@@ -102,7 +105,8 @@ pub enum ForwardArgs {
         #[arg(long)]
         reviews: Option<String>,
     },
-    /// Take an open plan row whose owner cell reads `free (<your role>)`; with no row, list those you can take now.
+    /// Take an open plan row whose owner cell reads `free (<your role>)` or names you; with no row, list the free ones
+    /// you can take now and the merged pull requests that nobody has read since.
     Take {
         /// The task.
         #[arg(requires = "row")]
@@ -129,6 +133,10 @@ pub enum ForwardArgs {
         #[arg(long, requires = "dropped")]
         because: Option<String>,
     },
+    /// Let go of a row you took, with how far you came and a question it waits for: the row's owner cell reads again
+    /// what your take replaced, and once the question is answered the row is offered, first to you. Name the clone
+    /// of the work, pushed, with --clone: the one who goes on reads its branch; or say --no-clone.
+    Leave(Box<LeaveArgs>),
     /// End one member's role on a running task (manager).
     Unassign {
         /// The task.
@@ -221,6 +229,71 @@ impl Command for CompanyArgs {
     }
 }
 
+/// `co leave`: the question a row waits for, and how far its member came.
+#[derive(Debug, Args)]
+pub struct LeaveArgs {
+    /// The question the row waits for, about its row: `T-0001/Menu`.
+    #[command(flatten)]
+    ask: AskArgs,
+    /// How far you came.
+    #[command(flatten)]
+    summary: SummaryArgs,
+    /// Where the work stands.
+    #[command(flatten)]
+    work: WorkArgs,
+}
+
+/// Where the work of a row let go stands: a clone, whose pushed branch the one who goes on reads, or nowhere.
+#[derive(Debug, Args)]
+#[group(required = true, multiple = false)]
+pub struct WorkArgs {
+    /// the clone of the work, all of it committed and pushed
+    #[arg(long, value_name = "folder")]
+    clone: Option<PathBuf>,
+    /// the work has no clone: the summary says where it stands
+    #[arg(long)]
+    no_clone: bool,
+}
+
+/// How far a member came with a row it lets go, each part for the one who goes on with it.
+#[derive(Debug, Args)]
+pub struct SummaryArgs {
+    /// What is done, and where: the branch, the request, the files.
+    #[arg(long)]
+    done: String,
+    /// What is left, the next step first.
+    #[arg(long)]
+    left: String,
+    /// What was tried and failed.
+    #[arg(long)]
+    tried: String,
+    /// What only you know of it.
+    #[arg(long)]
+    known: String,
+    /// What each answer to the question changes.
+    #[arg(long)]
+    changes: String,
+}
+
+impl From<SummaryArgs> for HowFar {
+    fn from(args: SummaryArgs) -> HowFar {
+        let SummaryArgs {
+            done,
+            left,
+            tried,
+            known,
+            changes,
+        } = args;
+        HowFar {
+            done,
+            left,
+            tried,
+            known,
+            changes,
+        }
+    }
+}
+
 impl Command for ForwardArgs {
     fn queue(&self) -> QueueCheck {
         QueueCheck::Forward
@@ -256,6 +329,10 @@ impl Command for ForwardArgs {
                 let member = co.standing(&roster)?;
                 let asked = Post { place, out: &mut *out }.asked(store);
                 out.print(format_args!("{}\n", co.free_rows(member, &asked)?))?;
+                let unread = co.unread_merges(member)?;
+                if !unread.0.is_empty() {
+                    out.print(format_args!("{unread}\n"))?;
+                }
             }
             ForwardArgs::Take { id: Some(id), row } => {
                 if let Some(stands) = ask::<StandsRoute>(place.daemon()?, &(), ANSWER)? {
@@ -264,6 +341,7 @@ impl Command for ForwardArgs {
                 let roster = Roster::of(&**store)?;
                 let (task, row) = co.take(&id, &row.join(" "))?;
                 let questions = Question::open(store, &[&task])?;
+                let asked = TellsQuestions::of(place, std::slice::from_ref(&id)).ok();
                 let taker = task.member_of(&co.session).unwrap_or(&co.session.id);
                 out.print(BeforeCode {
                     taker,
@@ -272,6 +350,7 @@ impl Command for ForwardArgs {
                     roster: &roster,
                     routing: &co.config.routing,
                     questions: &questions,
+                    asked: asked.as_ref(),
                 })?;
                 // They come as a message.
                 if let Err(why) = ask::<DecisionsRoute>(place.daemon()?, &DecisionsAsk::New, ANSWER) {
@@ -305,20 +384,59 @@ impl Command for ForwardArgs {
                 if let Finish::Closed(closed) = finish {
                     let ended = Post { place, out }.rows_ended(&mut co, &id, &closed.planned);
                     Post::landed(ended, format!("the messages that rows of {id} are done"));
+                    Post { place, out }.next_piece()?;
                 }
             }
+            ForwardArgs::Leave(leave) => {
+                let LeaveArgs { mut ask, summary, work } = *leave;
+                let Some(row) = ask.about.row.clone() else {
+                    return Err(Refusal::new(format!(
+                        "name the row you let go with its task: co leave {}/<row> \"<question>\" ...",
+                        ask.about.task
+                    )));
+                };
+                let id = ask.about.task.clone();
+                let named = row.to_string();
+                let leaving = Leaving::of(summary.into())?;
+                let leaving = match work.clone {
+                    Some(folder) => leaving.from_clone(&folder, &System::default())?,
+                    None => leaving,
+                };
+                co.may_leave(&id, &named)?;
+                let asked = TellsQuestions::of(place, std::slice::from_ref(&id))?;
+                let mine = asked
+                    .asked(id.as_str())
+                    .find_map(|raised| match (&raised.id, &raised.stands) {
+                        (RaisedId::Question(question), Stands::Open { asker, what, .. })
+                            if *asker == co.session.id && *what == ask.what =>
+                        {
+                            Some(*question)
+                        }
+                        _ => None,
+                    });
+                let question = match mine {
+                    Some(question) => question,
+                    None => {
+                        if !ask.needs.contains(&Whom::Row(row.clone())) {
+                            ask.needs.push(Whom::Row(row));
+                        }
+                        ask.put(place.daemon()?, false)?.id
+                    }
+                };
+                let (_, row) = co.leave(&id, &named, leaving.waiting(&question))?;
+                out.print(format_args!(
+                    "{id} row {} is let go; it waits for {question}, then it is offered, first to you.\n",
+                    row.id()
+                ))?;
+                let roster = Roster::of(&**store)?;
+                let member = co.standing(&roster)?;
+                let asked = Post { place, out: &mut *out }.asked(store);
+                out.print(format_args!("{}\n", co.free_rows(member, &asked)?))?;
+                Post { place, out }.next_piece()?;
+            }
             ForwardArgs::Unassign { id, member } => {
-                let task = store.load(id.as_str())?;
-                let named = task
-                    .names
-                    .iter()
-                    .find(|(session, name)| **session == member || **name == member);
-                let gone = named
-                    .map_or(member.as_str(), |(session, _)| session.as_str())
-                    .to_owned();
-                let (said, planned) = co.unassign(&id, &member)?;
+                let said = co.unassign(&id, &member)?;
                 out.print(format_args!("{said}\n"))?;
-                Post { place, out }.offer_freed(&co, id.as_str(), &planned, Some(&gone));
             }
             ForwardArgs::Handover { old, new } => {
                 // The user database's home, where `co` reads its own session: `HOME` points at no records of a
@@ -366,7 +484,6 @@ impl Command for ForwardArgs {
                     out.print(undone.iter().map(|line| format!("{id}: {line}\n")).collect::<String>())?;
                     let mut post = Post { place, out };
                     post.brief_changed(&co, &id, &planned)?;
-                    post.offer_freed(&co, id.as_str(), &planned, None);
                     let ended = post.rows_ended(&mut co, &id, &planned);
                     Post::landed(ended, format!("the messages that rows of {id} are done"));
                     if co.config.routing.ask_waits {
@@ -496,9 +613,56 @@ struct BeforeCode<'a> {
     taker: &'a str,
     /// The task's open questions to the owner.
     questions: &'a [Question],
+    /// The task's questions as the mailroom tells them, with their answers; none where it did not answer.
+    asked: Option<&'a TaskQuestions>,
 }
 
 impl BeforeCode<'_> {
+    /// How far `left`'s member came with the row, where the work stands and how each question it waited for ended.
+    fn left(&self, f: &mut fmt::Formatter<'_>, left: &Left) -> fmt::Result {
+        let Left {
+            done,
+            left: rest,
+            tried,
+            known,
+            changes,
+            because,
+            ..
+        } = left;
+        match because {
+            Some(why) => writeln!(f, "{} had it and {why}. What `co` knows of the work:", left.name)?,
+            None => writeln!(f, "{} let it go:", left.name)?,
+        }
+        let parts = [
+            ("Done", done),
+            ("Left", rest),
+            ("Tried and failed", tried),
+            ("Known from the work", known),
+            ("What each answer changes", changes),
+        ];
+        for (what, said) in parts.iter().filter(|(_, said)| !said.is_empty()) {
+            writeln!(f, "  {what}: {said}")?;
+        }
+        if let Some(PushRef { repo, branch }) = &left.branch {
+            writeln!(f, "  Branch: {branch} of {repo}")?;
+        }
+        for waits in &left.waits {
+            let id = waits
+                .split_whitespace()
+                .next()
+                .and_then(|id| id.parse::<QuestionId>().ok());
+            let answer = id.and_then(|id| self.asked?.answer(&id));
+            match (answer, self.asked) {
+                (Some(Answer::Words(words)), _) => writeln!(f, "  {waits}, answered: {words}")?,
+                (Some(Answer::Wordless), _) => writeln!(f, "  {waits}: answered, with no words kept")?,
+                (Some(Answer::TakenBack), _) => writeln!(f, "  {waits}: taken back")?,
+                (None, Some(_)) => writeln!(f, "  {waits}: not answered")?,
+                (None, None) => writeln!(f, "  {waits}: its answer was not read")?,
+            }
+        }
+        Ok(())
+    }
+
     /// `role` with the task's members holding it, else the staff's, else `nobody yet`.
     fn holders(&self, role: &str) -> String {
         let task = self.task;
@@ -544,6 +708,13 @@ impl fmt::Display for BeforeCode<'_> {
         for group in groups {
             let held: Vec<String> = group.iter().map(|role| self.holders(role)).collect();
             writeln!(f, "Reviews: {}", held.join(" and "))?;
+        }
+        if let Some(left) = task.row_lefts.get(self.row.id()) {
+            self.left(f, left)?;
+        }
+        let requests = task.pr_rows.iter().filter(|(_, row)| *row == self.row.id());
+        for (request, _) in requests.filter(|(request, _)| !task.settled.contains_key(*request)) {
+            writeln!(f, "Open request: {request}")?;
         }
         for question in self.questions {
             writeln!(f, "Open question: {}", question.what)?;
@@ -765,7 +936,7 @@ pub enum PrArgs {
         /// The checkout's branch, empty when detached; goes with --head.
         #[arg(long, requires = "head")]
         branch: Option<String>,
-        /// The row of the task's plan it is for; your only open row there without it.
+        /// The row of the task's plan it is for; your only open row there without it. The link takes it for you.
         #[arg(long)]
         row: Option<String>,
         /// Your answers to the questions the link printed, a JSON file of the list it printed; - reads standard input.
@@ -844,6 +1015,10 @@ pub struct MergeArgs {
     /// One that does not link the PR stops the merge until --read, and one for a single act has to link it.
     #[arg(long)]
     decision: Option<DecisionId>,
+    /// The merged PR that this one takes back, by the owner's yes that --decision names. A check that failed or still
+    /// runs doesn't stop it then, where git's own revert of that merge gives the same files.
+    #[arg(long, value_name = "URL", requires = "decision")]
+    reverts: Option<PullRequestRef>,
 }
 
 /// A word that names no merge line.
@@ -880,6 +1055,7 @@ impl MergeArgs {
             re,
             read,
             decision,
+            reverts,
         } = self;
         if !re.is_empty() && (url.is_some() || at.is_some()) {
             return (Vec::new(), vec![Refusal::new(format!("{}.", MergeArgs::EITHER))]);
@@ -899,6 +1075,7 @@ impl MergeArgs {
             unnamed: None,
             read: *read,
             decision: *decision,
+            reverts: reverts.clone(),
         });
         let mut requests: Vec<MergeRequest> = named.into_iter().collect();
         let mut refused = Vec::new();
@@ -923,6 +1100,7 @@ impl MergeArgs {
                 unnamed: line.unnamed.clone(),
                 read: *read,
                 decision: *decision,
+                reverts: reverts.clone(),
             };
             match requests.iter_mut().find(|same| same.is(&request)) {
                 Some(same) => same.joined(request.unnamed),
@@ -1117,6 +1295,7 @@ impl PrArgs {
                         let asked = co.ask_author(github.as_ref(), at, answers.as_ref(), all)?;
                         post.out.print(asked)?;
                     }
+                    post.unagreed(Consent::questions(co.build, github.as_ref(), &url, id.as_str()))?;
                     return Ok(());
                 }
                 let named = |branch: String| Some(branch).filter(|branch| !branch.is_empty());
@@ -1179,6 +1358,7 @@ impl PrArgs {
                 };
                 let asked = co.ask_author(github.as_ref(), at, answers.as_ref(), all)?;
                 post.out.print(asked)?;
+                post.unagreed(Consent::questions(co.build, github.as_ref(), &url, id.as_str()))?;
             }
             PrArgs::Hold { url, reason } => {
                 let hold = HoldPr { pr: url, reason };
@@ -1333,23 +1513,25 @@ impl crate::Company<'_> {
     }
 }
 
-/// The asks of a PR's author for a review of it, which the reviewer's verdict there answers.
+/// The asks for a review of a PR which the reviewer's verdict there answers: its author's and the watcher's.
 struct Asked<'a> {
     task: &'a Task,
     pr: &'a PullRequestRef,
 }
 
 impl Asked<'_> {
-    /// Whether `ask` is one: about this PR, from the member that linked it.
-    fn holds(&self, ask: &ReviewAsk) -> bool {
+    /// Whether `ask`, one of `reviewer`'s, is one: about this PR, from the member that linked it, or from the watcher
+    /// to another member. What the watcher asks of the author is no review.
+    fn holds(&self, ask: &ReviewAsk, reviewer: &str) -> bool {
         let author = self.task.prs.get(self.pr);
-        ask.pr == *self.pr && author.is_some_and(|author| author == self.task.member_id(&ask.sender))
+        let wrote = |member: &str| author.is_some_and(|author| author == self.task.member_id(member));
+        ask.pr == *self.pr && (wrote(&ask.sender) || ask.sender == WATCHER && !wrote(reviewer))
     }
 }
 
 impl crate::Company<'_> {
     /// Writes a plan row for each live note a program could take the place of, into the plan of the task `notes.toml`
-    /// names, and offers it as any freed row; nothing where the file names none. The note is live, so a failure is
+    /// names; nothing where the file names none. The note is live, so a failure is
     /// only said: the next note that goes live writes the row.
     pub(crate) fn note_tasks(&self, store: &Store, out: &mut dyn Write) {
         Post::landed(
@@ -1368,7 +1550,6 @@ impl crate::Company<'_> {
         out.print(planned.diff())?;
         let mut post = Post { place: self, out };
         post.brief_changed(&co, &id, &planned)?;
-        post.offer_freed(&co, id.as_str(), &planned, None);
         Ok(())
     }
 }
@@ -1393,6 +1574,18 @@ impl Post<'_, '_> {
         Ok(ask::<SendRoute>(self.place.daemon()?, &outgoing, ANSWER)?)
     }
 
+    /// Prints the piece the caller, who ended a row or let one go, starts next, where there is one to name.
+    fn next_piece(&mut self) -> Result<(), Refusal> {
+        match ask::<PieceRoute>(self.place.daemon()?, &PieceAsk::Ended, ANSWER) {
+            Ok(Some(piece)) => self.out.print(format_args!("{}\n", piece.line)),
+            Ok(None) => Ok(()),
+            Err(error) => {
+                tracing::warn!(%error, "no next piece was named");
+                Ok(())
+            }
+        }
+    }
+
     /// Sends `text` to `member` as `kind` and prints who got it.
     fn tell(&mut self, member: &str, text: String, kind: Kind) -> Result<(), Refusal> {
         let sent = self.send(member, text, kind)?;
@@ -1402,8 +1595,8 @@ impl Post<'_, '_> {
         })
     }
 
-    /// Answers each open ask `asked` holds with `verdict`, in a notice to its sender, and prints which it settled. An
-    /// approve of what `reviewer` had asked to change also asks for a note.
+    /// Answers each open ask `asked` holds with `verdict`, in a notice to its sender, and prints which it settled: the
+    /// watcher reads none, so its ask is marked taken. An approve of what `reviewer` had asked to change also asks for a note.
     fn answer(&mut self, asked: &Asked<'_>, reviewer: &str, verdict: &Verdict) -> Result<(), Refusal> {
         let mut text = format!("{}: {}", asked.task.id, Recorded(verdict));
         if asked.task.corrected(asked.pr, reviewer, &verdict.role) {
@@ -1419,18 +1612,22 @@ impl Post<'_, '_> {
             else {
                 continue;
             };
-            if !asked.holds(&review) {
+            if !asked.holds(&review, reviewer) {
                 continue;
             }
-            let answer = Resolve::Re {
-                item: id,
-                to: review.sender,
-                text: text.trim_end().to_owned(),
-                notice: true,
-                ask: false,
-                files: Vec::new(),
-            };
-            ask::<ResolveRoute>(self.place.daemon()?, &answer, ANSWER)?;
+            if review.sender == WATCHER {
+                ask::<TakenRoute>(self.place.daemon()?, &id, ANSWER)?;
+            } else {
+                let answer = Resolve::Re {
+                    item: id,
+                    to: review.sender,
+                    text: text.trim_end().to_owned(),
+                    notice: true,
+                    ask: false,
+                    files: Vec::new(),
+                };
+                ask::<ResolveRoute>(self.place.daemon()?, &answer, ANSWER)?;
+            }
             self.out.print(format_args!(
                 "settled: ask {id} from {from}; if it asks more than this review, answer that too\n",
             ))?;
@@ -1464,12 +1661,19 @@ impl Post<'_, '_> {
     }
 
     /// Tells the task's team leads but `taker`, else its managers, as `co`'s directory names them, that `taker` took
-    /// `row`.
+    /// `row`, and the member it named, where that is another.
     fn taken(&mut self, co: &Company<'_>, task: &Task, row: &Row, taker: &str) -> Result<(), Refusal> {
         let directory = Directory::load(co.store)?;
         let text = format!("{}: {} took row {}.", task.id, directory.label(taker), row.id());
-        for member in Post::above(task, &directory, taker) {
+        let above = Post::above(task, &directory, taker);
+        for member in &above {
             self.tell(member, text.clone(), Kind::Notice)?;
+        }
+        let staff = Roster::of(co.store)?;
+        let was = row.taken_from().and_then(|name| staff.member(name));
+        let named = was.map(|member| member.session.as_str());
+        if let Some(member) = named.filter(|member| *member != taker && !above.contains(member)) {
+            self.tell(member, format!("{text} It named you."), Kind::Notice)?;
         }
         Ok(())
     }
@@ -1531,7 +1735,8 @@ impl Post<'_, '_> {
         Ok(())
     }
 
-    /// Tells `member` `first` and the free rows it can take now, which wakes it; the writer reads it as a line of this
+    /// Tells `member` `first` and the free rows it can take now, or with none the merged pull requests to read, which
+    /// wakes it; the writer reads it as a line of this
     /// command's output.
     fn tell_free(&mut self, co: &Company<'_>, member: &str, first: String) -> Result<(), Refusal> {
         let roster = Roster::of(co.store)?;
@@ -1539,7 +1744,13 @@ impl Post<'_, '_> {
             return Ok(());
         };
         let free = co.free_rows(standing, &self.asked(co.store))?;
-        let text = format!("{first} {free}");
+        let mut text = format!("{first} {free}");
+        if free.0.is_empty() {
+            let unread = co.unread_merges(standing)?;
+            if !unread.0.is_empty() {
+                text += &format!("\n{unread}");
+            }
+        }
         match (member == co.session.id, free.0.is_empty()) {
             (true, _) => self.out.print(format_args!("{text}\n")),
             (false, true) => self.tell(member, text, Kind::Notice),
@@ -1556,7 +1767,25 @@ impl Post<'_, '_> {
         named: Option<OpenRow>,
     ) -> Result<(), Refusal> {
         let row = &co.row_of(task, pr, named)?;
-        self.out.print(format_args!("{}", RowLine { task, pr, row }))
+        self.out.print(format_args!("{}", RowLine { task, pr, row }))?;
+        if let RowOfPr::Taken(taken) = row {
+            let (task, row) = &**taken;
+            self.taken(co, task, row, task.member_id(&co.session.id))?;
+        }
+        Ok(())
+    }
+
+    /// Prints each question of `read` about entries that need a yes before the merge. The link has landed, so what was
+    /// not read is only said.
+    fn unagreed(&mut self, read: Result<Vec<String>, ConsentError>) -> Result<(), Refusal> {
+        match read {
+            Ok(questions) => questions
+                .iter()
+                .try_for_each(|question| self.out.print(format_args!("{question}\n"))),
+            Err(error) => self.out.print(format_args!(
+                "whether something in it needs a yes before it merges is not known: {error}\n"
+            )),
+        }
     }
 
     /// Prints the route `url`'s link gave `task`, which had none, and tells its team leads, else its managers, but
@@ -1638,82 +1867,6 @@ impl Post<'_, '_> {
                 (true, false) => self.tell(&ended.member, text, Kind::Notice)?,
             }
             self.last_row(co, id, &ended.member, &ended.rows);
-        }
-        Ok(())
-    }
-
-    /// Offers each row the write turned `free (<role>)` to every standing member whose `co take` accepts it, but the
-    /// writer, `gone` an unassign removed, a member that [`Idle`] leaves out, naming the row and its take line; a row citing a decision the owner
-    /// took lately goes first, its offer opening with [`RECENT_ASK`] and the ids. A row that reaches
-    /// nobody is said in a line. Every idle taker hears each row it may take. The plan has landed, so a failure is only
-    /// said.
-    fn offer_freed(&mut self, co: &Company<'_>, id: &str, planned: &Planned, gone: Option<&str>) {
-        let offered = self.offers(co, id, planned, gone);
-        Post::landed(offered, format!("the messages that {id}'s rows are free"));
-    }
-
-    fn offers(&mut self, co: &Company<'_>, id: &str, planned: &Planned, gone: Option<&str>) -> Result<(), Refusal> {
-        let roster = Roster::of(co.store)?;
-        let task = co.store.load(id)?;
-        let limits = co.build.limits()?;
-        let freed = planned.freed(&task, &roster, || self.asked(co.store), &limits);
-        if freed.is_empty() {
-            return Ok(());
-        }
-        let home = self.place.home()?;
-        // The staff only reads, so it takes the read-only store whatever the command writes through `co`.
-        let kept = Arc::new(KeptStaff::of(Arc::clone(self.place.reader()?)));
-        let machine = Machine::of(home.clone(), kept, self.place.clock());
-        let idle = Idle::of(co, &roster, &machine)?;
-        let hears = |member: &&Member| {
-            let left = member.session == co.session.id || gone == Some(member.session.as_str());
-            !left && idle.hears(member)
-        };
-        let waits = Waits::of(
-            &co.store.tasks()?.tasks,
-            |id| co.store.text(id, TaskFile::Plan),
-            co.store.now(),
-        )?;
-        for one in &freed {
-            let (row, free_for) = (one.row.id(), called(&one.free_for));
-            if let Some(wait) = waits.wait(id, &one.row) {
-                self.out.print(format_args!(
-                    "{id} row {row} {wait}: it is offered once it can start.\n"
-                ))?;
-                continue;
-            }
-            for over in &one.passed_over {
-                self.out.print(format_args!("{id} row {row} passes over {over}.\n"))?;
-            }
-            let takers: Vec<&Member> = match &one.takers {
-                Err(why) => {
-                    self.out.print(format_args!(
-                        "{id} row {row} is free for a {free_for}, and `co take` refuses it to anyone: {why}\n"
-                    ))?;
-                    continue;
-                }
-                Ok(takers) => takers.iter().filter(hears).collect(),
-            };
-            if takers.is_empty() {
-                self.out.print(format_args!(
-                    "{id} row {row} is free for a {free_for}, and no standing Claude Code member can take it: send it \
-                     to one.\n"
-                ))?;
-                continue;
-            }
-            let text = Offered {
-                task: id,
-                freed: one,
-                co: &home.co(),
-            }
-            .to_string();
-            for member in takers {
-                let sent = self.tell(&member.session, text.clone(), Kind::Offer);
-                Post::landed(
-                    sent,
-                    format!("the message that {id} row {row} is free to {}", member.name),
-                );
-            }
         }
         Ok(())
     }

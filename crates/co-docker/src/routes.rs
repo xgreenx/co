@@ -128,10 +128,10 @@ pub enum NotHeld {
     #[error(transparent)]
     Rule(#[from] HoldError),
     /// The owner stopped all work.
-    #[error("the owner's hold stops all work: Docker's machine starts for nobody until it is lifted")]
+    #[error("all work is stopped, so Docker doesn't start until it goes on")]
     Stopped,
     /// The machine did not start, or Docker in it does not answer; the hold is gone.
-    #[error("Docker does not answer, and your hold is gone: {0}")]
+    #[error("Docker didn't start, and your hold is gone: {0}")]
     Start(String),
     /// Docker does not answer; the hold its holder had before stands.
     #[error("Docker does not answer; your hold stands until {}: {error}", .until.strftime("%H:%M UTC"))]

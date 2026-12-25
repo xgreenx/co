@@ -13,14 +13,15 @@ use std::thread;
 use std::time::Duration;
 
 use co_adapters::usage::{ReadUsage, UsageRead};
-use co_adapters::{Adapter, AdapterError, Card, Conversation, Ended, Heard, Output, Turn, Vendor, Written};
+use co_adapters::{Adapter, AdapterError, Card, Conversation, Counted, Ended, Heard, Output, Turn, Vendor, Written};
 use co_core::daemon::Unanswered;
-use co_core::{CompanySession, LauncherRecord, LimitWindow, PlanLimit};
+use co_core::{CliTokens, CompanySession, LauncherRecord, LimitWindow, PlanLimit, RunError};
 use co_fixtures::crowded::{At, Crowded};
 use co_fixtures::member_name;
 use co_messages::envelope::MessageId;
 use co_staff::doorbell::{Doorbell, RING_TIMEOUT};
 use co_staff::harness::launcher::{Exit, Launch, LaunchError, Mail, Stopper, Timing, Unread};
+use co_usage::TurnLine;
 use tempfile::TempDir;
 
 /// A CLI that names its conversation, keeps the summon's prompt, and ends its turn.
@@ -36,6 +37,17 @@ const CRASH: &str = r#"echo "resume=$1" >> "$HOME/starts"
 exit 3
 "#;
 
+/// A CLI that says it holds no sign-in as often as `$HOME/no` has lines, then breaks as often as `$HOME/breaks` has,
+/// and then ends its turns.
+const ASKED: &str = r#"echo x >> "$HOME/starts"
+said() { [ -e "$HOME/$1" ] && wc -l < "$HOME/$1" || echo 0; }
+n=$(wc -l < "$HOME/starts") no=$(said no) breaks=$(said breaks)
+if [ $n -le $no ]; then echo "no sign-in" >&2; echo "ended failed"; exit 1; fi
+[ $n -gt $((no + breaks)) ] || exit 3
+cat > /dev/null
+echo "ended done"
+"#;
+
 /// A CLI that has lost each conversation it resumes, and starts a new one otherwise.
 const FORGETFUL: &str = r#"echo "resume=$1" >> "$HOME/starts"
 if [ -n "$1" ]; then echo "no such thread" >&2; exit 1; fi
@@ -48,6 +60,24 @@ echo "ended done"
 const FINISHING: &str = r#"echo "resume=$1" >> "$HOME/starts"
 cat >> "$HOME/prompts"
 echo "finished ${1:-c-$$}"
+"#;
+
+/// A CLI that counts each model call, and exits before its first turn ends.
+const CALLS: &str = r#"echo "started c-1"
+echo "call 10 5 1"
+[ -e "$HOME/once" ] || { : > "$HOME/once"; exit 3; }
+echo "call 20 6 2"
+echo "ended done"
+"#;
+
+/// A CLI that counts its whole conversation at each turn's end.
+const GROWING: &str = r#"echo "started c-kept"
+echo x >> "$HOME/turns"
+case $(wc -l < "$HOME/turns" | tr -d ' ') in
+  1) echo "all 100 40 7" ;;
+  *) echo "all 130 90 9" ;;
+esac
+echo "ended done"
 "#;
 
 /// A CLI that names its conversation and then prints nothing.
@@ -92,6 +122,24 @@ impl Adapter for Script {
         }])
     }
 
+    /// By `$HOME/status`: `stands`, `missing`, or no answer.
+    fn signed_in(&self, _card: &Card, home: &Path) -> Result<(), AdapterError> {
+        match fs::read_to_string(home.join("status")).expect("the status").as_str() {
+            "stands" => Ok(()),
+            "missing" => Err(AdapterError::SignIn {
+                vendor: Vendor::Kimi,
+                why: "is missing: ruby-9 needs `kimi login`".to_owned(),
+            }),
+            _ => Err(AdapterError::Run {
+                vendor: Vendor::Kimi,
+                source: RunError::Timeout {
+                    program: "kimi".to_owned(),
+                    deadline: PATIENCE,
+                },
+            }),
+        }
+    }
+
     fn skills(&self) -> PathBuf {
         PathBuf::from("agent/skills")
     }
@@ -119,10 +167,28 @@ impl Adapter for Script {
                 self.mailbox.step(|steps| steps.done += 1);
                 Some(Heard::Ended(Ended::Done))
             }
+            (Output::Stdout, "ended failed") => Some(Heard::Ended(Ended::Failed("no answer".to_owned()))),
             (Output::Stderr, "no such thread") => Some(Heard::Lost),
+            (Output::Stderr, "no sign-in") => Some(Heard::SignedOut),
             (Output::Stderr, _) => None,
             (Output::Stdout, _) => Some(Heard::Unread(line.to_owned())),
         }
+    }
+
+    fn model(&self) -> &str {
+        "script-1"
+    }
+
+    fn counted(&self, line: &str) -> Option<Counted> {
+        let (kind, counts) = line.split_once(' ')?;
+        let of = match kind {
+            "call" => Counted::Call,
+            "all" => Counted::Conversation,
+            _ => return None,
+        };
+        let mut counts = counts.split(' ').map(|count| count.parse().expect("a count"));
+        let mut next = || counts.next().expect("three counts");
+        Some(of(tokens(next(), next(), next())))
     }
 
     fn usage(&self) -> Box<dyn ReadUsage> {
@@ -295,6 +361,16 @@ impl Place {
         LauncherRecord::read(&self.folder()).expect("the launcher's record")
     }
 
+    /// The turns the launcher wrote down: the messages each was summoned for and what it used.
+    fn turns(&self) -> Vec<(Vec<String>, CliTokens)> {
+        let text = fs::read_to_string(self.folder().join("usage.jsonl")).unwrap_or_default();
+        text.lines()
+            .map(|line| serde_json::from_str::<TurnLine>(line).expect("a turn"))
+            .inspect(|turn| assert_eq!(turn.model, "script-1"))
+            .map(|turn| (turn.asked, turn.tokens))
+            .collect()
+    }
+
     fn state(&self, file: &str) -> String {
         fs::read_to_string(self.folder().join("state").join(file)).unwrap_or_default()
     }
@@ -344,6 +420,14 @@ impl Place {
         if let Err(error) = second.read_to_end(&mut Vec::new()) {
             assert_ne!(error.kind(), io::ErrorKind::WouldBlock, "the launcher reads its socket");
         }
+    }
+}
+
+fn tokens(input: u64, cache_read: u64, output: u64) -> CliTokens {
+    CliTokens {
+        input,
+        cache_read,
+        output,
     }
 }
 
@@ -475,6 +559,60 @@ fn a_conversation_named_as_its_turn_ends_is_resumed_and_the_turn_done() {
 }
 
 #[test]
+fn a_turns_calls_make_one_line_with_the_messages_it_was_summoned_for_a_failed_turns_too() {
+    let place = Place::new();
+    let mailbox = Mailbox::holding(&[1]);
+    let launcher = place.launch(CALLS, &mailbox).open().expect("the launcher opens");
+    let stop = StopOnDrop(launcher.stopper());
+
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let stop = stop;
+            mailbox.over(1);
+            drop(stop);
+        });
+        launcher.run()
+    });
+
+    let asked = vec!["M-0001".to_owned()];
+    assert_eq!(
+        place.turns(),
+        [(asked.clone(), tokens(10, 5, 1)), (asked, tokens(30, 11, 3))]
+    );
+}
+
+#[test]
+fn a_count_of_the_whole_conversation_is_written_as_what_each_turn_added() {
+    for (known, first) in [(false, Some(tokens(100, 40, 7))), (true, None)] {
+        let place = Place::new();
+        if known {
+            // A conversation from before the record held a count: what its next turn added is not known.
+            place.keep_conversation("the red team's card");
+        }
+        let mailbox = Mailbox::holding(&[1]);
+        let launcher = place.launch(GROWING, &mailbox).open().expect("the launcher opens");
+        let stop = StopOnDrop(launcher.stopper());
+
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                let stop = stop;
+                mailbox.over(1);
+                mailbox.hold(&[1, 2]);
+                place.ring();
+                mailbox.over(2);
+                drop(stop);
+            });
+            launcher.run()
+        });
+
+        let first = first.map(|tokens| (vec!["M-0001".to_owned()], tokens));
+        let second = (vec!["M-0002".to_owned()], tokens(30, 50, 2));
+        let turns: Vec<_> = first.into_iter().chain([second]).collect();
+        assert_eq!(place.turns(), turns, "a conversation kept from before: {known}");
+    }
+}
+
+#[test]
 fn a_conversation_started_on_another_card_is_not_resumed() {
     for (card, resumed) in [("the red team's card", "c-kept"), ("an older card", "")] {
         let place = Place::new();
@@ -562,6 +700,83 @@ fn failed_summons_in_a_row_halt_the_member_with_one_notice() {
     );
     assert_eq!(place.state("starts").lines().count(), 3);
     assert_eq!(mailbox.steps().asks, 3, "a halted member's mail is not asked for");
+}
+
+/// The managers' notices of a launcher whose CLI says `no` times that it holds no sign-in, its status saying `status`,
+/// then breaks `breaks` times and then ends its turns: once it halted or a turn was done.
+fn told_after(status: &str, no: usize, breaks: usize) -> Vec<String> {
+    let place = Place::new();
+    let home = place.folder().join("state");
+    fs::create_dir_all(&home).expect("the CLI's home");
+    fs::write(home.join("status"), status).expect("the CLI's status");
+    for (file, times) in [("no", no), ("breaks", breaks)] {
+        fs::write(home.join(file), "x\n".repeat(times)).expect("the CLI's script");
+    }
+    let mailbox = Mailbox::holding(&[1]);
+    let launcher = place.launch(ASKED, &mailbox).open().expect("the launcher opens");
+    let stop = StopOnDrop(launcher.stopper());
+
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let stop = stop;
+            mailbox.wait("a halt or a done turn", |steps| {
+                steps.told.iter().any(|told| told.contains("no more")) || steps.over > 0
+            });
+            drop(stop);
+        });
+        launcher.run()
+    });
+
+    mailbox.told()
+}
+
+#[test]
+fn a_sign_in_is_missing_once_the_status_said_so_at_every_summon_in_a_row() {
+    let told = told_after("missing", 3, 0);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(
+        told[0].starts_with(
+            "launcher for ruby-9: kimi's sign-in is missing: ruby-9 needs `kimi login`; its own status said so at 3 \
+             summons in a row."
+        ),
+        "{told:?}"
+    );
+}
+
+#[test]
+fn a_cli_that_breaks_among_answers_of_no_sign_in_is_told_as_broken() {
+    let told = told_after("missing", 2, 1);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(
+        told[0].starts_with("launcher for ruby-9: its kimi CLI failed 3 summons in a row"),
+        "{told:?}"
+    );
+}
+
+#[test]
+fn a_sign_in_found_at_a_later_summon_halts_nobody() {
+    assert_eq!(told_after("missing", 2, 0), [] as [String; 0]);
+}
+
+/// Break: count such a summon toward the crash loop, and the member halts at the third.
+#[test]
+fn a_sign_in_the_status_does_not_miss_halts_nobody_and_is_told_once() {
+    for (status, says) in [
+        ("stands", "its own status says the sign-in stands"),
+        (
+            "late",
+            "its own status gave no answer: kimi: kimi ran past 15s and was ended",
+        ),
+    ] {
+        let told = told_after(status, 5, 0);
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(
+            told[0].starts_with(&format!(
+                "launcher for ruby-9: its kimi CLI asked for a sign-in at 3 summons in a row, and {says}."
+            )),
+            "{told:?}"
+        );
+    }
 }
 
 #[test]

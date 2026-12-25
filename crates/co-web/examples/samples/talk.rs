@@ -4,19 +4,19 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::sync::{Arc, Mutex};
 
+use co_core::attached::{Attached, FileKind, FileName, Sum};
 use co_core::company::OWNER;
 use co_core::daemon::Serves as _;
 use co_core::{
     Clock as _, Config, DecisionId, MemberName, PrLinked, PrSettled, PrState, PullRequestRef, Refusal, RunRef,
-    StaffLimits, TaskId, Way, WordId,
+    StaffLimits, TaskId, Told as Note, Way, WordId,
 };
 use co_fixtures::tasks::pull;
 use co_ledger::decisions::Draft;
 use co_messages::awaited::Item;
-use co_messages::files::Sum;
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::questions::{Asked, PutToOwner, Question};
-use co_messages::messages::record::{Awaited, Ending, MessageId, Read, Record, RunNow, Sent};
+use co_messages::messages::record::{Awaited, Ending, MessageId, Read, Record, RunNow, Sent, Settling};
 use co_messages::msg::question::{Decides, Deciding, OwnersAnswer, Questioning};
 use co_messages::msg::wait::{Heard, Hearing};
 use co_messages::question::About;
@@ -59,8 +59,8 @@ impl WordCompany for Led {
         Ok(Some(LEAD.into()))
     }
 
-    fn files(&self) -> BTreeSet<Sum> {
-        BTreeSet::new()
+    fn files(&self) -> Result<BTreeSet<Sum>, Refusal> {
+        Ok(BTreeSet::new())
     }
 }
 
@@ -69,6 +69,10 @@ struct Unasked;
 
 impl Settlements for Unasked {
     fn settled(&self, _: &PullRequestRef) -> Result<Option<Ending>, Refusal> {
+        Ok(None)
+    }
+
+    fn settling(&self, _: &PullRequestRef) -> Result<Option<Settling>, Refusal> {
         Ok(None)
     }
 
@@ -136,7 +140,6 @@ impl Desk {
             pause: PauseNotices {
                 room,
                 staff: company.staff(),
-                store: Arc::clone(company.store().reading()),
                 clock: clock.clone(),
                 turn: Mutex::default(),
             },
@@ -327,6 +330,17 @@ fn told() -> Outcome<Told> {
         state: PrState::Merged,
     };
     company.log("T-0001", "2026-05-04T08:30:00+00:00", "local_dev", merged.into())?;
+
+    let note = Note {
+        text: "The calendar shows each open day. The shop's hours come from one list now.".into(),
+        files: vec![Attached {
+            sum: Sum::from([7; 32]),
+            name: FileName::from("calendar.png".to_owned()),
+            kind: FileKind::Png,
+            size: 48_200,
+        }],
+    };
+    company.log("T-0001", "2026-05-04T08:40:00+00:00", LEAD, note.into())?;
 
     let desk = Desk::of(&company)?;
     let folder = company.home.path().join("words");

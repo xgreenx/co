@@ -1,0 +1,245 @@
+//! The piece of work a member hears of as a turn ends: its own rows first, then the free ones, each once a day.
+
+use std::collections::BTreeSet;
+
+use co_core::{DecisionId, Every, ForWhom, Paused, TaskId};
+use co_fixtures::pr;
+use co_fixtures::tasks::pull;
+use co_review::next_piece::{Looking, NextPiece, PieceAsk};
+use co_store::roster::{Change, Roster};
+use jiff::SignedDuration;
+
+use crate::fixture::{Desk, Outcome};
+
+use PieceAsk::{Ended, KeptGoing};
+
+/// A desk with dev-row and dev-two on the staff, whom the company names next pieces to.
+fn desk() -> Outcome<Desk> {
+    let desk = Desk::open()?;
+    for key in ["dev-row", "dev-two"] {
+        desk.hire(key, "developer", "claude")?;
+    }
+    Ok(desk.naming(ForWhom::Every(Every::All)))
+}
+
+/// What beside the plan tells a member's next piece.
+#[derive(Default)]
+struct Beside {
+    asked: BTreeSet<DecisionId>,
+    queued: BTreeSet<TaskId>,
+    /// The member never gets the answer.
+    unheard: bool,
+}
+
+impl Desk {
+    /// The piece named to the member `name` that asks `ask` now, `beside` the plan.
+    fn piece_beside(&self, name: &str, ask: PieceAsk, beside: &Beside) -> Outcome<Option<NextPiece>> {
+        let roster = Roster::of(self.store())?;
+        let member = roster.by_session(&format!("local_{name}")).ok_or("no member")?;
+        let looking = Looking {
+            member,
+            ask,
+            asked: &beside.asked,
+            queued: &beside.queued,
+            now: self.store().now(),
+        };
+        let mut co = self.co(name);
+        let piece = co.next_piece(&looking)?;
+        if let Some(piece) = piece.as_ref().filter(|_| !beside.unheard) {
+            co.piece_reached(piece.given(member))?;
+        }
+        Ok(piece)
+    }
+
+    /// The id of the row named to the member `name` that asks `ask` now.
+    fn piece(&self, name: &str, ask: PieceAsk) -> Outcome<Option<String>> {
+        let piece = self.piece_beside(name, ask, &Beside::default())?;
+        Ok(piece.map(|piece| piece.row.id().to_owned()))
+    }
+}
+
+/// Break: name a second free row on the turn that the first one kept going, and one turn runs through all twenty.
+#[test]
+fn a_member_that_takes_none_of_many_free_rows_goes_on_once() -> Outcome {
+    let desk = desk()?;
+    let ids: Vec<String> = (1..=20).map(|number| format!("R{number}")).collect();
+    let rows: Vec<_> = ids
+        .iter()
+        .map(|id| (id.as_str(), "free (developer)", "any", "open"))
+        .collect();
+    desk.plan(&rows)?;
+    let first = desk.piece_beside("dev-row", Ended, &Beside::default())?.ok_or("none")?;
+    assert_eq!(
+        first.to_string(),
+        format!(
+            "Your next piece, which nothing holds: `co take {task} R1`: Work\nGo on with it now. If it can't start, tell \
+             your team lead what it waits for and end the turn: it is not named again today.",
+            task = desk.task
+        )
+    );
+    assert_eq!(desk.piece("dev-row", KeptGoing)?, None);
+    Ok(())
+}
+
+/// Breaks: end the turn though the piece was taken up, or name a row whose pull request is open.
+#[test]
+fn a_piece_taken_up_makes_place_for_the_next_one() -> Outcome {
+    let desk = desk()?;
+    desk.plan(&[
+        ("A", "dev-row", "any", "open"),
+        ("B", "dev-row", "any", "open"),
+        ("F", "free (developer)", "any", "open"),
+    ])?;
+    assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some("A"));
+    assert_eq!(desk.piece("dev-row", KeptGoing)?, None, "A is not begun");
+    desk.linked_to(&desk.task, pr!(21))?;
+    assert_eq!(
+        desk.piece("dev-row", KeptGoing)?,
+        None,
+        "the link names none of the two"
+    );
+    let (task, mut co) = (desk.task.parse()?, desk.co("dev-row"));
+    co.take(&task, "A")?;
+    let begun = co.open_row(&task, "A")?;
+    co.row_of(&task, &pull(pr!(21)), Some(begun))?;
+    assert_eq!(desk.piece("dev-row", KeptGoing)?.as_deref(), Some("B"));
+    desk.plan(&[
+        ("B", "dev-row", "any", "waiting"),
+        ("F", "free (developer)", "any", "open"),
+    ])?;
+    assert_eq!(desk.piece("dev-row", KeptGoing)?.as_deref(), Some("F"));
+    Ok(())
+}
+
+/// Break: sort a row that names another member beside the free ones, and it is taken from that member too early.
+#[test]
+fn a_row_that_names_another_comes_after_the_free_ones() -> Outcome {
+    let desk = desk()?;
+    let rows = [
+        ("B", "dev-two", "any", "open"),
+        ("F", "free (developer)", "any", "open"),
+    ];
+    desk.plan(&rows)?;
+    let named =
+        |desk: &Desk| -> Outcome<Vec<Option<String>>> { (0..3).map(|_| desk.piece("dev-row", Ended)).collect() };
+    let [f, b] = ["F", "B"].map(|id| Some(id.to_owned()));
+    assert_eq!(named(&desk)?, [f.clone(), None, None]);
+    let desk = self::desk()?.sharing();
+    desk.plan(&rows)?;
+    assert_eq!(named(&desk)?, [f, b, None]);
+    Ok(())
+}
+
+/// Breaks: read the record without its member or its time, or leave it unwritten.
+#[test]
+fn a_piece_is_named_once_a_day_to_each_member() -> Outcome {
+    let mut desk = desk()?.later();
+    desk.plan(&[("F", "free (developer)", "any", "open")])?;
+    assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some("F"));
+    assert_eq!(desk.piece("dev-row", Ended)?, None);
+    assert_eq!(
+        desk.piece("dev-two", Ended)?.as_deref(),
+        Some("F"),
+        "no other row is free"
+    );
+    desk.go_to(desk.store().now() + SignedDuration::from_hours(25));
+    assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some("F"));
+    Ok(())
+}
+
+/// Break: write the record with the look, and a piece whose member hung up is lost to it for a day.
+#[test]
+fn a_piece_that_never_reached_its_member_is_named_again() -> Outcome {
+    let desk = desk()?;
+    desk.plan(&[("A", "dev-row", "any", "open")])?;
+    let unheard = Beside {
+        unheard: true,
+        ..Beside::default()
+    };
+    let lost = desk.piece_beside("dev-row", Ended, &unheard)?.ok_or("none")?;
+    assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some(lost.row.id()));
+    assert_eq!(desk.piece("dev-row", Ended)?, None);
+    Ok(())
+}
+
+/// Break: name the first free row to both, and one of them is refused it.
+#[test]
+fn two_members_that_rest_at_once_hear_of_two_rows() -> Outcome {
+    let desk = desk()?;
+    desk.plan(&[
+        ("F", "free (developer)", "any", "open"),
+        ("G", "free (developer)", "any", "open"),
+    ])?;
+    assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some("F"));
+    assert_eq!(desk.piece("dev-two", Ended)?.as_deref(), Some("G"));
+    Ok(())
+}
+
+/// Breaks: leave the owner's asks out of the order, put a free row before the member's own, or pass over no queued run.
+#[test]
+fn an_own_row_comes_first_and_a_recent_ask_before_the_others() -> Outcome {
+    let desk = desk()?;
+    let rows = [
+        ("F", "free (developer)", "any", "open"),
+        ("A", "dev-row", "any", "open"),
+        ("B", "dev-row", "P-0012", "open"),
+    ];
+    let named = |beside: &Beside| -> Outcome<Option<String>> {
+        let piece = desk.piece_beside("dev-row", Ended, beside)?;
+        Ok(piece.map(|piece| piece.row.id().to_owned()))
+    };
+    desk.plan(&rows)?;
+    let asked = Beside {
+        asked: BTreeSet::from(["P-0012".parse()?]),
+        ..Beside::default()
+    };
+    assert_eq!(named(&asked)?.as_deref(), Some("B"));
+    let running = Beside {
+        queued: BTreeSet::from([desk.task.parse()?]),
+        ..Beside::default()
+    };
+    assert_eq!(named(&running)?.as_deref(), Some("F"), "its own rows wait for the run");
+    assert_eq!(named(&Beside::default())?.as_deref(), Some("A"));
+    Ok(())
+}
+
+/// Break: read past the list, and a member hears of a piece while the company tries it with another.
+#[test]
+fn only_a_member_the_routing_table_names_hears_of_a_piece() -> Outcome {
+    let desk = desk()?.naming(ForWhom::Members(vec!["dev-two".to_owned()]));
+    desk.plan(&[("F", "free (developer)", "any", "open")])?;
+    assert_eq!(desk.piece("dev-row", Ended)?, None);
+    assert_eq!(desk.piece("dev-two", Ended)?.as_deref(), Some("F"));
+    let off = desk.naming(ForWhom::default());
+    off.plan(&[("G", "free (developer)", "any", "open")])?;
+    assert_eq!(off.piece("dev-two", Ended)?, None);
+    Ok(())
+}
+
+/// Break: leave the pause out of the rows that can start, and a member goes on in a task that rests.
+#[test]
+fn no_own_row_of_a_paused_task_is_named() -> Outcome {
+    let desk = desk()?;
+    desk.plan(&[
+        ("A", "dev-row", "any", "open"),
+        ("F", "free (developer)", "any", "open"),
+    ])?;
+    let word = "W-0001".parse()?;
+    desk.write_as("manager", Paused { word })?;
+    assert_eq!(desk.piece("dev-row", Ended)?, None);
+    Ok(())
+}
+
+/// Break: ask for the stop in the hook alone, and the end of a row names a piece under it.
+#[test]
+fn nothing_is_named_while_the_owner_stops_all_work() -> Outcome {
+    let desk = desk()?;
+    desk.plan(&[("A", "dev-row", "any", "open")])?;
+    desk.staff(Change::Held {
+        at: "2026-12-17T10:00:00+00:00".parse()?,
+        entry: "P-1".to_owned(),
+        words: "stop".to_owned(),
+    })?;
+    assert_eq!(desk.piece("dev-row", Ended)?, None);
+    Ok(())
+}

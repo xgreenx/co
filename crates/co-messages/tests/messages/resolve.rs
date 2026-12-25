@@ -3,7 +3,7 @@
 //! returns the ask at its moment, its awaited answer or its pull request's settle; no member resolves another's ask; a
 //! pull request stays held until its holder or a manager lets it go.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -29,7 +29,9 @@ use co_messages::envelope::{Kind, MergeAsk, MessageId, Outgoing, ReadRoute, Send
 use co_messages::files::Files;
 use co_messages::members::{Reach, Staff};
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Awaited, Ending, PressSeen, Pressed, Record, RunNow, Settling, Until, Wake};
+use co_messages::messages::record::{
+    Awaited, Ending, Merge, PressSeen, Pressed, Record, RunNow, Settling, Until, Wake,
+};
 use co_messages::messages::room::Room;
 use co_messages::msg::answer_files::AnswerFiles;
 use co_messages::msg::awaited::{Blockers, Following};
@@ -90,10 +92,14 @@ fn directory() -> Directory {
         former: [(BEFORE, "other"), (GONE, "gone")]
             .map(|(id, name)| (id.to_owned(), name.to_owned()))
             .into(),
-        staff: [ME, LEAD, OTHER, BOSS]
-            .map(str::to_owned)
-            .into_iter()
-            .collect::<BTreeSet<_>>(),
+        staff: [
+            (ME, "developer"),
+            (LEAD, "team-lead"),
+            (OTHER, "developer"),
+            (BOSS, "manager"),
+        ]
+        .map(|(member, role)| (member.to_owned(), role.to_owned()))
+        .into(),
         ..Directory::default()
     }
 }
@@ -154,6 +160,14 @@ impl Settlements for Prs {
             15 => Ok((self.reads_of_15.fetch_add(1, Ordering::SeqCst) > 0).then(|| Ending::Merged("ada".to_owned()))),
             _ => Ok(None),
         }
+    }
+
+    fn settling(&self, pr: &PullRequestRef) -> Result<Option<Settling>, Refusal> {
+        let merge = Merge {
+            head: "1".repeat(40),
+            commit: "c".repeat(40),
+        };
+        Ok(self.settled(pr)?.map(|_| Settling::Merged(Some(merge))))
     }
 
     fn run(&self, run: &RunRef) -> Result<RunNow, Refusal> {
@@ -959,6 +973,25 @@ impl Desk {
             .id
     }
 
+    /// LEAD's merge line for `pr`, sent to ME.
+    fn merge_line(&self, pr: &str) -> SentTo {
+        let line = Outgoing {
+            address: "me".to_owned(),
+            text: format!("Merge {pr}."),
+            kind: Kind::Ask,
+            no_deadline: false,
+            merge: Some(MergeAsk {
+                pr: pr.parse().expect("a pull request"),
+                sha: "1".repeat(40),
+                tested_on: "2".repeat(40),
+                joint: false,
+                unnamed: None,
+                by_itself: None,
+            }),
+        };
+        Desk::ask::<SendRoute, _>(self.sending.clone(), LEAD, &line).expect("a merge line")
+    }
+
     /// The files that go with an answer.
     pub(crate) fn files(&self) -> Files {
         Files::beside(self.folder.path())
@@ -1113,21 +1146,7 @@ fn an_open_ask_names_the_review_that_answers_it() {
         &format!("{PR} waits on https://github.com/ada/company/pull/13"),
     );
     desk.send(LEAD, "me", "Which row do you take?");
-    let line = Outgoing {
-        address: "me".to_owned(),
-        text: format!("Merge {PR}."),
-        kind: Kind::Ask,
-        no_deadline: false,
-        merge: Some(MergeAsk {
-            pr: pr.clone(),
-            sha: "1".repeat(40),
-            tested_on: "2".repeat(40),
-            joint: false,
-            unnamed: None,
-            by_itself: None,
-        }),
-    };
-    Desk::ask::<SendRoute, _>(desk.sending.clone(), LEAD, &line).expect("a merge line");
+    desk.merge_line(PR);
 
     let reviews: Vec<Option<ReviewAsk>> = desk
         .open(ME)
@@ -1142,6 +1161,22 @@ fn an_open_ask_names_the_review_that_answers_it() {
         sender: LEAD.to_owned(),
     };
     assert_eq!(reviews, [Some(asked), None, None, None]);
+}
+
+/// Break: look at the pull request only when it merges, and the line stands in its reader's queue for good.
+#[test]
+fn a_merge_line_that_comes_after_the_merge_is_answered() {
+    let desk = Desk::new();
+    desk.gate(BOSS, Gate::On).expect("the manager's gate");
+    let line = desk.merge_line("https://github.com/ada/company/pull/13");
+    assert_eq!(desk.open(ME), []);
+    assert!(desk.room.read(|mailroom| mailroom.answered(line.id)));
+    let told = format!("https://github.com/ada/company/pull/13 merged at {}.", "c".repeat(40));
+    let heard = desk.room.read(|mailroom| {
+        let inbox = mailroom.inbox(LEAD);
+        inbox.unread().map(|sent| sent.text.clone()).collect::<Vec<String>>()
+    });
+    assert_eq!(heard, [told]);
 }
 
 /// Break: gate by the ask's moment, and an ask logged in the gate's own second, before it, holds steps.

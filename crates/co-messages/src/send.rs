@@ -7,7 +7,7 @@ use std::sync::Arc;
 use co_core::company::OWNER_WORD;
 use co_core::{
     Approvals, At, ChatTaskId, Clock, CompanyRoles, CompanySession, MANAGER, PERFORMANCE_ENGINEER, PassedOver,
-    PullRequestRef, REVIEWER, Refusal, RunRef, Sha, StaffLimits, WordId, Work,
+    PullRequestRef, REVIEWER, Refusal, RunRef, Sha, StaffLimits, WATCHER, WordId, Work,
 };
 use co_github::Seen;
 use co_store::called::called;
@@ -18,7 +18,7 @@ use crate::envelope::{Kind, MergeAsk, Outgoing, Recipient, SendRoute, SentTo};
 use crate::files::Attached;
 use crate::members::{Reach, Staff};
 use crate::messages::mailroom::Mailroom;
-use crate::messages::record::{Ending, MergeLine, MessageId, Record, RunNow, Sent, Wake, What};
+use crate::messages::record::{Ending, MergeLine, MessageId, Record, RunNow, Sent, Settling, Wake, What};
 use crate::messages::room::Room;
 use crate::msg::wait::Hearing;
 use crate::msg::window::Window;
@@ -28,6 +28,9 @@ use crate::msg::window::Window;
 pub trait Settlements: Send + Sync {
     /// How `pr` merged or closed, as GitHub reads it now; none while it is open.
     fn settled(&self, pr: &PullRequestRef) -> Result<Option<Ending>, Refusal>;
+
+    /// How `pr` settled, a merge with its head and its commit, as GitHub reads it now; none while it is open.
+    fn settling(&self, pr: &PullRequestRef) -> Result<Option<Settling>, Refusal>;
 
     /// How `run` stands, as GitHub reads it now.
     fn run(&self, run: &RunRef) -> Result<RunNow, Refusal>;
@@ -197,6 +200,7 @@ impl Sending {
             Kind::Ask | Kind::Answer | Kind::Notice | Kind::Offer => None,
         };
         let merge = ask.merge;
+        let asked = merge.as_ref().map(|merge| merge.pr.clone());
         let files = resolves
             .as_mut()
             .map(|resolves| mem::take(&mut resolves.files))
@@ -294,6 +298,9 @@ impl Sending {
         );
         let (sent, sessions, passed_over, parked) =
             sent.map_err(|e| e.or(|e| Refusal::new(format!("the message did not log: {e}"))))?;
+        if let Some(pr) = &asked {
+            self.settled_meanwhile(pr);
+        }
         // Judged with no lock held, and only for a parked wait: a stop is read from the members' transcripts.
         let company = parked.contains(&true).then(|| self.hearing.look());
         // When `member`'s parked wait has the message due; none where something but a quiet window keeps it back.
@@ -376,8 +383,13 @@ pub(crate) struct Dispatched {
 }
 
 impl Reach {
-    /// Refuses `address` where it is a task from a chat: whoever gave it reads no message.
+    /// Refuses `address` where it is a task from a chat or the watcher: neither reads a message.
     pub(crate) fn reads(address: &str) -> Result<(), Refusal> {
+        if address == WATCHER {
+            return Err(Refusal::new(format!(
+                "{WATCHER} reads no message: do what its ask names, or say that you have it with `co msg taken <id>`."
+            )));
+        }
         match address.parse::<ChatTaskId>() {
             Ok(task) => Err(Refusal::new(format!(
                 "{task} is a task from a chat, and nobody there reads a message: `co msg taken <id>` ends its ask."
@@ -418,7 +430,7 @@ impl Reach {
         let standing: Vec<&str> = to
             .iter()
             .map(String::as_str)
-            .filter(|member| self.directory.staff.contains(*member))
+            .filter(|member| self.directory.staff.contains_key(*member))
             .collect();
         if self.directory.is_role(address) && address != MANAGER && !standing.is_empty() {
             let over = |member: &str| limits.over(self.directory.label(member), Work::Message(&draft.text));
@@ -433,10 +445,9 @@ impl Reach {
                 )));
             }
             let spare: Vec<&str> = if no_deadline && address == REVIEWER {
-                let performance = self.directory.roles.get(PERFORMANCE_ENGINEER).into_iter().flatten();
+                let performance = self.directory.holders(PERFORMANCE_ENGINEER).into_iter();
                 performance
-                    .map(String::as_str)
-                    .filter(|member| self.directory.staff.contains(*member))
+                    .filter(|member| self.directory.staff.contains_key(*member))
                     .filter(|member| over(member).is_none())
                     .collect()
             } else {

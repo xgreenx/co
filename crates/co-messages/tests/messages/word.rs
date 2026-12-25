@@ -23,8 +23,8 @@ const NOW: &str = "2026-12-23T18:00:00+00:00";
 /// A company of one member, one kind of worker, one open task and one item on its owner's list.
 struct Studio {
     item: Mutex<Option<Item>>,
-    /// The files of its members' answers.
-    answers: Mutex<BTreeSet<Sum>>,
+    /// The files of its members' answers and notes; none where the notes do not read.
+    files: Mutex<Option<BTreeSet<Sum>>>,
 }
 
 impl Company for Studio {
@@ -53,8 +53,9 @@ impl Company for Studio {
         Ok(None)
     }
 
-    fn files(&self) -> BTreeSet<Sum> {
-        self.answers.lock().expect("the files").clone()
+    fn files(&self) -> Result<BTreeSet<Sum>, Refusal> {
+        let files = self.files.lock().expect("the files").clone();
+        files.ok_or_else(|| Refusal::new("a log does not load"))
     }
 }
 
@@ -71,7 +72,7 @@ impl Desk {
         let folder = tempfile::tempdir().expect("a folder");
         let studio = Arc::new(Studio {
             item: Mutex::new(Some(question("Which colour?"))),
-            answers: Mutex::default(),
+            files: Mutex::new(Some(BTreeSet::new())),
         });
         let clock = Arc::new(Hands::at(at(NOW).into()));
         let words = Desk::words(folder.path(), &studio, &clock);
@@ -229,11 +230,11 @@ fn an_answer_names_the_pull_request_of_its_item_once() {
     for (what, said) in [
         (
             "Parcels arrive on Sundays.",
-            "Item 5, “Parcels arrive on Sundays. https://github.com/acme/shop/pull/7”: yes",
+            "“Parcels arrive on Sundays. https://github.com/acme/shop/pull/7”: yes",
         ),
         (
             "Merge https://github.com/acme/shop/pull/7 now?",
-            "Item 5, “Merge https://github.com/acme/shop/pull/7 now?”: yes",
+            "“Merge https://github.com/acme/shop/pull/7 now?”: yes",
         ),
     ] {
         let desk = Desk::open();
@@ -257,7 +258,7 @@ fn each_form_makes_its_sentence() {
     let desk = Desk::open();
     assert_eq!(
         desk.sentence(1, answer("Which colour?", " Blue. ")),
-        "Item 5, “Which colour?”: Blue."
+        "“Which colour?”: Blue."
     );
     assert_eq!(desk.sentence(2, line("Look here.\r\nNow.")), "To ada: Look here.\nNow.");
     let text = "Draw a map.".to_owned();
@@ -273,30 +274,30 @@ fn each_form_makes_its_sentence() {
     );
     assert_eq!(
         desk.sentence(5, more(false)),
-        format!("One {:#} fewer.", called("team-lead"))
+        format!("Remove one {:#}.", called("team-lead"))
     );
     let assign = Word::Assign {
         member: name("ada"),
         task: task("T-0001"),
     };
-    assert_eq!(desk.sentence(6, assign), "ada goes to T-0001.");
+    assert_eq!(desk.sentence(6, assign), "Move ada to T-0001.");
     let free = |on| Word::Free {
         task: task("T-0001"),
         on,
     };
     assert_eq!(
         desk.sentence(7, free(true)),
-        "In T-0001 only critical requests need me."
+        "In T-0001, ask me only about critical pull requests."
     );
-    assert_eq!(desk.sentence(8, free(false)), "I see every request of T-0001 first.");
-    assert_eq!(desk.sentence(9, next()), "T-0001 goes to Next.");
+    assert_eq!(desk.sentence(8, free(false)), "In T-0001, ask me before every merge.");
+    assert_eq!(desk.sentence(9, next()), "Move T-0001 to Next.");
     desk.clock.pass(SignedDuration::from_mins(2));
     assert_eq!(desk.sentence(10, Word::Stop), "Stop all work.");
     assert_eq!(
         desk.sentence(18, about("T-0001", " The oven is hot. ")),
         "About T-0001: The oven is hot."
     );
-    assert_eq!(desk.sentence(17, Word::GoOn), "Go on with all work.");
+    assert_eq!(desk.sentence(17, Word::GoOn), "Let all work go on.");
     let later = Word::Later {
         item: 5,
         until: at("2026-12-24T09:00:00+01:00"),
@@ -310,7 +311,7 @@ fn each_form_makes_its_sentence() {
         on,
     };
     assert_eq!(desk.sentence(12, pause(true)), "Nobody starts anything new in T-0001.");
-    assert_eq!(desk.sentence(13, pause(false)), "T-0001 goes on.");
+    assert_eq!(desk.sentence(13, pause(false)), "Continue T-0001.");
     let quiet = |on| Word::Quiet { on };
     assert_eq!(
         desk.sentence(14, quiet(true)),
@@ -318,7 +319,7 @@ fn each_form_makes_its_sentence() {
     );
     assert_eq!(desk.sentence(15, quiet(false)), "This Mac builds at full speed.");
     let undo = Word::Undo { word: id("W-0009") };
-    assert_eq!(desk.sentence(16, undo), "Take back W-0009: T-0001 goes to Next.");
+    assert_eq!(desk.sentence(16, undo), "Undo: Move T-0001 to Next.");
 }
 
 /// Break: quote a pressed sentence as the owner's text.
@@ -391,7 +392,10 @@ fn an_answer_to_an_item_that_changed_is_refused() {
         .say(1, answer("Which colour?", "Blue."))
         .expect_err("it is off the list");
     assert!(matches!(gone, NotSaid::Gone(_)), "{gone}");
-    assert_eq!(gone.to_string(), "item 5 is not on your list any more");
+    assert_eq!(
+        gone.to_string(),
+        "item 5 is not on your list any more: it was answered or taken off"
+    );
     assert_eq!(desk.log(), "");
 }
 
@@ -489,7 +493,7 @@ fn a_browser_says_sixty_words_a_minute_and_always_stop() {
     }
     let refused = desk.say(61, line("Look here.")).expect_err("one too many");
     assert!(matches!(refused, NotSaid::Often(40)), "{refused}");
-    assert!(refused.to_string().ends_with("the next one goes in 40 s"), "{refused}");
+    assert!(refused.to_string().ends_with("Try again in 40 seconds"), "{refused}");
     desk.words
         .press("a phone, Safari", 62, line("Look here."))
         .expect("another browser");
@@ -660,7 +664,7 @@ fn a_word_keeps_the_files_it_was_sent_with() {
     let [file] = said.files.as_slice() else {
         panic!("{:?}", said.files)
     };
-    assert!(file.is(&note));
+    assert!(note.names(file));
     assert_eq!((file.kind, file.size), (FileKind::Text, 6));
     assert_eq!(desk.again().get(said.id).expect("the word"), said);
     let mark = desk.words.ask(line("Look here."), &[]).expect("a sentence").mark;
@@ -747,18 +751,14 @@ fn a_file_has_room_while_fewer_than_ten_of_the_largest_wait() {
     assert!(!room(), "ten wait");
 }
 
-/// Break: delete by age alone, or by the words alone, and a file of the talk is gone a day later.
+/// Breaks: delete by age alone, or by the words alone, and a file of the talk is gone a day later; or take notes that do
+/// not read for none.
 #[test]
 fn a_file_no_word_or_answer_names_goes_after_a_day() {
     let desk = Desk::open();
     let (sent, left) = (desk.picked("sent.txt", b"sent"), desk.picked("left.txt", b"left"));
     let answered = desk.picked("answered.txt", b"answered");
     desk.send(1, line("Look."), vec![sent.clone()]).expect("written");
-    desk.studio
-        .answers
-        .lock()
-        .expect("the files")
-        .insert(answered.sum.clone());
     let half = desk.folder.path().join("files/00.part");
     fs::write(&half, "half").expect("a file cut short");
     let age = |hours: i64| {
@@ -779,6 +779,11 @@ fn a_file_no_word_or_answer_names_goes_after_a_day() {
     desk.words.room().expect("the files read");
     assert!(held(&left) && !half.exists());
     age(25);
+    let files = |files| *desk.studio.files.lock().expect("the files") = files;
+    files(None);
+    desk.words.room().expect("the files read");
+    assert!(held(&answered) && held(&left), "a note may carry them");
+    files(Some(BTreeSet::from([answered.sum.clone()])));
     desk.words.room().expect("the files read");
     assert!(held(&sent) && held(&answered) && !held(&left));
 }

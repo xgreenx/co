@@ -5,12 +5,33 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::{env, fs};
 
-use co_command::ghapp::{AppError, Mint as _};
+use co_command::ghapp::{AppConfig, AppError, Mint as _};
+use co_command::git::GitValue;
 use co_core::{Acts, ActsError, Approvals, Build, Doer, Home, Repo, SystemClock};
-use co_github::{Act, ActError, Acting, AppSignIn, AskAgain, Before, Doers, Gh, HeldBack, Programs, Seen};
+use co_github::{
+    Act, ActError, Acting, AppSignIn, AskAgain, Before, Doers, FetchLogin, Gh, HeldBack, Mirrors, Programs, Seen,
+    Source, TakenBack,
+};
 
 /// The folder of the acts' locks in the daemon's state folder.
 const LOCKS: &str = "acts";
+/// The folder there of the copies in which git tries a revert.
+const REVERTS: &str = "reverts";
+
+/// Who signs in for the copies of the repositories that a company's daemon and commands keep.
+pub(crate) trait FetchesAs {
+    /// The App where it is installed, else whoever the home folder names.
+    fn fetches_as(&self) -> FetchLogin;
+}
+
+impl FetchesAs for Build {
+    fn fetches_as(&self) -> FetchLogin {
+        match AppConfig::named(self) {
+            true => FetchLogin::Helper(GitValue::AppHelper.to_string()),
+            false => FetchLogin::Home,
+        }
+    }
+}
 
 /// The App `app.toml` of this build names, read at each act.
 struct Signs(Build);
@@ -20,6 +41,10 @@ impl AppSignIn for Signs {
 
     fn token(&self, repo: &Repo) -> Result<String, AppError> {
         self.0.token(&repo.to_string())
+    }
+
+    fn unanswered(error: &AppError) -> bool {
+        matches!(error, AppError::Curl { .. } | AppError::Unreached { .. })
     }
 }
 
@@ -32,6 +57,7 @@ pub struct CompanyDoers {
     programs: PathBuf,
     home: PathBuf,
     locks: PathBuf,
+    copies: Mirrors,
 }
 
 impl CompanyDoers {
@@ -53,6 +79,10 @@ impl CompanyDoers {
             programs: Acts::beside(&program),
             home: home.path().to_owned(),
             locks: state.join(LOCKS),
+            copies: Mirrors {
+                folder: state.join(REVERTS),
+                source: Source::github(build.fetches_as()),
+            },
         })
     }
 
@@ -75,6 +105,16 @@ impl CompanyDoers {
 impl Acting for CompanyDoers {
     fn before(&self, act: &Act, doer: &Doer, pressed: bool) -> Result<Before, ActError> {
         self.doers().before(act, doer, pressed)
+    }
+
+    fn takes_back(&self, act: &Act, back: &TakenBack<'_>) -> Result<(), ActError> {
+        let Act::Merge { pr, head, base, .. } = act else {
+            return Err(ActError::NoStart);
+        };
+        match self.copies.takes_back(&self.github, (pr, head), base, *back)? {
+            None => Ok(()),
+            Some(why) => Err(ActError::Stands(why)),
+        }
     }
 
     fn start(&self, act: &Act, doer: &Doer, before: &Before) -> Seen {

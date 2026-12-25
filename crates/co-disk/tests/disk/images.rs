@@ -98,13 +98,13 @@ fn an_image_goes_only_where_its_registry_holds_it_and_no_container_was_made_from
     assert_eq!(
         stays,
         [
-            ("engine@sha256:dd", "the settings do not name it"),
+            ("engine@sha256:dd", "we don't know what it is, so it stays"),
             ("postgres@sha256:bb", "a container was made from it"),
             (
                 "rust@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578",
-                "Docker's space is given back with it"
+                "the clean-up itself needs it"
             ),
-            ("sha256:ee", "the settings do not name it"),
+            ("sha256:ee", "we don't know what it is, so it stays"),
         ]
     );
 

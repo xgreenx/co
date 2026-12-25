@@ -23,6 +23,7 @@
 use crate::event::{By, GitHubEvent, GitHubRoute, OutsidePost, PrChange};
 use crate::headchecks::HeadChecks;
 use crate::hook::delivery::Kind;
+use crate::hook::left::{Left, Reviewed};
 use crate::hook::logged::Logged;
 use crate::hook::pushed::Pushed;
 use crate::hook::reach::Reach;
@@ -35,10 +36,11 @@ use crate::state::StateFile;
 use co_core::company::OWNER_LOGIN;
 use co_core::daemon::Serves;
 use co_core::{
-    At, Clock, CompanyRoles, Home, MANAGER, MainRow, MergeTable, PrState, PullRequestRef, Refusal, Repo, Ruling,
+    At, Build, Clock, CompanyRoles, Config, Home, MANAGER, MainRow, PrState, PullRequestRef, Refusal, Repo, Ruling,
     RunRef, Sha, ShortSha as _, StaffLimits, TEAM_LEAD, Whole as _,
 };
 use co_github::{Activity, Carry, Ci, GitHub, GitHubError, Known, Login, Outcome, ReviewState, RunStand, Settlement};
+use co_ledger::{Consent, ConsentError};
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::record::{Awaited, Ending, Merge, Record, RunNow, Settling, Wake};
@@ -90,6 +92,9 @@ pub trait Settles: Send + Sync {
 
     /// Whether an open ask of `member`'s names `pr` alone, as one for its review does.
     fn asked(&self, member: &str, pr: &PullRequestRef) -> bool;
+
+    /// Whether a merge line for `pr` at `head` stands open.
+    fn lined(&self, pr: &PullRequestRef, head: &Sha) -> bool;
 
     /// Each pull request an ask waits on to merge or close.
     fn waited(&self) -> Vec<PullRequestRef>;
@@ -164,6 +169,11 @@ impl<G: GitHub + Send + Sync> Settlements for GitHubSettlements<G> {
         Ok(read.values().find_map(Merging::ending))
     }
 
+    fn settling(&self, pr: &PullRequestRef) -> Result<Option<Settling>, Refusal> {
+        let read = self.0.settlements(slice::from_ref(pr))?;
+        Ok(read.values().find_map(Merging::settling))
+    }
+
     fn run(&self, run: &RunRef) -> Result<RunNow, Refusal> {
         let stand = self.0.run_stand(run)?;
         Ok(stand.now())
@@ -205,6 +215,11 @@ impl Settles for RoomNotices {
             let mut asks = mailroom.inbox(member).queue(now);
             asks.any(|ask| mailroom.review_ask(ask).is_some_and(|ask| ask.pr == *pr))
         })
+    }
+
+    fn lined(&self, pr: &PullRequestRef, head: &Sha) -> bool {
+        self.room
+            .read(|mailroom| mailroom.merge_lines(pr).any(|line| line.sha == head.as_str()))
     }
 
     fn waited(&self) -> Vec<PullRequestRef> {
@@ -310,10 +325,13 @@ pub struct WorkerReads<G> {
     pub limits: StaffLimits,
     /// The checks of the PRs, and the GitHub all else is read from, again for each event.
     pub checks: Arc<HeadChecks<G>>,
-    /// Who merges each repo's PRs: the managers hear of the owner's merges where he alone merges.
-    pub merges: MergeTable,
+    /// Who merges each repo's PRs, and which reviews each needs: the managers hear of the owner's merges where he alone
+    /// merges.
+    pub config: Config,
     /// The roles the company has.
     pub roles: CompanyRoles,
+    /// The build folder, whose table of what needs a yes is read at each push.
+    pub build: Build,
     /// The members' sessions: a notice goes past a member it finds none for.
     pub reach: Arc<dyn Reach>,
     /// What is known of commits already.
@@ -408,6 +426,7 @@ impl Notices {
             insiders: LruCache::new(TOLD),
             behind: true,
             kept: VecDeque::new(),
+            fresh: BTreeMap::new(),
         };
         thread::Builder::new()
             .name("co watch.github".to_owned())
@@ -423,8 +442,9 @@ impl Notices {
                             teller.heard(news);
                         }
                         teller.trunk.overdue(&mut teller.log, teller.reads.clock.now());
+                        teller.waited();
                     });
-                    queue.told(&teller.kept);
+                    queue.told(teller.untold());
                 }
             })?;
         Ok(Notices { waiting, checks: heard })
@@ -611,10 +631,10 @@ impl Waiting {
     }
 
     /// The worker told what it took, but for `kept`.
-    fn told(&self, kept: &VecDeque<Item>) {
+    fn told(&self, kept: VecDeque<Item>) {
         let mut news = self.news.lock().whole();
         news.taken = None;
-        news.kept.clone_from(kept);
+        news.kept = kept;
         news.save();
     }
 
@@ -664,7 +684,8 @@ pub(crate) struct Untold;
 /// merges each repo's PRs, the parents every `co` process keeps, the `co` a notice names, the log it tells through, the
 /// review requests and the issues it looks for, the member and thing of each notice it told, when it last told a link
 /// from outside on each PR, whether each contributor is one of a repository's own people, whether what ended while no
-/// daemon ran is still to be read, and the news a failed read or notice left untold, oldest first.
+/// daemon ran is still to be read, the news a failed read or notice left untold, oldest first, and the PRs whose head
+/// waits for its first workflow, by when that wait ends.
 struct Teller<G> {
     reads: WorkerReads<G>,
     github: Arc<G>,
@@ -680,6 +701,7 @@ struct Teller<G> {
     insiders: LruCache<(Repo, u64), bool>,
     behind: bool,
     kept: VecDeque<Item>,
+    fresh: BTreeMap<PullRequestRef, At>,
 }
 
 impl<G: GitHub> Teller<G> {
@@ -710,10 +732,31 @@ impl<G: GitHub> Teller<G> {
         }
     }
 
-    /// How long the worker rests without news, until a red main branch is due to its team lead; none for no such.
+    /// How long the worker rests without news, until a red main branch is due to its team lead or a head's wait for its
+    /// first workflow ends; none for no such.
     fn rests(&self) -> Option<Duration> {
-        let left = self.trunk.next()?.duration_since(self.reads.clock.now());
-        Some(Duration::try_from(left).unwrap_or_default())
+        let settles = self.fresh.values().min().map(|at| Timestamp::from(*at));
+        let next = self.trunk.next().into_iter().chain(settles).min()?;
+        Some(Duration::try_from(next.duration_since(self.reads.clock.now())).unwrap_or_default())
+    }
+
+    /// Reads the checks of each PR again whose head's wait for its first workflow ended: no event tells of that.
+    fn waited(&mut self) {
+        let now = self.reads.clock.now().into();
+        let due: Vec<_> = self.fresh.extract_if(.., |_, settles| *settles <= now).collect();
+        for (pr, _) in due {
+            let news = Item::Pr(pr, News::Ci);
+            if self.follow(&news).is_err() {
+                self.keep(news);
+            }
+        }
+    }
+
+    /// What the next daemon tells if this one ends now: the kept news, and the CI of each head that waits for its first
+    /// workflow.
+    fn untold(&self) -> VecDeque<Item> {
+        let fresh = self.fresh.keys().map(|pr| Item::Pr(pr.clone(), News::Ci));
+        self.kept.iter().cloned().chain(fresh).collect()
     }
 
     /// Tells the kept news, oldest first, then `news`, an event having come: news that fails again is kept for the next
@@ -901,7 +944,12 @@ impl<G: GitHub> Teller<G> {
         let passed = told.iter().find_map(Told::ready).cloned();
         let mut untold = Ok(());
         for told in told {
-            untold = self.say(&linked, &url, &told).and(untold);
+            let said = match self.with_left(pr, &linked, told) {
+                Ok(Some(told)) => self.say(&linked, &url, &told),
+                Ok(None) => Ok(()),
+                Err(Untold) => Err(Untold),
+            };
+            untold = said.and(untold);
         }
         match passed {
             Some(head) => self.passed(pr, &head).and(untold),
@@ -933,9 +981,32 @@ impl<G: GitHub> Teller<G> {
             }
         }
         match linked {
-            Some(linked) => self.committed(pr, linked),
+            Some(linked) => {
+                self.committed(pr, linked)?;
+                self.unagreed(pr, linked)
+            }
             None => Ok(()),
         }
+    }
+
+    /// Tells the member `linked` names of each entry `pr` adds that needs a yes, once for the same ones.
+    fn unagreed(&mut self, pr: &PullRequestRef, linked: &Linked) -> Result<(), Untold> {
+        let questions = match Consent::questions(&self.reads.build, &*self.github, pr, &linked.task) {
+            Ok(questions) => questions,
+            Err(error) => {
+                tracing::warn!(url = %pr, %error, "co watch.github: what needs a yes was not read");
+                return match error {
+                    ConsentError::GitHub(_) => Err(Untold),
+                    ConsentError::Table(_)
+                    | ConsentError::Toml { .. }
+                    | ConsentError::NoList { .. }
+                    | ConsentError::Quote(_) => Ok(()),
+                };
+            }
+        };
+        questions
+            .iter()
+            .try_for_each(|question| self.log.once(&linked.to, question, Wake::Now))
     }
 
     /// Whether a reviewer who would hear of a push gave a verdict on `pr` in a task of `linking`, at any head.
@@ -1312,7 +1383,7 @@ impl<G: GitHub> Teller<G> {
             })?;
         }
         let judge = Judge {
-            table: &self.reads.merges,
+            table: &self.reads.config.approvals.merge,
             github: &*self.github,
         };
         let ruling = judge.ruling(pr, &said).map_err(|e| {
@@ -1389,16 +1460,70 @@ impl<G: GitHub> Teller<G> {
             .collect())
     }
 
+    /// `told` for the member `linked` names; where it tells that CI passed, with what is left to do for `pr`, and none
+    /// where the member heard of this head's CI before, whatever was left then.
+    fn with_left(&mut self, pr: &PullRequestRef, linked: &Linked, mut told: Told) -> Result<Option<Told>, Untold> {
+        let url = pr.to_string();
+        let (key, opening) = (told.key(linked, &url), told.text(linked, &url));
+        if let Told::Ci {
+            head,
+            outcome: Outcome::Passed,
+            draft,
+            left,
+            ..
+        } = &mut told
+        {
+            if self.told.contains(&key) || self.log.told_opening(&opening)?.contains(&linked.to) {
+                return Ok(None);
+            }
+            *left = self
+                .left(pr, linked, head, *draft)
+                .map(|read| read.text(pr, head, &self.co));
+        }
+        Ok(Some(told))
+    }
+
+    /// What is left to do for `pr` at `head`; none where no task or GitHub told it, where it is over, or where its merge
+    /// line was sent.
+    fn left(&self, pr: &PullRequestRef, linked: &Linked, head: &Sha, draft: bool) -> Option<Left> {
+        let config = &self.reads.config;
+        let reviewed = self.reads.staff.read(|index, roster| {
+            let gone = roster.gone(&self.reads.limits);
+            Reviewed::of(pr, &linked.to, (index, roster), gone, config)
+        });
+        let reviewed = reviewed.unwrap_or_else(|e| {
+            tracing::warn!(url = %pr, error = %e, "co watch.github: the task of its reviews was not read");
+            None
+        })?;
+        if draft {
+            return Some(Left::Ready);
+        }
+        let mut carry = Carry::new(&*self.github, self.reads.known.clone(), Carry::monotonic());
+        match reviewed.left(head, config, &*self.github, &mut carry) {
+            Ok(Left::Line(_)) if self.settles.lined(pr, head) => None,
+            Ok(left) => Some(left),
+            Err(e) => {
+                tracing::warn!(url = %pr, error = %e, "co watch.github: what it still needs was not read");
+                None
+            }
+        }
+    }
+
     /// How CI ended on the head of a PR the company opened; none while it runs, or when every failing check is a run
-    /// GitHub refused for the account's billing.
-    fn ci(&self, pr: &PullRequestRef) -> Result<Option<Told>, GitHubError> {
+    /// GitHub refused for the account's billing. A head that waits for its first workflow is read again when that ends.
+    fn ci(&mut self, pr: &PullRequestRef) -> Result<Option<Told>, GitHubError> {
         let ci = self
             .reads
             .checks
             .read(slice::from_ref(pr), self.reads.clock.now())?
             .into_values()
             .next();
-        Ok(ci.filter(Ci::ours).and_then(|ci| {
+        let ci = ci.filter(Ci::ours);
+        match ci.as_ref().and_then(Ci::settles) {
+            Some(settles) => self.fresh.insert(pr.clone(), settles),
+            None => self.fresh.remove(pr),
+        };
+        Ok(ci.and_then(|ci| {
             let outcome = ci.outcome().filter(|outcome| *outcome == Outcome::Passed || ci.red())?;
             Some(Told::Ci {
                 outcome,
@@ -1406,6 +1531,7 @@ impl<G: GitHub> Teller<G> {
                 failing: ci.failing,
                 failed: ci.failed,
                 draft: ci.draft,
+                left: None,
             })
         }))
     }
@@ -1575,6 +1701,8 @@ enum Told {
         failed: Option<At>,
         /// Whether the PR is a draft.
         draft: bool,
+        /// What is left to do once it passed, in words; none where that was not read, or a merge line was sent.
+        left: Option<String>,
     },
 }
 
@@ -1710,8 +1838,12 @@ impl Told {
             Told::Ci {
                 head,
                 outcome: Outcome::Passed,
+                left,
                 ..
-            } => format!("{task}: {url}: CI passed at {}", head.short_sha()),
+            } => {
+                let left = left.as_ref().map(|left| format!(". {left}")).unwrap_or_default();
+                format!("{task}: {url}: CI passed at {}{left}", head.short_sha())
+            }
         }
     }
 }

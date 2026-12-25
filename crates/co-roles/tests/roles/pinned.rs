@@ -55,14 +55,13 @@ impl Pinned {
                 remote.join(path).write(text)?;
             }
             remote.init("main");
-            remote.run(&["add", "."]);
-            remote.run(&["commit", "-qm", "cards"]);
+            remote.commit_paths(&["."], "cards");
             Ok(())
         });
         let folder = TempDir::new()?;
         let remote = folder.path().join("personality");
         PERSONALITY.copy(&remote)?;
-        let commit = remote.run(&["rev-parse", "HEAD"]);
+        let commit = remote.head();
         let root = folder.path().join("company");
         root.join("docs/org.md").write(ORG)?;
         let company = Pinned {
@@ -127,7 +126,7 @@ impl Pinned {
     pub(crate) fn bump(&mut self, core: &str) -> Outcome<String> {
         fs::write(self.remote.join("agents/CORE.md"), core)?;
         self.remote.run(&["commit", "-qam", "revise"]);
-        let commit = self.remote.run(&["rev-parse", "HEAD"]);
+        let commit = self.remote.head();
         self.set_pin(&commit)?;
         Ok(commit)
     }
@@ -138,9 +137,8 @@ impl Pinned {
         let personality = self.personality(&catalog);
         personality.sync()?;
         self.compose(&catalog).write(&personality)?;
-        self.root.run(&["add", "build", "docs", ".claude"]);
-        self.root.run(&["commit", "-qm", message]);
-        Ok(self.root.run(&["rev-parse", "HEAD"]))
+        self.root.commit_paths(&["build", "docs", ".claude"], message);
+        Ok(self.root.head())
     }
 
     /// The company's catalog.

@@ -1,7 +1,6 @@
 //! `msg.due` through its handler: every member's due set by id, an ask that waits for the mailroom's next record with
 //! its lock let go, and an ask whose time passed answering at once.
 
-use std::collections::BTreeSet;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -53,10 +52,9 @@ fn directory() -> Directory {
             .into(),
         aliases: Default::default(),
         former: Default::default(),
-        staff: [ME, LEAD, MANAGER]
-            .map(str::to_owned)
-            .into_iter()
-            .collect::<BTreeSet<_>>(),
+        staff: [(ME, "developer"), (LEAD, "team-lead"), (MANAGER, "manager")]
+            .map(|(member, role)| (member.to_owned(), role.to_owned()))
+            .into(),
         ..Directory::default()
     }
 }

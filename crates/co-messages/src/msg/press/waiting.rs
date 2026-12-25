@@ -147,10 +147,12 @@ impl WaitingPress {
     fn ends(&self, pressing: &Pressing, signed_in: &SignedIn<'_>) -> Result<Option<&'static str>, Refusal> {
         let waited = pressing.clock.now().duration_since(Timestamp::from(self.since));
         if waited >= LONGEST {
-            return Ok(Some("It waited seven days. Press again."));
+            return Ok(Some(
+                "It couldn't merge for seven days, so we stopped trying. Press again.",
+            ));
         }
         if !signed_in(&self.browser)? {
-            return Ok(Some("Its sign-in ended while it waited. Press again."));
+            return Ok(Some("You were signed out while it waited. Press again."));
         }
         let roster = Roster::of(&*pressing.store).map_err(Refusal::of)?;
         let stopped = roster.was_held_since(self.since);

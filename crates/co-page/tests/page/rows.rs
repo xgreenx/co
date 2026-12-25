@@ -1,11 +1,17 @@
 //! `page.rows`: how far each row of a plan is, what it comes after, and what stays off the page.
 
+use std::fs::{self, Permissions};
+use std::os::unix::fs::PermissionsExt as _;
 use std::sync::Arc;
 
+use co_core::PrRow;
 use co_core::daemon::Serves as _;
-use co_page::plans::RowState;
+use co_fixtures::tasks::{linked, step};
+use co_page::plans::Progress;
 use co_page::rows::{Ask, PlanRow, Rows, TaskPlan};
 use co_shown::Line;
+use co_store::raised::{Raised, RaisedId, Stands};
+use co_store::task::Step;
 
 use crate::day::{Page, at, created, taken};
 use crate::tasks::{plan, texts};
@@ -22,6 +28,7 @@ impl Page {
     fn rows(&self, task: &str) -> Result<Vec<PlanRow>, String> {
         let route = TaskPlan {
             store: Arc::clone(self.store().reading()),
+            questions: self.questions.clone(),
             staff: Arc::clone(&self.days.staff),
             screens: Arc::clone(&self.days.screens),
         };
@@ -38,8 +45,8 @@ fn words(lines: &[Line]) -> String {
     lines.iter().map(Line::as_str).collect::<Vec<_>>().join(" ")
 }
 
-/// Break: leave out a closed row, take a row beside another for one that waits, or give the second `Cart` the first one's
-/// id.
+/// Break: leave out a closed row, take a row beside another for one that waits, give the second `Cart` the first one's
+/// id, or call a row begun whose cell names a member though nobody took it.
 #[test]
 fn each_row_says_how_far_it_is_and_which_come_first() {
     let page = Page::open();
@@ -47,10 +54,12 @@ fn each_row_says_how_far_it_is_and_which_come_first() {
     let rows = [
         "Core the first | dev-1 | any | done",
         "Cart | dev-1 | Till | done",
-        "Till | dev-1 | Cart | open",
+        "Till | dev-1 (took; was free (developer)) | Cart | open",
         "Cart again | free (developer) | after Core and Till | open",
-        "Sign | dev-1 | after the paint dries | open",
+        "Sign | dev-1 (took; was free (developer)) | after the paint dries | open",
         "Attic | dev-1 | before Sign | dropped",
+        "Porch | dev-1 | any | open",
+        "Gate | dev-1 (took; was free (developer)) | any | held (the owner thinks it over)",
     ];
     page.write("T-0001", "plan.md", &ordered(&rows));
 
@@ -58,17 +67,20 @@ fn each_row_says_how_far_it_is_and_which_come_first() {
 
     assert_eq!(
         texts(rows.iter().map(|row| &row.id)),
-        ["Core", "Cart", "Till", "Cart~2", "Sign", "Attic"]
+        ["Core", "Cart", "Till", "Cart~2", "Sign", "Attic", "Porch", "Gate"]
     );
-    let states: Vec<RowState> = rows.iter().map(|row| row.state).collect();
-    let (done, held, waiting) = (RowState::Done, RowState::Held, RowState::Waiting);
-    assert_eq!(states, [done, done, held, waiting, held, RowState::Dropped]);
+    let states: Vec<Progress> = rows.iter().map(|row| row.state).collect();
+    let (done, held, waiting) = (Progress::Done, Progress::Held, Progress::Waiting);
+    assert_eq!(
+        states,
+        [done, done, held, waiting, held, Progress::Dropped, waiting, waiting]
+    );
     let after: Vec<String> = rows.iter().map(|row| words(&row.after)).collect();
-    assert_eq!(after, ["", "", "", "Core Till", "", ""]);
+    assert_eq!(after, ["", "", "", "Core Till", "", "", "", ""]);
     let told: Vec<String> = rows.iter().map(|row| words(&row.words)).collect();
-    assert_eq!(told, ["", "", "", "Core and Till", "the paint dries", ""]);
+    assert_eq!(told, ["", "", "", "Core and Till", "the paint dries", "", "", ""]);
     let owners: Vec<usize> = rows.iter().map(|row| row.owners.len()).collect();
-    assert_eq!(owners, [1, 1, 1, 0, 1, 1]);
+    assert_eq!(owners, [1, 1, 1, 0, 1, 1, 1, 1]);
 }
 
 /// A piece waits for no piece that is done with a note behind it, and a plan's word for work holds none back. Breaks: take
@@ -79,23 +91,23 @@ fn a_row_waits_for_none_that_is_done_with_a_note() {
     page.hire("local_dev", "dev-1");
     let rows = [
         "Core | dev-1 | any | done (live since noon)",
-        "Cart | dev-1 | after Core | open",
-        "Till | dev-1 | any | working",
-        "Sign | dev-1 | after Till | in review",
-        "Lamp | dev-1 | any | in progress",
+        "Cart | dev-1 (took; was free (developer)) | after Core | open",
+        "Till | dev-1 (took; was free (developer)) | any | working",
+        "Sign | dev-1 (took; was free (developer)) | after Till | in review",
+        "Lamp | dev-1 (took; was free (developer)) | any | in progress",
     ];
     page.write("T-0001", "plan.md", &ordered(&rows));
 
     let rows = page.rows("T-0001").expect("the rows");
-    let states: Vec<RowState> = rows.iter().map(|row| row.state).collect();
+    let states: Vec<Progress> = rows.iter().map(|row| row.state).collect();
     assert_eq!(
         states,
         [
-            RowState::Done,
-            RowState::Held,
-            RowState::Held,
-            RowState::Waiting,
-            RowState::Held
+            Progress::Done,
+            Progress::Held,
+            Progress::Held,
+            Progress::Waiting,
+            Progress::Held
         ]
     );
     let card = page.standing().remove(0);
@@ -145,19 +157,24 @@ fn a_row_says_since_when_its_taker_holds_it() {
     assert_eq!(since, [Some(at(3)), None, None]);
 }
 
-/// Break: read a row of another task beside this one as one it waits for, or show one the list holds.
+/// Breaks: read a row of another task beside this one as one it waits for, show one the list holds, or look for what a
+/// row of another task waits for in this one.
 #[test]
 fn a_row_of_another_task_comes_first_where_a_clause_says_so() {
     let page = Page::open();
     page.log("T-0004", 0, "local_manager", created());
     let theirs = [
-        "Ink | dev-1 | done",
-        "Pen | dev-1 | open",
-        "Prices | dev-1 | open",
-        "Quill | dev-1 | open",
+        "Ink | dev-1 | any | done",
+        "Pen | dev-1 | any | open",
+        "Prices | dev-1 | any | open",
+        "Quill | dev-1 | any | open",
+        "Nib | dev-1 | any | open",
+        "Brush | dev-1 (took; was free (developer)) | after Nib | open",
     ];
-    page.write("T-0004", "plan.md", &plan(&theirs));
+    page.write("T-0004", "plan.md", &ordered(&theirs));
     let rows = [
+        "Nib | dev-1 | any | done",
+        "Shelf | dev-1 | after T-0004 Brush | open",
         "Cart | dev-1 | T-0004 Pen | open",
         "Till | dev-1 | after T-0004 Ink, `till.rs` after T-0004 Pen and T-0004 Ink | open",
         "Sign | dev-1 | after T-0004 Ink to Quill | open",
@@ -172,15 +189,84 @@ fn a_row_of_another_task_comes_first_where_a_clause_says_so() {
         let first = first.map(|first| (first.task.to_string(), first.row.as_str().to_owned(), first.state));
         first.collect::<Vec<_>>()
     };
-    let ink = ("T-0004".to_owned(), "Ink".to_owned(), RowState::Done);
-    let pen = ("T-0004".to_owned(), "Pen".to_owned(), RowState::Waiting);
-    let quill = ("T-0004".to_owned(), "Quill".to_owned(), RowState::Waiting);
-    let first: Vec<_> = rows.iter().map(elsewhere).collect();
+    let ink = ("T-0004".to_owned(), "Ink".to_owned(), Progress::Done);
+    let pen = ("T-0004".to_owned(), "Pen".to_owned(), Progress::Waiting);
+    let quill = ("T-0004".to_owned(), "Quill".to_owned(), Progress::Waiting);
+    let brush = ("T-0004".to_owned(), "Brush".to_owned(), Progress::Waiting);
+    let first: Vec<_> = rows[1..].iter().map(elsewhere).collect();
     assert_eq!(
         first,
-        [vec![], vec![ink.clone(), pen.clone()], vec![ink, pen, quill], vec![]]
+        [
+            vec![brush],
+            vec![],
+            vec![ink.clone(), pen.clone()],
+            vec![ink, pen, quill],
+            vec![]
+        ]
     );
-    assert_eq!(words(&rows[3].words), "Quill (T-0004)");
+    assert_eq!(words(&rows[5].words), "Quill (T-0004)");
+}
+
+/// Breaks: work a row's state out without the questions, call a row whose request is open one that waits, ask for the
+/// rows of a closed task as for those of an open one, or let one plan that cannot be read end the answer for every task.
+#[test]
+fn a_row_is_begun_once_all_it_waits_for_has_come() {
+    let page = Page::open();
+    for (id, stands) in [
+        ("Q-0012", Stands::Ended(at(3))),
+        (
+            "Q-0013",
+            Stands::Open {
+                asker: "local_dev".to_owned(),
+                what: "Which paint?".to_owned(),
+                beside: Vec::new(),
+            },
+        ),
+    ] {
+        let asked = Raised {
+            id: RaisedId::Question(id.parse().expect("an id")),
+            to: "team-lead".to_owned(),
+            since: at(2),
+            blocks: false,
+            stands,
+        };
+        page.questions.add("T-0001", asked);
+    }
+    let url = "https://github.com/acme/shop/pull/71";
+    let row = PrRow {
+        url: url.parse().expect("a link"),
+        row: "Shelf".into(),
+    };
+    page.log("T-0001", 1, "local_dev", linked(url));
+    page.log("T-0001", 1, "local_dev", row.into());
+    page.log("T-0004", 0, "local_manager", created());
+    page.write("T-0004", "plan.md", &plan(&["Ink | dev-1 | done"]));
+    let shut = page.home.path().join("tasks/T-0004/plan.md");
+    fs::set_permissions(&shut, Permissions::from_mode(0o000)).expect("a plan that cannot be read");
+    let taken = "dev-1 (took; was free (developer))";
+    let rows = [
+        format!("Cart | {taken} | Q-0012 | open"),
+        format!("Till | {taken} | Q-0013 | open"),
+        format!("Sign | {taken} | T-0004 Ink | open"),
+        format!("Shelf | {taken} | | open"),
+        "Door | dev-1 | | done".to_owned(),
+    ];
+    let rows = rows.map(|row| format!("| {row} |\n")).concat();
+    let table = format!("| task | owner | after | state |\n|---|---|---|---|\n{rows}");
+    page.write("T-0001", "plan.md", &format!("# Plan\n\n{table}"));
+    page.log("T-0002", 0, "local_manager", created());
+    page.log("T-0002", 1, "local_manager", step(Step::Done, "all is live"));
+    page.write("T-0002", "plan.md", &format!("# Plan\n\n{table}"));
+    let states = |task| {
+        let rows = page.rows(task).expect("the rows");
+        rows.iter().map(|row| row.state).collect::<Vec<_>>()
+    };
+    let (held, waiting, done) = (Progress::Held, Progress::Waiting, Progress::Done);
+
+    assert_eq!(states("T-0001"), [held, waiting, waiting, held, done]);
+    assert_eq!(states("T-0002"), [waiting, waiting, waiting, waiting, done]);
+    let refused = page.rows("T-0004").expect_err("its own plan");
+    assert!(refused.contains("cannot be read"), "{refused}");
 }
 
 /// Break: tell a listed task from one that does not exist, or show a row that names what the list holds.

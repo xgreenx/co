@@ -326,12 +326,14 @@ impl Reader {
             | Body::Released(_)
             | Body::KeptBack(_)
             | Body::Chatted(_)
+            | Body::Told(_)
             | Body::Joined(_)
             | Body::Routed(_)
             | Body::LearnedOwed(_)
             | Body::Learned(_)
             | Body::PrOutside(_)
             | Body::PrRow(_)
+            | Body::Published(_)
             | Body::PrHeld(_)
             | Body::PrTagged(_)
             | Body::PrUntagged(_)
@@ -350,7 +352,9 @@ impl Reader {
             | Body::Deployed(_)
             | Body::ActGranted(_)
             | Body::Finished(_)
-            | Body::LastRows(_) => return None,
+            | Body::Left(_)
+            | Body::LastRows(_)
+            | Body::PieceNamed(_) => return None,
         })
     }
 }

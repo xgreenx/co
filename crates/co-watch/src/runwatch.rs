@@ -20,7 +20,7 @@ use co_github::{
 use co_run::NamedTests;
 use co_store::called::called;
 use jiff::Timestamp;
-use regex::Regex;
+use regex::{Captures, Regex};
 use serde::{Deserialize, Serialize};
 
 use crate::duty::{Duty, ON_CALL, Tell};
@@ -52,10 +52,17 @@ static FAILURE: LazyLock<Regex> = pattern!(r"^test ([\w:]+) \.\.\. FAILED$|/rust
 /// The statuses of a test that passed; one that leaves a process behind passes too.
 const PASSED: [&str; 2] = ["PASS", "LEAK"];
 /// A failed page test as Playwright lists it, `  1) [browser] › file:line:column › title`. Its title is free text.
-static PAGE_FAILURE: LazyLock<Regex> = pattern!(r"^\s+\d+\) \[([\w -]+)\] › ([\w./-]+\.[cm]?[jt]sx?):\d+:\d+ › ");
+static PAGE_FAILURE: LazyLock<Regex> = pattern!(r"^\s+\d+\) \[([\w -]+)\] › ([\w./-]+\.[cm]?[jt]sx?)(:\d+):\d+ › ");
 /// A crate cargo gave up on, as its last line of it names it.
 static UNBUILT: LazyLock<Regex> = pattern!(r"^error: could not compile `([\w-]+)`");
-/// The longest name taken from a log, in bytes.
+/// The compiler's or cargo's line of an error, and the place that the compiler names under it.
+static ERROR: LazyLock<Regex> = pattern!(r"^error(?:\[E\d+\])?: .");
+static ERROR_PLACE: LazyLock<Regex> = pattern!(r"^\s*--> (\S+:\d+:\d+)$");
+/// How many tests ended, as cargo's own runner, nextest and Playwright sum them up.
+static TALLY: LazyLock<Regex> = pattern!(
+    r"^test result: \w+\. (\d+) passed; (\d+) failed;|^\s+Summary \[ *[\d.]+s\] (\d+) tests? run:|^  (\d+) (?:passed|failed|flaky)(?: \([\d.]+\w+\))?$"
+);
+/// The longest name or line taken from a log, in bytes.
 const NAME: usize = 200;
 /// The colour codes a step printed.
 static COLOUR: LazyLock<Regex> = pattern!(r"\x1b\[[0-9;]*[A-Za-z]");
@@ -421,6 +428,51 @@ impl JobLog<'_> {
     /// What failed, by name: the tests and lints, or, where it names none, the crates that do not compile. A page's test
     /// is named by its browser and file. None longer than [`NAME`].
     pub fn failures(&self) -> BTreeSet<Failure> {
+        self.failures_with(|page| format!("{} in {}", &page[2], &page[1]))
+    }
+
+    /// The tests that failed, by name; a page's also by its line, `tests/map.spec.ts:26 in android`.
+    pub fn failed_tests(&self) -> BTreeSet<String> {
+        self.failures_with(|page| format!("{}{} in {}", &page[2], &page[3], &page[1]))
+            .into_iter()
+            .filter_map(|failure| match failure {
+                Failure::Test(name) => Some(name),
+                Failure::Check(_) => None,
+            })
+            .collect()
+    }
+
+    /// The first error of the compiler or of cargo, with its place: free text, without control characters and no longer
+    /// than [`NAME`].
+    pub fn first_error(&self) -> Option<String> {
+        let mut lines = self.lines().skip_while(|line| !ERROR.is_match(line));
+        let mut error = lines.next()?;
+        let under = lines.next();
+        if let Some(place) = under.as_deref().and_then(|line| ERROR_PLACE.captures(line)) {
+            error = format!("{} {error}", &place[1]);
+        }
+        error.retain(|c| !c.is_control());
+        error.truncate(error.floor_char_boundary(NAME));
+        Some(error)
+    }
+
+    /// How many tests ended; none where no runner summed them up.
+    pub fn tests_run(&self) -> Option<u64> {
+        let lines = self.lines();
+        let tallies = lines.filter_map(|line| {
+            let found = TALLY.captures(&line)?;
+            let counts = found.iter().skip(1).flatten();
+            Some(
+                counts
+                    .filter_map(|count| count.as_str().parse::<u64>().ok())
+                    .sum::<u64>(),
+            )
+        });
+        tallies.reduce(u64::saturating_add)
+    }
+
+    /// The failures, each of a page's tests named by `page` from what [`PAGE_FAILURE`] captured.
+    fn failures_with(&self, page: impl Fn(&Captures<'_>) -> String) -> BTreeSet<Failure> {
         let (mut failures, mut unbuilt) = (BTreeSet::new(), BTreeSet::new());
         for line in self.lines() {
             if let Some(end) = TestEnd::of(&line) {
@@ -432,7 +484,7 @@ impl JobLog<'_> {
                 let lint = found.get(2).map(|name| Failure::Check(name.as_str().to_owned()));
                 failures.extend(test.or(lint));
             } else if let Some(found) = PAGE_FAILURE.captures(&line) {
-                failures.insert(Failure::Test(format!("{} in {}", &found[2], &found[1])));
+                failures.insert(Failure::Test(page(&found)));
             } else if let Some(found) = UNBUILT.captures(&line) {
                 unbuilt.insert(Failure::Check(format!("{} does not compile", &found[1])));
             }

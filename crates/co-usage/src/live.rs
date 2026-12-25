@@ -15,6 +15,7 @@ use crate::document::RunningAgent;
 use crate::json::{Given, Raw, object};
 use crate::ledger::{Member, Tasks};
 use crate::refs::refs;
+use crate::spend::SPENDS;
 
 /// The bytes of a launcher's `record.json` read: its last usage read is the longest field, a few kilobytes.
 const RECORD_READ: u64 = 1024 * 1024;
@@ -41,7 +42,7 @@ impl Launcher {
 
     /// The turns it recorded, `usage.jsonl`.
     pub(crate) fn spends(&self) -> PathBuf {
-        self.folder.join("usage.jsonl")
+        self.folder.join(SPENDS)
     }
 
     /// Kimi Code's sessions under its member's sandbox.

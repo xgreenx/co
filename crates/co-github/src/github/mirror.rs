@@ -10,6 +10,7 @@ use std::time::Duration;
 use co_core::{Command, CommandRunner as _, Done, PrState, PullRequestRef, Repo, RunError, Sha};
 use co_sys::OwnFolder as _;
 
+use crate::act::TakenBack;
 use crate::github::Result;
 use crate::github::actions::Landed;
 use crate::github::ancestry::{Ancestry, Fork};
@@ -18,6 +19,7 @@ use crate::github::gh::Gh;
 use crate::github::merging::Merging;
 use crate::github::process::{Run, Tool};
 use crate::github::pull_request::MergeMethod;
+use crate::github::stamp::Stamp;
 
 /// How long one fetch may take, the first of a repository included.
 const DEADLINE: Duration = Duration::from_secs(300);
@@ -27,6 +29,8 @@ const GROWN: u64 = 1024 * 1024;
 const FIRST: &str = "first-size";
 /// Where a pull request's head is kept.
 const HEADS: &str = "refs/requests/";
+/// A commit's id, the moment it was committed, and what a copy of it keeps: its author, their moment and its subject.
+const WRITTEN: &str = "--format=%H %ct %ae %at %s";
 /// Where a base is kept.
 const BASES: &str = "refs/heads/";
 
@@ -129,6 +133,80 @@ impl Mirrors {
         let mends = mirror.only_takes_the_base(covered, &head, &mirror.base(base)?)?;
         Ok(mends.then_some(head))
     }
+
+    /// Why merging `head`, the newest commit of `pr`, into `base` is more than `back`, as `github` and the copy show the
+    /// two. None where it leaves the very files that git's own revert of that merge does.
+    pub fn takes_back(
+        &self,
+        github: &Gh,
+        (pr, head): (&PullRequestRef, &Sha),
+        base: &str,
+        TakenBack { undone, said }: TakenBack<'_>,
+    ) -> Result<Option<String>> {
+        let pull = github.pulled(undone)?;
+        let here = pull.merged && undone.repo == pr.repo && pull.base.name == base;
+        let Some(landed) = pull.merge_commit_sha.filter(|_| here) else {
+            return Ok(Some(format!("{undone} is not merged into {base} of {}", pr.repo)));
+        };
+        if said.is_some_and(|said| pull.merged_at.is_none_or(|merged| Stamp(said) < merged)) {
+            return Ok(Some(format!(
+                "the word for it is older than the merge of {undone}, and links that request alone"
+            )));
+        }
+        if landed == pull.head.sha && pull.commits != 1 {
+            return Ok(Some(format!(
+                "the commits of {undone} were pushed to {base} as they are, and where they begin is not known"
+            )));
+        }
+        let mirror = self.of(&pr.repo);
+        mirror.fetch(
+            &BTreeSet::from([base.to_owned()]),
+            &BTreeSet::from([pr.number, undone.number]),
+        )?;
+        let (newest, tip) = (mirror.head(pr.number)?, mirror.base(base)?);
+        if newest != *head {
+            return Ok(Some(format!("its newest commit is {newest} now")));
+        }
+        if mirror.fork(&tip, &landed)?.as_ref() != Some(&landed) {
+            return Ok(Some(format!("{landed}, which merged {undone}, is not on {base}")));
+        }
+        let Some(start) = mirror.start(&landed, &mirror.head(undone.number)?)? else {
+            return Ok(Some(format!(
+                "no commit of {base} shows where the merge of {undone} began"
+            )));
+        };
+        let way = (start.as_str(), landed.as_str());
+        let Merging::Clean(without) = Merging::without(&mirror.path, tip.as_str(), way)? else {
+            return Ok(Some(format!(
+                "later commits changed the lines of {undone}, so git alone can't take it back"
+            )));
+        };
+        Ok(match mirror.merge(&tip, head)? {
+            Merging::Clean(gives) if gives == without => None,
+            _ => Some(format!("it does not leave what git's own revert of {undone} does")),
+        })
+    }
+}
+
+/// One commit as [`WRITTEN`] prints it.
+struct Step<'a> {
+    commit: &'a str,
+    /// When it was committed.
+    moment: &'a str,
+    /// What a copy of it keeps.
+    written: &'a str,
+}
+
+impl<'a> Step<'a> {
+    fn of(line: &'a str) -> Option<Step<'a>> {
+        let (commit, rest) = line.split_once(' ')?;
+        let (moment, written) = rest.split_once(' ')?;
+        Some(Step {
+            commit,
+            moment,
+            written,
+        })
+    }
 }
 
 /// The copy of one repository.
@@ -222,6 +300,41 @@ impl Mirror<'_> {
             args.extend(["-p", head.as_str()]);
         }
         self.sha(self.git(&args)?.trim()).map(Some)
+    }
+
+    /// The commit of the base on which the request that ended at `head` landed, the last of it as `landed`. A squash and
+    /// a merge add one commit there. A rebase adds a copy of each of the request's own, which keeps its author, moment
+    /// and subject, all at one moment. None where a copy has another moment, since a merge before this one may have
+    /// brought it, and where merging `head` there doesn't give the files of `landed`.
+    fn start(&self, landed: &Sha, head: &Sha) -> Result<Option<Sha>> {
+        let before = self.commit(&format!("{landed}^1"))?;
+        let parents = self.git(&["rev-list", "--parents", "-n", "1", landed.as_str()])?;
+        if parents.split_whitespace().nth(2).is_some() {
+            return Ok(Some(before));
+        }
+        let Some(met) = self.fork(&before, head)? else {
+            return Ok(None);
+        };
+        let since = format!("^{met}");
+        let own = self.git(&["log", WRITTEN, head.as_str(), &since])?;
+        let own: BTreeSet<&str> = own.lines().filter_map(Step::of).map(|step| step.written).collect();
+        let printed = self.git(&["log", "--first-parent", WRITTEN, landed.as_str(), &since])?;
+        let steps: Vec<Step<'_>> = printed.lines().filter_map(Step::of).collect();
+        let Some((last, below)) = steps.split_first() else {
+            return Ok(None);
+        };
+        let copies = below.iter().take_while(|step| own.contains(step.written)).count();
+        let (copies, below) = below.split_at(copies);
+        if copies.iter().any(|step| step.moment != last.moment) {
+            return Ok(None);
+        }
+        let start = match below.first() {
+            Some(step) => self.sha(step.commit)?,
+            None => met,
+        };
+        let tree = self.git(&["rev-parse", "--verify", &format!("{landed}^{{tree}}")])?;
+        let lands = matches!(self.merge(&start, head)?, Merging::Clean(gives) if gives == tree.trim());
+        Ok(lands.then_some(start))
     }
 
     /// Whether `head` brings nothing of its own beyond `covered`: each step from there merges commits of the base in, which

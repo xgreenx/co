@@ -1,7 +1,7 @@
 //! A merge and an approval, each started once by its doer and then read from GitHub.
 
 use std::fs::{self, File, Permissions};
-use std::io;
+use std::io::{self, ErrorKind};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
 use std::process::Command;
@@ -30,14 +30,18 @@ const START: &str = "2026-12-03T08:00:00Z";
 /// Ten minutes and a second after [`START`].
 const LATE: &str = "2026-12-03T08:10:01Z";
 
-/// The App, with a token or none.
-struct App(Option<&'static str>);
+/// The App, with a token or why it has none.
+struct App(Result<&'static str, ErrorKind>);
 
 impl AppSignIn for App {
     type Error = io::Error;
 
     fn token(&self, _: &Repo) -> io::Result<String> {
-        self.0.map(str::to_owned).ok_or_else(|| io::Error::other("no key"))
+        self.0.map(str::to_owned).map_err(io::Error::from)
+    }
+
+    fn unanswered(error: &io::Error) -> bool {
+        error.kind() == ErrorKind::TimedOut
     }
 }
 
@@ -60,7 +64,7 @@ impl Company {
             home,
             approvals: Config::load(&Build::compiled()).expect("the build's files").approvals,
             gh,
-            app: App(Some("made-up")),
+            app: App(Ok("made-up")),
             now: START,
         }
     }
@@ -169,6 +173,32 @@ fn draft() -> Answer {
     Answer::ok(stdout.replace(r#""draft":false"#, r#""draft":true"#))
 }
 
+/// The checks at `head`, one of which, `ci`, stands at `state`, or none; the base branch requires `required`.
+fn checks(head: &str, state: Option<&str>, required: &[&str]) -> Answer {
+    let rollup = state.map_or("null".into(), |state| {
+        format!(
+            r#"{{"state":"{state}","contexts":{{"nodes":[
+                {{"__typename":"StatusContext","context":"ci","state":"{state}"}}]}}}}"#
+        )
+    });
+    let required: Vec<String> = required
+        .iter()
+        .map(|name| format!(r#"{{"context":"{name}"}}"#))
+        .collect();
+    Answer::ok(format!(
+        r#"{{"data":{{"p0":{{"pullRequest":{{"url":"{PR}","headRefName":"new","baseRefName":"main","title":"A deal",
+            "baseRef":{{"rules":{{"nodes":[{{"parameters":{{"requiredStatusChecks":[{}]}}}}]}}}},
+            "isCrossRepository":false,"author":null,"isDraft":false,
+            "head":{{"nodes":[{{"commit":{{"oid":"{head}","statusCheckRollup":{rollup}}}}}]}}}}}}}}}}"#,
+        required.join(",")
+    ))
+}
+
+/// [`checks`] where the one that the base branch requires passed.
+fn passed() -> Answer {
+    checks(HEAD, Some("SUCCESS"), &["ci"])
+}
+
 /// The pull request's reviews: one approval, GitHub's number `id`, at `head` by `by`.
 fn approved(id: u64, head: &str, by: &str) -> Answer {
     Answer::ok(format!(
@@ -181,7 +211,7 @@ fn approved(id: u64, head: &str, by: &str) -> Answer {
 #[test]
 fn the_owners_account_merges_at_the_head_that_was_named() {
     let merged = pull(HEAD, "main", Some(&OWNER_LOGIN));
-    let script = ScriptedGh::new(&[open(), open(), open(), Answer::ok("{}"), merged]);
+    let script = ScriptedGh::new(&[open(), open(), passed(), open(), Answer::ok("{}"), merged]);
     let company = Company::new(script.gh());
     let (doers, owner) = (company.doers(), doer("owner"));
     let before = doers.before(&merge(), &owner, false).expect("it can start");
@@ -195,8 +225,48 @@ fn the_owners_account_merges_at_the_head_that_was_named() {
     };
     assert_eq!(doers.start(&merge(), &owner, &before), done);
     let call = ["api", "-X", "PUT", "repos/acme/site/pulls/12/merge", "--input", "-"];
-    assert_eq!(script.calls()[3], call);
-    assert_eq!(script.body(4), format!(r#"{{"sha":"{HEAD}","merge_method":"squash"}}"#));
+    assert_eq!(script.calls()[4], call);
+    assert_eq!(script.body(5), format!(r#"{{"sha":"{HEAD}","merge_method":"squash"}}"#));
+}
+
+/// GitHub calls each of these mergeable, as it does for an account that the rule doesn't bind. Breaks, each in turn: ask
+/// GitHub's word alone, and it merges past the check; hold the owner's press to it too; or refuse where nothing is
+/// required.
+#[test]
+fn a_merge_that_nobody_pressed_needs_each_required_check() {
+    let (act, owner) = (merge(), doer("owner"));
+    let ci = &["ci"][..];
+    for (why, answer, goes) in [
+        ("passed", passed(), true),
+        ("nothing is required", checks(HEAD, Some("FAILURE"), &[]), true),
+        ("no check at all", checks(HEAD, None, &[]), true),
+        ("failed", checks(HEAD, Some("FAILURE"), ci), false),
+        ("runs", checks(HEAD, Some("PENDING"), ci), false),
+        ("none ran", checks(HEAD, None, ci), false),
+        (
+            "another one is missing",
+            checks(HEAD, Some("SUCCESS"), &["ci", "docs"]),
+            false,
+        ),
+        ("another commit", checks(OTHER, Some("SUCCESS"), ci), false),
+        ("no answer", Answer::failed("gh: Bad gateway (HTTP 502)"), false),
+    ] {
+        let merged = pull(HEAD, "main", Some(&OWNER_LOGIN));
+        let script = ScriptedGh::new(&[open(), answer, open(), Answer::ok("{}"), merged]);
+        let company = Company::new(script.gh());
+        let seen = company.doers().start(&act, &owner, &before(&OWNER_LOGIN));
+        assert_eq!(matches!(seen, Seen::Done { .. }), goes, "{why}: {seen:?}");
+        assert_eq!(script.writes(), usize::from(goes), "{why}");
+    }
+    let pressed = Before {
+        pressed: true,
+        ..before(&OWNER_LOGIN)
+    };
+    let merged = pull(HEAD, "main", Some(&OWNER_LOGIN));
+    let script = ScriptedGh::new(&[open(), open(), Answer::ok("{}"), merged]);
+    let company = Company::new(script.gh());
+    let seen = company.doers().start(&act, &owner, &pressed);
+    assert!(matches!(seen, Seen::Done { .. }), "{seen:?}");
 }
 
 /// Break: run `gh` without the App's token, and a member's approval is the owner's.
@@ -405,14 +475,14 @@ fn the_owners_press_waits_for_the_end_of_a_rate_limit() {
 fn a_draft_is_marked_ready_and_then_merged() {
     let merged = pull(HEAD, "main", Some(&OWNER_LOGIN));
     let ok = || Answer::ok("{}");
-    let script = ScriptedGh::new(&[draft(), draft(), draft(), ok(), open(), ok(), merged]);
+    let script = ScriptedGh::new(&[draft(), draft(), passed(), draft(), ok(), open(), ok(), merged]);
     let company = Company::new(script.gh());
     let (doers, owner) = (company.doers(), doer("owner"));
     let before = doers.before(&merge(), &owner, false).expect("it can start");
     let seen = doers.start(&merge(), &owner, &before);
     assert!(matches!(seen, Seen::Done { .. }), "{seen:?}");
-    assert_eq!(script.calls()[3][..4], ["api", "-X", "POST", "graphql"]);
-    let body = script.body(4);
+    assert_eq!(script.calls()[4][..4], ["api", "-X", "POST", "graphql"]);
+    let body = script.body(5);
     assert!(
         body.contains("markPullRequestReadyForReview") && body.contains(r#""id":"PR_12""#),
         "{body}"
@@ -424,13 +494,16 @@ fn a_draft_is_marked_ready_and_then_merged() {
 /// a rule that doesn't bind it.
 #[test]
 fn a_draft_that_a_rule_holds_back_is_marked_ready_and_not_merged() {
-    let script = ScriptedGh::new(&[draft(), draft(), Answer::ok("{}"), mergeable("blocked")]);
+    let script = ScriptedGh::new(&[draft(), passed(), draft(), Answer::ok("{}"), mergeable("blocked")]);
     let company = Company::new(script.gh());
     let seen = company.doers().start(&merge(), &doer("owner"), &before_a_draft());
     let Seen::NotDone { why } = seen else {
         panic!("{seen:?}")
     };
-    assert!(why.contains("marked ready") && why.contains("a rule of main"), "{why}");
+    assert!(
+        why.contains("marked ready") && why.contains("GitHub's rules hold it back"),
+        "{why}"
+    );
     assert_eq!(script.writes(), 1);
 }
 
@@ -438,7 +511,7 @@ fn a_draft_that_a_rule_holds_back_is_marked_ready_and_not_merged() {
 /// draft at the start, and it merges.
 #[test]
 fn a_pull_request_made_a_draft_since_the_look_stays_one() {
-    for answers in [&[open(), draft()][..], &[open(), open(), draft()]] {
+    for answers in [&[open(), draft()][..], &[open(), open(), passed(), draft()]] {
         let script = ScriptedGh::new(answers);
         let company = Company::new(script.gh());
         let (doers, owner) = (company.doers(), doer("owner"));
@@ -474,21 +547,24 @@ fn a_merge_github_works_out_is_asked_for_again() {
     assert!(found.is_ok(), "{found:?}");
 }
 
-/// Break: find out at the start alone, once the press is stored.
+/// Breaks: find out at the start alone, once the press is stored; or take an answer that never came for a wrong set-up.
 #[test]
 fn an_app_that_cant_sign_in_is_said_before_the_start() {
     let script = ScriptedGh::new(&[open()]);
     let mut company = Company::new(script.gh());
-    company.app = App(None);
+    company.app = App(Err(ErrorKind::NotFound));
     let refused = company.doers().before(&approve(), &doer("app"), false);
     assert!(matches!(refused, Err(ActError::SignIn(_))), "{refused:?}");
+    company.app = App(Err(ErrorKind::TimedOut));
+    let refused = company.doers().before(&approve(), &doer("app"), false);
+    assert!(matches!(refused, Err(ActError::Unanswered(_))), "{refused:?}");
 }
 
 /// A program gets the act and an environment that names no key. Break: hand it this process's environment, believe its
 /// answer, or say "not done" while GitHub may still be late to show it.
 #[test]
 fn a_program_that_answers_and_did_nothing_is_never_done() {
-    let script = ScriptedGh::new(&[open()]);
+    let script = ScriptedGh::new(&[open(), passed(), open()]);
     let mut company = Company::new(script.gh());
     company.program(
         "cat > \"$HOME/input\"; env > \"$HOME/env\"\n\
@@ -522,7 +598,7 @@ fn a_link_out_of_the_acts_repository_is_dropped() {
         "https://github.com/acme/other/pull/1",
         "https://github.com/acme/site/../other/pull/1",
     ] {
-        let script = ScriptedGh::new(&[open()]);
+        let script = ScriptedGh::new(&[open(), passed(), open()]);
         let company = Company::new(script.gh());
         company.program(&format!("echo '{{\"v\":1,\"link\":\"{link}\"}}'"));
         let seen = company.doers().start(&merge(), &doer("program:deploy"), &before("ada"));
@@ -536,7 +612,7 @@ fn a_link_out_of_the_acts_repository_is_dropped() {
 /// Break: take the program's failure for the act's.
 #[test]
 fn a_program_that_fails_after_it_merged_reads_as_done() {
-    let script = ScriptedGh::new(&[open(), pull(HEAD, "main", Some("ada"))]);
+    let script = ScriptedGh::new(&[open(), passed(), pull(HEAD, "main", Some("ada"))]);
     let company = Company::new(script.gh());
     company.program("exit 1");
     let seen = company.doers().start(&merge(), &doer("program:deploy"), &before("ada"));
@@ -547,7 +623,7 @@ fn a_program_that_fails_after_it_merged_reads_as_done() {
 /// tell the credential in its error.
 #[test]
 fn after_a_failed_program_nobody_knows_for_ten_minutes() {
-    let script = ScriptedGh::new(&[open()]);
+    let script = ScriptedGh::new(&[open(), passed(), open()]);
     let mut company = Company::new(script.gh());
     company.program(&format!(
         "echo 'the key ghp_{} is refused' >&2; exit 1",
@@ -570,13 +646,33 @@ fn after_a_failed_program_nobody_knows_for_ten_minutes() {
 #[test]
 fn what_github_refuses_is_not_done() {
     let refused = Answer::failed("gh: Pull Request is not mergeable (HTTP 405)");
-    let script = ScriptedGh::new(&[open(), open(), refused, open()]);
+    let script = ScriptedGh::new(&[open(), passed(), open(), refused, open()]);
     let company = Company::new(script.gh());
     let seen = company.doers().start(&merge(), &doer("owner"), &before(&OWNER_LOGIN));
     let Seen::NotDone { why } = seen else {
         panic!("{seen:?}")
     };
     assert!(why.contains("not mergeable"), "{why}");
+}
+
+/// Breaks, each in turn: leave the commit out, and GitHub takes the approval for the newest one; send a merge as well.
+#[test]
+fn an_approval_is_sent_for_the_commit_that_was_read_and_merges_nothing() {
+    let answers = [
+        open(),
+        Answer::ok("[]"),
+        Answer::ok("{}"),
+        open(),
+        approved(41, HEAD, &OWNER_LOGIN),
+    ];
+    let script = ScriptedGh::new(&answers);
+    let company = Company::new(script.gh());
+    let seen = company.doers().start(&approve(), &doer("owner"), &before(&OWNER_LOGIN));
+    assert!(matches!(seen, Seen::Done { .. }), "{seen:?}");
+    assert_eq!(script.writes(), 1);
+    let sent = script.calls()[2].join(" ");
+    assert!(sent.contains("repos/acme/site/pulls/12/reviews"), "{sent}");
+    assert_eq!(script.body(3), format!(r#"{{"commit_id":"{HEAD}","event":"APPROVE"}}"#));
 }
 
 /// Break: leave out the comparison with the login, with the newest review before the start, or with the commit.
@@ -646,7 +742,7 @@ fn nothing_starts_once_the_base_or_the_head_has_changed() {
 #[test]
 fn a_page_has_one_start_at_a_time() {
     let merged = pull(HEAD, "main", Some(&OWNER_LOGIN));
-    let script = ScriptedGh::new(&[open(), open(), Answer::ok("{}"), merged]);
+    let script = ScriptedGh::new(&[open(), passed(), open(), Answer::ok("{}"), merged]);
     let company = Company::new(script.gh());
     let locks = company.home.path().join("locks");
     fs::create_dir(&locks).expect("the locks' folder");
@@ -665,7 +761,7 @@ fn a_page_has_one_start_at_a_time() {
 /// lock's file without an unlock, and the second start is refused though none runs.
 #[test]
 fn a_page_is_free_once_its_start_ended_whoever_holds_a_copy_of_its_lock() {
-    let script = ScriptedGh::new(&[open()]);
+    let script = ScriptedGh::new(&[open(), passed(), open(), open(), passed(), open()]);
     let company = Company::new(script.gh());
     // In a process group of its own it outlives the program.
     company.program(

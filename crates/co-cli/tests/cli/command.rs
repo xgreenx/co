@@ -760,7 +760,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "run add -- cargo test",
                 "run list",
                 "run out 1 --because answered",
-                "run hold --because quiet",
+                "run hold --front measurement --because quiet",
                 "run turn {}",
                 "agent",
                 "memory look",
@@ -770,6 +770,8 @@ fn each_command_meets_the_queue_as_it_says() {
         (
             QueueCheck::Forward,
             &[
+                "page live",
+                "tell T-0001 --body-file -",
                 "task move T-0001 now",
                 "task release T-0001",
                 "task repos T-0001 add a/b",
@@ -779,6 +781,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "assign T-0001 team-lead local_x --name x",
                 "take T-0001 Core",
                 "finish T-0001 Core",
+                "leave T-0001/Core w --why r --done d --left l --tried t --known k --changes c --no-clone",
                 "unassign T-0001 local_x",
                 "handover local_x local_y",
                 "plan T-0001 plan.md --body-file - --base-file a.md",

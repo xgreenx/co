@@ -25,13 +25,12 @@ use co_cli::cmd::env_file::EnvFile;
 use co_cli::cmd::hook::call::{ToolCall, ToolInput, ToolResponse};
 use co_cli::cmd::msg::Desk;
 use co_cli::cmd::staff::StartInput;
+use co_cli::unwound::Unwound;
 use co_core::company::OWNER;
 use co_core::daemon::{Route as _, Socket, StoreId, Unanswered, ask};
-use co_core::{
-    At, Build, CompanySession, Env, Home, HookRoom, Pid, Presence, StaffList, StaffRow, SystemClock, Unwound, Way,
-};
+use co_core::{At, Build, CompanySession, Env, Home, HookRoom, Pid, Presence, StaffList, StaffRow, SystemClock, Way};
 use co_fixtures::staff::{held, hired};
-use co_fixtures::store::GitStore;
+use co_fixtures::store::{GitStore, git};
 use co_messages::button::Sent;
 use co_messages::door::{Errand, StartRoute, Through};
 use co_messages::envelope::{
@@ -42,7 +41,7 @@ use co_messages::messages::Prompt;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::msg::delivered::Deliveries;
 use co_messages::msg::press::routes::{FromBrowser, PressRoute};
-use co_messages::word::{Said, Word};
+use co_messages::word::{FileRoom, FileRoomRoute, Said, Word};
 use co_session::conversation::Reads;
 use co_session::session::SessionId;
 use co_staff::wake::CLAUDE_CHILD;
@@ -55,6 +54,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
 
+use crate::context::copy;
 use crate::ran::short_home;
 
 /// The test that runs as a daemon child or a sender child, by the variable set below.
@@ -85,6 +85,8 @@ const OWN_HOME: &str = "daemon::a_daemon_knows_its_callers_by_the_session_record
 const SERVE_HOME: &str = "CO_DAEMON_TEST_SERVE_HOME";
 /// Set in a daemon child: the store it serves.
 const SERVE_TASKS: &str = "CO_DAEMON_TEST_SERVE_TASKS";
+/// The settings folder a daemon child reads in place of the compiled one.
+const SERVE_BUILD: &str = "CO_DAEMON_TEST_SERVE_BUILD";
 /// Set in a sender child: the home whose session records name it.
 const SEND_HOME: &str = "CO_DAEMON_TEST_SEND_HOME";
 /// Set in a sender child: the socket it sends through.
@@ -840,7 +842,7 @@ fn a_word_is_looked_up_in_the_daemon_s_own_log_alone() -> Result<(), Box<dyn Err
     serving.crash();
     let shown = "W-0001 at 2026-12-23T18:00:00+00:00 from this Mac, Safari\n> Draw a map.\ntyped by the owner:\n> Draw a map.\n";
     assert_eq!((own.code, own.out.as_str()), (Some(0), shown), "{}", own.err);
-    let refused = "co: no word W-0002 is in this Mac's own log: it is no word of the owner's\n";
+    let refused = "co: we can't find W-0002 in this Mac's own log, so it is no word of the owner's\n";
     assert_eq!((foreign.code, foreign.err.as_str()), (Some(1), refused));
     Ok(())
 }
@@ -985,7 +987,7 @@ fn the_stop_hook_blocks_a_turn_s_end_with_the_unread_messages_text_quoted() {
     let serving = lab.serving_by_home();
     let co = |session: &str, args: &[&str]| lab.run_as(session, args);
     let hook = |stdin: &str| lab.run_fed(stdin, &["hook", "stop"]);
-    let stop = r#"{"hook_event_name": "Stop", "stop_hook_active": false, "transcript_path": "/nowhere.jsonl"}"#;
+    let stop = r#"{"hook_event_name": "Stop", "stop_hook_active": false}"#;
     let again = r#"{"hook_event_name": "Stop", "stop_hook_active": true}"#;
     let ends = |stdin: &str| {
         let ran = hook(stdin);
@@ -1055,15 +1057,63 @@ fn the_stop_hook_blocks_a_turn_s_end_with_the_unread_messages_text_quoted() {
     assert!(reason.contains(&format!("\n- ask {ask} from dev-1 at ")), "{reason}");
 
     drop(serving);
-    let down = hook(stop);
-    assert_eq!((down.code, down.out.as_str()), (Some(0), ""));
-    assert!(
-        down.err
-            .starts_with("co hook stop: the daemon did not say what your queue holds: "),
-        "{}",
-        down.err
-    );
-    ends(again);
+    for stdin in [stop, again] {
+        let down = hook(stdin);
+        assert_eq!((down.code, down.out.as_str()), (Some(0), ""));
+        assert!(
+            down.err
+                .starts_with("co hook stop: the daemon did not say what your queue holds: "),
+            "{}",
+            down.err
+        );
+    }
+}
+
+/// Through the co binary and a real daemon: a member whose last message asks a manager something and holds nobody hears
+/// of it as its turn ends, once. It hears nothing where the manager has to answer, wrote to it since, or where the
+/// message asks nothing or asks no lead.
+/// Breaks: ask no `turn.rest`; leave out what was said, and each turn's end names the message again; count no word back,
+/// and an answered question is named; leave the roles out, and a question to a developer is named.
+#[test]
+fn a_turn_s_end_names_once_a_question_to_a_manager_that_holds_nobody() {
+    let lab = Lab::open();
+    let serving = lab.serving_by_home();
+    let stop = r#"{"hook_event_name": "Stop", "stop_hook_active": false}"#;
+    let says = || {
+        let ran = lab.run_fed(stop, &["hook", "stop"]);
+        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+        (!ran.out.is_empty()).then(|| {
+            let block: Block = serde_json::from_str(&ran.out).unwrap_or_else(|e| panic!("{e}: {}", ran.out));
+            block.reason
+        })
+    };
+    let send = |session: &str, to: &str, text: &str| {
+        let file = lab.home.path().join(format!("{}.md", text.len()));
+        fs::write(&file, format!("{text}\n")).unwrap_or_else(|e| panic!("{e}"));
+        let file = file.to_str().unwrap_or_else(|| panic!("a path in UTF-8"));
+        let flags: &[&str] = if text.ends_with('!') { &[] } else { &["--notice"] };
+        let args = [&["msg", "send", to, "--body-file", file], flags].concat();
+        lab.run_as(session, &args).sent()
+    };
+
+    assert_eq!(says(), None, "it sent nothing");
+    send("local_peer", "boss", "The base has moved.");
+    assert_eq!(says(), None, "it asks nothing");
+    send("local_peer", "dev-1", "Which base do I take?");
+    assert_eq!(says(), None, "a developer is asked");
+    let asked = send("local_peer", "boss", "Which of the two bases do I take?");
+    let said = says().unwrap_or_else(|| panic!("nothing said"));
+    let line = format!("{asked} asks boss something, and nothing holds them to it. ");
+    assert!(said.starts_with(&line), "{said}");
+    assert_eq!(says(), None, "it was said");
+
+    send("local_peer", "boss", "And which of the two tests do I run?");
+    let word = send("local_boss", "dev-2", "The first of the two.");
+    assert_eq!(lab.run(&["msg", "read", &word]).code, Some(0));
+    assert_eq!(says(), None, "the manager wrote back");
+    send("local_peer", "boss", "Which one goes first? Please say!");
+    assert_eq!(says(), None, "the manager has to answer");
+    drop(serving);
 }
 
 /// `co hook stop` counts each normal end of the model's work in `msg.due`'s answer, the ringer's sign that a plan
@@ -1092,7 +1142,7 @@ fn the_stop_hook_counts_a_normal_turn_end_for_the_ringer() {
     };
 
     assert_eq!(counted(), 0);
-    hook(r#"{"hook_event_name": "Stop", "stop_hook_active": false, "transcript_path": "/nowhere.jsonl"}"#);
+    hook(r#"{"hook_event_name": "Stop", "stop_hook_active": false}"#);
     assert_eq!(counted(), 1);
     hook(r#"{"hook_event_name": "Stop", "stop_hook_active": true}"#);
     assert_eq!(counted(), 2);
@@ -1126,7 +1176,7 @@ fn under_the_gate_an_ask_holds_its_member_s_turn_until_answered_handed_on_or_par
         let ran = co("local_peer", &forward);
         assert_eq!(ran.err, format!("co: reminders for {OWNER} belong to the manager\n"));
     };
-    let stop = r#"{"hook_event_name": "Stop", "stop_hook_active": false, "transcript_path": "/nowhere.jsonl"}"#;
+    let stop = r#"{"hook_event_name": "Stop", "stop_hook_active": false}"#;
     let turn_end = || {
         let ran = lab.run_fed(stop, &["hook", "stop"]);
         assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
@@ -1669,6 +1719,52 @@ fn a_page_without_a_sign_in_takes_no_browser_and_no_press() {
             "{answer:?}"
         );
     }
+}
+
+/// The page over a copy of a store takes the owner's words, and a word can name a file: so the daemon says whether one
+/// may come. Break: serve `word.file_room` beside the presses alone; the page answers each file with an error.
+#[test]
+fn a_page_over_a_copy_is_told_whether_a_file_may_come() -> Result<(), Box<dyn Error>> {
+    if let (Some(build), Some(home), Some(tasks)) = (
+        env::var_os(SERVE_BUILD),
+        env::var_os(SERVE_HOME),
+        env::var_os(SERVE_TASKS),
+    ) {
+        serve(Daemon::at(&Build::at(build), Home::at(home), Some(tasks.into()))?);
+        return Ok(());
+    }
+    let lab = Lab::open();
+    let main = lab.home.path().join("main");
+    let build = main.join("build");
+    copy(Build::compiled().path(), &build);
+    fs::write(
+        build.join("page.toml"),
+        "unnamed = []\n[site]\nhost = \"mac.example\"\nowner = \"ada@example\"\nasked = \"Host\"\n\
+         login = \"Proxy-Login\"\noutside = \"Proxy-Outside\"\n[site.sign_in]\nnew = 1\nknown = 1\n",
+    )?;
+    git(&main, &["init", "-q", "-b", "main"]);
+    git(&main, &["add", "-A"]);
+    git(&main, &["commit", "-q", "-m", "The settings"]);
+    git(&main, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    let serving = Serving::spawn(
+        Command::new(env::current_exe()?)
+            .args([
+                "--exact",
+                "daemon::a_page_over_a_copy_is_told_whether_a_file_may_come",
+                "--nocapture",
+            ])
+            .env(SERVE_BUILD, &build)
+            .env(SERVE_HOME, lab.home.path())
+            .env(SERVE_TASKS, lab.store.root()),
+    );
+    let ask_of_stranger = Through {
+        way: Way::Inside,
+        ask: "a".repeat(64).try_into()?,
+    };
+    let told = ask::<FileRoomRoute>(&Socket::at(lab.socket)?, &ask_of_stranger, DEADLINE);
+    serving.crash();
+    assert!(matches!(told, Ok(FileRoom::Stranger)), "{told:?}");
+    Ok(())
 }
 
 /// `co usage --json` through a real daemon: it reads the board's tasks and staff on standard input and prints the

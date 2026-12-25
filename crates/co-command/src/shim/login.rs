@@ -7,11 +7,19 @@ use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::process;
 
-use co_core::{Account, Acts, Doer, Env, Repo};
+use co_core::{Account, Acts, Doer, Env, Kind, Repo};
 
 use super::gh::Doing;
 use super::{Expanded, GhCall, MOST_NESTED, Shim, ShimEnv, ShimError};
 use crate::ghapp::{Age, Mint};
+
+/// What GraphQL calls the merge of a pull request, now or once it can, and of a branch without one.
+const MERGES: [&str; 4] = [
+    "mergePullRequest",
+    "enablePullRequestAutoMerge",
+    "enqueuePullRequest",
+    "mergeBranch",
+];
 
 /// Whose login a gh call runs on.
 enum Login {
@@ -112,12 +120,53 @@ impl Shim<'_> {
         };
         // By its plain name, which the App's token is asked by.
         let repo = GhCall::named(&repo).map_or(repo, String::from);
+        self.leaves_it_to_co(call, &repo)?;
         Ok(Login::Write(Write {
             account: self.account(call, &repo)?,
             extension,
             repo,
             args: expanded,
         }))
+    }
+
+    /// Refuses `call`, a write to `repo`, where it merges and `co` alone merges in a repository that it may name.
+    fn leaves_it_to_co(&self, call: GhCall<'_>, repo: &str) -> Result<(), ShimError> {
+        let route = call.merge_route();
+        let merges = route.is_some() || call.doing() == Some(Doing::Act(Kind::Merge));
+        if !merges || call.stops_auto_merge() {
+            return Ok(());
+        }
+        let acts = self.acts.as_ref().map_err(|why| ShimError::Acts(why.to_string()))?;
+        // One that gh fills in, or that is a number, may be any of them.
+        let untold = route.is_some_and(|route| route.parse::<Repo>().is_err());
+        let named = call.may_name();
+        let mut only = acts.only_co_merges().iter();
+        let held = only.find(|only| untold || only.named_in(repo) || named.iter().any(|named| only.named_in(named)));
+        held.map_or(Ok(()), |only| Err(ShimError::OnlyCo(only.clone())))
+    }
+
+    /// Refuses `write`, whose `call` is one of GraphQL, where it sends a merge and its login reaches a repository in
+    /// which `co` alone merges: the call names a pull request by an id that tells no repository.
+    fn sends_no_merge(
+        &self,
+        write: &Write,
+        call: GhCall<'_>,
+        input: Option<File>,
+        stdin: &mut impl Read,
+    ) -> Result<Option<File>, ShimError> {
+        let acts = self.acts.as_ref().map_err(|why| ShimError::Acts(why.to_string()))?;
+        // The App's token opens one repository, the owner's login each.
+        let mut only = acts.only_co_merges().iter();
+        let held = only.find(|only| write.account == Account::Owner || only.named_in(&write.repo));
+        let Some(only) = held.filter(|_| call.graphql()) else {
+            return Ok(input);
+        };
+        let (sent, input) = self.sent(call, input, stdin)?;
+        let sent = String::from_utf8_lossy(&sent);
+        match MERGES.iter().any(|merge| sent.contains(merge)) {
+            true => Err(ShimError::OnlyCo(only.clone())),
+            false => Ok(input),
+        }
     }
 
     /// The account `call`, a write to `repo`, runs on. The owner's login reaches every repository, so it is taken only
@@ -169,6 +218,10 @@ impl Shim<'_> {
         mint: &impl Mint,
     ) -> Result<process::Command, ShimError> {
         let login = self.login(args)?;
+        let input = match &login {
+            Login::Write(write) => self.sends_no_merge(write, GhCall::of(&write.args)?, input, stdin)?,
+            Login::Owner | Login::Read(..) => input,
+        };
         let input = match (&login, self.public) {
             (Login::Write(write), Some(public)) => {
                 let call = GhCall::of(&write.args)?;

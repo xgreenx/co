@@ -1,13 +1,13 @@
 //! Google's Antigravity CLI as a company member: one headless `agy` per summon. A missing sign-in and a lost
-//! conversation are heard through what agy 1.5.29 printed (`tests/antigravity/RECORDING.md`); a turn's own lines are
+//! conversation are heard through what agy 1.5.30 printed (`tests/antigravity/RECORDING.md`); a turn's own lines are
 //! built from the fields of agy's stream-json reference.
 
 use std::fs;
 use std::path::PathBuf;
 
-use co_adapters::{Adapter, AdapterError, Card, Conversation, Ended, Install, Output, Vendor, Written};
+use co_adapters::{Adapter, AdapterError, Card, Conversation, Counted, Ended, Install, Output, Vendor, Written};
 use co_core::company::OWNER;
-use co_core::{LimitWindow, PlanLimit};
+use co_core::{CliTokens, LimitWindow, PlanLimit};
 use co_fixtures::{Program, member_name};
 use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
@@ -67,6 +67,19 @@ enum Line<'a> {
 struct Step<'a> {
     step_type: &'a str,
     text_delta: &'a str,
+    state: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    usage: Option<Usage>,
+}
+
+/// The tokens of a step, or of the whole conversation in a result.
+#[derive(Clone, Copy, Serialize)]
+struct Usage {
+    input_tokens: u64,
+    output_tokens: u64,
+    thinking_tokens: u64,
+    cache_read_tokens: u64,
+    total_tokens: u64,
 }
 
 #[derive(Serialize)]
@@ -74,6 +87,8 @@ struct Outcome<'a> {
     conversation_id: &'a str,
     status: &'a str,
     error: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    usage: Option<Usage>,
 }
 
 impl Line<'_> {
@@ -222,6 +237,58 @@ fn a_summon_resumes_the_conversation_it_names() {
     assert_eq!(turn.argv, expected);
 }
 
+/// The numbers are a real conversation's: its third turn, read partly from the cache.
+#[test]
+fn a_finished_step_counts_its_call_and_a_result_counts_nothing_again() {
+    let adapter = Installed::new().adapter();
+    let step = |state, usage| Line::StepUpdate {
+        step_update: Step {
+            step_type: "agent_response",
+            text_delta: "ok",
+            state,
+            usage,
+        },
+    };
+    let call = Usage {
+        input_tokens: 2268,
+        output_tokens: 25,
+        thinking_tokens: 9,
+        cache_read_tokens: 7701,
+        total_tokens: 2293,
+    };
+    let result = Line::Result {
+        result: Outcome {
+            conversation_id: CONVERSATION,
+            status: "SUCCESS",
+            error: "",
+            usage: Some(Usage {
+                input_tokens: 21543,
+                output_tokens: 67,
+                thinking_tokens: 41,
+                cache_read_tokens: 7701,
+                total_tokens: 21610,
+            }),
+        },
+    };
+    let lines = [
+        step("ACTIVE", Some(call)),
+        step("DONE", None),
+        step("DONE", Some(call)),
+        result,
+    ];
+
+    let counted: Vec<Counted> = lines.iter().filter_map(|line| adapter.counted(&line.text())).collect();
+
+    assert_eq!(
+        counted,
+        [Counted::Call(CliTokens {
+            input: 2268,
+            cache_read: 7701,
+            output: 25,
+        })]
+    );
+}
+
 #[test]
 fn a_turn_names_its_conversation_first_and_ends_as_its_result_says() {
     let installed = Installed::new();
@@ -234,6 +301,8 @@ fn a_turn_names_its_conversation_first_and_ends_as_its_result_says() {
             step_update: Step {
                 step_type: "agent_response",
                 text_delta: "done",
+                state: "DONE",
+                usage: None,
             },
         },
         Line::Result {
@@ -241,6 +310,7 @@ fn a_turn_names_its_conversation_first_and_ends_as_its_result_says() {
                 conversation_id: CONVERSATION,
                 status: "SUCCESS",
                 error: "",
+                usage: None,
             },
         },
     ];
@@ -274,6 +344,7 @@ fn a_turn_the_usage_limit_refused_ends_limited_and_another_error_fails() {
             conversation_id: CONVERSATION,
             status: "ERROR",
             error,
+            usage: None,
         },
     };
 
@@ -311,11 +382,9 @@ fn a_conversation_agy_no_longer_has_is_heard_lost() {
 }
 
 #[test]
-fn an_agy_with_no_sign_in_halts_the_member_on_the_owners_step() {
+fn an_agy_that_asks_for_a_sign_in_is_heard_signed_out() {
     let installed = Installed::new();
     let mut adapter = installed.adapter();
-    let home = installed.root.path().join("state");
-    adapter.setup(&card(), &home).expect("the setup");
 
     let got = adapter.hear(&[
         (Output::Stdout, "signed-out.stdout"),
@@ -326,13 +395,38 @@ fn an_agy_with_no_sign_in_halts_the_member_on_the_owners_step() {
         got,
         [
             Got::Ended(Ended::Failed("authentication failed or timed out".to_owned())),
-            Got::Halt(format!(
-                "antigravity's sign-in is missing: the member needs `antigravity login` with its own HOME={}, which \
-                 {OWNER} runs in a terminal",
-                home.display()
-            )),
+            Got::SignedOut,
         ]
     );
+}
+
+/// Break: take each exit 1 for a missing sign-in.
+#[test]
+fn only_a_status_that_finds_no_sign_in_names_the_owners_step() {
+    let installed = Installed::new();
+    let home = installed.root.path().join("state");
+    let asks = |script: &str| {
+        installed
+            .executable()
+            .script(&format!("#!/bin/sh\n{script}\n"))
+            .expect("the executable");
+        installed.adapter().signed_in(&card(), &home)
+    };
+    let recorded = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/antigravity/status.stderr");
+
+    asks(r#"[ "$*" = "login --status" ]"#).expect("a sign-in");
+    let missing = asks(&format!("cat '{recorded}' >&2; exit 1")).expect_err("no sign-in");
+    let broke = asks("echo 'Error: deadline exceeded' >&2; exit 1").expect_err("no answer");
+
+    assert_eq!(
+        missing.to_string(),
+        format!(
+            "antigravity's sign-in is missing: the member needs `antigravity login` with its own HOME={}, which {OWNER} \
+             runs in a terminal",
+            home.display()
+        )
+    );
+    assert!(matches!(broke, AdapterError::Run { .. }), "{broke:?}");
 }
 
 #[test]

@@ -3,22 +3,24 @@
 use std::cell::Cell;
 use std::fmt;
 use std::io::{self, Write as _};
-use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::sync::Arc;
 use std::sync::mpsc;
 
 use clap::{Args, Subcommand};
-use co_core::{At, Clock, MANAGER, Refusal, Repo, ShortSha as _, SystemClock, TEAM_LEAD, TaskId};
+use co_core::{At, Clock, MANAGER, Refusal, Repo, ShortSha as _, System, SystemClock, TEAM_LEAD, TaskId};
 use co_messages::queue::QueueCheck;
-use co_run::{End, Entry, Files, GRACE, Lane, Lanes, Out, Place, Runs, Seen, State, Stop, Turn, What};
+use co_run::{
+    End, Entry, Files, Follow, GRACE, Goes, Lane, Lanes, Out, Parts, Place, Places, Runs, RunsError, Seen, State, Stop,
+    Turn, What,
+};
 use co_store::called::called;
-use co_store::roster::{Directory, FOLDER, Roster};
+use co_store::roster::{CLAUDE, Directory, FOLDER, Roster};
 use co_store::store::ReadStore;
 use co_watch::kernel::Kernel;
 use co_watch::runqueue::{Asked, Said};
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 
 use crate::{Checked, Command as CliCommand, Company, Context};
 
@@ -37,7 +39,7 @@ pub enum RunCommand {
     List(ListArgs),
     /// Take a run out: your own, or anybody's as the manager or a team lead.
     Out(OutArgs),
-    /// Let nothing start until a time, or until the hold is taken out (manager, team lead).
+    /// Let nothing start for a time, or until the hold is taken out (manager, team lead).
     Hold(HoldArgs),
     /// What a run's own process does.
     #[command(name = TURN, hide = true)]
@@ -53,9 +55,13 @@ pub struct AddArgs {
     /// Go ahead of the runs that wait, for one of the reasons `lanes.toml` lists.
     #[arg(long)]
     front: Option<String>,
-    /// Why only this machine can answer it.
+    /// Why only this machine can answer it: one of the reasons `lanes.toml` lists.
     #[arg(long)]
     mac: Option<String>,
+    /// Why it may never run on this machine, in one line: with the other machine silent it waits until that one answers.
+    /// A clone in the work folder of a member of another harness than Claude Code has this by itself.
+    #[arg(long, value_name = "WHY", conflicts_with = "mac")]
+    server: Option<String>,
     /// The command, after `--`: its program and words, read by no shell.
     #[arg(last = true, required = true)]
     command: Vec<String>,
@@ -85,9 +91,13 @@ pub struct HoldArgs {
     /// Why, in one line.
     #[arg(long)]
     because: String,
-    /// When it ends, such as 2026-12-17T18:00:00+00:00.
+    /// A reason of `lanes.toml` that goes alone; its `part` is the longest the hold may last.
     #[arg(long)]
-    until: Option<At>,
+    front: String,
+    /// For how long from its turn on, such as `20m`; without it as long as the reason allows. Whoever needs longer adds
+    /// a second one while the first runs, and others run between them.
+    #[arg(long = "for")]
+    span: Option<SignedDuration>,
 }
 
 /// `co run turn`.
@@ -167,6 +177,22 @@ impl Stop for StaffHold {
     }
 }
 
+/// The changes of the queue's folder, as the kernel tells of them.
+struct Changes;
+
+impl Follow for Changes {
+    fn until(&self, folder: &Path, come: impl Fn() -> Result<bool, RunsError>) -> Result<(), Refusal> {
+        let (inputs, heard) = mpsc::channel();
+        let unheard = |error: &dyn fmt::Display| Refusal::new(format!("the queue is not followed: {error}"));
+        let kernel = Kernel::start(inputs).map_err(|error| unheard(&error))?;
+        kernel.follow(folder).map_err(|error| unheard(&error))?;
+        while !come()? {
+            heard.recv().map_err(|error| unheard(&error))?;
+        }
+        Ok(())
+    }
+}
+
 /// The company's queue, its settings beside it.
 struct Queue<'c, 'e> {
     company: &'c Company<'e>,
@@ -179,6 +205,17 @@ impl<'c, 'e> Queue<'c, 'e> {
             company,
             runs: Runs::home(company.home()?)?,
         })
+    }
+
+    /// Why the code of `clone` runs on another machine alone; none for a clone of ours.
+    fn foreign(&self, clone: &Path) -> Result<Option<String>, Refusal> {
+        let work = self.company.home()?.work();
+        let work = work.canonicalize().unwrap_or(work);
+        let roster = Roster::of(&**self.company.reader()?)?;
+        let owner = roster
+            .harnesses()
+            .find(|(name, harness)| *harness != CLAUDE && clone.starts_with(work.join(name)));
+        Ok(owner.map(|(name, harness)| format!("the code is {name}'s, who works in {harness}")))
     }
 
     /// Adds a run and starts its process, which waits for the turn.
@@ -223,17 +260,26 @@ impl<'c, 'e> Queue<'c, 'e> {
         said.map(Some).map_err(Refusal::from)
     }
 
-    /// The script that starts the runs of `repo`, in the company's main checkout.
-    fn script(&self, repo: Option<&Repo>) -> Result<Option<PathBuf>, Refusal> {
+    /// Whether the other machine takes `what`, by its repository's script; a run that stays here is asked nothing.
+    fn goes(&self, what: &What) -> Result<Goes, Refusal> {
+        let script = match what.lane {
+            Lane::Away => self.script(what.repo.as_ref(), Lane::Away)?,
+            Lane::Short | Lane::Main => None,
+        };
+        Ok(script.map_or(Goes::There, |script| Goes::ask(&script, what, &System::default())))
+    }
+
+    /// The script that starts the runs of `repo` in `lane`, in the company's main checkout.
+    fn script(&self, repo: Option<&Repo>, lane: Lane) -> Result<Option<PathBuf>, Refusal> {
         let lanes = Lanes::of(self.company.build())?;
-        let Some(script) = repo.and_then(|repo| lanes.script(repo)) else {
+        let Some(script) = repo.and_then(|repo| lanes.script(repo, lane)) else {
             return Ok(None);
         };
         Ok(Some(self.company.main_checkout()?.join(script)))
     }
 }
 
-/// The line on GitHub under a run that was added; nothing where only this machine answers it.
+/// The line on GitHub above a run that was added; nothing where only this machine answers it.
 struct Told(Result<Option<Said>, Refusal>);
 
 impl fmt::Display for Told {
@@ -251,7 +297,7 @@ impl fmt::Display for Told {
             Ok(Some(Said::Silent(run))) => writeln!(f, "GitHub's jobs gave no answer to it: {run}"),
             Ok(Some(Said::Unseen)) => {
                 f.write_str(
-                    "GitHub has not tested these files: commit them and push a draft pull request; its answer ends this run if it comes before the turn\n",
+                    "GitHub has not tested these files, so this run does; once a draft pull request holds them, GitHub's answer ends it if it comes before the turn\n",
                 )
             }
             Err(error) => writeln!(f, "GitHub did not say whether it tested these files: {error}"),
@@ -264,15 +310,14 @@ impl AddArgs {
         let lanes = Lanes::of(queue.company.build())?;
         lanes.admits(&self.command)?;
         let front = self.front.as_deref().map(|reason| lanes.front(reason)).transpose()?;
+        self.mac.as_deref().map(|reason| lanes.stays(reason)).transpose()?;
         let folder = std::env::current_dir().map_err(|error| Refusal::new(format!("no folder: {error}")))?;
         let files = Files::of(&folder)?;
-        let lane = Lane::of(&self.command);
-        // A repository's own script says where its runs start: at the top of the tree.
-        let starts = match files.repo.as_ref().and_then(|repo| lanes.script(repo)) {
-            Some(_) => files.clone.clone(),
-            None => files.clone.join(&files.folder),
+        let server = match queue.foreign(&files.clone)? {
+            Some(why) if self.mac.is_some() => return Err(Refusal::new(format!("no `--mac` here: {why}"))),
+            why => self.server.or(why),
         };
-        let what = What {
+        let mut what = What {
             owner: Caller::of(queue.company)?.name,
             task: self.task,
             repo: files.repo,
@@ -280,25 +325,64 @@ impl AddArgs {
             folder: files.folder,
             commit: files.commit,
             tree: Some(files.tree),
+            lane: Lane::of(&self.command),
             command: self.command,
-            lane,
             front: self.front,
             alone: front.is_some_and(|front| front.alone),
             mac: self.mac,
-            until: None,
+            server,
+            part: front.filter(|front| front.alone).and_then(|front| front.part),
+        };
+        if lanes.leaves(&what) {
+            what.lane = Lane::Away;
+        } else if let Some(why) = &what.server {
+            return Err(Refusal::new(format!(
+                "not queued: it runs on another machine alone ({why}), and none takes it: its repository needs an \
+                 `away` in `lanes.toml`, and a run that goes alone stays here"
+            )));
+        }
+        let lane = what.lane;
+        // A repository's own script says where its runs start: at the top of the tree.
+        let starts = match what.repo.as_ref().and_then(|repo| lanes.script(repo, lane)) {
+            Some(_) => what.clone.clone(),
+            None => what.clone.join(&what.folder),
         };
         let github = match queue.github(&what) {
             Ok(Some(Said::Answered(answer))) => {
                 return Ok(format!(
-                    "not queued: {answer}\n`--mac \"<why>\"` runs them here all the same\n"
+                    "not queued: {answer}\n`--mac <reason>` runs them here all the same\n"
                 ));
             }
-            said => Told(said).to_string(),
+            said => {
+                let wait = match &said {
+                    Ok(Some(Said::Unseen)) => {
+                        Some("has not seen these files: commit them, push a draft pull request and go on".to_owned())
+                    }
+                    Ok(Some(Said::Going(run))) => Some(format!("tests them now: {run}")),
+                    _ => None,
+                };
+                wait.map(|why| lanes.leaves_to_ci(&what, &why)).transpose()?;
+                Told(said).to_string()
+            }
+        };
+        let here = match queue.goes(&what)? {
+            Goes::There => String::new(),
+            Goes::Here(why) if what.server.is_some() => format!("it waits for the other machine: {why}\n"),
+            Goes::Here(why) => format!("it runs on this machine: {why}\n"),
+            Goes::Not(why) => {
+                let here = match &what.server {
+                    Some(server) => format!("it runs on another machine alone ({server})"),
+                    None => "what only this machine answers takes `--mac <reason>`".to_owned(),
+                };
+                return Err(Refusal::new(format!(
+                    "not queued: {why}. Mend that and add it again; {here}"
+                )));
+            }
         };
         let id = queue.start(what)?;
         let log = queue.runs.log(id);
         Ok(format!(
-            "run {id} waits in the {lane} lane, on the files as they are now, in {}; its output: {}\n{github}",
+            "{github}{here}run {id} waits in the {lane} lane, on the files as they are now, in {}; its output: {}\n",
             starts.display(),
             log.display()
         ))
@@ -309,11 +393,18 @@ impl ListArgs {
     fn run(&self, queue: &Queue<'_, '_>) -> Result<String, Refusal> {
         let now: At = SystemClock.now().into();
         let mut seen = queue.runs.all()?;
+        let parts = Parts::of(&seen);
         seen.retain(|seen| self.all || seen.state.open());
         // What runs, then what waits, in the order the turns come.
         seen.sort_by_key(|seen| {
-            let Entry { id, started, what, .. } = &seen.entry;
-            (!seen.state.open(), started.is_none(), what.front.is_none(), *id)
+            let started = seen.entry.started.is_some();
+            // A run that started keeps its number's place.
+            let place = if started {
+                (false, seen.entry.id)
+            } else {
+                parts.place(&seen.entry)
+            };
+            (!seen.state.open(), !started, place)
         });
         if seen.is_empty() {
             return Ok("the queue is empty\n".to_owned());
@@ -347,14 +438,19 @@ impl fmt::Display for Listed<'_> {
             added,
             started,
             place,
+            shut,
             ended,
             ..
         } = &self.seen.entry;
-        let since = ended.or(*started).unwrap_or(*added);
+        let shut = shut.as_ref().filter(|_| ended.is_none());
+        let since = ended.or(*started).or(shut.map(|shut| shut.at)).unwrap_or(*added);
         let minutes = (Timestamp::from(self.now).as_second() - Timestamp::from(since).as_second()) / 60;
         write!(f, "{id} {} {minutes} min, {} lane", self.seen.state, what.lane)?;
         if let Some(place) = place.filter(|place| *place > 1) {
             write!(f, ", place {place}")?;
+        }
+        if shut.is_some() {
+            f.write_str(", until the other machine answers another run or a new one is added")?;
         }
         write!(f, ", {}", what.owner)?;
         if let Some(task) = &what.task {
@@ -420,6 +516,22 @@ impl HoldArgs {
                 called(TEAM_LEAD)
             )));
         }
+        let front = Lanes::of(queue.company.build())?.front(&self.front)?;
+        if !front.alone {
+            return Err(Refusal::new(format!(
+                "`{}` does not go alone in `lanes.toml`, so it holds nothing",
+                self.front
+            )));
+        }
+        let longest = front.part;
+        if let (Some(span), Some(longest)) = (self.span, longest)
+            && span > longest
+        {
+            return Err(Refusal::new(format!(
+                "a hold for `{}` lasts {longest:#} at most: hold in parts, each added while the one before it runs",
+                self.front
+            )));
+        }
         let id = queue.start(What {
             owner: caller.name,
             task: None,
@@ -433,7 +545,8 @@ impl HoldArgs {
             front: Some(self.because),
             alone: true,
             mac: None,
-            until: self.until,
+            server: None,
+            part: self.span.or(longest),
         })?;
         Ok(format!(
             "hold {id} starts once what runs now has ended; `co run out {id} --because …` ends it\n"
@@ -448,18 +561,18 @@ impl TurnArgs {
         let what = entry.what.clone();
         // A hold goes alone, so it needs no settings, and starts where they do not read.
         let places = if what.command.is_empty() {
-            NonZeroUsize::MIN
+            Places::default()
         } else {
             let lanes = Lanes::of(queue.company.build())?;
             lanes.admits(&what.command)?;
-            lanes.main()
+            lanes.places()
         };
         let stop = StaffHold {
             store: Arc::clone(queue.company.reader()?),
             said: Cell::new(false),
         };
         let mut turn = Turn::take(queue.runs.clone(), entry, io::stdin())?;
-        if turn.wait(places, &stop, &SystemClock)? {
+        while turn.wait(places, &stop, &Changes, &SystemClock)? {
             match queue.github(&what) {
                 Ok(Some(Said::Answered(answer))) => {
                     turn.answered(answer.to_string(), &SystemClock)?;
@@ -468,7 +581,11 @@ impl TurnArgs {
                 Ok(_) => {}
                 Err(error) => tracing::warn!(%error, "co run: GitHub's answer did not read, so the command runs"),
             }
-            turn.run(queue.script(what.repo.as_ref())?, &SystemClock)?;
+            let script = queue.script(what.repo.as_ref(), turn.lane())?;
+            let Some(back) = turn.run(script, &SystemClock)? else {
+                break;
+            };
+            turn = back;
         }
         Ok(ExitCode::SUCCESS)
     }

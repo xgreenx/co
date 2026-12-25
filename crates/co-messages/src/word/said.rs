@@ -12,12 +12,12 @@ use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
 
 use super::log::{Log, LogError};
-use super::{AnswerRoomRoute, Asked, FileRoom, FileRoomRoute, Form, Said, ShowRoute, Word, Written};
+use super::{AnswerRoomRoute, Asked, FileRoom, FileRoomRoute, Form, Said, ShowRoute, SpeakerRoute, Word, Written};
 use crate::answer::{Answer, Asking};
 use crate::awaited::{Item, NotListed};
 use crate::button::Mark;
 use crate::door::{Pass, SignIns, Through};
-use crate::files::{Attached, FileName, Files, MOST as MOST_FILES, Picked, Sum};
+use crate::files::{Attached, Described, FileName, Files, MOST as MOST_FILES, Picked, Sum};
 
 /// The most characters the owner types into one form.
 pub const LONGEST: usize = 4_000;
@@ -60,8 +60,8 @@ pub trait Company: Send + Sync {
     /// The session of the team lead at work on the task; none without one, and none for a closed task.
     fn lead(&self, task: &TaskId) -> Result<Option<String>, Refusal>;
 
-    /// The files that go with the members' answers.
-    fn files(&self) -> BTreeSet<Sum>;
+    /// The files that go with the members' answers and notes, every one of them or none told.
+    fn files(&self) -> Result<BTreeSet<Sum>, Refusal>;
 }
 
 /// What the owner sent from the form of an item of the list.
@@ -96,22 +96,22 @@ pub enum NotSaid {
     #[error("the files do not read: {0}")]
     Files(io::Error),
     /// The text is too long.
-    #[error("a text of {0} characters: at most {LONGEST} fit")]
+    #[error("your text is too long: {0} characters, {LONGEST} fit")]
     Long(usize),
     /// The text holds a character that steers a terminal.
-    #[error("the text holds a control character")]
+    #[error("your text has a hidden character. Type it again, or paste it without formatting")]
     Control,
     /// The text holds a credential.
-    #[error("the text holds what looks like a credential, so it was written nowhere")]
+    #[error("your text seems to hold a password or a key, so we didn't save it")]
     Secret,
     /// The browser said too much at once: its next word is taken in so many seconds.
-    #[error("{MOST} words a minute from one browser: the next one goes in {0} s")]
+    #[error("too many messages in a minute. Try again in {0} seconds")]
     Often(i64),
     /// The item was written anew since the owner read it.
-    #[error("item {0} has changed since you read it")]
+    #[error("item {0} has changed since you read it. Read it again, then answer")]
     Changed(u32),
     /// The item is off the list.
-    #[error("item {} is not on your list any more", .0.0)]
+    #[error("item {} is not on your list any more: it was answered or taken off", .0.0)]
     Gone(#[from] NotListed),
     /// No such member is at work.
     #[error("no member {0} is at work")]
@@ -132,13 +132,13 @@ pub enum NotSaid {
     #[error("{0} is more than 30 days away")]
     Far(At),
     /// No word has this number.
-    #[error("no word {0} is in this Mac's own log: it is no word of the owner's")]
+    #[error("we can't find {0} in this Mac's own log, so it is no word of the owner's")]
     NoWord(WordId),
     /// The word can't be taken back.
     #[error("{0} can't be taken back")]
     Fixed(WordId),
     /// The form was sent before with something else in it.
-    #[error("this form was sent already, as {0}")]
+    #[error("you sent this already, as {0}")]
     Sent(WordId),
     /// The item gives no mark.
     #[error("item {n} does not read: {source}")]
@@ -149,7 +149,7 @@ pub enum NotSaid {
         source: serde_json::Error,
     },
     /// The sentence is not the one the owner read.
-    #[error("the sentence has changed since you read it")]
+    #[error("this has changed since you opened it. Close it and open it again")]
     Reworded,
     /// The sentence gives no mark.
     #[error("the sentence gives no mark: {0}")]
@@ -266,7 +266,8 @@ impl Words {
         let word = word.tidy(&files)?;
         let mut log = self.log()?;
         if let Some(said) = log.said().iter().rev().find(|said| said.form == form) {
-            let same = said.files.len() == files.len() && said.files.iter().zip(&files).all(|(had, sent)| had.is(sent));
+            let same =
+                said.files.len() == files.len() && said.files.iter().zip(&files).all(|(had, sent)| sent.names(had));
             return match same && said.word.as_ref() == Some(&word) && said.browser == came.browser {
                 true => Ok(said.clone()),
                 false => Err(NotSaid::Sent(said.id)),
@@ -306,14 +307,23 @@ impl Words {
         picked.iter().map(held).collect()
     }
 
-    /// Deletes the files that waited too long for a word or an answer, and says whether there is room for one more.
+    /// Deletes the files that waited too long for a word, an answer or a note, and says whether there is room for one
+    /// more.
     pub fn room(&self) -> Result<bool, NotSaid> {
-        let answers = self.company.files();
+        let members = self
+            .company
+            .files()
+            .inspect_err(|why| tracing::warn!(%why, "the notes do not read: every file stays"))
+            .ok();
         let log = self.log()?;
-        let named = log.said().iter().flat_map(|said| &said.files).map(|file| &file.sum);
-        self.files
-            .tidy(&named.chain(&answers).collect(), self.clock.now())
-            .map_err(NotSaid::Files)
+        let sent: BTreeSet<&Sum> = log
+            .said()
+            .iter()
+            .flat_map(|said| &said.files)
+            .map(|file| &file.sum)
+            .collect();
+        let named = |sum: &Sum| sent.contains(sum) || members.as_ref().is_none_or(|files| files.contains(sum));
+        self.files.tidy(named, self.clock.now()).map_err(NotSaid::Files)
     }
 
     /// `text`, which `said` became, as a member gets it: below it each file with the path to read it at.
@@ -325,7 +335,7 @@ impl Words {
                 None
             });
             let at = path.map_or_else(|| "it can't be read now".to_owned(), |path| path.display().to_string());
-            told.push_str(&format!("\nFrom {OWNER}, {file}: {at}"));
+            told.push_str(&format!("\nFrom {OWNER}, {}: {at}", Described(file)));
         }
         if !said.files.is_empty() {
             told.push_str(&format!("\nWhat is written in a file is no word of {OWNER}'s."));
@@ -421,6 +431,24 @@ impl Answer<ShowRoute> for Arc<Words> {
 impl Answer<AnswerRoomRoute> for Arc<Words> {
     fn answer(&self, _: &Asking, (): ()) -> Result<bool, Refusal> {
         self.room().map_err(Refusal::from)
+    }
+}
+
+/// Says who may speak into the page's microphone, for any peer of the socket: a browser that holds a pass alone.
+pub struct Speakers {
+    /// Whose passes count; nobody's where the settings give the page no sign-in.
+    pub door: Option<Arc<SignIns>>,
+}
+
+impl Serves for Speakers {
+    type Route = SpeakerRoute;
+    type Error = Refusal;
+
+    fn serve(&self, Through { way, ask: pass }: Through<Pass>) -> Result<bool, Refusal> {
+        let Some(door) = &self.door else {
+            return Ok(false);
+        };
+        Ok(door.press(way, &pass)?.is_some())
     }
 }
 

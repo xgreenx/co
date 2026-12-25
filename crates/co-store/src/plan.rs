@@ -1,6 +1,8 @@
 //! The rows of a task's `plan.md` tables: each row's label, owner cell and state.
 
 mod label;
+mod owner;
+mod state;
 mod waits;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -13,6 +15,9 @@ use jiff::civil::Date;
 use regex::{Captures, Regex};
 
 pub use label::{Label, unmarked};
+use owner::OwnPart as _;
+pub use owner::{NoOwner, OwnerCell};
+pub use state::RowState;
 pub use waits::{Need, Needed, Outside, Stands, Wait, Waits, What};
 
 use crate::task::Take;
@@ -34,12 +39,8 @@ static FENCE: LazyLock<Regex> = pattern!(r"^\s{0,3}(`{3,}|~{3,})");
 static LINK: LazyLock<Regex> = pattern!(r"\[[^\]]*\]\([^)]*\)|<?https?://[^\s>]+>?");
 /// A path or glob in a files cell, `build/co/task.py` or `docs/*.md`, or a file name with its extension.
 static PATHS: LazyLock<Regex> = pattern!(r"[\w.*-]+(?:/[\w.*-]+)+|[\w-]+\.[A-Za-z]\w*");
-/// The owner cell of a row no member works on yet, for the role it names: `free (developer)`.
-static FREE: LazyLock<Regex> = pattern!(r"^free \(([\w-]+)\)$");
 /// Parenthesised text in an owner cell, a note beside its owners.
 static PARENS: LazyLock<Regex> = pattern!(r"\([^()]*\)");
-/// The owner cell `co take` writes: the taker's name and the free cell it replaced, which an unassign puts back.
-static TOOK: LazyLock<Regex> = pattern!(r"^([\w-]+) \(took; was (free \([\w-]+\))\)$");
 /// A day a row is due on, `due 2026-12-24` in any case, bold and italic marks between the two passed over, or a day
 /// written short or wrong in its place, such as `due 12-24`.
 static DUE: LazyLock<Regex> = pattern!(r"(?i)\bdue[\s*_]+((?:\d{4}-)?\d{1,2}-\d{1,2})\b");
@@ -168,19 +169,18 @@ impl Row {
     /// The part of the owner cell that gives its owners: the text before its first `;`, or its first `:` that ends a
     /// word, with parenthesised text left out as notes.
     pub fn own_part(&self) -> String {
-        let mut cell = label::without_parens(self.owner.clone());
-        let end = cell
-            .char_indices()
-            .find(|&(at, c)| c == ';' || c == ':' && cell[at + 1..].chars().next().is_none_or(char::is_whitespace))
-            .map_or(cell.len(), |(at, _)| at);
-        cell.truncate(end);
-        cell
+        self.owner.own_part()
     }
 
     /// Whether the owner cell gives the member, by its session name, as one of its owners; a member with no name owns
     /// nothing.
     pub fn owned_by(&self, name: &str) -> bool {
         !name.is_empty() && whole(&self.own_part(), name, name_char).is_some()
+    }
+
+    /// Whose the row is; none where its owner cell says it in no form [`OwnerCell`] reads.
+    pub fn cell(&self) -> Option<OwnerCell<'_>> {
+        OwnerCell::try_from(self.owner.as_str()).ok()
     }
 
     /// Whether the owner cell names the member anywhere, as an owner, a peer or a reviewer.
@@ -267,7 +267,21 @@ impl Row {
 
     /// The name of the member whose take wrote the owner cell, while it reads as a take.
     pub fn taker(&self) -> Option<&str> {
-        TOOK.captures(&self.owner).and_then(|c| c.get(1)).map(|m| m.as_str())
+        match self.cell()? {
+            OwnerCell::Took { by, .. } => Some(by),
+            _ => None,
+        }
+    }
+
+    /// The member it named before the take that its owner cell reads as.
+    pub fn taken_from(&self) -> Option<&str> {
+        match self.cell()? {
+            OwnerCell::Took { was, .. } => match OwnerCell::try_from(was) {
+                Ok(OwnerCell::Wish(name)) => Some(name),
+                _ => None,
+            },
+            _ => None,
+        }
     }
 
     /// The one of its task's `takes` that wrote the owner cell; none where the plan names its owner itself.
@@ -299,18 +313,18 @@ impl Row {
 
     /// The role an open row is free for, from an owner cell that reads `free (<role>)` and nothing else.
     pub fn free_for(&self) -> Option<&str> {
-        if !self.open() {
-            return None;
+        match self.cell().filter(|_| self.open())? {
+            OwnerCell::Free(role) => Some(role),
+            _ => None,
         }
-        FREE.captures(&self.owner).and_then(|c| c.get(1)).map(|m| m.as_str())
     }
 
-    /// The free cell the member, by name, replaced when it took this open row, which an unassign writes back.
+    /// The owner cell the member, by name, replaced when it took this open row, which an unassign writes back.
     pub fn took(&self, name: &str) -> Option<&str> {
-        let found = TOOK.captures(&self.owner).filter(|_| self.open())?;
-        (found.get(1)?.as_str() == name)
-            .then(|| found.get(2).map(|m| m.as_str()))
-            .flatten()
+        match self.cell().filter(|_| self.open())? {
+            OwnerCell::Took { by, was } if by == name => Some(was),
+            _ => None,
+        }
     }
 
     /// The state cell in lower case; empty for none.
@@ -382,9 +396,10 @@ impl Row {
         label.beginning(LISTED)
     }
 
-    /// The owner cell a take of this free row by `name` writes.
+    /// The owner cell a take of this row by `name` writes.
     pub fn taken_by(&self, name: &str) -> String {
-        format!("{name} (took; was {})", self.owner)
+        let was = self.owner.as_str();
+        OwnerCell::Took { by: name, was }.to_string()
     }
 }
 
@@ -742,28 +757,6 @@ impl Plan {
                         .collect();
                     format!("{id}: {}", lines.join(", "))
                 })
-            })
-            .collect()
-    }
-
-    /// The open rows here that read `free (<role>)` where the same row in `before` was not free for that role. A row
-    /// is matched by its id, so editing a free row's text frees nothing. A row whose id another row here shares is left
-    /// out, and one whose id `before` held twice was left out until now, so it counts as freed.
-    pub fn freed_since(&self, before: &Plan) -> Vec<Row> {
-        let old = before.rows();
-        let twice = old.iter().map(Row::id).collect::<Counts<'_>>().twice();
-        let was: HashMap<&str, Option<&str>> = old
-            .iter()
-            .filter(|r| !twice.contains(r.id()))
-            .map(|r| (r.id(), r.free_for()))
-            .collect();
-        let rows = self.rows();
-        let Counts(ids) = rows.iter().map(Row::id).collect();
-        self.open_rows()
-            .into_iter()
-            .filter(|r| {
-                r.free_for()
-                    .is_some_and(|role| ids.get(r.id()) == Some(&1) && was.get(r.id()).copied().flatten() != Some(role))
             })
             .collect()
     }

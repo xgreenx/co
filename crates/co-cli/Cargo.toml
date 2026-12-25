@@ -60,6 +60,8 @@ serde_json.workspace = true
 shlex.workspace = true
 # sha2: the name of a binary, from its sources and settings.
 sha2.workspace = true
+# signal-hook: the handlers that unwind a block on SIGTERM or SIGHUP (`unwound`).
+signal-hook.workspace = true
 thiserror.workspace = true
 toml.workspace = true
 tracing-subscriber.workspace = true
@@ -68,6 +70,7 @@ tracing.workspace = true
 [dev-dependencies]
 co-fixtures = { workspace = true, features = ["test-helpers"] }
 co-messages = { workspace = true, features = ["test-helpers"] }
+co-store = { workspace = true, features = ["named-origin"] }
 # nix: the named pipes that hold a transcript read open in the hearing tests.
 nix.workspace = true
 tempfile.workspace = true

@@ -13,8 +13,8 @@ use co_core::{
     Refusal, RowIdError, Ruling, Sha,
 };
 use co_github::{
-    Act, Acting, AskAgain, FileDiff, GitHub, GitHubReview, MergeMethod, MergeState, MergeStatus, Note, RequiredChecks,
-    RollupState, Seen,
+    Act, ActError, Acting, AskAgain, FileDiff, GitHub, GitHubReview, MergeMethod, MergeState, MergeStatus, Note,
+    RequiredChecks, RollupState, Seen, TakenBack,
 };
 use co_ledger::needs::Blocked;
 use co_messages::queue::HeldPr;
@@ -94,6 +94,8 @@ pub struct MergeRequest {
     pub read: Option<Reading>,
     /// The decision that records the owner's yes to it, where the merge is the owner's.
     pub decision: Option<DecisionId>,
+    /// The merged request that it takes back, by that yes.
+    pub reverts: Option<PullRequestRef>,
 }
 
 impl MergeRequest {
@@ -283,7 +285,7 @@ impl Mergeable<'_> {
         by: &Merging<'_, G, A>,
         stopped: impl FnOnce(MergeMethod, Option<&Yes>) -> Result<Option<Yes>, Refusal>,
     ) -> Result<Merged, Refusal> {
-        let MergeRequest { pr, sha, .. } = self.request;
+        let MergeRequest { pr, sha, reverts, .. } = self.request;
         let act = Act::Merge {
             pr: pr.clone(),
             head: sha.clone(),
@@ -292,8 +294,15 @@ impl Mergeable<'_> {
             approves: false,
         };
         let doer = by.acts.of_member(act.kind(), act.repo());
-        let before = by.acting.before(&act, doer, false);
-        let before = before.map_err(|why| Refusal::new(format!("{pr} is not merged: {why}.")))?;
+        let refused = |why: ActError| Refusal::new(format!("{pr} is not merged: {why}."));
+        if let Some(undone) = reverts {
+            let said = self.yes.as_ref().filter(|yes| !yes.links).map(|yes| yes.at);
+            by.acting
+                .takes_back(&act, &TakenBack { undone, said })
+                .map_err(refused)?;
+        }
+        // The owner's word for a revert passes what their press does.
+        let before = by.acting.before(&act, doer, reverts.is_some()).map_err(refused)?;
         if before.draft {
             return Err(Refusal::new(Stop::draft(pr).why));
         }
@@ -417,7 +426,7 @@ impl State {
             .collect();
         let points = (!points.is_empty()).then(|| format!("open points of the repo's people:\n{}", points.trim_end()));
         let objections = self.objections(seen);
-        let objections = objections.map(|reviewers| format!("changes asked, with no verdict since: {reviewers}"));
+        let objections = objections.map(|reviewers| format!("still asking for changes: {reviewers}"));
         // Any look read a check GitHub gives no time for.
         let checks = self.owed_checks().filter(|_| match self.standing.ci.last_owed {
             Some(owed) => !seen(owed),
@@ -439,12 +448,12 @@ impl State {
             .collect();
         match ci.state {
             _ if !failed.is_empty() && !ci.running.is_empty() => Some(format!(
-                "failed checks: {}; still running: {}",
+                "these checks failed: {}; still running: {}",
                 failed.join(", "),
                 ci.running.join(", ")
             )),
-            _ if !failed.is_empty() => Some(format!("failed checks: {}", failed.join(", "))),
-            _ if ci.red() => Some("the checks failed, and GitHub names none".to_owned()),
+            _ if !failed.is_empty() => Some(format!("these checks failed: {}", failed.join(", "))),
+            _ if ci.red() => Some("its checks failed, and GitHub doesn't say which".to_owned()),
             Some(RollupState::Pending | RollupState::Expected) => Some("checks still running".to_owned()),
             _ => None,
         }
@@ -541,7 +550,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         yes: Option<&Yes>,
     ) -> Result<Option<Yes>, CompanyError> {
         self.may_merge(&request.pr)?;
-        let yes = yes.map(|yes| self.yes_to(yes.decision, &yes.pr)).transpose()?;
+        let yes = yes
+            .map(|yes| self.yes_to(yes.decision, &yes.pr, request.reverts.as_ref()))
+            .transpose()?;
         let since = self.unstopped_since(github, request)?;
         Ok(yes.or(since))
     }
@@ -663,6 +674,13 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             .iter()
             .all(|stop| stop.kind.owners().is_some() || !stop.kind.stands())
         {
+            if let Some(undone) = &request.reverts {
+                let why = format!(
+                    "Only {OWNER}'s word has {} take back {undone} past a required check.",
+                    request.pr
+                );
+                yeses.push(self.yes_over(request, &request.pr, &why)?);
+            }
             for stop in &stops {
                 if let Some(part) = stop.kind.owners() {
                     yeses.push(self.yes_over(request, part, &stop.why)?);
@@ -735,7 +753,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 .map(|stop| stop.of_joint(pr)),
         );
         if state.held() {
-            let why = format!("the {} holds {pr}: their changes stand at its head.", called(MANAGER));
+            let why = format!(
+                "the {} asked for changes on {pr} that aren't made yet.",
+                called(MANAGER)
+            );
             stops.push(Stop::company(why));
         }
         let reviews = github.reviews(pr)?;
@@ -745,7 +766,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         if let Some(blocked) = Blocked::of(Some(merge)).filter(|blocked| *blocked != Blocked::CiRed) {
             let why = format!("{pr} does not merge: {blocked}.");
             match blocked {
-                Blocked::Draft if ci.draft => {}                                           // told above
+                Blocked::Draft if ci.draft => {} // told above
+                // Read below.
+                Blocked::RequiredCheck
+                    if request.reverts.is_some() && ci.required_checks() != RequiredChecks::Passed => {}
                 Blocked::ChangesRequested if !vetoers.is_empty() => veto = StopKind::Rule, // told below, by name
                 Blocked::NeedsApproval => stops.push(Stop::new(StopKind::Approval, why)),
                 Blocked::Draft => stops.push(Stop::new(StopKind::Draft, why)),
@@ -866,7 +890,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         };
         let listing = self.store.as_ref().tasks()?;
         self.member(self.linking(&listing, &request.pr)?, &[MANAGER])?;
-        self.yes_to(id, pr)
+        self.yes_to(id, pr, request.reverts.as_ref())
     }
 
     /// The task of `listing` that links `pr`; refused where none does.
@@ -886,7 +910,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             table: &self.config.approvals.merge,
             github,
         };
-        Ok(judge.over(pr, &state.approved.said, state.files(github)?))
+        Ok(judge.over(pr, &state.approved.said, state.files(github)?)?)
     }
 
     /// Refused while the owner's stop of all work stands, and unless this session holds a position in the PR's task that
