@@ -120,6 +120,7 @@ use super::present::{AtLimits, Present, RestingAtLimits};
 use super::pressing::{PressNews, Takes, Tended};
 use super::{BUILD, Daemon, MIRRORS};
 use crate::cmd::msg::ring::Machine;
+use crate::cmd::pages::{KeptPages, TellsOrders, TellsPages};
 use crate::cmd::slack::members::Members;
 use crate::cmd::slack::released::ReleasedTasks;
 use crate::cmd::slack::shelf::{ShelfSources, ToldPages};
@@ -790,6 +791,13 @@ impl<'d> Routes<'d> {
         let followed = Arc::clone(&stages).follow();
         followed
             .map_err(|error| Refusal::new(format!("co daemon: the thread of the stages did not start: {error}")))?;
+        let pages = Arc::new(KeptPages {
+            config: self.daemon.config.clone(),
+            build: self.daemon.build.clone(),
+            store: Arc::clone(store.reading()),
+            room: self.room.clone(),
+            stages: Arc::clone(&stages),
+        });
         let queue = Runs::home(home)
             .inspect_err(|error| tracing::error!(%error, "co daemon: the page shows no run of this machine"))
             .ok();
@@ -833,6 +841,8 @@ impl<'d> Routes<'d> {
             Arc::new(approves),
             prs,
             stages,
+            Arc::new(TellsPages(Arc::clone(&pages))),
+            Arc::new(TellsOrders(pages)),
             self.versions.clone(),
             Arc::new(wakes),
             Arc::new(titles),

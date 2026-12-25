@@ -12,6 +12,7 @@ use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER};
 use co_store::store::StoreError;
 use co_store::task::Tasks;
+use serde::Serialize;
 use serde::de::IgnoredAny;
 use tempfile::TempDir;
 
@@ -30,21 +31,31 @@ struct Case {
 
 impl Case {
     fn new() -> Case {
-        let folder = TaskFolder::open();
-        let staffed = folder.staffed().id;
-        let home = short_home();
-        let case = Case { folder, home, staffed };
+        let case = Case::alone();
         case.daemon();
         case
     }
 
+    /// The same beside no daemon.
+    fn alone() -> Case {
+        let folder = TaskFolder::open();
+        let staffed = folder.staffed().id;
+        let home = short_home();
+        Case { folder, home, staffed }
+    }
+
     /// A daemon at the store's socket that names an empty queue to every caller, for as long as the test runs.
     fn daemon(&self) {
+        self.answers(|_| Answer::of(&Vec::<Item>::new()));
+    }
+
+    /// A daemon there that answers a route as `reply` says.
+    fn answers(&self, reply: impl Fn(&str) -> Answer + Send + 'static) {
         let stand_in = StandIn {
             home: self.home.path(),
             tasks: self.folder.root(),
         };
-        stand_in.serve(|_: Request<IgnoredAny>| Answer::of(&Vec::<Item>::new()));
+        stand_in.serve(move |asked: Request<IgnoredAny>| reply(&asked.route));
     }
 
     /// `co task repos <staffed task> <action> <repos>` run by the member `local_<key>`.
@@ -189,6 +200,62 @@ fn a_task_with_no_repo_opens_none() {
 
     assert_eq!(repoless.code, Some(2));
     assert_eq!(case.count(), before);
+}
+
+/// What the daemon says of an order, in the fields of its route.
+#[derive(Serialize)]
+struct Ordered {
+    text: &'static str,
+    untold: Option<&'static str>,
+}
+
+/// The daemon's page and orders are printed as they come, and what it could not tell beside them. The page of a task that
+/// stays with its members is not taken from it. Breaks, each in turn: read the store first; drop what is untold; ask for
+/// each page.
+#[test]
+fn the_daemon_s_page_and_orders_are_printed() {
+    let case = Case::alone();
+    case.folder.create_up_to("T-0008", "Sealed", &session("local_manager"));
+    case.answers(|route| match route {
+        "tasks.page" => Answer::of(&"the kept page\n"),
+        "tasks.order" => Answer::of(&Ordered {
+            text: "the kept order\n",
+            untold: Some("as GitHub stood 7 min ago"),
+        }),
+        _ => Answer::of(&Vec::<Item>::new()),
+    });
+    let page = case.co("developer", &["task", "show"], &[&case.staffed]);
+    assert_eq!(
+        (page.code, page.out.as_str()),
+        (Some(0), "the kept page\n"),
+        "{}",
+        page.err
+    );
+    let order = case.co("developer", &["order"], &["--all"]);
+    assert_eq!((order.code, order.out.as_str()), (Some(0), "the kept order\n"));
+    assert_eq!(order.err, "co order: as GitHub stood 7 min ago\n");
+    let sealed = case.co("manager", &["task", "show"], &["T-0008"]);
+    assert!(sealed.out.starts_with("T-0008  intake  Sealed\n"), "{}", sealed.out);
+}
+
+/// Without a daemon, or with one that has no such route, both commands read the store themselves. Break: end with the
+/// daemon's word.
+#[test]
+fn both_commands_read_the_store_where_no_daemon_answers() {
+    let case = Case::alone();
+    let read = || {
+        let page = case.co("developer", &["task", "show"], &[&case.staffed]);
+        let order = case.co("developer", &["order"], &[] as &[&str]);
+        assert_eq!((page.code, order.code), (Some(0), Some(0)), "{}{}", page.err, order.err);
+        (page.out, order.out)
+    };
+    let alone = read();
+    assert!(
+        alone.0.starts_with(&case.staffed) && alone.1.contains(&case.staffed),
+        "{alone:?}"
+    );
+    case.answers(|route| Answer::refused(&format!("no route {route}")));
+    assert_eq!(read(), alone);
 }
 
 /// The build's `notes.toml` holds T-0008 as a task whose texts stay with its members. Break: show it to any caller,

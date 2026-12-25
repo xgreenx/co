@@ -10,8 +10,8 @@ use std::thread;
 use std::time::Duration;
 
 use co_core::{
-    At, Blocker, Body, Build, Config, Decision, Joined, Limit, Moved, Never, Orbit, PrLinked, PrSettled, PrState,
-    Refusal, Resolved, RouteName, Routing, StaffLimits, StoreJson, TaskId,
+    At, Blocker, Body, Build, Command, CommandRunner, Config, Decision, Done, Joined, Limit, Moved, Never, Orbit,
+    PrLinked, PrSettled, PrState, Refusal, Resolved, RouteName, Routing, RunError, StaffLimits, StoreJson, TaskId,
 };
 use co_fixtures::github::{Batch, FakeGitHub};
 use co_fixtures::logs::Warnings;
@@ -413,9 +413,19 @@ fn the_table_lists_each_task_and_its_open_prs() -> Outcome {
     Ok(())
 }
 
+/// Runs no program: whoever starts one fails its test.
+struct Nothing;
+
+impl CommandRunner for Nothing {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        panic!("it starts {:?}", command.argv());
+    }
+}
+
 /// A task's page: its members by role and name, the PRs neither merged nor closed with whose move they wait on, the
 /// blockers nobody answered, and the plan's open rows. Breaks, each in turn: list a merged PR, an
-/// answered blocker or a done row; or keep the plan's order where the subtasks have one of their own.
+/// answered blocker or a done row; keep the plan's order where the subtasks
+/// have one of their own; or read the plan from git, which a page starts not once.
 #[test]
 fn the_page_of_a_task_holds_what_is_open() -> Outcome {
     let folder = Folder::open()?;
@@ -512,7 +522,10 @@ fn the_page_of_a_task_holds_what_is_open() -> Outcome {
         keys: vec![format!("{task}/C").parse()?, format!("{task}/A").parse()?],
     };
     folder.store.write(|write| write.add_rows(&[order], "order"))?;
-    let ordered = Page::of(&folder.store, &loaded, None, None)?.to_string();
+    // As in the work tree of a branch.
+    fs::write(folder.store.root().join(".git"), "")?;
+    let committed = ReadStore::branch(folder.store.root(), Nothing);
+    let ordered = Page::of(&committed, &loaded, None, None)?.to_string();
     assert!(
         ordered.contains("\n  C the oven  bea\n  A the gate  ada  points 3\n"),
         "{ordered}"
