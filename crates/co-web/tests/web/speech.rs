@@ -241,10 +241,9 @@ fn a_program_that_stops_reading_holds_nobody_up() {
             }
         }
     });
-    // As many pieces as wait in the queue whatever the program does: the next one may wait for room.
-    for _ in 0..16 {
-        takes.recv().expect("a piece taken");
-    }
+    // A piece that waits for room announces nothing: once none is taken for two seconds, the sender waits, its queue
+    // and the program's pipe full.
+    while takes.recv_timeout(Duration::from_secs(2)).is_ok() {}
     let (listened, listens) = mpsc::channel();
     let listens_too = Arc::clone(&microphone);
     thread::spawn(move || listened.send(listens_too.listen()));
