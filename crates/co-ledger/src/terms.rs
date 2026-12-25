@@ -8,12 +8,12 @@ use co_core::{Fold, Okapi, STOPWORDS};
 const BETWEEN: [char; 11] = ['/', '`', '"', '(', ')', '[', ']', '{', '}', '|', '…'];
 
 /// A text's distinct words in one case, stop words left out.
-pub(crate) struct Terms(BTreeSet<String>);
+pub struct Terms(BTreeSet<String>);
 
 impl Terms {
     /// The words of `text`, without the punctuation around them and a possessive `'s`; a name such as `example.org` or
     /// `tool-box` is one word, a path one for each of its parts.
-    pub(crate) fn of(text: &str) -> Terms {
+    pub fn of(text: &str) -> Terms {
         let words = text
             .split(|c: char| c.is_whitespace() || BETWEEN.contains(&c))
             .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()))
@@ -26,6 +26,12 @@ impl Terms {
     /// How many there are.
     pub(crate) fn count(&self) -> usize {
         self.0.len()
+    }
+
+    /// Whether these and `other` share more than half the words of the shorter one.
+    pub fn mostly(&self, other: &Terms) -> bool {
+        let shared = self.0.intersection(&other.0).count();
+        2 * shared > self.count().min(other.count())
     }
 
     /// Of `records`, each with its id and its own words, those that share a word with these, best first, each with how

@@ -19,6 +19,7 @@ pub mod lines;
 pub mod mac;
 pub mod misread;
 pub mod notes;
+pub mod pastqueue;
 pub mod post;
 pub mod refused;
 pub mod repaired;

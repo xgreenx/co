@@ -19,7 +19,7 @@ use co_github::{
 use co_ledger::needs::Blocked;
 use co_messages::queue::HeldPr;
 use co_store::called::called;
-use co_store::task::{Judge, Listing, Pin, Proven, Task, Tasks};
+use co_store::task::{Judge, Listing, NoReviews, Pin, Proven, Task, Tasks};
 use thiserror::Error;
 
 use crate::answers::AskedAt;
@@ -777,7 +777,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let unnamed = stops.into_iter().filter(|stop| stop.kind == StopKind::Run);
         let unnamed = unnamed.map(|stop| stop.why).collect();
         // GitHub's silence here writes no facts: the stops above told it.
-        let pinned = match (&state.reviews, state.pin(github, &self.config.approvals.merge)) {
+        let pinned = match (
+            &state.reviews,
+            state.pin(github, &self.config.approvals.merge, &NoReviews),
+        ) {
             (Some((task_id, _)), Ok(Pin::Proven(proven))) => Some((task_id.clone(), proven.clone())),
             _ => None,
         };
@@ -874,8 +877,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             )));
         }
         if let (Some(_), Some(lacks)) = (&state.reviews, state.approved.lacks()) {
-            // Read again at the merge: a pinned line whose four facts hold and that asks no role needs no approve.
-            let pin = state.pin(github, &self.config.approvals.merge);
+            // Read again at the merge: a pinned line whose five facts hold and that asks no role needs no approve.
+            let pin = state.pin(github, &self.config.approvals.merge, &NoReviews);
             let why = match pin {
                 Ok(Pin::Proven(proven)) if proven.groups.is_empty() => None,
                 Ok(Pin::Not | Pin::Proven(_)) => Some(format!("{pr} has {lacks}.")),
@@ -995,11 +998,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         pr: &PullRequestRef,
         state: &State,
     ) -> Result<Ruling, CompanyError> {
-        let judge = Judge {
-            table: &self.config.approvals.merge,
-            github,
-        };
-        Ok(judge.over(pr, &state.approved.said, state.files(github)?)?)
+        let table = &self.config.approvals.merge;
+        let judge = Judge { table, github };
+        // The pin as `Company::state` judged it with the store's reviews.
+        let pin = |_: &[FileDiff]| state.pin(github, table, &NoReviews).cloned();
+        Ok(judge.ruled(pr, &state.approved.said, state.files(github)?, pin)?)
     }
 
     /// Refused while the owner's stop of all work stands, or a hold of all but some rows holds the rows `pr` is linked

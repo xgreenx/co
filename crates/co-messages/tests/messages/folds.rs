@@ -370,6 +370,7 @@ impl Queues {
                 | Record::Awaited(_)
                 | Record::AwaitedChoice(_)
                 | Record::AwaitedEdited(_)
+                | Record::AwaitedJoined(_)
                 | Record::AwaitedLater(_)
                 | Record::AwaitedDone(_)
                 | Record::AwaitedRunDone(_)
