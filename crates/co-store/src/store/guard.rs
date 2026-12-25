@@ -1,6 +1,6 @@
-//! The store's branch takes co's commits alone: a `reference-transaction` hook of its repository refuses any other
-//! update of it. co runs each git of the store without hooks, so its own commits pass; a git run in a copy whose `.git`
-//! names the store's repository stops. `CO_STORE_REPAIR` lets the manager's repair through.
+//! The store's branch takes co's commits alone. A `reference-transaction` hook of its repository refuses any other
+//! update of it: co runs each git of the store without hooks, so its own commits pass, and `CO_STORE_REPAIR` lets the
+//! manager's repair through. co itself writes in no folder whose `.git` names another folder's work tree.
 
 use std::fs;
 use std::io;
@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use co_core::{IfThere as _, RunError};
 use thiserror::Error;
 
-use super::{BRANCH, ReadStore};
+use super::{BRANCH, ReadStore, StoreError};
 
 /// The first line after the shebang of each text of the hook that co lays; another text is someone else's.
 const OURS: &str = "# Laid by co: the task store's branch takes co's own commits alone.";
@@ -36,6 +36,34 @@ impl ReadStore {
         if let Err(e) = laid {
             tracing::warn!(root = %self.root.display(), error = %e, "co-store: the branch's guard is not laid");
         }
+    }
+
+    /// Refuses a folder whose `.git` names a work tree that git keeps for another folder: a copy made with the `.git`
+    /// file in it, whose commits would land on the store's branch.
+    pub(crate) fn own_tree(&self) -> Result<(), StoreError> {
+        let link = self.root.join(".git");
+        if link.is_dir() {
+            return Ok(());
+        }
+        let folder = self.git_folder()?;
+        let back = folder.join("gitdir");
+        let Some(named) = fs::read_to_string(&back).if_there().map_err(|e| self.io(".git", e))? else {
+            return Ok(());
+        };
+        let named = PathBuf::from(named.trim());
+        let same = |a: &PathBuf, b: &PathBuf| {
+            fs::canonicalize(a)
+                .ok()
+                .zip(fs::canonicalize(b).ok())
+                .is_some_and(|(a, b)| a == b)
+        };
+        if same(&named, &link) {
+            return Ok(());
+        }
+        Err(StoreError::Borrowed {
+            root: self.root.clone(),
+            store: named.parent().map_or(named.clone(), PathBuf::from),
+        })
     }
 
     /// Where git looks for the repository's hooks: `core.hooksPath` as the repository's or the user's settings give

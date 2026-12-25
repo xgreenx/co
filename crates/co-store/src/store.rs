@@ -173,6 +173,19 @@ pub enum StoreError {
         /// The log's folder.
         log: PathBuf,
     },
+    /// The store's `.git` names the work tree of another folder.
+    #[error(
+        "{}'s .git belongs to the task store at {}: nothing is written here. Make a copy of the store with `co task copy \
+         <folder>`",
+        root.display(),
+        store.display()
+    )]
+    Borrowed {
+        /// This folder.
+        root: PathBuf,
+        /// The folder git keeps the work tree for.
+        store: PathBuf,
+    },
     /// The branch's head is a commit co did not make that took what co wrote.
     #[error(
         "the task store's branch is at {head}, by {author}, which co did not make, and {path} lost what it held at \

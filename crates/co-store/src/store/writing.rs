@@ -242,6 +242,7 @@ impl Store {
         self.start()?;
         writing.hold(self.lock()?);
         if self.git {
+            self.own_tree()?;
             self.guard();
             self.follow()?;
             self.settle()?;
