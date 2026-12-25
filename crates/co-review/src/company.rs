@@ -9,8 +9,8 @@ use co_core::company::OWNER;
 use co_core::{
     Assigned, At, Body, Build, CODE_OWNER, Chatted, CompanyRoles, Config, ConfigError, DEVELOPER, DecisionId, Event,
     GateName, Joined, KeptBack, LearnedOwed, MANAGER, MergesWithoutOwner, Moved, Orbit, Pinned, PullRequestRef,
-    REVIEWER, Refusal, Released, Repo, ReposAdded, ReposRemoved, SECURITY_AUDITOR, SessionRecords, Sha, TEAM_LEAD,
-    Taken, TaskId, Unassigned,
+    REVIEWER, Refusal, Released, Repo, ReposAdded, ReposRemoved, RowMoved, SECURITY_AUDITOR, SessionRecords, Sha,
+    TEAM_LEAD, Taken, TaskId, Unassigned,
 };
 use co_github::{GitHubError, GitReads, PinState};
 use co_ledger::LogError;
@@ -886,6 +886,30 @@ impl Company<'_> {
                 return Err(Refusal::new(format!("{task_id} is closed; only an open task has an orbit")).into());
             }
             self.append(write, task_id, Moved { to, word: None }.into(), None)
+        })
+    }
+
+    /// Places an open row of a task's plan on an orbit, last of those there. A caller who is no manager and a row that the
+    /// plan has not open are refused.
+    pub fn place_row(&mut self, task_id: &str, row: &str, to: Orbit) -> Result<Task, CompanyError> {
+        if !Directory::load(self.store.as_ref())?.manages(&self.session) {
+            return Err(Refusal::new(format!("the {} places the rows", called(MANAGER))).into());
+        }
+        let store = self.store;
+        store.write(|write| {
+            if !write.load(task_id)?.open() {
+                return Err(Refusal::new(format!("{task_id} is closed; only an open task has an orbit")).into());
+            }
+            let plan = Plan::from(write.text(task_id, TaskFile::Plan)?.as_str());
+            let Some(row) = plan.unfinished_row(row) else {
+                return Err(Refusal::new(format!("{task_id} has no open row {row}")).into());
+            };
+            let moved = RowMoved {
+                row: row.id().to_owned(),
+                to: Some(to),
+                word: None,
+            };
+            self.append(write, task_id, moved.into(), None)
         })
     }
 

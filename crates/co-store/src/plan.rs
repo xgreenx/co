@@ -584,6 +584,11 @@ impl Plan {
         self.rows().into_iter().filter(Row::unfinished).collect()
     }
 
+    /// The unfinished row with the id `id`; none for a closed one and for a name of no row.
+    pub fn unfinished_row(&self, id: &str) -> Option<Row> {
+        self.rows().into_iter().find(|row| row.unfinished() && row.id() == id)
+    }
+
     /// Ids of the rows that read otherwise here than in `planned`: changed, added or removed.
     pub fn differing(&self, planned: &Plan) -> Vec<String> {
         let (mine, theirs) = (self.rows(), planned.rows());
