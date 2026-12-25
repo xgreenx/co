@@ -16,6 +16,7 @@ use co_cli::cmd::shims::ShimsArgs;
 use co_cli::cmd::task::{NewArgs, TaskArgs, TaskCommand};
 use co_cli::{Checked, Command as CliCommand, Company, Context};
 use co_core::SessionRecord;
+use co_core::company::REPOSITORY;
 use co_core::{At, Build, Env, Home, MANAGER, Pid, Refusal, SessionRecords, SystemClock};
 use co_fixtures::store::git;
 use co_fixtures::tasks::{AT, REPO, Stopped, session};
@@ -443,7 +444,12 @@ fn the_first_task_of_a_new_company_makes_its_store_and_needs_no_daemon() {
     git(&main, &["add", "."]);
     git(&main, &["commit", "-q", "-m", "The settings"]);
     let origin = suite.root().join("origin.git");
-    git(&main, &["remote", "add", "origin", &origin.display().to_string()]);
+    let address = format!("https://github.com/{REPOSITORY}.git");
+    git(&main, &["remote", "add", "origin", &address]);
+    git(
+        &main,
+        &["config", &format!("url.{}.insteadOf", origin.display()), &address],
+    );
     git(&main, &["push", "-q", "origin", "main"]);
     let tasks = suite.root().join("tasks");
     let home = short_home();

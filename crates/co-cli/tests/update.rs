@@ -2938,7 +2938,10 @@ impl Origin {
         let main = &paged.checkout;
         let folder = paged.pages.join(Origin::REPO);
         main.root.copy_to(&folder);
-        main.git(&["remote", "add", "origin", &folder.display().to_string()]);
+        let address = format!("https://github.com/{}", Origin::REPO);
+        main.git(&["remote", "add", "origin", &address]);
+        let instead = format!("url.{}.insteadOf", folder.display());
+        main.git(&["config", &instead, &address]);
         Origin {
             paged,
             folder,

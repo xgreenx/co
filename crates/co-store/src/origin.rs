@@ -20,7 +20,11 @@ pub const NAMED: &str = "CO_ORIGIN";
 /// The address a push or a fetch of the company's repository goes to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Origin {
+    /// The repository's address, which `origin` has to name.
     address: String,
+    /// Where a push or a fetch goes: the address, or in a build with the `named-origin` feature the place [`NAMED`]
+    /// gives.
+    way: String,
 }
 
 /// Why nothing travels.
@@ -54,20 +58,26 @@ pub enum OriginError {
 }
 
 impl Origin {
-    /// The company's repository on GitHub, as its settings name it; in a build with the `named-origin` feature, the
-    /// address `env`'s [`NAMED`] holds where it is set.
+    /// The company's repository on GitHub, as its settings name it; in a build with the `named-origin` feature, reached
+    /// at the place `env`'s [`NAMED`] holds where it is set.
     pub fn company(env: &Env) -> Origin {
+        let company = Origin::at(format!("https://github.com/{REPOSITORY}.git"));
         let named = env.0.get(OsStr::new(NAMED)).filter(|_| cfg!(feature = "named-origin"));
         match named {
-            Some(address) => Origin::at(address.to_string_lossy()),
-            None => Origin::at(format!("https://github.com/{REPOSITORY}.git")),
+            Some(way) => Origin {
+                way: way.to_string_lossy().into_owned(),
+                ..company
+            },
+            None => company,
         }
     }
 
-    /// The repository at `address`.
+    /// The repository at `address`, reached there.
     pub fn at(address: impl Into<String>) -> Origin {
+        let address = address.into();
         Origin {
-            address: address.into(),
+            way: address.clone(),
+            address,
         }
     }
 
@@ -75,7 +85,7 @@ impl Origin {
     /// of the ways git writes it, elsewhere letter for letter.
     pub fn checked(&self, named: &str) -> Result<&str, OriginError> {
         match Origin::repository(named) == Origin::repository(&self.address) {
-            true => Ok(&self.address),
+            true => Ok(&self.way),
             false => Err(OriginError::Elsewhere {
                 named: named.to_owned(),
                 address: self.address.clone(),
@@ -98,7 +108,7 @@ impl Origin {
                 .filter(|(key, _)| {
                     key.strip_prefix("remote.")
                         .and_then(|remote| remote.rsplit_once('.'))
-                        .is_some_and(|(name, var)| name == self.address && var.eq_ignore_ascii_case(kind))
+                        .is_some_and(|(name, var)| name == self.way && var.eq_ignore_ascii_case(kind))
                 })
                 .map(|&(key, value)| (value, Some(key)))
                 .collect()
@@ -107,7 +117,7 @@ impl Origin {
         let (targets, pushed) = match pushurls.is_empty() {
             false => (pushurls, false),
             true => match remote("url") {
-                urls if urls.is_empty() => (vec![(self.address.as_str(), None)], true),
+                urls if urls.is_empty() => (vec![(self.way.as_str(), None)], true),
                 urls => (urls, true),
             },
         };
@@ -130,16 +140,16 @@ impl Origin {
                 None => (target.to_owned(), by),
             };
             let plain = PLAIN.iter().any(|scheme| to.starts_with(scheme));
-            let elsewhere = Origin::repository(&to) != Origin::repository(&self.address);
+            let elsewhere = Origin::repository(&to) != Origin::repository(&self.way);
             if let Some(key) = key.filter(|_| plain || elsewhere) {
                 return Err(OriginError::Rewritten {
                     key: key.to_owned(),
                     to,
-                    address: self.address.clone(),
+                    address: self.way.clone(),
                 });
             }
         }
-        Ok(&self.address)
+        Ok(&self.way)
     }
 
     /// The repository on GitHub that `address` names, else the address as it is.

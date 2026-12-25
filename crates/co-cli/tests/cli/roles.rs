@@ -14,6 +14,7 @@ use std::slice;
 
 use co_cli::main_head::MainHead;
 use co_core::company::CHECKOUT;
+use co_core::company::REPOSITORY;
 use co_core::{AskedMethod, Assigned, At, Build, Changed, Config, Env, Ruling};
 use co_fixtures::github::Repo;
 use co_fixtures::roles::{ORG, REVIEWER, ROLES, THINKING};
@@ -88,7 +89,9 @@ impl World {
         launcher.script(LAUNCHER)?;
         symlink(env!("CARGO_BIN_EXE_co"), root.join("bin/co-current"))?;
         root.init("main");
-        root.run(&["remote", "add", "origin", &root.display().to_string()]);
+        let address = format!("https://github.com/{REPOSITORY}.git");
+        root.run(&["remote", "add", "origin", &address]);
+        root.run(&["config", &format!("url.{}.insteadOf", root.display()), &address]);
         let catalog = Catalog::load(&Build::at(root.join("build")))?;
         let personality = Personality::new(&root, catalog.pin.clone(), Some(remote.display().to_string()));
         personality.sync()?;
@@ -133,6 +136,7 @@ impl World {
     fn env(&self) -> Env {
         let mut env = Env::current();
         env.0.insert("PATH".into(), self.path().into());
+        env.0.insert(NAMED.into(), self.root.clone().into());
         env
     }
 
