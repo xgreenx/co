@@ -33,7 +33,6 @@ mod next_piece;
 mod note;
 mod offer;
 mod orbit;
-mod order;
 mod outside;
 mod pins;
 mod plain;

@@ -420,6 +420,7 @@ fn the_owner_s_hold_set_after_a_run_was_added_holds_it_until_the_lift() {
         at: at(),
         entry: "0a1b2c3d-0000-4000-8000-000000000001".to_owned(),
         words: "stop all work".to_owned(),
+        except: Default::default(),
     });
     case.passes("lead", &["out", "1", "--because", "over"]);
     let held = said.any(|line| {

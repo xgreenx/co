@@ -172,6 +172,14 @@ impl Need {
         }
     }
 
+    /// The task whose row it names; none for a row of its own plan or another thing.
+    pub fn task(&self) -> Option<&TaskId> {
+        match &self.what {
+            What::Row { task, .. } => task.as_ref(),
+            What::Request(_) | What::Release(_) | What::Draft(_) | What::Day(_) | What::Question { .. } => None,
+        }
+    }
+
     /// The row it names, by its task and its id, where a row of the task `own` names it; none for another thing.
     pub fn row<'n>(&'n self, own: &'n str) -> Option<(&'n str, &'n str)> {
         match &self.what {
@@ -416,14 +424,6 @@ impl Row {
         for need in &self.needs {
             add(need.clone(), need.stands(own, &others, outside));
         }
-        let rows = own.iter().filter(|other| other.open() || other.closed());
-        for other in rows.filter(|other| self.waits_for(other)) {
-            let stands = Stands::of(other.id(), own);
-            // Two rows side by side name each other: the one left names a dropped one still, and waits for nothing.
-            if stands != Stands::Dropped || self.comes_after(other) {
-                add(Need::of(other.id()), stands);
-            }
-        }
         found
     }
 
@@ -442,7 +442,7 @@ impl Row {
         if let Some(state) = self.on_hold() {
             return Some(Wait::State(Row::cut(state)));
         }
-        // Any other text may name more than the rows it starts with, so it ends no wait by itself.
+        // It names nothing whose end would open it.
         if self.is_waiting() && self.needs.is_empty() {
             return Some(Wait::State(WAITING.to_owned()));
         }
@@ -490,12 +490,7 @@ impl Waits {
         let open = tasks.iter().filter(|task| task.open()).map(read);
         let open = open.collect::<Result<BTreeMap<_, _>, StoreError>>()?;
         let needs = open.values().flatten().flat_map(|row| &row.needs).chain(also);
-        let named: BTreeSet<&str> = needs
-            .filter_map(|need| match &need.what {
-                What::Row { task, .. } => task.as_ref().map(TaskId::as_str),
-                What::Request(_) | What::Release(_) | What::Draft(_) | What::Day(_) | What::Question { .. } => None,
-            })
-            .collect();
+        let named: BTreeSet<&str> = needs.filter_map(Need::task).map(TaskId::as_str).collect();
         let over = tasks
             .iter()
             .filter(|task| !task.open() && named.contains(task.id.as_str()));
