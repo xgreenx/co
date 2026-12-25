@@ -179,7 +179,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             let _ = writeln!(lines, "files outside those of the row:\n  {}", beside.join("\n  "));
         }
         let rows: Vec<RowName> = named.iter().filter_map(|id| id.parse().ok()).collect();
-        match self.decided_for(task, &rows)? {
+        match self.decided_in(task, &rows, &pr.repo)? {
             None => lines += &format!("{OWNER}'s decisions do not read now: `co decision list {}`\n", task.id),
             Some(decided) if decided.is_empty() => {}
             Some(decided) => {

@@ -2,8 +2,8 @@
 
 use std::fs;
 
-use co_core::PrRow;
 use co_core::company::OWNER;
+use co_core::{PrRow, ReposAdded};
 use co_fixtures::github::Repo as _;
 use co_fixtures::tasks::{REPO, session};
 use co_ledger::decisions::{Ends, Level, Reach};
@@ -15,7 +15,7 @@ use co_store::task::Task;
 use super::{Clone, FOUND, Typed, pr};
 use crate::decided::Decided as _;
 use crate::findings::{Doc, FIXED, Found};
-use crate::fixture::{Outcome, Tree as _};
+use crate::fixture::{Outcome, SECOND_REPO, Tree as _};
 
 const PLAN: &str = "| task | owner | files | state |\n|---|---|---|---|\n\
 | **Lock: the lock holds one key.** Two keys never fit | dry-developer | company: a.txt, b1.txt, shop/door, shop/*.md | open |\n\
@@ -78,6 +78,10 @@ impl Clone {
                 ),
             ],
         )?;
+        let second = ReposAdded {
+            repos: vec![SECOND_REPO.to_owned()],
+        };
+        folder.append(task, &session("local_manager"), second.into(), None)?;
         let row = PrRow {
             url: pr(),
             row: "Lock".to_owned(),
@@ -107,7 +111,8 @@ fn the_files_that_the_row_does_not_own_are_named() -> Outcome {
     Ok(())
 }
 
-/// Breaks: leave out the row, the aim or the decisions of one level; print a decision for another row; or count the header
+/// Breaks: leave out the row, the aim or the decisions of one level; print a decision for another row or another repository of the
+/// task; or count the header
 /// of a file among its lines.
 #[test]
 fn a_reviewer_is_handed_what_the_change_is_for_and_what_was_decided() -> Outcome {
@@ -120,13 +125,34 @@ fn a_reviewer_is_handed_what_the_change_is_for_and_what_was_decided() -> Outcome
         "the lock is brass",
         "no key leaves the shop",
         "a tag before each release",
-        "For the company: 1, `co decision list --for company`",
+        "1 for the company (`co decision list --for company`)",
         "co decision show <id>",
     ] {
         assert!(before.contains(part), "{part}: {before}");
     }
-    for other in ["the door is", "nobody works on Sunday"] {
+    for other in ["the door is", "nobody works on Sunday", "the infra is rented"] {
         assert!(!before.contains(other), "{other}: {before}");
+    }
+    Ok(())
+}
+
+/// Break: list every decision of a level, and those of a repository with a long history drown the rest.
+#[test]
+fn a_level_with_many_decisions_is_counted() -> Outcome {
+    let clone = Clone::open(100)?;
+    let folder = &clone.bench.folder;
+    for (many, counted) in [(20, false), (21, true)] {
+        let ids: Vec<String> = (1..=many).map(|n| format!("P-{n:04}")).collect();
+        let reach = Reach::of(Level::Repository(REPO.parse()?), Ends::Replaced)?;
+        let decisions: Vec<_> = ids
+            .iter()
+            .map(|id| (id.as_str(), "a tag first", Some(reach.clone())))
+            .collect();
+        folder.root().decide(&clone.bench.task, &decisions)?;
+        let handed = clone.handed("peer")?.ok_or("nothing handed")?;
+        let count = format!("- {many} for {REPO} (`co decision list --for {REPO}`)\n");
+        assert_eq!(handed.contains(&count), counted, "{handed}");
+        assert_eq!(handed.contains("P-0001: a tag first"), !counted, "{handed}");
     }
     Ok(())
 }
