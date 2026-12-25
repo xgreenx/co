@@ -380,13 +380,6 @@ impl Plan {
         rows
     }
 
-    /// The table that holds `row`, one of its rows.
-    fn table_of(&self, row: &Row) -> Option<&Table> {
-        self.tables
-            .iter()
-            .find(|table| table.body.iter().any(|(_, at)| at.trim() == row.line))
-    }
-
     /// The cell of `row`, one of its rows, under `heading`; none where its table has no such column.
     fn cell(&self, row: &Row, heading: &str) -> Option<String> {
         let table = self.table_of(row)?;

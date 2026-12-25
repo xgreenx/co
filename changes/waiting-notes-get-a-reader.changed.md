@@ -1,1 +1,0 @@
-- Once a day the notes that nobody judged yet, and those sent back to their reader, go to one member who wrote none of them, with the command that has each read.

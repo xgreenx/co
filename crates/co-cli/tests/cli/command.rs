@@ -11,14 +11,18 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use clap::{CommandFactory as _, Parser};
+use co_cli::about::About;
 use co_cli::{Area, Checked, Command, Company, Context};
 use co_core::daemon::{Request, Route as _};
-use co_core::{At, Build, Env, Refusal, SystemClock, TaskId};
+use co_core::{At, Build, Env, MANAGER, Refusal, SECURITY_AUDITOR, SystemClock, TEAM_LEAD, TaskId};
 use co_fixtures::member_name;
 use co_fixtures::tasks::{TaskFolder, URL};
 use co_messages::envelope::{Envelope, Kind, Message, MessageId, ReadRoute, Received, Sender, ShowRoute};
+use co_messages::messages::held_but;
 use co_messages::messages::record::Wake;
 use co_messages::queue::{Item, OpenRoute, QueueCheck, Stop};
+use co_store::log::LogRow as _;
+use co_store::roster::{Change, Except, FOLDER};
 use co_store::store::StoreError;
 use serde::Deserialize;
 use serde::de::IgnoredAny;
@@ -208,6 +212,25 @@ enum MailAsk {
     Read(Vec<MessageId>),
 }
 
+/// `text` as the ask `id` of `dev-2` to `dev-1`.
+fn message(id: MessageId, text: &str) -> Message {
+    Message {
+        envelope: Envelope {
+            id,
+            sender: Sender::Member("local_peer".parse().expect("a session")),
+            name: member_name("dev-2"),
+            to: vec!["local_developer".parse().expect("a session")],
+            address: "dev-1".to_owned(),
+            kind: Kind::Ask,
+            no_deadline: false,
+            re: None,
+            answer: false,
+            meeting: None,
+        },
+        text: text.to_owned(),
+    }
+}
+
 /// The refused step's message is an ask, so once read it stays in the queue and holds the next run back no more.
 /// Break: name the message and print nothing, and its reader asks for it by hand; print it and name it nowhere, and one
 /// whose output went into a file does not know of it; mark it read without the print, and
@@ -220,21 +243,7 @@ fn a_refusal_prints_the_unread_message_and_marks_it_read() {
     let message = Received {
         at,
         moved_from: None,
-        message: Message {
-            envelope: Envelope {
-                id,
-                sender: Sender::Member("local_peer".parse().expect("a session")),
-                name: member_name("dev-2"),
-                to: vec!["local_developer".parse().expect("a session")],
-                address: "dev-1".to_owned(),
-                kind: Kind::Ask,
-                no_deadline: false,
-                re: None,
-                answer: false,
-                meeting: None,
-            },
-            text: "Stop: the base is wrong.".to_owned(),
-        },
+        message: message(id, "Stop: the base is wrong."),
         labels: vec!["dev-1".to_owned()],
     };
     let unread = Item::Unread {
@@ -272,6 +281,88 @@ fn a_refusal_prints_the_unread_message_and_marks_it_read() {
     assert!(out.ends_with("\nStop: the base is wrong.\n"), "{out}");
     let (_, out) = case.run(Step(QueueCheck::Forward)).expect("the message was read");
     assert_eq!(out, "ran\n");
+}
+
+/// A forward step on the pull request [`URL`].
+struct Judging {
+    /// The roles it heeds.
+    heeds: Vec<&'static str>,
+}
+
+impl Command for Judging {
+    fn queue(&self) -> QueueCheck {
+        QueueCheck::Forward
+    }
+
+    fn about(&self) -> Option<About> {
+        Some(About::requests([&URL.parse().expect("a pull request")]).heeding(self.heeds.clone()))
+    }
+
+    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+        writeln!(ctx.out, "judged").map_err(|e| Refusal::new(e.to_string()))?;
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
+/// Breaks: hold the step on each unread message; or run it over one about its own request, of which the reader hears
+/// too late; or run a step that heeds a role over its holder's message; or run it without the print, and a message counts as read that nobody saw.
+#[test]
+fn a_step_on_a_request_goes_on_over_a_message_about_another() {
+    let id: MessageId = "M-0001".parse().expect("an id");
+    let at: At = "2026-12-17T18:00:00+00:00".parse().expect("a moment");
+    let other = "https://github.com/acme/oven/pull/977 has a finding.";
+    let own = format!("{URL} has a finding.");
+    for (text, heeds, runs) in [
+        (other, vec![], true),
+        (other, vec![MANAGER], true),
+        (other, vec![TEAM_LEAD], false),
+        (own.as_str(), vec![], false),
+    ] {
+        let case = Case::new("local_developer");
+        let lead = Change::Hired {
+            at,
+            session: "local_peer".to_owned(),
+            name: "dev-2".to_owned(),
+            role: TEAM_LEAD.to_owned(),
+            harness: "claude".to_owned(),
+        };
+        let line = lead.line().expect("a line");
+        let hired = |_: &_| Ok::<_, StoreError>(vec![line]);
+        case.folder.store().log(FOLDER, "staff", hired).expect("the staff");
+        let mut open = vec![Item::Unread {
+            id,
+            from: member_name("dev-2"),
+            at,
+            wake: Wake::Now,
+            quiet: false,
+            landed: None,
+        }];
+        let message = Received {
+            at,
+            moved_from: None,
+            message: message(id, text),
+            labels: vec!["dev-1".to_owned()],
+        };
+        let stand_in = StandIn {
+            home: case.home.path(),
+            tasks: case.folder.root(),
+        };
+        stand_in.serve(
+            move |request: Request<Option<MailAsk>>| match (request.route.as_str(), request.ask) {
+                (OpenRoute::NAME, None) => Answer::of(&open),
+                (ShowRoute::NAME, Some(MailAsk::Show(asked))) if asked == id => Answer::of(&message),
+                (ReadRoute::NAME, Some(MailAsk::Read(ids))) => {
+                    open.clear();
+                    Answer::of(&ids)
+                }
+                (route, _) => Answer::refused(route),
+            },
+        );
+        let (ran, out) = case.printed(Judging { heeds });
+        assert_eq!(ran.is_ok(), runs, "{out}");
+        assert!(out.contains(text), "{out}");
+        assert_eq!(out.ends_with("judged\n"), runs, "{out}");
+    }
 }
 
 /// An unread notice is shown, never waited on. Break: refuse on every open item, and the step waits for a read.
@@ -354,6 +445,68 @@ fn a_forward_step_waits_on_every_open_item_but_those_it_passes() {
         .to_string();
     assert!(refused.starts_with("your queue has 1 open item(s);"), "{refused}");
     assert!(refused.contains("- learned T-0002: "), "{refused}");
+}
+
+/// Breaks: go by the link alone, and a finding that names the number or the row is missed; go on over a message that names
+/// nothing, and "stop, please" is; or go on over the owner's word or hold because it names another row.
+#[test]
+fn a_message_stops_a_step_that_it_may_be_about() {
+    let id: MessageId = "M-0001".parse().expect("an id");
+    let pr = "https://github.com/acme/oven/pull/12".parse().expect("a pull request");
+    let about = About::requests([&pr]).rows([&"Oven. bake".to_owned()]);
+    let stops = |text: &str| about.stopped_by(&message(id, text));
+    let hold = held_but(&Except::from(BTreeSet::from(["T-0001/Door".to_owned()])));
+    for text in [
+        "https://github.com/acme/oven/pull/12 has a finding, and https://github.com/acme/oven/pull/13 none",
+        "https://github.com/acme/oven/pull/13 goes in before #12",
+        "T-0001/Door is done, Oven is not",
+        "please stop merging",
+        hold.as_str(),
+    ] {
+        assert!(stops(text), "{text}");
+    }
+    for text in [
+        "https://github.com/acme/oven/pull/13 has a finding",
+        "T-0001/Door waits for you",
+    ] {
+        assert!(!stops(text), "{text}");
+    }
+    let mut word = message(id, "T-0001/Door waits for you");
+    word.envelope.sender = Sender::Panel;
+    assert!(about.stopped_by(&word));
+}
+
+/// Break: leave a command's request or row out, and it waits on each message; name one for a step on a whole task, and
+/// that goes on over what may change it.
+#[test]
+fn a_command_says_which_request_and_row_it_is_about() {
+    let about = |words: &str| {
+        let words = ["co"].into_iter().chain(words.split(' '));
+        Words::try_parse_from(words).expect("a command").area.about()
+    };
+    let pr = URL.parse().expect("a pull request");
+    let one = About::requests([&pr]);
+    let sha = "a".repeat(40);
+    let line: MessageId = "M-0001".parse().expect("an id");
+    let oven = "Oven".to_owned();
+    assert_eq!(
+        about(&format!("verdict T-0001 {URL} approve --sha {sha}")),
+        Some(one.clone())
+    );
+    assert_eq!(about("verdict T-0001 route approve"), None);
+    let leads = [MANAGER, TEAM_LEAD, SECURITY_AUDITOR];
+    let merge = one.clone().heeding(leads);
+    assert_eq!(about(&format!("pr merge {URL} --at {sha}")), Some(merge));
+    let merge = About::default().lines(&[line]).heeding(leads);
+    assert_eq!(about("pr merge --re M-0001"), Some(merge));
+    assert_eq!(
+        about(&format!("pr link T-0001 {URL} --row Oven")),
+        Some(one.rows([&oven]))
+    );
+    assert_eq!(about("take T-0001 Oven"), Some(About::default().rows([&oven])));
+    assert_eq!(about("take"), None);
+    assert_eq!(about("remind add 2026-12-30 bake"), Some(About::default()));
+    assert_eq!(about("step T-0001 execution"), None);
 }
 
 /// Break: let a merge wait on what its merger learned, and a finished PR waits for a note; let it pass an unread
@@ -800,8 +953,9 @@ fn each_command_meets_the_queue_as_it_says() {
                 "unassign T-0001 local_x",
                 "handover local_x local_y",
                 "plan T-0001 plan.md --body-file - --base-file a.md",
+                "plan row T-0001/Menu --set points=3",
                 "route T-0001",
-                "step T-0001 done",
+                "step T-0001 execution",
                 "verdict T-0001 https://github.com/ada/company/pull/9 approve --body-file -",
                 "decision add --said 2026-12-18 --source a.md:1 --settles s --words w",
                 "decision fix P-0001 --said 2026-12-18",

@@ -1,1 +1,0 @@
-- **The daemon takes less memory for the tasks:** a task's list of events has no spare room, and the review groups that verdict after verdict names lie there once.

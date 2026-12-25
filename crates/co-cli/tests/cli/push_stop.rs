@@ -22,6 +22,9 @@ const REQUEST: &str = "https://github.com/ada/engine/pull/7";
 /// The request of the branch `spare`, linked for no row.
 const SPARE: &str = "https://github.com/ada/engine/pull/8";
 
+/// The request of the branch `brakes`, which one test links for `Brakes`.
+const BRAKES: &str = "https://github.com/ada/engine/pull/9";
+
 /// A company with two developers, a task whose plan gives ada `Brakes` and `Wheels` and grace `Lights`, the request
 /// of `lights` linked for `Lights`, a clone of ada/engine, and a gh that knows that one request.
 struct Case {
@@ -85,6 +88,7 @@ impl Case {
         let gh = format!(
             "#!/bin/sh\ncase \"$*\" in\n*pulls*head=ada%3Alights*) echo '[{{\"html_url\":\"{REQUEST}\"}}]' ;;\n\
              *pulls*head=ada%3Aspare*) echo '[{{\"html_url\":\"{SPARE}\"}}]' ;;\n\
+             *pulls*head=ada%3Abrakes*) echo '[{{\"html_url\":\"{BRAKES}\"}}]' ;;\n\
              *pulls*) echo '[]' ;;\n*) echo \"no stand-in for gh $*\" >&2; exit 1 ;;\nesac\n"
         );
         case.path("bin/gh").script(&gh).expect("the stand-in gh");
@@ -200,6 +204,48 @@ fn a_push_of_a_request_linked_for_no_row_names_the_link_for_a_row_that_goes_on()
     let refused = case.refused("ada", &["push", "origin", "spare"]);
     let way_out = format!("`co pr link {} {SPARE} --row Brakes`", case.task);
     assert!(refused.contains(&way_out), "{refused}");
+}
+
+/// The way out of a request for a held row and one that goes on is a request of its own for the one that goes on,
+/// since a link of this one that drops the held row is refused. Break: name a link of this request, or leave the held
+/// row or the way out off the refusal.
+#[test]
+fn a_push_of_a_request_for_a_held_row_and_one_that_goes_on_names_a_request_of_its_own() {
+    let case = Case::new();
+    case.holds_but(&["Brakes"]);
+    let lead = session("local_manager");
+    let rows = PrRow {
+        url: pull(REQUEST),
+        row: "Lights".to_owned(),
+        beside: vec!["Brakes".to_owned()],
+    };
+    case.folder
+        .append(&case.task, &lead, rows.into(), None)
+        .expect("its rows");
+    let refused = case.refused("grace", &["push", "origin", "lights"]);
+    let way_out = format!(
+        "; Lights waits, and this request with it: push the work of Brakes on a branch of its own and link its \
+         request for it alone: `co pr link {} <its request> --row Brakes`",
+        case.task
+    );
+    assert!(refused.contains(&way_out), "{refused}");
+    assert!(
+        !refused.contains(&format!("co pr link {} {REQUEST}", case.task)),
+        "{refused}"
+    );
+
+    case.folder
+        .append(&case.task, &lead, linked(BRAKES), None)
+        .expect("a link");
+    let row = PrRow {
+        url: pull(BRAKES),
+        row: "Brakes".to_owned(),
+        beside: Vec::new(),
+    };
+    case.folder
+        .append(&case.task, &lead, row.into(), None)
+        .expect("its row");
+    case.goes("grace", &["push", "origin", "brakes"]);
 }
 
 #[test]
