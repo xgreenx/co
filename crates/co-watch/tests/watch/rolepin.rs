@@ -14,7 +14,7 @@ use co_watch::duty::{Duty as _, Tell};
 /// The repository and the commit that [`ROLES`] pins.
 const REPO: &str = "ada/personality";
 const PIN: &str = "cccccccccccccccccccccccccccccccccccccccc";
-const ROW: &str = "[[check]]\nname = \"pin\"\nrole_pin = { branch = \"main\" }\nevery = \"1d\"\nto = \"manager\"\n";
+const ROW: &str = "[[check]]\nname = \"pin\"\nrole_pin = { branch = \"main\", mend = \"Ask the cook.\" }\nevery = \"1d\"\nto = \"manager\"\n";
 
 /// What a look tells, and why it failed, over a repository whose `main` has `ahead` commits that the pin lacks; none
 /// where GitHub does not answer.
@@ -62,8 +62,7 @@ fn a_pin_that_trails_is_told_with_its_commits_and_one_that_does_not_is_not() {
         assert_eq!(failed, None);
         let text = format!(
             "main of {REPO} is ahead of our pin by {ahead} commit(s): \
-             https://github.com/{REPO}/compare/{PIN}...main. To move it, set `commit` in `build/roles.toml`, run \
-             `bin/co roles gen` and have the architect read the agents' diff."
+             https://github.com/{REPO}/compare/{PIN}...main. Ask the cook."
         );
         let wanted = (ahead > 0).then(|| Tell::notice(MANAGER, text, Wake::Now));
         assert_eq!(told, Vec::from_iter(wanted));

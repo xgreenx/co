@@ -3,6 +3,7 @@
 //! Docker also waits until it answers.
 
 mod daemon_cost;
+mod deployed_image;
 mod docker_disk;
 mod docker_tests;
 mod mcp_server;
@@ -28,6 +29,7 @@ use crate::tried::Tried;
 use daemon_cost::{Judged, Looked};
 
 pub use daemon_cost::{Costs, DaemonCost, OwnCosts};
+pub use deployed_image::DeployedImage;
 pub use docker_disk::DockerDisk;
 pub use docker_tests::{DockerTests, TestsError, TestsOf};
 pub use mcp_server::{McpServer, McpServerError};
@@ -78,6 +80,8 @@ pub enum Work {
     RolePin(RolePin),
     /// Looks whether a session gets an MCP server of this machine.
     McpServer(Box<McpServer>),
+    /// Looks whether a deployment runs the newest image, and that one keeps up with its base.
+    DeployedImage(Box<DeployedImage>),
 }
 
 /// A row as it is written: `run`, or the key of one of co's own checks.
@@ -91,6 +95,7 @@ struct Written {
     daemon_cost: Option<DaemonCost>,
     role_pin: Option<RolePin>,
     mcp_server: Option<McpServer>,
+    deployed_image: Option<DeployedImage>,
     every: Every,
     needs: Option<Needs>,
     to: String,
@@ -101,8 +106,8 @@ struct Written {
 pub enum NoCheck {
     /// It names none, or more than one.
     #[error(
-        "the check {0} has to hold exactly one of `run`, `docker_disk`, `docker_tests`, `daemon_cost`, `role_pin` and \
-         `mcp_server`"
+        "the check {0} has to hold exactly one of `run`, `docker_disk`, `docker_tests`, `daemon_cost`, `role_pin`, \
+         `mcp_server` and `deployed_image`"
     )]
     NotOne(String),
     /// It says what a check of co's own needs, which that check knows itself.
@@ -122,6 +127,7 @@ impl TryFrom<Written> for Check {
             daemon_cost,
             role_pin,
             mcp_server,
+            deployed_image,
             every,
             needs,
             to,
@@ -136,6 +142,7 @@ impl TryFrom<Written> for Check {
             daemon_cost.map(Work::DaemonCost),
             role_pin.map(Work::RolePin),
             mcp_server.map(Box::new).map(Work::McpServer),
+            deployed_image.map(Box::new).map(Work::DeployedImage),
         ];
         let mut works = works.into_iter().flatten();
         let (Some(work), None) = (works.next(), works.next()) else {
@@ -268,7 +275,8 @@ impl<R> Checks<R> {
             | Work::DockerDisk(_)
             | Work::DaemonCost(_)
             | Work::RolePin(_)
-            | Work::McpServer(_) => true,
+            | Work::McpServer(_)
+            | Work::DeployedImage(_) => true,
         }
     }
 }
@@ -334,6 +342,10 @@ impl<R: CommandRunner> Checks<R> {
             Work::McpServer(server) => {
                 let home = self.own.tests.home.path();
                 let text = server.lacking(home, &self.main, &self.runner, &self.env)?;
+                Found::Said(cut(&text), Ran::At(now))
+            }
+            Work::DeployedImage(image) => {
+                let text = image.wrong(&self.runner, &self.env, &*self.own.github, now);
                 Found::Said(cut(&text), Ran::At(now))
             }
             Work::DockerTests(tests) => {
