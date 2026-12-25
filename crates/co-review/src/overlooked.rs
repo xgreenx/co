@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
 
-use co_core::{Body, Decision, PullRequestRef, Refusal, ReviewsJudged, Tags, TaskId, Trigger};
+use co_core::{Body, Decision, Refusal, ReviewsJudged, Tags, TaskId, Trigger};
 use co_store::roster::Directory;
 use co_store::task::{Given, Task, Tasks as _};
 use jiff::{SignedDuration, Timestamp};
