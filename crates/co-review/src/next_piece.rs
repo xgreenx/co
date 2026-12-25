@@ -17,7 +17,7 @@ use crate::last_row::Board;
 /// So long a piece is not named to a member again.
 pub(crate) const NAMED: SignedDuration = SignedDuration::from_hours(24);
 /// So long a free row that one member heard of is named to nobody else while another row is free.
-const OFFERED: SignedDuration = SignedDuration::from_mins(10);
+pub const OFFERED: SignedDuration = SignedDuration::from_mins(10);
 
 /// `piece.next`: the caller's next piece, as the line it reads; none where there is none to name.
 pub struct PieceRoute;
