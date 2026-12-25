@@ -3504,7 +3504,18 @@ impl Versions {
             fs::write(program.join("co"), text).expect("a file");
             program.commit_all(text)
         });
-        program.run(&["tag", "0.3.0"]);
+        // A tag that is an object of its own has another id than its commit.
+        program.run(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "tag",
+            "-a",
+            "-m",
+            "0.3.0",
+            "0.3.0",
+        ]);
         let build = checkout.root.join("build");
         fs::create_dir_all(build.join("co")).expect("a folder");
         fs::write(build.join("co").join("Cargo.lock"), "one").expect("the lock file");
