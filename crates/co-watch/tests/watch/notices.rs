@@ -3414,7 +3414,7 @@ fn what_is_left_is_told_after_a_read_of_it_failed() {
     watched.fail_next(Batch::Bases);
     watched.event(Kind::CheckSuite, Some(9));
     let passed = format!("{}: {URL}: CI passed at 0123456", watched.task);
-    assert_eq!(watched.next(), watched.to_developer(passed));
+    assert_eq!(watched.next(), ("local_developer".to_owned(), passed, Wake::Ride));
     assert_eq!(watched.next().0, "local_architect");
     assert_eq!(watched.next(), complete(&watched, " at 0123456:"));
 }
@@ -3433,6 +3433,7 @@ fn passed_ci_is_told_once_though_less_is_left_by_then() {
     again.event(Kind::CheckSuite, Some(9));
     again.event(Kind::PullRequestReview, Some(9));
 
+    assert_eq!(again.next(), complete(&watched, " at 0123456:"));
     assert_eq!(again.next(), watched.reviewed());
 }
 
