@@ -429,8 +429,19 @@ impl Steps {
 
     /// Whether a member marks `step`, one that `co` marks: a request that was over before the first list stands for it.
     pub fn takes_by_hand(&self, step: &RowStep) -> bool {
-        let left = |sight| self.earlier.iter().any(|(of, left)| *of == sight && *left > 0);
-        step.text.request().is_none() && step.text.sight().is_some_and(left)
+        step.text.request().is_none() && step.text.sight().is_some_and(|sight| self.left(sight) > 0)
+    }
+
+    /// How many requests that merged before the first list a member can still mark an open step for.
+    pub fn merged_before(&self) -> usize {
+        let open = |step: &&RowStep| step.mark.is_none() && step.text.sight() == Some(Sight::Merged);
+        let open = self.list.iter().filter(open).filter(|step| self.takes_by_hand(step));
+        open.count().min(self.left(Sight::Merged))
+    }
+
+    fn left(&self, sight: Sight) -> usize {
+        let earlier = self.earlier.iter().find(|(of, _)| *of == sight);
+        earlier.map_or(0, |(_, left)| *left)
     }
 
     /// How many are done.

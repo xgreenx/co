@@ -83,6 +83,15 @@ impl PlanStepsArgs {
             steps: &stepped.steps,
         }
         .to_string();
+        match stepped.steps.merged_before() {
+            0 => {}
+            1 => {
+                told.push_str("1 request merged before these steps were written: mark the step it did with `--done`.\n")
+            }
+            before => told.push_str(&format!(
+                "{before} requests merged before these steps were written: mark each step they did with `--done`.\n"
+            )),
+        }
         for step in stepped.lost {
             told.push_str(&format!("no longer a step, and its mark went with it: {}\n", step.text));
         }

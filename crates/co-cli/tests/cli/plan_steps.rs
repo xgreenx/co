@@ -299,7 +299,7 @@ fn a_row_that_gets_another_name_takes_its_steps_along() {
 }
 
 /// Breaks: refuse the mark of a member where an earlier request stands for it, take one more than there are, or take one
-/// for the live end; or take back a mark of `co`'s, or say nothing of why it stays.
+/// for the live end; say nothing of the earlier requests, or of one that is marked; or take back a mark of `co`'s, or say nothing of why it stays.
 #[test]
 fn a_member_marks_what_was_merged_before_the_list() {
     let desk = Rows::new();
@@ -309,9 +309,19 @@ fn a_member_marks_what_was_merged_before_the_list() {
     let list = "merged: the page\nmerged: the reader\ndraw it\nmerged: the bill\nlive: a guest pays";
     let told = desk.writes("developer", "Page", list).expect("steps");
     assert!(told.starts_with("0 of 5 steps done\n"), "{told}");
+    let before = "2 requests merged before these steps were written: mark each step they did with `--done`.\n";
+    assert!(told.ends_with(before), "{told}");
     let done = |number| desk.steps("developer", "Page", &["--done", number]);
-    assert!(done("1").expect("a mark").starts_with("1 of 5 steps done\n"));
-    assert!(done("2").expect("a mark").starts_with("2 of 5 steps done\n"));
+    let one = done("1").expect("a mark");
+    assert!(
+        one.starts_with("1 of 5 steps done\n") && one.contains("\n1 request merged before"),
+        "{one}"
+    );
+    let two = done("2").expect("a mark");
+    assert!(
+        two.starts_with("2 of 5 steps done\n") && !two.contains("merged before"),
+        "{two}"
+    );
     for number in ["4", "5"] {
         let why = done(number).expect_err("a refusal");
         assert!(why.contains("by itself") && why.contains("none is left"), "{why}");
