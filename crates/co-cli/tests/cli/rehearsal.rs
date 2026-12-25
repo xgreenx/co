@@ -10,13 +10,13 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use co_cli::cmd::daemon::Daemon;
+use co_cli::unwound::Unwound;
 use co_core::{Build, Home};
 use co_fixtures::store::GitStore;
 use co_github::GitHub as _;
 use tempfile::TempDir;
 
 use crate::context::copy;
-use crate::daemon::{Serving, serve};
 use crate::ran::short_home;
 
 /// Names the settings folder, the home and the copy of a daemon child.
@@ -138,7 +138,11 @@ fn a_rehearsal_asks_no_gh_and_fetches_from_nowhere() {
 fn the_duties_run_over_the_copy_and_start_no_gh() {
     if let (Some(build), Some(home), Some(tasks)) = (env::var_os(BUILD), env::var_os(HOME), env::var_os(TASKS)) {
         let daemon = Daemon::rehearsing(&Build::at(build), Home::at(home), tasks.into());
-        return serve(daemon.unwrap_or_else(|e| panic!("{e}")));
+        let started = daemon
+            .and_then(|daemon| daemon.start())
+            .expect("a rehearsal that serves");
+        let unwound = Unwound::hold().expect("the signals");
+        return started.serve(&unwound).expect("it serves until it is stopped");
     }
     let lab = Lab::open();
     let daemon = lab.rehearsing(lab.copy.root(), lab.home.path()).expect("a rehearsal");
@@ -156,14 +160,14 @@ fn the_duties_run_over_the_copy_and_start_no_gh() {
     let path = env::var_os("PATH").expect("a PATH");
     let path = env::join_paths([programs].into_iter().chain(env::split_paths(&path))).expect("a longer PATH");
 
-    let serving = Serving::spawn(
-        Command::new(env::current_exe().expect("this program"))
-            .args(["--exact", RUNS, "--nocapture"])
-            .env("PATH", path)
-            .env(BUILD, lab.build().path())
-            .env(HOME, lab.home.path())
-            .env(TASKS, lab.copy.root()),
-    );
+    let mut serving = Command::new(env::current_exe().expect("this program"))
+        .args(["--exact", RUNS, "--nocapture"])
+        .env("PATH", path)
+        .env(BUILD, lab.build().path())
+        .env(HOME, lab.home.path())
+        .env(TASKS, lab.copy.root())
+        .spawn()
+        .expect("a daemon");
     let record = daemon.folder().with_file_name("watch-told").join("runs.json");
     // Nothing announces that a duty kept its record.
     let until = Instant::now() + DEADLINE;
@@ -171,7 +175,8 @@ fn the_duties_run_over_the_copy_and_start_no_gh() {
         thread::sleep(Duration::from_millis(20));
     }
     let ran = record.exists();
-    serving.terminate();
+    serving.kill().expect("the daemon stops");
+    serving.wait().expect("its end");
 
     assert!(ran, "the run watch kept no record within {DEADLINE:?}");
     assert_eq!(fs::read_to_string(&called).unwrap_or_default(), "");
