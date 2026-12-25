@@ -378,7 +378,7 @@ fn a_persons_changes_request_is_one_stop_and_names_them() -> Outcome {
         let [stop] = stops.as_slice() else {
             return Err(format!("{stops:?}").into());
         };
-        assert!(stop.kind == StopKind::ForGood && stop.why.contains(says), "{stop:?}");
+        assert!(stop.kind == StopKind::Rule && stop.why.contains(says), "{stop:?}");
         github
             .posted
             .insert(URL.to_owned(), vec![review(1, ReviewState::ChangesRequested)]);
