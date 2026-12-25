@@ -20,14 +20,11 @@ A decision `P-…` needs no note either, unless an exact event brings it.
 1. When is it needed? `on` takes the first that fits:
    answer   an error, a refusal or another answer of a command; `command` is words of that command. The best one.
    written  a file you write or edit; `has` is part of its path.  created  the same for a new file.
-   message  what somebody writes to you.
    call     the command itself; the note comes after it ran.
-   None fits? First: could a program or a changed default do it, so nobody has to know? Then say so in `program`, the
-   command and what it would do: `git push: refuse a branch behind its remote`. Give a topic too, since the note counts
-   until that is live.
-   topic    the last way, for what no program could see. Give `topic:`, `question:` and `unseen:` in place of `has`,
-            `lacks` and `seen`. What would a member ask who has never heard of this? The question must not hold the
-            answer. `unseen` says why no command, file or message shows the moment.
+   None fits? Then it is no note: nobody would be shown it. Could co do the right thing by itself, so that nobody has to
+   know it? Name that as a fault to mend: `co gripe "<the command, and what co would do>" --lost <time>`.
+   Where a program could do it and an event brings the note until then, say so in `program`, the command and what it
+   would do: `git push: refuse a branch behind its remote`.
    `has` is plain words, one line each, and all must be there; `or` gives another form of the line above it; `lacks` is
    what must not be. Name what somebody does, not a subject: a subject fires everywhere. `seen` is the line from your own
    session, copied.
@@ -42,5 +39,5 @@ A decision `P-…` needs no note either, unless an exact event brings it.
    it `extends` or `replaces`.
 5. Who needs it? `roles`, or `all`. `repositories` stays `all`, unless the note itself is about one.
 
-Copy lines, don't retell them. No moment, or no harm without it? Then it isn't worth a note, and that is a good answer.
+Copy lines, don't retell them. No event, or no harm without it? Then it isn't worth a note, and that is a good answer.
 Which question didn't fit? Add a last line `unclear: …`.

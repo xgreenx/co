@@ -1,4 +1,4 @@
-//! Live notes by what they say: those a member's roles may see, those nearest to a text, and the topics they answer to.
+//! The shown notes by what they say: those a member's roles may see, those nearest to a text, and the topics they answer to.
 
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
@@ -9,7 +9,7 @@ use crate::terms::Terms;
 
 use super::{AnyOf, Note, Notes, Source, Standing};
 
-/// A live note that shares words with a text.
+/// A shown note that shares words with a text.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Near<'n> {
     /// The note.
@@ -86,15 +86,15 @@ impl Note {
 }
 
 impl Notes {
-    /// The live notes that share words with `text`, best first: a word few notes hold
+    /// The shown notes that share words with `text`, best first: a word few notes hold
     /// counts more than one many hold, and
     /// of two that hold as much the newer stands first.
     pub fn near(&self, text: &str) -> Vec<Near<'_>> {
         let asked = Terms::of(text);
-        let live = self
-            .live()
+        let shown = self
+            .shown()
             .map(|note| (note.note.id, note, Terms::of(&note.searched())));
-        let near = asked.nearest(live).into_iter();
+        let near = asked.nearest(shown).into_iter();
         near.map(|(held, note)| Near {
             note,
             held,
@@ -103,13 +103,13 @@ impl Notes {
         .collect()
     }
 
-    /// The live notes that may answer `question`, those nearest by words first: each holds two of its words, since one
+    /// The shown notes that may answer `question`, those nearest by words first: each holds two of its words, since one
     /// alone, such as `check` or `run`, names no subject, or its only word. Where the
     /// question is only ids, each note is
     /// one of them, rests on one or speaks of one.
     pub fn answering(&self, question: &str) -> Vec<&Standing> {
         match Ids::of(question) {
-            Some(ids) => self.live().filter(|standing| ids.name(standing)).collect(),
+            Some(ids) => self.shown().filter(|standing| ids.name(standing)).collect(),
             None => {
                 let near = self.near(question).into_iter();
                 near.filter(|near| near.held >= near.of.min(2))
@@ -124,10 +124,10 @@ impl Notes {
         Ids::of(question).is_some()
     }
 
-    /// The topics of the live notes a member holding `roles` may ask.
+    /// The topics of the shown notes a member holding `roles` may ask.
     pub fn topics(&self, roles: &[&str]) -> Topics {
         let mut topics = Topics::default();
-        for standing in self.live() {
+        for standing in self.shown() {
             if let Some(topic) = standing.topic()
                 && standing.note.is_for(roles.iter().copied())
             {

@@ -53,6 +53,7 @@ use co_review::next_piece::{PieceAsk, PieceRoute};
 use co_review::plan::{HandFile, Planned, Rewrite};
 use co_review::pr_row::{OpenRow, RowLine, RowOfPr};
 use co_review::split::{Needs, SplitAnswer};
+use co_review::state::StateRoute;
 use co_review::verdict::{Judgment, Word};
 use co_review::wanted::Wanted;
 use co_store::Row;
@@ -1569,8 +1570,18 @@ impl PrArgs {
                 post.out.print(diff.diff(&co, acting, github.as_ref(), cwd)?)?;
             }
             PrArgs::State { url } => {
-                let mut co = post.place.reviewing(github.as_ref())?;
-                post.out.print(co.stands(github.as_ref(), &url)?)?;
+                // Without the daemon, or where it does not keep all of it, GitHub tells.
+                let kept = post
+                    .place
+                    .daemon()
+                    .and_then(|daemon| Ok(ask::<StateRoute>(daemon, &url, ANSWER)?));
+                match kept {
+                    Ok(Some(kept)) => post.out.print(kept)?,
+                    Ok(None) | Err(_) => {
+                        let mut co = post.place.reviewing(github.as_ref())?;
+                        post.out.print(co.stands(github.as_ref(), &url)?)?;
+                    }
+                }
                 // Without the daemon nobody is called.
                 let seats = post
                     .place
