@@ -7,6 +7,7 @@ use co_core::Body;
 use co_review::new_features::NewFeatures;
 use co_review::plan::{HandFile, Rewrite};
 use co_review::split::{SplitAnswer, UNREAD};
+use co_store::steps::RowSteps;
 use co_store::task::{Step, Tasks as _};
 
 use crate::fixture::{Desk, Outcome, Refused as _};
@@ -129,7 +130,7 @@ task = "{id}"
 area = "Chat"
 name = "Search"
 feature = "A chat is searched by its words."
-row = {{ word = "Find", text = "words are found. In every chat", owner = "free (developer)", files = "page/", after = "any", points = 3 }}
+row = {{ word = "Find", text = "words are found. In every chat", owner = "free (developer)", files = "page/", after = "any", points = 3, steps = ["read them", "find them", "see one found"] }}
 
 [[feature]]
 area = "Mail"
@@ -145,7 +146,7 @@ row = "Find"
     )
 }
 
-/// Break: leave out the line, the row or the record of a changed sentence, or let a standing row keep its cell.
+/// Break: leave out the line, the row, its steps or the record of a changed sentence, or let a standing row keep its cell.
 #[test]
 fn a_new_feature_gets_its_line_and_the_row_that_builds_it() -> Outcome {
     let desk = Desk::open()?;
@@ -171,6 +172,8 @@ fn a_new_feature_gets_its_line_and_the_row_that_builds_it() -> Outcome {
                  | **Find: words are found**. In every chat | free (developer) | page/ | any | 3 | Search, Talk | open |\n";
     assert_eq!(desk.file("plan.md"), format!("{rows}{table}"));
     assert_eq!(said(&desk)?, [BTreeSet::from(["Talk".to_owned()])]);
+    let steps = RowSteps::of(desk.store().reading().as_ref(), &desk.task)?;
+    assert_eq!(steps.of_row("Find").map(ToString::to_string).as_deref(), Some("0 of 3"));
     Ok(())
 }
 
@@ -184,7 +187,7 @@ fn a_feature_without_its_work_writes_nothing() -> Outcome {
     let file = new_features(&desk.task);
     let own = format!("task = \"{}\"\n", desk.task);
     let new_task = "task = { title = \"Mail\", repos = [\"acme/shop\"] }\n";
-    let points = "points = 3 }";
+    let points = "points = 3,";
     for (was, now, why) in [
         (own.as_str(), "", "missing field `task`"),
         ("name = \"Notice\"", "name = \"Talk\"", "names the feature `Talk` twice"),
@@ -197,13 +200,14 @@ fn a_feature_without_its_work_writes_nothing() -> Outcome {
         ("row = \"Cart\"\n", "", "missing field `row`"),
         (
             points,
-            "points = 4 }",
+            "points = 4,",
             "`row` is the word of an open row, or a new row's",
         ),
         (own.as_str(), "task = \"T-0999\"\n", "the file names another task than"),
         (own.as_str(), new_task, "the file names another task than"),
         ("row = \"Cart\"", "row = \"Card\"", "the plan has no open row `Card`"),
         ("word = \"Find\"", "word = \"Cart\"", "the plan has an open row `Cart`"),
+        ("\"find them\", ", "", "2 steps for "),
         ("area = \"Mail\"\n", "", "`Notice` is a new feature: name its `area`"),
         (
             "area = \"Chat\"\nname = \"Search\"",

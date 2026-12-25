@@ -119,18 +119,22 @@ impl Case {
 
     /// `co push-stop -- <words>` by the member `name`, in the clone.
     fn ask(&self, name: &str, words: &[&str]) -> Output {
+        let words = [&["push-stop", "--"], words].concat();
+        self.command(name, &words).output().expect("co runs")
+    }
+
+    /// `co <words>` by the member `name`, in the clone.
+    fn command(&self, name: &str, words: &[&str]) -> Command {
         let path = std::env::var("PATH").expect("a PATH");
-        Command::new(env!("CARGO_BIN_EXE_co"))
-            .args(["push-stop", "--"])
-            .args(words)
+        let mut co = Command::new(env!("CARGO_BIN_EXE_co"));
+        co.args(words)
             .current_dir(self.path("clone"))
             .env_clear()
             .env("PATH", format!("{}:{path}", self.path("bin").display()))
             .env("HOME", self.home.path())
             .env("CO_STORE", self.folder.root())
-            .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{name}"))
-            .output()
-            .expect("co runs")
+            .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{name}"));
+        co
     }
 
     /// The words of standard error where `co push-stop` let the push go.
@@ -173,6 +177,21 @@ fn a_push_of_a_request_whose_rows_the_stop_holds_is_refused() {
             "{refused}"
         );
     }
+}
+
+/// Break: leave the stop out of `co git`, and git tries to send the branch.
+#[test]
+fn co_git_sends_no_push_that_the_stop_holds() {
+    let case = Case::new();
+    case.holds_but(&["Brakes"]);
+    let mut words = vec!["git", "--", "push", "origin", "lights"];
+    let asked = case.command("grace", &words).output().expect("co runs");
+    let said = String::from_utf8(asked.stderr).expect("text");
+    assert_eq!(asked.status.code(), Some(1), "{said}");
+    assert!(said.starts_with("co: nothing was sent: "), "{said}");
+    words[2..].copy_from_slice(&["symbolic-ref", "--short", "HEAD"]);
+    let asked = case.command("grace", &words).output().expect("co runs");
+    assert_eq!(String::from_utf8(asked.stdout).expect("text"), "lights\n");
 }
 
 /// Break: answer none for a stop of every row.

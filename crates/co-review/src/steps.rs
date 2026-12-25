@@ -1,14 +1,15 @@
 //! The steps in which a row of a plan is built: who writes them, how many there are, and who says that one is done.
 
-use co_core::{At, MANAGER, Refusal, TEAM_LEAD};
+use co_core::{At, MANAGER, Refusal, TEAM_LEAD, TaskId};
 use co_store::called::called;
 use co_store::order::Subtask;
-use co_store::steps::{RowStep, RowSteps, StepList, StepRow, Steps};
+use co_store::steps::{RowList, RowStep, RowSteps, StepList, StepRow, Steps};
 use co_store::store::Write;
 use co_store::task::{TaskFile, Tasks as _};
 use co_store::{Plan, Points};
 
 use crate::company::{Company, CompanyError};
+use crate::plan::{HandFile, Planned, Rewrite};
 
 /// The steps of a row after a write.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,20 +27,8 @@ impl Company<'_> {
         let store = self.store;
         store.write(|write| {
             let points = self.stepped_row(write, row)?;
-            let wanted = StepList::wanted(points);
-            if !wanted.contains(&list.iter().len()) {
-                return Err(Refusal::new(format!(
-                    "{} steps for {row}: a row of its size has {} to {}, the last of them how one sees that it works",
-                    list.iter().len(),
-                    wanted.start(),
-                    wanted.end()
-                ))
-                .into());
-            }
-            for step in list.iter() {
-                self.clean(&step.to_string())?;
-            }
-            let before = RowSteps::of(&*write, row.task.as_str())?;
+            self.fits(row, points, &list)?;
+            let before = RowSteps::written(&*write, row.task.as_str())?;
             let before = before.of_row(&row.row).cloned().unwrap_or_default();
             let lost = before.undone_by(&list).cloned().collect();
             let line = StepRow::written(At::from(write.now()), &self.session.id, &row.row, list);
@@ -64,6 +53,14 @@ impl Company<'_> {
             let step = steps
                 .numbered(number)
                 .ok_or_else(|| Refusal::new(format!("{row} has {} steps, and no step {number}", steps.all())))?;
+            if step.text.sight().is_some() {
+                return Err(Refusal::new(format!(
+                    "`co` marks `{}` by itself: a step `request:` with a request linked to the row, `merged:` with its \
+                     merge, `live:` with `co finish --seen`",
+                    step.text
+                ))
+                .into());
+            }
             let line = StepRow::done(At::from(write.now()), &self.session.id, &row.row, &step.text);
             Ok(Stepped {
                 steps: self.add_step(write, row, line)?,
@@ -80,6 +77,55 @@ impl Company<'_> {
         plan.one_row(&row.row).map_err(Refusal::of)?;
         let steps = RowSteps::of(&**store, row.task.as_str())?;
         Ok(steps.of_row(&row.row).cloned().unwrap_or_default())
+    }
+
+    /// Refused where a row of `points` has another number of steps than `list`, or one of them holds a credential.
+    fn fits(&self, row: &Subtask, points: Option<Points>, list: &StepList) -> Result<(), Refusal> {
+        let wanted = StepList::wanted(points);
+        if !wanted.contains(&list.iter().len()) {
+            return Err(Refusal::new(format!(
+                "{} steps for {row}: a row of its size has {} to {}, the last of them how one sees that it works",
+                list.iter().len(),
+                wanted.start(),
+                wanted.end()
+            )));
+        }
+        list.iter().try_for_each(|step| self.clean(&step.to_string()))
+    }
+
+    /// The lines that hold the steps `rewrite` gives with the plan `text`, written at `at`: each for a row that stands
+    /// there.
+    pub(crate) fn step_rows(&self, at: At, rewrite: &Rewrite<'_>, text: &str) -> Result<Vec<StepRow>, Refusal> {
+        let plan = Plan::from(text);
+        let line = |RowList { row, steps }: &RowList| {
+            let stands = plan.one_row(row).map_err(Refusal::of)?;
+            let named = Subtask {
+                task: rewrite.task_id.clone(),
+                row: row.clone(),
+            };
+            self.fits(&named, stands.points, steps)?;
+            Ok(StepRow::written(at, &self.session.id, row, steps.clone()))
+        };
+        rewrite.steps.iter().map(line).collect()
+    }
+
+    /// The steps that the write `planned` of a plan of `task` left behind: those of each row that was open and whose name
+    /// the plan has no more.
+    pub fn steps_left(&self, task: &TaskId, planned: &Planned) -> Result<Vec<(String, Steps)>, CompanyError> {
+        if planned.file != HandFile::Plan {
+            return Ok(Vec::new());
+        }
+        let after = Plan::from(planned.after.as_str()).rows();
+        let mut gone = Plan::from(planned.before.as_str()).open_rows();
+        gone.retain(|row| !after.iter().any(|stands| stands.id() == row.id()));
+        if gone.is_empty() {
+            return Ok(Vec::new());
+        }
+        let steps = RowSteps::of(&**self.store, task.as_str())?;
+        let left = gone
+            .iter()
+            .filter_map(|row| Some((row.id().to_owned(), steps.of_row(row.id())?.clone())));
+        Ok(left.collect())
     }
 
     /// How much work the row `named` is, for whoever may write its steps.

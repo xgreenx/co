@@ -3,6 +3,7 @@
 
 use co_core::{Refusal, TaskId};
 use co_store::Plan;
+use co_store::steps::{RowList, StepList};
 use co_store::task::Tasks as _;
 use co_store::{NewCell, RowError};
 
@@ -21,6 +22,8 @@ pub struct RowWrite<'a> {
     pub cells: &'a [NewCell],
     /// What comes behind the text of its first cell; of a new row, that text.
     pub more: Option<&'a str>,
+    /// The steps in which it is built, where they come with it.
+    pub steps: Option<&'a StepList>,
 }
 
 impl RowWrite<'_> {
@@ -57,6 +60,10 @@ impl Company<'_> {
         split: SplitAnswer<'_>,
     ) -> Result<Planned, CompanyError> {
         let store = self.store;
+        let steps = row.steps.map(|steps| RowList {
+            row: row.row.to_owned(),
+            steps: steps.clone(),
+        });
         let planned = store.write(|write| {
             let held = write.text(task.as_str(), HandFile::Plan.file())?;
             let text = row.over(&held)?;
@@ -69,6 +76,7 @@ impl Company<'_> {
                     base: None,
                     same: &[],
                     split,
+                    steps: steps.as_slice(),
                 },
             )
         });
