@@ -172,14 +172,17 @@ impl Checkout {
         Ok(said)
     }
 
-    /// The faults among it, one a line.
+    /// The faults among it.
     fn faults(&self) -> Result<Vec<String>, Box<dyn Error>> {
-        Ok(self
-            .said()?
-            .lines()
-            .filter(|line| line.starts_with("- "))
-            .map(str::to_owned)
-            .collect())
+        let mut faults: Vec<String> = Vec::new();
+        for line in self.said()?.lines() {
+            match (line.starts_with("- "), faults.last_mut()) {
+                (true, _) => faults.push(line.to_owned()),
+                (false, Some(fault)) if line.starts_with("  ") => *fault += line,
+                (false, _) => {}
+            }
+        }
+        Ok(faults)
     }
 }
 
@@ -259,7 +262,7 @@ fn a_checkout_is_asked_what_every_company_s_must_hold() -> Outcome {
             roles,
             "[role.reviewer]\ntitle = \"Reviewer\"\ncard = \"reviewer\"",
             "[role.reviewer]\ntitle = \"Reviewer\"\ncard = \"developer\"",
-            "the card reviewer stands there or in docs/org.md, not in both",
+            "docs/org.md cards without a role in build/roles.toml: Reviewer",
         ),
         (
             "build/templates/brief/developer.md",

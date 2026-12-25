@@ -1,4 +1,4 @@
-//! `co settings check`: all that is wrong in a checkout's settings and texts, each on a line of its own.
+//! `co settings check`: all that is wrong in a checkout's settings and texts, as a list.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -10,7 +10,7 @@ use co_command::git::PublicClones;
 use co_core::company::Settings;
 use co_core::{Build, Env, IfThere as _, Refusal, pattern};
 use co_ledger::Guide;
-use co_roles::roles::{Catalog, Position, Templates};
+use co_roles::roles::Templates;
 use co_web::{WebPage, sample};
 use regex::Regex;
 
@@ -79,7 +79,7 @@ impl Found {
         Ok(found)
     }
 
-    /// What is wrong, each on one line.
+    /// Each thing that is wrong.
     pub fn wrong(&self) -> &[String] {
         &self.wrong
     }
@@ -151,22 +151,8 @@ impl Found {
             .extend(own.map(|hook| format!("{SETTINGS}: a hook that co does not print: {hook}")));
     }
 
-    /// The roles are those of `docs/org.md`, what `co recall` searches is there, and the short texts hold the long ones'
-    /// steps and decisions and stay short.
+    /// What `co recall` searches is there, and the short texts hold the long ones' steps and decisions and stay short.
     fn texts(&mut self, root: &Path, build: &Build) {
-        let catalog = self.hold("build/roles.toml", Catalog::load(build));
-        let org = self.hold("docs/org.md", fs::read_to_string(root.join("docs/org.md")));
-        if let (Some(catalog), Some(org)) = (catalog, org) {
-            let table = Position::table(&org);
-            let cards: BTreeSet<&str> = table
-                .values()
-                .flat_map(|p| p.cards.iter().map(String::as_str))
-                .collect();
-            let held: BTreeSet<&str> = catalog.roles.values().map(|role| role.card.as_str()).collect();
-            let alone =
-                |card: &&str| format!("build/roles.toml: the card {card} stands there or in docs/org.md, not in both");
-            self.wrong.extend(cards.symmetric_difference(&held).map(alone));
-        }
         let missing = self
             .hold("build/recall.toml", Guide::missing(build))
             .unwrap_or_default();
@@ -290,9 +276,13 @@ impl Found {
 
 impl fmt::Display for Found {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.wrong.iter().try_for_each(|line| writeln!(f, "- {line}"))?;
+        // A reader's error may have several lines.
+        let below = |line: &String| line.trim_end().replace('\n', "\n  ");
+        self.wrong
+            .iter()
+            .try_for_each(|line| writeln!(f, "- {}", below(line)))?;
         self.told
             .iter()
-            .try_for_each(|line| writeln!(f, "Nothing wrong: {line}"))
+            .try_for_each(|line| writeln!(f, "Nothing wrong: {}", below(line)))
     }
 }
