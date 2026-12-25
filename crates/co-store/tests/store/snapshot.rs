@@ -34,7 +34,7 @@ impl CommandRunner for Searches {
     fn run(&self, command: &Command) -> Result<Done, RunError> {
         let args = command.argv();
         if let Some(at) = args.iter().position(|arg| arg.starts_with("--grep=")) {
-            self.0.whole().push(args[at + 1].clone());
+            self.0.lock().whole().push(args[at + 1].clone());
         }
         System::default().run(command)
     }
@@ -193,7 +193,7 @@ fn the_plans_of_all_tasks_take_one_search() -> Outcome {
             assert_eq!(snapshot.planned(task)?, "| row | free |\n");
         }
     }
-    assert_eq!(*searched.whole(), [old.as_str()]);
+    assert_eq!(*searched.lock().whole(), [old.as_str()]);
     branch.plan(&tasks[1], "| row | dev-10 |\n", "plan.md")?;
     let new = git(&branch.root, &["rev-parse", "HEAD"]).trim().to_owned();
     let snapshot = store.snapshot()?;
@@ -202,7 +202,7 @@ fn the_plans_of_all_tasks_take_one_search() -> Outcome {
         .map(|task| snapshot.planned(task))
         .collect::<Result<Vec<_>, _>>()?;
     assert_eq!(plans, ["| row | free |\n", "| row | dev-10 |\n", "| row | free |\n"]);
-    assert_eq!(*searched.whole(), [old.clone(), format!("{old}..{new}")]);
+    assert_eq!(*searched.lock().whole(), [old.clone(), format!("{old}..{new}")]);
     Ok(())
 }
 
