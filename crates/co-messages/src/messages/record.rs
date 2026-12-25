@@ -16,6 +16,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
+use crate::files::Attached;
 use crate::messages::lists::ListLine;
 use crate::messages::questions::{self, Asked, Ended, Passed, PutToOwner};
 use crate::messages::shown::DecisionsShown;
@@ -133,6 +134,9 @@ pub struct Sent {
     pub address: String,
     /// Its words.
     pub text: String,
+    /// The files that go with an answer to the owner.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<Attached>,
     /// The meeting it belongs to: such a message is answered in the meeting, never by a private reply.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meeting: Option<MeetingId>,

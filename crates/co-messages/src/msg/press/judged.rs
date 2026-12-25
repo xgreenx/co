@@ -36,7 +36,8 @@ impl Judges {
         Judge(judge.ok())
     }
 
-    fn read(&self, room: &Room) -> Result<(Arc<PageScreen>, Vec<Repo>), Refusal> {
+    /// The judge as it stands now, with the repositories that a bare `#7` may mean.
+    pub(crate) fn read(&self, room: &Room) -> Result<(Arc<PageScreen>, Vec<Repo>), Refusal> {
         let screen = self.screens.screen()?;
         let mut repos: Vec<Repo> = self.works.repos()?.into_values().flatten().collect();
         repos.extend(room.read(|mailroom: &Mailroom| {

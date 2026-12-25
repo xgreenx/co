@@ -10,6 +10,7 @@ use co_core::daemon::ask;
 use co_core::{AskedMethod, Group, LONGEST_TEXT, MANAGER, MergeTable, PullRequestRef, Refusal, Repo, Sha};
 use co_github::{FileDiff, GitHubError, RequiredChecks};
 use co_messages::envelope::{ByItself, Kind, MergeAsk, MessageId, Outgoing, SendRoute, SentTo};
+use co_messages::files::{Attached, FileKind, MOST, Picked};
 use co_messages::messages::record::What;
 use co_messages::queue::{QueueCheck, Resolve, ResolveRoute, Resolved};
 use co_store::called::called;
@@ -95,6 +96,11 @@ pub struct Send {
     /// With `--re`: the answer asks one back, such as new work, and stays open for its reader until answered.
     #[arg(long, requires = "re", conflicts_with = "notice")]
     pub ask: bool,
+    /// With `--re`, to `owner`: a file that goes with the answer, 50 MB at most, up to 10 of them. He sees a picture,
+    /// opens a PDF or a text, and saves any other. It is taken from your own work folder; a text is refused where the
+    /// page may not show what it says, and nobody reads the others: look at each yourself.
+    #[arg(long, requires = "re", value_name = "PATH")]
+    pub file: Vec<PathBuf>,
     /// A merge line: the pull request to merge, sent as `merge <link> at <sha>`, `tested on <commit>`, `merges by
     /// <method>` and `checks: <how they stand>` above the body: the main commit the head last merged in, read from
     /// GitHub, the method approvals.toml gives the repository or a merge commit with `--joint`, and the head's required
@@ -134,6 +140,7 @@ impl Send {
     /// Runs it, to the exit code it ends with.
     pub fn run(self, mail: &mut Mail<'_>) -> Result<ExitCode, Refusal> {
         let text = self.body_file.read()?;
+        let files = self.stored(mail)?;
         let mut merge = self.merge_ask(mail.github)?;
         let landing = match &mut merge {
             Some(merge) => {
@@ -177,6 +184,7 @@ impl Send {
                     text,
                     notice: self.notice,
                     ask: self.ask,
+                    files: files.iter().cloned().map(Picked::from).collect(),
                 };
                 let resolved = ask::<ResolveRoute>(mail.daemon, &answer, ANSWER)?;
                 told = match &resolved {
@@ -205,6 +213,10 @@ impl Send {
             address: &self.to,
             sent: &sent,
         })?;
+        for file in files.iter().filter(|file| file.kind != FileKind::Text) {
+            mail.out
+                .print(format_args!("with {file}: nobody looked in it for a key or a name\n"))?;
+        }
         if let Some(told) = told {
             mail.out.print(told)?;
         }
@@ -219,6 +231,24 @@ impl Send {
             mail.out.print(places.read(mail.github, mail.places))?;
         }
         Ok(ExitCode::SUCCESS)
+    }
+
+    /// The files `--file` names, stored for the answer.
+    fn stored(&self, mail: &Mail<'_>) -> Result<Vec<Attached>, Refusal> {
+        if self.file.is_empty() {
+            return Ok(Vec::new());
+        }
+        if self.to != OWNER_WORD {
+            return Err(Refusal::new(format!(
+                "--file goes with an answer to {OWNER_WORD} alone: tell {} the path in your words",
+                self.to
+            )));
+        }
+        if self.file.len() > MOST {
+            return Err(Refusal::new(format!("an answer carries at most {MOST} files")));
+        }
+        let outbox = (mail.outbox)()?;
+        self.file.iter().map(|path| outbox.store(path)).collect()
     }
 
     /// The merge line `--merge` and `--sha` ask, with the main commit its head was tested on: the merge base of the

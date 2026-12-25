@@ -1,6 +1,7 @@
 //! The owner's words: the sentence each form makes, what is refused before anything is written, and the log that alone
 //! proves one.
 
+use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::Write as _;
 use std::path::Path;
@@ -708,15 +709,16 @@ fn a_file_of_a_later_co_s_kind_keeps_its_word_and_stays() {
     let words = desk.again();
     let said = words.get(id("W-0001")).expect("the word");
     assert_eq!((said.files[0].kind, &said.files[0].sum), (FileKind::Other, &sent.sum));
-    words.room().expect("the files read");
+    words.room(&BTreeSet::new()).expect("the files read");
     assert_eq!(desk.files().path(&sent.sum).expect("the folder reads"), Some(named));
 }
 
-/// Break: delete by age alone, and a file the owner sent is gone a day later.
+/// Break: delete by age alone, or by the words alone, and a file of the talk is gone a day later.
 #[test]
-fn a_file_no_word_names_goes_after_a_day() {
+fn a_file_no_word_or_answer_names_goes_after_a_day() {
     let desk = Desk::open();
     let (sent, left) = (desk.picked("sent.txt", b"sent"), desk.picked("left.txt", b"left"));
+    let answered = desk.picked("answered.txt", b"answered");
     desk.send(1, line("Look."), vec![sent.clone()]).expect("written");
     let half = desk.folder.path().join("files/00.part");
     fs::write(&half, "half").expect("a file cut short");
@@ -732,12 +734,13 @@ fn a_file_no_word_names_goes_after_a_day() {
     };
     let held = |picked: &Picked| desk.files().get(&picked.sum).expect("the folder reads").is_some();
     age(0);
-    assert!(desk.words.room().expect("the files read"));
+    assert!(desk.words.room(&BTreeSet::new()).expect("the files read"));
     assert!(held(&sent) && held(&left) && half.exists());
     age(2);
-    desk.words.room().expect("the files read");
+    desk.words.room(&BTreeSet::new()).expect("the files read");
     assert!(held(&left) && !half.exists());
     age(25);
-    desk.words.room().expect("the files read");
-    assert!(held(&sent) && !held(&left));
+    let answers = BTreeSet::from([answered.sum.clone()]);
+    desk.words.room(&answers).expect("the files read");
+    assert!(held(&sent) && held(&answered) && !held(&left));
 }

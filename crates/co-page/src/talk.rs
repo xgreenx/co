@@ -115,6 +115,9 @@ pub enum What {
         by: Option<MemberName>,
         /// What it says; none where the page may not show it.
         text: Option<Passage>,
+        /// The files that go with it; none beside a text that is not shown.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        files: Vec<Attached>,
     },
 }
 
@@ -417,10 +420,15 @@ impl Judge<'_> {
 
     fn answer(&self, to: &Said, message: &Sent) -> Option<What> {
         self.word(to)?;
+        let text = self.passage(&message.text, &[], self.repos);
+        let shown =
+            |file: &&Attached| text.is_some() && self.passage(&file.name.to_string(), &[], self.repos).is_some();
+        let files = message.files.iter().filter(shown).cloned().collect();
         Some(What::Answer {
             to: to.id,
             by: self.reader.member(&message.sender),
-            text: self.passage(&message.text, &[], self.repos),
+            text,
+            files,
         })
     }
 

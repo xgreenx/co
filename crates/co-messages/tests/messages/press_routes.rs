@@ -781,6 +781,7 @@ fn only_the_pass_for_presses_sends_files() {
     let rooms = FileRooms {
         door: Some(Arc::clone(&office.desk.page)),
         words: Arc::clone(&office.post.mail.words),
+        room: Arc::clone(&office.post.mail.room),
     };
     let asks = |rooms: &FileRooms, way: Way, pass: &Pass| {
         let ask = pass.clone();

@@ -1,6 +1,6 @@
 //! What the daemon asks of a word before it writes it down, and the words it wrote.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::{io, iter};
@@ -17,7 +17,8 @@ use crate::answer::{Answer, Asking};
 use crate::awaited::{Item, NotListed};
 use crate::button::Mark;
 use crate::door::{Pass, SignIns, Through};
-use crate::files::{Attached, FileName, Files, MOST as MOST_FILES, Picked, Stored};
+use crate::files::{Attached, FileName, Files, MOST as MOST_FILES, Picked, Sum};
+use crate::messages::room::Room;
 
 /// The most characters the owner types into one form.
 pub const LONGEST: usize = 4_000;
@@ -302,24 +303,19 @@ impl Words {
     /// `picked` as this machine holds them. The log is held meanwhile, so none is tidied away before its word is written.
     fn attached(&self, picked: &[Picked]) -> Result<Vec<Attached>, NotSaid> {
         let held = |one: &Picked| {
-            let stored = self.files.get(&one.sum).map_err(NotSaid::Files)?;
-            let Stored { sum, kind, size } = stored.ok_or_else(|| NotSaid::NoFile(one.name.clone()))?;
-            Ok(Attached {
-                sum,
-                name: one.name.clone(),
-                kind,
-                size,
-            })
+            let attached = self.files.attached(one).map_err(NotSaid::Files)?;
+            attached.ok_or_else(|| NotSaid::NoFile(one.name.clone()))
         };
         picked.iter().map(held).collect()
     }
 
-    /// Deletes the files that waited too long for a word, and says whether there is room for one more.
-    pub fn room(&self) -> Result<bool, NotSaid> {
+    /// Deletes the files that waited too long for a word or an answer, but for those of `answers`, and says whether
+    /// there is room for one more.
+    pub fn room(&self, answers: &BTreeSet<Sum>) -> Result<bool, NotSaid> {
         let log = self.log()?;
         let named = log.said().iter().flat_map(|said| &said.files).map(|file| &file.sum);
         self.files
-            .tidy(&named.collect(), self.clock.now())
+            .tidy(&named.chain(answers).collect(), self.clock.now())
             .map_err(NotSaid::Files)
     }
 
@@ -431,6 +427,8 @@ pub struct FileRooms {
     pub door: Option<Arc<SignIns>>,
     /// The words that name the files.
     pub words: Arc<Words>,
+    /// The mailroom, whose answers name others.
+    pub room: Arc<Room>,
 }
 
 impl Serves for FileRooms {
@@ -444,7 +442,8 @@ impl Serves for FileRooms {
         if door.press(way, &pass)?.is_none() {
             return Ok(FileRoom::Stranger);
         }
-        let room = self.words.room()?;
+        let answers = self.room.read(|mailroom| mailroom.files().clone());
+        let room = self.words.room(&answers)?;
         Ok(if room { FileRoom::Free } else { FileRoom::Full })
     }
 }

@@ -12,6 +12,7 @@ use co_ledger::decisions::{Draft, Spoken};
 use co_messages::awaited::Item;
 use co_messages::button::Mark;
 use co_messages::doubles::{OpenPrs, Unasked};
+use co_messages::files::{Attached, FileKind};
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::questions::{Asked, PutToOwner, Question};
 use co_messages::messages::record::{Awaited, AwaitedDone, Ending, MessageId, Parked, Record, Sent, Until};
@@ -272,6 +273,7 @@ impl Said {
             reply: Some(item),
             moved_from: None,
             asks_back: false,
+            files: Vec::new(),
             follows: None,
             offer: false,
             wake: None,
@@ -628,7 +630,7 @@ fn a_word_shows_who_got_it_who_read_it_and_what_came_back() {
 
     said.answer(id, item, "It is.\nAnd it is clean.");
     let talk = said.general();
-    let What::Answer { to, by, text } = &talk.entries[0].what else {
+    let What::Answer { to, by, text, .. } = &talk.entries[0].what else {
         panic!("an answer in {talk:?}")
     };
     assert_eq!((*to, by.as_ref().map(MemberName::as_str)), (id, Some("dev-1")));
@@ -722,6 +724,35 @@ fn what_the_page_never_shows_is_counted_or_empty() {
     let talk = said.general();
     assert_eq!((talk.entries.len(), talk.hidden), (2, 2));
     assert!(matches!(&talk.entries[0].what, What::Answer { to, text: None, .. } if *to == shown));
+}
+
+/// Breaks: leave the files out of the answer; judge a file's name by nothing; or show the files of a text that is held.
+#[test]
+fn an_answer_shows_its_files_as_it_shows_its_text() {
+    let said = Said::open();
+    let word = said.write(1, "how does it look?");
+    said.mail.deliver().expect("it goes");
+    let item = said.unread()[0];
+    let file = |name: &str| Attached {
+        sum: "a".repeat(64).parse().expect("a sum"),
+        name: name.to_owned().into(),
+        kind: FileKind::Png,
+        size: 8,
+    };
+    let sends = |text: &str| {
+        said.sends(Sent {
+            answer: true,
+            address: "owner".to_owned(),
+            files: vec![file("oven.png"), file("T-0008.png")],
+            ..said.on(item, &word.to_string(), text)
+        });
+        match said.general().entries.remove(0).what {
+            What::Answer { files, .. } => files,
+            what => panic!("an answer: {what:?}"),
+        }
+    };
+    assert_eq!(sends("Like this."), [file("oven.png")]);
+    assert_eq!(sends("Like this, after T-0008."), []);
 }
 
 /// Break: put a word in the general talk that is about a task or changes one, answers an item of one or asks back about it, on

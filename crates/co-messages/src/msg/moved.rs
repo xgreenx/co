@@ -61,6 +61,7 @@ impl Move<'_> {
             address: directory.label(to).to_owned(),
             answer: false,
             asks_back: false,
+            files: Vec::new(),
             follows: None,
             reply: Some(ask.id),
             moved_from: Some(self.from.to_owned()),
