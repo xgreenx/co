@@ -323,7 +323,7 @@ fn a_link_names_a_message_in_whichever_workspace() {
 
 /// Break: take every conversation for a channel.
 #[test]
-fn a_direct_message_is_no_channel() {
+fn a_message_to_the_application_alone_stands_in_no_channel() {
     for (id, channel) in [("C0TEAM", true), ("G0LEADS", true), ("D0ADA", false)] {
         let id = format!("T0EXAMPLE/{id}");
         let conversation: SlackConversation = id.parse().expect("a conversation");
