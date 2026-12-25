@@ -22,7 +22,7 @@ mod tell;
 pub use change::{Applied, Changes, NotChanged};
 pub use log::LogError;
 pub use mail::WordMail;
-pub use said::{Answered, Came, Company, FileRooms, LONGEST, NotSaid, Words};
+pub use said::{Answered, Came, Company, FileRooms, LONGEST, NotSaid, Speakers, Words};
 pub use tell::PauseNotices;
 
 /// What the owner says with a form of the page.
@@ -453,6 +453,16 @@ impl Route for FileRoomRoute {
     const NAME: &'static str = "word.file_room";
     type Ask = Through<Pass>;
     type Answer = FileRoom;
+}
+
+/// `word.speaker`: whether the browser with this pass may speak into the page's microphone, which only a signed-in
+/// browser may.
+pub struct SpeakerRoute;
+
+impl Route for SpeakerRoute {
+    const NAME: &'static str = "word.speaker";
+    type Ask = Through<Pass>;
+    type Answer = bool;
 }
 
 /// `word.answer_room`: whether a member may store one more file for an answer now, by the room the owner's own files

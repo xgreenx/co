@@ -48,6 +48,8 @@ pub(crate) enum Answer {
     /// 400 where the question does not fit its route, 502 where the daemon has no answer, 503 where too many wait, 507
     /// where no file has room; each with its reason.
     Without(NoAnswer),
+    /// 204: a piece of the owner's sound taken, or a recording stopped.
+    Taken,
     /// 400: a request that was not read whole, or carries a body.
     BadRequest,
     /// 403: a request that is not the owner's, from a browser that is not signed in, or from another site's page.
@@ -110,9 +112,9 @@ impl Answer {
             Answer::Without(reason @ NoAnswer::Unfit) => {
                 ("400 Bad Request", "text/plain", reason.to_string().into_bytes())
             }
-            Answer::Without(reason @ (NoAnswer::Refused | NoAnswer::Silent | NoAnswer::NotKept)) => {
-                ("502 Bad Gateway", "text/plain", reason.to_string().into_bytes())
-            }
+            Answer::Without(
+                reason @ (NoAnswer::Refused | NoAnswer::Silent | NoAnswer::NotKept | NoAnswer::Unheard),
+            ) => ("502 Bad Gateway", "text/plain", reason.to_string().into_bytes()),
             Answer::Without(reason @ (NoAnswer::Full | NoAnswer::Arriving)) => {
                 ("503 Service Unavailable", "text/plain", reason.to_string().into_bytes())
             }
@@ -121,6 +123,7 @@ impl Answer {
                 "text/plain",
                 reason.to_string().into_bytes(),
             ),
+            Answer::Taken => ("204 No Content", "text/plain", Vec::new()),
             Answer::BadRequest => ("400 Bad Request", "text/plain", Vec::new()),
             Answer::Forbidden => ("403 Forbidden", "text/plain", Vec::new()),
             Answer::NotFound => ("404 Not Found", "text/plain", Vec::new()),

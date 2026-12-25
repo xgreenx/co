@@ -22,6 +22,7 @@ pub mod sample;
 mod served;
 mod server;
 mod site;
+mod speech;
 mod web_page;
 
 pub use door::AtDoor;

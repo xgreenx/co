@@ -67,6 +67,9 @@ pub(crate) enum NoAnswer {
     /// A file came and could not be kept.
     #[error("the file could not be kept")]
     NotKept,
+    /// The speech program wrote no text.
+    #[error("the speech program wrote no text")]
+    Unheard,
 }
 
 impl From<&Unanswered> for NoAnswer {

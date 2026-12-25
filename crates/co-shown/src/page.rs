@@ -21,10 +21,12 @@ use crate::line::Held;
 mod shapes;
 mod sign_in;
 mod site;
+mod speech;
 
 use shapes::Shapes;
 pub use sign_in::{HttpsAddress, Identity, Provider, Shows, SignIn};
 pub use site::{HeaderName, Site, SiteError, SiteName};
+pub use speech::Speech;
 
 /// The file's name in the build folder.
 const FILE: &str = "page.toml";
@@ -72,6 +74,8 @@ pub struct PageFile {
     versions: Option<VersionsReport>,
     /// Where the page stands and who opens it; none for a company that serves none.
     site: Option<Site>,
+    /// The program behind the page's microphone; none for a page without one.
+    speech: Option<Speech>,
 }
 
 impl PageFile {
