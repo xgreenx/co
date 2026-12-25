@@ -1013,6 +1013,11 @@ impl Daemon {
                 running.start(&duties, unmerged).map_err(started)?;
             }
         }
+        match self.left_approvals() {
+            Ok(Some(left)) => running.start(&duties, left).map_err(started)?,
+            Ok(None) => {}
+            Err(error) => tracing::error!(%error, "co daemon: no approval that a dead run left is taken back"),
+        }
         let judge = self.looks(room, &self.github());
         let offers = Offers::of(Arc::clone(&kept), sending, self.github(), judge, offers);
         running.start(&duties, offers).map_err(started)?;

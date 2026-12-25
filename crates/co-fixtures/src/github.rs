@@ -13,10 +13,10 @@ use co_core::{At, Doer, PrState, PullRequestRef, ReleaseRef, Repo as RepoName, R
 use co_github::github::Result;
 use co_github::{
     Act, ActError, Acting, ActionsRun, Activity, Annotation, Base, Before, ByPr, COMPARE_FILES, Ci, Compare, FileDiff,
-    Gh, GitHub, GitHubError, GitHubReview, GitReads, Head, Headline, HeldBack, Issue, IssueText, JobAttempt, Landed,
-    LinkState, Login, Look, MergeMethod, MergeMethods, MergeState, MergeStatus, Merged, Note, PR_FILES, PinState,
-    PostId, PrText, PullRequest, RollupState, RunStand, SearchHit, SearchKind, Seen, Settlement, TakenBack, Tips,
-    Touched, WorkflowRun,
+    Gh, GitHub, GitHubError, GitHubReview, GitReads, Head, HeadRecord, Headline, HeldBack, Issue, IssueText,
+    JobAttempt, Landed, LinkState, Login, Look, MergeMethod, MergeMethods, MergeState, MergeStatus, Merged, Note,
+    PR_FILES, PinState, PostId, PrText, PullRequest, RollupState, RunStand, SearchHit, SearchKind, Seen, Settlement,
+    TakenBack, Tips, Touched, WorkflowRun,
 };
 use tempfile::TempDir;
 
@@ -96,6 +96,8 @@ pub struct FakeGitHub {
     pub commits: BTreeMap<String, String>,
     /// The commits on origin's main.
     pub main: BTreeSet<String>,
+    /// GitHub's record of each PR's head by its link.
+    pub records: BTreeMap<String, HeadRecord>,
     /// Each PR's GitHub reviews by its link.
     pub posted: BTreeMap<String, Vec<GitHubReview>>,
     /// The merged PRs that commits of each other one belong to.
@@ -145,6 +147,8 @@ pub struct FakeGitHub {
     pub merge_state: BTreeMap<String, MergeState>,
     /// What the first reads of the PRs' merge states answer, one each, in place of `merge_state`.
     pub merge_states_first: Mutex<VecDeque<BTreeMap<String, MergeState>>>,
+    /// What GitHub shows of the PRs since somebody approved one while the test ran.
+    pub since: Mutex<Option<Since>>,
     /// The runs of a repository's workflow by the event that started them and their branch, newest first.
     pub workflow_runs: Mutex<BTreeMap<[String; 4], Vec<WorkflowRun>>>,
     /// The runs read alone, by their link.
@@ -658,11 +662,23 @@ pub fn nothing_before(at: At) -> Before {
     }
 }
 
+/// What GitHub shows once somebody approved a PR.
+#[derive(Clone, Debug)]
+pub struct Since {
+    /// The approval.
+    pub review: GitHubReview,
+    /// Each PR's merge state by its link.
+    pub merges: BTreeMap<String, MergeState>,
+    /// The head somebody pushed since; none while it is the one that was approved.
+    pub pushed: Option<Sha>,
+}
+
 /// Each start of a merge is kept in [`FakeGitHub::merged`] and done; no other act is.
 impl Acting for FakeGitHub {
     fn before(&self, act: &Act, _: &Doer, pressed: bool) -> std::result::Result<Before, ActError> {
         if let Act::Merge { pr, .. } = act
             && !pressed
+            && self.since.lock().whole().is_none()
             && let Some(merge) = self.merge_state.get(&pr.to_string())
             && merge.status == MergeStatus::Blocked
         {
@@ -733,6 +749,11 @@ impl GitHub for FakeGitHub {
         touched.ok_or_else(|| Self::none(format!("nobody touched {pr}")))
     }
 
+    fn head_record(&self, pr: &PullRequestRef) -> Result<HeadRecord> {
+        let record = self.records.get(&pr.to_string()).cloned();
+        record.ok_or_else(|| Self::none(format!("no record of {pr}")))
+    }
+
     fn checks(&self, prs: &[PullRequestRef]) -> Result<ByPr<Ci>> {
         let ci = self.ci_at(self.checks_asked.fetch_add(1, Ordering::Relaxed));
         self.by_pr(Batch::Checks, ci, prs)
@@ -742,6 +763,8 @@ impl GitHub for FakeGitHub {
         let mut firsts = self.merge_states_first.lock().whole();
         let first = firsts.pop_front();
         drop(firsts);
+        let since = self.since.lock().whole().as_ref().map(|since| since.merges.clone());
+        let first = first.or(since);
         self.by_pr(Batch::MergeStates, first.as_ref().unwrap_or(&self.merge_state), prs)
     }
 
@@ -793,7 +816,13 @@ impl GitHub for FakeGitHub {
         else {
             return Ok(None);
         };
-        let head = self.looked_heads.get(nth).unwrap_or(&ci.head).clone();
+        let pushed = self
+            .since
+            .lock()
+            .whole()
+            .as_ref()
+            .and_then(|since| since.pushed.clone());
+        let head = pushed.unwrap_or_else(|| self.looked_heads.get(nth).unwrap_or(&ci.head).clone());
         let base = self.prs.get(&url).map_or_else(
             || Base {
                 branch: ci.base.clone(),
@@ -940,7 +969,9 @@ impl GitHub for FakeGitHub {
     }
 
     fn reviews(&self, pr: &PullRequestRef) -> Result<Vec<GitHubReview>> {
-        Ok(self.posted.get(&pr.to_string()).cloned().unwrap_or_default())
+        let mut reviews = self.posted.get(&pr.to_string()).cloned().unwrap_or_default();
+        reviews.extend(self.since.lock().whole().as_ref().map(|since| since.review.clone()));
+        Ok(reviews)
     }
 
     fn by_insider(&self, _: &PullRequestRef, posted: PostId) -> Result<bool> {

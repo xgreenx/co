@@ -39,7 +39,7 @@ const BETWEEN: &str = "2026-12-17T10:30:00+00:00";
 const FAR_AHEAD: &str = "2100-01-01T00:00:00+00:00";
 
 /// Asks GitHub again twice, without a wait.
-const AT_ONCE: AskAgain = AskAgain {
+pub(crate) const AT_ONCE: AskAgain = AskAgain {
     times: 2,
     apart: Duration::ZERO,
 };
