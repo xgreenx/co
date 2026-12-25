@@ -76,10 +76,15 @@ fn directory() -> Directory {
             .collect(),
         aliases: Default::default(),
         former: Default::default(),
-        staff: [ME, DEV_A, DEV_B, REVIEWER, PERFORMANCE]
-            .into_iter()
-            .map(str::to_owned)
-            .collect::<BTreeSet<_>>(),
+        staff: [
+            (ME, "developer"),
+            (DEV_A, "developer"),
+            (DEV_B, "developer"),
+            (REVIEWER, "reviewer"),
+            (PERFORMANCE, "performance-engineer"),
+        ]
+        .map(|(member, role)| (member.to_owned(), role.to_owned()))
+        .into(),
         ..Directory::default()
     }
 }
@@ -173,6 +178,7 @@ impl Desk {
         let mut reach = desk.staff.0.lock().unwrap_or_else(|e| panic!("{e}"));
         let directory = Arc::make_mut(&mut reach.directory);
         directory.roles.clear();
+        directory.staff.clear();
         drop(reach);
         desk
     }

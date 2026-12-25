@@ -64,7 +64,7 @@ fn directory() -> Directory {
         .collect(),
         aliases: Default::default(),
         former: Default::default(),
-        staff: BTreeSet::new(),
+        staff: Default::default(),
         ..Directory::default()
     }
 }
