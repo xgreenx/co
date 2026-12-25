@@ -1,10 +1,10 @@
 //! One checkout's settings and texts, each read once, and the blanks that a line of `build/expected.toml` may hold.
 
-use std::fmt;
 use std::path::{Path, PathBuf};
+use std::{fmt, fs, io};
 
 use co_core::company::{CHECKOUT, OWNER, WORK};
-use co_core::{Build, Config, Refusal, StaffLimits};
+use co_core::{Build, Config, Realpath as _, Refusal, StaffLimits};
 use co_roles::roles::{Catalog, Compose, Member, Part, Reviewer, Role, Templates};
 
 use super::expected::FILE;
@@ -21,6 +21,22 @@ const PR: &str = "https://github.com/ada/company/pull/5";
 pub(crate) const HOME: &str = "/Users/someone";
 /// The letters and digits that `{36}` stands for, repeated.
 const LETTERS: &str = "a1B2c3D4e5F6";
+
+/// A folder whose files a line may name.
+pub(crate) trait Within {
+    /// The text of `file` below this folder; a path or a link that leads out of it is refused, there or not.
+    fn read_within(&self, file: &str) -> io::Result<String>;
+}
+
+impl Within for Path {
+    fn read_within(&self, file: &str) -> io::Result<String> {
+        let path = self.join(file).realpath();
+        if !path.starts_with(self.realpath()) {
+            return Err(io::Error::other("it lies outside the checkout"));
+        }
+        fs::read_to_string(path)
+    }
+}
 
 /// What the lines are asked of: one checkout's settings and texts, each read once.
 pub(crate) struct Checkout {

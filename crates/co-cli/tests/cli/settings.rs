@@ -380,6 +380,45 @@ fn a_table_that_nobody_reads_is_a_fault() -> Outcome {
     Ok(())
 }
 
+/// A line reads files of the checkout alone: neither a whole path, nor one with `..`, nor a link leads out, and one that
+/// is not there is told the same. Breaks: join the path as the line says it, in `[[text]]` and in `read-by`; or look at
+/// the path without following its links.
+#[test]
+fn a_line_reads_no_file_outside_the_checkout() -> Outcome {
+    let outside = tempfile::tempdir()?;
+    let file = outside.path().join("notes.md");
+    fs::write(&file, "Approve the exact commit you read, ideas.toml")?;
+    let name = outside
+        .path()
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or("a name")?;
+    let whole = file.display().to_string();
+    for path in [
+        whole.clone(),
+        format!("../{name}/notes.md"),
+        "linked.md".to_owned(),
+        format!("{whole}.gone"),
+    ] {
+        let checkout = Checkout::open()?;
+        symlink(&file, checkout.0.path().join("linked.md"))?;
+        fs::write(checkout.0.path().join("build/ideas.toml"), "")?;
+        let read_by = format!("[read-by]\n\"ideas.toml\" = {path:?}\n\n[[text]]");
+        let faults = checkout
+            .turned(
+                "build/expected.toml",
+                "[\"agents/reviewer.md\"]",
+                &format!("[{path:?}]"),
+            )?
+            .turned("build/expected.toml", "[[text]]", &read_by)?
+            .faults()?;
+        let told = format!("{path}: it lies outside the checkout");
+        let refused = faults.iter().filter(|fault| fault.contains(&told)).count();
+        assert_eq!((refused, faults.len()), (2, 2), "{path}: {faults:#?}");
+    }
+    Ok(())
+}
+
 /// The long texts and the short ones beside them. Breaks, each in turn: compare no steps, no decisions, no length of a
 /// rule, no length of them all, and no place of `recall.toml`.
 #[test]

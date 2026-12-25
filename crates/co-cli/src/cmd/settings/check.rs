@@ -15,7 +15,7 @@ use co_web::{WebPage, sample};
 use regex::Regex;
 
 use super::Setting;
-use super::checkout::Checkout;
+use super::checkout::{Checkout, Within as _};
 use super::expected::{Expected, FILE};
 use crate::cmd::hook::closed::SETTINGS;
 use crate::cmd::hook::settings::{Standing, Standings};
@@ -98,10 +98,12 @@ impl Found {
         self.hold("build/roles.toml", build.seats());
         let mut read: BTreeSet<&str> = Setting::ALL.map(Setting::file).into_iter().chain(TABLES).collect();
         for (table, reader) in expected.iter().flat_map(|expected| &expected.read_by) {
-            let text = fs::read_to_string(build.checkout().join(reader)).unwrap_or_default();
-            if !text.contains(table.as_str()) {
-                self.wrong
-                    .push(format!("build/{FILE}: read-by: {reader} does not name {table}"));
+            match build.checkout().read_within(reader) {
+                Ok(text) if text.contains(table.as_str()) => {}
+                Ok(_) => self
+                    .wrong
+                    .push(format!("build/{FILE}: read-by: {reader} does not name {table}")),
+                Err(e) => self.wrong.push(format!("build/{FILE}: read-by: {reader}: {e}")),
             }
             read.insert(table);
         }

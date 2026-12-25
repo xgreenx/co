@@ -10,7 +10,7 @@ use co_core::{Changed, Command, CommandRunner as _, GateName, Group, Repo, Rulin
 use co_roles::roles::Role;
 use serde::Deserialize;
 
-use super::checkout::{Checkout, HOME};
+use super::checkout::{Checkout, HOME, Within as _};
 use crate::cmd::hook::call::{ToolCall, ToolInput, ToolResponse};
 use crate::cmd::hook::closed::Refused;
 
@@ -323,7 +323,7 @@ impl TextLine {
                 .0
                 .iter()
                 .map(|file| {
-                    let text = std::fs::read_to_string(checkout.root.join(file)).map_err(|e| format!("{file}: {e}"))?;
+                    let text = checkout.root.read_within(file).map_err(|e| format!("{file}: {e}"))?;
                     Ok((file.clone(), text, String::new()))
                 })
                 .collect(),
