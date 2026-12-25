@@ -85,7 +85,8 @@ use cmd::{
 use co_core::company::{Settings, SettingsError};
 use co_core::daemon::{self, Daemon, NoSocket, Socket, StoreId, StoreKind};
 use co_core::{
-    Build, Clock, Config, EachWay, Env, Home, Pid, Proc, Refusal, RoleSettings, SessionRecords, System, SystemClock,
+    Build, Clock, Config, EachWay, Env, Home, Pid, Proc, Refusal, RoleSettings, SessionRecords, SettingsReader, System,
+    SystemClock,
 };
 use co_messages::files::Files;
 use co_messages::members::KeptStaff;
@@ -817,6 +818,10 @@ impl Cli {
             writeln!(io::stderr(), "{said}").ok();
             return ExitCode::FAILURE;
         }
+        SettingsReader {
+            built_from: provenance::committed(),
+        }
+        .serve();
         let env = Env::current();
         let mut out = io::stdout();
         let mut ctx = Context {
