@@ -14,13 +14,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use crate::messages::{Came, TakenOff, WatcherNotice};
-use co_core::by_id::ById;
 use co_core::details::Details;
 use co_core::{
     At, ChatTaskId, PullRequestRef, QuestionId, Refuses, Repo, RunRef, Sha, TaskId, WATCHER, Whole as _, WordId,
 };
 use co_github::Act;
 use co_store::Need;
+use co_store::by_id::ById;
 use co_store::store::CURRENT;
 use co_sys::{FileLock, OwnFolder as _};
 use jiff::civil::Date;

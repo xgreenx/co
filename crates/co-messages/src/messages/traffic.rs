@@ -4,7 +4,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use co_core::At;
-use co_core::by_id::ById;
+use co_store::by_id::ById;
 use jiff::Timestamp;
 
 use super::record::{MessageId, Sent};

@@ -1,6 +1,6 @@
 //! What is held for each of many ids.
 
-use co_core::by_id::ById;
+use co_store::by_id::ById;
 
 /// Breaks: in `ById::place`, a late id put at the end, or in `or_default`, a held value written anew.
 #[test]

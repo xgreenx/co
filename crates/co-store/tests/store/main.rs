@@ -5,6 +5,7 @@
 
 mod beside;
 mod board;
+mod by_id;
 mod copy;
 mod directory;
 mod guard;

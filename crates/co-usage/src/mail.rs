@@ -9,7 +9,7 @@ use std::str::FromStr;
 use std::{fs, io};
 
 use co_core::IfThere as _;
-use co_core::by_id::ById;
+use co_store::by_id::ById;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
