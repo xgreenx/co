@@ -932,6 +932,8 @@ fn a_take_names_its_taker_in_the_row_prints_what_to_read_before_code_and_tells_t
         "Open question: Q1 Should the courier pay?\n{ask}\
          {0}/A has no steps yet. Write how it is built: `co plan steps {0}/A --body-file -`, a line each. `co` marks \
          those that begin with `request:`, `merged:` or `live:` itself.\n\
+         You have 45 min to finish this task. Choose the way of work that delivers the task in time or earlier, with best \
+         performance and perfect or almost perfect quality.\n\
          sent M-0001 to local_team-lead: dry-team-lead; rang the session of dry-team-lead\n",
         case.task
     );

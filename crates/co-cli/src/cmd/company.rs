@@ -50,6 +50,7 @@ use co_review::next_piece::{PieceAsk, PieceRoute};
 use co_review::plan::{HandFile, Planned, Rewrite};
 use co_review::pr_row::{OpenRow, RowLine, RowOfPr};
 use co_review::split::{Needs, SplitAnswer};
+use co_review::time_given::Times;
 use co_review::verdict::{Judgment, Word};
 use co_review::wanted::Wanted;
 use co_store::Row;
@@ -459,6 +460,15 @@ impl Command for ForwardArgs {
                         // The row is taken, whatever its steps are.
                         Err(why) => out.print(format_args!("{row}: its steps are not known: {why}\n"))?,
                     }
+                }
+                match Times::of(co.build) {
+                    Ok(times) => {
+                        if let Some(times) = times {
+                            out.print(times.given([row].into_iter().chain(&took.joined)))?;
+                        }
+                    }
+                    // The rows are taken, whatever their time is.
+                    Err(why) => out.print(format_args!("The time for this is not known: {why}\n"))?,
                 }
                 if let Some(with) = took.with() {
                     out.print(format_args!(

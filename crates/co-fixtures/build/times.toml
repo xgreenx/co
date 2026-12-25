@@ -1,0 +1,8 @@
+# How long a row of a plan may take, by its points: `co take` tells its taker. Rows taken together add up.
+[points]
+0 = "30m"
+1 = "30m"
+2 = "45m"
+3 = "1h"
+5 = "1h30m"
+8 = "2h"
