@@ -752,7 +752,7 @@ fn a_request_names_the_only_open_row_of_its_author_or_the_one_given() -> Outcome
 }
 
 /// Linked again for a row that goes on, a request would merge with the held row's work in it. Breaks: let the link drop
-/// the held row, or forget it once another member links the request; or refuse one that keeps it, or that drops a row the
+/// the held row, or forget it once another member links the request, also where it names both; or refuse one that keeps it, or that drops a row the
 /// stop leaves out.
 #[test]
 fn a_link_drops_no_row_that_the_stop_holds() -> Outcome {
@@ -799,6 +799,10 @@ fn a_link_drops_no_row_that_the_stop_holds() -> Outcome {
     desk.write_as("security-auditor", moved)?;
     let refused = linked("security-auditor", "B", &[]).refused();
     assert!(refused.starts_with(&says), "{refused}");
-    assert_eq!(linked("security-auditor", "A", &[])?, RowOfPr::Named(vec!["A".into()]));
+    assert_eq!(
+        linked("security-auditor", "B", &["A"])?,
+        RowOfPr::Named(vec!["A".into(), "B".into()]),
+        "row A stays, though only B is written yet"
+    );
     Ok(())
 }
