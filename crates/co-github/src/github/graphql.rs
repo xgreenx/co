@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::Hash;
-use std::time::Duration;
 
 use co_core::{At, Conclusion, PrState, PullRequestRef, Repo, Sha};
 use indexmap::{IndexMap, IndexSet};
@@ -397,9 +396,6 @@ struct NamedWorkflow {
 }
 
 impl CheckedCommit {
-    /// How long after its last check ended a head without any workflow may still get its first one.
-    const SETTLES: Duration = Duration::from_secs(60);
-
     /// What the head's checks wait for and GitHub's rollup leaves out: each workflow that goes on while none of its
     /// listed jobs does, and before the first workflow, that one, while the head's checks are fresh at `now`.
     fn to_come(&self, now: At) -> Vec<String> {
@@ -419,8 +415,8 @@ impl CheckedCommit {
         }
         if newest.is_empty() {
             let last = contexts.iter().filter_map(|context| context.ended()).max();
-            let fresh = last.is_some_and(|last| now < last + Self::SETTLES);
-            return fresh.then(|| "the first workflow".to_owned()).into_iter().collect();
+            let fresh = last.is_some_and(|last| now < Ci::settled(last));
+            return fresh.then(|| Ci::FIRST_WORKFLOW.to_owned()).into_iter().collect();
         }
         let goes_on = |id: &str| {
             let mut own = contexts
