@@ -29,7 +29,7 @@ impl Company<'_> {
     /// What `by`, who ends the row of `ending`, said of each that was `asked`, as the end records it. A note is one it
     /// wrote, and a fault goes on the list of gripes by `write`. Refused with the gripes near a fault, while it has not
     /// said whether one of them is meant.
-    pub(super) fn said(
+    pub(crate) fn said(
         &self,
         write: &mut Write<'_>,
         ending: &Ending<'_>,
@@ -118,7 +118,7 @@ impl Company<'_> {
     }
 
     /// Counts the time that a row's runs `waited` for their turn, on the one gripe that `co` keeps of it.
-    pub(super) fn count_waits(&self, write: &mut Write<'_>, waited: SignedDuration) -> Result<(), CompanyError> {
+    pub(crate) fn count_waits(&self, write: &mut Write<'_>, waited: SignedDuration) -> Result<(), CompanyError> {
         let Some(minutes) = minutes(waited) else {
             return Ok(());
         };

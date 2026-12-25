@@ -27,7 +27,7 @@ pub struct MetAnswer {
 
 /// What keeps a thing that went wrong from the next member.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Saying {
+pub(crate) enum Saying {
     /// A note the member wrote.
     Note(NoteId),
     /// This gripe on the list, named once more.
@@ -135,7 +135,7 @@ impl Asked {
     }
 
     /// Each with its number and its answer.
-    pub(super) fn answers(self) -> impl Iterator<Item = (usize, Met, Saying)> {
+    pub(crate) fn answers(self) -> impl Iterator<Item = (usize, Met, Saying)> {
         let numbered = (1..).zip(self.0);
         numbered.filter_map(|(number, (met, saying))| Some((number, met, saying?)))
     }
