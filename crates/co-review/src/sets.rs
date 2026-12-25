@@ -51,7 +51,7 @@ struct AtOnce {
     /// Of a reviewer, beside the closing one; none for no limit.
     #[serde(default)]
     review: Option<usize>,
-    /// How many of them are the first of the role, in its first review of a task.
+    /// How many of them are the first of the role, in its first review of a row of the plan.
     #[serde(default)]
     first: usize,
 }
@@ -105,7 +105,7 @@ pub(crate) struct OfRole<'a> {
     pub(crate) all: Vec<RoleQuestion<'a>>,
     /// The one that ends every review.
     pub(crate) closing: Option<RoleQuestion<'a>>,
-    /// How many of the first the role's first review of a task is asked.
+    /// How many of the first the role's first review of a row is asked.
     pub(crate) first: usize,
     /// How many one review is asked beside the closing one.
     pub(crate) places: usize,

@@ -1,7 +1,7 @@
-//! Which of its role's questions a reviewer is asked as a task goes on: at a later head, beside another reviewer, on
-//! another pull request.
+//! Which of its role's questions a reviewer is asked as a row of the plan goes on: at a later head, beside another
+//! reviewer, on another pull request.
 
-use co_core::{Assigned, PrLinked, Sha, Verdict};
+use co_core::{Assigned, PrLinked, PrRow, Sha, Verdict};
 use co_fixtures::tasks::{HEAD, URL, pull};
 use co_review::answers::AskedAt;
 
@@ -113,8 +113,8 @@ fn names(said: &str) -> Vec<String> {
     listed.map(name).collect()
 }
 
-/// Breaks: leave out the role's first two or the closing one; ask one that the change is in no scope of; put one that
-/// fits by its scope after those that fit any change.
+/// Breaks: leave out the role's first two or the closing one; put one that fits by its scope after those that fit any
+/// change.
 #[test]
 fn a_first_review_is_asked_the_role_s_first_then_what_fits_the_change() -> Outcome {
     let case = Case::picks()?;
@@ -149,6 +149,19 @@ fn each_later_head_is_asked_what_was_not_asked_yet_then_the_longest_ago() -> Out
     case.approved("peer", &case.head)?;
     case.push(&head(2), STATEMENT);
     assert_eq!(case.names("peer", URL)?, ["hack", "caller", "same", "claim"]);
+    Ok(())
+}
+
+/// Break: ask one whose scope the change is not in, where nothing else is left that nobody was asked.
+#[test]
+fn a_question_of_another_scope_is_never_asked() -> Outcome {
+    let mut case = Case::picks()?;
+    for key in ["peer", "second"] {
+        case.names(key, URL)?;
+        case.approved(key, &case.head)?;
+    }
+    case.push(&head(1), SHAPE);
+    assert_eq!(case.names("peer", URL)?, ["caller", "same", "shape", "claim"]);
     Ok(())
 }
 
@@ -206,20 +219,39 @@ fn a_question_that_led_to_a_finding_comes_back_once() -> Outcome {
     Ok(())
 }
 
-/// Break: start each pull request of a task over.
+/// Breaks: start each pull request of a row over; count those of another row, or of none.
 #[test]
-fn another_pull_request_of_the_task_goes_on_where_the_first_stopped() -> Outcome {
+fn another_pull_request_of_the_row_goes_on_where_the_first_stopped() -> Outcome {
     let mut case = Case::picks()?;
-    case.names("peer", URL)?;
-    let ten = URL.replace("/pull/9", "/pull/10");
-    assert_ne!(ten, URL);
-    let linked = PrLinked {
-        url: pull(&ten),
-        author: String::new(),
-    };
-    case.desk.write_to(&case.desk.task, "developer", linked)?;
-    case.github.add(&ten, HEAD, &["src/net.rs"]);
+    let [ten, eleven, twelve] = [10, 11, 12].map(|n| URL.replace("/pull/9", &format!("/pull/{n}")));
+    for (url, row) in [
+        (URL, Some("A")),
+        (&ten, Some("A")),
+        (&eleven, Some("B")),
+        (&twelve, None),
+    ] {
+        let linked = PrLinked {
+            url: pull(url),
+            author: String::new(),
+        };
+        if url != URL {
+            case.desk.write_to(&case.desk.task, "developer", linked)?;
+            case.github.add(url, HEAD, &["src/net.rs"]);
+        }
+        if let Some(row) = row {
+            let of = PrRow {
+                url: pull(url),
+                row: row.to_owned(),
+                beside: Vec::new(),
+            };
+            case.desk.write_to(&case.desk.task, "developer", of)?;
+        }
+    }
+    let first = ["caller", "same", "shape", "claim"];
+    assert_eq!(case.names("peer", URL)?, first);
     assert_eq!(case.names("peer", &ten)?, ["simpler", "names", "hack", "claim"]);
+    assert_eq!(case.names("peer", &eleven)?, first, "another row");
+    assert_eq!(case.names("peer", &twelve)?, first, "no row");
     Ok(())
 }
 
@@ -234,17 +266,14 @@ fn questions_of_older_settings_make_no_review_the_later_one() -> Outcome {
     Ok(())
 }
 
-/// Break: ask one question twice, or none, where the role has fewer than a review asks.
+/// Break: ask one question twice in one review, or none, where the role has fewer than a review asks.
 #[test]
 fn a_role_with_fewer_questions_than_places_is_asked_each_once() -> Outcome {
     let case = Case::picks()?;
     case.set("questions.toml", &PICKS.replace("review = 3", "review = 30"))?;
     let all = ["caller", "same", "shape", "simpler", "names", "hack", "claim"];
     assert_eq!(case.names("peer", URL)?, all);
-    let mut second = case.names("second", URL)?;
-    second.sort_unstable();
-    let mut sorted = all.map(str::to_owned);
-    sorted.sort_unstable();
-    assert_eq!(second, sorted);
+    let again = ["caller", "same", "simpler", "shape", "names", "hack", "claim"];
+    assert_eq!(case.names("second", URL)?, again, "in the file's order");
     Ok(())
 }

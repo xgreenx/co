@@ -1,5 +1,5 @@
-//! Which of its role's questions a reviewer is asked, counted over every pull request of a task: those that nobody was
-//! asked there come before those that somebody was. A question at a head that is not the newest counts as asked where
+//! Which of its role's questions a reviewer is asked, counted over the pull requests of one row of the plan, or over one
+//! that is of no row: those that nobody was asked there come before those that somebody was. A question at a head that is not the newest counts as asked where
 //! the reviewer gave its verdict there.
 
 use std::collections::HashMap;
@@ -15,31 +15,31 @@ use crate::scope::InScope;
 use crate::sets::{OfRole, RoleQuestion};
 
 /// The lines of a task that a pick for one review reads.
-pub(super) struct Past<'r> {
+pub(crate) struct Past<'r> {
     /// Every line of the task, in the order they were written.
-    pub(super) rows: &'r [AnswerRow],
+    pub(crate) rows: &'r [AnswerRow],
     /// The task, with its verdicts.
-    pub(super) task: &'r Task,
-    pub(super) role: &'r RoleKey,
+    pub(crate) task: &'r Task,
+    pub(crate) role: &'r RoleKey,
     /// The review.
-    pub(super) at: AskedAt<'r>,
-    pub(super) session: &'r str,
+    pub(crate) at: AskedAt<'r>,
+    pub(crate) session: &'r str,
 }
 
 /// The questions of one review.
 #[derive(Debug, Default)]
-pub(super) struct Pick<'q> {
-    pub(super) questions: Vec<Picked<'q>>,
+pub(crate) struct Pick<'q> {
+    pub(crate) questions: Vec<Picked<'q>>,
     /// No line holds that this reviewer is asked them here.
-    pub(super) new: bool,
+    pub(crate) new: bool,
 }
 
 /// A question that a review is asked.
 #[derive(Clone, Debug)]
-pub(super) struct Picked<'q> {
-    pub(super) question: RoleQuestion<'q>,
+pub(crate) struct Picked<'q> {
+    pub(crate) question: RoleQuestion<'q>,
     /// The finding it led to, where nobody was asked it since.
-    pub(super) led: Option<Led>,
+    pub(crate) led: Option<Led>,
 }
 
 /// A line that asks a reviewer in the role.
@@ -52,7 +52,7 @@ struct AskedLine<'r> {
 
 /// A finding that a question led to. A question that leads to one again at a later head comes back once more.
 #[derive(Clone, Debug)]
-pub(super) struct Led {
+pub(crate) struct Led {
     /// Who wrote it.
     by: String,
     /// Its first line.
@@ -71,7 +71,7 @@ impl fmt::Display for Led {
 /// Where a question stands in the line, the first asked first; the file's order decides between equals.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum Turn {
-    /// One of the role's first, in the first review of the task by the role.
+    /// One of the role's first, in the first review of the row by the role.
     First,
     /// It led to a finding on this pull request at another head, and was not asked there since.
     Led,
@@ -86,7 +86,7 @@ enum Turn {
 impl<'r> Past<'r> {
     /// The questions of `of_role` for this review: those it was asked before, else the ones whose turn it is, and the
     /// closing one.
-    pub(super) fn pick<'q>(&self, of_role: OfRole<'q>) -> Pick<'q> {
+    pub(crate) fn pick<'q>(&self, of_role: OfRole<'q>) -> Pick<'q> {
         if let Some((line, asked)) = self.asked_here() {
             let before = Past {
                 rows: &self.rows[..line],
@@ -172,7 +172,13 @@ impl<'r> Past<'r> {
         row.url == *self.at.pr && row.sha == *self.at.sha
     }
 
-    /// The lines that ask a reviewer in the role: at the newest head of a pull request each, at any other where the
+    /// Whether the pull request `url` is this one or of a row of the plan that this one is of.
+    fn counts(&self, url: &PullRequestRef) -> bool {
+        let of_row = |row: &String| self.task.rows_of(url).contains(row);
+        url == self.at.pr || self.task.rows_of(self.at.pr).iter().any(of_row)
+    }
+
+    /// The lines that ask a reviewer in the role about a pull request that counts: at the newest head of a pull request each, at any other where the
     /// reviewer gave its verdict.
     fn asked(&self) -> Vec<AskedLine<'r>> {
         let mut newest: HashMap<&PullRequestRef, &Sha> = self.rows.iter().map(|row| (&row.url, &row.sha)).collect();
@@ -180,7 +186,9 @@ impl<'r> Past<'r> {
         let rows = self.rows.iter().enumerate();
         let asked = rows.filter_map(|(number, row)| match &row.body {
             RowBody::ReviewAsked { role, questions }
-                if role == self.role && (newest.get(&row.url) == Some(&&row.sha) || self.verdict(row).is_some()) =>
+                if role == self.role
+                    && self.counts(&row.url)
+                    && (newest.get(&row.url) == Some(&&row.sha) || self.verdict(row).is_some()) =>
             {
                 Some(AskedLine {
                     number,
