@@ -265,7 +265,7 @@ impl<S: Serves<Route = StaffRoute>> Serves for TaskTalk<S> {
         if let Some(task) = &task {
             all.extend(self.questions(task));
         }
-        all.extend(Piece::by_day(reader.named(merges.unwrap_or_default(), repos)));
+        all.extend(Piece::by_day(reader.shown_merges(merges.unwrap_or_default(), repos)));
 
         let list = self.at_work.serve(()).map_err(Refusal::of)?;
         let judge = Judge {

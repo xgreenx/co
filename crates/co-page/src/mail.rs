@@ -94,7 +94,7 @@ impl<S: Send + Sync> Serves for Unread<S> {
             let mut all: BTreeMap<_, _> = of_task.into_iter().map(Piece::said).collect();
             self.talk.add_answers(&mut all)?;
             all.extend(self.talk.questions(&task));
-            all.extend(Piece::by_day(reader.named(merges, repos)));
+            all.extend(Piece::by_day(reader.shown_merges(merges, repos)));
             let read = upto.of(&task);
             let (mut unread, mut asks) = (0, false);
             for (place, piece) in all.iter().filter(|(_, piece)| judge.mail(piece).is_some()) {

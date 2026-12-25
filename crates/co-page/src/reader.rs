@@ -42,7 +42,7 @@ impl Reader {
     }
 
     /// Those of `merges`, of a task with the repositories `repos`, that the page may name.
-    pub(crate) fn named(&self, merges: Vec<(PullRequestRef, At)>, repos: &[Repo]) -> Vec<(PullRequestRef, At)> {
+    pub(crate) fn shown_merges(&self, merges: Vec<(PullRequestRef, At)>, repos: &[Repo]) -> Vec<(PullRequestRef, At)> {
         let shown = |(pr, _): &(PullRequestRef, At)| !self.screen.names([pr.to_string().as_str()], repos);
         merges.into_iter().filter(shown).collect()
     }
