@@ -1,7 +1,7 @@
 //! Whose memory still holds a row they ended, until they begin an empty conversation.
 
 use co_core::{Every, ForWhom, MANAGER};
-use co_fixtures::github::{Batch, FakeGitHub};
+use co_fixtures::github::FakeGitHub;
 use co_review::finish::How;
 use co_review::fresh::EndedRow;
 use co_store::roster::{Began, Change, Roster};
