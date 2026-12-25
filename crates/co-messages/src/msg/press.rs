@@ -61,13 +61,13 @@ pub enum NotPressed {
     #[error("item {0} was pressed already")]
     Already(u32),
     /// No press of it waits: it was taken back, or its act began or ended meanwhile.
-    #[error("no press of item {0} waits any more: its act began, or the press ended")]
+    #[error("too late to cancel: item {0} has started or ended")]
     WaitsNot(u32),
     /// It stands in a pressed list that has not ended.
-    #[error("item {0} is part of the list that runs")]
+    #[error("item {0} is in the list that runs now")]
     InList(u32),
     /// The list took another step meanwhile.
-    #[error("the list went on meanwhile")]
+    #[error("the list has moved on. Look again")]
     ListMoved,
     /// The items make no list.
     #[error(transparent)]
@@ -91,16 +91,16 @@ pub enum NotPressed {
     #[error("item {0} can't be pressed now: {1}")]
     Stopped(u32, String),
     /// It takes the owner's passkey, and the press came over the internet without it.
-    #[error("item {0} takes your passkey")]
+    #[error("item {0} needs your passkey")]
     Passkey(u32),
     /// The same for letting merge lines merge by themselves.
-    #[error("turning it on takes your passkey")]
+    #[error("turning it on needs your passkey")]
     OnTakesPasskey,
     /// What came with the press is not the word of the owner's passkey for it.
-    #[error("your passkey did not sign this press: press again")]
+    #[error("your passkey didn't confirm this press. Press again")]
     Unsigned,
     /// Its button does something else than when it was read.
-    #[error("item {0} has changed since it was read")]
+    #[error("item {0} has changed since you opened it. Close it and open it again")]
     Changed(u32),
     /// GitHub does not say how the act stands.
     #[error("GitHub did not say what stands there: {0}")]
@@ -439,7 +439,7 @@ impl Pressing {
             let seen = match seen {
                 // The step after it was never written down, so it did not start.
                 Seen::Done { .. } if press.goes_on() => Seen::NotDone {
-                    why: "The approval is given. The merge was not started: the daemon stopped, or GitHub showed the approval late.".to_owned(),
+                    why: "You approved it, but it isn't merged yet. Press again.".to_owned(),
                 },
                 seen => seen,
             };
@@ -650,7 +650,7 @@ impl Begun {
             now = match pressing.next(&item, &browser, step, next) {
                 Ok(written) => written,
                 Err(why) => {
-                    let why = format!("The approval is given, and the merge was not started: {why}");
+                    let why = format!("You approved it, but it isn't merged yet: {why}");
                     return pressing.tell(item.n, Seen::NotDone { why });
                 }
             };

@@ -211,8 +211,8 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
         };
         let lock = match self.lock(act) {
             Ok(Some(lock)) => lock,
-            Ok(None) => return not_done("another start on the same page still runs, so nothing was started".into()),
-            Err(e) => return not_done(format!("its lock can't be taken, so nothing was started: {e}")),
+            Ok(None) => return not_done("an earlier press on it is still running, so nothing was started".into()),
+            Err(e) => return not_done(format!("it couldn't be started. Press again: {e}")),
         };
         self.started(Start { act, doer, before }, on.as_ref(), &lock)
     }

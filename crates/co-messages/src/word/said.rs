@@ -96,22 +96,22 @@ pub enum NotSaid {
     #[error("the files do not read: {0}")]
     Files(io::Error),
     /// The text is too long.
-    #[error("a text of {0} characters: at most {LONGEST} fit")]
+    #[error("your text is too long: {0} characters, {LONGEST} fit")]
     Long(usize),
     /// The text holds a character that steers a terminal.
-    #[error("the text holds a control character")]
+    #[error("your text has a hidden character. Type it again, or paste it without formatting")]
     Control,
     /// The text holds a credential.
-    #[error("the text holds what looks like a credential, so it was written nowhere")]
+    #[error("your text seems to hold a password or a key, so we didn't save it")]
     Secret,
     /// The browser said too much at once: its next word is taken in so many seconds.
-    #[error("{MOST} words a minute from one browser: the next one goes in {0} s")]
+    #[error("too many messages in a minute. Try again in {0} seconds")]
     Often(i64),
     /// The item was written anew since the owner read it.
-    #[error("item {0} has changed since you read it")]
+    #[error("item {0} has changed since you read it. Read it again, then answer")]
     Changed(u32),
     /// The item is off the list.
-    #[error("item {} is not on your list any more", .0.0)]
+    #[error("item {} is not on your list any more: it was answered or taken off", .0.0)]
     Gone(#[from] NotListed),
     /// No such member is at work.
     #[error("no member {0} is at work")]
@@ -132,13 +132,13 @@ pub enum NotSaid {
     #[error("{0} is more than 30 days away")]
     Far(At),
     /// No word has this number.
-    #[error("no word {0} is in this Mac's own log: it is no word of the owner's")]
+    #[error("we can't find the answer {0}")]
     NoWord(WordId),
     /// The word can't be taken back.
     #[error("{0} can't be taken back")]
     Fixed(WordId),
     /// The form was sent before with something else in it.
-    #[error("this form was sent already, as {0}")]
+    #[error("you sent this already, as {0}")]
     Sent(WordId),
     /// The item gives no mark.
     #[error("item {n} does not read: {source}")]
@@ -149,7 +149,7 @@ pub enum NotSaid {
         source: serde_json::Error,
     },
     /// The sentence is not the one the owner read.
-    #[error("the sentence has changed since you read it")]
+    #[error("this has changed since you opened it. Close it and open it again")]
     Reworded,
     /// The sentence gives no mark.
     #[error("the sentence gives no mark: {0}")]

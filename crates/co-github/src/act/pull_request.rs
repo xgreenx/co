@@ -34,9 +34,9 @@ impl Pulled {
             MergeableState::Clean | MergeableState::HasHooks | MergeableState::Unstable => return None,
             MergeableState::Blocked | MergeableState::Behind if before.passes_rules() => return None,
             MergeableState::Blocked => {
-                format!("a rule of {into} holds it back, such as a check or an approval that it lacks")
+                "a check or an approval is still missing".into()
             }
-            MergeableState::Behind => format!("it is behind {into}, and a rule asks for the newest"),
+            MergeableState::Behind => format!("it has to be updated with {into} first"),
             MergeableState::Dirty => format!("it conflicts with {into}"),
             MergeableState::Unknown => "GitHub hasn't worked out yet whether it can merge".into(),
             MergeableState::Other(other) => format!("GitHub calls its merge {other:?}"),
@@ -192,7 +192,7 @@ impl OnGitHub for OnPull<'_> {
                 }
             } else {
                 Stood::Never(format!(
-                    "it was merged otherwise: {} into {} by {by}",
+                    "{by} merged it otherwise: {} into {}",
                     pull.head.sha, pull.base.name
                 ))
             });
