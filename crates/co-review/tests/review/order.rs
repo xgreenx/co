@@ -66,7 +66,7 @@ fn a_given_row_the_plan_lacks_leaves_the_plan_and_is_named() -> Outcome {
     ];
     let orders = desk.co("manager").order(&rows, true)?;
     assert!(orders.ordered.is_empty());
-    let named = |task: &str, row: &str| Ungiven {
+    let named = |task: &str, row: &str| Ungiven::Unopen {
         task: task.to_owned(),
         row: row.to_owned(),
     };

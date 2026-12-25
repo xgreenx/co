@@ -127,7 +127,7 @@ impl Company<'_> {
         let mut orders = orders.into_inner();
         let elsewhere = given.iter().filter(|one| !open.contains(&one.task));
         orders.left.extend(elsewhere.map(|one| {
-            Left::from(Ungiven {
+            Left::from(Ungiven::Unopen {
                 task: one.task.clone(),
                 row: one.row.clone(),
             })
