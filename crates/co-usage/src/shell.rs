@@ -327,7 +327,7 @@ impl Ran {
 
     /// `line` without its heredocs, and with none of their operators, which would open one when it is read again. The
     /// words of a list stand without the quotes round them all, and what an `echo` prints into the line stands there.
-    fn unfed(line: &str) -> String {
+    pub fn unfed(line: &str) -> String {
         let script = Ran::without_heredocs(line);
         let script = HEREDOC.replace_all(&script, |found: &Captures<'_>| found[0].replacen("<<", " ", 1));
         let script = LISTED.replace_all(&script, "$1");

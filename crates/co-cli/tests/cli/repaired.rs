@@ -327,6 +327,8 @@ fn a_build_that_a_member_starts_past_the_queue_is_refused_with_the_line_that_que
         ("`which cargo` test engine", "cargo test engine"),
         ("echo \"$(which cargo) of today\"; cargo test", "cargo test"),
         ("out=\"$(cargo test 2>&1)\"", "cargo test"),
+        ("python3 - <<'END'\nprint(1)\nEND\ncargo test", "cargo test"),
+        ("echo \"$(cat <<'END'\nnotes\nEND\ncargo test)\"", "cargo test"),
         ("echo \"$(cd engine; cargo test)\"", "cargo test"),
     ] {
         let decision = desk.answer(line)?.ok_or_else(|| format!("{line}: a refusal"))?;

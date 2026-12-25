@@ -100,7 +100,8 @@ impl PastQueue {
     /// What `line` starts past the queue whose settings are `lanes`, a shell's own line in it and what stands in a
     /// `$(…)` included.
     pub fn of(lanes: &Lanes, line: &str) -> Option<PastQueue> {
-        let line = Ran::without_heredocs(line);
+        // Read again, a heredoc's operator would open one that takes in the commands behind it.
+        let line = Ran::unfed(line);
         let line = LOOKED_UP.replace_all(&line, "$1");
         let own = Ran::all(&line).into_iter().find_map(|ran| {
             let words: Vec<String> = iter::once(ran.program).chain(ran.args).collect();
