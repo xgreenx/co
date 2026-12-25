@@ -35,6 +35,8 @@ def files() -> dict[str, list[Path]]:
         named = NAME.fullmatch(path.name)
         if not named:
             raise Refused(f"changes/{path.name}: name it <what>.<section>.md, the section one of {', '.join(SECTIONS)}")
+        if path.is_symlink() or not path.is_file():
+            raise Refused(f"changes/{path.name}: it is no file of its own")
         lines = path.read_text().splitlines()
         if not lines or not lines[0].startswith("- ") or any(line and line[:2] not in ("- ", "  ") for line in lines):
             raise Refused(f"changes/{path.name}: write list items, `- ` before each and two spaces before what follows")
@@ -59,6 +61,8 @@ def part(written: str, found: dict[str, list[Path]]) -> str:
     """The next version's part: what is `written` in the open one, and each file's items at the end of its section."""
     titles = "|".join(map(re.escape, SECTIONS.values()))
     pieces = re.split(rf"^({titles})$", written, flags=re.MULTILINE)
+    if re.search(r"^- ", pieces[0], flags=re.MULTILINE):
+        raise Refused("CHANGELOG.md: an item stands above the first section of the open part")
     old = dict(zip(pieces[1::2], pieces[2::2]))
     texts = {
         title: "\n".join(text.strip("\n") for text in [old.get(title, ""), *map(Path.read_text, found[section])] if text)
