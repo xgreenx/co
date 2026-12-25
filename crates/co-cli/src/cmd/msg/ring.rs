@@ -88,12 +88,13 @@ impl Ring {
         // reading again only the logs that changed.
         let kept = Arc::new(KeptStaff::of(Arc::clone(store.reading())));
         let limits = build.limits().map_err(|e| refused(&e))?;
-        let fresh_start = Config::load(build).map_err(|e| refused(&e))?.routing.fresh_start;
+        let routing = Config::load(build).map_err(|e| refused(&e))?.routing;
         let company = Company {
             store: Arc::clone(store.reading()),
             kept: kept.clone(),
             limits,
-            fresh_start,
+            fresh_start: routing.fresh_start,
+            allowance: routing.allowance,
             work: home.work(),
             questions: Box::new(Asked(daemon.clone())),
         };
@@ -150,6 +151,8 @@ pub struct Company {
     pub limits: StaffLimits,
     /// Whose sessions begin an empty conversation once a row of their own has ended.
     pub fresh_start: ForWhom,
+    /// The points a member may hold.
+    pub allowance: u8,
     /// The folder that holds the members' folders.
     pub work: PathBuf,
     /// The questions that rows wait for.
@@ -214,9 +217,13 @@ impl Read<'_> {
         };
         let served = &self.company.fresh_start;
         let Company {
-            store, work, questions, ..
+            store,
+            work,
+            questions,
+            allowance,
+            ..
         } = self.company;
-        let due = FreshStart { served, roster }.due(store, &**questions, work);
+        let due = FreshStart { served, roster }.due(store, &**questions, *allowance, work);
         due.inspect_err(|error| tracing::warn!(%error, "co_cli::cmd::msg::ring: who begins anew did not read"))
             .unwrap_or_default()
             .into_iter()

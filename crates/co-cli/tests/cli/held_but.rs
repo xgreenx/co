@@ -238,6 +238,7 @@ fn a_hold_that_leaves_rows_out_stops_no_turn() {
             kept,
             limits: StaffLimits::default(),
             fresh_start: ForWhom::default(),
+            allowance: 5,
             work: PathBuf::new(),
             questions: Box::new(Untold),
         };

@@ -7,11 +7,12 @@ use std::time::{Duration, SystemTime};
 
 use co_core::{At, Every, Finished, ForWhom, MANAGER, TEAM_LEAD};
 use co_review::fresh::{EndedRow, HandOver};
+use co_review::next_piece::PieceAsk::Ended;
 use co_store::raised::Stands;
 use co_store::roster::{Began, Change, Roster};
 use jiff::Timestamp;
 
-use crate::fixture::{Desk, LATER, Outcome, question};
+use crate::fixture::{Desk, LATER, Outcome, Refused as _, question};
 
 /// When `co` first heard of a conversation, before [`LATER`].
 const HEARD: &str = "2026-12-17T10:30:00+00:00";
@@ -167,5 +168,23 @@ fn a_note_counts_once_it_says_something_after_the_end() -> Outcome {
         File::options().write(true).open(&path)?.set_modified(written)?;
         assert_eq!(noted()?, counts, "{text:?}");
     }
+    Ok(())
+}
+
+/// Breaks: take a row, or name one, without a look at who begins an empty conversation first.
+#[test]
+fn a_member_that_waits_takes_no_row_and_hears_of_none() -> Outcome {
+    let all = || ForWhom::Every(Every::All);
+    let desk = desk(all())?.naming(all());
+    desk.plan(&[("F", "free (developer)", "any", "open")])?;
+    desk.begins("dev-row", "c-1", HEARD, false)?;
+    let desk = desk.later();
+    desk.logs_end("dev-row", "A", None)?;
+    let refused = desk.co("dev-row").take(desk.id(), "F").refused();
+    assert!(refused.starts_with("you ended row A of "), "{refused}");
+    assert_eq!(desk.piece("dev-row", Ended)?, None);
+    desk.begins("dev-row", "c-2", CLEARED, true)?;
+    assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some("F"));
+    desk.co("dev-row").take(desk.id(), "F")?;
     Ok(())
 }

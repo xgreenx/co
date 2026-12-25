@@ -13,7 +13,7 @@ use co_store::task::{TaskFile, Tasks as _};
 use jiff::Timestamp;
 
 use crate::company::{Company, CompanyError, Named as _};
-use crate::last_row::Board;
+use crate::last_row::{Board, Crew};
 
 /// A row that a member finished or let go of. One that its lead gave up is not the lead's own work.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -128,12 +128,13 @@ impl FreshStart<'_> {
 
     /// Those of [`FreshStart::awaiting`] whose memory nothing needs any more: none that still writes a row it took in
     /// the same conversation, which it can work on now and has no open request for. `questions` tells those that rows
-    /// wait for: one it does not know would pass for a wait, and a half-written row for nothing to remember. `work`
-    /// holds the members' folders.
+    /// wait for: one it does not know would pass for a wait, and a half-written row for nothing to remember. `allowance`
+    /// is what a member may hold, and `work` holds the members' folders.
     pub fn due(
         &self,
         store: &ReadStore,
         questions: &dyn TellsQuestions,
+        allowance: u8,
         work: &Path,
     ) -> Result<BTreeMap<String, Due>, CompanyError> {
         let awaiting = self.awaiting(store)?;
@@ -144,7 +145,7 @@ impl FreshStart<'_> {
         let plan = |id: &str| store.text(id, TaskFile::Plan);
         let listing = store.tasks()?;
         let told = questions.named_in(store, &listing.tasks)?;
-        let board = Board::of(roster.members(), listing, plan, store.now(), &told)?;
+        let board = Board::of(Crew::of(roster, allowance), listing, plan, store.now(), &told)?;
         let due = awaiting.into_iter().filter_map(|(session, ended)| {
             let (member, running) = (roster.by_session(&session)?, roster.running.get(&session)?);
             let writes = board.to_start(member).iter().any(|row| {
@@ -169,7 +170,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// Those of [`Company::awaiting_fresh`] whose memory nothing needs any more, as [`FreshStart::due`] finds them;
     /// `work` holds the members' folders.
     pub fn due_fresh(&self, roster: &Roster, work: &Path) -> Result<BTreeMap<String, Due>, CompanyError> {
-        let (served, store) = (&self.config.routing.fresh_start, self.store.as_ref());
-        FreshStart { served, roster }.due(store, &*self.questions, work)
+        let routing = &self.config.routing;
+        let served = &routing.fresh_start;
+        FreshStart { served, roster }.due(self.store.as_ref(), &*self.questions, routing.allowance, work)
     }
 }

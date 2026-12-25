@@ -97,6 +97,7 @@ impl<'r> Row<'r> {
             reach: self.reach.clone(),
             word: None,
             keeps: None,
+            wanted: None,
         })
     }
 }
@@ -974,6 +975,7 @@ fn a_source_in_a_task_folder_spelt_unlike_it_is_refused() -> Outcome {
         word: None,
         asked: None,
         keeps: None,
+        wanted: None,
     };
     assert!(cited.source.check(&disk.store, &cited.words).is_err());
     cited.source = ".tasks/T-0014/intake.md:1".parse()?;

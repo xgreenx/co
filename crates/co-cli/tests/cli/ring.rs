@@ -60,6 +60,7 @@ fn limited(lines: &[&str], limits: StaffLimits) -> (GitStore, Company) {
         kept,
         limits,
         fresh_start: ForWhom::Every(Every::All),
+        allowance: 5,
         work: PathBuf::new(),
         questions: Box::new(Untold),
     };

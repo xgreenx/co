@@ -152,6 +152,7 @@ fn decision(before: &str, line: &str, approvals: &Approvals, store: &Store) -> R
         reach: decision.reach,
         word: decision.word,
         keeps: None,
+        wanted: None,
     };
     let (_, written) = ledger.add(draft.checked(approvals, store)?, decision.at)?;
     Ok(written.line()?)

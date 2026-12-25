@@ -97,6 +97,8 @@ pub struct Routing {
     pub fresh_start: ForWhom,
     /// From when a row that names a member is open to the others of its role; never where nothing says it.
     pub named_rows_free: Option<At>,
+    /// The most points a member has in work, and that one take gives.
+    pub allowance: u8,
 }
 
 impl Routing {
@@ -229,6 +231,8 @@ pub(crate) struct RoutingFile {
     #[serde(default)]
     fresh_start: ForWhom,
     named_rows_free: Option<At>,
+    #[serde(default = "five")]
+    allowance: u8,
     triage: Triage,
     review: Review,
     escalation: Escalation,
@@ -265,6 +269,11 @@ struct Escalation {
     topic: IndexMap<String, String>,
 }
 
+/// What a member may hold where the file does not say.
+fn five() -> u8 {
+    5
+}
+
 impl TryFrom<RoutingFile> for Routing {
     type Error = ConfigError;
 
@@ -298,6 +307,7 @@ impl TryFrom<RoutingFile> for Routing {
             news: raw.news,
             fresh_start: raw.fresh_start,
             named_rows_free: raw.named_rows_free,
+            allowance: raw.allowance,
         })
     }
 }
