@@ -1719,6 +1719,48 @@ fn a_search_from_above_a_folder_closed_by_name_is_stopped_whatever_files_it_name
     Ok(())
 }
 
+/// What `ls -d` prints of a full path into a variable gives a search no option, as long as no name on the disk could.
+/// Breaks: judge the variable as unknown, and the first lines are refused; look at no name on the disk, and one with a
+/// blank hands the search an option; take the first name alone, or a variable that is set again; or let programs of the
+/// line's own folder be the searcher.
+fn listed_names_are_no_options(desk: &Desk, place: &Path) -> Outcome {
+    let work = desk.home.path().join("work");
+    for folder in ["zone-a", "zone-b", "tools"] {
+        fs::create_dir_all(work.join(folder))?;
+    }
+    let search = "grep -rlE \"key|b\" $D ~/work --include='*.rs' --include='*.toml' 2>/dev/null | head";
+    let runs = [
+        format!("D=$(ls -d ~/work/zone-a); {search}"),
+        format!("D=$(ls -d ~/work/*zone* $HOME/work/tools 2>/dev/null | head -1); ls $D | head -20; {search}"),
+        format!("export PATH=\"$HOME/work/tools:$PATH\"; D=$(ls -d ~/work/zone-a); {search}"),
+        "D=$(ls -d ~/work/zone-a); grep -r --include='*.rs' key \"$D\" ~/work".to_owned(),
+    ];
+    for line in &runs {
+        assert!(!desk.refuses(line)?, "refused: {line}");
+    }
+    let first = "D=$(ls -d ~/work/*zone* | head -1)";
+    for line in [
+        format!("D=$(ls -d zone-a); {search}"),
+        format!("D=$(ls ~/work/zone-a); {search}"),
+        format!("D=$(ls -d ~/work/zone-a; b); {search}"),
+        format!("{first}; D=$(b); {search}"),
+        format!("{first}; read D; {search}"),
+        format!("for D in $(b); do {first}; done; {search}"),
+        format!("{first}; grep -r --include='*.rs' key \"$A $D $A\" ~/work"),
+        format!("D=$(ls -d ~/work/zone-a {}); {search}", place.display())
+            .replace("--include='*.rs'", "--include='*.js'"),
+    ] {
+        assert!(desk.refuses(&line)?, "runs: {line}");
+    }
+    fs::write(work.join("tools/grep"), "")?;
+    assert!(desk.refuses(&runs[2])?, "its own grep");
+    fs::create_dir(work.join("zone --include=*.js"))?;
+    assert!(desk.refuses(&runs[1])?, "a name that holds an option");
+    assert!(!desk.refuses(&runs[0])?);
+    fs::remove_dir(work.join("zone --include=*.js"))?;
+    Ok(())
+}
+
 /// Breaks: count no `--include`, and each of the first lines is refused; take one that isn't the whole filter; let a
 /// variable give a search options that its arguments don't show; or trust the list for a folder that changed since the
 /// walk.
@@ -1812,6 +1854,8 @@ fn a_search_for_files_of_a_kind_that_no_closed_folder_holds_passes() -> Outcome 
     ] {
         assert!(desk.refuses(line)?, "runs: {line}");
     }
+
+    listed_names_are_no_options(&desk, &place)?;
 
     let keys = "grep -r --include='*.pem' key ~/work";
     assert!(!desk.refuses(keys)?);

@@ -1,0 +1,1 @@
+- A search with `--include` that takes folders from `D=$(ls -d /full/path/*)` runs where no closed folder holds such files: the names on the disk are looked at, and one that could be read as an option still stops the line. A start such as `export PATH="$HOME/tool/bin:$PATH"` stops it no more, unless a folder there has its own `grep`, `egrep`, `ls` or `head`.

@@ -1,20 +1,26 @@
 //! What kinds of files a closed folder holds, by the endings of their names, and which kinds alone a search reads.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::LazyLock;
 
 use co_core::pattern;
 use co_usage::shell::Ran;
 use jiff::Timestamp;
-use regex::Regex;
+use regex::{Captures, Regex};
 use serde::{Deserialize, Serialize};
 
 use super::braced;
 
+/// More names than this in one variable are left to the shell.
+const MOST_LISTED: usize = 64;
+/// Text in single quotes, whose double quotes open nothing.
+static SINGLE: LazyLock<Regex> = pattern!(r"'[^']*'");
 /// Quoted text in which the shell runs nothing and sets nothing.
 static QUOTED: LazyLock<Regex> = pattern!(r#"(?s)'[^']*'|"(?:[^"\\`$]|\\.|\$\\.|\$\{\w+\}|\$[^(\{\["\\`$])*\$?""#);
 /// What may run, set or hide something in a line without its [`QUOTED`] text.
@@ -28,6 +34,15 @@ static REPEATS: LazyLock<Regex> = pattern!(r"\b(?:for|until|while)\b");
 static INNER: LazyLock<Regex> = pattern!(r"\$\(([^(]|$)");
 /// A searcher that a command's output may give an option.
 static GIVEN: LazyLock<Regex> = pattern!(r"\be?grep\b(?:[^;|&\n()]|>&|&>)*--include(?:[^;|&\n()]|>&|&>)*\$\(");
+/// A variable that takes the names `ls -d` prints of full paths.
+static LISTED: LazyLock<Regex> = pattern!(
+    r"(?x) \b(?<name>\w+)=\$\(ls\ -d(?<paths>(?:\ (?:~|\$HOME)?/[\w./*+@-]+)+)
+    (?:\ 2>/dev/null)?(?:\ ?\|\ ?head\ -(?:n\ ?)?\d+)?\)"
+);
+/// Folders that the line's start puts before the others that programs are looked for in.
+static FOLDERS_FIRST: LazyLock<Regex> = pattern!(
+    r#"^\s*export PATH=(?:"(?<quoted>(?:(?:\$HOME)?/[\w./+-]+:)+)\$PATH"|(?<bare>(?:(?:\$HOME)?/[\w./+-]+:)+)\$PATH)\s*(?:;|&&)"#
+);
 /// The operator of a heredoc whose text the shell leaves as it is.
 static AS_WRITTEN: LazyLock<Regex> = pattern!(r#"<<-?\s*(?:'\w+'|"\w+")"#);
 /// The words of bash and zsh that may change the shell they stand in. Any other program runs beside it.
@@ -39,6 +54,67 @@ const OWN: &str = "\
     mapfile nocorrect noglob popd print private pushd pushln r read readarray readonly rehash repeat return \
     sched select set setopt shift shopt source suspend time trap ttyctl typeset ulimit unalias unfunction unhash \
     unlimit unset unsetopt vared zcompile zformat zle zmodload zparseopts zregexparse zstyle";
+
+/// `line` with the names in place that `ls -d` prints into a variable, as `names` finds those of a full path on the disk.
+/// All of them stand there, also where the line takes the first ones alone. Left as it is: a variable that the line sets
+/// or names another way too, one of several names that stands in quotes, and any name with a sign that the shell reads,
+/// such as the blank before what would be an option.
+pub(crate) fn with_listed(line: &str, home: &str, names: impl Fn(&str) -> Option<Rc<[PathBuf]>>) -> String {
+    let put = |found: &Captures<'_>| {
+        let (all, name) = (&found[0], &found["name"]);
+        let printed = || {
+            let mut printed = Vec::new();
+            for path in found["paths"].split_whitespace() {
+                let path = path.replacen('~', home, 1).replacen("$HOME", home, 1);
+                for name in names(&path)?.iter() {
+                    printed.push(name.to_str().filter(|name| name.chars().all(plain_in_path))?.to_owned());
+                }
+            }
+            (printed.len() <= MOST_LISTED).then_some(printed)
+        };
+        let uses = [format!("${name}"), format!("${{{name}}}")].map(|used| line.matches(&used).count());
+        let named = line.split(|c: char| !c.is_ascii_alphanumeric() && c != '_');
+        let once = named.filter(|word| *word == name).count() == 1 + uses.iter().sum::<usize>();
+        let quoted = [Cow::Borrowed(line), SINGLE.replace_all(line, "")].iter().any(|line| {
+            let uses = line.match_indices('$').filter(|(at, _)| {
+                let used = line[at + 1..].trim_start_matches('{');
+                used.starts_with(name)
+            });
+            uses.map(|(at, _)| line[..at].matches('"').count())
+                .any(|before| before % 2 == 1)
+        });
+        match printed().filter(|printed| once && (printed.len() < 2 || !quoted)) {
+            Some(printed) => format!("{name}='{}'", printed.join(" ")),
+            None => all.to_owned(),
+        }
+    };
+    LISTED.replace_all(line, put).into_owned()
+}
+
+/// Whether `c` stands in a path that no shell reads in another way.
+fn plain_in_path(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-' | '+' | '@' | ',' | ':' | '=')
+}
+
+/// `line` without a start that has programs looked for in more folders first, where none of these holds a searcher or
+/// what lists names for one.
+pub(crate) fn without_folders_first<'l>(line: &'l str, home: &str) -> &'l str {
+    let Some(first) = FOLDERS_FIRST.captures(line) else {
+        return line;
+    };
+    let folders = first.name("quoted").or_else(|| first.name("bare"));
+    let mut folders = folders.iter().flat_map(|folders| folders.as_str().split(':'));
+    let own = |folder: &str| {
+        let folder = PathBuf::from(folder.replacen("$HOME", home, 1));
+        ["egrep", "grep", "head", "ls"]
+            .iter()
+            .any(|program| fs::symlink_metadata(folder.join(program)).is_ok())
+    };
+    match folders.any(|folder| !folder.is_empty() && own(folder)) {
+        true => line,
+        false => &line[first[0].len()..],
+    }
+}
 
 /// Whether each option of the searchers in `line` that keep to kinds of files stands among their arguments: neither what
 /// runs before them nor the hook's own variables give them one. `filled` is the line with its variables in place,

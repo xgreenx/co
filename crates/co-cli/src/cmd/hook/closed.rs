@@ -1118,6 +1118,11 @@ impl Look<'_> {
         let home = self.home.to_string_lossy();
         // Its brackets would end the word.
         let line = &*ASKED.replace_all(line, NoExpand("$PWD"));
+        // Only a search that keeps to kinds of files asks whether a variable holds an option.
+        let listed = line
+            .contains("--include")
+            .then(|| kinds::with_listed(line, &home, |path| self.disk.filled(path)));
+        let line = listed.as_deref().unwrap_or(line);
         let filled = Ran::with_variables(line, &home);
         let filled = filled
             .replace("$(echo ~)", &home)
@@ -1136,7 +1141,10 @@ impl Look<'_> {
         }
         self.depth += 1;
         let around = self.tells_all;
-        self.tells_all = around && line.contains("--include") && kinds::tells_all(line, &written());
+        self.tells_all = around && line.contains("--include") && {
+            let line = kinds::without_folders_first(line, &home);
+            kinds::tells_all(line, &Ran::with_known_variables(line, &home))
+        };
         let named = self.commands(line, &filled);
         self.tells_all = around;
         self.depth -= 1;
