@@ -785,8 +785,6 @@ fn each_command_meets_the_queue_as_it_says() {
                 "unassign T-0001 local_x",
                 "handover local_x local_y",
                 "plan T-0001 plan.md --body-file - --base-file a.md",
-                "plans-after",
-                "plans-after --given rows.toml --write",
                 "route T-0001",
                 "step T-0001 done",
                 "verdict T-0001 https://github.com/ada/company/pull/9 approve --body-file -",

@@ -47,12 +47,12 @@ use co_review::next_piece::{PieceAsk, PieceRoute};
 use co_review::plan::{HandFile, Planned, Rewrite};
 use co_review::pr_row::{OpenRow, RowLine, RowOfPr};
 use co_review::verdict::{Judgment, Word};
+use co_store::Row;
 use co_store::called::{self, called};
 use co_store::raised::{Answer, RaisedId, Stands, TaskQuestions, TellsQuestions};
 use co_store::roster::{Directory, Roster};
 use co_store::store::{ReadStore, Store};
 use co_store::task::{Carries, CarryError, Entry, Step, Task, Tasks};
-use co_store::{Became, Given, Row};
 use co_watch::conflicts::given::{GivenRoute, Landed};
 use co_watch::event::{GitHubEvent, GitHubRoute};
 use jiff::tz::TimeZone;
@@ -164,17 +164,6 @@ pub enum ForwardArgs {
         /// The text the body was built from: a copy of `.tasks/<id>/<file>` saved before the body was written.
         #[arg(long)]
         base_file: BaseFile,
-    },
-    /// Give every open task's plan the column `after`, from what its rows said of their order, and print each plan's
-    /// diff (manager or team lead). Without `--write` it writes nothing.
-    PlansAfter {
-        /// A TOML file of `[[row]]` tables, each with `task`, `row` and its `after` cell or `state` as its lead gives
-        /// them.
-        #[arg(long)]
-        given: Option<PathBuf>,
-        /// Write the plans, all in one write under the store lock.
-        #[arg(long)]
-        write: bool,
     },
     /// Record the triage answers (manager).
     Route {
@@ -507,38 +496,6 @@ impl Command for ForwardArgs {
                         )?;
                     }
                 }
-            }
-            ForwardArgs::PlansAfter { given, write } => {
-                let given = match given {
-                    Some(file) => {
-                        let text =
-                            fs::read_to_string(&file).map_err(|e| Refusal::new(format!("{}: {e}", file.display())))?;
-                        toml::from_str::<GivenRows>(&text)
-                            .map_err(|e| Refusal::new(format!("{}: {e}", file.display())))?
-                            .row
-                    }
-                    None => Vec::new(),
-                };
-                let orders = co.order(&given, write)?;
-                for order in &orders.ordered {
-                    out.print(format_args!("{}:\n{}", order.task, order.planned.diff()))?;
-                    for row in order.rows.iter().filter(|row| row.state == Became::Unsaid) {
-                        out.print(format_args!(
-                            "{}: row {} holds without saying for what, so its state stays: `{}`\n",
-                            order.task,
-                            row.id,
-                            row.was.as_deref().unwrap_or_default()
-                        ))?;
-                    }
-                }
-                for left in &orders.left {
-                    out.print(format_args!("{left}: its plan is left as it is\n"))?;
-                }
-                let done = match write {
-                    true => "written",
-                    false => "a trial: nothing written",
-                };
-                out.print(format_args!("{} plans given `after`, {done}\n", orders.ordered.len()))?;
             }
             ForwardArgs::Route { id, yes } => {
                 let task = co.route(id.as_str(), &yes.set())?;
@@ -2203,12 +2160,4 @@ impl Written<'_> {
         }
         Ok(())
     }
-}
-
-/// The rows a `--given` file holds.
-#[derive(Debug, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct GivenRows {
-    /// Each row, as its lead gives it.
-    row: Vec<Given>,
 }

@@ -1,6 +1,5 @@
 //! The rows of a task's `plan.md` tables: each row's label, owner cell and state.
 
-mod after;
 mod label;
 mod owner;
 mod state;
@@ -16,7 +15,6 @@ use indexmap::IndexMap;
 use jiff::civil::Date;
 use regex::{Captures, Regex};
 
-pub use after::{Became, Given, Ordered, Ungiven};
 pub use label::{Label, unmarked};
 use owner::OwnPart as _;
 pub use owner::{NoOwner, OwnerCell};
