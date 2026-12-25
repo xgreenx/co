@@ -2,8 +2,7 @@
   "tasks": [
     {
       "task": "T-0001",
-      "unread": 3,
-      "asks": true
+      "unread": 3
     }
   ]
 }

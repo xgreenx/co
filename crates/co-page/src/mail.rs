@@ -1,4 +1,4 @@
-//! `page.mail`: in which open tasks something was said to the owner that they have not read, or a question waits on them.
+//! `page.mail`: in which open tasks something was said to the owner that they have not read.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -9,12 +9,13 @@ use co_ledger::Projects;
 use serde::{Deserialize, Serialize};
 
 use crate::decisions::Places;
+use crate::place::Place;
 use crate::reader::{Links as _, Reader};
 use crate::seen::Seen;
 use crate::talk::pieces::Piece;
 use crate::talk::{Judge, TaskTalk};
 
-/// `page.mail`: the open tasks with a sign for the owner.
+/// `page.mail`: the open tasks with something unread.
 pub struct MailRoute;
 
 impl Route for MailRoute {
@@ -24,22 +25,20 @@ impl Route for MailRoute {
     const WRITES: bool = false;
 }
 
-/// The open tasks where something is unread or waits.
+/// The open tasks where something is unread.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Mail {
     /// They, by id.
     pub tasks: Vec<TaskMail>,
 }
 
-/// What a task has for the owner.
+/// What the owner has not read in a task.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskMail {
     /// The task.
     pub task: TaskId,
     /// How many entries of its talk stand above the last one that the owner was shown.
     pub unread: usize,
-    /// Whether a question of the task waits on the owner.
-    pub asks: bool,
 }
 
 /// The `page.mail` route's handler.
@@ -96,13 +95,10 @@ impl<S: Send + Sync> Serves for Unread<S> {
             all.extend(self.talk.questions(&task));
             all.extend(Piece::by_day(reader.shown_merges(merges, repos)));
             let read = upto.of(&task);
-            let (mut unread, mut asks) = (0, false);
-            for (place, piece) in all.iter().filter(|(_, piece)| judge.mail(piece).is_some()) {
-                unread += usize::from(place > read);
-                asks |= matches!(piece, Piece::Question { waits: true, .. });
-            }
-            if unread > 0 || asks {
-                tasks.push(TaskMail { task, unread, asks });
+            let counts = |(place, piece): &(&Place, &Piece<'_>)| *place > read && judge.mail(piece).is_some();
+            let unread = all.iter().filter(counts).count();
+            if unread > 0 {
+                tasks.push(TaskMail { task, unread });
             }
         }
         Ok(Mail { tasks })
