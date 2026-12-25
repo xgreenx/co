@@ -1,0 +1,1 @@
+- **A reply that says a piece of work rests until the owner lifts their stop no longer keeps the turn going.** One that asks the owner for a word or a choice beside it still does.
