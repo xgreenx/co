@@ -19,7 +19,7 @@ form-action 'none'; frame-ancestors 'none'";
 /// What a file of the owner's may do where a browser shows it: nothing, and not as this site.
 const SENT: &str = "sandbox; default-src 'none'; frame-ancestors 'none'";
 
-/// How a browser may keep an answer: not at all.
+/// How a browser may keep an answer: not at all. The page's own memory may, by the answer's tag.
 const UNKEPT: &str = "Cache-Control: no-store\r\n";
 
 /// The headers every answer carries besides.
@@ -39,8 +39,12 @@ pub(crate) enum Answer {
     Json {
         text: Arc<Body>,
         gzip: bool,
+        /// Whether it carries its tag, by which a page asks for it again.
+        tagged: bool,
         page_sum: Option<String>,
     },
+    /// 304: the page holds the daemon's answer that carries this tag.
+    SameJson { text: Arc<Body>, page_sum: Option<String> },
     /// 200: a step at the door, as JSON, and the cookies it sets.
     AtDoor { json: String, cookies: Vec<String> },
     /// 200: the commit whose page the server serves.
@@ -71,6 +75,7 @@ impl Answer {
         json(answer).map_or_else(Answer::Without, |json| Answer::Json {
             text: Arc::new(Body::from(json.into_bytes())),
             gzip: false,
+            tagged: false,
             page_sum: None,
         })
     }
@@ -100,7 +105,21 @@ impl Answer {
                 return format!("HTTP/1.1 304 Not Modified\r\nContent-Security-Policy: {PAGE}\r\n{cache}{HEADERS}\r\n")
                     .into_bytes();
             }
-            Answer::Json { text, gzip, page_sum } => {
+            Answer::SameJson { text, page_sum } => {
+                let tag = text.tag();
+                let sum = page_sum.map(|sum| format!("Page-Sum: {sum}\r\n")).unwrap_or_default();
+                return format!(
+                    "HTTP/1.1 304 Not Modified\r\nContent-Security-Policy: {PAGE}\r\n{UNKEPT}{HEADERS}ETag: {tag}\r\n{sum}\r\n"
+                )
+                .into_bytes();
+            }
+            Answer::Json {
+                text,
+                gzip,
+                tagged,
+                page_sum,
+            } => {
+                more.extend(tagged.then(|| format!("ETag: {}\r\n", text.tag())));
                 more.extend(page_sum.map(|sum| format!("Page-Sum: {sum}\r\n")));
                 let packed = if gzip { text.gzip() } else { None };
                 more.extend(packed.map(|_| "Content-Encoding: gzip\r\n"));

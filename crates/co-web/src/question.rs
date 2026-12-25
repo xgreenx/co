@@ -88,6 +88,16 @@ impl From<&Unanswered> for NoAnswer {
 /// How the answer to a question is read, as JSON, from the fields of its query.
 type Read = fn(Fields, &dyn Daemon, &Follower) -> Result<String, NoAnswer>;
 
+/// Whether an answer goes out packed. The length of a packed answer tells whether what somebody outside wrote stands in
+/// it twice, so one that also holds a secret goes as it is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Holds {
+    /// What a press must carry, or what has not been looked at.
+    Secret,
+    /// No secret: it goes packed.
+    Nothing,
+}
+
 /// A route a page may ask. It only reads.
 #[derive(Clone, Copy)]
 pub(crate) struct Question {
@@ -96,59 +106,64 @@ pub(crate) struct Question {
     /// A sample of its answer, as `cargo run -p co-web --example samples` writes it. The file of a new route starts
     /// empty.
     pub(crate) sample: &'static str,
+    holds: Holds,
     read: Read,
 }
 
 /// Every one a page may ask.
 pub(crate) const QUESTIONS: [Question; 23] = [
-    Question::whole::<TasksRoute>(include_str!("../answers/page.tasks.json")),
-    Question::of::<RowsRoute>(include_str!("../answers/page.rows.json")),
-    Question::whole::<WaitsRoute>(include_str!("../answers/page.waits.json")),
-    Question::whole::<MembersRoute>(include_str!("../answers/page.members.json")),
-    Question::whole::<MergesRoute>(include_str!("../answers/page.merges.json")),
-    Question::whole::<MergeTitlesRoute>(include_str!("../answers/page.merge_titles.json")),
-    Question::whole::<RunsRoute>(include_str!("../answers/page.runs.json")),
-    Question::of::<DayRoute>(include_str!("../answers/page.day.json")),
-    Question::of::<TrafficRoute>(include_str!("../answers/msg.traffic.json")),
-    Question::whole::<SwitchesRoute>(include_str!("../answers/page.switches.json")),
+    Question::whole::<TasksRoute>(Holds::Nothing, include_str!("../answers/page.tasks.json")),
+    Question::of::<RowsRoute>(Holds::Nothing, include_str!("../answers/page.rows.json")),
+    Question::whole::<WaitsRoute>(Holds::Secret, include_str!("../answers/page.waits.json")),
+    Question::whole::<MembersRoute>(Holds::Nothing, include_str!("../answers/page.members.json")),
+    Question::whole::<MergesRoute>(Holds::Nothing, include_str!("../answers/page.merges.json")),
+    Question::whole::<MergeTitlesRoute>(Holds::Nothing, include_str!("../answers/page.merge_titles.json")),
+    Question::whole::<RunsRoute>(Holds::Nothing, include_str!("../answers/page.runs.json")),
+    Question::of::<DayRoute>(Holds::Nothing, include_str!("../answers/page.day.json")),
+    Question::of::<TrafficRoute>(Holds::Secret, include_str!("../answers/msg.traffic.json")),
+    Question::whole::<SwitchesRoute>(Holds::Nothing, include_str!("../answers/page.switches.json")),
     Question {
         name: DiskRoute::NAME,
         sample: include_str!("../answers/disk.look.json"),
+        holds: Holds::Secret,
         read: |fields, daemon, _| answer::<DiskRoute>(&fields.disk()?, daemon),
     },
-    Question::of::<TalkRoute>(include_str!("../answers/page.talk.json")),
-    Question::whole::<MailRoute>(include_str!("../answers/page.mail.json")),
-    Question::of::<HistoryRoute>(include_str!("../answers/page.history.json")),
-    Question::whole::<NotesRoute>(include_str!("../answers/page.notes.json")),
-    Question::of::<DecisionsRoute>(include_str!("../answers/page.decisions.json")),
-    Question::whole::<RolesRoute>(include_str!("../answers/page.roles.json")),
-    Question::of::<DeploysRoute>(include_str!("../answers/page.deploys.json")),
-    Question::of::<StepsRoute>(include_str!("../answers/page.steps.json")),
-    Question::whole::<VersionsRoute>(include_str!("../answers/versions.read.json")),
-    Question::whole::<LookRoute>(include_str!("../answers/page.look.json")),
-    Question::whole::<WishesRoute>(include_str!("../answers/page.wishes.json")),
+    Question::of::<TalkRoute>(Holds::Nothing, include_str!("../answers/page.talk.json")),
+    Question::whole::<MailRoute>(Holds::Nothing, include_str!("../answers/page.mail.json")),
+    Question::of::<HistoryRoute>(Holds::Nothing, include_str!("../answers/page.history.json")),
+    Question::whole::<NotesRoute>(Holds::Nothing, include_str!("../answers/page.notes.json")),
+    Question::of::<DecisionsRoute>(Holds::Nothing, include_str!("../answers/page.decisions.json")),
+    Question::whole::<RolesRoute>(Holds::Nothing, include_str!("../answers/page.roles.json")),
+    Question::of::<DeploysRoute>(Holds::Nothing, include_str!("../answers/page.deploys.json")),
+    Question::of::<StepsRoute>(Holds::Nothing, include_str!("../answers/page.steps.json")),
+    Question::whole::<VersionsRoute>(Holds::Nothing, include_str!("../answers/versions.read.json")),
+    Question::whole::<LookRoute>(Holds::Nothing, include_str!("../answers/page.look.json")),
+    Question::whole::<WishesRoute>(Holds::Nothing, include_str!("../answers/page.wishes.json")),
     Question {
         name: FollowRoute::NAME,
         sample: include_str!("../answers/page.follow.json"),
+        holds: Holds::Nothing,
         read: |fields, daemon, follower| json(&follower.follow(fields.marks()?, daemon)?),
     },
 ];
 
 impl Question {
     /// A route that takes no field.
-    const fn whole<R: Route<Ask = ()>>(sample: &'static str) -> Question {
+    const fn whole<R: Route<Ask = ()>>(holds: Holds, sample: &'static str) -> Question {
         Question {
             name: R::NAME,
             sample,
+            holds,
             read: |fields, daemon, _| fields.none().and_then(|ask| answer::<R>(&ask, daemon)),
         }
     }
 
     /// A route whose ask is the query's fields.
-    const fn of<R: Route>(sample: &'static str) -> Question {
+    const fn of<R: Route>(holds: Holds, sample: &'static str) -> Question {
         Question {
             name: R::NAME,
             sample,
+            holds,
             read: |fields, daemon, _| fields.ask().and_then(|ask| answer::<R>(&ask, daemon)),
         }
     }
@@ -164,17 +179,23 @@ impl Question {
             let json = (self.read)(Fields::read(query)?, daemon, &shared.follower)?;
             Ok(Arc::new(Body::from(json.into_bytes())))
         };
-        match self.name {
-            // A copy would begin no new look, and hold an old free space.
-            FollowRoute::NAME | DiskRoute::NAME => read(),
-            name => shared.copies.outcome((name, query.to_owned()), &shared.follower, read),
+        match self.shares() {
+            true => shared
+                .copies
+                .outcome((self.name, query.to_owned()), &shared.follower, read),
+            false => read(),
         }
     }
 
-    /// Whether its answer goes out packed. The length of a packed answer tells whether what somebody outside wrote stands
-    /// in it twice, so an answer that also holds a secret never joins these.
+    /// Whether its answer goes out packed.
     pub(crate) fn packs(self) -> bool {
-        self.name == TasksRoute::NAME
+        self.holds == Holds::Nothing
+    }
+
+    /// Whether the pages share one copy of its answer, by whose tag each asks for it again. A copy of the others would
+    /// begin no new look, and hold an old free space.
+    pub(crate) fn shares(self) -> bool {
+        !matches!(self.name, FollowRoute::NAME | DiskRoute::NAME)
     }
 }
 
