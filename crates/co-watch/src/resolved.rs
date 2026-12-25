@@ -89,6 +89,9 @@ pub struct ResolvedTold {
     /// How many ends of its rows each task's lead heard of.
     #[serde(default)]
     ended: BTreeMap<String, usize>,
+    /// The tasks the owner had paused.
+    #[serde(default)]
+    paused: BTreeSet<String>,
 }
 
 /// Rows of open tasks, by the task and their ids.
@@ -362,6 +365,7 @@ impl Look {
     ) -> Result<(Vec<Tell>, Unheard), Refusal> {
         let (mut tells, mut free) = (Vec::new(), Vec::new());
         for task in self.open() {
+            let goes_on = task.paused.is_none() && told.paused.contains(&task.id);
             for row in self.rows(task) {
                 let id = row.id();
                 let Some(mark) = marks.get(&task.id).and_then(|rows| rows.get(id)) else {
@@ -379,6 +383,17 @@ impl Look {
                     _ if Look::newly_free(row, mark, was, unheard) => free.push(Vacancy { task, row, had }),
                     (Some(Mark::Waits), Mark::Held | Mark::Taken(_) | Mark::Ready(_)) => {
                         tells.extend(self.opened(task, row));
+                    }
+                    (Some(Mark::Held), Mark::Ready(_)) if row.free_for().is_none() && goes_on => {
+                        let text = format!(
+                            "{} goes on, and its row `{id}` is yours to begin.\n{}",
+                            task.id,
+                            Row::cut(&row.label)
+                        );
+                        // Each member of the task hears that it goes on from the owner's word itself.
+                        let mut owners = self.to_owners(row, &text);
+                        owners.retain(|tell| !task.members.contains_key(&tell.address));
+                        tells.extend(owners);
                     }
                     (Some(Mark::Taken(by)), Mark::Ready(_)) if row.free_for().is_none() => {
                         let text = format!(
@@ -555,6 +570,7 @@ impl<O: Offering> Duty for Resolved<O> {
             }
         };
         let ends = look.open().map(|task| (task.id.clone(), Look::ends(task).count()));
+        let paused = look.open().filter(|task| task.paused.is_some());
         self.owes.store(!owed.rows.is_empty(), Ordering::SeqCst);
         *told = ResolvedTold {
             rows: Some(marks),
@@ -563,6 +579,7 @@ impl<O: Offering> Duty for Resolved<O> {
             had: owed.had,
             never,
             ended: ends.collect(),
+            paused: paused.map(|task| task.id.clone()).collect(),
         };
         Ok(tells)
     }
