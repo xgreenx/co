@@ -331,6 +331,12 @@ fn the_rows_that_come_free_at_once_are_offered_by_their_orbit() {
 fn the_rows_that_come_free_at_once_are_offered_by_the_board_and_the_order_in_the_task() {
     let desk = Desk::waits(&["| Old | free (developer) | | open |"]);
     let second = desk.tasks.staffed().id;
+    let till = |state: &str| {
+        let head = "| task | owner | after | state | points |\n|---|---|---|---|---|\n";
+        let plan = format!("{head}| Till | free (developer) | | {state} | 1 |\n");
+        fs::write(desk.store.root().join(&second).join("plan.md"), plan).unwrap();
+    };
+    till("held (next week)");
     assert_eq!(desk.heard(), []);
     let placed = Moved {
         to: Orbit::Now,
@@ -359,9 +365,7 @@ fn the_rows_that_come_free_at_once_are_offered_by_the_board_and_the_order_in_the
         "| First | free (developer) | | open |",
         "| Second | free (developer) | | open |",
     ]);
-    let till =
-        "| task | owner | after | state | points |\n|---|---|---|---|---|\n| Till | free (developer) | | open | 1 |\n";
-    fs::write(desk.store.root().join(&second).join("plan.md"), till).unwrap();
+    till("open");
     let texts: Vec<String> = desk.heard().into_iter().map(|(_, _, text)| text).collect();
     let order = [
         format!("{second} Till is free"),
