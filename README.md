@@ -34,7 +34,7 @@ A member hears of a message from `co msg wait`. Its card, the short text that `c
 
 You need git, a C linker and [rustup](https://rustup.rs), which installs the toolchain named in `rust-toolchain.toml`. On a Mac, `xcode-select --install` brings git and the linker. Git needs your `user.name` and `user.email`: `co` commits too.
 
-On Linux `co` builds, its tests run and the sample company below works, its page too. A company of your own needs a Mac.
+`co` works on a Mac. On Linux it builds, its tests run, the sample's first task opens and its page shows the sign-in; but the daemon can't tell there who calls it, so it refuses each command that asks it, the sign-in too.
 
 ```sh
 git clone https://github.com/xgreenx/co && cd co
