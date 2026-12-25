@@ -648,9 +648,9 @@ fn a_plan_that_does_not_read_ends_the_check_with_its_fault() {
     assert_eq!(after.typed(&planned(&[]), "T-0001", |_| Err(fault)), Err(fault));
 }
 /// A row a hand write adds or changes says how much work it is, in a number of the scale; one from before the column was
-/// there stays without it until it changes, and none gives its number up, nor a table its column. Breaks: ask an untouched
-/// row for its points, or let a new or a changed one go without; take a number off the scale; let a table lose `points`; read a finished row's points for those
-/// of a new row of its word.
+/// there stays without it until it changes, and none gives its number up, nor a table its column. Breaks: ask an
+/// untouched row for its points, or let a new or a changed one go without; take a number off the scale; let a table lose
+/// `points`; read a finished row's points for those of a new row of its word.
 #[test]
 fn a_new_row_says_how_much_work_it_is() {
     let table = |rows: &[&str]| {
@@ -698,11 +698,11 @@ fn a_new_row_says_how_much_work_it_is() {
         ]
     );
     let points: Vec<Option<u8>> = after.rows().iter().map(|row| row.points.map(u8::from)).collect();
-    assert_eq!(points, [None, None, Some(34), None, None, None, Some(0), None]);
+    assert_eq!(points, [None, None, None, Some(34), None, None, None, Some(0), None]);
 
     let without =
         Plan::from("## Rows\n\n| task | owner | after | state |\n|---|---|---|---|\n| Core | dev-1 | any | open |\n");
     let lost = "the table loses its column `points`.".to_owned();
     assert_eq!(told(&without, &before), [("Rows".to_owned(), vec![lost])]);
-    assert_eq!(told(&without, &Plan::from("")), []);
+    assert_eq!(told(&without, &Plan::from("")), [("Core".to_owned(), missing())]);
 }
