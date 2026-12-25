@@ -193,3 +193,49 @@ fn a_row_that_gets_another_name_tells_which_steps_it_leaves() {
         "{told}"
     );
 }
+
+/// Break: take steps with a file that has no rows, and lose them.
+#[test]
+fn steps_go_with_the_plan_alone() {
+    let desk = Rows::new();
+    let (steps, body, base) = (
+        desk.0.saved("steps.md", "Sign\n- read it live\n"),
+        desk.0.saved("body.md", "What was found.\n"),
+        desk.0.saved("base.md", ""),
+    );
+    let line = [
+        "plan",
+        desk.0.task(),
+        "discovery.md",
+        "--body-file",
+        &body,
+        "--base-file",
+        &base,
+        "--steps-file",
+        &steps,
+    ];
+    let why = desk.0.runs("team-lead", &line).expect_err("a refusal").to_string();
+    assert!(why.contains("steps go with plan.md"), "{why}");
+}
+
+/// Break: write a step that holds a credential, which goes out with the task's files.
+#[test]
+fn a_step_with_a_credential_is_refused_and_kept_nowhere() {
+    let desk = Rows::new();
+    let secret = format!("AKIA{}", "B".repeat(16));
+    let why = desk
+        .writes("developer", "Sign", &format!("sign in with {secret}"))
+        .expect_err("a refusal");
+    assert!(why.contains("a credential") && !why.contains(&secret), "{why}");
+    let file = desk.0.saved("steps.md", &format!("Lamp\n- sign in with {secret}\n"));
+    let before = desk.0.plan();
+    let why = desk
+        .plans(&[PLAN, LAMP].concat(), &["--steps-file", &file])
+        .expect_err("a refusal");
+    assert!(why.contains("a credential") && !why.contains(&secret), "{why}");
+    assert_eq!(desk.0.plan(), before);
+    assert_eq!(
+        desk.steps("developer", "Sign", &[]).as_deref(),
+        Ok("0 of 0 steps done\n")
+    );
+}
