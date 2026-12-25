@@ -4,92 +4,25 @@
 //! A child these tests start is this test binary again, running one of the ignored entry points below by name.
 
 use std::collections::BTreeMap;
-use std::ffi::OsStr;
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, Write};
 use std::os::fd::{AsFd, AsRawFd};
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
-use std::process::{Child, ChildStdout, Command as Spawn, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use co_core::{Command, CommandRunner, Exited, HoldError, Own, Pid, Proc, ProcessStart, RunError, System};
-use co_fixtures::ExitsWithin as _;
+use co_fixtures::Helper;
 use rustix::fs::{FlockOperation, flock};
 use rustix::process::{Pid as RawPid, Signal, WaitId, WaitIdOptions, waitid};
-
-/// The environment variable that tells a child entry point what to do.
-const ARGUMENT: &str = "CO_CORE_TEST_ARGUMENT";
-
-/// A child running the ignored test `entry` with `argument`, its standard output read up to `ready:`.
-pub(crate) struct Helper {
-    pub(crate) child: Child,
-    out: BufReader<ChildStdout>,
-}
-
-impl Helper {
-    pub(crate) fn start(entry: &str, argument: impl AsRef<OsStr>) -> Helper {
-        let mut child = Spawn::new(std::env::current_exe().expect("this test binary"))
-            .args(["--ignored", "--exact", "--nocapture", "--test-threads=1", entry])
-            .env(ARGUMENT, argument)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("the child starts");
-        let out = BufReader::new(child.stdout.take().expect("its output"));
-        Helper { child, out }
-    }
-
-    /// What follows `ready:` in the child's output; the test harness writes the test's name before it on its line.
-    pub(crate) fn ready(&mut self) -> String {
-        let mut line = String::new();
-        loop {
-            line.clear();
-            assert_ne!(
-                self.out.read_line(&mut line).expect("its output reads"),
-                0,
-                "the child ended first"
-            );
-            if let Some((_, rest)) = line.split_once("ready:") {
-                return rest.trim().to_owned();
-            }
-        }
-    }
-
-    fn pid(&self) -> Pid {
-        Pid(self.child.id() as i32)
-    }
-
-    /// The signal that ended it, waiting at most ten seconds; none when it ran on.
-    fn ended_by(&mut self) -> Option<i32> {
-        self.child.exits_within(Duration::from_secs(10))?.signal()
-    }
-
-    fn runs(&mut self) -> bool {
-        self.child.try_wait().expect("the child is ours").is_none()
-    }
-}
-
-impl Drop for Helper {
-    fn drop(&mut self) {
-        if self.runs() {
-            drop(self.child.kill());
-        }
-        drop(self.child.wait());
-    }
-}
-
-pub(crate) fn argument() -> String {
-    std::env::var(ARGUMENT).expect("started by a test of this file")
-}
 
 /// The child of the `Own` cases: records itself at the path it is given and runs until it is stopped or its parent is
 /// gone.
 #[test]
 #[ignore = "the child the Own cases start"]
 fn held_child() {
-    let own = Own::new(argument());
+    let own = Own::new(Helper::argument());
     let held = own.hold().expect("the record is written");
     writeln!(io::stdout(), "ready:").expect("the parent reads");
     io::copy(&mut io::stdin(), &mut io::sink()).expect("its input reads");
@@ -101,9 +34,9 @@ fn held_child() {
 #[test]
 #[ignore = "the child the lock case starts"]
 fn locking_child() {
-    let lock = File::open(argument()).expect("the lock file");
+    let lock = File::open(Helper::argument()).expect("the lock file");
     flock(&lock, FlockOperation::LockExclusive).expect("the lock");
-    let [started, end] = ["started", "end"].map(|pipe| format!("{}.{pipe}", argument()));
+    let [started, end] = ["started", "end"].map(|pipe| format!("{}.{pipe}", Helper::argument()));
     let script = "{ echo started > \"$1\"; read line; } < \"$2\"";
     let argv = ["sh", "-c", script, "sh", &started, &end].map(String::from);
     let command = Command::new(argv, Duration::from_secs(30)).hold(lock.as_fd());
@@ -208,7 +141,11 @@ fn stop_ends_the_recorded_process_and_no_other() {
     let (mine, theirs) = (dir.path().join("mine.json"), dir.path().join("theirs.json"));
     let (mut held, mut other) = (held(&mine), held(&theirs));
     assert_eq!(Own::new(&mine).stop().expect("it stops"), Some(held.pid()));
-    assert_eq!(held.ended_by(), Some(Signal::TERM.as_raw()), "ended by SIGTERM");
+    assert_eq!(
+        held.ended().and_then(|status| status.signal()),
+        Some(Signal::TERM.as_raw()),
+        "ended by SIGTERM"
+    );
     assert!(other.runs(), "another session's wait runs on");
     assert!(!mine.exists());
     assert_eq!(
@@ -273,7 +210,11 @@ fn a_second_hold_is_refused_while_the_first_runs_and_stop_ends_the_first() {
         other => panic!("the second hold should be refused, got {other:?}"),
     }
     assert_eq!(Own::new(&path).stop().expect("it stops"), Some(first.pid()));
-    assert_eq!(first.ended_by(), Some(Signal::TERM.as_raw()), "the first wait ended");
+    assert_eq!(
+        first.ended().and_then(|status| status.signal()),
+        Some(Signal::TERM.as_raw()),
+        "the first wait ended"
+    );
     let again = Own::new(&path).hold().expect("a wait starts once none runs");
     drop(again);
 }
