@@ -14,10 +14,10 @@ use crate::settings::settings;
 
 type Outcome = Result<(), Box<dyn Error>>;
 
-/// The shim's text.
-const SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/laid/git");
-/// The hook that checks a push's address.
-const HOOK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/laid/pre-push");
+/// The shim's text, as co lays it at `bin/shims/git`.
+const SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../co-command/src/laid/git-shim.sh");
+/// The hook that checks a push's address, as co lays it at `build/git-hooks/company/pre-push`.
+const HOOK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../co-command/src/laid/pre-push.sh");
 /// The repository that [`settings`] names.
 const REPOSITORY: &str = "lin/office";
 /// The author that the settings' App writes as.
