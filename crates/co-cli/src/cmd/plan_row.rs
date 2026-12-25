@@ -1,5 +1,7 @@
 //! `co plan row`: one row of a task's plan, changed or added, without the rest of the file.
 
+use std::fmt;
+
 use clap::{ArgGroup, Args, Subcommand};
 use co_core::{Refusal, TaskId};
 use co_review::company::Company;
@@ -9,7 +11,7 @@ use co_review::split::SplitAnswer;
 use co_review::steps::Stepped;
 use co_store::NewCell;
 use co_store::order::Subtask;
-use co_store::steps::GivenSteps;
+use co_store::steps::{GivenSteps, Steps};
 
 use crate::cmd::msg::BodyFile;
 
@@ -38,25 +40,48 @@ pub struct PlanStepsArgs {
     /// the step that is done, by its number in the list
     #[arg(long, value_name = "number", conflicts_with = "body_file")]
     pub done: Option<usize>,
+    /// the step that is not done after all, by its number in the list
+    #[arg(long, value_name = "number", conflicts_with_all = ["body_file", "done"])]
+    pub open: Option<usize>,
+}
+
+/// A row's steps, each on a line with its number and whether it is done.
+pub struct StepsTold<'a> {
+    /// The row.
+    pub row: &'a Subtask,
+    /// Its steps.
+    pub steps: &'a Steps,
+}
+
+impl fmt::Display for StepsTold<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "{}: {} steps done", self.row, self.steps)?;
+        for (number, step) in (1..).zip(self.steps.iter()) {
+            let mark = if step.mark.is_some() { "done" } else { "open" };
+            writeln!(f, "{number}. {mark}: {}", step.text)?;
+        }
+        Ok(())
+    }
 }
 
 impl PlanStepsArgs {
     /// Writes what is given through `co`, and says how the row's steps then stand.
     pub fn told(self, co: &mut Company<'_>) -> Result<String, Refusal> {
         let row = self.row;
-        let stepped = match (self.body_file, self.done) {
-            (Some(body), _) => co.write_steps(&row, &body.parsed()?)?,
-            (None, Some(number)) => co.step_done(&row, number)?,
-            (None, None) => Stepped {
+        let stepped = match (self.body_file, self.done, self.open) {
+            (Some(body), ..) => co.write_steps(&row, &body.parsed()?)?,
+            (None, Some(number), _) => co.mark_step(&row, number, true)?,
+            (None, None, Some(number)) => co.mark_step(&row, number, false)?,
+            (None, None, None) => Stepped {
                 steps: co.steps_of(&row)?,
                 lost: Vec::new(),
             },
         };
-        let mut told = format!("{row}: {} steps done\n", stepped.steps);
-        for (number, step) in (1..).zip(stepped.steps.iter()) {
-            let mark = if step.mark.is_some() { "done" } else { "open" };
-            told.push_str(&format!("{number}. {mark}: {}\n", step.text));
+        let mut told = StepsTold {
+            row: &row,
+            steps: &stepped.steps,
         }
+        .to_string();
         for step in stepped.lost {
             told.push_str(&format!("no longer a step, and its mark went with it: {}\n", step.text));
         }

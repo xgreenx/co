@@ -287,6 +287,8 @@ enum StepBody {
     },
     /// One of them is done.
     Done { step: StepText },
+    /// One of them is open again.
+    Reopened { step: StepText },
     /// A kind of a later version.
     #[serde(other)]
     Unknown,
@@ -332,6 +334,16 @@ impl StepRow {
             session: session.to_owned(),
             row: row.to_owned(),
             body: StepBody::Done { step: step.clone() },
+        }
+    }
+
+    /// The word of `session` that `step` of the row named `row` is not done after all.
+    pub fn reopened(at: At, session: &str, row: &str, step: &StepText) -> StepRow {
+        StepRow {
+            at,
+            session: session.to_owned(),
+            row: row.to_owned(),
+            body: StepBody::Reopened { step: step.clone() },
         }
     }
 }
@@ -509,6 +521,23 @@ impl RowSteps {
         Ok(rows)
     }
 
+    /// These once `lines` are written.
+    pub fn with(&self, lines: &[StepRow]) -> RowSteps {
+        let mut rows = self.clone();
+        lines.iter().cloned().for_each(|line| rows.add(line));
+        rows
+    }
+
+    /// The steps that are done here and that their row does not have in `after`, each with its row.
+    pub fn lost_in(&self, after: &RowSteps) -> Vec<(String, RowStep)> {
+        let lost = |(row, steps): (&String, &Steps)| {
+            let now = after.0.get(row).cloned().unwrap_or_default();
+            let lost: Vec<_> = steps.undone_by(&now).map(|step| (row.clone(), step.clone())).collect();
+            lost
+        };
+        self.0.iter().flat_map(lost).collect()
+    }
+
     fn add(&mut self, row: StepRow) {
         let steps = self.0.entry(row.row).or_default();
         match row.body {
@@ -519,6 +548,10 @@ impl RowSteps {
                     session: row.session,
                 };
                 steps.marked(&step, mark);
+            }
+            StepBody::Reopened { step } => {
+                let named = steps.list.iter_mut().filter(|held| held.text == step);
+                named.for_each(|held| held.mark = None);
             }
             StepBody::Unknown => {}
         }
