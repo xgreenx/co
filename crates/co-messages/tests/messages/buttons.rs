@@ -374,10 +374,11 @@ fn a_new_item_wakes_the_reader() {
     assert!(list.is_ready(2));
 }
 
-/// Break: count no change as the conflicts change, and the button stands as it was until GitHub is read again; or show
-/// the conflict of an older head, which its author has mended.
+/// Breaks: close the button for a conflict, and the owner has to come back for it; count no change as the conflicts
+/// change, and the button says nothing until GitHub is read again; or show the conflict of an older head, which its
+/// author has mended.
 #[test]
-fn a_conflict_greys_its_button_with_who_fixes_it_until_it_is_gone() {
+fn a_button_says_who_fixes_its_conflict_until_it_is_gone() {
     let list = List::open();
     let room = &list.page.pressing.room;
     list.after(Duration::ZERO);
@@ -390,22 +391,22 @@ fn a_conflict_greys_its_button_with_who_fixes_it_until_it_is_gone() {
         room.conflicts([(pr.clone(), Mending { head, by })].into());
         room.moves(Part::Conflicts)
     };
-    let by = |why: &[&str]| Stand::Conflict {
-        by: "dev-2".to_owned(),
-        why: why.iter().map(|why| (*why).to_owned()).collect(),
-        failed: None,
-    };
+    let fixing = "Conflict, dev-2 is fixing it.";
     assert_eq!(mending(head.clone()), 1);
     assert_eq!(mending(head.clone()), 1, "the same again is no change");
-    assert_eq!(list.stand(1), by(&[]));
+    let Stand::Ready(ready) = list.stand(1) else {
+        panic!("it can be pressed");
+    };
+    assert_eq!(ready.shown.notes.first().map(String::as_str), Some(fixing));
     list.stops("A check is red.");
     list.after(Duration::ZERO);
-    assert_eq!(list.stand(1), by(&["A check is red."]));
+    let why = [fixing, "A check is red."].map(str::to_owned).to_vec();
+    assert_eq!(list.stand(1), Stand::Stopped { why });
     room.add(vec![hold(PR)]).expect("the hold");
     let Stand::Held { why, .. } = list.stand(1) else {
         panic!("a member holds it");
     };
-    assert_eq!(why, ["Conflict, dev-2 is fixing it."]);
+    assert_eq!(why, [fixing]);
     room.add(vec![lifted(PR)]).expect("the end of the hold");
     list.page.world.stops.lock().expect("the stops").clear();
 

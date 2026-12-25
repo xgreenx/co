@@ -178,6 +178,8 @@ impl fmt::Display for Reading {
 pub enum StopKind {
     /// GitHub merges it only once this has changed: the PR or its base.
     ForGood,
+    /// Its author solves the conflict with its base: the owner's press waits for that.
+    Conflict,
     /// A rule of the branch, which GitHub lets some accounts pass: the owner's press asks it to.
     Rule,
     /// Its author marks it ready.
@@ -745,7 +747,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 Blocked::Behind | Blocked::RequiredCheck | Blocked::ChangesRequested => {
                     stops.push(Stop::new(StopKind::Rule, why));
                 }
-                Blocked::CiRed | Blocked::Conflicts | Blocked::After(_) => {
+                Blocked::Conflicts => stops.push(Stop::new(StopKind::Conflict, why)),
+                Blocked::CiRed | Blocked::After(_) => {
                     stops.push(Stop::new(StopKind::ForGood, why));
                 }
             }

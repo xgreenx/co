@@ -28,8 +28,7 @@ What `main` has and no version yet.
 
 **Changed**
 
-- **A push to a public repository needs its search.** git's helper gives no login where the clone runs other hooks than the company's, or none.
-- **A press on Merge waits for what can pass:** a conflict, a rule that binds the owner's account too, such as a check that runs, or a GitHub that gives no answer. The daemon merges once that has passed, and the card says what the press waits for. It ends after seven days, when all work is stopped, when the browser that pressed is no longer signed in, a day after its last use at the latest, when the pull request has a commit that does more than merge the base and mend its conflicts, and with the daemon: then the button is there again. A stop that was lifted again counts, for a pressed list too. A commit that does no more is merged by the same press, with the owner's approval given anew where the press gives one.
+- **A press on Merge waits for what can pass:** a conflict, a rule that binds the owner's account too, such as a check that runs, or a GitHub that gives no answer. The daemon merges once that has passed, and the card says what the press waits for. A conflict closes no button any more: it is a note there, with who fixes it. While GitHub gives no answer a merge can be pressed too, with the passkey, and an approval that comes first waits like the merge. It ends after seven days, when all work is stopped, when the browser that pressed is no longer signed in, a day after its last use at the latest, when the pull request has a commit that does more than merge the base and mend its conflicts, and with the daemon: then the button is there again. A stop that was lifted again counts, for a pressed list too. A commit that does no more is merged by the same press, with the owner's approval given anew where the press gives one.
 - **`co finish <task> <row>` ends a plan row.** Its owner calls it, or the task's lead or manager. It takes as the proof the merged pull requests linked for the row, or what `--result` names. The owners of the rows that waited hear what came, a free one is offered, and the task's lead hears it. `--drop --because` gives a row up: what waited for it waits on, and its lead is asked. After the update each lead gets one list of the rows whose wait is over.
 - `co plan` offers no free row that still waits for another. It is offered when that ends.
 - **A press on Merge asks GitHub past a rule of the branch,** such as a missing approval, from the owner's account and for that pull request alone. The rule stands as a note beside the button. A merge that nobody pressed still stops at it. A check that a rule asks of everybody still stops the press, with GitHub's answer on the card.
@@ -41,6 +40,7 @@ What `main` has and no version yet.
 - A word of the owner's gets one answer. The managers' copy says who answers, and `co msg send owner --re` on it is refused while that member is there.
 - A row that turns free is offered to a member at rest too, whatever rows it has open. Before, one open row kept the offer from it, also one that waited for a review.
 - The hook for closed paths no longer takes a bare `/**`, the end of many a pattern, for a path. A search of `/**` is still refused.
+- **A push to a public repository needs its search.** git's helper gives no login where the clone runs other hooks than the company's, or none.
 
 ## 0.2.0
 
