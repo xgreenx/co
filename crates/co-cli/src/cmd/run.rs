@@ -367,6 +367,7 @@ impl AddArgs {
         };
         let here = match queue.goes(&what)? {
             Goes::There => String::new(),
+            Goes::Here(why) if what.server.is_some() => format!("it waits for the other machine: {why}\n"),
             Goes::Here(why) => format!("it runs on this machine: {why}\n"),
             Goes::Not(why) => {
                 let here = match &what.server {

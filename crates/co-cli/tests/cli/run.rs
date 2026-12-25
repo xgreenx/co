@@ -224,8 +224,8 @@ fn a_run_for_another_machine_alone_is_never_queued_for_this_one() {
     assert_eq!(listed.lines().count(), 4, "{listed}");
 }
 
-/// Breaks: hear nothing of the queue's folder; leave out of the list what the run waits for; or queue a run without
-/// asking the other machine's script first.
+/// Breaks: hear nothing of the queue's folder; leave out of the list what the run waits for; queue a run without
+/// asking the other machine's script first; or say of one for that machine alone that it runs here.
 #[test]
 fn a_run_for_another_machine_alone_goes_there_once_another_run_did() {
     let company = Renamed::open().expect("a company");
@@ -287,6 +287,22 @@ fn a_run_for_another_machine_alone_goes_there_once_another_run_did() {
     fs::write(&answer, "75\n").expect("it is sent back");
     case.ended(3);
     assert_eq!(case.journal(), "cargo test a_name_in_logs\n");
+
+    let strange = [
+        "add",
+        "--server",
+        "an outsider's code",
+        "--",
+        "cargo",
+        "test",
+        "a_name_in_logs",
+    ];
+    let said = case.passes("ada", &strange);
+    let waits = "\nit waits for the other machine: it reads our logs\nrun 4 waits";
+    assert!(said.contains(waits), "{said}");
+    fs::read(&asked).expect("the fourth is there");
+    fs::write(&answer, "0\n").expect("open");
+    case.ended(4);
 }
 
 /// Break: say that the run waits before the line on GitHub, and who reads the last line alone takes it for refused.
