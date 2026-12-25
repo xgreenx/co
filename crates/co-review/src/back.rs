@@ -90,7 +90,12 @@ impl Approver<'_> {
             self.files.iter().filter(move |file| place.names(file).is_some())
         });
         let found = found.filter(|file| !held.hold(file));
-        let globs: IndexSet<&str> = named.chain(found.map(String::as_str)).chain(self.routed()).collect();
+        let globs: IndexSet<&str> = named
+            .iter()
+            .chain(found)
+            .map(String::as_str)
+            .chain(self.routed())
+            .collect();
         Offer(globs.into_iter().map(str::to_owned).collect())
     }
 
