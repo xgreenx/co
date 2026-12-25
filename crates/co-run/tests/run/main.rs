@@ -10,6 +10,7 @@ use std::num::NonZeroUsize;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
@@ -526,6 +527,31 @@ fn a_run_that_another_machine_does_not_take_waits_for_its_turn_here() {
     machine.go("back");
     assert_eq!(machine.ended(back), State::Ended(End::Passed));
     machine.ended(first);
+}
+
+/// Break: keep the place the run took for the other machine.
+#[test]
+fn a_run_for_another_machine_starts_here_once_no_script_is_left_for_it() {
+    let machine = Machine::new();
+    let away = What {
+        lane: Lane::Away,
+        ..machine.talking("away")
+    };
+    let away = machine.add(away);
+    let (told, heard) = mpsc::channel();
+    let up = machine.path("away.up");
+    thread::spawn(move || told.send(fs::read(up)));
+    if heard.recv_timeout(Duration::from_secs(60)).is_err() {
+        // It would keep the queue's order, which the end of this test needs too.
+        machine.kill(away);
+        panic!("the run never started here");
+    }
+    let next = machine.add(machine.talking("next"));
+    machine.go("away");
+    assert_eq!(machine.ended(away), State::Ended(End::Passed));
+    machine.started("next");
+    machine.go("next");
+    assert_eq!(machine.ended(next), State::Ended(End::Passed));
 }
 
 #[test]
