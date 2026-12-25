@@ -39,14 +39,14 @@ pub struct AskedAt<'a> {
 }
 
 /// The files of a pull request at its head, each read from GitHub once.
-struct HeadTexts<'a, G> {
+pub(crate) struct HeadTexts<'a, G> {
     github: &'a G,
     at: AskedAt<'a>,
     read: HashMap<String, Option<String>>,
 }
 
 impl<'a, G: GitHub> HeadTexts<'a, G> {
-    fn new(github: &'a G, at: AskedAt<'a>) -> HeadTexts<'a, G> {
+    pub(crate) fn new(github: &'a G, at: AskedAt<'a>) -> HeadTexts<'a, G> {
         HeadTexts {
             github,
             at,
@@ -158,7 +158,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// The settings of the questions; none where no build file holds them or they are off.
-    fn questions_asked(&self) -> Result<Option<Questions>, CompanyError> {
+    pub(crate) fn questions_asked(&self) -> Result<Option<Questions>, CompanyError> {
         Ok(Questions::of(self.build)?)
     }
 
@@ -177,6 +177,18 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok((log, asked))
     }
 
+    /// How each question stands at the head of `texts`, one that was not asked there yet worked out and not recorded.
+    pub(crate) fn head_now<G: GitHub>(
+        &self,
+        texts: &mut HeadTexts<'_, G>,
+        questions: &Questions,
+    ) -> Result<Option<AskedHead>, CompanyError> {
+        let at = texts.at;
+        let (mut log, asked) = self.asked_at(texts, questions)?;
+        log.0.extend(asked.map(|asked| self.row(at, RowBody::Asked(asked))));
+        Ok(log.at(at.sha))
+    }
+
     /// Why the change at `at` can't merge yet: an answer its reviewer has not judged. None unless the settings hold
     /// approves back.
     pub(crate) fn unjudged(&self, github: &impl GitHub, at: AskedAt<'_>) -> Result<Option<String>, CompanyError> {
@@ -187,9 +199,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let Some(questions) = questions.filter(Questions::held) else {
             return Ok(None);
         };
-        let (mut log, asked) = self.asked_at(&mut HeadTexts::new(github, at), &questions)?;
-        log.0.extend(asked.map(|asked| self.row(at, RowBody::Asked(asked))));
-        let waits = log.at(at.sha).and_then(|head| head.waits());
+        let head = self.head_now(&mut HeadTexts::new(github, at), &questions)?;
+        let waits = head.and_then(|head| head.waits());
         Ok(waits.map(|waits| match waits {
             Waiting::Unanswered(open) => format!(
                 "{} question(s) on its calls to other services wait for the author's answers: co pr link {} {}",
@@ -611,13 +622,13 @@ struct Blank<'h> {
 }
 
 /// What `co pr link` prints of a change's questions: those still open, with the text of each, and the list to fill.
-struct AskedOfAuthor<'h> {
-    task_id: &'h str,
-    pr: &'h PullRequestRef,
-    questions: &'h Questions,
-    head: &'h AskedHead,
+pub(crate) struct AskedOfAuthor<'h> {
+    pub(crate) task_id: &'h str,
+    pub(crate) pr: &'h PullRequestRef,
+    pub(crate) questions: &'h Questions,
+    pub(crate) head: &'h AskedHead,
     /// Whether the questions past the limit are printed too.
-    all: bool,
+    pub(crate) all: bool,
 }
 
 impl fmt::Display for AskedOfAuthor<'_> {

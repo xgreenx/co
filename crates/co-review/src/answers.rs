@@ -16,6 +16,7 @@ use crate::outside::{CallId, CallKind, OutsideCall, QuestionName};
 use crate::scope::{InScope, ScopeName};
 
 mod asking;
+mod early;
 mod given;
 mod lot;
 

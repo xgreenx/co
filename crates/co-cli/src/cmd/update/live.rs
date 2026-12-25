@@ -69,7 +69,7 @@ pub trait Requests {
     fn merge(&self, pr: &PullRequestRef, head: &Sha) -> Result<(), Refusal>;
 }
 
-/// The company's own: `gh` with the caller's sign-in, and `co pr merge`.
+/// The company's own: gh as its shim runs it, and `co pr merge`.
 struct CompanyRequests<'a> {
     main: &'a Path,
     env: &'a Env,
@@ -77,8 +77,12 @@ struct CompanyRequests<'a> {
 
 impl Requests for CompanyRequests<'_> {
     fn open(&self, repo: &Repo, branch: &str, title: &str, body: &str) -> Result<PullRequestRef, Refusal> {
+        let own = env::current_exe().map_err(|e| Refusal::new(format!("co's own program: {e}")))?;
         let args = [
+            own.to_string_lossy().as_ref(),
+            "gh-app",
             "gh",
+            "--of-program",
             "pr",
             "create",
             "--repo",
