@@ -167,7 +167,7 @@ Every file of the settings, those it leaves out too, has an example in `crates/c
 | `checks.toml`, `checks` | your own programs that the daemon runs on a timer, one that needs Docker not before it answers, and who hears what they print |
 | `budget.toml` | where the accounts' use of a weekly budget is read, for a word when it runs out early |
 | `triggers.toml` | the hints a session gets at a certain command or output |
-| `shell.toml` | the members whose Bash commands are put right where zsh would misread them, or without a list every standing member and the manager, and whether a command that names a path `.claude/settings.json` closes is refused; without the file, neither happens |
+| `shell.toml` | the members whose Bash commands are put right where zsh would misread them, or without a list every standing member and the manager, and whether a command that names a path `.claude/settings.json` closes is refused, and with `refuse_crashed = true` one whose check crashes; without the file, none of it happens |
 | `slack.toml` | who may ask and who may give tasks through the company's application in Slack, what an answer may draw on and what it may cost; without the file, the company has none |
 | `memory.toml`, `notes.toml`, `reader.toml` | the notes that members leave each other |
 | `outside.toml` | the questions about calls to other services: which lines of which languages are such a call, and what each kind of call is asked. `co pr link` prints them for the author, who answers with `--answers`, and one reviewer judges the answers in the findings of `co verdict`; `mode` is `off`, `told`, which refuses nothing, or `held`, where an approve and the merge wait for them; without the file, nobody is asked |

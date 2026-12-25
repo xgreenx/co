@@ -6,9 +6,10 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 
 use co_cli::cmd::hook::repaired::Repaired;
-use co_cli::cmd::hook::write::LINE;
-use co_core::Home;
+use co_cli::cmd::hook::write::{CRASHED, LINE};
+use co_core::{Clock, Home};
 use co_fixtures::tasks::{TaskFolder, assigned, session};
+use jiff::Timestamp;
 use serde::Deserialize;
 use tempfile::TempDir;
 
@@ -255,5 +256,39 @@ fn a_refusal_wins_and_both_forms_are_judged_alike() -> Outcome {
         };
         assert_eq!(desk.answer(line)?, Some(expected), "{line}");
     }
+    Ok(())
+}
+
+/// A clock that crashes what asks it for the time, as a fault in the hook's own check would.
+struct Broken;
+
+impl Clock for Broken {
+    fn now(&self) -> Timestamp {
+        panic!("a made-up fault")
+    }
+}
+
+/// Breaks: judge the call outside what catches a crash, or refuse without the setting.
+#[test]
+fn a_command_whose_check_crashes_is_refused() -> Outcome {
+    let desk = Desk::open(&format!("{ON}refuse_crashed = true\n"))?;
+    let input = |line: &str| {
+        format!(
+            r#"{{"hook_event_name":"PreToolUse","cwd":"/work","tool_name":"Bash","tool_input":{{"command":"{line}"}}}}"#
+        )
+    };
+    let by_broken = |line: &str| desk.member().hook_by(desk.build.path(), &input(line), Broken);
+    let answer = serde_json::from_slice::<Answer>(&by_broken("git show $REV:crates/a.rs"))?.hook_specific_output;
+    let refused = Decision {
+        hook_event_name: "PreToolUse".to_owned(),
+        permission_decision: Some("deny".to_owned()),
+        permission_decision_reason: Some(CRASHED.to_owned()),
+        ..Decision::default()
+    };
+    assert_eq!(answer, refused);
+    assert_eq!(by_broken("ls"), b"", "its check ends without the time");
+    assert_eq!(desk.log()?, []);
+    fs::write(desk.build.path().join("shell.toml"), ON)?;
+    assert_eq!(by_broken("git show $REV:crates/a.rs"), b"", "the setting is off");
     Ok(())
 }

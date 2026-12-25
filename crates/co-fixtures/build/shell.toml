@@ -5,3 +5,5 @@ on = false
 members = []
 # `closed = true` refuses a line that names a path `.claude/settings.json` closes.
 closed = false
+# `refuse_crashed = true` refuses a command whose check crashes.
+refuse_crashed = false
