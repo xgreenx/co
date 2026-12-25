@@ -3,7 +3,6 @@
 
 use std::fs;
 use std::io::ErrorKind;
-use std::iter::Sum;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::{fmt, io};
@@ -58,27 +57,6 @@ pub struct CliTokens {
     pub cache_read: u64,
     /// Output, the model's thinking included.
     pub output: u64,
-}
-
-impl CliTokens {
-    /// What was added since `earlier`; none where a count fell, so `earlier` is no earlier count of the same thing.
-    pub fn since(self, earlier: CliTokens) -> Option<CliTokens> {
-        Some(CliTokens {
-            input: self.input.checked_sub(earlier.input)?,
-            cache_read: self.cache_read.checked_sub(earlier.cache_read)?,
-            output: self.output.checked_sub(earlier.output)?,
-        })
-    }
-}
-
-impl Sum for CliTokens {
-    fn sum<I: Iterator<Item = CliTokens>>(counts: I) -> CliTokens {
-        counts.fold(CliTokens::default(), |all, one| CliTokens {
-            input: all.input.saturating_add(one.input),
-            cache_read: all.cache_read.saturating_add(one.cache_read),
-            output: all.output.saturating_add(one.output),
-        })
-    }
 }
 
 /// The vendor CLI as the record's file holds it, pid 0 for none.
