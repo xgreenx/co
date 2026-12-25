@@ -16,7 +16,7 @@ use regex::{Captures, Regex};
 pub use label::{Label, unmarked};
 use owner::OwnPart as _;
 pub use owner::{NoOwner, OwnerCell};
-pub use waits::{Need, Needed, Stands, Wait, Waits};
+pub use waits::{Need, Needed, Outside, Stands, Wait, Waits, What};
 
 use crate::task::Take;
 

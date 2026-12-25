@@ -20,7 +20,7 @@ use co_store::raised::TellsQuestions;
 use co_store::roster::{Directory, DirectoryError, Member, Roster, RosterError, Session};
 use co_store::store::{ReadStore, Store, StoreError, Write, Writer};
 use co_store::task::{Carries, CarryError, LoadError, MissingError, Task, TaskFile, Tasks, Telling};
-use co_store::{Plan, Row, Waits};
+use co_store::{Plan, Row, Wait, Waits};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
@@ -508,7 +508,7 @@ impl Company<'_> {
         let (member, limits) = (self.standing(&roster)?, self.build.limits()?);
         let store = self.store;
         store.write(|write| {
-            let waits = Waits::of(&write.tasks()?.tasks, |id| write.text(id, TaskFile::Plan))?;
+            let waits = Waits::of(&write.tasks()?.tasks, |id| write.text(id, TaskFile::Plan), write.now())?;
             let taking = Taking {
                 member,
                 limits: &limits,
@@ -519,7 +519,7 @@ impl Company<'_> {
         })
     }
 
-    /// [`Company::take`] of a row whose work a pull request shows begun, whatever it waits for.
+    /// [`Company::take`] of a row whose work a pull request shows begun, whatever it waits for; a person's hold of it stands.
     pub(crate) fn take_begun(&mut self, task_id: &TaskId, named: &str) -> Result<(Task, Row), CompanyError> {
         let roster = self.staff()?;
         let taking = Taking {
@@ -568,7 +568,8 @@ impl Company<'_> {
             if let Some(refusal) = task.take_refusal(&taker, &row) {
                 return Err(task.refused_take(refusal, &plan, &taker));
             }
-            if let Some(wait) = waits.and_then(|waits| waits.wait(&task.id, &row)) {
+            let held = || row.on_hold().map(|state| Wait::State(Row::cut(state)));
+            if let Some(wait) = waits.map_or_else(held, |waits| waits.wait(&task.id, &row)) {
                 return Err(Refusal::new(format!("row {} of {task_id} {wait}.", row.id())));
             }
             Ok(plan.with_owners(&HashMap::from([(row.line.clone(), row.taken_by(&name))])))

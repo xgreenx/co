@@ -180,12 +180,7 @@ impl Answer<EditRoute> for Sending {
             let mut item = mailroom.awaited_item(edit.n).cloned().ok_or(NotListed(edit.n))?;
             mailroom.listed(edit.details.held_items())?;
             edit.details.decides_nothing(item.details.as_ref())?;
-            if mailroom.press(edit.n).is_some_and(PressedAct::is_open) {
-                return Err(Refusal::new(format!(
-                    "the owner pressed the button of item {}, and its act runs: write the item anew once that ended",
-                    edit.n
-                )));
-            }
+            mailroom.press_ended(edit.n)?;
             if let Some(open) = mailroom.questions().on_item(edit.n) {
                 let own = Belongs::Task(open.question.about.task.clone());
                 let stray = match (&edit.button, &edit.details.task) {
@@ -222,6 +217,18 @@ impl Answer<EditRoute> for Sending {
     }
 }
 
+impl Mailroom {
+    /// Refused while a press of item `n` is open: the owner reads there what becomes of it.
+    fn press_ended(&self, n: u32) -> Result<(), Refusal> {
+        match self.press(n).is_some_and(PressedAct::is_open) {
+            true => Err(Refusal::new(format!(
+                "the owner pressed the button of item {n}, and more is to come of it: change the item once that ended"
+            ))),
+            false => Ok(()),
+        }
+    }
+}
+
 impl Answer<DoneRoute> for Sending {
     /// Takes the item off the list for a manager; refused for a number that names none on it.
     fn answer(&self, asking: &Asking, n: u32) -> Result<Item, Refusal> {
@@ -229,6 +236,7 @@ impl Answer<DoneRoute> for Sending {
         let staged = |mailroom: &Mailroom| {
             let item = mailroom.awaited_item(n).ok_or(NotListed(n))?;
             let item = mailroom.item(item);
+            mailroom.press_ended(n)?;
             if let Some(open) = mailroom.questions().on_item(n) {
                 return Err(QuestionError::Asks(n, open.question.id).into());
             }

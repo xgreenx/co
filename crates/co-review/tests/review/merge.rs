@@ -18,7 +18,7 @@ use co_fixtures::github::{ALL_METHODS, FakeGitHub, ci_at, opened};
 use co_fixtures::pr;
 use co_fixtures::tasks::{AT, HEAD, URL, commit_id, pull, step, subject, verdict_of};
 use co_github::{
-    Act, ActError, Acting, Activity, AskAgain, Association, Before, Ci, GitHubReview, Head, IssueText, Login,
+    Act, ActError, Acting, Activity, AskAgain, Association, Before, Ci, GitHubReview, Head, HeldBack, IssueText, Login,
     MergeMethod, MergeMethods, MergeState, MergeStatus, Note, PR_FILES, ReviewDecision, ReviewState, RollupState, Seen,
     Tips,
 };
@@ -131,6 +131,10 @@ impl Acting for Answers {
             .pop_front()
             .expect("one look more than the test gave")
     }
+
+    fn waits(&self, _: &Act, _: &Before) -> Option<HeldBack> {
+        None
+    }
 }
 
 /// Holds PR 9 while its doer takes the last look at it.
@@ -158,6 +162,10 @@ impl Acting for HeldAtTheLook<'_> {
 
     fn seen(&self, act: &Act, _: &Before, _: Option<&str>) -> Seen {
         panic!("a held PR was looked for: {act:?}")
+    }
+
+    fn waits(&self, _: &Act, _: &Before) -> Option<HeldBack> {
+        None
     }
 }
 

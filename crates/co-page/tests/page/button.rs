@@ -7,14 +7,15 @@ use std::sync::Arc;
 use co_core::daemon::Serves as _;
 use co_core::{Acts, Clock, Doer, PullRequestRef, Refusal, Sha};
 use co_fixtures::github::nothing_before;
-use co_github::{ActError, Acting, Before, MergeMethod, Seen};
+use co_github::{ActError, Acting, Before, HeldBack, MergeMethod, Seen};
 use co_messages::button::fixed::Look;
 use co_messages::button::{Act, Grade, Press, Shown, ShownPart};
+use co_messages::door::Browser;
 use co_messages::doubles::NoSecret;
 use co_messages::members::{Reach, Staff};
 use co_messages::messages::record::{Awaited, AwaitedEdited, PrHold, PressSeen, Pressed, Record};
 use co_messages::messages::room::{Mending, Room};
-use co_messages::msg::press::{Busy, Looks, NotPressed, Pressing};
+use co_messages::msg::press::{Busy, Looks, NotPressed, Pressing, Waiting};
 use co_messages::queue::HeldPr;
 use co_page::waits::button::{WaitingPress, WaitingStand};
 use co_page::waits::{OnOwner, OwnerWaits, WaitingItem};
@@ -54,6 +55,7 @@ impl Told {
             acting: Arc::new(Nobody),
             secrets: Arc::new(NoSecret),
             busy: Busy::default(),
+            waiting: Waiting::default(),
         }
     }
 }
@@ -72,10 +74,6 @@ impl Looks for Told {
                 why: Vec::new(),
             }),
         }
-    }
-
-    fn after_a_step(&self, act: &Act) -> Result<Look, Refusal> {
-        self.look(act)
     }
 }
 
@@ -102,6 +100,10 @@ impl Acting for Nobody {
 
     fn seen(&self, _: &Act, _: &Before, _: Option<&str>) -> Seen {
         panic!("nobody presses")
+    }
+
+    fn waits(&self, _: &Act, _: &Before) -> Option<HeldBack> {
+        None
     }
 }
 
@@ -477,8 +479,12 @@ fn the_marks_the_page_gets_are_those_an_answer_and_a_press_need() {
         mark: anew.mark.clone(),
         ..press(&anew)
     };
-    let refused = pressing.press(&other, "the laptop", Grade::Full);
+    let laptop = Browser {
+        name: "the laptop".parse().expect("a name"),
+        since: at(0),
+    };
+    let refused = pressing.press(&other, &laptop, Grade::Full);
     assert!(matches!(refused, Err(NotPressed::Changed(1))), "{:?}", refused.err());
-    let taken = pressing.press(&press(&anew), "the laptop", Grade::Full);
+    let taken = pressing.press(&press(&anew), &laptop, Grade::Full);
     assert!(taken.is_ok(), "{:?}", taken.err());
 }

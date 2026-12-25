@@ -7,7 +7,7 @@ use std::{env, fs};
 
 use co_command::ghapp::{AppError, Mint as _};
 use co_core::{Acts, ActsError, Approvals, Build, Doer, Home, Repo, SystemClock};
-use co_github::{Act, ActError, Acting, AppSignIn, AskAgain, Before, Doers, Gh, Programs, Seen};
+use co_github::{Act, ActError, Acting, AppSignIn, AskAgain, Before, Doers, Gh, HeldBack, Programs, Seen};
 
 /// The folder of the acts' locks in the daemon's state folder.
 const LOCKS: &str = "acts";
@@ -83,5 +83,9 @@ impl Acting for CompanyDoers {
 
     fn seen(&self, act: &Act, before: &Before, link: Option<&str>) -> Seen {
         self.doers().seen(act, before, link)
+    }
+
+    fn waits(&self, act: &Act, before: &Before) -> Option<HeldBack> {
+        self.doers().waits(act, before)
     }
 }
