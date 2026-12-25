@@ -10,6 +10,7 @@ use co_fixtures::pr;
 use co_fixtures::store::git;
 use co_fixtures::tasks::pull;
 use co_review::leave::{HowFar, Leaving};
+use co_review::pr_row::RowOfPr;
 use co_store::raised::{Answer, Stands};
 use co_store::roster::Roster;
 
@@ -165,7 +166,8 @@ fn a_question_taken_back_frees_the_row() -> Outcome {
     Ok(())
 }
 
-/// A link that names the row takes it as a take does, so it too waits for the question the row was let go with.
+/// A link that names the row takes it as a take does, so it too waits for the question the row was let go with: the
+/// link stands, the row stays free.
 /// Break: run the let-go's check only for a take, and dev-10's link takes row A while Q-0012 is open.
 #[test]
 fn a_link_waits_for_the_question_a_row_was_let_go_with() -> Outcome {
@@ -182,11 +184,17 @@ fn a_link_waits_for_the_question_a_row_was_let_go_with() -> Outcome {
     )?;
     let mut co = desk.co("dev-10");
     let row = co.open_row(desk.id(), "A")?;
+    let RowOfPr::Untaken(id, why) = co.row_of(desk.id(), &pull(pr!(21)), Some(row))? else {
+        return Err("dev-10's link took row A while Q-0012 is open".into());
+    };
     assert_eq!(
-        co.row_of(desk.id(), &pull(pr!(21)), Some(row)).refused(),
-        format!(
-            "row A of {} waits for `Q-0012` since dev-9 let it go: it is offered once that is answered.",
-            desk.task
+        (id.as_str(), why.to_string()),
+        (
+            "A",
+            format!(
+                "row A of {} waits for `Q-0012` since dev-9 let it go: it is offered once that is answered.",
+                desk.task
+            )
         )
     );
     Ok(())
