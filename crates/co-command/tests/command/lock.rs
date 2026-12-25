@@ -323,3 +323,48 @@ fn apple_events_reach_the_applications_of_the_table_alone() -> Outcome {
     assert!(toml::from_str::<Lock>(&quoted).is_err());
     Ok(())
 }
+
+/// Break: ask for the real path of a link that leads nowhere, and no lock is laid.
+#[test]
+fn a_link_to_nothing_is_a_place_that_is_not_there_and_another_fault_names_its_path() -> Outcome {
+    let home = Home::open()?;
+    symlink("gone", home.folder.join("dead"))?;
+    let mut lock: Lock = toml::from_str(TABLE)?;
+    lock.places.push("~/dead".parse()?);
+    lock.kept.push("~/dead".parse()?);
+    let (stands, said) = lock.standing(&home.folder)?;
+    assert_eq!(said, [Remark::Missing("~/dead".parse()?)]);
+    assert_eq!(stands.places.len(), 2);
+
+    let shut = home.folder.join("keys/shut");
+    fs::set_permissions(&shut, fs::Permissions::from_mode(0o000))?;
+    let failed = toml::from_str::<Lock>(TABLE)?.standing(&home.folder);
+    fs::set_permissions(&shut, fs::Permissions::from_mode(0o700))?;
+    let why = failed.expect_err("a folder that does not open").to_string();
+    assert!(why.starts_with(&shut.display().to_string()), "{why}");
+    Ok(())
+}
+
+/// Break: keep the folders below the home alone, and the renamed one opens the place.
+#[test]
+#[cfg(target_os = "macos")]
+fn a_place_whose_link_leads_out_of_the_home_keeps_the_folders_above_it() -> Outcome {
+    let home = Home::open()?;
+    let far = TempDir::new()?;
+    let far = far.path().canonicalize()?;
+    fs::create_dir_all(far.join("above/place"))?;
+    fs::write(far.join("above/place/word"), "made up")?;
+    symlink(far.join("above/place"), home.folder.join("away"))?;
+    let mut lock: Lock = toml::from_str(TABLE)?;
+    lock.places.push("~/away".parse()?);
+    home.lock.lay(&lock.standing(&home.folder)?.0)?;
+    let line = format!(
+        "mv '{0}/above' '{0}/other' && cat '{0}/other/place/word'",
+        far.display()
+    );
+
+    let (went, said) = home.runs("member", &line)?;
+
+    assert!(!went && !said.contains("made up"), "{said}");
+    Ok(())
+}

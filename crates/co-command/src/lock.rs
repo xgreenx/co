@@ -81,6 +81,18 @@ impl LockedMembers {
     }
 }
 
+/// An error that names the path it is about.
+trait Of<T> {
+    /// It, with `path` before its reason.
+    fn of(self, path: &Path) -> io::Result<T>;
+}
+
+impl<T> Of<T> for io::Result<T> {
+    fn of(self, path: &Path) -> io::Result<T> {
+        self.map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))
+    }
+}
+
 /// A path of the lock: from the root, or below the home after `~/`. A `*` at its end stands for the rest of that name.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 #[serde(try_from = "String")]
@@ -150,21 +162,18 @@ impl LockedPath {
     fn found(&self, home: &Path) -> io::Result<Vec<PathBuf>> {
         let (path, open) = self.on(home);
         if !open {
-            return Ok(fs::symlink_metadata(&path)
-                .if_there()?
-                .map(|_| path)
-                .into_iter()
-                .collect());
+            let stands = fs::symlink_metadata(&path).if_there().of(&path)?;
+            return Ok(stands.map(|_| path).into_iter().collect());
         }
         // A `*` alone in its name matches every name of the folder.
         let text = path.to_string_lossy();
         let (folder, start) = text.rsplit_once('/').unwrap_or(("", &text));
-        let Some(entries) = fs::read_dir(format!("{folder}/")).if_there()? else {
+        let Some(entries) = fs::read_dir(format!("{folder}/")).if_there().of(&path)? else {
             return Ok(Vec::new());
         };
         let mut found = Vec::new();
         for entry in entries {
-            let entry = entry?;
+            let entry = entry.of(&path)?;
             if entry.file_name().to_string_lossy().starts_with(start) {
                 found.push(entry.path());
             }
@@ -172,20 +181,28 @@ impl LockedPath {
         Ok(found)
     }
 
-    /// The real path of each thing in `found` that a symbolic link leads to: macOS compares with that one alone.
-    fn real(found: &[PathBuf]) -> io::Result<Vec<LockedPath>> {
-        let mut real = Vec::new();
-        for path in found {
-            let leads = path.canonicalize()?;
-            if leads != *path {
-                let text = leads.to_string_lossy();
-                real.push(
-                    text.parse()
-                        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?,
-                );
+    /// What stands there, each by the path that names it and by its real one, which alone macOS compares with. A link
+    /// that leads nowhere is nothing.
+    fn stands(&self, home: &Path) -> io::Result<Vec<(PathBuf, PathBuf)>> {
+        let mut stands = Vec::new();
+        for path in self.found(home)? {
+            if let Some(real) = path.canonicalize().if_there().of(&path)? {
+                stands.push((path, real));
             }
         }
-        Ok(real)
+        Ok(stands)
+    }
+
+    /// The real path of each thing in `stands` that a symbolic link leads to.
+    fn real(stands: &[(PathBuf, PathBuf)]) -> io::Result<Vec<LockedPath>> {
+        stands
+            .iter()
+            .filter(|(path, real)| path != real)
+            .map(|(_, real)| {
+                let read = real.to_string_lossy().parse();
+                read.map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+            })
+            .collect()
     }
 
     /// The filter of a sandbox profile that holds it and all below it.
@@ -252,14 +269,17 @@ impl Looked {
         let mut looked = Looked::default();
         let mut left = roots.to_vec();
         while let Some(path) = left.pop() {
-            let meta = fs::symlink_metadata(&path)?;
+            // A program at work may take a file away between the listing and the look at it.
+            let Some(meta) = fs::symlink_metadata(&path).if_there().of(&path)? else {
+                continue;
+            };
             if meta.is_dir() {
-                for entry in fs::read_dir(&path)? {
-                    left.push(entry?.path());
+                for entry in fs::read_dir(&path).if_there().of(&path)?.into_iter().flatten() {
+                    left.push(entry.of(&path)?.path());
                 }
             } else if meta.is_symlink() {
                 // One that leads nowhere reads nothing.
-                let leads = path.canonicalize().if_there()?;
+                let leads = path.canonicalize().if_there().of(&path)?;
                 if leads.is_some_and(|to| !held.iter().any(|root| to.starts_with(root))) {
                     looked.out.push(path);
                 }
@@ -279,42 +299,41 @@ impl Lock {
         let mut said = Vec::new();
         let mut there = Vec::new();
         for place in self.places {
-            let found = place.found(home)?;
-            if found.is_empty() {
-                said.push(Remark::Missing(place));
-                continue;
+            let stands = place.stands(home)?;
+            match stands.is_empty() {
+                true => said.push(Remark::Missing(place)),
+                false => there.push((place, stands)),
             }
-            let roots = found
-                .iter()
-                .map(|path| path.canonicalize())
-                .collect::<io::Result<Vec<_>>>()?;
-            there.push((place, found, roots));
         }
-        let held: Vec<PathBuf> = there.iter().flat_map(|(_, _, roots)| roots.clone()).collect();
+        let held: Vec<PathBuf> = there
+            .iter()
+            .flat_map(|(_, stands)| stands.iter().map(|(_, real)| real.clone()))
+            .collect();
         let mut places = Vec::new();
-        for (place, found, roots) in there {
+        for (place, stands) in there {
+            let roots: Vec<PathBuf> = stands.iter().map(|(_, real)| real.clone()).collect();
             let looked = Looked::through(&roots, &held)?;
             said.extend(looked.second.map(|file| Remark::SecondName {
                 place: place.clone(),
                 file,
             }));
-            let linked = found.iter().zip(roots).filter(|(path, real)| *path != real);
+            let linked = stands.iter().filter(|(path, real)| path != real);
             said.extend(linked.map(|(_, real)| Remark::Linked {
                 place: place.clone(),
-                real,
+                real: real.clone(),
             }));
             said.extend(looked.out.into_iter().map(|link| Remark::LeadsOut {
                 place: place.clone(),
                 link,
             }));
-            places.extend(LockedPath::real(&found)?);
+            places.extend(LockedPath::real(&stands)?);
             places.push(place);
         }
         self.places = places;
         for paths in [&mut self.kept, &mut self.outside, &mut self.free_programs] {
             let mut real = Vec::new();
             for path in paths.iter() {
-                real.extend(LockedPath::real(&path.found(home)?)?);
+                real.extend(LockedPath::real(&path.stands(home)?)?);
             }
             paths.extend(real);
         }
@@ -455,7 +474,7 @@ impl LockFolder {
             .map(|path| path.on(&self.home).0)
             .chain([self.folder.clone()])
             .flat_map(|path| path.ancestors().skip(1).map(Path::to_path_buf).collect::<Vec<_>>())
-            .filter(|path| path.starts_with(&self.home) && *path != self.home)
+            .filter(|path| path.parent().is_some())
             .collect();
         let above: String = above
             .iter()
