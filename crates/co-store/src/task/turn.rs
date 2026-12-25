@@ -8,8 +8,8 @@ use std::ptr;
 use std::str::FromStr;
 
 use co_core::{
-    ARCHITECT, At, Body, DEVELOPER, Decision, Event, Group, Groups as _, MANAGER, Message, PrState, PrStateError,
-    PullRequestRef, Refusal, RoleKey, SECURITY_AUDITOR, Scope, Sha, ShortSha, Subject, TEAM_LEAD, Tags, Verdict,
+    At, Body, DEVELOPER, Decision, Event, Group, Groups as _, MANAGER, Message, PrState, PrStateError, PullRequestRef,
+    Refusal, RoleKey, Scope, Sha, ShortSha, Subject, TEAM_LEAD, Tags, Verdict,
 };
 use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
@@ -138,34 +138,12 @@ impl<'v> Cast<'v> {
             .collect()
     }
 
-    /// The required groups below the team lead with no verdict here, but those that read last.
+    /// The required groups below the team lead with no verdict here.
     pub fn silent(&self, required: &[Group]) -> Vec<Group> {
-        let later = self.reads_last(required);
         required
             .iter()
             .filter(|g| !g.iter().any(|r| r == TEAM_LEAD || r == MANAGER))
-            .filter(|g| !later.contains(g) && !self.0.iter().any(|v| v.role.is_in(g)))
-            .cloned()
-            .collect()
-    }
-
-    /// The architect's groups that wait for their turn: where a PR needs the security auditor too, the architect reads
-    /// last, once the auditor's and the team lead's approves are in at the head, in a company with a team lead.
-    pub fn reads_last(&self, required: &[Group]) -> Vec<Group> {
-        let has = |g: &Group, role: &str| g.iter().any(|r| r == role);
-        let audited: Vec<Group> = required
-            .iter()
-            .filter(|g| has(g, SECURITY_AUDITOR) && !has(g, ARCHITECT))
-            .cloned()
-            .collect();
-        let team_lead = [vec![TEAM_LEAD.to_owned()]];
-        let led = self.0.iter().any(|v| v.unled) || self.unmet(&team_lead, &[]).is_empty();
-        if audited.is_empty() || (self.unmet(&audited, &[]).is_empty() && led) {
-            return Vec::new();
-        }
-        required
-            .iter()
-            .filter(|g| has(g, ARCHITECT) && !has(g, TEAM_LEAD) && !has(g, MANAGER))
+            .filter(|g| !self.0.iter().any(|v| v.role.is_in(g)))
             .cloned()
             .collect()
     }
@@ -391,7 +369,7 @@ impl Task {
     }
 
     /// The review groups of the tags standing on a PR.
-    pub(crate) fn tagged_groups(&self, pr: &PullRequestRef) -> Vec<&Group> {
+    pub fn tagged_groups(&self, pr: &PullRequestRef) -> Vec<&Group> {
         let tagged = self.tagged.get(pr).into_iter();
         tagged.flat_map(|by| by.values().flatten()).collect()
     }
@@ -849,8 +827,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
     ///
     /// The author, until its self-review is recorded there; a PR someone outside the company opened has none, so its
     /// turn starts with the reviewers, and the member that linked it acts as its author. Then the members bound to each
-    /// required group that has no verdict yet, the architect last, once the auditor and the team lead approved
-    /// ([`Cast::reads_last`]); once every position has one, the team lead. On the team lead's changes, the author
+    /// required group that has no verdict yet; once every position has one, the team lead. On the team lead's changes, the author
     /// again, once no seat at the head is left to answer ([`Turns::unanswered`]). Once every group approves
     /// and no member objects, the team lead to merge, with no manager verdict. While one objects: the team
     /// lead, to decide the round, for a `changes` given after its approve; that member, for one the lead approved

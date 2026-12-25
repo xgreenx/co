@@ -986,7 +986,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// The task of `listing` that links `pr`; refused where none does.
-    fn linking<'t>(&self, listing: &'t Listing, pr: &PullRequestRef) -> Result<&'t Task, CompanyError> {
+    pub(crate) fn linking<'t>(&self, listing: &'t Listing, pr: &PullRequestRef) -> Result<&'t Task, CompanyError> {
         let task = listing.task_of(&pr.into());
         Ok(task.ok_or_else(|| Refusal::new(format!("no task links {pr}; its author links it first: co pr link.")))?)
     }
@@ -1014,11 +1014,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
         let listing = self.store.as_ref().tasks()?;
         let task = self.linking(&listing, pr)?;
-        if let Some(hold) = &staff.hold {
-            let rows = task.pr_rows.get(pr).map_or(&[][..], Vec::as_slice);
-            if hold.holds_request(&task.id, rows) {
-                return Err(Refusal::new(format!("{pr} is not merged, work is {hold}.")).into());
-            }
+        if let Some(hold) = staff.hold_of_merge(task, pr) {
+            return Err(Refusal::new(format!("{pr} is not merged, all work is {hold}.")).into());
         }
         let owners = self
             .config

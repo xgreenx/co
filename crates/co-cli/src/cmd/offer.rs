@@ -12,6 +12,7 @@ use co_messages::messages::record::Wake;
 use co_review::allowance::InWork;
 use co_review::company::Company;
 use co_review::free::FreeRow;
+use co_review::passed_on::PassedOn;
 use co_review::plan::Freed;
 use co_staff::card::RECENT_ASK;
 use co_store::Row;
@@ -205,7 +206,19 @@ impl Round<'_> {
 impl LiveOffers {
     /// What the next members hear as `member`'s turn is over: the free rows it heard of last and did not take.
     pub fn pass_on(&self, member: &Member, roster: &Roster) -> Result<Vec<Tell>, Refusal> {
-        let passed = self.looks.company().passed_on(member, roster)?;
+        self.to_next(&self.looks.company().passed_on(member, roster)?)
+    }
+
+    /// What the next members hear at `now` of the free rows that nobody took minutes after the last one heard of them, and
+    /// when the next such rows come up.
+    pub fn overdue(&self, now: Timestamp) -> Result<(Vec<Tell>, Option<Timestamp>), Refusal> {
+        let roster = Roster::of(&**self.store.reading())?;
+        let (over, next) = self.looks.company().overdue(&roster, now)?;
+        Ok((self.to_next(&over)?, next))
+    }
+
+    /// The offers of `passed`, each to a member who did not hear of it today.
+    fn to_next(&self, passed: &[PassedOn]) -> Result<Vec<Tell>, Refusal> {
         let rows: Vec<Vacancy<'_>> = passed
             .iter()
             .map(|passed| Vacancy {

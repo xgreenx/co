@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 use co_core::{
-    Body, CompanySession, Decision, Group, PrSettled, PrState, Presence, Refusal, StaffRow, TEAM_LEAD, Verdict,
+    Body, CompanySession, Decision, Group, PrSettled, PrState, Presence, Refusal, StaffRow, TEAM_LEAD, Verdict, WATCHER,
 };
 use co_fixtures::tasks::{URL, pull, session, verdict_of};
 use co_messages::members::{KeptStaff, Reach, Staff};
@@ -24,7 +24,6 @@ const FIRST: &str = "local_peer";
 const SECOND: &str = "local_second";
 const LEAD: &str = "local_team-lead";
 const ARCHITECT: &str = "local_architect";
-const OTHER_ARCHITECT: &str = "local_architect-2";
 
 /// What the members do, as a test sets it.
 #[derive(Clone, Default)]
@@ -124,7 +123,7 @@ impl Asks {
             answer: false,
             reply: None,
             moved_from: None,
-            asks_back: false,
+            asks_back: sender == WATCHER,
             files: Vec::new(),
             follows: None,
             offer: false,
@@ -416,22 +415,18 @@ fn a_question_is_told_to_its_asker_alone() {
     assert_eq!(asks.queues(), vec![holding(FIRST, AUTHOR, None)]);
 }
 
-/// Break: count from the ask, and it moves while the architect has to wait.
+/// Breaks: read the author's asks alone, and a call waits for a reader who never begins; ask the watcher whether it
+/// reads what the move says; or move the lead's call, whose seat is the lead's alone.
 #[test]
-fn the_time_of_who_reads_last_begins_with_the_last_verdict_before_it() {
-    const REQUIRED: [&str; 3] = ["team-lead", "security-auditor", "architect"];
+fn a_call_of_the_watchers_moves_as_an_authors_ask_does_but_for_the_leads() {
     let mut asks = Asks::new();
-    asks.desk.hire(OTHER_ARCHITECT, "dry-architect-2", "architect");
-    asks.member(OTHER_ARCHITECT, "architect", Presence::Idle);
-    asks.verdict(AUTHOR, "developer", &REQUIRED);
-    asks.ask(AUTHOR, &[ARCHITECT], &review());
-    asks.told("2026-12-17T09:50:00Z");
-    assert_eq!(asks.told("2026-12-17T10:01:00Z"), Vec::<String>::new());
-    assert_eq!(asks.queues(), vec![holding(ARCHITECT, AUTHOR, None)]);
-    asks.verdict("local_security-auditor", "security-auditor", &REQUIRED);
-    asks.verdict(LEAD, "team-lead", &REQUIRED);
-    asks.told("2026-12-17T10:09:59Z");
-    assert_eq!(asks.queues(), vec![holding(ARCHITECT, AUTHOR, None)]);
-    asks.told("2026-12-17T10:10:00Z");
-    assert_eq!(asks.queues(), vec![holding(OTHER_ARCHITECT, AUTHOR, Some(ARCHITECT))]);
+    asks.ask(WATCHER, &[FIRST], &review());
+    asks.ask(WATCHER, &[LEAD], &review());
+    asks.told("2026-12-18T10:00:00Z");
+    asks.told("2026-12-18T10:10:00Z");
+    let held = asks.queues();
+    assert!(held.contains(&holding(SECOND, WATCHER, Some(FIRST))), "{held:?}");
+    assert!(held.contains(&holding(LEAD, WATCHER, None)), "{held:?}");
+    let unread = asks.desk.room.read(|mailroom| mailroom.inbox(WATCHER).unread().count());
+    assert_eq!(unread, 0);
 }

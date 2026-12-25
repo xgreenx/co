@@ -78,6 +78,7 @@ impl Fake {
         Wake {
             member: peer(),
             claude: RESUMED.parse().expect("a session id"),
+            empty: false,
             cwd: self.dir.root().to_owned(),
             unread: vec!["M-0001".parse().expect("a message id")],
         }
@@ -135,6 +136,19 @@ fn a_wake_resumes_its_conversation_and_answers_the_one_it_printed() {
         fake.waker().ended(&peer()),
         Ok(Some(CONTINUED.parse().expect("a session id")))
     );
+}
+
+/// Break: name the conversation all the same, and a member that begins anew reads all of its last one again.
+#[test]
+fn a_wake_of_a_member_that_begins_anew_names_no_conversation() {
+    let fake = Fake::claude(&printing(&format!(r#"{{"session_id": "{CONTINUED}"}}"#)));
+    let wake = Wake {
+        empty: true,
+        ..fake.wake()
+    };
+    let answer = fake.waker().launch(&wake, &mut |_| Ok(()));
+    assert_eq!(answer, Ok(Some(CONTINUED.parse().expect("a session id"))));
+    assert_eq!(fake.argv()[..2], ["-p", "--model"]);
 }
 
 #[test]

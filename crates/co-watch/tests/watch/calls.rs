@@ -1,0 +1,622 @@
+//! The reviewers' calls: when each seat of a request is called, for whom, once, what ends a call, and what an author is
+//! told who asks a reviewer by hand.
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use co_core::{
+    Body, Build, Config, Decision, Group, PrRow, PrSettled, PrState, Presence, Refusal, StaffRow, Verdict, WATCHER,
+};
+use co_fixtures::github::{FakeGitHub, ci_at};
+use co_fixtures::tasks::{HEAD, URL, commit_id, linked, pull, session, verdict_of};
+use co_github::{Head, Known, Login, RollupState};
+use co_messages::answer::Answer as _;
+use co_messages::doubles::{OpenPrs, Password, Unasked};
+use co_messages::envelope::{Asking, Kind, MessageId, Outgoing};
+use co_messages::members::KeptStaff;
+use co_messages::messages::record::{PrHold, Record, Wake};
+use co_messages::messages::taken::Taken as Marked;
+use co_messages::send::Sending;
+use co_store::roster::Change;
+use co_watch::calls::{CallBoard, CallNews, CalledSends, Calls, Looked};
+use co_watch::duty::{Duty as _, Passed};
+use co_watch::event::GitHubEvent;
+use co_watch::hook::Kind as EventKind;
+use co_watch::prs::Hears as _;
+use co_watch::unbegun::Attendance;
+
+use crate::duties::Desk;
+
+/// The staffed task (co-fixtures' `TaskFolder::staffed`), whose developer linked PR 9 on the 17th at 10:00.
+const TASK: &str = "T-0001";
+const LINKED: &str = "2026-12-17T10:00:00Z";
+const NOW: &str = "2026-12-17T10:05:00Z";
+const AUTHOR: &str = "local_developer";
+const FIRST: &str = "local_peer";
+const SECOND: &str = "local_second";
+const LEAD: &str = "local_team-lead";
+const ARCHITECT: &str = "local_architect";
+const MANAGER: &str = "local_manager";
+/// The request's next commit.
+const NEXT: &str = "cccccccccccccccccccccccccccccccccccccccc";
+/// A file that no seat but the usual two reads, and one that an architect reads too.
+const PLAIN: &str = "src/menu.rs";
+const DESIGN: &str = "build/roles.toml";
+
+/// What the members do, as a test sets it.
+#[derive(Clone, Default)]
+struct Rows(Arc<Mutex<Vec<StaffRow>>>);
+
+impl Attendance for Rows {
+    fn rows(&self) -> Result<Vec<StaffRow>, Refusal> {
+        Ok(self.0.lock().unwrap().clone())
+    }
+}
+
+/// A request as GitHub tells it: its head, whether it is a draft, and what its checks came to there.
+#[derive(Clone)]
+struct Told {
+    sha: &'static str,
+    state: PrState,
+    draft: bool,
+    /// None where the head runs none.
+    checks: Option<RollupState>,
+    file: &'static str,
+}
+
+/// PR 9 at its first commit, ready, with its checks still running.
+const READY: Told = Told {
+    sha: HEAD,
+    state: PrState::Open,
+    draft: false,
+    checks: Some(RollupState::Pending),
+    file: PLAIN,
+};
+
+impl From<Told> for FakeGitHub {
+    fn from(told: Told) -> FakeGitHub {
+        let mut github = FakeGitHub::new();
+        github.add(URL, told.sha, &[told.file]);
+        let head = Head {
+            sha: commit_id(told.sha),
+            additions: 10,
+            deletions: 2,
+            files: 1,
+            state: told.state,
+            draft: told.draft,
+            fork: false,
+            author: Login::app(),
+            member: false,
+            base: "main".into(),
+            deleted_base: None,
+            asked: Vec::new(),
+        };
+        github.head_states.insert(URL.into(), head);
+        let mut ci = ci_at(told.sha, told.checks, "menu", "main");
+        let named = match told.checks {
+            Some(RollupState::Success) => &mut ci.passed,
+            Some(RollupState::Pending) => &mut ci.running,
+            _ => &mut ci.failing,
+        };
+        if told.checks.is_some() {
+            named.push("ci".to_owned());
+        }
+        github.ci.insert(URL.into(), ci);
+        github
+    }
+}
+
+/// A desk with the staffed task, whose developer wrote PR 9, and the duty over it.
+struct Seats {
+    desk: Desk,
+    rows: Rows,
+    duty: Calls<FakeGitHub, Rows>,
+}
+
+impl Seats {
+    /// `told` with a peer, a team lead, an architect and the manager, each at rest, and its author at work.
+    fn of(told: Told) -> Seats {
+        let desk = Desk::planned(&[]);
+        desk.at(NOW);
+        let mut config = Config::load(&Build::compiled()).unwrap();
+        config.routing.reviewers_called = Some(LINKED.parse::<jiff::Timestamp>().unwrap().into());
+        let rows = Rows::default();
+        let duty = Calls {
+            staff: Arc::new(KeptStaff::of(Arc::clone(desk.store.reading()))),
+            store: Arc::clone(desk.store.reading()),
+            sends: desk.duties.sends.clone(),
+            github: Arc::new(told.into()),
+            known: Known::new(desk.tasks.root().join("known")),
+            config,
+            attendance: rows.clone(),
+            news: CallNews::of(Arc::clone(&desk.room)),
+            board: CallBoard::default(),
+            looked: Looked::default(),
+        };
+        let seats = Seats { desk, rows, duty };
+        seats.is(AUTHOR, "developer", Presence::Working);
+        seats.is(LEAD, "team-lead", Presence::Idle);
+        seats.is(MANAGER, "manager", Presence::Idle);
+        for (member, role) in [(FIRST, "developer"), (ARCHITECT, "architect")] {
+            seats.desk.hire(member, &name(member), role);
+            seats.is(member, role, Presence::Idle);
+        }
+        seats
+    }
+
+    /// A second developer who may read it, in `state`.
+    fn second(&self, called: &str, state: Presence) {
+        self.desk.hire(SECOND, called, "developer");
+        self.is(SECOND, "developer", state);
+    }
+
+    fn is(&self, session: &str, role: &str, state: Presence) {
+        let mut rows = self.rows.0.lock().unwrap();
+        rows.retain(|row| row.session != session);
+        rows.push(StaffRow {
+            session: session.into(),
+            name: name(session),
+            role: role.into(),
+            hired: "2026-12-01".into(),
+            state,
+            since: None,
+            unread: 0,
+            woke: None,
+            limits: Vec::new(),
+        });
+    }
+
+    /// GitHub tells `told` from now on, and an event of the request says that something moved.
+    fn github(&mut self, told: Told) {
+        self.duty.github = Arc::new(told.into());
+        self.duty.news.hear(&GitHubEvent {
+            delivery: None,
+            kind: EventKind::PullRequest,
+            repo: pull(URL).repo,
+            number: Some(pull(URL).number),
+            head: None,
+            outside: None,
+            going: false,
+            change: None,
+            branch: None,
+            workflow: None,
+            base: None,
+        });
+    }
+
+    fn write(&self, by: &str, body: impl Into<Body>) {
+        self.desk.tasks.append(TASK, &session(by), body.into(), None).unwrap();
+    }
+
+    /// `by`'s verdict at [`HEAD`] in `role`.
+    fn verdict(&self, by: &str, role: &str, decision: Decision) {
+        let required: Vec<Group> = ["developer", "team-lead"].map(|role| vec![role.to_owned()]).into();
+        let verdict = Verdict {
+            required: required.into(),
+            name: name(by),
+            ..verdict_of(role, decision)
+        };
+        self.write(by, verdict);
+    }
+
+    /// One turn: whom it called, in the order of their names, and the words.
+    fn turn(&mut self) -> Vec<(String, String)> {
+        let passed = self.desk.duties.turn(&mut self.duty);
+        let Passed::Told(ids) = passed else {
+            panic!("the turn did not run: {passed:?}")
+        };
+        let mut told: Vec<_> = ids
+            .into_iter()
+            .map(|id| self.desk.room.logged(id))
+            .map(|sent| {
+                assert_eq!((sent.notice, sent.wake), (false, Some(Wake::Now)));
+                (sent.to.join(" "), sent.text)
+            })
+            .collect();
+        told.sort();
+        told
+    }
+
+    /// Whom one turn called.
+    fn called(&mut self) -> Vec<String> {
+        self.turn().into_iter().map(|(to, _)| to).collect()
+    }
+
+    /// How many asks `member` has open.
+    fn open(&self, member: &str) -> usize {
+        let now = self.desk.duties.clock.now().into();
+        self.desk
+            .room
+            .read(|mailroom| mailroom.inbox(member).queue(now).count())
+    }
+
+    /// `member` closes its asks and says no more than that it has them.
+    fn close(&self, member: &str) {
+        let now = self.desk.duties.clock.now().into();
+        let taken = |id| Marked {
+            id,
+            by: member.to_owned(),
+            to: WATCHER.to_owned(),
+            at: now,
+        };
+        let ids: Vec<MessageId> = self
+            .desk
+            .room
+            .read(|mailroom| mailroom.inbox(member).queue(now).map(|sent| sent.id).collect());
+        let closed = ids.into_iter().map(taken).map(Record::Taken);
+        self.desk.room.add(closed.collect()).unwrap();
+    }
+
+    /// What the author is told who sends `to` the words `text` as `kind`: none where it goes out.
+    fn by_hand(&self, to: &str, text: &str, kind: Kind) -> Option<String> {
+        let sends = &self.desk.duties.sends;
+        let called = CalledSends {
+            sending: Sending {
+                room: Arc::clone(&sends.room),
+                staff: Arc::clone(&sends.staff),
+                secrets: Arc::new(Password),
+                settlements: Arc::new(OpenPrs),
+                hearing: Arc::new(Unasked),
+                clock: Arc::clone(&sends.clock),
+                limits: Arc::clone(&sends.limits),
+                roles: Arc::new(Build::compiled().roles().unwrap()),
+            },
+            board: self.duty.board.clone(),
+        };
+        let asking = Asking {
+            name: name(AUTHOR).parse().unwrap(),
+            member: AUTHOR.parse().unwrap(),
+            session: AUTHOR.parse().unwrap(),
+        };
+        let ask = Outgoing {
+            address: to.to_owned(),
+            text: text.to_owned(),
+            kind,
+            no_deadline: false,
+            merge: None,
+        };
+        called.answer(&asking, ask).err().map(|refusal| refusal.to_string())
+    }
+}
+
+fn name(session: &str) -> String {
+    session.replace("local_", "dry-")
+}
+
+/// Breaks: wait for the checks before the first call; leave out the seat that a file asks for; count the author's own
+/// approve as the developer's; or call again at each pass.
+#[test]
+fn a_ready_request_calls_every_seat_of_its_route_at_once() {
+    let mut seats = Seats::of(Told { file: DESIGN, ..READY });
+    seats.verdict(AUTHOR, "developer", Decision::Approve);
+    let calls = seats.turn();
+    let to: Vec<&str> = calls.iter().map(|(to, _)| to.as_str()).collect();
+    assert_eq!(to, [ARCHITECT, FIRST, LEAD]);
+    for (_, text) in &calls {
+        assert!(text.starts_with(&format!("{URL} waits for your review, as ")), "{text}");
+        assert!(
+            text.contains("at `aaaaaaa`. It is dry-developer's, for T-0001"),
+            "{text}"
+        );
+    }
+    assert_eq!(seats.called(), Vec::<String>::new());
+    assert_eq!([ARCHITECT, FIRST, LEAD].map(|member| seats.open(member)), [1; 3]);
+}
+
+/// Breaks: go by the switch alone and not by when the request was linked; or by the link and not by the draft.
+#[test]
+fn a_draft_and_a_request_linked_before_the_switch_call_nobody() {
+    let mut seats = Seats::of(READY);
+    seats.duty.config.routing.reviewers_called = Some(NOW.parse::<jiff::Timestamp>().unwrap().into());
+    assert_eq!(seats.called(), Vec::<String>::new());
+
+    let mut seats = Seats::of(Told { draft: true, ..READY });
+    assert_eq!(seats.called(), Vec::<String>::new());
+    seats.github(READY);
+    assert_eq!(seats.called(), [FIRST, LEAD]);
+}
+
+/// Break: keep the call by the commit too, and each push asks a reader anew who has not judged yet.
+#[test]
+fn a_push_before_the_verdict_calls_nobody_again() {
+    let mut seats = Seats::of(READY);
+    assert_eq!(seats.called(), [FIRST, LEAD]);
+    seats.github(Told { sha: NEXT, ..READY });
+    assert_eq!(seats.called(), Vec::<String>::new());
+    assert_eq!([FIRST, LEAD].map(|member| seats.open(member)), [1; 2]);
+}
+
+/// Breaks: wait for the checks before a reader is called again; or call the member at rest in place of the one who
+/// knows the request.
+#[test]
+fn a_verdict_that_a_push_left_behind_calls_the_same_member_at_the_push() {
+    let ran = [RollupState::Pending, RollupState::Failure, RollupState::Success].map(Some);
+    for checks in ran.into_iter().chain([None]) {
+        for decision in [Decision::Approve, Decision::Changes] {
+            let mut seats = Seats::of(READY);
+            seats.called();
+            seats.verdict(FIRST, "developer", decision);
+            assert_eq!(seats.called(), Vec::<String>::new(), "{decision:?}");
+            assert_eq!(seats.open(FIRST), 0, "its verdict ends the call");
+
+            seats.second("dry-second", Presence::Idle);
+            seats.is(FIRST, "developer", Presence::Working);
+            seats.github(Told {
+                sha: NEXT,
+                checks,
+                ..READY
+            });
+            let calls = seats.turn();
+            let [(to, text)] = calls.as_slice() else {
+                panic!("one call at {checks:?}: {calls:?}")
+            };
+            assert_eq!(to, FIRST);
+            assert!(text.contains("your review again") && text.contains("--since"), "{text}");
+            assert_eq!(seats.called(), Vec::<String>::new());
+        }
+    }
+}
+
+/// Breaks: leave a call with a member that went off; or leave its ask open beside the one that takes its place.
+#[test]
+fn a_member_that_goes_off_leaves_its_call_to_another_and_keeps_no_ask() {
+    let mut seats = Seats::of(READY);
+    assert_eq!(seats.called(), [FIRST, LEAD]);
+    seats.second("dry-second", Presence::Idle);
+    seats.is(FIRST, "developer", Presence::Off);
+    assert_eq!(seats.called(), [SECOND]);
+    for _ in 0..2 {
+        assert_eq!([FIRST, SECOND, LEAD].map(|member| seats.open(member)), [0, 1, 1]);
+        assert_eq!(seats.called(), Vec::<String>::new());
+    }
+}
+
+/// Breaks: call whoever stands first on the staff; or a member that is off.
+#[test]
+fn the_call_goes_to_a_member_at_rest_and_never_to_one_that_is_off() {
+    for (first, second, called) in [
+        (Presence::Working, Presence::Idle, SECOND),
+        (Presence::Idle, Presence::Working, FIRST),
+        (Presence::Off, Presence::Working, SECOND),
+        (Presence::Working, Presence::Off, FIRST),
+    ] {
+        let mut seats = Seats::of(READY);
+        seats.second("dry-second", second);
+        seats.is(FIRST, "developer", first);
+        assert_eq!(seats.called(), [called, LEAD], "{first:?} {second:?}");
+    }
+}
+
+/// Breaks: call a member whose limits say that it takes no review; or leave a seat that nobody can fill without a word,
+/// or with one at each pass; or take the word about it for the lead's own call, which is then taken back.
+#[test]
+fn a_seat_that_nobody_can_fill_is_the_leads_once() {
+    let mut seats = Seats::of(READY);
+    seats.is(FIRST, "developer", Presence::Off);
+    seats.second("dev-7", Presence::Idle);
+    seats.duty.sends.limits = Arc::new(Build::compiled().limits().unwrap());
+    let calls = seats.turn();
+    let to: Vec<&str> = calls.iter().map(|(to, _)| to.as_str()).collect();
+    assert_eq!(to, [LEAD, LEAD]);
+    let nobody = format!("Nobody can review {URL} as developer");
+    assert_eq!(
+        calls.iter().filter(|(_, text)| text.starts_with(&nobody)).count(),
+        1,
+        "{calls:?}"
+    );
+    for _ in 0..2 {
+        assert_eq!(seats.called(), Vec::<String>::new());
+        assert_eq!(seats.open(LEAD), 2, "the word about the seat and the call for its own");
+    }
+    seats.is(FIRST, "developer", Presence::Idle);
+    assert_eq!(seats.called(), [FIRST]);
+    assert_eq!(seats.open(LEAD), 1, "the word goes once somebody can fill the seat");
+}
+
+/// Breaks: count a call whose reader closed it without a verdict, and the seat waits for good; or call again at once,
+/// and who said "taken" is rung while they read; or give it to a member at rest at a push, and two read one seat.
+#[test]
+fn a_call_closed_without_a_verdict_goes_out_again_at_a_push_or_after_an_hour() {
+    let closed = || {
+        let mut seats = Seats::of(READY);
+        assert_eq!(seats.called(), [FIRST, LEAD]);
+        seats.close(FIRST);
+        assert_eq!(seats.called(), Vec::<String>::new());
+        assert_eq!(seats.open(FIRST), 0);
+        seats
+    };
+    let mut seats = closed();
+    seats.is(FIRST, "developer", Presence::Working);
+    seats.second("dry-second", Presence::Idle);
+    seats.github(Told { sha: NEXT, ..READY });
+    assert_eq!(seats.called(), [FIRST]);
+
+    let mut seats = closed();
+    let hour = Duration::from_secs(60 * 60);
+    assert!(seats.duty.every(NOW.parse().unwrap()) <= hour);
+    seats.desk.at("2026-12-17T11:04:00Z");
+    assert_eq!(seats.called(), Vec::<String>::new());
+    seats.desk.at("2026-12-17T11:05:00Z");
+    assert_eq!(seats.called(), [FIRST]);
+}
+
+/// Break: keep the call of a member that left the staff, and nobody reads.
+#[test]
+fn a_member_that_leaves_the_staff_leaves_its_call_to_another() {
+    let mut seats = Seats::of(READY);
+    assert_eq!(seats.called(), [FIRST, LEAD]);
+    seats.second("dry-second", Presence::Idle);
+    let fired = Change::Fired {
+        at: NOW.parse::<jiff::Timestamp>().unwrap().into(),
+        name: name(FIRST),
+    };
+    seats.desk.roster(fired, "staff fire");
+    assert_eq!(seats.called(), [SECOND]);
+    assert_eq!(seats.called(), Vec::<String>::new());
+}
+
+/// Breaks: look at the author alone, and a member judges what they wrote together; or refuse the author's ask of them.
+#[test]
+fn who_works_on_the_requests_row_is_not_called_for_it() {
+    let mut seats = Seats::of(READY);
+    seats.second("dry-second", Presence::Working);
+    seats.desk.plan(&[("Menu the menu", "dry-developer, dry-peer", "open")]);
+    let row = PrRow {
+        url: pull(URL),
+        row: "Menu".to_owned(),
+        beside: Vec::new(),
+    };
+    seats.write(AUTHOR, row);
+    assert_eq!(seats.called(), [SECOND, LEAD]);
+    let help = format!("Which test shows the menu of {URL}?");
+    assert_eq!(seats.by_hand("dry-peer", &help, Kind::Ask), None);
+    assert!(seats.by_hand("dry-second", &help, Kind::Ask).is_some());
+}
+
+/// Break: ask the lead about its own request; or leave its seat to nobody.
+#[test]
+fn the_manager_is_called_for_a_request_that_the_lead_wrote() {
+    let mut seats = Seats::of(READY);
+    seats.write(LEAD, linked(URL));
+    let called = seats.called();
+    assert!(
+        called.contains(&MANAGER.to_owned()) && !called.contains(&LEAD.to_owned()),
+        "{called:?}"
+    );
+}
+
+/// Break: go by the record alone, and a daemon that ended between a call and its record brings a second one.
+#[test]
+fn a_seat_whose_call_stands_already_gets_no_second() {
+    let calls = Seats::of(READY).turn();
+    let (_, text) = calls.iter().find(|(to, _)| to == FIRST).unwrap();
+    let mut seats = Seats::of(READY);
+    seats.second("dry-second", Presence::Working);
+    seats.desk.duties.sends.ask(SECOND, text, Wake::Now).unwrap();
+    assert_eq!(seats.called(), [LEAD]);
+    assert_eq!((seats.open(FIRST), seats.open(SECOND)), (0, 1));
+}
+
+/// Break: take any ask that names the request for its call, and who was asked a question is never asked for a review.
+#[test]
+fn a_question_about_a_request_is_no_call_for_it() {
+    let mut seats = Seats::of(Told { draft: true, ..READY });
+    let question = format!("Which test shows the menu of {URL}?");
+    assert_eq!(seats.by_hand("dry-peer", &question, Kind::Ask), None);
+    let conflict = format!("{URL} conflicts with `main`.");
+    seats.desk.duties.sends.ask(LEAD, &conflict, Wake::Now).unwrap();
+    seats.github(READY);
+    assert_eq!(seats.called(), [FIRST, LEAD]);
+    assert_eq!([FIRST, LEAD].map(|member| seats.open(member)), [2; 2]);
+}
+
+/// Breaks: keep a call whose request merged, closed, turned draft or is held; or call nobody once the hold is lifted.
+#[test]
+fn a_call_is_taken_back_once_its_request_waits_for_no_review() {
+    let closed = |seats: &mut Seats| {
+        let settled = PrSettled {
+            url: pull(URL),
+            state: PrState::Closed,
+        };
+        seats.write(MANAGER, settled);
+    };
+    let held = |seats: &mut Seats| {
+        let hold = PrHold {
+            pr: pull(URL),
+            by: ARCHITECT.into(),
+            at: "2026-12-17T10:00:00+00:00".parse().unwrap(),
+            reason: "The index is missing.".into(),
+        };
+        seats.desk.room.add(vec![Record::PrHeld(hold)]).unwrap();
+    };
+    let draft = |seats: &mut Seats| seats.github(Told { draft: true, ..READY });
+    let ends: [&dyn Fn(&mut Seats); 3] = [&closed, &held, &draft];
+    for (n, end) in ends.into_iter().enumerate() {
+        let mut seats = Seats::of(READY);
+        assert_eq!(seats.called().len(), 2, "{n}");
+        end(&mut seats);
+        assert_eq!(seats.called(), Vec::<String>::new(), "{n}");
+        assert_eq!([FIRST, LEAD].map(|member| seats.open(member)), [0; 2], "{n}");
+    }
+}
+
+/// Break: read a request that GitHub does not show as one that waits for nobody, and its calls go and come again.
+#[test]
+fn a_call_stays_while_github_does_not_show_its_request() {
+    let mut seats = Seats::of(READY);
+    assert_eq!(seats.called().len(), 2);
+    seats.github(READY);
+    let mut silent = FakeGitHub::from(READY);
+    silent.head_states.clear();
+    seats.duty.github = Arc::new(silent);
+    assert_eq!(seats.called(), Vec::<String>::new());
+    assert_eq!([FIRST, LEAD].map(|member| seats.open(member)), [1; 2]);
+    seats.github(READY);
+    assert_eq!(seats.called(), Vec::<String>::new());
+}
+
+/// Breaks: let an author ask a reader by hand whom `co` called; or refuse a word that asks for no review.
+#[test]
+fn an_author_asks_no_reader_by_hand_whom_the_duty_calls() {
+    let review = format!("Please review {URL}.");
+    let mut seats = Seats::of(Told { draft: true, ..READY });
+    seats.called();
+    assert_eq!(
+        seats.by_hand("dry-peer", &review, Kind::Ask),
+        None,
+        "a draft calls nobody"
+    );
+
+    let mut seats = Seats::of(READY);
+    seats.called();
+    let refused = seats.by_hand("dry-peer", &review, Kind::Ask).unwrap();
+    assert!(
+        refused.contains("`co` called dry-peer for the developer seat"),
+        "{refused}"
+    );
+    assert!(refused.contains("--re M-"), "{refused}");
+    for (to, text, kind) in [
+        ("dry-peer", review.as_str(), Kind::Notice),
+        ("dry-peer", "Which menu is the new one?", Kind::Ask),
+        ("dry-architect", review.as_str(), Kind::Ask),
+    ] {
+        assert_eq!(seats.by_hand(to, text, kind), None, "{to}: {text}");
+    }
+}
+
+/// Breaks: send the calls under a stop of the work; or lose them, and nobody is called once it ends.
+#[test]
+fn a_stop_of_the_work_calls_nobody_until_it_ends() {
+    let mut seats = Seats::of(READY);
+    let at = NOW.parse::<jiff::Timestamp>().unwrap().into();
+    let held = Change::Held {
+        at,
+        entry: "u-1".into(),
+        words: "stop all".into(),
+        except: Default::default(),
+    };
+    seats.desk.roster(held, "staff hold");
+    assert_eq!(seats.desk.duties.turn(&mut seats.duty), Passed::Held);
+    assert_eq!([FIRST, LEAD].map(|member| seats.open(member)), [0; 2]);
+    let lifted = Change::Lifted {
+        at,
+        entry: "u-2".into(),
+        words: "go on".into(),
+        stops: None,
+    };
+    seats.desk.roster(lifted, "staff lift");
+    assert_eq!(seats.called(), [FIRST, LEAD]);
+}
+
+/// Breaks: let one request whose files do not read end the whole pass; or wait an hour to read it again.
+#[test]
+fn a_request_whose_files_do_not_read_is_read_again_soon() {
+    let mut seats = Seats::of(READY);
+    let mut silent = FakeGitHub::from(READY);
+    silent.files.clear();
+    seats.duty.github = Arc::new(silent);
+    assert_eq!(seats.called(), Vec::<String>::new());
+    assert_eq!(seats.duty.every(NOW.parse().unwrap()), Duration::from_secs(5 * 60));
+    seats.duty.github = Arc::new(READY.into());
+    assert_eq!(seats.called(), [FIRST, LEAD]);
+}

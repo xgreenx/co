@@ -93,7 +93,7 @@ impl Fake {
         let unread = ["M-0001".to_owned()];
         let wake = Woken {
             member,
-            claude: "c-peer",
+            claude: Some("c-peer"),
             cwd: self.dir.path(),
             unread: &unread,
         };
@@ -305,7 +305,7 @@ fn a_late_claude_is_stopped_with_the_commands_it_runs() {
     let unread = ["M-0001".to_owned()];
     let wake = Woken {
         member: "local_peer",
-        claude: "c-peer",
+        claude: Some("c-peer"),
         cwd: fake.dir.path(),
         unread: &unread,
     };
@@ -337,7 +337,7 @@ fn a_wake_whose_process_is_not_recorded_is_stopped() {
     let unread = ["M-0001".to_owned()];
     let wake = Woken {
         member: "local_peer",
-        claude: "c",
+        claude: Some("c"),
         cwd: Path::new("/"),
         unread: &unread,
     };

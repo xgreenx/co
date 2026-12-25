@@ -176,6 +176,22 @@ pub(crate) struct Crew<'r> {
     hold: Option<&'r Hold>,
 }
 
+impl<'r> Crew<'r> {
+    /// Those of `roster`, each with up to `allowance` points in work.
+    pub(crate) fn of(roster: &'r Roster, allowance: u8) -> Crew<'r> {
+        Crew {
+            members: roster.members(),
+            allowance,
+            hold: roster.hold.as_ref(),
+        }
+    }
+
+    /// Those, as if no hold of the owner's stood.
+    pub(crate) fn past_hold(self) -> Crew<'r> {
+        Crew { hold: None, ..self }
+    }
+}
+
 /// The open tasks as one read has them, in the order of the company's list.
 pub(crate) struct Board<'r> {
     tasks: Vec<OpenTask<'r>>,
@@ -340,11 +356,7 @@ impl<'r> Board<'r> {
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// Those of `roster`.
     pub(crate) fn crew<'r>(&self, roster: &'r Roster) -> Crew<'r> {
-        Crew {
-            members: roster.members(),
-            allowance: self.config.routing.allowance,
-            hold: roster.hold.as_ref(),
-        }
+        Crew::of(roster, self.config.routing.allowance)
     }
 
     /// The open tasks as the store has them at `now`, with the owners of their rows among `roster`. A turn's end waits
