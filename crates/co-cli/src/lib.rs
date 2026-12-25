@@ -67,6 +67,7 @@ use std::time::Duration;
 use clap::{Parser, Subcommand};
 use cmd::daemon::hearing::StoreHearing;
 use cmd::msg::Desk;
+use cmd::msg::outbox::Outbox;
 use cmd::{
     agent::AgentArgs, awaited::WaitCommand, company::CompanyArgs, daemon::DaemonArgs, disk::DiskArgs,
     docker::DockerArgs, hook::HookArgs, knowledge::KnowledgeArgs, ledger::LedgerArgs, limits::LimitsArgs,
@@ -77,10 +78,13 @@ use cmd::{
 };
 use co_core::company::{Settings, SettingsError};
 use co_core::daemon::{self, Daemon, NoSocket, Socket, StoreId, StoreKind};
-use co_core::{Build, Clock, Config, EachWay, Env, Home, Pid, Refusal, SessionRecords, System, SystemClock};
+use co_core::{
+    Build, Clock, Config, EachWay, Env, Home, Pid, Refusal, RoleSettings, SessionRecords, System, SystemClock,
+};
 use co_messages::files::Files;
 use co_messages::members::KeptStaff;
 use co_messages::queue::{Item, OpenRoute, QueueCheck};
+use co_staff::profile::Profile;
 use co_store::publish::{LOG, Spawn};
 use co_store::roster::{Directory, Member, Roster, Session};
 use co_store::store::{LiveStore, ReadStore, Store};
@@ -700,6 +704,19 @@ impl<'a> Company<'a> {
         let (id, kind) = self.served()?;
         let home = kind.home().map_err(NoSocket::NoHome)?;
         Ok(Files::beside(&home.words_dir(&id)))
+    }
+
+    /// What the caller's files go out from: its own work folder, under the home of the user who runs this.
+    pub(crate) fn outbox(&self) -> Result<Outbox, Refusal> {
+        let (id, kind) = self.served()?;
+        let home = kind.home().map_err(NoSocket::NoHome)?;
+        let name = self.caller(self.reader()?)?;
+        let folder = Profile::new(name.as_str(), RoleSettings::default()).folder(&home);
+        Ok(Outbox {
+            folder: folder
+                .ok_or_else(|| Refusal::new(format!("{name} has no folder of its own in {}", home.work().display())))?,
+            files: Files::beside(&home.words_dir(&id)),
+        })
     }
 
     /// The caller's open items, as the daemon names them.

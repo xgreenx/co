@@ -165,7 +165,7 @@ impl Sending {
         let seen = self.secrets.without_secrets(seen);
         let why = match &seen {
             Seen::Done { by: Some(by), .. } => format!(" by {by}"),
-            Seen::NotDone { why } | Seen::Unknown { why, .. } => format!(": {why}"),
+            Seen::NotDone { why } | Seen::Unknown { why, .. } | Seen::Waits { why, .. } => format!(": {why}"),
             Seen::Done { by: None, .. } | Seen::Runs { .. } => String::new(),
         };
         let (text, wake) = match end {

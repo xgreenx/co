@@ -604,8 +604,8 @@ impl Watched {
     }
 
     /// [`Watched::reviewing`] of PR 12 at `head`, which the start's search finds; a closed task holds a verdict on it
-    /// at [`HEAD`], recorded at [`AT`].
-    fn judged(head: Head) -> Watched {
+    /// at [`HEAD`], recorded at [`AT`], and beside the seats where a limit is named.
+    fn judged(head: Head, beside: Option<&str>) -> Watched {
         let folder = TaskFolder::open();
         let task = folder.staffed().id;
         let manager = session("local_manager");
@@ -613,6 +613,7 @@ impl Watched {
         let reviewed = Verdict {
             subject: subject(&pr(12)),
             sha: Some(commit_id(HEAD)),
+            beside: beside.map(str::to_owned),
             ..verdict_of("developer", Decision::Changes)
         };
         for body in [reviewed.into(), step(Step::Done, "finished: reviewed")] {
@@ -1702,6 +1703,27 @@ fn a_push_that_only_merged_the_base_asks_no_reviewer_to_look_again() {
     assert_eq!(watched.next(), watched.reviewed());
 }
 
+/// Break: count the verdict of a member that takes no reviews, and each push asks for another that fills no seat.
+#[test]
+fn a_push_asks_nobody_for_another_verdict_beside_the_seats() {
+    let judged = |folder: &TaskFolder, task: &Task| {
+        let beside = Verdict {
+            subject: subject(URL),
+            sha: Some(commit_id(BEFORE)),
+            beside: Some("takes no reviews (a word)".to_owned()),
+            ..verdict_of("architect", Decision::Changes)
+        };
+        let given = folder.append(&task.id, &session("local_architect"), beside.into(), None);
+        given.expect("a write");
+    };
+    let watched = Watched::with(open_at(HEAD), false, judged);
+
+    watched.event(Kind::PullRequest, Some(9));
+    watched.event(Kind::PullRequestReview, Some(9));
+
+    assert_eq!(watched.next(), watched.reviewed());
+}
+
 /// GitHub does not tell what the pushed head carries: no reviewer is told that the push left its verdict behind.
 /// Break: count the failed read as nothing carried, and the architect is asked to look at a merge of main.
 #[test]
@@ -1911,7 +1933,7 @@ fn a_pr_told_at_a_head_is_not_told_again_when_its_size_changes() {
 /// not its head, and the next one tells nobody.
 #[test]
 fn a_head_a_closed_task_reviewed_tells_no_lead_and_the_next_head_does() {
-    let watched = Watched::judged(asking());
+    let watched = Watched::judged(asking(), None);
 
     watched.event(Kind::PullRequest, Some(12));
     watched.event(Kind::PullRequestReview, Some(9));
@@ -1922,10 +1944,17 @@ fn a_head_a_closed_task_reviewed_tells_no_lead_and_the_next_head_does() {
     assert_eq!(moved.next(), watched.requested(MERGE));
 }
 
+/// Break: count the verdict of a member that takes no reviews, and the request waits with nobody told.
+#[test]
+fn a_verdict_beside_the_seats_answers_no_review_request() {
+    let watched = Watched::judged(asking(), Some("takes no reviews (a word)"));
+    assert_eq!(watched.next(), watched.requested(HEAD));
+}
+
 /// Break: compare the verdict's head alone, not its time, and the review asked again after it tells nobody.
 #[test]
 fn a_review_requested_again_after_a_verdict_at_the_same_head_is_told_once() {
-    let watched = Watched::judged(asking_at(Some(ASKED_AGAIN)));
+    let watched = Watched::judged(asking_at(Some(ASKED_AGAIN)), None);
     assert_eq!(
         watched.next(),
         watched.requested_at(&format!("{HEAD} since {ASKED_AGAIN}"))
@@ -1954,7 +1983,7 @@ fn a_review_requested_again_at_a_head_told_once_is_told_again() {
 /// Break: take a request without a time for one later than any verdict, and the head a task reviewed is told.
 #[test]
 fn a_request_github_gives_no_time_for_is_told_at_each_head_no_task_reviewed() {
-    let watched = Watched::judged(asking_at(None));
+    let watched = Watched::judged(asking_at(None), None);
     watched.event(Kind::PullRequest, Some(12));
     watched.event(Kind::PullRequestReview, Some(9));
     assert_eq!(watched.next(), watched.reviewed());
@@ -3293,6 +3322,7 @@ fn asked(id: &str, member: &str, text: String) -> Sent {
         answer: false,
         reply: None,
         asks_back: false,
+        files: Vec::new(),
         moved_from: None,
         follows: None,
         offer: false,
@@ -3454,6 +3484,7 @@ fn merge_line(pr: &str, sha: &str) -> [Record; 2] {
         answer: false,
         reply: None,
         asks_back: false,
+        files: Vec::new(),
         moved_from: None,
         follows: None,
         offer: false,

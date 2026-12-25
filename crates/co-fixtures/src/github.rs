@@ -13,9 +13,9 @@ use co_core::{At, Doer, PrState, PullRequestRef, Repo as RepoName, RunRef, Sha, 
 use co_github::github::Result;
 use co_github::{
     Act, ActError, Acting, ActionsRun, Activity, Annotation, Base, Before, ByPr, COMPARE_FILES, Ci, Compare, FileDiff,
-    Gh, GitHub, GitHubError, GitHubReview, GitReads, Head, Headline, Issue, IssueText, JobAttempt, Landed, LinkState,
-    Login, Look, MergeMethod, MergeMethods, MergeState, Merged, Note, PR_FILES, PinState, PostId, PrText, PullRequest,
-    RollupState, RunStand, SearchHit, SearchKind, Seen, Settlement, Tips, Touched, WorkflowRun,
+    Gh, GitHub, GitHubError, GitHubReview, GitReads, Head, Headline, HeldBack, Issue, IssueText, JobAttempt, Landed,
+    LinkState, Login, Look, MergeMethod, MergeMethods, MergeState, Merged, Note, PR_FILES, PinState, PostId, PrText,
+    PullRequest, RollupState, RunStand, SearchHit, SearchKind, Seen, Settlement, Tips, Touched, WorkflowRun,
 };
 use tempfile::TempDir;
 
@@ -663,6 +663,10 @@ impl Acting for FakeGitHub {
                 why: "the fake only merges".into(),
             },
         }
+    }
+
+    fn waits(&self, _: &Act, _: &Before) -> Option<HeldBack> {
+        None
     }
 }
 

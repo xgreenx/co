@@ -8,10 +8,10 @@ use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
-use co_core::{Acts, Clock, Doer, Refusal};
+use co_core::{Acts, Clock, Doer, Refusal, Sha};
 use co_fixtures::github::nothing_before;
-use co_fixtures::staff::held;
-use co_github::{Act, ActError, Acting, Before, MergeMethod, Seen};
+use co_fixtures::staff::{held, lifted};
+use co_github::{Act, ActError, Acting, Before, HeldBack, MergeMethod, Seen};
 use co_messages::button::fixed::Look;
 use co_messages::button::list::{ListPress, ListStand, NotNow, Pick, PressedList};
 use co_messages::button::{Grade, Mark, Meaning, Press, Shown, Stand};
@@ -21,7 +21,7 @@ use co_messages::messages::lists::ListLine;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Awaited, AwaitedDone, AwaitedEdited, Ending, Record};
 use co_messages::messages::room::Room;
-use co_messages::msg::press::{Busy, Looks, NotPressed, Pressing};
+use co_messages::msg::press::{Busy, Looks, NotPressed, Pressing, Waiting};
 use co_store::store::ReadStore;
 use jiff::Timestamp;
 use tempfile::TempDir;
@@ -37,8 +37,13 @@ impl Clock for Hour {
     }
 }
 
+/// A door that no browser was signed out at.
+pub(crate) fn signed_in(_: &Browser) -> Result<bool, Refusal> {
+    Ok(true)
+}
+
 /// The browser that presses.
-fn laptop() -> Browser {
+pub(crate) fn laptop() -> Browser {
     Browser {
         name: "the laptop".parse().expect("a name"),
         since: Noon.now().into(),
@@ -48,7 +53,9 @@ fn laptop() -> Browser {
 const BOSS: &str = "local_boss";
 /// The owner's stop of all work an hour before [`Noon`], and half an hour after it.
 static STOP_BEFORE: LazyLock<String> = LazyLock::new(|| held("2026-05-04T11:00:00+00:00", "u-1", "stop all"));
-static STOP_AFTER: LazyLock<String> = LazyLock::new(|| held("2026-05-04T12:30:00+00:00", "u-1", "stop all"));
+pub(crate) static STOP_AFTER: LazyLock<String> = LazyLock::new(|| held("2026-05-04T12:30:00+00:00", "u-1", "stop all"));
+/// The end of [`STOP_AFTER`], ten minutes later.
+pub(crate) static GO_ON: LazyLock<String> = LazyLock::new(|| lifted("2026-05-04T12:40:00+00:00", "u-2", "go on"));
 const RUN: &str = "https://github.com/acme/site/actions/runs/7";
 
 /// The page of the pull request that the button of `item` merges.
@@ -144,8 +151,8 @@ impl Looks for World {
         Ok(self.look_at(act))
     }
 
-    fn after_a_step(&self, act: &Act) -> Result<Look, Refusal> {
-        Ok(self.look_at(act))
+    fn mended(&self, _: &Act) -> Result<Option<Sha>, Refusal> {
+        Ok(None)
     }
 }
 
@@ -177,6 +184,10 @@ impl Acting for World {
             .get(&act.page())
             .cloned()
             .unwrap_or_else(|| not_done("It is open."))
+    }
+
+    fn waits(&self, _: &Act, _: &Before) -> Option<HeldBack> {
+        None
     }
 }
 
@@ -231,6 +242,7 @@ impl Page {
             acting: world.clone(),
             secrets: Arc::new(Password),
             busy: Busy::default(),
+            waiting: Waiting::default(),
         }
     }
 
@@ -335,7 +347,7 @@ impl Page {
     }
 
     /// The same for the page whose files lie in `folder`.
-    fn roster_in(folder: &Path, lines: &[&str]) {
+    pub(crate) fn roster_in(folder: &Path, lines: &[&str]) {
         let staff = folder.join("store").join("staff");
         fs::create_dir_all(&staff).expect("a folder");
         let log: String = lines.iter().map(|line| format!("{line}\n")).collect();
@@ -426,7 +438,7 @@ fn a_look_that_writes_into_its_act_changes_no_press() {
         panic!("a button to press");
     };
     assert_eq!(ready.shown.act, merge(3));
-    let begun = page.pressing.press(&page.alone(3), "the laptop", Grade::Full);
+    let begun = page.pressing.press(&page.alone(3), &laptop(), Grade::Full);
     begun.expect("a press").finish();
     assert_eq!(page.started(), pages(&[1, 2, 3]));
 }
@@ -456,14 +468,14 @@ fn a_second_list_runs_beside_the_first_with_items_of_its_own() {
     assert!(matches!(again, Err(NotPressed::InList(2))), "{again:?}");
     assert!(matches!(list.stand(2), Stand::Listed { list: 1 }));
     assert!(matches!(
-        list.pressing.press(&one, "the laptop", Grade::Full),
+        list.pressing.press(&one, &laptop(), Grade::Full),
         Err(NotPressed::InList(2))
     ));
     list.pressed(&[3, 4]);
     assert_eq!(list.started(), pages(&[1, 3, 4]));
     assert!(matches!(list.list().stand, ListStand::Ended { .. }));
     list.reads(1, done());
-    list.pressing.read_again();
+    list.pressing.read_again(signed_in);
     list.runs();
     assert_eq!(list.started(), pages(&[1, 3, 4, 2]));
 }
@@ -483,7 +495,7 @@ fn a_hold_refuses_a_list_pressed_after_it_and_stops_none_pressed_before() {
     list.pressed(&[1, 2]);
     list.is_held(2);
     list.reads(1, done());
-    list.pressing.read_again();
+    list.pressing.read_again(signed_in);
     list.runs();
     assert_eq!(list.started(), pages(&[1, 2]));
 }
@@ -539,7 +551,7 @@ fn a_run_that_waits_for_an_approval_stops_the_list_until_it_is_done() {
     assert!(list.is_stopped_at(1));
     assert!(matches!(list.in_list(1), Stand::Pressed { link: Some(link), .. } if link == RUN));
     list.reads(1, done());
-    list.pressing.read_again();
+    list.pressing.read_again(signed_in);
     list.runs();
     assert_eq!(list.started(), pages(&[1, 2]));
     assert_eq!(list.told().len(), 3);
@@ -552,7 +564,7 @@ fn a_run_that_fails_while_the_list_waits_for_it_is_told() {
     list.starts(1, runs(true));
     list.pressed(&[1, 2]);
     list.reads(1, not_done("It was refused."));
-    list.pressing.read_again();
+    list.pressing.read_again(signed_in);
     list.runs();
     assert!(list.is_stopped_at(1));
     assert_eq!(list.started(), pages(&[1]));
@@ -605,7 +617,7 @@ fn a_list_goes_on_after_a_restart() {
     let list = Page::new();
     list.takes(&[1, 2]);
     let list = list.restarts();
-    list.pressing.read_again();
+    list.pressing.read_again(signed_in);
     list.runs();
     assert_eq!(list.started(), pages(&[1, 2]));
 }
@@ -619,7 +631,7 @@ fn an_item_nobody_can_tell_the_end_of_is_never_started_again() {
     list.pressed(&[1, 2]);
     list.reads(1, unknown());
     let list = list.restarts();
-    list.pressing.read_again();
+    list.pressing.read_again(signed_in);
     list.runs();
     assert!(list.is_stopped_at(1) && matches!(list.in_list(1), Stand::Unanswered { .. }));
     let press = Press {
@@ -646,7 +658,7 @@ fn an_ended_list_starts_no_more_and_still_tells_of_what_runs() {
         Err(NotPressed::NotNow(NotNow::Ended))
     ));
     list.reads(1, not_done("It was cancelled."));
-    list.pressing.read_again();
+    list.pressing.read_again(signed_in);
     list.runs();
     assert_eq!(list.started(), pages(&[1]));
     let told = list.told();
@@ -664,7 +676,7 @@ fn an_ended_list_goes_once_one_of_its_items_is_pressed_alone() {
     let list = Page::new();
     list.pressed(&[1]);
     list.pressing
-        .press(&list.alone(2), "the laptop", Grade::Full)
+        .press(&list.alone(2), &laptop(), Grade::Full)
         .expect("a press")
         .finish();
     assert!(
@@ -675,7 +687,7 @@ fn an_ended_list_goes_once_one_of_its_items_is_pressed_alone() {
     list.pressed(&[3]);
     list.pressing.end_list(2).expect("it stopped");
     list.pressing
-        .press(&list.alone(3), "the laptop", Grade::Full)
+        .press(&list.alone(3), &laptop(), Grade::Full)
         .expect("a press")
         .finish();
     assert_eq!(list.pressing.room.read(|mailroom| mailroom.lists().count()), 0);
@@ -696,29 +708,32 @@ fn a_step_on_an_older_list_leaves_the_one_that_runs() {
     assert!(list.is_stopped_at(2));
 }
 
-/// Breaks: read the stop only when the list is pressed, and the rest of it runs though the owner said stop; or count the
-/// stop after he let the list go on, and his newer word does nothing.
+/// Breaks: read the stop only when the list is pressed, and the rest of it runs though the owner said stop; ask only for
+/// the stop that stands, and one that he lifted before the next turn ends nothing; or count the stop after he let the
+/// list go on, and his newer word does nothing.
 #[test]
 fn a_stop_of_all_work_ends_the_turns_of_a_list_pressed_before_it() {
-    let list = Page::new();
-    list.starts(1, runs(true));
-    list.pressed(&[1, 2, 3]);
-    list.roster(&[&STOP_AFTER]);
-    list.reads(1, done());
-    list.pressing.read_again();
-    list.runs();
-    assert_eq!(list.started(), pages(&[1]));
-    assert!(list.is_stopped_at(2));
-    assert!(matches!(list.in_list(2), Stand::Stopped { why } if why == ["all work is stopped"]));
+    for words in [&[STOP_AFTER.as_str()][..], &[STOP_AFTER.as_str(), GO_ON.as_str()]] {
+        let list = Page::new();
+        list.starts(1, runs(true));
+        list.pressed(&[1, 2, 3]);
+        list.roster(words);
+        list.reads(1, done());
+        list.pressing.read_again(signed_in);
+        list.runs();
+        assert_eq!(list.started(), pages(&[1]));
+        assert!(list.is_stopped_at(2));
+        assert!(matches!(list.in_list(2), Stand::Stopped { why } if why == ["all work was stopped"]));
 
-    let later = Pressing {
-        clock: Arc::new(Hour),
-        ..list.pressing.clone()
-    };
-    let begun = later.go_on(1, &list.alone(2), &laptop(), Grade::Full).expect("a press");
-    begun.finish();
-    later.run_list(1, || true);
-    assert_eq!(list.started(), pages(&[1, 2, 3]));
+        let later = Pressing {
+            clock: Arc::new(Hour),
+            ..list.pressing.clone()
+        };
+        let begun = later.go_on(1, &list.alone(2), &laptop(), Grade::Full).expect("a press");
+        begun.finish();
+        later.run_list(1, || true);
+        assert_eq!(list.started(), pages(&[1, 2, 3]));
+    }
 }
 
 /// Break: ask for the stop only before GitHub is read, and the item whose turn it was merges after it.
@@ -730,7 +745,7 @@ fn a_stop_of_all_work_while_github_is_read_starts_nothing_more() {
     list.pressed(&[1, 2]);
     assert_eq!(list.started(), pages(&[]));
     assert!(list.is_stopped_at(1));
-    assert!(matches!(list.in_list(1), Stand::Stopped { why } if why == ["all work is stopped"]));
+    assert!(matches!(list.in_list(1), Stand::Stopped { why } if why == ["all work was stopped"]));
 }
 
 /// Breaks, each in turn: ask whether the list may run only before GitHub is read, and its next item starts; or stop the

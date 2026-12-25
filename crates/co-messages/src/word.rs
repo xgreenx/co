@@ -455,6 +455,16 @@ impl Route for FileRoomRoute {
     type Answer = FileRoom;
 }
 
+/// `word.answer_room`: whether a member may store one more file for an answer now, by the room the owner's own files
+/// have. It deletes the files that waited too long.
+pub struct AnswerRoomRoute;
+
+impl Route for AnswerRoomRoute {
+    const NAME: &'static str = "word.answer_room";
+    type Ask = ();
+    type Answer = bool;
+}
+
 /// `word.show`: the owner's word of a number, for any member. No route writes one.
 pub struct ShowRoute;
 

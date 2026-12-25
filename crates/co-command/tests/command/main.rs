@@ -6,4 +6,5 @@ mod gh_text;
 mod ghapp;
 mod git;
 mod public;
+mod push;
 mod shim;

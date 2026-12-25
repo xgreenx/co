@@ -145,7 +145,9 @@ impl Leaves {
             | Leaves::Circle(_)
             | Leaves::Headless(_) => "its author clears it",
             Leaves::Stop(stop) => match stop.kind {
-                StopKind::ForGood | StopKind::Rule | StopKind::Draft | StopKind::Run => "its author clears it",
+                StopKind::ForGood | StopKind::Conflict | StopKind::Rule | StopKind::Draft | StopKind::Run => {
+                    "its author clears it"
+                }
                 StopKind::Held => "who holds it lets it go",
                 StopKind::Review => "a reviewer clears it",
                 StopKind::Company | StopKind::Owners(_) | StopKind::ToRead => {

@@ -4,7 +4,7 @@
 use std::fmt;
 
 use co_core::company::OWNER;
-use co_core::{Build, CompanyRoles, ConfigError, MANAGER};
+use co_core::{Build, CompanyRoles, ConfigError, MANAGER, Never};
 use co_roles::roles::{Part, Templates};
 use co_store::called::called;
 use co_store::roster::{CLAUDE, Member};
@@ -34,18 +34,24 @@ pub struct Card<'m> {
     briefed: bool,
     /// Whether it reviews as a seat, in its own session with typed findings: a Claude member of a `reviews.toml` seat.
     seat: bool,
+    /// The limit that keeps it from every review seat, in words.
+    seatless: Option<String>,
     /// Its paragraphs.
     templates: Templates,
 }
 
 impl<'m> Card<'m> {
-    /// The card of `member`, its role read in the build's `roles.toml` and `reviews.toml`.
+    /// The card of `member`, its role read in the build's `roles.toml` and `reviews.toml`, its limits in
+    /// `limits.toml`.
     pub fn of(member: &'m Member, build: &Build) -> Result<Card<'m>, ConfigError> {
         let position = CompanyRoles::position_of(&member.role);
+        let limits = build.limits()?;
+        let seatless = limits.of(&member.name).find(|limit| limit.never == Never::Reviews);
         Ok(Card {
             member,
             briefed: build.briefed(&member.role)?,
             seat: member.harness == CLAUDE && build.seats()?.iter().any(|seat| seat == position),
+            seatless: seatless.map(ToString::to_string),
             templates: Templates::of(build),
         })
     }
@@ -175,7 +181,15 @@ impl<'m> Card<'m> {
             }
             false => format!("{typed}."),
         };
-        self.part(Part::REVIEW, &[("how", &how)])
+        let review = self.part(Part::REVIEW, &[("how", &how)]);
+        match &self.seatless {
+            Some(limit) => format!(
+                "{review} {name} {limit}, so you fill no review seat: your verdict on another's pull request is recorded and \
+                 shown, and neither fills a place nor holds a merge.",
+                name = self.member.name
+            ),
+            None => review,
+        }
     }
 
     /// How a Claude member takes a free row of its role, before it idles; one in another harness takes none.

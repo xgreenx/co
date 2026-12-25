@@ -120,6 +120,11 @@ impl Public {
         Ok((!repos.is_empty()).then(|| Public::new(repos, build.path().join("names.sh"))))
     }
 
+    /// Whether `repo` is one of them.
+    pub(crate) fn holds(&self, repo: &Repo) -> bool {
+        self.repos.contains(repo)
+    }
+
     /// Whether a call that writes to `repo` writes in one of them: by its name or its link there, by a repository its
     /// `-R` may name, or by a link of its own.
     pub(crate) fn takes(&self, repo: &str, call: GhCall<'_>) -> bool {
