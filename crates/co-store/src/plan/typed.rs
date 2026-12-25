@@ -18,11 +18,11 @@ static HELD: LazyLock<Regex> = pattern!(r"(?i)^held \(.+\)$");
 /// The states `co` works out from a linked request.
 static REVIEW: LazyLock<Regex> = pattern!(r"(?i)^(?:in )?review\b");
 /// The state of a row that waits, which its `after` cell says.
-static WAITING: LazyLock<Regex> = pattern!(r"(?i)^waiting\b");
+pub(crate) static WAITING: LazyLock<Regex> = pattern!(r"(?i)^waiting\b");
 /// The state of a row anybody it names may begin.
-const OPEN: &str = "open";
+pub(crate) const OPEN: &str = "open";
 /// The cell of an `after` column that names nothing.
-const NOTHING: &str = "any";
+pub(crate) const NOTHING: &str = "any";
 
 /// A row of a hand write that says what only `co` may, and the line that mends all of it where one can be told.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -126,8 +126,23 @@ fn take(row: &Row) -> Option<(&str, &str)> {
     }
 }
 
+/// What `state`, written by hand on a row that has not ended, reads as: none where `co` reads it as written (`open`,
+/// `held (<why>)`); `open` where `co` works it out (waiting, in review, nothing); else `held (<it>)`.
+pub(crate) fn retyped(state: &str) -> Option<String> {
+    let state = state.trim();
+    if state.eq_ignore_ascii_case(OPEN) || HELD.is_match(state) {
+        return None;
+    }
+    Some(
+        match WAITING.is_match(state) || REVIEW.is_match(state) || state.is_empty() {
+            true => OPEN.to_owned(),
+            false => format!("held ({state})"),
+        },
+    )
+}
+
 /// Whether `table` has the column that holds what its rows wait for.
-fn waits(table: Option<&Table>) -> bool {
+pub(crate) fn waits(table: Option<&Table>) -> bool {
     table.is_some_and(|table| table.header.iter().any(|name| name == NEEDS))
 }
 
@@ -159,7 +174,9 @@ impl Plan {
                 line.and_then(|line| self.mended(row, &line, heading, cell))
             };
             let table = self.table_of(row);
-            if old.is_some_and(|old| waits(before.table_of(old))) && !waits(table) {
+            // A finished row may go to a table of finished rows, which needs no order.
+            let open = RowState::ended(row).is_none();
+            if open && old.is_some_and(|old| waits(before.table_of(old))) && !waits(table) {
                 unwaited.insert(table.and_then(|table| table.under.as_deref()).unwrap_or_default());
             }
             // An ended row's take is over: its word may open a new row, free again. Where the ended row still stands,
@@ -185,17 +202,11 @@ impl Plan {
                 // A table without `after` has no place for a wait, so its states stay as its lead writes them.
                 if let Some(state) = row.state.as_deref().map(str::trim)
                     && waits(table)
-                    && !state.eq_ignore_ascii_case(OPEN)
-                    && !HELD.is_match(state)
                     && old.and_then(|old| old.state.as_deref()).map(str::trim) != Some(state)
+                    && let Some(should) = retyped(state)
                 {
-                    let held = format!("held ({state})");
-                    let should = match WAITING.is_match(state) || REVIEW.is_match(state) || state.is_empty() {
-                        true => OPEN,
-                        false => held.as_str(),
-                    };
                     why.push(Untyped::State(state.to_owned()));
-                    line = mend(line, "state", should);
+                    line = mend(line, "state", &should);
                 }
                 let mut left = Vec::new();
                 for need in &row.needs {
