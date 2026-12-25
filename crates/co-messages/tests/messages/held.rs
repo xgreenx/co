@@ -487,3 +487,24 @@ fn a_hold_the_manager_did_not_write_reaches_the_manager_too() {
     assert_eq!(told.collect::<Vec<_>>(), [(HELD.clone(), heard)]);
     assert_eq!(notices.tell(None).expect("once"), None);
 }
+
+/// Breaks: tell of a hold that leaves rows out as of a lift; or tell nobody of the lift after it.
+#[test]
+fn a_hold_that_leaves_rows_out_is_never_told_as_a_lift() {
+    let desk = Desk::new();
+    let hold = HOLD.replacen('{', r#"{"except":["T-0001/Fee"],"#, 1);
+    desk.roster(&[&HIRED, &hold]);
+    let running = || Running {
+        live: &[MANAGER, LEAD, DEV],
+        waking: &[],
+    };
+    desk.ask(MANAGER, running()).unwrap_or_else(|e| panic!("{e}"));
+    let texts = |desk: &Desk| desk.notices().into_iter().map(|(text, _)| text).collect::<Vec<_>>();
+    let told = texts(&desk);
+    assert!(!told.contains(&LIFTED) && !told.contains(&HELD), "{told:?}");
+    assert!(told.iter().any(|text| text.contains("T-0001/Fee")), "{told:?}");
+
+    desk.roster(&[&HIRED, &hold, &LIFT]);
+    desk.ask(MANAGER, running()).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(texts(&desk).last(), Some(&*LIFTED));
+}
