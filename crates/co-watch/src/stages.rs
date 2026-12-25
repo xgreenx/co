@@ -323,13 +323,12 @@ impl<G: GitHub + Send + Sync + 'static> StageReads<G> {
         if new.is_empty() {
             return Ok(());
         }
-        let refused = |error: GitHubError| Refusal::new(error.to_string());
         let mut last = Ok(());
-        for (pr, settlement) in self.github.settlements(&new).map_err(refused)? {
+        for (pr, settlement) in self.github.settlements(&new)? {
             let Some(commit) = settlement.commit else { continue };
             match self.github.contains(&pr.repo, &commit, built) {
                 Ok(holds) => drop(self.held.lock().whole().insert(pr, holds)),
-                Err(error) => last = Err(refused(error)),
+                Err(error) => last = Err(error.into()),
             }
         }
         last
