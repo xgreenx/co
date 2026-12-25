@@ -17,8 +17,7 @@ use crate::subject::{Repo, RepoError};
 
 pub use by_itself::ByHand;
 use by_itself::SelfMerges;
-pub use pins::PinMove;
-use pins::Pinned;
+pub use pins::PinnedLine;
 use ruling::Rulings;
 pub use ruling::{Changed, Critical, HeldBy, Ruling};
 
@@ -204,7 +203,7 @@ pub struct MergeTable {
     own_checks: BTreeMap<Repo, Vec<String>>,
     /// The lines that name a commit of another repository.
     #[serde(default)]
-    pins: Vec<Pinned>,
+    pub pins: Vec<PinnedLine>,
     /// What merges by itself; none for nothing.
     #[serde(default, rename = "self")]
     by_itself: Option<SelfMerges>,

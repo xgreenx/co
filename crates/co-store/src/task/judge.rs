@@ -12,6 +12,7 @@ use co_github::{Commit, CommitError, FileDiff, GitHub, GitHubError};
 use indexmap::IndexMap;
 use jiff::Timestamp;
 
+use super::pins::PinMove;
 use super::{Carries, Task, Turns};
 
 /// What the tasks that link a pull request say of its merge.
@@ -118,20 +119,19 @@ impl<G: GitHub + ?Sized> Judge<'_, G> {
         let [file] = files else {
             return Ok(None);
         };
-        let swapped = file.swapped();
-        let Some(moved) = swapped.and_then(|lines| self.table.pin_move(repo, &file.filename, lines)) else {
+        let Some(PinMove { line, from, to }) = PinMove::made(self.table, repo, file) else {
             return Ok(None);
         };
-        if !self.github.contains(moved.of, &moved.from, moved.to.as_str())? {
-            tracing::info!(of = %moved.of, from = %moved.from, to = %moved.to, "the pinned commit does not follow");
+        if !self.github.contains(&line.of, &from, to.as_str())? {
+            tracing::info!(of = %line.of, %from, %to, "the pinned commit does not follow");
             return Ok(None);
         }
         let commit = Commit {
-            repo: moved.of.clone(),
-            rev: moved.to,
+            repo: line.of.clone(),
+            rev: to,
         };
         match commit.prove(self.github) {
-            Ok(_) => Ok(Some(moved.requires.to_vec())),
+            Ok(_) => Ok(Some(line.requires.clone())),
             Err(CommitError::Unread { error, .. }) => Err(*error),
             Err(why) => {
                 tracing::info!(%why, "the pinned commit is not proven");

@@ -136,7 +136,7 @@ fn moves(from: &str, to: &str) -> String {
     format!("@@ -1,2 +1,2 @@\n repository = \"{OF}\"\n-commit = \"{from}\"\n+commit = \"{to}\"")
 }
 
-/// Breaks: leave out a condition of `FileDiff::swapped`, of `MergeTable::pin_move`, of `Judge::pinned` or of
+/// Breaks: leave out a condition of `FileDiff::swapped`, of `PinMove::made`, of `Judge::pinned` or of
 /// `Commit::prove`, and its case needs the team lead alone.
 #[test]
 fn a_pinned_line_moves_on_its_own_review_only_to_a_later_commit_with_passed_checks() -> Outcome {

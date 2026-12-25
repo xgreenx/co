@@ -38,7 +38,7 @@ pub use approvals::{Approvals, Gate, GateName};
 pub use limits::{Limit, Never, PassedOver, StaffLimits, Work};
 use merge::MergeFile;
 pub use merge::{
-    Account, AskedMethod, ByHand, ByRepoError, Changed, Critical, HeldBy, MergeTable, PinMove, Ruling, UnknownWord,
+    Account, AskedMethod, ByHand, ByRepoError, Changed, Critical, HeldBy, MergeTable, PinnedLine, Ruling, UnknownWord,
 };
 pub use notes::ClosedTasks;
 use notes::NotesFile;
@@ -509,8 +509,12 @@ impl Config {
                 refuse(format!("gate.{} of approvals.toml, for {repo}", gate.name), groups)?;
             }
         }
-        let pinned: Vec<Group> = self.approvals.merge.pin_groups().cloned().collect();
-        refuse("gate.merge.pins of approvals.toml".to_owned(), &pinned)?;
+        for pin in &self.approvals.merge.pins {
+            refuse(
+                format!("gate.merge.pins of approvals.toml, for {}", pin.path),
+                &pin.requires,
+            )?;
+        }
         Ok(())
     }
 
@@ -533,7 +537,7 @@ impl Config {
             named.extend(&gate.owners);
             named.extend(gate.requires.values().flatten().flatten());
         }
-        named.extend(self.approvals.merge.pin_groups().flatten());
+        named.extend(self.approvals.merge.pins.iter().flat_map(|pin| &pin.requires).flatten());
         let unknown: Vec<&&String> = named.iter().filter(|r| !roles.contains(**r)).collect();
         if !unknown.is_empty() {
             return Err(ConfigError::Unknown {

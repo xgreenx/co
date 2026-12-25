@@ -84,7 +84,7 @@ impl Live {
         let ([path], Some(base)) = (files, &pr.base_sha) else {
             return Ok(None);
         };
-        if !table.pins(repo, path) {
+        if !table.pins.iter().any(|pin| pin.repo == *repo && pin.path == *path) {
             return Ok(None);
         }
         // By its two commits: the PR's own list may be of a later head.
