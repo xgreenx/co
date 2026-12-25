@@ -9,7 +9,7 @@ use std::slice;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use co_core::{Decision, MANAGER, PrState, PullRequestRef, Refusal, RoleKey, Sha, ShortSha as _};
+use co_core::{Decision, MANAGER, PrState, PullRequestRef, Refusal, Sha, ShortSha as _};
 use co_github::github::GitHub;
 use co_github::{Carry, CarryError, GitHubError, Known};
 use co_messages::members::{KeptStaff, Staff as _};
@@ -65,7 +65,7 @@ struct Rung {
     /// The commit it asks about.
     sha: Sha,
     /// The positions whose `changes` it asks to decide.
-    decide: Vec<RoleKey>,
+    decide: Vec<String>,
     /// What it says.
     text: String,
 }
@@ -98,7 +98,7 @@ struct Wait {
     /// When it began to.
     since: Timestamp,
     /// The positions whose `changes` the lead decides; none where its verdict is missing.
-    decide: Vec<RoleKey>,
+    decide: Vec<String>,
     /// The verdicts the others gave, each with who gave it.
     given: Vec<(Decision, String)>,
 }
