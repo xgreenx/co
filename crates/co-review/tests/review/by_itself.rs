@@ -272,7 +272,7 @@ fn each_reason_alone_keeps_a_complete_request_from_merging_by_itself() -> Outcom
             request.github.ci.get_mut(URL).ok_or("PR 9's checks")?.state = None;
             Ok(())
         }),
-        ("asked", Complete::ask_changes),
+        ("asking for changes", Complete::ask_changes),
         ("drops the old column", Complete::hold),
         ("a fork", |request| {
             request.github.ci.get_mut(URL).ok_or("PR 9's checks")?.cross = true;

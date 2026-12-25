@@ -317,7 +317,7 @@ fn what_the_company_would_wait_for_is_a_note_before_a_merge() -> Outcome {
     let desk = Desk::open()?;
     desk.write_as("manager", verdict_of("manager", Decision::Changes))?;
     let shown = desk.ready(&github(), &merge(MergeMethod::Squash, false)?)?;
-    let says = |note: &String| note.contains("the manager holds");
+    let says = |note: &String| note.contains("the manager asked for changes on");
     assert!(shown.notes.iter().any(says), "{shown:?}");
     Ok(())
 }
