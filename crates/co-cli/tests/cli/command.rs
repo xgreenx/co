@@ -802,6 +802,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "decision sort P-0001",
                 "decision end P-0001 --why w",
                 "decision work P-0001 --feature none",
+                "decision confirm P-0001",
                 "remind add 2026-12-19 ask",
                 "remind move R-0001 2026-12-20",
                 "remind done R-0001",
