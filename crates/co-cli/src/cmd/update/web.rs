@@ -104,7 +104,7 @@ impl Update<'_> {
             }
         };
         let put_back = fs::read_to_string(bin.join(PUT_BACK)).if_there().map_err(unwritten)?;
-        let away = put_back.as_deref() == Some("");
+        let away = put_back.as_deref() == Some(page.rev.as_str());
         let name = match &before {
             Some(before) if away => before.clone(),
             None if away => return Ok(None),
@@ -158,7 +158,7 @@ impl Update<'_> {
         let Laid { commit, link, before } = laid;
         let said = match self.page.serves(commit, ANSWERS) {
             Ok(Served::Commit(serves)) if serves == *commit => return Ok(()),
-            Ok(Served::Unnamed) => {
+            Ok(Served::Unnamed) if commit.as_str().is_empty() => {
                 writeln!(
                     err,
                     "co update: the page's server names no commit, so nobody knows that it serves {commit}"
@@ -167,7 +167,7 @@ impl Update<'_> {
                 return Ok(());
             }
             Ok(Served::Commit(serves)) => format!("it serves {serves}"),
-            Ok(Served::Nobody) => "nobody answers".to_owned(),
+            Ok(Served::Nobody | Served::Unnamed) => "nobody answers".to_owned(),
             Err(e) => e.to_string(),
         };
         let unwritten = |e: io::Error| Stop::new(Some(tree), Step::Other, format!("{}: {e}", link.display()));
