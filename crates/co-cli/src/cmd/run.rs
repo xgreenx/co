@@ -347,7 +347,7 @@ impl<'c, 'e> Queue<'c, 'e> {
             return Ok(());
         }
         let names = Names::of(self.company.build(), self.company.home()?, self.company.env().clone())?;
-        let finds = names.tree(&files.clone)?;
+        let finds = names.files(&files.clone, files.paths()?)?;
         if finds.is_empty() {
             return Ok(());
         }

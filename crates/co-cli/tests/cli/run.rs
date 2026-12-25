@@ -807,8 +807,8 @@ fn a_copy_without_its_git_leaves_the_repository_around_it_alone() {
     assert!(listed.contains("2 passed"), "{listed}");
 }
 
-/// Breaks: search nothing, and the push refuses the files after the wait; search a private repository too; or hold up a
-/// test called by its name.
+/// Breaks: search nothing, and the push refuses the files after the wait; search a private repository too; hold up a test
+/// called by its name; or search what git ignores, which no push sends.
 #[test]
 fn a_public_clone_that_names_the_company_is_refused_before_it_waits() {
     let (company, case) = Case::copied("true");
@@ -829,10 +829,14 @@ fn a_public_clone_that_names_the_company_is_refused_before_it_waits() {
     );
 
     let named = ["add", "--", "cargo", "test", "-p", "engine", "a_name"];
-    for (folder, command) in [(&public, &named[..]), (&private, &whole[..])] {
+    let ignoring = case.path("ignoring");
+    public.copy_to(&ignoring);
+    fs::write(ignoring.join(".gitignore"), "notes.md\n").expect("the ignored names");
+    for (folder, command) in [(&public, &named[..]), (&private, &whole[..]), (&ignoring, &whole[..])] {
         let added = case.run_in(folder, "ada", command);
         assert!(added.status.success(), "{}", String::from_utf8_lossy(&added.stderr));
     }
-    case.ended(1);
-    case.ended(2);
+    for id in 1..=3 {
+        case.ended(id);
+    }
 }
