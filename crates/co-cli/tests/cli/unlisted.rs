@@ -107,6 +107,24 @@ fn the_same_reply_again_ends_the_turn_and_asks_no_judge() -> Result<(), Box<dyn 
     Ok(())
 }
 
+/// Breaks: count no holds, and a manager who words each reply anew is held for good; or count on after the end, and the
+/// next question holds nobody.
+#[test]
+fn a_question_that_stays_off_the_list_holds_three_replies_in_a_row() -> Result<(), Box<dyn Error>> {
+    let desk = Desk::of(MANAGER)?;
+    let ask = format!("ASK: {ASKED}");
+    for reply in ["One.", "Two.", "Three."] {
+        assert_eq!(desk.ends(reply, &ask)?.went, Went::Held, "{reply}");
+    }
+    let fourth = desk.ends("Four.", &ask)?;
+    assert_eq!(
+        (fourth.went, fourth.sentences),
+        (Went::Repeated, vec![ASKED.to_owned()])
+    );
+    assert_eq!(desk.ends(ASKED, &ask)?.went, Went::Held);
+    Ok(())
+}
+
 #[test]
 fn a_judge_that_fails_holds_nobody() -> Result<(), Box<dyn Error>> {
     let desk = Desk::of(MANAGER)?;

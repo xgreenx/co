@@ -43,6 +43,8 @@ cargo build --locked -p co-cli
 
 The program is `target/debug/co`. It reads a company's settings from the file beside it that has its name and `.toml`. Without one it has those of the sample company, Ada's, in `crates/co-fixtures/build`, as long as it stays where cargo built it; anywhere else it says what is missing.
 
+While you change the code, `cargo build --locked -p co-cli --profile work` builds an optimised `target/work/co` that compiles again only what a change reaches. A release takes `--release`.
+
 On ARM Linux, one dependency needs two processor features named:
 
 ```sh

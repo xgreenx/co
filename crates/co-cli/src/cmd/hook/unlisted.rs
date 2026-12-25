@@ -90,6 +90,8 @@ pub enum Unjudged {
 const LOG: &str = "asks.jsonl";
 /// The judge's empty folder in the state folder.
 const ROOM: &str = "judge";
+/// How often in a row a turn is held at most, so that one ends whose member can put nothing more on the list.
+const HOLDS: u32 = 3;
 
 /// What a conversation's turn was last held on, kept until the owner's list covers it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,6 +100,18 @@ pub struct HeldOn {
     reply: u64,
     /// The sentences that stood on no item.
     sentences: Vec<String>,
+    /// How often in a row the turn was held.
+    times: u32,
+}
+
+impl HeldOn {
+    /// A turn that ended with the reply of this mark: nothing of it holds the next one.
+    fn ended(reply: u64) -> HeldOn {
+        HeldOn {
+            reply,
+            ..HeldOn::default()
+        }
+    }
 }
 
 /// How a judged reply's turn went.
@@ -108,7 +122,7 @@ pub enum Went {
     Ended,
     /// It goes on.
     Held,
-    /// It ended with sentences still open, as the same reply came again.
+    /// It ended with sentences still open: the same reply came again, or the turn was held [`HOLDS`] times in a row.
     Repeated,
     /// It ended because the judge failed.
     Failed,
@@ -195,18 +209,14 @@ impl Unlisted {
 
     /// The judge's word on the reply and on what the turn was held on before, against the list `daemon` holds. The
     /// judge runs in the folder `room` for the caller whose environment is `parent`. The same reply again ends the turn
-    /// unjudged, so no reply holds it twice.
+    /// unjudged, so no reply holds it twice, and no turn is held more than [`HOLDS`] times in a row.
     pub fn judged(&self, daemon: &dyn Daemon, parent: &Env, room: &Path) -> Result<Outcome, Unjudged> {
         let before = self.lines.held_on(&self.conversation)?;
         let mut mark = DefaultHasher::new();
         self.reply.hash(&mut mark);
         let reply = mark.finish();
         if before.reply == reply {
-            let nothing = HeldOn {
-                reply,
-                sentences: Vec::new(),
-            };
-            self.lines.hold_on(&self.conversation, &nothing)?;
+            self.lines.hold_on(&self.conversation, &HeldOn::ended(reply))?;
             return Ok(Outcome {
                 went: match before.sentences.is_empty() {
                     true => Went::Ended,
@@ -228,17 +238,23 @@ impl Unlisted {
             open: &open,
         };
         let Verdict { asked, spent } = judged.verdict(&System::default(), &self.home, parent, room)?;
-        let held = HeldOn {
-            reply,
-            sentences: asked,
+        let went = match before.times {
+            _ if asked.is_empty() => Went::Ended,
+            HOLDS.. => Went::Repeated,
+            _ => Went::Held,
+        };
+        let held = match went {
+            Went::Held => HeldOn {
+                reply,
+                sentences: asked.clone(),
+                times: before.times + 1,
+            },
+            Went::Ended | Went::Repeated | Went::Failed => HeldOn::ended(reply),
         };
         self.lines.hold_on(&self.conversation, &held)?;
         Ok(Outcome {
-            went: match held.sentences.is_empty() {
-                true => Went::Ended,
-                false => Went::Held,
-            },
-            sentences: held.sentences,
+            went,
+            sentences: asked,
             spent: Some(spent),
         })
     }
