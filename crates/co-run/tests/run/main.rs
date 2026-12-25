@@ -802,6 +802,23 @@ fn a_run_for_another_machine_alone_waits_until_that_one_may_answer() {
     assert_eq!(machine.ended(waits), State::Ended(End::Passed));
 }
 
+/// Break: read the folder from its first run on, and a member's end reads every run the machine ever had.
+#[test]
+fn the_runs_since_a_moment_are_read_from_the_newest_back() {
+    let machine = Machine::new();
+    let moment = |hours| At::from(Timestamp::UNIX_EPOCH + SignedDuration::from_hours(hours));
+    let ids = [1, 2, 3].map(|hours| {
+        let place = machine.runs.add(machine.what(&["true"]), moment(hours));
+        place.expect("a place").id()
+    });
+    let since = |hours| {
+        let found = machine.runs.added_since(moment(hours)).expect("the runs");
+        found.iter().map(|entry| entry.id).collect::<Vec<_>>()
+    };
+    assert_eq!(since(3), [ids[2]]);
+    assert_eq!(since(2), [ids[2], ids[1]]);
+}
+
 /// Break: hear of runs that are added alone.
 #[test]
 fn a_run_for_another_machine_alone_asks_again_once_another_ended_there() {

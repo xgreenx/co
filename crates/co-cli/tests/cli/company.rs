@@ -48,6 +48,7 @@ use co_review::at_rest::{GivenRest, RestRoute};
 use co_review::news::{GivenNews, NewsRoute};
 use co_review::next_piece::{GivenPiece, PieceAsk, PieceRoute};
 use co_review::passed_on::OverRoute;
+use co_run::{End, Entry, Lane, What};
 use co_store::log::LogRow as _;
 use co_store::raised::TaskQuestions;
 use co_store::roster::{Change, FOLDER, Roster};
@@ -749,6 +750,86 @@ fn a_finish_ends_the_row_says_what_starts_and_asks_what_the_member_learned() {
     assert!(!again.out.contains("Did you learn"), "{}", again.out);
     let dropped = case.co("dev-9", &["finish", task, "B", "--drop"], "");
     assert_eq!(dropped.code, Some(2), "a row is given up for a reason: {}", dropped.err);
+}
+
+/// Breaks: count another member's runs, those of another row, those that ended before the take, or one that picks tests by
+/// name; or leave the queue out, and a row whose tests ended red five times ends without a word.
+#[test]
+fn a_finish_asks_about_the_whole_runs_of_its_row_that_ended_red() {
+    let case = Case::new();
+    let _post = case.daemon();
+    case.hire("dev-9", "developer");
+    case.plan("| task | owner | state |\n|---|---|---|\n| A. the oven | free (developer) | open |\n");
+    let task = &case.task;
+    let took = case.co("dev-9", &["take", task, "A"], "");
+    assert_eq!(took.code, Some(0), "{}", took.err);
+    let runs = Home::at(case.home.path()).work().join("runs");
+    fs::create_dir_all(&runs).expect("the queue");
+    let now = Timestamp::now();
+    let red = |id: u64, owner: &str, row: &str, words: &str, added: Timestamp| {
+        let entry = Entry {
+            v: 1,
+            id,
+            what: What {
+                owner: owner.to_owned(),
+                task: Some(task.parse().expect("a task")),
+                row: Some(row.to_owned()),
+                repo: None,
+                clone: PathBuf::from("/clone"),
+                folder: PathBuf::new(),
+                commit: None,
+                tree: None,
+                command: words.split(' ').map(str::to_owned).collect(),
+                lane: Lane::Main,
+                front: None,
+                alone: false,
+                mac: None,
+                server: None,
+                part: None,
+            },
+            added: added.into(),
+            process: None,
+            started: Some(added.into()),
+            place: Some(1),
+            shut: None,
+            ended: Some((added + SignedDuration::from_mins(3)).into()),
+            end: Some(End::Failed(Some(101))),
+        };
+        fs::write(
+            runs.join(format!("{id}.json")),
+            serde_json::to_vec(&entry).expect("a run"),
+        )
+        .expect("a file");
+    };
+    red(1, "dev-9", "A", "cargo test", now - SignedDuration::from_hours(9));
+    for id in 2..=5 {
+        red(id, "dev-9", "A", "cargo test", now + SignedDuration::from_mins(1));
+        red(
+            id + 10,
+            "dev-9",
+            "A",
+            "cargo test bakes",
+            now + SignedDuration::from_mins(1),
+        );
+    }
+    red(20, "dev-8", "A", "cargo test", now + SignedDuration::from_mins(1));
+    red(21, "dev-9", "B", "cargo test", now + SignedDuration::from_mins(1));
+    let report = case.saved("report.md", "what was found\n");
+    let end = ["finish", task, "A", "--result", &report, "--part", "1=done"];
+    red(22, "dev-9", "A", "cargo test", now + SignedDuration::from_mins(1));
+    let asked = case.co("dev-9", &end, "");
+    assert_eq!(asked.code, Some(1), "{}", asked.out);
+    assert!(
+        asked.err.contains("\n1. `cargo test` ended red 5 times: 15 min\n"),
+        "{}",
+        asked.err
+    );
+    let ended = case.co(
+        "dev-9",
+        &[&end[..], &["--met", "1=once the disk was full"]].concat(),
+        "",
+    );
+    assert_eq!(ended.code, Some(0), "{}", ended.err);
 }
 
 /// Break: write the plan before the rows it adds are read, and a typed `waiting` stands where `co` alone says it.

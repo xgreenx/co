@@ -7,13 +7,13 @@ use jiff::{SignedDuration, Timestamp};
 
 /// This machine's queue.
 #[derive(Debug)]
-pub struct QueueRuns {
+pub(crate) struct QueueRuns {
     home: Home,
 }
 
 impl QueueRuns {
     /// The queue in the folder of runs that `home` names.
-    pub fn of(home: Home) -> QueueRuns {
+    pub(crate) fn of(home: Home) -> QueueRuns {
         QueueRuns { home }
     }
 
