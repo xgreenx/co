@@ -2,6 +2,8 @@
 //! after, as `co` read them until then, with what `co` can watch that its old order or its state names; and its state
 //! reads as `co` reads a state.
 
+use std::ops::Deref;
+
 use jiff::civil::Date;
 use serde::Deserialize;
 
@@ -32,9 +34,44 @@ pub struct Given {
     /// The row's id.
     pub row: String,
     /// Its `after` cell.
-    pub after: Option<String>,
+    pub after: Option<Cell>,
     /// Its state.
-    pub state: Option<String>,
+    pub state: Option<Cell>,
+}
+
+/// A cell given by hand: one line without a pipe that markdown does not escape, so it stays one cell of its row.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub struct Cell(String);
+
+/// A text given as a cell that would split its row: it holds a line end or a pipe without `\`.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("`{0}` splits its row: a cell holds no line end, and `\\|` for a pipe")]
+pub struct Split(pub String);
+
+impl TryFrom<String> for Cell {
+    type Error = Split;
+
+    fn try_from(text: String) -> Result<Self, Split> {
+        match text.contains(['\n', '\r']) || pipes(&text).next().is_some() {
+            true => Err(Split(text)),
+            false => Ok(Cell(text)),
+        }
+    }
+}
+
+impl Deref for Cell {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<Cell> for String {
+    fn from(cell: Cell) -> String {
+        cell.0
+    }
 }
 
 /// A row given by hand that its plan does not have, which leaves the plan as it is.
@@ -127,12 +164,15 @@ impl Plan {
                         }
                     },
                 };
-                let after = match (by_hand.and_then(|one| one.after.clone()), named.is_empty()) {
+                let after = match (
+                    by_hand.and_then(|one| one.after.clone()).map(String::from),
+                    named.is_empty(),
+                ) {
                     (Some(after), _) => after,
                     (None, true) => NOTHING.to_owned(),
                     (None, false) => named.join(", "),
                 };
-                let became = match by_hand.and_then(|one| one.state.clone()) {
+                let became = match by_hand.and_then(|one| one.state.clone()).map(String::from) {
                     Some(state) if Some(state.trim()) != was => Became::Now(state),
                     Some(_) => Became::Kept,
                     None => became,

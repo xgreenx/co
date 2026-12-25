@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::convert::Infallible;
 
-use co_store::{Became, Given, Label, OwnerCell, Plan, Ungiven, Untyped};
+use co_store::{Became, Cell, Given, Label, OwnerCell, Plan, Split, Ungiven, Untyped};
 use jiff::civil::date;
 
 /// The one row of a plan whose label is `label` and state `state`.
@@ -710,7 +710,7 @@ fn a_wait_its_lead_gives_an_order_opens_its_row() {
     let given = |row: &str, after: &str| Given {
         task: "T-0001".to_owned(),
         row: row.to_owned(),
-        after: Some(after.to_owned()),
+        after: Some(cell(after)),
         state: None,
     };
     let rows = [given("Lamp", "Core"), given("Kiln", "any")];
@@ -741,8 +741,8 @@ fn a_row_given_by_hand_has_its_cells_and_a_given_row_the_plan_lacks_leaves_it_al
     let given = |row: &str, after: Option<&str>, state: Option<&str>| Given {
         task: "T-0001".to_owned(),
         row: row.to_owned(),
-        after: after.map(str::to_owned),
-        state: state.map(str::to_owned),
+        after: after.map(cell),
+        state: state.map(cell),
     };
     let rows = [
         given("Mark", Some("any"), None),
@@ -763,4 +763,19 @@ fn a_row_given_by_hand_has_its_cells_and_a_given_row_the_plan_lacks_leaves_it_al
             row: "Gone".to_owned()
         })
     );
+}
+
+/// `text` as a cell given by hand.
+fn cell(text: &str) -> Cell {
+    Cell::try_from(text.to_owned()).expect("one line without a pipe")
+}
+
+/// A cell given by hand that would split its row is refused; an escaped pipe stays in its cell. Break: take a given
+/// cell as it is.
+#[test]
+fn a_given_cell_that_would_split_its_row_is_refused() {
+    for split in ["Core | open", "Core\nopen", "Core\r"] {
+        assert_eq!(Cell::try_from(split.to_owned()), Err(Split(split.to_owned())));
+    }
+    assert_eq!(&*cell("Core, a \\| b"), "Core, a \\| b");
 }
