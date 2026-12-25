@@ -210,6 +210,7 @@ pub(crate) fn verdict(on: &str) -> Verdict {
         since_bytes: 0,
         unled: false,
         beside: None,
+        back: Vec::new(),
     }
 }
 

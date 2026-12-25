@@ -15,6 +15,7 @@ use co_messages::messages::room::{Part, Room};
 use co_store::order::{OrderError, Orders};
 use co_store::raised::{Answer, TaskQuestions, TellsQuestions as _};
 use co_store::roster::{Hold, Roster, RosterError};
+use co_store::steps::Listed;
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Task, TaskFile, Tasks as _};
 use co_store::{Need, Needed, Points, Row, RowState, Stands, Wait, Waits, What};
@@ -54,6 +55,9 @@ pub struct Vacancy<'l> {
 pub trait Offering: Send + 'static {
     /// The offer of each of `rows` now, in their order: each to one member, and no two to the same.
     fn offers(&self, rows: &[Vacancy<'_>]) -> Result<Vec<Offer>, Refusal>;
+
+    /// Whether a row without steps is offered to nobody.
+    fn asks_steps(&self) -> bool;
 }
 
 /// The duty: one pass at each change of an open task's plan.
@@ -115,6 +119,8 @@ enum Mark {
     Ready(String),
     /// It is free and has no points, so nobody is offered it.
     Unpointed,
+    /// It is free and has no steps where they are asked for, so nobody is offered it.
+    Stepless,
 }
 
 impl ResolvedTold {
@@ -198,10 +204,12 @@ struct Look {
     questions: TaskQuestions,
     /// What asks are parked until, and how it stands.
     parked: Vec<Needed>,
+    /// The rows with steps; none where a row is offered without them too.
+    listed: Option<Listed>,
 }
 
 impl Look {
-    fn of(store: &ReadStore, room: &Room) -> Result<Look, ResolvedError> {
+    fn of(store: &ReadStore, room: &Room, asks_steps: bool) -> Result<Look, ResolvedError> {
         let tasks = store.tasks()?.tasks;
         let open: Vec<TaskId> = tasks
             .iter()
@@ -215,6 +223,7 @@ impl Look {
             parked: needs.into_iter().map(|need| waits.alone(need)).collect(),
             orders: Orders::of(store)?,
             roster: Roster::of(store)?,
+            listed: asks_steps.then(|| Listed::of(store, tasks.iter().map(|task| &**task))),
             tasks,
             waits,
             questions,
@@ -278,11 +287,17 @@ impl Look {
         match self.waits.state(&task.id, row) {
             RowState::Taken(by) | RowState::InReview { by, .. } => Mark::Taken(by.to_owned()),
             RowState::Ready(Some(_)) if row.free_for().is_some() && row.points.is_none() => Mark::Unpointed,
+            RowState::Ready(Some(_)) if row.free_for().is_some() && !self.has_steps(task, row) => Mark::Stepless,
             RowState::Ready(Some(cell)) => Mark::Ready(cell.to_string()),
             RowState::Ready(None) | RowState::Held(_) | RowState::Waits { .. } | RowState::Done | RowState::Dropped => {
                 Mark::Held
             }
         }
+    }
+
+    /// Whether `row` of `task` has steps, or needs none to be offered.
+    fn has_steps(&self, task: &Task, row: &Row) -> bool {
+        self.listed.as_ref().is_none_or(|listed| listed.has(&task.id, row.id()))
     }
 
     /// What rows wait for and never comes.
@@ -514,6 +529,7 @@ impl Look {
     ) -> Result<Vec<Tell>, Refusal> {
         let (mut tells, mut free) = (Vec::new(), Vec::new());
         let mut unpointed: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+        let mut stepless: BTreeMap<&str, Vec<String>> = BTreeMap::new();
         for task in self.open() {
             let goes_on = task.paused.is_none() && paused.contains(&task.id);
             for row in self.rows(task) {
@@ -536,6 +552,10 @@ impl Look {
                     (was, Mark::Unpointed) if was != Some(&Mark::Unpointed) => {
                         let rows = unpointed.entry(self.lead(task)).or_default();
                         rows.push(format!("- {} `{id}`", task.id));
+                    }
+                    (was, Mark::Stepless) if was != Some(&Mark::Stepless) => {
+                        let rows = stepless.entry(self.lead(task)).or_default();
+                        rows.push(format!("- `co plan steps {}/{id} --body-file -`", task.id));
                     }
                     (Some(Mark::Waits), Mark::Held | Mark::Taken(_) | Mark::Ready(_)) => {
                         tells.extend(self.opened(task, row));
@@ -568,6 +588,14 @@ impl Look {
                 "These free rows have no points, and nobody is offered one before it has: write them with `co plan`, on \
                  the scale {}.\n{}",
                 Points::SCALE.map(|number| number.to_string()).join(", "),
+                rows.join("\n")
+            );
+            tells.push(Tell::ask(lead, text, Wake::Now));
+        }
+        for (lead, rows) in stepless {
+            let text = format!(
+                "These free rows have no steps, and nobody is offered one before it has: write how each is built, a line \
+                 a step, the last how one sees that it works.\n{}",
                 rows.join("\n")
             );
             tells.push(Tell::ask(lead, text, Wake::Now));
@@ -715,7 +743,7 @@ impl<O: Offering> Duty for Resolved<O> {
     }
 
     fn pass(&mut self, told: &mut ResolvedTold, now: Timestamp) -> Result<Vec<Tell>, ResolvedError> {
-        let look = Look::of(&self.store, &self.room)?;
+        let look = Look::of(&self.store, &self.room, self.offers.asks_steps())?;
         self.room.meet(&look.parked, now.into())?;
         let (mut marks, never, lapsed) = (look.marks(), look.never(), look.lapsed());
         let before = told.before(&marks);

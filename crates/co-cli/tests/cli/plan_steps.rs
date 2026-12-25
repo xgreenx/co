@@ -337,3 +337,49 @@ fn a_member_marks_what_was_merged_before_the_list() {
     let saw = format!("`co` saw `merged: the page {}`, so `draw it` is done", pr!(21));
     assert!(why.contains(&saw), "{why}");
 }
+
+/// Breaks, each in turn: take a new row without steps, ask for those of a row that was there, or refuse them where the
+/// company asks for none; name no example that fits the row's size; or refuse a renamed row that takes its steps along.
+#[test]
+fn a_new_row_without_steps_is_refused_where_the_company_asks_for_them() {
+    let desk = Rows::new();
+    desk.plans(&[PLAN, LAMP].concat(), &[]).expect("no steps are asked for");
+    desk.0.routes("asks_steps = false", "asks_steps = true");
+    let held = desk.0.plan();
+    let why = desk.plans(&[&held, SHELF].concat(), &[]).expect_err("a refusal");
+    let three = "`Shelf` came without: write them into a file and add `--steps-file <the file>`. `Shelf` takes 3 to 7, \
+                 a line each:\n- <what is done first>\n- merged: ";
+    assert!(why.contains(three), "{why}");
+    assert_eq!(desk.0.plan(), held);
+
+    let row = format!("{}/Bulb", desk.0.task());
+    let new = |more: &[&str]| {
+        let said = [
+            "plan",
+            "row",
+            &row,
+            "--below",
+            "Page",
+            "--add",
+            "it shines",
+            "--set",
+            "points=1",
+            "--set",
+        ];
+        let line = [&said[..], &["owner=free (developer)"], more].concat();
+        desk.0.runs("team-lead", &line).map_err(|why| why.to_string())
+    };
+    let why = new(&[]).expect_err("a refusal");
+    assert!(why.contains("`Bulb` takes 1 to 7, a line each:\n- live: "), "{why}");
+    let steps = desk.0.saved("steps.md", "- live: it shines\n");
+    new(&["--steps-file", &steps]).expect("the row with its step");
+
+    let changed = desk.0.plan().replace("a light on it", "a light on all of it");
+    desk.plans(&changed, &[]).expect("a row that was there");
+    let renamed = desk.0.plan().replace("| Bulb: it shines", "| Torch: it is bright");
+    let why = desk.plans(&renamed, &[]).expect_err("a refusal");
+    let along = format!("`- from {}/<the name before>` alone", desk.0.task());
+    assert!(why.contains("`Torch` came without") && why.contains(&along), "{why}");
+    let from = desk.0.saved("from.md", &format!("Torch:\n- from {row}\n"));
+    desk.plans(&renamed, &["--steps-file", &from]).expect("a renamed row");
+}

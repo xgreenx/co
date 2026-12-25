@@ -6,6 +6,8 @@ use std::sync::Arc;
 use co_core::{CompanySession, Env, HOST_SESSION, Home, LauncherRoots, Pid, Refuses, SessionRecords, System};
 use thiserror::Error;
 
+use super::callers::Callers;
+
 /// The variable Claude Code gives its commands: the conversation's id.
 const CLAUDE: &str = "CLAUDE_CODE_SESSION_ID";
 
@@ -72,8 +74,10 @@ impl Session {
     /// read from the kernel, launchd and the records under `home`, so a command cannot pose as another member by
     /// setting its variables (issue 32).
     pub fn of_process(home: &Home) -> Result<Session, SessionError> {
-        let callers =
-            SessionRecords(home.claude_sessions()).with_launchers(LauncherRoots::of(home, Arc::new(System::default())));
+        let callers = Callers {
+            records: SessionRecords(home.claude_sessions()),
+            launchers: LauncherRoots::of(home, Arc::new(System::default())),
+        };
         let (id, claude) = callers.session(&Pid::own().ancestors()).ok_or(SessionError::NoClaude)?;
         Ok(Session { id, claude })
     }

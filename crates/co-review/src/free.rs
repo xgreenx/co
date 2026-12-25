@@ -106,7 +106,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         self.config.routing.frees_named_rows(now).then_some(staff)
     }
 
-    /// The rows that `co take` gives `member` now, that wait for nothing and have points: the free ones before those that name another
+    /// The rows that `co take` gives `member` now, that wait for nothing and may be offered: the free ones before those that name another
     /// member; of each, in the one order of [`co_store::order::Orders::placed_all`].
     pub fn free_rows(&self, member: &Member) -> Result<FreeRows, CompanyError> {
         let limits = self.build.limits()?;
@@ -115,7 +115,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let open = Open::of(&snapshot)?;
         let told = self.questions_of(open.tasks())?;
         let roster = Roster::of(store)?;
-        let board = Board::of(self.crew(&roster), open, |id| snapshot.planned(id), &told)?;
+        let listed = self.listed(store, &open);
+        let plan = |id: &str| snapshot.planned(id);
+        let board = Board::of(self.crew(&roster), open, plan, &told)?.offering(listed);
         let mut rows = board.free(member, &limits, self.sharing(&roster, store.now()));
         rows.sort_by_key(|free| free.meant_for().is_some());
         Ok(FreeRows(rows))

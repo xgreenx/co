@@ -67,6 +67,8 @@ jobs:
               cargo test --locked --doc
               # Built with the tests. Fails where a sample is not what its route answers.
               target/debug/examples/samples --check
+              # What a job of the build server makes of its own end, with a stand-in for qemu.
+              python3 -I server/end_test.py
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

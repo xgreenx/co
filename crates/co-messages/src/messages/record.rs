@@ -12,7 +12,7 @@ use std::str::FromStr;
 use co_core::details::{Details, Say};
 use co_core::{At, Lenient, OneLine as _, PullRequestRef, Refuses, RunRef, Sha, StoreJson, TooLong, WordId};
 use co_github::{Act, Before, Seen};
-use co_store::{Need, Stands};
+use co_store::{Need, Stands, What as Cause};
 use jiff::Timestamp;
 use jiff::civil::Date;
 use serde::{Deserialize, Deserializer, Serialize};

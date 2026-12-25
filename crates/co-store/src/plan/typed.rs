@@ -375,6 +375,17 @@ impl Plan {
         Ok(found)
     }
 
+    /// Its unfinished rows, of tables with the column `after`, that go on from none of `before`: a row of another name and
+    /// text is a new one, and so is one that opens again under the word of an ended row.
+    pub fn new_rows(&self, before: &Plan) -> Vec<Row> {
+        let (rows, was) = (self.rows(), before.rows());
+        let olds = Plan::olds(&was, &rows);
+        let new = rows.iter().zip(olds).filter(|(row, old)| {
+            row.unfinished() && waits(self.table_of(row)) && old.is_none_or(|old| RowState::ended(old).is_some())
+        });
+        new.map(|(row, _)| row.clone()).collect()
+    }
+
     /// For each of `rows` the one of `was` it goes on from, none for a new row: the same line, else the same first cell,
     /// else the same first word. No two go on from one row.
     fn olds<'r>(was: &'r [Row], rows: &[Row]) -> Vec<Option<&'r Row>> {

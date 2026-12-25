@@ -26,6 +26,7 @@ pub mod post;
 pub mod refused;
 pub mod repaired;
 pub mod settings;
+pub mod starred;
 pub mod triggers;
 pub mod unlisted;
 pub mod workplace;
