@@ -67,10 +67,22 @@ fn cause(line: &str) -> Option<&str> {
 /// A fault known from before that came in another way than then.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Grown<'a> {
-    /// `count` times for causes that it had not: the first line that names one.
-    Caused { line: &'a str, count: usize },
-    /// `count` times, where the busiest stretch as long had `most`.
-    Oftener { line: &'a str, count: usize, most: usize },
+    /// It came for causes that it had not.
+    Caused {
+        /// The first line that names one.
+        line: &'a str,
+        /// How many lines do.
+        count: usize,
+    },
+    /// It came far more often.
+    Oftener {
+        /// Its first line.
+        line: &'a str,
+        /// How often it came.
+        count: usize,
+        /// How often in the busiest stretch as long before.
+        most: usize,
+    },
 }
 
 impl Display for Grown<'_> {
