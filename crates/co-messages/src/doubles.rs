@@ -3,7 +3,7 @@
 
 use co_core::{PullRequestRef, Refusal, RunRef};
 
-use crate::messages::record::{Ending, RunNow};
+use crate::messages::record::{Ending, RunNow, Settling};
 use crate::msg::wait::{Heard, Hearing};
 use crate::send::{Secrets, Settlements};
 
@@ -13,6 +13,10 @@ pub struct OpenPrs;
 
 impl Settlements for OpenPrs {
     fn settled(&self, _: &PullRequestRef) -> Result<Option<Ending>, Refusal> {
+        Ok(None)
+    }
+
+    fn settling(&self, _: &PullRequestRef) -> Result<Option<Settling>, Refusal> {
         Ok(None)
     }
 

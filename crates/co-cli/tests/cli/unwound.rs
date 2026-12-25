@@ -6,33 +6,19 @@
 use std::fs;
 use std::io::{self, Write};
 use std::os::unix::process::ExitStatusExt;
-use std::process::ExitStatus;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use co_core::Unwound;
-use co_fixtures::ExitsWithin as _;
-use rustix::process::{Pid as RawPid, Signal, kill_process};
-
-use crate::process::{Helper, argument};
-
-impl Helper {
-    fn signal(&self, signal: Signal) {
-        kill_process(RawPid::from_child(&self.child), signal).expect("the child is ours");
-    }
-
-    /// How it ended, waiting at most ten seconds; none when it ran on.
-    fn ended(&mut self) -> Option<ExitStatus> {
-        self.child.exits_within(Duration::from_secs(10))
-    }
-}
+use co_cli::unwound::Unwound;
+use co_fixtures::Helper;
+use rustix::process::Signal;
 
 /// The child of the unwinding case: holds the signals, waits to be told of one, records its teardown and exits as the
 /// signal's exit would.
 #[test]
 #[ignore = "the child the unwinding case starts"]
 fn unwinding_child() {
-    let mark = argument();
+    let mark = Helper::argument();
     let unwound = Unwound::hold().expect("the signals are held");
     let (send, heard) = mpsc::channel();
     let waiting = unwound.notify(move |signal| send.send(signal).expect("the block waits"));

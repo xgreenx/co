@@ -31,7 +31,7 @@ use co_core::company::LAUNCHD_PREFIX;
 use co_core::daemon::{Handler, Socket, StoreId, StoreKind};
 use co_core::{
     At, Build, Clock, Command, CommandRunner, Config, Env, Home, PrState, PullRequestRef, Refusal, SessionRecords,
-    StaffLimits, System, SystemClock, Unwound, WATCHER, Wakes,
+    StaffLimits, System, SystemClock, WATCHER, Wakes,
 };
 use co_github::{Carry, FetchLogin, Gh, Known, Mirrors, Source};
 use co_messages::members::KeptStaff;
@@ -80,6 +80,7 @@ use co_watch::notesources::NoteSources;
 use co_watch::offers::{OfferNews, Offers};
 use co_watch::pace::{Budget, Pace};
 use co_watch::power::{Pmset, Power};
+use co_watch::published::Releases;
 use co_watch::quiet::SlowBuilds;
 use co_watch::reminders::DueReminders;
 use co_watch::resolved::Resolved;
@@ -113,6 +114,7 @@ use staffed::StoreStaffed;
 
 use crate::cmd::msg::Print;
 use crate::cmd::reading::AppReads;
+use crate::unwound::Unwound;
 use crate::{Checked, Command as CliCommand, Context};
 
 /// The store's message log, which the daemon's log starts from.
@@ -991,6 +993,16 @@ impl Daemon {
                     store: store.clone(),
                     github: self.github(),
                     approvals: self.config.approvals.clone(),
+                },
+            )
+            .map_err(started)?;
+        running
+            .start(
+                &duties,
+                Releases {
+                    store: store.clone(),
+                    github: self.github(),
+                    routing: self.config.routing.clone(),
                 },
             )
             .map_err(started)?;

@@ -13,6 +13,7 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::at::{At, AtError};
+use crate::attached::Attached;
 use crate::blank;
 use crate::chat::{ChatMessage, ChatPerson};
 use crate::company::read_role_or_owner;
@@ -25,7 +26,7 @@ use crate::pr_state::PrState;
 use crate::role::RoleKey;
 use crate::row_id::{DecisionId, NoteId, WordId};
 use crate::sha::Sha;
-use crate::subject::{PullRequestRef, RunRef, Subject};
+use crate::subject::{PullRequestRef, ReleaseRef, RunRef, Subject};
 
 /// The lines of a JSON lines text. A value may hold a Unicode line break (U+2028) raw, so only `\n` splits.
 pub fn json_lines(text: &str) -> Vec<&str> {
@@ -350,6 +351,16 @@ impl StepTaken {
     pub const FINISHED: &str = "finished:";
 }
 
+/// What a member that works on a task tells the owner, in the task's talk on the page.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Told {
+    /// The text.
+    pub text: String,
+    /// The files it carries, as the machine of the page holds them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<Attached>,
+}
+
 /// The members a task's close left owing their answer on what they learned, by session: each one's queue holds the
 /// task until its [`Learned`] is in.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -434,6 +445,13 @@ pub struct PrSettled {
     pub url: PullRequestRef,
     /// Merged or closed, or open again.
     pub state: PrState,
+}
+
+/// A release that a row of the plan names is out on GitHub.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Published {
+    /// The release.
+    pub release: ReleaseRef,
 }
 
 /// A linked PR that was to merge only once another linked PR settled, as logs of the past hold it.
@@ -850,10 +868,12 @@ struct Named {
     commit: Option<String>,
     #[serde(default)]
     head: Option<String>,
+    #[serde(default)]
+    release: Option<String>,
 }
 
 impl Named {
-    /// Whether `line` of `kind` holds a text that names no pull request, no subject or no commit where it is to name
+    /// Whether `line` of `kind` holds a text that names no pull request, no release, no subject or no commit where it is to name
     /// one. An empty text names no commit either, but where the field may be without one.
     fn misnamed(kind: &str, line: &str) -> bool {
         fn names_no<T: FromStr>(text: &Option<String>) -> bool {
@@ -865,6 +885,7 @@ impl Named {
         serde_json::from_str(line).is_ok_and(|named: Named| match kind {
             "pr" | "pr-row" | "outside" | "settled" | "tagged" | "untagged" => names_no::<PullRequestRef>(&named.url),
             "held" => names_no::<PullRequestRef>(&named.url) || names_no::<PullRequestRef>(&named.until),
+            "published" => names_no::<ReleaseRef>(&named.release),
             "act-granted" => names_no::<PullRequestRef>(&named.subject),
             "merged" => names_no::<PullRequestRef>(&named.subject) || names_no::<Sha>(&named.sha),
             "message" | "verdict" => {
@@ -951,6 +972,7 @@ bodies! {
     PrRow => "pr-row",
     PrOutside => "outside",
     PrSettled => "settled",
+    Published => "published",
     PrHeld => "held",
     PrTagged => "tagged",
     PrUntagged => "untagged",
@@ -982,6 +1004,7 @@ bodies! {
     Released => "released",
     KeptBack => "kept-back",
     Chatted => "chatted",
+    Told => "told",
 }
 
 /// One line of a task's log: when, by which session, and what.

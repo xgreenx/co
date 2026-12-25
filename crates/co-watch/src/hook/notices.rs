@@ -164,6 +164,11 @@ impl<G: GitHub + Send + Sync> Settlements for GitHubSettlements<G> {
         Ok(read.values().find_map(Merging::ending))
     }
 
+    fn settling(&self, pr: &PullRequestRef) -> Result<Option<Settling>, Refusal> {
+        let read = self.0.settlements(slice::from_ref(pr))?;
+        Ok(read.values().find_map(Merging::settling))
+    }
+
     fn run(&self, run: &RunRef) -> Result<RunNow, Refusal> {
         let stand = self.0.run_stand(run)?;
         Ok(stand.now())
