@@ -129,9 +129,16 @@ impl FromStr for NewFeatures {
             return Err(Refusal::new("the file holds no `[[feature]]`."));
         }
         let mut names = BTreeSet::new();
-        for NewFeature { name, row, .. } in &given.feature {
+        for NewFeature { area, name, row, .. } in &given.feature {
             if !names.insert(name) {
                 return Err(Refusal::new(format!("the file names the feature `{name}` twice.")));
+            }
+            if let Some(area) = area
+                && (area.trim().is_empty() || area.contains('\n'))
+            {
+                return Err(Refusal::new(format!(
+                    "the `area` of `{name}` is a heading of one line."
+                )));
             }
             if let BuiltBy::New(NewRow { word, .. }) = row
                 && word.split_whitespace().count() != 1
@@ -332,7 +339,7 @@ impl Company<'_> {
     }
 
     /// Writes `new` into the `spec.md` and the plan of `task_id`, each by the checks of a hand write; a new row names
-    /// `decision`, which asks for it.
+    /// `decision`, which asks for it. A closed task gets none, as nobody works there.
     pub fn write_features(
         &mut self,
         write: &mut Write<'_>,
@@ -340,6 +347,12 @@ impl Company<'_> {
         new: &NewFeatures,
         decision: Option<DecisionId>,
     ) -> Result<Vec<Planned>, CompanyError> {
+        if !write.load(task_id.as_str())?.open() {
+            return Err(Refusal::new(format!(
+                "{task_id} is closed, so nobody would build it there: name an open task, or give it a task of its own."
+            ))
+            .into());
+        }
         let mut planned = Vec::new();
         for file in [HandFile::Spec, HandFile::Plan] {
             let held = write.text(task_id.as_str(), file.file())?;

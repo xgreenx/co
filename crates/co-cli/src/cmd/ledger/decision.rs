@@ -61,8 +61,7 @@ pub enum DecisionCommand {
 }
 
 /// `co decision add`. While one of `--for`, `--rows`, `--ends`, `--replaces` and what the words ask to be built is
-/// missing it records nothing, and prints
-/// what each asks and the decisions nearest to it.
+/// missing it records nothing, and prints what each asks and the decisions nearest to it.
 #[derive(Debug, Args)]
 #[command(group(ArgGroup::new("words_from").required(true).args(["words", "words_file", "word"])))]
 pub struct DecisionAdd {
