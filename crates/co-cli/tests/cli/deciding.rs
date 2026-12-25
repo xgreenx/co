@@ -5,7 +5,7 @@ use std::sync::Arc;
 use co_cli::cmd::daemon::deciding::LedgerDecides;
 use co_core::{Build, Config, DecisionId, Way};
 use co_fixtures::tasks::{TaskFolder, session};
-use co_ledger::decisions::{Ledger, Level, Line};
+use co_ledger::decisions::{Ledger, Level, Line, Wanted};
 use co_messages::button::Mark;
 use co_messages::msg::question::{Decides as _, OwnersAnswer};
 use co_messages::question::About;
@@ -68,6 +68,8 @@ fn an_answer_is_one_decision_however_often_it_is_recorded() {
     let rows = |id: DecisionId| {
         let decision = ledger.recorded(id).expect("it stands");
         assert_eq!(decision.words, "Only the drinks.\nThe rest waits.");
+        // Nobody asked the owner what to build, so `co next` asks the task's lead.
+        assert_eq!(decision.wanted, Some(Wanted::Unsaid));
         match &decision.reach.as_ref().expect("a reach").level() {
             Level::Task { rows, .. } => rows.iter().map(ToString::to_string).collect::<Vec<_>>(),
             other => panic!("it holds for the task alone: {other:?}"),

@@ -13,6 +13,7 @@ use co_core::{
 };
 use co_store::called::called;
 use co_store::roster::{Member, Roster, Session};
+use co_store::spec::COLUMNS;
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Task, TaskFile, Tasks};
 use co_store::{Plan, Row};
@@ -439,6 +440,23 @@ impl Planned {
         let bare = Plan::from(self.after.as_str()).unordered();
         let new = bare.iter().filter(|row| added.contains(&row.line));
         new.map(|row| row.id().to_owned()).collect()
+    }
+
+    /// The ids of the open rows the write added or changed that say nothing of a feature, an empty cell or no column for
+    /// it: a row that builds none says so with `–`.
+    pub fn featureless(&self) -> Vec<String> {
+        if self.file != HandFile::Plan {
+            return Vec::new();
+        }
+        let (added, after) = (self.added(), Plan::from(self.after.as_str()));
+        let silent = |row: &Row| {
+            let line = after.lines().find(|line| line.text() == row.line);
+            line.is_none_or(|line| line.cell(COLUMNS[1]).is_none_or(str::is_empty))
+        };
+        let rows = after.open_rows().into_iter();
+        rows.filter(|row| added.contains(&row.line) && silent(row))
+            .map(|row| row.id().to_owned())
+            .collect()
     }
 
     /// What becomes of each day a row the write added or changed is due on, `today` the day of the write: the watcher

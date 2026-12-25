@@ -50,6 +50,7 @@ struct Row<'r> {
     task: Option<&'r str>,
     supersedes: Option<DecisionId>,
     reach: Option<Reach>,
+    wanted: Option<Wanted>,
 }
 
 fn row<'r>(said: &'r str, source: &'r str, settles: &'r str, words: &'r str) -> Row<'r> {
@@ -61,6 +62,7 @@ fn row<'r>(said: &'r str, source: &'r str, settles: &'r str, words: &'r str) -> 
         task: None,
         supersedes: None,
         reach: None,
+        wanted: None,
     }
 }
 
@@ -68,6 +70,14 @@ impl<'r> Row<'r> {
     fn task(self, task: &'r str) -> Self {
         Row {
             task: Some(task),
+            ..self
+        }
+    }
+
+    /// As the owner's page records it: what its words ask to be built, nobody has said.
+    fn page_said(self) -> Self {
+        Row {
+            wanted: Some(Wanted::Unsaid),
             ..self
         }
     }
@@ -97,7 +107,7 @@ impl<'r> Row<'r> {
             reach: self.reach.clone(),
             word: None,
             keeps: None,
-            wanted: None,
+            wanted: self.wanted.clone(),
         })
     }
 }
@@ -225,6 +235,17 @@ impl Records {
             .add(checked, "2026-12-17T10:00:00+00:00".parse::<At>()?)?;
         self.log.push_str(&format!("{}\n", line.line()?));
         Ok(decision)
+    }
+
+    /// The line by the lead that says what decision `id` asks to be built, appended to the log.
+    fn want(&mut self, id: DecisionId, wanted: Wanted) -> Outcome {
+        let by = Signature {
+            by: "local_lead",
+            at: "2026-12-19T00:30:00+00:00".parse()?,
+        };
+        let line = self.ledger()?.want(id, wanted, by)?;
+        self.log.push_str(&format!("{}\n", line.line()?));
+        Ok(())
     }
 
     /// Decision `id` said at `said`, corrected; the correction's line appended to the log.
@@ -900,6 +921,47 @@ fn a_correction_of_no_decision_or_of_its_own_time_is_refused() -> Outcome {
         r#"{"v": 1, "kind": "corrected", "at": "2026-12-19T00:30:00+00:00", "id": "P-0009", "said": "2026-12-18"}"#;
     let read = format!("{}{orphan}\n", records.log).parse::<Ledger>()?;
     assert_eq!(read.newest(), [&first]);
+    Ok(())
+}
+
+/// A decision from the owner's page waits for whoever says what its words ask to be built; the last word counts, and
+/// one that is over waits for nobody. Breaks: list one whose words were said to ask for something; take the first word
+/// over the last; refuse no word that says it again; or list one that is replaced or ended.
+#[test]
+fn a_page_decision_waits_until_somebody_says_what_it_asks() -> Outcome {
+    let mut records = Records::new();
+    records.task("T-0001", "Chat", &[]);
+    let page = |n: &'static str| row("2026-12-18", "chat:1", n, n).task("T-0001").page_said();
+    let worked = records.add(page("worked"))?;
+    let replaced = records.add(page("replaced"))?;
+    let ended = records.add(page("ended"))?;
+    let waits = records.add(page("waits"))?;
+    records.add(
+        row("2026-12-18", "chat:2", "new", "new")
+            .task("T-0001")
+            .supersedes(replaced.id),
+    )?;
+    let line = records.ledger()?.end(
+        ended.id,
+        "it happened",
+        Signature {
+            by: "local_manager",
+            at: "2026-12-19T00:00:00+00:00".parse()?,
+        },
+        &records.approvals,
+    )?;
+    records.log.push_str(&format!("{}\n", line.line()?));
+    let unsaid = |records: &Records| -> Result<Vec<DecisionId>, LogError> {
+        Ok(records.ledger()?.unsaid("T-0001").map(|decision| decision.id).collect())
+    };
+    assert_eq!(unsaid(&records)?, [worked.id, waits.id]);
+
+    records.want(worked.id, Wanted::Nothing)?;
+    assert_eq!(unsaid(&records)?, [waits.id]);
+    records.want(worked.id, Wanted::Unsaid)?;
+    assert_eq!(unsaid(&records)?, [worked.id, waits.id]);
+    let again = records.want(worked.id, Wanted::Unsaid).map_err(|e| e.to_string());
+    assert_eq!(again, Err(format!("{} says so already", worked.id)));
     Ok(())
 }
 
