@@ -4,6 +4,7 @@
 
 mod acts;
 mod at;
+mod by_id;
 mod chat;
 mod config;
 mod corpus;

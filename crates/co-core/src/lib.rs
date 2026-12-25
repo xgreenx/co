@@ -13,6 +13,7 @@
 mod at;
 pub mod attached;
 pub mod blank;
+pub mod by_id;
 mod chat;
 mod clock;
 pub mod company;
