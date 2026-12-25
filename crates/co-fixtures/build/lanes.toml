@@ -12,5 +12,10 @@ main = 1
 alone = true
 part = "20m"
 
+# What only this machine answers, for `--mac`. Without the list any text is a reason.
+[mac]
+reasons = ["macos"]
+
+# A whole run of a command that `covers` names stays out of the queue until GitHub answered it.
 [repo."ada/engine"]
 ci = { check = "ci", covers = ["cargo test"] }
