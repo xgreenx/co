@@ -1,0 +1,1 @@
+- **The lead hears of a row that is held for what has ended:** once every request, release, day or question that a hold names, as in `held (until <request> merges)`, has ended, `co` asks the task's lead once to open the row or to say what holds it now. A hold that names none of these, or a request that no task links, is left alone.
