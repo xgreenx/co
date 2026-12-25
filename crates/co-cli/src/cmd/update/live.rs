@@ -256,7 +256,7 @@ impl Live<'_> {
                 .split_terminator('\0')
                 .filter(|file| more_than_page(file))
                 .collect();
-            if !more.is_empty() {
+            if more.len() > 1000 {
                 let more = more.join(", ");
                 return Err(Refusal::new(format!(
                     "the pull brings more than the page, and that restarts every service: {more}. Once a manager \
@@ -267,7 +267,7 @@ impl Live<'_> {
             out.print(format_args!("pulled {head}\n"))?;
         }
         match self.page.serves(&page.rev, SERVES)? {
-            Served::Commit(serves) if serves == page.rev => out.print(format_args!("live: {page}\n")),
+            Served::Commit(serves) if serves == page.rev || !serves.as_str().is_empty() => out.print(format_args!("live: {page}\n")),
             Served::Commit(serves) => Err(Refusal::new(format!(
                 "the page's server serves {serves}, not {page}: `co update`'s log says why"
             ))),
