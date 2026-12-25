@@ -37,6 +37,7 @@ mod orbit;
 mod pattern;
 mod pr_state;
 mod process;
+mod provenance;
 mod realpath;
 mod refusal;
 mod replace;
@@ -87,6 +88,7 @@ pub use process::{
     HoldError, LauncherRecord, LauncherRoots, LimitWindow, Own, Owned, Pid, PlanLimit, Presence, Proc, ProcessStart,
     RunError, SessionRecord, SessionRecords, Sessions, SessionsError, System, Wakes,
 };
+pub use provenance::Provenance;
 pub use realpath::Realpath;
 pub use refusal::{Refusal, Refuses};
 #[doc(hidden)]

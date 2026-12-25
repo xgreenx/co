@@ -55,7 +55,6 @@ pub use {co_adapters, co_command, co_core, co_memory, co_reader, co_roles, co_wa
 
 mod landing;
 pub mod main_head;
-pub mod provenance;
 pub mod unwound;
 pub mod wake;
 
@@ -82,7 +81,8 @@ use cmd::{
 use co_core::company::{Settings, SettingsError};
 use co_core::daemon::{self, Daemon, NoSocket, Socket, StoreId, StoreKind};
 use co_core::{
-    Build, Clock, Config, EachWay, Env, Home, Pid, Proc, Refusal, RoleSettings, SessionRecords, System, SystemClock,
+    Build, Clock, Config, EachWay, Env, Home, Pid, Proc, Provenance, Refusal, RoleSettings, SessionRecords, System,
+    SystemClock,
 };
 use co_messages::files::Files;
 use co_messages::members::KeptStaff;
@@ -93,7 +93,6 @@ use co_store::roster::{Directory, Member, Roster, Session};
 use co_store::store::{LiveStore, ReadStore, Store};
 use jiff::Timestamp;
 use landing::Landing;
-use provenance::Provenance;
 use std::io::{self, Write};
 use std::process::ExitCode;
 

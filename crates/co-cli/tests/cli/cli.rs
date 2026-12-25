@@ -2,8 +2,7 @@
 
 use clap::CommandFactory;
 use co_cli::Cli;
-use co_cli::provenance::Provenance;
-use co_core::{CODE_OWNER, PERFORMANCE_ENGINEER, RELEASE_OPERATOR, SECURITY_AUDITOR, TEAM_LEAD};
+use co_core::{CODE_OWNER, PERFORMANCE_ENGINEER, Provenance, RELEASE_OPERATOR, SECURITY_AUDITOR, TEAM_LEAD};
 use std::error::Error;
 use std::process::{Command, Stdio};
 

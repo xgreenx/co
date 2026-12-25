@@ -38,8 +38,8 @@ use co_command::ghapp::{App, AppConfig, Asked, Signals, Waits};
 use co_core::company::LAUNCHD_PREFIX;
 use co_core::daemon::{Handler, Socket, StoreId, StoreKind};
 use co_core::{
-    At, Build, Clock, Command, CommandRunner, Config, Env, Home, PrState, PullRequestRef, Refusal, SessionRecords,
-    StaffLimits, System, SystemClock, WATCHER, Wakes,
+    At, Build, Clock, Command, CommandRunner, Config, Env, Home, PrState, Provenance, PullRequestRef, Refusal,
+    SessionRecords, SettingsReader, StaffLimits, System, SystemClock, WATCHER, Wakes,
 };
 use co_github::{Carry, Gh, KeptCarry, Known, Mirrors, Source};
 use co_messages::members::KeptStaff;
@@ -93,6 +93,7 @@ use co_watch::moves::{Moves, Sources};
 use co_watch::notesources::NoteSources;
 use co_watch::offers::{OfferNews, Offers};
 use co_watch::pace::{Budget, Pace};
+use co_watch::passedkeys::PassedKeys;
 use co_watch::power::{Pmset, Power};
 use co_watch::published::Releases;
 use co_watch::quiet::SlowBuilds;
@@ -136,8 +137,8 @@ use staffed::{StoreStaffed, WakeGiven};
 use crate::cmd::doers::FetchesAs as _;
 use crate::cmd::msg::Print;
 use crate::cmd::reading::AppReads;
+use crate::cmd::settings::Setting;
 use crate::cmd::update::Job;
-use crate::provenance::Provenance;
 use crate::unwound::Unwound;
 use crate::{Checked, Command as CliCommand, Context};
 
@@ -1057,6 +1058,12 @@ impl Daemon {
                 },
             )
             .map_err(started)?;
+        let keys = PassedKeys {
+            build: self.build.clone(),
+            files: Setting::ALL.map(Setting::file).to_vec(),
+            reader: SettingsReader::here(),
+        };
+        running.start(&duties, keys).map_err(started)?;
         let approved = Approved {
             staff: Arc::clone(&kept),
             room: Arc::clone(room),
