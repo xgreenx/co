@@ -19,7 +19,7 @@ const LOCKS: &str = "acts";
 const REVERTS: &str = "reverts";
 
 /// Who signs in for the copies of the repositories that a company's daemon and commands keep.
-pub trait FetchesAs {
+pub(crate) trait FetchesAs {
     /// The App where it is installed, else whoever the home folder names.
     fn fetches_as(&self) -> FetchLogin;
 }
