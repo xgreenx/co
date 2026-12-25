@@ -10,8 +10,8 @@ use co_core::{Body, Decision, Finished, MetSaid, PartEnd, PrLinked, PrRow, PrSet
 use co_fixtures::github::{Batch, FakeGitHub};
 use co_fixtures::pr;
 use co_fixtures::tasks::pull;
+use co_ledger::Signature;
 use co_ledger::gripes::{End, Gripe, Gripes, Minutes, Named, Naming, Standing, Which};
-use co_ledger::signature::Signature;
 use co_review::company::CompanyError;
 use co_review::finish::{Closed, Done, Finish, How, LiveLook, MetAnswer, Part, Proof};
 use co_review::hindsight::{RedRun, RowRuns, RunsOf, TellsRuns};
