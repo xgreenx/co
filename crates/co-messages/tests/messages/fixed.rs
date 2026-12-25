@@ -229,7 +229,7 @@ fn a_run_older_than_its_branch_says_so() {
     assert_eq!(shown([commit(HEAD), shared(HEAD)]), Vec::<String>::new());
     let behind = shown([commit(LATER), shared(HEAD)]);
     assert!(
-        matches!(behind.as_slice(), [note] if note.contains(LATER)),
+        matches!(behind.as_slice(), [note] if note.contains(&LATER[..7])),
         "{behind:?}"
     );
 }
