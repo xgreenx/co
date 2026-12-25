@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::iter::successors;
 
-use co_core::{Body, Globs, PlanSplit, Refusal, StaffLimits, TaskId};
+use co_core::{Body, Globs, PlanSplit, Refusal, SplitWhy, StaffLimits, TaskId};
 use co_store::roster::{Member, Roster};
 use co_store::store::ReadStore;
 use co_store::task::{Task, TaskFile, Tasks as _};
@@ -266,7 +266,7 @@ impl Owned {
 /// What a write of a plan says of its split.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SplitAnswer<'a> {
-    /// Why no other split is faster in solid quality.
+    /// The file that says why no other split is faster in solid quality: a [`SplitWhy`] in TOML.
     Given(&'a str),
     /// Nothing: the write is refused where it needs the answer.
     Missing,
@@ -279,22 +279,28 @@ pub enum SplitAnswer<'a> {
 pub struct Asks {
     task: TaskId,
     rows: Vec<String>,
-    split: Split,
+    /// None where they were not read.
+    split: Option<Split>,
 }
 
 impl fmt::Display for Asks {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Asks { task, rows, split } = self;
+        let counts = split.as_ref().map(Split::to_string);
         write!(
             f,
-            "Is this the split that delivers {task} soonest in solid quality? New or split anew: {}.\n{split}Answer in a \
-             file, which `co plan {task} {}` takes with `--split-file <file>`:\n1. Which shared part comes first?\n2. What \
-             then runs side by side?\n3. Who tests while others write?",
+            "Is this the split that delivers {task} soonest in solid quality? New or split anew: {}.\n{}Answer in a file, \
+             which `co plan {task} {}` takes with `--split-file <file>`:\nfirst = \"which shared part comes first\"\nbeside = \
+             \"what then runs side by side\"\ntests = \"who tests while others write\"",
             rows.join(", "),
+            counts.as_deref().unwrap_or(UNREAD),
             HandFile::Plan,
         )
     }
 }
+
+/// What stands in place of the counts where they were not read.
+pub const UNREAD: &str = "- `co` could not count what the plan comes to.\n";
 
 /// How a task's plan was split.
 pub trait Splits {
@@ -324,7 +330,32 @@ pub struct Unanswered {
     rows: Vec<String>,
     /// The plan it would have made.
     text: String,
-    why: &'static str,
+    why: String,
+}
+
+/// A planner's answer as a file gives it.
+trait GivenWhy: Sized {
+    /// The one that `text` holds, each part without the blanks around it; why it is none where a part is missing or empty.
+    fn given(text: &str) -> Result<Self, String>;
+}
+
+impl GivenWhy for SplitWhy {
+    fn given(text: &str) -> Result<SplitWhy, String> {
+        let read: SplitWhy = toml::from_str(text).map_err(|error| {
+            let error = error.message();
+            format!("the answer on the split does not read: {error}")
+        })?;
+        let why = SplitWhy {
+            first: read.first.trim().to_owned(),
+            beside: read.beside.trim().to_owned(),
+            tests: read.tests.trim().to_owned(),
+        };
+        let parts = [("first", &why.first), ("beside", &why.beside), ("tests", &why.tests)];
+        match parts.iter().find(|(_, said)| said.is_empty()) {
+            Some((part, _)) => Err(format!("the answer on the split says nothing under `{part}`")),
+            None => Ok(why),
+        }
+    }
 }
 
 impl Rewrite<'_> {
@@ -338,19 +369,21 @@ impl Rewrite<'_> {
         let mut rows = plan.open_rows();
         rows.retain(|row| anew.contains(row) || owed.iter().any(|id| id == row.id()));
         let rows: Vec<String> = rows.iter().map(|row| row.id().to_owned()).collect();
-        let said = task.splits().find_map(|split| split.answer.as_deref());
+        let said = task.splits().find_map(|split| split.answer.as_ref());
         let why = match self.split {
-            SplitAnswer::Given(answer) if answer.trim().is_empty() => "the answer on the split is empty",
-            SplitAnswer::Given(answer) if said == Some(answer.trim()) => {
-                "the answer on the split repeats the last one, which was on another plan"
-            }
-            SplitAnswer::Given(answer) => {
-                let answer = Some(answer.trim().to_owned());
-                return Ok(Some(PlanSplit { rows, answer }));
-            }
+            SplitAnswer::Given(answer) => match SplitWhy::given(answer) {
+                Ok(answer) if said == Some(&answer) => {
+                    "the answer on the split repeats the last one, which was on another plan".to_owned()
+                }
+                Ok(answer) => {
+                    let answer = Some(answer);
+                    return Ok(Some(PlanSplit { rows, answer }));
+                }
+                Err(why) => why,
+            },
             _ if rows.is_empty() => return Ok(None),
             SplitAnswer::Owed => return Ok(Some(PlanSplit { rows, answer: None })),
-            SplitAnswer::Missing => "nothing is written yet",
+            SplitAnswer::Missing => "nothing is written yet".to_owned(),
         };
         Err(Unanswered {
             task: self.task_id.clone(),
@@ -377,25 +410,26 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(Split::of(&board, task, roster.members(), &self.build.limits()?))
     }
 
-    /// The question on `rows` of the plan `text` of `task`.
-    pub fn asks_split(&self, task: &TaskId, rows: &[String], text: &str) -> Result<Asks, CompanyError> {
-        Ok(Asks {
+    /// The question on `rows` of the plan `text` of `task`; without the counts where they do not read, since the question
+    /// stands without them. Not inside a write: the daemon, which tells the questions that rows wait for, would wait for
+    /// the store.
+    pub fn asks_split(&self, task: &TaskId, rows: &[String], text: &str) -> Asks {
+        let split = self.split_of(task, text);
+        let split = split.inspect_err(|error| tracing::warn!(%error, %task, "the counts of a plan's split"));
+        Asks {
             task: task.clone(),
             rows: rows.to_vec(),
-            split: self.split_of(task, text)?,
-        })
+            split: split.ok(),
+        }
     }
 
-    /// `error`, with what `co` counts and asks where a plan lacks its answer. Not inside a write: the daemon, which tells
-    /// the questions that rows wait for, would wait for the store.
+    /// `error`, with the question where a plan lacks its answer.
     pub(crate) fn counted(&self, error: CompanyError) -> CompanyError {
         let CompanyError::Unanswered(lacks) = &error else {
             return error;
         };
-        match self.asks_split(&lacks.task, &lacks.rows, &lacks.text) {
-            Ok(asks) => Refusal::new(format!("{}.\n{asks}", lacks.why)).into(),
-            Err(why) => why,
-        }
+        let asks = self.asks_split(&lacks.task, &lacks.rows, &lacks.text);
+        Refusal::new(format!("{}.\n{asks}", lacks.why)).into()
     }
 }
 

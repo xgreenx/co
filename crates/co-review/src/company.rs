@@ -34,7 +34,7 @@ use crate::holds::Holds;
 use crate::last_row::{Board, Open};
 use crate::plan::{HandFile, LastPlanned, Planned, Rewrite};
 use crate::sets::QuestionsError;
-use crate::split::Unanswered;
+use crate::split::{SplitAnswer, Unanswered};
 use crate::take::{Taker, Takes, Taking};
 
 /// Who merges what `[gate.merge]` leaves to the company, in one task.
@@ -406,6 +406,9 @@ impl Company<'_> {
         let task = write.load(rewrite.task_id.as_str())?;
         self.member(&task, rewrite.file.writers())?;
         self.clean(rewrite.text)?;
+        if let SplitAnswer::Given(answer) = rewrite.split {
+            self.clean(answer)?;
+        }
         if let Some(refusal) = rewrite.refusal() {
             return Err(refusal.into());
         }

@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use co_core::Body;
 use co_review::new_features::NewFeatures;
 use co_review::plan::{HandFile, Rewrite};
-use co_review::split::SplitAnswer;
+use co_review::split::{SplitAnswer, UNREAD};
 use co_store::task::{Step, Tasks as _};
 
 use crate::fixture::{Desk, Outcome, Refused as _};
@@ -243,7 +243,7 @@ fn rows_that_a_decision_opened_are_answered_for_at_the_plan_s_next_write() -> Ou
     let desk = Desk::open()?.asking_split();
     let id = desk.task.parse()?;
     let held = plan("Files");
-    let answer = SplitAnswer::Given("Cart alone.");
+    let answer = SplitAnswer::Given("first = \"Cart\"\nbeside = \"nothing\"\ntests = \"dev-1\"");
     let plans = |held: &str, text: &str, split: SplitAnswer<'_>| {
         desk.co("team-lead").plan(&Rewrite {
             split,
@@ -276,5 +276,23 @@ fn rows_that_a_decision_opened_are_answered_for_at_the_plan_s_next_write() -> Ou
         .ok_or("the row")?;
     let closed = held.replace(line, &line.replace("| open |", "| dropped |"));
     assert!(plans(held, &closed, SplitAnswer::Missing)?.owes.is_empty());
+    Ok(())
+}
+
+/// Break: give the reason why the counts do not read in place of the question, and a planner cannot tell what to answer.
+#[test]
+fn the_question_on_a_split_stands_where_nobody_tells_the_questions_that_rows_wait_for() -> Outcome {
+    let desk = Desk::open()?.asking_split();
+    desk.questions.0.replace(None);
+    desk.co("team-lead").plan(&desk.rewrite(HandFile::Spec, SPEC, None))?;
+    let waits = plan("Files").replace("| any |", "| Q-0001 |");
+
+    let refused = desk.co("team-lead").plan(&desk.rewrite(HandFile::Plan, &waits, None));
+
+    let refused = refused.refused();
+    assert!(
+        refused.contains(UNREAD) && refused.contains("--split-file"),
+        "{refused}"
+    );
     Ok(())
 }
