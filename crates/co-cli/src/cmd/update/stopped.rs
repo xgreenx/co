@@ -1,0 +1,204 @@
+//! The way back: the step that stopped an update, what the managers are told of it, and their daemon's answer.
+
+use std::fmt;
+use std::io::Write;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use co_core::daemon::{NoSocket, Route, Socket, StoreId, StoreKind, ask};
+use co_core::{Refusal, Sha};
+use co_web::{PageSocket, Served};
+use serde::{Deserialize, Serialize};
+
+use super::pin::PIN;
+use super::web::{Page, WEB};
+use super::{ANSWER, CURRENT, Job, Tree, Update};
+
+/// The step of an update that stopped it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Step {
+    /// The main checkout is on a branch other than `main`, or on none.
+    OffMain,
+    /// The sources, the pin or the settings have uncommitted changes in the main checkout.
+    Uncommitted,
+    /// The pin names no commit, or one GitHub did not say is on its repository's main with its checks passed.
+    Unproven,
+    /// The program GitHub built has another checksum than the pin holds, fetched twice.
+    Checksum,
+    /// The disk has under the free space a build needs.
+    Disk,
+    /// cargo built no `co`.
+    Build,
+    /// The built binary does not answer `commands`, or the `--help` of a command it lists.
+    Serve,
+    /// A file the services read at their start, or the acts' folder, does not read with the binary they would run.
+    Settings,
+    /// The page that the settings name is not proven, did not come, or does not read with the binary that would serve it.
+    Page,
+    /// The page's server did not answer with the page laid beside it, so the one before stands again.
+    PutBack,
+    /// The page's server did not answer with the page laid beside it, and the binary does not read the one before.
+    Unanswered,
+    /// A launchd job did not restart onto the new binary.
+    Restart(Job),
+    /// Anything else: a git read, a file of `bin`, the disk's free space unread.
+    Other,
+}
+
+/// What stopped an update, the `update.failed` ask. It holds no words, so no caller writes the managers' message.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Failed {
+    /// The tree it tried; none when the main checkout's could not be read.
+    pub tree: Option<Tree>,
+    /// The step that stopped it.
+    pub step: Step,
+}
+
+impl fmt::Display for Failed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let tree = match &self.tree {
+            Some(tree) => format!("co at {tree}"),
+            None => "co".to_owned(),
+        };
+        match self.step {
+            Step::OffMain => write!(
+                f,
+                "co update: the main checkout is not on main, so {tree} was not built"
+            ),
+            Step::Uncommitted => write!(
+                f,
+                "co update: the sources, pin or settings of co have uncommitted changes in the main checkout, so no \
+                 binary names them"
+            ),
+            Step::Unproven => write!(
+                f,
+                "co update: {PIN} pins no commit that GitHub says is on main with its checks passed, so {tree} was \
+                 not built"
+            ),
+            Step::Checksum => write!(
+                f,
+                "co update: the program fetched for {tree} is not the one whose checksum {PIN} holds, so it was not \
+                 installed"
+            ),
+            Step::Disk => write!(
+                f,
+                "co update: the disk has under the free space a build of {tree} needs"
+            ),
+            Step::Build => write!(f, "co update: the build of {tree} failed"),
+            Step::Serve => write!(
+                f,
+                "co update: the binary built from {tree} does not serve every command it lists"
+            ),
+            Step::Settings => write!(
+                f,
+                "co update: a file of build/ does not read with {tree}, so no service was restarted; those running \
+                 keep the settings they started with"
+            ),
+            Step::Page => write!(f, "co update: the page that {WEB} names was not laid beside {tree}"),
+            Step::PutBack => {
+                return write!(
+                    f,
+                    "co update: the page that {WEB} names did not answer, so the page before it stands again until \
+                     {WEB} names another commit"
+                );
+            }
+            Step::Unanswered => {
+                return write!(
+                    f,
+                    "co update: the page that {WEB} names did not answer, and {tree} does not read the page before it: \
+                     the owner may have no page until {WEB} names one that answers"
+                );
+            }
+            Step::Restart(job) => {
+                return write!(
+                    f,
+                    "co update: {job} did not restart, so it serves the binary it started on; the next update tries \
+                     again"
+                );
+            }
+            Step::Other => write!(f, "co update: an update of {tree} failed"),
+        }?;
+        write!(f, "; {CURRENT} still serves")
+    }
+}
+
+/// Where an update tells the managers what stopped it.
+pub trait Tell {
+    /// Tells them of `failed`.
+    fn tell(&self, failed: &Failed) -> Result<Told, Refusal>;
+}
+
+/// The daemon of the main checkout's store, which tells them through [`FailedRoute`], and the page's server beside it.
+pub(crate) struct CompanyDaemon {
+    /// The store's folder.
+    pub(crate) tasks: PathBuf,
+}
+
+/// The page's server beside it.
+impl Page for CompanyDaemon {
+    fn serves(&self, commit: &Sha, within: Duration) -> Result<Served, Refusal> {
+        let home = StoreKind::Company.home().map_err(NoSocket::NoHome)?;
+        let socket = PageSocket(home.page_socket(&StoreId::of(&self.tasks)?));
+        let said = socket.serves(commit, within);
+        said.map_err(|e| Refusal::new(format!("{}: {e}", socket.0.display())))
+    }
+}
+
+impl Tell for CompanyDaemon {
+    fn tell(&self, failed: &Failed) -> Result<Told, Refusal> {
+        let id = StoreId::of(&self.tasks)?;
+        let socket = Socket::of(&id, StoreKind::Company)?;
+        Ok(ask::<FailedRoute>(&socket, failed, ANSWER)?)
+    }
+}
+
+/// What stopped an update, and the line it writes for it.
+pub(crate) struct Stop {
+    /// What the managers are told.
+    pub(crate) failed: Failed,
+    /// The line, after `co update: `.
+    pub(crate) reason: String,
+}
+
+impl Stop {
+    /// `step` stopped the update of `tree` for `reason`.
+    pub(crate) fn new(tree: Option<&Tree>, step: Step, reason: impl Into<String>) -> Stop {
+        Stop {
+            failed: Failed {
+                tree: tree.cloned(),
+                step,
+            },
+            reason: reason.into(),
+        }
+    }
+}
+
+impl Update<'_> {
+    /// Tells the managers of `failed`; when that fails, says so on `err`, and the log keeps the failure alone.
+    pub(crate) fn told(&self, failed: &Failed, err: &mut dyn Write) {
+        if let Err(e) = self.tell.tell(failed) {
+            writeln!(err, "co update: the managers were not told ({e})").ok();
+        }
+    }
+}
+
+/// `update.failed`: what stopped an update, from which the daemon words its message to the managers.
+pub struct FailedRoute;
+
+impl Route for FailedRoute {
+    const NAME: &'static str = "update.failed";
+    type Ask = Failed;
+    type Answer = Told;
+}
+
+/// What `update.failed` did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Told {
+    /// The managers were told now.
+    Now,
+    /// They were told of this failure last, so nothing was sent.
+    Before,
+}

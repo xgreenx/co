@@ -1,0 +1,294 @@
+//! How the new binary takes over: the link turns to it, the launchd jobs restart onto it, and what no link
+//! needs any more is removed.
+
+use std::fmt;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::os::unix::fs::symlink;
+use std::path::Path;
+
+use co_core::company::LAUNCHD_PREFIX;
+use co_core::{Command, CommandRunner as _, IfThere as _, RunError, System};
+use rustix::process::getuid;
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+use super::{CURRENT, Failed, START, Step, Stop, Tree, Update};
+
+/// What an update writes in `bin`: a binary, its settings, its acts, the link to its page, or the staging copy a killed
+/// update leaves.
+enum Built {
+    /// `co-<tree>`, and `co-<tree>.toml`, `co-<tree>.acts` and `co-<tree>.web` beside it.
+    Binary,
+    /// `.co-<tree>`, `.co-<tree>.acts` and `.co-<tree>.web`.
+    Staged,
+}
+
+impl Built {
+    /// What the file `name` of `bin` is; none for any other file, the symlink, the lock and the markers included.
+    fn of(name: &str) -> Option<Built> {
+        let (built, rest) = match name.strip_prefix('.') {
+            Some(rest) => (Built::Staged, rest),
+            None => (Built::Binary, name),
+        };
+        let tree = Built::binary(rest).strip_prefix("co-")?;
+        tree.parse::<Tree>().ok().map(|_| built)
+    }
+
+    /// The binary that `name` belongs to: itself, or the one whose settings, acts or page it holds.
+    fn binary(name: &str) -> &str {
+        [".toml", ".acts", ".web"]
+            .iter()
+            .find_map(|suffix| name.strip_suffix(suffix))
+            .unwrap_or(name)
+    }
+}
+
+/// A launchd job that runs `bin/co-current`, restarted once the symlink moves, so it serves the new binary, and once
+/// the settings it read at its start change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Job {
+    /// `co webhook`, which hands GitHub's deliveries to the daemon.
+    Webhook,
+    /// `co msg ring`, which rings members who are down.
+    Ring,
+    /// `co page`, the server of the owner's page.
+    Page,
+    /// `co slack`, the company's application in Slack.
+    Slack,
+    /// `co daemon`.
+    Daemon,
+}
+
+impl Job {
+    /// Every job, in restart order. The daemon answers only a client of its own tree, so it restarts last: the
+    /// managers hear of another job's failed restart through the daemon the update started with.
+    pub(crate) const ALL: [Job; 5] = [Job::Webhook, Job::Ring, Job::Page, Job::Slack, Job::Daemon];
+
+    /// Its launchd label.
+    fn label(self) -> String {
+        let job = match self {
+            Job::Webhook => "webhook",
+            Job::Ring => "ring",
+            Job::Page => "page",
+            Job::Slack => "slack",
+            Job::Daemon => "daemon",
+        };
+        format!("{LAUNCHD_PREFIX}.{job}")
+    }
+
+    /// Its restart marker in `bin`: written before the symlink moves or [`SETTLED`](super::SETTLED) names the changed settings, and
+    /// removed once the job restarted or launchd has it unloaded, so a restart that a kill or a failed kickstart cut is
+    /// tried by the next update. It names the job's plist while an update loads the job again.
+    pub(crate) fn marker(self) -> &'static str {
+        match self {
+            Job::Webhook => ".co-restart-webhook",
+            Job::Ring => ".co-restart-ring",
+            Job::Page => ".co-restart-page",
+            Job::Slack => ".co-restart-slack",
+            Job::Daemon => ".co-restart-daemon",
+        }
+    }
+
+    /// This user's GUI domain, where launchd loads the job.
+    fn domain() -> String {
+        format!("gui/{}", getuid().as_raw())
+    }
+
+    /// The job in this user's GUI domain, as `launchctl` names it.
+    fn target(self) -> String {
+        format!("{}/{}", Job::domain(), self.label())
+    }
+}
+
+impl fmt::Display for Job {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.label())
+    }
+}
+
+/// What `launchctl print` says of a loaded job that decides its restart.
+#[derive(Debug, PartialEq, Eq)]
+struct Printed {
+    /// launchd pinned a code requirement for the job's program that the binary now at its path no longer meets
+    /// (`needs LWCR update` among its properties).
+    stale: bool,
+    /// The plist launchd loaded the job from.
+    plist: Option<String>,
+}
+
+impl Printed {
+    /// The print's text read for the job's own properties and path, its first of each.
+    fn of(text: &str) -> Printed {
+        let field = |name: &str| {
+            text.lines()
+                .find_map(|line| line.trim().strip_prefix(name)?.strip_prefix(" = "))
+                .map(str::to_owned)
+        };
+        Printed {
+            stale: field("properties")
+                .is_some_and(|properties| properties.split(" | ").any(|property| property == "needs LWCR update")),
+            plist: field("path"),
+        }
+    }
+}
+
+/// Why a job did not restart.
+#[derive(Debug, Error)]
+enum KickError {
+    /// launchctl did not run, or refused.
+    #[error(transparent)]
+    Launchctl(#[from] RunError),
+    /// The job's marker was not read or written.
+    #[error("its marker: {0}")]
+    Marker(#[from] io::Error),
+}
+
+impl Update<'_> {
+    /// Turns `bin/co-current` to `tree`'s binary with a rename, so no served binary is ever written over (macOS
+    /// kills a signed executable rewritten in place), after writing every job's restart marker.
+    pub(crate) fn swap(bin: &Path, tree: &Tree) -> Result<(), Stop> {
+        let link = bin.join(format!(".{CURRENT}"));
+        let unwritten = |path: &Path| {
+            let path = path.display().to_string();
+            move |e: io::Error| Stop::new(Some(tree), Step::Other, format!("{path}: {e}"))
+        };
+        fs::remove_file(&link).if_there().map_err(unwritten(&link))?;
+        symlink(tree.binary(), &link).map_err(unwritten(&link))?;
+        Update::mark(bin, tree, &Job::ALL)?;
+        let current = bin.join(CURRENT);
+        fs::rename(&link, &current).map_err(unwritten(&current))
+    }
+
+    /// Writes the restart marker of each of `jobs`; one that stands keeps the plist it names.
+    pub(crate) fn mark(bin: &Path, tree: &Tree, jobs: &[Job]) -> Result<(), Stop> {
+        for job in jobs {
+            let marker = bin.join(job.marker());
+            OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&marker)
+                .map_err(|e| Stop::new(Some(tree), Step::Other, format!("{}: {e}", marker.display())))?;
+        }
+        Ok(())
+    }
+
+    /// Restarts each job whose marker stands and launchd has loaded, loads the one an update left unloaded, and
+    /// removes the marker of each job restarted or not loaded. A job that did not restart keeps its marker for the next update, and the managers are told.
+    /// Answers those it restarted.
+    pub(crate) fn restart(&self, bin: &Path, tree: &Tree, out: &mut dyn Write, err: &mut dyn Write) -> Vec<Job> {
+        let mut all = Vec::new();
+        for job in Job::ALL {
+            let marker = bin.join(job.marker());
+            if !marker.exists() {
+                continue;
+            }
+            let target = job.target();
+            match self.kick(job, &marker) {
+                Ok(restarted) => {
+                    if let Err(e) = fs::remove_file(&marker) {
+                        writeln!(
+                            err,
+                            "co update: {}: {e}; the next update restarts {job} again",
+                            marker.display()
+                        )
+                        .ok();
+                    }
+                    if restarted {
+                        all.push(job);
+                        writeln!(out, "co update: restarted {target}").ok();
+                    }
+                }
+                Err(e) => {
+                    writeln!(
+                        err,
+                        "co update: {target} did not restart ({e}); the next update tries again"
+                    )
+                    .ok();
+                    let failed = Failed {
+                        tree: Some(tree.clone()),
+                        step: Step::Restart(job),
+                    };
+                    self.told(&failed, err);
+                }
+            }
+        }
+        all
+    }
+
+    /// Restarts `job` if launchd has it loaded: whether it restarted. A job whose pinned code requirement is stale
+    /// is loaded again from its plist, as a kickstart would spawn the new binary against the old requirement and
+    /// launchd would refuse it with EX_CONFIG on every respawn. `marker` names that plist from before the job is
+    /// unloaded, so the next update loads a job that this one left unloaded.
+    fn kick(&self, job: Job, marker: &Path) -> Result<bool, KickError> {
+        let launchctl = |args: &[&str]| {
+            let argv = ["launchctl"].iter().chain(args).map(|arg| (*arg).to_owned());
+            System::default().run(&Command::new(argv, START).env(self.env.clone()))
+        };
+        let target = job.target();
+        let printed = launchctl(&["print", &target])?;
+        if !printed.succeeded() {
+            let plist = fs::read_to_string(marker)?;
+            if plist.is_empty() {
+                return Ok(false);
+            }
+            launchctl(&["bootstrap", &Job::domain(), &plist])?.checked()?;
+            return Ok(true);
+        }
+        match Printed::of(&String::from_utf8_lossy(&printed.stdout)) {
+            Printed {
+                stale: true,
+                plist: Some(plist),
+            } => {
+                fs::write(marker, &plist)?;
+                launchctl(&["bootout", &target])?.checked()?;
+                launchctl(&["bootstrap", &Job::domain(), &plist])?.checked()?;
+            }
+            Printed { .. } => {
+                launchctl(&["kickstart", "-k", &target])?.checked()?;
+            }
+        }
+        Ok(true)
+    }
+
+    /// Removes each staging copy and, when the link moved from `previous`, each binary other than `tree`'s and
+    /// `previous`, with its settings, its acts and its link to a page; then each page that no link leads to.
+    pub(crate) fn prune(bin: &Path, tree: &Tree, moved: Option<Option<&Path>>, err: &mut dyn Write) {
+        let entries = match fs::read_dir(bin) {
+            Ok(entries) => entries,
+            Err(e) => {
+                writeln!(err, "co update: {}: {e}", bin.display()).ok();
+                return;
+            }
+        };
+        let current = tree.binary();
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else {
+                continue;
+            };
+            let stale = match (Built::of(name), moved) {
+                (Some(Built::Staged), _) => true,
+                (Some(Built::Binary), Some(previous)) => {
+                    let binary = Built::binary(name);
+                    binary != current && previous != Some(Path::new(binary))
+                }
+                (Some(Built::Binary), None) | (None, _) => false,
+            };
+            if !stale {
+                continue;
+            }
+            let removed = match entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                true => fs::remove_dir_all(entry.path()),
+                false => fs::remove_file(entry.path()),
+            };
+            if let Err(e) = removed {
+                writeln!(err, "co update: {}: {e}", entry.path().display()).ok();
+            }
+        }
+        if let Err(e) = Update::prune_pages(bin) {
+            writeln!(err, "co update: an old page stays in {}: {e}", bin.display()).ok();
+        }
+    }
+}
