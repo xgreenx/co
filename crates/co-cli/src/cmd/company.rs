@@ -387,7 +387,7 @@ impl Command for ForwardArgs {
                     let ended = Post { place, out }.rows_ended(&mut co, &id, &closed.planned);
                     Post::landed(ended, format!("the messages that rows of {id} are done"));
                     match ask::<PieceRoute>(place.daemon()?, &PieceAsk::Ended, ANSWER) {
-                        Ok(Some(piece)) => out.print(format_args!("{piece}\n"))?,
+                        Ok(Some(piece)) => out.print(format_args!("{}\n", piece.line))?,
                         Ok(None) => {}
                         Err(error) => tracing::warn!(%error, "co finish: no next piece was named"),
                     }

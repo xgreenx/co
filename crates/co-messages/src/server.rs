@@ -119,7 +119,13 @@ impl Server {
         let mut connection = Connection::of(stream, self.limits)?;
         loop {
             match connection.next()? {
-                Next::Request(line) => connection.send(&self.reply(caller, &line))?,
+                Next::Request(line) => {
+                    let Replied { reply, by } = self.reply(caller, &line);
+                    connection.send(&reply)?;
+                    if let (Reply::Answer(answer), Some((handler, route))) = (&reply, by) {
+                        handler.reached(&route, answer);
+                    }
+                }
                 Next::TooLong => {
                     let reason = format!("a request is one line of at most {} bytes", self.limits.line);
                     return connection.send(&Reply::Refused(reason));
@@ -130,17 +136,17 @@ impl Server {
     }
 
     /// The reply to one request line from `caller`: its route's handler's, or a refusal naming why none answers.
-    fn reply(&self, caller: &Caller, line: &[u8]) -> Reply<Box<RawValue>> {
+    fn reply(&self, caller: &Caller, line: &[u8]) -> Replied<'_> {
         let stamp: Stamp = match serde_json::from_slice(line) {
             Ok(stamp) => stamp,
-            Err(error) => return Reply::Refused(format!("no request: {error}")),
+            Err(error) => return Replied::refused(format!("no request: {error}")),
         };
         if let Err(other) = stamp.check(daemon::build()) {
-            return Reply::Refused(other.to_string());
+            return Replied::refused(other.to_string());
         }
         let request: Request<Box<RawValue>> = match serde_json::from_slice(line) {
             Ok(request) => request,
-            Err(error) => return Reply::Refused(format!("no request: {error}")),
+            Err(error) => return Replied::refused(format!("no request: {error}")),
         };
         self.dispatch(caller, request, stamp.deadline)
     }
@@ -148,14 +154,9 @@ impl Server {
     /// The answer of the handler that owns `request`'s route, for `caller`. A handler that took longer than the
     /// `deadline` the caller waits is logged with its route, the caller and how long it took, since the caller gave
     /// up on the answer before it came.
-    fn dispatch(
-        &self,
-        caller: &Caller,
-        request: Request<Box<RawValue>>,
-        deadline: Option<Duration>,
-    ) -> Reply<Box<RawValue>> {
+    fn dispatch(&self, caller: &Caller, request: Request<Box<RawValue>>, deadline: Option<Duration>) -> Replied<'_> {
         let Some(handler) = self.routes.get(request.route.as_str()) else {
-            return Reply::Refused(format!("no route {}", request.route));
+            return Replied::refused(format!("no route {}", request.route));
         };
         let started = Instant::now();
         let reply = handler.handle(caller, &request.route, &request.ask);
@@ -168,8 +169,29 @@ impl Server {
                 ?deadline,
                 "co daemon: an answer came after its caller's deadline"
             );
+            return Replied { reply, by: None };
         }
-        reply
+        Replied {
+            reply,
+            by: Some((&**handler, request.route)),
+        }
+    }
+}
+
+/// The reply to one request.
+struct Replied<'s> {
+    reply: Reply<Box<RawValue>>,
+    /// The handler that gave it and the route, while the caller still waits for it.
+    by: Option<(&'s dyn Handler, String)>,
+}
+
+impl Replied<'_> {
+    /// The server's own refusal, for `reason`.
+    fn refused(reason: String) -> Self {
+        Replied {
+            reply: Reply::Refused(reason),
+            by: None,
+        }
     }
 }
 
