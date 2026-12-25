@@ -709,12 +709,16 @@ fn a_duty_s_thread_takes_its_first_turn_at_once_and_ends_when_stopped() {
     assert_eq!(desk.messages(), 1);
 }
 
-/// News of the test's own; the second is dropped as nobody hears it any more.
-struct Posts(Receiver<()>, Option<Sender<()>>);
+/// News of the test's own.
+struct Posts {
+    posts: Receiver<()>,
+    /// Dropped with it, once nobody hears it any more.
+    _heard: Option<Sender<()>>,
+}
 
 impl News for Posts {
     fn wait(&mut self) -> io::Result<()> {
-        self.0.recv().map_err(io::Error::other)
+        self.posts.recv().map_err(io::Error::other)
     }
 }
 
@@ -750,7 +754,7 @@ fn a_duty_s_news_brings_its_next_pass_at_once() {
     let desk = Desk::new();
     let (post, posts) = mpsc::channel();
     let (passes, passed) = mpsc::channel();
-    let news = Mutex::new(Some(Posts(posts, None)));
+    let news = Mutex::new(Some(Posts { posts, _heard: None }));
     let mut running = Running::default();
     running.start(&desk.duties, Heard { news, passes }).unwrap();
     assert_eq!(passed.recv_timeout(BOUND), Ok(()));
@@ -784,7 +788,10 @@ fn news_that_ends_is_a_warning_only_while_its_duty_runs() {
         let (post, posts) = mpsc::channel();
         let (passes, passed) = mpsc::channel();
         let (hearing, ended) = mpsc::channel();
-        let news = Mutex::new(Some(Posts(posts, Some(hearing))));
+        let news = Mutex::new(Some(Posts {
+            posts,
+            _heard: Some(hearing),
+        }));
         let mut running = Running::default();
         running.start(&desk.duties, Heard { news, passes }).unwrap();
         assert_eq!(passed.recv_timeout(BOUND), Ok(()));
