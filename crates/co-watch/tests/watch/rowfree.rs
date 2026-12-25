@@ -551,7 +551,7 @@ fn the_row_of_a_member_who_left_or_is_off_is_free_at_once_and_one_without_a_sess
             Some(_) => &[],
         };
         assert_eq!(to, hear, "{state:?}");
-        for because in because {
+        if let Some(because) = because {
             let text = &told.first().unwrap().1;
             assert!(text.contains(&format!("dry-peer took it and {because}. ")), "{text}");
         }
