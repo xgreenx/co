@@ -410,6 +410,31 @@ impl Lab {
         )
     }
 
+    /// A main checkout under the home whose `origin/main` holds the compiled settings with `page` as `page.toml`; its
+    /// settings folder.
+    fn main_with_page(&self, page: &str) -> Result<PathBuf, Box<dyn Error>> {
+        let main = self.home.path().join("main");
+        let build = main.join("build");
+        copy(Build::compiled().path(), &build);
+        fs::write(build.join("page.toml"), page)?;
+        git(&main, &["init", "-q", "-b", "main"]);
+        git(&main, &["add", "-A"]);
+        git(&main, &["commit", "-q", "-m", "The settings"]);
+        git(&main, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        Ok(build)
+    }
+
+    /// Starts the test `test` as a daemon child over the settings folder `build`, its folders and socket under the home.
+    fn serving_build(&self, test: &str, build: &Path) -> Serving {
+        Serving::spawn(
+            Command::new(env::current_exe().unwrap_or_else(|e| panic!("{e}")))
+                .args(["--exact", test, "--nocapture"])
+                .env(SERVE_BUILD, build)
+                .env(SERVE_HOME, self.home.path())
+                .env(SERVE_TASKS, self.store.root()),
+        )
+    }
+
     /// Starts a daemon child through `Daemon::of`, with `HOME` at the home.
     fn serving_by_home(&self) -> Serving {
         Serving::spawn(
@@ -1687,13 +1712,25 @@ fn co_prs_prints_the_daemons_document_for_the_links_on_its_input() {
     );
 }
 
-/// The page of a company whose settings name no sign-in, through a real daemon: nobody signs in, and nobody presses.
-/// Break: take presses over a copy of the store, and a test merges what it was copied from.
+/// The page of a company whose settings on its main name no sign-in, through a real daemon: nobody signs in, and nobody
+/// presses. Break: take presses over a copy of the store, and a test merges what it was copied from.
 #[test]
-fn a_page_without_a_sign_in_takes_no_browser_and_no_press() {
+fn a_page_without_a_sign_in_takes_no_browser_and_no_press() -> Result<(), Box<dyn Error>> {
+    if let (Some(build), Some(home), Some(tasks)) = (
+        env::var_os(SERVE_BUILD),
+        env::var_os(SERVE_HOME),
+        env::var_os(SERVE_TASKS),
+    ) {
+        serve(Daemon::at(&Build::at(build), Home::at(home), Some(tasks.into()))?);
+        return Ok(());
+    }
     let lab = Lab::open();
-    let serving = lab.serving_by_home();
-    let socket = Socket::at(lab.socket).unwrap_or_else(|e| panic!("{e}"));
+    let build = lab.main_with_page(
+        "unnamed = []\n[site]\nhost = \"mac.example\"\nowner = \"ada@example\"\nasked = \"Host\"\n\
+         login = \"Proxy-Login\"\noutside = \"Proxy-Outside\"\n",
+    )?;
+    let serving = lab.serving_build("daemon::a_page_without_a_sign_in_takes_no_browser_and_no_press", &build);
+    let socket = Socket::at(lab.socket)?;
     let start = ask::<StartRoute>(
         &socket,
         &Through {
@@ -1719,6 +1756,7 @@ fn a_page_without_a_sign_in_takes_no_browser_and_no_press() {
             "{answer:?}"
         );
     }
+    Ok(())
 }
 
 /// The page over a copy of a store takes the owner's words, and a word can name a file: so the daemon says whether one
@@ -1734,29 +1772,11 @@ fn a_page_over_a_copy_is_told_whether_a_file_may_come() -> Result<(), Box<dyn Er
         return Ok(());
     }
     let lab = Lab::open();
-    let main = lab.home.path().join("main");
-    let build = main.join("build");
-    copy(Build::compiled().path(), &build);
-    fs::write(
-        build.join("page.toml"),
+    let build = lab.main_with_page(
         "unnamed = []\n[site]\nhost = \"mac.example\"\nowner = \"ada@example\"\nasked = \"Host\"\n\
          login = \"Proxy-Login\"\noutside = \"Proxy-Outside\"\n[site.sign_in]\nnew = 1\nknown = 1\n",
     )?;
-    git(&main, &["init", "-q", "-b", "main"]);
-    git(&main, &["add", "-A"]);
-    git(&main, &["commit", "-q", "-m", "The settings"]);
-    git(&main, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
-    let serving = Serving::spawn(
-        Command::new(env::current_exe()?)
-            .args([
-                "--exact",
-                "daemon::a_page_over_a_copy_is_told_whether_a_file_may_come",
-                "--nocapture",
-            ])
-            .env(SERVE_BUILD, &build)
-            .env(SERVE_HOME, lab.home.path())
-            .env(SERVE_TASKS, lab.store.root()),
-    );
+    let serving = lab.serving_build("daemon::a_page_over_a_copy_is_told_whether_a_file_may_come", &build);
     let ask_of_stranger = Through {
         way: Way::Inside,
         ask: "a".repeat(64).try_into()?,
