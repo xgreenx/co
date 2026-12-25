@@ -174,7 +174,7 @@ impl Question {
     /// Whether its answer goes out packed. The length of a packed answer tells whether what somebody outside wrote stands
     /// in it twice, so an answer that also holds a secret never joins these.
     pub(crate) fn packs(self) -> bool {
-        [TasksRoute::NAME, TrafficRoute::NAME].contains(&self.name)
+        self.name == TasksRoute::NAME
     }
 }
 

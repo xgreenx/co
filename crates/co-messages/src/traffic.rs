@@ -42,8 +42,9 @@ pub enum Start {
 pub struct Moves {
     /// The open asks, however old, by the member that owes the answer: every one, but for those counted in `older`.
     pub asks: Vec<OpenAsk>,
-    /// How many that are [`Waits::Old`] an answer to [`Start::After`] leaves out.
-    pub older: usize,
+    /// How many that are [`Waits::Old`] an answer to [`Start::After`] leaves out; none where `asks` lists them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub older: Option<usize>,
     /// The messages, in the order logged, at most [`TrafficRoute::MOST`].
     pub messages: Vec<Moved>,
     /// Whether more are logged after the last of them.

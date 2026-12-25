@@ -314,11 +314,11 @@ fn an_answer_that_follows_another_counts_the_old_asks_and_lists_the_others() {
         stands(&whole),
         [(old, Waits::Old), (parked, Waits::Parked), (new, Waits::Waiting)]
     );
-    assert_eq!(whole.older, 0);
+    assert_eq!(whole.older, None);
 
     let next = desk.ask(Start::After(parked)).expect("an answer");
     assert_eq!(stands(&next), [(parked, Waits::Parked), (new, Waits::Waiting)]);
-    assert_eq!((next.older, Desk::ids(&next)), (1, vec![new]));
+    assert_eq!((next.older, Desk::ids(&next)), (Some(1), vec![new]));
 }
 
 /// Break: drop the moment of a read, of one logged ahead of its message too, or take the last read for the first.

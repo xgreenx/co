@@ -1037,7 +1037,7 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
     };
     let moves = Moves {
         asks: Vec::new(),
-        older: 6,
+        older: Some(6),
         messages: Vec::new(),
         more: true,
     };
@@ -1397,21 +1397,14 @@ fn what_one_page_read_serves_the_others_until_something_changes() {
 
 /// Break: pack without asking what the browser takes, or let every question pack.
 #[test]
-fn the_tasks_and_the_messages_are_packed_for_a_browser_that_takes_it_and_nothing_else_is() {
+fn the_tasks_are_packed_for_a_browser_that_takes_it_and_nothing_else_is() {
     let standing = Standing {
         tasks: Vec::new(),
         unread: 3,
     };
-    let moves = Moves {
-        asks: Vec::new(),
-        older: 0,
-        messages: Vec::new(),
-        more: false,
-    };
     let page = Page::of(
         Company::default()
             .replies::<TasksRoute>(&Reply::Answer(standing))
-            .replies::<TrafficRoute>(&Reply::Answer(moves))
             .replies::<MembersRoute>(&Reply::Answer(Crew { members: Vec::new() })),
     );
     let takes = |path: &str, encodings: &str| {
@@ -1443,7 +1436,6 @@ fn the_tasks_and_the_messages_are_packed_for_a_browser_that_takes_it_and_nothing
             "{encodings}"
         );
     }
-    assert!(takes("/answers/msg.traffic?after=M-1", "gzip").0);
     let members = page.get("/answers/page.members").body;
     assert_eq!(takes("/answers/page.members", "gzip"), (false, members.into_bytes()));
 }
