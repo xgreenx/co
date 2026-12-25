@@ -182,7 +182,8 @@ impl Found {
     }
 
     /// The files co lays stand as it lays them in the checkout `root`, but for one whose setting is missing, which is
-    /// told; and the hooks git runs in its repository are co's. An older text of co's in a hook is told: the program that serves laid it, and `co update` lays the new one.
+    /// told; and the hooks git runs in its repository are co's. An older text of co's in a hook is told: the program
+    /// that serves laid it, and `co update` lays the new one.
     fn laid(&mut self, root: &Path, places: &Places, env: &Env) {
         for laid in Laid::ALL {
             // What co can't write without a setting is told, so a company without it keeps working.
