@@ -36,40 +36,6 @@ impl Case {
     }
 }
 
-/// Breaks: ask a question of a whole task, from a member, from the manager or on the owner's list; or refuse it without
-/// the rows it can be asked of.
-#[test]
-fn a_question_is_never_asked_of_a_whole_task() {
-    let case = Case::new();
-    case.plans();
-    let ask = |about: &str| ["ask", about, "Which colour?", "--why", "Both fit."].map(str::to_owned);
-    let wait = |about: &str| {
-        let words = [
-            "wait",
-            "add",
-            "Choose a colour",
-            "--act",
-            "Say the colour",
-            "--task",
-            about,
-            "--step",
-            "Building",
-            "--why",
-            "Both fit.",
-        ];
-        words.map(str::to_owned)
-    };
-    for (member, args) in [
-        ("dev-1", ask(&case.task).to_vec()),
-        ("manager", wait(&case.task).to_vec()),
-    ] {
-        let why = case.refused(member, &args.iter().map(String::as_str).collect::<Vec<_>>());
-        for key in ["Fee", "Page", "Docs"].map(|row| format!("{}/{row}", case.task)) {
-            assert!(why.contains(&key), "{member}: {key} is not named: {why}");
-        }
-    }
-}
-
 /// Breaks: take an open row without points; or refuse a plan for a row that had none before and stays as it was.
 #[test]
 fn a_new_or_changed_row_needs_its_points_and_an_old_one_does_not() {
@@ -107,13 +73,12 @@ fn a_task_s_screen_sums_the_points_of_its_rows() {
         case.co("manager", &["task", "show", &case.task])
     };
     let done = |key: &str, points: &str, state: &str| row(key, points).replace("| open |", &format!("| {state} |"));
-    let rows =
-        row("Fee", "3") + &row("Page", "3") + &done("Docs", "4", "done") + &done("Till", "5", "dropped (no use)");
+    let rows = row("Fee", "3") + &row("Page", "3") + &done("Docs", "8", "done") + &done("Till", "5", "dropped");
     let shown = screen(&rows);
-    let line = "\nsubtasks, 2 open with 6 points, 1 done with 4 points\n";
+    let line = "\nsubtasks, 2 open with 6 points, 1 done with 8 points\n";
     assert!(shown.contains(line), "{shown}");
     let shown = screen(&(rows + &row("Menu", "")));
-    let line = "\nsubtasks, 3 open with 6 points, 1 of them without points, 1 done with 4 points\n";
+    let line = "\nsubtasks, 3 open with 6 points, 1 of them without points, 1 done with 8 points\n";
     assert!(shown.contains(line), "{shown}");
 }
 

@@ -72,6 +72,14 @@ impl Kitchen {
         }
     }
 
+    /// Gives the task a plan: `Menu` and `Till` are open, `Oven` is done.
+    pub(crate) fn plans(&self) {
+        let rows = [("Menu", "open"), ("Till", "open"), ("Oven", "done")]
+            .map(|(row, state)| format!("| {row}: its part | dev-1 | {state} |\n"));
+        let plan = format!("| task | owner | state |\n|---|---|---|\n{}", rows.concat());
+        fs::write(self.folder.root().join(self.task.as_str()).join("plan.md"), plan).expect("a plan");
+    }
+
     /// A question of the task with two choices.
     pub(crate) fn question(&self) -> Asking {
         let choices = ["yes: The menu goes live.", "no: The menu waits for the printer."];

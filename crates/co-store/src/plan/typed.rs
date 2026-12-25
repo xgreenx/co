@@ -239,10 +239,11 @@ impl Plan {
                     why.push(Untyped::State(state.to_owned()));
                     line = mend(line, "state", should);
                 }
-                // One that only its table changed, by a column more, stays without its points until its lead gives them.
+                // One that only its table changed, by a column more, stays without its points until its lead gives them,
+                // and so does one of a table from before `after`.
                 let old = old.filter(|_| ended.is_none());
                 let points = match self.cell(row, POINTS).filter(|cell| !cell.is_empty()) {
-                    None if old.is_some_and(|old| old.says_as(row)) => None,
+                    None if !waits(table) || old.is_some_and(|old| old.says_as(row)) => None,
                     None => Some(Untyped::Unpointed),
                     Some(cell) if old.and_then(|old| before.cell(old, POINTS)).as_ref() == Some(&cell) => None,
                     Some(cell) => cell.parse::<Points>().err().map(Untyped::Points),
