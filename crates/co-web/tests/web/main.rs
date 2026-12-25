@@ -1471,8 +1471,8 @@ impl Page {
     }
 }
 
-/// Breaks: give a file the page's own policy, and one that holds a program runs as the page; or name its type by
-/// anything but its bytes.
+/// Breaks: give a file the page's own policy, and one that holds a program runs as the page; name its type by anything
+/// but its bytes; or have a PDF saved, which a browser shows.
 #[test]
 fn a_file_comes_back_as_what_it_is_and_may_do_nothing() {
     let (page, _) = Page::with_room(FileRoom::Free);
@@ -1483,7 +1483,7 @@ fn a_file_comes_back_as_what_it_is_and_may_do_nothing() {
     let other = page.store("\u{1}");
     for (stored, kind, saved, body) in [
         (&text, "text/plain; charset=utf-8", None, html),
-        (&pdf, "application/pdf", Some("attachment"), "%PDF-1.7"),
+        (&pdf, "application/pdf", None, "%PDF-1.7"),
         (&other, "application/octet-stream", Some("attachment"), "\u{1}"),
     ] {
         let answer = page.file(&stored.sum.to_string(), "same-origin");
