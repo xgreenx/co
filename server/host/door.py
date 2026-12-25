@@ -73,10 +73,10 @@ class Row:
 
 
 def code(first: bytes, last: bytes) -> int:
-    """From the answer's first and last bytes."""
+    """From the answer's first and last bytes. A line `base …` may stand before the first."""
     if not first:
         return FULL
-    start = re.match(rb"started \d+ ([0-9a-f]{32})\n", first)
+    start = re.match(rb"(?:base (?:[0-9a-f]{40}|none)\n)?started \d+ ([0-9a-f]{32})\n", first)
     end = start and re.search(rb"\nended " + start[1] + rb" (\d+) \d+\n\Z", last)
     return min(int(end[1]), 255) if end else BROKE
 
@@ -120,8 +120,8 @@ def main() -> int:
                     piece = b""
                 if not piece:
                     return code(first, last)
-                if b"\n" not in first:
-                    first += piece[:100]
+                if first.count(b"\n") < 2:
+                    first += piece[:200]
                 last = (last + piece)[-100:]
                 while piece:
                     piece = piece[os.write(1, piece):]
