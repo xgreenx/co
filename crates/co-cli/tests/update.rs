@@ -1044,8 +1044,8 @@ fn a_release_of_another_commit_is_not_the_pin_s() {
     assert!(ran.err.contains(&format!("was built of {old}")), "{}", ran.err);
 }
 
-/// A state of `main` is pinned as a number is, its file stands in the one release of them all, and its name has its
-/// commit. Break: fetch without a look at the name, and the program of another state comes in under this commit.
+/// A state of `main` is a release like a numbered one, and its name has its commit. Break: fetch without a look at the
+/// name, and the program of another state comes in under this commit.
 #[test]
 fn a_state_of_main_is_pinned_by_the_name_that_has_its_commit() {
     let fetched = |state: Option<&str>| {
@@ -1060,7 +1060,7 @@ fn a_state_of_main_is_pinned_by_the_name_that_has_its_commit() {
     let (name, ran, asked) = fetched(None);
     assert_eq!(ran.result, Ok(()), "{}", ran.err);
     assert!(
-        asked[0].contains(&format!("/releases/download/states/{name}-co-")),
+        asked[0].contains(&format!("/releases/download/{name}/co-")),
         "{asked:?}"
     );
 
