@@ -37,7 +37,7 @@ impl From<&str> for Label {
                 (without_notes(bold), without_notes(rest))
             }
             _ => {
-                let own = without_notes(own);
+                let own = without_notes(&own);
                 let (first, rest) = sentence(&own);
                 (first.to_owned(), rest.to_owned())
             }
