@@ -80,9 +80,8 @@ impl Page {
     }
 }
 
-/// Whose move a pull request is follows its verdicts, and a merged one is gone. It names every row it is for. Break: list the settled one, name the last
-/// row alone, or answer
-/// `author` always.
+/// Whose move a pull request is follows its verdicts, and a merged one is gone. It names every row it is for. Break:
+/// list the settled one, name the last row alone, or answer `author` always.
 #[test]
 fn an_open_pull_request_says_whose_move_it_is() {
     // A page of its own each time: the staff reads a log written past the store once.
