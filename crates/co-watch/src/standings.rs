@@ -200,10 +200,21 @@ impl Told {
             .filter_map(|(pr, standing)| Some((pr, standing.merge.as_ref()?)))
     }
 
+    /// Whether `event` starts checks anew at a head where they had ended.
+    fn restarted_by(&self, event: &GitHubEvent) -> bool {
+        let checks = self
+            .requests
+            .iter()
+            .filter_map(|(pr, one)| Some((pr, one.ci.as_ref()?)));
+        let mut named = checks.filter(|(pr, ci)| pr.repo == event.repo && Some(&ci.head) == event.head.as_ref());
+        named.any(|(_, ci)| ci.ended())
+    }
+
     /// How long until a look is due that no event calls for.
-    fn rest(&self) -> Duration {
+    pub fn rest(&self) -> Duration {
         let working = self.merges().any(|(_, merge)| merge.working());
-        if self.at.is_none() || self.failed.is_some() || working {
+        let untold = self.carried.untold().next().is_some();
+        if self.at.is_none() || self.failed.is_some() || working || untold {
             SOON
         } else {
             PERIOD
@@ -756,9 +767,9 @@ impl OpenRequests {
 }
 
 impl Hears for OpenRequests {
-    /// Has the thread look again; the end of a run is told by an event of its own.
+    /// Has the thread look again, but for a run that goes on where checks did before: its end has an event of its own.
     fn hear(&self, event: &GitHubEvent) {
-        if event.going {
+        if event.going && !self.told().restarted_by(event) {
             return;
         }
         self.moved.lock().whole().hear(event);

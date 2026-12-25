@@ -635,6 +635,11 @@ impl Ci {
         last + Self::FRESH
     }
 
+    /// Whether no check at the head goes on or is waited for.
+    pub fn ended(&self) -> bool {
+        self.running.is_empty() && !matches!(self.state, Some(RollupState::Pending | RollupState::Expected))
+    }
+
     /// When this answer changes with no event at GitHub: the head's wait for its first workflow ends.
     pub fn settles(&self) -> Option<At> {
         if !self.running.iter().any(|name| name == Self::FIRST_WORKFLOW) {
