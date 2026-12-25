@@ -100,7 +100,8 @@ fn a_company_shim_is_never_the_real_tool() {
     assert_eq!(env.real().0.get(OsStr::new("PATH")), Some(&bin.into_os_string()));
 }
 
-/// Breaks: take a file that nobody may run; look past a relative folder; read this process's PATH.
+/// Breaks: take a file that nobody may run; look past a relative folder; look a name with a folder in it
+/// up; read this process's PATH.
 #[test]
 fn a_bare_name_starts_the_program_its_own_path_names_first() {
     let dir = tempfile::tempdir().expect("a folder");
@@ -113,12 +114,16 @@ fn a_bare_name_starts_the_program_its_own_path_names_first() {
     let unfit = dir.path().join("first/told-by-path");
     fs::set_permissions(&unfit, fs::Permissions::from_mode(0o644)).expect("its mode");
     let [first, second] = ["first", "second"].map(|folder| dir.path().join(folder));
-    for (folders, says) in [
-        ([first.clone(), second.clone()], "second\n"),
-        ([PathBuf::from("near"), second.clone()], "near\n"),
+    fs::create_dir(second.join("near")).expect("a folder");
+    let below = second.join("near/told-by-path");
+    below.script("#!/bin/sh\necho below\n").expect("a program");
+    for (name, folders, says) in [
+        ("told-by-path", [first.clone(), second.clone()], "second\n"),
+        ("told-by-path", [PathBuf::from("near"), second.clone()], "near\n"),
+        ("near/told-by-path", [first.clone(), second.clone()], "near\n"),
     ] {
         let path = env::join_paths(folders).expect("a PATH");
-        let command = Command::new(["told-by-path".to_owned()], Duration::from_secs(20))
+        let command = Command::new([name.to_owned()], Duration::from_secs(20))
             .cwd(dir.path())
             .env(Env(BTreeMap::from([(OsString::from("PATH"), path)])));
         let done = System::default().run(&command).expect("a run");
