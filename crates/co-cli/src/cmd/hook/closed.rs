@@ -597,7 +597,7 @@ const MOST_ASKED: usize = 4_000;
 struct Disk {
     lacks: RefCell<HashMap<PathBuf, bool>>,
     filled: RefCell<HashMap<String, Option<Rc<[PathBuf]>>>>,
-    /// The files that filled in a wildcard: nothing lies below them.
+    /// The files that were seen: nothing lies below them.
     files: RefCell<HashSet<PathBuf>>,
     /// How often it was asked.
     asked: Cell<usize>,
@@ -625,8 +625,15 @@ impl Disk {
         let mut asked = self.lacks.borrow_mut();
         *asked.entry(path).or_insert_with_key(|path| {
             self.answers()
-                && fs::symlink_metadata(path)
-                    .is_err_and(|e| matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory))
+                && match fs::symlink_metadata(path) {
+                    Ok(stands) => {
+                        if stands.is_file() {
+                            self.files.borrow_mut().insert(path.clone());
+                        }
+                        false
+                    }
+                    Err(e) => matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory),
+                }
         })
     }
 

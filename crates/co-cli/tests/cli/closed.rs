@@ -1073,7 +1073,12 @@ fn a_wildcard_over_many_files_asks_for_nothing_below_them() -> Outcome {
     for file in 0..4_100 {
         fs::write(work.join(format!("a/{file}.md")), "")?;
     }
+    for folder in 0..1_500 {
+        fs::create_dir_all(work.join(format!("many/{folder}")))?;
+        fs::write(work.join(format!("many/{folder}/plan")), "")?;
+    }
     assert!(!desk.refuses("grep -r word ~/work/*/*.md")?);
+    assert!(!desk.refuses("grep -r word ~/work/many/*/plan")?);
     fs::create_dir_all(work.join("a/b.md"))?;
     fs::write(work.join("a/b.md/.seal"), "")?;
     assert!(desk.refuses("grep -r word ~/work/*/*.md")?, "a folder of such a name");
