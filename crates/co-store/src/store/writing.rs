@@ -8,7 +8,7 @@ use std::fs::{self, File, OpenOptions};
 use std::ops::Deref;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -195,6 +195,7 @@ impl Store {
                 clock: Arc::new(clock),
                 writing: Mutex::default(),
                 index: Mutex::default(),
+                guarded: OnceLock::new(),
             }),
             ..self
         }
