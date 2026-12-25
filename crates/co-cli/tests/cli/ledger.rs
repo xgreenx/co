@@ -866,6 +866,54 @@ fn a_decision_reads_its_words_from_a_file_and_a_refused_one_writes_nothing() -> 
     Ok(())
 }
 
+/// Breaks: let a stranger or another role end a look; let a row that no plan has in; or name the wrong lead for a finding.
+#[test]
+fn a_member_writes_a_later_look_and_its_role_ends_it() -> Outcome {
+    let desk = Desk::open();
+    desk.folder.write(&desk.task, "plan.md", PLAN)?;
+    let add = |row: &str| -> Result<RemindCommand, Box<dyn Error>> {
+        Ok(RemindCommand::Add(RemindAdd {
+            due: "2026-11-05".parse()?,
+            text: "loaves a day, 40 before".to_owned(),
+            link: None,
+            row: Some(format!("{}/{row}", desk.task).parse()?),
+        }))
+    };
+    let done = |fails: &str| -> Result<RemindCommand, Box<dyn Error>> {
+        Ok(RemindCommand::Done(RemindDone {
+            id: "R-0001".parse()?,
+            seen: None,
+            fails: Some(fails.to_owned()),
+        }))
+    };
+    assert!(
+        desk.remind("developer", add("Z")?)
+            .is_err_and(|why| why.reason().ends_with("is no row of its task's plan"))
+    );
+    assert!(desk.remind("nobody", add("A")?).is_err());
+    let task = &desk.task;
+    assert_eq!(
+        desk.remind("developer", add("A")?)?,
+        format!("R-0001 at {task}/A due 2026-11-05: loaves a day, 40 before\n")
+    );
+
+    let refused = desk
+        .remind("architect", done("30 loaves")?)
+        .map_err(|why| why.to_string());
+    assert!(refused.is_err_and(|why| why.contains("the later look R-0001 belongs to")));
+    let ended = desk.by("developer", |office| match done("30 loaves") {
+        Ok(command) => command.run(office),
+        Err(error) => Err(Refusal::new(error.to_string())),
+    })?;
+
+    assert_eq!(ended.to_string(), "R-0001 done\n");
+    assert_eq!(
+        ended.broken.map(|broken| broken.row.to_string()),
+        Some(format!("{task}/A"))
+    );
+    Ok(())
+}
+
 /// test_only_the_manager_writes_reminders, with the move between.
 #[test]
 fn only_the_manager_writes_reminders() -> Outcome {

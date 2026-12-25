@@ -231,48 +231,56 @@ impl Reminders {
     /// A new reminder due on `due` about `link`, added `now`, and the line that records it; its id counts every
     /// reminder ever added, so a done one's id is never given again.
     pub fn add(&self, due: Day, text: &str, link: Option<&str>, now: At) -> Result<(Reminder, Line), Refusal> {
-        self.added(due, text, link, None, now)
+        Reminders::added(Reminder {
+            id: ReminderId::after(self.added),
+            due,
+            text: text.trim().to_owned(),
+            at: now,
+            link: link.filter(|link| !link.is_empty()).map(str::to_owned),
+            postponed: 0,
+            look: None,
+        })
     }
 
     /// A later look, as [`Reminders::add`] makes a reminder: `text` is what to see on `due`, and the number to compare it
     /// with.
     pub fn add_look(&self, due: Day, text: &str, look: Look, now: At) -> Result<(Reminder, Line), Refusal> {
-        self.added(due, text, None, Some(look), now)
+        Reminders::added(Reminder {
+            id: ReminderId::after(self.added),
+            due,
+            text: text.trim().to_owned(),
+            at: now,
+            link: None,
+            postponed: 0,
+            look: Some(look),
+        })
     }
 
-    fn added(
-        &self,
-        due: Day,
-        text: &str,
-        link: Option<&str>,
-        look: Option<Look>,
-        now: At,
-    ) -> Result<(Reminder, Line), Refusal> {
-        let text = text.trim();
-        if text.is_empty() {
+    /// `reminder` and the line that adds it.
+    fn added(reminder: Reminder) -> Result<(Reminder, Line), Refusal> {
+        if reminder.text.is_empty() {
             return Err(Refusal::new("a reminder needs its text"));
         }
-        let id = ReminderId::after(self.added);
-        let link = link.filter(|link| !link.is_empty()).map(str::to_owned);
-        let line = Line {
-            v: Version,
-            row: Row::Added(Added {
-                at: now,
-                id,
-                due,
-                text: text.to_owned(),
-                link: link.clone(),
-                look: look.clone(),
-            }),
-        };
-        let reminder = Reminder {
+        let Reminder {
             id,
             due,
-            text: text.to_owned(),
-            at: now,
+            text,
+            at,
             link,
-            postponed: 0,
             look,
+            ..
+        } = reminder.clone();
+        let added = Added {
+            at,
+            id,
+            due,
+            text,
+            link,
+            look,
+        };
+        let line = Line {
+            v: Version,
+            row: Row::Added(added),
         };
         Ok((reminder, line))
     }

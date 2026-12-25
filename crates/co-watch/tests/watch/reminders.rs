@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use co_ledger::Reminders;
-use co_ledger::reminders::Line;
+use co_ledger::reminders::{Line, Look};
 use co_watch::duty::{Duty, Passed};
 use co_watch::reminders::DueReminders;
 use jiff::Timestamp;
@@ -109,4 +109,50 @@ fn the_next_pass_is_as_the_next_day_starts() {
     };
     let minute = "2026-12-22T23:59:00Z".parse().unwrap();
     assert_eq!(duty.every(minute), Duration::from_secs(60));
+}
+
+/// Breaks: tell the manager of a member's later look; tell it before its day; tell it once and not each day until it ends;
+/// tell it again as the daemon starts again; or keep asking a member who is gone.
+#[test]
+fn a_later_look_asks_its_member_each_day_from_its_day_on() {
+    let desk = desk();
+    desk.hire("local_ada", "ada", "developer");
+    desk.hire("local_bob", "bob", "developer");
+    let look = Look {
+        row: "T-0001/Oven".parse().unwrap(),
+        by: "ada".to_owned(),
+        role: "developer".to_owned(),
+    };
+    let due = "2026-12-23".parse().unwrap();
+    desk.remind(|open, now| {
+        open.add_look(due, "loaves a day, 40 before", look, now.into())
+            .unwrap()
+            .1
+    });
+    let asked = |now: &str| {
+        desk.at(now);
+        let duty = &mut DueReminders {
+            store: Arc::clone(desk.store.reading()),
+        };
+        let Passed::Told(ids) = desk.duties.turn(duty) else {
+            panic!("the turn did not run")
+        };
+        let sent = ids.into_iter().map(|id| desk.room.logged(id));
+        sent.map(|sent| (sent.to.join(" "), sent.text)).collect::<Vec<_>>()
+    };
+
+    assert_eq!(asked(FIRST), []);
+    let first = asked(NEXT);
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].0, "local_ada");
+    assert!(
+        first[0]
+            .1
+            .starts_with("The later look at T-0001/Oven is due, R-0001: loaves a day, 40 before\n"),
+        "{first:?}"
+    );
+    assert_eq!(asked("2026-12-23T09:00:00Z"), []);
+    assert_eq!(asked("2026-12-24T00:00:00Z").len(), 1);
+    desk.fire("ada");
+    assert_eq!(asked("2026-12-25T00:00:00Z")[0].0, "local_bob");
 }

@@ -3,7 +3,7 @@
 use std::error::Error;
 
 use co_core::{At, Refusal, ReminderId};
-use co_ledger::reminders::Line;
+use co_ledger::reminders::{Found, Line, Look};
 use co_ledger::{Day, LogError, Reminder, Reminders};
 use co_store::log::LogRow as _;
 
@@ -191,4 +191,47 @@ fn a_row_of_another_version_or_kind_is_refused() {
     let kind = "{\"v\": 1, \"kind\": \"snoozed\", \"at\": \"2026-12-17T10:00:00+00:00\", \"id\": \"R-0001\"}\n"
         .parse::<Reminders>();
     assert!(matches!(kind, Err(LogError::Unread { line: 1, .. })), "{kind:?}");
+}
+
+/// Breaks: put a later look among the owner's reminders; end it without what it showed; end a reminder of the owner's with a
+/// finding; or lose what a look found.
+#[test]
+fn a_later_look_is_no_reminder_of_the_owner_and_ends_with_what_it_showed() -> Outcome {
+    let mut log = Log::default();
+    let owners = log.remind("2026-12-20", "Decide who opens", "")?;
+    let look = Look {
+        row: "T-0001/Oven".parse()?,
+        by: "ada".to_owned(),
+        role: "developer".to_owned(),
+    };
+    let added = log
+        .reminders()?
+        .add_look("2026-12-19".parse()?, "loaves a day, 40 before", look.clone(), now()?)?;
+    let look_id = log.kept(added)?.id;
+
+    let reminders = log.reminders()?;
+    assert_eq!(
+        reminders.by_due().into_iter().map(|one| one.id).collect::<Vec<_>>(),
+        [owners.id]
+    );
+    let looks: Vec<_> = reminders
+        .looks()
+        .into_iter()
+        .map(|(one, look)| (one.id, look))
+        .collect();
+    assert_eq!(looks, [(look_id, &look)]);
+    let end = |id, found| reminders.close(id, found, now().expect("a moment")).map(|_| ());
+    let blank = Found::Works(" ".to_owned());
+    assert!(end(look_id, None).is_err_and(|why| why.reason().contains("--seen")));
+    assert!(end(look_id, Some(blank)).is_err());
+    assert!(end(owners.id, Some(Found::Works("44".to_owned()))).is_err());
+
+    let found = Found::Works("44 loaves a day".to_owned());
+    let closed = reminders.close(look_id, Some(found.clone()), now()?)?;
+    log.kept(closed)?;
+    let reminders = log.reminders()?;
+    assert_eq!(reminders.looks(), []);
+    assert_eq!(reminders.looked("T-0001").collect::<Vec<_>>(), [(&look, &found)]);
+    assert_eq!(reminders.looked("T-0002").count(), 0);
+    Ok(())
 }
