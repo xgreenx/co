@@ -335,8 +335,9 @@ impl Company<'_> {
     /// may, [`Plan::typed`], always. A file that moved since the
     /// rewrite's base (another lead's write, a member's take) is refused under the store lock, naming the lines that
     /// moved, so no write reverts them.
-    pub fn plan(&self, rewrite: &Rewrite<'_>) -> Result<Planned, CompanyError> {
-        self.store.write(|write| {
+    pub fn plan(&mut self, rewrite: &Rewrite<'_>) -> Result<Planned, CompanyError> {
+        let store = self.store;
+        store.write(|write| {
             let task = write.load(rewrite.task_id.as_str())?;
             self.member(&task, rewrite.file.writers())?;
             self.clean(rewrite.text)?;
@@ -362,12 +363,20 @@ impl Company<'_> {
                 }
                 Ok(rewrite.keyed(text, &names))
             };
+            if rewrite.file == HandFile::Plan
+                && let Some(refusal) = Company::unknown_features(write, rewrite)?
+            {
+                return Err(refusal.into());
+            }
             let (before, after) = write.replace(rewrite.task_id.as_str(), file, over, file.name())?;
             if rewrite.file == HandFile::Plan {
                 let member = task.member_of(&self.session).and_then(|member| task.names.get(member));
                 let by = member.map_or(self.session.id.as_str(), String::as_str);
                 self.end_built(write, rewrite.task_id, by, (&before, &after))?;
                 self.print_decisions(write, rewrite.task_id.as_str())?;
+            }
+            if rewrite.file == HandFile::Spec {
+                self.said_anew(write, rewrite, (&before, &after))?;
             }
             Ok(Planned {
                 file: rewrite.file,

@@ -62,11 +62,11 @@ pub use config::*;
 pub use deadline::Deadline;
 pub use event::{
     ActGranted, Assigned, Blocker, Body, Chatted, Created, Decision, Deployed, DispatchStarted, Dispatched, Event,
-    EventError, Finished, Fix, Granted, Joined, KeptBack, LastRows, Learned, LearnedError, LearnedOwed, Left, Merged,
-    MergesWithoutOwner, Message, Moved, NewsNamed, Paused, PieceNamed, Pinned, PrHeld, PrLinked, PrOutside, PrRow,
-    PrSettled, PrTagged, PrUntagged, Published, Ran, Released, ReposAdded, ReposRemoved, Resolved, Resumed, RouteName,
-    Routed, RowMoved, RunGranted, Scope, Standing, StepTaken, Tags, Taken, Told, Trigger, Unassigned, Unplaced,
-    Verdict, WindowGranted, json_lines,
+    EventError, FeatureSaid, Finished, Fix, Granted, Joined, KeptBack, LastRows, Learned, LearnedError, LearnedOwed,
+    Left, Merged, MergesWithoutOwner, Message, Moved, NewsNamed, Paused, PieceNamed, Pinned, PrHeld, PrLinked,
+    PrOutside, PrRow, PrSettled, PrTagged, PrUntagged, Published, Ran, Released, ReposAdded, ReposRemoved, Resolved,
+    Resumed, RouteName, Routed, RowMoved, RunGranted, Scope, Standing, StepTaken, Tags, Taken, Told, Trigger,
+    Unassigned, Unplaced, Verdict, WindowGranted, json_lines,
 };
 pub use file_stamp::{FileStamp, LastChange};
 pub use git_dir::GitDir;

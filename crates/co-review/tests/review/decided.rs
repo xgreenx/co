@@ -109,7 +109,7 @@ fn the_page_moves_a_decision_to_over_as_its_row_and_its_task_close() -> Outcome 
         ids.filter_map(|line| Some(line.split_once(' ')?.0.to_owned()))
             .collect()
     };
-    let co = desk.co("manager");
+    let mut co = desk.co("manager");
     let done = PLAN.replace("| dry-developer | open |", "| dry-developer | done |");
     co.plan(&desk.rewrite(HandFile::Plan, &done, Some(PLAN)))?;
     assert_eq!(over(&desk.file(PAGE.name())), ["P-0001"]);
@@ -142,7 +142,7 @@ fn a_decision_ends_by_the_day_the_store_tells() -> Outcome {
 #[test]
 fn a_log_that_does_not_read_stops_no_plan_write_and_no_brief() -> Outcome {
     let desk = Desk::with_decisions()?;
-    let co = desk.co("manager");
+    let mut co = desk.co("manager");
     let done = PLAN.replace("| dry-developer | open |", "| dry-developer | done |");
     co.plan(&desk.rewrite(HandFile::Plan, &done, Some(PLAN)))?;
     let page = desk.file(PAGE.name());
