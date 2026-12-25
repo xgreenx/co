@@ -626,6 +626,23 @@ fn a_full_hold_after_one_with_exceptions_is_told() {
     assert_eq!(desk.wakes(DEV).last(), Some(&Some(Wake::Now)), "it ends every turn");
 }
 
+/// Break: take a list after a stop of every turn for a changed one, and those without a row never hear that turns run
+/// again.
+#[test]
+fn a_list_after_a_stop_of_every_turn_prompts_everybody() {
+    let desk = Desk::new();
+    desk.plans("T-0001", &[("Row", "dev-1")]);
+    desk.roster(&[&HIRED, &HOLD]);
+    desk.ask(MANAGER, everyone()).unwrap_or_else(|e| panic!("{e}"));
+    let but = held_but("2026-12-17T11:00:00.500000+00:00", "u-2");
+    desk.roster(&[&HIRED, &HOLD, &but]);
+    desk.ask(MANAGER, everyone()).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        [DEV, LEAD].map(|member| desk.wakes(member)),
+        [const { [Some(Wake::Now), Some(Wake::Now)] }; 2]
+    );
+}
+
 /// Break: let the lift reach only those told of a full hold, and a member told of a hold with exceptions, whose
 /// session ended since, never hears the lift.
 #[test]

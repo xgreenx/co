@@ -142,7 +142,8 @@ impl HoldNotices {
             }))
         };
         let told = match (&roster.hold, before) {
-            (Some(hold), Some(before)) if !hold.of_every_turn() => {
+            // Members end their turns on a stop of every turn, so a list after one is news to each.
+            (Some(hold), Some(before)) if !hold.of_every_turn() && !before.except.is_empty() => {
                 let changed = self.changed(&reach.directory, &hear, before, hold)?;
                 let (changed, others) = hear.into_iter().partition(|member| changed.contains(member));
                 // Those whose work it changes first: a daemon that ends between the two leaves out no one who must act.
