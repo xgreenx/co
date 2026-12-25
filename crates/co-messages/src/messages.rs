@@ -22,7 +22,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{At, CompanySession, MANAGER, MemberName, Minute, PullRequestRef, Refusal, StoreJson, WordId};
+use co_core::{At, CompanySession, MANAGER, MemberName, Minute, PullRequestRef, Refusal, StoreJson, TEAM_LEAD, WordId};
 use co_store::roster::{Directory, Except};
 use co_store::{Need, Needed, Stands};
 use serde::Serialize;
@@ -93,20 +93,23 @@ impl WatcherNotice {
         at: At,
         wake: Wake,
     ) -> Result<WatcherNotice, Refusal> {
-        WatcherNotice::to_role(directory, MANAGER, text, at, wake)
+        Ok(WatcherNotice {
+            address: MANAGER.to_owned(),
+            to: directory.resolve(MANAGER)?,
+            text,
+            at,
+            wake,
+        })
     }
 
-    /// One to each member that `role` reaches.
-    pub(crate) fn to_role(
-        directory: &Directory,
-        role: &str,
-        text: String,
-        at: At,
-        wake: Wake,
-    ) -> Result<WatcherNotice, Refusal> {
+    /// One to each team lead, or to the managers where the company has none.
+    pub(crate) fn to_leads(directory: &Directory, text: String, at: At, wake: Wake) -> Result<WatcherNotice, Refusal> {
+        let Ok(to) = directory.resolve(TEAM_LEAD) else {
+            return WatcherNotice::to_managers(directory, text, at, wake);
+        };
         Ok(WatcherNotice {
-            address: role.to_owned(),
-            to: directory.resolve(role)?,
+            address: TEAM_LEAD.to_owned(),
+            to,
             text,
             at,
             wake,

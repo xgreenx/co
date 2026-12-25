@@ -192,7 +192,7 @@ impl WakeNotices {
         self.post(&reach, notice)
     }
 
-    /// Tells the team leads that `ask.member`'s wake failed.
+    /// Tells the team leads, or the managers of a company without one, that `ask.member`'s wake failed.
     pub fn unwoken(&self, ask: UnwokenAsk) -> Result<SentTo, NoticeError> {
         let now: At = self.clock.now().into();
         let reach = self.member(&ask.member)?;
@@ -201,7 +201,7 @@ impl WakeNotices {
             member: &ask.member,
         }
         .to_string();
-        let notice = WatcherNotice::to_role(&reach.directory, TEAM_LEAD, text, now, Wake::Now)?;
+        let notice = WatcherNotice::to_leads(&reach.directory, text, now, Wake::Now)?;
         self.post(&reach, notice)
     }
 

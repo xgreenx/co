@@ -450,7 +450,14 @@ fn sized_tells_the_managers_of_a_wake_past_the_window() {
 /// The leads are told of a failed wake; a stranger's is refused. Break: address the managers.
 #[test]
 fn unwoken_tells_the_leads_of_a_failed_wake() {
-    let desk = Desk::new();
+    let mut desk = Desk::new();
+    let mut directory = directory();
+    directory
+        .roles
+        .insert("team-lead".to_owned(), [LEAD].map(str::to_owned).into());
+    desk.notices.staff = Arc::new(Fixed(Reach {
+        directory: Arc::new(directory),
+    }));
     let told: SentTo = desk
         .wire::<UnwokenRoute>(&UnwokenAsk { member: session(ME) })
         .unwrap_or_else(|why| panic!("{why}"));
@@ -466,6 +473,17 @@ fn unwoken_tells_the_leads_of_a_failed_wake() {
         member: session(STRANGER),
     });
     assert!(matches!(stranger, Err(NoticeError::NoMember(_))));
+}
+
+/// Break: refuse the notice where no member leads.
+#[test]
+fn unwoken_tells_the_managers_of_a_company_without_a_lead() {
+    let desk = Desk::new();
+    let told = desk
+        .notices
+        .unwoken(UnwokenAsk { member: session(ME) })
+        .unwrap_or_else(|why| panic!("{why}"));
+    assert_eq!(told.to, [recipient(BOSS, "manager")]);
 }
 
 /// A member its plan's limit stopped is told to go on, in a notice from `co-watch` that prompts it; a stranger is
