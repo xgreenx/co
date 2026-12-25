@@ -32,7 +32,7 @@ use co_core::company::LAUNCHD_PREFIX;
 use co_core::daemon::{Handler, Socket, StoreId, StoreKind};
 use co_core::{
     At, Build, Clock, Command, CommandRunner, Config, Env, Home, PrState, PullRequestRef, Refusal, SessionRecords,
-    StaffLimits, System, SystemClock, Unwound, WATCHER, Wakes,
+    StaffLimits, System, SystemClock, WATCHER, Wakes,
 };
 use co_github::{Carry, FetchLogin, Gh, Known, Mirrors, Source};
 use co_messages::members::KeptStaff;
@@ -115,6 +115,7 @@ use staffed::StoreStaffed;
 
 use crate::cmd::msg::Print;
 use crate::cmd::reading::AppReads;
+use crate::unwound::Unwound;
 use crate::{Checked, Command as CliCommand, Context};
 
 /// The store's message log, which the daemon's log starts from.
