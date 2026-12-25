@@ -90,11 +90,11 @@ struct Heredoc {
 
 /// The simple command being read.
 #[derive(Debug, Default)]
-pub(super) struct Simple {
+pub(crate) struct Simple {
     /// Its words so far, quotes included.
-    pub(super) words: Vec<String>,
+    pub(crate) words: Vec<String>,
     /// Where each of them ends in the line.
-    pub(super) ends: Vec<usize>,
+    pub(crate) ends: Vec<usize>,
 }
 
 impl Simple {
@@ -124,7 +124,7 @@ struct Reader<'l> {
 
 impl Simple {
     /// The simple commands of `line`, those of its substitutions too; none where it does not read to its end.
-    pub(super) fn all(line: &str) -> Vec<Simple> {
+    pub(crate) fn all(line: &str) -> Vec<Simple> {
         let mut reader = Reader::new(line);
         if reader.code(None).is_none() || !reader.heredocs.is_empty() {
             return Vec::new();

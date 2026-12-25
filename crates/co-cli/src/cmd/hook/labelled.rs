@@ -117,11 +117,11 @@ impl Simple {
 }
 
 /// A member, by the name its takes hold.
-pub(super) struct Taker<'m>(pub(super) &'m str);
+pub(crate) struct Taker<'m>(pub(super) &'m str);
 
 impl Taker<'_> {
     /// The open task of the row it took last and has not ended; none where it has none.
-    pub(super) fn task(&self, store: &ReadStore) -> Result<Option<String>, Refusal> {
+    pub(crate) fn task(&self, store: &ReadStore) -> Result<Option<String>, Refusal> {
         let unread = |error: &dyn std::error::Error| Refusal::new(format!("whose test a container is: {error}"));
         let tasks = store.tasks().map_err(|error| unread(&error))?;
         let mut last = None;
