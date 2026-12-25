@@ -1,18 +1,30 @@
 //! The address the task store and the main branch travel by: the company's repository, as its settings name it. The
 //! checkout's `origin` has to name the same repository, so a push goes nowhere a changed `origin` points.
 
-use co_core::Repo;
+use std::ffi::OsStr;
+
 use co_core::company::REPOSITORY;
+use co_core::{Env, Refuses, Repo};
 use thiserror::Error;
 
 /// git's settings that put another address in place of one a push or a fetch names: a rewrite of its start, or a
 /// remote's addresses.
 pub const REWRITES: &str = r"^(url\..*\.(push)?insteadof|remote\..*\.(push)?url)$";
 
+/// The schemes that carry a push unencrypted, the helper's token with it.
+const PLAIN: [&str; 2] = ["http://", "git://"];
+
+/// The variable that names the company's address in a build with the `named-origin` feature.
+pub const NAMED: &str = "CO_ORIGIN";
+
 /// The address a push or a fetch of the company's repository goes to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Origin {
+    /// The repository's address, which `origin` has to name.
     address: String,
+    /// Where a push or a fetch goes: the address, or in a build with the `named-origin` feature the place [`NAMED`]
+    /// gives.
+    way: String,
 }
 
 /// Why nothing travels.
@@ -30,9 +42,9 @@ pub enum OriginError {
         /// The address the settings name.
         address: String,
     },
-    /// A setting of git's sends the settings' address to another repository.
+    /// A setting of git's sends the settings' address to another repository, or over an unencrypted way.
     #[error(
-        "git's setting {key} sends {address} to {to}, another repository: nothing goes there. `git config --unset \
+        "git's setting {key} sends {address} to {to}, another repository or an unencrypted way: nothing goes there. `git config --unset \
          {key}` where `git config --show-origin --get-regexp` finds it takes it away"
     )]
     Rewritten {
@@ -46,15 +58,26 @@ pub enum OriginError {
 }
 
 impl Origin {
-    /// The company's repository on GitHub, as its settings name it.
-    pub fn company() -> Origin {
-        Origin::at(format!("https://github.com/{REPOSITORY}.git"))
+    /// The company's repository on GitHub, as its settings name it; in a build with the `named-origin` feature, reached
+    /// at the place `env`'s [`NAMED`] holds where it is set.
+    pub fn company(env: &Env) -> Origin {
+        let company = Origin::at(format!("https://github.com/{REPOSITORY}.git"));
+        let named = env.0.get(OsStr::new(NAMED)).filter(|_| cfg!(feature = "named-origin"));
+        match named {
+            Some(way) => Origin {
+                way: way.to_string_lossy().into_owned(),
+                ..company
+            },
+            None => company,
+        }
     }
 
-    /// The repository at `address`.
+    /// The repository at `address`, reached there.
     pub fn at(address: impl Into<String>) -> Origin {
+        let address = address.into();
         Origin {
-            address: address.into(),
+            way: address.clone(),
+            address,
         }
     }
 
@@ -62,7 +85,7 @@ impl Origin {
     /// of the ways git writes it, elsewhere letter for letter.
     pub fn checked(&self, named: &str) -> Result<&str, OriginError> {
         match Origin::repository(named) == Origin::repository(&self.address) {
-            true => Ok(&self.address),
+            true => Ok(&self.way),
             false => Err(OriginError::Elsewhere {
                 named: named.to_owned(),
                 address: self.address.clone(),
@@ -70,10 +93,10 @@ impl Origin {
         }
     }
 
-    /// The address, where each place git pushes it to by `settings`, what `git config -z --get-regexp` lists for
-    /// [`REWRITES`] in every scope, names the same repository. A remote named as the address goes to its `pushurl`s,
-    /// else its `url`s; each takes the longest `url.<base>.pushInsteadOf` that begins it, every one of that length judged,, a `pushurl` or a `url` with
-    /// none the longest `url.<base>.insteadOf`, as git takes them.
+    /// The address, where each place git fetches or pushes it at by `settings`, what `git config -z --get-regexp` lists
+    /// for [`REWRITES`] in every scope, names the same repository over an encrypted way. A remote named as the address goes
+    /// to its `pushurl`s and `url`s; each of those, and the longest `url.<base>.pushInsteadOf` and `url.<base>.insteadOf`
+    /// that begin it, every one of that length, are judged.
     pub fn unrewritten(&self, settings: &str) -> Result<&str, OriginError> {
         let settings: Vec<(&str, &str)> = settings
             .split('\0')
@@ -85,22 +108,19 @@ impl Origin {
                 .filter(|(key, _)| {
                     key.strip_prefix("remote.")
                         .and_then(|remote| remote.rsplit_once('.'))
-                        .is_some_and(|(name, var)| name == self.address && var.eq_ignore_ascii_case(kind))
+                        .is_some_and(|(name, var)| name == self.way && var.eq_ignore_ascii_case(kind))
                 })
                 .map(|&(key, value)| (value, Some(key)))
                 .collect()
         };
-        let pushurls = remote("pushurl");
-        let (targets, pushed) = match pushurls.is_empty() {
-            false => (pushurls, false),
-            true => match remote("url") {
-                urls if urls.is_empty() => (vec![(self.address.as_str(), None)], true),
-                urls => (urls, true),
-            },
-        };
+        let mut targets = remote("pushurl");
+        targets.extend(remote("url"));
+        if targets.is_empty() {
+            targets.push((self.way.as_str(), None));
+        }
         for (target, by) in targets {
-            // Of rewrites equally long, which git takes depends on its version: each of them has to lead home.
-            let rewrites = |kind: &str| -> Vec<(&str, &str, &str)> {
+            // Of rewrites equally long git takes the first in the order its settings list them: each has to lead home.
+            let rewrites = |kind: &str| -> Vec<(String, Option<&str>)> {
                 let matching: Vec<_> = settings
                     .iter()
                     .filter_map(|&(key, value)| {
@@ -112,32 +132,27 @@ impl Origin {
                 matching
                     .into_iter()
                     .filter(|(_, _, value)| Some(value.len()) == longest)
+                    .map(|(key, base, value)| (format!("{base}{}", &target[value.len()..]), Some(key)))
                     .collect()
             };
-            let pushing = if pushed { rewrites("pushinsteadof") } else { Vec::new() };
-            let taken = if pushing.is_empty() {
-                rewrites("insteadof")
-            } else {
-                pushing
-            };
-            let ways: Vec<(String, Option<&str>)> = match taken.is_empty() {
-                true => vec![(target.to_owned(), by)],
-                false => taken
-                    .into_iter()
-                    .map(|(key, base, value)| (format!("{base}{}", &target[value.len()..]), Some(key)))
-                    .collect(),
-            };
+            // A fetch and a push take different ones: every way either takes has to lead home.
+            let mut ways = vec![(target.to_owned(), by)];
+            ways.extend(rewrites("pushinsteadof"));
+            ways.extend(rewrites("insteadof"));
             for (to, key) in ways {
-                if let Some(key) = key.filter(|_| Origin::repository(&to) != Origin::repository(&self.address)) {
+                let scheme = to.to_ascii_lowercase();
+                let plain = PLAIN.iter().any(|plain| scheme.starts_with(plain));
+                let elsewhere = Origin::repository(&to) != Origin::repository(&self.way);
+                if let Some(key) = key.filter(|_| plain || elsewhere) {
                     return Err(OriginError::Rewritten {
                         key: key.to_owned(),
                         to,
-                        address: self.address.clone(),
+                        address: self.way.clone(),
                     });
                 }
             }
         }
-        Ok(&self.address)
+        Ok(&self.way)
     }
 
     /// The repository on GitHub that `address` names, else the address as it is.
@@ -145,3 +160,5 @@ impl Origin {
         Repo::of_remote(address).ok_or(address.trim())
     }
 }
+
+impl Refuses for OriginError {}

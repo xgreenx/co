@@ -50,7 +50,7 @@ impl Case {
         };
         case.write(GATE_PY, &ten());
         case.write("test", &[name.to_owned()]);
-        case.fork = case.commit("start");
+        case.fork = case.path().commit_all("start");
         case.git(&["checkout", "-q", "-b", "feature"]);
         case
     }
@@ -69,12 +69,6 @@ impl Case {
         fs::write(at, lines.iter().map(|l| format!("{l}\n")).collect::<String>()).expect("a file");
     }
 
-    fn commit(&self, message: &str) -> String {
-        self.git(&["add", "-A"]);
-        self.git(&["commit", "-q", "-m", message]);
-        self.git(&["rev-parse", "HEAD"])
-    }
-
     fn on(&self, branch: &str) {
         self.git(&["checkout", "-q", branch]);
     }
@@ -85,20 +79,20 @@ impl Case {
         let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
         lines[at - 1] = line.to_owned();
         self.write(path, &lines);
-        self.commit(message)
+        self.path().commit_all(message)
     }
 
     /// Commits a README line on trunk.
     fn main_moves(&self, line: &str) -> String {
         self.on(TRUNK);
         self.write("README.md", &[line.to_owned()]);
-        self.commit(line)
+        self.path().commit_all(line)
     }
 
     /// Merges trunk into feature; on a conflict, `gate.py` is resolved to ten lines with `resolve`'s put in.
     fn merge_base(&self, resolve: &[(usize, &str)]) -> String {
         if self.merges(TRUNK) {
-            return self.git(&["rev-parse", "HEAD"]);
+            return self.path().head();
         }
         let mut lines = ten();
         for (at, line) in resolve {
@@ -117,7 +111,7 @@ impl Case {
         self.write(GATE_PY, lines);
         self.git(&["add", "-A"]);
         self.git(&["-c", "core.editor=true", "merge", "--continue"]);
-        self.git(&["rev-parse", "HEAD"])
+        self.path().head()
     }
 
     /// The PR's head is `sha`, based on trunk.
@@ -223,10 +217,10 @@ mod carries {
         let (mut case, _) = case("a_merge_of_a_branch_outside_the_base_voids");
         case.git(&["checkout", "-q", "-b", "other", &case.fork]);
         case.write("README.md", &lines(&["another branch"]));
-        case.commit("other");
+        case.path().commit_all("other");
         case.on("feature");
         case.git(&["merge", "-q", "--no-edit", "other"]);
-        let b = case.git(&["rev-parse", "HEAD"]);
+        let b = case.path().head();
         case.head(&b);
         assert_eq!(case.carried(&b), Vec::<String>::new());
     }
@@ -298,7 +292,7 @@ mod restacked {
         let case = Case::new(name);
         case.git(&["checkout", "-q", "-b", "stack", &case.fork]);
         case.write("stack.txt", &lines(&["the base PR's file"]));
-        let s = case.commit("the base PR");
+        let s = case.path().commit_all("the base PR");
         case.on("feature");
         case.git(&["merge", "-q", "--ff-only", "stack"]);
         let a = case.change(GATE_PY, 3, "x = 1", "the PR's line");
@@ -340,7 +334,7 @@ mod restacked {
         pr.case.write(GATE_PY, &changed);
         pr.case.git(&["add", "-A"]);
         pr.case.git(&["-c", "core.editor=true", "commit", "-q", "--no-edit"]);
-        let b = pr.case.git(&["rev-parse", "HEAD"]);
+        let b = pr.case.path().head();
         pr.moved(&b);
         assert!(!pr.case.kept(&b, &pr.given()));
     }
@@ -602,7 +596,7 @@ mod landed {
         case.git(&["checkout", "-q", "-b", "below"]);
         case.change(GATE_PY, 1, "the other PR's line", "the PR below");
         case.write(OTHER, &lines(&["its file"]));
-        case.commit("its file");
+        case.path().commit_all("its file");
         case.on("feature");
         case.git(&["merge", "-q", "--ff-only", "below"]);
         let a = case.change(GATE_PY, 9, "x = 1", "the PR's line");
@@ -627,7 +621,7 @@ mod landed {
             self.case.on(TRUNK);
             self.case.git(&["merge", "-q", "--squash", "below"]);
             edit(&self.case);
-            let landed = self.case.commit("the PR below, as one commit");
+            let landed = self.case.path().commit_all("the PR below, as one commit");
             let head = self.case.git(&["rev-parse", "below"]);
             self.case.github.landed.push(Merged {
                 number: 6,
@@ -640,7 +634,7 @@ mod landed {
         /// Trunk merged into the PR, and whether the verdict at A counts there.
         fn kept(&mut self) -> bool {
             assert!(self.case.merges(TRUNK), "a clean merge");
-            let b = self.case.git(&["rev-parse", "HEAD"]);
+            let b = self.case.path().head();
             self.head(&b);
             self.case.kept(&b, &verdict(&self.a, Some(&self.read_on)))
         }
@@ -662,9 +656,9 @@ mod landed {
         let mut pair = pair("an_open_pr_below_keeps_nothing_until_it_lands");
         pair.case.on("below");
         pair.case.write("more.txt", &lines(&["not read yet"]));
-        pair.case.commit("the PR below goes on");
+        pair.case.path().commit_all("the PR below goes on");
         assert!(pair.case.merges("below"));
-        let b = pair.case.git(&["rev-parse", "HEAD"]);
+        let b = pair.case.path().head();
         pair.head(&b);
         assert!(!pair.case.kept(&b, &verdict(&pair.a, Some(&pair.read_on))));
         pair.lands(|_| {});
@@ -686,9 +680,9 @@ mod landed {
         let mut pair = pair("an_open_pr_between_keeps_nothing");
         pair.case.git(&["checkout", "-q", "-b", "between", "below"]);
         pair.case.write("between.txt", &lines(&["in an open PR alone"]));
-        let between = pair.case.commit("the PR between");
+        let between = pair.case.path().commit_all("the PR between");
         assert!(pair.case.merges("between"));
-        pair.a = pair.case.git(&["rev-parse", "HEAD"]);
+        pair.a = pair.case.path().head();
         pair.read_on = between;
         pair.lands(|_| {});
         assert!(!pair.kept());
@@ -748,7 +742,7 @@ mod landed {
         let mut pair = pair("a_head_without_what_landed_keeps_nothing");
         pair.case.main_moves("main moved");
         assert!(pair.case.merges(TRUNK));
-        let b = pair.case.git(&["rev-parse", "HEAD"]);
+        let b = pair.case.path().head();
         pair.lands(|_| {});
         pair.head(&b);
         assert!(!pair.case.kept(&b, &verdict(&pair.a, Some(&pair.read_on))));
@@ -778,7 +772,7 @@ mod landed {
     fn a_file_of_the_pr_with_no_patch_keeps_nothing() {
         let mut pair = pair("a_file_of_the_pr_with_no_patch_keeps_nothing");
         fs::write(pair.case.path().join("logo.png"), [0, 159, 146, 150]).expect("a file");
-        pair.a = pair.case.commit("the PR's picture");
+        pair.a = pair.case.path().commit_all("the PR's picture");
         pair.lands(|_| {});
         assert!(!pair.kept());
     }
@@ -821,9 +815,9 @@ mod placed {
         let mut case = Case::new("a_push_that_puts_the_prs_line_elsewhere_carries_nothing");
         let with = |at: usize| [&ten()[..at], &["assert ok".to_owned()], &ten()[at..]].concat();
         case.write(GATE_PY, &with(2));
-        let a = case.commit("the PR adds a line");
+        let a = case.path().commit_all("the PR adds a line");
         case.write(GATE_PY, &with(8));
-        let c = case.commit("the line moves");
+        let c = case.path().commit_all("the line moves");
         let fork = case.fork.clone();
         case.based(&c, &fork);
         assert!(!case.kept(&c, &verdict(&a, Some(&fork))));
@@ -840,13 +834,13 @@ mod placed {
         let mut case = Case::new("a_push_that_moves_the_line_to_a_twin_stanza_carries_nothing");
         case.on(TRUNK);
         case.write(GATE_PY, &stanzas([false, false]));
-        let trunk = case.commit("two stanzas");
+        let trunk = case.path().commit_all("two stanzas");
         case.on("feature");
         case.git(&["merge", "-q", "--ff-only", TRUNK]);
         case.write(GATE_PY, &stanzas([true, false]));
-        let a = case.commit("the PR's setting");
+        let a = case.path().commit_all("the PR's setting");
         case.write(GATE_PY, &stanzas([false, true]));
-        let c = case.commit("the setting moves");
+        let c = case.path().commit_all("the setting moves");
         case.based(&c, &trunk);
         assert!(!case.kept(&c, &verdict(&a, Some(&trunk))));
     }
@@ -858,18 +852,18 @@ mod placed {
         let mut case = Case::new("a_merge_of_main_that_moves_the_line_to_a_twin_stanza_carries_nothing");
         case.on(TRUNK);
         case.write(GATE_PY, &stanzas([false, false]));
-        let trunk = case.commit("two stanzas");
+        let trunk = case.path().commit_all("two stanzas");
         case.on("feature");
         case.git(&["merge", "-q", "--ff-only", TRUNK]);
         case.write(GATE_PY, &stanzas([true, false]));
-        let a = case.commit("the PR's setting");
+        let a = case.path().commit_all("the PR's setting");
         let tip = case.main_moves("main moved");
         case.on("feature");
         case.git(&["merge", "-q", "--no-edit", "--no-commit", TRUNK]);
         case.write(GATE_PY, &stanzas([false, true]));
         case.git(&["add", "-A"]);
         case.git(&["-c", "core.editor=true", "commit", "-q", "--no-edit"]);
-        let b = case.git(&["rev-parse", "HEAD"]);
+        let b = case.path().head();
         case.based(&b, &tip);
         assert_eq!(case.carried(&b), Vec::<String>::new());
         assert!(!case.kept(&b, &verdict(&a, Some(&trunk))));
@@ -882,7 +876,7 @@ mod placed {
 fn a_pr_line_the_resolution_moves_elsewhere_in_its_file_voids() {
     let mut case = Case::new("a_pr_line_the_resolution_moves_elsewhere_in_its_file_voids");
     case.write(GATE_PY, &[&ten()[..5], &["assert ok".to_owned()], &ten()[5..]].concat());
-    case.commit("the PR adds a line");
+    case.path().commit_all("the PR adds a line");
     case.on(TRUNK);
     case.change(GATE_PY, 5, "line 5 on main", "main edits next to it");
     assert!(!case.merges(TRUNK));
@@ -929,11 +923,11 @@ mod files {
         let case = Case::new(name);
         case.on(TRUNK);
         fs::write(case.path().join("test"), content).expect("a file");
-        case.commit("the file");
+        case.path().commit_all("the file");
         case.on("feature");
         case.git(&["merge", "-q", "--ff-only", TRUNK]);
         case.git(&["mv", "test", "moved"]);
-        let a = case.commit("the PR moves the file");
+        let a = case.path().commit_all("the PR moves the file");
         (case, a)
     }
 
@@ -956,12 +950,12 @@ mod files {
         let tip = case.git(&["rev-parse", TRUNK]);
         let given = verdict(&a, Some(&tip));
         case.git(&["commit", "-q", "--allow-empty", "-m", "a push that changes nothing"]);
-        let same = case.git(&["rev-parse", "HEAD"]);
+        let same = case.path().head();
         case.based(&same, &tip);
         assert!(case.kept(&same, &given));
         binary[9] = 0;
         fs::write(case.path().join("moved"), &binary).expect("a file");
-        let edited = case.commit("a push that edits the file");
+        let edited = case.path().commit_all("a push that edits the file");
         case.based(&edited, &tip);
         let compare = case.github.compare(&repo(REPO), TRUNK, &edited).expect("a compare");
         let file = &compare.files[0];
@@ -1005,7 +999,7 @@ mod files {
         case.git(&["merge", "-q", "--no-edit", "--no-commit", TRUNK]);
         case.git(&["mv", "test", "renamed"]);
         case.git(&["-c", "core.editor=true", "commit", "-q", "--no-edit"]);
-        let b = case.git(&["rev-parse", "HEAD"]);
+        let b = case.path().head();
         case.head(&b);
         assert_eq!(case.carried(&b), Vec::<String>::new());
     }

@@ -65,10 +65,9 @@ impl Company {
     fn prompt(&self, prompt: &str, message: &str) -> String {
         self.write(".claude/agents/developer.md", prompt);
         let root = self.0.home.path();
-        root.run(&["add", "build/roles.toml", "docs", ".claude"]);
-        root.run(&["commit", "-qm", message]);
+        root.commit_paths(&["build/roles.toml", "docs", ".claude"], message);
         root.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
-        root.run(&["rev-parse", "HEAD"])
+        root.head()
     }
 
     /// The developers `names` on the staff.

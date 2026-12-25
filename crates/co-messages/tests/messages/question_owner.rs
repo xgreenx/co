@@ -128,7 +128,6 @@ impl Office {
             pause: PauseNotices {
                 room: Arc::clone(&sending.room),
                 staff: Arc::clone(&sending.staff),
-                store: Arc::clone(kitchen.folder.shared().reading()),
                 clock: sending.clock.clone(),
                 turn: Mutex::default(),
             },

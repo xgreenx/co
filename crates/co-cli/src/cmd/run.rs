@@ -11,9 +11,12 @@ use std::sync::mpsc;
 use clap::{Args, Subcommand};
 use co_core::{At, Clock, MANAGER, Refusal, Repo, ShortSha as _, SystemClock, TEAM_LEAD, TaskId};
 use co_messages::queue::QueueCheck;
-use co_run::{End, Entry, Files, GRACE, Lane, Lanes, Out, Parts, Place, Places, Runs, Seen, State, Stop, Turn, What};
+use co_run::{
+    End, Entry, Files, Follow, GRACE, Lane, Lanes, Out, Parts, Place, Places, Runs, RunsError, Seen, State, Stop, Turn,
+    What,
+};
 use co_store::called::called;
-use co_store::roster::{Directory, FOLDER, Roster};
+use co_store::roster::{CLAUDE, Directory, FOLDER, Roster};
 use co_store::store::ReadStore;
 use co_watch::kernel::Kernel;
 use co_watch::runqueue::{Asked, Said};
@@ -55,6 +58,10 @@ pub struct AddArgs {
     /// Why only this machine can answer it: one of the reasons `lanes.toml` lists.
     #[arg(long)]
     mac: Option<String>,
+    /// Why it may never run on this machine, in one line: with the other machine silent it waits until that one answers.
+    /// A clone in the work folder of a member of another harness than Claude Code has this by itself.
+    #[arg(long, value_name = "WHY", conflicts_with = "mac")]
+    server: Option<String>,
     /// The command, after `--`: its program and words, read by no shell.
     #[arg(last = true, required = true)]
     command: Vec<String>,
@@ -170,6 +177,22 @@ impl Stop for StaffHold {
     }
 }
 
+/// The changes of the queue's folder, as the kernel tells of them.
+struct Changes;
+
+impl Follow for Changes {
+    fn until(&self, folder: &Path, come: impl Fn() -> Result<bool, RunsError>) -> Result<(), Refusal> {
+        let (inputs, heard) = mpsc::channel();
+        let unheard = |error: &dyn fmt::Display| Refusal::new(format!("the queue is not followed: {error}"));
+        let kernel = Kernel::start(inputs).map_err(|error| unheard(&error))?;
+        kernel.follow(folder).map_err(|error| unheard(&error))?;
+        while !come()? {
+            heard.recv().map_err(|error| unheard(&error))?;
+        }
+        Ok(())
+    }
+}
+
 /// The company's queue, its settings beside it.
 struct Queue<'c, 'e> {
     company: &'c Company<'e>,
@@ -182,6 +205,18 @@ impl<'c, 'e> Queue<'c, 'e> {
             company,
             runs: Runs::home(company.home()?)?,
         })
+    }
+
+    /// Why the code of `clone` runs on another machine alone; none for a clone of ours.
+    fn foreign(&self, clone: &Path) -> Result<Option<String>, Refusal> {
+        let work = self.company.home()?.work();
+        let work = work.canonicalize().unwrap_or(work);
+        let roster = Roster::of(&**self.company.reader()?)?;
+        let owner = roster
+            .members()
+            .iter()
+            .find(|member| member.harness != CLAUDE && clone.starts_with(work.join(&member.name)));
+        Ok(owner.map(|member| format!("the code is {}'s, who works in {}", member.name, member.harness)))
     }
 
     /// Adds a run and starts its process, which waits for the turn.
@@ -270,6 +305,10 @@ impl AddArgs {
         self.mac.as_deref().map(|reason| lanes.stays(reason)).transpose()?;
         let folder = std::env::current_dir().map_err(|error| Refusal::new(format!("no folder: {error}")))?;
         let files = Files::of(&folder)?;
+        let server = match queue.foreign(&files.clone)? {
+            Some(why) if self.mac.is_some() => return Err(Refusal::new(format!("no `--mac` here: {why}"))),
+            why => self.server.or(why),
+        };
         let mut what = What {
             owner: Caller::of(queue.company)?.name,
             task: self.task,
@@ -283,10 +322,16 @@ impl AddArgs {
             front: self.front,
             alone: front.is_some_and(|front| front.alone),
             mac: self.mac,
+            server,
             part: front.filter(|front| front.alone).and_then(|front| front.part),
         };
         if lanes.leaves(&what) {
             what.lane = Lane::Away;
+        } else if let Some(why) = &what.server {
+            return Err(Refusal::new(format!(
+                "not queued: it runs on another machine alone ({why}), and none takes it: its repository needs an \
+                 `away` in `lanes.toml`, and a run that goes alone stays here"
+            )));
         }
         let lane = what.lane;
         // A repository's own script says where its runs start: at the top of the tree.
@@ -371,14 +416,19 @@ impl fmt::Display for Listed<'_> {
             added,
             started,
             place,
+            shut,
             ended,
             ..
         } = &self.seen.entry;
-        let since = ended.or(*started).unwrap_or(*added);
+        let shut = shut.as_ref().filter(|_| ended.is_none());
+        let since = ended.or(*started).or(shut.map(|shut| shut.at)).unwrap_or(*added);
         let minutes = (Timestamp::from(self.now).as_second() - Timestamp::from(since).as_second()) / 60;
         write!(f, "{id} {} {minutes} min, {} lane", self.seen.state, what.lane)?;
         if let Some(place) = place.filter(|place| *place > 1) {
             write!(f, ", place {place}")?;
+        }
+        if shut.is_some() {
+            f.write_str(", until the other machine answers another run or a new one is added")?;
         }
         write!(f, ", {}", what.owner)?;
         if let Some(task) = &what.task {
@@ -473,6 +523,7 @@ impl HoldArgs {
             front: Some(self.because),
             alone: true,
             mac: None,
+            server: None,
             part: self.span.or(longest),
         })?;
         Ok(format!(
@@ -499,7 +550,7 @@ impl TurnArgs {
             said: Cell::new(false),
         };
         let mut turn = Turn::take(queue.runs.clone(), entry, io::stdin())?;
-        while turn.wait(places, &stop, &SystemClock)? {
+        while turn.wait(places, &stop, &Changes, &SystemClock)? {
             match queue.github(&what) {
                 Ok(Some(Said::Answered(answer))) => {
                     turn.answered(answer.to_string(), &SystemClock)?;

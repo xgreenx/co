@@ -13,8 +13,7 @@ const FILE: &str = "count";
 /// Merges `text` as [`FILE`].
 fn merge(root: &Path, text: &str) -> Result<(), Box<dyn Error>> {
     fs::write(root.join(FILE), text)?;
-    root.run(&["add", FILE]);
-    root.run(&["commit", "-q", "-m", text]);
+    root.commit_paths(&[FILE], text);
     root.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
     Ok(())
 }

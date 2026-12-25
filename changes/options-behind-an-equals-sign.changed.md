@@ -1,0 +1,1 @@
+- A run that names its test program as `--test=<name>` or its crate as `-p=<crate>` takes the short lane and gets CI's answer, as with a space.

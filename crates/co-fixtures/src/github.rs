@@ -315,11 +315,21 @@ pub trait Repo {
         self.git(args).unwrap_or_else(|e| panic!("{e}")).trim().to_owned()
     }
 
+    /// Commits what `paths` hold here, files gone from them too, as `subject`.
+    fn commit_paths(&self, paths: &[&str], subject: &str) {
+        self.run(&[&["add"], paths].concat());
+        self.run(&["commit", "-q", "-m", subject]);
+    }
+
+    /// The commit its head is at.
+    fn head(&self) -> String {
+        self.run(&["rev-parse", "HEAD"])
+    }
+
     /// Commits every file here with `message`; the new commit.
     fn commit_all(&self, message: &str) -> String {
-        self.run(&["add", "-A"]);
-        self.run(&["commit", "-q", "-m", message]);
-        self.run(&["rev-parse", "HEAD"])
+        self.commit_paths(&["."], message);
+        self.head()
     }
 
     /// Makes this folder, files it holds included, a repository on `branch` with no commit, as `git init` does; its

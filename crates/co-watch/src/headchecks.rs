@@ -1,12 +1,12 @@
 //! How the checks at the head of each PR stand, read from GitHub once for all who ask. An answer stands until an event
-//! moves it or it is [`PERIOD`] old. While checks run, the first red one moves it, and after that the end of a suite;
-//! once all have ended, any event of a check does, as a rerun starts. A workflow's run moves nothing: its suite tells of
-//! its end, and its checks of its start.
+//! moves it, it is [`PERIOD`] old or the head's wait for its first workflow ends. While checks run, the first red one
+//! moves it, and after that the end of a suite; once all have ended, any event of a check does, as a rerun starts. A
+//! workflow's run moves nothing: its suite tells of its end, and its checks of its start.
 
 use crate::event::{GitHubEvent, PrChange};
 use crate::hook::Kind;
 use crate::prs::Hears;
-use co_core::{PullRequestRef, Sha, Whole as _};
+use co_core::{At, PullRequestRef, Sha, Whole as _};
 use co_github::{ByPr, Ci, GitHub, GitHubError, RollupState};
 use co_messages::messages::room::{Part, Room};
 use jiff::Timestamp;
@@ -53,6 +53,7 @@ impl Kept {
     fn answer(&self, now: Timestamp) -> Option<&Ci> {
         self.stood()
             .filter(|(_, at)| now.duration_since(*at).unsigned_abs() < PERIOD)
+            .filter(|(ci, _)| ci.settles().is_none_or(|settles| At::from(now) < settles))
             .map(|(ci, _)| ci.as_ref())
     }
 

@@ -70,6 +70,7 @@ tracing.workspace = true
 [dev-dependencies]
 co-fixtures = { workspace = true, features = ["test-helpers"] }
 co-messages = { workspace = true, features = ["test-helpers"] }
+co-store = { workspace = true, features = ["named-origin"] }
 # nix: the named pipes that hold a transcript read open in the hearing tests.
 nix.workspace = true
 tempfile.workspace = true
