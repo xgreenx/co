@@ -6,6 +6,7 @@ mod judge;
 mod judged;
 mod missing;
 mod owners;
+mod pins;
 mod read;
 mod status;
 mod turn;

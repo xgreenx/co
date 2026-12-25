@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 
 use co_core::company::OWNER_WORD;
 use co_core::{
-    At, Blocker, Body, Build, Clock, CompanyRoles, Config, Decision, MANAGER, MergeTable, PullRequestRef, Refusal,
-    ReposAdded, Served, TaskId, Verdict,
+    At, Blocker, Body, Build, Clock, CompanyRoles, Config, Decision, MANAGER, MergeTable, PinnedLine, PullRequestRef,
+    Refusal, ReposAdded, Served, TaskId, Verdict,
 };
 use co_fixtures::store::Clones;
 use co_fixtures::tasks::{REPO, TaskFolder, URL, subject, verdict_of};
@@ -280,6 +280,18 @@ impl Desk {
     /// The same desk where the authors of `tasks` stand for the reviews every PR of the company's repo needs.
     pub(crate) fn on_own_checks(mut self, tasks: Vec<&str>) -> Outcome<Desk> {
         self.config.approvals.merge = merges(BTreeMap::from([(REPO, tasks)]), vec![Tested::build()])?;
+        Ok(self)
+    }
+
+    /// The same desk where one of `role` alone reviews a move of the line in `path` that names another repo's commit.
+    pub(crate) fn with_a_line_pinned(mut self, path: &str, role: &str) -> Outcome<Desk> {
+        self.config.approvals.merge.pins.push(PinnedLine {
+            repo: REPO.parse()?,
+            path: path.to_owned(),
+            key: "commit".to_owned(),
+            of: SECOND_REPO.parse()?,
+            requires: vec![role.to_owned()],
+        });
         Ok(self)
     }
 
