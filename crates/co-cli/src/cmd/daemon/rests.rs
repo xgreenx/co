@@ -85,23 +85,28 @@ impl Rests {
     }
 
     /// The tasks whose rows of `member` something moves on: a run of its own that waits or goes on, or an open question
-    /// it asked.
-    fn moved(&self, member: &Member) -> Result<BTreeSet<TaskId>, Refusal> {
-        let mut moved = Runs::home(&self.home)
+    /// it asked. None where a run of its own names no task, which may be for any of them.
+    fn moved(&self, member: &Member) -> Result<Option<BTreeSet<TaskId>>, Refusal> {
+        let queued = Runs::home(&self.home)
             .and_then(|runs| runs.queued(&member.name))
             .map_err(|error| Refusal::new(format!("the runs do not read: {error}")))?;
+        let Some(mut moved) = queued.into_iter().collect::<Option<BTreeSet<TaskId>>>() else {
+            return Ok(None);
+        };
         self.room.read(|mailroom| {
             let open = mailroom.questions().open().map(|open| &open.question);
             let asked = open.filter(|question| question.asker == member.session);
             moved.extend(asked.map(|question| question.about.task.clone()));
         });
-        Ok(moved)
+        Ok(Some(moved))
     }
 
     /// The rows of `member` that nothing moves on.
     fn rows(&self, member: &Member, roster: &Roster) -> Result<Vec<FreeRow>, Refusal> {
-        let moved = self.moved(member)?;
-        Ok(self.looks.company().standing_still(member, roster, &moved)?)
+        match self.moved(member)? {
+            Some(moved) => Ok(self.looks.company().standing_still(member, roster, &moved)?),
+            None => Ok(Vec::new()),
+        }
     }
 }
 

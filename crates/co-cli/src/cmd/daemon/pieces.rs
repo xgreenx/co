@@ -28,9 +28,10 @@ pub struct Pieces {
 impl Pieces {
     /// The tasks for which a run of `member` waits or goes on.
     fn queued(&self, member: &Member) -> Result<BTreeSet<TaskId>, Refusal> {
-        Runs::home(&self.home)
+        let queued = Runs::home(&self.home)
             .and_then(|runs| runs.queued(&member.name))
-            .map_err(|error| Refusal::new(format!("the runs do not read: {error}")))
+            .map_err(|error| Refusal::new(format!("the runs do not read: {error}")))?;
+        Ok(queued.into_iter().flatten().collect())
     }
 }
 

@@ -352,12 +352,13 @@ impl Runs {
         self.only(|_| true)
     }
 
-    /// The tasks for which a run of the member named `owner` waits or goes on.
-    pub fn queued(&self, owner: &str) -> Result<BTreeSet<TaskId>, RunsError> {
+    /// The tasks for which a run of the member named `owner` waits or goes on; none among them for a run that names no
+    /// task.
+    pub fn queued(&self, owner: &str) -> Result<BTreeSet<Option<TaskId>>, RunsError> {
         let stands = |state: &State| matches!(state, State::Waiting | State::AtLock | State::Running);
         let of = self.all()?.into_iter().filter(|run| stands(&run.state));
         let of = of.map(|run| run.entry.what).filter(|what| what.owner == owner);
-        Ok(of.filter_map(|what| what.task).collect())
+        Ok(of.map(|what| what.task).collect())
     }
 
     /// The runs whose number `asked` names, as [`Runs::all`] reads them; no other run's file is opened.
