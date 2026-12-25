@@ -14,6 +14,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use crate::cmd::msg::Print;
+use crate::cmd::update::Job;
 use crate::{Checked, Command, Company, Context};
 
 /// The file the owner writes the App's webhook secret to, in the watcher's folder: mode 600, 64 hex characters.
@@ -53,6 +54,7 @@ impl Company<'_> {
     /// Reads the secret, binds the port and serves until accepting fails. It runs as a launchd agent, which restarts
     /// it.
     fn webhook(&self) -> Result<ExitCode, Refusal> {
+        Job::Webhook.begin(self.build());
         let secret = Secret::read(&self.home()?.watcher().join(WEBHOOK_SECRET))
             .map_err(|e| Refusal::new(format!("co webhook: {e}")))?;
         let daemon = self.socket()?.clone();

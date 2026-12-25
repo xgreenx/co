@@ -14,6 +14,7 @@ use co_reader::{Server, Shelf, ShelfLooks};
 use self::application::Application;
 use self::key::SlackKeys;
 use self::members::{Drops, Forgets, Say};
+use crate::cmd::update::Job;
 use crate::{Checked, Command, Context};
 
 pub mod application;
@@ -82,7 +83,10 @@ impl Command for SlackArgs {
             (Some(SlackCommand::Say(say)), _) => say.run(ctx),
             (Some(SlackCommand::Drops(drops)), _) => drops.run(ctx),
             (Some(SlackCommand::Forgets(forgets)), _) => forgets.run(ctx),
-            (None, Some(door)) => Err(Application::of(ctx)?.run(door)),
+            (None, Some(door)) => {
+                Job::Slack.begin(ctx.company.build());
+                Err(Application::of(ctx)?.run(door))
+            }
             (None, None) => Err(Refusal::new("co slack: --door names the socket of the team's door")),
         }
     }

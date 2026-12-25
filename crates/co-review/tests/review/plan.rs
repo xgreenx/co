@@ -147,7 +147,7 @@ fn the_tasks_own_manager_or_team_lead_writes() -> Outcome {
 
 /// A plan is one of three files and holds text and no credential, with the intake a fourth.
 #[test]
-fn a_plan_is_one_of_four_files_and_holds_text_and_no_credential() -> Outcome {
+fn a_plan_is_one_of_five_files_and_holds_text_and_no_credential() -> Outcome {
     for name in [
         "questions.md",
         "lessons.md",
@@ -163,7 +163,7 @@ fn a_plan_is_one_of_four_files_and_holds_text_and_no_credential() -> Outcome {
             .unwrap_or_default();
         assert_eq!(
             refusal,
-            format!("'{name}' is not one of plan.md, discovery.md, threat-model.md, intake.md.")
+            format!("'{name}' is not one of plan.md, discovery.md, threat-model.md, intake.md, spec.md.")
         );
     }
     for file in HandFile::ALL {
@@ -256,7 +256,7 @@ fn a_free_owner_cell_with_notes_is_refused_where_the_write_adds_or_changes_it() 
     );
     assert_eq!(desk.file("plan.md"), format!("{head}{noted}"));
     for row in [
-        "| B. two | free (developer): busy | done |\n",
+        "| B. two | free (developer): busy | dropped |\n",
         "| B. two | free (developer) | open |\n",
     ] {
         let text = format!("{head}{noted}{row}");
@@ -275,7 +275,7 @@ fn a_plan_write_says_what_becomes_of_each_day_its_new_rows_are_due() -> Outcome 
     let head = "| row | owner | state |\n|---|---|---|\n| A. one, due 2026-12-30 | dev-1 | open |\n";
     fs::write(desk.path("plan.md"), head)?;
     let text = format!(
-        "{head}| B. two, due 2026-12-25 | dev-1 | open |\n| C. three, due 2026-12-24 | dev-1 | done |\n\
+        "{head}| B. two, due 2026-12-25 | dev-1 | open |\n| C. three, due 2026-12-24 | dev-1 | open |\n\
          | D. four, due 12-26 | dev-1 | open |\n| E. five, due 2026-12-25 | dev-1 | dropped |\n"
     );
     let planned = desk.co("manager").plan(&desk.rewrite(HandFile::Plan, &text, None))?;

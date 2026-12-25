@@ -5,13 +5,14 @@ use std::sync::atomic::Ordering;
 
 use co_core::company::OWNER_LOGIN;
 use co_core::{
-    Conclusion, Decision, MainRow, MergesWithoutOwner, PrState, PrTagged, PullRequestRef, Refusal, Verdict, Whole as _,
+    Conclusion, Decision, MergesWithoutOwner, PrState, PrTagged, PullRequestRef, Refusal, Verdict, Whole as _,
 };
 use co_fixtures::github::{FakeGitHub, TRUNK};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, pull, verdict_of};
 use co_github::{
-    Act, Committed, IssueText, JobAttempt, Login, MergeStatus, Note, RollupState, RunStatus, Touched, WorkflowRun,
+    Act, Committed, IssueText, JobAttempt, Login, MainRow, MergeStatus, Note, RollupState, RunStatus, Touched,
+    WorkflowRun,
 };
 use co_messages::messages::record::{ByItself, MergeLine};
 use co_messages::msg::self_merge::Standing;
@@ -375,7 +376,7 @@ fn each_reason_alone_keeps_a_complete_request_from_merging_by_itself() -> Outcom
 }
 
 /// The run `id` of `workflow` that a push to the default branch started, which ended as `conclusion`.
-fn pushed(id: u64, workflow: &str, conclusion: Conclusion) -> Outcome<WorkflowRun> {
+pub(crate) fn pushed(id: u64, workflow: &str, conclusion: Conclusion) -> Outcome<WorkflowRun> {
     Ok(WorkflowRun {
         id,
         workflow: workflow.to_owned(),
@@ -389,7 +390,7 @@ fn pushed(id: u64, workflow: &str, conclusion: Conclusion) -> Outcome<WorkflowRu
 }
 
 /// How the job `name` of a run ended, on a `machine` or without one.
-fn job(name: &str, machine: bool, conclusion: Conclusion) -> JobAttempt {
+pub(crate) fn job(name: &str, machine: bool, conclusion: Conclusion) -> JobAttempt {
     JobAttempt {
         id: 1,
         name: name.to_owned(),

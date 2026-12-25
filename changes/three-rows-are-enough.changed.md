@@ -1,0 +1,1 @@
+- **Three rows are enough:** a member with three rows that still need its own work hears of no further free one, neither as a turn ends nor by an offer. A row with an open pull request, a held one and one that waits don't count, and `co take` still gives a row that is asked for.

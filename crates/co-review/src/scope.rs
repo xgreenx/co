@@ -1,6 +1,7 @@
 //! `scopes.toml`: what a change touches, such as SQL, a lock or a public item, told by its changed lines.
 
 use std::collections::HashSet;
+use std::fmt;
 use std::ops::Range;
 
 use co_core::{Build, ConfigError, checked_text};
@@ -149,6 +150,52 @@ pub struct Touched {
     pub id: CallId,
     /// The line's number at the head, from 1; none for a removed line.
     pub line: Option<usize>,
+}
+
+/// A scope that a change is in, with the first line that puts it there.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct InScope {
+    /// The scope.
+    pub scope: ScopeName,
+    /// The first line's file.
+    pub file: String,
+    /// Its number at the head; none for a removed line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<usize>,
+    /// How many lines put it there.
+    pub lines: usize,
+}
+
+impl InScope {
+    /// Each scope of `touched` once, in its order.
+    pub(crate) fn of(touched: &[Touched]) -> Vec<InScope> {
+        let mut found: Vec<InScope> = Vec::new();
+        for line in touched {
+            match found.iter_mut().find(|one| one.scope == line.scope) {
+                Some(one) => one.lines += 1,
+                None => found.push(InScope {
+                    scope: line.scope.clone(),
+                    file: line.id.file.clone(),
+                    line: line.line,
+                    lines: 1,
+                }),
+            }
+        }
+        found
+    }
+}
+
+impl fmt::Display for InScope {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.scope, self.file)?;
+        if let Some(line) = self.line {
+            write!(f, ":{line}")?;
+        }
+        match self.lines - 1 {
+            0 => Ok(()),
+            more => write!(f, " and {more} more"),
+        }
+    }
 }
 
 impl Scopes {

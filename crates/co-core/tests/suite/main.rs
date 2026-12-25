@@ -17,6 +17,7 @@ mod json;
 mod launchd;
 mod launcher;
 mod named;
+mod noted;
 mod pr_state;
 mod process;
 mod realpath;

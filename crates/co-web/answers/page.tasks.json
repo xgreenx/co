@@ -90,6 +90,7 @@
         "done": 18,
         "all": 25
       },
+      "spec": null,
       "prs": [
         {
           "owner": "acme",
@@ -97,7 +98,8 @@
           "number": 12,
           "registered_by": "dev-1",
           "move": "merge",
-          "since": "2026-05-04T09:40:00+00:00"
+          "since": "2026-05-04T09:40:00+00:00",
+          "rows": []
         }
       ],
       "decisions": [
@@ -242,6 +244,7 @@
         "done": 9,
         "all": 20
       },
+      "spec": null,
       "prs": [
         {
           "owner": "acme",
@@ -249,7 +252,8 @@
           "number": 7,
           "registered_by": "dev-1",
           "move": "reviewers",
-          "since": "2026-05-04T09:30:00+00:00"
+          "since": "2026-05-04T09:30:00+00:00",
+          "rows": []
         }
       ],
       "decisions": [],
@@ -278,6 +282,7 @@
         "done": 8,
         "all": 8
       },
+      "spec": null,
       "prs": [],
       "decisions": [],
       "blockers": [],
@@ -328,6 +333,7 @@
         "done": 3,
         "all": 6
       },
+      "spec": null,
       "prs": [],
       "decisions": [],
       "blockers": [],
@@ -344,6 +350,7 @@
       "merges_without_owner": true,
       "rows": [],
       "filled": null,
+      "spec": null,
       "prs": [],
       "decisions": [],
       "blockers": [],

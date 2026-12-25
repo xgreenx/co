@@ -3,7 +3,10 @@
 
 use std::fs;
 
+use co_fixtures::github::FakeGitHub;
+use co_review::finish::{How, Proof};
 use co_review::order::Left;
+use co_review::plan::HandFile;
 use co_store::{Cell, Given, HandState, Ungiven, Untyped};
 
 use crate::fixture::{Desk, Outcome, Refused};
@@ -146,5 +149,46 @@ fn only_the_manager_or_a_team_lead_orders_the_plans() -> Outcome {
         "the plans of all open tasks are the manager's and the team leads'; developer is developer."
     );
     assert_eq!(desk.file("plan.md"), BEFORE);
+    Ok(())
+}
+
+/// A plan that the write gave its columns is `co`'s own: a row of it can be taken and ended. Break: name the write other
+/// than `co plan` names its own, and the take is refused, since the rows read otherwise than the last plan.
+#[test]
+fn a_row_of_a_plan_given_its_columns_is_taken_and_finished() -> Outcome {
+    let desk = Desk::committed()?;
+    let plan = "# plan\n\n| task | owner | state |\n|---|---|---|\n| Core | free (developer) | open |\n";
+    desk.co("manager").plan(&desk.rewrite(HandFile::Plan, plan, None))?;
+    desk.hire("manager", "manager", "claude")?;
+    desk.hire("dev-9", "developer", "claude")?;
+    assert_eq!(desk.co("manager").order(&[], true)?.ordered.len(), 1);
+    assert_eq!(desk.planned()?, desk.file("plan.md"));
+    desk.co("dev-9").take(desk.id(), "Core")?;
+    let left = [Proof::Link("https://example.org/left".to_owned())];
+    desk.co("dev-9")
+        .finish(desk.id(), "Core", How::Done(&left), None::<&FakeGitHub>)?;
+    let plan = desk.planned()?;
+    assert!(
+        plan.contains("| Core | dev-9 (took; was free (developer)) | any |  |  | done |"),
+        "{plan}"
+    );
+    Ok(())
+}
+
+/// Break: write the columns into a plan edited by hand, and the edit becomes `co`'s own plan.
+#[test]
+fn a_plan_edited_by_hand_is_left_and_named() -> Outcome {
+    let desk = Desk::committed()?;
+    desk.co("manager").plan(&desk.rewrite(HandFile::Plan, BEFORE, None))?;
+    desk.hire("manager", "manager", "claude")?;
+    let edited = BEFORE.replace("| Core | dev-1 |", "| Core | dev-9 |");
+    fs::write(desk.path("plan.md"), &edited)?;
+    let orders = desk.co("manager").order(&[], true)?;
+    let [Left::Edited { task, why }] = &orders.left[..] else {
+        return Err(format!("{:?}", orders.left).into());
+    };
+    assert_eq!(*task, desk.task);
+    assert!(why.starts_with("rows Core of "), "{why}");
+    assert_eq!(desk.file("plan.md"), edited);
     Ok(())
 }

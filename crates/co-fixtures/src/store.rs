@@ -23,7 +23,7 @@ const IDENTITY: [(&str, &str); 4] = [
 const QUIET: [&str; 3] = ["commit.gpgsign=false", "tag.gpgsign=false", "maintenance.auto=false"];
 
 /// The real git in `cwd`, not a company shim, naming no other repository, its commits made by the test's identity and
-/// unsigned.
+/// unsigned. It moves a store's branch as the manager's repair does, past the hook that refuses anyone else.
 pub fn command(cwd: &Path) -> Command {
     let mut command = Command::new("git");
     command
@@ -32,7 +32,8 @@ pub fn command(cwd: &Path) -> Command {
         .args(QUIET.iter().flat_map(|setting| ["-c", setting]))
         .env_clear()
         .envs(Env::current().real().for_repo().0)
-        .envs(IDENTITY);
+        .envs(IDENTITY)
+        .env("CO_STORE_REPAIR", "a test sets the store up");
     command
 }
 

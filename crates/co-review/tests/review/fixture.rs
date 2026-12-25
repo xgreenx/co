@@ -462,6 +462,7 @@ impl Desk {
             file,
             text,
             base,
+            same: &[],
         }
     }
 

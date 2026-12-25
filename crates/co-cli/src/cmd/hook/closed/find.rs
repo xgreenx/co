@@ -27,6 +27,8 @@ pub(crate) struct Find<'w, 'a> {
     pub(crate) folders: &'w [&'a str],
     /// The tests of a name or a path, each with its pattern; none where it has more than is worked out.
     pub(crate) patterns: Vec<Pattern<'a>>,
+    /// How many folders deep it deletes, where it says so and removes no folder with all in it.
+    pub(crate) deletes_to: Option<usize>,
     /// Whether it does something with what it finds, and so prints nothing by itself.
     acts: bool,
     /// Whether its `-prune` stops it.
@@ -170,6 +172,7 @@ impl<'w, 'a> Find<'w, 'a> {
             tests,
             folders,
             patterns: Vec::new(),
+            deletes_to: Find::deletes_to(tests),
             acts: false,
             stops: true,
             many: false,
@@ -230,6 +233,17 @@ impl<'w, 'a> Find<'w, 'a> {
     pub(crate) fn shows_folders(&self) -> bool {
         let name = Name::Any;
         self.many || self.shows(Item { folder: true, name })
+    }
+
+    fn deletes_to(tests: &[&str]) -> Option<usize> {
+        let itself = tests.contains(&"-delete") && !RUNNERS.iter().any(|runner| tests.contains(runner));
+        let mut depths = tests
+            .windows(2)
+            .filter(|pair| pair[0] == "-maxdepth")
+            .map(|pair| pair[1].parse());
+        // Of two the last counts, and one of them may be the value of a test.
+        let depth = depths.next().filter(|_| itself)?.ok();
+        depth.filter(|_| depths.next().is_none())
     }
 
     /// Whether it may show the folder `path`.

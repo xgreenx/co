@@ -27,6 +27,7 @@ pub use decisions::Decided;
 pub use prs::{Next, OpenPr};
 
 use crate::decisions::Places;
+use crate::features::{FeatureCounts, Specs, Told, Unread};
 use crate::plans::ids;
 use crate::reader::{Links as _, Reader};
 use crate::written::Written;
@@ -78,6 +79,9 @@ pub struct OpenTask {
     pub rows: Vec<OpenRow>,
     /// How much of its plan is done; none for a plan without rows.
     pub filled: Option<Filled>,
+    /// How many of its features are how far; none where it has none.
+    #[serde(default)]
+    pub spec: Option<Told<FeatureCounts>>,
     /// Its open pull requests, in the order linked.
     pub prs: Vec<OpenPr>,
     /// The owner's decisions recorded in it or holding for it, less those that are over, the last said first.
@@ -180,12 +184,16 @@ impl Serves for OpenTasks {
             .as_ref()
             .map(|ledger| ledger.standing_by_task(&moment))
             .zip(places);
+        let tasks = self.staff.read(|index, _| index.shared())?;
+        let specs = Specs::of(&self.store, shown.iter().map(|head| &head.id), &tasks)
+            .inspect_err(|error| tracing::warn!(%error, "co-page: how far the features are is not known"))
+            .ok();
         let read = shown.into_iter().map(|head| {
             let decided = standing.as_ref().map(|(standing, places)| {
                 let own = standing.get(head.id.as_str()).map_or(&[][..], Vec::as_slice);
                 reader.decided(own, places)
             });
-            self.open_task(head, decided, &reader)
+            self.open_task(head, decided, specs.as_ref(), &reader)
         });
         let read: Vec<(OpenTask, bool)> = read.collect();
         let mut unread_in: Vec<TaskId> = missing;
@@ -200,7 +208,13 @@ impl Serves for OpenTasks {
 
 impl OpenTasks {
     /// The task of `head` with what its files say and what was `decided` in it, and whether each of them could be read.
-    fn open_task(&self, head: Head, decided: Option<Vec<Decided>>, reader: &Reader) -> (OpenTask, bool) {
+    fn open_task(
+        &self,
+        head: Head,
+        decided: Option<Vec<Decided>>,
+        specs: Option<&Specs>,
+        reader: &Reader,
+    ) -> (OpenTask, bool) {
         let text = |file| {
             let text = self.store.text(head.id.as_str(), file);
             text.inspect_err(|error| tracing::warn!(task = %head.id, %error, "co-page: a file of the task is not read"))
@@ -220,6 +234,10 @@ impl OpenTasks {
             merges_without_owner: head.merges_without_owner,
             rows,
             filled,
+            spec: match specs {
+                Some(specs) => specs.counts(&head.id),
+                None => Some(Told::Unread(Unread::Unread)),
+            },
             decisions: decided.unwrap_or_default(),
             prs: head.prs,
             blockers: head.blockers,

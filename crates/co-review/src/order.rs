@@ -9,7 +9,7 @@ use co_store::{Given, Ordered, Plan, Typed, Ungiven, Untyped};
 use jiff::tz::TimeZone;
 
 use crate::company::{Company, CompanyError};
-use crate::plan::{HandFile, Planned};
+use crate::plan::{HandFile, LastPlanned, Planned};
 
 /// One plan given the column `after`: its texts and what each of its rows became.
 #[derive(Debug)]
@@ -37,6 +37,14 @@ pub enum Left {
     /// A row given by hand that the plan lacks.
     #[error("{0}: its plan is left as it is")]
     Lacked(#[from] Ungiven),
+    /// A plan that reads otherwise than `co` last wrote it, which the write would make `co`'s own.
+    #[error("{task}: its plan is left as it is: {why}")]
+    Edited {
+        /// The plan's task.
+        task: String,
+        /// What reads otherwise.
+        why: String,
+    },
     /// Rows whose new lines say what only `co` may, as a hand write of the plan is refused for.
     #[error(
         "{task}: its plan is left as it is, since a row says what only `co` may.\n{}",
@@ -54,7 +62,8 @@ impl Company<'_> {
     /// Gives each open task's plan the columns `after`, `points` and `feature`, as [`Plan::ordered`] makes it from the
     /// plan as it stands, with the rows of `given`; with `write`, all of them in one write under the store lock, so no
     /// plan moves between its read and its write; else nothing is written. A plan whose rows given by hand
-    /// [`Plan::typed`] refuses, as it refuses a hand write, is left as it stands. For the manager and the team leads.
+    /// [`Plan::typed`] refuses, as it refuses a hand write, is left as it stands, and so is one that
+    /// reads otherwise than `co` last wrote it. For the manager and the team leads.
     pub fn order(&self, given: &[Given], write: bool) -> Result<Orders, CompanyError> {
         let staff = self.staff()?;
         let member = self.standing(&staff)?;
@@ -84,6 +93,13 @@ impl Company<'_> {
             let mut orders = orders.borrow_mut();
             Ok(match Plan::from(held).ordered(today, &mine) {
                 Ok(Some((text, rows))) => {
+                    if let Some(refusal) = LastPlanned::of(self.store, task)?.refusal(held) {
+                        orders.left.push(Left::Edited {
+                            task: task.to_owned(),
+                            why: refusal.reason().to_owned(),
+                        });
+                        return Ok(held.to_owned());
+                    }
                     // The plan as `co` orders it alone differs only in the rows given: only those are checked.
                     let alone = match mine.is_empty() {
                         true => text.clone(),
@@ -131,7 +147,9 @@ impl Company<'_> {
         match write {
             true => self.store.write(|write| {
                 for task in &open {
-                    write.replace(task, TaskFile::Plan, |held| order(task, held), "after")?;
+                    let plan = TaskFile::Plan;
+                    // Under the name `co plan` writes it: a take and a finish go by the last plan of that name.
+                    write.replace(task, plan, |held| order(task, held), plan.name())?;
                 }
                 Ok::<_, CompanyError>(())
             })?,

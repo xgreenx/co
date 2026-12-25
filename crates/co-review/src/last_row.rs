@@ -1,7 +1,7 @@
 //! Which members have a row to work on now, and the line the leads of one with none left hear once, before it stands
 //! idle.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 
@@ -16,6 +16,9 @@ use jiff::Timestamp;
 use crate::company::{Company, CompanyError};
 use crate::free::FreeRow;
 
+/// So many rows to work on now are enough: a member with them hears of no free one.
+pub const ENOUGH: usize = 3;
+
 /// A member whose open rows are all in open pull requests or wait for other rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LastRow {
@@ -29,7 +32,14 @@ pub struct LastRow {
     pub waiting: Vec<(String, Wait)>,
     /// The free rows it can take now.
     pub free: Vec<FreeRow>,
+    /// How many others of its role have no row to start either.
+    pub resting: usize,
+    /// The features of the task that nothing builds, `T-0002/Talk`.
+    pub unbuilt: Vec<String>,
 }
+
+/// How many features without a row one line names.
+const NAMED: usize = 5;
 
 /// How many of `what` there are, `no` for none.
 fn count(many: usize, what: &str) -> String {
@@ -61,7 +71,21 @@ impl fmt::Display for LastRow {
                 free.collect::<Vec<_>>().join(", ")
             }
         };
-        write!(f, " Free rows that fit: {free}.")
+        write!(f, " Free rows that fit: {free}.")?;
+        if self.unbuilt.is_empty() {
+            return Ok(());
+        }
+        let rest = match self.resting {
+            1 => "1 other of its role rests".to_owned(),
+            many => format!("{many} others of its role rest"),
+        };
+        let named = self.unbuilt.iter().take(NAMED).map(String::as_str);
+        let named = named.collect::<Vec<_>>().join(", ");
+        write!(f, " {rest}. Decided features without a row: {named}")?;
+        match self.unbuilt.len().saturating_sub(NAMED) {
+            0 => f.write_str("."),
+            more => write!(f, " and {more} more."),
+        }
     }
 }
 
@@ -80,7 +104,7 @@ impl OpenTask<'_> {
         let mine = owned.filter(|(_, owner)| owner.is_some_and(|owner| owner.session == member.session));
         let rows: Vec<&Row> = mine.map(|(row, _)| row).collect();
         let linked = self.task.unsettled_links().filter(|(_, by)| *by == member.session);
-        let linked: Vec<Option<&String>> = linked.map(|(pr, _)| self.task.pr_rows.get(pr)).collect();
+        let linked: Vec<&[String]> = linked.map(|(pr, _)| self.task.rows_of(pr)).collect();
         let states: Vec<RowState<'_>> = rows.iter().map(|row| board.waits.state(&self.task.id, row)).collect();
         let waiting: Vec<(String, Wait)> = rows
             .iter()
@@ -90,12 +114,12 @@ impl OpenTask<'_> {
         let ready = rows.iter().zip(&states);
         let ready = ready.filter(|(_, state)| matches!(state, RowState::Taken(_) | RowState::Ready(_)));
         // A row the plan gives it and nobody took reads ready beside its own request.
-        let ready = ready.filter(|(row, _)| !linked.iter().flatten().any(|named| *named == row.id()));
+        let ready = ready.filter(|(row, _)| !linked.iter().copied().flatten().any(|named| named == row.id()));
         Share {
             ready: ready.map(|(row, _)| *row).collect(),
             rows,
             prs: linked.len(),
-            rowless: linked.iter().filter(|named| named.is_none()).count(),
+            rowless: linked.iter().filter(|named| named.is_empty()).count(),
             waiting,
         }
     }
@@ -174,6 +198,13 @@ impl<'r> Board<'r> {
         self.tasks.iter().flat_map(of).collect()
     }
 
+    /// How many rows of its own `member` can work on now, none of a paused task: one with an open pull request, a held one
+    /// and one that waits don't count.
+    pub(crate) fn to_work(&self, member: &Member) -> usize {
+        let going = self.tasks.iter().filter(|open| open.task.paused.is_none());
+        going.map(|open| open.share(member, self).to_start()).sum()
+    }
+
     /// The rows of its own that `member` can work on now, none of a paused task. Where some of its open pull requests
     /// name no row, those of a task with more ready rows than such requests are all here: nothing tells which of them
     /// the requests are for. Those of each task go as [`Task::by_row_orbit`] has them.
@@ -204,6 +235,11 @@ impl<'r> Board<'r> {
         tasks.flat_map(|task| task.events.iter().map(|event| (task.id.as_str(), event)))
     }
 
+    /// Whether `member` has no row to work on now, of whatever task.
+    fn rests(&self, member: &Member) -> bool {
+        self.tasks.iter().all(|open| open.share(member, self).to_start() == 0)
+    }
+
     /// Whether the leads heard already that `member` has no row after `rows`.
     fn said(&self, member: &Member, rows: &BTreeSet<String>) -> bool {
         self.events()
@@ -227,17 +263,13 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// The sessions of `roster` that a freed row is not offered to: each with a row to work on now, counted as
-    /// [`Company::last_row`] counts them.
-    pub fn busy(&self, roster: &Roster) -> Result<BTreeSet<String>, CompanyError> {
+    /// [`Company::last_row`] counts them, and how many of them no pause holds.
+    pub fn busy(&self, roster: &Roster) -> Result<BTreeMap<String, usize>, CompanyError> {
         let board = self.board(roster, self.store.as_ref().now())?;
-        let at_work = |member: &&Member| {
-            board
-                .tasks
-                .iter()
-                .any(|planned| planned.share(member, &board).to_start() > 0)
-        };
-        let busy = roster.members().iter().filter(at_work);
-        Ok(busy.map(|member| member.session.clone()).collect())
+        let busy = roster.members().iter().filter(|member| !board.rests(member));
+        Ok(busy
+            .map(|member| (member.session.clone(), board.to_work(member)))
+            .collect())
     }
 }
 
@@ -281,6 +313,12 @@ impl Company<'_> {
                 prs: 0,
                 waiting: Vec::new(),
                 free: board.free(member, &limits, self.sharing(&roster, write.now())),
+                resting: roster
+                    .members()
+                    .iter()
+                    .filter(|other| other.role == member.role && other.session != member.session && board.rests(other))
+                    .count(),
+                unbuilt: Vec::new(),
             };
             let (mut to_start, mut had_one) = (0, ended.is_empty());
             for planned in &board.tasks {
@@ -299,6 +337,7 @@ impl Company<'_> {
                 member: member.session.clone(),
                 rows: held,
             };
+            last.unbuilt = Company::unbuilt(write, task_id)?;
             self.append(write, task_id.as_str(), heard.into(), None)?;
             Ok(Some(last))
         })

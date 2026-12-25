@@ -450,6 +450,12 @@ impl Case {
         ran.out
     }
 
+    /// `row` of the task ended by `key` with a page it leaves.
+    fn finished(&self, key: &str, row: &str) -> Ran {
+        let left = ["--result", "https://example.org/left"];
+        self.co(key, &[&["finish", &self.task, row][..], &left].concat(), "")
+    }
+
     /// The brief a member of `role` hears with `rows` its rows of plan.md.
     fn brief(&self, role: &str, rows: &str) -> String {
         let folder = self.folder.root().join(&self.task);
@@ -642,28 +648,26 @@ fn a_member_whose_last_row_ends_is_offered_the_free_ones() {
     let case = Case::new();
     let post = case.daemon();
     case.hire("dev-ring", "developer");
-    let plan = |a: &str, b: &str| {
-        format!(
-            "| task | owner | state |\n|---|---|---|\n| C. ring | free (developer) | open |\n| A. lock | dev-ring | {a} \
-             |\n| B. bell | dev-ring | {b} |\n"
-        )
-    };
-    case.plan(&plan("open", "open"));
+    case.plan(
+        "| task | owner | state |\n|---|---|---|\n| C. ring | free (developer) | open |\n| A. lock | dev-ring | open \
+         |\n| B. bell | dev-ring | open |\n",
+    );
     post.mail("dev-ring");
     let list = format!(
         "Free for you, the one to take first at the top:\n- `co take {} C`: Ring",
         case.task
     );
-    let heard = |a: &str, b: &str| {
-        case.plan(&plan(a, b));
+    let heard = |row: &str| {
+        let ran = case.finished("manager", row);
+        assert_eq!(ran.code, Some(0), "{}", ran.err);
         let mail = post.mail("dev-ring").into_iter();
         let ended = mail.filter(|(_, text)| text.contains(" done. Did you learn"));
         ended
             .map(|(kind, text)| (kind, text.ends_with(&list)))
             .collect::<Vec<_>>()
     };
-    assert_eq!(heard("done", "open"), [(Kind::Notice, false)], "B is left");
-    assert_eq!(heard("done", "done: merged"), [(Kind::Offer, true)], "none is left");
+    assert_eq!(heard("A"), [(Kind::Notice, false)], "B is left");
+    assert_eq!(heard("B"), [(Kind::Offer, true)], "none is left");
 }
 
 /// Breaks: leave the learned question to a plan that somebody writes, and a member that ends its row is asked nothing; run
@@ -1039,24 +1043,24 @@ fn a_note_tells_the_rows_owner_they_changed_and_the_writer_hears_nothing() {
     assert_eq!(post.waiting(), 0, "{}", ran.out);
 }
 
-/// Breaks: drop the ask from `co plan`, and nobody hears that its row is done; send the writer's to its inbox, and it
+/// Breaks: drop the ask from `co finish`, and nobody hears that its row is done; send the writer's to its inbox, and it
 /// reads its own write as a message.
 #[test]
-fn a_row_closed_as_done_asks_its_owner_and_prints_the_writers() {
+fn a_row_the_lead_ends_asks_its_owner_and_prints_the_leads_own() {
     let case = Case::new();
     let post = case.daemon();
     case.hire("dev-ring", "developer");
     case.hire("team-lead", "team-lead");
-    let plan = |state: &str| {
-        format!(
-            "| task | owner | state |\n|---|---|---|\n| A. lock | dev-ring | {state} |\n| B. lead's part | \
-             team-lead | {state} |\n"
-        )
-    };
-    case.plan_as("team-lead", &plan("open"));
+    let plan = "| task | owner | state |\n|---|---|---|\n| A. lock | dev-ring | open |\n| B. lead's part | team-lead | \
+                open |\n";
+    case.plan_as("team-lead", plan);
     post.mail("dev-ring");
-    let ran = case.plan_as("team-lead", &plan("done"));
-    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let typed = case.plan_as("team-lead", &plan.replace("dev-ring | open", "dev-ring | done"));
+    assert_eq!(typed.code, Some(1), "{}", typed.out);
+    let command = format!("`co finish {} A`", case.task);
+    assert!(typed.err.contains(&command), "{}", typed.err);
+    let [other, ran] = ["A", "B"].map(|row| case.finished("team-lead", row));
+    assert_eq!((other.code, ran.code), (Some(0), Some(0)), "{} {}", other.err, ran.err);
     let own = format!("{} row B done. Did you learn", case.task);
     assert!(ran.out.lines().any(|line| line.starts_with(&own)), "{}", ran.out);
     let mail = post.mail("dev-ring");
@@ -1067,9 +1071,10 @@ fn a_row_closed_as_done_asks_its_owner_and_prints_the_writers() {
     assert_eq!(asks.count(), 1, "{mail:?}");
     assert_eq!(post.waiting(), 0, "{}", ran.out);
     let last = format!("{}: dev-ring owns no open row. Free rows that fit: none.", case.task);
-    let said: Vec<&str> = ran
+    let said: Vec<&str> = other
         .out
         .lines()
+        .chain(ran.out.lines())
         .filter(|line| line.contains(" owns no open row"))
         .collect();
     assert_eq!(said, [last], "the lead who writes reads of dev-ring, and not of itself");
@@ -1197,18 +1202,44 @@ fn an_offer_skips_a_member_a_person_stopped() {
     assert_eq!(offers.next(), [("dev-c".to_owned(), case.offer("", "C", row))]);
 }
 
+/// Break: leave the small rows out of the offer, or name them without their take lines or the sum.
+#[test]
+fn an_offer_ends_with_the_small_rows_for_the_same_pull_request() {
+    let case = Case::new();
+    let _post = case.daemon();
+    case.hire("dev-ring", "developer");
+    let head = "| row | owner | files | after | points | state |\n|---|---|---|---|---|---|\n";
+    let small = "| B | free (developer) | a.rs | | 1 | open |\n";
+    case.plan(&format!("{head}{small}"));
+    case.commit_plan();
+    let mut offers = case.offers();
+    let row = "| A | free (developer) | a.rs | | 2 | open |";
+    case.plan(&format!("{head}{row}\n{small}"));
+    case.commit_plan();
+    let co = case.home.path().join(&*CHECKOUT).join("bin/co");
+    let beside = format!(
+        "{}\nSmall free rows for the same pull request, 3 points with this one: `{} take {} B`.",
+        case.offer("", "A", row),
+        co.display(),
+        case.task
+    );
+    assert_eq!(offers.next(), [("dev-ring".to_owned(), beside)]);
+}
+
 /// A freed row reaches every developer but the one at work with a row to work on; one whose request waits for its
-/// reviews hears it, and so does one at rest, whatever it has open. Breaks: offer every developer, and dev-row hears row
+/// reviews hears it, and so does one at rest, with fewer than three rows to work on. Breaks: offer every developer, and dev-row hears row
 /// D; count an open request as work, and dev-pr hears nothing; ask nobody who is at rest, and dev-rest hears nothing;
-/// count a session that is down as one at rest, and dev-down hears row D.
+/// count a session that is down as one at rest, and dev-down hears row D;
+/// ask one at rest whatever it has open, and dev-full, with three rows, hears row D.
 #[test]
 fn a_freed_row_is_offered_to_developers_with_no_row_to_work_on() {
     let case = Case::new();
     case.daemon();
-    for key in ["dev-pr", "dev-row", "dev-idle", "dev-rest", "dev-down"] {
+    for key in ["dev-pr", "dev-row", "dev-idle", "dev-rest", "dev-down", "dev-full"] {
         case.hire(key, "developer");
     }
-    let _running = [case.session("dev-row", "busy"), case.session("dev-rest", "idle")];
+    let running = [("dev-row", "busy"), ("dev-rest", "idle"), ("dev-full", "idle")];
+    let _running = running.map(|(key, status)| case.session(key, status));
     let linked = PrLinked {
         url: pull(URL),
         author: String::new(),
@@ -1216,10 +1247,20 @@ fn a_freed_row_is_offered_to_developers_with_no_row_to_work_on() {
     case.folder
         .append(&case.task, &session("local_dev-pr"), Body::from(linked), None)
         .expect("dev-pr's open PR");
-    let free = ["C. ring", "E. bell", "F. gate", "G. door"]
-        .map(|label| format!("| {label} | free (developer) | `build/co/cli.py` |\n"));
+    let free = [
+        "C. ring", "E. bell", "F. gate", "G. door", "H. roof", "I. wall", "J. lamp",
+    ]
+    .map(|label| format!("| {label} | free (developer) | `build/co/cli.py` |\n"));
     case.plan(&format!("{OWNED}{}", free.concat()));
-    for (key, row) in [("dev-row", "C"), ("dev-pr", "E"), ("dev-rest", "F"), ("dev-down", "G")] {
+    for (key, row) in [
+        ("dev-row", "C"),
+        ("dev-pr", "E"),
+        ("dev-rest", "F"),
+        ("dev-down", "G"),
+        ("dev-full", "H"),
+        ("dev-full", "I"),
+        ("dev-full", "J"),
+    ] {
         let ran = case.co(key, &["take", &case.task, row], "");
         assert_eq!(ran.code, Some(0), "{}", ran.err);
     }
@@ -2062,6 +2103,51 @@ fn an_approve_over_a_decided_finding_reads_the_lead_s_message() {
     assert!(
         thread.contains("- 1: not fixed, the team lead leaves it open in M-0007"),
         "{thread}"
+    );
+}
+
+/// Breaks: record a verdict where none is given; ask at another commit than the head; take a command that names a note or
+/// checks for the question.
+#[test]
+fn a_verdict_without_a_decision_asks_the_reviewer_and_records_none() {
+    let desk = Desk::new();
+    let questions = desk.build.join("questions.toml");
+    fs::remove_file(&questions).expect("the shipped questions");
+    let refused = desk.verdict("peer", &[URL]).expect_err("nothing is asked").to_string();
+    assert!(refused.starts_with("name the decision"), "{refused}");
+    fs::write(
+        &questions,
+        r#"author = "Show each."
+asked_at_once = { small = 3, large = 5, lines = 100 }
+[[set]]
+name = "own"
+role = "developer"
+any = true
+[[set.question]]
+name = "case"
+text = "Which input is untried?"
+card = "cards/developer.md:5"
+"#,
+    )
+    .expect("questions of a role");
+    let asked = desk.verdict("peer", &[URL]).expect("the questions");
+    assert!(asked.contains("- case: Which input is untried?\n"), "{asked}");
+    assert_eq!(desk.verdict("peer", &[URL, "--sha", HEAD]).expect("the same"), asked);
+    assert!(!desk.thread().exists(), "no verdict is recorded");
+    assert_eq!(desk.sent.waiting(), 0);
+    let other = desk.verdict("peer", &[URL, "--sha", &"c".repeat(40)]);
+    assert!(other.expect_err("not the head").to_string().contains(" is at "));
+    let noted = desk.verdict("peer", &[URL, "--sha", HEAD, "--note", "a race"]);
+    assert!(
+        noted
+            .expect_err("no decision")
+            .to_string()
+            .starts_with("name the decision")
+    );
+    let out = desk.judge("peer", &["approve"]);
+    assert!(
+        out.contains("the verdict stands; 1 question(s) of your role have no answer."),
+        "{out}"
     );
 }
 

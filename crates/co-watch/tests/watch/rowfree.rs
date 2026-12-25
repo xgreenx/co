@@ -451,6 +451,7 @@ fn a_row_with_a_sign_of_work_or_something_to_wait_for_stays() {
     requested.log(PrRow {
         url: request,
         row: "Menu".to_owned(),
+        beside: Vec::new(),
     });
 
     let waits = Case::with(
