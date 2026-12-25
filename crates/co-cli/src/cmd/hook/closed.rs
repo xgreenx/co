@@ -23,10 +23,12 @@ use thiserror::Error;
 mod find;
 mod kinds;
 mod places;
+mod reach;
 
 use find::{Find, NAMES, PATHS, Pattern, RUNNERS};
 use kinds::kept_to;
 pub use places::Places;
+use reach::Reach;
 
 use crate::cmd::hook::heard::{Asked, SAYS, SHELLS, is_interpreter};
 use crate::cmd::hook::write::at;
@@ -1143,12 +1145,15 @@ impl Look<'_> {
     fn commands(&mut self, line: &str, filled: &str) -> Option<Named> {
         let started = self.folder.clone();
         let mut before = Then::Other;
-        let all = Ran::all(&INTO_COMMANDS.replace_all(filled, "$1| ("));
+        let read = |line: &str| Ran::all(&INTO_COMMANDS.replace_all(line, "$1| ("));
+        let all = read(filled);
+        let reach = all
+            .iter()
+            .any(|ran| deletes(ran) || started_on_names(ran).iter().any(deletes))
+            .then(|| Reach::of(filled, &all, read));
         let around = (self.hands_on, self.takers.clone(), self.deletes);
         self.hands_on = all.iter().any(opens_named);
         let reads = all.iter().any(|ran| ran.program == "read");
-        self.deletes |=
-            all.iter().flat_map(started_on_names).any(|ran| deletes(&ran)) || reads && all.iter().any(deletes);
         // The names it gets may be all it goes through, as those of `xargs rm -r`.
         let through = |ran: &Ran| Search::of(&on_folder(ran, "."), Beside::default()).is_some();
         let mut takers = all
@@ -1160,10 +1165,6 @@ impl Look<'_> {
         let itself = |ran: &Ran| started_by(ran).unwrap_or_else(|| ran.clone());
         let mut outer = all.iter().map(itself).filter(through).collect::<Vec<_>>();
         outer.extend(takers.iter().cloned());
-        // It may delete what a command inside its words prints.
-        let on_inner = all
-            .iter()
-            .any(|ran| deletes(ran) && ran.args.iter().any(|arg| arg.contains(['$', '`'])));
         self.takers = match reads {
             true => outer.clone(),
             false => takers,
@@ -1173,11 +1174,16 @@ impl Look<'_> {
         let named = all.into_iter().enumerate().find_map(|(at, ran)| {
             self.piped = mem::replace(&mut before, ran.then) == Then::Pipe;
             self.counted = counted.get(at).copied().unwrap_or_default();
+            self.deletes = around.2 || reach.as_ref().is_some_and(|reach| reach.handed(at));
             self.command(ran)
         });
         self.takers = outer;
-        self.deletes |= on_inner;
-        let named = named.or_else(|| self.inner(&Text::Line.inner(filled), &started));
+        let named = named.or_else(|| {
+            Text::Line.inner(filled).into_iter().find_map(|inner| {
+                self.deletes = around.2 || reach.as_ref().is_some_and(|reach| reach.inner(inner.line));
+                self.inner(&[inner], &started)
+            })
+        });
         (self.hands_on, self.takers, self.deletes) = around;
         let script = Script::from(line);
         let named = named.or_else(|| {
@@ -1288,12 +1294,15 @@ impl Look<'_> {
             .filter(|_| empties)
             .collect::<Vec<_>>();
         let emptied = Find::of(&words).folders.iter().copied();
+        let handed = self.deletes && self.goes_on(&ran);
+        let handed = handed.then(|| self.named_args(&ran)).into_iter().flatten();
         let mut changed = ran
             .written()
             .into_iter()
             .chain(ran.edited())
             .chain(named)
-            .chain(emptied);
+            .chain(emptied)
+            .chain(handed);
         if let Some(named) = changed.find_map(|word| self.word(word, true)) {
             return Some(named);
         }
@@ -1907,7 +1916,8 @@ impl<'r> Search<'r> {
             names,
             endings: kept_to(ran),
             left,
-            deletes: deletes(ran) || beside.goes_on && beside.deletes,
+            // What is moved away stands there no more.
+            deletes: deletes(ran) || program == "mv" || beside.goes_on && beside.deletes,
         })
     }
 
@@ -2071,14 +2081,26 @@ fn lists_names(words: &[&str]) -> bool {
     runners.all(|(at, _)| started(at))
 }
 
-/// Whether `ran` deletes files: itself, or by a program that a `find` starts on what it finds.
+/// Whether `ran` deletes files: itself, or by a program that it starts, as a `find` does on what it finds.
 fn deletes(ran: &Ran) -> bool {
-    let removes = |program: &str| REMOVERS.contains(&program.rsplit('/').next().unwrap_or_default());
-    let mut started = ran.args.iter().zip(ran.args.iter().skip(1));
-    removes(&ran.program)
-        || ran.program == "find"
-            && (ran.args.iter().any(|arg| arg == "-delete")
-                || started.any(|(runner, program)| RUNNERS.contains(&runner.as_str()) && removes(program)))
+    let alone = |ran: &Ran| {
+        let started = started_by(ran);
+        [Some(ran), started.as_ref()]
+            .into_iter()
+            .flatten()
+            .any(|ran| REMOVERS.contains(&ran.program.as_str()))
+    };
+    // A script may name its program by what it is given.
+    let in_script = |ran: &Ran| {
+        let script = ran.script().map(|script| Ran::all(&ran.args[script]));
+        script.is_some_and(|script| script.iter().any(|ran| alone(ran) || ran.program.starts_with('$')))
+    };
+    let removes = |ran: &Ran| alone(ran) || in_script(ran) || started_by(ran).as_ref().is_some_and(in_script);
+    let found = || {
+        let runs = (1..ran.args.len()).filter(|at| RUNNERS.contains(&ran.args[at - 1].as_str()));
+        ran.args.iter().any(|arg| arg == "-delete") || runs.map(|at| started_at(ran, at)).any(|ran| removes(&ran))
+    };
+    removes(ran) || ran.program == "find" && found()
 }
 
 /// Whether `ran` prints the name of each file it measures, as `du -a` does.

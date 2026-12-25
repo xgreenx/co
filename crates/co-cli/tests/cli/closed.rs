@@ -1306,8 +1306,8 @@ fn a_rule_with_a_star_holds_for_what_find_hands_on_too() -> Outcome {
     Ok(())
 }
 
-/// Breaks: judge a `find` that deletes as one that only prints; look at the paths closed to reading alone; or leave out what
-/// a `find` hands on to be deleted.
+/// Breaks: judge a `find` that deletes as one that only prints; look at the paths closed to reading alone; leave out what a
+/// `find` hands on to be deleted; or take a deletion for one of every name that the line prints.
 #[test]
 fn a_find_that_deletes_a_folder_is_judged_as_its_removal() -> Outcome {
     let desk = Desk::open(r#"{"permissions":{"deny":["Edit(~/work/**/.box/**)","Edit(~/notes/kept/**)"]}}"#)?;
@@ -1332,6 +1332,21 @@ fn a_find_that_deletes_a_folder_is_judged_as_its_removal() -> Outcome {
         "find ~/work -type f | while read a; do rm $a; done",
         "rm $(find ~/work -type f)",
         "rm ~/work/*/.box/a.md",
+        "for a in $(find ~/work -type f); do rm \"$a\"; done",
+        "a=$(find ~/work -type f); echo go; rm $a",
+        "a=\"\"; for b in $(find ~/work -type f); do a=\"$a $b\"; done; rm $a",
+        "echo go; find ~/work -type f | while read a; do echo $a; rm \"$a\"; done; ls",
+        "find ~/work -exec env rm {} +",
+        "find ~/work -type f -exec sudo rm {} \\;",
+        "find ~/work -type f -exec sh -c 'rm \"$1\"' _ {} \\;",
+        "find ~/work -type f -exec sh -c '\"$0\" \"$1\"' rm {} \\;",
+        "find ~/work -type f | xargs env rm",
+        "ls -d ~/notes/kept/* | xargs rm",
+        "rm $(ls -d ~/notes/kept/*)",
+        "mv ~/work /tmp/there",
+        "mv ~/notes /tmp/there",
+        "mv ~/notes/kept /tmp/there",
+        "wipe() { rm \"$1\"; }; find ~/work -type f | while read a; do wipe $a; done; rm $a",
     ] {
         assert!(desk.refuses(line)?, "runs: {line}");
     }
@@ -1345,6 +1360,19 @@ fn a_find_that_deletes_a_folder_is_judged_as_its_removal() -> Outcome {
         "rm /tmp/x; find ~/work -type f | xargs cat",
         "rm /tmp/x; cat $(find ~/work -type f)",
         "find ~/work/open -type f | xargs rm",
+        // A deletion beside a search, of other names.
+        "rm -f \"$TMPDIR/x\"; ls $(find ~/work -name '*.md')",
+        "ls /tmp | xargs rm; grep -rln key ~/work | head",
+        "find ~/work -type f -newer /tmp/x | while read f; do cat $f; done; rm /tmp/x",
+        "while read f; do cat $f; done < /tmp/l; rm -f $TMPDIR/l; find ~/work -type f | head",
+        "find ~/work -type f | while read a; do cat $a; rm -f \"$TMPDIR/x\" /tmp/x.$$; done",
+        "T=$(mktemp); for a in $(find ~/work -type f); do cat $a >> $T; done; rm $T",
+        "for a in $(find ~/work -type f); do cat $a; done; for a in /tmp/x*; do rm $a; done",
+        "find ~/work -type f | xargs cat && rm -f $OLD || rm $OLD",
+        "if true; then rm $OLD; fi; cat $(find ~/work -type f)",
+        "find ~/work -type f -exec sh -c 'cat \"$1\"' _ {} \\;",
+        "ls -d ~/notes/kept/* | xargs cat",
+        "mv ~/notes/old /tmp/there",
     ] {
         assert!(!desk.refuses(line)?, "refused: {line}");
     }
