@@ -18,6 +18,7 @@ use co_fixtures::Program;
 use co_fixtures::logs::Warnings;
 use co_fixtures::store::{Clones, GitStore, command, git};
 use co_store::log::LogRow;
+use co_store::publish::Spawn;
 use co_store::roster::Roster;
 use co_store::store::{CURRENT, HELD, MESSAGES, ROTATE_AT, Store, StoreError, Writers};
 use co_store::task::{TaskFile, Tasks};
@@ -410,26 +411,35 @@ fn a_commit_git_refuses_takes_the_write_back() {
     assert_eq!(fixture.subjects().len(), 1);
 }
 
-/// git is given up on after it committed, and what HEAD holds can't be read either: the write stays on the disk, so a
-/// caller who tries again doesn't write it twice. Break: take the files back whenever HEAD doesn't say it holds them.
+/// git fails during the commit, and what HEAD holds can't be read either: the write answers that it may stand and
+/// leaves its files, and the next write finds HEAD as the commit left it, committed or not. Breaks: take the files back
+/// whatever HEAD holds, or answer well.
 #[test]
-fn a_write_whose_commit_cannot_be_told_stays() {
-    let fixture = GitStore::opened();
-    let store = fixture.store_with(Watched::new(|call| {
-        let done = call.run()?;
-        if call.sub == "commit" || call.sub == "ls-tree" {
-            return Err(given_up());
-        }
-        Ok(done)
-    }));
-    let (written, said) = Warnings::during(|| store.send_back());
-    written.expect("the write stands");
-    assert!(
-        said.contains("git failed, and whether it committed the write is unknown"),
-        "{said}"
-    );
-    assert_eq!(fixture.subjects().len(), 1);
-    assert_eq!(fixture.status(), "");
+fn a_write_whose_commit_cannot_be_told_may_stand() {
+    for commits in [true, false] {
+        let fixture = GitStore::opened();
+        let failing = Arc::new(AtomicBool::new(true));
+        let fails = Arc::clone(&failing);
+        let store = fixture.store_with(Watched::new(move |call| {
+            let failing = fails.load(Ordering::SeqCst);
+            if failing && call.sub == "commit" && !commits {
+                return Err(refused());
+            }
+            let done = call.run()?;
+            if failing && (call.sub == "commit" || call.sub == "ls-tree") {
+                return Err(given_up());
+            }
+            Ok(done)
+        }));
+        assert!(
+            matches!(store.send_back(), Err(StoreError::MayStand { .. })),
+            "{commits}"
+        );
+        failing.store(false, Ordering::SeqCst);
+        fixture.next_write();
+        assert_eq!(fixture.committed(LOG).contains(VERDICT), commits, "{commits}");
+        assert_eq!(fixture.status(), "", "{commits}");
+    }
 }
 
 #[test]
@@ -472,24 +482,42 @@ fn a_write_says_what_waits_once_the_oldest_waited_a_minute() {
     }
 }
 
-/// A write whose look at what waits for co publish fails says so, since the commits may stay on this machine. Break:
-/// return on that error unheard.
+/// A write whose look at what waits for co publish fails says so and starts the publisher all the same, since the
+/// commits may stay on this machine. Breaks: return on that error unheard, or return after saying it.
 #[test]
-fn a_write_says_when_it_cannot_tell_what_waits() {
+fn a_write_says_when_it_cannot_tell_what_waits_and_publishes() {
     let fixture = GitStore::open();
     let remote = fixture.root().join(".git/refs/remotes/origin");
     fs::create_dir_all(&remote).expect("the remote's refs");
     fs::write(remote.join("tasks"), format!("{}\n", "1".repeat(40))).expect("a ref to no object");
-    let (written, said) = Warnings::during(|| {
-        fixture
-            .store()
-            .log("reminders", "reminder", |_| Ok::<_, StoreError>(vec!["{}".to_owned()]))
-    });
+    // The stand-in publisher and its pipe sit in the store's own git folder, which the store's writes never read.
+    let folder = fixture.root().join(".git");
+    let started = folder.join("started");
+    let made = process::Command::new("/usr/bin/mkfifo")
+        .arg(&started)
+        .status()
+        .expect("mkfifo runs");
+    assert!(made.success());
+    let program = folder.join("publish");
+    fs::write(&program, format!("#!/bin/sh\necho started > '{}'\n", started.display())).expect("the publisher");
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).expect("it runs");
+    let store = fixture
+        .store()
+        .publishing(Spawn::new(program, folder.join("publish.log")));
+    let (written, said) =
+        Warnings::during(|| store.log("reminders", "reminder", |_| Ok::<_, StoreError>(vec!["{}".to_owned()])));
     written.expect("the write");
     assert!(
         said.contains("co-store: what waits for co publish is unknown"),
         "{said}"
     );
+    // The pipe opens once the publisher writes to it.
+    let (heard, hears) = mpsc::channel();
+    thread::spawn(move || drop(heard.send(fs::read_to_string(&started))));
+    let started = hears
+        .recv_timeout(Duration::from_secs(30))
+        .expect("the publisher starts");
+    assert_eq!(started.expect("its word"), "started\n");
 }
 
 /// Unpublished time is told by the store's clock, as its events' times are.

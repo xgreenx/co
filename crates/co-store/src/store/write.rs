@@ -313,9 +313,9 @@ impl<'s> Write<'s> {
         let Err(error) = landed else {
             return Ok(());
         };
-        // git may fail, or be given up on, after it moved the branch. Where that can't be told, the write stays on the
-        // disk: a commit that did not happen takes it with the next write, and a caller who tries again doesn't write
-        // it twice.
+        // git may fail, or be given up on, after it moved the branch. Where that can't be told, the files stay as
+        // written, since taking them back could leave HEAD ahead of the disk, and the caller hears that the write may
+        // stand.
         match store.committed(if owned.is_empty() { &after } else { &owned }) {
             Ok(true) => {
                 tracing::warn!(%error, "git failed after it committed the write, which stands");
@@ -323,8 +323,10 @@ impl<'s> Write<'s> {
             }
             Ok(false) => {}
             Err(unread) => {
-                tracing::warn!(%error, %unread, "git failed, and whether it committed the write is unknown; it stays");
-                return Ok(());
+                return Err(StoreError::MayStand {
+                    failed: Box::new(error),
+                    unread: Box::new(unread),
+                });
             }
         }
         if let Err(undo) = self.undo(&before, &after) {
