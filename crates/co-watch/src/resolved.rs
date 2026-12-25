@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use co_core::{Body, FileStamp, Finished, MANAGER, PrState, Refusal};
@@ -22,8 +23,6 @@ use crate::duty::{Duty, News, Tell};
 
 /// How long the duty sleeps where nothing it hears of brings a pass.
 const PACE: Duration = Duration::from_secs(60 * 60);
-/// How long it sleeps while a free row waits for a member to come to rest, which changes nothing in the store.
-const RESTS: Duration = Duration::from_secs(5 * 60);
 /// How long one wait for a change of the store lasts.
 const IDLE: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -51,8 +50,8 @@ pub struct Resolved<O> {
     pub room: Arc<Room>,
     /// Who hears of a free row.
     pub offers: O,
-    /// Whether the last pass left a free row that nobody heard of.
-    pub owes: bool,
+    /// Whether the last pass left a free row whose takers are all at work: the news follows the sessions then.
+    pub owes: Arc<AtomicBool>,
 }
 
 /// What the duty keeps between passes.
@@ -329,14 +328,14 @@ impl<O: Offering> Duty for Resolved<O> {
 
     /// A day that a row names begins with no change of the store.
     fn every(&self, now: Timestamp) -> Duration {
-        let pace = if self.owes { RESTS } else { PACE };
-        pace.min(now.until_next_day())
+        PACE.min(now.until_next_day())
     }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
         Ok(Some(Box::new(PlanNews {
             store: Arc::clone(&self.store),
             room: Arc::clone(&self.room),
+            owes: Arc::clone(&self.owes),
             moves: None,
             seen: None,
         })))
@@ -373,7 +372,7 @@ impl<O: Offering> Duty for Resolved<O> {
             }
         }
         let ends = look.open().map(|task| (task.id.clone(), Look::ends(task).count()));
-        self.owes = !owed.is_empty();
+        self.owes.store(!owed.is_empty(), Ordering::SeqCst);
         *told = ResolvedTold {
             waiting: Some(waiting),
             owed,
@@ -394,13 +393,22 @@ struct Seen {
     outside: [usize; 4],
 }
 
+/// How many changes were counted: of the store, and of the sessions while these count.
+#[derive(Clone, Copy, PartialEq)]
+struct Followed {
+    store: u64,
+    sessions: Option<u64>,
+}
+
 /// What wakes the duty: another text of an open task's plan, a task opened, closed, paused or let go on, or a pull
-/// request linked, settled or opened again, or a release published.
+/// request linked, settled or opened again, or a release published. While a free row waits for a member at rest, a
+/// change of the sessions too.
 struct PlanNews {
     store: Arc<ReadStore>,
     room: Arc<Room>,
-    /// How many changes of the store the last look followed.
-    moves: Option<u64>,
+    owes: Arc<AtomicBool>,
+    /// How many changes the last look followed.
+    moves: Option<Followed>,
     /// None before the first look, and after one that failed, which the pass tells of.
     seen: Option<Seen>,
 }
@@ -433,15 +441,20 @@ impl News for PlanNews {
         loop {
             let seen = self.moves;
             let moves = self.room.wait(Instant::now() + IDLE, |_| {
-                let moves = self.room.moves(Part::Store);
+                let owes = self.owes.load(Ordering::SeqCst);
+                let moves = Followed {
+                    store: self.room.moves(Part::Store),
+                    sessions: owes.then(|| self.room.moves(Part::Staff)),
+                };
                 (seen != Some(moves)).then_some(moves)
             });
-            if moves.is_none() {
+            let Some(moves) = moves else {
                 continue;
-            }
-            self.moves = moves;
+            };
+            self.moves = Some(moves);
+            let rests = moves.sessions.is_some() && moves.sessions != seen.and_then(|seen| seen.sessions);
             let look = self.look().ok();
-            if look.is_none() || look != self.seen {
+            if rests || look.is_none() || look != self.seen {
                 self.seen = look;
                 return Ok(());
             }

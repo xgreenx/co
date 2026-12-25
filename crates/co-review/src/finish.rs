@@ -427,13 +427,13 @@ impl Company<'_> {
         store.write(|write| {
             let task = write.load(task_id.as_str())?;
             let staff = self.staff()?;
-            let owner = self.owner_ended(&task, &staff, &row, how)?;
             let before = Waits::of(&write.tasks()?.tasks, |id| write.text(id, TaskFile::Plan), write.now())?;
             let row = Company::one_row(
                 task_id,
                 &Plan::from(write.text(&task.id, TaskFile::Plan)?.as_str()),
                 &words,
             )?;
+            let owner = self.owner_ended(&task, &staff, &row, how)?;
             if row.closed() {
                 let at = task.events.iter().rev().find_map(|event| match &event.body {
                     Body::Finished(finished) if finished.row == row.id() => {

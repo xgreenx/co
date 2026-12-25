@@ -9,6 +9,7 @@ use co_core::{Finished, Paused, PrLinked, PrSettled, PrState, Refusal, Resumed};
 use co_fixtures::pr;
 use co_fixtures::tasks::{pull, session, step};
 use co_messages::messages::record::Wake;
+use co_messages::messages::room::Part;
 use co_store::Row;
 use co_store::task::{Step, Task};
 use co_watch::duty::{Duty as _, Passed, Tell};
@@ -94,7 +95,7 @@ impl Desk {
             store: Arc::clone(self.store.reading()),
             room: Arc::clone(&self.room),
             offers,
-            owes: false,
+            owes: Arc::default(),
         }
     }
 
@@ -219,7 +220,8 @@ fn a_free_row_is_offered_once_when_its_wait_ends() {
     assert!(sent[0].text.contains("no member can take it"), "{}", sent[0].text);
 }
 
-/// Break: tell the lead that no member can take the row, or forget it once nobody at rest heard of it.
+/// Breaks: tell the lead that no member can take the row, or forget it once nobody at rest heard of it; follow the
+/// store alone, and the last wait never ends.
 #[test]
 fn a_free_row_is_offered_once_a_member_comes_to_rest() {
     let free = "| Last | free (developer) | Mark | waiting |";
@@ -227,11 +229,11 @@ fn a_free_row_is_offered_once_a_member_comes_to_rest() {
     assert_eq!(desk.heard(), []);
     desk.after(&["| Mark | dry-developer | | done |", free]);
     let mut busy = desk.duty(AtWork);
-    let noon = "2026-12-18T12:00:00Z".parse().unwrap();
-    for _ in 0..2 {
-        assert_eq!(desk.duties.turn(&mut busy), Passed::Told(Vec::new()));
-        assert_eq!(busy.every(noon), Duration::from_secs(5 * 60));
-    }
+    let mut news = busy.news().unwrap().unwrap();
+    news.wait().unwrap();
+    assert_eq!(desk.duties.turn(&mut busy), Passed::Told(Vec::new()));
+    desk.room.moved(Part::Staff);
+    news.wait().unwrap();
     assert_eq!(desk.heard(), [told(PEER, "T-0001 Last is free")]);
     assert_eq!(desk.heard(), []);
 }
