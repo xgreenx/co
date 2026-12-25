@@ -192,7 +192,7 @@ fn a_row_that_gets_another_name_tells_which_steps_it_leaves() {
         .expect("a plan");
     assert!(!kept.contains("stay behind"), "{kept}");
     let told = desk.plans(&PLAN.replace("Page:", "Sheet:"), &[]).expect("a plan");
-    assert!(told.contains("no row Page now"), "{told}");
+    assert!(told.contains("row Page goes on no more"), "{told}");
     assert!(told.contains("1 of 3 done"), "{told}");
     assert!(
         told.ends_with("- draw it (done)\n- print it\n- see it live\n"),
@@ -244,6 +244,18 @@ fn a_step_with_a_credential_is_refused_and_kept_nowhere() {
         desk.steps("developer", "Sign", &[]).as_deref(),
         Ok("0 of 0 steps done\n")
     );
+}
+
+/// Break: say nothing of the steps of a row that the plan drops, which is how a taken one moves.
+#[test]
+fn a_dropped_row_tells_which_steps_it_leaves() {
+    let desk = Rows::new();
+    desk.writes("developer", "Page", "draw it\nprint it\nsee it live")
+        .expect("steps");
+    let page = "| Page: its part | dry-developer |  | 2 | open |";
+    let dropped = PLAN.replace(page, &page.replace("open", "dropped"));
+    let told = desk.plans(&dropped, &[]).expect("a plan");
+    assert!(told.ends_with("- draw it\n- print it\n- see it live\n"), "{told}");
 }
 
 /// Breaks: lose the marks of a row that gets another name; say that its steps stayed behind though they went along; or

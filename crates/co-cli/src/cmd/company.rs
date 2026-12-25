@@ -2202,8 +2202,8 @@ impl Post<'_, '_> {
         }
         for (row, steps) in co.steps_left(id, planned)? {
             self.out.print(format_args!(
-                "{id}: the plan has no row {row} now, and its steps stay behind, {steps} done. `co plan steps` of \
-                 the row it is now takes them over with the one line `from {id}/{row}`:\n"
+                "{id}: row {row} goes on no more under this name, and its steps stay behind, {steps} done. Where another row \
+                 goes on with it, `co plan steps` of that one takes them over with the one line `from {id}/{row}`:\n"
             ))?;
             for step in steps.iter() {
                 let done = if step.mark.is_some() { " (done)" } else { "" };

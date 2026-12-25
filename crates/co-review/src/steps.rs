@@ -6,7 +6,7 @@ use co_store::order::Subtask;
 use co_store::steps::{GivenSteps, RowList, RowStep, RowSteps, StepList, StepRow, Steps};
 use co_store::store::Write;
 use co_store::task::{TaskFile, Tasks as _};
-use co_store::{Plan, Points};
+use co_store::{Plan, Points, Row, RowState};
 
 use crate::company::{Company, CompanyError};
 use crate::plan::{HandFile, Planned, Rewrite};
@@ -136,15 +136,16 @@ impl Company<'_> {
         Ok(lines)
     }
 
-    /// The steps that the write `planned` of a plan of `task` left behind: those of each row that was open, whose name
-    /// the plan has no more and whose steps no other row of it took over.
+    /// The steps that the write `planned` of a plan of `task` left behind: those of each row that was open, that it
+    /// dropped or whose name it took out, and whose steps no other row of the plan took over.
     pub fn steps_left(&self, task: &TaskId, planned: &Planned) -> Result<Vec<(String, Steps)>, CompanyError> {
         if planned.file != HandFile::Plan {
             return Ok(Vec::new());
         }
         let after = Plan::from(planned.after.as_str()).rows();
         let mut gone = Plan::from(planned.before.as_str()).open_rows();
-        gone.retain(|row| !after.iter().any(|stands| stands.id() == row.id()));
+        let goes_on = |row: &Row| RowState::ended(row) != Some(RowState::Dropped);
+        gone.retain(|row| !after.iter().any(|stands| stands.id() == row.id() && goes_on(stands)));
         if gone.is_empty() {
             return Ok(Vec::new());
         }
