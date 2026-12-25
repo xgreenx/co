@@ -299,6 +299,11 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
         let questions = self.sends.room.of(&ids)?;
         let steps = all.iter().flat_map(|task| &task.events);
         let steps = steps.filter(|step| step.session != WATCHER).map(|step| step.at.into());
+        // No pass runs while a hold stands, so each is over.
+        let mut still = Still::between(steps, now);
+        for (from, to) in Roster::of(&*self.store)?.ended_holds {
+            still.add(from.into(), to.into());
+        }
         let staff = self.attendance.rows()?;
         let waits = Waits::of(all, |id| self.store.text(id, TaskFile::Plan), now, &questions)?;
         let rows = open.iter().flat_map(|task| waits.rows(&task.id));
@@ -307,7 +312,7 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
             _ => None,
         });
         Ok(Look {
-            still: Still::between(steps, now),
+            still,
             members: self.members(&takers.collect(), &staff, told, now)?,
             staff,
             waits,
@@ -325,7 +330,6 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
         told: &RowfreeTold,
         now: Timestamp,
     ) -> Result<BTreeMap<String, Still>, RowfreeError> {
-        let held = Roster::of(&*self.store)?.hold.map(|hold| hold.at);
         let mut members = told.still.clone();
         members.retain(|name, _| takers.contains(name.as_str()));
         for member in staff.iter().filter(|member| takers.contains(member.name.as_str())) {
@@ -334,14 +338,13 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
                 Presence::Idle => self.attendance.limited(member),
                 Presence::Working | Presence::Headless | Presence::Down => false,
             };
-            if held.is_none() && !stops {
+            if !stops {
                 continue;
             }
             let still = members.entry(member.name.clone()).or_default();
             // One that the last pass found stopped as well was so all the while.
             let before = told.looked.filter(|looked| still.end() == Some(*looked));
-            let own = member.since.filter(|_| stops);
-            let since = held.into_iter().chain(own).map(Timestamp::from).chain(before).min();
+            let since = member.since.map(Timestamp::from).into_iter().chain(before).min();
             still.add(since.unwrap_or(now), now);
         }
         Ok(members)

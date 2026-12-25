@@ -320,6 +320,8 @@ pub struct Roster {
     pub revokes: Vec<Prompted>,
     /// When the owner's latest hold began, lifted or not.
     last_held: Option<At>,
+    /// Each hold that was lifted: when it began and when it ended, oldest first.
+    pub ended_holds: Vec<(At, At)>,
     /// The prompts and the words that said a hold, lifted or not.
     holds: BTreeSet<String>,
 }
@@ -412,12 +414,13 @@ impl Roster {
                     None => self.revokes.push(revoke),
                 }
             }
-            Change::Lifted { entry, stops, .. } => {
+            Change::Lifted { at, entry, stops, .. } => {
                 self.lifts.insert(entry);
                 match stops {
                     Some(Stops { said, members }) => self.lifted.extend(members.into_iter().map(|m| (m, said))),
                     None => {
-                        self.hold = None;
+                        let began = self.hold.take().and(self.last_held);
+                        self.ended_holds.extend(began.map(|began| (began, at)));
                         self.unlifted = Unlifted::default();
                     }
                 }

@@ -566,7 +566,6 @@ fn time_in_which_nobody_works_counts_for_no_row() {
 enum Stop {
     State(Presence),
     Limit,
-    Hold,
 }
 
 impl Case {
@@ -577,43 +576,27 @@ impl Case {
         match stop {
             Stop::State(state) => self.peer(Some(state)),
             Stop::Limit => self.rows.1.store(true, Ordering::Relaxed),
-            Stop::Hold => {
-                let (entry, words) = ("entry-1".to_owned(), "Everybody stops.".to_owned());
-                self.desk.roster(Change::Held { at, entry, words }, "held");
-            }
         }
     }
 
-    /// It can work again at `at`.
-    fn goes_on(&self, at: &str) {
+    /// It can work again.
+    fn goes_on(&self) {
         self.peer(Some(Presence::Idle));
         self.rows.1.store(false, Ordering::Relaxed);
-        let lifted = Change::Lifted {
-            at: At::from(at.parse::<Timestamp>().unwrap()),
-            entry: "entry-2".to_owned(),
-            words: "Go on.".to_owned(),
-            stops: None,
-        };
-        self.desk.roster(lifted, "lifted");
     }
 }
 
 /// Breaks, one a stop: leave its arm out of `members`. And: forget what the passes before found.
 #[test]
 fn time_in_which_its_member_cannot_work_counts_for_no_row() {
-    for stop in [
-        Stop::State(Presence::Off),
-        Stop::State(Presence::Stuck),
-        Stop::Limit,
-        Stop::Hold,
-    ] {
+    for stop in [Stop::State(Presence::Off), Stop::State(Presence::Stuck), Stop::Limit] {
         let case = Case::new();
         // Ten hours at work, fourteen stopped, and fourteen at work again.
         case.stops(stop, "2026-12-17T20:00:00Z");
         for now in ["2026-12-17T20:00:00Z", "2026-12-18T04:00:00Z", NOW] {
             assert_eq!(case.told_at(now), [], "{stop:?} at {now}");
         }
-        case.goes_on(NOW);
+        case.goes_on();
         assert_eq!(case.told_at("2026-12-18T23:59:00Z"), [], "{stop:?}, a minute early");
         assert_eq!(
             case.told_at("2026-12-19T00:00:00Z"),
@@ -621,6 +604,28 @@ fn time_in_which_its_member_cannot_work_counts_for_no_row() {
             "{stop:?}"
         );
     }
+}
+
+/// Break: leave the holds that ended out of `look`.
+#[test]
+fn a_hold_of_all_work_counts_for_no_row() {
+    let case = Case::new();
+    let at = |at: &str| At::from(at.parse::<Timestamp>().unwrap());
+    let held = Change::Held {
+        at: at("2026-12-17T20:00:00Z"),
+        entry: "entry-1".to_owned(),
+        words: "Everybody stops.".to_owned(),
+    };
+    case.desk.roster(held, "held");
+    let lifted = Change::Lifted {
+        at: at(NOW),
+        entry: "entry-2".to_owned(),
+        words: "Go on.".to_owned(),
+        stops: None,
+    };
+    case.desk.roster(lifted, "lifted");
+    assert_eq!(case.told_at("2026-12-18T23:59:00Z"), [], "a minute early");
+    assert_eq!(case.told_at("2026-12-19T00:00:00Z"), [(PEER.to_owned(), asks(AT))]);
 }
 
 /// Break: judge a stopped member's row as anybody's.
