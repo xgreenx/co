@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use co_core::company::OWNER_WORD;
 use co_core::{
     At, Blocker, Body, Build, Clock, CompanyRoles, Config, Decision, ForWhom, MANAGER, MergeTable, PinnedLine,
-    PullRequestRef, Refusal, ReposAdded, TaskId, Verdict,
+    PullRequestRef, QuestionId, Refusal, ReposAdded, TaskId, Verdict,
 };
 use co_fixtures::store::Clones;
 use co_fixtures::tasks::{REPO, TaskFolder, URL, subject, verdict_of};
@@ -21,7 +21,7 @@ use co_review::company::{Company, CompanyError};
 use co_review::holds::Holds;
 use co_review::plan::{HandFile, Rewrite};
 use co_store::log::LogRow as _;
-use co_store::raised::{Raised, RaisedId, Stands, TaskQuestions, TellsQuestions};
+use co_store::raised::{Answer, Raised, RaisedId, Stands, TaskQuestions, TellsQuestions};
 use co_store::roster::{Change, FOLDER, Session};
 use co_store::store::{Store, StoreError, Writer, Writers};
 use co_store::task::{LoadError, NoCarry, Tasks};
@@ -99,8 +99,13 @@ impl Holds for &Told {
     }
 }
 
-/// The questions a test sets; none, and nobody tells them.
-pub(crate) struct AskedOf(pub(crate) RefCell<Option<Vec<Raised>>>);
+/// The questions a test sets, none and nobody tells them, how the ended ones were answered, and the task each one of
+/// them was asked in where that is one task alone; the others are told of every task asked about.
+pub(crate) struct AskedOf(
+    pub(crate) RefCell<Option<Vec<Raised>>>,
+    pub(crate) RefCell<Vec<(QuestionId, Answer)>>,
+    pub(crate) RefCell<BTreeMap<QuestionId, TaskId>>,
+);
 
 /// The question `id` to the manager, which blocks nothing and `stands` so.
 pub(crate) fn question(id: &str, stands: Stands) -> Outcome<Raised> {
@@ -128,10 +133,17 @@ impl TellsQuestions for AskedOf {
         let told = told.ok_or_else(|| Refusal::new("nobody tells the open questions"))?;
         let each = |task: &TaskId| {
             told.iter()
+                .filter(|raised| {
+                    let RaisedId::Question(id) = &raised.id else {
+                        return true;
+                    };
+                    self.2.borrow().get(id).is_none_or(|asked_in| asked_in == task)
+                })
                 .map(|raised| (task.clone(), raised.clone()))
                 .collect::<Vec<_>>()
         };
-        Ok(tasks.iter().flat_map(each).collect())
+        let told: TaskQuestions = tasks.iter().flat_map(each).collect();
+        Ok(told.answered(self.1.borrow().clone()))
     }
 }
 
@@ -199,7 +211,11 @@ impl Desk {
             build,
             config,
             holds: Told(RefCell::new(Some(Vec::new()))),
-            questions: AskedOf(RefCell::new(Some(Vec::new()))),
+            questions: AskedOf(
+                RefCell::new(Some(Vec::new())),
+                RefCell::new(Vec::new()),
+                RefCell::new(BTreeMap::new()),
+            ),
             later: None,
             task,
             id: OnceCell::new(),
@@ -310,6 +326,12 @@ impl Desk {
     /// The same desk where the company names next pieces to `served`.
     pub(crate) fn naming(mut self, served: ForWhom) -> Desk {
         self.config.routing.next_piece = served;
+        self
+    }
+
+    /// The same desk where a row that names a member who has not begun it is open to the others of its role.
+    pub(crate) fn sharing(mut self) -> Desk {
+        self.config.routing.named_rows_free = Some(Timestamp::UNIX_EPOCH.into());
         self
     }
 

@@ -2,7 +2,6 @@
 //! from `co-watch`, written by the daemon from the facts it checks, as Python's watcher writes them; and the watcher's
 //! own messages its timed duties send.
 
-use std::collections::BTreeSet;
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -82,7 +81,9 @@ fn directory() -> Directory {
         .into(),
         aliases: Default::default(),
         former: Default::default(),
-        staff: [ME, LEAD, BOSS].map(str::to_owned).into_iter().collect::<BTreeSet<_>>(),
+        staff: [(ME, "developer"), (LEAD, "team-lead"), (BOSS, "manager")]
+            .map(|(member, role)| (member.to_owned(), role.to_owned()))
+            .into(),
         ..Directory::default()
     }
 }

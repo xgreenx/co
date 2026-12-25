@@ -11,13 +11,14 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{Command, CommandRunner, Env, System};
+use co_core::{CliTokens, Command, CommandRunner, Env, System};
 use co_sys::OwnFolder as _;
 use serde::Deserialize;
 
 use crate::usage::ReadUsage;
 use crate::{
-    Adapter, AdapterError, Card, Conversation, Ended, Heard, Install, MemberEnv as _, Output, Turn, Vendor, Written,
+    Adapter, AdapterError, Card, Conversation, Counted, Ended, Heard, Install, MemberEnv as _, Output, Turn, Vendor,
+    Written,
 };
 
 mod usage;
@@ -130,6 +131,37 @@ enum Event {
     Progress,
 }
 
+/// What a line `codex exec --json` prints counts.
+#[derive(Deserialize)]
+#[serde(tag = "type")]
+enum Count {
+    /// A finished turn names what its thread used so far.
+    #[serde(rename = "turn.completed")]
+    Thread { usage: ThreadUsage },
+    /// Every other line counts nothing.
+    #[serde(other)]
+    None,
+}
+
+/// A thread's tokens since it started, the turns before this process included.
+#[derive(Deserialize)]
+struct ThreadUsage {
+    /// All input, the cached part included.
+    input_tokens: u64,
+    cached_input_tokens: u64,
+    output_tokens: u64,
+}
+
+impl ThreadUsage {
+    fn tokens(&self) -> Option<CliTokens> {
+        Some(CliTokens {
+            input: self.input_tokens.checked_sub(self.cached_input_tokens)?,
+            cache_read: self.cached_input_tokens,
+            output: self.output_tokens,
+        })
+    }
+}
+
 /// A failed turn's error.
 #[derive(Deserialize)]
 struct Failure {
@@ -207,32 +239,6 @@ impl Codex {
         self.home.make_own().map_err(io)?;
         fs::set_permissions(&self.home, Permissions::from_mode(0o700)).map_err(io)
     }
-
-    /// Whether Codex holds a sign-in, by `codex login status` run as the summons run it; with none, the member halts
-    /// on the owner's step.
-    fn signed_in(&self, card: &Card, home: &Path) -> Result<(), AdapterError> {
-        let mut argv = vec![self.executable.clone(), "login".to_owned(), "status".to_owned()];
-        argv.extend(Switch::of(STORE).args());
-        let ran = |source| AdapterError::Run {
-            vendor: Vendor::Codex,
-            source,
-        };
-        let done = System::default()
-            .run(&Command::new(argv, STATUS_WITHIN).env(Env::of_member(home, &self.env())))
-            .map_err(ran)?;
-        if done.code == Some(1) {
-            return Err(AdapterError::SignIn {
-                vendor: Vendor::Codex,
-                why: format!(
-                    "is missing: {} needs `codex login --device-auth` under its CODEX_HOME, {}, which {OWNER} \
-                     runs in a terminal",
-                    card.name,
-                    self.home.display()
-                ),
-            });
-        }
-        done.checked().map(drop).map_err(ran)
-    }
 }
 
 /// The adapter that runs the CLI `install` names.
@@ -259,6 +265,31 @@ impl Adapter for Codex {
         self.keep_home()?;
         self.signed_in(card, home)?;
         Ok(Vec::new())
+    }
+
+    /// By `codex login status`, run as the summons run it.
+    fn signed_in(&self, card: &Card, home: &Path) -> Result<(), AdapterError> {
+        let mut argv = vec![self.executable.clone(), "login".to_owned(), "status".to_owned()];
+        argv.extend(Switch::of(STORE).args());
+        let ran = |source| AdapterError::Run {
+            vendor: Vendor::Codex,
+            source,
+        };
+        let done = System::default()
+            .run(&Command::new(argv, STATUS_WITHIN).env(Env::of_member(home, &self.env())))
+            .map_err(ran)?;
+        if done.code == Some(1) {
+            return Err(AdapterError::SignIn {
+                vendor: Vendor::Codex,
+                why: format!(
+                    "is missing: {} needs `codex login --device-auth` under its CODEX_HOME, {}, which {OWNER} \
+                     runs in a terminal",
+                    card.name,
+                    self.home.display()
+                ),
+            });
+        }
+        done.checked().map(drop).map_err(ran)
     }
 
     fn skills(&self) -> PathBuf {
@@ -294,6 +325,17 @@ impl Adapter for Codex {
                 Ok(event) => event.heard(line),
                 Err(_) => Heard::unread(line),
             },
+        }
+    }
+
+    fn model(&self) -> &str {
+        &self.model
+    }
+
+    fn counted(&self, line: &str) -> Option<Counted> {
+        match serde_json::from_str(line).ok()? {
+            Count::Thread { usage } => usage.tokens().map(Counted::Conversation),
+            Count::None => None,
         }
     }
 

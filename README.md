@@ -98,11 +98,12 @@ Every file of the settings, those it leaves out too, has an example in `crates/c
 |---|---|
 | `company.toml` | the owner, the company's repository, its GitHub App and its folders; `program` is the repository of `co`'s own code, for `co update`; `public` lists your own repositories that strangers read: what a member writes there or in `program` with `gh` first passes `build/names.sh text`, a program of yours that ends with 1 where it finds a word you don't want read. Without it nothing is sent there |
 | `roles.toml`, `templates`, `briefs`, `docs/org.md` | the roles, and the texts their prompts are made from; a role's `effort` (`medium` where unset), `user_servers = true` for a role whose sessions load your own MCP servers, `records = true` for one that may write a knowledge record |
-| `routing.toml` | the triage questions, which reviews a change needs, and in `next_piece` which members hear of their next piece of work as a turn ends |
+| `routing.toml` | the triage questions, which reviews a change needs, and in `next_piece` which members hear of their next piece of work as a turn ends; from the moment in `named_rows_free` a row that names a member who has not begun it is open to the others of its role |
 | `approvals.toml` | who merges and releases what, and what no stored text may hold |
 | `app.toml` | the GitHub App's id, key file and installations |
 | `reviews.toml`, `limits.toml` | the roles that review, and what a member never takes |
 | `asks.toml` | whose turn is held while a reply of theirs asks the owner for something that stands on no item of the owner's list: `holds = ["manager"]`, by role. A small model call reads each such reply, about a cent or two. Without the file nobody is held |
+| `consents.toml` | the lists whose new entries somebody agrees to before they merge, such as the accepted licences: `repo`, the TOML file in `path`, the key of its `list`, the `topic` of `routing.toml` whose owner answers, and the question in `ask`, `yes`, `no` and `undo`. The author of a pull request that adds an entry gets the `co ask` command at its link and at the push. Without the file nobody is asked |
 | `projects.toml` | the repositories of each project |
 | `issues.toml`, `runs.toml`, `alerts.toml` | the issues, workflow runs and alerts a role is told of; the main branches whose red checks are told to who broke them |
 | `deploys.toml` | the workflows whose runs deploy something: how each run ended stands in its task's log |
@@ -251,6 +252,15 @@ With `cargo nextest run`, a test that hangs fails after three minutes and shows 
 
 A test waits for the event it is about. Where it has to compare times, it compares with the wait it must not sit out, far apart, such as 5 s against 10 s: a loaded machine takes a second for what usually takes a millisecond.
 
+## Describe a change
+
+A change that somebody who uses `co` notices adds a file to `changes/`, so that two pull requests never meet in `CHANGELOG.md`. It holds one list item, as it is to stand there. Its name ends with the section: `faster-plan.changed.md`, or `.do.md` for what a company has to do and `.may.md` for what it may add.
+
+```sh
+python3 -I changes/changes.py             # prints the next version's part
+python3 -I changes/changes.py cut 0.3.0   # writes it into CHANGELOG.md and deletes the files
+```
+
 ## Layout
 
 Each folder in `crates` is one crate; its `Cargo.toml` says in a line what it does. A crate uses only crates of a lower `layer`, the number in its `Cargo.toml`, and a test checks that. Good places to begin are `co-core` for the stored formats, `co-store` for the tasks and `co-cli` for the commands.
@@ -263,6 +273,7 @@ Each folder in `crates` is one crate; its `Cargo.toml` says in a line what it do
 - **Its list, `page.json`:** `version`, which is 1; `owner`, the document at `/` for the owner; `stranger`, the document that every other browser gets at each address; `open`, the files that load without a sign-in.
 - **The answers:** `GET /answers/<route>`, such as `/answers/page.tasks`, for a signed-in browser alone. `crates/co-web/answers` has a sample of each one, written by `cargo run -p co-web --example samples`.
 - **The headers:** every answer has a `Content-Security-Policy` with which a page loads its scripts, its styles and its answers from its own address alone, shows pictures as `blob:` and stands in no frame. A script or a style inside a document doesn't run.
+- **A new commit goes live** with `co page live`. It takes the newest commit after the one in `web.toml` whose checks passed, opens the pull request that names it and says which approvals to wait for. Run again, it merges, pulls and answers once the page's server serves that commit. A pull that brings another version of `co`, its acts or settings that a service reads only at its start is refused, since it starts every service again.
 - **Without a page** the answers and the sign-in work as before, every other address gives 404, and `co page` says so in its log as it starts.
 
 ## Licence

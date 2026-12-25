@@ -1,7 +1,7 @@
 //! `msg.taken` through its served route: a mark ends the ask its member has open and reaches the sender in no message.
 
 use co_core::company::OWNER_WORD;
-use co_core::{Never, PullRequestRef};
+use co_core::{Never, PullRequestRef, WATCHER};
 use co_fixtures::member_name;
 use co_messages::envelope::{Kind, MergeAsk, MessageId, Outgoing, SendRoute};
 use co_messages::messages::mailroom::Mailroom;
@@ -161,6 +161,39 @@ fn a_mark_alone_ends_the_ask_of_a_chat() {
     }
     assert_eq!(desk.open(ME).len(), 2);
     desk.taken(ME, ask).expect("marked");
+    assert_eq!(desk.open(ME).len(), 1);
+}
+
+/// Break: take an answer to the watcher for one that somebody reads.
+#[test]
+fn a_mark_alone_ends_the_ask_of_the_watcher() {
+    let desk = Desk::new();
+    desk.gate(BOSS, Gate::On).expect("the manager's gate");
+    let ask = Sent {
+        sender: WATCHER.to_owned(),
+        name: WATCHER.to_owned(),
+        asks_back: true,
+        ..desk.room.logged(desk.send(LEAD, "me", "It waits for you"))
+    };
+    let id = ask.id.next();
+    desk.room
+        .append(
+            |_| Ok::<_, Never>((vec![Record::Sent(Sent { id, ..ask })], ())),
+            |_, ()| (),
+        )
+        .expect("the watcher's ask");
+    let answer = Resolve::Re {
+        item: id,
+        to: WATCHER.to_owned(),
+        text: "Tomorrow.".to_owned(),
+        notice: false,
+        ask: false,
+        files: Vec::new(),
+    };
+    let refused = desk.resolve(ME, answer).expect_err("nobody reads it");
+    assert!(refused.contains("`co msg taken <id>`"), "{refused}");
+    assert_eq!(desk.open(ME).len(), 2);
+    desk.taken(ME, id).expect("marked");
     assert_eq!(desk.open(ME).len(), 1);
 }
 

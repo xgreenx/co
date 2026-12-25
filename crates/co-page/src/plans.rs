@@ -168,7 +168,7 @@ impl Reader {
 
     /// The standing members that own `row`.
     pub(crate) fn owners(&self, row: &Row) -> Vec<MemberName> {
-        let standing = self.directory.staff.iter();
+        let standing = self.directory.staff.keys();
         let names = standing.filter_map(|member| self.directory.names.get(member));
         let owning = names.filter(|name| row.owned_by(name));
         owning.filter_map(|name| name.parse().ok()).collect()

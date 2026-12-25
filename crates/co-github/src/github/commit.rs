@@ -4,7 +4,7 @@
 use std::cmp::Reverse;
 use std::fmt;
 
-use co_core::{Repo, Sha};
+use co_core::{Refuses, Repo, Sha};
 use thiserror::Error;
 
 use super::GitHub;
@@ -46,6 +46,8 @@ pub enum CommitError {
     #[error("{0} has no run of {checks} on main that ended in success, the newest: {1}", checks = LINUX.path)]
     Unchecked(Commit, String),
 }
+
+impl Refuses for CommitError {}
 
 /// A workflow whose run checks a commit.
 struct Checks {

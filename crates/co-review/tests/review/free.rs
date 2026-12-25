@@ -3,7 +3,9 @@
 use std::collections::BTreeSet;
 use std::fs;
 
-use co_core::{DecisionId, Moved, Orbit};
+use co_core::{DecisionId, Moved, Orbit, PrLinked, PrRow};
+use co_fixtures::pr;
+use co_fixtures::tasks::pull;
 use co_store::roster::Roster;
 
 use crate::fixture::{Desk, Outcome};
@@ -70,6 +72,24 @@ fn the_rows_that_can_start_are_listed_for_their_role_alone() -> Outcome {
     Ok(())
 }
 
+/// Breaks: list a row that names the reader, who has it already; or leave out whom a row names.
+#[test]
+fn a_row_that_names_another_is_listed_last_with_that_member() -> Outcome {
+    let desk = desk()?.sharing();
+    desk.hire("dev-b", "developer", "claude")?;
+    let task = &desk.task;
+    let plan = format!("{HEAD}| A. one | dev-b | a.rs | | open |\n| B. two | free (developer) | b.rs | | open |\n");
+    fs::write(desk.store().root().join(task).join("plan.md"), plan)?;
+    let first = "Free for you, the one to take first at the top:";
+    let free = format!("- `co take {task} B`: Two");
+    assert_eq!(desk.free_to("dev-b", &[])?, format!("{first}\n{free}"));
+    assert_eq!(
+        desk.free_to("dev-a", &[])?,
+        format!("{first}\n{free}\n- `co take {task} A`: One (It names dev-b, who has not begun it.)")
+    );
+    Ok(())
+}
+
 /// Breaks: list the tasks by their ids, and the one done now comes behind the older; leave the decisions out, and the
 /// row that cites one of them comes last.
 #[test]
@@ -102,5 +122,32 @@ fn the_rows_the_owner_asked_for_lately_come_first_then_the_company_s_order() -> 
     let [a, b, c] = [format!("{first} A"), format!("{first} B"), format!("{second} C")];
     assert_eq!(taken(&[])?, [c.clone(), a.clone(), b.clone()]);
     assert_eq!(taken(&["P-0007".parse()?])?, [b, c, a]);
+    Ok(())
+}
+
+/// A free row that a request is open for, which nobody holds, is ready: it is offered and taken, and its taker goes on
+/// in the request. Break: count the requests of a row nobody holds, and the row is in review with nobody on it.
+#[test]
+fn a_free_row_with_an_open_request_is_offered_and_taken() -> Outcome {
+    let desk = desk()?;
+    let task = &desk.task;
+    desk.frees(task, &[("Oven. bake it", "developer", "any", "open")])?;
+    let url = pull(pr!(21));
+    let link = PrLinked {
+        url: url.clone(),
+        author: String::new(),
+    };
+    desk.write_as("arch-a", link)?;
+    desk.write_as(
+        "arch-a",
+        PrRow {
+            url,
+            row: "Oven".into(),
+        },
+    )?;
+    let free = format!("Free for you, the one to take first at the top:\n- `co take {task} Oven`: Bake it");
+    assert_eq!(desk.free_to("dev-a", &[])?, free);
+    let (_, row) = desk.co("dev-a").take(desk.id(), "Oven")?;
+    assert_eq!(row.owner, "dev-a (took; was free (developer))");
     Ok(())
 }

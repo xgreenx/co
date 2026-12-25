@@ -23,7 +23,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
-use co_core::{Env, MemberName, RunError};
+use co_core::{CliTokens, Env, MemberName, RunError};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -217,9 +217,9 @@ pub enum Heard {
     /// The turn ended as the member finished it, and the CLI named its conversation only then: the launcher keeps
     /// it, as for [`Heard::Started`].
     Finished(Conversation),
-    /// The CLI cannot run until a person acts, such as signing it in: the launcher stops it, tells the managers once,
-    /// and summons the member no more until a person restarts the launcher.
-    Halt(AdapterError),
+    /// The CLI says that it holds no sign-in. It can say so of one that stands, when its check ran out of time: the
+    /// launcher asks [`Adapter::signed_in`].
+    SignedOut,
     /// A line the adapter cannot read, for the launcher's log.
     Unread(String),
 }
@@ -229,6 +229,15 @@ impl Heard {
     pub(crate) fn unread(line: &str) -> Option<Heard> {
         (!line.trim().is_empty()).then(|| Heard::Unread(line.to_owned()))
     }
+}
+
+/// Tokens one line of the CLI's output counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Counted {
+    /// One model call's.
+    Call(CliTokens),
+    /// The whole conversation's so far, earlier turns included.
+    Conversation(CliTokens),
 }
 
 /// Why an adapter cannot do what the launcher asks.
@@ -304,20 +313,31 @@ pub trait Adapter: Send {
     fn env(&self) -> Vec<(&'static str, String)>;
 
     /// The files written under the CLI's `home` before each summon: its settings and the card. A file the CLI's own
-    /// sign-in writes too is rebuilt on what the sign-in left there. An error halts the member as
-    /// [`Heard::Halt`] does.
+    /// sign-in writes too is rebuilt on what the sign-in left there. A missing sign-in and a command that gave no
+    /// answer count as a failed summon; any other error halts the member.
     fn setup(&mut self, card: &Card, home: &Path) -> Result<Vec<Written>, AdapterError>;
+
+    /// Whether the CLI's `home` holds a sign-in, by the CLI's own status: [`AdapterError::SignIn`] with the owner's step
+    /// where it holds none, another error where the status gave no answer.
+    fn signed_in(&self, card: &Card, home: &Path) -> Result<(), AdapterError>;
 
     /// The folder under the CLI's home it reads skills from.
     fn skills(&self) -> PathBuf;
 
     /// The process that carries `prompt` for the member `card` names: resuming `conversation` when there is one,
     /// else on a new one, which it names in a line `heard` reads as [`Heard::Started`] or [`Heard::Finished`]. An error
-    /// halts the member as [`Heard::Halt`] does.
+    /// counts as one of `setup` does.
     fn turn(&mut self, card: &Card, conversation: Option<&Conversation>, prompt: &str) -> Result<Turn, AdapterError>;
 
     /// What one line the CLI printed on `from` means; none for a line that means nothing to the launcher.
     fn heard(&mut self, from: Output, line: &str) -> Option<Heard>;
+
+    /// The model each turn runs on.
+    fn model(&self) -> &str;
+
+    /// The tokens a line of the CLI's standard output counts; none for a CLI whose own session files say what each
+    /// call used, since the tally reads those.
+    fn counted(&self, line: &str) -> Option<Counted>;
 
     /// How the CLI reports its plan's usage, which the launcher reads after each turn.
     fn usage(&self) -> Box<dyn ReadUsage>;

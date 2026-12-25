@@ -43,6 +43,20 @@ pub struct LauncherRecord {
     pub limits: Vec<PlanLimit>,
     /// When the CLI reported `limits`.
     pub limits_at: Option<Timestamp>,
+    /// What the whole conversation had used after its last turn, for a CLI that counts no turn alone; none where that
+    /// is not known.
+    pub counted: Option<CliTokens>,
+}
+
+/// Tokens as a vendor's CLI counts them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CliTokens {
+    /// Input that came from no cache.
+    pub input: u64,
+    /// Input read from the vendor's cache.
+    pub cache_read: u64,
+    /// Output, the model's thinking included.
+    pub output: u64,
 }
 
 /// The vendor CLI as the record's file holds it, pid 0 for none.

@@ -50,6 +50,8 @@ jobs:
               cargo clippy --locked --all-targets -- -D warnings
               # Fails for a crate of the macOS program with a licence not accepted yet or without its text.
               python3 -I licences/licences.py aarch64-apple-darwin > /dev/null
+              # Fails for a change whose file has another name or shape than CHANGELOG.md takes.
+              python3 -I changes/changes.py > /dev/null
           - name: Tests on Linux
             id: tests
             os: ubuntu-24.04-arm
@@ -87,7 +89,7 @@ jobs:
 
       - name: Choose the tests
         # A pull request tests the crates it touches and all that depend on them, on every other change the whole. The
-        # test of the layers reads every crate's manifest. No test reads `README.md` or `CHANGELOG.md`. A `Cargo.lock`
+        # test of the layers reads every crate's manifest. No test reads the texts named here. A `Cargo.lock`
         # where only names in lists of dependencies change follows the manifest of the crate they belong to; any other
         # line, a name with its version among them, may change every crate.
         if: matrix.nextest
@@ -96,7 +98,7 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = pull_request ] && git rev-parse --verify --quiet 'HEAD^2' &&
             files=$(git diff --name-only --no-renames 'HEAD^1' HEAD) && [ -n "$files" ] &&
             lock=$(git diff --unified=0 'HEAD^1' HEAD -- Cargo.lock | sed '1,/^+++ /d'); then
-            aside='README\.md|CHANGELOG\.md'
+            aside='README\.md|CHANGELOG\.md|changes/.*'
             if ! grep -qvE '^(@@ .*|[+-](dependencies = \[|\]| "[^" ]+",))?$' <<< "$lock"; then
               aside+='|Cargo\.lock'
             fi
