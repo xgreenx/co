@@ -57,6 +57,7 @@ mod toolless;
 mod tried;
 mod trunk;
 mod unbegun;
+mod unjudged;
 mod unnamed;
 mod versions;
 mod watcher;
