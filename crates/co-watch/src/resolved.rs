@@ -89,6 +89,9 @@ pub struct ResolvedTold {
     /// How many ends of its rows each task's lead heard of.
     #[serde(default)]
     ended: BTreeMap<String, usize>,
+    /// The tasks the owner had paused.
+    #[serde(default)]
+    paused: BTreeSet<String>,
 }
 
 /// Rows of open tasks, by the task and their ids.
@@ -114,10 +117,8 @@ type Marks = BTreeMap<String, BTreeMap<String, Mark>>;
 enum Mark {
     /// What it names has not come.
     Waits,
-    /// Its state or a second row of its name keeps everybody from it.
+    /// Its state, its paused task or a second row of its name keeps everybody from it.
     Held,
-    /// Only its paused task keeps everybody from it.
-    Paused,
     /// The member of this name took it.
     Taken(String),
     /// Whoever this owner cell names can begin it.
@@ -228,16 +229,15 @@ impl Look {
         if !come || task.paused.is_some() && !needed.is_empty() {
             return Mark::Waits;
         }
-        let mark = match self.waits.state(&task.id, row) {
+        if task.paused.is_some() {
+            return Mark::Held;
+        }
+        match self.waits.state(&task.id, row) {
             RowState::Taken(by) | RowState::InReview { by, .. } => Mark::Taken(by.to_owned()),
             RowState::Ready(Some(cell)) => Mark::Ready(cell.to_string()),
             RowState::Ready(None) | RowState::Held(_) | RowState::Waits { .. } | RowState::Done | RowState::Dropped => {
                 Mark::Held
             }
-        };
-        match mark {
-            Mark::Taken(_) | Mark::Ready(_) if task.paused.is_some() => Mark::Paused,
-            mark => mark,
         }
     }
 
@@ -365,6 +365,7 @@ impl Look {
     ) -> Result<(Vec<Tell>, Unheard), Refusal> {
         let (mut tells, mut free) = (Vec::new(), Vec::new());
         for task in self.open() {
+            let goes_on = task.paused.is_none() && told.paused.contains(&task.id);
             for row in self.rows(task) {
                 let id = row.id();
                 let Some(mark) = marks.get(&task.id).and_then(|rows| rows.get(id)) else {
@@ -380,10 +381,10 @@ impl Look {
                 .map(String::as_str);
                 match (was, mark) {
                     _ if Look::newly_free(row, mark, was, unheard) => free.push(Vacancy { task, row, had }),
-                    (Some(Mark::Waits), Mark::Held | Mark::Paused | Mark::Taken(_) | Mark::Ready(_)) => {
+                    (Some(Mark::Waits), Mark::Held | Mark::Taken(_) | Mark::Ready(_)) => {
                         tells.extend(self.opened(task, row));
                     }
-                    (Some(Mark::Paused), Mark::Ready(_)) if row.free_for().is_none() => {
+                    (Some(Mark::Held), Mark::Ready(_)) if row.free_for().is_none() && goes_on => {
                         let text = format!(
                             "{} goes on, and its row `{id}` is yours to begin.\n{}",
                             task.id,
@@ -569,6 +570,7 @@ impl<O: Offering> Duty for Resolved<O> {
             }
         };
         let ends = look.open().map(|task| (task.id.clone(), Look::ends(task).count()));
+        let paused = look.open().filter(|task| task.paused.is_some());
         self.owes.store(!owed.rows.is_empty(), Ordering::SeqCst);
         *told = ResolvedTold {
             rows: Some(marks),
@@ -577,6 +579,7 @@ impl<O: Offering> Duty for Resolved<O> {
             had: owed.had,
             never,
             ended: ends.collect(),
+            paused: paused.map(|task| task.id.clone()).collect(),
         };
         Ok(tells)
     }
