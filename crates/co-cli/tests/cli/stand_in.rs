@@ -52,7 +52,11 @@ impl StandIn<'_> {
                 if BufReader::new(&stream).read_line(&mut line).is_err() || line.is_empty() {
                     continue;
                 }
-                let Answer(answer) = reply(serde_json::from_str(&line).expect("a request"));
+                // A route its test has no word for is refused, as an older daemon refuses it.
+                let Answer(answer) = match serde_json::from_str(&line) {
+                    Ok(request) => reply(request),
+                    Err(why) => Answer::refused(&why.to_string()),
+                };
                 (&stream).write_all(answer.as_bytes()).ok();
             }
         });

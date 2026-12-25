@@ -60,6 +60,7 @@ pub mod runwatch;
 pub mod safeguards;
 pub mod selfmerge;
 pub mod slots;
+pub mod stages;
 pub mod standings;
 pub mod state;
 pub mod stillneeded;
