@@ -130,10 +130,7 @@ impl Case {
 
     /// The asks that wait for `member`.
     fn open(&self, member: &str) -> usize {
-        let now = self.desk.tasks.clock().now().into();
-        self.desk
-            .room
-            .read(|mailroom| mailroom.inbox(member).queue(now).count())
+        self.desk.room.read(|mailroom| mailroom.inbox(member).queue().count())
     }
 
     /// The lead's word on the task.

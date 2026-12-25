@@ -3771,11 +3771,10 @@ trait DeveloperQueue {
 
 impl DeveloperQueue for Room {
     fn developer_queue(&self) -> Vec<String> {
-        let at: At = AT.parse().expect("a moment");
         self.read(|mailroom| {
             mailroom
                 .inbox("local_developer")
-                .queue(at)
+                .queue()
                 .map(|ask| ask.id.to_string())
                 .collect()
         })
@@ -3947,11 +3946,10 @@ fn merge_settled(records: &[Record], github: FakeGitHub) -> (Vec<String>, Vec<Se
     // One worker takes news in order, so PR 9's merge told means PR 12's settle is done.
     watched.event(Kind::PullRequest, Some(9));
     assert_eq!(watched.next(), watched.merged());
-    let at: At = AT.parse().expect("a moment");
     room.read(|mailroom| {
         let queue = mailroom
             .inbox("local_manager")
-            .queue(at)
+            .queue()
             .map(|ask| ask.id.to_string())
             .collect();
         let told = mailroom.written().messages("local_developer").expect("the log");
@@ -4145,11 +4143,10 @@ fn a_daemon_started_after_a_merge_answers_its_merge_line() {
     // The worker reads the waited PRs before its first news: the review told means that read is done.
     watched.event(Kind::PullRequestReview, Some(9));
     assert_eq!(watched.next(), watched.reviewed());
-    let at: At = AT.parse().expect("a moment");
     let queue: Vec<String> = room.read(|mailroom| {
         mailroom
             .inbox("local_manager")
-            .queue(at)
+            .queue()
             .map(|ask| ask.id.to_string())
             .collect()
     });
