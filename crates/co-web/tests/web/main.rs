@@ -1038,6 +1038,7 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
     };
     let moves = Moves {
         asks: Vec::new(),
+        older: Some(6),
         messages: Vec::new(),
         more: true,
     };
