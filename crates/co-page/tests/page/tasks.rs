@@ -7,7 +7,7 @@ use co_core::daemon::Serves as _;
 use co_core::{Body, Build, MergesWithoutOwner, Moved, Orbit, Paused, Resumed};
 use co_fixtures::store::{GitStore, command};
 use co_fixtures::tasks::step;
-use co_page::tasks::{Filled, OpenTask, OpenTasks};
+use co_page::tasks::{Filled, OpenTask, OpenTasks, Stand, Work};
 use co_page::written::Written;
 use co_shown::Line;
 use co_store::log::LogRow as _;
@@ -91,6 +91,44 @@ fn a_piece_that_is_done_with_a_note_is_done() {
 
     assert_eq!(texts(task.rows.iter().map(|row| &row.id)), ["Sign"]);
     assert_eq!(task.filled, Some(Filled { done: 1, all: 2 }));
+}
+
+/// Breaks: add up all pieces as one; count a dropped one, or one that names what is listed; or call a piece that waits
+/// one to begin.
+#[test]
+fn a_task_says_how_much_work_it_is_and_where_each_piece_stands() {
+    let page = Page::open();
+    page.hire("local_dev", "dev-1");
+    let rows = [
+        "Cart | dev-1 | any | 3 | done",
+        "Till | dev-1 (took; was free (developer)) | any | 5 | open",
+        "Sign | dev-1 | Till | 8 | open",
+        "Shelf | free (developer) | any | | open",
+        "Oven | dev-1 | any | 2 | held (the paint dries)",
+        "Lamp of T-0008 | dev-1 | any | 13 | open",
+        "Attic | dev-1 | any | 21 | dropped",
+    ];
+    let rows = rows.map(|row| format!("| {row} |\n")).concat();
+    let head = "| task | owner | after | points | state |\n|---|---|---|---|---|\n";
+    page.write("T-0001", "plan.md", &format!("{head}{rows}"));
+
+    let task = page.standing().remove(0);
+
+    assert_eq!(task.points, Work { open: 15, done: 3 });
+    let rows: Vec<_> = task
+        .rows
+        .iter()
+        .map(|row| (row.points.map(u8::from), row.state))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (Some(5), Stand::Taken),
+            (Some(8), Stand::Waits),
+            (None, Stand::Open),
+            (Some(2), Stand::Held)
+        ]
+    );
 }
 
 /// The name of a piece and the sentence on it are whole, and a piece that names what is listed is missing. Break: show the
@@ -354,7 +392,12 @@ fn each_task_and_each_row_says_where_it_stands() {
 
     let before = page.tasks().serve(()).expect("an answer");
     assert_eq!(before.bases, Bases::default());
-    assert!(before.tasks.iter().all(|task| !task.new && task.rows.iter().all(|row| !row.new)));
+    assert!(
+        before
+            .tasks
+            .iter()
+            .all(|task| !task.new && task.rows.iter().all(|row| !row.new))
+    );
 
     page.orders(&[
         r#""kind":"tasks","base":0,"keys":["T-0002","T-0001"]"#,
@@ -365,7 +408,10 @@ fn each_task_and_each_row_says_where_it_stands() {
 
     let one = Base::default().after();
     assert_eq!((standing.bases.board, standing.bases.global), (one, one));
-    let tasks = standing.tasks.iter().map(|task| (task.id.as_str(), task.place, task.new, task.base));
+    let tasks = standing
+        .tasks
+        .iter()
+        .map(|task| (task.id.as_str(), task.place, task.new, task.base));
     let none = Base::default();
     assert_eq!(
         tasks.collect::<Vec<_>>(),

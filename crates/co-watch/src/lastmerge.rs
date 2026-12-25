@@ -62,7 +62,7 @@ pub enum LastMergeError {
 }
 
 /// The merged requests of one task's rows that have no open one, by row, each with when its merge was recorded.
-struct Merged {
+pub(crate) struct Merged {
     task: String,
     /// The takes that wrote its owner cells, by row.
     takes: IndexMap<String, Take>,
@@ -72,6 +72,11 @@ struct Merged {
 impl Merged {
     /// Those of `task`; none where it is over or no row of it has one.
     fn of(task: &Task) -> Option<Merged> {
+        Merged::with(task, None)
+    }
+
+    /// The same once `coming`, a request and when it merged, is recorded.
+    pub(crate) fn with(task: &Task, coming: Option<(&PullRequestRef, At)>) -> Option<Merged> {
         if !task.open() {
             return None;
         }
@@ -82,6 +87,10 @@ impl Merged {
             .iter()
             .flat_map(|(pr, rows)| rows.iter().map(move |row| (pr, row)))
         {
+            if let Some((_, at)) = coming.filter(|(coming, _)| *coming == pr) {
+                rows.entry(row.clone()).or_default().push((pr.clone(), at));
+                continue;
+            }
             match task.settled.get(pr) {
                 None => {
                     open.insert(row);
@@ -98,6 +107,12 @@ impl Merged {
             takes: task.row_takes.clone(),
             rows,
         })
+    }
+
+    /// The members, by the names in the owner cells of `plan`, whose ask names `pr`.
+    pub(crate) fn askers_of(&self, pr: &PullRequestRef, plan: &Plan) -> Vec<String> {
+        let asks = self.asks(plan).into_values().filter(|ask| ask.merged.contains(pr));
+        asks.map(|ask| ask.member).collect()
     }
 
     /// The ask that each row of `plan` calls for now.

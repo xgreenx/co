@@ -706,8 +706,8 @@ fn a_finish_ends_the_row_says_what_starts_and_asks_what_the_member_learned() {
     let post = case.daemon();
     case.hire("dev-9", "developer");
     case.plan(
-        "| task | owner | after | state |\n|---|---|---|---|\n| A. the docs | dev-9 | | open |\n| B. the page | \
-         dry-peer | A | open |\n",
+        "| task | owner | after | points | state |\n|---|---|---|---|---|\n| A. the docs | dev-9 | | 1 | open |\n\
+         | B. the page | dry-peer | A | 2 | open |\n",
     );
     post.mail("dev-9");
     let task = &case.task;
@@ -722,7 +722,7 @@ fn a_finish_ends_the_row_says_what_starts_and_asks_what_the_member_learned() {
     );
     assert!(ran.out.starts_with(&said), "{}", ran.out);
     let plan = case.file("plan.md");
-    assert!(plan.contains("| A. the docs | dev-9 | | done |"), "{plan}");
+    assert!(plan.contains("| A. the docs | dev-9 | | 1 | done |"), "{plan}");
     assert!(ran.out.contains("Did you learn"), "{}", ran.out);
     assert!(ran.out.ends_with(&format!("{PIECE}\n")), "{}", ran.out);
     let again = case.co("dev-9", &["finish", task, "A", "--result", &report], "");
@@ -741,14 +741,16 @@ fn a_finish_ends_the_row_says_what_starts_and_asks_what_the_member_learned() {
 fn a_plan_that_types_a_row_s_state_is_refused_with_the_line_as_it_should_read() {
     let case = Case::new();
     let _post = case.daemon();
-    let header = "| task | owner | after | state |\n|---|---|---|---|\n";
-    case.plan(&format!("{header}| A. the docs | dev-9 | | open |\n"));
-    let typed = format!("{header}| A. the docs | dev-9 | | open |\n| B. the page | dev-9 | A | waiting |\n");
+    let header =
+        "| task | owner | after | points | state |\n|---|---|---|---|---|\n| A. the docs | dev-9 | | 1 | open |\n";
+    case.plan(header);
+    let typed = format!("{header}| B. the page | dev-9 | A | 2 | waiting |\n");
 
     let ran = case.plan_as("manager", &typed);
     assert_eq!(ran.code, Some(1), "{}", ran.out);
     assert!(
-        ran.err.contains("B: `waiting` is `co`'s to say") && ran.err.contains("\n  | B. the page | dev-9 | A | open |"),
+        ran.err.contains("B: `waiting` is `co`'s to say")
+            && ran.err.contains("\n  | B. the page | dev-9 | A | 2 | open |"),
         "{}",
         ran.err
     );
@@ -1028,6 +1030,32 @@ fn a_closed_task_takes_what_a_member_learned() {
         "{}",
         ran.err
     );
+}
+
+/// Breaks: say it of a task without features, or read the open row a close leaves as one that builds.
+#[test]
+fn a_feature_without_a_row_is_told_to_the_plans_writer_and_at_the_close() {
+    let case = Case::new();
+    case.daemon();
+    let plan = |feature: &str| {
+        format!(
+            "| task | owner | after | points | feature | state |\n|---|---|---|---|---|---|\n\
+             | Room | free (developer) | any | 1 | {feature} | open |\n"
+        )
+    };
+    let silent = "rows Room say nothing of a feature";
+    assert!(!case.plan(&plan("")).contains(silent));
+    let spec = "## Chat\n\n| name | feature | state |\n|---|---|---|\n| Talk | A task has a chat. |  |\n";
+    fs::write(case.path("spec.md"), spec).expect("the features");
+    assert!(!case.plan(&plan("Talk")).contains(silent));
+    let printed = case.plan(&plan(""));
+    assert!(printed.contains(silent), "{printed}");
+    case.plan(&plan("Talk"));
+
+    let closed = case.step_done("stopped: a trial");
+
+    let left = format!("{0} is closed with features that no row built: {0}/Talk.", case.task);
+    assert!(closed.contains(&left), "{closed}");
 }
 
 /// A plan whose row A the developer owns.
@@ -2464,8 +2492,8 @@ fn a_verdict_at_an_earlier_commit_leaves_the_author_s_ask_open() {
 #[test]
 fn a_plan_s_save_asks_what_an_opened_row_waits_for_where_the_routing_table_says_so() {
     let desk = Desk::new();
-    let head = "| task | owner | files it owns | after |\n|---|---|---|---|\n";
-    let core = "| A. core | dry-developer | `a.rs` | |\n";
+    let head = "| task | owner | files it owns | after | points |\n|---|---|---|---|---|\n";
+    let core = "| A. core | dry-developer | `a.rs` | | 1 |\n";
     let saves = |row: &str| {
         let held = desk
             .case
@@ -2496,13 +2524,13 @@ fn a_plan_s_save_asks_what_an_opened_row_waits_for_where_the_routing_table_says_
         assert_eq!(saved.expect("the saved plan"), text);
         String::from_utf8(out).expect("text")
     };
-    assert!(!saves("| B. api | dry-developer | `b.rs` | A |\n").contains("waits for"));
+    assert!(!saves("| B. api | dry-developer | `b.rs` | A | 1 |\n").contains("waits for"));
 
     let routing = desk.build.join("routing.toml");
     let shipped = fs::read_to_string(&routing).expect("the shipped table");
     fs::remove_file(&routing).expect("the link to it");
     fs::write(&routing, shipped.replacen("ask_waits = false", "ask_waits = true", 1)).expect("a table that asks");
-    let out = saves("| C. page | dry-developer | `c.rs` | A |\n");
+    let out = saves("| C. page | dry-developer | `c.rs` | A | 1 |\n");
 
     let question = "`C` waits for `A`. What does it need from it: a type, a trait, an endpoint?";
     assert_eq!(out.matches(question).count(), 1, "{out}");

@@ -247,6 +247,7 @@ impl OwnersList for Desk {
             what: what.to_owned(),
             recommend: "yes".parse().expect("an answer"),
             details: whole(),
+            row: None,
             button: None,
             link: link.map(|link| {
                 link.parse()
@@ -346,6 +347,7 @@ fn a_new_item_without_what_the_owner_needs_is_refused_naming_all_of_it() {
             recommend: "yes".parse().expect("an answer"),
             link: None,
             details,
+            row: None,
             button: None,
             unlike: Vec::new(),
         };
@@ -400,6 +402,7 @@ fn an_item_that_recommends_another_answer_is_logged_as_a_kind_of_its_own() {
                 choices: Some(choices.map(|choice| choice.parse().expect("a choice")).into()),
                 ..whole()
             },
+            row: None,
             button: None,
             unlike: desk.listed(BOSS),
         };
@@ -502,6 +505,7 @@ fn an_item_keeps_its_button_over_an_edit_and_a_restart_until_a_manager_names_ano
         recommend: "yes".parse().expect("an answer"),
         link: None,
         details: whole(),
+        row: None,
         button: Some(merge(12, 'a')),
         unlike: Vec::new(),
     };
@@ -544,6 +548,7 @@ fn a_button_about_something_else_than_its_item_is_refused() {
             recommend: "yes".parse().expect("an answer"),
             link: link.map(|link| Link::PullRequest(link.parse().expect("a PR"))),
             details: whole(),
+            row: None,
             button,
             unlike: desk.listed(BOSS),
         };
@@ -582,6 +587,7 @@ fn a_button_that_holds_a_credential_is_refused() {
         recommend: "yes".parse().expect("an answer"),
         link: None,
         details: whole(),
+        row: None,
         button: Some(Act::StartWorkflow {
             repo: "ada/company".parse().expect("a repository"),
             workflow: "release.yml".parse().expect("a workflow's file"),

@@ -111,6 +111,24 @@ impl Roster {
         self.hold.as_ref().filter(|hold| hold.holds_request(&task.id, rows))
     }
 
+    /// Refused where a stop holds one of `dropped`, rows of `task` that `pr` is for: without it the request could merge
+    /// with that row's work in it.
+    pub fn keeps_rows<'r>(
+        &self,
+        task: &Task,
+        pr: &PullRequestRef,
+        mut dropped: impl Iterator<Item = &'r String>,
+    ) -> Result<(), Refusal> {
+        let held = self.hold.as_ref();
+        match held.and_then(|hold| Some((hold, dropped.find(|row| hold.holds(&task.id, row))?))) {
+            Some((hold, row)) => Err(Refusal::new(format!(
+                "{pr} stays for row {row} of {}, since all work is {hold}.",
+                task.id
+            ))),
+            None => Ok(()),
+        }
+    }
+
     /// How long holds stopped `row` of `task` between `from` and `to`, the one that stands counted to `to`.
     pub fn held_for(&self, task: &str, row: &str, from: Timestamp, to: Timestamp) -> Duration {
         let standing = self

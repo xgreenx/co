@@ -320,6 +320,12 @@ fn each_form_makes_its_sentence() {
     assert_eq!(desk.sentence(15, quiet(false)), "This Mac builds at full speed.");
     let undo = Word::Undo { word: id("W-0009") };
     assert_eq!(desk.sentence(16, undo), "Undo: Move T-0001 to Next.");
+    let cancel = Word::Cancel {
+        task: "T-0001".parse().expect("a task"),
+        row: "Fee".parse().expect("a row"),
+    };
+    assert!(!cancel.by_program());
+    assert_eq!(desk.sentence(19, cancel), "Cancel Fee of T-0001.");
 }
 
 /// Break: quote a pressed sentence as the owner's text.

@@ -10,6 +10,7 @@ use std::time::Duration;
 use co_core::daemon::Route;
 use co_core::details::{Details, Draft, Say};
 use co_core::{At, PullRequestRef, QuestionId, Refusal, Refuses, RunRef, Sha, TaskId};
+use co_ledger::decisions::RowName;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
@@ -262,6 +263,9 @@ pub struct Add {
     /// missing.
     #[serde(default)]
     pub details: Draft,
+    /// The row of its task that it belongs to; none for an item of no task, and of a task without open rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row: Option<RowName>,
     /// What its button does; none for an item without one. A daemon older than buttons refuses an item with one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub button: Option<Act>,

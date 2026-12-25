@@ -452,9 +452,13 @@ fn the_page_of_a_task_holds_what_is_open() -> Outcome {
         decision: "8080".into(),
     };
     folder.append(&task, "manager", resolved, None)?;
-    let plan = "| task | owner | points | state |\n|---|---|---|---|\n| A the gate | ada | 3 | open |\n\
-                | B the lamp | bea |  | done |\n| C the oven | bea |  | open |\n";
+    let plan = "| task | owner | points | feature | state |\n|---|---|---|---|---|\n\
+                | A the gate | ada | 3 | Gate | open |\n| B the lamp | bea |  | – | done |\n\
+                | C the oven | bea |  | – | open |\n";
     fs::write(folder.store.root().join(&task).join("plan.md"), plan)?;
+    let spec =
+        "## Yard\n\n| name | feature | state |\n|---|---|---|\n| Gate | It opens. |  |\n| Bell | It rings. |  |\n";
+    fs::write(folder.store.root().join(&task).join("spec.md"), spec)?;
     let mut github = FakeGitHub::new();
     github.states.insert(URL.into(), PrState::Merged);
     let loaded = folder.store.load(&task)?;
@@ -466,8 +470,9 @@ fn the_page_of_a_task_holds_what_is_open() -> Outcome {
         page.to_string(),
         format!(
             "{task}  {step}  Gate dry run\nmembers\n  developer: ada, bea\n  manager: manager\npull requests, 1 open of \
-             2\n  {FIRST}  waiting on author since {since}\nopen blockers\n  B2 to team-lead: which name\nopen rows, \
-             2\n  A the gate  ada  points 3\n  C the oven  bea\n",
+             2\n  {FIRST}  waiting on author since {since}\nopen blockers\n  B2 to team-lead: which name\nsubtasks, \
+             2 open with 3 points, 1 of them without points, 1 done with 0 points\n  A the gate  ada  points 3\n  C the oven  bea\n\
+             features that no row builds, 1 of 2\n  Bell\n",
             step = loaded.step(),
         )
     );
@@ -562,7 +567,7 @@ fn a_task_s_page_names_the_question_that_holds_it_or_says_it_is_not_known() -> O
     let task = folder.store.load(&task)?;
     let told = Page::of(&folder.store, &task, None, Asked::open()?.0.as_ref())?.to_string();
     assert!(
-        told.contains("open blockers\n  Q-0001 to team-lead: which lamp\nopen rows"),
+        told.contains("open blockers\n  Q-0001 to team-lead: which lamp\nsubtasks, 0 open"),
         "{told}"
     );
     let untold = Page::of(&folder.store, &task, None, None)?.to_string();

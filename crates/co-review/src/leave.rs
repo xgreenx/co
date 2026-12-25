@@ -2,10 +2,13 @@
 //! who goes on with it reads where it stands.
 
 use std::collections::HashMap;
+use std::iter;
 use std::path::Path;
 use std::time::Duration;
 
-use co_core::{At, Command, CommandRunner, Env, Left, PrRowLeft, PushRef, QuestionId, Refusal, Repo, TaskId};
+use co_core::{
+    At, Command, CommandRunner, Env, Left, PrRowLeft, PullRequestRef, PushRef, QuestionId, Refusal, Repo, TaskId,
+};
 use co_store::store::Write;
 use co_store::task::{Task, TaskFile, Tasks as _};
 use co_store::{Plan, Row};
@@ -175,10 +178,13 @@ impl Company<'_> {
     /// Lets go of the open row of the task's plan that `named` gives by the first words of its label, which this
     /// session's take wrote: its owner cell reads again what the take replaced, and the task records the let-go with
     /// its summary and what the row waits for, in one write. An open request that is for other rows too goes on without
-    /// this one; one for this row alone stays its request, for whoever takes it next.
+    /// this one; one for this row alone stays its request, for whoever takes it next. Refused where the owner's stop
+    /// holds the row and such a request would go on without it.
     pub fn leave(&mut self, task_id: &TaskId, named: &str, leaving: Leaving) -> Result<(Task, Row), CompanyError> {
         let store = self.store;
         store.write(|write| {
+            // A stop is written under the same lock, so none comes between this read and the let-go.
+            let roster = self.staff()?;
             let task = write.load(task_id.as_str())?;
             let name = self.name_in(&task)?;
             let Leaving { summary, branch, waits } = leaving;
@@ -194,10 +200,18 @@ impl Company<'_> {
                 changes: summary.changes,
                 because: None,
             };
-            let (mut after, row) = self.let_go(write, task_id, left)?;
+            let words: Vec<&str> = left.row.split_whitespace().collect();
+            let plan = Plan::from(write.text(task_id.as_str(), TaskFile::Plan)?.as_str());
+            let (going, _) = Company::taken(task_id, &plan, &words, &left.name)?;
             let shared = task.unsettled_links().map(|(pr, _)| (pr, task.rows_of(pr)));
-            let shared = shared.filter(|(_, rows)| rows.len() > 1 && rows.iter().any(|one| one == row.id()));
-            for (pr, _) in shared {
+            let shared = shared.filter(|(_, rows)| rows.len() > 1 && rows.iter().any(|one| one == going.id()));
+            let shared: Vec<&PullRequestRef> = shared.map(|(pr, _)| pr).collect();
+            let id = going.id().to_owned();
+            for pr in &shared {
+                roster.keeps_rows(&task, pr, iter::once(&id))?;
+            }
+            let (mut after, row) = self.let_go(write, task_id, left)?;
+            for pr in shared {
                 let left = PrRowLeft {
                     url: pr.clone(),
                     row: row.id().to_owned(),

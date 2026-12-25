@@ -223,6 +223,14 @@ pub enum QuestionError {
         /// The item that asks the same.
         item: u32,
     },
+    /// It is asked of an epic, not of one of its subtasks.
+    #[error("{task} is an epic, and a question belongs to one of its subtasks: name {}", Subtasks { task, rows })]
+    Epic {
+        /// The task.
+        task: TaskId,
+        /// Its open rows; none where the asker is not to see them.
+        rows: Vec<String>,
+    },
     /// The item's task keeps its texts.
     #[error("the answer to item {item} stays with the members of {task}, and {member} is none")]
     Kept {
@@ -237,6 +245,22 @@ pub enum QuestionError {
 
 impl Refuses for QuestionError {}
 
+/// The open rows of a task as a command names them, one of which is meant.
+struct Subtasks<'a> {
+    task: &'a TaskId,
+    rows: &'a [String],
+}
+
+impl fmt::Display for Subtasks<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.rows.is_empty() {
+            return write!(f, "one, as `{}/ROW`", self.task);
+        }
+        let named: Vec<String> = self.rows.iter().map(|row| format!("`{}/{row}`", self.task)).collect();
+        f.write_str(&named.join(" or "))
+    }
+}
+
 /// A task as the daemon finds it, with the members it can reach.
 pub(crate) struct Scene {
     task: Task,
@@ -247,6 +271,27 @@ pub(crate) struct Scene {
 impl Scene {
     fn directory(&self) -> &Directory {
         &self.reach.directory
+    }
+
+    /// Refused where `about` names no row of the plan, or the whole of a task with open ones: what is asked belongs to
+    /// one of them.
+    fn one_subtask(&self, about: &About) -> Result<(), QuestionError> {
+        let About { task, row } = about;
+        if let Some(row) = row {
+            let known = self.plan.rows().iter().any(|one| row.names(one));
+            return known.then_some(()).ok_or_else(|| QuestionError::NoRow {
+                task: task.clone(),
+                row: row.to_string(),
+            });
+        }
+        let rows: Vec<String> = self.plan.open_rows().iter().map(|row| row.id().to_owned()).collect();
+        match rows.is_empty() {
+            true => Ok(()),
+            false => Err(QuestionError::Epic {
+                task: task.clone(),
+                rows,
+            }),
+        }
     }
 
     /// The members who have `role` in the task, or on the staff where nobody has it there.
@@ -1028,24 +1073,27 @@ impl Answer<AskRoute> for Questioning {
     fn answer(&self, by: &answer::Asking, ask: Asking) -> Result<Placed, Refusal> {
         self.sending.check(&ask.texts())?;
         ask.whole()?;
-        let About { task, row } = &ask.about;
+        let task = &ask.about.task;
         let scene = self.scene(task)?;
         if !scene.task.open() {
             return Err(QuestionError::Closed(task.clone()).into());
         }
-        let rows = [&ask.needs, &ask.told]
+        scene.one_subtask(&ask.about).or_else(|refused| match refused {
+            QuestionError::Epic { task, .. } if !self.shows(&scene, by)? => {
+                Err(Refusal::from(QuestionError::Epic { task, rows: Vec::new() }))
+            }
+            refused => Err(refused.into()),
+        })?;
+        let plan = scene.plan.rows();
+        let unknown = [&ask.needs, &ask.told]
             .into_iter()
             .flatten()
             .filter_map(|whom| match whom {
                 Whom::Row(row) => Some(row),
                 Whom::Member(_) | Whom::Role(_) => None,
-            });
-        let plan = scene.plan.rows();
-        if let Some(row) = row
-            .iter()
-            .chain(rows)
-            .find(|name| !plan.iter().any(|row| name.names(row)))
-        {
+            })
+            .find(|name| !plan.iter().any(|row| name.names(row)));
+        if let Some(row) = unknown {
             return Err(QuestionError::NoRow {
                 task: task.clone(),
                 row: row.to_string(),
@@ -1187,6 +1235,18 @@ impl Answer<MineRoute> for Questioning {
                 })
                 .collect()
         }))
+    }
+}
+
+impl Questioning {
+    /// Whether the texts of the task of `scene` are for the caller.
+    fn shows(&self, scene: &Scene, by: &answer::Asking) -> Result<bool, Refusal> {
+        let caller = Session {
+            id: by.member.as_str().to_owned(),
+            claude: None,
+        };
+        let closed = self.build.closed_tasks()?;
+        Ok(scene.directory().shows(&scene.task, &caller, &closed))
     }
 }
 

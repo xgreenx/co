@@ -5,13 +5,16 @@ use crate::hook::logged::Untold;
 use crate::hook::notices::Teller;
 use crate::hook::notices::rooms::Merging as _;
 use crate::hook::notices::told::{Freed, Told};
+use crate::lastmerge::Merged;
 use co_core::company::OWNER_LOGIN;
 use co_core::{At, PrState, PullRequestRef, Ruling};
 use co_github::{GitHub, Settlement};
+use co_messages::members::Staff as _;
 use co_messages::messages::WATCHER;
 use co_messages::messages::record::Ending;
-use co_store::task::{Judge, MergedAlready, Said, Task};
-use std::collections::BTreeMap;
+use co_store::Plan;
+use co_store::task::{Judge, MergedAlready, Said, Task, TaskFile, Tasks as _};
+use std::collections::{BTreeMap, BTreeSet};
 
 impl<G: GitHub> Teller<G> {
     /// Takes the items that wait on `pr` off the owner's list, as `ending` came at `at`.
@@ -49,9 +52,14 @@ impl<G: GitHub> Teller<G> {
         if listed && let Some(ending) = settlement.ending() {
             self.unlist(pr, &ending, settlement.at)?;
         }
+        let news = settlement.state != PrState::Open && !recorded(&linking, pr, settlement.state);
+        let asked = match settlement.state {
+            PrState::Merged if news => self.asked(&linking, pr),
+            _ => BTreeSet::new(),
+        };
         let mut answered = Vec::new();
         if parked && let Some(how) = settlement.settling() {
-            let settled = self.settles.settled(pr, settlement.at, how);
+            let settled = self.settles.settled(pr, settlement.at, how, &asked);
             answered = settled.unwrap_or_else(|e| {
                 tracing::warn!(url = %pr, error = %e, "co watch.github: a parked ask's PR settled unlogged");
                 Vec::new()
@@ -59,8 +67,9 @@ impl<G: GitHub> Teller<G> {
         }
         if settlement.state == PrState::Merged {
             answered.extend(self.settles.merge_told(pr));
+            answered.extend(asked);
         }
-        if settlement.state != PrState::Open && !recorded(&linking, pr, settlement.state) {
+        if news {
             self.settled(pr, &settlement, linked, &answered)?;
         }
         for task in &linking {
@@ -132,6 +141,29 @@ impl<G: GitHub> Teller<G> {
             }
         }
         Ok(())
+    }
+
+    /// The members whom the merge of `pr`, once recorded in the tasks `linking` it, asks to end a row, which tells them
+    /// of it. One whose plan or name does not read is left out, and hears of the merge alone.
+    fn asked(&self, linking: &[Task], pr: &PullRequestRef) -> BTreeSet<String> {
+        let at = self.reads.clock.now().into();
+        let names = linking.iter().filter_map(|task| {
+            let merged = Merged::with(task, Some((pr, at)))?;
+            let plan = self.reads.plans.text(&task.id, TaskFile::Plan);
+            let plan = plan.inspect_err(|error| {
+                tracing::warn!(task = %task.id, %error, "co watch.github: a plan did not read, so a merge is told apart");
+            });
+            Some(merged.askers_of(pr, &Plan::from(plan.ok()?.as_str())))
+        });
+        let names: BTreeSet<String> = names.flatten().collect();
+        if names.is_empty() {
+            return names;
+        }
+        let Ok(reach) = self.reads.staff.reach() else {
+            return BTreeSet::new();
+        };
+        let sessions = names.iter().filter_map(|name| reach.directory.resolve(name).ok());
+        sessions.flatten().collect()
     }
 
     /// The standing managers' sessions, those fired or off aside.

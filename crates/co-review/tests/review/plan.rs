@@ -298,8 +298,8 @@ fn a_plan_write_says_what_becomes_of_each_day_its_new_rows_are_due() -> Outcome 
 #[test]
 fn a_plan_write_asks_once_what_an_opened_row_needs_from_the_rows_it_waits_for() -> Outcome {
     let desk = Desk::open()?;
-    let head = "| task | owner | after | state |\n|---|---|---|---|\n";
-    let text = format!("{head}| Core | dev-1 | any | open |\n| Api | dev-1 | after Core | open |\n");
+    let head = "| task | owner | after | points | state |\n|---|---|---|---|---|\n";
+    let text = format!("{head}| Core | dev-1 | any | 1 | open |\n| Api | dev-1 | after Core | 2 | open |\n");
     let planned = desk.co("manager").plan(&desk.rewrite(HandFile::Plan, &text, None))?;
     assert_eq!(
         planned.waits(),
@@ -331,9 +331,27 @@ fn a_write_names_the_rows_it_opens_in_a_table_without_after() -> Outcome {
     assert_eq!(unordered(HandFile::Plan, bare)?, ["Core"]);
     let both = format!(
         "{bare}| Api | dev-1 | open |\n\n\
-         | task | owner | after | state |\n|---|---|---|---|\n| Till | dev-1 | Core | open |\n"
+         | task | owner | after | points | state |\n|---|---|---|---|---|\n| Till | dev-1 | Core | 2 | open |\n"
     );
     assert_eq!(unordered(HandFile::Plan, &both)?, ["Api"]);
+    Ok(())
+}
+
+/// Breaks: read `–` as an empty cell, name a row the write left as it was, or pass over a table without the column.
+#[test]
+fn a_write_names_the_rows_that_say_nothing_of_a_feature() -> Outcome {
+    let desk = Desk::open()?;
+    let named = "| task | owner | feature | state |\n|---|---|---|---|\n| Core | dev-1 |  | open |\n";
+    let bare = "\n| task | owner | state |\n|---|---|---|\n| Api | dev-1 | open |\n";
+    let silent = |text: &str| -> Outcome<Vec<String>> {
+        Ok(desk
+            .co("manager")
+            .plan(&desk.rewrite(HandFile::Plan, text, None))?
+            .featureless())
+    };
+    assert_eq!(silent(named)?, ["Core"]);
+    let more = format!("{named}| Till | dev-1 | – | open |\n{bare}");
+    assert_eq!(silent(&more)?, ["Api"]);
     Ok(())
 }
 

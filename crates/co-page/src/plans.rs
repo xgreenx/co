@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 pub(crate) use named::{Named, named, tasks};
 
 use crate::reader::{Links as _, Reader};
+use crate::tasks::Stand;
 
 /// A row of a task's plan.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,6 +90,11 @@ impl RowsNow {
     /// The rows of the open task `task`.
     pub(crate) fn rows(&self, task: &str) -> &[Row] {
         self.0.rows(task)
+    }
+
+    /// Where `row`, an open one of the open `task`, stands.
+    pub(crate) fn stand(&self, task: &TaskId, row: &Row) -> Stand {
+        self.0.state(task.as_str(), row).into()
     }
 }
 

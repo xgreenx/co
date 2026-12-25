@@ -162,6 +162,7 @@ impl<'w> Thing<'w> {
             | Word::About { .. }
             | Word::Staff { .. }
             | Word::Assign { .. }
+            | Word::Cancel { .. }
             | Word::Stop
             | Word::GoOn
             | Word::Later { .. }

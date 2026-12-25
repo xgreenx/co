@@ -386,6 +386,7 @@ impl Words {
             Word::Free { task, .. }
             | Word::Orbit { task, .. }
             | Word::RowOrbit { task, .. }
+            | Word::Cancel { task, .. }
             | Word::Pause { task, .. } => self.task(task)?,
             Word::Undo { word } => {
                 let said = log.get(*word)?;

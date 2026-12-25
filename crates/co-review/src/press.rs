@@ -77,6 +77,8 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
         for stop in self.stopped_parts(github, &MergeRequest { joint: true, ..request })? {
             match stop {
                 PartStop::Held(hold) => held.push(hold),
+                // The stop is the owner's own, and the press is too.
+                PartStop::Stopped { .. } => {}
                 PartStop::AsksOwner { part, task } => {
                     asking.push(format!("{part}, which it joins: {}", Critical::Task(task).plain()));
                 }
