@@ -11,6 +11,7 @@ use crate::fixture::Outcome;
 const SETS: &str = r#"
 author = "Show each."
 asked_at_once = { small = 3, large = 5, lines = 100 }
+closing = { name = "claim", text = "Which claim did you check?", card = "cards/developer.md:9" }
 [[set]]
 name = "stored"
 scopes = ["stored-shape"]
@@ -55,6 +56,7 @@ fn sets_that_do_not_fit_together_are_refused() -> Outcome {
         refused("\"general\"", "\"calls\"")?,
         "questions.toml: two sets are called calls"
     );
+    assert_eq!(refused("\"simpler\"", "\"claim\"")?, twice.replace("simpler", "claim"));
     let when = "questions.toml: general names either scopes or `any = true`";
     assert_eq!(refused("any = true", "any = false")?, when);
     let scope = "questions.toml: stored names the scope sql, which scopes.toml does not hold";

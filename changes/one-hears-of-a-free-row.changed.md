@@ -1,0 +1,1 @@
+- **A free row wakes one resting member, not all of its role.** The next one hears it as that member's turn ends without a take. Each further free row goes to another member, those the owner asked for lately first. A row that a message offered is not named to the same member again at its turn's end.

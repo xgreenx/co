@@ -35,6 +35,8 @@ similar.workspace = true
 # tempfile: the borrowing bare repository a tree diff makes, removed on drop.
 tempfile.workspace = true
 thiserror.workspace = true
+# toml: the file of new features.
+toml.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]

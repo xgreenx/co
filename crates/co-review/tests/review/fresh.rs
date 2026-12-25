@@ -7,10 +7,12 @@ use std::time::{Duration, SystemTime};
 
 use co_core::{At, Every, Finished, ForWhom, MANAGER, TEAM_LEAD};
 use co_review::fresh::{EndedRow, HandOver};
+use co_review::next_piece::PieceAsk::Ended;
+use co_store::raised::Stands;
 use co_store::roster::{Began, Change, Roster};
 use jiff::Timestamp;
 
-use crate::fixture::{Desk, LATER, Outcome};
+use crate::fixture::{Desk, LATER, Outcome, Refused as _, question};
 
 /// When `co` first heard of a conversation, before [`LATER`].
 const HEARD: &str = "2026-12-17T10:30:00+00:00";
@@ -100,7 +102,8 @@ fn nobody_waits_who_is_not_told_to_begin_anew() -> Outcome {
     Ok(())
 }
 
-/// Break: begin anew at the first end, and what the member knows of its half-written row goes.
+/// Breaks: begin anew at the first end, and what the member knows of its half-written row goes; or read the plan without
+/// the questions, and a row whose question is answered passes for one that waits.
 #[test]
 fn a_member_keeps_its_memory_while_it_writes_a_row_it_took_beside() -> Outcome {
     let desk = desk(ForWhom::Every(Every::All))?;
@@ -123,6 +126,25 @@ fn a_member_keeps_its_memory_while_it_writes_a_row_it_took_beside() -> Outcome {
     };
     assert_eq!(desk.awaiting()?.len(), 1, "it takes nothing new");
     assert_eq!(begins()?, [""; 0], "it writes B");
+    let plan = desk.file("plan.md");
+    let waits = plan.lines().map(|line| match line.contains("| B |") {
+        true => line.replacen("| any |", "| Q-0001 |", 1) + "\n",
+        false => format!("{line}\n"),
+    });
+    fs::write(desk.path("plan.md"), waits.collect::<String>())?;
+    begins().expect_err("nobody tells the questions");
+    let open = Stands::Open {
+        asker: "local_dev".to_owned(),
+        what: "Which colour?".to_owned(),
+        beside: Vec::new(),
+    };
+    for (stands, begun) in [
+        (open, vec!["A".to_owned()]),
+        (Stands::Ended(HEARD.parse()?), Vec::new()),
+    ] {
+        desk.questions.0.replace(Some(vec![question("Q-0001", stands)?]));
+        assert_eq!(begins()?, begun, "B waits for a question that is open, then answered");
+    }
     desk.linked_to(&desk.task, "https://github.com/acme/shop/pull/12")?;
     assert_eq!(begins()?, ["A"], "B is in review");
     Ok(())
@@ -146,5 +168,23 @@ fn a_note_counts_once_it_says_something_after_the_end() -> Outcome {
         File::options().write(true).open(&path)?.set_modified(written)?;
         assert_eq!(noted()?, counts, "{text:?}");
     }
+    Ok(())
+}
+
+/// Breaks: take a row, or name one, without a look at who begins an empty conversation first.
+#[test]
+fn a_member_that_waits_takes_no_row_and_hears_of_none() -> Outcome {
+    let all = || ForWhom::Every(Every::All);
+    let desk = desk(all())?.naming(all());
+    desk.plan(&[("F", "free (developer)", "any", "open")])?;
+    desk.begins("dev-row", "c-1", HEARD, false)?;
+    let desk = desk.later();
+    desk.logs_end("dev-row", "A", None)?;
+    let refused = desk.co("dev-row").take(desk.id(), "F").refused();
+    assert!(refused.starts_with("you ended row A of "), "{refused}");
+    assert_eq!(desk.piece("dev-row", Ended)?, None);
+    desk.begins("dev-row", "c-2", CLEARED, true)?;
+    assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some("F"));
+    desk.co("dev-row").take(desk.id(), "F")?;
     Ok(())
 }

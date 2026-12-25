@@ -25,6 +25,11 @@ pub struct FreeRow {
 }
 
 impl FreeRow {
+    /// Its task and its id.
+    pub(crate) fn id(&self) -> (String, String) {
+        (self.task.clone(), self.row.id().to_owned())
+    }
+
     /// The member its owner cell names, where nobody has begun it.
     pub(crate) fn meant_for(&self) -> Option<&str> {
         match self.row.cell() {
@@ -102,18 +107,23 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         self.config.routing.frees_named_rows(now).then_some(staff)
     }
 
-    /// The rows that `co take` gives `member` now and that wait for nothing: the free ones before those that name another
+    /// The rows that `co take` gives `member` now, that wait for nothing and have points: the free ones before those that name another
     /// member; of each, those citing a decision of `asked` first, then in the order of the company's list of tasks, each
     /// task's as [`Task::by_row_orbit`] has them.
     pub fn free_rows(&self, member: &Member, asked: &BTreeSet<DecisionId>) -> Result<FreeRows, CompanyError> {
         let limits = self.build.limits()?;
         let store = self.store.as_ref();
         let snapshot = store.snapshot()?;
-        // Whose the rows are says nothing of the free ones.
         let listing = snapshot.tasks()?;
         let told = self.questions_of(&listing.tasks)?;
-        let board = Board::of(&[], listing, |id| snapshot.planned(id), store.now(), &told)?;
         let roster = Roster::of(store)?;
+        let board = Board::of(
+            self.crew(&roster),
+            listing,
+            |id| snapshot.planned(id),
+            store.now(),
+            &told,
+        )?;
         let mut rows = board.free(member, &limits, self.sharing(&roster, store.now()));
         rows.sort_by_key(|free| (free.meant_for().is_some(), !asked.iter().any(|id| free.row.cites(*id))));
         Ok(FreeRows(rows))

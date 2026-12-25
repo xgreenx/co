@@ -10,3 +10,15 @@ Nothing is recorded yet. Add what is missing to the line below and run it.
               replaced   only for a repository, a project or the company: it holds until another replaces it.
             In doubt it holds on: task, or replaced.
 --replaces  Does it replace one? P-…, or none.
+--feature   Do they ask for something to be built?
+              none       no: a rule, an answer, a go for one act.
+              Talk,Files features that stand in a spec.md, whose sentences stay. Of another task: T-0002/Files.
+--features  In place of it, or beside it: a file of the features they add or change. You decide whose work each is:
+              task = "T-0002"                                        # a subtask of that task, or
+              task = { title = "…", repos = ["owner/name"] }         # a task of its own, opened now
+              [[feature]]
+              area = "Chat"                                          # the heading it stands under; not for one that stands
+              name = "Files"                                         # one short word, never renamed
+              feature = "Pictures open in place."                    # what it does once it is finished
+              row = { word = "Fileview", text = "…", owner = "free (developer)", files = "…", after = "any", points = 3 }
+            Something small that an open row covers already: row = "Fileview".

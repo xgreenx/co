@@ -9,6 +9,7 @@ use co_core::{Body, Left, PrLinked, PrRow, PrRowLeft, PrSettled, PrState, PushRe
 use co_fixtures::pr;
 use co_fixtures::store::git;
 use co_fixtures::tasks::pull;
+use co_review::company::Took;
 use co_review::leave::{HowFar, Leaving};
 use co_review::pr_row::RowOfPr;
 use co_store::raised::{Answer, Stands};
@@ -18,7 +19,7 @@ use co_store::task::{Task, Tasks as _};
 use crate::fixture::{Desk, LATER, Outcome, Refused, question, unanswered};
 
 /// A plan with one row free for a developer.
-const PLAN: &str = "| row | owner | state |\n|---|---|---|\n| A. the gate | free (developer) | open |\n| B. the door | free (developer) | open |\n";
+const PLAN: &str = "| row | owner | state | points |\n|---|---|---|---|\n| A. the gate | free (developer) | open | 1 |\n| B. the door | free (developer) | open | 1 |\n";
 
 /// How far a member came, each part said.
 fn summary() -> HowFar {
@@ -174,7 +175,7 @@ fn a_take_waits_for_the_question_a_row_was_let_go_with() -> Outcome {
             .contains_key("local_dev-9"))
     };
     assert!(!busy()?, "dev-9 holds no row");
-    let (_, row) = desk.co("dev-9").take(desk.id(), "A")?;
+    let Took { row, .. } = desk.co("dev-9").take(desk.id(), "A")?;
     assert_eq!(row.owner, "dev-9 (took; was free (developer))");
     assert!(busy()?, "dev-9 is at rest with the row it took back");
     Ok(())
@@ -192,7 +193,7 @@ fn a_question_taken_back_frees_the_row() -> Outcome {
     desk.questions
         .1
         .replace(vec![("Q-0012".parse::<QuestionId>()?, Answer::TakenBack)]);
-    let (_, row) = desk.co("dev-10").take(desk.id(), "A")?;
+    let Took { row, .. } = desk.co("dev-10").take(desk.id(), "A")?;
     assert_eq!(row.owner, "dev-10 (took; was free (developer))");
     Ok(())
 }
@@ -227,7 +228,7 @@ fn a_row_let_go_with_an_open_request_is_taken_once_answered() -> Outcome {
     let co = desk.co("dev-10");
     let free = co.free_rows(co.standing(&roster)?, &BTreeSet::new())?.to_string();
     assert!(free.contains(&format!("`co take {} A`", desk.task)), "{free}");
-    let (_, row) = desk.co("dev-10").take(desk.id(), "A")?;
+    let Took { row, .. } = desk.co("dev-10").take(desk.id(), "A")?;
     assert_eq!(row.owner, "dev-10 (took; was free (developer))");
     Ok(())
 }
@@ -451,8 +452,7 @@ fn a_row_waits_for_a_question_of_another_task() -> Outcome {
     desk.questions
         .2
         .replace(BTreeMap::from([("Q-0099".parse::<QuestionId>()?, another)]));
-    let plan =
-        "| row | owner | after | state |\n|---|---|---|---|\n| A. the gate | free (developer) | Q-0099 | open |\n";
+    let plan = "| row | owner | after | state | points |\n|---|---|---|---|---|\n| A. the gate | free (developer) | Q-0099 | open | 1 |\n";
     fs::write(desk.path("plan.md"), plan)?;
     desk.hire("dev-9", "developer", "claude")?;
     let ended = Stands::Ended(LATER.parse()?);

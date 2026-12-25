@@ -15,6 +15,7 @@ use co_messages::members::KeptStaff;
 use co_messages::msg::decisions::DecisionsRoute;
 use co_messages::queue::Item;
 use co_messages::word::{NotSaid, Said, ShowRoute, Word};
+use co_review::holds::Untold;
 use co_review::next_piece::{GivenPiece, PieceRoute};
 use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER};
@@ -237,7 +238,9 @@ fn a_hold_that_leaves_rows_out_stops_no_turn() {
             kept,
             limits: StaffLimits::default(),
             fresh_start: ForWhom::default(),
+            allowance: 5,
             work: PathBuf::new(),
+            questions: Box::new(Untold),
         };
         company.read().held()
     };

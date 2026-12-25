@@ -672,7 +672,7 @@ fn a_request_names_the_only_open_row_of_its_author_or_the_one_given() -> Outcome
     let RowOfPr::Taken(taken) = &begun else {
         panic!("{begun:?}");
     };
-    assert_eq!(taken.1.id(), "A");
+    assert_eq!(taken.row.id(), "A");
     let line = RowLine {
         task: &task,
         pr: &pr,
@@ -693,7 +693,7 @@ fn a_request_names_the_only_open_row_of_its_author_or_the_one_given() -> Outcome
     plan(&[("A", "done"), ("B", "open")])?;
     let only = desk.co("developer").row_of(&task, &pull(URL), None)?;
     assert!(
-        matches!(&only, RowOfPr::Taken(taken) if taken.1.id() == "B"),
+        matches!(&only, RowOfPr::Taken(taken) if taken.row.id() == "B"),
         "{only:?}"
     );
     assert!(desk.file("plan.md").contains(&took("B")), "{}", desk.file("plan.md"));

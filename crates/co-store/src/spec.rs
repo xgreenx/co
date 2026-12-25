@@ -13,7 +13,7 @@ use crate::store::StoreError;
 use crate::task::Task;
 
 /// The columns of a table of features.
-const COLUMNS: [&str; 3] = [NAME, FEATURE, STATE];
+pub const COLUMNS: [&str; 3] = [NAME, FEATURE, STATE];
 const NAME: &str = "name";
 const STATE: &str = "state";
 /// The state of a feature that stood before any row named it.
@@ -22,7 +22,8 @@ const STOOD: &str = "done";
 const NONE: [&str; 5] = ["", "-", "–", "—", "none"];
 
 /// A feature a row serves, as its cell names it: `Talk` of its own task, `T-0002/Talk` of another.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(from = "String", into = "String")]
 pub struct FeatureName {
     /// The other task whose feature it is; none for the row's own.
     pub task: Option<TaskId>,
@@ -60,6 +61,18 @@ impl From<&str> for FeatureName {
             task,
             name: name.to_owned(),
         }
+    }
+}
+
+impl From<String> for FeatureName {
+    fn from(text: String) -> FeatureName {
+        FeatureName::from(text.as_str())
+    }
+}
+
+impl From<FeatureName> for String {
+    fn from(name: FeatureName) -> String {
+        name.to_string()
     }
 }
 
