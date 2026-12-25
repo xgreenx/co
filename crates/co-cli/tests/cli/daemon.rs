@@ -2010,6 +2010,12 @@ fn a_member_that_ended_a_row_begins_an_empty_conversation_and_loses_no_message()
         "{}",
         block.reason
     );
+    for told in [
+        "every limit you were given, by whom and until when",
+        "the message's id, never the finding",
+    ] {
+        assert!(block.reason.contains(told), "{}", block.reason);
+    }
     assert_eq!(stop(true), "", "it is asked once a turn");
     assert_eq!(lab.prompted(LAST).clear, None, "its note is missing");
 
