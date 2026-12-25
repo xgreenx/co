@@ -19,6 +19,7 @@ mod headchecks;
 mod hook;
 mod judge;
 mod kernel;
+mod leadlast;
 mod moves;
 mod next;
 mod notesources;

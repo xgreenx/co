@@ -175,9 +175,10 @@ impl Send {
             Places::asked(merge, head, &text)
         });
         let mut told = (merge.is_some() && What::said(&text).is_none()).then_some(Told::Aimless);
+        let held = !self.notice && (self.ask || self.re.is_none());
+        let unheld = !held && self.to != OWNER_WORD && asks(&text);
         let sent = match self.re {
             Some(item) => {
-                let unheld = !self.notice && !self.ask && self.to != OWNER_WORD && asks(&text);
                 let answer = Resolve::Re {
                     item,
                     to: self.to.clone(),
@@ -189,7 +190,7 @@ impl Send {
                 let resolved = ask::<ResolveRoute>(mail.daemon, &answer, ANSWER)?;
                 told = match &resolved {
                     Resolved::Plain(_) => Some(Told::New { item, to: &self.to }),
-                    Resolved::Sent(_) if unheld => Some(Told::Unheld),
+                    Resolved::Sent(_) if unheld => Some(Told::Unheld { notice: self.notice }),
                     Resolved::Sent(_) | Resolved::Parked(_) => None,
                 };
                 resolved.sent().map_err(Unexpected::Parked)?
@@ -206,6 +207,7 @@ impl Send {
                     no_deadline: self.no_deadline,
                     merge,
                 };
+                told = unheld.then_some(Told::Unheld { notice: true });
                 ask::<SendRoute>(mail.daemon, &outgoing, ANSWER)?
             }
         };
@@ -284,8 +286,8 @@ impl Send {
 
 /// What the sender of an answer reads under the line of its send.
 enum Told<'a> {
-    /// It asks something, and its reader owes it no answer.
-    Unheld,
+    /// It asks something, and its reader owes it no answer; whether it went as a notice.
+    Unheld { notice: bool },
     /// A merge line that doesn't say what gets better and for whom.
     Aimless,
     /// `to` never sent the sender `item`.
@@ -295,7 +297,10 @@ enum Told<'a> {
 impl fmt::Display for Told<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Told::Unheld => writeln!(f, "this answer asks; its reader is not held to it without --ask"),
+            Told::Unheld { notice: false } => {
+                writeln!(f, "this answer asks; its reader is not held to it without --ask")
+            }
+            Told::Unheld { notice: true } => writeln!(f, "this notice asks; its reader is not held to it"),
             Told::Aimless => writeln!(
                 f,
                 "it doesn't say what gets better and for whom. Where the merge is the owner's, it joins the owner's list \

@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use super::record::MessageId;
 
-/// A member's mark that it has a message. It ends the ask the message is in its queue, and marks any other.
+/// A member's mark that it has a message. It ends the ask the message is in its queue, and marks any other. One by the
+/// watcher takes its own ask back from whoever holds it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Taken {
     /// The message.
