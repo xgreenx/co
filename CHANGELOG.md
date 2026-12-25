@@ -1,6 +1,6 @@
 # Changes
 
-What each version changes for a company, and what the company has to do. `co --version` prints the number of yours.
+What each version changes for a company, and what the company has to do. `co --version` prints the number of yours, and `python3 -I changes/changes.py` what `main` has and no version yet.
 
 The middle number grows when a company has to do something: a settings file, a command or a stored line it relies on has changed or gone. The last one grows for all else.
 
