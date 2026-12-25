@@ -118,7 +118,7 @@ impl Look {
             .filter_map(|task| task.id.parse().ok())
             .collect();
         let questions = room.of(&open).map_err(ResolvedError::Questions)?;
-        let waits = Waits::of(&tasks, |id| store.text(id, TaskFile::Plan), now)?.told(&questions);
+        let waits = Waits::of(&tasks, |id| store.text(id, TaskFile::Plan), now, &questions)?;
         Ok(Look {
             roster: Roster::of(store)?,
             tasks,

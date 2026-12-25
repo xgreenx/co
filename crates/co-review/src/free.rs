@@ -86,7 +86,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let store = self.store.as_ref();
         let snapshot = store.snapshot()?;
         // Whose the rows are says nothing of the free ones.
-        let board = Board::of(&[], snapshot.tasks()?, |id| snapshot.planned(id), store.now())?;
+        let listing = snapshot.tasks()?;
+        let told = self.questions_of(&listing.tasks)?;
+        let board = Board::of(&[], listing, |id| snapshot.planned(id), store.now(), &told)?;
         let mut rows = board.free(member, &limits);
         rows.sort_by_key(|free| !asked.iter().any(|id| free.row.cites(*id)));
         Ok(FreeRows(rows))

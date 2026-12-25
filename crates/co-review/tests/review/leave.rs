@@ -1,12 +1,14 @@
 //! `co leave`: a member lets go of a row it took, with how far it came and the question the row waits for; the row
 //! reads free again, and nobody takes it before the answer.
 
+use std::collections::BTreeSet;
 use std::fs;
 
 use co_core::{Body, Left, PushRef, QuestionId, System};
 use co_fixtures::store::git;
 use co_review::leave::{HowFar, Leaving};
 use co_store::raised::{Answer, Stands};
+use co_store::roster::Roster;
 
 use crate::fixture::{Desk, LATER, Outcome, Refused, question, unanswered};
 
@@ -105,8 +107,10 @@ fn a_summary_with_an_empty_part_is_refused() {
     );
 }
 
-/// A row let go waits for its question: no member takes it while it is open, and any takes it once answered.
-/// Break: skip the question's check in the take, and dev-10 takes the row while Q-0012 is open.
+/// A row let go waits for its question: no member takes it while it is open, the free rows list it once answered, and
+/// who takes it then is busy. Breaks: skip the question's check in the take, and dev-10 takes the row while Q-0012 is
+/// open; read the board without the questions, and the answered row is listed nowhere and dev-9, who takes it back, at
+/// rest.
 #[test]
 fn a_take_waits_for_the_question_a_row_was_let_go_with() -> Outcome {
     let desk = desk()?;
@@ -125,8 +129,20 @@ fn a_take_waits_for_the_question_a_row_was_let_go_with() -> Outcome {
         "Q-0012".parse::<QuestionId>()?,
         Answer::Words("one file".to_owned()),
     )]);
-    let (_, row) = desk.co("dev-10").take(desk.id(), "A")?;
-    assert_eq!(row.owner, "dev-10 (took; was free (developer))");
+    let roster = Roster::of(desk.store())?;
+    let co = desk.co("dev-10");
+    let free = co.free_rows(co.standing(&roster)?, &BTreeSet::new())?.to_string();
+    assert!(free.contains("the gate"), "{free}");
+    let busy = || -> Outcome<bool> {
+        Ok(desk
+            .co("manager")
+            .busy(&Roster::of(desk.store())?)?
+            .contains("local_dev-9"))
+    };
+    assert!(!busy()?, "dev-9 holds no row");
+    let (_, row) = desk.co("dev-9").take(desk.id(), "A")?;
+    assert_eq!(row.owner, "dev-9 (took; was free (developer))");
+    assert!(busy()?, "dev-9 is at rest with the row it took back");
     Ok(())
 }
 

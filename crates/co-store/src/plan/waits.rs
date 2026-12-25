@@ -395,11 +395,13 @@ pub struct Waits {
 }
 
 impl Waits {
-    /// Those of `tasks`, a store's, each with the plan that `text` reads for its id, at `now`.
+    /// Those of `tasks`, a store's, each with the plan that `text` reads for its id, at `now`, and the questions as
+    /// `told` tells them.
     pub fn of(
         tasks: &[Arc<Task>],
         text: impl Fn(&str) -> Result<String, StoreError>,
         now: Timestamp,
+        told: &TaskQuestions,
     ) -> Result<Waits, StoreError> {
         let read = |task: &Arc<Task>| Ok((task.id.clone(), Plan::from(text(&task.id)?.as_str()).rows()));
         let open = tasks.iter().filter(|task| task.open()).map(read);
@@ -418,7 +420,7 @@ impl Waits {
         let known = tasks.iter().filter(|task| task.open() || closed.contains_key(&task.id));
         let ended = known.map(|task| (task.id.clone(), Waits::ends(task))).collect();
         let every: Vec<&Task> = tasks.iter().map(|task| &**task).collect();
-        let outside = Outside::of(open.values().flatten(), &every, now);
+        let outside = Outside::of(open.values().flatten(), &every, now).told(told);
         let left = tasks
             .iter()
             .filter(|task| task.open())
@@ -430,12 +432,6 @@ impl Waits {
             outside,
             left: left.collect(),
         })
-    }
-
-    /// It with how the questions of `told` stand; without it every question a row names waits.
-    pub fn told(mut self, told: &TaskQuestions) -> Waits {
-        self.outside = std::mem::take(&mut self.outside).told(told);
-        self
     }
 
     /// What each row of `task` waits for since its last let-go.

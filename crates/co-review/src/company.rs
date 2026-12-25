@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::str::FromStr;
+use std::sync::Arc;
 
 use co_core::company::OWNER;
 use co_core::{
@@ -16,7 +17,7 @@ use co_ledger::LogError;
 use co_ledger::decisions::{Ledger, Moment};
 use co_messages::button::fixed::FixedError;
 use co_store::called::called;
-use co_store::raised::TellsQuestions;
+use co_store::raised::{TaskQuestions, TellsQuestions};
 use co_store::roster::{Directory, DirectoryError, Member, Roster, RosterError, Session};
 use co_store::store::{ReadStore, Store, StoreError, Write, Writer};
 use co_store::task::{Carries, CarryError, LoadError, MissingError, Task, TaskFile, Tasks, Telling};
@@ -185,6 +186,17 @@ pub struct Company<'a, S = Store> {
 }
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
+    /// How the questions of the open ones of `tasks` stand, which every wait of a row on one reads. Asked before a
+    /// write, which holds the store while it lasts.
+    pub fn questions_of(&self, tasks: &[Arc<Task>]) -> Result<TaskQuestions, CompanyError> {
+        let open: Vec<TaskId> = tasks
+            .iter()
+            .filter(|task| task.open())
+            .filter_map(|task| task.id.parse().ok())
+            .collect();
+        Ok(self.questions.of(&open)?)
+    }
+
     /// The member of `roster` this session is, refused to one that is none.
     pub fn standing<'r>(&self, roster: &'r Roster) -> Result<&'r Member, Refusal> {
         roster.by_session(&self.session.id).ok_or_else(|| {
@@ -510,19 +522,15 @@ impl Company<'_> {
         let count = |found: Vec<Row>| not_one(task_id, &words, &found);
         let limits = self.build.limits()?;
         let store = self.store;
-        // Read before the write, which holds the store while it lasts: only a task with a row let go asks.
-        let told = match store.load(task_id.as_str())?.row_lefts.is_empty() {
-            true => None,
-            false => Some(self.questions.of(std::slice::from_ref(task_id))?),
-        };
+        let told = self.questions_of(&store.tasks()?.tasks)?;
         store.write(|write| {
             let task = write.load(task_id.as_str())?;
-            let waits = match &told {
-                Some(told) => {
-                    Some(Waits::of(&write.tasks()?.tasks, |id| write.text(id, TaskFile::Plan), write.now())?.told(told))
-                }
-                None => None,
-            };
+            let waits = Waits::of(
+                &write.tasks()?.tasks,
+                |id| write.text(id, TaskFile::Plan),
+                write.now(),
+                &told,
+            )?;
             let session = self.known(&task, &roster);
             let member = task.member_of(&session).unwrap_or(&session.id).to_owned();
             let name = task.names.get(&member).unwrap_or(&standing.name).clone();
@@ -542,10 +550,7 @@ impl Company<'_> {
                 if let Some(refusal) = task.take_refusal(&taker, &row) {
                     return Err(task.refused_take(refusal, &plan, &taker));
                 }
-                if let Some(refusal) = waits
-                    .as_ref()
-                    .and_then(|waits| Company::awaits_answer(waits, &task, &row))
-                {
+                if let Some(refusal) = Company::awaits_answer(&waits, &task, &row) {
                     return Err(refusal);
                 }
                 Ok(plan.with_owners(&HashMap::from([(row.line.clone(), row.taken_by(&name))])))

@@ -1832,11 +1832,9 @@ impl Post<'_, '_> {
             let left = member.session == co.session.id || gone == Some(member.session.as_str());
             !left && idle.hears(member)
         };
-        let waits = Waits::of(
-            &co.store.tasks()?.tasks,
-            |id| co.store.text(id, TaskFile::Plan),
-            co.store.now(),
-        )?;
+        let tasks = co.store.tasks()?.tasks;
+        let told = co.questions_of(&tasks)?;
+        let waits = Waits::of(&tasks, |id| co.store.text(id, TaskFile::Plan), co.store.now(), &told)?;
         for one in &freed {
             let (row, free_for) = (one.row.id(), called(&one.free_for));
             if let Some(wait) = waits.wait(id, &one.row) {
