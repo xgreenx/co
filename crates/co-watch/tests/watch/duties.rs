@@ -14,7 +14,9 @@ use std::time::{Duration, Instant};
 use co_core::company::{DAILY_ALERT, OWNER};
 use co_core::{At, Clock, Command, CommandRunner, Done, RunError};
 use co_fixtures::clock::Hands;
+use co_fixtures::github::FakeGitHub;
 use co_fixtures::tasks::TaskFolder;
+use co_github::{Carry, KeptCarry, Known};
 use co_messages::envelope::MessageId;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Parked, Record, Sent, Wake};
@@ -232,6 +234,12 @@ pub(crate) struct Desk {
 impl Desk {
     pub(crate) fn new() -> Desk {
         Desk::with(ALERTS)
+    }
+
+    /// The daemon's own carry over `github`, which has read nothing yet.
+    pub(crate) fn carry(&self, github: &Arc<FakeGitHub>) -> Arc<KeptCarry> {
+        let known = Known::new(self.tasks.root().join("known"));
+        Arc::new(KeptCarry::new(github.clone(), known, Carry::monotonic()))
     }
 
     /// The desk whose alert source is `alerts`.

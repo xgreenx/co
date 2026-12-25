@@ -47,7 +47,7 @@ use crate::hook::trunk::Trunk;
 use crate::prs::Hears;
 use co_core::daemon::Serves;
 use co_core::{At, Build, Clock, CompanyRoles, Config, Home, PrState, PullRequestRef, Refusal, Repo, StaffLimits};
-use co_github::{Activity, Carry, GitHub, GitHubError, Known, MainRow, Settlement};
+use co_github::{Activity, Carry, GitHub, GitHubError, KeptCarry, MainRow, Settlement};
 use co_messages::members::KeptStaff;
 use co_store::index::Index;
 use co_store::store::ReadStore;
@@ -122,8 +122,8 @@ pub struct WorkerReads<G> {
     pub build: Build,
     /// The members' sessions: a notice goes past a member it finds none for.
     pub reach: Arc<dyn Reach>,
-    /// What is known of commits already.
-    pub known: Known,
+    /// Which earlier verdicts count at a head, kept by the events that come.
+    pub carry: Arc<KeptCarry>,
     /// The time the links from outside a repository are told by.
     pub clock: Arc<dyn Clock + Send + Sync>,
 }
@@ -573,7 +573,7 @@ impl<G: GitHub> Teller<G> {
 
     /// A read of the verdicts that count at a head.
     fn carry(&self) -> Carry<'_> {
-        Carry::new(&*self.github, self.reads.known.clone(), Carry::monotonic())
+        self.reads.carry.carry()
     }
 
     /// Each open task linking `pr`; none when the tasks do not read.
