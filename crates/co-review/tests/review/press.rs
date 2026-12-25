@@ -406,7 +406,7 @@ fn a_merge_says_what_it_needs_the_owner_for() -> Outcome {
     guarded.files.insert(URL.to_owned(), vec![workflow.clone()]);
     let shown = desk.ready(&guarded, &act)?;
     let why = fact(&shown, "It needs you for").unwrap_or_default();
-    assert!(why.starts_with(&workflow), "{shown:?}");
+    assert!(why.starts_with(&format!("It changes {workflow}")), "{shown:?}");
 
     let part = pr!(10);
     let another = desk.open_task("Another")?;

@@ -11,6 +11,7 @@ use co_store::task::{Judge, Task, Tasks as _};
 
 use crate::company::{Company, CompanyError};
 use crate::merge::{MergeRequest, PartStop, Stop, StopKind};
+use crate::plain::Plain as _;
 use crate::state::State;
 
 impl State {
@@ -77,23 +78,11 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
             match stop {
                 PartStop::Held(hold) => held.push(hold),
                 PartStop::AsksOwner { part, task } => {
-                    asking.push(format!("{part}, which it joins: {}", Critical::Task(task)));
+                    asking.push(format!("{part}, which it joins: {}", Critical::Task(task).plain()));
                 }
             }
         }
         Ok((held, asking))
-    }
-
-    /// `why` in the words written for its path, where somebody wrote some.
-    pub(crate) fn plain(why: Critical) -> String {
-        match why {
-            Critical::Path {
-                path,
-                reason: Some(reason),
-                ..
-            } => format!("{path}: {reason}"),
-            other => other.to_string(),
-        }
     }
 
     /// Any act as the owner reads it before a press, from what `github` tells now. `carry` says which approves count
@@ -265,7 +254,7 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
         let table = &self.config.approvals.merge;
         let judge = Judge { table, github };
         let mut needs = match judge.over(pr, &state.approved.said, Some(files))? {
-            Ruling::Owner(why) => vec![Self::plain(why)],
+            Ruling::Owner(why) => vec![why.plain()],
             Ruling::Company => Vec::new(),
         };
         needs.extend(asking);
