@@ -4,9 +4,9 @@
 use std::collections::{BTreeSet, HashMap};
 
 use co_core::At;
+use co_store::by_id::ById;
 use jiff::Timestamp;
 
-use super::by_id::ById;
 use super::record::{MessageId, Sent};
 
 /// Every message's moment and id, by its sender and by each of its recipients.
@@ -15,7 +15,7 @@ pub struct Traffic {
     /// The messages each member sent, in the order folded, with when each was logged.
     sent: HashMap<String, Vec<(Timestamp, MessageId)>>,
     /// The messages sent to each member.
-    received: HashMap<String, ById<()>>,
+    received: HashMap<String, ById<MessageId, ()>>,
     /// When a message first named each member, as its sender or a recipient.
     first: HashMap<String, Timestamp>,
 }
