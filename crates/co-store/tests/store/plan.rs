@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use co_store::{Label, Plan};
+use co_store::{Label, OwnerCell, Plan};
 use jiff::civil::date;
 
 /// The one row of a plan whose label is `label` and state `state`.
@@ -283,4 +283,39 @@ fn a_label_gives_its_name_and_a_whole_sentence() {
     assert_eq!(parts("**F12.**"), told("F12", ""));
     assert_eq!(parts(&long), told("The shop has a sign", ""));
     assert_eq!(Label::from("D8 **A `cart`** goes").text, "D8 A cart goes");
+}
+
+/// Break: read a note as an owner, or one name of several as a wish.
+#[test]
+fn an_owner_cell_says_whose_the_row_is() {
+    let took = |by, was| Ok(OwnerCell::Took { by, was });
+    for (cell, whose) in [
+        ("free (developer)", Ok(OwnerCell::Free("developer"))),
+        ("dev-1", Ok(OwnerCell::Wish("dev-1"))),
+        ("dev-1 (from dev-2); dev-3 reads", Ok(OwnerCell::Wish("dev-1"))),
+        ("only dev-1", Ok(OwnerCell::Only(vec!["dev-1"]))),
+        (
+            "dev-1, dev-2 and dev-3",
+            Ok(OwnerCell::Only(vec!["dev-1", "dev-2", "dev-3"])),
+        ),
+        ("dev-1 (took; was free (developer))", took("dev-1", "free (developer)")),
+        (
+            "dev-1 (took; was dev-1 (from dev-2))",
+            took("dev-1", "dev-1 (from dev-2)"),
+        ),
+    ] {
+        assert_eq!(OwnerCell::try_from(cell), whose, "{cell}");
+    }
+    for cell in ["", "free (developer), after the gate", "whoever is there first"] {
+        assert!(OwnerCell::try_from(cell).is_err(), "{cell}");
+    }
+    for cell in [
+        "free (developer)",
+        "dev-1",
+        "only dev-1",
+        "dev-1 (took; was only dev-1)",
+    ] {
+        let whose = OwnerCell::try_from(cell).expect("an owner");
+        assert_eq!(whose.to_string(), cell);
+    }
 }

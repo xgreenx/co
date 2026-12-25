@@ -601,7 +601,7 @@ impl Desk {
     }
 }
 
-/// Breaks: take the first of several rows, write a row twice, take a row the plan has not, or keep the row of a link that
+/// Breaks: leave the row untaken or give one another member took, take the first of several rows, write a row twice, take a row the plan has not, or keep the row of a link that
 /// moved to another member.
 #[test]
 fn a_request_names_the_only_open_row_of_its_author_or_the_one_given() -> Outcome {
@@ -641,6 +641,37 @@ fn a_request_names_the_only_open_row_of_its_author_or_the_one_given() -> Outcome
     plan(&[("A", "open"), ("B", "open")])?;
     assert_eq!(row(Some("B"))?, RowOfPr::Named("B".into()));
     assert_eq!(desk.store().load(&desk.task)?.pr_rows[&pull(OTHER)], "B");
+    desk.hire("developer", "developer", "claude")?;
+    plan(&[("A", "open"), ("B", "open")])?;
+    let begun = row(Some("A"))?;
+    let RowOfPr::Taken(taken) = &begun else {
+        panic!("{begun:?}");
+    };
+    assert_eq!(taken.1.id(), "A");
+    let took = |id: &str| format!("| {id}. work | {name} (took; was {name}) | a.rs | open |");
+    assert!(desk.file("plan.md").contains(&took("A")), "{}", desk.file("plan.md"));
+    assert_eq!(row(Some("A"))?, RowOfPr::Named("A".into()), "taken once");
+    let later = PrLinked {
+        url: pull(URL),
+        author: String::new(),
+    };
+    desk.write_as("developer", later)?;
+    plan(&[("A", "done"), ("B", "open")])?;
+    let only = desk.co("developer").row_of(&task, &pull(URL), None)?;
+    assert!(
+        matches!(&only, RowOfPr::Taken(taken) if taken.1.id() == "B"),
+        "{only:?}"
+    );
+    assert!(desk.file("plan.md").contains(&took("B")), "{}", desk.file("plan.md"));
+    let others = desk.file("plan.md").replace(
+        &format!("{name} (took; was {name})"),
+        "dev-7 (took; was free (developer))",
+    );
+    fs::write(desk.path("plan.md"), others)?;
+    assert_eq!(
+        row(Some("B")).refused(),
+        format!("row B of {task} is dev-7's, who took it.")
+    );
     let other = desk.co("security-auditor").row_of(&task, &pull(OTHER), None);
     assert_eq!(other.refused(), format!("{task} links no {} of yours.", pull(OTHER)));
     let moved = PrLinked {

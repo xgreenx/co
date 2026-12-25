@@ -28,7 +28,7 @@ use thiserror::Error;
 use crate::holds::Holds;
 use crate::plan::{HandFile, LastPlanned, Planned, Rewrite};
 use crate::sets::QuestionsError;
-use crate::take::{Taker, Takes};
+use crate::take::{Taker, Takes, Taking};
 
 /// Who merges what `[gate.merge]` leaves to the company, in one task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -482,15 +482,31 @@ impl Company<'_> {
         })
     }
 
-    /// Gives this standing member the open row of the task's plan whose owner cell reads `free (<its role>)`, named by
-    /// its id or, where rows share it, by more of its label's first words, with or without the marks a label carries:
-    /// the cell then names it, under the name the task knows it by, and it holds the row's review position on the task
-    /// in the repos the row works in. The first take wins.
+    /// Gives this standing member the open row of the task's plan whose owner cell reads `free (<its role>)` or names it
+    /// alone, named by its id or, where rows share it, by more of its label's first words, with or without the marks a
+    /// label carries: the cell then says that it took the row, under the name the task knows it by, and it holds the
+    /// row's review position on the task in the repos the row works in. The first take wins.
     pub fn take(&mut self, task_id: &TaskId, named: &str) -> Result<(Task, Row), CompanyError> {
+        let roster = self.staff()?;
+        let taking = Taking {
+            member: self.standing(&roster)?,
+            limits: &self.build.limits()?,
+            named,
+        };
+        let store = self.store;
+        store.write(|write| self.take_in(write, task_id, &taking))
+    }
+
+    /// The take `taking` of a row of `task_id`, within `write`.
+    pub(crate) fn take_in(
+        &mut self,
+        write: &mut Write<'_>,
+        task_id: &TaskId,
+        taking: &Taking<'_>,
+    ) -> Result<(Task, Row), CompanyError> {
+        let Taking { member, limits, named } = *taking;
         let words: Vec<&str> = named.split_whitespace().collect();
         let wanted = words.iter().map(|w| Row::id_of(w)).collect::<Vec<_>>().join(" ");
-        let roster = self.staff()?;
-        let standing = self.standing(&roster)?;
         let rows_named = |plan: &Plan| plan.named(&words);
         let count = |found: Vec<Row>| match found.len() {
             0 | 1 => Refusal::new(format!(
@@ -506,47 +522,43 @@ impl Company<'_> {
                     .join("\n")
             )),
         };
-        let limits = self.build.limits()?;
-        let store = self.store;
-        store.write(|write| {
-            let task = write.load(task_id.as_str())?;
-            let session = self.known(&task, &roster);
-            let member = task.member_of(&session).unwrap_or(&session.id).to_owned();
-            let name = task.names.get(&member).unwrap_or(&standing.name).clone();
-            let plan = TaskFile::Plan;
-            let last = LastPlanned::of(store, task_id.as_str())?;
-            let claim = |text: &str| {
-                let plan = Plan::from(text);
-                let [row] = rows_named(&plan).try_into().map_err(count)?;
-                if let Some(refusal) = last.refusal(text) {
-                    return Err(refusal);
-                }
-                let taker = Taker {
-                    member: standing,
-                    session: &session,
-                    limits: &limits,
-                };
-                if let Some(refusal) = task.take_refusal(&taker, &row) {
-                    return Err(task.refused_take(refusal, &plan, &taker));
-                }
-                Ok(plan.with_owners(&HashMap::from([(row.line.clone(), row.taken_by(&name))])))
-            };
-            let (_, after) = write.replace(
-                task_id.as_str(),
-                plan,
-                |text| claim(text).map_err(CompanyError::from),
-                plan.name(),
-            )?;
-            let [row] = rows_named(&Plan::from(after.as_str())).try_into().map_err(count)?;
-            let taken = Taken {
-                role: CompanyRoles::position_of(&standing.role).to_owned(),
+        let task = write.load(task_id.as_str())?;
+        let session = self.known(&task, &self.staff()?);
+        let id = task.member_of(&session).unwrap_or(&session.id).to_owned();
+        let name = task.names.get(&id).unwrap_or(&member.name).clone();
+        let plan = TaskFile::Plan;
+        let last = LastPlanned::of(self.store, task_id.as_str())?;
+        let claim = |text: &str| {
+            let plan = Plan::from(text);
+            let [row] = rows_named(&plan).try_into().map_err(count)?;
+            if let Some(refusal) = last.refusal(text) {
+                return Err(refusal);
+            }
+            let taker = Taker {
                 member,
-                name,
-                row: row.id().to_owned(),
-                repos: row.repos_in(&task.repos),
+                session: &session,
+                limits,
             };
-            Ok((self.append(write, task_id.as_str(), taken.into(), None)?, row))
-        })
+            if let Some(refusal) = task.take_refusal(&taker, &row) {
+                return Err(task.refused_take(refusal, &plan, &taker));
+            }
+            Ok(plan.with_owners(&HashMap::from([(row.line.clone(), row.taken_by(&name))])))
+        };
+        let (_, after) = write.replace(
+            task_id.as_str(),
+            plan,
+            |text| claim(text).map_err(CompanyError::from),
+            plan.name(),
+        )?;
+        let [row] = rows_named(&Plan::from(after.as_str())).try_into().map_err(count)?;
+        let taken = Taken {
+            role: CompanyRoles::position_of(&member.role).to_owned(),
+            member: id,
+            name,
+            row: row.id().to_owned(),
+            repos: row.repos_in(&task.repos),
+        };
+        Ok((self.append(write, task_id.as_str(), taken.into(), None)?, row))
     }
 
     /// Opens the task `new`, which this session manages. Only the manager of an open task opens one; an empty store takes

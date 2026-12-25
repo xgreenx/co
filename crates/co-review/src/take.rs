@@ -18,6 +18,17 @@ pub struct Taker<'a> {
     pub limits: &'a StaffLimits,
 }
 
+/// A take before it is held against the plan.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Taking<'a> {
+    /// The member that takes.
+    pub(crate) member: &'a Member,
+    /// The limits that keep a member from the rows it never takes.
+    pub(crate) limits: &'a StaffLimits,
+    /// The row, by its id or more of its label's first words.
+    pub(crate) named: &'a str,
+}
+
 /// A task's answer to a take of one of its plan rows.
 pub trait Takes {
     /// Why a take refuses `row` to every member taking it as `role`, whoever it is: a paused task, or a code owner's row
@@ -103,7 +114,8 @@ impl Takes for Task {
         let held = self.role_of(session);
         let known = self.member_of(session).unwrap_or(&session.id);
         let name = self.names.get(known).map_or(member.name.as_str(), String::as_str);
-        if row.free_for() != Some(member.role.as_str()) {
+        let begins = row.open() && row.cell().is_some_and(|cell| cell.begun_by(name));
+        if !begins && row.free_for() != Some(member.role.as_str()) {
             let why = match row.free_for() == Some(role) {
                 true => format!(" ({}s take no {} rows)", called(&member.role), called(role)),
                 false => String::new(),
