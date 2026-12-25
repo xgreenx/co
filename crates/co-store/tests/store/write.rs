@@ -5,7 +5,7 @@ use std::fs;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Mutex, mpsc};
@@ -413,13 +413,14 @@ fn a_commit_git_refuses_takes_the_write_back() {
 
 /// git fails during the commit, and what HEAD holds can't be read either: the write answers that it may stand and
 /// leaves its files, readers hear of them, and the next write finds HEAD as the commit left it, committed or not.
-/// Breaks: take the files back whatever HEAD holds, answer well, or return before the journal.
+/// Breaks: take the files back whatever HEAD holds, answer well, or return before the journal or the publisher.
 #[test]
 fn a_write_whose_commit_cannot_be_told_may_stand() {
     for commits in [true, false] {
         let fixture = GitStore::opened();
         let failing = Arc::new(AtomicBool::new(true));
         let fails = Arc::clone(&failing);
+        let (publish, started) = Started::of(fixture.root());
         let store = fixture.store_with(Watched::new(move |call| {
             let failing = fails.load(Ordering::SeqCst);
             if failing && call.sub == "commit" && !commits {
@@ -431,6 +432,7 @@ fn a_write_whose_commit_cannot_be_told_may_stand() {
             }
             Ok(done)
         }));
+        let store = store.publishing(publish);
         let before = store.written().expect("the journal");
         assert!(
             matches!(store.send_back(), Err(StoreError::MayStand { .. })),
@@ -441,6 +443,7 @@ fn a_write_whose_commit_cannot_be_told_may_stand() {
             before,
             "{commits}: readers hear of the files"
         );
+        assert!(started.heard(), "{commits}: the publisher starts");
         failing.store(false, Ordering::SeqCst);
         fixture.next_write();
         assert_eq!(fixture.committed(LOG).contains(VERDICT), commits, "{commits}");
@@ -496,20 +499,8 @@ fn a_write_says_when_it_cannot_tell_what_waits_and_publishes() {
     let remote = fixture.root().join(".git/refs/remotes/origin");
     fs::create_dir_all(&remote).expect("the remote's refs");
     fs::write(remote.join("tasks"), format!("{}\n", "1".repeat(40))).expect("a ref to no object");
-    // The stand-in publisher and its pipe sit in the store's own git folder, which the store's writes never read.
-    let folder = fixture.root().join(".git");
-    let started = folder.join("started");
-    let made = process::Command::new("/usr/bin/mkfifo")
-        .arg(&started)
-        .status()
-        .expect("mkfifo runs");
-    assert!(made.success());
-    let program = folder.join("publish");
-    fs::write(&program, format!("#!/bin/sh\necho started > '{}'\n", started.display())).expect("the publisher");
-    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).expect("it runs");
-    let store = fixture
-        .store()
-        .publishing(Spawn::new(program, folder.join("publish.log")));
+    let (publish, started) = Started::of(fixture.root());
+    let store = fixture.store().publishing(publish);
     let (written, said) =
         Warnings::during(|| store.log("reminders", "reminder", |_| Ok::<_, StoreError>(vec!["{}".to_owned()])));
     written.expect("the write");
@@ -517,13 +508,36 @@ fn a_write_says_when_it_cannot_tell_what_waits_and_publishes() {
         said.contains("co-store: what waits for co publish is unknown"),
         "{said}"
     );
-    // The pipe opens once the publisher writes to it.
-    let (heard, hears) = mpsc::channel();
-    thread::spawn(move || drop(heard.send(fs::read_to_string(&started))));
-    let started = hears
-        .recv_timeout(Duration::from_secs(30))
-        .expect("the publisher starts");
-    assert_eq!(started.expect("its word"), "started\n");
+    assert!(started.heard());
+}
+
+/// A stand-in publisher's word that it started, on a pipe in the store's own git folder, which no write reads.
+struct Started {
+    pipe: PathBuf,
+}
+
+impl Started {
+    /// The publisher of the store at `root`, and its word.
+    fn of(root: &Path) -> (Spawn, Started) {
+        let folder = root.join(".git");
+        let pipe = folder.join("started");
+        let made = process::Command::new("/usr/bin/mkfifo")
+            .arg(&pipe)
+            .status()
+            .expect("mkfifo runs");
+        assert!(made.success());
+        let program = folder.join("publish");
+        fs::write(&program, format!("#!/bin/sh\necho started > '{}'\n", pipe.display())).expect("the publisher");
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).expect("it runs");
+        (Spawn::new(program, folder.join("publish.log")), Started { pipe })
+    }
+
+    /// Whether the publisher started within half a minute: the pipe opens once it writes to it.
+    fn heard(self) -> bool {
+        let (heard, hears) = mpsc::channel();
+        thread::spawn(move || drop(heard.send(fs::read_to_string(&self.pipe))));
+        matches!(hears.recv_timeout(Duration::from_secs(30)), Ok(Ok(word)) if word == "started\n")
+    }
 }
 
 /// Unpublished time is told by the store's clock, as its events' times are.
