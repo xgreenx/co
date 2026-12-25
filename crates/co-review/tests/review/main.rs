@@ -19,6 +19,7 @@ mod findings;
 mod finish;
 mod fixture;
 mod free;
+mod fresh;
 mod handover;
 mod last_row;
 mod learned;
