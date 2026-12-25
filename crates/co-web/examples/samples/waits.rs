@@ -45,7 +45,7 @@ impl Looks for Ready {
 }
 
 impl Acting for Ready {
-    fn before(&self, _: &Act, _: &Doer) -> Result<Before, ActError> {
+    fn before(&self, _: &Act, _: &Doer, _: bool) -> Result<Before, ActError> {
         unreachable!("nobody presses")
     }
 

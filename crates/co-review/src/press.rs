@@ -33,7 +33,7 @@ impl State {
 
 impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
     /// The merge of `pr` as GitHub shows it now: its head, its base, and the method the company asks for there. With
-    /// `approves` the owner's approval goes first.
+    /// `approves` the owner's approval goes first, but on a pull request of their own, which GitHub lets nobody approve.
     pub fn merge_of(&mut self, github: &impl GitHub, pr: &PullRequestRef, approves: bool) -> Result<Act, CompanyError> {
         let standing = self.state(github, pr)?.standing;
         let request = MergeRequest {
@@ -48,8 +48,8 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
             how: self.method(&request, &standing.merge)?,
             pr: request.pr,
             head: request.sha,
+            approves: approves && !standing.ci.opener.is_owner(),
             base: standing.ci.base,
-            approves,
         })
     }
 
@@ -110,8 +110,8 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
     }
 
     /// `act` as its owner reads it before a press, from what `github` tells now; none for an act that is no pull
-    /// request's. A merge has a button unless GitHub itself refuses it, but for an approval that the press gives first
-    /// and a draft that it marks ready: every stop of the company's own is a note there. An approval has one while the
+    /// request's. A merge has a button unless GitHub merges it for nobody: a draft is marked ready by the press, and a
+    /// rule of the branch and every stop of the company's own is a note there. An approval has one while the
     /// pull request is open at the act's head, and what keeps that from merging is read with it. A member's hold
     /// on the merged request itself is not told here, only one on a request it joins: whoever takes the press looks for
     /// the first.
@@ -156,11 +156,15 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
         if approvers.is_empty() {
             notes.push("No approve counts at this commit.".to_owned());
         }
-        let (mut approval, mut blocks) = (Vec::new(), Vec::new());
+        let mut blocks = Vec::new();
         for Stop { kind, why } in stops {
             match kind {
                 StopKind::ForGood => blocks.push(why),
-                StopKind::Approval => approval.push(why),
+                StopKind::Approval if approves => {} // the press gives it
+                StopKind::Approval | StopKind::Rule if merges.is_some() => {
+                    notes.push(format!("{why} Your press asks GitHub to merge it all the same."));
+                }
+                StopKind::Approval | StopKind::Rule => blocks.push(why),
                 StopKind::Draft if merges.is_some() => {
                     notes.push(format!("{pr} is a draft: your press marks it ready first."));
                 }
@@ -192,7 +196,6 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
                     ));
                 }
                 why.extend(blocks);
-                why.extend(approval.into_iter().filter(|_| !approves));
                 why.extend(state.refuses(pr, how));
                 if approves && by_itself {
                     why.push(format!(

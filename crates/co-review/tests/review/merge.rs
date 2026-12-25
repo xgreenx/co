@@ -107,8 +107,8 @@ impl Merges for Answers {
 }
 
 impl Acting for Answers {
-    fn before(&self, act: &Act, doer: &Doer) -> Result<Before, ActError> {
-        let before = self.github.before(act, doer)?;
+    fn before(&self, act: &Act, doer: &Doer, pressed: bool) -> Result<Before, ActError> {
+        let before = self.github.before(act, doer, pressed)?;
         Ok(Before {
             draft: self.draft,
             ..before
@@ -147,9 +147,9 @@ impl Merges for HeldAtTheLook<'_> {
 }
 
 impl Acting for HeldAtTheLook<'_> {
-    fn before(&self, act: &Act, doer: &Doer) -> Result<Before, ActError> {
+    fn before(&self, act: &Act, doer: &Doer, pressed: bool) -> Result<Before, ActError> {
         self.holds.0.replace(Some(vec![self.hold.clone()]));
-        self.github.before(act, doer)
+        self.github.before(act, doer, pressed)
     }
 
     fn start(&self, act: &Act, _: &Doer, _: &Before) -> Seen {
@@ -378,7 +378,7 @@ fn a_persons_changes_request_is_one_stop_and_names_them() -> Outcome {
         let [stop] = stops.as_slice() else {
             return Err(format!("{stops:?}").into());
         };
-        assert!(stop.kind == StopKind::ForGood && stop.why.contains(says), "{stop:?}");
+        assert!(stop.kind == StopKind::Rule && stop.why.contains(says), "{stop:?}");
         github
             .posted
             .insert(URL.to_owned(), vec![review(1, ReviewState::ChangesRequested)]);

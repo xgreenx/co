@@ -38,7 +38,6 @@ co-run.workspace = true
 co-messages = { workspace = true, features = ["test-helpers"] }
 co-store.workspace = true
 jiff.workspace = true
-regex.workspace = true
 tempfile.workspace = true
 
 [lints]
