@@ -3,6 +3,7 @@
 use std::fs;
 use std::sync::Arc;
 
+use co_core::company::PROGRAM_REPOSITORY;
 use co_core::{Body, PrRow, PrSettled, PrState, TakeSaid, Taken};
 use co_fixtures::pr;
 use co_fixtures::tasks::{URL, linked, pull, session};
@@ -38,6 +39,7 @@ impl Case {
             staff: Arc::new(KeptStaff::of(Arc::clone(desk.store.reading()))),
             store: Arc::clone(desk.store.reading()),
             sends: desk.duties.sends.clone(),
+            version: "one".to_owned(),
         };
         let case = Case { desk, duty };
         case.plan(TAKEN);
@@ -132,9 +134,10 @@ fn the_last_merge_of_a_row_asks_its_member_once_to_end_it() {
     assert_eq!(case.told(), [], "one request is open");
     case.settles(OTHER, PrState::Merged);
     let text = format!(
-        "Each request linked for your row `Menu` of T-0001 is merged:\n- {URL}\n- {OTHER}\nIs the row done? `bin/co \
-         finish T-0001 Menu` ends it, and what waits for it starts. Is something left? Link its next request with \
-         `bin/co pr link`, or answer `bin/co msg taken` with this message's id: you are asked again after the next merge."
+        "Each request linked for your row `Menu` of T-0001 is merged:\n- {URL}\n- {OTHER}\nIs it live, and did \
+         you see it work? `bin/co finish T-0001 Menu --seen \"<what, where, what it showed>\"` ends the row, and what \
+         waits for it starts. Is something left? Link its next request with `bin/co pr link`. Not live yet, or more to \
+         come? Answer `bin/co msg taken` with this message's id: you are asked again later."
     );
     assert_eq!(case.told(), [(PEER.to_owned(), text)]);
     assert_eq!(case.told(), []);
@@ -194,4 +197,27 @@ fn a_member_who_says_that_more_comes_is_asked_again_after_the_next_merge() {
     assert_eq!(case.told(), []);
     case.settles(OTHER, PrState::Merged);
     assert_eq!(case.told().len(), 1);
+}
+
+/// Breaks: ask no more of a row whose change was not live at its merge; ask at each pass, or at a start of the same
+/// version; ask by the version about a change of other code.
+#[test]
+fn a_row_that_still_stands_is_asked_about_with_the_next_version_or_each_day() {
+    let program: &str = &format!("https://github.com/{PROGRAM_REPOSITORY}/pull/7");
+    for (url, asks) in [(program, [0, 1, 0]), (URL, [0, 0, 1])] {
+        let mut case = Case::new();
+        case.links(url);
+        case.settles(url, PrState::Merged);
+        assert_eq!(case.told().len(), 1);
+        for (asks, (at, version)) in asks.into_iter().zip([
+            ("2026-12-17T10:06:00Z", "one"),
+            ("2026-12-17T11:00:00Z", "two"),
+            ("2026-12-18T11:00:00Z", "two"),
+        ]) {
+            case.answers();
+            case.desk.at(at);
+            case.duty.version = version.to_owned();
+            assert_eq!(case.told().len(), asks, "{url} at {at}");
+        }
+    }
 }

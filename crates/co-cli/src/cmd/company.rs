@@ -38,7 +38,7 @@ use co_review::company::{Assignment, Company, Took};
 use co_review::decided::WholeTask;
 use co_review::diff::DiffAsk;
 use co_review::findings::Findings;
-use co_review::finish::{Finish, How, Proof};
+use co_review::finish::{Done, Finish, How, LiveLook, Proof};
 use co_review::holds::Holds;
 use co_review::leave::{HowFar, Leaving};
 use co_review::link::{Link, LinkedFrom, Linking};
@@ -144,8 +144,12 @@ pub enum ForwardArgs {
         /// one it is the merged pull requests linked for the row, and those its owner linked for none since the take.
         #[arg(long = "result", value_name = "link|file|M-id|P-id")]
         results: Vec<Proof>,
+        /// What was seen of it live, in one line: what you ran or looked at, where, and what it showed. A row that
+        /// changes a program does not end without it.
+        #[arg(long, value_name = "what, where, what it showed")]
+        seen: Option<LiveLook>,
         /// Give the row up (team lead or manager): the rows that wait for it wait on.
-        #[arg(long = "drop", requires = "because", conflicts_with = "results")]
+        #[arg(long = "drop", requires = "because", conflicts_with_all = ["results", "seen"])]
         dropped: bool,
         /// Why it is given up.
         #[arg(long, requires = "dropped")]
@@ -419,6 +423,7 @@ impl Command for ForwardArgs {
                 id,
                 row,
                 results,
+                seen,
                 dropped: _,
                 because,
             } => {
@@ -429,7 +434,11 @@ impl Command for ForwardArgs {
                         ask::<ShowRoute>(place.daemon()?, message, ANSWER)?;
                     }
                 }
-                let how = because.as_deref().map_or(How::Done(&results), How::Dropped);
+                let done = Done {
+                    results: &results,
+                    seen: seen.as_ref(),
+                };
+                let how = because.as_deref().map_or(How::Done(done), How::Dropped);
                 let github = place.pr_states()?;
                 let finish = co.finish(&id, &row.join(" "), how, github.as_ref())?;
                 out.print(&finish)?;

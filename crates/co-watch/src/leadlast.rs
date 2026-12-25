@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use co_core::{Decision, MANAGER, PrState, PullRequestRef, Refusal, Routing, Sha, ShortSha as _};
 use co_github::github::{ByPr, GitHub};
-use co_github::{Carry, CarryError, GitHubError, Known};
+use co_github::{Carry, CarryError, GitHubError, KeptCarry};
 use co_messages::members::{KeptStaff, Staff as _};
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::{Part, Room};
@@ -47,8 +47,8 @@ pub struct LeadLast<G> {
     pub sends: WatcherSends,
     /// GitHub, which tells each request's newest commit.
     pub github: Arc<G>,
-    /// The commits' parents, by which a merge of the base carries a verdict.
-    pub known: Known,
+    /// Which earlier verdicts count at a head, kept by the events that come.
+    pub carry: Arc<KeptCarry>,
     /// Whose lead's verdict the reviewers' calls ask for: this duty asks of those only the changes to decide.
     pub routing: Routing,
     /// What the passes before found.
@@ -273,7 +273,8 @@ impl Open {
 impl<G: GitHub + Send + Sync + 'static> LeadLast<G> {
     /// The ask each of `open` calls for now, and those of which that is not known.
     fn wanted(&mut self, open: Vec<Open>) -> (BTreeMap<String, (PullRequestRef, Rung)>, HashSet<String>) {
-        let mut carry = Carry::new(&*self.github, self.known.clone(), Carry::monotonic());
+        let reads = Arc::clone(&self.carry);
+        let mut carry = reads.carry();
         let mut waits = HashMap::new();
         let (mut wanted, mut unknown) = (BTreeMap::new(), HashSet::new());
         for Open {

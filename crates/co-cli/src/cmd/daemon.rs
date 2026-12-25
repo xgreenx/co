@@ -41,7 +41,7 @@ use co_core::{
     At, Build, Clock, Command, CommandRunner, Config, Env, Home, PrState, PullRequestRef, Refusal, SessionRecords,
     StaffLimits, System, SystemClock, WATCHER, Wakes,
 };
-use co_github::{Carry, Gh, Known, Mirrors, Source};
+use co_github::{Carry, Gh, KeptCarry, Known, Mirrors, Source};
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::{History, Mailroom, Writer};
 use co_messages::messages::room::Room;
@@ -137,6 +137,7 @@ use crate::cmd::doers::FetchesAs as _;
 use crate::cmd::msg::Print;
 use crate::cmd::reading::AppReads;
 use crate::cmd::update::Job;
+use crate::provenance::Provenance;
 use crate::unwound::Unwound;
 use crate::{Checked, Command as CliCommand, Context};
 
@@ -425,6 +426,8 @@ pub struct Daemon {
     home: Home,
     /// What it read of commits, for each of its parts that judges a pull request.
     known: Known,
+    /// Which earlier verdicts count at a head, for each of its parts that only tells of them.
+    carry: Arc<KeptCarry>,
     /// Where it binds its socket.
     socket: PathBuf,
     /// The settings of its company.
@@ -484,8 +487,11 @@ impl Daemon {
         } else {
             store
         });
+        let known = Known::home(&home);
+        let carry = KeptCarry::new(Daemon::github_of(&main), known.clone(), Carry::monotonic());
         Ok(Daemon {
-            known: Known::home(&home),
+            known,
+            carry: Arc::new(carry),
             home,
             socket,
             build: build.clone(),
@@ -715,7 +721,7 @@ impl Daemon {
                 roles: self.config.roles.clone(),
                 build: self.build.clone(),
                 reach,
-                known: self.known.clone(),
+                carry: Arc::clone(&self.carry),
                 clock,
             },
             ledgers: Ledgers {
@@ -1001,7 +1007,7 @@ impl Daemon {
             staff: Arc::clone(&kept),
             sends: duties.sends.clone(),
             github: self.github(),
-            known: self.known.clone(),
+            carry: Arc::clone(&self.carry),
             routing: self.config.routing.clone(),
             looked: Looked::default(),
         };
@@ -1012,7 +1018,7 @@ impl Daemon {
                 store: Arc::clone(self.store.reading()),
                 sends: duties.sends.clone(),
                 github: self.github(),
-                known: self.known.clone(),
+                carry: Arc::clone(&self.carry),
                 config: self.config.clone(),
                 attendance: Present(self.standings(room, self.limits()?)),
                 news: calls,
@@ -1037,6 +1043,7 @@ impl Daemon {
             staff: Arc::clone(&kept),
             store: Arc::clone(self.store.reading()),
             sends: duties.sends.clone(),
+            version: Provenance::here().to_string(),
         };
         running.start(&duties, last).map_err(started)?;
         let staff = StoreStaffed::of(&self.home, Arc::clone(&kept), Arc::clone(self.store.reading()));
@@ -1236,8 +1243,13 @@ impl Daemon {
 
     /// GitHub through the main checkout's real `gh`, past the shims, read as the App where it is installed.
     fn github(&self) -> Arc<Gh> {
-        let gh = Env::current().real_tool("gh", &self.main);
-        Arc::new(AppReads(Build::at(self.main.join(BUILD))).github(gh))
+        Daemon::github_of(&self.main)
+    }
+
+    /// The same for the main checkout `main`.
+    fn github_of(main: &Path) -> Arc<Gh> {
+        let gh = Env::current().real_tool("gh", main);
+        Arc::new(AppReads(Build::at(main.join(BUILD))).github(gh))
     }
 
     /// The tasks branch's commit the store's work tree is at. A store that is not the top of its own work tree, such

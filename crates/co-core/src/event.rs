@@ -241,6 +241,9 @@ pub struct Finished {
     /// Why it was given up; none for a row that is done.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dropped: Option<String>,
+    /// What was run or looked at live, where, and what it showed; none of a row that changes no program.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<String>,
 }
 
 /// A member let go of a row it had taken, with how far it came, for the member who goes on with it.

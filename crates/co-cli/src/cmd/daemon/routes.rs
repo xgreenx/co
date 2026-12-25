@@ -16,7 +16,7 @@ use co_core::{
 };
 use co_disk::RunLog;
 use co_docker::OwnersMachine;
-use co_github::{Carry, FetchLogin, Gh, KeptCarry, Mirrors, Source};
+use co_github::{FetchLogin, Gh, KeptCarry, Mirrors, Source};
 use co_ledger::Projects;
 use co_ledger::decisions::KeptLedger;
 use co_ledger::notes::Showings;
@@ -243,7 +243,7 @@ impl<'d> Routes<'d> {
             seen: Arc::new(seen),
             room,
             staff,
-            carry: Arc::new(KeptCarry::new(github.clone(), daemon.known.clone(), Carry::monotonic())),
+            carry: Arc::clone(&daemon.carry),
             github,
             clock,
             hearing: Arc::new(hearing),

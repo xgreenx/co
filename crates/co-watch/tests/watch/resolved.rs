@@ -80,6 +80,7 @@ impl Desk {
                 row: row.to_owned(),
                 results: vec![result.to_owned()],
                 dropped: None,
+                seen: None,
             },
         );
     }
@@ -604,6 +605,7 @@ fn a_row_that_somebody_gave_up_reaches_the_lead_with_the_reason() {
             row: "Mark".to_owned(),
             results: Vec::new(),
             dropped: Some("no use".to_owned()),
+            seen: None,
         },
     );
     desk.after(&["| Mark | dry-developer | | dropped |", other]);
