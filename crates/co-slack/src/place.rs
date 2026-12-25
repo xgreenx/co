@@ -41,7 +41,7 @@ impl FromStr for SlackChannel {
     type Err = SlackIdError;
 
     fn from_str(text: &str) -> Result<SlackChannel, SlackIdError> {
-        match text.parse().map(SlackPlace::from) {
+        match text.parse::<SlackConversation>().map(SlackPlace::from) {
             Ok(SlackPlace::Channel(channel)) => Ok(channel),
             Ok(SlackPlace::Direct) | Err(_) => {
                 Err(SlackIdError::of(text, "channel of Slack, such as T0EXAMPLE/C0EXAMPLE"))
