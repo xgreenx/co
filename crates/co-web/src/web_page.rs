@@ -64,17 +64,13 @@ pub(crate) struct File {
     pub(crate) kind: Kind,
     /// Its bytes.
     pub(crate) body: Body,
-    /// The sum of its bytes, as an `ETag`: a weak one, since it is the same for the packed form.
-    tag: String,
 }
 
 impl File {
     fn new(kind: Kind, bytes: Vec<u8>) -> File {
-        let tag = format!("W/\"{}\"", hex::encode(Sha256::digest(&bytes)));
         File {
             kind,
             body: Body::from(bytes),
-            tag,
         }
     }
 
@@ -83,7 +79,7 @@ impl File {
     pub(crate) fn kept_by(&self) -> Option<&str> {
         match self.kind {
             Kind::Html => None,
-            Kind::Css | Kind::Js | Kind::Webp => Some(&self.tag),
+            Kind::Css | Kind::Js | Kind::Webp => Some(self.body.tag()),
         }
     }
 }
@@ -280,11 +276,11 @@ impl WebPage {
 
     fn sum_of(files: &BTreeMap<String, File>) -> String {
         let mut sum = Sha256::new();
-        for (path, File { tag, .. }) in files {
+        for (path, file) in files {
             // No path holds a zero byte, and all tags have one length.
             sum.update(path);
             sum.update([0]);
-            sum.update(tag);
+            sum.update(file.body.tag());
         }
         hex::encode(sum.finalize())
     }

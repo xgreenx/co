@@ -5,12 +5,14 @@ use std::sync::OnceLock;
 
 use flate2::Compression;
 use flate2::write::GzEncoder;
+use sha2::{Digest as _, Sha256};
 
-/// The bytes of one answer. All who get it share its packed form, made when the first asks for it.
+/// The bytes of one answer. All who get it share its packed form and its tag, each made when the first asks for it.
 #[derive(Debug)]
 pub(crate) struct Body {
     plain: Vec<u8>,
     packed: OnceLock<Option<Vec<u8>>>,
+    tag: OnceLock<String>,
 }
 
 impl From<Vec<u8>> for Body {
@@ -18,6 +20,7 @@ impl From<Vec<u8>> for Body {
         Body {
             plain,
             packed: OnceLock::new(),
+            tag: OnceLock::new(),
         }
     }
 }
@@ -35,5 +38,11 @@ impl Body {
             packer.finish().ok()
         };
         self.packed.get_or_init(pack).as_deref()
+    }
+
+    /// The sum of the plain bytes, as an `ETag`: a weak one, since it is the same for the packed form.
+    pub(crate) fn tag(&self) -> &str {
+        let sum = || format!("W/\"{}\"", hex::encode(Sha256::digest(&self.plain)));
+        self.tag.get_or_init(sum)
     }
 }
