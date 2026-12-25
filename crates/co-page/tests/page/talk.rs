@@ -1,7 +1,7 @@
 //! `page.talk`: what stands in the talk of a task, in which order and parts, and what it keeps off the page.
 
 use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 
 use co_core::company::OWNER;
 use co_core::daemon::Serves as _;
@@ -147,6 +147,7 @@ impl Said {
             questions,
             routing,
             clock: Arc::new(SystemClock),
+            wakes: mpsc::sync_channel(1).0,
         };
         Said {
             page,

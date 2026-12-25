@@ -8,6 +8,7 @@
 //! each term as a phrase and by its words: four with the owner's words, then one without.
 
 mod asker;
+mod kept;
 mod near;
 mod page;
 mod reach;
@@ -20,6 +21,7 @@ mod spoken;
 mod unseen;
 
 pub use asker::Asker;
+pub use kept::{KeptLedger, ReadLedger};
 pub use page::{Held, Holding, PAGE, WORDS_DECIDE};
 pub use reach::{Ends, EndsError, Hold, Level, LevelError, Moment, Over, Reach, ReachError, RowName, RowNameError};
 pub use recall::{Hits, Numbered, Recall, Tier, Unit};

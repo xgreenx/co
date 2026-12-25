@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use co_core::company::OWNER;
 use co_core::daemon::Route;
 use co_core::{At, Clock, CompanySession, FileStamp, HookRoom, Refusal, TaskId, Whole as _};
-use co_ledger::decisions::{Held, Ledger, Level, Line, Moment, OwnRows, Since, WORDS_DECIDE};
+use co_ledger::decisions::{Held, KeptLedger, Ledger, Level, Line, Moment, OwnRows, ReadLedger, Since, WORDS_DECIDE};
 use co_store::log::LogRow as _;
 use co_store::store::{CURRENT, ReadStore};
 use co_store::task::{TaskFile, Tasks};
@@ -72,7 +72,7 @@ pub struct StoreDecisions {
     /// The daemon's mailroom, which keeps how far each member was shown them.
     room: Arc<Room>,
     clock: Arc<dyn Clock + Send + Sync>,
-    read: Mutex<Option<Read>>,
+    ledger: KeptLedger,
     /// The plans of the open tasks as last read.
     plans: Mutex<HashMap<TaskId, KeptPlan>>,
     /// Each member's last look for new ones.
@@ -84,12 +84,6 @@ struct Looked {
     /// The store's journal before it.
     journal: FileStamp,
     log: Option<LogEnd>,
-}
-
-/// The log as one read found it.
-struct Read {
-    stamp: FileStamp,
-    ledger: Arc<Ledger>,
 }
 
 /// A plan as one read found it.
@@ -120,37 +114,22 @@ impl StoreDecisions {
         clock: Arc<dyn Clock + Send + Sync>,
     ) -> StoreDecisions {
         StoreDecisions {
+            ledger: KeptLedger::of(Arc::clone(&store)),
             store,
             staff,
             room,
             clock,
-            read: Mutex::default(),
             plans: Mutex::default(),
             looked: Mutex::default(),
         }
     }
 
-    /// The decisions as the log holds them now, and where it ends; empty without a log. The file is stamped before it
-    /// is read, so a line written meanwhile has the next look read it again.
+    /// The decisions as the log holds them now, and where it ends; empty without a log.
     fn ledger(&self) -> Result<(Arc<Ledger>, Option<LogEnd>), Refusal> {
-        let file = self.store.root().join(Line::FOLDER).join(CURRENT);
-        let stamp = match FileStamp::of(&file) {
-            Ok(Some(stamp)) => stamp,
-            Ok(None) => return Ok((Arc::default(), None)),
-            Err(error) => return Err(Refusal::new(format!("the decisions log does not read: {error}"))),
-        };
-        let end = Some(LogEnd {
-            file,
+        let ReadLedger { ledger, stamp } = self.ledger.read()?;
+        let end = stamp.map(|stamp| LogEnd {
+            file: self.store.root().join(Line::FOLDER).join(CURRENT),
             end: stamp.length,
-        });
-        let mut read = self.read.lock().whole();
-        if let Some(read) = read.as_ref().filter(|read| read.stamp == stamp) {
-            return Ok((Arc::clone(&read.ledger), end));
-        }
-        let ledger = Arc::new(Ledger::of(&*self.store)?);
-        *read = Some(Read {
-            stamp,
-            ledger: Arc::clone(&ledger),
         });
         Ok((ledger, end))
     }
