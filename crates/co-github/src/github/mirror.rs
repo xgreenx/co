@@ -19,6 +19,7 @@ use crate::github::gh::Gh;
 use crate::github::merging::Merging;
 use crate::github::process::{Run, Tool};
 use crate::github::pull_request::MergeMethod;
+use crate::github::stamp::Stamp;
 
 /// How long one fetch may take, the first of a repository included.
 const DEADLINE: Duration = Duration::from_secs(300);
@@ -147,7 +148,7 @@ impl Mirrors {
         let Some(landed) = pull.merge_commit_sha.filter(|_| here) else {
             return Ok(Some(format!("{undone} is not merged into {base} of {}", pr.repo)));
         };
-        if said.is_some_and(|said| pull.merged_at.is_none_or(|merged| said < merged)) {
+        if said.is_some_and(|said| pull.merged_at.is_none_or(|merged| Stamp(said) < merged)) {
             return Ok(Some(format!(
                 "the word for it is older than the merge of {undone}, and links that request alone"
             )));
