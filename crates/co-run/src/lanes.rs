@@ -19,6 +19,8 @@ const FILE: &str = "lanes.toml";
 #[serde(deny_unknown_fields)]
 pub struct Lanes {
     programs: Vec<Program>,
+    /// The programs of `programs` that a member may start past the queue. Without the list each may be.
+    by_hand: Option<Vec<Program>>,
     /// How many runs of the main lane go at once.
     #[serde(default = "Lanes::one")]
     main: NonZeroUsize,
@@ -329,6 +331,11 @@ impl Lanes {
         build.read(FILE)
     }
 
+    /// The settings in `build`; none without the file.
+    pub fn if_there(build: &Build) -> Result<Option<Lanes>, ConfigError> {
+        build.read_if_there(FILE)
+    }
+
     fn one() -> NonZeroUsize {
         NonZeroUsize::MIN
     }
@@ -359,6 +366,16 @@ impl Lanes {
             "the queue does not start `{asked}`; it starts: {}",
             known.join(", ")
         )))
+    }
+
+    /// Whether a member starts `command` through the queue alone: the queue starts it, and the settings don't leave it to
+    /// be started by hand. One that asks for its help, its version or a list of its tests is free.
+    pub fn queued_only(&self, command: &[String]) -> bool {
+        let Some(free) = &self.by_hand else { return false };
+        let starts = |programs: &[Program]| programs.iter().any(|program| program.starts(command));
+        let asks = |word: &String| ["--help", "-h", "--version", "-V", "--list"].contains(&word.as_str());
+        let own = command.iter().take_while(|word| *word != "--");
+        starts(&self.programs) && !starts(free) && !own.into_iter().any(asks)
     }
 
     /// How a run with this reason goes ahead of the others.

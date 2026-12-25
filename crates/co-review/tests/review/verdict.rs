@@ -28,12 +28,12 @@ use co_review::company::{Company, CompanyError};
 use co_review::diff::DiffAsk;
 use co_review::findings::Findings;
 use co_review::holds::Untold;
-use co_review::live::{AtHead, Live, Read};
+use co_review::live::{AtHead, Live, Read, Reads};
 use co_review::verdict::{Judgment, Word};
 use co_store::log::LogRow as _;
 use co_store::roster::{CLAUDE, Change, FOLDER, Session};
 use co_store::store::StoreError;
-use co_store::task::{Carries, Entry, NoCarry, Task, Tasks};
+use co_store::task::{Carries, Entry, NoCarry, NoReviews, Task, Tasks};
 
 use crate::findings::{Doc, FIXED, Found, Judged, KEPT};
 use crate::fixture::{HOLDS_TOKEN, Outcome, Refused, Tree, member, token};
@@ -180,7 +180,12 @@ impl Bench {
 
     /// The PR as the fake GitHub answers for a record at `sha`, as `co verdict --sha` reads it.
     fn live(&self, sha: &Sha) -> Option<Live> {
-        Live::read(&self.github, &self.config, &pr(), Some(sha))
+        let reads = Reads {
+            github: &self.github,
+            config: &self.config,
+            approvals: &NoReviews,
+        };
+        Live::read(&reads, &pr(), Some(sha))
     }
 
     /// `co verdict` by `key` with `asked`, GitHub answering for its sha.

@@ -252,6 +252,7 @@ impl OwnersList for Desk {
                 link.parse()
                     .map_or_else(|_| Link::Run(link.parse().expect("a run")), Link::PullRequest)
             }),
+            unlike: self.listed(BOSS),
         };
         Desk::ask::<AddRoute, _>(self.sending.clone(), who, &add).map(|item| item.n)
     }
@@ -346,6 +347,7 @@ fn a_new_item_without_what_the_owner_needs_is_refused_naming_all_of_it() {
             link: None,
             details,
             button: None,
+            unlike: Vec::new(),
         };
         Desk::ask::<AddRoute, _>(desk.sending.clone(), BOSS, &add).map(|item| item.n)
     };
@@ -399,6 +401,7 @@ fn an_item_that_recommends_another_answer_is_logged_as_a_kind_of_its_own() {
                 ..whole()
             },
             button: None,
+            unlike: desk.listed(BOSS),
         };
         Desk::ask::<AddRoute, _>(desk.sending.clone(), BOSS, &add).expect("an item");
         let log = fs::read_to_string(desk.folder.path().join("messages").join(CURRENT)).expect("the log");
@@ -500,6 +503,7 @@ fn an_item_keeps_its_button_over_an_edit_and_a_restart_until_a_manager_names_ano
         link: None,
         details: whole(),
         button: Some(merge(12, 'a')),
+        unlike: Vec::new(),
     };
     let added = Desk::ask::<AddRoute, _>(desk.sending.clone(), BOSS, &add).expect("an item");
     assert_eq!(added.button, Some(merge(12, 'a')));
@@ -541,6 +545,7 @@ fn a_button_about_something_else_than_its_item_is_refused() {
             link: link.map(|link| Link::PullRequest(link.parse().expect("a PR"))),
             details: whole(),
             button,
+            unlike: desk.listed(BOSS),
         };
         Desk::ask::<AddRoute, _>(desk.sending.clone(), BOSS, &add).map(|item| item.n)
     };
@@ -584,6 +589,7 @@ fn a_button_that_holds_a_credential_is_refused() {
             head: "a".repeat(40).parse().expect("a sha"),
             inputs: [("key".to_owned(), "hunter2".to_owned())].into(),
         }),
+        unlike: Vec::new(),
     };
     let refused = Desk::ask::<AddRoute, _>(sending, BOSS, &add).expect_err("a credential");
     assert!(refused.contains("a password"), "{refused}");
