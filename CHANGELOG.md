@@ -4,6 +4,48 @@ What each version changes for a company, and what the company has to do. `co --v
 
 The middle number grows when a company has to do something: a settings file, a command or a stored line it relies on has changed or gone. The last one grows for all else.
 
+## 0.3.3
+
+**What you may add**
+
+- **`co pr merge` can approve and merge in one step where GitHub requires no check:** `[act.passed_checks]` in `acts/acts.toml` names, by repository, the checks from GitHub Actions that must have passed at that commit, such as `"acme/site" = ["Rust"]`. A required check that was skipped counts there too. In every repository that `approves_as_owner` names, a check that failed or still runs now stops the approval, also one the merger has read.
+- **Three more checks of `co`'s own for `checks.toml`:** `role_pin` tells that the commit your roles are written from trails its branch, `[check.mcp_server]` that a session which starts now does not get an MCP server of this machine, and `[check.deployed_image]` that a deployment does not run its newest image, or that the image falls behind its base.
+
+**Changed**
+
+- **`co run add` says what a waiting run needs of its folder:** one that a repository's script starts takes the files as
+  they are now, and any other starts in the folder itself, so an edit there before its turn keeps it from starting. The
+  folder of each stays until its run ends.
+- **The daemon takes less memory for each message and each transcript entry:** what the usage count knows of a message,
+  the place of its line in the log, and the ids of a transcript's entries stand in lists by their ids, without spare
+  room.
+- `co hook write` now also puts right two more forms zsh misreads where the meaning is certain: an unquoted word or assignment value starting with `=` that cannot be a command name (`echo ====`, `[ "$a" == "$b" ]`, `SEP=====`) is escaped (`\====`, `\==`), and a `for x in $LIST` loop over a literal multi-word scalar assigned in the same line runs with `${=LIST}`. Ambiguous forms such as command-like `=git`, `==`/`=~` inside `[[ … ]]`, process substitution `=(…)`, arrays and command output stay untouched.
+
+## 0.3.2
+
+**What you may add**
+
+- **`co version <number>` brings a version live.** It fetches the program with its signed record, tries it in a checkout of its own with the commands of `version.toml`, and opens the request that names it. Run again once the approvals are in, it merges the request, updates, looks at what serves and names the new faults of the daemon's log; `--seen "<why>"` goes on once you looked at them. It stops at the first step that fails and says which.
+- **`co version back`** goes back to the version before in the same way.
+- **`co settings check [<folder>]` lists all that is wrong in a company's settings and texts.** It holds the hooks of `.claude/settings.json` and the list of public clones against what `co` prints, reads each table, brief and short text, and asks the page that the settings name. `build/expected.toml` says what your own settings must answer: which command a hint comes on, which path stays closed, which text counts as a secret, whose approve a change needs, who merges it. The sample's explains its eight kinds of line. It needs one line of each kind, so without that file the command says that it is missing.
+- **`co` removes what tests of closed tasks left in Docker:** a row of `checks.toml` with
+  `docker_tests = { closed_for = "24h", removes = true }` in place of `run`. A stopped container whose label names such a
+  task goes, by its id, and is told. One that runs, one with the label `keep`, one whose label came with its image, one of
+  an open or unknown task, and every volume stay. `removes = false` only says what would go. The labels are those of
+  `[container]` in `shell.toml`.
+- **`co` looks at what its own daemon costs:** a row of `checks.toml` with
+  `daemon_cost = { mb = 250, percent = 3 }` in place of `run`. It tells once that the daemon holds over `mb` MB of
+  1,048,576 bytes or uses over `percent` of one processor core, and once more when it is under that bar again. Neither
+  figure has a default.
+
+**Changed**
+
+- **A program of `co` that the queue built starts by its path** where it reads the settings: the queue leaves a note of the place it was built in beside it.
+- **`env` under `[claude]` in `company.toml` takes a proxy's variables alone:** `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `NODE_EXTRA_CA_CERTS`, and `CLAUDE_CODE_OAUTH_TOKEN` with the word `placeholder`, which such a proxy replaces. Any other name, an address with a sign-in and a value that looks like a credential are refused by the variable's name.
+- The hook that keeps closed folders closed reads the words of a loop as folders: in `for d in a b; do grep -r key $d; done` it looks at `a` and at `b`. A word may be quoted, and may hold the name of a variable that the line sets.
+- **The daemon keeps what its checks told in `watch-told/company-checks.json`:** `checks.json` stays as 0.3.0 left it, so
+  that version still reads it on a way back. After the update each row of `checks.toml` runs once, whenever it last ran.
+
 ## 0.3.1
 
 **What you may add**

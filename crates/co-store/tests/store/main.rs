@@ -5,6 +5,7 @@
 
 mod beside;
 mod board;
+mod by_id;
 mod copy;
 mod directory;
 mod guard;
@@ -23,6 +24,7 @@ mod queue;
 mod renamed;
 mod roster;
 mod snapshot;
+mod steps;
 mod tasks;
 mod template;
 mod turns;

@@ -4060,7 +4060,8 @@ fn a_new_fault_in_the_log_stops_each_look_until_it_is_seen() {
         fs::write(&log, "").expect("the log");
         versions.approved = true;
         versions.go("0.3.0").expect("a request");
-        versions.go("0.3.0").expect("no fault yet");
+        let live = versions.go("0.3.0").expect("no fault yet");
+        assert!(!live.contains("ms") && live.contains("its log is read in "), "{live}");
         let link = fs::symlink_metadata(versions.checkout.bin.join("co-current")).expect("the link");
         let installed = Timestamp::try_from(link.modified().expect("its time")).expect("a time");
         let earlier = earlier.map(|ago: &str| installed - ago.parse::<SignedDuration>().expect("a time"));

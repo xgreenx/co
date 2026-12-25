@@ -4,6 +4,7 @@
 
 mod lanes;
 
+use std::cell::Cell;
 use std::collections::{BTreeSet, VecDeque};
 use std::fs::{self, File};
 use std::io::{self, BufRead as _, BufReader, Write as _};
@@ -16,6 +17,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
+use co_core::company::Settings;
 use co_core::{At, Clock as _, Refusal, SystemClock};
 use co_fixtures::Program as _;
 use co_fixtures::github::Repo as _;
@@ -1099,7 +1101,7 @@ fn a_script_gets_the_files_as_they_were_when_the_run_was_added() {
     assert!(output.contains("as added\ncargo test two words at 1\n"), "{output}");
 }
 
-/// Breaks: name cargo's own path; keep a test's program; keep those of a build that failed; let the clone's earlier ones
+/// Breaks: name cargo's own path; leave out where cargo put it; keep a test's program; keep those of a build that failed; let the clone's earlier ones
 /// stay; let those of a day ago stay.
 #[test]
 fn a_build_keeps_each_program_it_made_until_its_clone_builds_it_again_or_a_day_is_over() {
@@ -1124,6 +1126,8 @@ fn a_build_keeps_each_program_it_made_until_its_clone_builds_it_again_or_a_day_i
     let output = machine.output(first);
     let named = format!("\nbuilt: {}\n", program.display());
     assert!(output.contains(&named), "{output}");
+    let note = fs::read_to_string(Settings::made_note(&program)).expect("the note of its place");
+    assert_eq!(Path::new(&note), target.join("debug/tool"));
     fs::write(target.join("debug/tool"), "another run's").expect("cargo's own copy");
     let started = Command::new(&program).output().expect("it starts");
     assert_eq!(started.stdout, b"first");
@@ -1148,20 +1152,41 @@ fn a_build_keeps_each_program_it_made_until_its_clone_builds_it_again_or_a_day_i
     assert!(programs(second).is_empty());
 }
 
-/// Breaks: let the programs stay on a full disk; remove them on one with room.
+/// The oldest programs go first, one run's after another until the disk has room again, and those that a member had no time
+/// to start yet stay. Breaks: let the programs stay on a full disk; remove them on one with room; remove all at once, or
+/// the newest first; remove those of a run that has just ended.
 #[test]
-fn programs_of_ended_runs_go_once_the_disk_has_too_little_room() {
+fn the_oldest_programs_go_until_the_disk_has_room() {
     let machine = Machine::new();
-    let run = machine.add(machine.what(&["true"]));
-    assert_eq!(machine.ended(run), State::Ended(End::Passed));
-    let folder = machine.path(&format!("runs/{run}.programs"));
-    fs::create_dir(&folder).expect("a folder");
-    fs::write(folder.join("tool"), "built").expect("a program");
+    let runs = [0; 4].map(|_| {
+        let run = machine.add(machine.what(&["true"]));
+        assert_eq!(machine.ended(run), State::Ended(End::Passed));
+        let folder = machine.path(&format!("runs/{run}.programs"));
+        fs::create_dir(&folder).expect("a folder");
+        fs::write(folder.join("tool"), "built").expect("a program");
+        run
+    });
+    let now = SystemClock.now();
+    for (run, hours) in runs.into_iter().zip([3, 9, 6, 1]) {
+        let mut entry = machine.runs.one(run).expect("the run").entry;
+        entry.ended = Some((now - SignedDuration::from_hours(hours)).into());
+        let file = machine.path(&format!("runs/{run}.json"));
+        fs::write(file, serde_json::to_string(&entry).expect("a document")).expect("its file");
+    }
+    let stay = || runs.map(|run| machine.runs.programs(run).expect("a folder").len());
 
-    machine.runs.spare_programs(0).expect("the disk");
-    assert_eq!(machine.runs.programs(run).expect("a folder").len(), 1);
-    machine.runs.spare_programs(u64::MAX).expect("the disk");
-    assert!(machine.runs.programs(run).expect("a folder").is_empty());
+    machine.runs.spare_programs(now.into(), || Ok(false)).expect("the disk");
+    assert_eq!(stay(), [1, 1, 1, 1]);
+    let looks = Cell::new(0);
+    let short_twice = || Ok(looks.replace(looks.get() + 1) < 2);
+    machine.runs.spare_programs(now.into(), short_twice).expect("the disk");
+    assert_eq!(stay(), [1, 0, 0, 1]);
+    machine
+        .runs
+        .spare_programs(now.into(), || machine.runs.short_of(u64::MAX))
+        .expect("the disk");
+    assert_eq!(stay(), [0, 0, 0, 1]);
+    assert!(!machine.runs.short_of(0).expect("the disk"));
 }
 
 /// Breaks: take any clone without a repository for a small package; look past a path, a git or a workspace dependency.

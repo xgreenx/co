@@ -1,6 +1,6 @@
 //! The task store, with one writer per file: the logs, the tasks and roster folded from them, the rows of a plan, the
-//! board and the review queue over those, the index the daemon looks tasks up in, and the publisher of its commits to
-//! origin.
+//! board and the review queue over those, the index the daemon looks tasks up in, a list of
+//! things by their ids, and the publisher of its commits to origin.
 
 #![deny(dead_code)]
 #![deny(missing_docs)]
@@ -13,6 +13,7 @@
 )]
 
 pub mod board;
+pub mod by_id;
 pub mod called;
 pub mod goal;
 pub mod index;
@@ -26,6 +27,7 @@ pub mod queue;
 pub mod raised;
 pub mod roster;
 pub mod spec;
+pub mod steps;
 pub mod store;
 pub mod task;
 mod template;

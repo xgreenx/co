@@ -247,6 +247,8 @@ fn a_refusal_wins_and_both_forms_are_judged_alike() -> Outcome {
     for line in [
         "cat $H:src/a > ~/.claude/projects/-tmp-repo/memory/a.md",
         "cat ${H}:src/a > ~/.claude/projects/-tmp-repo/memory/a.md",
+        "echo ==== > ~/.claude/projects/-tmp-repo/memory/a.md",
+        "LIST=\"a b\"; for f in $LIST; do echo \"$f\" > ~/.claude/projects/-tmp-repo/memory/a.md; done",
     ] {
         let expected = Decision {
             hook_event_name: "PreToolUse".to_owned(),
@@ -256,6 +258,43 @@ fn a_refusal_wins_and_both_forms_are_judged_alike() -> Outcome {
         };
         assert_eq!(desk.answer(line)?, Some(expected), "{line}");
     }
+    Ok(())
+}
+
+/// Break: leave leading `=` or plain word-list loops unchanged through `co hook write`.
+#[test]
+fn equals_and_plain_word_list_loops_are_put_right_and_told() -> Outcome {
+    let desk = Desk::open(ON)?;
+    let equals = desk.answer("echo ====")?.ok_or("nothing said for equals")?;
+    assert_eq!(
+        equals.updated_input.as_ref().map(|given| given.command.as_str()),
+        Some("echo \\====")
+    );
+    assert_eq!(
+        equals.additional_context.as_deref(),
+        Some("zsh would have misread this command, so it ran with `\\====` for `====`. The rest ran as you wrote it.")
+    );
+    let looped = desk
+        .answer("LIST=\"a b\"; for x in $LIST; do echo \"$x\"; done")?
+        .ok_or("nothing said for loop")?;
+    assert_eq!(
+        looped.updated_input.as_ref().map(|given| given.command.as_str()),
+        Some("LIST=\"a b\"; for x in ${=LIST}; do echo \"$x\"; done")
+    );
+    assert_eq!(
+        looped.additional_context.as_deref(),
+        Some(
+            "zsh would have misread this command, so it ran with `${=LIST}` for `$LIST`. The rest ran as you wrote it."
+        )
+    );
+    assert_eq!(
+        desk.answer("IFS=,; LIST=\"a b\"; for x in $LIST; do echo \"$x\"; done")?,
+        None
+    );
+    assert_eq!(
+        desk.answer("LIST=\"~/a *.rs\"; for x in $LIST; do echo \"$x\"; done")?,
+        None
+    );
     Ok(())
 }
 

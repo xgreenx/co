@@ -20,13 +20,13 @@ use co_core::{
 };
 use co_github::Act;
 use co_store::Need;
+use co_store::by_id::ById;
 use co_store::store::CURRENT;
 use co_sys::{FileLock, OwnFolder as _};
 use jiff::civil::Date;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-use super::by_id::ById;
 use super::ended::{EndedBy, EndedItem};
 use super::inbox::{Ask, Inbox};
 use super::lately::Lately;
@@ -1199,18 +1199,18 @@ impl Line {
     pub fn message(&self) -> Result<Sent, MailroomError> {
         let rewritten = || MailroomError::Rewritten {
             path: self.file.path.clone(),
-            line: self.at.number,
+            line: self.at.number as usize,
         };
-        let mut line = vec![0; self.at.len];
+        let mut line = vec![0; self.at.len as usize];
         match File::open(&self.file.path).and_then(|file| file.read_exact_at(&mut line, self.at.start)) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Err(rewritten()),
             Err(error) => return Err(self.file.error()(error)),
         }
-        if Sha256::digest(&line)[..] != self.at.digest {
+        if LineAt::digest(&line) != self.at.digest {
             return Err(rewritten());
         }
-        match self.file.logged(&line, self.at.number)? {
+        match self.file.logged(&line, self.at.number as usize)? {
             Record::Sent(sent) if sent.id == self.id => Ok(sent),
             _ => Err(rewritten()),
         }
@@ -1253,17 +1253,18 @@ enum Part {
     Own,
 }
 
-/// Where a message's line sits in the log, and the SHA-256 of its bytes as the fold read them.
+/// Where a message's line sits in the log, and a digest of its bytes as the fold read them. The daemon holds one for
+/// every message ever sent.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct LineAt {
     part: Part,
     /// Its first byte.
     start: u64,
     /// How many bytes it holds, without its end.
-    len: usize,
+    len: u32,
     /// Its number in its file, from 1.
-    number: usize,
-    digest: [u8; 32],
+    number: u32,
+    digest: [u8; 16],
 }
 
 impl LineAt {
@@ -1271,10 +1272,17 @@ impl LineAt {
         LineAt {
             part,
             start,
-            len: line.len(),
-            number,
-            digest: Sha256::digest(line).into(),
+            len: line.len().try_into().unwrap_or(u32::MAX),
+            number: number.try_into().unwrap_or(u32::MAX),
+            digest: LineAt::digest(line),
         }
+    }
+
+    /// The first 16 bytes of the line's SHA-256: enough that nobody finds another line with the same ones.
+    fn digest(line: &[u8]) -> [u8; 16] {
+        let mut first = [0; 16];
+        first.copy_from_slice(&Sha256::digest(line)[..16]);
+        first
     }
 }
 
@@ -1350,7 +1358,7 @@ struct Index {
     /// How many records are folded, of every kind: each append and each read mark moves it.
     records: u64,
     /// Every message's id, and where its line sits in the log.
-    sent: ById<LineAt>,
+    sent: ById<MessageId, LineAt>,
     /// The highest message id logged.
     highest: Option<MessageId>,
     /// Every message's moment and id by its sender and its recipients.

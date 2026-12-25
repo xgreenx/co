@@ -56,6 +56,7 @@ use co_store::called::{self, called};
 use co_store::raised::{Answer, RaisedId, Stands, TaskQuestions, TellsQuestions};
 use co_store::roster::{Directory, Roster};
 use co_store::spec::Spec;
+use co_store::steps::RowLists;
 use co_store::store::{ReadStore, Store};
 use co_store::task::{Carries, CarryError, Step, Task, TaskFile, Tasks, Who};
 use co_watch::calls::CallsRoute;
@@ -68,7 +69,7 @@ use thiserror::Error;
 use crate::about::About;
 use crate::cmd::doers::CompanyDoers;
 use crate::cmd::msg::{ANSWER, BodyFile, Print, Sent};
-use crate::cmd::plan_row::PlanPart;
+use crate::cmd::plan_row::{PlanPart, PlanRowArgs, PlanStepsArgs};
 use crate::cmd::question::{AskArgs, BlockArgs};
 use crate::cmd::reading::AppReads;
 use crate::main_head::MainHead;
@@ -181,7 +182,8 @@ pub enum ForwardArgs {
         new: String,
     },
     /// Write a task's plan.md, discovery.md, threat-model.md or spec.md whole (its manager or team lead), or its intake.md, the
-    /// owner's words (its manager). `co plan row` writes one row of plan.md without the rest.
+    /// owner's words (its manager). `co plan row` writes one row of plan.md without the rest, and `co plan steps` the steps
+    /// in which a row is built.
     #[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
     Plan {
         /// The task.
@@ -207,6 +209,10 @@ pub enum ForwardArgs {
         /// quality. Without it the command prints what it counts in the plan and what to answer.
         #[arg(long)]
         split_file: Option<BodyFile>,
+        /// With plan.md: the steps in which its rows are built, each row's name on a line and below it its steps, each
+        /// behind `- `. `co plan steps` writes those of one row.
+        #[arg(long, conflicts_with = "features")]
+        steps_file: Option<BodyFile>,
         /// What else to write.
         #[command(subcommand)]
         part: Option<PlanPart>,
@@ -362,9 +368,9 @@ impl Command for ForwardArgs {
             }
             ForwardArgs::Finish { row, .. } => Some(About::default().rows(row.first())),
             ForwardArgs::Plan {
-                part: Some(PlanPart::Row(args)),
+                part: Some(PlanPart::Row(PlanRowArgs { row, .. }) | PlanPart::Steps(PlanStepsArgs { row, .. })),
                 ..
-            } => Some(About::default().rows([&args.row.row])),
+            } => Some(About::default().rows([&row.row])),
             _ => None,
         }
     }
@@ -554,18 +560,31 @@ impl Command for ForwardArgs {
                 features,
                 same,
                 split_file,
+                steps_file,
                 part,
             } => {
-                if let Some(PlanPart::Row(row)) = part {
-                    let (id, planned) = row.write(&mut co)?;
-                    place.tell_planned(out, store, &id, &[planned])?;
-                    return Ok(ExitCode::SUCCESS);
+                match part {
+                    Some(PlanPart::Row(row)) => {
+                        let (id, planned) = row.write(&mut co)?;
+                        place.tell_planned(out, store, &id, &[planned])?;
+                        return Ok(ExitCode::SUCCESS);
+                    }
+                    Some(PlanPart::Steps(steps)) => {
+                        out.print(steps.told(&mut co)?)?;
+                        return Ok(ExitCode::SUCCESS);
+                    }
+                    None => {}
                 }
                 let (Some(id), Some(file)) = (id, file) else {
                     return Err(Refusal::new("name the task and the file"));
                 };
                 let split = split_file.map(|file| file.read()).transpose()?;
                 let split = split.as_deref().map_or(SplitAnswer::Missing, SplitAnswer::Given);
+                let RowLists(steps) = steps_file
+                    .as_ref()
+                    .map(BodyFile::parsed)
+                    .transpose()?
+                    .unwrap_or_default();
                 let planned = match (features, body_file, base_file) {
                     (Some(features), _, _) if file == HandFile::Spec => {
                         co.plan_features(&id, &NewFeatures::read(&features)?, split)?
@@ -579,6 +598,7 @@ impl Command for ForwardArgs {
                             base: Some(&base),
                             same: &same,
                             split,
+                            steps: &steps,
                         })?]
                     }
                     _ => {
@@ -2179,6 +2199,16 @@ impl Post<'_, '_> {
             self.out.print(told)?;
         } else if co.config.routing.asks_split {
             self.out.print(Needs::of(&planned.before, &planned.after))?;
+        }
+        for (row, steps) in co.steps_left(id, planned)? {
+            self.out.print(format_args!(
+                "{id}: row {row} goes on no more under this name, and its steps stay behind, {steps} done. Where another row \
+                 goes on with it, `co plan steps` of that one takes them over with the one line `from {id}/{row}`:\n"
+            ))?;
+            for step in steps.iter() {
+                let done = if step.mark.is_some() { " (done)" } else { "" };
+                self.out.print(format_args!("- {}{done}\n", step.text))?;
+            }
         }
         Ok(())
     }

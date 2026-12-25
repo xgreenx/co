@@ -20,6 +20,7 @@ use co_store::called::called;
 use co_store::order::OrderError;
 use co_store::raised::{TaskQuestions, TellsQuestions};
 use co_store::roster::{DirectoryError, Member, Roster, RosterError, Session};
+use co_store::steps::StepsError;
 use co_store::store::{ReadStore, Store, StoreError, Write, Writer};
 use co_store::task::{Carries, CarryError, LoadError, MissingError, Task, TaskFile, Tasks, Telling};
 use co_store::{Need, Plan, Row, RowState, Stands, Waits, What};
@@ -96,6 +97,9 @@ pub enum CompanyError {
     /// The store could not be read or written.
     #[error(transparent)]
     Store(#[from] StoreError),
+    /// The steps of a task's rows do not read.
+    #[error(transparent)]
+    Steps(#[from] StepsError),
     /// The orders of the work do not read, or one is not written.
     #[error(transparent)]
     Order(#[from] OrderError),
@@ -447,7 +451,15 @@ impl Company<'_> {
             }
             _ => None,
         };
+        let steps = match rewrite.steps.is_empty() {
+            true => Vec::new(),
+            false => {
+                let held = write.text(id, file)?;
+                self.step_rows(write, rewrite, &over(&held)?)?
+            }
+        };
         let (before, after) = write.replace(id, file, over, file.name())?;
+        write.add_task_rows(id, &steps, "steps")?;
         let mut owes = Vec::new();
         if let Some(split) = split {
             if split.answer.is_none() {

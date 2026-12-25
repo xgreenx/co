@@ -3,9 +3,11 @@
 
 use std::fs;
 use std::io::{self, BufReader, ErrorKind, Read, Write as _};
+use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 
 use cargo_metadata::Message;
+use co_core::company::Settings;
 use co_core::{At, IfThere as _};
 use jiff::{SignedDuration, Timestamp};
 use rustix::fs::statvfs;
@@ -22,6 +24,9 @@ const EXAMPLES: &str = "examples";
 /// How long a run's programs stay once it is over.
 const STAY: SignedDuration = SignedDuration::from_hours(24);
 
+/// How long they stay on a full disk too, so that whoever built one can start it.
+const FRESH: SignedDuration = SignedDuration::from_hours(2);
+
 /// The bytes of a GB, as `df -g` counts it.
 const GB: u64 = 1 << 30;
 
@@ -36,7 +41,8 @@ impl Runs {
                 programs.push(program.map_err(RunsError::io(&folder))?.path());
             }
         }
-        programs.retain(|program| program.is_file());
+        let notes: Vec<PathBuf> = programs.iter().map(|program| Settings::made_note(program)).collect();
+        programs.retain(|program| program.is_file() && !notes.contains(program));
         programs.sort();
         Ok(programs)
     }
@@ -83,7 +89,8 @@ impl Runs {
         let kept = folder.join(name);
         // Where the disk can, this shares the bytes with cargo's own copy until cargo builds over that one.
         fs::copy(program, &kept).map_err(RunsError::io(&kept))?;
-        Ok(())
+        let note = Settings::made_note(&kept);
+        fs::write(&note, program.as_os_str().as_bytes()).map_err(RunsError::io(&note))
     }
 
     /// Removes what the clone of `entry` built before under `name`.
@@ -91,7 +98,9 @@ impl Runs {
         for other in self.with_programs()?.into_iter().filter(|other| other.id != entry.id) {
             if other.what.clone == entry.what.clone {
                 let before = self.file(other.id, KIND).join(name);
-                fs::remove_file(&before).if_there().map_err(RunsError::io(&before))?;
+                for before in [Settings::made_note(&before), before] {
+                    fs::remove_file(&before).if_there().map_err(RunsError::io(&before))?;
+                }
             }
         }
         Ok(())
@@ -109,17 +118,30 @@ impl Runs {
         Ok(())
     }
 
-    /// Removes the programs of every run that is over, where the disk has under `least` GB free.
-    pub fn spare_programs(&self, least: u64) -> Result<(), RunsError> {
-        let folder = self.folder();
-        let disk = statvfs(folder).map_err(|error| RunsError::io(folder)(error.into()))?;
-        if disk.f_bavail.saturating_mul(disk.f_frsize) >= least.saturating_mul(GB) {
-            return Ok(());
-        }
-        for run in self.with_programs()?.into_iter().filter(|run| run.ended.is_some()) {
-            self.drop_programs(run.id)?;
+    /// Removes the programs of runs that have been over for [`FRESH`] at `now`, the oldest first, for as long as the disk is
+    /// `short` of room.
+    pub fn spare_programs(&self, now: At, short: impl Fn() -> Result<bool, RunsError>) -> Result<(), RunsError> {
+        let mut over: Vec<(Timestamp, u64)> = self
+            .with_programs()?
+            .into_iter()
+            .filter_map(|run| Some((Timestamp::from(run.ended?), run.id)))
+            .filter(|(ended, _)| Timestamp::from(now).duration_since(*ended) >= FRESH)
+            .collect();
+        over.sort_unstable();
+        for (_, id) in over {
+            if !short()? {
+                break;
+            }
+            self.drop_programs(id)?;
         }
         Ok(())
+    }
+
+    /// Whether the disk has under `least` GB free.
+    pub fn short_of(&self, least: u64) -> Result<bool, RunsError> {
+        let folder = self.folder();
+        let disk = statvfs(folder).map_err(|error| RunsError::io(folder)(error.into()))?;
+        Ok(disk.f_bavail.saturating_mul(disk.f_frsize) < least.saturating_mul(GB))
     }
 
     /// The runs whose programs are kept.

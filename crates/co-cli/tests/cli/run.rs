@@ -61,6 +61,28 @@ impl Case {
         case
     }
 
+    /// A company of its own whose settings give the clone's repository `setting`, the script of a lane.
+    fn scripted(setting: &str) -> (Renamed, Case) {
+        let company = Renamed::open().expect("a company");
+        let lanes = company.at("build/lanes.toml");
+        let settings = fs::read_to_string(&lanes).expect("the settings");
+        let of = "[repo.\"ada/engine\"]\n";
+        assert!(settings.contains(of), "{settings}");
+        fs::write(&lanes, settings.replacen(of, &format!("{of}{setting}\n"), 1)).expect("the settings");
+        company.at("").init("main");
+        company
+            .at("bin/co")
+            .copy_of(Path::new(env!("CARGO_BIN_EXE_co")))
+            .expect("the program");
+        let case = Case {
+            program: company.at("bin/co"),
+            ..Case::new()
+        };
+        case.path("clone")
+            .run(&["remote", "add", "origin", "https://github.com/ada/engine.git"]);
+        (company, case)
+    }
+
     fn path(&self, name: &str) -> PathBuf {
         self.home.path().join(name)
     }
@@ -263,27 +285,38 @@ fn a_run_for_another_machine_alone_is_never_queued_for_this_one() {
     assert_eq!(listed.lines().count(), 4, "{listed}");
 }
 
+/// Breaks: say of a run that starts in its folder that it takes the files as they are now; or say so where the other
+/// machine may send it back to one.
+#[test]
+fn a_run_says_whether_an_edit_of_its_folder_keeps_it_from_starting() {
+    for (setting, scripts, says) in [
+        (
+            "run = \"script\"",
+            true,
+            ", on the files as they are now; keep the folder",
+        ),
+        (
+            "away = \"script\"",
+            true,
+            ", in the folder itself: change no file there",
+        ),
+        ("", false, ", in the folder itself: change no file there"),
+    ] {
+        let (company, case) = Case::scripted(setting);
+        if scripts {
+            company.at("script").script("#!/bin/sh\n").expect("a script");
+        }
+        let said = case.passes("ada", &["add", "--", "cargo", "test", "a_name"]);
+        assert!(said.contains(says), "{setting}: {said}");
+        case.ended(1);
+    }
+}
+
 /// Breaks: hear nothing of the queue's folder; leave out of the list what the run waits for; queue a run without
 /// asking the other machine's script first; or say of one for that machine alone that it runs here.
 #[test]
 fn a_run_for_another_machine_alone_goes_there_once_another_run_did() {
-    let company = Renamed::open().expect("a company");
-    let lanes = company.at("build/lanes.toml");
-    let settings = fs::read_to_string(&lanes).expect("the settings");
-    let of = "[repo.\"ada/engine\"]\n";
-    assert!(settings.contains(of), "{settings}");
-    fs::write(&lanes, settings.replacen(of, &format!("{of}away = \"away\"\n"), 1)).expect("the settings");
-    company.at("").init("main");
-    company
-        .at("bin/co")
-        .copy_of(Path::new(env!("CARGO_BIN_EXE_co")))
-        .expect("the program");
-    let case = Case {
-        program: company.at("bin/co"),
-        ..Case::new()
-    };
-    case.path("clone")
-        .run(&["remote", "add", "origin", "https://github.com/ada/engine.git"]);
+    let (company, case) = Case::scripted("away = \"away\"");
     let [asked, answer] = ["asked", "answer"].map(|name| case.path(name));
     for pipe in [&asked, &answer] {
         mkfifo(pipe, Mode::S_IRWXU).expect("a pipe");

@@ -37,7 +37,7 @@ use crate::github::commit::Commit;
 use crate::github::error::GitHubError;
 use crate::github::pull_request::{
     Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, Headline, LinkState, Look, MergeState, Merged, Note,
-    PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement,
+    Opened, PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement,
 };
 use crate::github::record::HeadRecord;
 use crate::github::touched::Touched;
@@ -94,6 +94,8 @@ pub trait GitHub: Sync {
     fn compare(&self, repo: &Repo, base: &str, head: &str) -> Result<Compare>;
     /// Whether `head`'s history holds commit `ancestor`.
     fn contains(&self, repo: &Repo, ancestor: &Sha, head: &str) -> Result<bool>;
+    /// How many commits `head` has that `base` lacks.
+    fn ahead(&self, repo: &Repo, base: &Sha, head: &str) -> Result<u64>;
     /// The newest commit `base` and `head` share, as GitHub's compare names it.
     fn merge_base(&self, repo: &Repo, base: &str, head: &str) -> Result<Sha>;
     /// The PR's commits, oldest first; GitHub lists at most 250.
@@ -129,6 +131,8 @@ pub trait GitHub: Sync {
     fn workflow_run(&self, run: &RunRef, workflow: &str) -> Result<WorkflowRun>;
     /// The newest commits of a branch from `head` back to before `after`, newest first, at most 100.
     fn merged(&self, repo: &Repo, head: &Sha, after: Option<&Sha>) -> Result<Vec<Landed>>;
+    /// The newest pull requests of `repo` that the account `author` opened, in any state, up to [`Opened::MOST`].
+    fn opened_by(&self, repo: &Repo, author: &str) -> Result<Vec<Opened>>;
     /// The open and merged pull requests of `repo` that changed last, up to a hundred.
     fn newest(&self, repo: &Repo) -> Result<Vec<Headline>>;
     /// The text of the one file a run kept as its artifact `name`; one of more than `most` bytes is an error.

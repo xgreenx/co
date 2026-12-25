@@ -4,10 +4,12 @@
 
 use std::collections::BTreeMap;
 use std::convert::Infallible;
+use std::env;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::process;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -15,6 +17,7 @@ use co_core::company::{DAILY_ALERT, OWNER};
 use co_core::{At, Clock, Command, CommandRunner, Done, RunError};
 use co_fixtures::clock::Hands;
 use co_fixtures::github::FakeGitHub;
+use co_fixtures::logs::Warnings;
 use co_fixtures::tasks::TaskFolder;
 use co_github::{Carry, KeptCarry, Known};
 use co_messages::envelope::MessageId;
@@ -662,7 +665,6 @@ fn a_message_that_does_not_go_out_leaves_the_record_so_the_next_turn_tells_again
     assert_eq!(desk.texts(desk.duties.turn(&mut alerts)), vec![fires()]);
 }
 
-/// A turn that panics is a failed turn: the record stands, and the next turn runs.
 /// Break: keep the checks' record under the name an older co reads as times alone, and none of its checks runs after a way
 /// back.
 #[test]
@@ -679,6 +681,7 @@ fn the_checks_leave_the_record_of_an_older_version_as_it_was() {
     assert_ne!(own.told, ChecksTold::default());
 }
 
+/// A turn that panics is a failed turn: the record stands, and the next turn runs.
 /// Break: no catch around the turn, and the panic ends the duty's thread.
 #[test]
 fn a_turn_that_panics_fails_and_the_record_stands() {
@@ -707,11 +710,15 @@ fn a_duty_s_thread_takes_its_first_turn_at_once_and_ends_when_stopped() {
 }
 
 /// News of the test's own.
-struct Posts(Receiver<()>);
+struct Posts {
+    posts: Receiver<()>,
+    /// Dropped with it, once nobody hears it any more.
+    _heard: Option<Sender<()>>,
+}
 
 impl News for Posts {
     fn wait(&mut self) -> io::Result<()> {
-        self.0.recv().map_err(io::Error::other)
+        self.posts.recv().map_err(io::Error::other)
     }
 }
 
@@ -747,13 +754,60 @@ fn a_duty_s_news_brings_its_next_pass_at_once() {
     let desk = Desk::new();
     let (post, posts) = mpsc::channel();
     let (passes, passed) = mpsc::channel();
-    let news = Mutex::new(Some(Posts(posts)));
+    let news = Mutex::new(Some(Posts { posts, _heard: None }));
     let mut running = Running::default();
     running.start(&desk.duties, Heard { news, passes }).unwrap();
     assert_eq!(passed.recv_timeout(BOUND), Ok(()));
     post.send(()).unwrap();
     assert_eq!(passed.recv_timeout(BOUND), Ok(()));
     running.stop();
+}
+
+/// Set in the child that the next test runs itself in: the lines come from threads of the duty's own.
+const CHILD: &str = "CO_TEST_NEWS_CHILD";
+const TEST: &str = "duties::news_that_ends_is_a_warning_only_while_its_duty_runs";
+
+/// The daemon stops its duties and starts them anew at each change of its settings, and what told them of news goes with
+/// them. Breaks: warn of news that ended with its duty; say nothing of news that ended before it.
+#[test]
+fn news_that_ends_is_a_warning_only_while_its_duty_runs() {
+    if env::var_os(CHILD).is_none() {
+        let ran = process::Command::new(env::current_exe().expect("this program"))
+            .args(["--exact", TEST])
+            .env(CHILD, "1")
+            .output()
+            .expect("the test in its own process");
+        let said = String::from_utf8_lossy(&ran.stdout);
+        assert!(ran.status.success() && said.contains("1 passed"), "{said}");
+        return;
+    }
+    let log = Warnings::everywhere();
+    let heard_no_more = || log.text().matches("its news is heard no more").count();
+    for (stops, warnings) in [(true, 0), (false, 1)] {
+        let desk = Desk::new();
+        let (post, posts) = mpsc::channel();
+        let (passes, passed) = mpsc::channel();
+        let (hearing, ended) = mpsc::channel();
+        let news = Mutex::new(Some(Posts {
+            posts,
+            _heard: Some(hearing),
+        }));
+        let mut running = Running::default();
+        running.start(&desk.duties, Heard { news, passes }).unwrap();
+        assert_eq!(passed.recv_timeout(BOUND), Ok(()));
+
+        if stops {
+            running.stop();
+            drop(post);
+            assert_eq!(ended.recv_timeout(BOUND), Err(RecvTimeoutError::Disconnected));
+        } else {
+            drop(post);
+            assert_eq!(ended.recv_timeout(BOUND), Err(RecvTimeoutError::Disconnected));
+            running.stop();
+        }
+
+        assert_eq!(heard_no_more(), warnings, "{}", log.text());
+    }
 }
 
 /// One kubectl run, as the runner saw it: its argv and its deadline.

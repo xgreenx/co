@@ -28,13 +28,13 @@ use crate::github::pause::{Pauses, Quota};
 use crate::github::process::{Run, Tool};
 use crate::github::pull_request::{
     Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, Headline, LinkState, Look, MergeState, Merged, Note,
-    PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
+    Opened, PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
 };
 use crate::github::reader::ReadTokens;
 use crate::github::record::HeadRecord;
 use crate::github::rest::{
-    self, Approval, Comment, CommitName, Compared, GitCommit, Listed, ListedIssue, MergeBase, Pull, Pulled, Repository,
-    Review, Runs, Side, Standing, Written,
+    self, Ahead, Approval, Comment, CommitName, Compared, GitCommit, Listed, ListedIssue, MergeBase, Pull, Pulled,
+    Repository, Review, Runs, Side, Standing, Written,
 };
 use crate::github::touched::{Touched, TouchedRaw};
 use crate::github::{ByPr, GitHub, Result};
@@ -378,6 +378,11 @@ impl GitHub for Gh {
         Ok(standing.status != Side::Lacking)
     }
 
+    fn ahead(&self, repo: &Repo, base: &Sha, head: &str) -> Result<u64> {
+        let ahead: Ahead = self.api.of(repo).compared(repo, base.as_str(), head)?;
+        Ok(ahead.ahead_by)
+    }
+
     fn merge_base(&self, repo: &Repo, base: &str, head: &str) -> Result<Sha> {
         let shared: MergeBase = self.api.of(repo).compared(repo, base, head)?;
         Ok(shared.merge_base_commit.sha)
@@ -523,6 +528,13 @@ impl GitHub for Gh {
     fn workflow_run(&self, run: &RunRef, workflow: &str) -> Result<WorkflowRun> {
         let route = format!("repos/{}/actions/runs/{}", run.repo, run.id);
         Ok(self.api.of(&run.repo).rest::<rest::Run>(&route)?.of(workflow))
+    }
+
+    fn opened_by(&self, repo: &Repo, author: &str) -> Result<Vec<Opened>> {
+        let words = ["pr", "list", "-R", repo.as_str(), "--state", "all", "--author", author];
+        let most = Opened::MOST.to_string();
+        let asked = ["--limit", &most, "--json", Opened::FIELDS];
+        self.api.of(repo).json(&[&words[..], &asked].concat())
     }
 
     fn newest(&self, repo: &Repo) -> Result<Vec<Headline>> {
