@@ -84,7 +84,7 @@ impl Company<'_> {
             let mut orders = orders.borrow_mut();
             Ok(match Plan::from(held).ordered(today, &mine) {
                 Ok(Some((text, rows))) => {
-                    let typed = Plan::from(text.as_str()).typed(&Plan::from(held), task, &others)?;
+                    let typed = Plan::from(text.as_str()).typed(&Plan::from(held), task, others)?;
                     if !typed.is_empty() {
                         orders.left.push(Left::Typed {
                             task: task.to_owned(),
