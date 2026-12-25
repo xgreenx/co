@@ -41,6 +41,7 @@ use co_review::link::{Link, LinkedFrom, Linking};
 use co_review::live::Live;
 use co_review::merge::{Attempt, MergeRequest, Merged, Merging, Reading};
 use co_review::plan::{Freed, HandFile, Planned, Rewrite};
+use co_review::pr_row::{OpenRow, RowLine};
 use co_review::verdict::{Judgment, Word};
 use co_staff::card::RECENT_ASK;
 use co_store::Row;
@@ -724,6 +725,9 @@ pub enum PrArgs {
         /// The checkout's branch, empty when detached; goes with --head.
         #[arg(long, requires = "head")]
         branch: Option<String>,
+        /// The row of the task's plan it is for; your only open row there without it.
+        #[arg(long)]
+        row: Option<String>,
         /// Your answers to the questions the link printed, a JSON file of the list it printed; - reads standard input.
         #[arg(long)]
         answers: Option<BodyFile>,
@@ -1047,6 +1051,7 @@ impl PrArgs {
                 url,
                 head,
                 branch,
+                row,
                 answers,
                 all,
             } => {
@@ -1056,10 +1061,12 @@ impl PrArgs {
                     .transpose()
                     .map_err(|e| Refusal::new(format!("--answers {e}")))?;
                 let co = &mut acting()?;
+                let row = row.map(|row| co.open_row(&id, &row)).transpose()?;
                 let linking = co.may_link(id.as_str(), &url)?;
                 if linking == Linking::Again {
                     post.out
                         .print(format_args!("{url} is linked to {id} already, by you.\n"))?;
+                    post.row_of(co, &id, &url, row)?;
                     if answers.is_some() || co.asks_authors()? {
                         let sha = github.pull_request(Some(&url.to_string()), None, cwd)?.head_sha;
                         let at = AskedAt {
@@ -1105,6 +1112,7 @@ impl PrArgs {
                     let linker = task.member_of(&co.session).unwrap_or(&co.session.id);
                     post.routed(task, &url, linker)?;
                 }
+                post.row_of(co, &id, &url, row)?;
                 let author = co.session.id.clone();
                 post.last_row(co, &id, &author, &[]);
                 if let Linking::Corrects(before) = linking {
@@ -1496,6 +1504,18 @@ impl Post<'_, '_> {
             (false, true) => self.tell(member, text, Kind::Notice),
             (false, false) => self.tell(member, text, Kind::Offer),
         }
+    }
+
+    /// Records which row of `task`'s plan `pr` is for, `named` or the linker's only open one, and says it, or asks for it.
+    fn row_of(
+        &mut self,
+        co: &mut Company<'_>,
+        task: &TaskId,
+        pr: &PullRequestRef,
+        named: Option<OpenRow>,
+    ) -> Result<(), Refusal> {
+        let row = &co.row_of(task, pr, named)?;
+        self.out.print(format_args!("{}", RowLine { task, pr, row }))
     }
 
     /// Prints the route `url`'s link gave `task`, which had none, and tells its team leads, else its managers, but

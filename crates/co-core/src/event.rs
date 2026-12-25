@@ -393,6 +393,15 @@ pub struct PrLinked {
     pub author: String,
 }
 
+/// The plan row a linked PR is for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrRow {
+    /// The PR's link.
+    pub url: PullRequestRef,
+    /// The row's id.
+    pub row: String,
+}
+
 /// The GitHub login of someone outside the company who opened a linked PR, read from GitHub for a link that recorded
 /// no author: the member who linked it stays its linker.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -828,7 +837,7 @@ impl Named {
             text.as_ref().is_some_and(|text| !text.is_empty()) && names_no::<Sha>(text)
         }
         serde_json::from_str(line).is_ok_and(|named: Named| match kind {
-            "pr" | "outside" | "settled" | "tagged" | "untagged" => names_no::<PullRequestRef>(&named.url),
+            "pr" | "pr-row" | "outside" | "settled" | "tagged" | "untagged" => names_no::<PullRequestRef>(&named.url),
             "held" => names_no::<PullRequestRef>(&named.url) || names_no::<PullRequestRef>(&named.until),
             "act-granted" => names_no::<PullRequestRef>(&named.subject),
             "merged" => names_no::<PullRequestRef>(&named.subject) || names_no::<Sha>(&named.sha),
@@ -913,6 +922,7 @@ bodies! {
     LearnedOwed => "learned-owed",
     Learned => "learned",
     PrLinked => "pr",
+    PrRow => "pr-row",
     PrOutside => "outside",
     PrSettled => "settled",
     PrHeld => "held",
