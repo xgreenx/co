@@ -48,6 +48,10 @@ pub trait Secrets: Send + Sync {
     fn without_secrets(&self, seen: Seen) -> Seen {
         match seen {
             Seen::NotDone { why } => Seen::NotDone { why: self.clean(why) },
+            Seen::Waits { on, why } => Seen::Waits {
+                on,
+                why: self.clean(why),
+            },
             Seen::Unknown { why, until } => Seen::Unknown {
                 why: self.clean(why),
                 until,

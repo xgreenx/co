@@ -538,6 +538,13 @@ impl Roster {
         self.last_held
     }
 
+    /// Whether the owner held all work at `at` or later, by a hold that was lifted again too.
+    pub fn was_held_since(&self, at: At) -> bool {
+        // A hold said again while the first one stood has a time of its own.
+        let said = self.hold.as_ref().map(|hold| hold.at);
+        self.last_held.into_iter().chain(said).any(|held| held >= at)
+    }
+
     /// Whether the prompt or the word `entry` said a hold, lifted or not.
     pub fn held_by(&self, entry: &str) -> bool {
         self.holds.contains(entry)
