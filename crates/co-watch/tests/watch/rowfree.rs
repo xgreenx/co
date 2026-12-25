@@ -409,6 +409,44 @@ fn a_row_nobody_worked_on_for_a_day_is_free_again_and_its_log_keeps_what_is_know
     assert_eq!(case.told_at(NEXT), [], "a later pass");
 }
 
+/// Breaks, each in turn: ask after 4 hours whoever rests; leave the hour out of the answer's time; keep the hour once
+/// nobody rests.
+#[test]
+fn a_quiet_row_is_free_sooner_while_another_of_its_role_rests() {
+    let case = Case::new();
+    let rests = |state: Presence, role: &str| {
+        let mut rows = case.rows.0.lock().unwrap();
+        rows.retain(|row| row.name != "dry-cook");
+        let mut cook = rows[0].clone();
+        cook.session = COOK.to_owned();
+        cook.name = "dry-cook".to_owned();
+        cook.role = role.to_owned();
+        cook.state = state;
+        cook.since = Some(AT.parse().unwrap());
+        rows.push(cook);
+    };
+    rests(Presence::Idle, "team-lead");
+    assert_eq!(case.told_at("2026-12-17T14:00:00Z"), [], "another role rests");
+    rests(Presence::Working, "developer");
+    assert_eq!(case.told_at("2026-12-17T14:00:00Z"), [], "nobody rests");
+    rests(Presence::Idle, "developer");
+    let asked = asks(AT).replace("in a day", "in an hour, since dry-cook has no row to work on");
+    assert_eq!(case.told_at("2026-12-17T14:00:00Z"), [(PEER.to_owned(), asked.clone())]);
+    assert_eq!(case.told_at("2026-12-17T14:59:00Z"), [], "a minute early");
+    rests(Presence::Working, "developer");
+    assert_eq!(case.told_at("2026-12-17T15:00:00Z"), [], "nobody rests any more");
+    assert_eq!(case.asked(), [""; 0], "the question is taken back");
+
+    rests(Presence::Idle, "developer");
+    assert_eq!(case.told_at("2026-12-17T15:30:00Z"), [(PEER.to_owned(), asked)]);
+    assert_eq!(
+        case.told_at("2026-12-17T16:30:00Z").len(),
+        2,
+        "the lead and the peer hear"
+    );
+    assert_eq!(case.cell(), "free (developer)");
+}
+
 /// Breaks, each in turn: count no answer as a sign of work; ask once alone; leave the question open where work shows.
 #[test]
 fn a_member_who_says_so_or_works_again_keeps_the_row() {

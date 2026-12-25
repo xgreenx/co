@@ -1,6 +1,6 @@
 //! The rows their member works on no more. One whose member left the staff or is set to off is free again at once. Where
 //! nothing shows work on a row for a day, its member is asked, and the row is free again once the question stood open for
-//! a day. A day is 24 hours in which the member could work: none counts in which nobody did, the owner held all work, or
+//! a day. While another of its role rests, 4 hours and one take the place of the two days. A day is 24 hours in which the member could work: none counts in which nobody did, the owner held all work, or
 //! the member was at its plan's limit or stuck at a question in its window. One that stood at a question there for a day
 //! by the clock keeps its rows, and the leads of their tasks hear it. The log says what `co` knows of the work, the member
 //! and the task's lead hear it, and the duty over the rows that wait no more offers it.
@@ -36,6 +36,12 @@ use crate::unbegun::Attendance;
 /// How long a member could work and nothing shows work on its row until it is asked, and how long the question stands
 /// until the row is free.
 const QUIET: SignedDuration = SignedDuration::from_hours(24);
+/// The same while another of its member's role rests.
+const WANTED: SignedDuration = SignedDuration::from_hours(4);
+/// How long the question of a wanted row stands open before the row is free again.
+const ANSWER: SignedDuration = SignedDuration::from_hours(1);
+/// A member rests once it idles for so long with no row to work on: one between two turns doesn't.
+const RESTS: SignedDuration = SignedDuration::from_mins(15);
 /// How often the duty looks.
 const PACE: Duration = Duration::from_secs(60 * 60);
 
@@ -115,6 +121,9 @@ struct Asked {
     /// When a pass found it answered; none while it stands open.
     #[serde(default)]
     answered: Option<Timestamp>,
+    /// Whether it was asked to answer within [`ANSWER`].
+    #[serde(default)]
+    wanted: bool,
 }
 
 /// What a pass finds of a taken row.
@@ -157,6 +166,8 @@ struct Look {
     still: Still,
     /// When each member with a taken row could not work, by its name.
     members: BTreeMap<String, Still>,
+    /// Who rests, by role.
+    rests: BTreeMap<String, BTreeSet<String>>,
     now: Timestamp,
 }
 
@@ -248,9 +259,26 @@ impl<'l> Taken<'l> {
             .map(Timestamp::from)
     }
 
-    /// Whether the taker could work for [`QUIET`] since `last`.
+    /// Another of the taker's role that rests.
+    fn rests(&self) -> Option<&'l str> {
+        let same = self.look.rests.get(&self.taker()?.role)?;
+        same.iter().map(String::as_str).find(|name| *name != self.by)
+    }
+
+    /// Whether the taker could work since `last` for [`QUIET`], or for [`WANTED`] while another of its role rests.
     fn quiet(&self, last: Timestamp) -> bool {
-        self.still.outside(last, self.look.now) >= QUIET
+        let long = if self.rests().is_some() { WANTED } else { QUIET };
+        self.still.outside(last, self.look.now) >= long
+    }
+
+    /// Whether the taker had the time to answer that it was told.
+    fn unanswered(&self, asked: &Asked) -> bool {
+        let long = if asked.wanted && self.rests().is_some() {
+            ANSWER
+        } else {
+            QUIET
+        };
+        self.still.outside(asked.at, self.look.now) >= long
     }
 
     /// What `co` knows of the work, with the clone that `clones` changed last, for the one who goes on with it.
@@ -325,12 +353,38 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
         Ok(Look {
             still,
             members: self.members(&takers.collect(), &staff, told, now)?,
+            rests: BTreeMap::new(),
             staff,
             waits,
             questions,
             runs: self.runs.all()?.into_iter().map(|seen| seen.entry).collect(),
             now,
         })
+    }
+
+    /// Who idles for [`RESTS`] with no taken row to work on, by role: one whose rows all wait or are in open requests
+    /// rests too, one at its plan's limit doesn't.
+    fn rests(&self, look: &Look, open: &[Arc<Task>]) -> BTreeMap<String, BTreeSet<String>> {
+        let rows = open.iter().filter(|task| task.paused.is_none()).flat_map(|task| {
+            let rows = look.waits.rows(&task.id).iter().filter(|row| row.unfinished());
+            rows.filter_map(move |row| Taken::of(look, task, row))
+        });
+        let busy: BTreeSet<&str> = rows.filter(|taken| !taken.held()).map(|taken| taken.by).collect();
+        let long = |since: At| look.now.duration_since(since.into()) >= RESTS;
+        let mut rests: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for member in &look.staff {
+            if member.state == Presence::Idle
+                && member.since.is_some_and(long)
+                && !busy.contains(member.name.as_str())
+                && !self.attendance.limited(member)
+            {
+                rests
+                    .entry(member.role.clone())
+                    .or_default()
+                    .insert(member.name.clone());
+            }
+        }
+        rests
     }
 
     /// When each of `takers` could not work: what the passes before found, and up to now for one that can't now.
@@ -402,16 +456,20 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
             return Ok(Found::Worked(asked));
         }
         match asked.filter(|asked| asked.answered.is_none()) {
-            Some(asked) if taken.quiet(asked.at) => {
+            Some(asked) if taken.unanswered(&asked) => {
                 let because = format!("shows no work on it since {} and did not answer", At::from(last));
                 Ok(Found::Over(taken.left(because, &clones, &worked)))
             }
             Some(asked) => Ok(Found::Quiet(asked, None)),
             None => {
                 let (id, row) = (&taken.task.id, taken.row.id());
+                let rests = taken.rests();
+                let end = rests.map_or("in a day".to_owned(), |name| {
+                    format!("in an hour, since {name} has no row to work on")
+                });
                 let text = format!(
                     "{id} row `{row}`, which you took, shows no work since {}. Do you still work on it? Then say so with \
-                     `{} msg taken` and this message's id. Without an answer it is free again in a day.",
+                     `{} msg taken` and this message's id. Without an answer it is free again {end}.",
                     At::from(last),
                     self.co.display()
                 );
@@ -421,6 +479,7 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
                     at: now,
                     text,
                     answered: None,
+                    wanted: rests.is_some(),
                 };
                 Ok(Found::Quiet(asked, Some(tell)))
             }
@@ -527,7 +586,8 @@ impl<A: Limits, B: TakesBack> Duty for Rowfree<A, B> {
         let all = self.store.tasks()?.tasks;
         let heard = told.heard.take().unwrap_or_else(|| counts(&all));
         let open: Vec<Arc<Task>> = all.iter().filter(|task| task.open()).cloned().collect();
-        let look = self.look(&open, &all, told, now)?;
+        let mut look = self.look(&open, &all, told, now)?;
+        look.rests = self.rests(&look, &open);
         let mut before = mem::take(&mut told.asked);
         let mut tells = Vec::new();
         for task in open.iter().filter(|task| task.paused.is_none()) {

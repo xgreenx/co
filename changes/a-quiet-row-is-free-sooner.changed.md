@@ -1,0 +1,1 @@
+- **A row nobody works on is free sooner while somebody rests:** where another member of the same role has idled for 15 minutes with no row to work on, the member is asked after 4 hours without a sign of work, in place of 24, and the row is free again an hour later.
