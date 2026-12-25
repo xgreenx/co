@@ -21,6 +21,13 @@ pub struct EndedHold {
     pub except: BTreeSet<String>,
 }
 
+impl EndedHold {
+    /// Whether it held `row` of `task` while it stood.
+    pub fn holds(&self, task: &str, row: &str) -> bool {
+        !self.except.contains(&format!("{task}/{row}"))
+    }
+}
+
 impl Hold {
     /// Whether it holds `row` of `task`: every row but an excepted one.
     pub fn holds(&self, task: &str, row: &str) -> bool {
@@ -88,12 +95,11 @@ impl Roster {
             .hold
             .iter()
             .filter(|hold| hold.holds(task, row))
-            .filter_map(|_| self.last_held.map(|began| (Timestamp::from(began), to)));
-        let row_id = format!("{task}/{row}");
+            .filter_map(|_| self.stretch.map(|began| (Timestamp::from(began), to)));
         let ended = self
             .ended_holds
             .iter()
-            .filter(|ended| !ended.except.contains(&row_id))
+            .filter(|ended| ended.holds(task, row))
             .map(|ended| (Timestamp::from(ended.began), Timestamp::from(ended.ended)));
         ended
             .chain(standing)

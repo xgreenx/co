@@ -340,8 +340,10 @@ pub struct Roster {
     pub revokes: Vec<Prompted>,
     /// When the owner's latest hold began, lifted or not.
     last_held: Option<At>,
-    /// Each hold that was lifted, oldest first.
+    /// Each stretch of a hold that ended, by a lift or by a hold said with other exceptions, oldest first.
     pub ended_holds: Vec<EndedHold>,
+    /// When the stretch of the standing hold with its exceptions began.
+    stretch: Option<At>,
     /// The prompts and the words that said a hold, lifted or not.
     holds: BTreeSet<String>,
 }
@@ -418,8 +420,21 @@ impl Roster {
                 except,
             } => {
                 self.holds.insert(entry.clone());
-                if self.hold.is_none() {
-                    self.last_held = Some(at);
+                match self.hold.take() {
+                    None => {
+                        self.last_held = Some(at);
+                        self.stretch = Some(at);
+                    }
+                    Some(standing) if standing.except != except => {
+                        let ended = self.stretch.map(|began| EndedHold {
+                            began,
+                            ended: at,
+                            except: standing.except,
+                        });
+                        self.ended_holds.extend(ended);
+                        self.stretch = Some(at);
+                    }
+                    Some(_) => {}
                 }
                 let hold = Hold {
                     at,
@@ -449,11 +464,15 @@ impl Roster {
                 match stops {
                     Some(Stops { said, members }) => self.lifted.extend(members.into_iter().map(|m| (m, said))),
                     None => {
-                        let ended = self.hold.take().zip(self.last_held).map(|(hold, began)| EndedHold {
-                            began,
-                            ended: at,
-                            except: hold.except,
-                        });
+                        let ended = self
+                            .hold
+                            .take()
+                            .zip(self.stretch.take())
+                            .map(|(hold, began)| EndedHold {
+                                began,
+                                ended: at,
+                                except: hold.except,
+                            });
                         self.ended_holds.extend(ended);
                         self.unlifted = Unlifted::default();
                     }
@@ -530,7 +549,12 @@ impl Roster {
     /// The owner's hold of all work at `now`, on `proof`, also while one stands, so that nothing the owner said before
     /// lifts it. A hold that stands refuses, with its own line, words that said a hold already.
     pub fn hold(&self, proof: &Proof<'_>, except: BTreeSet<String>, now: Timestamp) -> Result<Hold, Refusal> {
-        let Proven { entry, words, .. } = proof.any()?;
+        // Words that let a row go on which the standing hold stops lift a part of it: they come after it, as a lift's do.
+        let loosens = self.hold.as_ref().filter(|stands| !except.is_subset(&stands.except));
+        let Proven { entry, words, .. } = match loosens {
+            Some(stands) => proof.after_hold(stands, self.unlifted, &self.lifts)?,
+            None => proof.any()?,
+        };
         if let Some(stands) = self.hold.as_ref().filter(|_| self.held_by(&entry)) {
             return Err(Refusal::of(stands));
         }
