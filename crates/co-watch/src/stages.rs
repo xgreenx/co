@@ -196,12 +196,12 @@ pub struct StageReads<G> {
     pub clock: Arc<dyn Clock + Send + Sync>,
 }
 
-/// The files of a request while nobody keeps them.
-struct NoPaths;
+/// The files of a request as the daemon keeps them.
+struct KeptPaths<'a>(Option<&'a [String]>);
 
-impl ChangedPaths for NoPaths {
+impl ChangedPaths for KeptPaths<'_> {
     fn paths(&self, _: &PullRequestRef) -> Result<Option<Vec<String>>, GitHubError> {
-        Ok(None)
+        Ok(self.0.map(<[String]>::to_vec))
     }
 }
 
@@ -248,27 +248,33 @@ impl<G> StageReads<G> {
     fn open(&self, prs: &BTreeSet<PullRequestRef>, kept: &Kept, told: &mut Told) -> Result<(), Refusal> {
         let known = prs.iter().filter_map(|pr| {
             let standing = kept.of(pr)?;
-            Some((pr, standing.ci.as_ref()?))
+            Some((pr, standing, standing.ci.as_ref()?))
         });
         let known: Vec<_> = known.collect();
         let reviewed: Vec<Option<Reviewed>> = self.staff.read(|index, roster| {
             let gone = roster.gone(&self.limits);
-            let of = |(pr, _): &(&PullRequestRef, _)| Reviewed::of(pr, "", (index, roster), gone.clone(), &self.config);
+            let of =
+                |(pr, ..): &(&PullRequestRef, _, _)| Reviewed::of(pr, "", (index, roster), gone.clone(), &self.config);
             known.iter().map(of).collect()
         })?;
-        for ((pr, ci), reviewed) in known.into_iter().zip(reviewed) {
+        for ((pr, standing, ci), reviewed) in known.into_iter().zip(reviewed) {
             if ci.draft {
                 told.stands.insert(pr.clone(), Requested::Draft);
                 continue;
             }
             let Some(reviewed) = reviewed else { continue };
-            let left = reviewed.left(&ci.head, &self.config, &NoPaths, &mut kept.carried());
+            let left = reviewed.left(
+                &ci.head,
+                &self.config,
+                &KeptPaths(standing.files()),
+                &mut kept.carried(),
+            );
             let lacks = match left {
                 Ok(Left::Changes(_)) => Lacks::Changes,
                 Ok(Left::Reviews(groups)) => Lacks::Approves(groups.unwrap_or_default()),
                 Ok(Left::Line(_) | Left::Ready) => Lacks::Nothing,
                 Err(error) => {
-                    told.fails(&error);
+                    told.fails(&format!("{pr}: {error}"));
                     continue;
                 }
             };
