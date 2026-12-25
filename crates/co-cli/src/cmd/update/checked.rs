@@ -76,6 +76,29 @@ impl Update<'_> {
         Ok(())
     }
 
+    /// Has `binary`, which serves, lay the hooks that git runs in the main checkout, and tells what it said of them. A
+    /// binary without `co settings lay` lays none. A hook that it could not lay stops no update: `co settings check`
+    /// names one that is missing.
+    pub(crate) fn hooks(&self, binary: &Path, err: &mut dyn Write) {
+        let lay = || {
+            if !self.lists(binary, &["settings", "lay"])? {
+                return Ok(None);
+            }
+            let checkout = self.checkout.display().to_string();
+            let args = ["settings", "lay", "--hooks", &checkout].map(str::to_owned);
+            self.asked(binary, args.into()).map(Some)
+        };
+        match lay() {
+            Ok(Some(done)) => {
+                err.write_all(&done.stderr).ok();
+            }
+            Ok(None) => {}
+            Err(fault) => {
+                writeln!(err, "co update: git's hooks are not laid: {} {fault}", binary.display()).ok();
+            }
+        }
+    }
+
     /// The first of `binary`'s `--help`, `commands` and each listed command's `--help` that it does not answer, as
     /// "does not serve `co msg send --help` (exit 2)".
     fn answers(&self, binary: &Path) -> Result<(), Unfit> {

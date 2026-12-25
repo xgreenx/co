@@ -486,6 +486,7 @@ dependencies = [
  "co-core",
  "co-fixtures",
  "co-shlex",
+ "co-store",
  "indexmap",
  "jiff",
  "nix",
@@ -771,6 +772,7 @@ dependencies = [
  "co-sys",
  "jiff",
  "nix",
+ "regex",
  "rustix",
  "serde",
  "serde_json",
@@ -885,6 +887,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha1",
+ "tempfile",
  "thiserror 2.0.21",
  "tracing",
 ]

@@ -429,6 +429,12 @@ fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
         "find ~ -name .keyrc | xargs cat",
         // Its files come before the folder that is pruned, or no test is asked at its depth.
         "find -d /open -name safe -prune -o -type f -print | xargs cat",
+        // Here the pattern names what the line shows or goes into.
+        "cd /open; find . -name safe",
+        "cd /open; find . -name safe -prune",
+        "cd /open; find . -not -name safe -print | xargs cat",
+        "cd /open; find . -depth -name safe -prune -o -type f -print",
+        "cd /open; find safe -name safe -prune -o -print",
         "find /open -depth -name safe -prune -o -type f -print | xargs cat",
         "find /open -mindepth 2 -name safe -prune -o -type f -print | xargs cat",
         "find /open -type d -o -name safe -prune -o -type f -print | xargs cat",
@@ -579,6 +585,10 @@ fn text_for_a_reader_and_a_path_beside_a_closed_one_run() -> Outcome {
         "cd /; find $PWD/open -not -path \"$PWD/open/safe/*\" -exec cat {} +",
         "cd /; find ./open -not -path './open/safe/*' -exec cat {} +",
         "cd /open; find . -path ./safe -prune -o -exec cat {} +",
+        "cd /open; find . -name safe -prune -o -type f -print",
+        "cd /open; find . \\( -name safe -o -name node_modules \\) -prune -o -type f -print0 | xargs -0 cat",
+        "cd /open; find . -type d -name safe -prune -o -name '*.md' -print",
+        "cd ~; find . -name .vault -prune -o -name .keyrc -prune -o -print",
         "find /open -not \\( -path '*/notes/*' -o -path '*/safe/*' \\) -exec cat {} +",
         "find /open -not -path '*/safe/*' | xargs cat",
         "find /open -type f | head",

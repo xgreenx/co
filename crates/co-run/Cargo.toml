@@ -19,6 +19,8 @@ cargo_metadata.workspace = true
 co-core.workspace = true
 co-sys.workspace = true
 jiff.workspace = true
+# regex: the code that macOS alone compiles, in a commit's files.
+regex.workspace = true
 rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -87,6 +87,20 @@ impl Parts {
         }
     }
 
+    /// Those of a rehearsal in `build`: what a company watches with nothing but `gh` and its own files. The rest reads a
+    /// cluster or Docker, starts a model, or tells the outside.
+    pub fn rehearsed(build: &Build) -> Parts {
+        let Parts {
+            runs, budget, starts, ..
+        } = Parts::of(build);
+        Parts {
+            runs,
+            budget,
+            starts,
+            ..Parts::default()
+        }
+    }
+
     /// The same, with what a company that has an App says in `build` of it.
     pub fn with_app(mut self, build: &Build) -> Parts {
         if AppConfig::named(build) {
