@@ -354,7 +354,7 @@ struct Owner<'a> {
 
 /// A row about to end, with what tells whether it can.
 #[derive(Clone, Copy)]
-struct Ending<'a> {
+pub(crate) struct Ending<'a> {
     task: &'a Task,
     row: &'a Row,
     /// Its owner; none where its owner cell names no member of the task or the staff.
