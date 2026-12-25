@@ -7,12 +7,13 @@ use std::sync::Arc;
 use co_core::TaskId;
 use co_core::daemon::Serves as _;
 use co_fixtures::clock::Hands;
+use co_messages::messages::record::{AwaitedLater, Record};
 use co_messages::messages::room::Part;
 use co_messages::msg::press::routes::KeepsSeen as _;
 use co_messages::word::Word;
 use co_page::mail::{Mail, TaskMail, Unread};
 use co_page::seen::Seen;
-use co_page::talk::{Entry, What};
+use co_page::talk::{Entry, TaskTalk, What};
 
 use crate::day::HIDDEN;
 use crate::talk::{Said, question, task};
@@ -46,7 +47,10 @@ impl Desk {
 
     fn mail(&self) -> Vec<TaskMail> {
         let route = Unread {
-            talk: Arc::new(self.said.route()),
+            talk: Arc::new(TaskTalk {
+                clock: Arc::new(self.clock.clone()),
+                ..self.said.route()
+            }),
             seen: Arc::clone(&self.seen),
         };
         let Mail { tasks } = route.serve(()).expect("the mail");
@@ -116,7 +120,7 @@ fn what_was_said_before_the_file_began_is_read() {
     assert_eq!(desk.mail(), []);
 }
 
-/// Breaks: let a question go once it is read, or leave it out of the talk.
+/// Breaks: let a question go once it is read, leave it out of the talk, or say that it waits while it is put off.
 #[test]
 fn a_question_waits_until_it_ends_read_or_not() {
     let desk = Desk::open("2026-01-01T00:00:00Z");
@@ -125,6 +129,17 @@ fn a_question_waits_until_it_ends_read_or_not() {
     let entry = desk.newest();
     assert!(matches!(&entry.what, What::Question { n: 1, .. }), "{entry:?}");
     desk.reads(&entry);
+    assert_eq!(desk.mail(), unread(0, true));
+    let later = AwaitedLater {
+        n: 1,
+        at: "2027-02-01T00:00:00Z".parse().expect("a moment"),
+        until: Some("2027-02-02T00:00:00Z".parse().expect("a moment")),
+        word: "W-0001".parse().expect("a word's number"),
+    };
+    let put_off = desk.said.mail.room.add(vec![Record::AwaitedLater(later)]);
+    put_off.expect("put off");
+    assert_eq!(desk.mail(), []);
+    desk.clock.set("2027-02-02T00:00:00Z".parse().expect("a moment"));
     assert_eq!(desk.mail(), unread(0, true));
 }
 
@@ -155,7 +170,7 @@ fn what_merged_on_one_day_is_one_line() {
 fn a_mark_stands_at_a_moment_that_has_passed() {
     let desk = Desk::open("2026-01-01T00:00:00Z");
     desk.answered(1, "It is.");
-    for place in ["2027-03-01T00:00:00/M-0001", "tomorrow"] {
+    for place in ["2027-03-01T00:00:00/M-0001", "9999-12-31T23:59:59/M-0001", "tomorrow"] {
         desk.seen.seen(&task("T-0001"), place).expect_err("no mark");
     }
     assert_eq!(desk.mail(), unread(1, false));

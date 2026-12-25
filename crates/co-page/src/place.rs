@@ -36,7 +36,7 @@ pub(crate) enum Number {
     Message(MessageId),
     /// A pull request.
     PullRequest(PullRequestRef),
-    /// An item that left the owner's list.
+    /// An item of the owner's list, one that left it too.
     Item(u32),
 }
 
@@ -74,6 +74,11 @@ impl Place {
         TimeZone::UTC
             .to_timestamp(self.at)
             .map_or_else(|_| Timestamp::UNIX_EPOCH.into(), At::from)
+    }
+
+    /// Whether its moment is still to come at `now`, also one that lies past every timestamp.
+    pub(crate) fn comes_after(&self, now: Timestamp) -> bool {
+        self.at > TimeZone::UTC.to_datetime(now)
     }
 
     /// Its day, in UTC.

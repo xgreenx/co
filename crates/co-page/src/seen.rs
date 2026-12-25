@@ -11,7 +11,6 @@ use co_core::{At, Clock, Refusal, TaskId, Whole as _};
 use co_messages::messages::room::{Part, Room};
 use co_messages::msg::press::routes::KeepsSeen;
 use co_sys::OwnFolder as _;
-use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -184,7 +183,7 @@ impl KeepsSeen for Seen {
     /// come is refused, or what comes before it would never count as unread.
     fn seen(&self, task: &TaskId, place: &str) -> Result<(), Refusal> {
         let place: Place = place.parse().map_err(Refusal::of)?;
-        if Timestamp::from(place.at()) > self.clock.now() {
+        if place.comes_after(self.clock.now()) {
             return Err(Refusal::new("no entry of a talk stands there yet"));
         }
         let mut log = self.log()?.lock().whole();

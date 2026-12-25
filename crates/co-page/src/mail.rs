@@ -99,7 +99,7 @@ impl<S: Send + Sync> Serves for Unread<S> {
             let (mut unread, mut asks) = (0, false);
             for (place, piece) in all.iter().filter(|(_, piece)| judge.mail(piece).is_some()) {
                 unread += usize::from(place > read);
-                asks |= matches!(piece, Piece::Question(_));
+                asks |= matches!(piece, Piece::Question { waits: true, .. });
             }
             if unread > 0 || asks {
                 tasks.push(TaskMail { task, unread, asks });
