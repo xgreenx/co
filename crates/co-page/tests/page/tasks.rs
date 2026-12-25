@@ -197,11 +197,8 @@ fn an_open_task_keeps_its_number_when_one_before_it_closes() {
     }
     page.log("T-0002", 1, "local_manager", step(Step::Done, "stopped: test"));
 
-    let numbers: Vec<(&str, usize)> = page
-        .standing()
-        .iter()
-        .map(|task| (task.id.as_str(), task.number))
-        .collect();
+    let tasks = page.standing();
+    let numbers: Vec<(&str, usize)> = tasks.iter().map(|task| (task.id.as_str(), task.number)).collect();
 
     assert_eq!(numbers, [("T-0001", 0), ("T-0003", 2)]);
 }
