@@ -1,7 +1,8 @@
 //! Where the rules with a `**` close a path now, listed ahead: one line has no time to look at every depth.
 
-use std::fs;
+use std::fs::{self, File, Metadata};
 use std::io;
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Component, Path, PathBuf};
 
 use co_core::{Globs, IfThere as _, Refusal, Replace as _};
@@ -18,6 +19,9 @@ const OLD: SignedDuration = SignedDuration::from_hours(2);
 /// The folders that no walk goes into: what a build, a package manager or git keeps there is too much to read each
 /// hour. The list says nothing about a search inside one.
 const PASSED: [&str; 3] = [".git", "node_modules", "target"];
+
+/// Whether the numbers of files only grow. Linux gives them out again, and there nobody sets when a folder was made.
+const NUMBERS: bool = cfg!(target_os = "macos");
 
 /// What a rule closes at any depth.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,11 +89,40 @@ struct Place {
     kinds: Option<Kinds>,
 }
 
+/// A file that was made as a walk began. macOS gives each new file and folder a higher number than all before it, and no
+/// copy that keeps the times of what it copies keeps the number.
+#[derive(Serialize, Deserialize)]
+struct Mark {
+    device: u64,
+    number: u64,
+}
+
+impl Mark {
+    /// One made now in the daemon's folder `state`, which it leaves as it was.
+    fn make(state: &Path) -> io::Result<Mark> {
+        let file = state.join("closed-places.mark");
+        fs::remove_file(&file).if_there()?;
+        let made = File::create_new(&file)?.metadata()?;
+        fs::remove_file(&file)?;
+        Ok(Mark {
+            device: made.dev(),
+            number: made.ino(),
+        })
+    }
+
+    /// Whether what `stands` tells of is surely older.
+    fn follows(&self, stands: &Metadata) -> bool {
+        stands.dev() == self.device && stands.ino() < self.number
+    }
+}
+
 /// The places that the rules with a `**` close, as one walk found them.
 #[derive(Serialize, Deserialize)]
 pub struct Places {
     /// When the walk began.
     began: Timestamp,
+    /// None where the daemon's folder was not known, or away from macOS, where the time a folder was made says it alone.
+    mark: Option<Mark>,
     /// The rules it was made for.
     rules: Vec<Deep>,
     /// The folders that failed to read.
@@ -132,7 +165,8 @@ impl Places {
             at.push(part);
             let stands = fs::symlink_metadata(&at).ok()?;
             let made = Timestamp::try_from(stands.created().ok()?).ok()?;
-            if stands.is_symlink() || made >= self.began {
+            let older = made < self.began && self.mark.as_ref().map_or(!NUMBERS, |mark| mark.follows(&stands));
+            if stands.is_symlink() || !older {
                 return None;
             }
         }
@@ -167,6 +201,8 @@ impl Places {
 impl Closed {
     /// Where these rules close a path at any depth, by a walk that begins `now`.
     pub fn places(&self, now: Timestamp) -> Result<Places, Refusal> {
+        let state = self.state.as_deref().filter(|_| NUMBERS);
+        let mark = state.map(Mark::make).transpose().map_err(Refusal::of)?;
         let mut rules: Vec<Deep> = Vec::new();
         for deep in self.rules.iter().filter_map(Deep::of) {
             if !rules.contains(&deep) {
@@ -223,6 +259,7 @@ impl Closed {
         }
         Ok(Places {
             began: now,
+            mark,
             rules,
             unread,
             places,

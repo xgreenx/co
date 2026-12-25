@@ -382,6 +382,7 @@ impl Closed {
             takers: Vec::new(),
             within: false,
             lists: false,
+            tells_all: kinds::tells_all(line),
         }
         .line(line)
     }
@@ -686,8 +687,12 @@ fn is_hidden(path: &str) -> bool {
 /// hidden name.
 fn stands_for(part: &str, name: &str) -> bool {
     let fills = || !name.starts_with('.') || part.starts_with('.');
-    let holds = || Globs::try_from(vec![part.to_owned()]).is_ok_and(|globs| globs.holds(name));
-    part == name || part.contains(WILDCARDS) && fills() && holds()
+    part == name || part.contains(WILDCARDS) && fills() && fits(part, name)
+}
+
+/// Whether `name` is the one that `pattern` is, or that a program can take it for.
+fn fits(pattern: &str, name: &str) -> bool {
+    pattern == name || Globs::try_from(vec![pattern.to_owned()]).is_ok_and(|globs| globs.holds(name))
 }
 
 /// Whether `part` of a path stands for folders at any depth.
@@ -723,7 +728,8 @@ const MOST_ASKED: usize = 4_000;
 
 /// The most names that are read for one line to find what lies at any depth.
 const MOST_WALKED: usize = 40_000;
-/// The same where the daemon's list says what lies there: the look then finds what was made since, near the folder.
+/// The most that are read for one folder where the daemon's list says what lies there: the look then finds what was made
+/// since, near the folder.
 const MOST_BESIDE: usize = 5_000;
 
 /// Whose wildcards a path has.
@@ -746,7 +752,7 @@ struct Disk {
     filled: RefCell<HashMap<(String, Stars), Option<Paths>>>,
     /// What lies below a folder, the nearest first, by how many names might be read, and whether it is all.
     below: RefCell<HashMap<(PathBuf, usize), (Paths, bool)>>,
-    /// How many names were read for `below`.
+    /// How many names were read for `below`, of all its folders.
     walked: Cell<usize>,
     /// The files that were seen: nothing lies below them.
     files: RefCell<HashSet<PathBuf>>,
@@ -902,7 +908,7 @@ impl Disk {
             };
             found.extend(below.iter().filter(fits).cloned());
             if !all {
-                let mut listed = listed?;
+                let mut listed = listed.filter(|_| self.walked.get() <= MOST_WALKED)?;
                 listed.retain(|place| !self.lacks(place.clone()));
                 found.extend(listed);
             }
@@ -911,7 +917,7 @@ impl Disk {
     }
 
     /// What lies below `folder`, the nearest first, and whether it is all that is there: no more than `most` names are
-    /// read for one line. What a link leads to is no part of it.
+    /// read for it, and [`MOST_WALKED`] for one line. What a link leads to is no part of it.
     fn below(&self, folder: &Path, most: usize) -> (Paths, bool) {
         let asked = (folder.to_owned(), most);
         if let Some((below, all)) = self.below.borrow().get(&asked) {
@@ -925,11 +931,12 @@ impl Disk {
 
     fn walk(&self, folder: &Path, most: usize) -> (Vec<PathBuf>, bool) {
         let (mut below, mut left) = (Vec::new(), VecDeque::from([folder.to_owned()]));
+        let before = self.walked.get();
         while let Some(folder) = left.pop_front() {
             // What doesn't read shows a search nothing either.
             for file in fs::read_dir(folder).into_iter().flatten().flatten() {
                 self.walked.set(self.walked.get() + 1);
-                if self.walked.get() > most {
+                if self.walked.get() > MOST_WALKED || self.walked.get() - before > most {
                     return (below, false);
                 }
                 if file.file_type().is_ok_and(|kind| kind.is_dir()) && self.is_open(&file.path()) {
@@ -1004,6 +1011,8 @@ struct Look<'c> {
     within: bool,
     /// Whether the command it reads shows names alone: what a wildcard of it can stand for stays unread.
     lists: bool,
+    /// Whether the kinds of files that a search keeps to are known.
+    tells_all: bool,
 }
 
 impl Look<'_> {
@@ -1263,13 +1272,13 @@ impl Look<'_> {
                     false => {
                         names.is_empty()
                             || names.iter().map(|kept| kept.to_lowercase()).any(|kept| {
-                                // Either may have a wildcard.
-                                stands_for(&kept, &name) || !rule.whole && stands_for(&name, &kept)
+                                // Either may have a wildcard, and a search's own star stands for a dot in front too.
+                                fits(&kept, &name) || !rule.whole && fits(&name, &kept)
                             })
                     }
                 };
                 let no_such_file = || {
-                    let endings = search.endings.as_ref().filter(|_| rule.folder);
+                    let endings = search.endings.as_ref().filter(|_| rule.folder && self.tells_all);
                     let places = endings.zip(self.disk.places());
                     places.is_some_and(|(endings, listed)| {
                         let places = rule.places(&folder, self.disk).unwrap_or_default();
@@ -1427,10 +1436,11 @@ impl Look<'_> {
     /// Whether the one wildcard of `path` can stand for a part of what `rule` closes, and the disk holds nothing there:
     /// so the shell fills in other names alone. It is no where anything about the path is not plain.
     fn leads_nowhere(&self, rule: &Rule, path: &str) -> bool {
-        let Some(asks) = self.asks.as_ref().filter(|_| self.depth == 1 && !self.matches) else {
+        let Some(asks) = self.asks.as_ref().filter(|_| !self.matches) else {
             return false;
         };
-        let known = path.starts_with('/') || path.starts_with("~/") || !path.starts_with('~') && self.settled;
+        let settled = self.depth == 1 && self.settled && !path.starts_with('~');
+        let known = path.starts_with('/') || path.starts_with("~/") || settled;
         let Some(wild) = path.find(WILDCARDS) else {
             return false;
         };
@@ -1681,7 +1691,9 @@ impl<'r> Search<'r> {
             }
             ("find", None) => {
                 // What it prints is taken for files only where files are among it, or links, which may lead to one.
-                if !has(&RUNNERS) && !(goes_on && find.shows_files()) {
+                let runs = has(&RUNNERS);
+                let lists = runs && !goes_on && lists_names(&words);
+                if lists || !runs && !(goes_on && find.shows_files()) {
                     return None;
                 }
                 (find.folders.to_vec(), true)
@@ -1869,6 +1881,13 @@ impl<'r> Search<'r> {
 fn opens_named(ran: &Ran) -> bool {
     let lists = |started: Ran| LISTERS.contains(&started.program.as_str());
     TAKERS.contains(&ran.program.as_str()) && (ran.program == "read" || !started_by(ran).is_some_and(lists))
+}
+
+/// Whether each program that a `find` with the arguments `words` starts shows names alone, as `-exec du -sh` does.
+fn lists_names(words: &[&str]) -> bool {
+    let started = |at: usize| words.get(at + 1).is_some_and(|program| LISTERS.contains(program));
+    let mut runners = words.iter().enumerate().filter(|(_, word)| RUNNERS.contains(word));
+    runners.all(|(at, _)| started(at))
 }
 
 /// Whether `ran` prints the name of each file it measures, as `du -a` does.

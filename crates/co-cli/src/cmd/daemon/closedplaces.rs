@@ -38,7 +38,8 @@ impl ClosedPlaces {
         let settings = || fs::read(main.join(SETTINGS)).map_err(Refusal::of);
         loop {
             let (began, read) = (Timestamp::now(), settings()?);
-            Closed::of(main, home.path())?.places(began)?.save(state)?;
+            let closed = Closed::of(main, home.path())?.listed_in(Some(state.to_owned()));
+            closed.places(began)?.save(state)?;
             tracing::info!(took = %Timestamp::now().duration_since(began), "the closed places are listed");
             if settings()? == read {
                 return Ok(());

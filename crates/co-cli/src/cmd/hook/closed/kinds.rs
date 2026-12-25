@@ -1,15 +1,32 @@
 //! What kinds of files a closed folder holds, by the endings of their names, and which kinds alone a search reads.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::env;
 use std::fs;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
+use co_core::pattern;
 use co_usage::shell::Ran;
 use jiff::Timestamp;
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use super::braced;
+
+/// What gives a searcher options that do not stand among its arguments, in the lines before it: `GREP_OPTIONS`, by any way
+/// to set it, and another meaning of the searcher's name.
+static BESIDE: LazyLock<Regex> = pattern!(
+    r"(?x) GREP_OPTIONS | \(\s*\)
+    | \b(?:alias|declare|eval|export|float|function|integer|local|readonly|set|setopt|source|typeset)\b
+    | (?:^|[;&|({\n]|\b(?:then|do|else)\b)\s*\.\s"
+);
+
+/// Whether each option of the searchers in `line` stands among their arguments.
+pub(crate) fn tells_all(line: &str) -> bool {
+    !BESIDE.is_match(line) && env::var_os("GREP_OPTIONS").is_none()
+}
 
 /// The searchers whose options [`kept_to`] reads.
 const READ: [&str; 2] = ["egrep", "grep"];
@@ -41,7 +58,7 @@ const MOST: usize = 200;
 pub(crate) struct Kinds {
     /// The folder and each one below it, by its way from there, with when a name in it changed last.
     folders: BTreeMap<PathBuf, Timestamp>,
-    /// In small letters; a name without a dot adds none.
+    /// In small letters; empty for a name without a dot.
     endings: BTreeSet<String>,
 }
 
@@ -60,8 +77,9 @@ impl Kinds {
                     left.push(within.join(file.file_name()));
                 } else if !kind.is_file() {
                     return None;
-                } else if let Some((_, ending)) = file.file_name().to_str()?.rsplit_once('.') {
-                    endings.insert(ending.to_lowercase());
+                } else {
+                    let name = file.file_name().to_str()?.to_lowercase();
+                    endings.insert(name.rsplit_once('.').map_or("", |(_, ending)| ending).to_owned());
                 }
             }
             folders.insert(within, changed);
@@ -87,7 +105,7 @@ fn changed(folder: &Path) -> Option<Timestamp> {
 }
 
 /// The endings, in small letters, that each file has which `ran` reads: those of its `--include`s, where each is
-/// written as `*.ending` and no other option may add a file. None for any other search.
+/// written with its ending and no other option may add a file. None for any other search.
 pub(crate) fn kept_to(ran: &Ran) -> Option<Vec<String>> {
     if !READ.contains(&ran.program.as_str()) || !ran.set.is_empty() {
         return None;
@@ -98,8 +116,8 @@ pub(crate) fn kept_to(ran: &Ran) -> Option<Vec<String>> {
         if arg == "--" {
             break;
         }
-        // A variable may hold an option.
-        if arg.starts_with(['$', '`']) {
+        // A variable or a list in braces may hold an option.
+        if arg.starts_with(['$', '`', '{']) {
             return None;
         }
         if arg.starts_with("--") {
@@ -138,9 +156,14 @@ pub(crate) fn kept_to(ran: &Ran) -> Option<Vec<String>> {
     (!endings.is_empty()).then_some(endings)
 }
 
-/// The ending that `pattern` keeps to; none where it is more than a star, a dot and an ending.
+/// The ending that `pattern` keeps to, empty for a name without a dot; none where its wildcards leave that open.
 fn ending(pattern: &str) -> Option<String> {
-    let ending = pattern.strip_prefix("*.")?;
-    let plain = !ending.is_empty() && ending.bytes().all(|byte| byte.is_ascii_alphanumeric());
-    plain.then(|| ending.to_lowercase())
+    let plain = |text: &str, signs: &[char]| text.chars().all(|c| c.is_ascii_alphanumeric() || signs.contains(&c));
+    let ending = match pattern.rsplit_once('.') {
+        Some((name, ending)) if plain(name, &['.', '_', '-', '*', '?']) && !ending.is_empty() => ending,
+        None if !pattern.is_empty() => "",
+        _ => return None,
+    };
+    let whole = !ending.is_empty() || plain(pattern, &['_', '-']);
+    (whole && plain(ending, &[])).then(|| ending.to_lowercase())
 }
