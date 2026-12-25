@@ -34,6 +34,8 @@ pub const LATE: Duration = Duration::from_secs(600);
 pub const COMMAND: &str = "publish";
 /// The publisher's log, in the co daemon's folder of the store.
 pub const LOG: &str = "publish.log";
+/// git's settings that put another address in place of one a push or a fetch names.
+const REWRITES: &str = r"^url\..*\.(push)?insteadof$";
 /// How a push names origin's branch holding commits this clone does not: `!<tab><from>:refs/heads/tasks<tab>[rejected]
 /// (…)`. `[remote rejected]` is the server's own refusal, which may pass.
 const REJECTED: &str = "[rejected]";
@@ -495,9 +497,12 @@ impl<'s> Publisher<'s> {
             }
             self.refused = None;
         }
-        // As written, before any `insteadOf`: the address the push takes is the settings' own.
+        // `origin` as written, before any `insteadOf`, and no setting that would send the settings' address elsewhere:
+        // the push lands where the settings say.
         let named = self.git(&["config", "--get", "remote.origin.url"])?.checked()?.stdout;
         let address = self.origin.checked(&String::from_utf8_lossy(&named))?.to_owned();
+        let rewrites = self.git(&["config", "--get-regexp", REWRITES])?;
+        self.origin.unrewritten(&String::from_utf8_lossy(&rewrites.stdout))?;
         let next = self.next(&waiting)?;
         let pushed = self.git(&["push", "--porcelain", &address, &format!("{next}:{HEADS}")])?;
         if pushed.succeeded() {

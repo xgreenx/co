@@ -26,6 +26,19 @@ pub enum OriginError {
         /// The address the settings name.
         address: String,
     },
+    /// A setting of git's sends the settings' address elsewhere.
+    #[error(
+        "git's setting {key} = {value} sends {address} elsewhere: nothing goes there. `git config --unset {key}` in \
+         the main checkout takes it away; `git config` in a worktree writes it for every worktree of the checkout"
+    )]
+    Rewritten {
+        /// The setting.
+        key: String,
+        /// The start of an address it takes the place of.
+        value: String,
+        /// The address the settings name.
+        address: String,
+    },
 }
 
 impl Origin {
@@ -48,6 +61,23 @@ impl Origin {
             true => Ok(&self.address),
             false => Err(OriginError::Elsewhere {
                 named: named.to_owned(),
+                address: self.address.clone(),
+            }),
+        }
+    }
+
+    /// The address, where none of `rewrites`, git's `url.<base>.insteadOf` and `url.<base>.pushInsteadOf` settings as
+    /// `git config --get-regexp` lists them, would send it elsewhere.
+    pub fn unrewritten(&self, rewrites: &str) -> Result<&str, OriginError> {
+        let taken = rewrites
+            .lines()
+            .filter_map(|line| line.split_once(' '))
+            .find(|(_, value)| self.address.starts_with(value.trim()));
+        match taken {
+            None => Ok(&self.address),
+            Some((key, value)) => Err(OriginError::Rewritten {
+                key: key.to_owned(),
+                value: value.trim().to_owned(),
                 address: self.address.clone(),
             }),
         }

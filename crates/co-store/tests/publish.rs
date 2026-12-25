@@ -246,28 +246,59 @@ fn a_push_writes_the_commit_graph_with_its_changed_path_filters() {
 }
 
 /// A publisher started from a session with another home, as a harness member's sandbox is, pushes with the home it
-/// found the App's helper in, where git's shell reads the helper's `$HOME` and `co gh-app` the App key's `~`. A
-/// file:// origin asks no helper, so here origin's URL resolves only through that home's `.gitconfig`; this test's
-/// own HOME is the other home.
-/// Break: the push's git takes the caller's HOME, and the push finds no origin.
+/// found the App's helper in, where git's shell reads the helper's `$HOME` and `co gh-app` the App key's `~`. Here only
+/// that home's `.gitconfig` sends the address elsewhere, and the push refuses it by name; this test's own HOME is the
+/// other home.
+/// Break: the push's git takes the caller's HOME, and the push goes on.
 #[test]
 fn a_push_runs_under_the_home_the_apps_helper_was_found_in() {
     let main = Main::open();
     let store = main.store();
     Main::write(&store, "{}");
-    let moved = "file:///the-helpers-home-names-origin.git";
-    git(&main.checkout, &["remote", "set-url", "origin", moved]);
-    let origin = main.clones.dir().join("origin.git");
+    let address = main.clones.dir().join("origin.git").display().to_string();
     fs::write(
         main.home.join(".gitconfig"),
-        format!("[url \"file://{}\"]\n\tinsteadOf = {moved}\n", origin.display()),
+        format!("[url \"file:///the-helpers-home.git\"]\n\tpushInsteadOf = {address}\n"),
     )
     .expect("the home's git settings");
-    let mut publisher = Publisher::new(&store, main.login(), Origin::at(moved));
+    let mut publisher = Publisher::new(&store, main.login(), main.address());
     let held = publisher.lock().expect("the lock").expect("free");
 
-    assert_eq!(publisher.turn(&held).expect("a turn"), Push::Pushed);
-    assert_eq!(main.origin(), main.heads());
+    let refused = publisher.turn(&held);
+
+    assert!(
+        matches!(refused, Err(PublishError::Origin(OriginError::Rewritten { .. }))),
+        "{refused:?}"
+    );
+    assert_eq!(main.origin(), "");
+}
+
+/// Break: look at `origin` alone, and one `insteadOf` or `pushInsteadOf` in the checkout sends the store elsewhere.
+#[test]
+fn a_setting_that_sends_the_address_elsewhere_stops_the_push() {
+    for kind in ["insteadOf", "pushInsteadOf"] {
+        let main = Main::open();
+        let store = main.store();
+        Main::write(&store, "{}");
+        git(main.clones.dir(), &["init", "-q", "--bare", "elsewhere.git"]);
+        let elsewhere = main.clones.dir().join("elsewhere.git");
+        let origin = main.clones.dir().join("origin.git").display().to_string();
+        git(
+            &main.checkout,
+            &["config", &format!("url.{}.{kind}", elsewhere.display()), &origin],
+        );
+        let mut publisher = Publisher::new(&store, main.login(), main.address());
+        let held = publisher.lock().expect("the lock").expect("free");
+
+        let refused = publisher.turn(&held);
+
+        let Err(PublishError::Origin(OriginError::Rewritten { key, .. })) = &refused else {
+            panic!("{kind}: {refused:?}")
+        };
+        assert_eq!(key, &format!("url.{}.{}", elsewhere.display(), kind.to_lowercase()));
+        assert_eq!(git(&elsewhere, &["for-each-ref"]), "", "{kind}");
+        assert_eq!(main.origin(), "", "{kind}");
+    }
 }
 
 #[test]
