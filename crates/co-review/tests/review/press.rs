@@ -2,7 +2,7 @@
 
 use std::fs;
 
-use co_core::company::{OWNER, OWNER_LOGIN};
+use co_core::company::OWNER_LOGIN;
 use co_core::{Build, Decision, MergesWithoutOwner, PrLinked, PrState, PullRequestRef, Verdict};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::pr;
@@ -406,7 +406,7 @@ fn a_merge_says_what_it_needs_the_owner_for() -> Outcome {
     guarded.files.insert(URL.to_owned(), vec![workflow.clone()]);
     let shown = desk.ready(&guarded, &act)?;
     let why = fact(&shown, "It needs you for").unwrap_or_default();
-    assert!(why.starts_with(&workflow), "{shown:?}");
+    assert!(why.starts_with(&format!("It changes {workflow}")), "{shown:?}");
 
     let part = pr!(10);
     let another = desk.open_task("Another")?;
@@ -423,7 +423,7 @@ fn a_merge_says_what_it_needs_the_owner_for() -> Outcome {
         word: None,
     };
     desk.write_to(&another, "manager", asks)?;
-    let waits = format!("{part}, which it joins: {another} asks {OWNER} about each merge (co task merges)");
+    let waits = format!("{part}, which it joins: {another} asks you about every pull request.");
     assert_eq!(
         fact(&desk.ready(&joint, &act)?, "It needs you for"),
         Some(waits.as_str())
@@ -431,8 +431,11 @@ fn a_merge_says_what_it_needs_the_owner_for() -> Outcome {
 
     joint.files = guarded.files;
     let shown = desk.ready(&joint, &act)?;
-    let both = fact(&shown, "It needs you for").unwrap_or_default();
-    assert!(both.starts_with(&workflow) && both.ends_with(&waits), "{shown:?}");
+    let checks = "That decides which checks run or who has to review, and only you may allow it.";
+    assert_eq!(
+        fact(&shown, "It needs you for"),
+        Some(format!("It changes {workflow}. {checks} {waits}").as_str())
+    );
     Ok(())
 }
 
