@@ -28,6 +28,8 @@ pub struct Lanes {
     /// How many runs another machine takes at once.
     #[serde(default = "Lanes::one")]
     away: NonZeroUsize,
+    /// With fewer GB free on the disk, a run here first removes the programs that ended runs built; never without it.
+    programs_need_gb: Option<u64>,
     #[serde(default)]
     front: BTreeMap<String, Front>,
     /// What makes only this machine answer a run.
@@ -147,7 +149,8 @@ impl Program {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Lane {
-    /// Tests called by name in one crate or in the test programs of one name, or the check of one crate.
+    /// Tests called by name in one crate or in the test programs of one name, the check of one crate, or what
+    /// [`Files::lane`](crate::Files::lane) takes for small.
     Short,
     /// Every other run here.
     Main,
@@ -374,6 +377,11 @@ impl Lanes {
             main: self.main,
             away: self.away,
         }
+    }
+
+    /// The GB that stay free on the disk before any program that a run built.
+    pub fn programs_need_gb(&self) -> Option<u64> {
+        self.programs_need_gb
     }
 
     /// Whether `what` asks another machine first: its repository has a script for that, and nothing binds it to this

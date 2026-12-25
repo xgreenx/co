@@ -1,0 +1,1 @@
+- **Built programs make room on a full disk.** With `programs_need_gb = <n>` in `lanes.toml`, a run that starts on this machine first removes the programs of ended runs while under that many GB are free.

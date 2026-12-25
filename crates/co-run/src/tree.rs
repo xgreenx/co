@@ -6,6 +6,8 @@ use std::time::Duration;
 use std::{fs, io};
 
 use crate::entry::What;
+use crate::lanes::Lane;
+use crate::package::Manifest;
 use co_core::{Command, CommandRunner, Env, GitDir, NotASha, Refuses, Repo, RunError, Sha, System};
 
 /// How long git has for each step.
@@ -61,6 +63,15 @@ impl What {
 }
 
 impl Files {
+    /// The lane of `command` over them. The build of one package that is of no repository and takes no code but the
+    /// registry's is short.
+    pub fn lane(&self, command: &[String]) -> Lane {
+        let cargo = command.first().is_some_and(|program| program == "cargo");
+        let top = self.folder.as_os_str().is_empty();
+        let small = cargo && top && self.repo.is_none() && Manifest::of(&self.clone).is_some_and(|its| its.alone());
+        if small { Lane::Short } else { Lane::of(command) }
+    }
+
     /// The files of the clone `folder` is in. The clone's own index stays as it is.
     pub fn of(folder: &Path) -> Result<Files, TreeError> {
         let git = GitDir::of(folder).ok_or_else(|| TreeError::NoClone(folder.to_owned()))?;
