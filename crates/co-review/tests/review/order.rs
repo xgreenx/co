@@ -123,9 +123,9 @@ fn only_what_the_given_cells_write_is_checked() -> Outcome {
     let orders = desk.co("manager").order(&given, true)?;
     assert_eq!(orders.left, []);
     let plan = desk.file("plan.md");
-    assert!(plan.contains("| Old | the lead decides | any | open |"), "{plan}");
-    assert!(plan.contains("| Mark | dev-1 | Core | open |"), "{plan}");
-    assert!(plan.contains("| Kept | the lead decides | Core | open |"), "{plan}");
+    assert!(plan.contains("| Old | the lead decides | any |  | open |"), "{plan}");
+    assert!(plan.contains("| Mark | dev-1 | Core |  | open |"), "{plan}");
+    assert!(plan.contains("| Kept | the lead decides | Core |  | open |"), "{plan}");
     Ok(())
 }
 
