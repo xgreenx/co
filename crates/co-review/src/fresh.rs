@@ -149,7 +149,7 @@ impl FreshStart<'_> {
                 take.is_some_and(|take| take.at > running.since)
             });
             let note = HandOver::of(work, &member.name);
-            (!writes).then(|| (session, Due { ended, note }))
+            (!writes).then_some((session, Due { ended, note }))
         });
         Ok(due.collect())
     }
