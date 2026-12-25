@@ -172,6 +172,19 @@ fn a_file_that_nobody_named_is_read_by_one() {
     assert_eq!(case.called(pushed), whys(&[]));
 }
 
+/// Break: count the author's list among those that name a file.
+#[test]
+fn the_author_s_own_list_names_nothing() {
+    let mut case = approved();
+    case.approves("developer", HEAD, &["**"]);
+    let pushed = Pushed {
+        files: &["web/page.ts"],
+        ..Pushed::default()
+    };
+    assert_eq!(case.called(pushed), whys(&[("team-lead", "nobody named web/page.ts")]));
+    assert!(!case.counted(pushed).contains("team-lead"));
+}
+
 /// Breaks: let an approve that names no file stand; or let one fill the position in which another member asks for a
 /// change.
 #[test]

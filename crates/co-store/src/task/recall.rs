@@ -117,9 +117,14 @@ impl<'t> Recalls<'_, 't> {
                 recall,
             })
         });
-        let approves = self.tally.whole.values().filter(|v| v.decision == Decision::Approve);
+        // The author's list would name a file that no reviewer reads.
+        let approves = self
+            .tally
+            .whole
+            .iter()
+            .filter(|(seat, verdict)| verdict.decision == Decision::Approve && last.contains_key(*seat));
         let given: Vec<&Verdict> = approves
-            .copied()
+            .map(|(_, verdict)| *verdict)
             .chain(self.tally.stepped.values().map(|(verdict, _)| *verdict))
             .collect();
         let given: Vec<BackFiles<'_>> = given.iter().map(|verdict| BackFiles::of(&verdict.back)).collect();
