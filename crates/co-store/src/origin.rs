@@ -70,17 +70,28 @@ impl Origin {
         }
     }
 
-    /// The address, where none of `rewrites`, the settings that `git config -z --get-regexp` lists for [`REWRITES`],
-    /// sends it elsewhere: a `url.<base>.insteadOf` or `url.<base>.pushInsteadOf` whose value begins it, or a remote
-    /// named as the address, whose `url` or `pushurl` git would take in its place.
+    /// The address, where none of `rewrites`, the settings that `git config -z --show-scope --get-regexp` lists for
+    /// [`REWRITES`], sends it elsewhere from the repository's own settings: a `url.<base>.insteadOf` or
+    /// `url.<base>.pushInsteadOf` whose value begins it, or a remote named as the address, whose `url` or `pushurl` git
+    /// would take in its place. The repository's settings are those a `git config` in any of its worktrees writes; the
+    /// user's, the system's and a command's own stand.
     pub fn unrewritten(&self, rewrites: &str) -> Result<&str, OriginError> {
-        let taken = rewrites
-            .split('\0')
-            .filter_map(|entry| entry.split_once('\n'))
-            .find(|(key, value)| match key.strip_prefix("remote.") {
+        let mut fields = rewrites.split('\0');
+        let mut taken = None;
+        while let (Some(scope), Some(entry)) = (fields.next(), fields.next()) {
+            let Some((key, value)) = entry.split_once('\n') else {
+                continue;
+            };
+            let own = matches!(scope, "local" | "worktree");
+            let elsewhere = match key.strip_prefix("remote.") {
                 Some(remote) => remote.rsplit_once('.').is_some_and(|(name, _)| name == self.address),
                 None => self.address.starts_with(value),
-            });
+            };
+            if own && elsewhere {
+                taken = Some((key, value));
+                break;
+            }
+        }
         match taken {
             None => Ok(&self.address),
             Some((key, value)) => Err(OriginError::Rewritten {
