@@ -377,6 +377,12 @@ fn a_build_that_a_member_starts_past_the_queue_is_refused_with_the_line_that_que
     ] {
         assert_eq!(desk.answer(line)?, None, "{line}");
     }
+    let build = desk.answer("cargo build -p engine")?.ok_or("a refusal")?;
+    let why = build.permission_decision_reason.ok_or("a reason")?;
+    assert!(
+        why.ends_with("Where you need no program, `cargo check` there is quicker."),
+        "{why}"
+    );
     let set = desk.answer("CI=1 SIZE='a b' cargo test")?.ok_or("a refusal")?;
     let why = set.permission_decision_reason.ok_or("a reason")?;
     assert!(

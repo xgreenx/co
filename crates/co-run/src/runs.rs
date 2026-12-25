@@ -263,6 +263,9 @@ impl Runs {
     pub fn add(&self, what: What, added: At) -> Result<Place, RunsError> {
         let mut order = self.order()?;
         self.prune(added);
+        if let Err(error) = self.drop_old_programs(added) {
+            tracing::warn!(%error, "co_run::runs::Runs::add: programs of old runs stay");
+        }
         let highest = self.ids()?.last().copied().unwrap_or(0);
         let id = order.next(highest).map_err(RunsError::io(&self.folder.join(ORDER)))?;
         let lock = Runs::locked(&self.file(id, "lock"))?;

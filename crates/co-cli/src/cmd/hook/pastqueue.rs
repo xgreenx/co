@@ -447,6 +447,9 @@ impl Display for PastQueue {
             Some(_) => "`. The message of its end names the program's path: start that yourself, as often as you like.",
             None => "`. It tells you when the run has ended.",
         })?;
+        if run.is_none() && queued.starts_with(&["cargo".to_owned(), "build".to_owned()]) {
+            f.write_str(" Where you need no program, `cargo check` there is quicker.")?;
+        }
         if !self.set.is_empty() {
             f.write_str(" A variable reaches a run on this machine alone, not one that goes to another.")?;
         }

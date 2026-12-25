@@ -360,9 +360,8 @@ impl Turn {
         };
         let said = child.stdout.take().map(|said| {
             let (runs, entry) = (self.runs.clone(), self.entry.clone());
-            let now = entry.started.unwrap_or(entry.added);
             // Read while it builds: cargo waits once nobody takes its words.
-            thread::spawn(move || runs.keep_programs(&entry, said, now))
+            thread::spawn(move || runs.keep_programs(&entry, said))
         });
         if let (Some(part), Some(longest)) = (what.part, self.part()) {
             let waits = self.runs.waits(self.entry.id);
