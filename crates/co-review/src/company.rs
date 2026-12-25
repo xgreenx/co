@@ -9,8 +9,8 @@ use co_core::company::OWNER;
 use co_core::{
     Assigned, At, Body, Build, CODE_OWNER, Chatted, CompanyRoles, Config, ConfigError, DEVELOPER, DecisionId, Event,
     GateName, Joined, KeptBack, LearnedOwed, MANAGER, MergesWithoutOwner, Moved, Orbit, Pinned, PullRequestRef,
-    REVIEWER, Refusal, Released, Repo, ReposAdded, ReposRemoved, SECURITY_AUDITOR, SessionRecords, Sha, TEAM_LEAD,
-    Taken, TaskId, Unassigned,
+    REVIEWER, Refusal, Released, Repo, ReposAdded, ReposRemoved, RowMoved, SECURITY_AUDITOR, SessionRecords, Sha,
+    TEAM_LEAD, Taken, TaskId, Unassigned,
 };
 use co_github::{GitHubError, GitReads, PinState};
 use co_ledger::LogError;
@@ -331,7 +331,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
 
 impl Company<'_> {
     /// Writes a task's hand file whole, for the task's own manager or team lead; the text it replaced and the one
-    /// written. A row that names a member anew is refused while the task is paused. A file that moved since the
+    /// written. A row that names a member anew is refused while the task is paused, and one that says what only `co`
+    /// may, [`Plan::typed`], always. A file that moved since the
     /// rewrite's base (another lead's write, a member's take) is refused under the store lock, naming the lines that
     /// moved, so no write reverts them.
     pub fn plan(&self, rewrite: &Rewrite<'_>) -> Result<Planned, CompanyError> {
@@ -346,16 +347,22 @@ impl Company<'_> {
             let roster = task.paused.map(|_| Roster::of(self.store.as_ref())).transpose()?;
             let given = |held: &str| rewrite.pause_refusal(held, &task, roster.as_ref()?);
             let names = self.build.role_names()?;
-            let over = |held: &str| match given(held) {
-                Some(refusal) => Err(refusal),
-                None => rewrite.over(held).map(|text| rewrite.keyed(text, &names)),
+            // A missing plan reads as an empty text, so each fault here is one of the store.
+            let others = |id: &str| {
+                let text = self.store.as_ref().text(id, TaskFile::Plan)?;
+                Ok::<_, CompanyError>(Plan::from(text.as_str()))
             };
-            let (before, after) = write.replace(
-                rewrite.task_id.as_str(),
-                file,
-                |held| over(held).map_err(CompanyError::from),
-                file.name(),
-            )?;
+            let over = |held: &str| -> Result<String, CompanyError> {
+                if let Some(refusal) = given(held) {
+                    return Err(refusal.into());
+                }
+                let text = rewrite.over(held)?;
+                if let Some(refusal) = rewrite.typed(held, others)? {
+                    return Err(refusal.into());
+                }
+                Ok(rewrite.keyed(text, &names))
+            };
+            let (before, after) = write.replace(rewrite.task_id.as_str(), file, over, file.name())?;
             if rewrite.file == HandFile::Plan {
                 let member = task.member_of(&self.session).and_then(|member| task.names.get(member));
                 let by = member.map_or(self.session.id.as_str(), String::as_str);
@@ -886,6 +893,30 @@ impl Company<'_> {
                 return Err(Refusal::new(format!("{task_id} is closed; only an open task has an orbit")).into());
             }
             self.append(write, task_id, Moved { to, word: None }.into(), None)
+        })
+    }
+
+    /// Places an open row of a task's plan on an orbit, last of those there. A caller who is no manager and a row that the
+    /// plan has not open are refused.
+    pub fn place_row(&mut self, task_id: &str, row: &str, to: Orbit) -> Result<Task, CompanyError> {
+        if !Directory::load(self.store.as_ref())?.manages(&self.session) {
+            return Err(Refusal::new(format!("the {} places the rows", called(MANAGER))).into());
+        }
+        let store = self.store;
+        store.write(|write| {
+            if !write.load(task_id)?.open() {
+                return Err(Refusal::new(format!("{task_id} is closed; only an open task has an orbit")).into());
+            }
+            let plan = Plan::from(write.text(task_id, TaskFile::Plan)?.as_str());
+            let Some(row) = plan.unfinished_row(row) else {
+                return Err(Refusal::new(format!("{task_id} has no open row {row}")).into());
+            };
+            let moved = RowMoved {
+                row: row.id().to_owned(),
+                to: Some(to),
+                word: None,
+            };
+            self.append(write, task_id, moved.into(), None)
         })
     }
 

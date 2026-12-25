@@ -67,7 +67,7 @@ impl<G: GitHub> Teller<G> {
             self.record(task, pr, settlement.state);
         }
         if settlement.state == PrState::Open {
-            self.pushed(pr, &settlement.head, &linking)?;
+            self.await_check(pr, &linking, Some(&settlement.head))?;
             if let Some(linked) = linked {
                 self.committed(pr, linked)?;
             }

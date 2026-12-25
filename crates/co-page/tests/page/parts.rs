@@ -18,7 +18,7 @@ use crate::tasks::texts;
 /// The commit each verdict is on.
 const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
 
-fn approve(role: &str) -> Body {
+pub(crate) fn approve(role: &str) -> Body {
     Verdict {
         sha: Some(commit_id(HEAD)),
         role: role.into(),

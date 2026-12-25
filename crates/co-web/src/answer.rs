@@ -1,5 +1,6 @@
 //! What the server answers.
 
+use std::fmt;
 use std::sync::Arc;
 
 use co_core::Sha;
@@ -29,22 +30,43 @@ Cross-Origin-Resource-Policy: same-origin\r\n\
 Referrer-Policy: no-referrer\r\n\
 Connection: close\r\n";
 
+/// What the server tells the page of itself beside the daemon's answer: a header each.
+#[derive(Default)]
+pub(crate) struct Told {
+    /// The sum of the page's files.
+    pub page_sum: Option<String>,
+    /// Whether no speech program is here, so that the page shows no microphone.
+    pub speechless: bool,
+}
+
+impl fmt::Display for Told {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(sum) = &self.page_sum {
+            write!(f, "Page-Sum: {sum}\r\n")?;
+        }
+        match self.speechless {
+            true => f.write_str("Speech: none\r\n"),
+            false => Ok(()),
+        }
+    }
+}
+
 /// One answer.
 pub(crate) enum Answer {
     /// 200: a file of the page, in gzip where the browser takes it so.
     File { file: Arc<File>, gzip: bool },
     /// 304: the browser holds the file of the page that carries this tag.
     Same(Arc<File>),
-    /// 200: the daemon's answer, as JSON, in gzip where the browser takes it so, with the sum of the page's files.
+    /// 200: the daemon's answer, as JSON, in gzip where the browser takes it so.
     Json {
         text: Arc<Body>,
         gzip: bool,
         /// Whether it carries its tag, by which a page asks for it again.
         tagged: bool,
-        page_sum: Option<String>,
+        told: Told,
     },
     /// 304: the page holds the daemon's answer that carries this tag.
-    SameJson { text: Arc<Body>, page_sum: Option<String> },
+    SameJson { text: Arc<Body>, told: Told },
     /// 200: a step at the door, as JSON, and the cookies it sets.
     AtDoor { json: String, cookies: Vec<String> },
     /// 200: the commit whose page the server serves.
@@ -76,7 +98,7 @@ impl Answer {
             text: Arc::new(Body::from(json.into_bytes())),
             gzip: false,
             tagged: false,
-            page_sum: None,
+            told: Told::default(),
         })
     }
 
@@ -105,11 +127,10 @@ impl Answer {
                 return format!("HTTP/1.1 304 Not Modified\r\nContent-Security-Policy: {PAGE}\r\n{cache}{HEADERS}\r\n")
                     .into_bytes();
             }
-            Answer::SameJson { text, page_sum } => {
+            Answer::SameJson { text, told } => {
                 let tag = text.tag();
-                let sum = page_sum.map(|sum| format!("Page-Sum: {sum}\r\n")).unwrap_or_default();
                 return format!(
-                    "HTTP/1.1 304 Not Modified\r\nContent-Security-Policy: {PAGE}\r\n{UNKEPT}{HEADERS}ETag: {tag}\r\n{sum}\r\n"
+                    "HTTP/1.1 304 Not Modified\r\nContent-Security-Policy: {PAGE}\r\n{UNKEPT}{HEADERS}ETag: {tag}\r\n{told}\r\n"
                 )
                 .into_bytes();
             }
@@ -117,10 +138,10 @@ impl Answer {
                 text,
                 gzip,
                 tagged,
-                page_sum,
+                told,
             } => {
                 more.extend(tagged.then(|| format!("ETag: {}\r\n", text.tag())));
-                more.extend(page_sum.map(|sum| format!("Page-Sum: {sum}\r\n")));
+                more.push_str(&told.to_string());
                 let packed = if gzip { text.gzip() } else { None };
                 more.extend(packed.map(|_| "Content-Encoding: gzip\r\n"));
                 ("200 OK", "application/json", packed.unwrap_or(text.plain()).to_vec())

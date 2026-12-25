@@ -258,7 +258,6 @@ fn a_free_owner_cell_with_notes_is_refused_where_the_write_adds_or_changes_it() 
     for row in [
         "| B. two | free (developer): busy | done |\n",
         "| B. two | free (developer) | open |\n",
-        "| B. two | dev-4 (took; was free (developer)) | open |\n",
     ] {
         let text = format!("{head}{noted}{row}");
         let planned = desk.co("manager").plan(&desk.rewrite(HandFile::Plan, &text, None))?;
@@ -396,11 +395,11 @@ fn a_plan_of_a_paused_task_gives_no_row() -> Outcome {
         },
     )?;
 
-    let kept = plan("dev-9 | in review", "free (developer) | open");
+    let kept = plan("dev-9 | held (the owner reads it)", "free (developer) | open");
     write(&kept)?;
     for given in [
-        plan("dev-9, dev-8 | in review", "free (developer) | open"),
-        plan("dev-9 | in review", "dev-8 | open"),
+        plan("dev-9, dev-8 | held (the owner reads it)", "free (developer) | open"),
+        plan("dev-9 | held (the owner reads it)", "dev-8 | open"),
     ] {
         let refused = write(&given).refused();
         assert!(refused.contains("W-0001") && refused.contains("to dev-8"), "{refused}");

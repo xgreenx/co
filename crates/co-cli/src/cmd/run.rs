@@ -1,6 +1,7 @@
 //! `co run`: the machine's one queue of builds and tests.
 
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -395,6 +396,11 @@ impl ListArgs {
         let mut seen = queue.runs.all()?;
         let parts = Parts::of(&seen);
         seen.retain(|seen| self.all || seen.state.open());
+        let away = seen.iter().filter(|seen| seen.state.open()).map(|seen| &seen.entry);
+        let away = away.filter(|entry| entry.what.lane == Lane::Away);
+        let (going, waiting): (Vec<_>, Vec<_>) = away.partition(|entry| entry.started.is_some());
+        let turns = parts.fair(going, waiting).into_iter().map(|entry| entry.id);
+        let turns: BTreeMap<_, _> = turns.zip(0_usize..).collect();
         // What runs, then what waits, in the order the turns come.
         seen.sort_by_key(|seen| {
             let started = seen.entry.started.is_some();
@@ -404,7 +410,7 @@ impl ListArgs {
             } else {
                 parts.place(&seen.entry)
             };
-            (!seen.state.open(), !started, place)
+            (!seen.state.open(), !started, turns.get(&seen.entry.id).copied(), place)
         });
         if seen.is_empty() {
             return Ok("the queue is empty\n".to_owned());

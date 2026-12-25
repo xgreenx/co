@@ -7,7 +7,7 @@ use std::sync::Arc;
 use co_core::daemon::{Route, Serves};
 use co_core::{
     Assigned, At, Body, Created, Decision, Event, MemberName, Moved, Orbit, PrLinked, PrSettled, PrState,
-    PullRequestRef, Refusal, Repo, Resolved, StepTaken, Taken, TaskId, Verdict,
+    PullRequestRef, Refusal, Repo, Resolved, RowMoved, StepTaken, Taken, TaskId, Verdict,
 };
 use co_messages::members::KeptStaff;
 use co_shown::{Line, Screens};
@@ -112,6 +112,13 @@ pub enum Did {
     Moved {
         /// The orbit.
         to: Orbit,
+    },
+    /// Placed a row of its plan on an orbit.
+    RowMoved {
+        /// The row's id.
+        row: Option<Line>,
+        /// The orbit; none where it stands as the plan has it again.
+        to: Option<Orbit>,
     },
     /// Raised a blocker.
     Blocked {
@@ -319,6 +326,14 @@ impl Reader {
             Body::Moved(moved) => {
                 let Moved { to, word: _ } = &**moved;
                 (Did::Moved { to: *to }, Vec::new())
+            }
+            Body::RowMoved(moved) => {
+                let RowMoved { row, to, word: _ } = &**moved;
+                let did = Did::RowMoved {
+                    row: self.line(row, repos),
+                    to: *to,
+                };
+                (did, vec![row.into()])
             }
             Body::Blocker(blocker) => (
                 Did::Blocked {

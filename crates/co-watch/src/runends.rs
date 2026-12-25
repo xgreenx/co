@@ -1,5 +1,6 @@
 //! The run ends duty: tells each member once that its hold of the machine's queue began and how each run of its own ended,
-//! with how many tests ran and what failed, so nobody watches the queue or opens a log to learn that.
+//! with how many tests ran and what failed, so nobody watches the queue or opens a log to learn that. What one pass finds
+//! for a member is one message.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -175,10 +176,13 @@ impl Duty for RunEnds {
             let over = ended
                 .iter()
                 .filter_map(|seen| Some((&seen.entry.what.owner, self.told(seen)?)));
-            began
-                .chain(over)
-                .filter(|(owner, _)| roster.member(owner).is_some())
-                .map(|(owner, text)| Tell::notice(owner, text, Wake::Now))
+            let mut texts: BTreeMap<&String, Vec<String>> = BTreeMap::new();
+            for (owner, text) in began.chain(over).filter(|(owner, _)| roster.member(owner).is_some()) {
+                texts.entry(owner).or_default().push(text);
+            }
+            let tells = texts.into_iter();
+            tells
+                .map(|(owner, texts)| Tell::notice(owner, texts.join("\n\n"), Wake::Now))
                 .collect()
         })?;
         told.begun = begun.into_keys().collect();

@@ -7,7 +7,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use co_core::{Finished, Paused, PrLinked, PrSettled, PrState, Refusal, Resumed};
+use co_core::{Finished, Moved, Orbit, Paused, PrLinked, PrSettled, PrState, Refusal, Resumed, RowMoved};
 use co_fixtures::pr;
 use co_fixtures::tasks::{pull, session, step};
 use co_messages::messages::record::Wake;
@@ -273,6 +273,30 @@ fn a_row_is_offered_once_whenever_somebody_can_take_it_who_could_not_before() {
     assert_eq!(offers(twice), [""; 0]);
     let renamed = twice.replace("New two", "Next two");
     assert_eq!(offers(&renamed), [free, "T-0001 Next is free"]);
+}
+
+/// Break: offer the rows as the plan has them.
+#[test]
+fn the_rows_that_come_free_at_once_are_offered_by_their_orbit() {
+    let desk = Desk::waits(&["| Old | free (developer) | | open |"]);
+    assert_eq!(desk.heard(), []);
+    let moved = RowMoved {
+        row: "Second".to_owned(),
+        to: Some(Orbit::Now),
+        word: None,
+    };
+    desk.tasks.append(TASK, &session(MANAGER), moved.into(), None).unwrap();
+    let placed = Moved {
+        to: Orbit::Now,
+        word: None,
+    };
+    desk.tasks.append(TASK, &session(MANAGER), placed.into(), None).unwrap();
+    desk.after(&[
+        "| First | free (developer) | | open |",
+        "| Second | free (developer) | | open |",
+    ]);
+    let texts: Vec<String> = desk.heard().into_iter().map(|(_, _, text)| text).collect();
+    assert_eq!(texts, ["T-0001 Second is free", "T-0001 First is free"]);
 }
 
 /// Break: read who had the row from the last pass alone, and the member who lost it is offered it once at rest.

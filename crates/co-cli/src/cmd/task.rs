@@ -9,6 +9,7 @@ use clap::{Args, Subcommand};
 use co_core::{ChatTaskId, DecisionId, Home, Orbit, Refusal, TaskId, daemon};
 use co_github::github::GitHub;
 use co_messages::envelope::{UnpublishedAsk, UnpublishedRoute};
+use co_messages::question::About;
 use co_messages::queue::{QueueCheck, Stop};
 use co_review::company::{Merges, NewTask, Pin};
 use co_store::board::{BoardRoute, Form};
@@ -56,7 +57,7 @@ pub enum TaskCommand {
     List(ListArgs),
     /// one task on one screen: its step, members, open PRs, blockers and open rows
     Show(ShowArgs),
-    /// place an open task on an orbit, last of those there: how soon it is wanted (manager)
+    /// place an open task, or an open row of one, on an orbit, last of those there: how soon it is wanted (manager)
     Move(MoveArgs),
     /// let a task be told of in the chat (its manager or team lead)
     Release(TellArgs),
@@ -224,8 +225,8 @@ impl QueueArgs {
 /// `co task move`.
 #[derive(Debug, Args)]
 pub struct MoveArgs {
-    /// the task
-    pub id: TaskId,
+    /// the task, or a row of it, such as T-0001/Menu
+    pub about: About,
     /// now, next or later
     pub to: Orbit,
 }
@@ -234,7 +235,11 @@ impl MoveArgs {
     /// Writes the move through `store` as the caller's, refused unless it runs as a manager.
     fn write(&self, company: &Company<'_>, store: &Store) -> Result<(), Refusal> {
         let mut co = company.acting(store)?;
-        co.place(self.id.as_str(), self.to)?;
+        let task = self.about.task.as_str();
+        match &self.about.row {
+            Some(row) => co.place_row(task, &row.to_string(), self.to)?,
+            None => co.place(task, self.to)?,
+        };
         Ok(())
     }
 }
@@ -368,7 +373,7 @@ impl Command for TaskArgs {
             TaskArgs::Task(TaskCommand::Move(moved)) => {
                 moved.write(&ctx.company, ctx.company.store(&checked)?)?;
                 ctx.out
-                    .write_all(format!("{:<5}  {}\n", moved.to, moved.id.as_str()).as_bytes())
+                    .write_all(format!("{:<5}  {}\n", moved.to, moved.about).as_bytes())
                     .map_err(|e| Refusal::new(format!("co task move: {e}")))?;
                 Ok(ExitCode::SUCCESS)
             }
