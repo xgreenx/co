@@ -93,11 +93,18 @@ impl fmt::Display for RowLine<'_> {
 
 impl Company<'_> {
     /// The open row `named` of `task_id`'s plan for a request this session links. Refused where the plan has no such row or
-    /// another member took it, before anything of the link is written.
+    /// another member took it, and to a session outside the task, before anything of the link is written.
     pub fn open_row(&self, task_id: &TaskId, named: &str) -> Result<OpenRow, CompanyError> {
         let task = self.store.load(task_id.as_str())?;
         let plan = self.store.text(task_id.as_str(), TaskFile::Plan)?;
-        self.linkable_row((&task, &self.staff()?), &plan, named)?;
+        let roster = self.staff()?;
+        self.linkable_row((&task, &roster), &plan, named)?;
+        if self.member_of(&task, &roster).is_none() {
+            return Err(Refusal::new(format!(
+                "you are not in {task_id}; take the row first: `co take {task_id} {named}`."
+            ))
+            .into());
+        }
         Ok(OpenRow(named.to_owned()))
     }
 
