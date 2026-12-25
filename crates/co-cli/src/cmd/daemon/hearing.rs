@@ -331,7 +331,7 @@ impl Heard for Look<'_> {
         let Some(company) = &self.company else {
             return false;
         };
-        if company.roster.hold.is_none() || sent.word().is_some() {
+        if company.roster.full_hold().is_none() || sent.word().is_some() {
             return true;
         }
         let managers = company.directory.roles.get(MANAGER);

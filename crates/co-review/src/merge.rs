@@ -1002,15 +1002,21 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(judge.over(pr, &state.approved.said, state.files(github)?)?)
     }
 
-    /// Refused while the owner's stop of all work stands, and unless this session holds a position in the PR's task that
-    /// owns the merge gate.
+    /// Refused while the owner's stop of all work stands, or a hold of all but some rows holds the rows `pr` is linked
+    /// for, and unless this session holds a position in the PR's task that owns the merge gate.
     fn may_merge(&self, pr: &PullRequestRef) -> Result<(), CompanyError> {
         let staff = self.staff()?;
-        if let Some(hold) = &staff.hold {
+        if let Some(hold) = staff.full_hold() {
             return Err(Refusal::new(format!("{pr} is not merged, all work is {hold}.")).into());
         }
         let listing = self.store.as_ref().tasks()?;
         let task = self.linking(&listing, pr)?;
+        if let Some(hold) = &staff.hold {
+            let rows = task.pr_rows.get(pr).map_or(&[][..], Vec::as_slice);
+            if hold.holds_request(&task.id, rows) {
+                return Err(Refusal::new(format!("{pr} is not merged, work is {hold}.")).into());
+            }
+        }
         let owners = self
             .config
             .approvals

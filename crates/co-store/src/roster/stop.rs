@@ -27,6 +27,12 @@ impl Hold {
         !self.except.contains(&format!("{task}/{row}"))
     }
 
+    /// Whether it stops a pull request of `task` linked for `rows`: unless it names at least one row and each is
+    /// excepted, so a request linked for no row waits too.
+    pub fn holds_request(&self, task: &str, rows: &[String]) -> bool {
+        rows.is_empty() || rows.iter().any(|row| self.holds(task, row))
+    }
+
     /// Whether it stops every turn: a hold that excepts no row.
     pub fn of_every_turn(&self) -> bool {
         self.except.is_empty()
@@ -66,7 +72,11 @@ impl Standing {
     /// Whether a hold stops a pull request of `task` linked for `rows`: unless it names at least one row and each is
     /// excepted, so a request linked for no row waits too.
     pub fn holds_request(&self, task: &str, rows: &[String]) -> bool {
-        !matches!(self, Standing::Going) && (rows.is_empty() || rows.iter().any(|row| self.holds(task, row)))
+        match self {
+            Standing::Going => false,
+            Standing::Held(hold) => hold.holds_request(task, rows),
+            Standing::Unread(_) => true,
+        }
     }
 
     /// Why `row` of `task` waits, in a line; none where nothing holds it.
@@ -82,6 +92,12 @@ impl Standing {
 }
 
 impl Roster {
+    /// The hold that stops every turn, while one stands: messages, rings, runs, the daemon's duties and Docker's machine
+    /// wait for it. A hold that excepts rows stops work row by row instead.
+    pub fn full_hold(&self) -> Option<&Hold> {
+        self.hold.as_ref().filter(|hold| hold.of_every_turn())
+    }
+
     /// How long holds stopped `row` of `task` between `from` and `to`, the one that stands counted to `to`.
     pub fn held_for(&self, task: &str, row: &str, from: Timestamp, to: Timestamp) -> Duration {
         let standing = self
