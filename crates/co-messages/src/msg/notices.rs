@@ -315,9 +315,30 @@ pub struct WatcherSends {
 
 impl WatcherSends {
     /// Logs `text` to `address` from the watcher, a notice when `notice` and otherwise a message that waits on an
-    /// answer, reaching its recipients as `wake` says, and answers its id. The staff is read before the mailroom's
-    /// lock; under it, only the choice of recipient and the append run.
+    /// answer, reaching its recipients as `wake` says, and answers its id.
     pub fn send(&self, address: &str, text: &str, notice: bool, wake: Wake) -> Result<MessageId, NoticeError> {
+        self.log(address, text, wake, |sent| Sent { notice, ..sent })
+    }
+
+    /// As [`WatcherSends::send`], an ask that stays in its recipient's queue until they answer it or the watcher takes it
+    /// back.
+    pub fn ask(&self, address: &str, text: &str, wake: Wake) -> Result<MessageId, NoticeError> {
+        self.log(address, text, wake, |sent| Sent {
+            notice: false,
+            asks_back: true,
+            ..sent
+        })
+    }
+
+    /// Logs what `shaped` makes of the watcher's notice. The staff is read before the mailroom's lock; under it, only
+    /// the choice of recipient and the append run.
+    fn log(
+        &self,
+        address: &str,
+        text: &str,
+        wake: Wake,
+        shaped: impl Fn(Sent) -> Sent,
+    ) -> Result<MessageId, NoticeError> {
         let at: At = self.clock.now().into();
         let reach = self.staff.reach()?;
         // A duty names a role of co's own, which the company may lack or nobody may have today: the managers hear it, once
@@ -346,17 +367,14 @@ impl WatcherSends {
             Err(_) => (MANAGER, reach.directory.resolve(MANAGER)?),
         };
         let staged = |mailroom: &Mailroom| {
-            let draft = Sent {
-                notice,
-                ..WatcherNotice {
-                    address: address.to_owned(),
-                    to: Vec::new(),
-                    text: text.to_owned(),
-                    at,
-                    wake,
-                }
-                .sent(mailroom.next_id())
+            let notice = WatcherNotice {
+                address: address.to_owned(),
+                to: Vec::new(),
+                text: text.to_owned(),
+                at,
+                wake,
             };
+            let draft = shaped(notice.sent(mailroom.next_id()));
             let Dispatched { to, .. } = reach.recipients(&draft, to.clone(), mailroom, &self.limits)?;
             let sent = Sent { to, ..draft };
             Ok::<_, NoticeError>((vec![Record::Sent(sent.clone())], sent.id))
