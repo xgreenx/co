@@ -1,8 +1,8 @@
 //! What a page tells of its own faults: taken in the page's own names, or refused whole.
 
+use std::env;
 use std::num::NonZeroU32;
 use std::process::Command;
-use std::{env, fs};
 
 use co_core::Way;
 use co_core::daemon::Reply;
