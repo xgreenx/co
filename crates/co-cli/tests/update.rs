@@ -2935,6 +2935,7 @@ impl Origin {
         paged.name(&pages[0]);
         let main = &paged.checkout;
         let folder = paged.pages.join(&*REPOSITORY);
+        fs::create_dir_all(folder.parent().expect("an owner's folder")).expect("the owner's folder");
         main.root.copy_to(&folder);
         let address = format!("https://github.com/{}", REPOSITORY);
         main.git(&["remote", "add", "origin", &address]);
