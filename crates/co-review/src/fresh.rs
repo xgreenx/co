@@ -175,7 +175,8 @@ impl FreshStart<'_> {
     }
 
     /// Those of [`FreshStart::awaiting`] whose memory nothing needs any more: none that still writes a row it took in
-    /// the same conversation, which it can work on now and has no open request for. `questions` tells those that rows
+    /// the same conversation, which it can work on now, or could without a hold of the owner's, and has no open request
+    /// for. `questions` tells those that rows
     /// wait for: one it does not know would pass for a wait, and a half-written row for nothing to remember. `allowance`
     /// is what a member may hold, and `work` holds the members' folders.
     pub fn due(
@@ -193,7 +194,13 @@ impl FreshStart<'_> {
         let plan = |id: &str| store.text(id, TaskFile::Plan);
         let listing = store.tasks()?;
         let told = questions.named_in(store, &listing.tasks)?;
-        let board = Board::of(Crew::of(roster, allowance), listing, plan, store.now(), &told)?;
+        let board = Board::of(
+            Crew::of(roster, allowance).past_hold(),
+            listing,
+            plan,
+            store.now(),
+            &told,
+        )?;
         let due = awaiting.into_iter().filter_map(|(session, ended)| {
             let (member, running) = (roster.by_session(&session)?, roster.running.get(&session)?);
             let writes = board.to_start(member).iter().any(|row| {

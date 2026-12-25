@@ -1,5 +1,6 @@
 //! Whose memory still holds a row they ended, until they begin an empty conversation.
 
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::fs::{self, File};
 use std::path::Path;
@@ -102,8 +103,9 @@ fn nobody_waits_who_is_not_told_to_begin_anew() -> Outcome {
     Ok(())
 }
 
-/// Breaks: begin anew at the first end, and what the member knows of its half-written row goes; or read the plan without
-/// the questions, and a row whose question is answered passes for one that waits.
+/// Breaks: begin anew at the first end, and what the member knows of its half-written row goes; or read the plan
+/// without the questions, and a row whose question is answered passes for one that waits; or with the owner's hold, and
+/// the row goes on after it without what the member knew.
 #[test]
 fn a_member_keeps_its_memory_while_it_writes_a_row_it_took_beside() -> Outcome {
     let desk = desk(ForWhom::Every(Every::All))?;
@@ -126,6 +128,13 @@ fn a_member_keeps_its_memory_while_it_writes_a_row_it_took_beside() -> Outcome {
     };
     assert_eq!(desk.awaiting()?.len(), 1, "it takes nothing new");
     assert_eq!(begins()?, [""; 0], "it writes B");
+    desk.staff(Change::Held {
+        at: LATER.parse()?,
+        entry: "W-0001".to_owned(),
+        words: "stop all but F".to_owned(),
+        except: BTreeSet::from([format!("{}/F", desk.task)]),
+    })?;
+    assert_eq!(begins()?, [""; 0], "B goes on after the hold");
     let plan = desk.file("plan.md");
     let waits = plan.lines().map(|line| match line.contains("| B |") {
         true => line.replacen("| any |", "| Q-0001 |", 1) + "\n",
