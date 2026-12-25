@@ -759,6 +759,14 @@ impl Task {
             && self.learned_owed.iter().flatten().any(|owed| owed == member)
     }
 
+    /// The ids of the rows for which a take said why nobody else can do a part of them.
+    pub fn kept_whole(&self) -> impl Iterator<Item = &str> {
+        self.events.iter().filter_map(|event| match &event.body {
+            Body::Taken(taken) => taken.said.whole.as_ref().map(|_| taken.row.as_str()),
+            _ => None,
+        })
+    }
+
     /// Whether co's sync recorded `pr` merged: a state GitHub never changes, so no one need ask it again.
     pub fn merged(&self, pr: &PullRequestRef) -> bool {
         self.settled
