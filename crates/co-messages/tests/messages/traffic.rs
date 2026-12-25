@@ -10,7 +10,7 @@ use co_core::{At, Build, Clock, Config, PullRequestRef, Refusal, Repo, TaskId};
 use co_messages::envelope::{Kind, MessageId};
 use co_messages::members::{Reach, Staff};
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Parked, Read, Record, Sent, Switch, Until};
+use co_messages::messages::record::{Parked, Read, Record, Sent, Switch};
 use co_messages::messages::room::Room;
 use co_messages::msg::press::judged::Judges;
 use co_messages::msg::traffic::{Carried, Works};
