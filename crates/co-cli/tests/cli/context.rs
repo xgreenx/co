@@ -18,6 +18,7 @@ use co_cli::{Checked, Command as CliCommand, Company, Context};
 use co_core::SessionRecord;
 use co_core::company::REPOSITORY;
 use co_core::{At, Build, Env, Home, MANAGER, Pid, Refusal, SessionRecords, SystemClock};
+use co_fixtures::github::Repo as _;
 use co_fixtures::store::git;
 use co_fixtures::tasks::{AT, REPO, Stopped, session};
 use co_fixtures::{Program, Suite};
@@ -441,8 +442,7 @@ fn the_first_task_of_a_new_company_makes_its_store_and_needs_no_daemon() {
     git(suite.root(), &["init", "-q", "--bare", "-b", "main", "origin.git"]);
     git(suite.root(), &["init", "-q", "-b", "main", "main"]);
     copy(Build::compiled().path(), &main.join("build"));
-    git(&main, &["add", "."]);
-    git(&main, &["commit", "-q", "-m", "The settings"]);
+    main.commit_paths(&["."], "The settings");
     let origin = suite.root().join("origin.git");
     let address = format!("https://github.com/{REPOSITORY}.git");
     git(&main, &["remote", "add", "origin", &address]);

@@ -17,7 +17,7 @@ use crate::fixture::{Desk, Outcome, Refused, member};
 #[test]
 fn an_unassigned_member_leaves_the_task_by_name() -> Outcome {
     let desk = Desk::open()?;
-    let (line, planned) = desk.co("manager").unassign(desk.id(), "dry-architect")?;
+    let line = desk.co("manager").unassign(desk.id(), "dry-architect")?;
     assert_eq!(
         line,
         format!(
@@ -25,7 +25,6 @@ fn an_unassigned_member_leaves_the_task_by_name() -> Outcome {
             desk.task
         )
     );
-    assert_eq!(planned.before, planned.after, "no row was taken");
     let task = desk.store().load(&desk.task)?;
     assert!(!task.members.contains_key("local_architect"));
     assert_eq!(task.role_of(&member("developer")), Some("developer"), "the others stay");
@@ -225,7 +224,7 @@ fn unassign_puts_the_free_cell_back_and_ends_the_role() -> Outcome {
         ),
     );
     fs::write(desk.path("plan.md"), done)?;
-    let (_, planned) = desk.co("manager").unassign(desk.id(), "dev-9")?;
+    desk.co("manager").unassign(desk.id(), "dev-9")?;
     let plan = desk.file("plan.md");
     assert!(plan.contains("| A. the gate | free (developer) | infra: secrets.tf | open |"));
     assert!(
@@ -236,7 +235,6 @@ fn unassign_puts_the_free_cell_back_and_ends_the_role() -> Outcome {
         )),
         "a closed row keeps who did it"
     );
-    assert_eq!(planned.after, plan);
     let task = desk.store().load(&desk.task)?;
     assert!(!task.members.contains_key("local_dev-9"));
     Ok(())

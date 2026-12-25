@@ -38,7 +38,7 @@ impl MergedPin {
         let clone = dir.join("clone");
         Self {
             merged: clone.run(&["rev-parse", "HEAD~"]),
-            unmerged: clone.run(&["rev-parse", "HEAD"]),
+            unmerged: clone.head(),
             _suite: suite,
             dir,
             clone,
@@ -47,7 +47,7 @@ impl MergedPin {
 
     fn commit(&self, cwd: &Path, text: &str) -> String {
         cwd.run(&["commit", "-q", "--allow-empty", "-m", text]);
-        cwd.run(&["rev-parse", "HEAD"])
+        cwd.head()
     }
 
     fn state(&self, commit: &str) -> PinState {

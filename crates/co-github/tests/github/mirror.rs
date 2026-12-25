@@ -21,9 +21,7 @@ fn a_merge_is_clean_or_conflicts_or_fails() {
     at.init("main");
     let commit = |file: &str, text: &str| {
         fs::write(at.join(file), text).expect("a file");
-        at.run(&["add", "-A"]);
-        at.run(&["commit", "-q", "-m", file]);
-        at.run(&["rev-parse", "HEAD"])
+        at.commit_all(file)
     };
     let start = commit("a.txt", "one\n");
     let ours = commit("a.txt", "ours\n");
@@ -58,9 +56,7 @@ fn a_head_that_only_takes_the_base_brings_nothing_of_its_own() {
         for (file, text) in files {
             fs::write(at.join(file), text).expect("a file");
         }
-        at.run(&["add", "-A"]);
-        at.run(&["commit", "-q", "-m", "a step"]);
-        at.run(&["rev-parse", "HEAD"])
+        at.commit_all("a step")
     };
     // A merge of `theirs` into `ours` that leaves `files` so.
     let merged = |ours: &str, theirs: &str, files: &[(&str, &str)]| {
@@ -153,9 +149,7 @@ fn a_request_takes_a_merge_back_where_it_leaves_what_git_would() {
         for (file, text) in files {
             fs::write(at.join(file), text).expect("a file");
         }
-        at.run(&["add", "-A"]);
-        at.run(&["commit", "-q", "-m", &format!("{files:?}")]);
-        at.run(&["rev-parse", "HEAD"])
+        at.commit_all(&format!("{files:?}"))
     };
     let on = |start: &str| at.run(&["checkout", "-q", "--detach", start]);
     let good = [
@@ -176,7 +170,7 @@ fn a_request_takes_a_merge_back_where_it_leaves_what_git_would() {
     let side = commit(&[("d.txt", "bad\n")]);
     at.run(&["checkout", "-q", "main"]);
     at.run(&["merge", "-q", "--no-ff", "-m", "a merge", &side]);
-    let joined = of(&at.run(&["rev-parse", "HEAD"]), &side);
+    let joined = of(&at.head(), &side);
 
     // Two commits that land as two.
     on(&start);
@@ -187,7 +181,7 @@ fn a_request_takes_a_merge_back_where_it_leaves_what_git_would() {
         let mut copied = command(&at);
         let copied = copied.args(["cherry-pick", own]).env("GIT_COMMITTER_DATE", moment);
         assert!(copied.output().expect("git runs").status.success(), "{own}");
-        at.run(&["rev-parse", "HEAD"])
+        at.head()
     };
     let rebased = of(&land(&format!("{start}..{two}"), "2026-05-04T10:00:00Z"), &two);
 
@@ -354,7 +348,7 @@ fn the_landings_are_the_base_s_own_commits_with_their_requests() {
     work.init("main");
     let commit = |subject: &str| work.run(&["commit", "-q", "--allow-empty", "-m", subject]);
     commit("The start");
-    let start = work.run(&["rev-parse", "HEAD"]);
+    let start = work.head();
     commit("Squashed (#10)");
     work.run(&["checkout", "-q", "-b", "side"]);
     commit("On the side (#99)");

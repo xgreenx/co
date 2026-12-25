@@ -43,6 +43,7 @@ fn a_variant_is_written_shown_and_read_by_one_word() {
     go_by(&[
         (Presence::Working, "working"),
         (Presence::Idle, "idle"),
+        (Presence::Stuck, "stuck"),
         (Presence::Headless, "headless"),
         (Presence::Down, "down"),
         (Presence::Off, "off"),

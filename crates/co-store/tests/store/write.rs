@@ -15,6 +15,7 @@ use std::{env, time::Instant};
 
 use co_core::{Build, Clock, Command, CommandRunner, Config, Done, RunError, System};
 use co_fixtures::Program;
+use co_fixtures::github::Repo as _;
 use co_fixtures::logs::Warnings;
 use co_fixtures::store::{Clones, GitStore, command, git};
 use co_store::log::LogRow;
@@ -198,8 +199,7 @@ impl Task for GitStore {
         for name in ["intake.md", "plan.md"] {
             fs::write(folder.join(name), format!("# {name}\n")).expect("a hand file");
         }
-        fixture.git(&["add", "-A"]);
-        fixture.git(&["commit", "-q", "-m", "task"]);
+        fixture.root().commit_paths(&["."], "task");
         fixture.base = fixture.head();
         fixture
     }
@@ -702,8 +702,7 @@ fn an_edit_of_an_older_message_log_is_dropped() {
     let older = fixture.root().join("messages/1.jsonl");
     fs::create_dir(older.parent().expect("its folder")).expect("the messages folder");
     fs::write(&older, "{}\n").expect("an older log");
-    fixture.git(&["add", "-A"]);
-    fixture.git(&["commit", "-q", "-m", "rotated"]);
+    fixture.root().commit_paths(&["."], "rotated");
     fs::write(&older, "{\"forged\": 1}\n").expect("an edit");
     fs::write(fixture.root().join("messages/2.jsonl"), "{\"forged\": 2}\n").expect("a new older log");
     fixture.next_write();
@@ -1046,8 +1045,7 @@ fn a_staged_repository_its_own_settings_hide() {
         "[submodule \"x\"]\n\tpath = T-0777\n\turl = x\n\tignore = all\n",
     )
     .expect("the modules");
-    fixture.git(&["add", "-A"]);
-    fixture.git(&["commit", "-q", "-m", "modules"]);
+    fixture.root().commit_paths(&["."], "modules");
     fixture.base = fixture.head();
     let head = fixture.head();
     fixture.git(&["update-index", "--add", "--cacheinfo", &format!("160000,{head},T-0777")]);
@@ -1103,8 +1101,7 @@ fn a_merge_or_a_cherry_pick_left_unfinished() {
     ]);
     fixture.git(&["checkout", "-q", "tasks"]);
     fs::write(fixture.root().join("note.md"), "x").expect("a note");
-    fixture.git(&["add", "-A"]);
-    fixture.git(&["commit", "-q", "-m", "ours"]);
+    fixture.root().commit_paths(&["."], "ours");
     fixture.git(&["merge", "-q", "-s", "ours", "--no-commit", "theirs"]);
     fixture.assert_the_write_alone(&[]);
     fixture.git(&["update-ref", "CHERRY_PICK_HEAD", "theirs"]);
@@ -1167,8 +1164,7 @@ fn a_write_leaves_what_it_left_with_a_reset_before_each() {
     for (folder, head, ..) in &states {
         put(folder, *head);
     }
-    fixture.git(&["add", "-A"]);
-    fixture.git(&["commit", "-q", "-m", "held"]);
+    fixture.root().commit_paths(&["."], "held");
     let held = fixture.head();
     for (folder, _, index, tree) in &states {
         leave(folder, *index, *tree);
@@ -1294,8 +1290,7 @@ fn a_folder_or_a_link_holding_the_next_number_is_numbered_past() {
     let messages = fixture.root().join(MESSAGES);
     fs::create_dir(messages.join("0001.jsonl")).expect("a folder");
     symlink("elsewhere", messages.join("0002.jsonl")).expect("a link");
-    fixture.git(&["add", "messages/0002.jsonl"]);
-    fixture.git(&["commit", "-q", "-m", "a link"]);
+    fixture.root().commit_paths(&["messages/0002.jsonl"], "a link");
     store.send(&[big("b")]);
     assert!(messages.join("0003.jsonl").is_file());
     assert!(messages.join("0002.jsonl").is_symlink());
