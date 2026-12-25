@@ -7,6 +7,7 @@ use std::process::{self, ExitCode};
 use clap::Args;
 use co_core::Refusal;
 use co_messages::queue::QueueCheck;
+use co_usage::SignedIn as _;
 
 use crate::cmd::roles::CHECKOUT;
 use crate::{Checked, Command, Context};

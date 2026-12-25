@@ -35,7 +35,7 @@ pub mod turn;
 mod wire;
 
 pub use document::{Ask, Document, UsageRoute};
-pub use headless::{Headless, HeadlessEnd};
+pub use headless::{Headless, HeadlessEnd, SignedIn};
 pub use job::{JobSpend, Jobs};
 pub use kept::READS;
 pub use spend::TurnLine;

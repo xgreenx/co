@@ -9,7 +9,7 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use co_core::{Command, CommandRunner, Env, RunError, pattern};
-use co_usage::Headless;
+use co_usage::{Headless, SignedIn as _};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;

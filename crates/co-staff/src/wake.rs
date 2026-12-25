@@ -18,6 +18,7 @@ use co_session::summon::Summon;
 use co_store::roster::{Roster, RosterError};
 use co_store::store::ReadStore;
 use co_sys::{NewSession, OwnFolder as _};
+use co_usage::SignedIn as _;
 use rustix::io::Errno;
 use rustix::process::{Pid as RawPid, Signal, kill_process_group};
 use serde::Deserialize;

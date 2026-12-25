@@ -172,7 +172,7 @@ pub(crate) fn build() -> Option<&'static str> {
 }
 
 /// The variables that a claude which signs in as the user starts with, as the settings write them.
-pub(crate) fn claude_env() -> &'static BTreeMap<String, String> {
+pub fn claude_env() -> &'static BTreeMap<String, String> {
     &Here::get().settings.claude_env
 }
 

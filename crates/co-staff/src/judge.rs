@@ -6,7 +6,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use co_core::{Command, CommandRunner, Env, Home, OneLine};
-use co_usage::Headless;
+use co_usage::{Headless, SignedIn as _};
 
 use crate::agent::{AgentError, Answer, Model, Spent};
 use crate::wake::KEPT;

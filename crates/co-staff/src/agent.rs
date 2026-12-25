@@ -9,7 +9,7 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use co_core::{Command, CommandRunner, Env, Home, RunError};
-use co_usage::{Headless, HeadlessEnd, JobSpend, Tokens};
+use co_usage::{Headless, HeadlessEnd, JobSpend, SignedIn as _, Tokens};
 use jiff::Timestamp;
 use serde::de::IgnoredAny;
 use thiserror::Error;
