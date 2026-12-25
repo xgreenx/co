@@ -655,7 +655,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         };
         let thread = task.thread(subject);
         let thread = &thread[..until.map_or(thread.len(), |until| until.min(thread.len()))];
-        let steps = match named {
+        let measured = match named {
             Some((pr, sha)) => self.steps(pr, sha, thread, (&at, &kept))?,
             None => Vec::new(),
         };
@@ -696,7 +696,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
                     Some(pr) => self.carry.on_base(pr, verdict)?,
                     None => true,
                 };
-            let step = steps.iter().find(|(given, _)| ptr::eq(*given, verdict));
+            let step = measured.iter().find(|(given, _)| ptr::eq(*given, verdict));
             if !(stands || late || kept.contains(&verdict) || step.is_some()) {
                 continue;
             }
