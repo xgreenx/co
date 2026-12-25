@@ -51,7 +51,7 @@ pub enum NamesError {
     #[error("nothing was searched: {0}")]
     Settings(#[from] ConfigError),
     /// No word names the company, or a line would match every text.
-    #[error("nothing was searched: {WORDS} is empty or holds a line that matches the empty text")]
+    #[error("nothing was searched: {WORDS} is empty, or holds a line that is blank or matches the empty text")]
     NoWords,
     /// The words make no pattern.
     #[error("nothing was searched: {WORDS}: {0}")]
@@ -227,10 +227,8 @@ impl Names {
         let text = build.text(WORDS)?;
         let words: Vec<String> = text.lines().map(|word| format!("(?:{word})")).collect();
         let words = format!(r"\b{{start-half}}(?:{})\b{{end-half}}", words.join("|"));
-        let empty = text
-            .lines()
-            .any(|word| Regex::new(word).is_ok_and(|word| word.is_match("")));
-        if text.trim().is_empty() || empty {
+        let every = |word: &str| word.trim().is_empty() || Regex::new(word).is_ok_and(|word| word.is_match(""));
+        if text.is_empty() || text.lines().any(every) {
             return Err(NamesError::NoWords);
         }
         let public: Vec<String> = PUBLIC_REPOSITORIES.iter().map(|repo| regex::escape(repo)).collect();
@@ -317,6 +315,10 @@ impl Names {
                     if name != OsStr::new("target") {
                         folders.push(path);
                     }
+                    continue;
+                }
+                // git sends no pipe or socket, and a read of one waits.
+                if !kind.is_file() && !kind.is_symlink() {
                     continue;
                 }
                 let held = match kind.is_symlink() {

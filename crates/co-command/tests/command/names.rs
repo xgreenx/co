@@ -388,7 +388,7 @@ fn a_file_of_others_keeps_its_own_words_and_nothing_else() -> Outcome {
 }
 
 /// A worktree's `.git` is a file with the path of its clone. Break: skip `.git` only where it is a folder, read what a
-/// build left in `target`, or count a skill in a folder.
+/// build left in `target`, wait on a pipe, or count a skill in a folder.
 #[test]
 fn a_folder_is_searched_without_what_git_never_sends() -> Outcome {
     let company = Company::new()?;
@@ -398,6 +398,8 @@ fn a_folder_is_searched_without_what_git_never_sends() -> Outcome {
     let home = format!("/Users/{}", "bo");
     fs::write(folder.join(".git"), format!("gitdir: {home}/clone/.git/worktrees/a"))?;
     fs::write(folder.join("target/out"), OWNER)?;
+    let pipe = Command::new("mkfifo").arg(folder.join("src/pipe")).status()?;
+    assert!(pipe.success());
     fs::write(folder.join("src/deep/a.md"), "Read tidy-prose first.")?;
     let names = company.names()?;
     assert_eq!(names.tree(&folder)?.to_string(), "");
@@ -414,11 +416,11 @@ fn a_folder_is_searched_without_what_git_never_sends() -> Outcome {
     Ok(())
 }
 
-/// Break: take one of these for a clean text.
+/// Break: take one of these for a clean text, or let a line of spaces stand.
 #[test]
 fn a_search_that_cannot_run_finds_no_text_clean() -> Outcome {
     let company = Company::new()?;
-    for words in ["", "\n", &format!("{OWNER}\n\n"), "x*\n", "(\n"] {
+    for words in ["", "\n", "  \n", &format!("{OWNER}\n\n"), "x*\n", "(\n"] {
         company.setting("company.words", words)?;
         assert!(company.names().is_err(), "{words:?}");
     }
