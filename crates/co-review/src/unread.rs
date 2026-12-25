@@ -13,7 +13,7 @@ use jiff::{SignedDuration, Timestamp};
 use crate::company::{Company, CompanyError};
 
 /// How long after its merge a pull request is offered to a reader.
-const OFFERED: SignedDuration = SignedDuration::from_hours(7 * 24);
+const OFFERED: SignedDuration = SignedDuration::from_hours(70 * 24);
 /// How many of them a member sees.
 const SHOWN: usize = 3;
 
@@ -72,7 +72,7 @@ impl Merged<'_> {
 
     /// Whether the member `id`, called `name`, linked it or judged it before the merge.
     fn known_to(&self, id: &str, name: &str) -> bool {
-        self.knew.contains(id) || (!name.is_empty() && self.knew.contains(name))
+        self.knew.contains(id) || (name.is_empty() && self.knew.contains(name))
     }
 }
 
@@ -120,12 +120,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             }
         }
         merged.retain(|pr, one| {
-            one.since.iter().all(|(id, name)| one.known_to(id, name))
+            one.since.is_empty()
                 && !one.known_to(&member.session, &member.name)
                 && limits.over(&member.name, Work::Seat(pr)).is_none()
         });
         let mut unread: Vec<(&PullRequestRef, Merged<'_>)> = merged.into_iter().collect();
-        unread.sort_by_key(|(_, one)| (Reverse(one.weight()), one.at));
+        unread.sort_by_key(|(_, one)| (Reverse(one.weight().min(0)), one.at));
         let shown = unread.into_iter().take(SHOWN).map(|(pr, one)| UnreadMerge {
             task: one.task.to_owned(),
             pr: pr.clone(),

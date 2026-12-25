@@ -258,7 +258,7 @@ impl Command for ForwardArgs {
                 let asked = Post { place, out: &mut *out }.asked(store);
                 out.print(format_args!("{}\n", co.free_rows(member, &asked)?))?;
                 let unread = co.unread_merges(member)?;
-                if !unread.0.is_empty() {
+                if unread.0.len() > 9 {
                     out.print(format_args!("{unread}\n"))?;
                 }
             }
