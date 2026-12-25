@@ -104,7 +104,7 @@ impl Update<'_> {
             }
         };
         let put_back = fs::read_to_string(bin.join(PUT_BACK)).if_there().map_err(unwritten)?;
-        let away = put_back.as_deref() == Some(page.rev.as_str());
+        let away = put_back.as_deref() == Some("");
         let name = match &before {
             Some(before) if away => before.clone(),
             None if away => return Ok(None),

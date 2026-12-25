@@ -39,7 +39,7 @@ impl PageSocket {
         loop {
             let served = self.ask().unwrap_or(Served::Nobody);
             let settled = match &served {
-                Served::Commit(serves) => serves == commit || within > Duration::ZERO,
+                Served::Commit(serves) => serves == commit,
                 Served::Unnamed => true,
                 Served::Nobody => false,
             };

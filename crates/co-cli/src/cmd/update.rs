@@ -658,7 +658,7 @@ impl Update<'_> {
             Some(laid) if restarted.contains(&Job::Page) => self.answered(&tree, laid, err),
             _ => Ok(()),
         };
-        if answered.is_err() && restarted.is_empty() {
+        if answered.is_err() {
             self.restart(&bin, &tree, out, err);
         }
         Update::prune(&bin, &tree, moved.then_some(previous.as_deref()), err);
