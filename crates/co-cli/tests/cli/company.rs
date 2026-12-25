@@ -422,6 +422,44 @@ fn a_member_whose_last_row_ends_is_offered_the_free_ones() {
     assert_eq!(heard("done", "done: merged"), [(Kind::Offer, true)], "none is left");
 }
 
+/// Breaks: leave the learned question to a plan that somebody writes, and a member that ends its row is asked nothing; run
+/// a second end as the first; take a message that no log holds as a proof.
+#[test]
+fn a_finish_ends_the_row_says_what_starts_and_asks_what_the_member_learned() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.hire("dev-9", "developer");
+    case.plan(
+        "| task | owner | after | state |\n|---|---|---|---|\n| A. the docs | dev-9 | | open |\n| B. the page | \
+         dry-peer | A | waiting |\n",
+    );
+    post.mail("dev-9");
+    let task = &case.task;
+    let bare = case.co("dev-9", &["finish", task, "A"], "");
+    assert_eq!(bare.code, Some(1));
+    assert!(bare.err.contains("nothing shows what row A of"), "{}", bare.err);
+    let report = case.saved("report.md", "what was found\n");
+    let ran = case.co("dev-9", &["finish", task, "A", "--result", &report], "");
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let said = format!(
+        "{task}: row A is done. It leaves {report}.\nThese can start now, and whose they are hears so: {task} B.\n"
+    );
+    assert!(ran.out.starts_with(&said), "{}", ran.out);
+    let plan = case.file("plan.md");
+    assert!(plan.contains("| A. the docs | dev-9 | | done |"), "{plan}");
+    let mail = post.mail("dev-9");
+    assert!(mail.iter().any(|(_, text)| text.contains("Did you learn")), "{mail:?}");
+    let again = case.co("dev-9", &["finish", task, "A", "--result", &report], "");
+    assert!(
+        again.out.starts_with("row A was over already: done, since "),
+        "{}",
+        again.out
+    );
+    assert!(post.mail("dev-9").is_empty());
+    let dropped = case.co("dev-9", &["finish", task, "B", "--drop"], "");
+    assert_eq!(dropped.code, Some(2), "a row is given up for a reason: {}", dropped.err);
+}
+
 /// Breaks: print nothing on a take, and the taker reads neither its row nor who agrees the route; write no name in the
 /// owner cell, and the row stays free; print no open question, and the taker codes past what waits on the owner; ask for
 /// no decision, and it codes past what holds for the row; tell

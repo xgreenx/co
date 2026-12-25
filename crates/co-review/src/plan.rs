@@ -3,13 +3,12 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
-use std::path::Path;
 use std::str::FromStr;
 
 use co_core::{
     CompanyRoles, DecisionId, MANAGER, PassedOver, Refusal, RoleNames, StaffLimits, TEAM_LEAD, TaskId, Work,
 };
-use co_store::called::{self, called};
+use co_store::called::called;
 use co_store::roster::{Member, Roster, Session};
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Task, TaskFile, Tasks};
@@ -111,25 +110,6 @@ impl Freed {
             takers,
             passed_over,
         })
-    }
-
-    /// What a member it is offered to hears: the owner's recent asks it cites, then the row of `task`, its role and the
-    /// line that takes it with the program `co`, then the row as written.
-    pub fn offer(&self, task: &str, co: &Path) -> String {
-        let row = &self.row;
-        let asks: Vec<String> = self.asks.iter().map(ToString::to_string).collect();
-        let first = match asks.is_empty() {
-            true => String::new(),
-            false => format!("{RECENT_ASK} ({}): ", asks.join(", ")),
-        };
-        format!(
-            "{first}{task} row {} is free for a {}: run `{} take {task} {}`.\n{}",
-            row.id(),
-            called(&self.free_for),
-            co.display(),
-            row.id(),
-            called::row(&row.line)
-        )
     }
 
     /// Whether `co take` gives `member` the free `row` of `task`.

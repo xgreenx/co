@@ -1,16 +1,19 @@
 //! Which members an offer of a free plan row reaches, for the command that frees one and for the daemon.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::fmt;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use co_core::{Build, CompanySession, DecisionId, Refusal};
+use co_ledger::LogError;
 use co_ledger::decisions::Ledger;
-use co_ledger::ledger::LedgerError;
 use co_messages::messages::record::Wake;
 use co_review::company::Company;
 use co_review::plan::Freed;
+use co_staff::card::RECENT_ASK;
 use co_store::Row;
+use co_store::called::{self, called};
 use co_store::roster::{Member, Roster};
 use co_store::store::{ReadStore, Store};
 use co_store::task::Task;
@@ -26,8 +29,38 @@ use super::msg::ring::Machine;
 const ASKED: SignedDuration = SignedDuration::from_hours(24);
 
 /// The decisions the owner took in the last [`ASKED`] before `now`, with those they replaced.
-pub fn asked(store: &ReadStore, now: Timestamp) -> Result<BTreeSet<DecisionId>, LedgerError> {
+pub fn asked(store: &ReadStore, now: Timestamp) -> Result<BTreeSet<DecisionId>, LogError> {
     Ok(Ledger::of(store)?.said_between(now.checked_sub(ASKED).unwrap_or(Timestamp::MIN), now))
+}
+
+/// The offer of a freed row: the owner's recent asks it cites, then the row, its role and its take line, then the row
+/// as written.
+pub struct Offered<'a> {
+    /// The row's task.
+    pub task: &'a str,
+    /// The row, and who takes it.
+    pub freed: &'a Freed,
+    /// The `co` a take line names.
+    pub co: &'a Path,
+}
+
+impl fmt::Display for Offered<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (task, row) = (self.task, &self.freed.row);
+        if !self.freed.asks.is_empty() {
+            let asks: Vec<String> = self.freed.asks.iter().map(ToString::to_string).collect();
+            write!(f, "{RECENT_ASK} ({}): ", asks.join(", "))?;
+        }
+        write!(
+            f,
+            "{task} row {} is free for a {}: run `{} take {task} {}`.\n{}",
+            row.id(),
+            called(&self.freed.free_for),
+            self.co.display(),
+            row.id(),
+            called::row(&row.line)
+        )
+    }
 }
 
 /// The members with no row to work on now, whom no person stopped.
@@ -83,7 +116,12 @@ impl Offering for LiveOffers {
         };
         let company = self.looks.company();
         let idle = Idle::of(&company, &roster, &self.machine)?;
-        let text = freed.offer(&task.id, &self.co);
+        let text = Offered {
+            task: &task.id,
+            freed: &freed,
+            co: &self.co,
+        }
+        .to_string();
         let takers = freed.takers.iter().flatten().filter(|member| idle.hears(member));
         Ok(takers
             .map(|member| Tell::notice(&member.session, text.clone(), Wake::Now))

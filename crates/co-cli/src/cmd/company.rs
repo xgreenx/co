@@ -59,7 +59,7 @@ use thiserror::Error;
 use crate::cmd::doers::CompanyDoers;
 use crate::cmd::msg::ring::Machine;
 use crate::cmd::msg::{ANSWER, BodyFile, Print, Sent};
-use crate::cmd::offer::{self, Idle};
+use crate::cmd::offer::{self, Idle, Offered};
 use crate::cmd::question::BlockArgs;
 use crate::cmd::reading::AppReads;
 use crate::main_head::MainHead;
@@ -1678,7 +1678,12 @@ impl Post<'_, '_> {
                 ))?;
                 continue;
             }
-            let text = one.offer(id, &home.co());
+            let text = Offered {
+                task: id,
+                freed: one,
+                co: &home.co(),
+            }
+            .to_string();
             for member in takers {
                 let sent = self.tell(&member.session, text.clone(), Kind::Offer);
                 Post::landed(

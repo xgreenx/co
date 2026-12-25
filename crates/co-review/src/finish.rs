@@ -259,7 +259,7 @@ impl States {
         github: Option<&impl GitHub>,
         asked: impl IntoIterator<Item = PullRequestRef>,
     ) -> Result<States, CompanyError> {
-        let tasks = tasks.tasks()?;
+        let tasks = tasks.tasks()?.tasks;
         let mut settled = Vec::new();
         let mut unknown = Vec::new();
         for pr in asked.into_iter().collect::<BTreeSet<_>>() {
@@ -538,8 +538,7 @@ impl Company<'_> {
             },
             Proof::File(file) if !file.is_file() => format!("no file stands at {}.", file.display()),
             Proof::Decision(id) => {
-                let ledger = Ledger::of(self.store.as_ref())?;
-                if ledger.stands(*id) || !ledger.replacing(*id).is_empty() {
+                if Ledger::of(self.store.as_ref())?.recorded(*id).is_some() {
                     return Ok(());
                 }
                 format!("no decision {id} is recorded.")

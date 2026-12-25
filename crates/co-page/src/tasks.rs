@@ -27,7 +27,7 @@ pub use decisions::Decided;
 pub use prs::{Next, OpenPr};
 
 use crate::decisions::Places;
-use crate::plans::{RowState, ids};
+use crate::plans::{Plans, RowState, ids};
 use crate::reader::{Links as _, Reader};
 use crate::written::Written;
 
