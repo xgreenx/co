@@ -481,8 +481,8 @@ fn whoever_adds_a_run_hears_why_it_stays_and_what_to_mend() -> Outcome {
 }
 
 /// Breaks: leave out the names a run picks tests by; count a function that is no test, a test of another program, or a part of
-/// a name where a whole one stands; keep a test of such a file here; let a check of it go; leave out the files of a module; or
-/// count what `cfg!` alone tells apart.
+/// a name where a whole one stands; keep a test of such a file here; let a check of it go; or count what `cfg!` alone tells
+/// apart.
 #[test]
 fn a_test_goes_beside_code_for_macos_unless_macos_alone_runs_it() -> Outcome {
     let bench = Bench::open()?;
@@ -509,6 +509,7 @@ fn a_test_goes_beside_code_for_macos_unless_macos_alone_runs_it() -> Outcome {
         &["cargo", "test", "--test", "main", "lid"],
         &["cargo", "test", "--test", "power", "lid::"],
         &["cargo", "test", "--test", "power", "plain::lid"],
+        &["cargo", "test", "--test", "power", "plain::lid::adds"],
     ] {
         bench.job(&bench.run(command)?)?;
     }
@@ -882,6 +883,7 @@ fn the_name_of_a_browser_test_goes_as_one_word() -> Outcome {
         &["-g", "~/x"],
         &["-g", "a\nb"],
         &["--project", "a b"],
+        &["--project=a b"],
         &["a b"],
     ] {
         bench.stays("plain words", &browsers(words)?)?;
