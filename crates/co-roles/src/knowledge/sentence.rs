@@ -70,9 +70,6 @@ pub enum OutsideError {
         /// Why the line is none.
         source: serde_json::Error,
     },
-    /// A rule glob naming no file, so a check would pass without the owner's rules.
-    #[error("--rules {0} matches no file: the check would pass without {owner}'s rules", owner = OWNER)]
-    NoRules(String),
 }
 
 /// A sentence of text outside the records.

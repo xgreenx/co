@@ -494,6 +494,7 @@ impl Running {
     }
 
     /// Stops each duty at its next wait, and waits for its thread to end.
+    #[cfg(feature = "test-helpers")]
     pub fn stop(mut self) {
         self.ring();
         for thread in self.threads.drain(..) {
