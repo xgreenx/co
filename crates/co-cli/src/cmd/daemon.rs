@@ -1,6 +1,7 @@
 //! `daemon`: the server that answers co's requests on the company store's socket, one handler per route.
 
 pub mod deciding;
+mod givesback;
 pub mod hearing;
 pub mod managers;
 pub mod now;
@@ -88,6 +89,7 @@ use co_watch::quiet::SlowBuilds;
 use co_watch::reminders::DueReminders;
 use co_watch::resolved::Resolved;
 use co_watch::ring::RingState;
+use co_watch::rowfree::Rowfree;
 use co_watch::runends::RunEnds;
 use co_watch::runwatch::Runs;
 use co_watch::safeguards::Safeguards;
@@ -1004,6 +1006,17 @@ impl Daemon {
         let offers = Offers::of(Arc::clone(&kept), sending, self.github(), judge, offers);
         running.start(&duties, offers).map_err(started)?;
         running.start(&duties, self.resolved(room, &kept)).map_err(started)?;
+        let rowfree = Rowfree {
+            store: Arc::clone(self.store.reading()),
+            sends: duties.sends.clone(),
+            attendance: Present(self.standings(room, self.limits()?)),
+            gives: self.looks(room, &self.github()),
+            runs: Queue::home(&self.home).map_err(|error| Refusal::new(format!("co daemon: {error}")))?,
+            work: self.home.work(),
+            runner: Arc::new(System::default()),
+            co: self.home.co(),
+        };
+        running.start(&duties, rowfree).map_err(started)?;
         let leadless = Leadless {
             store: Arc::clone(self.store.reading()),
             room: Arc::clone(room),
