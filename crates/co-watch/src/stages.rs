@@ -26,7 +26,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::hook::left::{Left, Reviewed};
-use crate::standings::{Standings, Told as Kept, Untold};
+use crate::standings::{OpenRequests, Told as Kept, Untold};
 
 /// How long a merge that GitHub did not tell of waits to be asked for again.
 const PERIOD: Duration = Duration::from_secs(5 * 60);
@@ -173,7 +173,7 @@ pub struct StageReads<G> {
     /// The plans.
     pub store: Arc<ReadStore>,
     /// What GitHub last told of the open requests.
-    pub standings: Arc<Standings>,
+    pub standings: Arc<OpenRequests>,
     /// Where it is read whether a program holds a merge.
     pub github: Arc<G>,
     /// Which approves a request needs.
@@ -196,12 +196,12 @@ impl From<Untold> for MissingError {
     }
 }
 
-/// The files of a request as its standing keeps them.
-struct KeptPaths<'a>(&'a Option<Vec<String>>);
+/// The files of a request while nobody keeps them.
+struct NoPaths;
 
-impl ChangedPaths for KeptPaths<'_> {
+impl ChangedPaths for NoPaths {
     fn paths(&self, _: &PullRequestRef) -> Result<Option<Vec<String>>, GitHubError> {
-        Ok(self.0.clone())
+        Ok(None)
     }
 }
 
@@ -248,22 +248,21 @@ impl<G> StageReads<G> {
     fn open(&self, prs: &BTreeSet<PullRequestRef>, kept: &Kept, told: &mut Told) -> Result<(), Refusal> {
         let known = prs.iter().filter_map(|pr| {
             let standing = kept.of(pr)?;
-            Some((pr, standing, standing.ci.as_ref()?))
+            Some((pr, standing.ci.as_ref()?))
         });
         let known: Vec<_> = known.collect();
         let reviewed: Vec<Option<Reviewed>> = self.staff.read(|index, roster| {
             let gone = roster.gone(&self.limits);
-            let of =
-                |(pr, ..): &(&PullRequestRef, _, _)| Reviewed::of(pr, "", (index, roster), gone.clone(), &self.config);
+            let of = |(pr, _): &(&PullRequestRef, _)| Reviewed::of(pr, "", (index, roster), gone.clone(), &self.config);
             known.iter().map(of).collect()
         })?;
-        for ((pr, standing, ci), reviewed) in known.into_iter().zip(reviewed) {
+        for ((pr, ci), reviewed) in known.into_iter().zip(reviewed) {
             if ci.draft {
                 told.stands.insert(pr.clone(), Requested::Draft);
                 continue;
             }
             let Some(reviewed) = reviewed else { continue };
-            let left = reviewed.left(&ci.head, &self.config, &KeptPaths(&standing.files), &mut kept.carried());
+            let left = reviewed.left(&ci.head, &self.config, &NoPaths, &mut kept.carried());
             let lacks = match left {
                 Ok(Left::Changes(_)) => Lacks::Changes,
                 Ok(Left::Reviews(groups)) => Lacks::Approves(groups.unwrap_or_default()),

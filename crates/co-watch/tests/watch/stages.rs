@@ -15,7 +15,7 @@ use co_store::Stage;
 use co_store::steps::StepRow;
 use co_store::task::{KeptFiles, TaskFile};
 use co_watch::stages::{Ask, StageReads, Stages};
-use co_watch::standings::{Looks, Standings};
+use co_watch::standings::{OpenRequests, RequestSources};
 use jiff::Timestamp;
 use tempfile::TempDir;
 
@@ -95,7 +95,7 @@ impl Epic {
         StageReads {
             staff: Arc::new(KeptStaff::of(Arc::clone(&store))),
             store,
-            standings: Arc::new(Standings::of(Arc::clone(&room))),
+            standings: Arc::new(OpenRequests::of(Arc::clone(&room))),
             github: Arc::new(github),
             config: Config::load(&Build::compiled()).expect("the build's tables"),
             limits: Arc::new(StaffLimits::default()),
@@ -117,7 +117,7 @@ impl Epic {
     /// A look of the daemon's at the GitHub of `reads`.
     fn look(&self, reads: &StageReads<FakeGitHub>) {
         let github = Arc::clone(&reads.github);
-        let looks = Looks {
+        let looks = RequestSources {
             store: Arc::clone(&reads.store),
             merge: reads.config.approvals.merge.clone(),
             github: github.clone(),

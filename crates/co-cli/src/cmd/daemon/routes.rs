@@ -91,7 +91,6 @@ use co_staff::staff::Standings;
 use co_store::board::Boards;
 use co_store::publish::LOG;
 use co_store::queue::Queues;
-use co_store::task::KeptFiles;
 use co_usage::Tally;
 use co_watch::calls::{CallBoard, CallNews, CalledSends};
 use co_watch::conflicts::ConflictNews;
@@ -105,6 +104,7 @@ use co_watch::next::{NextRoute, Nexts};
 use co_watch::offers::OfferNews;
 use co_watch::prs::{Hears, Prs};
 use co_watch::stages::StageReads;
+use co_watch::standings::{OpenRequests, RequestSources};
 use co_watch::unnamed::StoreScreens;
 use co_watch::versions::Versions;
 
@@ -177,6 +177,8 @@ pub struct Routes<'d> {
     versions: Arc<Versions<Gh>>,
     /// Who wrote to whom, as the page shows it.
     carried: Arc<Carried>,
+    /// What GitHub last told of the open requests.
+    standings: Arc<OpenRequests>,
 }
 
 /// What the routes hear for the duties that follow GitHub, and show of theirs.
@@ -243,6 +245,7 @@ impl<'d> Routes<'d> {
         Ok(Routes {
             versions: Arc::new(versions),
             carried: Arc::new(carried),
+            standings: Arc::new(OpenRequests::of(Arc::clone(&room))),
             words: Arc::new(words),
             seen: Arc::new(seen),
             room,
@@ -624,10 +627,7 @@ impl<'d> Routes<'d> {
         };
         let nexts = Nexts {
             store: Arc::clone(store.reading()),
-            merge: self.daemon.config.approvals.merge.clone(),
-            github: self.github.clone(),
-            carry: self.carry.clone(),
-            files: KeptFiles::default(),
+            standings: Arc::clone(&self.standings),
             holds: Arc::new(sending.clone()),
             items: Arc::new(reading.clone()),
             questions: Arc::new(questioning.clone()),
@@ -734,6 +734,24 @@ impl<'d> Routes<'d> {
         handlers
     }
 
+    /// Has the thread of the open requests' standings read them from now on, their checks through `checks`.
+    fn follow_requests(&self, checks: Arc<HeadChecks<Gh>>) -> Result<(), Refusal> {
+        let clock = self.clock.clone();
+        let looks = RequestSources {
+            store: Arc::clone(self.daemon.store.reading()),
+            merge: self.daemon.config.approvals.merge.clone(),
+            github: self.github.clone(),
+            carry: self.carry.clone(),
+            checks: Box::new(move |prs| checks.read(prs, clock.now())),
+        };
+        let started = Arc::clone(&self.standings).follow(looks);
+        started.map_err(|error| {
+            Refusal::new(format!(
+                "co daemon: the thread of the open requests did not start: {error}"
+            ))
+        })
+    }
+
     /// The handlers of GitHub's events, which tell `arrived`, `presses` and `buttons` of each, of the PRs they change,
     /// of a wake's end, of the pinned versions, and of the titles of the requests the page lists.
     fn events(
@@ -745,6 +763,7 @@ impl<'d> Routes<'d> {
         let Daemon { home, store, id, .. } = self.daemon;
         let staff = self.staff.clone();
         let checks = Arc::new(HeadChecks::of(self.github.clone(), self.room.clone()));
+        self.follow_requests(checks.clone())?;
         let route = self
             .daemon
             .notices(&self.room, staff.clone(), checks.clone(), self.clock.clone())?;
@@ -793,6 +812,7 @@ impl<'d> Routes<'d> {
         let mut hears: Vec<Arc<dyn Hears>> = vec![
             self.carry.clone(),
             prs.clone(),
+            self.standings.clone(),
             presses,
             self.followed.runs.clone(),
             self.followed.conflicts.clone(),
