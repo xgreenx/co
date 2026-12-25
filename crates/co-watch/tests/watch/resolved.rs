@@ -216,7 +216,7 @@ fn a_row_that_was_given_up_and_a_name_of_no_row_are_asked_of_the_lead_once() {
 /// Break: say of a draft's page that it is a row of no plan, and the lead looks for a row.
 #[test]
 fn a_drafts_page_is_asked_of_the_lead_with_what_to_write() {
-    let desk = Desk::waits(&[]);
+    let desk = Desk::waits(&["| Core | dry-developer | | open |"]);
     assert_eq!(desk.heard(), []);
     desk.after(&["| Last | dry-peer | https://github.com/ada/engine/releases/tag/untagged-0a1b2c | open |"]);
     let heard = desk.heard();
@@ -545,7 +545,8 @@ fn a_pass_that_fails_tells_its_news_at_the_next_with_what_came_in_between() {
 /// Break: tell the lead of a row that was given up as of one that is done.
 #[test]
 fn a_row_that_somebody_gave_up_reaches_the_lead_with_the_reason() {
-    let desk = Desk::waits(&["| Mark | dry-developer | | open |"]);
+    let other = "| Last | dry-peer | | open |";
+    let desk = Desk::waits(&["| Mark | dry-developer | | open |", other]);
     assert_eq!(desk.heard(), []);
     desk.log(
         DEVELOPER,
@@ -555,7 +556,7 @@ fn a_row_that_somebody_gave_up_reaches_the_lead_with_the_reason() {
             dropped: Some("no use".to_owned()),
         },
     );
-    desk.after(&["| Mark | dry-developer | | dropped |"]);
+    desk.after(&["| Mark | dry-developer | | dropped |", other]);
     let text = "T-0001 row `Mark` was given up by dry-developer: no use";
     assert_eq!(desk.heard(), [told(LEAD, text)]);
 }

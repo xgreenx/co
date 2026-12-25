@@ -16,6 +16,7 @@ use co_github::Login;
 use co_review::company::CompanyError;
 use co_review::link::{Link, LinkedFrom, Linking};
 use co_review::pr_row::{RowLine, RowOfPr};
+use co_store::roster::Change;
 use co_store::task::{NoCarry, Step, Task, Tasks};
 
 use crate::fixture::{Desk, Outcome, Refused, SECOND_REPO};
@@ -747,5 +748,57 @@ fn a_request_names_the_only_open_row_of_its_author_or_the_one_given() -> Outcome
         None,
         "its new author's row is another"
     );
+    Ok(())
+}
+
+/// Linked again for a row that goes on, a request would merge with the held row's work in it. Breaks: let the link drop
+/// the held row, or forget it once another member links the request; or refuse one that keeps it, or that drops a row the
+/// stop leaves out.
+#[test]
+fn a_link_drops_no_row_that_the_stop_holds() -> Outcome {
+    let desk = Desk::open()?;
+    let task: TaskId = desk.task.parse()?;
+    let name = desk.store().load(&desk.task)?.names["local_developer"].clone();
+    let rows = ["A", "B"].map(|id| format!("| {id}. work | {name} | a.rs | open |\n"));
+    let plan = format!("| row | owner | files | state |\n|---|---|---|---|\n{}", rows.concat());
+    fs::write(desk.path("plan.md"), plan)?;
+    let link = PrLinked {
+        url: pull(OTHER),
+        author: String::new(),
+    };
+    desk.write_as("developer", link)?;
+    let linked = |role: &str, named: &str, beside: &[&str]| -> Result<RowOfPr, CompanyError> {
+        let mut co = desk.co(role);
+        let beside: Vec<String> = beside.iter().map(ToString::to_string).collect();
+        let named = co.open_row(&task, named)?.beside(&beside);
+        co.row_of(&task, &pull(OTHER), Some(named))
+    };
+    linked("developer", "A", &[])?;
+    desk.staff(Change::Held {
+        at: "2026-12-17T10:00:00+00:00".parse()?,
+        entry: "P-1".to_owned(),
+        words: "stop all but B".to_owned(),
+        except: [format!("{task}/B")].into(),
+    })?;
+    let refused = linked("developer", "B", &[]).refused();
+    let says = format!("{} stays for row A of {task}, since all work is held by", pull(OTHER));
+    assert!(refused.starts_with(&says), "{refused}");
+    assert_eq!(
+        linked("developer", "B", &["A"])?,
+        RowOfPr::Named(vec!["A".into(), "B".into()])
+    );
+    assert_eq!(
+        linked("developer", "A", &[])?,
+        RowOfPr::Named(vec!["A".into()]),
+        "row B goes on"
+    );
+    let moved = PrLinked {
+        url: pull(OTHER),
+        author: String::new(),
+    };
+    desk.write_as("security-auditor", moved)?;
+    let refused = linked("security-auditor", "B", &[]).refused();
+    assert!(refused.starts_with(&says), "{refused}");
+    assert_eq!(linked("security-auditor", "A", &[])?, RowOfPr::Named(vec!["A".into()]));
     Ok(())
 }

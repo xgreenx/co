@@ -27,11 +27,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         else {
             return Ok(Whose::NotYet);
         };
+        let held = self.staff()?.hold_of_merge(task, pr).is_some();
         let task: TaskId = task.id.parse().map_err(|e| Refusal::new(format!("{pr}: {e}")))?;
         let Ok(sha) = line.sha.parse::<Sha>() else {
             return Ok(Whose::NotYet);
         };
-        if self.staff()?.hold.is_some() {
+        if held {
             return Ok(Whose::Untold);
         }
         if line.joint || !Self::is_next(github, line)? {

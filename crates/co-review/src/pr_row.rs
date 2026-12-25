@@ -163,7 +163,8 @@ impl Company<'_> {
     /// Records which row of `task_id`'s plan `pr`, linked by this session's member, is for: `named`, with those
     /// beside it that are recorded already and in place of any other; or else the ones recorded before, or the member's
     /// only open row there. A standing member takes the row with it where nobody has begun it. What is recorded already is
-    /// written no second time. Refused where the member's link does not stand.
+    /// written no second time. Refused where the member's link does not stand, and where the owner's stop holds a row that
+    /// the request would be for no more.
     pub fn row_of(
         &mut self,
         task_id: &TaskId,
@@ -171,9 +172,11 @@ impl Company<'_> {
         named: Option<OpenRow>,
     ) -> Result<RowOfPr, CompanyError> {
         let store = self.store;
-        let (roster, limits) = (self.staff()?, self.build.limits()?);
+        let limits = self.build.limits()?;
         let told = self.questions_of(&store.tasks()?.tasks)?;
         store.write(|write| {
+            // A stop is written under the same lock, so none comes between this read and the link's record.
+            let roster = self.staff()?;
             let task = write.load(task_id.as_str())?;
             let member = task.member_id(&self.session.id);
             if task.prs.get(pr).is_none_or(|by| by != member) {
@@ -197,6 +200,9 @@ impl Company<'_> {
                     }
                 }
             };
+            let last = task.last_rows.get(pr).into_iter().flatten();
+            let dropped = last.filter(|one| **one != row.id() && !beside.contains(one));
+            roster.keeps_rows(&task, pr, dropped)?;
             let begins = match row.cell() {
                 Some(OwnerCell::Free(_) | OwnerCell::Wish(_)) => true,
                 Some(OwnerCell::Only(names)) => names.len() == 1,

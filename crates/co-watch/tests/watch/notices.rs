@@ -12,8 +12,8 @@ use co_core::company::{OWNER, OWNER_LOGIN};
 use co_core::daemon::{Caller, Handler, Reply, Route as _, Serves as _};
 use co_core::{
     Assigned, At, Body, Build, Clock as _, Command, CommandRunner, CompanyRoles, Config, Decision, Done, Env, Home,
-    Limit, MANAGER, MergesWithoutOwner, Never, PrLinked, PrSettled, PrState, PullRequestRef, Refusal, Repo, Routing,
-    RunError, RunRef, Sha, StaffLimits, Unassigned, Verdict,
+    Limit, MANAGER, MergesWithoutOwner, Never, PrLinked, PrRow, PrSettled, PrState, PullRequestRef, Refusal, Repo,
+    Routing, RunError, RunRef, Sha, StaffLimits, Taken, Unassigned, Verdict,
 };
 use co_fixtures::clock::Hands;
 use co_fixtures::github::{Batch, FakeGitHub, ci_at};
@@ -207,7 +207,13 @@ impl Settles for NoParks {
         Vec::new()
     }
 
-    fn settled(&self, pr: &PullRequestRef, _: Option<At>, _: Settling) -> Result<Vec<String>, Refusal> {
+    fn settled(
+        &self,
+        pr: &PullRequestRef,
+        _: Option<At>,
+        _: Settling,
+        _: &BTreeSet<String>,
+    ) -> Result<Vec<String>, Refusal> {
         Err(Refusal::new(format!("no ask waits on {pr}")))
     }
 
@@ -361,9 +367,13 @@ impl Worker {
         let ports = GitHubPorts {
             reads: WorkerReads {
                 staff,
+                plans: Arc::clone(on.store.reading()),
                 limits: on.limits.clone(),
                 checks: Arc::new(HeadChecks::of(Arc::clone(&on.github), Arc::new(Room::opening()))),
-                config: Config::load(&Build::compiled()).expect("the build's tables"),
+                config: Config {
+                    routing: routing.clone(),
+                    ..Config::load(&Build::compiled()).expect("the build's tables")
+                },
                 roles: on.roles.clone(),
                 build: on.build.clone(),
                 reach: Arc::clone(&on.reach),
@@ -1523,6 +1533,29 @@ fn passed_ci_tells_each_reviewer_the_head_left_behind_how_to_read_what_changed()
     for (reviewer, wake) in [("local_architect", Wake::Now), ("local_peer", Wake::Ride)] {
         let waited = format!("{passed}, past your verdict{since}");
         assert_eq!(watched.next(), (reviewer.to_owned(), waited, wake));
+    }
+}
+
+/// Break: tell a reviewer beside the call that asks for the same read, after CI passed or on a head without any.
+#[test]
+fn a_reviewer_the_head_left_behind_hears_nothing_beside_its_call() {
+    for github in [passed_ci(false), open_at(HEAD)] {
+        let watched = Watched::with(github, false, |folder, task| {
+            folder.approve(&task.id, "local_architect", BEFORE);
+        });
+        watched.event(Kind::PullRequest, Some(9));
+        let mut routing = watched.folder.routing().clone();
+        routing.reviewers_called = Some("2026-12-01T00:00:00+00:00".parse().expect("a moment"));
+        let calling = Worker::start(&watched.ground, &routing, false, Arc::new(NoParks));
+        calling.event(Kind::CheckSuite, Some(9));
+        calling.event(Kind::PullRequestReview, Some(9));
+        loop {
+            let heard = calling.next();
+            assert_ne!(heard.0, "local_architect", "{heard:?}");
+            if heard == watched.reviewed() {
+                break;
+            }
+        }
     }
 }
 
@@ -3964,6 +3997,58 @@ fn a_merge_that_answered_its_linkers_merge_line_is_not_told_again() {
     watched.event(Kind::PullRequest, Some(9));
 
     assert_eq!(watched.next(), watched.merged());
+}
+
+/// Breaks: ask nobody's plan before the merge is told, and the member reads of it beside the ask to end its row, from the
+/// merge line's notice or the linker's; take any row of a merged PR for asked, and one held by a person hears nothing.
+#[test]
+fn a_merge_that_asks_its_member_to_end_the_row_is_told_by_that_ask_alone() {
+    let row = |state: &'static str| {
+        move |folder: &TaskFolder, task: &Task| {
+            folder.link(&task.id, &pr(12));
+            let line = format!("| Menu: the page | dry-developer (took; was free (developer)) | | {state} |");
+            let plan = format!("| task | owner | after | state |\n|---|---|---|---|\n{line}\n");
+            fs::write(folder.root().join(&task.id).join("plan.md"), plan).expect("the plan");
+            let taken = Taken {
+                role: "developer".to_owned(),
+                member: "local_developer".to_owned(),
+                name: "dry-developer".to_owned(),
+                row: "Menu".to_owned(),
+                repos: vec![REPO.to_owned()],
+            };
+            let linked = PrRow {
+                url: pull(&pr(12)),
+                row: "Menu".to_owned(),
+                beside: Vec::new(),
+            };
+            for body in [Body::from(taken), Body::from(linked)] {
+                let developer = session("local_developer");
+                folder.append(&task.id, &developer, body, None).expect("the row");
+            }
+        }
+    };
+    let lines = merge_line(&pr(12), HEAD);
+    for (state, records, told) in [("open", &lines[..], 0), ("open", &[][..], 0), ("held", &lines[..], 1)] {
+        let folder = tempfile::tempdir().expect("a folder");
+        let room = folder.room(records);
+        let settles = Arc::new(RoomNotices {
+            room: Arc::clone(&room),
+            clock: Arc::new(Stopped),
+        });
+        let watched = Watched::settling(twelve_settled(PrState::Merged), false, row(state), settles);
+
+        watched.event(Kind::PullRequest, Some(12));
+        watched.event(Kind::PullRequest, Some(9));
+
+        assert_eq!(
+            watched.next(),
+            watched.merged(),
+            "PR 12 brought the linker no notice of its own"
+        );
+        let log = room.read(|mailroom| mailroom.written().messages("local_developer").expect("the log"));
+        let notices = log.into_iter().filter(|sent| sent.sender == WATCHER).count();
+        assert_eq!(notices, told, "{state}, {} records", records.len());
+    }
 }
 
 /// Break: say the merge apart from the linker's freed PR, and it reads it twice.

@@ -230,6 +230,12 @@ impl Offers {
         Offers::by_key(self.duty.offers.pass_on(member, &roster).expect("the offers"))
     }
 
+    /// What the clock tells at `now`, each with its member's key, and when the next rows come up.
+    fn overdue(&self, now: Timestamp) -> (Vec<(String, String)>, Option<Timestamp>) {
+        let (tells, next) = self.duty.offers.overdue(now).expect("the offers");
+        (Offers::by_key(tells), next)
+    }
+
     /// `tells`, each with its member's key or its address.
     fn by_key(tells: Vec<Tell>) -> Vec<(String, String)> {
         let key = |address: String| address.strip_prefix("local_").map(str::to_owned).unwrap_or(address);
@@ -1025,6 +1031,32 @@ fn a_closed_task_takes_what_a_member_learned() {
     );
 }
 
+/// Breaks: say it of a task without features, or read the open row a close leaves as one that builds.
+#[test]
+fn a_feature_without_a_row_is_told_to_the_plans_writer_and_at_the_close() {
+    let case = Case::new();
+    case.daemon();
+    let plan = |feature: &str| {
+        format!(
+            "| task | owner | after | points | feature | state |\n|---|---|---|---|---|---|\n\
+             | Room | free (developer) | any | 1 | {feature} | open |\n"
+        )
+    };
+    let silent = "rows Room say nothing of a feature";
+    assert!(!case.plan(&plan("")).contains(silent));
+    let spec = "## Chat\n\n| name | feature | state |\n|---|---|---|\n| Talk | A task has a chat. |  |\n";
+    fs::write(case.path("spec.md"), spec).expect("the features");
+    assert!(!case.plan(&plan("Talk")).contains(silent));
+    let printed = case.plan(&plan(""));
+    assert!(printed.contains(silent), "{printed}");
+    case.plan(&plan("Talk"));
+
+    let closed = case.step_done("stopped: a trial");
+
+    let left = format!("{0} is closed with features that no row built: {0}/Talk.", case.task);
+    assert!(closed.contains(&left), "{closed}");
+}
+
 /// A plan whose row A the developer owns.
 const OWNED: &str = "| task | owner | files it owns |\n|---|---|---|\n\
 | A. `next_owners` | dry-developer | `build/co/task.py` |\n";
@@ -1176,6 +1208,36 @@ fn a_free_row_goes_to_the_next_member_as_the_turn_of_the_one_before_ends_without
     );
     assert_eq!(offers.over("dev-a"), [], "the row is dev-c's to take");
     assert_eq!(offers.over("dev-c"), [], "nobody else rests");
+}
+
+/// Breaks: wait for the turn's end alone, and dev-b never hears row C while dev-a is busy; pass a row on before its time;
+/// name no next moment, and the clock comes late; or offer a row that was taken.
+#[test]
+fn a_free_row_goes_to_the_next_member_ten_minutes_after_the_last_one_heard_of_it() {
+    let case = Case::new();
+    case.daemon();
+    for key in ["dev-a", "dev-b", "dev-c"] {
+        case.hire(key, "developer");
+    }
+    let mut offers = case.offers();
+    let row = "| C. ring | free (developer) | `build/co/C.py` | 5 |";
+    let offer = case.offer("", "C", row);
+    case.plan(&format!("{POINTED}{row}\n"));
+    case.commit_plan();
+    let before = Timestamp::now();
+    assert_eq!(offers.next(), [("dev-a".to_owned(), offer.clone())]);
+    let (early, next) = offers.overdue(before);
+    let due = next.expect("the row comes up");
+    assert_eq!(early, []);
+    assert!(due.duration_since(before) >= SignedDuration::from_mins(9), "{due}");
+    assert_eq!(offers.overdue(due - SignedDuration::from_secs(1)), (Vec::new(), next));
+    assert_eq!(offers.overdue(due), (vec![("dev-b".to_owned(), offer)], None));
+    let (early, next) = offers.overdue(Timestamp::now());
+    assert_eq!(early, [], "it is dev-b's to take");
+    assert!(next.is_some_and(|next| next >= due));
+    let ran = case.co("dev-b", &["take", &case.task, "C"], "");
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    assert_eq!(offers.overdue(due + SignedDuration::from_hours(1)), (Vec::new(), None));
 }
 
 /// Breaks: drop the mark, and its offer reads like the rest; read every decision as recent, and row C,
@@ -1828,7 +1890,7 @@ impl Desk {
 #[test]
 fn a_subagents_changes_is_one_event_that_tells_the_developer_and_wakes_no_one_else() {
     let desk = Desk::new();
-    desk.approve(&["developer", "peer", "security-auditor"]);
+    desk.approve(&["developer", "peer", "security-auditor", "architect"]);
     let before = desk
         .case
         .folder
@@ -1888,7 +1950,7 @@ fn a_subagents_changes_is_one_event_that_tells_the_developer_and_wakes_no_one_el
 #[test]
 fn changes_reach_the_developer_once_every_seat_has_answered_the_head() {
     let desk = Desk::new();
-    desk.approve(&["developer"]);
+    desk.approve(&["developer", "architect"]);
     desk.judge("security-auditor", &["changes", "--note", "lock order"]);
     assert_eq!(
         desk.inbox("developer"),
@@ -1911,13 +1973,12 @@ fn changes_reach_the_developer_once_every_seat_has_answered_the_head() {
     );
 }
 
-/// test_the_architect_reading_last_brings_the_changes_back_once and test_an_approve_after_the_round_ended_sends_nothing
-/// _again. Break: drop the check of the task before the approve in `send_back`, and the developer is told to fold
+/// test_an_approve_after_the_round_ended_sends_nothing_again. Break: drop the check of the task before the approve in `send_back`, and the developer is told to fold
 /// the same changes twice.
 #[test]
 fn the_changes_go_back_once_however_many_approves_follow() {
     let desk = Desk::new();
-    desk.approve(&["developer", "security-auditor"]);
+    desk.approve(&["developer", "security-auditor", "architect"]);
     desk.judge("peer", &["changes", "--note", "a race"]);
     assert_eq!(
         desk.inbox("developer"),
@@ -1950,7 +2011,7 @@ fn changes_the_team_lead_approved_over_reach_nobody() {
 #[test]
 fn the_last_seats_approve_sends_the_changes_back() {
     let desk = Desk::new();
-    desk.approve(&["developer"]);
+    desk.approve(&["developer", "architect"]);
     desk.judge("team-lead", &["changes", "--note", "a name"]);
     desk.judge("security-auditor", &["changes", "--note", "lock order"]);
     desk.approve(&["peer"]);

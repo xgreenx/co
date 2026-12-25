@@ -16,8 +16,9 @@ use super::awaited::DetailsArgs;
 use super::msg::{ANSWER, Print as _};
 use crate::{Checked, Command, Context};
 
-/// Ask a question of a subtask, a row of its task's plan. It goes to whom your role escalates to and stays in the task until it is answered; the
-/// task doesn't close before. A security hole is no question: send it as a message, to the one who mends it.
+/// Ask a question of a subtask, a row of its task's plan. It goes to whom your role escalates to and stays in the task
+/// until it is answered; the task doesn't close before. A security hole is no question: send it as a message, to the
+/// one who mends it.
 #[derive(Debug, Args)]
 pub struct AskArgs {
     /// The subtask it is asked for, `T-0001/Menu`; the task alone, `T-0001`, only while it has no open subtask.

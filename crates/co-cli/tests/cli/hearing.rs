@@ -494,6 +494,7 @@ fn present_names_the_live_members_and_the_running_wakes() {
     let waking = Waking {
         unread: vec!["M-0001".parse().unwrap()],
         claude: CLAUDE.parse().unwrap(),
+        empty: false,
         cwd: "/w".into(),
         held: false,
         held_at: None,

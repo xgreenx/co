@@ -7,7 +7,7 @@ use std::path::Path;
 use std::str::FromStr;
 
 use co_core::{DecisionId, OneLine as _, Refusal, TaskId};
-use co_store::spec::{COLUMNS, FeatureName, Spec};
+use co_store::spec::{Building, COLUMNS, FeatureName, Spec};
 use co_store::store::Write;
 use co_store::task::{TaskFile, Tasks as _};
 use co_store::{Plan, Points, Row};
@@ -93,6 +93,8 @@ pub struct Named {
     pub features: Vec<FeatureName>,
     /// The task of the new ones; none where all stand.
     pub task: Option<TaskId>,
+    /// Those that stand and that no open row builds.
+    pub unbuilt: Vec<FeatureName>,
 }
 
 impl fmt::Display for Touches {
@@ -312,8 +314,13 @@ impl Company<'_> {
                 name: name.name.clone(),
             });
         }
+        let unbuilt = Company::unbuilt_of(write, &features)?;
         let Some((new, pin)) = new else {
-            return Ok(Named { features, task: None });
+            return Ok(Named {
+                features,
+                task: None,
+                unbuilt,
+            });
         };
         let task = match (&new.task, pin) {
             (Whose::Standing(task), _) => task.clone(),
@@ -335,7 +342,26 @@ impl Company<'_> {
         Ok(Named {
             features,
             task: Some(task),
+            unbuilt,
         })
+    }
+
+    /// Those of `features`, each named with its task, that no open row of the tasks in `write` builds.
+    fn unbuilt_of(write: &Write<'_>, features: &[FeatureName]) -> Result<Vec<FeatureName>, CompanyError> {
+        let of: BTreeSet<&str> = features
+            .iter()
+            .filter_map(|feature| feature.task.as_ref().map(TaskId::as_str))
+            .collect();
+        if of.is_empty() {
+            return Ok(Vec::new());
+        }
+        let tasks = write.tasks()?.tasks;
+        let building = Building::of(&of, &tasks, |id| write.text(id, TaskFile::Plan))?;
+        let idle = |feature: &&FeatureName| {
+            let task = feature.task.as_ref().map_or("", TaskId::as_str);
+            building.open(task, &feature.name).next().is_none()
+        };
+        Ok(features.iter().filter(idle).cloned().collect())
     }
 
     /// Writes `new` into the `spec.md` and the plan of `task_id`, each by the checks of a hand write; a new row names

@@ -228,7 +228,7 @@ pub enum QuestionError {
     Epic {
         /// The task.
         task: TaskId,
-        /// Its open rows.
+        /// Its open rows; none where the asker is not to see them.
         rows: Vec<String>,
     },
     /// The item's task keeps its texts.
@@ -253,6 +253,9 @@ struct Subtasks<'a> {
 
 impl fmt::Display for Subtasks<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.rows.is_empty() {
+            return write!(f, "one, as `{}/ROW`", self.task);
+        }
         let named: Vec<String> = self.rows.iter().map(|row| format!("`{}/{row}`", self.task)).collect();
         f.write_str(&named.join(" or "))
     }
@@ -1075,7 +1078,12 @@ impl Answer<AskRoute> for Questioning {
         if !scene.task.open() {
             return Err(QuestionError::Closed(task.clone()).into());
         }
-        scene.one_subtask(&ask.about)?;
+        scene.one_subtask(&ask.about).or_else(|refused| match refused {
+            QuestionError::Epic { task, .. } if !self.shows(&scene, by)? => {
+                Err(Refusal::from(QuestionError::Epic { task, rows: Vec::new() }))
+            }
+            refused => Err(refused.into()),
+        })?;
         let plan = scene.plan.rows();
         let unknown = [&ask.needs, &ask.told]
             .into_iter()
@@ -1227,6 +1235,18 @@ impl Answer<MineRoute> for Questioning {
                 })
                 .collect()
         }))
+    }
+}
+
+impl Questioning {
+    /// Whether the texts of the task of `scene` are for the caller.
+    fn shows(&self, scene: &Scene, by: &answer::Asking) -> Result<bool, Refusal> {
+        let caller = Session {
+            id: by.member.as_str().to_owned(),
+            claude: None,
+        };
+        let closed = self.build.closed_tasks()?;
+        Ok(scene.directory().shows(&scene.task, &caller, &closed))
     }
 }
 

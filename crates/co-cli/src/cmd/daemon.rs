@@ -2,6 +2,7 @@
 
 pub mod closedplaces;
 pub mod deciding;
+pub mod fresh;
 mod givesback;
 pub mod hearing;
 pub mod managers;
@@ -70,6 +71,7 @@ use co_usage::{Places, Tally};
 use co_watch::alertwatch::{DailyLine, Kubectl, SiteAlerts};
 use co_watch::approved::Approved;
 use co_watch::authorless::Authorless;
+use co_watch::calls::{self, CallBoard, CallNews, Calls};
 use co_watch::checks::Checks;
 use co_watch::conflicts::{ConflictNews, Conflicts, ConflictsHeard};
 use co_watch::deploys::{DeployRow, Deploys, Heard, RunNews};
@@ -400,6 +402,9 @@ struct Shared {
     offers: OfferNews,
     /// The same for the lines that merge by themselves.
     merges: OfferNews,
+    /// What the routes heard of the requests whose reviewers are called, and where their open seats are shown.
+    calls: CallNews,
+    board: CallBoard,
     sending: Sending,
     /// What is heard of Docker; none without its keeper.
     docker: Option<DockerHeard>,
@@ -513,6 +518,8 @@ impl Daemon {
         let (conflicts, conflicts_heard) = ConflictNews::of();
         let offers = OfferNews::of(Arc::clone(&room));
         let merges = OfferNews::of(Arc::clone(&room));
+        let calls = CallNews::of(Arc::clone(&room));
+        let board = CallBoard::default();
         let docker = self.docker(&room, &kept)?;
         let followed = Followed {
             runs: Arc::new(news),
@@ -520,6 +527,8 @@ impl Daemon {
             conflicts: Arc::new(conflicts),
             offers: offers.clone(),
             merges: merges.clone(),
+            calls: calls.clone(),
+            board: board.clone(),
             docker: docker.as_ref().map(DockerKeep::desk),
         };
         let staff = Arc::clone(&kept);
@@ -540,6 +549,8 @@ impl Daemon {
             conflicts: conflicts_heard,
             offers,
             merges,
+            calls,
+            board,
             sending: routes.sending(),
             docker: docker.as_ref().map(DockerKeep::heard),
         };
@@ -688,6 +699,7 @@ impl Daemon {
         let ports = GitHubPorts {
             reads: WorkerReads {
                 staff,
+                plans: Arc::clone(self.store.reading()),
                 limits: self.limits()?,
                 checks,
                 config: self.config.clone(),
@@ -880,6 +892,8 @@ impl Daemon {
             conflicts,
             offers,
             merges,
+            calls,
+            board,
             sending,
             docker,
         } = shared;
@@ -964,9 +978,25 @@ impl Daemon {
             sends: duties.sends.clone(),
             github: self.github(),
             known: self.known.clone(),
+            routing: self.config.routing.clone(),
             looked: Looked::default(),
         };
         running.start(&duties, leads).map_err(started)?;
+        if self.config.routing.reviewers_called.is_some() {
+            let calls = Calls {
+                staff: Arc::clone(&kept),
+                store: Arc::clone(self.store.reading()),
+                sends: duties.sends.clone(),
+                github: self.github(),
+                known: self.known.clone(),
+                config: self.config.clone(),
+                attendance: Present(self.standings(room, self.limits()?)),
+                news: calls,
+                board,
+                looked: calls::Looked::default(),
+            };
+            running.start(&duties, calls).map_err(started)?;
+        }
         let last = LastMerge {
             staff: Arc::clone(&kept),
             store: Arc::clone(self.store.reading()),
@@ -1038,6 +1068,11 @@ impl Daemon {
         let offers = Offers::of(Arc::clone(&kept), sending, self.github(), judge, offers);
         running.start(&duties, offers).map_err(started)?;
         running.start(&duties, self.resolved(room, &kept)).map_err(started)?;
+        let overdue = passing::Overdue {
+            offers: self.offers(room, &kept),
+            next: None,
+        };
+        running.start(&duties, overdue).map_err(started)?;
         let rowfree = Rowfree {
             store: Arc::clone(self.store.reading()),
             sends: duties.sends.clone(),

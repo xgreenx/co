@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use co_core::{At, PullRequestRef};
+use co_core::{At, PullRequestRef, WATCHER};
 use co_store::called::called;
 use co_store::roster::Directory;
 
@@ -60,7 +60,7 @@ impl Move<'_> {
             to: vec![to.to_owned()],
             address: directory.label(to).to_owned(),
             answer: false,
-            asks_back: false,
+            asks_back: ask.sender == WATCHER,
             follows: None,
             reply: Some(ask.id),
             moved_from: Some(self.from.to_owned()),
@@ -75,7 +75,11 @@ impl Move<'_> {
         let left = format!("{pr} moved to {second}, who reads it now: don't read it.");
         let reads = format!("{second} reads {pr} now: {first} had not begun it.");
         let id = moved.id.next();
-        let records = vec![word(self.from, left, id), word(&ask.sender, reads, id.next())];
+        let mut records = vec![word(self.from, left, id)];
+        // The watcher reads nothing.
+        if ask.sender != WATCHER {
+            records.push(word(&ask.sender, reads, id.next()));
+        }
         Some(([vec![Record::Sent(moved)], records].concat(), to.to_owned()))
     }
 }

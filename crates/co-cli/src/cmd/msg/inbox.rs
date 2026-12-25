@@ -4,10 +4,13 @@ use super::{ANSWER, Mail, Print as _};
 use clap::Args;
 use co_core::daemon::{Daemon, Unanswered, ask};
 use co_core::{Home, Refusal};
-use co_messages::envelope::{Delivery, InboxAsk, InboxRoute, MessageId, PromptRoute, ReadRoute, Received, ShowRoute};
+use co_messages::envelope::{
+    Delivery, InboxAsk, InboxRoute, MessageId, PromptRoute, ReadRoute, Received, ShowRoute, StandsRoute,
+};
 use co_messages::messages::Prompt as Delivered;
 use co_messages::msg::shown::{Footer, Header, Shown as Carried};
 use co_messages::queue::QueueCheck;
+use co_review::fresh::{Due, FreshAsk, FreshRoute};
 use co_session::summon::Summon;
 use std::fmt;
 use std::io::Write;
@@ -104,11 +107,29 @@ impl Unread {
 #[derive(Debug, Args)]
 pub struct Prompt {
     /// Print the messages themselves, for a session that runs this in the background.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "clears")]
     pub text: bool,
+    /// The caller's conversation, for a program that can clear it: once its memory is needed no more, the line says so
+    /// and names no message.
+    #[arg(long, value_name = "CONVERSATION")]
+    pub clears: Option<String>,
 }
 
 impl Prompt {
+    /// What the member's empty conversation reads first, where nothing needs `conversation` any more and its note stands;
+    /// none while the owner's hold or a person's stop does.
+    fn begins(conversation: String, daemon: &dyn Daemon) -> Result<Option<String>, Unanswered> {
+        if ask::<StandsRoute>(daemon, &(), ANSWER)?.is_some() {
+            return Ok(None);
+        }
+        let asked = FreshAsk {
+            conversation,
+            clears: true,
+        };
+        let due = ask::<FreshRoute>(daemon, &asked, ANSWER)?;
+        Ok(due.filter(Due::noted).map(|due| due.begins()))
+    }
+
     /// How it meets the caller's queue.
     pub fn queue(&self) -> QueueCheck {
         QueueCheck::Read
@@ -117,6 +138,16 @@ impl Prompt {
     /// Runs it, to the exit code it ends with. A refusal is the empty prompt: the mod asks again on its
     /// next ring.
     pub fn run(self, mail: &mut Mail<'_>) -> Result<ExitCode, Refusal> {
+        let begins = self
+            .clears
+            .map(|conversation| Prompt::begins(conversation, mail.daemon));
+        let begins = begins.transpose().unwrap_or_else(|error| {
+            tracing::warn!(%error, "whether the member begins a new conversation was not read");
+            None
+        });
+        if let Some(first) = begins.flatten() {
+            return Prompt::print(&Delivered::clearing(first), mail);
+        }
         let (prompt, whole) = match ask::<PromptRoute>(mail.daemon, &(), ANSWER) {
             Ok(Delivery::Carries(messages)) => (Delivered::naming(&messages), messages),
             Ok(Delivery::Wait(wait)) => (Delivered::after(wait), Vec::new()),
@@ -132,11 +163,17 @@ impl Prompt {
                 mail.out.print(format_args!("{shown}\n"))?;
             }
         } else {
-            let line = prompt
-                .line()
-                .map_err(|e| Refusal::new(format!("the prompt did not serialize: {e}")))?;
-            mail.out.print(format_args!("{line}\n"))?;
+            return Prompt::print(&prompt, mail);
         }
+        Ok(ExitCode::SUCCESS)
+    }
+
+    /// Prints the line that the mod reads.
+    fn print(prompt: &Delivered, mail: &mut Mail<'_>) -> Result<ExitCode, Refusal> {
+        let line = prompt
+            .line()
+            .map_err(|e| Refusal::new(format!("the prompt did not serialize: {e}")))?;
+        mail.out.print(format_args!("{line}\n"))?;
         Ok(ExitCode::SUCCESS)
     }
 }

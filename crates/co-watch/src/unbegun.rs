@@ -9,8 +9,7 @@ use std::io;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use co_core::{DecisionId, Presence, PullRequestRef, Refusal, StaffRow, TEAM_LEAD, Work};
-use co_github::NoCarry;
+use co_core::{DecisionId, MANAGER, Presence, PullRequestRef, Refusal, StaffRow, TEAM_LEAD, WATCHER, Work};
 use co_messages::envelope::{MessageId, Seq};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::{Sent, Wake};
@@ -20,7 +19,6 @@ use co_messages::msg::moved::Move;
 use co_messages::msg::notices::{NoticeError, WatcherSends};
 use co_store::index::Index;
 use co_store::roster::Directory;
-use co_store::task::{Cast, Task};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -29,7 +27,7 @@ use crate::duty::{Duty, News, Tell};
 
 /// How long a member has to begin an ask.
 pub const BEGIN: SignedDuration = SignedDuration::from_mins(10);
-/// How long an ask, or the turn it waited for, is news.
+/// How long an ask is news.
 const FRESH: SignedDuration = SignedDuration::from_hours(24);
 /// The most asks one pass tells of. More that run out together are a fault of the count, not of their readers.
 const MOST: usize = 10;
@@ -127,38 +125,21 @@ pub enum UnbegunError {
 /// A pull request as the task that links it tells of a review its author asks.
 struct Review {
     pr: PullRequestRef,
+    /// The session of the member that linked it.
+    author: String,
     /// The members with a verdict on it, its author's own included.
     judged: BTreeSet<String>,
-    /// When the reader's turn came; none where every reader's is there from the start.
-    turn: Option<Turn>,
-}
-
-/// The turn of a reader that reads last, after other reviewers' approves.
-enum Turn {
-    /// Some of those approves are missing.
-    Ahead,
-    /// The last verdict before it was given then.
-    Came(Timestamp),
-}
-
-impl Turn {
-    /// When a review of this turn became its reader's: at the turn, else when it was asked.
-    fn since(turn: Option<&Turn>, asked: Timestamp) -> Timestamp {
-        match turn {
-            Some(Turn::Came(at)) => asked.max(*at),
-            Some(Turn::Ahead) | None => asked,
-        }
-    }
 }
 
 impl Review {
-    /// The review `ask` asks of a member in the position `role`; none where it links no pull request, more than one,
-    /// or one whose author did not send it.
-    fn of(index: &Index, ask: &Sent, role: &str) -> Option<Review> {
+    /// The review `ask` asks; none where it links no pull request, more than one, or one that neither its author nor the
+    /// watcher asks about.
+    fn of(index: &Index, ask: &Sent) -> Option<Review> {
         let pr = PullRequestRef::sole_link(&ask.text)?;
         let subject = (&pr).into();
         let task = index.task_of(&subject).ok().flatten()?;
-        if task.prs.get(&pr)? != task.member_id(&ask.sender) {
+        let author = task.member_id(task.prs.get(&pr)?).to_owned();
+        if ask.sender != WATCHER && author != task.member_id(&ask.sender) {
             return None;
         }
         let judged = task
@@ -167,31 +148,14 @@ impl Review {
             .filter(|entry| entry.verdict().is_some())
             .map(|entry| task.member_id(&entry.event.session).to_owned())
             .collect();
-        let turn = Turn::of(task, &pr, role);
-        Some(Review { pr, judged, turn })
+        Some(Review { pr, author, judged })
     }
-}
 
-impl Turn {
-    /// The turn on `pr` of a member in the position `role`; none for a position that waits for no other.
-    fn of(task: &Task, pr: &PullRequestRef, role: &str) -> Option<Turn> {
-        let thread = task.thread(&pr.into());
-        let sha = Task::head(&thread);
-        let required = task.required_at(&pr.into(), &thread, sha);
-        let last = |cast: &Cast<'_>| {
-            cast.reads_last(&required)
-                .iter()
-                .any(|group| group.iter().any(|r| r == role))
-        };
-        if !last(&Cast::default()) {
-            return None;
-        }
-        let Ok(reviews) = task.turns(&mut NoCarry).reviews(pr, sha);
-        if last(&Cast(reviews.into_values().collect())) {
-            return Some(Turn::Ahead);
-        }
-        let given = thread.iter().filter(|entry| entry.counted().is_some());
-        given.map(|entry| entry.event.at.into()).max().map(Turn::Came)
+    /// Who gets the answer to the watcher's call of `reader`: the author. None where it asks the author itself, or one
+    /// whose seat no other member takes.
+    fn author_of_call(&self, reader: &StaffRow) -> Option<&str> {
+        let alone = [TEAM_LEAD, MANAGER].contains(&reader.role.as_str());
+        (!alone && reader.session != self.author).then_some(&self.author)
     }
 }
 
@@ -276,7 +240,7 @@ impl<A: Attendance> Unbegun<A> {
         let takes = |row: &&StaffRow| {
             row.role == reader.role
                 && row.session != reader.session
-                && row.session != ask.sender
+                && row.session != review.author
                 && !matches!(row.state, Presence::Working | Presence::Stuck | Presence::Off)
                 && !review.judged.contains(&row.session)
                 && self.sends.limits.over(&row.name, Work::Message(&ask.text)).is_none()
@@ -374,30 +338,24 @@ impl<A: Attendance> Duty for Unbegun<A> {
             directory: &members.directory,
         };
         let row = |member: &str| rows.iter().find(|row| row.session == member);
-        let between = |(held, over): (Held, Over)| {
-            let (reader, asker) = (row(&held.0)?, row(&over.ask.sender)?);
-            Some((held, over, Between { reader, asker }))
-        };
-        let waiting: Vec<_> = waiting.into_iter().filter_map(between).collect();
-        let reviews: Vec<_> = self.staff.read(|index, _| {
-            let read = |(_, over, between): &(Held, Over, Between<'_>)| {
-                (over.settled(index), Review::of(index, &over.ask, &between.reader.role))
+        let read: Vec<_> = self.staff.read(|index, _| {
+            let read = |(held, over): (Held, Over)| {
+                let review = Review::of(index, &over.ask);
+                (over.settled(index), review, held, over)
             };
-            waiting.iter().map(read).collect()
+            waiting.into_iter().map(read).collect()
         })?;
         let (mut due, mut stale) = (Vec::new(), Vec::new());
-        for ((held, over, between), (settled, review)) in waiting.into_iter().zip(reviews) {
-            match review.as_ref().and_then(|review| review.turn.as_ref()) {
-                Some(Turn::Ahead) => continue,
-                Some(Turn::Came(at)) if *at + BEGIN > now => {
-                    self.clocks.began.insert(held, *at);
-                    continue;
-                }
-                Some(Turn::Came(_)) | None => {}
-            }
-            let turn = review.as_ref().and_then(|review| review.turn.as_ref());
-            if !settled && now.duration_since(Turn::since(turn, over.ask.at.into())) <= FRESH {
-                due.push((held, over, review, between));
+        for (settled, review, held, over) in read {
+            let asker = match over.ask.sender.as_str() {
+                WATCHER => review.as_ref().and_then(|review| review.author_of_call(row(&held.0)?)),
+                sender => Some(sender),
+            };
+            let Some((reader, asker)) = row(&held.0).zip(asker.and_then(row)) else {
+                continue;
+            };
+            if !settled && now.duration_since(over.ask.at.into()) <= FRESH {
+                due.push((held, over, review, Between { reader, asker }));
             } else {
                 stale.push(held);
             }
