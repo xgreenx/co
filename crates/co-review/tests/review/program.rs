@@ -231,7 +231,7 @@ fn a_live_note_gets_its_row_and_the_row_closed_as_done_ends_it() -> Outcome {
     };
     let results = [Proof::Link("https://example.org/program".to_owned())];
     let seen = "the program on a saved session: it refuses".parse()?;
-    let parts = ["1-9=done".parse()?];
+    let parts = ["1-6=done".parse()?];
     let program = Done {
         results: &results,
         seen: Some(&seen),

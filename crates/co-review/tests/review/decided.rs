@@ -119,7 +119,7 @@ fn the_page_moves_a_decision_to_over_as_its_row_and_its_task_close() -> Outcome 
     desk.write_as("manager", PrSettled { url, state })?;
     let left = [Proof::Link(pr!(9).to_owned())];
     let seen = "the page on the installed program: it opens".parse()?;
-    let parts = ["1-9=done".parse()?];
+    let parts = ["1=done".parse()?];
     co.finish(
         desk.id(),
         "A",

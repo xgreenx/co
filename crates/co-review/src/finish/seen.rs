@@ -66,13 +66,11 @@ impl Ending<'_> {
         }
         let (task, id) = (&self.task.id, self.row.id());
         let mut why = String::new();
-        let left = done
-            .results
-            .iter()
-            .map(|proof| format!(" --result {:?}", proof.to_string()));
+        let quoted = |flag, text: String| format!(" --{flag} {}", shlex::try_quote(&text).unwrap_or_default());
+        let left = done.results.iter().map(|proof| quoted("result", proof.to_string()));
         let parts = done.parts.iter().map(|part| format!(" --part {part}"));
         let mut typed: String = left.chain(parts).collect();
-        typed.extend(done.seen.map(|seen| format!(" --seen {:?}", seen.to_string())));
+        typed.extend(done.seen.map(|seen| quoted("seen", seen.to_string())));
         if unseen {
             why += "It changes a program, so say what was seen of it live. Look at it where it runs, then say in one line \
                     what you ran or looked at, where, and what it showed. Not live yet? Then it stays open until it is.\n";

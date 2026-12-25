@@ -109,7 +109,7 @@ fn a_merged_request_of_the_owner_ends_the_row_and_the_log_says_so() -> Outcome {
         dropped: None,
         seen: Some(LOOK.into()),
         parts: vec![PartEnd {
-            says: "A. one".into(),
+            says: "one".into(),
             row: None,
         }],
     };
@@ -363,7 +363,7 @@ fn a_row_that_changes_a_program_ends_with_what_was_seen_of_it_live() -> Outcome 
     let task = &desk.task;
     for left in [&page, &found] {
         let refused = desk.ends("dev-row", "A", unseen(left)).refused();
-        let again = format!("\nco finish {task} A --result \"{}\" --part 1=done --seen \"<", left[0]);
+        let again = format!("\nco finish {task} A --result {} --part 1=done --seen \"<", left[0]);
         assert!(refused.contains(&again), "{refused}");
     }
     let refused = desk.ends("dev-row", "C", unseen(&page)).refused();
@@ -373,7 +373,7 @@ fn a_row_that_changes_a_program_ends_with_what_was_seen_of_it_live() -> Outcome 
     assert_eq!(desk.ended("dev-row", "A", done(&page))?.results, [page[0].to_string()]);
     let shown = Page::of(desk.store(), &desk.task()?, None, None)?.to_string();
     assert!(
-        shown.contains(&format!("stood\n  A: {LOOK}\n    done: A. one\n")),
+        shown.contains(&format!("stood\n  A: {LOOK}\n    done: one\n")),
         "{shown}"
     );
     Ok(())
@@ -422,7 +422,7 @@ fn a_row_ends_once_each_of_its_sentences_is_done_or_has_a_row() -> Outcome {
     let open = "for these:\n2. It shows a. B and a link.\n3. A test holds each\nWhat is not done";
     assert!(refused.contains(open), "{refused}");
     let again = format!(
-        "co finish {task} A --result \"{}\" --part 1=done --seen \"{LOOK}\" --part 2-3=done",
+        "co finish {task} A --result {} --part 1=done --seen '{LOOK}' --part 2-3=done",
         page[0]
     );
     assert!(refused.ends_with(&again), "{refused}");

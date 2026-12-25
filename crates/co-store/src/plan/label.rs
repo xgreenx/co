@@ -143,10 +143,11 @@ fn tidy(text: &str) -> String {
     })
 }
 
-/// The sentences of `label`, without its tags and marks of bold and code. A stop inside parentheses, code or a word ends none,
-/// nor does one that a small letter follows.
+/// The sentences of `label`, without the row's id, its tags and its marks of bold and code. A stop inside parentheses, code
+/// or a word ends none, nor does one that a small letter follows.
 pub(crate) fn sentences(label: &str) -> Vec<String> {
-    let text = TAG.replace_all(label, "$1");
+    let own = without_id(label);
+    let text = TAG.replace_all(&own, "$1");
     let (mut sentences, mut from, mut depth, mut code) = (Vec::new(), 0, 0_usize, false);
     for (at, c) in text.char_indices() {
         match c {
