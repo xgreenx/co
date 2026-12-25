@@ -9,7 +9,7 @@ use std::process::Command;
 
 use co_command::git::{GitSettings, PublicClones};
 use co_command::push::{PushSearch, Unsearched};
-use co_command::shim::Public;
+
 use co_core::Env;
 use co_core::company::CHECKOUT;
 use co_fixtures::Program as _;
@@ -76,7 +76,7 @@ impl Clone {
     /// The answer to git's request for a login for `repo`, made here.
     fn asks(&self, repo: &str) -> Result<(), Unsearched> {
         let public = ["ada/co", "ada/co-page"].map(|repo| repo.parse().expect("a repo"));
-        let search = PushSearch::new(Some(Public::new(public.into(), "search")), self.hooks());
+        let search = PushSearch::new(public.into(), self.hooks());
         let request = format!("protocol=https\nhost=github.com\npath={repo}.git\n");
         search.check(&request, self.home.path(), &self.env)
     }

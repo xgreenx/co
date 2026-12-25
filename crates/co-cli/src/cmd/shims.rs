@@ -267,16 +267,17 @@ impl RealGh<'_> {
     /// Runs `real` from the folder `cwd` in place of this process, as [`RealGh::run`] says; returns only why it
     /// could not.
     fn exec(&self, real: &str, cwd: &str) -> String {
-        let public = match Public::of(self.build) {
+        // gh finds its settings and its login under HOME, which a command can set for itself.
+        let home = match Home::of_user() {
+            Ok(home) => home,
+            Err(e) => return format!("this user's home folder: {e}"),
+        };
+        let public = match Public::of(self.build, &home) {
             Ok(public) => public,
             Err(e) => return format!("the public repositories, in build/company.toml: {e}"),
         };
-        // gh finds its settings and its login under HOME, which a command can set for itself.
         let mut env = self.env.clone();
-        match Home::of_user() {
-            Ok(home) => env.0.insert("HOME".into(), home.path().into()),
-            Err(e) => return format!("this user's home folder: {e}"),
-        };
+        env.0.insert("HOME".into(), home.path().into());
         let acts = Acts::installed(self.build);
         let shim = Shim {
             real,

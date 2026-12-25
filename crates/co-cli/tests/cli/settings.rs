@@ -129,8 +129,7 @@ fn one_program_serves_the_company_of_the_file_beside_it() -> Outcome {
     Ok(())
 }
 
-/// A checkout of the sample company, with a search that holds back each text with `zebra` in it, and the home that
-/// `co settings check` runs in.
+/// A checkout of the sample company, and the home that `co settings check` runs in.
 struct Checkout(TempDir, TempDir);
 
 impl Checkout {
@@ -143,9 +142,6 @@ impl Checkout {
             .arg(dir.path())
             .status()?;
         assert!(copied.success());
-        dir.path()
-            .join("build/names.sh")
-            .script("#!/bin/sh\n! grep -q zebra\n")?;
         Ok(Checkout(dir, tempfile::tempdir()?))
     }
 
@@ -239,6 +235,11 @@ fn each_kind_of_line_is_asked_of_the_checkout() -> Outcome {
         ),
         ("gives = \"taken\"", "gives = { over = \"off\" }", "dev-1 takes it"),
         ("held = false", "held = true", "\"The page loads faster.\" goes out"),
+        (
+            "The page loads faster.",
+            "your-company loads faster.",
+            "\"your-company loads faster.\" is held back",
+        ),
     ] {
         let faults = Checkout::open()?.turned(expected, from, to)?.faults()?;
         assert!(faults.iter().any(|fault| fault.contains(told)), "{told}: {faults:#?}");
