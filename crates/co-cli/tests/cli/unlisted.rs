@@ -113,7 +113,7 @@ fn the_same_reply_again_ends_the_turn_and_asks_no_judge() -> Result<(), Box<dyn 
 fn a_question_that_stays_off_the_list_holds_three_replies_in_a_row() -> Result<(), Box<dyn Error>> {
     let desk = Desk::of(MANAGER)?;
     let ask = format!("ASK: {ASKED}");
-    for reply in ["One.", "Two.", "Three."] {
+    for reply in [ASKED, "Two.", "Three."] {
         assert_eq!(desk.ends(reply, &ask)?.went, Went::Held, "{reply}");
     }
     let fourth = desk.ends("Four.", &ask)?;
