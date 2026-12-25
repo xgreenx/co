@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::io;
+use std::mem;
 use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -229,7 +230,9 @@ impl Turn {
         self.entry.place = None;
         // The next turn takes it anew, and would wait for itself.
         self.build = None;
-        self.lock = self.runs.moved(&self.entry)?;
+        let old = mem::replace(&mut self.lock, self.runs.moved(&self.entry)?);
+        // Closing it frees nobody: it is this process's standard input too.
+        old.unlock().map_err(TurnError::Lock)?;
         Ok(self)
     }
 

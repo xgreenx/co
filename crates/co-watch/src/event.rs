@@ -3,7 +3,7 @@
 use crate::hook::{Delivery, Kind};
 use co_core::daemon::Route;
 use co_core::{PullRequestRef, Repo, Sha};
-use co_github::{PostId, WrittenBy};
+use co_github::{Base, PostId, WrittenBy};
 use serde::{Deserialize, Serialize};
 use std::ops::Not;
 
@@ -38,6 +38,9 @@ pub struct GitHubEvent {
     /// The file of the workflow a run is of, such as `ci.yml`; none for any other event.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workflow: Option<String>,
+    /// What the pull request merges into, as its own event names it; none for any other event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<Base>,
 }
 
 /// What an event of a pull request did to it.
@@ -99,6 +102,7 @@ impl GitHubEvent {
             change: None,
             branch: None,
             workflow: None,
+            base: None,
         }
     }
 }

@@ -748,11 +748,12 @@ impl Head {
 }
 
 /// The branch a PR merges into, and the commit GitHub compares the PR with.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Base {
     /// The branch.
     pub branch: String,
-    /// The commit of that branch GitHub last compared the PR with; it can lag behind the branch's tip.
+    /// The commit of that branch GitHub last compared the PR with; it can lag behind the branch's tip, and moves with
+    /// an event of the PR alone.
     pub tip: Sha,
 }
 

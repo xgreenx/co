@@ -46,6 +46,7 @@ impl Asked {
             number: Some(number),
             branch: None,
             workflow: None,
+            base: None,
             head: Some(HEAD.parse().expect("a sha")),
             outside: None,
             going,
