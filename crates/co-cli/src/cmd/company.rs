@@ -134,14 +134,7 @@ pub enum ForwardArgs {
     /// Let go of a row you took, with how far you came and a question it waits for: the row's owner cell reads again
     /// what your take replaced, and once the question is answered the row is offered, first to you. Run it in the
     /// clone of the work, pushed: the one who goes on reads its branch.
-    Leave {
-        /// The question the row waits for, about its row: `T-0001/Menu`.
-        #[command(flatten)]
-        ask: AskArgs,
-        /// How far you came.
-        #[command(flatten)]
-        summary: SummaryArgs,
-    },
+    Leave(Box<LeaveArgs>),
     /// End one member's role on a running task (manager).
     Unassign {
         /// The task.
@@ -232,6 +225,17 @@ impl Command for CompanyArgs {
             CompanyArgs::Resolve(args) => checked.hand(ctx, args),
         }
     }
+}
+
+/// `co leave`: the question a row waits for, and how far its member came.
+#[derive(Debug, Args)]
+pub struct LeaveArgs {
+    /// The question the row waits for, about its row: `T-0001/Menu`.
+    #[command(flatten)]
+    ask: AskArgs,
+    /// How far you came.
+    #[command(flatten)]
+    summary: SummaryArgs,
 }
 
 /// How far a member came with a row it lets go, each part for the one who goes on with it.
@@ -361,7 +365,8 @@ impl Command for ForwardArgs {
                     Post::landed(ended, format!("the messages that rows of {id} are done"));
                 }
             }
-            ForwardArgs::Leave { mut ask, summary } => {
+            ForwardArgs::Leave(leave) => {
+                let LeaveArgs { mut ask, summary } = *leave;
                 let Some(row) = ask.about.row.clone() else {
                     return Err(Refusal::new(format!(
                         "name the row you let go with its task: co leave {}/<row> \"<question>\" ...",

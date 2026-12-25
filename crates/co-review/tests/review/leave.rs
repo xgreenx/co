@@ -8,7 +8,7 @@ use co_fixtures::store::git;
 use co_review::leave::Leaving;
 use co_store::raised::Stands;
 
-use crate::fixture::{Desk, Outcome, Refused, question, unanswered};
+use crate::fixture::{Desk, LATER, Outcome, Refused, question, unanswered};
 
 /// A plan with one row free for a developer.
 const PLAN: &str = "| row | owner | state |\n|---|---|---|\n| A. the gate | free (developer) | open |\n";
@@ -114,7 +114,7 @@ fn a_take_waits_for_the_question_a_row_was_let_go_with() -> Outcome {
             desk.task
         )
     );
-    let ended = Stands::Ended(crate::fixture::LATER.parse()?);
+    let ended = Stands::Ended(LATER.parse()?);
     desk.questions.0.replace(Some(vec![question("Q-0012", ended)?]));
     desk.questions
         .1
