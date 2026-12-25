@@ -175,6 +175,7 @@ impl Send {
             Places::asked(merge, head, &text)
         });
         let aimless = merge.is_some() && What::said(&text).is_none();
+        let unasked = merge.is_none().then(|| Unasked::of(&self.to, &text)).flatten();
         let held = !self.notice && (self.ask || self.re.is_none());
         let unheld = !held && self.to != OWNER_WORD && asks(&text);
         let (sent, told) = match self.re {
@@ -227,6 +228,9 @@ impl Send {
         }
         if let Some(told) = told {
             mail.out.print(told)?;
+        }
+        if let Some(unasked) = unasked {
+            mail.out.print(unasked)?;
         }
         if let Some(landing) = landing {
             mail.out.print(&landing)?;
@@ -313,6 +317,48 @@ impl fmt::Display for Told<'_> {
             ),
             Told::New { item, to } => writeln!(f, "{item} is no message of {to}'s to you, so it went as a new message"),
         }
+    }
+}
+
+/// A text sent without `--merge` whose first line that isn't empty opens as a merge line does, `merge <link>`: nothing
+/// merges by it, and its writer would wait. A quoted line opens with `>` and is none.
+struct Unasked<'a> {
+    /// Whom it went to.
+    to: &'a str,
+    /// The pull request it names.
+    pr: PullRequestRef,
+    /// The head it names after `at`; none where it names none.
+    sha: Option<String>,
+}
+
+impl<'a> Unasked<'a> {
+    /// The merge line that `text`, sent to `to`, seems to be; none where it opens otherwise.
+    fn of(to: &'a str, text: &str) -> Option<Unasked<'a>> {
+        let line = text
+            .lines()
+            .map(|line| line.replace("**", ""))
+            .find(|line| !line.trim().is_empty())?;
+        let mut words = line.split_whitespace().map(|word| word.trim_end_matches([',', '.']));
+        words.next().filter(|word| word.eq_ignore_ascii_case("merge"))?;
+        let pr = words.next()?.parse().ok()?;
+        let sha = words
+            .next()
+            .filter(|word| *word == "at")
+            .and_then(|_| words.next())
+            .map(str::to_owned);
+        Some(Unasked { to, pr, sha })
+    }
+}
+
+impl fmt::Display for Unasked<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Unasked { to, pr, sha } = self;
+        let sha = sha.as_deref().unwrap_or("<head>");
+        writeln!(
+            f,
+            "it opens as a merge line does, and merges nothing: `co msg send {to} --merge {pr} --sha {sha} --body-file -`, \
+             without that line, makes it one"
+        )
     }
 }
 
