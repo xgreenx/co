@@ -39,6 +39,24 @@ pub static HELD: LazyLock<String> =
 /// The watcher's word when the owner lifts the hold.
 pub static LIFTED: LazyLock<String> =
     LazyLock::new(|| format!("{OWNER} lifts the hold: go on with your work. What came meanwhile is in your inbox."));
+/// How the watcher's word of a hold that lets rows go on begins.
+static HELD_BUT: LazyLock<String> = LazyLock::new(|| format!("{OWNER} stops all work but "));
+
+/// The watcher's word when the owner holds all work but the rows `except`, each `T-0001/Row`.
+pub fn held_but<'r>(except: impl IntoIterator<Item = &'r String>) -> String {
+    let rows: Vec<&str> = except.into_iter().map(String::as_str).collect();
+    format!(
+        "{}{}: go on with those alone and start nothing else until the lift.",
+        *HELD_BUT,
+        rows.join(", ")
+    )
+}
+
+/// Whether `text` is the watcher's word of a hold, of either kind.
+pub fn tells_hold(text: &str) -> bool {
+    text == *HELD || text.starts_with(HELD_BUT.as_str())
+}
+
 /// How long the same text to the same address, unanswered, is the earlier message rather than a new one.
 pub const RESENT: Duration = Duration::from_secs(120);
 
@@ -277,7 +295,7 @@ impl Sent {
         self.sender == PANEL
             || self.word().is_some()
             || self.answer
-            || self.sender == WATCHER && (self.text == *HELD || self.text == *LIFTED)
+            || self.sender == WATCHER && (tells_hold(&self.text) || self.text == *LIFTED)
             || directory.held_by(&self.sender).any(|role| role == MANAGER)
     }
 
@@ -309,7 +327,7 @@ impl Sent {
     /// Whether it asks its recipient for nothing: a notice or an offer, but for the watcher's word of the owner's hold,
     /// which no step may run over unread.
     pub fn quiet(&self) -> bool {
-        (self.notice || self.offer) && !(self.sender == WATCHER && self.text == *HELD)
+        (self.notice || self.offer) && !(self.sender == WATCHER && tells_hold(&self.text))
     }
 
     /// Its sender's name on the staff when it was logged, or its sender's session for a line that names none.

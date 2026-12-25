@@ -1224,6 +1224,17 @@ impl WatcherLines {
         }
         Ok(heard)
     }
+
+    /// The last of its texts that `counts`, in the order logged.
+    pub fn last(&self, counts: impl Fn(&str) -> bool) -> Result<Option<String>, MailroomError> {
+        for line in self.0.iter().rev() {
+            let sent = line.message()?;
+            if counts(&sent.text) {
+                return Ok(Some(sent.text));
+            }
+        }
+        Ok(None)
+    }
 }
 
 /// Which file of the log a line is in.
