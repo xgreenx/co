@@ -1138,6 +1138,58 @@ fn approvals_that_do_not_read_stop_a_write_and_a_harness_and_no_read() -> Outcom
     Ok(())
 }
 
+/// Break: lay the lock without its switch, compare nothing in `settings check`, or lay a place that is not there.
+#[test]
+fn the_lock_of_the_table_is_laid_compared_and_switched_in_the_home_alone() -> Outcome {
+    let checkout = Checkout::open()?;
+    let table = "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = [\"~/shut\", \"~/gone\"]\n";
+    fs::write(checkout.0.path().join("build/shell.toml"), table)?;
+    let home = tempfile::tempdir()?;
+    fs::create_dir(home.path().join("shut"))?;
+    let installed = Installed::with(&settings("office"))?;
+    let co = |args: &[&str], root: Option<&Path>| -> Result<(String, String), Box<dyn Error>> {
+        let ran = Command::new(installed.program()?)
+            .args(args)
+            .args(root)
+            .env("HOME", home.path())
+            .output()?;
+        Ok((String::from_utf8(ran.stdout)?, String::from_utf8(ran.stderr)?))
+    };
+    let root = Some(checkout.0.path());
+    let parts = home.path().canonicalize()?.join(".local/state/co/lock");
+    let differs = "it is not as co lays it";
+    assert_eq!(co(&["settings", "check"], root)?.0.matches(differs).count(), 3);
+
+    let (script, open) = co(&["settings", "lay", "--lock"], root)?;
+
+    assert_eq!(script, format!("{}\n", parts.join("run").display()), "{open}");
+    assert_eq!(
+        open,
+        "co settings lay: ~/gone is not there\nco settings lay: no list of locked sessions stands yet, so the lock holds nobody: co's daemon writes it within a minute\n"
+    );
+    let said = co(&["settings", "check"], root)?.0;
+    assert!(
+        !said.contains(differs) && said.contains("the lock: ~/gone is not there"),
+        "{said}"
+    );
+    symlink("/", home.path().join("shut/out"))?;
+    let laid = Command::new(installed.program()?)
+        .args(["settings", "lay", "--lock"])
+        .args(root)
+        .env("HOME", home.path())
+        .output()?;
+    assert_eq!(laid.status.code(), Some(1), "a link leads out");
+    assert!(co(&["settings", "check"], root)?.0.contains("- the lock: ~/shut: "));
+    let profile = fs::read_to_string(parts.join("profile.sb"))?;
+    assert!(profile.contains("/shut\")") && !profile.contains("/gone"), "{profile}");
+    for (turn, off) in [("off", true), ("on", false)] {
+        co(&["lock", turn], None)?;
+        assert_eq!(parts.join("off").exists(), off, "co lock {turn}");
+        assert_eq!(co(&["settings", "check"], root)?.0.contains("switched off"), off);
+    }
+    Ok(())
+}
+
 /// A repository of the sample company, and the main checkout that clones it, as a merge into it finds them.
 struct Origin {
     folder: TempDir,
