@@ -338,8 +338,8 @@ fn a_request_takes_a_merge_back_where_it_leaves_what_git_would() {
         assert_eq!(found.is_none(), takes_back, "{why}: {found:?}");
     }
     let said = |at: &str| look(&whole, undone, &squashed, true, Some(at));
-    assert_eq!(said("2026-05-04T13:00:01Z"), None);
-    let older = said("2026-05-04T12:59:59Z").expect("a reason");
+    assert_eq!(said("2026-05-04T13:00:01+00:00"), None);
+    let older = said("2026-05-04T12:59:59+00:00").expect("a reason");
     assert!(older.contains("older than the merge"), "{older}");
 }
 
