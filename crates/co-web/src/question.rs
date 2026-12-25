@@ -92,9 +92,9 @@ type Read = fn(Fields, &dyn Daemon, &Follower) -> Result<String, NoAnswer>;
 /// it twice, so one that also holds a secret goes as it is.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Holds {
-    /// What a press must carry, or what has not been looked at.
+    /// A value that grants something, such as the mark a press must carry.
     Secret,
-    /// No secret: it goes packed.
+    /// None: it goes packed.
     Nothing,
 }
 
@@ -120,7 +120,7 @@ pub(crate) const QUESTIONS: [Question; 23] = [
     Question::whole::<MergeTitlesRoute>(Holds::Nothing, include_str!("../answers/page.merge_titles.json")),
     Question::whole::<RunsRoute>(Holds::Nothing, include_str!("../answers/page.runs.json")),
     Question::of::<DayRoute>(Holds::Nothing, include_str!("../answers/page.day.json")),
-    Question::of::<TrafficRoute>(Holds::Secret, include_str!("../answers/msg.traffic.json")),
+    Question::of::<TrafficRoute>(Holds::Nothing, include_str!("../answers/msg.traffic.json")),
     Question::whole::<SwitchesRoute>(Holds::Nothing, include_str!("../answers/page.switches.json")),
     Question {
         name: DiskRoute::NAME,
