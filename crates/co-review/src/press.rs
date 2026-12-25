@@ -165,7 +165,7 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
         let approvers = &state.approved.by;
         let mut notes = Vec::new();
         if approvers.is_empty() {
-            notes.push("Nobody has approved this version yet.".to_owned());
+            notes.push("No approval counts for this version yet.".to_owned());
         }
         let mut blocks = Vec::new();
         for Stop { kind, why } in stops {

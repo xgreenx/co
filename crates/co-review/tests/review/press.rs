@@ -80,7 +80,7 @@ fn a_merge_says_who_approved_its_commit_and_what_is_open_on_it() -> Outcome {
     assert_eq!(fact(&shown, "Goes into"), Some("main"));
     assert_eq!(fact(&shown, "Files"), Some("1"));
     assert_eq!(fact(&shown, "Approved by"), None);
-    assert_eq!(shown.notes, ["Nobody has approved this version yet."]);
+    assert_eq!(shown.notes, ["No approval counts for this version yet."]);
 
     let needs = ["team-lead", "security-auditor"];
     desk.write_as("team-lead", approve(URL, "team-lead", &needs))?;
@@ -103,7 +103,7 @@ fn a_merge_says_who_approved_its_commit_and_what_is_open_on_it() -> Outcome {
 fn an_approve_counts_on_its_base_and_past_a_merge_of_main() -> Outcome {
     for (sha, on_base, by, notes) in [
         (OLD, true, Some("dry-team-lead"), &[][..]),
-        (HEAD, false, None, &["Nobody has approved this version yet."]),
+        (HEAD, false, None, &["No approval counts for this version yet."]),
     ] {
         let desk = Desk::open()?;
         let given = Verdict {
@@ -484,7 +484,7 @@ fn a_merge_names_those_whose_approve_counts() -> Outcome {
     )?;
     assert_eq!(by(&desk)?, None);
     let notes = desk.ready(&github(), &act)?.notes;
-    assert_eq!(notes[0], "Nobody has approved this version yet.");
+    assert_eq!(notes[0], "No approval counts for this version yet.");
 
     let own = Desk::open()?.on_own_checks(vec![&desk.task])?;
     approves(&own, "developer", "developer")?;

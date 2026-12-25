@@ -338,7 +338,7 @@ impl Fixed<'_> {
             Placed::Last => (Some(branch), Vec::new()),
             Placed::Behind(now) => {
                 let doubt = format!(
-                    "{branch} has changed since this run, from {} to {}. Running it again would use the old version.",
+                    "{branch} has changed since this run, from {} to {}. This run uses the old version.",
                     head.short_sha(),
                     now.short_sha()
                 );
