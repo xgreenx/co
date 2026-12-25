@@ -1,14 +1,44 @@
 //! A file opened or written by its path, never through a link.
 
+#[cfg(target_vendor = "apple")]
+use std::ffi::OsString;
+#[cfg(not(target_vendor = "apple"))]
+use std::fs;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write as _};
+#[cfg(target_vendor = "apple")]
+use std::os::unix::ffi::OsStringExt as _;
 use std::os::unix::fs::OpenOptionsExt as _;
-use std::path::Path;
+#[cfg(not(target_vendor = "apple"))]
+use std::os::unix::io::AsRawFd as _;
+use std::path::{Path, PathBuf};
+
+#[cfg(target_vendor = "apple")]
+use rustix::fs::getpath;
 
 use crate::OwnFolder as _;
 
 /// No link is followed at the path's last part, and no pipe is waited on.
 const PLAIN: i32 = libc::O_NOFOLLOW | libc::O_NONBLOCK;
+
+/// A file as it is opened, whatever its path leads to by now.
+pub trait OpenedFile {
+    /// Where it lies, without a link on the way.
+    fn real_path(&self) -> io::Result<PathBuf>;
+}
+
+impl OpenedFile for File {
+    #[cfg(target_vendor = "apple")]
+    fn real_path(&self) -> io::Result<PathBuf> {
+        let path = getpath(self)?;
+        Ok(PathBuf::from(OsString::from_vec(path.into_bytes())))
+    }
+
+    #[cfg(not(target_vendor = "apple"))]
+    fn real_path(&self) -> io::Result<PathBuf> {
+        fs::read_link(format!("/proc/self/fd/{}", self.as_raw_fd()))
+    }
+}
 
 /// A regular file by its path.
 pub trait PlainFile {

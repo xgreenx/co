@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 
 use co_core::company::OWNER_WORD;
 use co_core::{
-    At, Blocker, Body, Build, Clock, CompanyRoles, Config, Decision, MANAGER, MergeTable, PullRequestRef, Refusal,
-    ReposAdded, TaskId, Verdict,
+    At, Blocker, Body, Build, Clock, CompanyRoles, Config, Decision, ForWhom, MANAGER, MergeTable, PinnedLine,
+    PullRequestRef, Refusal, ReposAdded, TaskId, Verdict,
 };
 use co_fixtures::store::Clones;
 use co_fixtures::tasks::{REPO, TaskFolder, URL, subject, verdict_of};
@@ -283,6 +283,18 @@ impl Desk {
         Ok(self)
     }
 
+    /// The same desk where one of `role` alone reviews a move of the line in `path` that names another repo's commit.
+    pub(crate) fn with_a_line_pinned(mut self, path: &str, role: &str) -> Outcome<Desk> {
+        self.config.approvals.merge.pins.push(PinnedLine {
+            repo: REPO.parse()?,
+            path: path.to_owned(),
+            key: "commit".to_owned(),
+            of: SECOND_REPO.parse()?,
+            requires: vec![role.to_owned()],
+        });
+        Ok(self)
+    }
+
     /// The same desk in a company without a team lead.
     pub(crate) fn without_a_lead(mut self) -> Desk {
         self.config.roles = CompanyRoles::of([MANAGER, "developer", "security-auditor"].map(|role| (role, false)));
@@ -293,6 +305,12 @@ impl Desk {
     pub(crate) fn asking_no_run(mut self) -> Outcome<Desk> {
         self.config.approvals.merge = merges(BTreeMap::new(), Vec::new())?;
         Ok(self)
+    }
+
+    /// The same desk where the company names next pieces to `served`.
+    pub(crate) fn naming(mut self, served: ForWhom) -> Desk {
+        self.config.routing.next_piece = served;
+        self
     }
 
     /// The same desk where a change of a workflow needs an approve of one of `roles` too.

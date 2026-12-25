@@ -41,6 +41,7 @@ pub mod cmd {
     pub mod slack;
     pub mod staff;
     pub mod task;
+    pub mod tell;
     pub mod timeout;
     pub mod update;
     pub mod usage;
@@ -54,6 +55,7 @@ pub use {co_adapters, co_command, co_core, co_memory, co_reader, co_roles, co_wa
 mod landing;
 pub mod main_head;
 pub mod provenance;
+pub mod unwound;
 pub mod wake;
 
 use std::cell::OnceCell;
@@ -67,20 +69,24 @@ use std::time::Duration;
 use clap::{Parser, Subcommand};
 use cmd::daemon::hearing::StoreHearing;
 use cmd::msg::Desk;
+use cmd::msg::outbox::Outbox;
 use cmd::{
     agent::AgentArgs, awaited::WaitCommand, company::CompanyArgs, daemon::DaemonArgs, disk::DiskArgs,
     docker::DockerArgs, hook::HookArgs, knowledge::KnowledgeArgs, ledger::LedgerArgs, limits::LimitsArgs,
     memory::MemoryArgs, msg::MsgArgs, page::PageArgs, prs::PrsArgs, question::AnswerArgs, question::AskArgs,
     roles::RolesArgs, run::RunCommand, self_merge::SelfMergeCommand, settings::SettingsArgs, shims::ShimsArgs,
-    slack::SlackArgs, staff::StaffArgs, task::TaskArgs, timeout::TimeoutArgs, update::CommandsArgs, update::UpdateArgs,
-    usage::UsageArgs, watch::WatchArgs, word::WordCommand,
+    slack::SlackArgs, staff::StaffArgs, task::TaskArgs, tell::TellArgs, timeout::TimeoutArgs, update::CommandsArgs,
+    update::UpdateArgs, usage::UsageArgs, watch::WatchArgs, word::WordCommand,
 };
 use co_core::company::{Settings, SettingsError};
 use co_core::daemon::{self, Daemon, NoSocket, Socket, StoreId, StoreKind};
-use co_core::{Build, Clock, Config, EachWay, Env, Home, Pid, Refusal, SessionRecords, System, SystemClock};
+use co_core::{
+    Build, Clock, Config, EachWay, Env, Home, Pid, Refusal, RoleSettings, SessionRecords, System, SystemClock,
+};
 use co_messages::files::Files;
 use co_messages::members::KeptStaff;
 use co_messages::queue::{Item, OpenRoute, QueueCheck};
+use co_staff::profile::Profile;
 use co_store::publish::{LOG, Spawn};
 use co_store::roster::{Directory, Member, Roster, Session};
 use co_store::store::{LiveStore, ReadStore, Store};
@@ -702,6 +708,19 @@ impl<'a> Company<'a> {
         Ok(Files::beside(&home.words_dir(&id)))
     }
 
+    /// What the caller's files go out from: its own work folder, under the home of the user who runs this.
+    pub(crate) fn outbox(&self) -> Result<Outbox, Refusal> {
+        let (id, kind) = self.served()?;
+        let home = kind.home().map_err(NoSocket::NoHome)?;
+        let name = self.caller(self.reader()?)?;
+        let folder = Profile::new(name.as_str(), RoleSettings::default()).folder(&home);
+        Ok(Outbox {
+            folder: folder
+                .ok_or_else(|| Refusal::new(format!("{name} has no folder of its own in {}", home.work().display())))?,
+            files: Files::beside(&home.words_dir(&id)),
+        })
+    }
+
     /// The caller's open items, as the daemon names them.
     pub fn queue(&self) -> Result<Vec<Item>, Refusal> {
         daemon::ask::<OpenRoute>(self.daemon()?, &(), QUEUE_DEADLINE)
@@ -797,6 +816,8 @@ pub enum Area {
     Wait(WaitCommand),
     /// Ask a question of a task: it goes to whom your role escalates to, and the task stays open until it is answered.
     Ask(AskArgs),
+    /// Tell the owner what happened in a task you work on: a note in its talk on their page.
+    Tell(TellArgs),
     /// Answer a question that is with you, pass it on, or take back your own.
     Answer(AnswerArgs),
     /// The owner's words from the page, looked up by their number.
@@ -870,6 +891,7 @@ impl Command for Area {
             Area::Msg(args) => args.queue(),
             Area::Wait(args) => args.queue(),
             Area::Ask(args) => args.queue(),
+            Area::Tell(args) => args.queue(),
             Area::Answer(args) => args.queue(),
             Area::Word(args) => args.queue(),
             Area::Slack(args) => args.queue(),
@@ -912,6 +934,7 @@ impl Command for Area {
             Area::Msg(args) => checked.hand(ctx, args),
             Area::Wait(args) => checked.hand(ctx, args),
             Area::Ask(args) => checked.hand(ctx, args),
+            Area::Tell(args) => checked.hand(ctx, args),
             Area::Answer(args) => checked.hand(ctx, args),
             Area::Word(args) => checked.hand(ctx, args),
             Area::Slack(args) => checked.hand(ctx, args),

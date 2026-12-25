@@ -50,12 +50,14 @@ pub struct LastVerdict {
     pub sha: Option<Sha>,
     /// When it was given.
     pub at: At,
+    /// Whether it was given beside the seats, so that it fills no place and holds no merge.
+    pub beside: bool,
 }
 
 impl LastVerdict {
     /// Whether it holds the merge of its pull request at `head`: the manager's `changes`, given there.
     pub(crate) fn holds(&self, head: &Sha) -> bool {
-        self.role == MANAGER && self.decision == Decision::Changes && self.sha.as_ref() == Some(head)
+        !self.beside && self.role == MANAGER && self.decision == Decision::Changes && self.sha.as_ref() == Some(head)
     }
 }
 
@@ -252,14 +254,16 @@ impl Reviewers for Task {
 }
 
 impl LastVerdict {
-    /// Each reviewer's last verdict on `pr` in `task`, by member and position, in the order they first spoke.
+    /// Each reviewer's last verdict on `pr` in `task`, by member and position, in the order they first spoke. One given
+    /// beside the seats stands next to the member's last that counts.
     fn all(task: &Task, pr: &PullRequestRef) -> Vec<LastVerdict> {
-        let mut last: IndexMap<(&str, &str), LastVerdict> = IndexMap::new();
+        let mut last: IndexMap<(&str, &str, bool), LastVerdict> = IndexMap::new();
         for entry in task.thread(&pr.into()) {
             let Some(verdict) = entry.verdict() else { continue };
             let member = task.member_id(&entry.event.session);
+            let beside = verdict.beside.is_some();
             last.insert(
-                (member, verdict.role.as_str()),
+                (member, verdict.role.as_str(), beside),
                 LastVerdict {
                     role: verdict.role.clone(),
                     by: task.reviewer(member, verdict).to_owned(),
@@ -267,6 +271,7 @@ impl LastVerdict {
                     checks: verdict.checks.clone(),
                     sha: verdict.sha.clone(),
                     at: entry.event.at,
+                    beside,
                 },
             );
         }
@@ -380,14 +385,16 @@ impl fmt::Display for State {
                         by,
                         decision,
                         sha,
+                        beside,
                         ..
                     } = verdict;
                     let (role, sha) = (called(role.as_str()), sha.as_ref());
+                    let place = if *beside { ", beside the seats" } else { "" };
                     match sha == Some(&ci.head) {
-                        true => writeln!(f, "- {role} {by}: {decision} at this head")?,
+                        true => writeln!(f, "- {role} {by}: {decision} at this head{place}")?,
                         false => writeln!(
                             f,
-                            "- {role} {by}: {decision} at {}, not this head",
+                            "- {role} {by}: {decision} at {}, not this head{place}",
                             sha.map_or("", ShortSha::short_sha)
                         )?,
                     }

@@ -1,17 +1,20 @@
 //! `page.talk`: what stands in the talk of a task, in which order and parts, and what it keeps off the page.
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 use co_core::company::OWNER;
 use co_core::daemon::Serves as _;
 use co_core::{
-    Build, Config, DecisionId, MemberName, Presence, Refusal, StaffLimits, StaffRow, SystemClock, TaskId, Way, WordId,
+    Build, Config, DecisionId, MemberName, Presence, Refusal, StaffLimits, StaffRow, SystemClock, TaskId, Told, Way,
+    WordId,
 };
 use co_fixtures::tasks::assigned;
 use co_ledger::decisions::{Draft, Spoken};
 use co_messages::awaited::Item;
 use co_messages::button::Mark;
 use co_messages::doubles::{OpenPrs, Unasked};
+use co_messages::files::{Attached, FileKind, Sum};
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::questions::{Asked, PutToOwner, Question};
@@ -67,6 +70,10 @@ impl Company for Everybody {
 
     fn lead(&self, _: &TaskId) -> Result<Option<String>, Refusal> {
         Ok(None)
+    }
+
+    fn files(&self) -> Result<BTreeSet<Sum>, Refusal> {
+        Ok(self.0.read(|mailroom| mailroom.files().clone()))
     }
 }
 
@@ -273,6 +280,7 @@ impl Said {
             reply: Some(item),
             moved_from: None,
             asks_back: false,
+            files: Vec::new(),
             follows: None,
             offer: false,
             wake: None,
@@ -642,7 +650,7 @@ fn a_word_shows_who_got_it_who_read_it_and_what_came_back() {
 
     said.answer(id, item, "It is.\nAnd it is clean.");
     let talk = said.general();
-    let What::Answer { to, by, text } = &talk.entries[0].what else {
+    let What::Answer { to, by, text, .. } = &talk.entries[0].what else {
         panic!("an answer in {talk:?}")
     };
     assert_eq!((*to, by.as_ref().map(MemberName::as_str)), (id, Some("dev-1")));
@@ -738,6 +746,48 @@ fn what_the_page_never_shows_is_counted_or_empty() {
     assert!(matches!(&talk.entries[0].what, What::Answer { to, text: None, .. } if *to == shown));
 }
 
+/// Breaks: leave the files out of the answer; judge a file's name by nothing; or show the files of a text that is held.
+#[test]
+fn an_answer_and_a_note_show_their_files_as_they_show_their_text() {
+    let said = Said::open();
+    let word = said.write(1, "how does it look?");
+    said.mail.deliver().expect("it goes");
+    let item = said.unread()[0];
+    let file = |name: &str| Attached {
+        sum: "a".repeat(64).parse().expect("a sum"),
+        name: name.to_owned().into(),
+        kind: FileKind::Png,
+        size: 8,
+    };
+    let sends = |text: &str| {
+        said.sends(Sent {
+            answer: true,
+            address: "owner".to_owned(),
+            files: vec![file("oven.png"), file("T-0008.png")],
+            ..said.on(item, &word.to_string(), text)
+        });
+        match said.general().entries.remove(0).what {
+            What::Answer { files, .. } => files,
+            what => panic!("an answer: {what:?}"),
+        }
+    };
+    assert_eq!(sends("Like this."), [file("oven.png")]);
+    assert_eq!(sends("Like this, after T-0008."), []);
+    let notes = |second, text: &str| {
+        let told = Told {
+            text: text.into(),
+            files: vec![file("oven.png"), file("T-0008.png")],
+        };
+        said.page.log("T-0001", second, "local_dev", told.into());
+        match said.of("T-0001").entries.remove(0).what {
+            What::Note { files, .. } => files,
+            what => panic!("a note: {what:?}"),
+        }
+    };
+    assert_eq!(notes(50, "The oven is in."), [file("oven.png")]);
+    assert_eq!(notes(51, "The oven is in, after T-0008."), []);
+}
+
 /// Break: put a word in the general talk that is about a task or changes one, answers an item of one or asks back about it, on
 /// the list or off it, or takes such a word back, or leave the decision on it at a saying with the same words.
 #[test]
@@ -786,7 +836,11 @@ fn a_word_stands_in_the_talk_of_its_task_with_its_decision() {
     let ids = |talk: &Talk| -> Vec<u32> {
         let word = |entry: &Entry| match &entry.what {
             What::Word { id, .. } => Some(id.number()),
-            What::Said { .. } | What::Answer { .. } | What::Question { .. } | What::Merged { .. } => None,
+            What::Said { .. }
+            | What::Answer { .. }
+            | What::Note { .. }
+            | What::Question { .. }
+            | What::Merged { .. } => None,
         };
         talk.entries.iter().filter_map(word).collect()
     };

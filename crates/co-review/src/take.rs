@@ -5,7 +5,7 @@ use co_core::{CODE_OWNER, CompanyRoles, MANAGER, REVIEWER, Refusal, StaffLimits,
 use co_store::called::called;
 use co_store::roster::{CLAUDE, Member, Session};
 use co_store::task::Task;
-use co_store::{Plan, Row};
+use co_store::{Plan, Row, Waits};
 
 /// A standing member taking a row.
 #[derive(Clone, Copy, Debug)]
@@ -16,6 +16,20 @@ pub struct Taker<'a> {
     pub session: &'a Session,
     /// The limits that keep a member from the rows it never takes.
     pub limits: &'a StaffLimits,
+}
+
+/// A take before it is held against the plan.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Taking<'a> {
+    /// The member that takes.
+    pub(crate) member: &'a Member,
+    /// The limits that keep a member from the rows it never takes.
+    pub(crate) limits: &'a StaffLimits,
+    /// The row, by its id or more of its label's first words.
+    pub(crate) named: &'a str,
+    /// What the open rows wait for, which keeps a member from one; none for a take of work that has begun, which a person's
+    /// hold alone stops.
+    pub(crate) waits: Option<&'a Waits>,
 }
 
 /// A task's answer to a take of one of its plan rows.
@@ -103,7 +117,8 @@ impl Takes for Task {
         let held = self.role_of(session);
         let known = self.member_of(session).unwrap_or(&session.id);
         let name = self.names.get(known).map_or(member.name.as_str(), String::as_str);
-        if row.free_for() != Some(member.role.as_str()) {
+        let begins = row.open() && row.cell().is_some_and(|cell| cell.begun_by(name));
+        if !begins && row.free_for() != Some(member.role.as_str()) {
             let why = match row.free_for() == Some(role) {
                 true => format!(" ({}s take no {} rows)", called(&member.role), called(role)),
                 false => String::new(),

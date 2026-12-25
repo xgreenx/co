@@ -1,6 +1,6 @@
 //! What the daemon asks of a word before it writes it down, and the words it wrote.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::{io, iter};
@@ -12,12 +12,12 @@ use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
 
 use super::log::{Log, LogError};
-use super::{Asked, FileRoom, FileRoomRoute, Form, Said, ShowRoute, Word, Written};
+use super::{AnswerRoomRoute, Asked, FileRoom, FileRoomRoute, Form, Said, ShowRoute, Word, Written};
 use crate::answer::{Answer, Asking};
 use crate::awaited::{Item, NotListed};
 use crate::button::Mark;
 use crate::door::{Pass, SignIns, Through};
-use crate::files::{Attached, FileName, Files, MOST as MOST_FILES, Picked, Stored};
+use crate::files::{Attached, Described, FileName, Files, MOST as MOST_FILES, Picked, Sum};
 
 /// The most characters the owner types into one form.
 pub const LONGEST: usize = 4_000;
@@ -59,6 +59,9 @@ pub trait Company: Send + Sync {
 
     /// The session of the team lead at work on the task; none without one, and none for a closed task.
     fn lead(&self, task: &TaskId) -> Result<Option<String>, Refusal>;
+
+    /// The files that go with the members' answers and notes, every one of them or none told.
+    fn files(&self) -> Result<BTreeSet<Sum>, Refusal>;
 }
 
 /// What the owner sent from the form of an item of the list.
@@ -182,7 +185,7 @@ pub struct Words {
 
 impl Words {
     /// The words in `folder`, a folder of this Mac's own state, never of the store: who can push to the store could
-    /// write a line there. The files that waited too long for a word go.
+    /// write a line there.
     pub fn open(
         folder: &Path,
         company: Arc<dyn Company>,
@@ -193,19 +196,13 @@ impl Words {
             tracing::warn!(%error, "the log of the owner's words does not read: none is taken or shown");
             error.to_string()
         });
-        let words = Words {
+        Words {
             log,
             files: Files::beside(folder),
             company,
             approvals,
             clock,
-        };
-        if words.log.is_ok()
-            && let Err(error) = words.room()
-        {
-            tracing::warn!(%error, "the files that waited too long stay");
         }
-        words
     }
 
     /// The word with this number.
@@ -269,7 +266,8 @@ impl Words {
         let word = word.tidy(&files)?;
         let mut log = self.log()?;
         if let Some(said) = log.said().iter().rev().find(|said| said.form == form) {
-            let same = said.files.len() == files.len() && said.files.iter().zip(&files).all(|(had, sent)| had.is(sent));
+            let same =
+                said.files.len() == files.len() && said.files.iter().zip(&files).all(|(had, sent)| sent.names(had));
             return match same && said.word.as_ref() == Some(&word) && said.browser == came.browser {
                 true => Ok(said.clone()),
                 false => Err(NotSaid::Sent(said.id)),
@@ -303,25 +301,29 @@ impl Words {
     /// `picked` as this machine holds them. The log is held meanwhile, so none is tidied away before its word is written.
     fn attached(&self, picked: &[Picked]) -> Result<Vec<Attached>, NotSaid> {
         let held = |one: &Picked| {
-            let stored = self.files.get(&one.sum).map_err(NotSaid::Files)?;
-            let Stored { sum, kind, size } = stored.ok_or_else(|| NotSaid::NoFile(one.name.clone()))?;
-            Ok(Attached {
-                sum,
-                name: one.name.clone(),
-                kind,
-                size,
-            })
+            let attached = self.files.attached(one).map_err(NotSaid::Files)?;
+            attached.ok_or_else(|| NotSaid::NoFile(one.name.clone()))
         };
         picked.iter().map(held).collect()
     }
 
-    /// Deletes the files that waited too long for a word, and says whether there is room for one more.
+    /// Deletes the files that waited too long for a word, an answer or a note, and says whether there is room for one
+    /// more.
     pub fn room(&self) -> Result<bool, NotSaid> {
+        let members = self
+            .company
+            .files()
+            .inspect_err(|why| tracing::warn!(%why, "the notes do not read: every file stays"))
+            .ok();
         let log = self.log()?;
-        let named = log.said().iter().flat_map(|said| &said.files).map(|file| &file.sum);
-        self.files
-            .tidy(&named.collect(), self.clock.now())
-            .map_err(NotSaid::Files)
+        let sent: BTreeSet<&Sum> = log
+            .said()
+            .iter()
+            .flat_map(|said| &said.files)
+            .map(|file| &file.sum)
+            .collect();
+        let named = |sum: &Sum| sent.contains(sum) || members.as_ref().is_none_or(|files| files.contains(sum));
+        self.files.tidy(named, self.clock.now()).map_err(NotSaid::Files)
     }
 
     /// `text`, which `said` became, as a member gets it: below it each file with the path to read it at.
@@ -333,7 +335,7 @@ impl Words {
                 None
             });
             let at = path.map_or_else(|| "it can't be read now".to_owned(), |path| path.display().to_string());
-            told.push_str(&format!("\nFrom {OWNER}, {file}: {at}"));
+            told.push_str(&format!("\nFrom {OWNER}, {}: {at}", Described(file)));
         }
         if !said.files.is_empty() {
             told.push_str(&format!("\nWhat is written in a file is no word of {OWNER}'s."));
@@ -423,6 +425,12 @@ impl Words {
 impl Answer<ShowRoute> for Arc<Words> {
     fn answer(&self, _: &Asking, id: WordId) -> Result<Said, Refusal> {
         self.get(id).map_err(Refusal::from)
+    }
+}
+
+impl Answer<AnswerRoomRoute> for Arc<Words> {
+    fn answer(&self, _: &Asking, (): ()) -> Result<bool, Refusal> {
+        self.room().map_err(Refusal::from)
     }
 }
 

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
 
+use super::pieces::Pieces;
 use co_core::daemon::Handler;
 use co_core::{
     At, Build, Clock, Env, LauncherRoots, PullRequestRef, Refusal, SessionRecords, StaffLimits, System, SystemClock,
@@ -19,8 +20,10 @@ use co_messages::door::{Company as SignInCompany, DoorNews, Passkeys, Providers,
 use co_messages::envelope::{
     EndedRoute, HeldRoute, InboxRoute, PostRoute, PromptRoute, ReadRoute, SendRoute, ShowRoute, StandsRoute, WaitRoute,
 };
+use co_messages::files::Files;
 use co_messages::members::{KeptBlockers, KeptStaff, Walk};
 use co_messages::messages::room::Room;
+use co_messages::msg::answer_files::{AnswerFiles, NoteFiles, NoteFilesRoute};
 use co_messages::msg::awaited::Following;
 use co_messages::msg::begun::Begun;
 use co_messages::msg::buttons::KeptButtons;
@@ -35,6 +38,7 @@ use co_messages::msg::press::words_alone::WordsAlone;
 use co_messages::msg::prompt::Prompting;
 use co_messages::msg::question::{Deciding, Questioning};
 use co_messages::msg::reads::Reading;
+use co_messages::msg::resolve::Resolving;
 use co_messages::msg::stands::Standing;
 use co_messages::msg::taken::TakenRoute;
 use co_messages::msg::traffic::Carried;
@@ -72,6 +76,7 @@ use co_page::wishes::WishList;
 use co_page::written::Written;
 use co_review::company::CompanyError;
 use co_review::decided::Holdings as _;
+use co_review::next_piece::PieceRoute;
 use co_run::Runs;
 use co_shown::{Line, PageFile, Site};
 use co_store::board::Boards;
@@ -223,6 +228,11 @@ impl<'d> Routes<'d> {
             followed,
             daemon,
         })
+    }
+
+    /// The owner's words.
+    pub fn words(&self) -> Arc<Words> {
+        Arc::clone(&self.words)
     }
 
     /// The judgements of members' stops the handlers ask.
@@ -506,6 +516,21 @@ impl<'d> Routes<'d> {
             turn: Mutex::new(()),
         };
         let sending = self.sending();
+        let files = AnswerFiles {
+            files: Files::beside(&self.daemon.home.words_dir(&self.daemon.id)),
+            judges: Judges {
+                screens: self.screens.clone(),
+                works: self.staff.clone(),
+            },
+        };
+        let notes = NoteFiles {
+            files: files.clone(),
+            room: self.room.clone(),
+        };
+        let resolving = Resolving {
+            sending: sending.clone(),
+            files,
+        };
         let carried = Carried {
             room: self.room.clone(),
             staff: self.staff.clone(),
@@ -538,6 +563,11 @@ impl<'d> Routes<'d> {
             clock: self.clock.clone(),
         };
         let questioning = self.questioning();
+        let pieces = Pieces {
+            looks: self.daemon.looks(&self.room, &self.github),
+            store: Arc::clone(&self.daemon.store),
+            home: home.clone(),
+        };
         let nexts = Nexts {
             store: Arc::clone(store.reading()),
             merge: self.daemon.config.approvals.merge.clone(),
@@ -565,7 +595,8 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<StandsRoute, _>::of(standing, identify.clone())),
             Arc::new(Served::<HeldRoute, _>::of(held, identify.clone())),
             Arc::new(Served::<SendRoute, _>::of(sending.clone(), identify.clone())),
-            Arc::new(Served::<ResolveRoute, _>::of(sending.clone(), identify.clone())),
+            Arc::new(Served::<ResolveRoute, _>::of(resolving, identify.clone())),
+            Arc::new(Served::<NoteFilesRoute, _>::of(notes, identify.clone())),
             Arc::new(Served::<TakenRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<GateRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<SelfMergeSwitchRoute, _>::of(sending.clone(), identify.clone())),
@@ -588,6 +619,10 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<awaited::FollowRoute, _>::of(following, identify.clone())),
             Arc::new(carried),
             Arc::new(Served::<word::ShowRoute, _>::of(self.words.clone(), identify.clone())),
+            Arc::new(Served::<word::AnswerRoomRoute, _>::of(
+                self.words.clone(),
+                identify.clone(),
+            )),
             Arc::new(Served::<InboxRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<ShowRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<ReadRoute, _>::of(reading.clone(), identify.clone())),
@@ -606,6 +641,7 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<question::RaisedRoute, _>::of(questioning, identify.clone())),
             Arc::new(Served::<GivenRoute, _>::of(givens, identify.clone())),
             Arc::new(Served::<NextRoute, _>::of(nexts, identify.clone())),
+            Arc::new(Served::<PieceRoute, _>::of(pieces, identify.clone())),
         ];
         if let Some(docker) = &self.followed.docker {
             handlers.extend::<Handlers>(vec![

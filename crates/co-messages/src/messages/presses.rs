@@ -143,6 +143,14 @@ impl PressedAct {
         }
     }
 
+    /// Why it ended once the owner took it back: an approval that was given stays.
+    pub(crate) fn taken_back(&self) -> &'static str {
+        match self.step.step {
+            0 => "It was taken back.",
+            _ => "It stays on GitHub. The merge was taken back.",
+        }
+    }
+
     /// Its act's steps, in order.
     fn steps(&self) -> Vec<Act> {
         let Pressed { button, head, .. } = &self.step;

@@ -9,13 +9,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
-use co_core::{At, Doer, PrState, PullRequestRef, Repo as RepoName, RunRef, Sha, Whole as _};
+use co_core::{At, Doer, PrState, PullRequestRef, ReleaseRef, Repo as RepoName, RunRef, Sha, Whole as _};
 use co_github::github::Result;
 use co_github::{
     Act, ActError, Acting, ActionsRun, Activity, Annotation, Base, Before, ByPr, COMPARE_FILES, Ci, Compare, FileDiff,
     Gh, GitHub, GitHubError, GitHubReview, GitReads, Head, Headline, HeldBack, Issue, IssueText, JobAttempt, Landed,
-    LinkState, Login, Look, MergeMethod, MergeMethods, MergeState, Merged, Note, PR_FILES, PinState, PostId, PrText,
-    PullRequest, RollupState, RunStand, SearchHit, SearchKind, Seen, Settlement, Tips, Touched, WorkflowRun,
+    LinkState, Login, Look, MergeMethod, MergeMethods, MergeState, MergeStatus, Merged, Note, PR_FILES, PinState,
+    PostId, PrText, PullRequest, RollupState, RunStand, SearchHit, SearchKind, Seen, Settlement, Tips, Touched,
+    WorkflowRun,
 };
 use tempfile::TempDir;
 
@@ -109,6 +110,8 @@ pub struct FakeGitHub {
     pub writer_reads: AtomicUsize,
     /// Each merge asked for: the PR's link, the head and the method.
     pub merged: Mutex<Vec<(String, String, MergeMethod)>>,
+    /// The merged PR that each PR takes back and nothing else, both by their links.
+    pub reverts: BTreeMap<String, String>,
     /// Each PR's state by its link.
     pub states: BTreeMap<String, PrState>,
     /// Each PR's opener and whether it is a bot; a PR not here is the App's.
@@ -200,6 +203,10 @@ pub struct FakeGitHub {
     pub together: Vec<Together>,
     /// Each file's text by repository, path and ref.
     pub texts: BTreeMap<(String, String, String), String>,
+    /// The releases that are out.
+    pub published: BTreeSet<ReleaseRef>,
+    /// The repositories it shows nobody.
+    pub hidden: BTreeSet<RepoName>,
     /// Each watched list of open issues, by repository, label and who opened them.
     pub issues_of: BTreeMap<(String, String, String), Vec<Issue>>,
     /// The first answer of `issues`, whatever it is asked, in place of `issues_of`'s.
@@ -292,6 +299,8 @@ pub enum Asked {
     MergeBase(String, String, String),
     /// A file's text, by its repository, path and ref.
     FileText(String, String, String),
+    /// Whether a release is out.
+    Published(ReleaseRef),
     /// The file a run kept, by the run's id and the artifact's name.
     RunFile(u64, String),
 }
@@ -639,8 +648,25 @@ pub fn nothing_before(at: At) -> Before {
 
 /// Each start of a merge is kept in [`FakeGitHub::merged`] and done; no other act is.
 impl Acting for FakeGitHub {
-    fn before(&self, _: &Act, _: &Doer, _: bool) -> std::result::Result<Before, ActError> {
-        Ok(nothing_before(tasks::AT.parse().expect("the fixtures' time")))
+    fn before(&self, act: &Act, _: &Doer, pressed: bool) -> std::result::Result<Before, ActError> {
+        if let Act::Merge { pr, .. } = act
+            && !pressed
+            && let Some(merge) = self.merge_state.get(&pr.to_string())
+            && merge.status == MergeStatus::Blocked
+        {
+            return Err(ActError::Stands("a rule holds it back".to_owned()));
+        }
+        Ok(Before {
+            pressed,
+            ..nothing_before(tasks::AT.parse().expect("the fixtures' time"))
+        })
+    }
+
+    fn takes_back(&self, act: &Act, undone: &PullRequestRef) -> std::result::Result<(), ActError> {
+        match act {
+            Act::Merge { pr, .. } if self.reverts.get(&pr.to_string()) == Some(&undone.to_string()) => Ok(()),
+            _ => Err(ActError::Stands("it is more than a revert".to_owned())),
+        }
     }
 
     fn start(&self, act: &Act, _: &Doer, before: &Before) -> Seen {
@@ -1010,6 +1036,15 @@ impl GitHub for FakeGitHub {
             .texts
             .get(&(repo.to_string(), path.to_owned(), git_ref.to_owned()))
             .cloned())
+    }
+
+    fn published(&self, release: &ReleaseRef) -> Result<bool> {
+        self.read(Asked::Published(release.clone()))?;
+        if self.hidden.contains(&release.repo) {
+            let repo = release.repo.clone();
+            return Err(GitHubError::Unreadable { repo });
+        }
+        Ok(self.published.contains(release))
     }
 
     fn issues(&self, repo: &RepoName, label: &str, creator: &str) -> Result<Vec<Issue>> {
