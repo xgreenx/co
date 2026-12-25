@@ -249,8 +249,8 @@ impl fmt::Display for ReleaseRef {
     }
 }
 
-/// A commit GitHub may not hold yet, judged before it is pushed to `branch` of `repo`.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+/// A branch of a repository: where a reviewed push lands, or where a row's pushed work stands.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub struct PushRef {
     /// Its repository.
     pub repo: Repo,

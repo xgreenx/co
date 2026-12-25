@@ -6,6 +6,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use co_core::{Body, Event, LastRows, StaffLimits, TaskId};
+use co_store::raised::TaskQuestions;
 use co_store::roster::{Member, Roster};
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Listing, Task, TaskFile, Tasks};
@@ -127,15 +128,16 @@ pub(crate) struct Board<'r> {
 
 impl<'r> Board<'r> {
     /// The open ones of `listing`, each with the plan that `text` reads for its id and the owners among `members`, at
-    /// `now`.
+    /// `now`, with the questions as `told` tells them.
     pub(crate) fn of(
         members: &'r [Member],
         mut listing: Listing,
         text: impl Fn(&str) -> Result<String, StoreError>,
         now: Timestamp,
+        told: &TaskQuestions,
     ) -> Result<Board<'r>, StoreError> {
         listing.tasks.sort_by(|one, other| one.by_orbit(other));
-        let waits = Waits::of(&listing.tasks, text, now)?;
+        let waits = Waits::of(&listing.tasks, text, now, told)?;
         let open = listing.tasks.into_iter().filter(|task| task.open());
         let sole = |row: &Row| {
             let mut owners = members.iter().filter(|one| row.owned_by(&one.name));
@@ -153,10 +155,10 @@ impl<'r> Board<'r> {
         })
     }
 
-    /// The free rows that `co take` gives `member` and that wait for nothing.
-    pub(crate) fn free(&self, member: &Member, limits: &StaffLimits) -> Vec<FreeRow> {
+    /// The rows of [`FreeRow::among`] that wait for nothing.
+    pub(crate) fn free(&self, member: &Member, limits: &StaffLimits, staff: Option<&Roster>) -> Vec<FreeRow> {
         let of = |open: &OpenTask<'_>| {
-            let rows = FreeRow::among(member, &open.rows, &open.task, limits);
+            let rows = FreeRow::among(member, &open.rows, &open.task, limits, staff);
             let free = rows
                 .filter(|row| self.waits.wait(&open.task.id, row).is_none())
                 .map(|row| FreeRow {
@@ -208,12 +210,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     pub fn busy(&self, roster: &Roster) -> Result<BTreeSet<String>, CompanyError> {
         let store = self.store.as_ref();
         let snapshot = store.snapshot()?;
-        let board = Board::of(
-            roster.members(),
-            snapshot.tasks()?,
-            |id| snapshot.planned(id),
-            store.now(),
-        )?;
+        let listing = snapshot.tasks()?;
+        let told = self.questions_of(&listing.tasks)?;
+        let board = Board::of(roster.members(), listing, |id| snapshot.planned(id), store.now(), &told)?;
         let at_work = |member: &&Member| {
             board
                 .tasks
@@ -244,12 +243,14 @@ impl Company<'_> {
         };
         let limits = self.build.limits()?;
         let store = self.store;
+        let told = self.questions_of(&store.tasks()?.tasks)?;
         store.write(|write| {
             let board = Board::of(
                 roster.members(),
                 write.tasks()?,
                 |id| write.text(id, TaskFile::Plan),
                 write.now(),
+                &told,
             )?;
             let here = |planned: &&OpenTask<'_>| planned.task.id == task_id.as_str();
             let owns_here = board.tasks.iter().find(here);
@@ -262,7 +263,7 @@ impl Company<'_> {
                 rows: 0,
                 prs: 0,
                 waiting: Vec::new(),
-                free: board.free(member, &limits),
+                free: board.free(member, &limits, self.sharing(&roster, write.now())),
             };
             let (mut to_start, mut had_one) = (0, ended.is_empty());
             for planned in &board.tasks {

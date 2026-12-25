@@ -425,7 +425,7 @@ impl Reach {
         let standing: Vec<&str> = to
             .iter()
             .map(String::as_str)
-            .filter(|member| self.directory.staff.contains(*member))
+            .filter(|member| self.directory.staff.contains_key(*member))
             .collect();
         if self.directory.is_role(address) && address != MANAGER && !standing.is_empty() {
             let over = |member: &str| limits.over(self.directory.label(member), Work::Message(&draft.text));
@@ -440,10 +440,9 @@ impl Reach {
                 )));
             }
             let spare: Vec<&str> = if no_deadline && address == REVIEWER {
-                let performance = self.directory.roles.get(PERFORMANCE_ENGINEER).into_iter().flatten();
+                let performance = self.directory.holders(PERFORMANCE_ENGINEER).into_iter();
                 performance
-                    .map(String::as_str)
-                    .filter(|member| self.directory.staff.contains(*member))
+                    .filter(|member| self.directory.staff.contains_key(*member))
                     .filter(|member| over(member).is_none())
                     .collect()
             } else {

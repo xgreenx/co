@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use co_core::company::OWNER_WORD;
 use co_core::details::{Choice, Say};
 use co_core::{At, DecisionId, Lenient, QuestionId, TaskId, WordId};
-use co_store::raised::{Raised, RaisedId, Stands, TaskQuestions};
+use co_store::raised::{Answer, Raised, RaisedId, Stands, TaskQuestions};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use super::record::MessageId;
@@ -163,17 +163,37 @@ pub enum How {
         /// The decision that the pressed choice replaces.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         replaces: Option<DecisionId>,
+        /// What the owner's answer says; none for a sentence the program wrote, and in a line an earlier co wrote.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        words: Option<String>,
     },
     /// Answered by a decision the owner took elsewhere.
     Decision {
         /// The decision.
         decision: DecisionId,
+        /// The owner's words that it records; none in a line an earlier co wrote.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        words: Option<String>,
     },
     /// Taken back by its asker, which answers nothing.
     TakenBack,
     /// In a way this co does not know, which a later one wrote.
     #[serde(other)]
     Unknown,
+}
+
+impl How {
+    /// The answer a row that waits for one judges: a member's words or the owner's, of the page or of a decision.
+    fn answer(&self) -> Answer {
+        match self {
+            How::Answered { words, .. } => Answer::Words(words.clone()),
+            How::Owner { words, .. } | How::Decision { words, .. } => {
+                words.clone().map_or(Answer::Wordless, Answer::Words)
+            }
+            How::TakenBack => Answer::TakenBack,
+            How::Unknown => Answer::Wordless,
+        }
+    }
 }
 
 impl Whom {
@@ -342,6 +362,7 @@ impl Questions {
             word,
             settles: Some(settles),
             replaces,
+            ..
         } = &ended.how
         {
             let undecided = Undecided {
@@ -372,6 +393,11 @@ impl Questions {
         self.past.get(&id).map(|past| &past.ended)
     }
 
+    /// How many questions ended, answered or taken back.
+    pub fn ends(&self) -> usize {
+        self.past.len()
+    }
+
     /// The questions of `tasks`, the ended ones too, in the order asked.
     pub fn of(&self, tasks: &[TaskId]) -> TaskQuestions {
         let open = self
@@ -384,10 +410,16 @@ impl Questions {
             .map(|(id, past)| (*id, &past.task, past.raised.clone()));
         let mut asked: Vec<_> = open.chain(past).filter(|(_, task, _)| tasks.contains(task)).collect();
         asked.sort_unstable_by_key(|(id, ..)| *id);
-        asked
+        let answers = self
+            .past
+            .iter()
+            .filter(|(_, past)| tasks.contains(&past.task))
+            .map(|(id, past)| (*id, past.ended.how.answer()));
+        let told: TaskQuestions = asked
             .into_iter()
             .map(|(_, task, raised)| (task.clone(), raised))
-            .collect()
+            .collect();
+        told.answered(answers)
     }
 
     /// The open questions, in the order asked.

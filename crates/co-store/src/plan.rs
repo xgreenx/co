@@ -271,6 +271,17 @@ impl Row {
         }
     }
 
+    /// The member it named before the take that its owner cell reads as.
+    pub fn taken_from(&self) -> Option<&str> {
+        match self.cell()? {
+            OwnerCell::Took { was, .. } => match OwnerCell::try_from(was) {
+                Ok(OwnerCell::Wish(name)) => Some(name),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// The one of its task's `takes` that wrote the owner cell; none where the plan names its owner itself.
     pub fn taken_in<'a>(&self, takes: &'a IndexMap<String, Take>) -> Option<&'a Take> {
         let take = takes.get(self.id())?;

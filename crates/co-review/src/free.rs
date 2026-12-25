@@ -5,10 +5,11 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use co_core::{DecisionId, StaffLimits};
-use co_store::roster::{Member, Session};
+use co_store::roster::{Member, Roster, Session};
 use co_store::store::ReadStore;
 use co_store::task::{Task, Tasks as _};
-use co_store::{Label, Row};
+use co_store::{Label, OwnerCell, Row};
+use jiff::Timestamp;
 
 use crate::company::{Company, CompanyError};
 use crate::last_row::Board;
@@ -24,23 +25,37 @@ pub struct FreeRow {
 }
 
 impl FreeRow {
-    /// The free ones of `rows`, the unfinished rows of `task`'s plan, that `co take` gives `member`.
+    /// The member its owner cell names, where nobody has begun it.
+    pub(crate) fn meant_for(&self) -> Option<&str> {
+        match self.row.cell() {
+            Some(OwnerCell::Wish(name)) => Some(name),
+            _ => None,
+        }
+    }
+
+    /// Those of `rows`, the unfinished rows of `task`'s plan, that are free or, where `staff` is given, name another
+    /// member, and that `co take` gives `member`.
     pub(crate) fn among<'r>(
         member: &Member,
         rows: &'r [Row],
         task: &Task,
         limits: &StaffLimits,
+        staff: Option<&Roster>,
     ) -> impl Iterator<Item = &'r Row> {
         let session = Session {
             id: member.session.clone(),
             claude: None,
         };
-        let free = rows.iter().filter(|row| row.free_for().is_some());
+        let free = rows.iter().filter(|row| match row.cell() {
+            Some(OwnerCell::Wish(name)) => name != member.name,
+            _ => row.free_for().is_some(),
+        });
         free.filter(move |row| {
             let taker = Taker {
                 member,
                 session: &session,
                 limits,
+                staff,
             };
             task.take_refusal(&taker, row).is_none()
         })
@@ -74,21 +89,33 @@ impl fmt::Display for FreeRows {
             return f.write_str("No row is free for you now.");
         }
         f.write_str("Free for you, the one to take first at the top:")?;
-        self.0.iter().try_for_each(|row| write!(f, "\n- {row}"))
+        self.0.iter().try_for_each(|row| match row.meant_for() {
+            Some(member) => write!(f, "\n- {row} (It names {member}, who has not begun it.)"),
+            None => write!(f, "\n- {row}"),
+        })
     }
 }
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
-    /// The free rows that `co take` gives `member` now and that wait for nothing: those citing a decision of `asked`
-    /// first, then in the order of the company's list of tasks, each plan's as it has them.
+    /// `staff` where a take gives a row that names a member who has not begun it to the others of its role too.
+    pub(crate) fn sharing<'r>(&self, staff: &'r Roster, now: Timestamp) -> Option<&'r Roster> {
+        self.config.routing.frees_named_rows(now).then_some(staff)
+    }
+
+    /// The rows that `co take` gives `member` now and that wait for nothing: the free ones before those that name another
+    /// member; of each, those citing a decision of `asked` first, then in the order of the company's list of tasks, each
+    /// plan's as it has them.
     pub fn free_rows(&self, member: &Member, asked: &BTreeSet<DecisionId>) -> Result<FreeRows, CompanyError> {
         let limits = self.build.limits()?;
         let store = self.store.as_ref();
         let snapshot = store.snapshot()?;
         // Whose the rows are says nothing of the free ones.
-        let board = Board::of(&[], snapshot.tasks()?, |id| snapshot.planned(id), store.now())?;
-        let mut rows = board.free(member, &limits);
-        rows.sort_by_key(|free| !asked.iter().any(|id| free.row.cites(*id)));
+        let listing = snapshot.tasks()?;
+        let told = self.questions_of(&listing.tasks)?;
+        let board = Board::of(&[], listing, |id| snapshot.planned(id), store.now(), &told)?;
+        let roster = Roster::of(store)?;
+        let mut rows = board.free(member, &limits, self.sharing(&roster, store.now()));
+        rows.sort_by_key(|free| (free.meant_for().is_some(), !asked.iter().any(|id| free.row.cites(*id))));
         Ok(FreeRows(rows))
     }
 }
