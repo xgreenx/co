@@ -124,7 +124,7 @@ impl Update<'_> {
             before: before.clone(),
         };
         if stands.as_ref() == Some(&name) {
-            if away || unasked.is_none() {
+            if away || unasked.is_none() || unasked.is_some() {
                 return Ok(None);
             }
             Update::mark(&bin, tree, &[Job::Page])?;
