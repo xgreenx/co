@@ -13,7 +13,7 @@ use co_messages::msg::press::routes::KeepsSeen as _;
 use co_messages::word::Word;
 use co_page::mail::{Mail, TaskMail, Unread};
 use co_page::seen::Seen;
-use co_page::talk::{Entry, TaskTalk, What};
+use co_page::talk::{Entry, What};
 use co_shown::Passage;
 
 use crate::day::HIDDEN;
