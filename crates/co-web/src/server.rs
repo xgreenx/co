@@ -355,7 +355,7 @@ impl<D: Daemon + Sync> Doorway<'_, D> {
             Err(Unheard::Gone) => Ok(Answer::NotFound),
             Err(Unheard::Piece | Unheard::Long) => Ok(Answer::Without(NoAnswer::Unfit)),
             Err(Unheard::Request(error)) => Err(error),
-            Err(error @ (Unheard::Changed(_) | Unheard::Io(_) | Unheard::Failed)) => {
+            Err(error @ (Unheard::Changed(_) | Unheard::Behind | Unheard::Io(_) | Unheard::Failed)) => {
                 tracing::warn!(%error, "co web: the microphone heard nothing");
                 Ok(Answer::Without(NoAnswer::Unheard))
             }

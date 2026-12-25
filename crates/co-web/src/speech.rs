@@ -2,12 +2,13 @@
 //! line of text it prints at the end. Nothing of the sound or the text is written to a file or a log.
 
 use std::fs;
-use std::io::{self, Read};
+use std::io::{self, Read, Write as _};
+use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
@@ -28,6 +29,8 @@ const SOUND_MAX: usize = 16_000 * 2 * 600;
 const TEXT_MAX: u64 = 64 * 1024;
 /// The most of its fault line that is kept for the server's log.
 const FAULT_MAX: u64 = 1024;
+/// How many pieces wait for the program at most, about half a minute of sound; the next waits for room.
+const QUEUED: usize = 16;
 /// How long the program may take to write the text once the sound has ended.
 const WRITING: Duration = Duration::from_secs(300);
 /// What runs the program in its sandbox.
@@ -64,9 +67,12 @@ pub(crate) enum Unheard {
     /// The recording holds as much sound as one may.
     #[error("the recording is longer than ten minutes")]
     Long,
-    /// The program's file is not the one the settings name by its sum.
-    #[error("the speech program at {0} is not the one whose sum the settings name")]
+    /// The program's file, or its sandbox profile's, is not the one the settings name by its sum.
+    #[error("{0} is not the file whose sum the settings name")]
     Changed(PathBuf),
+    /// The recording ended while a piece waited for the program.
+    #[error("the recording ended before the speech program took the sound")]
+    Behind,
     /// The program could not be started, fed or read.
     #[error("the speech program: {0}")]
     Io(#[from] io::Error),
@@ -82,7 +88,8 @@ pub(crate) enum Unheard {
 struct Recording {
     id: u64,
     child: Child,
-    sound: Option<ChildStdin>,
+    /// The pieces on their way to the program's input, which closes once this is dropped and they are written.
+    sound: Option<SyncSender<Vec<u8>>>,
     heard: usize,
     text: Receiver<io::Result<Vec<u8>>>,
     fault: Receiver<Vec<u8>>,
@@ -110,7 +117,9 @@ impl Microphone {
         Ok(Listening { recording: id })
     }
 
-    /// Hands the program the piece of `length` bytes that arrives on `connection`, `rest` first.
+    /// Hands the program the piece of `length` bytes that arrives on `connection`, `rest` first. The piece is read
+    /// whole before the recording is looked at, and waits for room in its queue with the recording let go, so a program
+    /// that stops reading holds up no other request: the wait ends when the recording does.
     pub(crate) fn hear(
         &self,
         id: u64,
@@ -121,18 +130,21 @@ impl Microphone {
         if length == 0 || length > PIECE_MAX || length % 2 == 1 {
             return Err(Unheard::Piece);
         }
-        let mut held = self.held();
-        let recording = held
-            .as_mut()
-            .filter(|recording| recording.id == id)
-            .ok_or(Unheard::Gone)?;
-        if recording.heard + length > SOUND_MAX {
-            return Err(Unheard::Long);
-        }
-        let sound = recording.sound.as_mut().ok_or(Unheard::Gone)?;
-        connection.body_into(rest, length, sound)?;
-        recording.heard += length;
-        Ok(())
+        let mut piece = Vec::with_capacity(length);
+        connection.body_into(rest, length, &mut piece)?;
+        let sound = {
+            let mut held = self.held();
+            let recording = held
+                .as_mut()
+                .filter(|recording| recording.id == id)
+                .ok_or(Unheard::Gone)?;
+            if recording.heard + length > SOUND_MAX {
+                return Err(Unheard::Long);
+            }
+            recording.heard += length;
+            recording.sound.clone().ok_or(Unheard::Gone)?
+        };
+        sound.send(piece).map_err(|_| Unheard::Behind)
     }
 
     /// Ends the sound of the recording and answers what the program wrote down.
@@ -164,25 +176,25 @@ impl Recording {
     /// The program of `speech` in its sandbox, its sound to come on its standard input. Its environment holds nothing
     /// but its own temporary folder.
     fn start(speech: &Speech, id: u64) -> Result<Recording, Unheard> {
-        let program = fs::read(&speech.program)?;
-        if Sum::from(<[u8; 32]>::from(Sha256::digest(&program))) != speech.sum {
-            return Err(Unheard::Changed(speech.program.clone()));
-        }
-        // Its own, mode 700, under the server's temporary folder.
+        let program = Recording::pinned(&speech.program, &speech.sum)?;
+        let profile = Recording::pinned(&speech.sandbox, &speech.sandbox_sum)?;
+        let profile = String::from_utf8(profile).map_err(|_| Unheard::Changed(speech.sandbox.clone()))?;
+        // Its own, mode 700, under the server's temporary folder. The program runs from the bytes that were hashed,
+        // copied there, so a write to its file meanwhile starts nothing else.
         let folder = tempfile::Builder::new().prefix("co-speech-").tempdir()?;
+        let copy = folder.path().join("speech");
+        fs::write(&copy, &program)?;
+        fs::set_permissions(&copy, fs::Permissions::from_mode(0o500))?;
         let started = Command::new(SANDBOX)
-            .arg("-f")
-            .arg(&speech.sandbox)
+            .arg("-p")
+            .arg(&profile)
             .arg("-D")
-            .arg(format!(
-                "PROGRAM={}",
-                speech.program.parent().unwrap_or(&speech.program).display()
-            ))
+            .arg(format!("PROGRAM={}", folder.path().display()))
             .arg("-D")
-            .arg(format!("SELF={}", speech.program.display()))
+            .arg(format!("SELF={}", copy.display()))
             .arg("-D")
             .arg(format!("MODEL={}", speech.model.display()))
-            .arg(&speech.program)
+            .arg(&copy)
             .arg(&speech.model)
             .env_clear()
             .env("TMPDIR", folder.path())
@@ -191,6 +203,16 @@ impl Recording {
             .stderr(Stdio::piped())
             .spawn();
         let mut child = started?;
+        let (sound, pieces) = mpsc::sync_channel::<Vec<u8>>(QUEUED);
+        if let Some(mut input) = child.stdin.take() {
+            thread::spawn(move || {
+                for piece in pieces {
+                    if input.write_all(&piece).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
         let (out, err) = (child.stdout.take(), child.stderr.take());
         let (told, text) = mpsc::channel();
         if let Some(out) = out {
@@ -213,13 +235,22 @@ impl Recording {
         }
         Ok(Recording {
             id,
-            sound: child.stdin.take(),
+            sound: Some(sound),
             child,
             heard: 0,
             text,
             fault,
             folder: Some(folder),
         })
+    }
+
+    /// The bytes of the file at `path`, where their SHA-256 is `sum`.
+    fn pinned(path: &PathBuf, sum: &Sum) -> Result<Vec<u8>, Unheard> {
+        let bytes = fs::read(path)?;
+        if Sum::from(<[u8; 32]>::from(Sha256::digest(&bytes))) != *sum {
+            return Err(Unheard::Changed(path.clone()));
+        }
+        Ok(bytes)
     }
 
     /// Closes the sound, then waits for the program's line.

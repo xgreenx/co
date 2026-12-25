@@ -3,6 +3,9 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, mpsc};
+use std::thread;
+use std::time::Duration;
 
 use co_core::Way;
 use co_core::attached::Sum;
@@ -15,12 +18,14 @@ use tempfile::TempDir;
 
 use crate::{Answered, Company, Page, cookie};
 
-/// A stand-in for the speech program: it prints how many bytes it heard, its temporary folder and its home, where it
-/// has one, then leaves a mark that it ran.
+/// A stand-in for the speech program: it leaves a mark beside its model that it ran, then prints how many bytes it
+/// heard, its temporary folder, its home where it has one, and the file it runs from.
 const COUNTS: &str = "#!/bin/sh\n\
+    /usr/bin/touch \"$1.ran\"\n\
     heard=$(/usr/bin/wc -c | /usr/bin/tr -d ' ')\n\
-    /usr/bin/touch \"$0.ran\"\n\
-    printf '%s %s %s\\n' \"$heard\" \"$TMPDIR\" \"${HOME-none}\"\n";
+    printf '%s %s %s %s\\n' \"$heard\" \"$TMPDIR\" \"${HOME-none}\" \"$0\"\n";
+/// A stand-in that never reads its sound.
+const DEAF: &str = "#!/bin/sh\nexec /bin/sleep 60\n";
 /// The sandbox the stand-in runs in, which lets it do all it does.
 const OPEN: &str = "(version 1)\n(allow default)\n";
 /// The largest piece one request carries.
@@ -43,21 +48,27 @@ struct Spoken {
 }
 
 impl Microphone {
-    /// A page whose daemon answers `owner` to each pass, and whose settings name the stand-in by `sum`; by its own
-    /// sum where none is given.
-    fn of(owner: bool, sum: Option<Sum>) -> Microphone {
+    /// A page whose daemon answers `owner` to each pass, with the stand-in that counts.
+    fn of(owner: bool) -> Microphone {
+        Microphone::with(owner, COUNTS, None, None)
+    }
+
+    /// A page whose daemon answers `owner` to each pass, and whose settings name `program` and the open sandbox by
+    /// `sum` and `sandbox_sum`; each by its own sum where none is given.
+    fn with(owner: bool, program: &str, sum: Option<Sum>, sandbox_sum: Option<Sum>) -> Microphone {
         let folder = tempfile::tempdir().expect("a folder");
-        let program = folder.path().join("speech");
-        fs::write(&program, COUNTS).expect("the program");
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).expect("it runs");
+        let path = folder.path().join("speech");
+        fs::write(&path, program).expect("the program");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).expect("it runs");
         let sandbox = folder.path().join("speech.sb");
         fs::write(&sandbox, OPEN).expect("the sandbox");
-        let own = Sum::from(<[u8; 32]>::from(Sha256::digest(COUNTS)));
+        let of = |bytes: &str| Sum::from(<[u8; 32]>::from(Sha256::digest(bytes)));
         let speech = Speech {
-            program,
-            sum: sum.unwrap_or(own),
+            program: path,
+            sum: sum.unwrap_or_else(|| of(program)),
             model: folder.path().join("model"),
             sandbox,
+            sandbox_sum: sandbox_sum.unwrap_or_else(|| of(OPEN)),
         };
         let company = Company::default().replies::<SpeakerRoute>(&Reply::Answer(owner));
         let page = Page::serving(Way::Inside, None, company, Some(speech));
@@ -65,7 +76,7 @@ impl Microphone {
     }
 
     fn ran(&self) -> bool {
-        self.folder.path().join("speech.ran").exists()
+        self.folder.path().join("model.ran").exists()
     }
 
     /// What a page of this site with the owner's pass gets for `body` at `path`.
@@ -101,36 +112,54 @@ impl Microphone {
     }
 }
 
-/// What the stand-in printed: the bytes it heard, its temporary folder and its home.
-fn told(text: &str) -> (usize, PathBuf, String) {
+/// What the stand-in printed.
+struct Told {
+    heard: usize,
+    folder: PathBuf,
+    home: String,
+    runs_from: PathBuf,
+}
+
+fn told(text: &str) -> Told {
     let mut words = text.split(' ');
     let mut next = || words.next().expect("a word").to_owned();
-    (next().parse().expect("a count"), PathBuf::from(next()), next())
+    Told {
+        heard: next().parse().expect("a count"),
+        folder: PathBuf::from(next()),
+        home: next(),
+        runs_from: PathBuf::from(next()),
+    }
 }
 
 /// Breaks: leave the sound open at the end, and the program waits for more; give the program the server's environment,
-/// and it has a home; or keep its folder, which then stays.
+/// and it has a home; keep its folder, which then stays; or start the file the settings name, which may have changed
+/// since it was hashed.
 #[test]
 fn a_recording_reaches_the_program_whole_and_leaves_no_folder() {
-    let microphone = Microphone::of(true, None);
+    let microphone = Microphone::of(true);
     let recording = microphone.listen();
     for piece in ["ab", &"c".repeat(PIECE)] {
         let answer = microphone.send(&format!("/speech/{recording}"), piece);
         assert_eq!(answer.status, "HTTP/1.1 204 No Content");
     }
-    let (heard, folder, home) = told(&microphone.end(recording));
-    assert_eq!((heard, home.as_str()), (PIECE + 2, "none"));
-    assert!(folder.starts_with(std::env::temp_dir()), "{}", folder.display());
-    assert!(!Path::new(&folder).exists(), "{}", folder.display());
+    let told = told(&microphone.end(recording));
+    assert_eq!((told.heard, told.home.as_str()), (PIECE + 2, "none"));
+    assert!(
+        told.folder.starts_with(std::env::temp_dir()),
+        "{}",
+        told.folder.display()
+    );
+    assert!(told.runs_from.starts_with(&told.folder), "{}", told.runs_from.display());
+    assert!(!Path::new(&told.folder).exists(), "{}", told.folder.display());
 }
 
 /// Breaks: skip the daemon's word on the pass, ask it only at the start, or hear a page of another site.
 #[test]
 fn only_a_browser_with_the_owner_s_pass_is_heard() {
-    let stranger = Microphone::of(false, None);
+    let stranger = Microphone::of(false);
     assert_eq!(stranger.send("/speech", "").status, "HTTP/1.1 403 Forbidden");
     assert!(!stranger.ran());
-    let owner = Microphone::of(true, None);
+    let owner = Microphone::of(true);
     let recording = owner.listen();
     let unpassed = owner.page.send(&format!(
         "POST /speech/{recording} HTTP/1.1\r\n{}Origin: https://page.test\r\n{}Content-Length: 2\r\n\r\n",
@@ -145,25 +174,25 @@ fn only_a_browser_with_the_owner_s_pass_is_heard() {
         "c".repeat(64)
     );
     assert_eq!(owner.page.send(&other).status, "HTTP/1.1 403 Forbidden");
-    assert_eq!(told(&owner.end(recording)).0, 0);
+    assert_eq!(told(&owner.end(recording)).heard, 0);
 }
 
 /// Breaks: take a piece with half a sample, or one larger than a piece may be.
 #[test]
 fn a_piece_is_whole_samples_and_no_larger_than_a_piece_may_be() {
-    let microphone = Microphone::of(true, None);
+    let microphone = Microphone::of(true);
     let recording = microphone.listen();
     for length in [3, PIECE + 2] {
         let answer = microphone.announce(&format!("/speech/{recording}"), length);
         assert_eq!(answer.status, "HTTP/1.1 400 Bad Request", "{length}");
     }
-    assert_eq!(told(&microphone.end(recording)).0, 0);
+    assert_eq!(told(&microphone.end(recording)).heard, 0);
 }
 
 /// Break: count no sound, and an eleventh minute reaches the program.
 #[test]
 fn a_recording_takes_ten_minutes_of_sound_and_no_more() {
-    let microphone = Microphone::of(true, None);
+    let microphone = Microphone::of(true);
     let recording = microphone.listen();
     let most = 16_000 * 2 * 600;
     let piece = "c".repeat(PIECE);
@@ -179,22 +208,61 @@ fn a_recording_takes_ten_minutes_of_sound_and_no_more() {
     assert_eq!(last.status, "HTTP/1.1 204 No Content");
     let past = microphone.send(&format!("/speech/{recording}"), "ab");
     assert_eq!(past.status, "HTTP/1.1 400 Bad Request");
-    assert_eq!(told(&microphone.end(recording)).0, most);
+    assert_eq!(told(&microphone.end(recording)).heard, most);
 }
 
-/// Break: start the program without comparing its sum.
+/// Breaks: start the program without comparing its sum, or run it under a profile whose sum nobody compared.
 #[test]
-fn a_program_whose_bytes_changed_is_never_started() {
+fn a_program_or_sandbox_whose_bytes_changed_is_never_started() {
     let other = Sum::from([7; 32]);
-    let microphone = Microphone::of(true, Some(other));
-    assert_eq!(microphone.send("/speech", "").status, "HTTP/1.1 502 Bad Gateway");
-    assert!(!microphone.ran());
+    for microphone in [
+        Microphone::with(true, COUNTS, Some(other.clone()), None),
+        Microphone::with(true, COUNTS, None, Some(other)),
+    ] {
+        assert_eq!(microphone.send("/speech", "").status, "HTTP/1.1 502 Bad Gateway");
+        assert!(!microphone.ran());
+    }
+}
+
+/// Breaks: write each piece into the program's input while the recording is held, and once its pipe is full the next
+/// recording waits for good; or let a piece wait for room after its recording ended.
+#[test]
+fn a_program_that_stops_reading_holds_nobody_up() {
+    let microphone = Arc::new(Microphone::with(true, DEAF, None, None));
+    let recording = microphone.listen();
+    let (taken, takes) = mpsc::channel();
+    let sends = Arc::clone(&microphone);
+    let sending = thread::spawn(move || {
+        let piece = "c".repeat(PIECE);
+        loop {
+            let status = sends.send(&format!("/speech/{recording}"), &piece).status;
+            if status != "HTTP/1.1 204 No Content" || taken.send(()).is_err() {
+                break status;
+            }
+        }
+    });
+    // As many pieces as wait in the queue whatever the program does: the next one may wait for room.
+    for _ in 0..16 {
+        takes.recv().expect("a piece taken");
+    }
+    let (listened, listens) = mpsc::channel();
+    let listens_too = Arc::clone(&microphone);
+    thread::spawn(move || listened.send(listens_too.listen()));
+    let next = listens
+        .recv_timeout(Duration::from_secs(30))
+        .expect("a new recording while a piece waits");
+    drop(takes);
+    assert_ne!(sending.join().expect("the sender ends"), "HTTP/1.1 204 No Content");
+    assert_eq!(
+        microphone.send(&format!("/speech/{next}/stop"), "").status,
+        "HTTP/1.1 204 No Content"
+    );
 }
 
 /// Breaks: keep a stopped recording, and its end still answers; or let a new recording leave the earlier one held.
 #[test]
 fn a_recording_stopped_or_followed_by_another_is_gone() {
-    let microphone = Microphone::of(true, None);
+    let microphone = Microphone::of(true);
     let stopped = microphone.listen();
     assert_eq!(
         microphone.send(&format!("/speech/{stopped}/stop"), "").status,
@@ -210,7 +278,7 @@ fn a_recording_stopped_or_followed_by_another_is_gone() {
         microphone.send(&format!("/speech/{first}"), "ab").status,
         "HTTP/1.1 404 Not Found"
     );
-    assert_eq!(told(&microphone.end(second)).0, 0);
+    assert_eq!(told(&microphone.end(second)).heard, 0);
 }
 
 /// Break: serve the routes without a program, and a page without one starts nothing.

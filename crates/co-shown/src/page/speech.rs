@@ -22,6 +22,8 @@ pub struct Speech {
     pub model: PathBuf,
     /// The `sandbox-exec` profile it runs under, by its full path.
     pub sandbox: PathBuf,
+    /// The SHA-256 of the profile: one of other bytes starts nothing.
+    pub sandbox_sum: Sum,
 }
 
 /// `[speech]` as written, before its paths are checked.
@@ -32,6 +34,7 @@ struct Written {
     sum: Sum,
     model: PathBuf,
     sandbox: PathBuf,
+    sandbox_sum: Sum,
 }
 
 /// A path of `[speech]` that is not a full one, which would be looked up from wherever `co page` started.
@@ -48,6 +51,7 @@ impl TryFrom<Written> for Speech {
             sum,
             model,
             sandbox,
+            sandbox_sum,
         }: Written,
     ) -> Result<Speech, NotFull> {
         if let Some(path) = [&program, &model, &sandbox]
@@ -61,6 +65,7 @@ impl TryFrom<Written> for Speech {
             sum,
             model,
             sandbox,
+            sandbox_sum,
         })
     }
 }

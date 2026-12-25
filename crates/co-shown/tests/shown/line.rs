@@ -442,7 +442,7 @@ fn the_page_s_speech_program_is_named_by_full_paths_and_its_sum() {
     let sum = "a".repeat(64);
     let speech = |program: &str, model: &str, sandbox: &str| {
         read(&format!(
-            "[speech]\nprogram = {program:?}\nsum = {sum:?}\nmodel = {model:?}\nsandbox = {sandbox:?}\n"
+            "[speech]\nprogram = {program:?}\nsum = {sum:?}\nmodel = {model:?}\nsandbox = {sandbox:?}\nsandbox_sum = {sum:?}\n"
         ))
     };
     assert_eq!(read("").expect("the settings read"), None);
@@ -453,20 +453,24 @@ fn the_page_s_speech_program_is_named_by_full_paths_and_its_sum() {
             named.program.to_str(),
             named.sum.to_string(),
             named.model.to_str(),
-            named.sandbox.to_str()
+            named.sandbox.to_str(),
+            named.sandbox_sum.to_string()
         ),
         (
             Some("/opt/speech"),
             sum.clone(),
             Some("/opt/model.gguf"),
-            Some("/opt/speech.sb")
+            Some("/opt/speech.sb"),
+            sum.clone()
         )
     );
     for refused in [
         speech("speech", "/opt/model.gguf", "/opt/speech.sb"),
         speech("/opt/speech", "model.gguf", "/opt/speech.sb"),
         speech("/opt/speech", "/opt/model.gguf", "speech.sb"),
-        read("[speech]\nprogram = \"/opt/speech\"\nsum = \"abc\"\nmodel = \"/m\"\nsandbox = \"/s\"\n"),
+        read(&format!(
+            "[speech]\nprogram = \"/opt/speech\"\nsum = \"abc\"\nmodel = \"/m\"\nsandbox = \"/s\"\nsandbox_sum = {sum:?}\n"
+        )),
     ] {
         assert!(matches!(refused, Err(ConfigError::Toml { .. })), "{refused:?}");
     }
