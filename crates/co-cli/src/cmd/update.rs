@@ -101,7 +101,7 @@ pub enum Only {
     /// Fetch the program GitHub built of a version that no pin names yet, check its signed record, and print the lines
     /// that name it in `build/co/Cargo.toml`.
     Fetch {
-        /// The version, such as 0.3.0.
+        /// The version, such as 0.3.0 or main-1a2b3c4d.
         version: Version,
         /// The commit it was built of.
         commit: Sha,

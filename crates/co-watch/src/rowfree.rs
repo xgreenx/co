@@ -397,7 +397,7 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
         if taker.state == Presence::Off {
             return over("is set to off");
         }
-        let ended = |asked: &&mut Asked| asked.answered.is_none() && !self.stands(taker, asked, now);
+        let ended = |asked: &&mut Asked| asked.answered.is_none() && !self.stands(taker, asked);
         if let Some(asked) = asked.as_mut().filter(ended) {
             asked.answered = Some(now);
         }
@@ -496,10 +496,10 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
     }
 
     /// Whether `asked` stands open in the queue of `taker`.
-    fn stands(&self, taker: &StaffRow, asked: &Asked, now: Timestamp) -> bool {
+    fn stands(&self, taker: &StaffRow, asked: &Asked) -> bool {
         self.sends.room.read(|mailroom| {
             let inbox = mailroom.inbox(&taker.session);
-            inbox.queue(now.into()).any(|sent| sent.text == asked.text)
+            inbox.queue().any(|sent| sent.text == asked.text)
         })
     }
 

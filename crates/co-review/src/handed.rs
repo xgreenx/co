@@ -13,6 +13,7 @@ use co_store::store::ReadStore;
 use co_store::task::{Task, TaskFile, Tasks as _};
 use co_store::{Plan, Row, unmarked};
 
+use crate::back::Approver;
 use crate::company::{Company, CompanyError};
 use crate::diff::DiffAsk;
 use crate::split::Owned;
@@ -124,7 +125,20 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let size = Size::of(&clone.tree_diff(&start, head).map_err(Refusal::from)?);
         let seat = self.seat(&pr.reference, &role, &files);
         let purpose = self.purpose(&task, &pr.reference, &files)?;
-        Ok(Some(format!("{seat}; files: {}, {size}\n{purpose}", files.len())))
+        let paths: Vec<String> = files.iter().copied().map(str::to_owned).collect();
+        let approver = Approver {
+            config: self.config,
+            task: &task,
+            pr: &pr.reference,
+            member: &member,
+            role: &role,
+            files: &paths,
+        };
+        let back = match approver.asked() && self.seated(&task, &pr.reference, role.as_str())? {
+            true => format!("{}\n", approver.offer()),
+            false => String::new(),
+        };
+        Ok(Some(format!("{seat}; files: {}, {size}\n{purpose}{back}", files.len())))
     }
 
     /// As what a reader in `role` reads a change of `files`, and for which of them where not for each.

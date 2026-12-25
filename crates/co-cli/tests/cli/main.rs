@@ -70,6 +70,7 @@ mod slack;
 mod small;
 mod staff;
 mod stand_in;
+mod starred;
 mod task;
 mod ten_rows;
 #[cfg(target_os = "macos")]

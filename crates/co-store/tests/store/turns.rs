@@ -89,6 +89,7 @@ impl On<'_> {
             since_bytes: 0,
             unled: false,
             beside: None,
+            back: Vec::new(),
         }
     }
 }
@@ -252,6 +253,7 @@ impl Case {
             since_bytes: since.map_or(0, |(_, bytes)| bytes),
             unled: false,
             beside: None,
+            back: Vec::new(),
         }
     }
 

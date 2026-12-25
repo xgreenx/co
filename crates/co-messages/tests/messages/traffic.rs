@@ -10,7 +10,7 @@ use co_core::{At, Build, Clock, Config, PullRequestRef, Refusal, Repo, TaskId};
 use co_messages::envelope::{Kind, MessageId};
 use co_messages::members::{Reach, Staff};
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Parked, Read, Record, Sent, Switch, Until};
+use co_messages::messages::record::{Parked, Read, Record, Sent, Switch};
 use co_messages::messages::room::Room;
 use co_messages::msg::press::judged::Judges;
 use co_messages::msg::traffic::{Carried, Works};
@@ -268,7 +268,7 @@ fn an_open_ask_shows_who_waits_for_whom() {
             id: parked,
             by: PEER.to_owned(),
             at: ago(Duration::ZERO),
-            until: Until::Time(At::from(Noon.now()) + MINUTE),
+            until: "run 128".parse().expect("a run"),
             reason: "the shop is shut".to_owned(),
         })]
     });
@@ -301,7 +301,7 @@ fn an_answer_that_follows_another_counts_the_old_asks_and_lists_the_others() {
                 id: parked,
                 by: PEER.to_owned(),
                 at: ago(MINUTE * 6),
-                until: Until::Time(At::from(Noon.now()) + MINUTE),
+                until: "run 128".parse().expect("a run"),
                 reason: "the shop is shut".to_owned(),
             }),
         ]

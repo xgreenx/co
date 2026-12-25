@@ -222,6 +222,30 @@ fn a_complete_request_tells_when_its_last_verdict_was_given() -> Outcome {
     Ok(())
 }
 
+/// Breaks: tell the managers of a line whose review is missing or asks for changes, or whose head moved on; or keep quiet
+/// of what a person has to clear once the reviews are in.
+#[test]
+fn a_line_sent_before_its_reviews_waits_in_silence() -> Outcome {
+    let missing: Edit = |request| {
+        request.desk = Complete::on(Desk::open()?)?;
+        request.changes("Cargo.lock");
+        Ok(())
+    };
+    let moved: Edit = |request| {
+        request.line()?.sha = OLDER.to_owned();
+        Ok(())
+    };
+    for early in [missing, |request| request.ask_changes(), moved] {
+        let mut request = Complete::open()?;
+        early(&mut request)?;
+        assert_eq!(request.found()?.standing(), Standing::Waits, "{:?}", request.leaves()?);
+    }
+    let mut by_hand = Complete::open()?;
+    by_hand.changes("Cargo.lock");
+    assert!(matches!(by_hand.found()?.standing(), Standing::Left { .. }));
+    Ok(())
+}
+
 /// Without a line each reason that is not of the line is told too, and nothing merges. Break: leave out any one reason,
 /// and its request merges by itself; or end `Company::tried` at the missing line.
 #[test]

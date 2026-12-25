@@ -44,16 +44,16 @@ impl Move<'_> {
     /// queue and no other ask about the pull request.
     fn records(&self, mailroom: &Mailroom, begun: &Begun, at: At) -> Option<(Vec<Record>, String)> {
         let directory = self.directory;
-        let ask = mailroom.inbox(self.from).queue(at).find(|ask| ask.id == self.ask)?;
+        let ask = mailroom.inbox(self.from).queue().find(|ask| ask.id == self.ask)?;
         if begun.holds(self.from, ask.id) {
             return None;
         }
         let free = |member: &&str| {
             let inbox = mailroom.inbox(member);
-            inbox.load(at) == 0 && inbox.queue(at).next().is_none() && !inbox.asked_about(self.pr)
+            inbox.load() == 0 && inbox.queue().next().is_none() && !inbox.asked_about(self.pr)
         };
         let able: Vec<&str> = self.able.iter().copied().filter(free).collect();
-        let to = mailroom.dispatch(&able, &[], at)?;
+        let to = mailroom.dispatch(&able, &[])?;
         let moved = Sent {
             id: mailroom.next_id(),
             at,

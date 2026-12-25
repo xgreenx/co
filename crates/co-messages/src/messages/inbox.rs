@@ -40,13 +40,9 @@ pub(crate) struct Ask {
 }
 
 impl Ask {
-    /// Whether it stands in the queue at `now`: never parked, or its park's event came.
-    pub(crate) fn queued(&self, now: At) -> bool {
-        match &self.parked {
-            None => true,
-            Some(Until::Time(at)) => *at <= now,
-            Some(Until::Answer(_) | Until::Settled(_) | Until::Need(_)) => false,
-        }
+    /// Whether it stands in the queue: never parked, or its park's event came.
+    pub(crate) fn queued(&self) -> bool {
+        self.parked.is_none()
     }
 }
 
@@ -142,7 +138,10 @@ impl Inbox {
     /// The member's park of its ask `id` until `until`.
     pub(crate) fn park(&mut self, id: MessageId, until: &Until) {
         if let Some(ask) = self.asks.iter_mut().find(|a| a.sent.id == id) {
-            ask.parked = Some(until.clone());
+            ask.parked = match until {
+                Until::Past(_) => None,
+                Until::Answer(_) | Until::Settled(_) | Until::Need(_) => Some(until.clone()),
+            };
             ask.kept = true;
         }
     }
@@ -152,9 +151,9 @@ impl Inbox {
         self.asks.iter().any(|a| a.sent.id == id && a.kept)
     }
 
-    /// What its open ask `id` is parked for at `now`; none for one that stands in the queue.
-    pub fn parked(&self, id: MessageId, now: At) -> Option<&Until> {
-        let ask = self.asks.iter().find(|ask| ask.sent.id == id && !ask.queued(now))?;
+    /// What its open ask `id` is parked for; none for one that stands in the queue.
+    pub fn parked(&self, id: MessageId) -> Option<&Until> {
+        let ask = self.asks.iter().find(|ask| ask.sent.id == id)?;
         ask.parked.as_ref()
     }
 
@@ -206,10 +205,10 @@ impl Inbox {
         })
     }
 
-    /// The member's queue at `now`: its asks it has not answered, handed on or parked, and each parked one
+    /// The member's queue: its asks it has not answered, handed on or parked, and each parked one
     /// whose event came, in the order logged.
-    pub fn queue(&self, now: At) -> impl Iterator<Item = &Sent> {
-        self.asks.iter().filter(move |a| a.queued(now)).map(|a| &a.sent)
+    pub fn queue(&self) -> impl Iterator<Item = &Sent> {
+        self.asks.iter().filter(|a| a.queued()).map(|a| &a.sent)
     }
 
     /// Its asks not resolved yet, parked or not, in the order logged.
@@ -227,10 +226,10 @@ impl Inbox {
         self.place
     }
 
-    /// The member's load at `now` for a dispatch: its unread messages that prompt and the asks in its queue it read;
+    /// The member's load for a dispatch: its unread messages that prompt and the asks in its queue it read;
     /// a notice that rides is no work until the member's next wake.
-    pub fn load(&self, now: At) -> usize {
+    pub fn load(&self) -> usize {
         let read = |a: &&Ask| self.unread_place(a.sent.id).is_none();
-        self.unread().filter(|m| m.prompts()).count() + self.asks.iter().filter(read).filter(|a| a.queued(now)).count()
+        self.unread().filter(|m| m.prompts()).count() + self.asks.iter().filter(read).filter(|a| a.queued()).count()
     }
 }
