@@ -1,6 +1,7 @@
 //! `co version`: a version of co goes live, or the one before it comes back. Each run goes on from where things stand, as
 //! GitHub, the main checkout and `bin` say: it tries the version with its pin, opens the request that names it, merges
 //! it once its approvals are in, updates, and looks at what serves. It stops at the first step that fails, and says which.
+//! `co version next` finds by itself which version that is.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -48,11 +49,17 @@ const TRIAL: &str = "tried.json";
 const REHEARSED: &str = "duties.log";
 /// The new faults that its looks named, beside it.
 const FAULTS: &str = "faults.json";
+/// When it passed its look, beside it.
+const LIVE: &str = "live.json";
 /// How long one command of a trial or a look may take.
 const TRIED: Duration = Duration::from_secs(60 * 60);
 /// How long the services of a new program may take to answer a look, and the wait between two tries.
 const UP_WITHIN: Duration = Duration::from_secs(60);
 const TRY_AGAIN: Duration = Duration::from_secs(1);
+/// How the branch of each request begins.
+pub(crate) const BRANCH: &str = "co-";
+/// How the rest of a way back's begins.
+const BACK: &str = "back-";
 /// The variable that names a trial's command the program under trial.
 const PROGRAM: &str = "CO_TRIED";
 /// The variable that names the number of the version that passed to a command.
@@ -61,12 +68,17 @@ const NUMBER: &str = "CO_VERSION";
 /// `co version`.
 #[derive(Debug, Args)]
 pub struct VersionArgs {
-    /// The version to bring live, such as 0.3.0, or `back` for the one before the version that main names.
+    /// The version to bring live, such as 0.3.0, `back` for the one before the version that main names, or `next`: the
+    /// open request of a version first, then a look that has not passed, else the newest version that is out.
     pub to: To,
     /// You looked at the faults that the last look named, and they are no reason to go back: why. It is kept with them, and
     /// the look goes on.
     #[arg(long, value_name = "WHY")]
     pub seen: Option<String>,
+    /// With `next`: what you did about what stopped it, a note on what a company has to do, a trial that failed or a way
+    /// back. It is kept, and `next` goes on past it.
+    #[arg(long, value_name = "WHAT", conflicts_with = "seen")]
+    pub done: Option<String>,
     /// The row of a task that its request is for, such as T-0001/Menu: the call that opens the request links it there, with
     /// its caller as the author, and prints the questions on it.
     #[arg(long)]
@@ -80,6 +92,8 @@ pub enum To {
     Version(Version),
     /// To the one before.
     Back,
+    /// To the one that comes next.
+    Next,
 }
 
 impl FromStr for To {
@@ -88,8 +102,21 @@ impl FromStr for To {
     fn from_str(text: &str) -> Result<To, String> {
         match text {
             "back" => Ok(To::Back),
+            "next" => Ok(To::Next),
             version => version.parse().map(To::Version),
         }
+    }
+}
+
+impl To {
+    /// Where the request on `branch` goes; none where no request of a version has such a branch.
+    pub(crate) fn of_branch(branch: &str) -> Option<To> {
+        let name = branch.strip_prefix(BRANCH)?;
+        let back = name.strip_prefix(BACK);
+        if back.is_some_and(|rev| !rev.is_empty() && rev.bytes().all(|byte| byte.is_ascii_hexdigit())) {
+            return Some(To::Back);
+        }
+        name.parse().ok().map(To::Version)
     }
 }
 
@@ -98,13 +125,14 @@ impl fmt::Display for To {
         match self {
             To::Version(version) => version.fmt(f),
             To::Back => f.write_str("back"),
+            To::Next => f.write_str("next"),
         }
     }
 }
 
 /// A step, by the name its failure is told with.
-#[derive(Clone, Copy, Debug)]
-enum Stage {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Stage {
     Checks,
     Fetch,
     Pin,
@@ -130,14 +158,37 @@ impl fmt::Display for Stage {
     }
 }
 
+/// Why the way of a version ended before its end.
+#[derive(Debug)]
+pub(crate) struct Halt {
+    /// The step that failed; none where the way itself could not go on, as when its words did not print.
+    pub(crate) stage: Option<Stage>,
+    pub(crate) why: Refusal,
+}
+
+impl From<Refusal> for Halt {
+    fn from(why: Refusal) -> Halt {
+        Halt { stage: None, why }
+    }
+}
+
+impl From<Halt> for Refusal {
+    fn from(halt: Halt) -> Refusal {
+        halt.why
+    }
+}
+
 /// Names the step that a refusal stopped.
-trait At<T> {
-    fn at(self, stage: Stage) -> Result<T, Refusal>;
+pub(crate) trait At<T> {
+    fn at(self, stage: Stage) -> Result<T, Halt>;
 }
 
 impl<T, E: fmt::Display> At<T> for Result<T, E> {
-    fn at(self, stage: Stage) -> Result<T, Refusal> {
-        self.map_err(|why| Refusal::new(format!("stopped at the step `{stage}`: {why}")))
+    fn at(self, stage: Stage) -> Result<T, Halt> {
+        self.map_err(|why| Halt {
+            stage: Some(stage),
+            why: Refusal::new(format!("stopped at the step `{stage}`: {why}")),
+        })
     }
 }
 
@@ -190,6 +241,23 @@ struct Tried {
     back: bool,
 }
 
+/// That a version passed its look.
+#[derive(Serialize, Deserialize)]
+struct Passed {
+    /// When.
+    at: Timestamp,
+}
+
+/// Where the main checkout stands.
+pub(crate) struct Stands {
+    /// The commit of origin's main.
+    pub(crate) head: Sha,
+    /// The version that it names.
+    pub(crate) named: Commit,
+    /// Whether that one serves.
+    pub(crate) serves: bool,
+}
+
 /// The new faults that the looks at a version named, each with why it is no reason to go back once somebody said so.
 #[derive(Default, Serialize, Deserialize)]
 struct Named(BTreeMap<String, Option<String>>);
@@ -211,7 +279,7 @@ pub struct Way<'a> {
 impl CliCommand for VersionArgs {
     fn queue(&self) -> QueueCheck {
         match self.to {
-            To::Version(_) => QueueCheck::Forward,
+            To::Version(_) | To::Next => QueueCheck::Forward,
             // It is called where the version that serves misbehaves, and waits on nobody's messages.
             To::Back => QueueCheck::Read,
         }
@@ -261,20 +329,36 @@ impl Way<'_> {
         under_way
             .replace_with(args.to.to_string().as_bytes())
             .map_err(unwritten)?;
-        self.locked(args, out)
+        let way = if args.to == To::Next {
+            self.next(args, out)
+        } else if args.done.is_some() {
+            Err(Refusal::new("--done is for what stopped `co version next`").into())
+        } else {
+            self.stands().and_then(|stands| self.on(&stands, args, out))
+        };
+        Ok(way?)
     }
 
-    fn locked(&self, args: &VersionArgs, out: &mut dyn Write) -> Result<(), Refusal> {
-        let to = &args.to;
+    /// What main names now, and whether it serves.
+    pub(crate) fn stands(&self) -> Result<Stands, Halt> {
         let main = self.main();
         let head = main.fetched().at(Stage::Checks)?;
-        let named = Way::pin(&main.git(&["show", &format!("{head}:{PIN}")])?).at(Stage::Checks)?;
+        let named = main.git(&["show", &format!("{head}:{PIN}")]).at(Stage::Checks)?;
+        let named = Way::pin(&named).at(Stage::Checks)?;
         let serves = self.serves(&named).at(Stage::Checks)?;
+        Ok(Stands { head, named, serves })
+    }
+
+    /// Goes on to the version that `args` name.
+    pub(crate) fn on(&self, stands: &Stands, args: &VersionArgs, out: &mut dyn Write) -> Result<(), Halt> {
+        let to = &args.to;
+        let main = self.main();
+        let Stands { head, named, serves } = stands;
         // Once main is back at a version, the one before main's last move is the one it left.
-        let went_back = *to == To::Back && self.tried(&named).at(Stage::Checks)?.is_some_and(|tried| tried.back);
+        let went_back = *to == To::Back && self.went_back(named).at(Stage::Checks)?;
         if !went_back {
-            let next = Next::of(to, &main, (&head, &named)).at(Stage::Checks)?;
-            if next.commit != named {
+            let next = Next::of(to, &main, (head, named)).at(Stage::Checks)?;
+            if next.commit != *named {
                 if args.seen.is_some() {
                     return Err(format!("--seen is for the faults of {named}, which main names")).at(Stage::Checks);
                 }
@@ -282,17 +366,27 @@ impl Way<'_> {
             }
         }
         if let Some(why) = &args.seen {
-            self.seen(&named, why).at(Stage::Look)?;
+            self.seen(named, why).at(Stage::Look)?;
         }
-        if serves {
-            self.look(&named, to, out)
+        if *serves {
+            self.look(named, to, out)
         } else {
-            self.install(&head, &named, to, out)
+            self.install(head, named, to, out)
         }
     }
 
+    /// Whether main came to `version` by a way back.
+    pub(crate) fn went_back(&self, version: &Commit) -> Result<bool, Refusal> {
+        Ok(self.tried(version)?.is_some_and(|tried| tried.back))
+    }
+
+    /// Whether `version` passed its look.
+    pub(crate) fn passed(&self, version: &Commit) -> Result<bool, Refusal> {
+        Ok(self.kept::<Passed>(version, LIVE)?.is_some())
+    }
+
     /// Opens the request of `next`, or merges the open one and installs what it names.
-    fn requested(&self, next: &Next, args: &VersionArgs, out: &mut dyn Write) -> Result<(), Refusal> {
+    fn requested(&self, next: &Next, args: &VersionArgs, out: &mut dyn Write) -> Result<(), Halt> {
         let to = &args.to;
         let main = self.main();
         let ours = main.repository()?;
@@ -308,6 +402,7 @@ impl Way<'_> {
                 );
                 return Err(why).at(Stage::Merge);
             }
+            self.sound(next, &open.head_sha).at(Stage::Merge)?;
             self.requests.merge(&open.reference, &open.head_sha).at(Stage::Merge)?;
             out.print(format_args!("merged {request}\n"))?;
             let head = main.fetched().at(Stage::Install)?;
@@ -325,11 +420,30 @@ impl Way<'_> {
         out.print(format_args!(
             "once the approvals that `co pr state {link}` asks for are in, run `co version {to}` again: \
              it merges the request and installs the version\n"
-        ))
+        ))?;
+        Ok(())
+    }
+
+    /// Refused unless what `head` pins is still right just before it merges: the commit of `next`, on main with its checks
+    /// passed, and a program of the pinned checksum with its signed record. A way back brings what has served.
+    fn sound(&self, next: &Next, head: &Sha) -> Result<(), Refusal> {
+        next.commit.prove(self.update.github)?;
+        if let Made::Merge(_) = next.made {
+            return Ok(());
+        }
+        let manifest = self.main().git(&["show", &format!("{head}:{PIN}")])?;
+        let pin = Pin::of(&manifest).map_err(Refusal::of)?;
+        let again = self.own(&next.commit).join("again");
+        let laid = pin
+            .filter(|pin| pin.rev() == next.commit.rev.as_str())
+            .and_then(|pin| pin.lay(self.update.github, self.update.env, &again))
+            .ok_or_else(|| Refusal::new(format!("{head} pins no program of {}", next.commit)))?;
+        laid.map_err(Refusal::of)?;
+        fs::remove_file(&again).map_err(|e| Refusal::new(format!("{}: {e}", again.display())))
     }
 
     /// The folder of the trials, one for each commit.
-    fn folder(&self) -> PathBuf {
+    pub(crate) fn folder(&self) -> PathBuf {
         self.update.builds.join("versions")
     }
 
@@ -376,7 +490,7 @@ impl Way<'_> {
         self.keep(version, FAULTS, &named)
     }
 
-    fn main(&self) -> MainGit<'_> {
+    pub(crate) fn main(&self) -> MainGit<'_> {
         MainGit {
             main: &self.update.checkout,
             env: self.update.env,
@@ -390,6 +504,13 @@ impl Way<'_> {
             .ok_or_else(|| Refusal::new(format!("{PIN} pins no commit")))
     }
 
+    /// The version that the pin at `head` names; none where it names a commit alone.
+    pub(crate) fn pinned(&self, head: &Sha) -> Result<Option<Version>, Refusal> {
+        let manifest = self.main().git(&["show", &format!("{head}:{PIN}")])?;
+        let pin = Pin::of(&manifest).map_err(Refusal::of)?;
+        Ok(pin.and_then(|pin| pin.version().cloned()))
+    }
+
     /// Whether the main checkout pins `version` and its link leads to that program.
     fn serves(&self, version: &Commit) -> Result<bool, Refusal> {
         let checkout = &self.update.checkout;
@@ -400,7 +521,7 @@ impl Way<'_> {
     }
 
     /// Makes the pin of `next` on `head` in a checkout of its own, tries it there and opens its request.
-    fn offered(&self, next: &Next, out: &mut dyn Write) -> Result<(PullRequestRef, Sha), Refusal> {
+    fn offered(&self, next: &Next, out: &mut dyn Write) -> Result<(PullRequestRef, Sha), Halt> {
         let own = self.own(&next.commit);
         let main = self.main();
         let checkout = own.join("checkout");
@@ -551,7 +672,7 @@ impl Way<'_> {
         program: &Path,
         checkout: &Path,
         out: &mut dyn Write,
-    ) -> Result<(), Refusal> {
+    ) -> Result<(), Halt> {
         for command in commands {
             self.ran(command, checkout, &[(PROGRAM, program.as_os_str().to_owned())])
                 .at(Stage::Trial)?;
@@ -568,7 +689,7 @@ impl Way<'_> {
     }
 
     /// Brings `head`, which names `version`, into the main checkout, updates, and looks at what serves.
-    fn install(&self, head: &Sha, version: &Commit, to: &To, out: &mut dyn Write) -> Result<(), Refusal> {
+    fn install(&self, head: &Sha, version: &Commit, to: &To, out: &mut dyn Write) -> Result<(), Halt> {
         let main = self.main();
         let branch = main.git(&["branch", "--show-current"]).at(Stage::Install)?;
         if branch.trim() != "main" {
@@ -589,7 +710,7 @@ impl Way<'_> {
 
     /// Looks at `version`, which serves: its own word on the settings, the company's looks, and the faults in the log
     /// since it serves that the time before has not. A later call finds the same faults.
-    fn look(&self, version: &Commit, to: &To, out: &mut dyn Write) -> Result<(), Refusal> {
+    fn look(&self, version: &Commit, to: &To, out: &mut dyn Write) -> Result<(), Halt> {
         let checkout = &self.update.checkout;
         let program = checkout.join("bin").join(CURRENT);
         let trials = Trials::of(&Build::at(checkout.join(BUILT))).at(Stage::Look)?;
@@ -640,7 +761,10 @@ impl Way<'_> {
                 }
             }
         }
-        out.print(format_args!("live: {version}\n"))
+        let passed = Passed { at: Timestamp::now() };
+        self.keep(version, LIVE, &passed).at(Stage::Look)?;
+        out.print(format_args!("live: {version}\n"))?;
+        Ok(())
     }
 
     /// When the program that serves took its place: the time of its link.
@@ -722,12 +846,12 @@ enum Made {
 }
 
 /// The version to go to.
-struct Next {
+pub(crate) struct Next {
     /// The commit of origin's main that its request stands on.
     on: Sha,
     /// The version that main names there.
     named: Commit,
-    commit: Commit,
+    pub(crate) commit: Commit,
     made: Made,
     /// The branch of its request.
     branch: String,
@@ -735,7 +859,7 @@ struct Next {
 
 impl Next {
     /// That of `to`, where origin's main stands at `head`.
-    fn of(to: &To, main: &MainGit<'_>, (head, named): (&Sha, &Commit)) -> Result<Next, Refusal> {
+    pub(crate) fn of(to: &To, main: &MainGit<'_>, (head, named): (&Sha, &Commit)) -> Result<Next, Refusal> {
         match to {
             To::Version(version) => {
                 let repo = PROGRAM_REPOSITORY.parse()?;
@@ -754,9 +878,10 @@ impl Next {
                     named: named.clone(),
                     commit,
                     made: Made::Release(version.clone()),
-                    branch: format!("co-{version}"),
+                    branch: format!("{BRANCH}{version}"),
                 })
             }
+            To::Next => Err(Refusal::new("`next` is no version")),
             To::Back => {
                 let touched = main.git(&["log", "--first-parent", "--format=%H", head.as_str(), "--", PIN])?;
                 let moved = touched.lines().find_map(|merge| {
@@ -773,7 +898,7 @@ impl Next {
                     on: head.clone(),
                     named: named.clone(),
                     commit: before,
-                    branch: format!("co-back-{}", moved.short_sha()),
+                    branch: format!("{BRANCH}{BACK}{}", moved.short_sha()),
                     made: Made::Merge(moved),
                 })
             }
