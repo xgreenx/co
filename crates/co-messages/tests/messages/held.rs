@@ -18,7 +18,7 @@ use co_messages::envelope::{HeldRoute, MessageId, Told};
 use co_messages::members::{Reach, Staff};
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::room::Room;
-use co_messages::messages::{HELD, LIFTED, WATCHER};
+use co_messages::messages::{HELD, LIFTED, WATCHER, held_but as held_but_word};
 use co_messages::msg::held::{HoldNotices, Present};
 use co_store::called::called;
 use co_store::roster::Directory;
@@ -486,4 +486,64 @@ fn a_hold_the_manager_did_not_write_reaches_the_manager_too() {
     });
     assert_eq!(told.collect::<Vec<_>>(), [(HELD.clone(), heard)]);
     assert_eq!(notices.tell(None).expect("once"), None);
+}
+
+/// A hold line that lets the row `T-0001/Row` go on.
+fn held_but(when: &str, entry: &str) -> String {
+    held(when, entry, "stop all but one").replacen('}', r#", "except": ["T-0001/Row"]}"#, 1)
+}
+
+/// Every member running.
+fn everyone() -> Running {
+    Running {
+        live: &[MANAGER, DEV, LEAD],
+        waking: &[],
+    }
+}
+
+/// Break: pick the word by whether a hold stops every turn, and a hold with exceptions is told as the lift.
+#[test]
+fn a_hold_with_exceptions_is_told_with_its_rows() {
+    let desk = Desk::new();
+    desk.roster(&[&HIRED, &held_but("2026-12-17T10:40:01.482113+00:00", "u-1")]);
+    desk.ask(MANAGER, everyone()).unwrap_or_else(|e| panic!("{e}"));
+    let texts: Vec<String> = desk.notices().into_iter().map(|(text, _)| text).collect();
+    assert_eq!(texts, [held_but_word(["T-0001/Row".to_owned()].iter())]);
+}
+
+/// Break: count a word as told when it went out at any time since the first hold, and a full stop said again after
+/// one with exceptions reaches nobody.
+#[test]
+fn a_full_hold_after_one_with_exceptions_is_told() {
+    let desk = Desk::new();
+    let but = held_but("2026-12-17T11:00:00.500000+00:00", "u-2");
+    desk.roster(&[&HIRED, &HOLD]);
+    desk.ask(MANAGER, everyone()).unwrap_or_else(|e| panic!("{e}"));
+    desk.roster(&[&HIRED, &HOLD, &but]);
+    desk.ask(MANAGER, everyone()).unwrap_or_else(|e| panic!("{e}"));
+    desk.roster(&[&HIRED, &HOLD, &but, &HOLD_AGAIN]);
+    let told = desk.ask(MANAGER, everyone()).unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        told.is_some(),
+        "the second full stop reached nobody: {:?}",
+        desk.notices()
+    );
+}
+
+/// Break: let the lift reach only those told of a full hold, and a member told of a hold with exceptions, whose
+/// session ended since, never hears the lift.
+#[test]
+fn the_lift_of_a_hold_with_exceptions_reaches_those_told_of_it() {
+    let desk = Desk::new();
+    let but = held_but("2026-12-17T10:40:01.482113+00:00", "u-1");
+    desk.roster(&[&HIRED, &but]);
+    let away = Running {
+        live: &[AWAY],
+        waking: &[],
+    };
+    desk.ask(MANAGER, away).unwrap_or_else(|e| panic!("{e}"));
+    desk.roster(&[&HIRED, &but, &LIFT]);
+    let none = Running { live: &[], waking: &[] };
+    let lifted = desk.ask(MANAGER, none).unwrap_or_else(|e| panic!("{e}"));
+    assert!(lifted.is_some_and(|told| told.address == AWAY), "{:?}", desk.notices());
 }
