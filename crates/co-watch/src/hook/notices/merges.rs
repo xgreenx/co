@@ -14,7 +14,7 @@ use co_messages::messages::WATCHER;
 use co_messages::messages::record::Ending;
 use co_store::Plan;
 use co_store::task::{Judge, MergedAlready, Said, Task, TaskFile, Tasks as _};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 impl<G: GitHub> Teller<G> {
     /// Takes the items that wait on `pr` off the owner's list, as `ending` came at `at`.
@@ -153,7 +153,10 @@ impl<G: GitHub> Teller<G> {
             let plan = plan.inspect_err(|error| {
                 tracing::warn!(task = %task.id, %error, "co watch.github: a plan did not read, so a merge is told apart");
             });
-            Some(merged.askers_of(pr, &Plan::from(plan.ok()?.as_str()), Moment { now, version: "" }))
+            Some(merged.askers_of(pr, &Plan::from(plan.ok()?.as_str()), Moment {
+                now,
+                holds: &HashMap::new(),
+            }))
         });
         let names: BTreeSet<String> = names.flatten().collect();
         if names.is_empty() {

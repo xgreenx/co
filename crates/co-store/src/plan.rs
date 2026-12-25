@@ -1,6 +1,7 @@
 //! The rows of a task's `plan.md` tables: each row's label, owner cell and state.
 
 mod label;
+mod one_row;
 mod owner;
 mod points;
 mod state;
@@ -18,6 +19,7 @@ use jiff::civil::Date;
 use regex::Regex;
 
 pub use label::{Label, unmarked};
+pub use one_row::{NewCell, NewCellError, RowError};
 use owner::OwnPart as _;
 pub use owner::{NoOwner, OwnerCell};
 pub use points::{OffScale, Points};
@@ -584,6 +586,13 @@ impl Plan {
             .map(|r| r.id().to_owned())
             .collect();
         ids.into_iter().collect()
+    }
+
+    /// The table that holds `row`, one of its rows.
+    fn table_of(&self, row: &Row) -> Option<&Table> {
+        self.tables
+            .iter()
+            .find(|table| table.body.iter().any(|(_, at)| at.trim() == row.line))
     }
 
     /// The text with the owner cell of each table row whose line, as [`Row::line`] holds it, is a key replaced by

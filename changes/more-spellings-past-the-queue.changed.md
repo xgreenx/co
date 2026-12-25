@@ -1,2 +1,0 @@
-- **More spellings of a build past the queue are refused:** one inside a quoted `$(…)`, a program named by `$(command -v …)` or `$(which …)`, a shell with `-o <option>` before its `-c`, a long option with its value apart (`timeout --signal KILL …`), and `pnpm --dir`, read as `pnpm -C`.
-- **A heredoc behind a quoted `\$(` is read as text again.** Its lines counted as commands before.

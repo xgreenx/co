@@ -25,8 +25,8 @@ use co_cli::cmd::daemon::managers::Managers;
 use co_cli::cmd::settings::Setting;
 use co_cli::cmd::update::live::{Live, Requests};
 use co_cli::cmd::update::{
-    CommandPath, CommandsArgs, Failed, FailedRoute, Found, Job, Noted, Page, Source, Step, Tell, Told, Tree, Update,
-    UpdateArgs,
+    CommandPath, CommandsArgs, Failed, FailedRoute, Found, Job, Noted, Only, Page, Source, Step, Tell, Told, Tree,
+    Update, UpdateArgs,
 };
 use co_cli::unwound::Unwound;
 use co_cli::{Cli, Company, Context};
@@ -417,8 +417,16 @@ impl Checkout {
 
     /// Pins `rev` with `release`, built of the commit `built`.
     fn release_built(&self, rev: &str, built: &str, release: &str) {
+        self.release_lines(
+            rev,
+            &format!("[package.metadata.co]\ncommit = \"{built}\"\n{release}\n"),
+        );
+    }
+
+    /// Pins `rev` with the `lines` of its release.
+    fn release_lines(&self, rev: &str, lines: &str) {
         self.manifest(&format!(
-            "[package.metadata.co]\ncommit = \"{built}\"\n{release}\n[dependencies]\n\
+            "{lines}[dependencies]\n\
              co-cli = {{ git = \"https://github.com/{PROGRAM_REPOSITORY}\", rev = \"{rev}\" }}\n"
         ));
     }
@@ -1569,7 +1577,7 @@ fn a_worktree_updates_the_main_checkout_even_with_a_test_store() {
         out: &mut out,
     };
 
-    let code = ctx.run(UpdateArgs {}).expect("an update");
+    let code = ctx.run(UpdateArgs::default()).expect("an update");
 
     assert_eq!(code, ExitCode::SUCCESS);
     assert_eq!(checkout.current(), format!("co-{}", checkout.tree()));
@@ -1609,6 +1617,90 @@ fn a_failed_git_read_is_a_refusal_naming_the_read() {
         "{}",
         ran.err
     );
+}
+
+/// `co update` with `only`, in `checkout`, and what it printed.
+fn only(checkout: &Checkout, env: &Env, only: Only) -> Result<String, Refusal> {
+    let mut out = Vec::new();
+    let mut ctx = Context {
+        company: Company::new(env, Build::at(checkout.root.join("build")), SystemClock),
+        out: &mut out,
+    };
+    assert_eq!(ctx.run(UpdateArgs { only: Some(only) })?, ExitCode::SUCCESS);
+    Ok(String::from_utf8(out).expect("text"))
+}
+
+/// Break: name it by the pinned commit alone, by the settings of the last commit, or ask git for a path that is relative
+/// to another folder.
+#[test]
+fn a_checkout_s_program_is_named_as_an_update_names_it() {
+    let checkout = Checkout::open();
+    let name = || {
+        let checkout_of = checkout.root.clone();
+        only(&checkout, &checkout.env, Only::Name { checkout: checkout_of })
+    };
+    assert!(name().is_err(), "a checkout that pins no commit");
+    let rev = checkout.release(&release_of(RELEASED));
+    let server = Releases::open(vec![Releases::holds(RELEASED)]);
+    assert_eq!(checkout.fetch(&rev, &server, 0).result, Ok(()));
+    let named = name().expect("a name");
+    assert_eq!(named, format!("{}\n", checkout.current()));
+
+    let done = Command::new(env!("CARGO_BIN_EXE_co"))
+        .args(["update", "name", "main"])
+        .current_dir(checkout.root.parent().expect("its folder"))
+        .env_clear()
+        .envs(&checkout.env.0)
+        .output()
+        .expect("co");
+    let said = String::from_utf8_lossy(&done.stderr);
+    assert_eq!(String::from_utf8_lossy(&done.stdout), named, "{said}");
+
+    fs::write(checkout.root.join("build").join("company.toml"), "two").expect("the settings");
+    assert_ne!(name().expect("a name"), named);
+}
+
+/// Breaks: print the lines, or leave the file, without the record; print a checksum that is not the file's, or a line
+/// that a pin does not read; or write over a file that stands there.
+#[test]
+fn a_version_no_pin_names_is_fetched_with_its_record_and_its_lines() {
+    let checkout = Checkout::open();
+    let rev = checkout.root.head();
+    let file = checkout.root.with_file_name("tried");
+    let fetch = |proven: bool| {
+        let gh = checkout.root.with_file_name("tools").join("gh");
+        let ends = if proven { 0 } else { 1 };
+        gh.script(&format!("#!/bin/sh\nexit {ends}\n")).expect("the tool");
+        let server = Releases::open(vec![Releases::holds(RELEASED)]);
+        let mut env = checkout.env.clone();
+        env.0
+            .insert(OsString::from("RELEASES"), OsString::from(&server.address));
+        let (version, commit) = ("0.2.0".parse().expect("a version"), sha(&rev));
+        let file = file.clone();
+        only(&checkout, &env, Only::Fetch { version, commit, file })
+    };
+    let refused = fetch(false).expect_err("no record").to_string();
+    assert!(refused.contains("did not prove"), "{refused}");
+    assert!(!file.exists());
+
+    let lines = fetch(true).expect("the lines");
+    assert_eq!(fs::read_to_string(&file).expect("the program"), RELEASED);
+    checkout.release_lines(&rev, &lines);
+    let server = Releases::open(vec![Releases::holds(RELEASED)]);
+    assert_eq!(checkout.fetch(&rev, &server, 0).result, Ok(()));
+    assert_eq!(checkout.current(), format!("co-{}", checkout.fetched(&rev, RELEASED)));
+    let named = Only::Name {
+        checkout: checkout.root.clone(),
+    };
+    let named = only(&checkout, &checkout.env, named).expect("a name");
+    assert_eq!(named, format!("{}\n", checkout.current()));
+
+    fs::write(&file, "mine").expect("a file");
+    for proven in [true, false] {
+        let refused = fetch(proven).expect_err("a file stands there").to_string();
+        assert!(refused.contains("exists"), "{refused}");
+        assert_eq!(fs::read_to_string(&file).expect("the file"), "mine");
+    }
 }
 
 #[test]

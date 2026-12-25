@@ -14,7 +14,7 @@ use co_fixtures::github::Repo;
 use co_fixtures::renamed::Renamed;
 use co_fixtures::tasks::{TaskFolder, session};
 use co_store::log::LogRow as _;
-use co_store::roster::{Change, FOLDER};
+use co_store::roster::{Change, Except, FOLDER};
 use co_store::store::{StoreError, Write};
 use co_store::task::TaskFile;
 use nix::sys::stat::Mode;
@@ -94,11 +94,16 @@ impl Case {
 
     /// The owner stops all work but the rows `except` of the task.
     fn holds_but(&self, except: &[&str]) {
+        self.holds_but_for(except.iter().map(|row| format!("{}/{row}", self.task)).collect());
+    }
+
+    /// The owner stops all work but `except`.
+    fn holds_but_for(&self, except: Except) {
         self.staff(Change::Held {
             at: at(),
             entry: "0a1b2c3d-0000-4000-8000-000000000003".to_owned(),
             words: "stop all work but these".to_owned(),
-            except: except.iter().map(|row| format!("{}/{row}", self.task)).collect(),
+            except,
         });
     }
 
@@ -495,6 +500,24 @@ fn a_run_of_a_stopped_row_is_refused_with_the_rows_that_go_on_and_the_command_th
     );
     assert!(refused.contains("not queued: held by"), "{refused}");
     assert_eq!(case.passes("ada", &["list", "--all"]), "the queue is empty\n");
+}
+
+/// Breaks: look for a row in the list to name the way out, and a task that goes on whole is offered to nobody; or hold a
+/// run of its rows, which the list doesn't name.
+#[test]
+fn a_run_under_a_stop_that_leaves_a_task_out_is_offered_for_it_and_runs_in_it() {
+    let case = Case::new();
+    case.plans();
+    case.holds_but_for(["T-9999".to_owned()].into());
+    let refused = case.refused("grace", &["add", "--", "cargo", "test"]);
+    assert!(
+        refused.contains("`co run add --task T-9999 -- cargo test`"),
+        "{refused}"
+    );
+    case.holds_but_for([case.task.clone()].into());
+    case.passes("grace", &["add", "--task", &case.task, "--", "cargo", "test"]);
+    case.ended(1);
+    assert_eq!(case.journal(), "cargo test\n");
 }
 
 #[test]

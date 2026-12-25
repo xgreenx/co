@@ -1,1 +1,0 @@
-- The owner's page gets its tasks, rows and roles in a fraction of the time: a text is judged once, and a commit is read once.

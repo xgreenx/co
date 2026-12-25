@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use cargo_metadata::Message;
 use co_core::{At, IfThere as _};
 use jiff::{SignedDuration, Timestamp};
+use rustix::fs::statvfs;
 
 use crate::entry::Entry;
 use crate::runs::{Runs, RunsError};
@@ -16,18 +17,26 @@ use crate::runs::{Runs, RunsError};
 pub(crate) const NAMED: &str = "--message-format=json-render-diagnostics";
 /// The ending of the folder that holds a run's programs.
 const KIND: &str = "programs";
+/// The folder of the examples in it, as cargo has one: an example and a program may bear one name.
+const EXAMPLES: &str = "examples";
 /// How long a run's programs stay once it is over.
 const STAY: SignedDuration = SignedDuration::from_hours(24);
+
+/// The bytes of a GB, as `df -g` counts it.
+const GB: u64 = 1 << 30;
 
 impl Runs {
     /// The programs that run `id` built and that are still there.
     pub fn programs(&self, id: u64) -> Result<Vec<PathBuf>, RunsError> {
         let folder = self.file(id, KIND);
-        let found = fs::read_dir(&folder).if_there().map_err(RunsError::io(&folder))?;
         let mut programs = Vec::new();
-        for program in found.into_iter().flatten() {
-            programs.push(program.map_err(RunsError::io(&folder))?.path());
+        for folder in [folder.join(EXAMPLES), folder] {
+            let found = fs::read_dir(&folder).if_there().map_err(RunsError::io(&folder))?;
+            for program in found.into_iter().flatten() {
+                programs.push(program.map_err(RunsError::io(&folder))?.path());
+            }
         }
+        programs.retain(|program| program.is_file());
         programs.sort();
         Ok(programs)
     }
@@ -37,9 +46,14 @@ impl Runs {
     pub(crate) fn keep_programs(&self, entry: &Entry, said: impl Read) {
         for message in Message::parse_stream(BufReader::new(said)) {
             let told = match message {
-                Ok(Message::CompilerArtifact(made)) if !made.profile.test => made
-                    .executable
-                    .map_or(Ok(()), |program| self.keep(entry, program.as_std_path())),
+                Ok(Message::CompilerArtifact(made)) if !made.profile.test => {
+                    let within = match made.target.is_example() {
+                        true => EXAMPLES,
+                        false => "",
+                    };
+                    made.executable
+                        .map_or(Ok(()), |program| self.keep(entry, program.as_std_path(), within))
+                }
                 Ok(Message::TextLine(line)) => {
                     writeln!(io::stdout(), "{line}").map_err(RunsError::io(&self.log(entry.id)))
                 }
@@ -58,13 +72,13 @@ impl Runs {
         }
     }
 
-    /// Keeps `program` for the run, in the place of the one that its clone built before.
-    fn keep(&self, entry: &Entry, program: &Path) -> Result<(), RunsError> {
+    /// Keeps `program` for the run, in the folder `within` its programs, in the place of the one that its clone built before.
+    fn keep(&self, entry: &Entry, program: &Path, within: &str) -> Result<(), RunsError> {
         let Some(name) = program.file_name() else {
             return Ok(());
         };
-        self.make_room(entry, Path::new(name))?;
-        let folder = self.file(entry.id, KIND);
+        self.make_room(entry, &Path::new(within).join(name))?;
+        let folder = self.file(entry.id, KIND).join(within);
         fs::create_dir_all(&folder).map_err(RunsError::io(&folder))?;
         let kept = folder.join(name);
         // Where the disk can, this shares the bytes with cargo's own copy until cargo builds over that one.
@@ -91,6 +105,19 @@ impl Runs {
             if Timestamp::from(now).duration_since(Timestamp::from(over)) >= STAY {
                 self.drop_programs(run.id)?;
             }
+        }
+        Ok(())
+    }
+
+    /// Removes the programs of every run that is over, where the disk has under `least` GB free.
+    pub fn spare_programs(&self, least: u64) -> Result<(), RunsError> {
+        let folder = self.folder();
+        let disk = statvfs(folder).map_err(|error| RunsError::io(folder)(error.into()))?;
+        if disk.f_bavail.saturating_mul(disk.f_frsize) >= least.saturating_mul(GB) {
+            return Ok(());
+        }
+        for run in self.with_programs()?.into_iter().filter(|run| run.ended.is_some()) {
+            self.drop_programs(run.id)?;
         }
         Ok(())
     }

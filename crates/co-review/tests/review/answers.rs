@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use co_core::{Decision, PrLinked, PullRequestRef, Sha, Subject, Verdict};
+use co_core::{Decision, PrLinked, PrState, PullRequestRef, Sha, Subject, Verdict};
 use co_fixtures::Suite;
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, pull, subject};
@@ -986,6 +986,42 @@ fn a_reviewer_reads_the_questions_of_its_role_before_its_verdict() -> Outcome {
 
     let none = Case::with_sets("told")?;
     assert_eq!(none.before("peer")?, None, "no set is for a reviewer");
+    Ok(())
+}
+
+/// Who reads the change is put what its verdict will answer, so the verdict goes through at the first try. Breaks: put them
+/// without a record, and the verdict may ask others; put them to the author, at a merged request, or again once they are answered.
+#[test]
+fn a_reader_of_the_change_is_put_what_its_verdict_answers() -> Outcome {
+    let mut case = Case::by_role()?;
+    case.link("developer", None)?;
+    let read = |case: &Case, key: &str| -> Outcome<Option<String>> {
+        let pr = case.github.prs.get(URL).ok_or("the request")?;
+        Ok(case.desk.co(key).ask_reader(&case.github, pr, None)?)
+    };
+    let put = read(&case, "peer")?.ok_or("asked nothing")?;
+    let before = case.before("peer")?.ok_or("asked nothing")?;
+    assert_eq!(format!("{put}No verdict is recorded yet.\n"), before);
+    assert_eq!(case.recorded("review-asked")?.len(), 1, "both are one asking");
+    assert_eq!(read(&case, "developer")?, None, "its author");
+    assert_eq!(read(&case, "nobody")?, None, "who has no role there");
+
+    let found = Found {
+        place: "src/net.rs:1",
+        ..DROPPED
+    };
+    let case_answer = OwnEntry {
+        question: "case",
+        finding: None,
+        ..READS
+    };
+    case.own("peer", &[found], &[READS, case_answer])?;
+    assert_eq!(read(&case, "peer")?, None, "each is answered");
+
+    case.push(&"c".repeat(40), &["#[derive(Clone, Serialize)]", "struct Row;"]);
+    let pr = case.github.prs.get_mut(URL).ok_or("the request")?;
+    pr.state = PrState::Merged;
+    assert_eq!(read(&case, "peer")?, None, "it is merged");
     Ok(())
 }
 

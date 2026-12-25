@@ -2,12 +2,15 @@
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::time::Duration;
 
-use co_core::{Every, ForWhom, Moved, Orbit, Paused, PrLinked, PrRow, PrSettled, PrState, RowMoved, TaskId};
+use co_core::{At, Every, ForWhom, Moved, Orbit, Paused, PrLinked, PrRow, PrSettled, PrState, RowMoved};
 use co_fixtures::pr;
 use co_fixtures::tasks::pull;
+use co_review::at_rest::Moves;
 use co_review::next_piece::{Looking, NextPiece, OnTheWay, PieceAsk};
 use co_store::roster::{Change, Roster};
+use co_store::task::Tasks as _;
 use jiff::SignedDuration;
 
 use crate::fixture::{Desk, Outcome};
@@ -26,7 +29,7 @@ fn desk() -> Outcome<Desk> {
 /// What beside the plan tells a member's next piece.
 #[derive(Default)]
 struct Beside {
-    queued: BTreeSet<TaskId>,
+    moves: Moves,
     on_the_way: OnTheWay,
     /// The member never gets the answer.
     unheard: bool,
@@ -40,7 +43,7 @@ impl Desk {
         let looking = Looking {
             member,
             ask,
-            queued: &beside.queued,
+            moves: &beside.moves,
             on_the_way: &beside.on_the_way,
             now: self.store().now(),
         };
@@ -217,11 +220,43 @@ fn an_own_row_comes_before_a_free_one() -> Outcome {
     };
     desk.plan(&rows)?;
     let running = Beside {
-        queued: BTreeSet::from([desk.task.parse()?]),
+        moves: Moves {
+            tasks: BTreeSet::from([desk.task.parse()?]),
+            ..Moves::default()
+        },
         ..Beside::default()
     };
     assert_eq!(named(&running)?.as_deref(), Some("F"), "its own rows wait for the run");
     assert_eq!(named(&Beside::default())?.as_deref(), Some("A"));
+    Ok(())
+}
+
+/// Breaks: name a row whose member waits for an answer about it; or let an ask from before the take, or one that is
+/// answered, keep it silent.
+#[test]
+fn a_taken_row_is_not_named_while_its_member_waits_for_an_answer() -> Outcome {
+    let desk = desk()?;
+    desk.plan(&[("A", "dev-row", "any", "open"), ("B", "dev-row", "any", "open")])?;
+    desk.co("dev-row").take(desk.id(), "A")?;
+    let take = desk.store().load(&desk.task)?.row_takes["A"].at;
+    let second = Duration::from_secs(1);
+    let named = |ask: PieceAsk, asked: Option<At>, unheard: bool| -> Outcome<Option<String>> {
+        let beside = Beside {
+            moves: Moves {
+                asked,
+                ..Moves::default()
+            },
+            unheard,
+            ..Beside::default()
+        };
+        let piece = desk.piece_beside("dev-row", ask, &beside)?;
+        Ok(piece.map(|piece| piece.row.id().to_owned()))
+    };
+    assert_eq!(named(Ended, None, true)?.as_deref(), Some("A"));
+    assert_eq!(named(Ended, Some(take + second), true)?.as_deref(), Some("B"));
+    assert_eq!(named(Ended, Some(take - second), false)?.as_deref(), Some("A"));
+    let next = named(KeptGoing, Some(take + second), false)?;
+    assert_eq!(next.as_deref(), Some("B"), "it asked what holds A, and goes on");
     Ok(())
 }
 

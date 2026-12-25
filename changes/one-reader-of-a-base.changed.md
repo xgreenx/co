@@ -1,1 +1,0 @@
-- **The daemon asks GitHub less often for the base of a pull request.** What calls the reviewers, what asks a lead for the last verdict and what tells of the checks share one answer until an event moves it. There is nothing to set.

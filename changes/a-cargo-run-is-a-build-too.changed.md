@@ -1,1 +1,0 @@
-- **A plain `cargo run` past the queue is refused** where the queue takes `cargo build`: the refusal offers the build, and the program is started by its path.

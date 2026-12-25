@@ -1,1 +1,0 @@
-- **A verdict's checks stand beside it** in `co pr state` and in the thread file: `security-auditor ana-1: approve at this head, checks not-critical`. Where the company may merge a path only after an approve with a check, the line `missing` of `co pr state` names the path and the check until one says it.
