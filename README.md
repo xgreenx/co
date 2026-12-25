@@ -168,6 +168,7 @@ Every file of the settings, those it leaves out too, has an example in `crates/c
 | `deploys.toml` | the workflows whose runs deploy something: how each run ended stands in its task's log |
 | `checks.toml`, `checks` | what the daemon checks on a timer and who hears of it: your own programs, what Docker keeps on its disk, the containers that tests of closed tasks left, and what the daemon itself costs |
 | `budget.toml` | where the accounts' use of a weekly budget is read, for a word when it runs out early |
+| `times.toml` | how long a row may take, by its points: `[points]` with a line for each number, as `5 = "1h30m"`. `co take` tells it, rows taken together add up, and it names each row whose points have no time; without the file it tells none |
 | `triggers.toml` | the hints a session gets at a certain command or output |
 | `shell.toml` | the members whose Bash commands are put right where zsh would misread them, or without a list every standing member and the manager, and whether a command that names a path `.claude/settings.json` closes is refused, and with `refuse_crashed = true` one whose check crashes; without the file, none of it happens |
 | `slack.toml` | who may ask and who may give tasks through the company's application in Slack, what an answer may draw on and what it may cost; without the file, the company has none |
@@ -298,7 +299,7 @@ Every file of the settings, those it leaves out too, has an example in `crates/c
       bin/co pr state <link>
       bin/co pr merge <link> --at <the head>
       ```
-      It stops at a check that failed or still runs and at what people wrote on the request. Once you have read them, add `--read` with the moment it printed: what came since stops it again. A merge that is the owner's takes `--decision` with the decision that holds their yes; one that does not link the request is shown first. A request that only takes back a merged one, `--reverts <its link>`, passes a red check by such a decision.
+      It stops at a check that failed or still runs and at what people wrote on the request. Once you have read them, add `--read` with the moment it printed: what came since stops it again. A merge that is the owner's takes `--decision` with the decision that holds their yes; one that does not link the request is shown first, and an architect and a security auditor, where the company has them, each name it before, in an approve of the very commit: `co verdict … --checks covers:P-0001`. A request that only takes back a merged one, `--reverts <its link>`, passes a red check by such a decision.
 10. **Search by meaning** (optional): `co recall` finds the members' notes by their words. To find them by meaning too, put `config.json`, `tokenizer.json` and `model.safetensors` of [bge-small-en-v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5/tree/5c38ec7c405ec4b44b94cc5a9bb96e735b38267a) into `~/.cache/co/memory/models/bge-small-en-v1.5-5c38ec7c`.
 
 ## Test

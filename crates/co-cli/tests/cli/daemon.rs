@@ -1950,6 +1950,7 @@ impl Lab {
             dropped: None,
             seen: None,
             parts: Vec::new(),
+            met: Vec::new(),
         };
         store.append(&task, |_| Ok::<_, LoadError>(finished.into()), ends, None)?;
         Ok(task)

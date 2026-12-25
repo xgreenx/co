@@ -8,7 +8,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ffi::OsStr;
 use std::fmt;
-use std::fs;
+use std::fs::{self, FileType};
 use std::io;
 use std::iter;
 use std::path::{Path, PathBuf};
@@ -72,6 +72,13 @@ pub enum NamesError {
     /// git's answer, or its line to the hook, has another shape.
     #[error("nothing was searched: git's {0} does not read")]
     Shape(&'static str),
+}
+
+impl NamesError {
+    fn read(path: &Path) -> impl FnOnce(io::Error) -> NamesError {
+        let path = path.to_owned();
+        move |source| NamesError::Read { path, source }
+    }
 }
 
 impl Refuses for NamesError {}
@@ -298,13 +305,14 @@ impl Names {
     /// The names of the skills under `home`; one of a single word is a word like any other.
     fn skills(home: &Home) -> Result<HashSet<String>, NamesError> {
         let path = home.claude_skills();
-        let read = |source| NamesError::Read {
-            path: path.clone(),
-            source,
-        };
         let mut skills = HashSet::new();
-        for folder in fs::read_dir(&path).if_there().map_err(read)?.into_iter().flatten() {
-            let folder = folder.map_err(read)?;
+        for folder in fs::read_dir(&path)
+            .if_there()
+            .map_err(NamesError::read(&path))?
+            .into_iter()
+            .flatten()
+        {
+            let folder = folder.map_err(NamesError::read(&path))?;
             let name = folder.file_name().to_string_lossy().into_owned();
             if name.contains('-') && folder.path().join("SKILL.md").is_file() {
                 skills.insert(name);
@@ -340,46 +348,59 @@ impl Names {
         let mut finds = Finds::default();
         let mut folders = vec![root.to_owned()];
         while let Some(folder) = folders.pop() {
-            let read = |path: &Path, source| NamesError::Read {
-                path: path.to_owned(),
-                source,
-            };
-            for entry in fs::read_dir(&folder).map_err(|e| read(&folder, e))? {
-                let entry = entry.map_err(|e| read(&folder, e))?;
+            for entry in fs::read_dir(&folder).map_err(NamesError::read(&folder))? {
+                let entry = entry.map_err(NamesError::read(&folder))?;
                 let (path, name) = (entry.path(), entry.file_name());
                 // `.git` is a file in a worktree and holds the path of its clone.
                 if name == OsStr::new(".git") {
                     continue;
                 }
-                let kind = entry.file_type().map_err(|e| read(&path, e))?;
-                if kind.is_dir() {
-                    if name != OsStr::new("target") {
-                        folders.push(path);
-                    }
-                    continue;
+                let kind = entry.file_type().map_err(NamesError::read(&path))?;
+                if !kind.is_dir() {
+                    self.read_kept(root, &path, kind, &mut finds)?;
+                } else if name != OsStr::new("target") {
+                    folders.push(path);
                 }
-                // git sends no pipe or socket, and a read of one waits.
-                if !kind.is_file() && !kind.is_symlink() {
-                    continue;
-                }
-                let held = match kind.is_symlink() {
-                    // git keeps a link as the path it names.
-                    true => fs::read_link(&path).map(|to| to.into_os_string().into_encoded_bytes()),
-                    false => fs::read(&path),
-                };
-                let held = held.map_err(|e| read(&path, e))?;
-                let place = path.strip_prefix(root).unwrap_or(&path).to_string_lossy();
-                let file = File {
-                    path: &place,
-                    place: Cow::Borrowed(&place),
-                    outside: self.outside(&place, || Outside::blob(&held)),
-                    sent: false,
-                    text: String::from_utf8_lossy(&held),
-                };
-                self.read_file(&file, &mut finds);
             }
         }
         Ok(finds)
+    }
+
+    /// What the files at `paths` below `root` hold, counted as [`Names::tree`] counts them.
+    pub fn files(&self, root: &Path, paths: impl IntoIterator<Item = PathBuf>) -> Result<Finds, NamesError> {
+        let mut finds = Finds::default();
+        for path in paths {
+            let path = root.join(path);
+            let kind = fs::symlink_metadata(&path)
+                .map_err(NamesError::read(&path))?
+                .file_type();
+            self.read_kept(root, &path, kind, &mut finds)?;
+        }
+        Ok(finds)
+    }
+
+    /// Searches the file of this `kind` at `path` below `root`.
+    fn read_kept(&self, root: &Path, path: &Path, kind: FileType, finds: &mut Finds) -> Result<(), NamesError> {
+        // git sends no pipe or socket, and a read of one waits.
+        if !kind.is_file() && !kind.is_symlink() {
+            return Ok(());
+        }
+        let held = match kind.is_symlink() {
+            // git keeps a link as the path it names.
+            true => fs::read_link(path).map(|to| to.into_os_string().into_encoded_bytes()),
+            false => fs::read(path),
+        };
+        let held = held.map_err(NamesError::read(path))?;
+        let place = path.strip_prefix(root).unwrap_or(path).to_string_lossy();
+        let file = File {
+            path: &place,
+            place: Cow::Borrowed(&place),
+            outside: self.outside(&place, || Outside::blob(&held)),
+            sent: false,
+            text: String::from_utf8_lossy(&held),
+        };
+        self.read_file(&file, finds);
+        Ok(())
     }
 
     /// Whether the file at `path`, whose bytes git names `blob`, is one of others.

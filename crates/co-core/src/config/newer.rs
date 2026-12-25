@@ -35,7 +35,7 @@ impl Leaves {
         match name {
             "alerts.toml" | "asks.toml" | "budget.toml" | "deploys.toml" | "fresh.toml" | "issues.toml"
             | "outside.toml" | "questions.toml" | "reader.toml" | "recall.toml" | "reviews.toml" | "scopes.toml"
-            | "triggers.toml" => Leaves::Any,
+            | "times.toml" | "triggers.toml" => Leaves::Any,
             super::ROUTING | "shell.toml" => Leaves::Switches,
             _ => Leaves::Nothing,
         }

@@ -52,6 +52,7 @@ impl Desk {
             dropped: dropped.map(str::to_owned),
             seen: None,
             parts: Vec::new(),
+            met: Vec::new(),
         };
         self.write_as(key, finished)?;
         Ok(())
@@ -279,9 +280,9 @@ fn the_settings_say_whose_reviews_end_a_conversation_and_how_many() -> Outcome {
     let build = tempfile::tempdir()?;
     let read = || FreshReviews::of(&Build::at(build.path().to_owned()));
     assert_eq!(read()?, None);
-    let good = "for = [\"aud-1\"]\nafter = 7\nlatest = 10\n";
+    let good = "for = [\"ada-1\"]\nafter = 7\nlatest = 10\n";
     fs::write(build.path().join("fresh.toml"), good)?;
-    assert_eq!(read()?, Some(rule(ForWhom::Members(vec!["aud-1".to_owned()]), 7, 10)));
+    assert_eq!(read()?, Some(rule(ForWhom::Members(vec!["ada-1".to_owned()]), 7, 10)));
     for (part, bad) in [
         ("after = 7", "after = 0"),
         ("after = 7", "after = 11"),

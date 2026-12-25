@@ -5,6 +5,7 @@ pub mod check;
 mod checkout;
 mod commands;
 mod expected;
+pub mod head;
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -31,6 +32,7 @@ use co_review::fresh_reviews::FreshReviews;
 use co_review::outside::OutsideCalls;
 use co_review::scope::Scopes;
 use co_review::sets::Questions;
+use co_review::time_given::Times;
 use co_run::Lanes;
 use co_shown::{PageList, PageLook};
 use co_slack::SlackSettings;
@@ -252,6 +254,8 @@ pub enum Setting {
     Shell,
     /// Who may ask and give tasks through the application in Slack, and what an answer may draw on and cost.
     Slack,
+    /// How long a row may take, by its points.
+    Times,
     /// The hints a session gets at a certain command or output.
     Triggers,
     /// How a version of `co` is tried, and looked at once it serves.
@@ -262,7 +266,7 @@ pub enum Setting {
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 36] = [
+    pub const ALL: [Setting; 37] = [
         Setting::Acts,
         Setting::Alerts,
         Setting::App,
@@ -296,6 +300,7 @@ impl Setting {
         Setting::Scopes,
         Setting::Shell,
         Setting::Slack,
+        Setting::Times,
         Setting::Triggers,
         Setting::Version,
         Setting::Wake,
@@ -337,6 +342,7 @@ impl Setting {
             Setting::Scopes => "scopes.toml",
             Setting::Shell => "shell.toml",
             Setting::Slack => "slack.toml",
+            Setting::Times => "times.toml",
             Setting::Triggers => "triggers.toml",
             Setting::Version => "version.toml",
             Setting::Wake => "wake.toml",
@@ -364,6 +370,7 @@ impl Setting {
                 | Setting::Scopes
                 | Setting::Shell
                 | Setting::Slack
+                | Setting::Times
                 | Setting::Triggers
                 | Setting::Version
         )
@@ -446,6 +453,7 @@ impl Setting {
             Setting::Runs => drop((Watched::all(build)?, MainRow::all(build)?)),
             Setting::Shell => drop(ShellToml::of(build)?),
             Setting::Slack => drop(build.read::<SlackSettings>(self.file())?),
+            Setting::Times => drop(Times::of(build)?),
             Setting::Triggers => drop(Table::of(build)?),
             Setting::Version => drop(Trials::of(build)?),
             Setting::Wake => drop(WakeServers::of(build)?),

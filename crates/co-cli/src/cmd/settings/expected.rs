@@ -583,6 +583,13 @@ impl Asked for MergeLine {
             approve.is_some_and(|approve| approve.role == role && approve.check == check)
         };
         let mut unmet = Vec::new();
+        if let Some(approve) = self
+            .approve
+            .as_ref()
+            .filter(|approve| !checkout.catalog.roles.contains_key(&approve.role))
+        {
+            unmet.push(format!("`approve` names {}, no role of build/roles.toml", approve.role));
+        }
         for repo in &self.repositories.0 {
             for file in &self.files.0 {
                 let changed = [Changed {
