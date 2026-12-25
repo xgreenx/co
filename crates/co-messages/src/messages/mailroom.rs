@@ -43,6 +43,7 @@ use super::taken::{Marks, Taken};
 use super::traffic::Traffic;
 use crate::awaited::{Item, NotListed};
 use crate::envelope::{Prompting, Seq};
+use crate::files::Sum;
 use crate::queue::ReviewAsk;
 
 /// The genesis line, written whole before it becomes the daemon's file.
@@ -385,6 +386,11 @@ impl Mailroom {
     /// Every message's moment and id by its sender and its recipients, folded with the log.
     pub fn traffic(&self) -> &Traffic {
         &self.index.traffic
+    }
+
+    /// The files that messages name.
+    pub fn files(&self) -> &BTreeSet<Sum> {
+        &self.index.files
     }
 
     /// How many records the log holds: it rises with every record folded, whoever wrote it.
@@ -1288,6 +1294,8 @@ struct Index {
     highest: Option<MessageId>,
     /// Every message's moment and id by its sender and its recipients.
     traffic: Traffic,
+    /// The files that messages name.
+    files: BTreeSet<Sum>,
     /// How far each member was shown the owner's decisions the last time, by its session.
     decisions_shown: HashMap<String, DecisionsShown>,
     /// Which messages their readers have lately.
@@ -1310,6 +1318,7 @@ impl Index {
                 let place = self.places;
                 self.sent.insert(sent.id, at);
                 self.traffic.add(sent);
+                self.files.extend(sent.files.iter().map(|file| file.sum.clone()));
                 if let Some(reply) = sent.reply {
                     let holder = sent.moved_from.as_ref().unwrap_or(&sent.sender);
                     self.inbox(holder).resolved(reply);

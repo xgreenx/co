@@ -128,6 +128,9 @@ pub enum SubjectError {
     /// It is no workflow run's link, where only a run is taken.
     #[error("not a run's link: {0:?}; use https://github.com/<owner>/<repo>/actions/runs/<id>")]
     Run(String),
+    /// It is no release, where only a release is taken.
+    #[error("not a release: {0:?}; use release:<owner>/<repo>@<tag>")]
+    Release(String),
     /// It is nothing a verdict judges.
     #[error(
         "not a PR link, a release, a push or a route: {0:?}; use https://github.com/<owner>/<repo>/pull/<n>, \
@@ -215,12 +218,29 @@ impl fmt::Display for RunRef {
 }
 
 /// A release, by its tag.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "String", into = "String")]
 pub struct ReleaseRef {
     /// Its repository.
     pub repo: Repo,
     /// The tag.
     pub tag: String,
+}
+
+crate::as_text!(ReleaseRef);
+
+/// `release:owner/name@tag`.
+impl FromStr for ReleaseRef {
+    type Err = SubjectError;
+
+    fn from_str(text: &str) -> Result<ReleaseRef, SubjectError> {
+        let error = || SubjectError::Release(text.to_owned());
+        let found = RELEASE.captures(text).ok_or_else(error)?;
+        Ok(ReleaseRef {
+            repo: found[1].parse().map_err(|_| error())?,
+            tag: found[2].to_owned(),
+        })
+    }
 }
 
 impl fmt::Display for ReleaseRef {
@@ -320,11 +340,8 @@ impl FromStr for Subject {
             return Ok(Subject::Route);
         }
         let error = || SubjectError::Subject(text.to_owned());
-        if let Some(found) = RELEASE.captures(text) {
-            return Ok(Subject::Release(ReleaseRef {
-                repo: found[1].parse().map_err(|_| error())?,
-                tag: found[2].to_owned(),
-            }));
+        if RELEASE.is_match(text) {
+            return text.parse().map(Subject::Release);
         }
         if let Some(found) = PUSH.captures(text) {
             return Ok(Subject::Push(PushRef {

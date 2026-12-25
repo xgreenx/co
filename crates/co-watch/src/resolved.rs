@@ -202,6 +202,7 @@ impl Look {
             let how = match need.what {
                 What::Row { .. } => "is done",
                 What::Request(_) => "is merged",
+                What::Release(_) | What::Draft(_) => "is published",
                 What::Day(_) => "has begun",
                 What::Question { .. } => "is answered",
             };
@@ -269,6 +270,10 @@ impl Look {
                 _ => None,
             };
             let why = match stands {
+                Stands::Unknown if let What::Draft(repo) = &need.what => format!(
+                    "is the page of a draft, which gets another address once it is published (`release:{repo}@<tag>` names it \
+                     by the tag it will have)"
+                ),
                 Stands::Dropped if request => "was closed without a merge".to_owned(),
                 Stands::Unknown if request => "is linked in no task, so nobody hears of its merge".to_owned(),
                 Stands::Dropped if let Some(words) = answer => format!("was answered otherwise ({words})"),
@@ -416,8 +421,9 @@ impl<O: Offering> Duty for Resolved<O> {
 struct Seen {
     /// Each open task's plan file, and whether the owner paused the task.
     plans: BTreeMap<String, (Option<FileStamp>, bool)>,
-    /// How many pull requests the tasks link, how many of these are settled, and how many merged.
-    requests: [usize; 3],
+    /// How many pull requests the tasks link, how many of these are settled, how many merged, and how many
+    /// releases are out.
+    outside: [usize; 4],
 }
 
 /// How many changes were counted: of the store, of the sessions while these count, and the ends of questions.
@@ -429,7 +435,7 @@ struct Followed {
 }
 
 /// What wakes the duty: another text of an open task's plan, a task opened, closed, paused or let go on, a pull
-/// request linked, settled or opened again, or a question ended. While a free row waits for a member at rest, a
+/// request linked, settled or opened again, a release published, or a question ended. While a free row waits for a member at rest, a
 /// change of the sessions too.
 struct PlanNews {
     store: Arc<ReadStore>,
@@ -454,10 +460,11 @@ impl PlanNews {
         let merged = settled.clone().filter(|settled| settled.body.state == PrState::Merged);
         Ok(Seen {
             plans: plans.collect::<Result<_, StoreError>>()?,
-            requests: [
+            outside: [
                 tasks.iter().map(|task| task.prs.len()).sum(),
                 settled.count(),
                 merged.count(),
+                tasks.iter().map(|task| task.published.len()).sum(),
             ],
         })
     }

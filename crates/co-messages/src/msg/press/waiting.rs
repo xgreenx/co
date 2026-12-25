@@ -4,12 +4,13 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::{iter, thread};
 
-use co_core::{At, Refusal, Whole as _};
+use co_core::{Acts, At, Refusal, Sha, Whole as _};
 use co_github::{Act, HeldBack, Seen};
 use co_store::roster::Roster;
 use jiff::{SignedDuration, Timestamp};
 
 use crate::awaited::Item;
+use crate::button::Stand;
 use crate::door::Browser;
 use crate::messages::mailroom::Mailroom;
 use crate::messages::presses::PressedAct;
@@ -50,6 +51,25 @@ impl Waiting {
 }
 
 impl WaitingPress {
+    /// It at `head`, from its first step on: an approval counts at its own commit alone.
+    fn at(self, head: &Sha, acts: &Acts) -> WaitingPress {
+        let button = self.item.button.as_ref().unwrap_or(&self.step.act);
+        let first = button.at(head).steps().into_iter().next();
+        let act = first.unwrap_or_else(|| self.step.act.at(head));
+        let doer = acts.of_press(act.kind(), act.repo()).clone();
+        let step = Step {
+            nth: 0,
+            act,
+            doer,
+            ..self.step
+        };
+        WaitingPress {
+            step,
+            tried: None,
+            ..self
+        }
+    }
+
     /// Why it ends now though nothing of GitHub's ended it; none while it may go on, which it does no longer than its
     /// browser is `signed_in`.
     fn ends(&self, pressing: &Pressing, signed_in: &SignedIn<'_>) -> Result<Option<&'static str>, Refusal> {
@@ -58,7 +78,7 @@ impl WaitingPress {
             return Ok(Some("It waited seven days. Press again."));
         }
         if !signed_in(&self.browser)? {
-            return Ok(Some("Its browser was signed out while it waited. Press again."));
+            return Ok(Some("Its sign-in ended while it waited. Press again."));
         }
         let roster = Roster::of(&*pressing.store).map_err(Refusal::of)?;
         let stopped = roster.was_held_since(self.since);
@@ -100,10 +120,19 @@ impl Pressing {
             }
             return;
         }
-        if let Some(done) = is_done() {
+        // An approval that is there already is no end: the merge comes after it.
+        if let Some(done) = is_done().filter(|_| !press.goes_on()) {
             return self.tell(n, done);
         }
-        match self.again(WaitingPress { tried: back, ..waiting }, held) {
+        let next = match self.looks.mended(&waiting.step.act) {
+            Ok(None) => WaitingPress { tried: back, ..waiting },
+            Ok(Some(head)) => waiting.at(&head, &self.acts),
+            Err(error) => {
+                tracing::warn!(item = n, %error, "a press waits on: nobody can tell what its pull request ends at");
+                return self.waiting.put(waiting);
+            }
+        };
+        match self.again(next, held) {
             Ok(begun) => {
                 let run = thread::Builder::new().name("press".to_owned());
                 if let Err(error) = run.spawn(move || begun.finish()) {
@@ -112,6 +141,25 @@ impl Pressing {
             }
             Err(why) => self.tell(n, not_done(&why.to_string())),
         }
+    }
+
+    /// Ends the press on item `n` that waits, as the owner took it back, and gives where its button stands then. A look that
+    /// goes on is waited for, and so is the start that comes of it: nothing stops that any more.
+    pub fn take_back(&self, n: u32) -> Result<Stand, NotPressed> {
+        let waiting = |mailroom: &Mailroom| {
+            let press = mailroom.press(n).filter(|press| press.waits());
+            press.map(PressedAct::taken_back).ok_or(NotPressed::WaitsNot(n))
+        };
+        self.room.read(waiting)?;
+        let held = self.busy.wait(n);
+        let why = self.room.read(waiting)?;
+        self.waiting.take(n);
+        self.tell(n, Seen::NotDone { why: why.to_owned() });
+        let stand = self
+            .room
+            .read(|mailroom| mailroom.press(n).map(|press| press.stand(None)));
+        drop(held);
+        stand.ok_or(NotPressed::WaitsNot(n))
     }
 
     /// Writes down that the step of `waiting` starts anew, with what stands on GitHub now.
@@ -136,6 +184,7 @@ impl Pressing {
                 browser: browser.name.to_string(),
                 button: item.button.clone(),
                 step: nth,
+                head: item.moved_to(&act),
                 before: before.clone(),
             };
             Ok((iter::once(Record::Pressed(pressed)).collect(), ()))

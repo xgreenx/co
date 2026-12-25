@@ -7,7 +7,7 @@ use std::thread;
 use std::time::Duration;
 
 use co_core::details::Details;
-use co_core::{Acts, Clock, Doer, Refusal, TaskId};
+use co_core::{Acts, Clock, Doer, Refusal, Sha, TaskId};
 use co_fixtures::github::nothing_before;
 use co_github::{Act, ActError, Acting, Before, HeldBack, MergeMethod, RequiredChecks, Rules, Seen, WaitsOn};
 use co_messages::awaited::Item;
@@ -155,6 +155,8 @@ pub(crate) struct World {
     started: Mutex<Vec<(Act, bool)>>,
     /// What still holds back a press that waits.
     waits: Mutex<Option<HeldBack>>,
+    /// What the pull request ends at, where that covers the press; an error where nobody can tell.
+    mended: Mutex<Option<Result<Sha, Refusal>>>,
     room: Mutex<Option<Arc<Room>>>,
 }
 
@@ -184,6 +186,11 @@ impl Looks for World {
             return Err(Refusal::new("GitHub gave no answer"));
         }
         Ok(self.shown(act))
+    }
+
+    fn mended(&self, act: &Act) -> Result<Option<Sha>, Refusal> {
+        let mended = self.mended.lock().expect("the commit").clone().transpose()?;
+        Ok(mended.filter(|head| head != act.head()))
     }
 }
 
@@ -465,7 +472,7 @@ fn a_held_merge_says_who_holds_it_and_takes_no_press() {
     assert_eq!(page.started(), [(merge(false), true)]);
 }
 
-/// Break: tell of a hold, that of a request it joins too, or of a conflict alone, and the owner never learns that his
+/// Break: tell of a hold, or that of a request it joins too, alone, and the owner never learns that his
 /// last press failed, when, nor where to look.
 #[test]
 fn a_merge_that_waits_for_a_member_keeps_how_its_last_press_failed() {
@@ -480,10 +487,10 @@ fn a_merge_that_waits_for_a_member_keeps_how_its_last_press_failed() {
     };
     let by = "dev-2".to_owned();
     page.pressing.room.conflicts([(pr, Mending { head, by })].into());
-    let Stand::Conflict { why, failed, .. } = page.stand() else {
-        panic!("it conflicts: {:?}", page.stand());
+    let Stand::Failed { next: Some(next), .. } = page.stand() else {
+        panic!("it can be pressed again: {:?}", page.stand());
     };
-    assert_eq!((why, failed), (Vec::new(), last.clone()));
+    assert_eq!(next.shown.notes, ["Conflict, dev-2 is fixing it."]);
     page.pressing.room.conflicts(BTreeMap::new());
     page.is_held();
     let Stand::Held { why: more, failed, .. } = page.stand() else {
@@ -639,6 +646,51 @@ fn a_press_that_waits_merges_once_its_way_is_free() {
     assert_eq!(told.len(), 2, "one press and one end: {told:?}");
 }
 
+/// The conflict is mended by a merge of the base. Breaks, each in turn: merge at the commit the owner pressed, and GitHub
+/// refuses it; leave his approval at the old one, and the new one has none; end the press where nobody can tell what the
+/// new commit brings, and he has to press again.
+#[test]
+fn a_press_that_waits_goes_on_at_the_commit_that_mends_the_conflict() {
+    let page = Page::with(merge(true), vec![done(), waits(WaitsOn::Conflict)]);
+    page.press();
+    let ends_at = |head| *page.world.mended.lock().expect("the commit") = Some(head);
+
+    ends_at(Err(Refusal::new("git gave no answer")));
+    page.shows(None, Vec::new(), vec![not_done("It is open.")]);
+    page.pressing.read_again(signed_in);
+    assert_eq!(page.started().len(), 2);
+    assert!(page.waits_for().is_some());
+
+    ends_at(Ok(LATER.parse().expect("a commit")));
+    page.shows(None, vec![done(), done()], vec![not_done("It is open.")]);
+    page.pressing.read_again(signed_in);
+    page.pressing.read_again(signed_in);
+    let at_the_new_one = merge_at(LATER, true).steps().into_iter().map(|act| (act, true));
+    assert_eq!(page.started()[2..], at_the_new_one.collect::<Vec<_>>());
+    assert_eq!(page.item(), None);
+}
+
+/// Breaks, each in turn: refuse it, and the owner has to come back; take it for less than the passkey, which nobody can
+/// tell then whether it needs; or end it at an approval that is there already, and the merge never comes.
+#[test]
+fn a_merge_is_pressed_while_github_says_nothing() {
+    let page = Page::with(merge(true), vec![waits(WaitsOn::Github)]);
+    let press = page.read();
+    *page.world.silent.lock().expect("the silence") = true;
+    let clicked = page.pressing.press(&press, &laptop(), Grade::Click);
+    assert!(matches!(clicked, Err(NotPressed::Passkey(1))));
+    let begun = page.pressing.press(&press, &laptop(), Grade::Full).expect("a press");
+    begun.finish();
+    page.shows(None, vec![done(), done()], vec![done()]);
+    page.pressing.read_again(signed_in);
+    page.pressing.read_again(signed_in);
+    assert_eq!(
+        page.started(),
+        [(approval(), true), (approval(), true), (merge(false), true)]
+    );
+    assert_eq!(page.item(), None);
+}
+
 /// The approval is given once. Break: count the steps from the start again, and the merge starts twice.
 #[test]
 fn a_merge_that_waits_after_its_approval_starts_alone() {
@@ -734,8 +786,44 @@ fn a_press_that_waits_ends_after_seven_days_by_a_stop_of_all_work_and_with_its_s
         .read_again(|_| Err(Refusal::new("the sign-ins do not read")));
     assert!(page.waits_for().is_some());
     page.pressing.read_again(|browser| Ok(*browser != laptop()));
-    assert!(matches!(page.stand(), Stand::Failed { why, .. } if why.contains("signed out")));
+    assert!(matches!(page.stand(), Stand::Failed { why, .. } if why.contains("sign-in ended")));
     assert_eq!(page.started().len(), 1);
+}
+
+/// Breaks, each in turn: end it in the log alone or in memory alone, and it merges, or the card says that it waits; take
+/// back one whose act began, and the card says that nothing merged.
+#[test]
+fn a_press_that_waits_is_taken_back_and_one_whose_act_began_is_not() {
+    let page = Page::with(merge(false), vec![waits(WaitsOn::Conflict)]);
+    let begun = page
+        .pressing
+        .press(&page.read(), &laptop(), Grade::Full)
+        .expect("a press");
+    assert!(matches!(page.pressing.take_back(1), Err(NotPressed::WaitsNot(1))));
+    begun.finish();
+
+    let stand = page.pressing.take_back(1).expect("it waits");
+    assert!(
+        matches!(&stand, Stand::Failed { why, .. } if why == "It was taken back."),
+        "{stand:?}"
+    );
+    assert!(matches!(page.pressing.take_back(1), Err(NotPressed::WaitsNot(1))));
+    page.shows(None, vec![done()], vec![not_done("It is open.")]);
+    page.pressing.read_again(signed_in);
+    assert_eq!(page.started().len(), 1);
+
+    page.press();
+    assert_eq!(page.started().len(), 2, "the button is there again");
+}
+
+/// Break: say the same as of a press that approved nothing, and the card reads as if the approval were gone.
+#[test]
+fn a_merge_taken_back_after_its_approval_leaves_the_approval() {
+    let page = Page::with(merge(true), vec![done(), waits(WaitsOn::Conflict)]);
+    page.press();
+    let stand = page.pressing.take_back(1).expect("it waits");
+    let card = "The approval is given. It stays on GitHub. The merge was taken back.";
+    assert!(matches!(&stand, Stand::Failed { why, .. } if why == card), "{stand:?}");
 }
 
 /// Breaks, each in turn: look at the item only before the start, or only while the way is closed, and one of the two
