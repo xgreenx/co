@@ -4,7 +4,7 @@ use std::fs;
 use std::io::{ErrorKind, Read as _};
 use std::os::unix::fs::{PermissionsExt as _, symlink};
 
-use co_sys::PlainFile as _;
+use co_sys::{OpenedFile as _, PlainFile as _};
 
 /// Break: open without `O_NOFOLLOW`, or leave out the look at the file's kind.
 #[test]
@@ -28,6 +28,23 @@ fn only_a_regular_file_opens_and_no_link_to_one() {
 
     let missing = root.path().join("missing").open_plain();
     assert_eq!(missing.expect_err("no file").kind(), ErrorKind::NotFound);
+}
+
+/// Break: name the path it was opened by, and a folder made a link since leads past a check of it.
+#[test]
+fn an_opened_file_says_where_it_lies() {
+    let root = tempfile::tempdir().expect("a folder");
+    let real = root.path().canonicalize().expect("it is there").join("real");
+    fs::create_dir(&real).expect("a folder");
+    fs::write(real.join("file"), "text").expect("it is written");
+    let link = root.path().join("link");
+    symlink(&real, &link).expect("a link");
+    let opened = link
+        .join("file")
+        .open_plain()
+        .expect("it opens")
+        .expect("a regular file");
+    assert_eq!(opened.real_path().expect("its path"), real.join("file"));
 }
 
 /// Break: make the file with the permissions a new one gets by itself, or open it without `append`.
