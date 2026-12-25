@@ -26,8 +26,8 @@ use crate::github::error::GitHubError;
 use crate::github::pull_request::{Base, Compare, Tips};
 use crate::github::{GitHub, Result};
 
-/// How long a PR's base branch and a head's answer are reused: a PR can be retargeted, and a read that failed is asked
-/// again.
+/// How long a PR's base branch and a head's answer are reused where no event tells of a change, and how long a read that
+/// failed is.
 pub const FRESH: Duration = Duration::from_secs(60);
 /// The compares of commit pairs a [`Known`] keeps: they never change, and each pass asks for the same few.
 pub const KEPT_COMPARES: NonZeroUsize = NonZeroUsize::new(256).expect("not zero");
