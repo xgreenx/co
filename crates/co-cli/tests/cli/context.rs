@@ -16,12 +16,14 @@ use co_cli::cmd::shims::ShimsArgs;
 use co_cli::cmd::task::{NewArgs, TaskArgs, TaskCommand};
 use co_cli::{Checked, Command as CliCommand, Company, Context};
 use co_core::SessionRecord;
+use co_core::company::REPOSITORY;
 use co_core::{At, Build, Env, Home, MANAGER, Pid, Refusal, SessionRecords, SystemClock};
 use co_fixtures::github::Repo as _;
 use co_fixtures::store::git;
 use co_fixtures::tasks::{AT, REPO, Stopped, session};
 use co_fixtures::{Program, Suite};
 use co_messages::queue::{QueueCheck, Stop};
+use co_store::origin::NAMED;
 use co_store::roster::FOLDER;
 use co_store::store::{Store, StoreError, Writer};
 use co_store::task::{NoCarry, Tasks as _};
@@ -441,12 +443,23 @@ fn the_first_task_of_a_new_company_makes_its_store_and_needs_no_daemon() {
     git(suite.root(), &["init", "-q", "-b", "main", "main"]);
     copy(Build::compiled().path(), &main.join("build"));
     main.commit_paths(&["."], "The settings");
-    git(&main, &["remote", "add", "origin", "../origin.git"]);
+    let origin = suite.root().join("origin.git");
+    let address = format!("https://github.com/{REPOSITORY}.git");
+    git(&main, &["remote", "add", "origin", &address]);
+    git(
+        &main,
+        &["config", &format!("url.{}.insteadOf", origin.display()), &address],
+    );
     git(&main, &["push", "-q", "origin", "main"]);
     let tasks = suite.root().join("tasks");
     let home = short_home();
     let path = std::env::var_os("PATH").expect("a PATH");
-    let vars = env(&[("CO_STORE", &tasks), ("HOME", home.path()), ("PATH", Path::new(&path))]);
+    let vars = env(&[
+        ("CO_STORE", &tasks),
+        ("HOME", home.path()),
+        ("PATH", Path::new(&path)),
+        (NAMED, &origin),
+    ]);
     let mut out = Vec::new();
     let mut open = |title: &str| {
         let mut ctx = Context {
