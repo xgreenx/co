@@ -17,7 +17,9 @@ pub mod github;
 pub use act::doers::{AppSignIn, Doers};
 pub use act::form::{FormError, NotAWorkflow, StartForm, WorkflowRef};
 pub use act::program::{Programs, Runnable};
-pub use act::{Act, ActError, Acting, Before, NotAWorkflowFile, RunApproval, Seen, WaitsOn, WorkflowFile};
+pub use act::{
+    Act, ActError, Acting, Before, HeldBack, NotAWorkflowFile, Rules, RunApproval, Seen, WaitsOn, WorkflowFile,
+};
 pub use carry::{Carries, Carry, CarryError, KeptCarry, Known, Lines, NoCarry};
 pub use co_core::Conclusion;
 pub use github::actions::{

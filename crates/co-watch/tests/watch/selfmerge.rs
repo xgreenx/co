@@ -10,7 +10,7 @@ use co_fixtures::clock::StoppedAt;
 use co_fixtures::github::{Batch, FakeGitHub, nothing_before};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, TaskFolder, URL, pull, session, verdict_of};
-use co_github::{Act, ActError, Acting, AskAgain, Before, MergeMethod, Seen};
+use co_github::{Act, ActError, Acting, AskAgain, Before, HeldBack, MergeMethod, Seen};
 use co_messages::doubles::{OpenPrs, Password, Unasked};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::{
@@ -115,7 +115,7 @@ impl Acting for Merges {
         self.world().seen.clone()
     }
 
-    fn waits(&self, _: &Act, _: &Before) -> Option<Seen> {
+    fn waits(&self, _: &Act, _: &Before) -> Option<HeldBack> {
         None
     }
 }

@@ -11,7 +11,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use co_core::{Acts, Clock, Doer, Refusal};
 use co_fixtures::github::nothing_before;
 use co_fixtures::staff::held;
-use co_github::{Act, ActError, Acting, Before, MergeMethod, Seen};
+use co_github::{Act, ActError, Acting, Before, HeldBack, MergeMethod, Seen};
 use co_messages::button::fixed::Look;
 use co_messages::button::list::{ListPress, ListStand, NotNow, Pick, PressedList};
 use co_messages::button::{Grade, Mark, Meaning, Press, Shown, Stand};
@@ -21,7 +21,7 @@ use co_messages::messages::lists::ListLine;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Awaited, AwaitedDone, AwaitedEdited, Ending, Record};
 use co_messages::messages::room::Room;
-use co_messages::msg::press::{Busy, Looks, NotPressed, Pressing};
+use co_messages::msg::press::{Busy, Looks, NotPressed, Pressing, Waiting};
 use co_store::store::ReadStore;
 use jiff::Timestamp;
 use tempfile::TempDir;
@@ -48,7 +48,7 @@ fn laptop() -> Browser {
 const BOSS: &str = "local_boss";
 /// The owner's stop of all work an hour before [`Noon`], and half an hour after it.
 static STOP_BEFORE: LazyLock<String> = LazyLock::new(|| held("2026-05-04T11:00:00+00:00", "u-1", "stop all"));
-static STOP_AFTER: LazyLock<String> = LazyLock::new(|| held("2026-05-04T12:30:00+00:00", "u-1", "stop all"));
+pub(crate) static STOP_AFTER: LazyLock<String> = LazyLock::new(|| held("2026-05-04T12:30:00+00:00", "u-1", "stop all"));
 const RUN: &str = "https://github.com/acme/site/actions/runs/7";
 
 /// The page of the pull request that the button of `item` merges.
@@ -179,7 +179,7 @@ impl Acting for World {
             .unwrap_or_else(|| not_done("It is open."))
     }
 
-    fn waits(&self, _: &Act, _: &Before) -> Option<Seen> {
+    fn waits(&self, _: &Act, _: &Before) -> Option<HeldBack> {
         None
     }
 }
@@ -235,6 +235,7 @@ impl Page {
             acting: world.clone(),
             secrets: Arc::new(Password),
             busy: Busy::default(),
+            waiting: Waiting::default(),
         }
     }
 
@@ -339,7 +340,7 @@ impl Page {
     }
 
     /// The same for the page whose files lie in `folder`.
-    fn roster_in(folder: &Path, lines: &[&str]) {
+    pub(crate) fn roster_in(folder: &Path, lines: &[&str]) {
         let staff = folder.join("store").join("staff");
         fs::create_dir_all(&staff).expect("a folder");
         let log: String = lines.iter().map(|line| format!("{line}\n")).collect();

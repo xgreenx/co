@@ -9,7 +9,7 @@ use std::time::Duration;
 use co_core::details::Details;
 use co_core::{Acts, Clock, Doer, Refusal, TaskId};
 use co_fixtures::github::nothing_before;
-use co_github::{Act, ActError, Acting, Before, MergeMethod, Seen};
+use co_github::{Act, ActError, Acting, Before, HeldBack, MergeMethod, RequiredChecks, Rules, Seen, WaitsOn};
 use co_messages::awaited::Item;
 use co_messages::button::fixed::Look;
 use co_messages::button::{Grade, LastFailure, Press, Ready, Shown, Stand};
@@ -21,12 +21,14 @@ use co_messages::messages::record::{
     Awaited, AwaitedDone, AwaitedEdited, AwaitedRunDone, Ending, PrHold, PrUnhold, PressSeen, Record, RunEnding,
 };
 use co_messages::messages::room::{Mending, Room};
-use co_messages::msg::press::{Busy, Looks, NotPressed, Pressing};
+use co_messages::msg::press::{Busy, Looks, NotPressed, Pressing, Waiting};
 use co_messages::queue::HeldPr;
 use co_store::roster::Directory;
 use co_store::store::ReadStore;
 use jiff::Timestamp;
 use tempfile::TempDir;
+
+use crate::press_list::{Page as ListPage, STOP_AFTER};
 
 pub(crate) const HEAD: &str = "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c";
 const LATER: &str = "5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d";
@@ -152,7 +154,7 @@ pub(crate) struct World {
     reads: Mutex<Vec<Seen>>,
     started: Mutex<Vec<(Act, bool)>>,
     /// What still holds back a press that waits.
-    waits: Mutex<Option<Seen>>,
+    waits: Mutex<Option<HeldBack>>,
     room: Mutex<Option<Arc<Room>>>,
 }
 
@@ -206,7 +208,7 @@ impl Acting for World {
         self.reads.lock().expect("the answers").remove(0)
     }
 
-    fn waits(&self, _: &Act, _: &Before) -> Option<Seen> {
+    fn waits(&self, _: &Act, _: &Before) -> Option<HeldBack> {
         self.waits.lock().expect("what holds it back").clone()
     }
 }
@@ -215,7 +217,7 @@ impl Acting for World {
 pub(crate) struct Page {
     pub(crate) world: Arc<World>,
     pub(crate) pressing: Pressing,
-    _folder: TempDir,
+    folder: TempDir,
 }
 
 impl Page {
@@ -257,11 +259,12 @@ impl Page {
             acting: world.clone(),
             secrets: Arc::new(Password),
             busy: Busy::default(),
+            waiting: Waiting::default(),
         };
         Page {
             world,
             pressing,
-            _folder: folder,
+            folder,
         }
     }
 
@@ -577,6 +580,150 @@ fn after_a_stop_the_act_is_read_and_never_started_again() {
     page.pressing.read_again();
     assert_eq!(page.started(), []);
     assert!(page.told()[1].contains("press on item 1 failed: It was closed."));
+}
+
+/// A press that waits for `on`, as the start shows it.
+fn waits(on: WaitsOn) -> Seen {
+    held_back(on, None).seen()
+}
+
+/// What holds a merge back, with how the `checks` stand that a rule asks for.
+fn held_back(on: WaitsOn, checks: Option<RequiredChecks>) -> HeldBack {
+    HeldBack {
+        on,
+        why: "it can't merge yet".to_owned(),
+        rules: checks.map(|checks| Rules { checks, decision: None }),
+    }
+}
+
+impl Page {
+    /// GitHub shows `back` from now on, and `starts` and `reads` are its next answers.
+    fn shows(&self, back: Option<HeldBack>, starts: Vec<Seen>, reads: Vec<Seen>) {
+        *self.world.waits.lock().expect("what holds it back") = back;
+        *self.world.starts.lock().expect("the answers") = starts;
+        *self.world.reads.lock().expect("the answers") = reads;
+    }
+
+    /// The owner stops all work after the press.
+    fn all_work_stops(&self) {
+        ListPage::roster_in(self.folder.path(), &[&STOP_AFTER]);
+    }
+
+    /// What the card says the press waits for.
+    fn waits_for(&self) -> Option<String> {
+        match self.stand() {
+            Stand::Pressed { waits, .. } => waits,
+            stand => panic!("it is no open press: {stand:?}"),
+        }
+    }
+}
+
+/// Breaks, each in turn: start it while it is held back, and GitHub is asked each minute; never start it, and the owner
+/// has to press again.
+#[test]
+fn a_press_that_waits_merges_once_its_way_is_free() {
+    let page = Page::with(merge(false), vec![waits(WaitsOn::Conflict)]);
+    page.press();
+    page.shows(Some(held_back(WaitsOn::Conflict, None)), Vec::new(), Vec::new());
+    page.pressing.read_again();
+    assert_eq!(page.waits_for().as_deref(), Some("it can't merge yet"));
+    assert_eq!(page.started().len(), 1);
+
+    page.shows(None, vec![done()], vec![not_done("It is open.")]);
+    page.pressing.read_again();
+    // The start holds the item, and this look waits for it.
+    page.pressing.read_again();
+    assert_eq!(page.started(), [(merge(false), true), (merge(false), true)]);
+    assert_eq!(page.item(), None);
+    let told = page.told();
+    assert_eq!(told.len(), 2, "one press and one end: {told:?}");
+}
+
+/// The approval is given once. Break: count the steps from the start again, and the merge starts twice.
+#[test]
+fn a_merge_that_waits_after_its_approval_starts_alone() {
+    let page = Page::with(merge(true), vec![done(), waits(WaitsOn::Github)]);
+    page.press();
+    page.shows(None, vec![done()], vec![not_done("It is open.")]);
+    page.pressing.read_again();
+    page.pressing.read_again();
+    assert_eq!(
+        page.started(),
+        [(approval(), true), (merge(false), true), (merge(false), true)]
+    );
+    assert_eq!(page.item(), None);
+}
+
+/// The account may pass the approval that is missing. Breaks, each in turn: wait until GitHub calls the merge clean, and
+/// it never starts; try again with nothing changed, and GitHub is asked each minute.
+#[test]
+fn a_rule_is_tried_again_once_its_checks_have_passed_and_only_once() {
+    let rule = |checks| Some(held_back(WaitsOn::Rule, Some(checks)));
+    let page = Page::with(merge(false), vec![waits(WaitsOn::Rule)]);
+    page.press();
+    let running = RequiredChecks::Running(vec!["tests".to_owned()]);
+    page.shows(rule(running), Vec::new(), Vec::new());
+    page.pressing.read_again();
+    assert_eq!(page.started().len(), 1);
+
+    let refused = vec![waits(WaitsOn::Rule)];
+    page.shows(rule(RequiredChecks::Passed), refused, vec![not_done("It is open.")]);
+    for _ in 0..3 {
+        page.pressing.read_again();
+    }
+    assert_eq!(page.started().len(), 2);
+    assert!(page.waits_for().is_some());
+}
+
+/// A record starts no merge. Break: start again what the log says waits.
+#[test]
+fn a_press_that_waited_ends_with_the_daemon() {
+    for (read, merged) in [(not_done("It is open."), false), (done(), true)] {
+        let page = Page::with(merge(false), vec![waits(WaitsOn::Conflict)]);
+        page.press();
+        page.shows(None, Vec::new(), vec![read]);
+        let restarted = Pressing {
+            waiting: Waiting::default(),
+            ..page.pressing.clone()
+        };
+        restarted.read_again();
+        assert_eq!(page.started().len(), 1);
+        match merged {
+            true => assert_eq!(page.item(), None),
+            false => {
+                assert!(matches!(page.stand(), Stand::Failed { why, next: Some(_), .. } if why.contains("restarted")))
+            }
+        }
+    }
+}
+
+/// A clock that shows seven days after [`Noon`].
+struct NextWeek;
+
+impl Clock for NextWeek {
+    fn now(&self) -> Timestamp {
+        "2026-05-11T12:00:00Z".parse().expect("a time")
+    }
+}
+
+/// Breaks: leave out one of the two, and a merge that the owner forgot or stopped goes through.
+#[test]
+fn a_press_that_waits_ends_after_seven_days_and_by_a_stop_of_all_work() {
+    let page = Page::with(merge(false), vec![waits(WaitsOn::Conflict)]);
+    page.press();
+    let later = Pressing {
+        clock: Arc::new(NextWeek),
+        ..page.pressing.clone()
+    };
+    later.read_again();
+    assert!(matches!(page.stand(), Stand::Failed { why, .. } if why.contains("seven days")));
+
+    let page = Page::with(merge(false), vec![waits(WaitsOn::Conflict)]);
+    page.press();
+    page.all_work_stops();
+    page.pressing.read_again();
+    assert!(matches!(page.stand(), Stand::Failed { why, .. } if why.contains("All work was stopped")));
+    assert_eq!(page.started().len(), 1);
 }
 
 /// Break: leave the press open once the approval is read as done, and its item takes no press until more news comes.

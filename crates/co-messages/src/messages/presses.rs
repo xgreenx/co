@@ -43,6 +43,11 @@ impl PressedAct {
         }
     }
 
+    /// Whether it waits for what holds it back.
+    pub(crate) fn waits(&self) -> bool {
+        matches!(self.seen.as_ref().map(|read| &read.seen), Some(Seen::Waits { .. }))
+    }
+
     /// Whether its last step did not happen, so that its item takes another press.
     pub(crate) fn is_failed(&self) -> bool {
         matches!(self.seen.as_ref().map(|read| &read.seen), Some(Seen::NotDone { .. }))
@@ -159,9 +164,10 @@ impl Presses {
         self.0.values().filter(|press| press.is_open())
     }
 
-    /// Folds in a step of an item that `by` added: the first of a press replaces the press before.
+    /// Folds in a step of an item that `by` added: the first of a press replaces the press before, and one that waited
+    /// goes on.
     pub(crate) fn started(&mut self, step: &Pressed, by: Option<&str>) {
-        let earlier = self.0.remove(&step.n).filter(|_| step.step > 0);
+        let earlier = self.0.remove(&step.n).filter(|press| step.step > 0 || press.waits());
         let (since, by) = match earlier {
             Some(press) => (press.since, press.by),
             None => (step.at, by.map(str::to_owned)),

@@ -8,7 +8,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::{iter, slice};
 
 use co_core::{Acts, At, Clock, Doer, Refusal, Whole as _};
-use co_github::{Act, ActError, Acting, Before, Seen};
+use co_github::{Act, ActError, Acting, Before, HeldBack, Seen};
 use co_store::called::called;
 use co_store::roster::RosterError;
 use co_store::store::ReadStore;
@@ -30,9 +30,12 @@ use crate::send::Secrets;
 pub mod judged;
 mod list;
 pub mod routes;
+mod waiting;
 pub mod words_alone;
 
 use list::Moved;
+pub use waiting::Waiting;
+use waiting::WaitingPress;
 
 /// Reads from GitHub what an act does now, and what stops it.
 pub trait Looks: Send + Sync {
@@ -129,6 +132,8 @@ pub struct Pressing {
     pub secrets: Arc<dyn Secrets>,
     /// The items whose act this process starts or reads now.
     pub busy: Busy,
+    /// The presses that wait.
+    pub waiting: Waiting,
 }
 
 /// The items whose act a process starts or reads now, so that no two threads do so for one.
@@ -194,11 +199,19 @@ pub struct Begun {
     pressing: Pressing,
     item: Item,
     step: Step,
+    browser: String,
+    /// When the owner pressed.
+    since: At,
+    /// What held it back right before this start; none for one that did not wait.
+    tried: Option<HeldBack>,
     _held: Held,
 }
 
 /// A step that was written down.
+#[derive(Clone, Debug)]
 struct Step {
+    /// Which of the act's steps it is, from 0.
+    nth: usize,
     /// When.
     at: At,
     act: Act,
@@ -353,10 +366,14 @@ impl Pressing {
         }
         let first = ready.shown.act.steps().into_iter().next();
         let act = first.ok_or(NotPressed::NoButton(item.n))?;
+        let browser = origin.browser.to_owned();
         let step = self.write_down(&item, origin, 0, act)?;
         Ok(Begun {
             pressing: self.clone(),
             item,
+            browser,
+            since: step.at,
+            tried: None,
             step,
             _held: held,
         })
@@ -394,8 +411,8 @@ impl Pressing {
         }
     }
 
-    /// Reads again what became of each press that more is to come of, and starts none: a step that a stop of the daemon
-    /// cut off may have run. It is for the daemon's start and for news of a run. News that comes while a step still
+    /// Reads again what became of each press that more is to come of, and starts only what waits: a step that a stop of the
+    /// daemon cut off may have run. It is for the daemon's start and for news of a run. News that comes while a step still
     /// starts waits for that, so none is lost.
     pub fn read_again(&self) {
         let open: Vec<u32> = self
@@ -409,6 +426,10 @@ impl Pressing {
             let Some((press, act)) = press.and_then(|press| press.act().map(|act| (press, act))) else {
                 continue;
             };
+            if press.waits() {
+                self.go_on_waiting(&press, &act, held);
+                continue;
+            }
             let last = press.seen.as_ref().map(|read| &read.seen);
             let seen = match last {
                 Some(done @ Seen::Done { .. }) => done.clone(),
@@ -489,7 +510,13 @@ impl Pressing {
         self.room
             .append(staged, |_, ()| ())
             .map_err(|e| e.or(NotPressed::Unlogged))?;
-        Ok(Step { at, act, doer, before })
+        Ok(Step {
+            nth: step,
+            at,
+            act,
+            doer,
+            before,
+        })
     }
 
     /// Writes down what became of the last step of the press on item `n`, and tells the manager who added the item once
@@ -592,12 +619,25 @@ impl Begun {
             pressing,
             item,
             step: mut now,
+            browser,
+            since,
+            tried,
             _held,
         } = self;
         let steps = item.button.as_ref().map(Act::steps).unwrap_or_default();
-        for step in 1.. {
+        loop {
+            let step = now.nth + 1;
             let seen = pressing.acting.start(&now.act, &now.doer, &now.before);
             let done = matches!(seen, Seen::Done { .. });
+            if let Seen::Waits { .. } = &seen {
+                pressing.waiting.put(WaitingPress {
+                    item: item.clone(),
+                    browser: browser.clone(),
+                    since,
+                    step: now.clone(),
+                    tried: tried.clone(),
+                });
+            }
             pressing.tell(item.n, seen);
             let Some(next) = steps.get(step).filter(|_| done) else {
                 return;

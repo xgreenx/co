@@ -5,10 +5,11 @@ use std::fs;
 use std::io;
 use std::os::fd::{AsFd as _, BorrowedFd};
 use std::path::PathBuf;
+use std::slice;
 use std::time::Duration;
 
 use co_core::company::{APP_LOGIN, OWNER_LOGIN};
-use co_core::{Account, At, Clock, Doer, Repo, RunError};
+use co_core::{Account, At, Clock, Doer, PullRequestRef, Repo, RunError};
 use co_sys::FileLock;
 use jiff::Timestamp;
 
@@ -16,10 +17,10 @@ use crate::act::program::{Programs, Runnable as _};
 use crate::act::pull_request::OnPull;
 use crate::act::release::OnRelease;
 use crate::act::workflow::OnRun;
-use crate::act::{Act, ActError, Acting, Before, Ended, OnGitHub, Seen, Stood};
+use crate::act::{Act, ActError, Acting, Before, Ended, HeldBack, OnGitHub, Rules, Seen, Stood, WaitsOn};
 use crate::github::error::GitHubError;
 use crate::github::gh::Sign;
-use crate::{AskAgain, Gh};
+use crate::{AskAgain, Gh, GitHub as _};
 
 /// How long after its start an act may still show on GitHub, where its doer was slow or failed.
 const LATE: Duration = Duration::from_secs(600);
@@ -190,15 +191,29 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
 
     /// A start that did nothing waits where what stopped it can pass.
     fn start(&self, act: &Act, doer: &Doer, before: &Before) -> Seen {
-        match self.started(act, doer, before) {
-            seen @ Seen::NotDone { .. } => self.waits(act, before).unwrap_or(seen),
+        let not_done = |why: String| Seen::NotDone { why };
+        let Some(on) = act.on_github() else {
+            return not_done(ActError::NoStart.to_string());
+        };
+        let lock = match self.lock(act) {
+            Ok(Some(lock)) => lock,
+            Ok(None) => return not_done("another start on the same page still runs, so nothing was started".into()),
+            Err(e) => return not_done(format!("its lock can't be taken, so nothing was started: {e}")),
+        };
+        match self.started(Start { act, doer, before }, on.as_ref(), &lock) {
+            seen @ Seen::NotDone { .. } => on.waits(self.github, before).map_or(seen, |back| back.seen()),
             seen => seen,
         }
     }
 
-    fn waits(&self, act: &Act, before: &Before) -> Option<Seen> {
-        let (on, why) = act.on_github()?.waits(self.github, before)?;
-        Some(Seen::Waits { on, why })
+    fn waits(&self, act: &Act, before: &Before) -> Option<HeldBack> {
+        let on = act.on_github()?;
+        let back = on.waits(self.github, before)?;
+        let ruled = on.ruled().filter(|_| back.on == WaitsOn::Rule);
+        Some(HeldBack {
+            rules: ruled.and_then(|pr| self.rules(pr)),
+            ..back
+        })
     }
 
     fn seen(&self, act: &Act, before: &Before, link: Option<&str>) -> Seen {
@@ -216,17 +231,18 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
 }
 
 impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
-    /// Has `doer` start `act` once, then reads what became of it.
-    fn started(&self, act: &Act, doer: &Doer, before: &Before) -> Seen {
+    /// How `pr` stands before the rules of its branch; none where GitHub doesn't say.
+    fn rules(&self, pr: &PullRequestRef) -> Option<Rules> {
+        let one = slice::from_ref(pr);
+        let checks = self.github.checks(one).ok()?.get(pr)?.required_checks();
+        let decision = self.github.merge_states(one).ok()?.get(pr)?.decision;
+        Some(Rules { checks, decision })
+    }
+
+    /// Has the doer of `start` do its act, which is `on`, once while `lock` is held, then reads what became of it.
+    fn started(&self, start: Start<'_>, on: &dyn OnGitHub, lock: &FileLock) -> Seen {
         let not_done = |why: String| Seen::NotDone { why };
-        let Some(on) = act.on_github() else {
-            return not_done(ActError::NoStart.to_string());
-        };
-        let lock = match self.lock(act) {
-            Ok(Some(lock)) => lock,
-            Ok(None) => return not_done("another start on the same page still runs, so nothing was started".into()),
-            Err(e) => return not_done(format!("its lock can't be taken, so nothing was started: {e}")),
-        };
+        let before = start.before;
         // Read again under the lock: whoever held it before may have done the same act.
         match on.stood(self.github, before, None) {
             Ok(Stood::Waits(None)) => {}
@@ -238,7 +254,7 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
                 ));
             }
         }
-        let ended = self.run(Start { act, doer, before }, on.as_ref(), lock.file().as_fd());
+        let ended = self.run(start, on, lock.file().as_fd());
         let link = match &ended {
             Ended::Took { link } => link.clone(),
             _ => None,

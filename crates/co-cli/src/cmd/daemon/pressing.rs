@@ -17,7 +17,7 @@ use co_messages::msg::buttons::KeptButtons;
 use co_messages::msg::merge::Whose;
 use co_messages::msg::press::routes::Presses;
 use co_messages::msg::press::words_alone::WordsAlone;
-use co_messages::msg::press::{Busy, Looks, Pressing};
+use co_messages::msg::press::{Busy, Looks, Pressing, Waiting};
 use co_messages::msg::self_merge::{Complete, Standing};
 use co_messages::queue::HeldPr;
 use co_messages::send::Sending;
@@ -214,6 +214,7 @@ impl Daemon {
             acting: Arc::new(doers),
             secrets: Arc::new(self.config.approvals.clone()),
             busy: Busy::default(),
+            waiting: Waiting::default(),
         })
     }
 }
