@@ -5,7 +5,7 @@ use std::fs;
 use co_core::{Body, Finished, PrRow, PrSettled, PrState};
 use co_fixtures::pr;
 use co_fixtures::tasks::{TaskFolder, linked, pull, session};
-use co_store::steps::{RowSteps, StepList, StepsError};
+use co_store::steps::{GivenSteps, RowSteps, StepRow, StepsError};
 
 const AT: &str = "2026-12-25T20:00:00+00:00";
 
@@ -52,13 +52,15 @@ fn the_steps_of_a_row_are_its_last_list_with_the_marks_of_the_steps_that_stayed(
 /// Breaks: take two steps with one text, or a step of any length.
 #[test]
 fn a_list_has_a_step_for_each_line_and_each_once() {
-    let list: StepList = "- draw it\n\n  print it\n".parse().expect("a list");
+    let GivenSteps::List(list) = "- draw it\n\n  print it\n".parse().expect("a list") else {
+        panic!("a list");
+    };
     let steps: Vec<String> = list.iter().map(ToString::to_string).collect();
     assert_eq!(steps, ["draw it", "print it"]);
-    let twice = "draw it\n- draw it".parse::<StepList>().expect_err("one step twice");
+    let twice = "draw it\n- draw it".parse::<GivenSteps>().expect_err("one step twice");
     assert_eq!(twice.to_string(), "two steps say the same: draw it");
-    assert!("x".repeat(200).parse::<StepList>().is_ok());
-    assert!("x".repeat(201).parse::<StepList>().is_err());
+    assert!("x".repeat(200).parse::<GivenSteps>().is_ok());
+    assert!("x".repeat(201).parse::<GivenSteps>().is_err());
 }
 
 /// A task whose row `Menu` is built in steps that `co` marks by itself.
@@ -132,4 +134,70 @@ fn co_marks_the_steps_it_sees_and_a_member_s_before_them() {
     assert_eq!(seen.settles(pr!(11), PrState::Merged), "xxxxx..");
     assert_eq!(seen.ends(None), "xxxxx..");
     assert_eq!(seen.ends(Some("the page: it opens")), "xxxxxxx");
+}
+
+/// Breaks: lose a mark with the move, or who set it; forget the requests of the row's old name; count one that both
+/// names have twice; or let a later list forget where the row came from.
+#[test]
+fn a_row_that_moved_keeps_its_steps_and_what_co_saw_of_it() {
+    let seen = Seen::new();
+    seen.links(pr!(9), "Menu");
+    seen.settles(pr!(9), PrState::Merged);
+    let other = seen.folder.create("Till", &session("local_manager")).id;
+    let from = format!("{}/Menu", seen.task).parse().expect("a row");
+    let store = seen.folder.store();
+    let drawn = "draw it".parse().expect("a step");
+    let mark = StepRow::done(AT.parse().expect("a time"), "local_c", "Menu", &drawn);
+    store
+        .write(|write| write.add_task_rows(&seen.task, &[mark], "steps"))
+        .expect("a mark");
+    let held = RowSteps::written(store.reading().as_ref(), &seen.task).expect("they read");
+    let lines = StepRow::moved(
+        AT.parse().expect("a time"),
+        "local_b",
+        "Card",
+        &from,
+        held.of_row("Menu").expect("steps"),
+    );
+    let write = |lines: &[StepRow]| {
+        store
+            .write(|write| write.add_task_rows(&other, lines, "steps"))
+            .expect("a write")
+    };
+    write(&lines);
+    let card = || {
+        let rows = RowSteps::of(store.reading().as_ref(), &other).expect("they read");
+        let steps = rows.of_row("Card").expect("its steps").clone();
+        steps
+            .iter()
+            .map(|step| if step.mark.is_some() { 'x' } else { '.' })
+            .collect::<String>()
+    };
+    assert_eq!(card(), "xxx....");
+    let rows = RowSteps::of(store.reading().as_ref(), &other).expect("they read");
+    let drawn = rows.of_row("Card").and_then(|steps| steps.numbered(1)?.mark.clone());
+    assert_eq!(drawn.map(|mark| mark.session).as_deref(), Some("local_c"));
+
+    for body in [
+        linked(pr!(9)),
+        PrRow {
+            url: pull(pr!(9)),
+            row: "Card".to_owned(),
+            beside: Vec::new(),
+        }
+        .into(),
+    ] {
+        seen.folder
+            .append(&other, &session("local_a"), body, None)
+            .expect("an event");
+    }
+    assert_eq!(card(), "xxx....");
+    let GivenSteps::List(anew) = "request: the page\nmerged: the page\nlive: a guest pays"
+        .parse()
+        .expect("a list")
+    else {
+        panic!("a list");
+    };
+    write(&[StepRow::written(AT.parse().expect("a time"), "local_b", "Card", anew)]);
+    assert_eq!(card(), "xx.");
 }

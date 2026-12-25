@@ -8,7 +8,7 @@ use std::str::FromStr;
 
 use co_core::{DecisionId, OneLine as _, Refusal, TaskId};
 use co_store::spec::{Building, COLUMNS, FeatureName, Spec};
-use co_store::steps::{RowList, StepList};
+use co_store::steps::{GivenSteps, RowList};
 use co_store::store::Write;
 use co_store::task::{TaskFile, Tasks as _};
 use co_store::{Plan, Points, Row};
@@ -83,7 +83,7 @@ struct NewRow {
     after: String,
     points: Points,
     /// The steps in which it is built.
-    steps: Option<StepList>,
+    steps: Option<GivenSteps>,
 }
 
 /// What the owner's words touch, as a command says it: `Talk, T-0002/Files`, or `none`.

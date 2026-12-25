@@ -455,7 +455,7 @@ impl Company<'_> {
             true => Vec::new(),
             false => {
                 let held = write.text(id, file)?;
-                self.step_rows(At::from(write.now()), rewrite, &over(&held)?)?
+                self.step_rows(write, rewrite, &over(&held)?)?
             }
         };
         let (before, after) = write.replace(id, file, over, file.name())?;

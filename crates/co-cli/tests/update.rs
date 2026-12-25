@@ -25,6 +25,7 @@ use co_cli::cmd::daemon::managers::Managers;
 use co_cli::cmd::settings::Setting;
 use co_cli::cmd::update::faults::Faults;
 use co_cli::cmd::update::live::{Live, Requests};
+use co_cli::cmd::update::trial::Tries;
 use co_cli::cmd::update::version::{VersionArgs, Way};
 use co_cli::cmd::update::{
     CommandPath, CommandsArgs, Failed, FailedRoute, Found, Job, Noted, Only, Page, Source, Step, Tell, Told, Tree,
@@ -2196,6 +2197,7 @@ fn only_the_files_the_services_read_once_restart_them() {
             "harness.toml",
             "lanes.toml",
             "memory.toml",
+            "names.toml",
             "notes.toml",
             "outside.toml",
             "projects.toml",
@@ -3473,6 +3475,10 @@ struct Versions {
     squashes: bool,
     /// Whether GitHub has 0.3.0's commit no longer, so that it does not install.
     gone: bool,
+    /// The programs that were tried.
+    tried: Mutex<Vec<PathBuf>>,
+    /// Whether a trial fails.
+    faulty: bool,
 }
 
 impl Requests for Versions {
@@ -3548,6 +3554,8 @@ impl Versions {
             approved: false,
             squashes: false,
             gone: false,
+            tried: Mutex::default(),
+            faulty: false,
         }
     }
 
@@ -3618,6 +3626,7 @@ impl Versions {
                 min_free: 0,
             },
             requests: self,
+            trial: self,
             work,
         };
         let mut out = Vec::new();
@@ -3651,6 +3660,17 @@ impl Versions {
     }
 }
 
+impl Tries for Versions {
+    /// Notes the program, and passes unless the trial is to fail.
+    fn run(&self, program: &Path) -> Result<(), Refusal> {
+        self.tried.lock().whole().push(program.to_owned());
+        match self.faulty {
+            true => Err(Refusal::new("gate: a take is not refused")),
+            false => Ok(()),
+        }
+    }
+}
+
 /// A version is tried in a checkout of its own, gets a request, and serves once that has its approvals; the way back brings
 /// the program before in the same way. Breaks: open the request before the trial; install without the merge; go back to
 /// the version that serves.
@@ -3679,7 +3699,9 @@ fn a_version_goes_live_and_back_once_its_request_has_its_approvals() {
     assert_eq!(changed, "build/co/Cargo.toml");
     let body = versions.requests.lock().whole()[0].1.clone();
     assert!(
-        body.contains(&versions.commits[1]) && body.contains(&versions.commits[0]),
+        body.contains(&versions.commits[1])
+            && body.contains(&versions.commits[0])
+            && body.contains("served a manager and two members"),
         "{body}"
     );
 
@@ -3706,6 +3728,21 @@ fn a_version_goes_live_and_back_once_its_request_has_its_approvals() {
         let own = versions.checkout._folder.path().join("co-update/versions").join(commit);
         assert!(own.join("tried.json").exists() && !own.join("checkout").exists());
     }
+    // The version before is not tried again: it has served.
+    assert_eq!(versions.tried.lock().whole().len(), 1);
+}
+
+/// A program is tried before the company's own commands run, and one that fails there gets no request. Breaks: run the
+/// company's commands first; go on after a failed trial.
+#[test]
+fn a_program_that_fails_on_a_store_of_its_own_gets_no_request() {
+    let mut versions = Versions::open("trial = [[\"/bin/sh\", \"-c\", \"echo the company >&2; exit 1\"]]\n");
+    versions.faulty = true;
+
+    let stopped = versions.go("0.3.0").expect_err("the trial").to_string();
+
+    assert_eq!(stopped, "stopped at the step `trial`: gate: a take is not refused");
+    assert!(versions.requests.lock().whole().is_empty());
 }
 
 /// Break: go on after a trial's command that failed.

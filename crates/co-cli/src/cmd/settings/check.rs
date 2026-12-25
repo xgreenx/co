@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 use clap::CommandFactory as _;
 use co_command::git::PublicClones;
 use co_core::company::Settings;
-use co_core::{Build, Config, Env, IfThere as _, Refusal, pattern};
+use co_core::{Build, Config, Env, Home, IfThere as _, Refusal, pattern};
 use co_ledger::Guide;
 use co_roles::roles::Templates;
 use co_web::{WebPage, sample};
@@ -56,8 +56,8 @@ pub struct Found {
 }
 
 impl Found {
-    /// What is wrong in the checkout `root` and in the skills below `skills`; the page it names is fetched with `env`.
-    pub fn at(root: &Path, env: &Env, skills: &Path) -> Result<Found, Refusal> {
+    /// What is wrong in the checkout `root` and in the skills of `home`; the page it names is fetched with `env`.
+    pub fn at(root: &Path, home: &Home, env: &Env) -> Result<Found, Refusal> {
         let root = root
             .canonicalize()
             .map_err(|e| Refusal::new(format!("{}: {e}", root.display())))?;
@@ -74,8 +74,8 @@ impl Found {
         found.company(&root, &build);
         found.texts(&root, &build);
         found.page(&root, env);
-        found.commands(&root, expected.as_ref(), skills);
-        match Checkout::of(&root) {
+        found.commands(&root, expected.as_ref(), &home.claude_skills());
+        match Checkout::of(&root, home, env) {
             Ok(checkout) => {
                 found.briefs(&checkout);
                 let unmet = expected.map(|expected| expected.unmet(&checkout)).unwrap_or_default();

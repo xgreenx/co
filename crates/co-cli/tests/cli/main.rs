@@ -41,6 +41,7 @@ mod member;
 mod merged;
 mod misread;
 mod msg;
+mod names;
 mod note_reader;
 mod one_order;
 mod page;
@@ -69,6 +70,8 @@ mod staff;
 mod stand_in;
 mod task;
 mod ten_rows;
+#[cfg(target_os = "macos")]
+mod trial;
 mod triggers;
 mod unlisted;
 mod unwound;

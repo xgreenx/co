@@ -1,1 +1,0 @@
-- **A duty that the daemon stops leaves no warning** that its news is heard no more, so a look at a new version does not stop there.
