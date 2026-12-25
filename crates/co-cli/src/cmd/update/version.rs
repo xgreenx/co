@@ -48,6 +48,9 @@ const TRIAL: &str = "tried.json";
 const FAULTS: &str = "faults.json";
 /// How long one command of a trial or a look may take.
 const TRIED: Duration = Duration::from_secs(60 * 60);
+/// How long the services of a new program may take to answer a look, and the wait between two tries.
+const UP_WITHIN: Duration = Duration::from_secs(60);
+const TRY_AGAIN: Duration = Duration::from_secs(1);
 /// The variable that names a trial's command the program under trial.
 const PROGRAM: &str = "CO_TRIED";
 /// The variable that names the number of the version that passed to a command.
@@ -199,6 +202,8 @@ pub struct Way<'a> {
     pub trial: &'a dyn Tries,
     /// The members' work folder, which holds the log.
     pub work: &'a Path,
+    /// How long the restarted services may take to pass a look.
+    pub up_within: Duration,
 }
 
 impl CliCommand for VersionArgs {
@@ -233,6 +238,7 @@ impl CliCommand for VersionArgs {
             requests: &CompanyRequests { main: &main, env },
             trial: &trial,
             work: &work,
+            up_within: UP_WITHIN,
         };
         way.go(&self, ctx.out)?;
         Ok(ExitCode::SUCCESS)
@@ -582,9 +588,10 @@ impl Way<'_> {
         let program = checkout.join("bin").join(CURRENT);
         let trials = Trials::of(&Build::at(checkout.join(BUILT))).at(Stage::Look)?;
         let reads = [program.display().to_string(), "settings".to_owned()];
-        for command in [&reads[..]].into_iter().chain(trials.look.iter().map(Vec::as_slice)) {
-            self.ran(command, checkout, &[(PROGRAM, program.as_os_str().to_owned())])
-                .at(Stage::Look)?;
+        let named = [(PROGRAM, program.as_os_str().to_owned())];
+        self.ran(&reads, checkout, &named).at(Stage::Look)?;
+        for command in &trials.look {
+            self.passes_once_up(command, checkout, &named).at(Stage::Look)?;
         }
         if let Some(log) = &trials.log {
             let began = self.serves_since().at(Stage::Look)?;
@@ -634,6 +641,19 @@ impl Way<'_> {
         Timestamp::try_from(laid.map_err(|e| unread(e.to_string()))?).map_err(|e| unread(e.to_string()))
     }
 
+    /// Runs `command` as [`Way::ran`] does, again and again while it fails, for as long as the services may take. They
+    /// start anew with the program, and none of them tells when it answers.
+    fn passes_once_up(&self, command: &[String], folder: &Path, vars: &[(&str, OsString)]) -> Result<Done, Refusal> {
+        let began = Instant::now();
+        loop {
+            let ran = self.ran(command, folder, vars);
+            if ran.is_ok() || began.elapsed() + TRY_AGAIN > self.up_within {
+                return ran;
+            }
+            SystemClock.sleep(TRY_AGAIN);
+        }
+    }
+
     /// Runs `command` in `folder` with `vars`; its words where it fails.
     fn ran(&self, command: &[String], folder: &Path, vars: &[(&str, OsString)]) -> Result<Done, Refusal> {
         let mut env = self.update.env.clone().real();
@@ -650,7 +670,11 @@ impl Way<'_> {
         let ended = done
             .code
             .map_or("ended by a signal".to_owned(), |code| format!("exited {code}"));
-        Err(Refusal::new(format!("{} {ended}: {}", done.program, Tail(&said))))
+        Err(Refusal::new(format!(
+            "`{}` {ended}: {}",
+            command.join(" "),
+            Tail(&said)
+        )))
     }
 }
 
