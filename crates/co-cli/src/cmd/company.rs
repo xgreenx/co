@@ -16,8 +16,8 @@ use clap::{Args, Subcommand};
 use co_core::company::OWNER;
 use co_core::daemon::ask;
 use co_core::{
-    Acts, Body, CompanySession, Config, Decision, DecisionId, MANAGER, PullRequestRef, Refusal, RoleKey, Routing, Sha,
-    ShortSha, Subject, TEAM_LEAD, TaskId, Verdict,
+    Acts, Body, CompanySession, Config, Decision, DecisionId, MANAGER, Presence, PullRequestRef, Refusal, RoleKey,
+    Routing, Sha, ShortSha, StaffRoute, Subject, TEAM_LEAD, TaskId, Verdict,
 };
 use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known};
 use co_ledger::decisions::Ledger;
@@ -41,6 +41,7 @@ use co_review::link::{Link, LinkedFrom, Linking};
 use co_review::live::Live;
 use co_review::merge::{Attempt, MergeRequest, Merged, Merging, Reading};
 use co_review::plan::{Freed, HandFile, Planned, Rewrite};
+use co_review::pr_row::{OpenRow, RowLine};
 use co_review::verdict::{Judgment, Word};
 use co_staff::card::RECENT_ASK;
 use co_store::Row;
@@ -724,6 +725,9 @@ pub enum PrArgs {
         /// The checkout's branch, empty when detached; goes with --head.
         #[arg(long, requires = "head")]
         branch: Option<String>,
+        /// The row of the task's plan it is for; your only open row there without it.
+        #[arg(long)]
+        row: Option<String>,
         /// Your answers to the questions the link printed, a JSON file of the list it printed; - reads standard input.
         #[arg(long)]
         answers: Option<BodyFile>,
@@ -1047,6 +1051,7 @@ impl PrArgs {
                 url,
                 head,
                 branch,
+                row,
                 answers,
                 all,
             } => {
@@ -1056,10 +1061,12 @@ impl PrArgs {
                     .transpose()
                     .map_err(|e| Refusal::new(format!("--answers {e}")))?;
                 let co = &mut acting()?;
+                let row = row.map(|row| co.open_row(&id, &row)).transpose()?;
                 let linking = co.may_link(id.as_str(), &url)?;
                 if linking == Linking::Again {
                     post.out
                         .print(format_args!("{url} is linked to {id} already, by you.\n"))?;
+                    post.row_of(co, &id, &url, row)?;
                     if answers.is_some() || co.asks_authors()? {
                         let sha = github.pull_request(Some(&url.to_string()), None, cwd)?.head_sha;
                         let at = AskedAt {
@@ -1105,6 +1112,7 @@ impl PrArgs {
                     let linker = task.member_of(&co.session).unwrap_or(&co.session.id);
                     post.routed(task, &url, linker)?;
                 }
+                post.row_of(co, &id, &url, row)?;
                 let author = co.session.id.clone();
                 post.last_row(co, &id, &author, &[]);
                 if let Linking::Corrects(before) = linking {
@@ -1498,6 +1506,18 @@ impl Post<'_, '_> {
         }
     }
 
+    /// Records which row of `task`'s plan `pr` is for, `named` or the linker's only open one, and says it, or asks for it.
+    fn row_of(
+        &mut self,
+        co: &mut Company<'_>,
+        task: &TaskId,
+        pr: &PullRequestRef,
+        named: Option<OpenRow>,
+    ) -> Result<(), Refusal> {
+        let row = &co.row_of(task, pr, named)?;
+        self.out.print(format_args!("{}", RowLine { task, pr, row }))
+    }
+
     /// Prints the route `url`'s link gave `task`, which had none, and tells its team leads, else its managers, but
     /// `linker`, how its manager sets another. The link has landed, so a message that fails is only said.
     fn routed(&mut self, task: &Task, url: &PullRequestRef, linker: &str) -> Result<(), Refusal> {
@@ -1582,7 +1602,7 @@ impl Post<'_, '_> {
     }
 
     /// Offers each row the write turned `free (<role>)` to every standing member whose `co take` accepts it, but the
-    /// writer, `gone` an unassign removed, a member with a row to work on now ([`Company::busy`]), and a member a
+    /// writer, `gone` an unassign removed, a member at work with a row to work on now ([`Company::busy`]), and a member a
     /// person stopped, naming the row and its take line; a row citing a decision the owner
     /// took in the last [`ASKED`] goes first, its offer opening with [`RECENT_ASK`] and the ids. A row that reaches
     /// nobody is said in a line. Every idle taker hears each row it may take. The plan has landed, so a failure is only
@@ -1600,7 +1620,11 @@ impl Post<'_, '_> {
         if freed.is_empty() {
             return Ok(());
         }
-        let busy = co.busy(&roster)?;
+        let mut busy = co.busy(&roster)?;
+        if !busy.is_empty() {
+            let at_rest = self.at_rest();
+            busy.retain(|session| !at_rest.contains(session));
+        }
         let home = self.place.home()?;
         // The staff only reads, so it takes the read-only store whatever the command writes through `co`.
         let kept = Arc::new(KeptStaff::of(Arc::clone(self.place.reader()?)));
@@ -1651,6 +1675,24 @@ impl Post<'_, '_> {
             }
         }
         Ok(())
+    }
+
+    /// The sessions of the members between two turns: what such a member has open waits for somebody else. None where the
+    /// daemon does not say.
+    fn at_rest(&self) -> BTreeSet<String> {
+        let staff = self
+            .place
+            .daemon()
+            .and_then(|daemon| ask::<StaffRoute>(daemon, &(), ANSWER).map_err(Refusal::from));
+        let rows = staff.map(|list| list.staff).unwrap_or_else(|error| {
+            tracing::warn!(%error, "the offers count each member with an open row as at work");
+            Vec::new()
+        });
+        let resting = |state: Presence| matches!(state, Presence::Idle | Presence::Headless);
+        rows.into_iter()
+            .filter(|row| resting(row.state))
+            .map(|row| row.session)
+            .collect()
     }
 
     /// The ids of the decisions the owner took in the last [`ASKED`], with those they replaced. A ledger that does not
@@ -1864,7 +1906,7 @@ impl Written<'_> {
         let mut by = Vec::new();
         for entry in entries.iter().skip(last) {
             let approved = entry
-                .verdict()
+                .counted()
                 .is_some_and(|verdict| verdict.decision == Decision::Approve);
             let name = self.reviewer(task.member_id(&entry.event.session), entry.role(), entry.name());
             if approved && !own(entry) && !by.contains(&name) {

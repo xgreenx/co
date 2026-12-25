@@ -1703,6 +1703,27 @@ fn a_push_that_only_merged_the_base_asks_no_reviewer_to_look_again() {
     assert_eq!(watched.next(), watched.reviewed());
 }
 
+/// Break: count the verdict of a member that takes no reviews, and each push asks for another that fills no seat.
+#[test]
+fn a_push_asks_nobody_for_another_verdict_beside_the_seats() {
+    let judged = |folder: &TaskFolder, task: &Task| {
+        let beside = Verdict {
+            subject: subject(URL),
+            sha: Some(commit_id(BEFORE)),
+            beside: Some("takes no reviews (a word)".to_owned()),
+            ..verdict_of("architect", Decision::Changes)
+        };
+        let given = folder.append(&task.id, &session("local_architect"), beside.into(), None);
+        given.expect("a write");
+    };
+    let watched = Watched::with(open_at(HEAD), false, judged);
+
+    watched.event(Kind::PullRequest, Some(9));
+    watched.event(Kind::PullRequestReview, Some(9));
+
+    assert_eq!(watched.next(), watched.reviewed());
+}
+
 /// GitHub does not tell what the pushed head carries: no reviewer is told that the push left its verdict behind.
 /// Break: count the failed read as nothing carried, and the architect is asked to look at a merge of main.
 #[test]

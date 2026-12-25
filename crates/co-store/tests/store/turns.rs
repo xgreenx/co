@@ -717,6 +717,34 @@ fn a_verdict_beside_the_seats_fills_no_place_and_holds_no_merge() {
     assert_eq!(stands, Some(Decision::Approve), "the place filled before");
 }
 
+/// The team lead approved over a member's `changes`; what the member says beside the seats takes nothing from that.
+/// Breaks: let `approved` or `recast` of `Turns::fresh` read any verdict.
+#[test]
+fn a_verdict_beside_the_seats_leaves_the_leads_decision_as_it_is() {
+    for (at, later) in [(HEAD, Decision::Approve), (OLD, Decision::Changes)] {
+        let mut case = Case::new();
+        case.review("peer", at, Decision::Changes);
+        case.review("team-lead", HEAD, Decision::Approve);
+        let beside = Verdict {
+            beside: Some("takes no reviews (a word)".to_owned()),
+            ..On::pr(HEAD, &[]).ballot("developer", later)
+        };
+        case.by("peer", beside);
+        let task = case.task();
+        let mut carry = NoCarry;
+        let mut turns = task.turns(&mut carry);
+        let (pr, head) = (pull(URL), commit_id(HEAD));
+        let Ok(objectors) = turns.objectors(&pr, Some(&head), None);
+        assert_eq!(objectors.len(), 1, "the changes that counted, at {at}");
+        let Ok(reviews) = turns.reviews(&pr, Some(&head));
+        let Ok(fresh) = turns.fresh(&pr, Some(&head), reviews["team-lead"], &objectors);
+        assert!(
+            fresh.is_empty(),
+            "{later} beside the seats, after changes at {at}: {fresh:?}"
+        );
+    }
+}
+
 /// Each verdict a minute apart, so the round's time names one verdict. Break: take the first request's time, and the
 /// round reads 10:01, the security auditor's.
 #[test]
