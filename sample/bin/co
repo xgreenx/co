@@ -20,7 +20,12 @@ without_shims() {
   set +f
   PATH=$kept
 }
-here=$(cd "$(dirname "$0")/.." && pwd -P)
+# The folder that holds this file, read by the shell itself; `sh co` run inside it names no folder.
+case $0 in
+*/*) bin=${0%/*} ;;
+*) bin=. ;;
+esac
+here=$(cd "$bin/.." && pwd -P)
 root=$here
 if [ -z "$CO_STORE" ] || [ ! -x "$here/bin/co-current" ]; then
   # The main checkout holds its git folder. A linked worktree's .git file names its git folder, whose commondir leads
@@ -30,10 +35,10 @@ if [ -z "$CO_STORE" ] || [ ! -x "$here/bin/co-current" ]; then
     :
   elif { IFS= read -r line <"$here/.git" && gitdir=$(cd "$here" && cd "${line#gitdir: }" && pwd -P) &&
     IFS= read -r up <"$gitdir/commondir" && common=$(cd "$gitdir" && cd "$up" && pwd -P); } 2>/dev/null; then
-    root=$(dirname "$common")
+    root=${common%/*}
   else
     common=$(without_shims; unset GIT_DIR GIT_COMMON_DIR GIT_WORK_TREE; git -C "$here" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) &&
-      root=$(dirname "$common")
+      root=${common%/*}
   fi
 fi
 binary=$root/bin/co-current
