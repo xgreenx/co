@@ -1830,7 +1830,7 @@ fn a_search_from_above_a_folder_closed_by_name_is_stopped_whatever_files_it_name
 fn the_words_of_a_loop_are_read_as_folders() -> Outcome {
     let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/work/**/.box/**)"]}}"#)?;
     let work = desk.home.path().join("work");
-    for folder in ["tool/.box", "zone/src", "area/src"] {
+    for folder in ["tool/.box", "b c/.box", "zone/src", "area/src"] {
         fs::create_dir_all(work.join(folder))?;
     }
     fs::write(work.join("tool/.box/a.js"), "key")?;
@@ -1839,6 +1839,9 @@ fn the_words_of_a_loop_are_read_as_folders() -> Outcome {
         "for d in ~/work/zone ~/work/tool\ndo grep -rn key \"$d\" | head; done",
         "W=~/work; for d in $W/tool; do find $d -type f -exec cat {} +; done",
         "cd ~/work; for d in zone area; do echo $d; done; for d in area tool; do rg -. key ${d}; done",
+        "for d in \"zone\" 'tool'; do grep -r key ~/work/$d; done",
+        "for d in area 'b c'; do grep -r key ~/work/$d; done",
+        "for d in area 'b c'; do grep -r key ~/work/\"$d\"; done",
         "cd ~/work/tool; grep -r key",
         "cd ~/work/tool && rg --hidden key",
     ] {

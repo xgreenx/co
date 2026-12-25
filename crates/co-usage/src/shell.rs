@@ -10,7 +10,7 @@ use std::sync::LazyLock;
 
 use co_core::pattern;
 use co_shlex::Lexer;
-use regex::{Captures, Regex};
+use regex::{Captures, Match, Regex};
 
 /// What ends a command; the lexer hands each run of these over as a word of its own.
 const BETWEEN: &str = ";|&()\n";
@@ -52,8 +52,8 @@ static ASSIGNED: LazyLock<Regex> = pattern!(
 static VARIABLE: LazyLock<Regex> = pattern!(r"\$\{?(\w+)(?:\[(?:@|\*|-?\d+)\]\})?\}?");
 /// A `for` over words, with its name and the words.
 static LOOP: LazyLock<Regex> = pattern!(r"\bfor[ \t]+(\w+)[ \t]+in[ \t]+([^;\n]+)");
-/// Words that the shell reads as they stand, but for the variables in them.
-static PLAIN_WORDS: LazyLock<Regex> = pattern!(r"^(?:[\w./~+@:=-]|\$\w|\s)+$");
+/// A word of a loop that the line holds itself: plain, with the names of variables in it, or quoted text.
+static WORD: LazyLock<Regex> = pattern!(r#"(?:'[^'$`\\*?,{}\n]+'|"[^"$`\\*?,{}\n]+"|[\w./~+@:=-]|\$\w)+"#);
 /// Plain words that an `echo` prints into the line.
 static ECHOED: LazyLock<Regex> = pattern!(r#"\$\(\s*echo\s+([^-\s()`$\\;|&<>"'*?\[{][^()`$\\;|&<>"'*?\[{\n]*)\)"#);
 /// All words of a list in quotes, each a word of its own there.
@@ -371,7 +371,7 @@ impl Ran {
         Some((name, value.as_str(), end))
     }
 
-    /// `line` with the words of each `for` over plain words in place of its name behind it, as a list in braces; none where
+    /// `line` with the words of each `for` over known words in place of its name behind it, as a list in braces; none where
     /// no name reads so.
     pub fn with_loops(line: &str) -> Option<String> {
         let loops: Vec<(&str, &str, usize)> = LOOP
@@ -383,15 +383,21 @@ impl Ran {
         let words = |name: &Captures<'_>| {
             let at = name.get(0).map_or(0, |name| name.start());
             let around = loops.iter().rfind(|(set, _, end)| *set == &name[1] && *end <= at);
-            let words = around.filter(|(_, words, _)| PLAIN_WORDS.is_match(words) && words.len() <= left);
-            let Some((_, words, _)) = words else {
+            let known = |words: &str| WORD.replace_all(words, "").trim().is_empty();
+            let Some((_, words, _)) = around.filter(|(_, words, _)| words.len() <= left && known(words)) else {
                 return name[0].to_owned();
             };
             read = true;
             left -= words.len();
-            let words: Vec<&str> = words.split_whitespace().collect();
-            match words[..] {
-                [word] => word.to_owned(),
+            // Between double quotes a blank ends no word; elsewhere a word with one keeps its quotes.
+            let quoted = line[..at].matches('"').count() % 2 == 1;
+            let word = |word: Match<'_>| match word.as_str() {
+                word if quoted || !word.contains(' ') => word.replace(['"', '\''], ""),
+                word => word.to_owned(),
+            };
+            let words: Vec<String> = WORD.find_iter(words).map(word).collect();
+            match &words[..] {
+                [word] => word.clone(),
                 _ => format!("{{{}}}", words.join(",")),
             }
         };
