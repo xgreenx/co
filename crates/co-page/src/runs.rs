@@ -44,6 +44,15 @@ impl TestRuns {
     /// How many of the queue's runs that ended it tells of, the newest.
     pub const ENDED: usize = 20;
 
+    /// What an answer at `now` holds where no run and no check is known.
+    pub(crate) fn none(now: Timestamp) -> TestRuns {
+        TestRuns {
+            since: TestRuns::since(now),
+            requests: Vec::new(),
+            here: None,
+        }
+    }
+
     /// The moment it goes back to at `now`.
     fn since(now: Timestamp) -> At {
         now.checked_sub(Span::new().hours(Self::HOURS)).unwrap_or(now).into()

@@ -3,13 +3,15 @@
 use std::fs;
 use std::sync::Arc;
 
-use co_core::daemon::Serves;
-use co_core::{Build, Presence, Refusal, StaffList, StaffRoute, StaffRow};
-use co_page::members::{Crew, Crews, Member};
+use co_core::daemon::{Route, Serves};
+use co_core::{Presence, Refusal, StaffList, StaffRoute, StaffRow};
+use co_fixtures::tasks::Stopped;
+use co_messages::traffic::{Moves, OpenAsk, TrafficRoute};
+use co_page::members::{AtLimit, Crew, Crews, Member};
+use co_page::runs::{QueuedRun, RunsRoute, TestRuns, TestedRequest};
 use co_shown::Line;
-use tempfile::TempDir;
 
-use crate::day::{LIST, Listed};
+use crate::day::{Page, at};
 
 /// A staff list that stands.
 #[derive(Clone, Default)]
@@ -27,15 +29,74 @@ impl Serves for Staff {
     }
 }
 
-/// The route over `staff` and the list of what the page never shows, in a build folder of its own.
-fn page(staff: Vec<StaffRow>) -> (TempDir, Crews<Staff>) {
-    let build = tempfile::tempdir().expect("a folder");
-    fs::write(build.path().join("page.toml"), LIST).expect("a list");
-    let crews = Crews {
-        staff: Staff(staff),
-        screens: Arc::new(Listed(Build::at(build.path()))),
-    };
-    (build, crews)
+/// An answer of the route `R` that stands.
+pub(crate) struct Told<R: Route>(pub(crate) R::Answer);
+
+impl<R> Serves for Told<R>
+where
+    R: Route<Answer: Clone + Send + Sync> + Send + Sync,
+{
+    type Route = R;
+    type Error = Refusal;
+
+    fn serve(&self, _: R::Ask) -> Result<R::Answer, Refusal> {
+        Ok(self.0.clone())
+    }
+}
+
+/// The members whose plan's limit ended their last turn, by name.
+#[derive(Default)]
+pub(crate) struct Ended(pub(crate) Vec<&'static str>);
+
+impl AtLimit for Ended {
+    fn limited(&self, member: &StaffRow) -> bool {
+        self.0.contains(&member.name.as_str())
+    }
+}
+
+/// What no log of the company says.
+#[derive(Default)]
+pub(crate) struct Now {
+    pub(crate) staff: Vec<StaffRow>,
+    pub(crate) limits: Ended,
+    pub(crate) runs: Vec<QueuedRun>,
+    pub(crate) checks: Vec<TestedRequest>,
+    pub(crate) asks: Vec<OpenAsk>,
+}
+
+impl Page {
+    /// The route over this company as `now` has it.
+    pub(crate) fn crews(&self, now: Now) -> Crews<Staff, Told<RunsRoute>, Told<TrafficRoute>> {
+        Crews {
+            staff: Staff(now.staff),
+            screens: Arc::clone(&self.days.screens),
+            limits: Arc::new(now.limits),
+            kept: Arc::clone(&self.days.staff),
+            store: Arc::clone(self.store().reading()),
+            questions: self.questions.clone(),
+            runs: Arc::new(Told(TestRuns {
+                since: at(0),
+                requests: now.checks,
+                here: Some(now.runs),
+            })),
+            messages: Arc::new(Told(Moves {
+                asks: now.asks,
+                older: None,
+                messages: Vec::new(),
+                more: false,
+            })),
+            clock: Arc::new(Stopped),
+        }
+    }
+
+    /// What the route answers for `staff` alone.
+    fn crew(&self, staff: Vec<StaffRow>) -> Result<Crew, Refusal> {
+        self.crews(Now {
+            staff,
+            ..Now::default()
+        })
+        .serve(())
+    }
 }
 
 pub(crate) fn row(name: &str, role: &str) -> StaffRow {
@@ -61,15 +122,15 @@ fn a_member_shows_its_name_role_and_state_since_when_and_no_more() {
         since: Some("2026-12-18T09:30:00+00:00".parse().expect("a moment")),
         ..row("dev-1", "developer")
     };
-    let (_build, crews) = page(vec![working, row("lead-1", "team-lead")]);
-
-    let crew = crews.serve(()).expect("an answer");
+    let crew = Page::open()
+        .crew(vec![working, row("lead-1", "team-lead")])
+        .expect("an answer");
 
     assert_eq!(
         serde_json::to_string(&crew).expect("a text"),
         concat!(
-            r#"{"members":[{"name":"dev-1","role":"developer","state":"working","since":"2026-12-18T09:30:00+00:00"},"#,
-            r#"{"name":"lead-1","role":"team-lead","state":"down","since":null}]}"#
+            r#"{"members":[{"name":"dev-1","role":"developer","state":"working","since":"2026-12-18T09:30:00+00:00","stands":null},"#,
+            r#"{"name":"lead-1","role":"team-lead","state":"down","since":null,"stands":{"is":"unable","why":"down"}}]}"#
         )
     );
 }
@@ -78,13 +139,13 @@ fn a_member_shows_its_name_role_and_state_since_when_and_no_more() {
 /// that turns text around goes. Break: judge the role alone, and the member goes out without one.
 #[test]
 fn a_member_that_names_a_listed_task_is_left_out() {
-    let (_build, crews) = page(vec![
+    let staff = vec![
         row("dev-1", "developer of T-0008"),
         row("dev-2", "developer of T\u{200b}-0008"),
         row("dev-3", "<b>developer\u{202e}</b>"),
-    ]);
+    ];
 
-    let Crew { members } = crews.serve(()).expect("an answer");
+    let Crew { members } = Page::open().crew(staff).expect("an answer");
 
     let shown: Vec<(&str, Option<&str>)> = members
         .iter()
@@ -96,8 +157,8 @@ fn a_member_that_names_a_listed_task_is_left_out() {
 /// Without the list the route refuses. Break: answer before the judge is asked for.
 #[test]
 fn no_list_no_members() {
-    let (build, crews) = page(vec![row("dev-1", "developer")]);
-    fs::remove_file(build.path().join("page.toml")).expect("the list goes");
+    let page = Page::open();
+    fs::remove_file(page.home.path().join("build/page.toml")).expect("the list goes");
 
-    assert!(crews.serve(()).is_err());
+    assert!(page.crew(vec![row("dev-1", "developer")]).is_err());
 }
