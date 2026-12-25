@@ -31,6 +31,7 @@ mod layers;
 mod ledger;
 mod lines;
 mod listening;
+mod member;
 mod merged;
 mod misread;
 mod msg;

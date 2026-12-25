@@ -237,10 +237,13 @@ pub(crate) fn heard(user: &str, words: &str, seconds: i64) -> Heard {
     }
 }
 
-pub(crate) fn attendant<'o>(slack: &MadeUp, office: &'o Office) -> Attendant<&'o Office, &'o Office> {
-    let approvals: Approvals = Config::load(&Build::compiled()).expect("the build files").approvals;
-    let book = Book::open(slack.folder(), at(0)).expect("a record");
-    Attendant::new(slack.slack(), book, office, office, approvals).expect("an application")
+impl MadeUp {
+    /// The application with `office` behind it.
+    pub(crate) fn attendant<'o>(&self, office: &'o Office) -> Attendant<&'o Office, &'o Office> {
+        let approvals: Approvals = Config::load(&Build::compiled()).expect("the build files").approvals;
+        let book = Book::open(self.folder(), at(0)).expect("a record");
+        Attendant::new(self.slack(), book, office, office, approvals).expect("an application")
+    }
 }
 
 #[derive(Debug, PartialEq, Eq, Deserialize)]

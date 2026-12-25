@@ -6,10 +6,10 @@ use std::sync::Mutex;
 use std::{fs, mem};
 
 use co_core::{
-    Approvals, At, ChatMessage, ChatPerson, ChatTaskId, ChatWords, Chatted, Refusal, Refuses, Replace as _,
-    SlackSettings, TaskId, Whole as _,
+    Approvals, At, ChatMessage, ChatPerson, ChatTaskId, Chatted, Refusal, Refuses, Replace as _, SlackSettings, TaskId,
+    Whole as _,
 };
-use co_slack::{Cancelled, Cancels, ChatTask, Handover, News, NewsId, NewsKind, TaskNews, TaskNewsKind};
+use co_slack::{Cancelled, Cancels, ChatTask, ChatWords, Handover, News, NewsId, NewsKind, TaskNews, TaskNewsKind};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 

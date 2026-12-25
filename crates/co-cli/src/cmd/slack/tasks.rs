@@ -4,14 +4,16 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use co_core::daemon::Serves;
-use co_core::{Approvals, At, ChatPerson, ChatTaskId, ChatWords, Clock, MANAGER, Refusal, SlackSettings, TaskId};
+use co_core::{Approvals, At, ChatPerson, ChatTaskId, Clock, MANAGER, Refusal, SlackSettings, TaskId};
 use co_messages::members::{KeptStaff, Staff as _};
 use co_messages::messages::WatcherNotice;
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::record::{Record, Sent, Wake};
 use co_messages::messages::room::Part;
 use co_messages::word::Company as _;
-use co_slack::{CancelRoute, Cancelled, Cancels, ChatTask, HandRoute, Handover, NEWS_WAIT, News, NewsId, NewsRoute};
+use co_slack::{
+    CancelRoute, Cancelled, Cancels, ChatTask, ChatWords, HandRoute, Handover, NEWS_WAIT, News, NewsId, NewsRoute,
+};
 use co_store::task::Telling;
 
 use super::handed::{Cancel, Given, Handed, HandedError, HandedFile, Opened, Terms};
