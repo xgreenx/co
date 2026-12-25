@@ -37,6 +37,17 @@ impl Provenance<'static> {
     }
 }
 
+impl<'a> Provenance<'a> {
+    /// The commit it was built at; none for a development build, or where git knew none.
+    pub fn commit(&self) -> Option<&'a str> {
+        match *self {
+            Self::Development { .. } => None,
+            Self::Version { commit, .. } => commit,
+            Self::Main { commit } => Some(commit),
+        }
+    }
+}
+
 impl Display for Provenance<'_> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {

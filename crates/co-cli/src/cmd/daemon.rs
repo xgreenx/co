@@ -1039,12 +1039,13 @@ impl Daemon {
             },
         };
         running.start(&duties, needed).map_err(started)?;
-        let last = LastMerge {
-            staff: Arc::clone(&kept),
-            store: Arc::clone(self.store.reading()),
-            sends: duties.sends.clone(),
-            version: Provenance::here().to_string(),
-        };
+        let last = LastMerge::new(
+            Arc::clone(&kept),
+            Arc::clone(self.store.reading()),
+            duties.sends.clone(),
+            self.github(),
+            Provenance::here().commit().map(str::to_owned),
+        );
         running.start(&duties, last).map_err(started)?;
         let staff = StoreStaffed::of(&self.home, Arc::clone(&kept), Arc::clone(self.store.reading()));
         running.start(&duties, Safeguards { staff }).map_err(started)?;
