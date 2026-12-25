@@ -69,6 +69,8 @@ mod staff;
 mod stand_in;
 mod task;
 mod ten_rows;
+#[cfg(target_os = "macos")]
+mod trial;
 mod triggers;
 mod unlisted;
 mod unwound;
