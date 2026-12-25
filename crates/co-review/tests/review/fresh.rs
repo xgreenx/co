@@ -1,8 +1,6 @@
 //! Whose memory still holds a row they ended, until they begin an empty conversation.
 
-use co_core::{Every, ForWhom, MANAGER};
-use co_fixtures::github::FakeGitHub;
-use co_review::finish::How;
+use co_core::{Every, Finished, ForWhom, MANAGER};
 use co_review::fresh::EndedRow;
 use co_store::roster::{Began, Change, Roster};
 
@@ -13,7 +11,7 @@ const HEARD: &str = "2026-12-17T10:30:00+00:00";
 /// When a member began an empty one, after it.
 const CLEARED: &str = "2026-12-17T11:30:00+00:00";
 
-/// A desk where `served` begin anew, with dev-row and dev-two on the staff, each with a row of its own.
+/// A desk where `served` begin anew, with dev-row and dev-two on the staff.
 fn desk(served: ForWhom) -> Outcome<Desk> {
     let desk = Desk::open()?.starting_fresh(served);
     for key in ["dev-row", "dev-two"] {
@@ -34,6 +32,17 @@ impl Desk {
         }))
     }
 
+    /// `key` ends `row`, given up for `dropped` where that says why.
+    fn ends(&self, key: &str, row: &str, dropped: Option<&str>) -> Outcome {
+        let finished = Finished {
+            row: row.to_owned(),
+            results: Vec::new(),
+            dropped: dropped.map(str::to_owned),
+        };
+        self.write_as(key, finished)?;
+        Ok(())
+    }
+
     /// The sessions that begin an empty conversation before anything new, each with the row it ended.
     fn awaiting(&self) -> Outcome<Vec<(String, EndedRow)>> {
         let roster = Roster::of(self.store())?;
@@ -41,8 +50,8 @@ impl Desk {
     }
 }
 
-/// Breaks: compare with no moment, and an old end keeps a member from work for good; look at every member's ends
-/// together, and dev-two waits for dev-row's row.
+/// Breaks: compare with no moment, and an old end keeps a member from work for good; count a row given up, and its lead
+/// loses its memory for another's row.
 #[test]
 fn a_member_that_ended_a_row_waits_for_its_empty_conversation() -> Outcome {
     let desk = desk(ForWhom::Every(Every::All))?;
@@ -50,8 +59,8 @@ fn a_member_that_ended_a_row_waits_for_its_empty_conversation() -> Outcome {
     desk.begins("dev-two", "c-2", HEARD, false)?;
     assert_eq!(desk.awaiting()?, []);
     let desk = desk.later();
-    desk.co("dev-row")
-        .finish(desk.id(), "A", How::Dropped("no use"), None::<&FakeGitHub>)?;
+    desk.ends("dev-row", "A", None)?;
+    desk.ends("dev-two", "B", Some("no use"))?;
     let ended = EndedRow {
         task: desk.task.clone(),
         row: "A".to_owned(),
@@ -79,8 +88,7 @@ fn nobody_waits_who_is_not_told_to_begin_anew() -> Outcome {
             desk.begins("dev-row", "c-1", HEARD, false)?;
         }
         let desk = desk.later();
-        desk.co("dev-row")
-            .finish(desk.id(), "A", How::Dropped("no use"), None::<&FakeGitHub>)?;
+        desk.ends("dev-row", "A", None)?;
         assert_eq!(desk.awaiting()?, [], "{role}, known: {known}");
     }
     Ok(())

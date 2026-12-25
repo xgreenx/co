@@ -9,7 +9,7 @@ use co_store::task::Tasks as _;
 
 use crate::company::{Company, CompanyError};
 
-/// A row that a member ended: finished, given up or let go of.
+/// A row that a member finished or let go of. One that its lead gave up is not the lead's own work.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EndedRow {
     /// The id of its task.
@@ -24,7 +24,7 @@ impl EndedRow {
     /// The row of `task` that the session of `event` ended with it; none where the event ends none.
     fn of(task: &str, event: &Event) -> Option<EndedRow> {
         let row = match &event.body {
-            Body::Finished(finished) => &finished.row,
+            Body::Finished(finished) if finished.dropped.is_none() => &finished.row,
             Body::Left(left) => &left.row,
             _ => return None,
         };
