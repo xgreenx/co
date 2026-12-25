@@ -68,8 +68,7 @@ impl Company {
         let checkout = company.at("");
         let checkout = checkout.as_path();
         checkout.init("main");
-        checkout.run(&["add", "--all"]);
-        checkout.run(&["commit", "-q", "-m", "The company"]);
+        checkout.commit_paths(&["."], "The company");
         checkout.run(&["remote", "add", "origin", &checkout.display().to_string()]);
         company.daemon();
         company
@@ -176,11 +175,10 @@ fn a_company_that_calls_its_roles_otherwise_never_reads_their_keys() {
     let clone = checkout.as_path();
     clone.init(BRANCH);
     fs::write(clone.join("dish.md"), "Soup\n").expect("a dish");
-    clone.run(&["add", "dish.md"]);
-    clone.run(&["commit", "-q", "-m", "Soup"]);
-    let head = clone.run(&["rev-parse", "HEAD"]).trim().to_owned();
+    clone.commit_paths(&["dish.md"], "Soup");
+    let head = clone.head();
     company.gh(&head);
-    let pin = company.at("").run(&["rev-parse", "HEAD"]).trim().to_owned();
+    let pin = company.at("").head();
     let opened = company.co(
         "chef",
         &["task", "new", "A new dish", "--repo", REPO, "--pin", &pin],

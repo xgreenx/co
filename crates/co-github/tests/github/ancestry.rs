@@ -32,7 +32,7 @@ fn a_git_that_cannot_tell_is_no_answer() {
     clone.0.run(&["init", "-q", "-b", "main"]);
     let [first, middle, last] = ["first", "middle", "last"].map(|text| {
         clone.0.run(&["commit", "-q", "--allow-empty", "-m", text]);
-        clone.0.run(&["rev-parse", "HEAD"])
+        clone.0.head()
     });
     let missing = "f".repeat(40);
     let holds = |newer: &str, older: &str| clone.holds(newer, older).expect("an answer");

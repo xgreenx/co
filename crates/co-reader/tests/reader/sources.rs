@@ -83,9 +83,7 @@ impl Desk {
                 fs::write(file, text).expect("a file");
             }
             symlink("../src/secret.rs", clone.join("docs/way-out.md")).expect("a link");
-            clone.run(&["add", "."]);
-            clone.run(&["commit", "-q", "-m", "all"]);
-            let commit = clone.run(&["rev-parse", "HEAD"]).parse().expect("a commit");
+            let commit = clone.commit_all("all").parse().expect("a commit");
             fs::write(clone.join("docs/refunds.md"), "A refund takes a year.\n").expect("a later text");
             clone.run(&["commit", "-q", "-am", "later than the commit that is read"]);
             files.push(Files {
