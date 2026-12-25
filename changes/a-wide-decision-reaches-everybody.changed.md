@@ -1,1 +1,0 @@
-- A new decision of the owner's for the company, a repository or a project reaches each member it holds for, once, with its next message. Whoever recorded it hears nothing of it.

@@ -1,2 +1,0 @@
-- **`co update fetch <version> <commit> <file>`** fetches the program GitHub built of a version that your pin does not name yet, checks its signed record, and prints the lines for `build/co/Cargo.toml`, so that you can try it first.
-- **`co update name <checkout>`** prints the name in `bin` of the co that a checkout pins.

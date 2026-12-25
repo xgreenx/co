@@ -1,3 +1,0 @@
-- **`co plan` refuses a table of open rows without a column `state`.** Each of its rows would be offered as open. A plan that stands so still reads, and a write that touches none of its rows goes through.
-- **Rows that begin with the same word** are each compared by their whole first cell, so adding a column to a table of taken rows is no longer refused. A taken row that leaves the plan is refused also where another row begins with its word.
-- **A second open row of one word:** the refusal names both rows.

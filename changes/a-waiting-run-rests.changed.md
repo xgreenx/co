@@ -1,1 +1,0 @@
-- A run that waits in the queue wakes only at the end of a run whose place it may take, and reads a run that is over once. Each end woke all that waited, and each of them read every run of the last week again.
