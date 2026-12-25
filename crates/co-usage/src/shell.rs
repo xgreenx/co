@@ -52,8 +52,10 @@ static ASSIGNED: LazyLock<Regex> = pattern!(
 static VARIABLE: LazyLock<Regex> = pattern!(r"\$\{?(\w+)(?:\[(?:@|\*|-?\d+)\]\})?\}?");
 /// A `for` over words, with its name and the words.
 static LOOP: LazyLock<Regex> = pattern!(r"\bfor[ \t]+(\w+)[ \t]+in[ \t]+([^;\n]+)");
-/// A word of a loop that the line holds itself: plain, with the names of variables in it, or quoted text.
-static WORD: LazyLock<Regex> = pattern!(r#"(?:'[^'$`\\*?,{}\n]+'|"[^"$`\\*?,{}\n]+"|[\w./~+@:=-]|\$\w)+"#);
+/// A word of a loop that the line holds itself: plain or quoted, with the names of variables in it but
+/// between single quotes.
+static WORD: LazyLock<Regex> =
+    pattern!(r#"(?:'[^'$`\\*?,{}\n]+'|"(?:[^"$`\\*?,{}\n]|\$\w|\$\{\w+\})+"|[\w./~+@:=-]|\$\w|\$\{\w+\})+"#);
 /// Plain words that an `echo` prints into the line.
 static ECHOED: LazyLock<Regex> = pattern!(r#"\$\(\s*echo\s+([^-\s()`$\\;|&<>"'*?\[{][^()`$\\;|&<>"'*?\[{\n]*)\)"#);
 /// All words of a list in quotes, each a word of its own there.
@@ -380,8 +382,12 @@ impl Ran {
             .collect();
         let mut left = FILLED;
         let mut read = false;
+        // The quote that is open where the last name stood, and where that was.
+        let (mut open, mut from) = (None, 0);
         let words = |name: &Captures<'_>| {
             let at = name.get(0).map_or(0, |name| name.start());
+            open = Ran::open_quote(&line[from..at], open);
+            from = at;
             let around = loops.iter().rfind(|(set, _, end)| *set == &name[1] && *end <= at);
             let known = |words: &str| WORD.replace_all(words, "").trim().is_empty();
             let Some((_, words, _)) = around.filter(|(_, words, _)| words.len() <= left && known(words)) else {
@@ -390,7 +396,7 @@ impl Ran {
             read = true;
             left -= words.len();
             // Between double quotes a blank ends no word; elsewhere a word with one keeps its quotes.
-            let quoted = line[..at].matches('"').count() % 2 == 1;
+            let quoted = open == Some('"');
             let word = |word: Match<'_>| match word.as_str() {
                 word if quoted || !word.contains(' ') => word.replace(['"', '\''], ""),
                 word => word.to_owned(),
@@ -403,6 +409,21 @@ impl Ran {
         };
         let filled = VARIABLE.replace_all(line, words).into_owned();
         read.then_some(filled)
+    }
+
+    /// The quote that is open behind `text`, where `open` is at its start.
+    fn open_quote(text: &str, mut open: Option<char>) -> Option<char> {
+        let mut chars = text.chars();
+        while let Some(char) = chars.next() {
+            match (open, char) {
+                (Some('\''), '\\') => {}
+                (_, '\\') => drop(chars.next()),
+                (None, '"' | '\'') => open = Some(char),
+                (Some(quote), char) if quote == char => open = None,
+                _ => {}
+            }
+        }
+        open
     }
 
     /// `line`, without its heredocs, once for each way to give each name that it reads and sets to more than one value
