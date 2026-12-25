@@ -275,6 +275,7 @@ impl OnGitHub for OnRun<'_> {
         github: &Gh,
         again: AskAgain,
         sign: Sign<'_>,
+        _: &Before,
         _: Option<String>,
     ) -> Result<Option<String>, GitHubError> {
         match *self {

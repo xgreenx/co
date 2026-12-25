@@ -1,7 +1,7 @@
 //! `co pr merge`: a PR merged at the head its merger names, once what a merge can miss is read: an open point of a
 //! person, a failed check, a hold, a head that moved.
 
-use co_store::store::ReadStore;
+use co_store::store::{ReadStore, Store};
 use std::collections::BTreeSet;
 use std::fmt;
 use std::slice;
@@ -9,12 +9,12 @@ use std::str::FromStr;
 
 use co_core::company::OWNER;
 use co_core::{
-    Acts, AskedMethod, At, AtError, Critical, Decision, DecisionId, GateName, MANAGER, PrState, PullRequestRef,
+    Acts, AskedMethod, At, AtError, Critical, Decision, DecisionId, Doer, GateName, MANAGER, PrState, PullRequestRef,
     Refusal, RowIdError, Ruling, Sha,
 };
 use co_github::{
-    Act, ActError, Acting, AskAgain, FileDiff, GitHub, GitHubReview, MergeMethod, MergeState, MergeStatus, Note,
-    RequiredChecks, RollupState, Seen, TakenBack,
+    Act, ActError, Acting, AskAgain, Before, FileDiff, GitHub, GitHubReview, MergeMethod, MergeState, MergeStatus,
+    Note, RequiredChecks, RollupState, Seen, TakenBack,
 };
 use co_ledger::needs::Blocked;
 use co_messages::queue::HeldPr;
@@ -27,6 +27,8 @@ use crate::company::{Company, CompanyError};
 use crate::decided::Yes;
 use crate::holds::Held;
 use crate::state::{LastVerdict, Quoted, Standing, State};
+
+mod approval;
 
 /// What keeps a request from merging inside a joint one.
 pub(crate) enum PartStop {
@@ -75,6 +77,23 @@ pub struct Merging<'a, G, A> {
     pub acts: Acts,
     /// How GitHub is asked again for what it does not tell yet.
     pub again: AskAgain,
+}
+
+impl<G, A: Acting> Merging<'_, G, A> {
+    /// What became of `act` once `doer` started it, asked again while GitHub may still tell; with what the start itself
+    /// met, where GitHub didn't tell at once.
+    fn started(&self, act: &Act, doer: &Doer, before: &Before) -> (Seen, Option<String>) {
+        let mut seen = self.acting.start(act, doer, before);
+        let Seen::Unknown { why, until: Some(_) } = &seen else {
+            return (seen, None);
+        };
+        let first = why.clone();
+        self.again.until(|| {
+            seen = self.acting.seen(act, before, None);
+            !matches!(seen, Seen::Unknown { until: Some(_), .. })
+        });
+        (seen, Some(first))
+    }
 }
 
 /// One merge `co pr merge` is asked.
@@ -307,22 +326,14 @@ impl Mergeable<'_> {
             return Err(Refusal::new(Stop::draft(pr).why));
         }
         let yes = stopped(self.method, self.yes.as_ref())?;
-        let mut seen = by.acting.start(&act, doer, &before);
-        let untold = |seen: &Seen| matches!(seen, Seen::Unknown { until: Some(_), .. });
-        let mut first = None;
-        if let Seen::Unknown { why, until: Some(_) } = &seen {
-            first = Some(why.clone());
-            by.again.until(|| {
-                seen = by.acting.seen(&act, &before, None);
-                !untold(&seen)
-            });
-        }
+        let (seen, first) = by.started(&act, doer, &before);
         match seen {
             Seen::Done { by, .. } => Ok(Merged {
                 method: self.method,
                 by,
                 unnamed: self.unnamed,
                 yes,
+                approved: false,
             }),
             Seen::NotDone { why } | Seen::Waits { why, .. } => {
                 Err(Refusal::new(format!("{pr} is not merged as asked: {why}.")))
@@ -352,6 +363,8 @@ pub struct Merged {
     pub unnamed: Vec<String>,
     /// The owner's yes it merged by; none for a merge that was the company's.
     pub yes: Option<Yes>,
+    /// Whether it was approved from the owner's account just before.
+    pub approved: bool,
 }
 
 /// What became of one request.
@@ -460,7 +473,7 @@ impl State {
     }
 }
 
-impl<S: AsRef<ReadStore>> Company<'_, S> {
+impl Company<'_, Store> {
     /// Merges each of `requests` on its own as the answer is iterated, in their order: one refused stops no other. Every
     /// PR is read before the first merges. While GitHub works out whether one of them merges it is asked again, and after
     /// that wait every PR is read anew. One that could not merge is read anew once another merged, which may have lifted
@@ -488,18 +501,23 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 state,
                 mergeable,
             } = looked;
-            let merged = mergeable.map_err(Refusal::from).and_then(|mergeable| {
-                mergeable.merge(&by, |method, yes| {
+            let merged = match mergeable {
+                Ok(mergeable) => mergeable.merge(&by, |method, yes| {
                     // It may take seconds, in which a stop can come.
                     before(request, method);
                     Ok(self.unstopped(by.github, request, yes)?)
-                })
-            });
+                }),
+                Err(why) => self
+                    .merged_with_approval(&by, request, state.as_ref(), &before)
+                    .unwrap_or_else(|| Err(why.into())),
+            };
             moved |= merged.is_ok();
             Attempt { request, state, merged }
         })
     }
+}
 
+impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// [`Company::look`] at each of `requests`, all of them anew once GitHub worked out whether each merges, or the asks
     /// for that are spent.
     fn settled<'r>(

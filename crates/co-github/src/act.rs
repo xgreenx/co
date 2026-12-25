@@ -8,6 +8,7 @@ use std::path::PathBuf;
 
 use co_core::company::OWNER_LOGIN;
 use co_core::{At, Doer, Kind, Lenient, PullRequestRef, Repo, RunRef, Sha};
+use co_sys::FileLock;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::act::form::WorkflowRef;
@@ -254,6 +255,11 @@ pub struct Before {
 }
 
 impl Before {
+    /// Whether it is done from the owner's account, and they pressed nothing for it.
+    fn by_agent(&self) -> bool {
+        !self.pressed && self.by.as_deref() == Some(&*OWNER_LOGIN)
+    }
+
     /// Whether a rule of the branch is GitHub's to judge: the owner decided the merge, and it runs on their account.
     /// Any other merge stops at the rule here, since GitHub's call lets an account pass that the rule doesn't bind.
     fn passes_rules(&self) -> bool {
@@ -404,12 +410,14 @@ pub(crate) trait OnGitHub {
     }
 
     /// Asks GitHub to do it, on the account of `sign`, and gives the run it started, where it starts one.
-    /// A run it has just made is asked for `again`. `text` is what [`OnGitHub::prepare`] gave for it.
+    /// A run it has just made is asked for `again`. `before` is the look ahead of its start, and `text` what
+    /// [`OnGitHub::prepare`] gave for it.
     fn send(
         &self,
         github: &Gh,
         again: AskAgain,
         sign: Sign<'_>,
+        before: &Before,
         text: Option<String>,
     ) -> Result<Option<String>, GitHubError>;
 }
@@ -530,4 +538,27 @@ pub trait Acting {
     /// What holds back `act`, which the owner pressed, for a time only; none where nothing does, and where it can't be
     /// done any more.
     fn waits(&self, act: &Act, before: &Before) -> Option<HeldBack>;
+
+    /// Keeps `pr` from being approved from the owner's account by another run until this is dropped; refused while one
+    /// does.
+    fn reserve(&self, pr: &PullRequestRef) -> Result<FileLock, ActError> {
+        Err(ActError::Stands(format!(
+            "nobody here approves {pr} from the owner's account"
+        )))
+    }
+
+    /// Takes back the approval that a start of `act` gave of its commit, where GitHub still shows one. One that the
+    /// owner gave himself stays.
+    fn withdraw(&self, act: &Act) -> Result<(), ActError> {
+        Err(ActError::Stands(format!(
+            "no approval of {} can be taken back here",
+            act.page()
+        )))
+    }
+
+    /// Takes back each approval of the company's from the owner's account that still stands on the open `pr` while no run
+    /// approves it, as after a run that died, and answers their commits.
+    fn take_back_left(&self, _: &PullRequestRef) -> Result<Vec<Sha>, ActError> {
+        Ok(Vec::new())
+    }
 }

@@ -8,7 +8,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use co_core::company::{APP_LOGIN, BOT_LOGIN, OWNER_LOGIN};
-use co_core::{Approvals, At, Build, Config, Doer, Repo};
+use co_core::{Approvals, At, Build, Config, Doer, Repo, Sha};
 use co_fixtures::Program;
 use co_fixtures::clock::StoppedAt;
 use co_fixtures::github::{Answer, ScriptedGh};
@@ -201,10 +201,25 @@ fn passed() -> Answer {
 
 /// The pull request's reviews: one approval, GitHub's number `id`, at `head` by `by`.
 fn approved(id: u64, head: &str, by: &str) -> Answer {
-    Answer::ok(format!(
-        r#"[{{"id":{id},"user":{{"login":"{by}","type":"User"}},"commit_id":"{head}","state":"APPROVED","body":"",
-            "submitted_at":"2026-12-03T08:00:05Z","author_association":"MEMBER"}}]"#
-    ))
+    signed(id, head, by, "")
+}
+
+/// The same with the text `body`.
+fn signed(id: u64, head: &str, by: &str, body: &str) -> Answer {
+    Answer::ok(format!("[{}]", review(id, head, by, body)))
+}
+
+/// One approval in GitHub's list of them.
+fn review(id: u64, head: &str, by: &str, body: &str) -> String {
+    format!(
+        r#"{{"id":{id},"user":{{"login":"{by}","type":"User"}},"commit_id":"{head}","state":"APPROVED","body":"{body}",
+            "submitted_at":"2026-12-03T08:00:05Z","author_association":"MEMBER"}}"#
+    )
+}
+
+/// The text of an approval that the company gave of `head`.
+fn by_company(head: &str) -> String {
+    format!("Approved at {head} by the company agent.")
 }
 
 /// Break: merge whatever the pull request ends at, without `sha`.
@@ -750,7 +765,140 @@ fn an_approval_is_sent_for_the_commit_that_was_read_and_merges_nothing() {
     assert_eq!(script.writes(), 1);
     let sent = script.calls()[2].join(" ");
     assert!(sent.contains("repos/acme/site/pulls/12/reviews"), "{sent}");
+    // The owner pressed nothing for it, and nothing there reads it as his own word.
+    let body = by_company(HEAD);
+    let sent = format!(r#"{{"commit_id":"{HEAD}","event":"APPROVE","body":"{body}"}}"#);
+    assert_eq!(script.body(3), sent);
+}
+
+/// Break: sign an approval that the owner pressed as an agent's.
+#[test]
+fn an_approval_the_owner_pressed_is_his_own() {
+    let answers = [
+        open(),
+        Answer::ok("[]"),
+        Answer::ok("{}"),
+        open(),
+        approved(41, HEAD, &OWNER_LOGIN),
+    ];
+    let script = ScriptedGh::new(&answers);
+    let company = Company::new(script.gh());
+    let pressed = Before {
+        pressed: true,
+        ..before(&OWNER_LOGIN)
+    };
+    let seen = company.doers().start(&approve(), &doer("owner"), &pressed);
+    assert!(matches!(seen, Seen::Done { .. }), "{seen:?}");
     assert_eq!(script.body(3), format!(r#"{{"commit_id":"{HEAD}","event":"APPROVE"}}"#));
+}
+
+/// Break: dismiss the first approval of the owner's account, or one of another commit.
+#[test]
+fn only_the_approval_that_the_company_gave_is_taken_back() {
+    // The owner pressed Approve himself meanwhile.
+    let both = format!(
+        "[{},{}]",
+        review(41, HEAD, &OWNER_LOGIN, ""),
+        review(42, HEAD, &OWNER_LOGIN, &by_company(HEAD))
+    );
+    let script = ScriptedGh::new(&[Answer::ok(both), Answer::ok("{}")]);
+    let company = Company::new(script.gh());
+    company.doers().withdraw(&approve()).expect("it is taken back");
+    let call = "api -X PUT repos/acme/site/pulls/12/reviews/42/dismissals --input -";
+    assert_eq!(script.calls()[1].join(" "), call);
+    for other in [
+        approved(41, HEAD, &OWNER_LOGIN),
+        signed(41, HEAD, "bea", &by_company(HEAD)),
+        signed(41, OTHER, &OWNER_LOGIN, &by_company(OTHER)),
+    ] {
+        let script = ScriptedGh::new(&[other]);
+        let company = Company::new(script.gh());
+        let taken = company.doers().withdraw(&approve());
+        taken.expect("none of it stands");
+        assert_eq!(script.writes(), 0);
+    }
+}
+
+/// Break: tell an approval that GitHub keeps as taken back.
+#[test]
+fn an_approval_github_keeps_is_told() {
+    let refused = Answer::failed("gh: Not Found (HTTP 404)");
+    let script = ScriptedGh::new(&[signed(41, HEAD, &OWNER_LOGIN, &by_company(HEAD)), refused]);
+    let company = Company::new(script.gh());
+    assert!(company.doers().withdraw(&approve()).is_err());
+}
+
+/// Breaks, each in turn: ask GitHub where no lock's file stands; take the lock no notice of; look at no state of the
+/// pull request; take back whatever the owner's account approved, or at the newest commit alone.
+#[test]
+fn an_approval_that_a_dead_run_left_is_taken_back() {
+    let pr = PR.parse().expect("a pull request");
+    let left = |head: &str| signed(41, head, &OWNER_LOGIN, &by_company(head));
+
+    let script = ScriptedGh::new(&[Answer::failed("asked")]);
+    let company = Company::new(script.gh());
+    assert_eq!(company.doers().take_back_left(&pr).expect("nobody approved it"), []);
+
+    // The branch moved on since: GitHub shows the approval at the commit it was given for.
+    for head in [HEAD, OTHER] {
+        let script = ScriptedGh::new(&[left(head), left(head), open(), Answer::ok("{}")]);
+        let company = Company::new(script.gh());
+        drop(company.doers().reserve(&pr).expect("it is free"));
+        let taken = company.doers().take_back_left(&pr).expect("it is taken back");
+        assert_eq!(taken, [head.parse::<Sha>().expect("a commit")]);
+        let call = "api -X PUT repos/acme/site/pulls/12/reviews/41/dismissals --input -";
+        assert_eq!(script.calls()[3].join(" "), call);
+        assert_eq!(script.writes(), 1);
+    }
+
+    let untouched = |answers: &[Answer], held: bool| {
+        let script = ScriptedGh::new(answers);
+        let company = Company::new(script.gh());
+        let doers = company.doers();
+        let lock = doers.reserve(&pr).expect("it is free");
+        let lock = held.then_some(lock);
+        assert_eq!(doers.take_back_left(&pr).expect("nothing is left"), []);
+        assert_eq!(script.writes(), 0);
+        drop(lock);
+    };
+    let ours = left(HEAD);
+    untouched(&[ours.clone(), ours.clone(), open()], true);
+    untouched(&[ours.clone(), ours, pull(HEAD, "main", Some("ada"))], false);
+    for other in [
+        approved(41, HEAD, &OWNER_LOGIN),
+        signed(41, HEAD, "bea", &by_company(HEAD)),
+        signed(41, HEAD, &OWNER_LOGIN, &format!("{} And I.", by_company(HEAD))),
+    ] {
+        untouched(&[other.clone(), other, open()], false);
+    }
+
+    let script = ScriptedGh::new(&[
+        left(HEAD),
+        left(HEAD),
+        open(),
+        Answer::failed("gh: Bad Gateway (HTTP 502)"),
+    ]);
+    let company = Company::new(script.gh());
+    drop(company.doers().reserve(&pr).expect("it is free"));
+    assert!(company.doers().take_back_left(&pr).is_err());
+}
+
+/// Break: name the lock by the page, and the approval's own start finds it held.
+#[test]
+fn one_run_reserves_a_pull_request_and_still_starts_its_acts() {
+    let script = ScriptedGh::new(&[Answer::ok("{}")]);
+    let company = Company::new(script.gh());
+    let doers = company.doers();
+    let pr = PR.parse().expect("a pull request");
+    let held = doers.reserve(&pr).expect("it is free");
+    assert!(doers.reserve(&pr).is_err());
+    let seen = doers.start(&approve(), &doer("owner"), &before(&OWNER_LOGIN));
+    assert!(
+        !matches!(&seen, Seen::NotDone { why } if why.contains("runs")),
+        "{seen:?}"
+    );
+    drop(held);
+    assert!(doers.reserve(&pr).is_ok());
 }
 
 /// Break: leave out the comparison with the login, with the newest review before the start, or with the commit.
