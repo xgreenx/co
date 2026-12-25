@@ -36,11 +36,12 @@ use crate::stand_in::{Answer, StandIn};
 /// The owner's words: a stop, and that it ends.
 const WORDS: [(&str, &str); 2] = [("W-0001", "Stop all tasks."), ("W-0002", "Go on with everything.")];
 
-/// A task with two free rows, its lead, the manager, two developers and the duty that offers rows.
+/// A task with three free rows, its lead, the manager, two developers and the duty that offers rows.
 struct Case {
     folder: TaskFolder,
     home: TempDir,
     task: String,
+    room: Arc<Room>,
     duty: Resolved<LiveOffers>,
     told: ResolvedTold,
 }
@@ -52,9 +53,16 @@ impl Case {
         let home = short_home();
         git(folder.suite().root(), &["init", "-q", "-b", "tasks"]);
         fs::write(folder.root().join(".git"), "gitdir: ../.git\n").expect("the store's link to its repository");
+        let history = History {
+            tasks: "9a8b7c".into(),
+            log: Vec::new(),
+        };
+        let mailroom = Mailroom::start(&home.path().join("messages"), &history, moment()).expect("a mailroom");
+        let room = Arc::new(Room::of(mailroom));
         let mut case = Case {
-            duty: Case::duty(&folder, &home),
+            duty: Case::duty(&folder, &home, &room),
             told: ResolvedTold::default(),
+            room,
             folder,
             home,
             task,
@@ -73,16 +81,11 @@ impl Case {
     }
 
     /// The duty as a daemon that starts now has it.
-    fn duty(folder: &TaskFolder, home: &TempDir) -> Resolved<LiveOffers> {
+    fn duty(folder: &TaskFolder, home: &TempDir, room: &Arc<Room>) -> Resolved<LiveOffers> {
         let build = Build::compiled();
         let daemon = Daemon::at(&build, Home::at(home.path()), Some(folder.root().to_owned())).expect("a daemon");
-        let history = History {
-            tasks: "9a8b7c".into(),
-            log: Vec::new(),
-        };
-        let mailroom = Mailroom::start(&home.path().join("messages"), &history, moment()).expect("a mailroom");
         let kept = Arc::new(KeptStaff::of(Arc::clone(folder.shared().reading())));
-        daemon.resolved(&Arc::new(Room::of(mailroom)), &kept)
+        daemon.resolved(room, &kept)
     }
 
     /// Answers the members' commands as the daemon does, with [`WORDS`] in its log.
@@ -148,7 +151,7 @@ impl Case {
         ran.err
     }
 
-    /// Has the task's lead write its plan with the rows `Fee` and `Page`, both free.
+    /// Has the task's lead write its plan with the rows `Fee`, `Page` and `Docs`, each free.
     fn plans(&self) {
         let file = |name: &str, text: &str| {
             let path = self.home.path().join(name);
@@ -158,7 +161,8 @@ impl Case {
         let base = file("base.md", &self.folder.file(&self.task, "plan.md"));
         let rows = "| task | owner | after | points | feature | state |\n|---|---|---|---|---|---|\n\
                     | Fee: its part | free (developer) |  | 1 |  | open |\n\
-                    | Page: its part | free (developer) |  | 1 |  | open |\n";
+                    | Page: its part | free (developer) |  | 1 |  | open |\n\
+                    | Docs: its part | free (developer) |  | 1 |  | open |\n";
         let body = file("plan.md", rows);
         let args = [
             "plan",
@@ -259,14 +263,11 @@ fn while_work_is_stopped_only_a_row_left_out_is_taken() {
     let report = report.display().to_string();
     case.co("dev-1", &["finish", &case.task, "Page", "--result", &report]);
     case.co("dev-2", &["take", &case.task, "Fee"]);
+    let why = case.refused("dev-1", &["take", &case.task, "Docs"]);
+    assert!(why.contains("W-0001"), "{why}");
 
     case.co("team-lead", &["stop", "lift", "--on", "W-0002"]);
-    case.plans();
-    case.co("team-lead", &["stop", "--on", "W-0001"]);
-    let why = case.refused("dev-2", &["take", &case.task, "Page"]);
-    assert!(why.contains("W-0001"), "{why}");
-    case.co("team-lead", &["stop", "lift", "--on", "W-0002"]);
-    case.co("dev-2", &["take", &case.task, "Page"]);
+    case.co("dev-1", &["take", &case.task, "Docs"]);
 }
 
 /// Breaks: offer a row outside; hold back the rows left out; forget the stop when the daemon starts anew; count an offer
@@ -279,10 +280,10 @@ fn a_stop_holds_back_offers_and_its_end_brings_each_once() {
     assert_eq!(case.offered(), ["Fee".to_owned()].into());
     assert_eq!(case.offered(), BTreeSet::new());
 
-    case.duty = Case::duty(&case.folder, &case.home);
+    case.duty = Case::duty(&case.folder, &case.home, &case.room);
     assert_eq!(case.offered(), BTreeSet::new());
 
     case.co("team-lead", &["stop", "lift", "--on", "W-0002"]);
-    assert_eq!(case.offered(), ["Page".to_owned()].into());
+    assert_eq!(case.offered(), ["Docs".to_owned(), "Page".to_owned()].into());
     assert_eq!(case.offered(), BTreeSet::new());
 }
