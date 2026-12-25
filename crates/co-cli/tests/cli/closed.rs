@@ -1428,7 +1428,8 @@ fn a_folder_moved_in_is_new_to_the_list() -> Outcome {
         fs::write(tree.join("many").join(name.to_string()), "")?;
     }
     fs::create_dir_all(tree.join("1/2/3/.box"))?;
-    desk.listed(Timestamp::now())?;
+    // Linux stamps a file with a clock that lags a few milliseconds behind.
+    desk.listed(Timestamp::now() - SignedDuration::from_millis(20))?;
     fs::rename(&tree, home.join("work/kept"))?;
     fs::write(home.join("work/old/a"), "")?;
     for line in ["grep -r key ~/work/kept", "cp -R ~/work/kept/1 ~/work/kept /tmp/there"] {
