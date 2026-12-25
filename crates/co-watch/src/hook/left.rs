@@ -39,7 +39,7 @@ impl Left {
     }
 }
 
-/// A pull request that is no draft, in the task that holds its reviews.
+/// An open pull request in the task that holds its reviews.
 pub(crate) struct Reviewed {
     pr: PullRequestRef,
     task: Task,
@@ -50,7 +50,7 @@ pub(crate) struct Reviewed {
 }
 
 impl Reviewed {
-    /// `pr` as `index` holds it; none where no task links it. Its merge line goes to who runs the task and is not
+    /// `pr` as `index` holds it; none where no task links it, or where it merged or closed. Its merge line goes to who runs the task and is not
     /// `author`, those `gone` aside.
     pub(crate) fn of(
         pr: &PullRequestRef,
@@ -60,6 +60,9 @@ impl Reviewed {
         config: &Config,
     ) -> Option<Reviewed> {
         let task = index.task_of(&pr.into()).ok().flatten()?;
+        if task.settled.contains_key(pr) {
+            return None;
+        }
         gone.insert(author.to_owned());
         let links = index.tasks().filter(|task| task.prs.contains_key(pr));
         Some(Reviewed {

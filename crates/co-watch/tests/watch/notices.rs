@@ -1482,7 +1482,11 @@ fn a_push_tells_each_reviewer_it_left_behind_how_to_read_what_changed_once() {
 /// Break: tell the reviewers of a draft, or of a PR its task records as merged, that CI passed.
 #[test]
 fn passed_ci_of_a_draft_or_a_merged_pr_is_told_to_no_reviewer() {
-    for (draft, state) in [(true, PrState::Open), (false, PrState::Merged)] {
+    let ready = format!("`gh pr ready {URL}` when it is done.");
+    for (draft, state, left) in [
+        (true, PrState::Open, ready.as_str()),
+        (false, PrState::Merged, "CI passed at 0123456"),
+    ] {
         let github = FakeGitHub {
             ci: [(
                 URL.to_owned(),
@@ -1505,7 +1509,8 @@ fn passed_ci_of_a_draft_or_a_merged_pr_is_told_to_no_reviewer() {
         watched.event(Kind::CheckSuite, Some(9));
         watched.event(Kind::PullRequestReview, Some(9));
 
-        assert_eq!(watched.next().0, "local_developer");
+        let (to, text, _) = watched.next();
+        assert_eq!((to.as_str(), text.ends_with(left)), ("local_developer", true), "{text}");
         assert_eq!(watched.next(), watched.reviewed());
     }
 }

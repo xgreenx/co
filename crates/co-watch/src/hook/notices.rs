@@ -1425,18 +1425,16 @@ impl<G: GitHub> Teller<G> {
             if self.told.contains(&key) || self.log.told_opening(&opening)?.contains(&linked.to) {
                 return Ok(None);
             }
-            let read = match draft {
-                true => Some(Left::Ready),
-                false => self.left(pr, linked, head),
-            };
-            *left = read.map(|read| read.text(pr, head, &self.co));
+            *left = self
+                .left(pr, linked, head, *draft)
+                .map(|read| read.text(pr, head, &self.co));
         }
         Ok(Some(told))
     }
 
-    /// What is left to do for `pr`, no draft, at `head`; none where no task or GitHub told it, or where its merge line
-    /// was sent.
-    fn left(&self, pr: &PullRequestRef, linked: &Linked, head: &Sha) -> Option<Left> {
+    /// What is left to do for `pr` at `head`; none where no task or GitHub told it, where it is over, or where its merge
+    /// line was sent.
+    fn left(&self, pr: &PullRequestRef, linked: &Linked, head: &Sha, draft: bool) -> Option<Left> {
         let config = &self.reads.config;
         let reviewed = self.reads.staff.read(|index, roster| {
             let gone = roster.gone(&self.reads.limits);
@@ -1446,6 +1444,9 @@ impl<G: GitHub> Teller<G> {
             tracing::warn!(url = %pr, error = %e, "co watch.github: the task of its reviews was not read");
             None
         })?;
+        if draft {
+            return Some(Left::Ready);
+        }
         let mut carry = Carry::new(&*self.github, self.reads.known.clone(), Carry::monotonic());
         match reviewed.left(head, config, &*self.github, &mut carry) {
             Ok(Left::Line(_)) if self.settles.lined(pr, head) => None,
