@@ -6,7 +6,6 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 
 use tempfile::TempDir;
@@ -61,6 +60,8 @@ impl Mint for NoInstallation {
 struct GhFolder {
     dir: TempDir,
     gh: PathBuf,
+    /// What stands on the shim's standard input.
+    input: String,
 }
 
 impl GhFolder {
@@ -76,7 +77,11 @@ impl GhFolder {
              \"sh: '!gh pr merge 9'\" ;;\n'repo view') {view} ;;\nesac\n"
         );
         gh.script(&script).expect("the fake gh");
-        GhFolder { dir, gh }
+        GhFolder {
+            dir,
+            gh,
+            input: String::new(),
+        }
     }
 
     /// Runs git in the folder.
@@ -97,18 +102,6 @@ impl GhFolder {
         given: &[(&str, &str)],
         app: &impl Mint,
     ) -> Result<Env, ShimError> {
-        self.env_reading(acts, args, given, app, "")
-    }
-
-    /// The same, with `input` on the shim's standard input.
-    fn env_reading(
-        &self,
-        acts: &Result<Acts, ActsError>,
-        args: &[&str],
-        given: &[(&str, &str)],
-        app: &impl Mint,
-        input: &str,
-    ) -> Result<Env, ShimError> {
         let cwd = self.dir.path().display().to_string();
         let real = self.gh.display().to_string();
         let env = Env(given
@@ -123,7 +116,7 @@ impl GhFolder {
             public: None,
             acts,
         };
-        let gh = shim.gh(&args, None, &mut input.as_bytes(), app)?;
+        let gh = shim.gh(&args, None, &mut self.input.as_bytes(), app)?;
         let given = gh
             .get_envs()
             .filter_map(|(name, value)| Some((name.to_owned(), value?.to_owned())));
@@ -807,11 +800,12 @@ fn a_merge_by_graphql_is_refused_where_its_login_reaches_a_repository_of_co_alon
         ("acme/engine", true, true),
         ("acme/engine", false, false),
     ] {
-        let (folder, acts) = (GhFolder::new(Some(folder)), acts(text, app));
+        let (mut folder, acts) = (GhFolder::new(Some(folder)), acts(text, app));
         for merge in ["mergePullRequest", "enablePullRequestAutoMerge", "enqueuePullRequest"] {
             let query = sends(merge);
             fs::write(folder.dir.path().join("query"), &query).expect("a file");
             let field = format!("query={query}");
+            folder.input = query;
             let calls: [&[&str]; 5] = [
                 &["api", "graphql", "-f", &field],
                 &["api", "https://api.github.com/graphql", "-f", &field],
@@ -820,7 +814,7 @@ fn a_merge_by_graphql_is_refused_where_its_login_reaches_a_repository_of_co_alon
                 &["api", "graphql", "--input", "-"],
             ];
             for args in calls {
-                let env = folder.env_reading(&acts, args, &[], &App::default(), &query);
+                let env = folder.env_by(&acts, args, &[], &App::default());
                 match goes {
                     true => assert!(env.is_ok(), "{args:?}: {:?}", env.err()),
                     false => assert!(matches!(env, Err(ShimError::OnlyCo(_))), "{args:?}: {env:?}"),
