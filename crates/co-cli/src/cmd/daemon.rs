@@ -122,6 +122,7 @@ use super::slack::shelf::{ShelfSources, TellsShelf};
 use super::slack::tasks::{CancelsTasks, ChatTasks, TakesTasks, TellsNews};
 use closedplaces::ClosedPlaces;
 use hearing::StoreHearing;
+use needing::Needing;
 use now::Now;
 use parts::Parts;
 use present::{AtLimits, Present};
