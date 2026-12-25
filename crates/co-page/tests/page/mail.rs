@@ -14,6 +14,7 @@ use co_messages::word::Word;
 use co_page::mail::{Mail, TaskMail, Unread};
 use co_page::seen::Seen;
 use co_page::talk::{Entry, What};
+use co_shown::Passage;
 
 use crate::day::HIDDEN;
 use crate::talk::{Said, question, task};
@@ -150,10 +151,7 @@ fn a_members_note_stands_in_the_talk_and_is_unread() {
         panic!("{entry:?}")
     };
     assert_eq!(by.as_ref().map(ToString::to_string).as_deref(), Some("dev-1"));
-    assert_eq!(
-        text.as_ref().map(ToString::to_string).as_deref(),
-        Some("The oven is in.")
-    );
+    assert_eq!(text.as_ref().map(Passage::as_str), Some("The oven is in."));
     assert_eq!(files, &[picture]);
     desk.reads(&entry);
     assert_eq!(desk.mail(), []);
