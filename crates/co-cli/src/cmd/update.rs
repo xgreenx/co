@@ -102,13 +102,13 @@ pub enum Only {
         version: Version,
         /// The commit it was built of.
         commit: Sha,
-        /// Where the program goes.
+        /// Where the program goes: a path where nothing stands.
         file: PathBuf,
     },
 }
 
 impl UpdateArgs {
-    /// Starts this update again with the company's settings, once it wrote them to `missing`, the file the program
+    /// Starts this command again, with the words it was called with and the company's settings, once it wrote them to `missing`, the file the program
     /// lacks beside it: they are those of origin's main, as the checkout around the program last saw it. Answers only
     /// why it did not.
     pub fn restored(missing: PathBuf) -> Refusal {
@@ -131,7 +131,7 @@ impl UpdateArgs {
             return refused(&e);
         }
         match env::current_exe() {
-            Ok(program) => refused(&process::Command::new(program).arg("update").exec()),
+            Ok(program) => refused(&process::Command::new(program).args(env::args_os().skip(1)).exec()),
             Err(e) => refused(&e),
         }
     }
@@ -273,13 +273,13 @@ impl Tree {
 
     /// That of the co that the files of `checkout` pin, committed or not.
     fn in_files(checkout: &Path) -> Result<Tree, Refusal> {
-        let (pin, settings) = (checkout.join(PIN), checkout.join(SETTINGS));
+        let pin = checkout.join(PIN);
         let unread = |e| Refusal::new(format!("{}: {e}", pin.display()));
         let pinned = Pin::of(&fs::read_to_string(&pin).map_err(unread)?).map_err(Refusal::of)?;
         let Some(pinned) = pinned else {
             return Err(Refusal::new(format!("{} pins no commit", pin.display())));
         };
-        let hash = ["git", "hash-object", "--", &settings.display().to_string()].map(str::to_owned);
+        let hash = ["git", "hash-object", "--", SETTINGS].map(str::to_owned);
         let id = System::default()
             .run(&Command::new(hash, GIT).cwd(checkout))
             .and_then(Done::checked)
