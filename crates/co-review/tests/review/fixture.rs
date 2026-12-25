@@ -344,6 +344,12 @@ impl Desk {
         self
     }
 
+    /// The same desk where `served` begin an empty conversation once a row of theirs has ended.
+    pub(crate) fn starting_fresh(mut self, served: ForWhom) -> Desk {
+        self.config.routing.fresh_start = served;
+        self
+    }
+
     /// The same desk where a row that names a member who has not begun it is open to the others of its role.
     pub(crate) fn sharing(mut self) -> Desk {
         self.config.routing.named_rows_free = Some(Timestamp::UNIX_EPOCH.into());
