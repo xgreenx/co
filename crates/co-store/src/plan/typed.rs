@@ -126,6 +126,11 @@ fn take(row: &Row) -> Option<(&str, &str)> {
     }
 }
 
+/// Whether `table` has the column that holds what its rows wait for.
+fn waits(table: Option<&Table>) -> bool {
+    table.is_some_and(|table| table.header.iter().any(|name| name == NEEDS))
+}
+
 impl Plan {
     /// What each row this text adds or changes over `before`, the plan of task `task`, says that only `co` may; `plans`
     /// reads the plan of another task, none where it has none.
@@ -141,6 +146,7 @@ impl Plan {
         let kept: BTreeSet<&str> = was.iter().map(|row| row.line.as_str()).collect();
         let mut read = BTreeMap::from([(task.to_owned(), rows.clone())]);
         let mut found = Vec::new();
+        let mut unwaited = BTreeSet::new();
         for row in rows.iter().filter(|row| !kept.contains(row.line.as_str())) {
             let same = was.iter().filter(|old| old.id() == row.id());
             let old = same
@@ -152,8 +158,21 @@ impl Plan {
             let mend = |line: Option<String>, heading: &str, cell: &str| {
                 line.and_then(|line| self.mended(row, &line, heading, cell))
             };
-            if take(row) != old.and_then(take) {
-                let cell = old.map_or_else(|| take(row).map_or("", |(_, was)| was), |old| old.owner.as_str());
+            let table = self.table_of(row);
+            if old.is_some_and(|old| waits(before.table_of(old))) && !waits(table) {
+                unwaited.insert(table.and_then(|table| table.under.as_deref()).unwrap_or_default());
+            }
+            // An ended row's take is over: its word may open a new row, free again.
+            let ended = old.filter(|old| RowState::ended(old).is_some());
+            let taken = match ended {
+                Some(old) => take(row).is_some() && take(row) != take(old),
+                None => take(row) != old.and_then(take),
+            };
+            if taken {
+                let cell = match old.filter(|_| ended.is_none()) {
+                    Some(old) => old.owner.as_str(),
+                    None => take(row).map_or("", |(_, was)| was),
+                };
                 why.push(Untyped::Took);
                 line = mend(line, "owner", cell);
             }
@@ -164,9 +183,7 @@ impl Plan {
                 }
                 // A table without `after` has no place for a wait, so its states stay as its lead writes them.
                 if let Some(state) = row.state.as_deref().map(str::trim)
-                    && self
-                        .table_of(row)
-                        .is_some_and(|table| table.header.iter().any(|name| name == NEEDS))
+                    && waits(table)
                     && !state.eq_ignore_ascii_case(OPEN)
                     && !HELD.is_match(state)
                     && old.and_then(|old| old.state.as_deref()).map(str::trim) != Some(state)
@@ -240,23 +257,12 @@ impl Plan {
                 });
             }
         }
-        for (old, new) in before
-            .tables
-            .iter()
-            .filter_map(|old| Some((old, self.table_under(old.under.as_deref())?)))
-        {
-            let had = old.header.iter().any(|name| name == NEEDS);
-            if had && !new.header.iter().any(|name| name == NEEDS) {
-                found.push(Typed {
-                    id: old
-                        .under
-                        .as_deref()
-                        .map_or("", |under| under.trim_start_matches('#').trim())
-                        .to_owned(),
-                    why: vec![Untyped::Unwaited],
-                    line: None,
-                });
-            }
+        for under in unwaited {
+            found.push(Typed {
+                id: under.trim_start_matches('#').trim().to_owned(),
+                why: vec![Untyped::Unwaited],
+                line: None,
+            });
         }
         Ok(found)
     }
@@ -278,11 +284,6 @@ impl Plan {
         self.tables
             .iter()
             .find(|table| table.body.iter().any(|(_, at)| at.trim() == row.line))
-    }
-
-    /// The first table under the heading `under`.
-    fn table_under(&self, under: Option<&str>) -> Option<&Table> {
-        self.tables.iter().find(|table| table.under.as_deref() == under)
     }
 
     /// The rows through which the waits of `row`, of task `task`, come back to it, it first and last; none where they
