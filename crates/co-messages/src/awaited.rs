@@ -117,6 +117,15 @@ impl fmt::Display for Link {
     }
 }
 
+impl Link {
+    fn stands_in(&self, text: &str) -> bool {
+        match self {
+            Link::PullRequest(pr) => PullRequestRef::linked(text).any(|linked| linked == *pr),
+            Link::Run(run) => text.contains(&run.to_string()),
+        }
+    }
+}
+
 impl Item {
     /// Its mark: another one as soon as any part of it is written anew. One that comes back unchanged has the mark it had.
     pub fn mark(&self) -> Result<Mark, serde_json::Error> {
@@ -124,6 +133,21 @@ impl Item {
             until: None,
             ..self.clone()
         })
+    }
+
+    /// Whether `text` gives an answer that it offers: a choice or what is recommended. Whatever else the owner types
+    /// may be a question back, so it leaves the item open.
+    pub fn offers(&self, text: &str) -> bool {
+        let mut choices = self.details.iter().flat_map(|details| &details.choices);
+        self.recommend.is_given_by(text) || choices.any(|choice| choice.say.is_given_by(text))
+    }
+
+    /// What it asks, with its link where the text holds none: a decision is found by the pull request it links.
+    pub fn named(&self) -> String {
+        match self.link.as_ref().filter(|link| !link.stands_in(&self.what)) {
+            Some(link) => format!("{} {link}", self.what),
+            None => self.what.clone(),
+        }
     }
 
     /// Whether it waits on the owner at `now`: one that was put off does once its time has come.

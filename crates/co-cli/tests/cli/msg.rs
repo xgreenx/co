@@ -618,7 +618,7 @@ fn a_line_that_does_not_say_what_the_merge_is_good_for_goes_out_and_its_author_r
     ] {
         let (outgoing, out) = Merging::of(name, text).sent(|_, _, _| {});
         assert!(outgoing.merge.is_some(), "{name}");
-        let hint = "doesn't say what the merge is good for";
+        let hint = "doesn't say what gets better";
         assert_eq!(out.contains(hint), hinted, "{out}");
         assert!(!outgoing.text.contains(hint), "{}", outgoing.text);
     }

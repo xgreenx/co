@@ -6,14 +6,14 @@ use std::sync::mpsc::sync_channel;
 use std::thread;
 use std::time::Duration;
 
-use co_core::{ChatPerson, ChatStep};
+use co_core::ChatPerson;
 use co_reader::Ask;
-use co_slack::{Attendant, Heard, MISSED, NEWS, News, NewsId, NewsKind, Patience, TaskNews, TaskNewsKind};
+use co_slack::{Attendant, ChatStep, Heard, MISSED, NEWS, News, NewsId, NewsKind, Patience, TaskNews, TaskNewsKind};
 use jiff::{SignedDuration, Timestamp};
 use tungstenite::Message;
 
 use crate::made_up::{MadeUp, Reply};
-use crate::office::{FAILED, Office, POSTED, Post, UNREADABLE, attendant, heard, slack};
+use crate::office::{FAILED, Office, POSTED, Post, UNREADABLE, heard, slack};
 
 const EMPTY: Reply = Reply(200, "", r#"{"ok":true,"messages":[]}"#);
 /// What was said in the channel after its first and its second message.
@@ -22,32 +22,34 @@ const SINCE_SECOND: &str = "conversations.history?channel=C0SHOP&oldest=17600000
 
 type Desk = Arc<Attendant<&'static Office, &'static Office>>;
 
-/// An application with `office` behind it. The threads it starts outlive the test, and so does the office.
-fn desk(slack: &MadeUp, office: Office) -> Desk {
-    Arc::new(attendant(slack, Box::leak(Box::new(office))))
-}
+impl MadeUp {
+    /// An application with `office` behind it. The threads it starts outlive the test, and so does the office.
+    fn desk(&self, office: Office) -> Desk {
+        Arc::new(self.attendant(Box::leak(Box::new(office))))
+    }
 
-/// Lets `desk` work.
-fn start(slack: &MadeUp, desk: &Desk) {
-    let patience = Patience {
-        quiet: Duration::from_secs(60),
-        first: Duration::from_millis(5),
-        most: Duration::from_millis(50),
-    };
-    let (desk, folder) = (Arc::clone(desk), slack.folder().to_owned());
-    tracing_subscriber::fmt().with_test_writer().try_init().ok();
-    thread::spawn(move || {
-        let Err(error) = desk.run(&folder, patience);
-        tracing::error!(%error, "it ended");
-    });
-}
+    /// Lets `desk` work.
+    fn start(&self, desk: &Desk) {
+        let patience = Patience {
+            quiet: Duration::from_secs(60),
+            first: Duration::from_millis(5),
+            most: Duration::from_millis(50),
+        };
+        let (desk, folder) = (Arc::clone(desk), self.folder().to_owned());
+        tracing_subscriber::fmt().with_test_writer().try_init().ok();
+        thread::spawn(move || {
+            let Err(error) = desk.run(&folder, patience);
+            tracing::error!(%error, "it ended");
+        });
+    }
 
-/// The next post.
-fn post(slack: &MadeUp) -> Post {
-    loop {
-        let call = slack.heard();
-        if call.line == "POST /api/chat.postMessage" {
-            return serde_json::from_str(&call.body).expect("a post");
+    /// The next post.
+    fn post(&self) -> Post {
+        loop {
+            let call = self.heard();
+            if call.line == "POST /api/chat.postMessage" {
+                return serde_json::from_str(&call.body).expect("a post");
+            }
         }
     }
 }
@@ -65,15 +67,15 @@ fn mention(seconds: u32) -> Message {
 #[test]
 fn a_new_connection_takes_the_place_of_the_old_one() {
     let slack = slack(&[(SINCE_FIRST, &[EMPTY])]);
-    start(&slack, &desk(&slack, Office::that_reads(Ask::Task)));
+    slack.start(&slack.desk(Office::that_reads(Ask::Task)));
     let mut first = slack.socket();
     first.send(mention(0)).expect("sent");
-    assert_eq!(post(&slack).thread_ts.as_deref(), Some("1760000000.000100"));
+    assert_eq!(slack.post().thread_ts.as_deref(), Some("1760000000.000100"));
     let refresh = r#"{"type":"disconnect","reason":"refresh_requested"}"#;
     first.send(Message::text(refresh)).expect("sent");
     let mut socket = slack.socket();
     socket.send(mention(1)).expect("sent");
-    assert_eq!(post(&slack).thread_ts.as_deref(), Some("1760000001.000100"));
+    assert_eq!(slack.post().thread_ts.as_deref(), Some("1760000001.000100"));
 }
 
 /// The time `seconds` ago, as Slack writes it.
@@ -138,10 +140,10 @@ fn what_was_said_in_the_meantime_is_heard_in_channel_and_thread() {
         (since(None, &first), &[said(&second, &second)]),
         (since(Some(&first), &first), &[said(&third, &first)]),
     ]);
-    let desk = desk(&slack, Office::that_reads(Ask::Task));
+    let desk = slack.desk(Office::that_reads(Ask::Task));
     hear(&desk, &first, true);
-    start(&slack, &desk);
-    let threads = [post(&slack), post(&slack)].map(|post| post.thread_ts);
+    slack.start(&desk);
+    let threads = [slack.post(), slack.post()].map(|post| post.thread_ts);
     assert_eq!(threads, [Some(second), Some(first)]);
 }
 
@@ -158,12 +160,12 @@ fn a_limit_of_slacks_makes_nothing_be_looked_through_twice() {
         (since(Some(second), second), &[BUSY, said(&ago(19), second)]),
         (since(Some(third), third), &[said(&ago(18), third)]),
     ]);
-    let desk = desk(&slack, Office::that_reads(Ask::Task));
+    let desk = slack.desk(Office::that_reads(Ask::Task));
     for time in &times {
         hear(&desk, time, true);
     }
     hear(&desk, &silent, false);
-    start(&slack, &desk);
+    slack.start(&desk);
     let (mut looks, mut posts) = (0, Vec::new());
     while posts.len() < times.len() {
         let call = slack.heard();
@@ -188,10 +190,10 @@ fn a_place_the_application_may_not_read_holds_no_other_up() {
         (since(None, &second), &[said(&third, &third)]),
         (since(Some(&second), &second), &[EMPTY]),
     ]);
-    let desk = desk(&slack, Office::that_reads(Ask::Task));
+    let desk = slack.desk(Office::that_reads(Ask::Task));
     hear_in(&desk, "C0GROUP", &first, true);
     hear(&desk, &second, true);
-    start(&slack, &desk);
+    slack.start(&desk);
     let (mut looks, mut posts) = (Vec::new(), Vec::new());
     while looks.len() < 4 || posts.is_empty() {
         let call = slack.heard();
@@ -227,10 +229,10 @@ fn a_token_that_expired_drops_nothing_that_was_missed() {
         said(&second, &second),
     ];
     let slack = slack(&[(since(None, &first), &answers), (since(Some(&first), &first), &[EMPTY])]);
-    let desk = desk(&slack, Office::that_reads(Ask::Task));
+    let desk = slack.desk(Office::that_reads(Ask::Task));
     hear(&desk, &first, true);
-    start(&slack, &desk);
-    assert_eq!(post(&slack).thread_ts, Some(second));
+    slack.start(&desk);
+    assert_eq!(slack.post().thread_ts, Some(second));
 }
 
 /// Break: listen only once all is looked through, or forget in a death what was not.
@@ -239,12 +241,12 @@ fn what_is_pushed_is_heard_while_the_rest_waits() {
     const BUSY: Reply = Reply(429, "Retry-After: 3600\r\n", "");
     let first = ago(60);
     let slack = slack(&[(since(None, &first), &[BUSY])]);
-    let desk = desk(&slack, Office::that_reads(Ask::Task));
+    let desk = slack.desk(Office::that_reads(Ask::Task));
     hear(&desk, &first, true);
-    start(&slack, &desk);
+    slack.start(&desk);
     let mut socket = slack.socket();
     socket.send(mention(1)).expect("sent");
-    assert_eq!(post(&slack).thread_ts.as_deref(), Some("1760000001.000100"));
+    assert_eq!(slack.post().thread_ts.as_deref(), Some("1760000001.000100"));
     let waits = fs::read_to_string(slack.folder().join(MISSED)).expect("a file");
     assert_eq!(waits.matches(&format!(r#""last":"{first}""#)).count(), 2, "{waits}");
 }
@@ -253,13 +255,13 @@ fn what_is_pushed_is_heard_while_the_rest_waits() {
 #[test]
 fn a_post_that_fails_goes_out_later() {
     let slack = slack(&[("chat.postMessage", &[FAILED, POSTED])]);
-    start(&slack, &desk(&slack, Office::that_reads(Ask::Task)));
+    slack.start(&slack.desk(Office::that_reads(Ask::Task)));
     let mut socket = slack.socket();
     socket.send(mention(0)).expect("sent");
-    let first = post(&slack);
-    assert_eq!(post(&slack), first);
+    let first = slack.post();
+    assert_eq!(slack.post(), first);
     socket.send(mention(1)).expect("sent");
-    assert_eq!(post(&slack).thread_ts.as_deref(), Some("1760000001.000100"));
+    assert_eq!(slack.post().thread_ts.as_deref(), Some("1760000001.000100"));
 }
 
 /// Break: leave out what a death left unfinished, or try a message for ever whose channel is gone.
@@ -274,7 +276,7 @@ fn what_was_unfinished_is_settled_and_a_gone_channel_holds_nothing_up() {
         ),
         (SINCE_SECOND, &[EMPTY]),
     ]);
-    let desk = desk(&slack, Office::that_reads(Ask::Task));
+    let desk = slack.desk(Office::that_reads(Ask::Task));
     let gone = Heard {
         conversation: "T0EXAMPLE/C0GONE".parse().expect("a channel"),
         ..heard("U0ADA", "Task: paint", 0)
@@ -282,14 +284,14 @@ fn what_was_unfinished_is_settled_and_a_gone_channel_holds_nothing_up() {
     let now = Timestamp::now().into();
     desk.book().take(&gone, now).expect("taken");
     desk.book().take(&heard("U0ADA", "Task: paint", 1), now).expect("taken");
-    start(&slack, &desk);
-    assert_eq!(post(&slack).thread_ts.as_deref(), Some("1760000001.000100"));
+    slack.start(&desk);
+    assert_eq!(slack.post().thread_ts.as_deref(), Some("1760000001.000100"));
     let end = desk.book().steps(&gone.message()).last().map(|end| end.step.clone());
     assert_eq!(end, Some(ChatStep::Done { answer: None }));
     // The catching up went on past the channel that is gone.
     let mut socket = slack.socket();
     socket.send(mention(2)).expect("sent");
-    assert_eq!(post(&slack).thread_ts.as_deref(), Some("1760000002.000100"));
+    assert_eq!(slack.post().thread_ts.as_deref(), Some("1760000002.000100"));
 }
 
 /// Break: ask for all news after each start, or try what Slack refuses for good again.
@@ -302,7 +304,7 @@ fn news_goes_on_after_the_newest_and_past_one_that_reaches_nobody() {
     let ((asks, asked), (gives, given)) = (sync_channel(1), sync_channel(1));
     let office = Office::that_reads(Ask::Task);
     *office.news.lock().expect("the news") = Some((asks, given));
-    start(&slack, &desk(&slack, office));
+    slack.start(&slack.desk(office));
     assert_eq!(asked.recv().expect("a question"), Some(NewsId(6)));
     let first = heard("U0ADA", "", 0);
     let news = |id| News {
@@ -317,12 +319,12 @@ fn news_goes_on_after_the_newest_and_past_one_that_reaches_nobody() {
     };
     gives.send(news(7)).expect("given");
     assert_eq!(
-        [post(&slack), post(&slack)].map(|post| post.thread_ts),
+        [slack.post(), slack.post()].map(|post| post.thread_ts),
         [thread(), None]
     );
     assert_eq!(asked.recv().expect("a question"), Some(NewsId(7)));
     assert_eq!(fs::read_to_string(slack.folder().join(NEWS)).expect("a file"), "7");
     gives.send(news(8)).expect("given");
-    assert_eq!(post(&slack).thread_ts, thread());
+    assert_eq!(slack.post().thread_ts, thread());
     assert_eq!(asked.recv().expect("a question"), Some(NewsId(8)));
 }

@@ -61,13 +61,15 @@ pub trait Company: Send + Sync {
     fn lead(&self, task: &TaskId) -> Result<Option<String>, Refusal>;
 }
 
-/// What the owner answered to an item of the list.
+/// What the owner sent from the form of an item of the list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Answered {
     /// The mark of the item as the owner read it.
     pub mark: Mark,
-    /// The answer, or how many files came as one.
+    /// Its text, or how many files came as one.
     pub text: String,
+    /// Whether the owner sent it as a question back, which answers nothing.
+    pub asks_back: bool,
     /// When.
     pub at: At,
 }
@@ -221,25 +223,24 @@ impl Words {
         Ok(self.log()?.said().iter().map(|said| said.id).collect())
     }
 
-    /// The last answer to each item of the owner's list, by the item's number.
-    pub fn answers(&self) -> Result<HashMap<u32, Answered>, NotSaid> {
+    /// The answers and the questions back to each item of the owner's list in the order said, by the item's number.
+    pub fn answers(&self) -> Result<HashMap<u32, Vec<Answered>>, NotSaid> {
         let log = self.log()?;
-        let answers = log.said().iter().filter_map(|said| match &said.word {
-            Some(Word::Answer { item, mark, text }) => Some((
-                *item,
-                Answered {
-                    mark: mark.clone(),
-                    text: Written {
-                        text,
-                        files: said.files.len(),
-                    }
-                    .to_string(),
-                    at: said.at,
-                },
-            )),
-            _ => None,
-        });
-        Ok(answers.collect())
+        let mut answers: HashMap<u32, Vec<Answered>> = HashMap::new();
+        for said in log.said() {
+            let (Some(Word::Answer { item, mark, text }) | Some(Word::AskBack { item, mark, text })) = &said.word
+            else {
+                continue;
+            };
+            let files = said.files.len();
+            answers.entry(*item).or_default().push(Answered {
+                mark: mark.clone(),
+                text: Written { text, files }.to_string(),
+                asks_back: matches!(said.word, Some(Word::AskBack { .. })),
+                at: said.at,
+            });
+        }
+        Ok(answers)
     }
 
     /// The sentence `word` makes now with `files`, with its mark; refused for a word that can't be said.
@@ -359,7 +360,7 @@ impl Words {
                 let item = listed(*n)?;
                 let stands = item.mark().map_err(|source| NotSaid::Unread { n: *n, source })?;
                 match stands == *mark {
-                    true => return Ok(item.what),
+                    true => return Ok(item.named()),
                     false => return Err(NotSaid::Changed(*n)),
                 }
             }

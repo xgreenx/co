@@ -1,14 +1,14 @@
 //! What Slack pushes, read as somebody's message to the application.
 
 use co_core::{
-    ChatMessage, ChatPerson, ChatRecord, ChatStep, SlackConversation, SlackIdError, SlackPerson, SlackPlace, SlackTime,
-    SlackWorkspace,
+    ChatMessage, ChatPerson, SlackConversation, SlackIdError, SlackPerson, SlackPlace, SlackTime, SlackWorkspace,
 };
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 
 use crate::book::Noted;
 use crate::call::SlackSelf;
+use crate::record::{ChatRecord, ChatStep};
 use crate::say::Spot;
 
 /// Somebody's message to the application.

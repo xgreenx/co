@@ -27,7 +27,7 @@ pub use decisions::Decided;
 pub use prs::{Next, OpenPr};
 
 use crate::decisions::Places;
-use crate::plans::{RowState, ids};
+use crate::plans::{Plans, RowState, ids};
 use crate::reader::{Links as _, Reader};
 use crate::written::Written;
 
@@ -290,13 +290,14 @@ impl Reader {
         let mut open = Vec::new();
         let mut filled = Filled { done: 0, all: 0 };
         let rows = plan.rows();
-        let waiting = plan.unfinished();
+        // Whether an open row waits shows in none of what is told of it here.
+        let others = Plans::default();
         for (row, id) in rows.iter().zip(ids(&rows)) {
             let names = self.screen.names([head.id.as_str(), &row.line], &head.repos);
             if names {
                 continue;
             }
-            match self.row_state(row, &waiting) {
+            match self.row_state(row, &rows, &others) {
                 RowState::Done => filled.done += 1,
                 RowState::Held | RowState::Waiting if row.open() => open.push(self.row(
                     &Numbered {

@@ -55,12 +55,14 @@ use co_page::disk::{DiskLooker, DiskLooks};
 use co_page::follow::Follows;
 use co_page::history::TaskHistory;
 use co_page::look::Looks;
+use co_page::mail::Unread;
 use co_page::members::Crews;
 use co_page::merges::{ListedTitles, RequestMerges, Titles};
 use co_page::notes::LiveNotes;
 use co_page::roles::RoleSetups;
 use co_page::rows::TaskPlan;
 use co_page::runs::{KnownChecks, RecentRuns, RunQueue, ToldChecks};
+use co_page::seen::Seen;
 use co_page::steps::TaskSteps;
 use co_page::switches::Switched;
 use co_page::talk::TaskTalk;
@@ -148,6 +150,8 @@ pub struct Routes<'d> {
     begun: Arc<Begun>,
     /// The owner's words from the page.
     words: Arc<Words>,
+    /// How far the owner read the talk of each task.
+    seen: Arc<Seen>,
     /// What the routes hear for the duties and show of theirs.
     followed: Followed,
     /// The pinned versions.
@@ -184,8 +188,10 @@ impl<'d> Routes<'d> {
         let hearing = StoreHearing::of(&daemon.home, Arc::clone(&staff), clock.clone()).keeping(daemon.saved_reads());
         let github = daemon.github();
         let limits = Arc::new(daemon.limits()?);
+        let folder = daemon.home.words_dir(&daemon.id);
+        let seen = Seen::open(&folder, Arc::clone(&room), clock.clone());
         let words = Words::open(
-            &daemon.home.words_dir(&daemon.id),
+            &folder,
             Arc::new(Now {
                 room: Arc::clone(&room),
                 staff: Arc::clone(&staff),
@@ -204,6 +210,7 @@ impl<'d> Routes<'d> {
         Ok(Routes {
             versions: Arc::new(versions),
             words: Arc::new(words),
+            seen: Arc::new(seen),
             room,
             staff,
             carry: Arc::new(KeptCarry::new(github.clone(), daemon.known.clone(), Carry::monotonic())),
@@ -283,7 +290,7 @@ impl<'d> Routes<'d> {
             store: Arc::clone(self.daemon.store.reading()),
             routing: self.daemon.config.routing.clone(),
             build: self.daemon.build.clone(),
-            deciding: Arc::new(Deciding::by(Arc::new(decides))),
+            deciding: Arc::new(Deciding::by(Arc::new(decides), Arc::clone(&self.words))),
         }
     }
 
@@ -370,6 +377,7 @@ impl<'d> Routes<'d> {
                 buttons: Arc::new(KeptButtons::of(pressing.clone())),
                 pressing,
                 words,
+                seen: self.seen.clone(),
                 disk: Arc::new(disk.clone()),
                 docker: self.docker(),
                 judges,
@@ -377,6 +385,7 @@ impl<'d> Routes<'d> {
             (None, Some(door)) if self.daemon.is_copy() => Some(Takes::Words(WordsAlone {
                 door: Arc::clone(door),
                 words,
+                seen: self.seen.clone(),
                 judges,
             })),
             (None, _) => None,
@@ -759,7 +768,7 @@ impl<'d> Routes<'d> {
             clock: self.clock.clone(),
             build: self.daemon.build.clone(),
         };
-        let talk = TaskTalk {
+        let talk = Arc::new(TaskTalk {
             store: Arc::clone(store.reading()),
             words: self.words.clone(),
             room: self.room.clone(),
@@ -768,6 +777,10 @@ impl<'d> Routes<'d> {
             screens: self.screens.clone(),
             build: self.daemon.build.clone(),
             clock: self.clock.clone(),
+        });
+        let unread = Unread {
+            talk: Arc::clone(&talk),
+            seen: Arc::clone(&self.seen),
         };
         let history = TaskHistory {
             store: Arc::clone(store.reading()),
@@ -820,7 +833,8 @@ impl<'d> Routes<'d> {
             Arc::new(open),
             Arc::new(switched),
             Arc::new(waits),
-            Arc::new(talk),
+            talk,
+            Arc::new(unread),
             Arc::new(history),
         ]
     }

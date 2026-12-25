@@ -43,6 +43,8 @@ cargo build --locked -p co-cli
 
 The program is `target/debug/co`. It reads a company's settings from the file beside it that has its name and `.toml`. Without one it has those of the sample company, Ada's, in `crates/co-fixtures/build`, as long as it stays where cargo built it; anywhere else it says what is missing.
 
+While you change the code, `cargo build --locked -p co-cli --profile work` builds an optimised `target/work/co` that compiles again only what a change reaches. A release takes `--release`.
+
 On ARM Linux, one dependency needs two processor features named:
 
 ```sh
@@ -100,6 +102,7 @@ Every file of the settings, those it leaves out too, has an example in `crates/c
 | `approvals.toml` | who merges and releases what, and what no stored text may hold |
 | `app.toml` | the GitHub App's id, key file and installations |
 | `reviews.toml`, `limits.toml` | the roles that review, and what a member never takes |
+| `asks.toml` | whose turn is held while a reply of theirs asks the owner for something that stands on no item of the owner's list: `holds = ["manager"]`, by role. A small model call reads each such reply, about a cent or two. Without the file nobody is held |
 | `projects.toml` | the repositories of each project |
 | `issues.toml`, `runs.toml`, `alerts.toml` | the issues, workflow runs and alerts a role is told of; the main branches whose red checks are told to who broke them |
 | `deploys.toml` | the workflows whose runs deploy something: how each run ended stands in its task's log |
@@ -110,10 +113,10 @@ Every file of the settings, those it leaves out too, has an example in `crates/c
 | `slack.toml` | who may ask and who may give tasks through the company's application in Slack, what an answer may draw on and what it may cost; without the file, the company has none |
 | `memory.toml`, `notes.toml`, `reader.toml` | the notes that members leave each other |
 | `outside.toml` | the questions about calls to other services: which lines of which languages are such a call, and what each kind of call is asked. `co pr link` prints them for the author, who answers with `--answers`, and one reviewer judges the answers in the findings of `co verdict`; `mode` is `off`, `told`, which refuses nothing, or `held`, where an approve and the merge wait for them; without the file, nobody is asked |
-| `questions.toml` | the questions about a whole change, in sets: each is asked of a change in one of its scopes, such as SQL or a stored shape, or of `any`; the scopes tell by its lines what a change touches. `asked_at_once` says how many questions, those of `outside.toml` first, stand before an author at one time, of a small change and of a large one; `co pr link --all` prints the rest. Nothing waits for these answers; without the file, only calls are asked about |
+| `questions.toml` | the questions about a whole change, in sets: each is asked of a change in one of its scopes, such as SQL or a stored shape, or of `any`; the scopes tell by its lines what a change touches. `asked_at_once` says how many questions, those of `outside.toml` first, stand before an author at one time, of a small change and of a large one; `co pr link --all` prints the rest. With `by_lot`, half of the pull requests, drawn by their branches' names, are asked its one question in place of the sets, and `co pr halves` compares how many of each half a review asked for changes. Nothing waits for these answers; without the file, only calls are asked about |
 | `scopes.toml` | what a change touches, such as SQL, a lock or a stored shape: each scope names its files and the added or removed lines that tell it |
 | `page.toml` | what the owner's page never shows: a task with each pull request it links, a plan row, a decision, a pull request; a row does not bring its pull request, so list its link beside it; `platforms`, what a person's name stands beside: a word, as `x` in `x:name`, `/x/name` and `name.x`, or a site, as `x.example` in `x.example/name` and `name.x.example`; `versions`, which workflow's report tells the versions pinned for testnet and mainnet; `wishes`, the file with the owner's wishes, as `T-0001/wishes.md`: its tables have the columns `action` or `wish`, `row` (the plan rows that make it, as `T-0002 Cart, Till`) and `state` (an empty one is `planned`), and may have `#`, `what happens` and `said`; `quiet`, if set, the file that keeps this machine's builds quiet while it stands; `[site]`, for `co page`, with five texts: `host`, the address without `https://` as a browser sends it, `asked`, the header in which the proxy before the page hands that on, as `Host` or `X-Forwarded-Host`, `owner`, your login as the proxy writes it, `login`, the header it writes that into, and `outside`, the header that marks a request from the open internet; `[site.sign_in]`, without which nobody opens the page: `new` and `known`, how many kinds of proofs a browser shows that never signed in before and one that did, and `providers`, by a name of yours for each, who vouch for an account over OpenID Connect, a passkey being one more kind; a provider has `name`, what its button says, `issuer`, `authorize`, `token` and `client`, as its own documents and your registration there give them, `shows`, if set, `email` or `profile`, what you see of a new account before it joins, and `nonce = false` where its answer repeats none; you register `https://<host>/door/back/<its name here>` there as the address to come back to; and `internet`, if set, the page's address for whoever comes over the open internet, as `page.example:10000`: the proxy brings those requests to a socket of their own, `page-internet.sock` beside `page.sock`, where a browser gets nothing but the sign-in before it is signed in, and you register that address with each provider too; without `page.toml`, the page gets no answer; and, where a company wants its own, the creature of each role and the name of each orbit |
-| `web.toml` | the owner's page, where it is not the one of `co`: `repository`, a public one on GitHub, and `commit`, on its `main` with the job `ci` of `.github/workflows/ci.yml` passed. `co update` lays the folder `page/` of that commit beside the program. Its `page.json` names the document for the owner (`owner`), the one for every other browser (`stranger`) and the files that load without a sign-in (`open`); `version` is 1 |
+| `web.toml` | the owner's page: `repository`, a public one on GitHub, and `commit`, on its `main` with the job `ci` of `.github/workflows/ci.yml` passed. `co update` lays the folder `page/` of that commit beside the program, and [The owner's page](#the-owners-page) says what stands in it; without the file, a browser gets answers alone |
 | `acts/acts.toml`, `acts` | who merges, approves, starts a workflow and publishes a release on GitHub, for a member and for a button of the page, and your own programs that do some of it. `co` reads the folder beside itself, `co-….acts`, where `co update` puts the merged one once it reads; without `co update` copy it yourself: `rm -rf bin/co.acts && cp -R build/acts bin/co.acts`, again after each change |
 | `buttons.toml` | what a merge, a workflow's start, another attempt or an approval does, in a sentence for each repository and workflow; an act no entry covers says that nobody wrote it down; a press that comes over the open internet takes the owner's passkey, unless its entry says `passkey = false` |
 | `recall.toml` | the company's own texts that `co recall` searches, beside the owner's decisions |
@@ -254,17 +257,13 @@ Each folder in `crates` is one crate; its `Cargo.toml` says in a line what it do
 
 ## The owner's page
 
-`web/` is a page for the owner's browser: the open tasks, who is on them, who works with whom, and what waits on the owner. A browser runs its files as they stand. Node checks and tests them, against the sample company's answers in `web/tests/answers`:
+`co page` serves a page to the owner's browser: the files of a folder, which `web.toml` names, and the daemon's answers.
 
-```sh
-cd web
-npm ci
-npm run check
-npx playwright install chromium webkit
-npm test
-```
-
-The checks of a pull request leave the browsers out: `npm test` runs on `main`, after the merge, once for each state of `web/`: `ci` names the run that passed it.
+- **The folder** holds `.html`, `.css`, `.js` and `.webp` files, at most 16 MB in all; `.ts` files and `answers/*.json` may stand beside them and are not served. `co settings web <folder>` says whether it reads.
+- **Its list, `page.json`:** `version`, which is 1; `owner`, the document at `/` for the owner; `stranger`, the document that every other browser gets at each address; `open`, the files that load without a sign-in.
+- **The answers:** `GET /answers/<route>`, such as `/answers/page.tasks`, for a signed-in browser alone. `crates/co-web/answers` has a sample of each one, written by `cargo run -p co-web --example samples`.
+- **The headers:** every answer has a `Content-Security-Policy` with which a page loads its scripts, its styles and its answers from its own address alone, shows pictures as `blob:` and stands in no frame. A script or a style inside a document doesn't run.
+- **Without a page** the answers and the sign-in work as before, every other address gives 404, and `co page` says so in its log as it starts.
 
 ## Licence
 

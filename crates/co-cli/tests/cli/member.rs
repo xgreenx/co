@@ -1,0 +1,82 @@
+//! A member of a made-up company: what a call of it runs under, as the program and as the hook on a tool call.
+
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::fs::{self, OpenOptions};
+use std::io::Write as _;
+use std::path::Path;
+use std::process::{Command, ExitCode};
+
+use co_cli::cmd::hook::write::WriteHook;
+use co_cli::{Company, Context};
+use co_core::{Build, Env, SystemClock};
+use co_store::log::LogRow as _;
+use co_store::roster::{Change, FOLDER};
+
+use crate::ran::Ran;
+
+/// The member of `session` in the company whose store is `store`, under the home `home`.
+pub(crate) struct Member<'a> {
+    pub(crate) home: &'a Path,
+    pub(crate) store: &'a Path,
+    pub(crate) session: &'a str,
+}
+
+impl Member<'_> {
+    /// `co <args>` run by it in the Claude session `claude`, `input` on its standard input.
+    pub(crate) fn co(&self, claude: &str, args: &[&str], input: &str) -> Ran {
+        Ran::given(
+            Command::new(env!("CARGO_BIN_EXE_co"))
+                .args(args)
+                .env_clear()
+                .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+                .env("HOME", self.home)
+                .env("CO_STORE", self.store)
+                .env("CLAUDE_CODE_HOST_SESSION_ID", self.session)
+                .env("CLAUDE_CODE_SESSION_ID", claude),
+            input,
+        )
+    }
+
+    /// What `co hook write` prints on its call `input`, with the settings of the folder `build`.
+    pub(crate) fn hook(&self, build: &Path, input: &str) -> Vec<u8> {
+        let env = Env(BTreeMap::from(
+            [
+                ("HOME", self.home.as_os_str()),
+                ("CO_STORE", self.store.as_os_str()),
+                ("CLAUDE_CODE_HOST_SESSION_ID", self.session.as_ref()),
+            ]
+            .map(|(name, value)| (OsString::from(name), value.to_owned())),
+        ));
+        let mut out = Vec::new();
+        let mut ctx = Context {
+            company: Company::new(&env, Build::at(build), SystemClock),
+            out: &mut out,
+        };
+        assert_eq!(WriteHook {}.answer(&mut ctx, input), Ok(ExitCode::SUCCESS));
+        out
+    }
+
+    /// Hires it as the developer `name`.
+    pub(crate) fn hired(&self, name: &str) {
+        let hired = Change::Hired {
+            at: "2026-12-22T08:00:00+00:00".parse().expect("a moment"),
+            session: self.session.to_owned(),
+            name: name.to_owned(),
+            role: "developer".to_owned(),
+            harness: "claude".to_owned(),
+        };
+        let folder = self.store.join(FOLDER);
+        fs::create_dir_all(&folder).expect("the staff's folder");
+        let log = OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(folder.join("events.jsonl"));
+        writeln!(
+            log.expect("the staff's log"),
+            "{}",
+            hired.line().expect("a roster line")
+        )
+        .expect("a line");
+    }
+}

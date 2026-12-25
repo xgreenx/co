@@ -8,7 +8,7 @@ use indexmap::IndexSet;
 use serde::Deserialize;
 use thiserror::Error;
 
-use crate::answers::{AskedPlace, AskedPoint, SetName, TouchedLine};
+use crate::answers::{AskedPlace, AskedPoint, Half, SetName, TouchedLine};
 use crate::outside::{ChangedFile, Mode, OutsideCalls, OutsideCallsError, QuestionName};
 use crate::scope::{ScopeName, Scopes, Touched};
 
@@ -23,6 +23,9 @@ pub struct QuestionSets {
     pub author: String,
     /// How many questions stand before an author at one time, those about calls among them.
     asked_at_once: AtOnce,
+    /// The lot that leaves half of the pull requests without the sets; none asks them of each.
+    #[serde(default)]
+    by_lot: Option<ByLot>,
     /// The sets.
     #[serde(default)]
     set: Vec<QuestionSet>,
@@ -38,6 +41,17 @@ struct AtOnce {
     large: usize,
     /// The added and removed lines from which a change is no small one.
     lines: u64,
+}
+
+/// Half of the pull requests, drawn by the names of their branches, are asked one question where the others are asked the
+/// sets that fit.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ByLot {
+    /// That question.
+    text: String,
+    /// How many requests of each half are compared.
+    pub(crate) each: usize,
 }
 
 /// Questions asked together, once for a change.
@@ -102,7 +116,7 @@ pub enum QuestionsError {
         /// The second.
         question: QuestionName,
     },
-    /// Two sets have one name, or a set has that of the calls.
+    /// Two sets have one name, or a set has that of the calls or of the lot.
     #[error("{QUESTIONS}: two sets are called {0}")]
     SameSet(SetName),
     /// It isn't said, or said twice, which changes a set is asked of.
@@ -166,8 +180,16 @@ impl Questions {
             || self.scopes.as_ref().is_some_and(|scopes| scopes.reads(path))
     }
 
+    /// The lot that is on.
+    pub(crate) fn by_lot(&self) -> Option<&ByLot> {
+        self.sets.as_ref()?.by_lot.as_ref()
+    }
+
     /// The words of the question `name`.
     pub(crate) fn text(&self, name: &QuestionName) -> Option<&str> {
+        if *name == QuestionName::once_more() {
+            return self.by_lot().map(|lot| lot.text.as_str());
+        }
         let of_calls = self.calls.as_ref().and_then(|calls| calls.question.get(name));
         let mut of_sets = self
             .sets
@@ -193,8 +215,9 @@ impl Questions {
         Some(if lines < from { small } else { large })
     }
 
-    /// What the change of `files` is asked: about each call first, then the sets that fit it.
-    pub(crate) fn points(&self, files: &[ChangedFile<'_>]) -> Vec<AskedPoint> {
+    /// What the change of `files` is asked in `half` of the lot: about each call first, then the sets that fit it, or
+    /// the lot's one question in their place.
+    pub(crate) fn points(&self, files: &[ChangedFile<'_>], half: Option<Half>) -> Vec<AskedPoint> {
         let calls = self.calls.iter().flat_map(|settings| {
             let calls = files.iter().flat_map(|file| settings.calls(file));
             calls.map(|call| AskedPoint {
@@ -210,13 +233,25 @@ impl Questions {
             .map(|scopes| scopes.scopes(files))
             .unwrap_or_default();
         let sets = self.sets.iter().flat_map(|sets| &sets.set);
-        points.extend(sets.filter_map(|set| {
+        let mut fitting = sets.filter_map(|set| {
             Some(AskedPoint {
                 set: set.name.clone(),
                 questions: set.question.iter().map(|question| question.name.clone()).collect(),
                 place: set.fits(&touched)?,
             })
-        }));
+        });
+        match half {
+            Some(Half::OnceMore) => points.extend(fitting.next().map(|_| AskedPoint {
+                set: SetName::once_more(),
+                questions: vec![QuestionName::once_more()],
+                place: AskedPlace::Change {
+                    scopes: Vec::new(),
+                    touched: Vec::new(),
+                    lines: 0,
+                },
+            })),
+            Some(Half::Questions) | None => points.extend(fitting),
+        }
         points
     }
 }
@@ -237,10 +272,12 @@ impl QuestionSets {
 
     /// Refuses what a set can't mean beside the others, the questions of `calls` and `scopes`.
     fn check(&self, calls: Option<&OutsideCalls>, scopes: Option<&Scopes>) -> Result<(), QuestionsError> {
+        let once_more = QuestionName::once_more();
         let of_calls = calls.iter().flat_map(|calls| &calls.question);
         let (mut names, mut texts): (HashSet<&QuestionName>, HashSet<&str>) =
             of_calls.map(|(name, text)| (name, text.trim())).unzip();
-        let mut sets = HashSet::from([SetName::calls()]);
+        names.insert(&once_more);
+        let mut sets = HashSet::from([SetName::calls(), SetName::once_more()]);
         for set in &self.set {
             if !sets.insert(set.name.clone()) {
                 return Err(QuestionsError::SameSet(set.name.clone()));

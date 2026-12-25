@@ -1,23 +1,18 @@
 //! `co hook write` over a Bash line zsh would misread: the call as it runs, for whom, what the member reads, what is
 //! written down, and which form the refusal judges.
 
-use std::collections::BTreeMap;
 use std::error::Error;
-use std::ffi::OsString;
-use std::fs::{self, OpenOptions};
-use std::io::Write as _;
+use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
-use std::process::ExitCode;
 
 use co_cli::cmd::hook::repaired::Repaired;
-use co_cli::cmd::hook::write::{LINE, WriteHook};
-use co_cli::{Company, Context};
-use co_core::{Build, Env, Home, SystemClock};
+use co_cli::cmd::hook::write::LINE;
+use co_core::Home;
 use co_fixtures::tasks::{TaskFolder, assigned, session};
-use co_store::log::LogRow as _;
-use co_store::roster::{Change, FOLDER};
 use serde::Deserialize;
 use tempfile::TempDir;
+
+use crate::member::Member;
 
 type Outcome = Result<(), Box<dyn Error>>;
 
@@ -44,21 +39,16 @@ impl Desk {
         };
         fs::write(desk.build.path().join("memory.toml"), "only_way = true\n")?;
         fs::write(desk.build.path().join("shell.toml"), shell)?;
-        let hired = Change::Hired {
-            at: "2026-12-22T08:00:00+00:00".parse()?,
-            session: "local_developer".to_owned(),
-            name: "dry-developer".to_owned(),
-            role: "developer".to_owned(),
-            harness: "claude".to_owned(),
-        };
-        let folder = desk.tasks.root().join(FOLDER);
-        fs::create_dir_all(&folder)?;
-        let mut log = OpenOptions::new()
-            .append(true)
-            .create(true)
-            .open(folder.join("events.jsonl"))?;
-        writeln!(log, "{}", hired.line()?)?;
+        desk.member().hired("dry-developer");
         Ok(desk)
+    }
+
+    fn member(&self) -> Member<'_> {
+        Member {
+            home: self.home.path(),
+            store: self.tasks.root(),
+            session: self.session,
+        }
     }
 
     /// What the hook answers to the Bash call of `line`; none when it says nothing.
@@ -68,24 +58,11 @@ impl Desk {
 
     /// What the hook answers to the call of `tool` with the command `line`.
     fn answer_to(&self, tool: &str, line: &str) -> Result<Option<Decision>, Box<dyn Error>> {
-        let env = Env(BTreeMap::from(
-            [
-                ("HOME", self.home.path().as_os_str()),
-                ("CO_STORE", self.tasks.root().as_os_str()),
-                ("CLAUDE_CODE_HOST_SESSION_ID", self.session.as_ref()),
-            ]
-            .map(|(name, value)| (OsString::from(name), value.to_owned())),
-        ));
-        let mut out = Vec::new();
-        let mut ctx = Context {
-            company: Company::new(&env, Build::at(self.build.path()), SystemClock),
-            out: &mut out,
-        };
         let line = serde_json::to_string(line)?;
         let input = format!(
             r#"{{"session_id":"5f1c-a7","hook_event_name":"PreToolUse","tool_use_id":"toolu_1","cwd":"/work","tool_name":"{tool}","tool_input":{{"command":{line},"timeout":30000,"description":"a look","run_in_background":true}}}}"#
         );
-        assert_eq!(WriteHook {}.answer(&mut ctx, &input), Ok(ExitCode::SUCCESS));
+        let out = self.member().hook(self.build.path(), &input);
         if out.is_empty() {
             return Ok(None);
         }

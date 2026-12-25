@@ -7,7 +7,7 @@ use super::{ANSWER, EmptyPlaces, Mail, Opener, Print as _, StaysOpen};
 use clap::Args;
 use co_core::company::OWNER_WORD;
 use co_core::daemon::ask;
-use co_core::{AskedMethod, Group, MANAGER, MergeTable, PullRequestRef, Refusal, Repo, Sha};
+use co_core::{AskedMethod, Group, LONGEST_TEXT, MANAGER, MergeTable, PullRequestRef, Refusal, Repo, Sha};
 use co_github::{FileDiff, GitHubError, RequiredChecks};
 use co_messages::envelope::{ByItself, Kind, MergeAsk, MessageId, Outgoing, SendRoute, SentTo};
 use co_messages::messages::record::What;
@@ -258,7 +258,7 @@ impl Send {
 enum Told<'a> {
     /// It asks something, and its reader owes it no answer.
     Unheld,
-    /// A merge line that doesn't say what the merge is good for.
+    /// A merge line that doesn't say what gets better and for whom.
     Aimless,
     /// `to` never sent the sender `item`.
     New { item: MessageId, to: &'a str },
@@ -270,9 +270,9 @@ impl fmt::Display for Told<'_> {
             Told::Unheld => writeln!(f, "this answer asks; its reader is not held to it without --ask"),
             Told::Aimless => writeln!(
                 f,
-                "it doesn't say what the merge is good for, which the owner reads first where the merge is theirs: open a \
-                 line with `{}` and one plain sentence",
-                What::OPENS
+                "it doesn't say what gets better and for whom. Where the merge is the owner's, it joins the owner's list \
+                 only with one plain sentence of at most {LONGEST_TEXT} characters that holds no link:\n{}",
+                What::EXAMPLE
             ),
             Told::New { item, to } => writeln!(f, "{item} is no message of {to}'s to you, so it went as a new message"),
         }

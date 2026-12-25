@@ -1,4 +1,4 @@
-//! `page.talk`: what was said about a task.
+//! `page.talk` and `page.mail`: what was said about a task, and what of it the owner has not read.
 
 use std::fs;
 use std::sync::{Arc, Mutex};
@@ -6,16 +6,22 @@ use std::sync::{Arc, Mutex};
 use co_core::company::OWNER;
 use co_core::daemon::Serves as _;
 use co_core::{
-    Clock as _, Config, DecisionId, MemberName, PullRequestRef, Refusal, RunRef, StaffLimits, TaskId, Way, WordId,
+    Clock as _, Config, DecisionId, MemberName, PrLinked, PrSettled, PrState, PullRequestRef, Refusal, RunRef,
+    StaffLimits, TaskId, Way, WordId,
 };
+use co_fixtures::tasks::pull;
 use co_ledger::decisions::Draft;
 use co_messages::awaited::Item;
 use co_messages::messages::mailroom::Mailroom;
-use co_messages::messages::record::{Ending, Read, Record, RunNow, Sent};
+use co_messages::messages::questions::{Asked, PutToOwner, Question};
+use co_messages::messages::record::{Awaited, Ending, MessageId, Read, Record, RunNow, Sent};
 use co_messages::msg::question::{Decides, Deciding, OwnersAnswer, Questioning};
 use co_messages::msg::wait::{Heard, Hearing};
+use co_messages::question::About;
 use co_messages::send::{Sending, Settlements};
 use co_messages::word::{Came, Company as WordCompany, Form, PauseNotices, Word, WordMail, Worded, Words};
+use co_page::mail::{Mail as Signs, Unread};
+use co_page::seen::Seen;
 use co_page::talk::{Ask, Talk, TaskTalk};
 
 use crate::{Build, Company, Hand, LEAD, Mail, Member, Outcome, Present, TASKS};
@@ -92,12 +98,12 @@ impl Desk {
         } = Config::load(&Build::compiled())?;
         let clock = Arc::new(Hand::at("2026-05-04T08:00:00Z")?);
         let room = company.room(Vec::new())?;
-        let words = Words::open(
+        let words = Arc::new(Words::open(
             &company.home.path().join("words"),
             Arc::new(Led),
             approvals.clone(),
             clock.clone(),
-        );
+        ));
         let limits = Arc::new(StaffLimits::default());
         let questions = Questioning {
             sending: Sending {
@@ -112,12 +118,12 @@ impl Desk {
             },
             store: Arc::clone(company.store().reading()),
             routing: routing.clone(),
-            deciding: Arc::new(Deciding::by(Arc::new(Unasked))),
+            deciding: Arc::new(Deciding::by(Arc::new(Unasked), Arc::clone(&words))),
             build: company.build(),
         };
         let mail = WordMail {
             store: company.store(),
-            words: Arc::new(words),
+            words,
             room: Arc::clone(&room),
             staff: company.staff(),
             limits,
@@ -172,8 +178,113 @@ impl Desk {
     }
 }
 
-/// Two sayings from elsewhere, one with a decision that was replaced, and two words on the page, one answered.
+/// The company of the talk. Its first task has two sayings from elsewhere, one with a decision that was replaced, two
+/// words on the page, one answered, a question that waits on the owner, and what merged.
+struct Told {
+    company: Company,
+    desk: Desk,
+    /// How far the owner read: nothing of the day of the words.
+    seen: Arc<Seen>,
+}
+
+impl Told {
+    fn talk(&self) -> TaskTalk<Present> {
+        let Told { company, desk, .. } = self;
+        TaskTalk {
+            store: Arc::clone(company.store().reading()),
+            words: Arc::clone(&desk.mail.words),
+            room: Arc::clone(&desk.mail.room),
+            staff: company.staff(),
+            at_work: Present,
+            screens: company.screens(),
+            build: company.build(),
+            clock: desk.clock.clone(),
+        }
+    }
+}
+
+/// `page.mail`: an answer, a question and what merged, none of them read.
+pub(crate) fn mail() -> Outcome<Signs> {
+    let told = told()?;
+    let route = Unread {
+        talk: Arc::new(told.talk()),
+        seen: Arc::clone(&told.seen),
+    };
+    Ok(route.serve(())?)
+}
+
+/// `page.talk`: the talk of the first task.
 pub(crate) fn sample() -> Outcome<Talk> {
+    let ask = Ask {
+        task: Some("T-0001".parse()?),
+        before: None,
+    };
+    Ok(told()?.talk().serve(ask)?)
+}
+
+/// The question whether the shop delivers on Sundays, which waits on the owner as the item 5 of their list.
+fn sundays(ask: MessageId) -> Outcome<Vec<Record>> {
+    let at = "2026-05-04T09:10:00+00:00";
+    let item = Awaited {
+        n: 5,
+        by: LEAD.into(),
+        at: at.parse()?,
+        what: "Offer delivery on Sundays?".into(),
+        recommend: "yes".parse()?,
+        link: None,
+        run: None,
+        details: None,
+        button: None,
+    };
+    let question = Question {
+        id: "Q-0001".parse()?,
+        at: item.at,
+        asker: LEAD.into(),
+        about: About {
+            task: "T-0001".parse()?,
+            row: None,
+        },
+        what: item.what.clone(),
+        why: "One in five orders asks for a Sunday.".into(),
+        choices: Vec::new(),
+        recommend: None,
+        because: String::new(),
+        blocks: false,
+        needs: Vec::new(),
+        told: Vec::new(),
+    };
+    let put = PutToOwner {
+        id: question.id,
+        by: LEAD.into(),
+        at: item.at,
+        item: item.n,
+        advice: String::new(),
+    };
+    let sent = Mail {
+        at,
+        from: (LEAD, "lead-1"),
+        to: "owner",
+        text: &item.what,
+    };
+    let sent = Sent {
+        to: Vec::new(),
+        notice: true,
+        ..sent.sent(ask)?
+    };
+    let asked = Asked {
+        question,
+        to: "owner".into(),
+        ask,
+    };
+    Ok(vec![
+        Record::QuestionAsked(asked),
+        Record::Sent(sent),
+        Record::Awaited(item),
+        Record::QuestionPutToOwner(put),
+    ])
+}
+
+fn told() -> Outcome<Told> {
     let company = Company::of(&MEMBERS)?;
     for (nth, task) in TASKS[..2].iter().enumerate() {
         company.open(task, nth)?;
@@ -199,7 +310,21 @@ pub(crate) fn sample() -> Outcome<Talk> {
     company.record(door("Customers pay at the door, bills go to till@example.com.", None)?)?;
     company.record(door("Customers pay at the door.", Some("P-0001"))?)?;
 
+    let url = "https://github.com/acme/site/pull/12";
+    let link = PrLinked {
+        url: pull(url),
+        author: String::new(),
+    };
+    company.log("T-0001", "2026-05-03T09:00:00+00:00", "local_dev", link.into())?;
+    let merged = PrSettled {
+        url: pull(url),
+        state: PrState::Merged,
+    };
+    company.log("T-0001", "2026-05-04T08:30:00+00:00", "local_dev", merged.into())?;
+
     let desk = Desk::of(&company)?;
+    let folder = company.home.path().join("words");
+    let seen = Seen::open(&folder, Arc::clone(&desk.mail.room), desk.clock.clone());
     desk.write("2026-05-04T08:00:00Z", "T-0002", "Where do the buses stop?")?;
     let (word, asked) = desk.write("2026-05-04T09:00:00Z", "T-0001", "When can I see the calendar?")?;
     desk.read(&asked, "2026-05-04T09:01:00+00:00")?;
@@ -216,20 +341,13 @@ pub(crate) fn sample() -> Outcome<Talk> {
         ..ready.sent(id)?
     };
     desk.mail.room.add(vec![Record::Sent(answer)])?;
+    let next = desk.mail.room.read(Mailroom::next_id);
+    desk.mail.room.add(sundays(next)?)?;
     desk.write("2026-05-04T09:20:00Z", "T-0001", "Print the day on the bill too.")?;
 
-    let route = TaskTalk {
-        store: Arc::clone(company.store().reading()),
-        words: desk.mail.words,
-        room: desk.mail.room,
-        staff: company.staff(),
-        at_work: Present,
-        screens: company.screens(),
-        build: company.build(),
-        clock: desk.clock,
-    };
-    Ok(route.serve(Ask {
-        task: Some("T-0001".parse()?),
-        before: None,
-    })?)
+    Ok(Told {
+        company,
+        desk,
+        seen: Arc::new(seen),
+    })
 }

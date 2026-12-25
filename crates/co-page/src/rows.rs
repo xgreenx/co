@@ -155,7 +155,7 @@ impl Reader {
                 text: label.and_then(|label| Passage::of(&label.text, &[], &self.screen, repos).ok()),
                 owners: self.owners(row),
                 taken: *taken,
-                state: self.row_state(row, &sources.plan.open),
+                state: self.row_state(row, &sources.plan.rows, sources.plans),
                 after: first.filter_map(|first| self.line(&first.id, &first.repos)).collect(),
                 elsewhere: self.elsewhere(row, sources),
                 words: row
@@ -183,7 +183,7 @@ impl Reader {
             let first = shown.and_then(|written| {
                 Some(TaskRow {
                     row: self.line(&name.id, &repos)?,
-                    state: self.row_state(written, &plan.open),
+                    state: self.row_state(written, &plan.rows, sources.plans),
                     task: name.task,
                 })
             });

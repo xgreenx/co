@@ -175,7 +175,7 @@ impl Reader {
                         .screen
                         .names([task.as_str(), &written.line], &places.repos(task.as_str())) => {}
                 Some(written) => {
-                    let state = self.row_state(written, &plan.open);
+                    let state = self.row_state(written, &plan.rows, plans);
                     rows.extend(row.map(|row| TaskRow { task, row, state }));
                 }
             }

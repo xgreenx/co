@@ -2,6 +2,9 @@
 author = "Answer each question about this change."
 # `small` of a change of fewer than `lines` lines; the rest is named by number.
 asked_at_once = { small = 3, large = 5, lines = 100 }
+# Half of the pull requests, drawn by their branches' names, are asked this in place of the sets; `co pr halves` compares
+# the first `each` of both.
+# by_lot = { text = "Look once more for faults.", each = 700 }
 
 # A set is asked of a change in one of its `scopes`, or of each change with `any = true`:
 # [[set]]

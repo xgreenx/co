@@ -8,6 +8,7 @@ mod connection;
 mod door;
 mod made_up;
 mod office;
+mod record;
 mod room;
 mod run;
 mod say;

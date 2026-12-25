@@ -138,9 +138,25 @@ impl Say {
     /// The most characters it has.
     pub const LONGEST: usize = 40;
 
+    /// The one answer to an act that is no choice.
+    pub fn done() -> Say {
+        Say("done".to_owned())
+    }
+
+    /// Whether it is [`Say::done`].
+    pub fn is_done(&self) -> bool {
+        *self == Say::done()
+    }
+
     /// The answer's words.
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// Whether `text`, as somebody typed it, gives this answer: a phone's capital and a full stop make no other one.
+    pub fn is_given_by(&self, text: &str) -> bool {
+        let text = text.trim();
+        self.0 == text || self.0.to_lowercase() == text.trim_end_matches('.').to_lowercase()
     }
 
     /// Whether it is a plain `yes` or `no`.
@@ -232,13 +248,24 @@ impl FromStr for Choice {
 }
 
 impl Choice {
-    /// Refused unless `choices` are two answers or more, each given once, `recommended` among them.
+    /// The one answer to an act that is no choice.
+    pub fn done() -> Choice {
+        Choice {
+            say: Say::done(),
+            then: "it leaves your list".to_owned(),
+            replaces: None,
+        }
+    }
+
+    /// Refused unless `choices` are [`Choice::done`] alone, or two answers or more, each given once, `recommended` among
+    /// them.
     pub fn offered(choices: &[Choice], recommended: &Say) -> Result<(), DraftError> {
         let mut said: Vec<&str> = choices.iter().map(|choice| choice.say.as_str()).collect();
         said.sort_unstable();
         let given = said.len();
         said.dedup();
-        if given < 2 || said.len() < given {
+        let done = matches!(choices, [only] if only.say.is_done());
+        if (given < 2 && !done) || said.len() < given {
             return Err(DraftError::Choices);
         }
         match said.contains(&recommended.as_str()) {

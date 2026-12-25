@@ -61,7 +61,7 @@ impl Holds for RoomHolds<'_> {
 
 impl LiveLooks {
     /// The company over the daemon's own mailroom.
-    fn company(&self) -> Company<'_> {
+    pub fn company(&self) -> Company<'_> {
         Company {
             config: &self.config,
             build: &self.build,

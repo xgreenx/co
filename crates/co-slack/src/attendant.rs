@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard};
 
 use co_core::{
-    Approvals, At, Beginning as _, ChatMessage, ChatPerson, ChatRecord, ChatStep, ChatWords, SlackGrant, SlackPerson,
-    SlackPlace, SlackRight, SlackSettings, Whole as _,
+    Approvals, At, Beginning as _, ChatMessage, ChatPerson, SlackGrant, SlackPerson, SlackPlace, SlackRight,
+    SlackSettings, Whole as _,
 };
 use co_reader::{Ask, Earlier, Leaving, Proof, Reply};
 use jiff::{SignedDuration, Timestamp};
@@ -15,6 +15,7 @@ use crate::book::{Book, BookError};
 use crate::call::{Slack, SlackCallError, SlackSelf};
 use crate::event::Heard;
 use crate::mind::{ChatQuestion, Mind};
+use crate::record::{ChatRecord, ChatStep};
 use crate::room::Room;
 use crate::say::{Spot, Unsaid, Utterance};
 use crate::socket::ConnectionError;
@@ -22,6 +23,7 @@ use crate::team::{
     Cancelled, ChatAsker, ChatTask, Handover, News, NewsId, NewsKind, TaskNews, TaskNewsKind, Team, TeamShut,
 };
 use crate::thread::Speaker;
+use crate::words::ChatWords;
 
 const IN_CHANNEL: &str = "Please ask me in a channel.";
 const PICTURE: &str = "I can't see pictures or files. Please paste the text.";

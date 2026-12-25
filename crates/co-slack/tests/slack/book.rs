@@ -4,8 +4,8 @@ use std::fs::{self, File};
 use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 
-use co_core::{At, ChatStep};
-use co_slack::{Book, BookError, Heard};
+use co_core::At;
+use co_slack::{Book, BookError, ChatStep, Heard};
 use tempfile::TempDir;
 
 const MAY: &str = "2026-05-04T08:15:00+00:00";
@@ -26,15 +26,23 @@ fn heard(time: &str) -> Heard {
     }
 }
 
-fn open(folder: &TempDir, now: &str) -> Book {
-    Book::open(folder.path(), at(now)).expect("the record")
+/// A folder that holds the record.
+trait Holds {
+    /// The record as a start at `now` finds it.
+    fn book(&self, now: &str) -> Book;
+}
+
+impl Holds for TempDir {
+    fn book(&self, now: &str) -> Book {
+        Book::open(self.path(), at(now)).expect("the record")
+    }
 }
 
 #[test]
 fn a_restart_goes_on_with_what_is_not_done_and_hears_nothing_twice() {
     let folder = TempDir::new().expect("a folder");
     let (first, second) = (heard("1760000000.000100"), heard("1760000001.000100"));
-    let mut book = open(&folder, MAY);
+    let mut book = folder.book(MAY);
     for message in [&first, &second] {
         assert!(book.take(message, at(MAY)).expect("written").is_fresh());
     }
@@ -42,7 +50,7 @@ fn a_restart_goes_on_with_what_is_not_done_and_hears_nothing_twice() {
         .expect("written");
     drop(book);
 
-    let mut book = open(&folder, MAY);
+    let mut book = folder.book(MAY);
     assert!(!book.take(&first, at(MAY)).expect("read").is_fresh());
     let unfinished: Vec<_> = book.unfinished().map(|steps| &steps[0].message).collect();
     assert_eq!(unfinished, [&second.message()]);
@@ -58,16 +66,16 @@ fn a_line_that_a_death_cut_short_goes_and_the_next_one_stands_alone() {
     let folder = TempDir::new().expect("a folder");
     let path = folder.path().join("record.jsonl");
     let message = heard("1760000000.000100");
-    open(&folder, MAY).take(&message, at(MAY)).expect("written");
+    folder.book(MAY).take(&message, at(MAY)).expect("written");
     let mut file = File::options().append(true).open(&path).expect("the file");
     // The first of the two bytes of a letter.
     file.write_all(b"{\"v\":1,\"words\":\"\xd0").expect("written");
 
-    let mut book = open(&folder, MAY);
+    let mut book = folder.book(MAY);
     book.step(&message.message(), ChatStep::Done { answer: None }, at(MAY))
         .expect("written");
     drop(book);
-    assert_eq!(open(&folder, MAY).unfinished().count(), 0);
+    assert_eq!(folder.book(MAY).unfinished().count(), 0);
 }
 
 #[test]
@@ -84,15 +92,15 @@ fn a_line_that_is_no_record_is_told_and_nothing_is_lost_over_it() {
 fn a_message_goes_after_thirty_days() {
     let folder = TempDir::new().expect("a folder");
     let (old, new) = (heard("1760000000.000100"), heard("1760000001.000100"));
-    let mut book = open(&folder, MAY);
+    let mut book = folder.book(MAY);
     book.take(&old, at(MAY)).expect("written");
     book.take(&new, at("2026-05-20T08:15:00+00:00")).expect("written");
     drop(book);
     let written = || fs::read_to_string(folder.path().join("record.jsonl")).expect("the file");
 
-    drop(open(&folder, "2026-06-03T08:14:59+00:00"));
+    drop(folder.book("2026-06-03T08:14:59+00:00"));
     assert_eq!(written().lines().count(), 2);
-    let mut book = open(&folder, "2026-06-03T08:15:00+00:00");
+    let mut book = folder.book("2026-06-03T08:15:00+00:00");
     assert_eq!(written().lines().count(), 1);
     assert!(matches!(
         book.step(&old.message(), ChatStep::Handed, at(MAY)),
@@ -109,12 +117,12 @@ fn a_message_goes_after_thirty_days() {
 fn a_forgotten_message_leaves_no_word_and_is_not_heard_anew() {
     let folder = TempDir::new().expect("a folder");
     let message = heard("1760000000.000100");
-    let mut book = open(&folder, MAY);
+    let mut book = folder.book(MAY);
     book.take(&message, at(MAY)).expect("written");
     assert!(book.forget(&message.message()).expect("written"));
     drop(book);
 
-    let mut book = open(&folder, "2026-05-20T08:15:00+00:00");
+    let mut book = folder.book("2026-05-20T08:15:00+00:00");
     assert!(!book.take(&message, at(MAY)).expect("read").is_fresh());
     assert_eq!(book.unfinished().count(), 0);
     let answered = book.step(&message.message(), ChatStep::Done { answer: None }, at(MAY));
@@ -126,7 +134,7 @@ fn a_forgotten_message_leaves_no_word_and_is_not_heard_anew() {
     }
     // It goes with the thirty days of the message itself.
     drop(book);
-    drop(open(&folder, "2026-06-03T08:15:00+00:00"));
+    drop(folder.book("2026-06-03T08:15:00+00:00"));
     assert_eq!(written(), "");
 }
 
@@ -135,7 +143,7 @@ fn a_forgotten_message_leaves_no_word_and_is_not_heard_anew() {
 fn a_deletion_the_disk_refuses_is_refused_each_time() {
     let folder = TempDir::new().expect("a folder");
     let message = heard("1760000000.000100");
-    let mut book = open(&folder, MAY);
+    let mut book = folder.book(MAY);
     book.take(&message, at(MAY)).expect("written");
     // A folder with something in it stands where the new file goes.
     let taken = folder.path().join("record.new");
@@ -152,7 +160,7 @@ fn a_deletion_the_disk_refuses_is_refused_each_time() {
 fn a_clock_set_back_parts_no_message() {
     let folder = TempDir::new().expect("a folder");
     let (old, message) = (heard("1760000000.000100"), heard("1760000001.000100"));
-    let mut book = open(&folder, MAY);
+    let mut book = folder.book(MAY);
     book.take(&old, at(MAY)).expect("written");
     book.take(&message, at("2026-05-20T08:15:00+00:00")).expect("written");
     let before = at("2026-05-20T08:14:00+00:00");
@@ -160,15 +168,15 @@ fn a_clock_set_back_parts_no_message() {
         .expect("written");
     drop(book);
     // The first opening writes the file anew, the second reads that.
-    drop(open(&folder, "2026-06-03T08:15:00+00:00"));
-    assert_eq!(open(&folder, "2026-06-03T08:15:00+00:00").unfinished().count(), 0);
+    drop(folder.book("2026-06-03T08:15:00+00:00"));
+    assert_eq!(folder.book("2026-06-03T08:15:00+00:00").unfinished().count(), 0);
 }
 
 #[test]
 fn one_program_at_a_time_holds_the_record() {
     let folder = TempDir::new().expect("a folder");
-    let first = open(&folder, MAY);
+    let first = folder.book(MAY);
     assert!(matches!(Book::open(folder.path(), at(MAY)), Err(BookError::Held(_))));
     drop(first);
-    open(&folder, MAY);
+    folder.book(MAY);
 }

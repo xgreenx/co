@@ -77,6 +77,41 @@ impl Changed {
 }
 
 impl Freed {
+    /// The free `row` of `task` with the members of `roster` that `co take` gives it, `asked` the decisions the owner
+    /// took lately; none for a row that is not free.
+    pub fn of(
+        row: Row,
+        task: &Task,
+        roster: &Roster,
+        asked: &BTreeSet<DecisionId>,
+        limits: &StaffLimits,
+    ) -> Option<Freed> {
+        let free_for = row.free_for()?.to_owned();
+        let takers = match task.row_refusal(&row, CompanyRoles::position_of(&free_for)) {
+            Some(refusal) => Err(refusal),
+            None => Ok(roster
+                .members()
+                .iter()
+                .filter(|member| Freed::to(member, &row, task, limits))
+                .cloned()
+                .collect()),
+        };
+        let works = row.repos_in(&task.repos);
+        let passed_over = roster
+            .members()
+            .iter()
+            .filter(|member| member.role == free_for && limits.off(&member.name).is_none())
+            .filter_map(|member| limits.over(&member.name, Work::Row(&works)))
+            .collect();
+        Some(Freed {
+            asks: asked.iter().copied().filter(|id| row.cites(*id)).collect(),
+            row,
+            free_for,
+            takers,
+            passed_over,
+        })
+    }
+
     /// Whether `co take` gives `member` the free `row` of `task`.
     fn to(member: &Member, row: &Row, task: &Task, limits: &StaffLimits) -> bool {
         let session = Session {
@@ -520,32 +555,7 @@ impl Planned {
         let asked = asked();
         let mut freed: Vec<Freed> = rows
             .into_iter()
-            .filter_map(|row| {
-                let free_for = row.free_for()?.to_owned();
-                let takers = match task.row_refusal(&row, CompanyRoles::position_of(&free_for)) {
-                    Some(refusal) => Err(refusal),
-                    None => Ok(roster
-                        .members()
-                        .iter()
-                        .filter(|member| Freed::to(member, &row, task, limits))
-                        .cloned()
-                        .collect()),
-                };
-                let works = row.repos_in(&task.repos);
-                let passed_over = roster
-                    .members()
-                    .iter()
-                    .filter(|member| member.role == free_for && limits.off(&member.name).is_none())
-                    .filter_map(|member| limits.over(&member.name, Work::Row(&works)))
-                    .collect();
-                Some(Freed {
-                    asks: asked.iter().copied().filter(|id| row.cites(*id)).collect(),
-                    row,
-                    free_for,
-                    takers,
-                    passed_over,
-                })
-            })
+            .filter_map(|row| Freed::of(row, task, roster, &asked, limits))
             .collect();
         freed.sort_by_key(|one| one.asks.is_empty());
         freed
