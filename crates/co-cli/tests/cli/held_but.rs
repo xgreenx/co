@@ -6,9 +6,10 @@ use std::fs;
 use std::sync::Arc;
 
 use co_cli::cmd::daemon::Daemon;
+use co_cli::cmd::msg::ring::Company;
 use co_cli::cmd::offer::LiveOffers;
 use co_core::daemon::{Request, Route as _};
-use co_core::{At, Build, Home, Way, WordId};
+use co_core::{At, Build, Home, StaffLimits, Way, WordId};
 use co_fixtures::member_name;
 use co_fixtures::store::git;
 use co_fixtures::tasks::TaskFolder;
@@ -22,9 +23,10 @@ use co_messages::word::{NotSaid, Said, ShowRoute, Word};
 use co_review::next_piece::{GivenPiece, PieceRoute};
 use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER};
-use co_store::store::StoreError;
+use co_store::store::{Store, StoreError};
 use co_watch::duty::Duty as _;
 use co_watch::resolved::{Resolved, ResolvedTold};
+use co_watch::ring::Staff as _;
 use jiff::Timestamp;
 use serde_json::value::RawValue;
 use tempfile::TempDir;
@@ -268,6 +270,24 @@ fn a_hold_that_leaves_rows_out_is_the_managers_and_every_member_reads_it() {
     assert_eq!(case.next("dev-1"), next);
     case.lifts();
     assert!(!case.next("dev-1").contains("held"));
+}
+
+/// Breaks: end the turns of all members while a hold leaves rows out; or go on ringing while it leaves none out.
+#[test]
+fn a_hold_that_leaves_rows_out_stops_no_turn() {
+    let case = Case::new();
+    case.plans();
+    let stops = || {
+        let store = Arc::new(Store::folder(case.folder.root()));
+        let kept = Arc::new(KeptStaff::of(Arc::clone(store.reading())));
+        let company = Company::of(Arc::clone(store.reading()), kept, StaffLimits::default());
+        company.read().held()
+    };
+    case.holds(&["Fee"]);
+    assert_eq!(stops(), Some(false));
+    case.lifts();
+    case.holds(&[]);
+    assert_eq!(stops(), Some(true));
 }
 
 /// Breaks: let a row outside be taken; hold the rows left out too; or keep a member from ending the row it has.
