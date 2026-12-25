@@ -715,6 +715,31 @@ impl Questioning {
         needing
     }
 
+    /// Ends `open` with the item `item` of the owner's list, whose answer goes to its asker and who needs it. Refused
+    /// while its task or a row waits for it: that would go on before the owner answered.
+    fn same(&self, by: &answer::Asking, scene: &Scene, open: &Open, item: u32) -> Result<Answered, Refusal> {
+        let id = open.question.id;
+        if let Some(waits) = self.awaits(open)? {
+            return Err(QuestionError::Awaited { id, waits, item }.into());
+        }
+        let needing = self.needing(open);
+        let mut hearing: Vec<String> = needing.iter().flat_map(|whom| scene.members(whom)).collect();
+        hearing.push(scene.directory().heir(&open.question.asker).to_owned());
+        let what = self.heard_by(item, &hearing)?;
+        let words = format!("item {item} of {OWNER}'s list asks it already, and its answer goes to you too: {what}");
+        let given = Given {
+            said: words.clone(),
+            struck: &[],
+            listed: None,
+            joins: Some(item),
+            how: How::Answered {
+                words,
+                struck: Vec::new(),
+            },
+        };
+        self.settle(by.into(), scene, open, given)
+    }
+
     /// Ends `open` with an answer: its asker and who needs it are woken with the whole text, and the task's lead, who is
     /// told and the managers a question came to the owner by read one line at their next turn, with who needs it and is
     /// off.

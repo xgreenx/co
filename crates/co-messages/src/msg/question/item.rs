@@ -1,18 +1,17 @@
 //! An item a manager adds to the owner's list: a question of its task where only the owner's word ends it.
 
-use co_core::company::OWNER;
 use co_core::details::{Belongs, Draft};
 use co_core::{Refusal, TaskId};
 use co_store::roster::Session;
 use co_store::task::{TaskFile, Tasks as _};
 use co_store::{Plan, What};
 
-use super::{Given, QuestionError, Questioning, Scene};
+use super::{QuestionError, Questioning};
 use crate::answer::{self, Answer};
 use crate::awaited::{Add, AddRoute, Item, Join, JoinRoute, NotListed, Others};
-use crate::messages::questions::{How, Open};
+use crate::messages::questions::Open;
 use crate::messages::record::{AwaitedJoined, Record};
-use crate::question::{About, Answered, AskRoute, Asking, Placed, Whom};
+use crate::question::{About, AskRoute, Asking, Placed, Whom};
 
 impl Add {
     /// It as a question of its task, which each member and each row of that task it holds up waits for. None for an item
@@ -73,33 +72,8 @@ impl Answer<AddRoute> for Questioning {
 }
 
 impl Questioning {
-    /// Ends `open` with the item `item` of the owner's list, whose answer goes to its asker and who needs it. Refused
-    /// while its task or a row waits for it: that would go on before the owner answered.
-    pub(super) fn same(&self, by: &answer::Asking, scene: &Scene, open: &Open, item: u32) -> Result<Answered, Refusal> {
-        let id = open.question.id;
-        if let Some(waits) = self.awaits(open)? {
-            return Err(QuestionError::Awaited { id, waits, item }.into());
-        }
-        let needing = self.needing(open);
-        let mut hearing: Vec<String> = needing.iter().flat_map(|whom| scene.members(whom)).collect();
-        hearing.push(scene.directory().heir(&open.question.asker).to_owned());
-        let what = self.heard_by(item, &hearing)?;
-        let words = format!("item {item} of {OWNER}'s list asks it already, and its answer goes to you too: {what}");
-        let given = Given {
-            said: words.clone(),
-            struck: &[],
-            listed: None,
-            joins: Some(item),
-            how: How::Answered {
-                words,
-                struck: Vec::new(),
-            },
-        };
-        self.settle(by.into(), scene, open, given)
-    }
-
     /// What goes on once `open` ends: its task, where it holds that, or a row of a plan that names it.
-    fn awaits(&self, open: &Open) -> Result<Option<String>, Refusal> {
+    pub(crate) fn awaits(&self, open: &Open) -> Result<Option<String>, Refusal> {
         let question = &open.question;
         if question.blocks {
             return Ok(Some(question.about.task.to_string()));
@@ -120,7 +94,7 @@ impl Questioning {
 
     /// The line of the item `n`, whose answer each of `members` may hear: that of a task whose texts stay with its
     /// members goes to those alone.
-    fn heard_by(&self, n: u32, members: &[String]) -> Result<String, Refusal> {
+    pub(crate) fn heard_by(&self, n: u32, members: &[String]) -> Result<String, Refusal> {
         let (what, task) = self.sending.room.read(|mailroom| {
             let item = mailroom.awaited_item(n).ok_or(NotListed(n))?;
             let task: Option<TaskId> = item.details.as_ref().and_then(|details| details.task.clone());
