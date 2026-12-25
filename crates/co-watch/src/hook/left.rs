@@ -44,6 +44,13 @@ impl Left {
     }
 }
 
+/// How much was said of a pull request in its task.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Said {
+    entries: usize,
+    tags: Vec<String>,
+}
+
 /// An open pull request in the task that holds its reviews.
 pub(crate) struct Reviewed {
     pr: PullRequestRef,
@@ -79,6 +86,15 @@ impl Reviewed {
                 .to_owned(),
             task: index.share(task)?,
         })
+    }
+
+    /// What was said of it so far: how many entries its thread has, and its tags. What it waits for at a head stands until
+    /// one of them changes, or GitHub's side of it.
+    pub(crate) fn said(&self) -> Said {
+        Said {
+            entries: self.task.thread(&(&self.pr).into()).len(),
+            tags: self.task.tags.get(&self.pr).cloned().unwrap_or_default(),
+        }
     }
 
     /// What it waits for at `head`.

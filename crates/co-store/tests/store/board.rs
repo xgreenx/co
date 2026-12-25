@@ -480,7 +480,7 @@ fn the_page_of_a_task_holds_what_is_open() -> Outcome {
         )
     };
     let untold = page(None)?.to_string();
-    assert!(untold.contains("how far they are is not known"), "{untold}");
+    assert!(untold.contains("how far they are is not told yet"), "{untold}");
     let page = page(Some(&stages))?;
 
     assert_eq!(

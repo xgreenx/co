@@ -4,24 +4,26 @@ use std::sync::{Arc, Mutex};
 
 use co_core::company::PROGRAM_REPOSITORY;
 use co_core::daemon::Serves as _;
-use co_core::{Build, Config, PrRow, PrSettled, PrState, StaffLimits};
+use co_core::{Build, Config, Decision, PrRow, PrSettled, PrState, StaffLimits};
 use co_fixtures::clock::Hands;
 use co_fixtures::github::{Asked, Batch, FakeGitHub, ci_at};
-use co_fixtures::tasks::{AT, TaskFolder, URL, commit_id, linked, pull, session};
+use co_fixtures::tasks::{AT, HEAD, REPO, TaskFolder, URL, commit_id, linked, pull, session, verdict_of};
 use co_github::{Carry, KeptCarry, Known, RollupState, Settlement, Title};
 use co_messages::members::KeptStaff;
 use co_store::Stage;
 use co_store::steps::StepRow;
 use co_store::task::TaskFile;
+use co_watch::event::GitHubEvent;
 use co_watch::headchecks::HeadChecks;
+use co_watch::hook::Kind;
+use co_watch::prs::Hears as _;
 use co_watch::stages::{Ask, StageReads, Stages};
 use tempfile::TempDir;
 
 use crate::moves::room;
 
 const AUTHOR: &str = "local_developer";
-const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
-const MERGE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const MERGE: &str = "cccccccccccccccccccccccccccccccccccccccc";
 /// The commit this program was built at, as a release build names it.
 const BUILT: &str = "bbbbbbbb";
 
@@ -104,6 +106,8 @@ impl Epic {
             questions: room,
             built: Some(BUILT.to_owned()),
             held: Mutex::default(),
+            lacks: Mutex::default(),
+            reading: Mutex::default(),
             clock: Arc::new(Hands::at(AT.parse().expect("a moment"))),
         }
     }
@@ -198,4 +202,49 @@ fn a_row_nobody_told_of_is_left_out() {
         assert_eq!(stage(&stages, "Door"), Some(Stage::NotStarted));
         assert!(stages.failed.is_some());
     }
+}
+
+/// What a request lacks is kept until something moves it: a verdict in its thread, or an event of its repository. Breaks:
+/// leave what was said out of `KeptLacks::stands`; hear no push; forget it at another repository's push.
+#[test]
+fn what_a_request_lacks_stands_until_it_moves() {
+    let epic = Epic::open();
+    let reads = epic.reads(github());
+    let next = || {
+        let stages = reads.serve(Ask::default()).expect("the store reads");
+        let oven = stages.rows.values().find(|row| row.requests == [pull(URL)]);
+        oven.unwrap_or_else(|| panic!("{stages:#?}")).next.clone()
+    };
+    let kept = || reads.lacks.lock().expect("an unpoisoned lock").len();
+    assert!(next().contains("approves"), "{}", next());
+    assert_eq!(kept(), 1);
+
+    let changes = verdict_of("team-lead", Decision::Changes);
+    epic.folder
+        .append(
+            &epic.task,
+            &session("local_team-lead"),
+            changes.into(),
+            Some("Mend it."),
+        )
+        .expect("a verdict");
+    assert_eq!(next(), "its member answers the changes asked for");
+
+    let push = |repo: &str| GitHubEvent {
+        delivery: None,
+        kind: Kind::Push,
+        repo: repo.parse().expect("a repo"),
+        number: None,
+        head: None,
+        outside: None,
+        going: false,
+        change: None,
+        branch: Some("main".to_owned()),
+        workflow: None,
+        base: None,
+    };
+    reads.hear(&push("ada/elsewhere"));
+    assert_eq!(kept(), 1);
+    reads.hear(&push(REPO));
+    assert_eq!(kept(), 0);
 }

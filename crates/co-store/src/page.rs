@@ -162,7 +162,7 @@ impl Page {
             }
             Some(RowStages { sum, .. }) if sum.is_empty() => String::new(),
             Some(RowStages { sum, .. }) => format!("how far they are: {sum}\n"),
-            None => "how far they are is not known: the daemon did not tell\n".to_owned(),
+            None => "how far they are is not told yet: ask again in a minute\n".to_owned(),
         };
         let mut rows = plan.open_rows();
         rows.sort_by(|one, other| orders.by_row(task, one, other));

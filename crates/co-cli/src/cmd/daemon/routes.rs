@@ -765,8 +765,11 @@ impl<'d> Routes<'d> {
             questions: self.room.clone(),
             built: Provenance::here().commit().map(str::to_owned),
             held: Mutex::default(),
+            lacks: Mutex::default(),
+            reading: Mutex::default(),
             clock: self.clock.clone(),
         };
+        let stages = Arc::new(stages);
         let queue = Runs::home(home)
             .inspect_err(|error| tracing::error!(%error, "co daemon: the page shows no run of this machine"))
             .ok();
@@ -789,6 +792,7 @@ impl<'d> Routes<'d> {
         let mut hears: Vec<Arc<dyn Hears>> = vec![
             self.carry.clone(),
             prs.clone(),
+            stages.clone(),
             presses,
             self.followed.runs.clone(),
             self.followed.conflicts.clone(),
@@ -808,7 +812,7 @@ impl<'d> Routes<'d> {
             Arc::new(arrivals),
             Arc::new(approves),
             prs,
-            Arc::new(stages),
+            stages,
             self.versions.clone(),
             Arc::new(wakes),
             Arc::new(titles),

@@ -1677,8 +1677,9 @@ impl fmt::Display for Tagged<'_> {
     }
 }
 
-/// How long the answer on the stages may take: at the daemon's first one it asks GitHub about each merged request.
-const STAGES: Duration = Duration::from_secs(50);
+/// How long a command waits for the stages, which it prints beside its own lines. The daemon's first answer asks GitHub
+/// about each request and takes longer: it reads on, and the next ask has it.
+const STAGES: Duration = Duration::from_secs(3);
 
 /// The holds as the daemon tells them.
 struct Told<'c, 'a>(&'c crate::Company<'a>);
@@ -1708,7 +1709,11 @@ impl crate::Company<'_> {
     /// How far each open row of `task` is, or of every open task without one, as the daemon tells it.
     pub(crate) fn stages(&self, task: Option<&TaskId>) -> Result<Stages, Refusal> {
         let asked = ask::<StagesRoute>(self.daemon()?, &stages::Ask { task: task.cloned() }, STAGES);
-        asked.map_err(|e| Refusal::new(format!("how far the subtasks are is not known: {e}")))
+        asked.map_err(|e| {
+            Refusal::new(format!(
+                "how far the subtasks are is not told yet, so ask again in a minute: {e}"
+            ))
+        })
     }
 
     /// [`Company::acting`] for who only looks.

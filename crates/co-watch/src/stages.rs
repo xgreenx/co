@@ -19,10 +19,14 @@ use co_store::steps::{RowSteps, Steps};
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Task, TaskFile, Tasks as _};
 use co_store::{Lacks, Next, Requested, Row, RowRequest, Stage, Stood, Waits};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::headchecks::HeadChecks;
-use crate::hook::left::{Left, Reviewed};
+use crate::event::GitHubEvent;
+use crate::headchecks::{HeadChecks, PERIOD};
+use crate::hook::Kind;
+use crate::hook::left::{Left, Reviewed, Said};
+use crate::prs::Hears;
 
 /// How many requests GitHub is asked about side by side.
 const AT_ONCE: usize = 8;
@@ -174,8 +178,41 @@ pub struct StageReads<G> {
     pub built: Option<String>,
     /// Whether this program holds the merge of each request asked about, which never changes while it runs.
     pub held: Mutex<HashMap<PullRequestRef, bool>>,
+    /// What the approves of each open request lack, as last worked out.
+    pub lacks: Mutex<HashMap<PullRequestRef, KeptLacks>>,
+    /// Held over a read of GitHub, so that asks at once read it once.
+    pub reading: Mutex<()>,
     /// The clock.
     pub clock: Arc<dyn Clock + Send + Sync>,
+}
+
+/// What a request's approves lack, and what that was worked out from: it stands until one of these changes, an event names
+/// the request or moves a branch of its repository, or it is [`PERIOD`] old.
+pub struct KeptLacks {
+    head: Sha,
+    said: Said,
+    at: Timestamp,
+    lacks: Lacks,
+}
+
+impl KeptLacks {
+    fn stands(&self, head: &Sha, said: &Said, now: Timestamp) -> bool {
+        self.head == *head && self.said == *said && now.duration_since(self.at).unsigned_abs() < PERIOD
+    }
+}
+
+impl<G: Send + Sync> Hears for StageReads<G> {
+    fn hear(&self, event: &GitHubEvent) {
+        let mut kept = self.lacks.lock().whole();
+        kept.retain(|pr, _| {
+            let moved = match event.kind {
+                Kind::Push => true,
+                Kind::PullRequest => event.number.is_none_or(|number| number == pr.number),
+                _ => false,
+            };
+            pr.repo != event.repo || !moved
+        });
+    }
 }
 
 /// The requests of the rows asked for, as GitHub and the reviews tell them.
@@ -257,19 +294,29 @@ impl<G: GitHub + Send + Sync> StageReads<G> {
             checks.iter().map(of).collect()
         })?;
         let github = self.checks.github();
-        let mut open = Vec::with_capacity(reviewed.len());
+        let now = self.clock.now();
+        let mut open = Vec::new();
+        let kept = self.lacks.lock().whole();
         for (pr, ci, reviewed) in reviewed {
             match reviewed {
                 _ if ci.draft => drop(told.stands.insert(pr.clone(), Requested::Draft)),
-                Some(reviewed) => open.push((pr, ci, reviewed)),
+                Some(reviewed) => {
+                    let (checks, said) = (Checks::from(ci), reviewed.said());
+                    let kept = kept.get(pr).filter(|kept| kept.stands(&ci.head, &said, now));
+                    match kept.map(|kept| kept.lacks.clone()) {
+                        Some(lacks) => drop(told.stands.insert(pr.clone(), Requested::Open { checks, lacks })),
+                        None => open.push((pr, ci, reviewed, said)),
+                    }
+                }
                 None => {}
             }
         }
-        let lefts = at_once(open, |(pr, ci, reviewed)| {
+        drop(kept);
+        let lefts = at_once(open, |(pr, ci, reviewed, said)| {
             let ask = |carry: &mut Carry<'_>| reviewed.left(&ci.head, &self.config, &*github, carry);
-            (pr, Checks::from(ci), self.carry.lend(ask))
+            (pr, ci, said, self.carry.lend(ask))
         });
-        for (pr, checks, left) in lefts {
+        for (pr, ci, said, left) in lefts {
             let lacks = match left {
                 Ok(Left::Changes(_)) => Lacks::Changes,
                 Ok(Left::Reviews(groups)) => Lacks::Approves(groups.unwrap_or_default()),
@@ -279,6 +326,14 @@ impl<G: GitHub + Send + Sync> StageReads<G> {
                     continue;
                 }
             };
+            let kept = KeptLacks {
+                head: ci.head.clone(),
+                said,
+                at: now,
+                lacks: lacks.clone(),
+            };
+            self.lacks.lock().whole().insert(pr.clone(), kept);
+            let checks = Checks::from(ci);
             told.stands.insert(pr.clone(), Requested::Open { checks, lacks });
         }
         Ok(())
@@ -378,8 +433,10 @@ impl<G: GitHub + Send + Sync> Serves for StageReads<G> {
                 rows.push((task, row, requests));
             }
         }
+        let reading = self.reading.lock().whole();
         self.open(&Vec::from_iter(open), &mut told)?;
         self.merged(&Vec::from_iter(merged), &mut told);
+        drop(reading);
 
         let mut stages = Stages::default();
         for (task, row, prs) in rows {
