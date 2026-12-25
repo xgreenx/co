@@ -1,8 +1,8 @@
 //! The rows their member works on no more. One whose member left the staff or is set to off is free again at once. Where
-//! nothing shows work on a row for a day, its member is asked, and the row is free again once the question stood open for
-//! a day. A day is 24 hours in which the member could work: none counts in which nobody did, the owner held all work, or
-//! the member was at its plan's limit or stuck at a question in its window. One that stood at a question there for a day
-//! by the clock keeps its rows, and the leads of their tasks hear it. The log says what `co` knows of the work, the member
+//! nothing shows work on a row for 4 hours, its member is asked, and the row is free again once the question stood open
+//! for one. Only hours in which the member could work count: none in which nobody did, the owner held all work, or the
+//! member was at its plan's limit or stuck at a question in its window. One that stood at a question there for a day by
+//! the clock keeps its rows, and the leads of their tasks hear it. The log says what `co` knows of the work, the member
 //! and the task's lead hear it, and the duty over the rows that wait no more offers it.
 
 mod clones;
@@ -19,7 +19,7 @@ use co_messages::messages::record::Wake;
 use co_messages::msg::notices::{NoticeError, WatcherSends};
 use co_run::{Entry, Runs, RunsError};
 use co_store::raised::{Stands, TaskQuestions, TellsQuestions as _};
-use co_store::roster::{Roster, RosterError};
+use co_store::roster::{EndedHold, Hold, Roster, RosterError};
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Task, TaskFile, Tasks as _};
 use co_store::{OwnerCell, Row, Waits};
@@ -33,9 +33,12 @@ use crate::rowfree::clones::{Clones, Worked};
 use crate::rowfree::still::Still;
 use crate::unbegun::Attendance;
 
-/// How long a member could work and nothing shows work on its row until it is asked, and how long the question stands
-/// until the row is free.
-const QUIET: SignedDuration = SignedDuration::from_hours(24);
+/// How long a member could work and nothing shows work on its row until it is asked.
+const QUIET: SignedDuration = SignedDuration::from_hours(4);
+/// How long it could answer until the row is free again.
+const ANSWER: SignedDuration = SignedDuration::from_hours(1);
+/// How long a member stands at a question in its window until the leads hear it.
+const STUCK: SignedDuration = SignedDuration::from_hours(24);
 /// How often the duty looks.
 const PACE: Duration = Duration::from_secs(60 * 60);
 
@@ -155,6 +158,10 @@ struct Look {
     runs: Vec<Entry>,
     /// When nobody worked.
     still: Still,
+    /// The owner's hold, while it stands.
+    hold: Option<Hold>,
+    /// The holds that were lifted.
+    ended_holds: Vec<EndedHold>,
     /// When each member with a taken row could not work, by its name.
     members: BTreeMap<String, Still>,
     now: Timestamp,
@@ -179,17 +186,21 @@ impl<'l> Taken<'l> {
             return None;
         };
         let named = task.names.iter().find(|(_, name)| *name == by);
+        let mut still = look.still.and(look.members.get(by));
+        for ended in look.ended_holds.iter().filter(|ended| ended.holds(&task.id, row.id())) {
+            still.add(ended.began.into(), ended.ended.into());
+        }
         Some(Taken {
             look,
             task,
             row,
             by,
             session: named.map(|(session, _)| session.as_str()),
-            still: look.still.and(look.members.get(by)),
+            still,
         })
     }
 
-    /// Whether something holds the row with its taker: what it waits for, a day of its own, an open request, or a
+    /// Whether something holds the row with its taker: the owner's hold, what it waits for, a day of its own, an open request, or a
     /// question of its taker that nobody has answered. A request of the taker that names no row may be for this one.
     fn held(&self) -> bool {
         let Taken {
@@ -204,7 +215,8 @@ impl<'l> Taken<'l> {
             named => named.iter().any(|named| named == row.id()),
         });
         let asks = |stands: &Stands| matches!(stands, Stands::Open { asker, .. } if Some(asker.as_str()) == *session);
-        request
+        look.hold.as_ref().is_some_and(|hold| hold.holds(&task.id, row.id()))
+            || request
             || look.waits.wait(&task.id, row).is_some()
             || row.due().iter().any(|day| *day >= look.now.utc_day())
             || look.questions.asked(&task.id).any(|raised| asks(&raised.stands))
@@ -251,6 +263,11 @@ impl<'l> Taken<'l> {
     /// Whether the taker could work for [`QUIET`] since `last`.
     fn quiet(&self, last: Timestamp) -> bool {
         self.still.outside(last, self.look.now) >= QUIET
+    }
+
+    /// Whether the taker had the time to answer that it was told.
+    fn unanswered(&self, asked: &Asked) -> bool {
+        self.still.outside(asked.at, self.look.now) >= ANSWER
     }
 
     /// What `co` knows of the work, with the clone that `clones` changed last, for the one who goes on with it.
@@ -310,11 +327,8 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
         let questions = self.sends.room.of(&ids)?;
         let steps = all.iter().flat_map(|task| &task.events);
         let steps = steps.filter(|step| step.session != WATCHER).map(|step| step.at.into());
-        // No pass runs while a hold stands, so each is over.
-        let mut still = Still::between(steps, now);
-        for (from, to) in Roster::of(&*self.store)?.ended_holds {
-            still.add(from.into(), to.into());
-        }
+        let still = Still::between(steps, now);
+        let Roster { hold, ended_holds, .. } = Roster::of(&*self.store)?;
         let staff = self.attendance.rows()?;
         let waits = Waits::of(all, |id| self.store.text(id, TaskFile::Plan), now, &questions)?;
         let rows = open.iter().flat_map(|task| waits.rows(&task.id));
@@ -324,6 +338,8 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
         });
         Ok(Look {
             still,
+            hold,
+            ended_holds,
             members: self.members(&takers.collect(), &staff, told, now)?,
             staff,
             waits,
@@ -402,7 +418,7 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
             return Ok(Found::Worked(asked));
         }
         match asked.filter(|asked| asked.answered.is_none()) {
-            Some(asked) if taken.quiet(asked.at) => {
+            Some(asked) if taken.unanswered(&asked) => {
                 let because = format!("shows no work on it since {} and did not answer", At::from(last));
                 Ok(Found::Over(taken.left(because, &clones, &worked)))
             }
@@ -411,7 +427,7 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
                 let (id, row) = (&taken.task.id, taken.row.id());
                 let text = format!(
                     "{id} row `{row}`, which you took, shows no work since {}. Do you still work on it? Then say so with \
-                     `{} msg taken` and this message's id. Without an answer it is free again in a day.",
+                     `{} msg taken` and this message's id. Without an answer it is free again in an hour.",
                     At::from(last),
                     self.co.display()
                 );
@@ -452,7 +468,7 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
                 told: false,
             });
             let from = question.since.map_or(question.seen, Timestamp::from);
-            if !question.told && look.now.duration_since(from) >= QUIET {
+            if !question.told && look.now.duration_since(from) >= STUCK {
                 question.told = true;
                 // A lead that stands there itself can't decide.
                 tells.extend(rows.into_iter().map(|(lead, rows)| {

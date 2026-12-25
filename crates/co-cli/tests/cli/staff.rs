@@ -405,6 +405,7 @@ fn a_member_reads_the_owners_hold_before_its_card() -> Outcome {
         at,
         entry: "u-1".into(),
         words: "stop all".into(),
+        except: Default::default(),
     };
     hall.staff(held, "staff hold")?;
     let held = CardText {

@@ -21,7 +21,7 @@ use co_messages::queue::{HeldPr, Item};
 use co_review::company::{Assignment, Company, CompanyError};
 use co_review::holds::Holds;
 use co_review::link::{Link, LinkedFrom};
-use co_review::live::Live;
+use co_review::live::{Live, Reads};
 use co_review::merge::{MergeRequest, Merging, Trunk};
 use co_review::verdict::Judgment;
 use co_store::Plan;
@@ -31,7 +31,7 @@ use co_store::raised::{TaskQuestions, TellsQuestions};
 use co_store::roster::{Change, FOLDER};
 use co_store::spec::Spec;
 use co_store::store::{Store, StoreError};
-use co_store::task::{NoCarry, TaskFile, Tasks as _, Who};
+use co_store::task::{NoCarry, NoReviews, TaskFile, Tasks as _, Who};
 use serde::de::IgnoredAny;
 use tempfile::TempDir;
 
@@ -280,7 +280,12 @@ impl Office {
 
     /// The approve of `key` on the first request of `task_id` at its head.
     fn approve(&self, github: &FakeGitHub, key: &str, task_id: &str) -> Outcome<Result<(), CompanyError>> {
-        let live = Live::read(github, &self.config, &FIRST.parse()?, Some(&commit_id(HEAD)));
+        let reads = Reads {
+            github,
+            config: &self.config,
+            approvals: &NoReviews,
+        };
+        let live = Live::read(&reads, &FIRST.parse()?, Some(&commit_id(HEAD)));
         let judged = self.member(key).verdict(&Judgment {
             task_id,
             subject: &subject(FIRST),
