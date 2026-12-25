@@ -58,6 +58,7 @@ mod staff;
 mod stand_in;
 mod task;
 mod triggers;
+mod unlisted;
 mod watch;
 mod word;
 mod write;

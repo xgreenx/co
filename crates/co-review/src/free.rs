@@ -11,7 +11,7 @@ use co_store::task::{Task, Tasks as _};
 use co_store::{Label, Row};
 
 use crate::company::{Company, CompanyError};
-use crate::last_row::{Board, Wait};
+use crate::last_row::Board;
 use crate::take::{Taker, Takes as _};
 
 /// A free row of an open task.
@@ -24,21 +24,26 @@ pub struct FreeRow {
 }
 
 impl FreeRow {
-    /// The free ones of `rows`, the unfinished rows of `task`'s plan, that `co take` gives `member` and that wait for
-    /// nothing.
-    pub(crate) fn among<'r>(member: &Member, rows: &'r [Row], task: &Task, limits: &StaffLimits) -> Vec<&'r Row> {
+    /// The free ones of `rows`, the unfinished rows of `task`'s plan, that `co take` gives `member`.
+    pub(crate) fn among<'r>(
+        member: &Member,
+        rows: &'r [Row],
+        task: &Task,
+        limits: &StaffLimits,
+    ) -> impl Iterator<Item = &'r Row> {
         let session = Session {
             id: member.session.clone(),
             claude: None,
         };
-        let taker = Taker {
-            member,
-            session: &session,
-            limits,
-        };
         let free = rows.iter().filter(|row| row.free_for().is_some());
-        free.filter(|row| Wait::of(row, rows).is_none() && task.take_refusal(&taker, row).is_none())
-            .collect()
+        free.filter(move |row| {
+            let taker = Taker {
+                member,
+                session: &session,
+                limits,
+            };
+            task.take_refusal(&taker, row).is_none()
+        })
     }
 }
 

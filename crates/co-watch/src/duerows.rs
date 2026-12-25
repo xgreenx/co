@@ -65,16 +65,10 @@ struct Planned {
 
 impl Planned {
     fn of(task: &Task, roster: &Roster) -> Planned {
-        let gone: BTreeSet<String> = task
-            .members
-            .keys()
-            .filter(|member| roster.by_session(member).is_none())
-            .cloned()
-            .collect();
         let closed = task.steps.last().filter(|_| !task.open());
         Planned {
             id: task.id.clone(),
-            lead: task.lead(&gone).unwrap_or(MANAGER).to_owned(),
+            lead: task.standing_lead(roster).unwrap_or(MANAGER).to_owned(),
             closed: closed.map(|step| step.at.into()),
         }
     }

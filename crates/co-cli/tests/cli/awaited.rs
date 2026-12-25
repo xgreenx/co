@@ -5,7 +5,7 @@ use clap::Parser;
 use co_cli::cmd::awaited::button::{Acts, ButtonArgs, Wanted};
 use co_cli::cmd::awaited::{DetailsArgs, WaitAdd, WaitCommand, WaitDone, WaitList, WaitShow};
 use co_core::daemon::Unanswered;
-use co_core::details::{Details, Draft};
+use co_core::details::{Choice, Details, Draft, Say};
 use co_core::{Build, Refusal};
 use co_github::MergeMethod;
 use co_messages::awaited::{
@@ -157,7 +157,7 @@ fn an_added_item_is_printed_with_what_ends_it() {
         let daemon = Scripted::new().then(&item(4, link));
         let add = WaitAdd {
             what: "Merge the menu.".to_owned(),
-            recommend: "yes".parse().expect("an answer"),
+            recommend: Some("yes".parse().expect("an answer")),
             task: None,
             details: DetailsArgs::default(),
             pr: link.map(|link| link.parse().expect("a PR")),
@@ -187,6 +187,33 @@ fn an_item_needs_a_recommendation() {
     assert!(Typed::try_parse_from(["wait", "add", "Pick a name.", "--recommend", "yes: now"]).is_err());
     let typed = Typed::try_parse_from(["wait", "add", "Pick a name.", "--recommend", "no"]);
     assert!(typed.is_ok_and(|typed| matches!(typed.command, WaitCommand::Add(_))));
+}
+
+/// Break: leave the choice out, and the daemon refuses the item for want of `--choice`.
+#[test]
+fn an_act_alone_ends_with_done() {
+    let add = ["wait", "add", "Test the menu.", "--act", "Open it and order a loaf."];
+    let typed = Typed::try_parse_from(add).expect("an act alone");
+    let daemon = Scripted::new().then(&Item {
+        recommend: Say::done(),
+        ..item(4, None)
+    });
+    let (code, said) = daemon.printed(typed.command).expect("an answer");
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert!(said.contains(" They say `done` when it is. Since "), "{said}");
+    let asked = daemon.asked::<AddRoute>(0).0;
+    assert_eq!(asked.recommend, Say::done());
+    assert_eq!(asked.details.choices, Some(vec![Choice::done()]));
+    assert_eq!(Choice::offered(&[Choice::done()], &Say::done()), Ok(()));
+
+    let half = [
+        &add[..],
+        &["--choice", "yes: it opens", "--choice", "no: it stays shut"],
+    ]
+    .concat();
+    let typed = Typed::try_parse_from(half).expect("choices without advice");
+    let refused = Scripted::new().printed(typed.command);
+    assert!(refused.is_err_and(|refused| refused.to_string().contains("--recommend")));
 }
 
 /// Break: take a pull request's link for a run, or both at once.

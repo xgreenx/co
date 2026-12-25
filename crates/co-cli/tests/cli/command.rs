@@ -779,6 +779,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "task new Postcards --repo a/b --slack S-0007",
                 "assign T-0001 team-lead local_x --name x",
                 "take T-0001 Core",
+                "finish T-0001 Core",
                 "unassign T-0001 local_x",
                 "handover local_x local_y",
                 "plan T-0001 plan.md --body-file - --base-file a.md",
