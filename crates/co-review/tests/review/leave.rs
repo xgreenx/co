@@ -5,13 +5,16 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use co_core::{Body, Left, PrLinked, PrRow, PrRowLeft, PrSettled, PrState, PushRef, QuestionId, System, TaskId};
+use co_core::{
+    Body, Left, PrLinked, PrRow, PrRowLeft, PrSettled, PrState, PushRef, QuestionId, System, TakeSaid, TaskId,
+};
 use co_fixtures::pr;
 use co_fixtures::store::git;
 use co_fixtures::tasks::pull;
 use co_review::company::Took;
 use co_review::leave::{HowFar, Leaving};
 use co_review::pr_row::RowOfPr;
+use co_review::wanted::Wanted;
 use co_store::raised::{Answer, Stands};
 use co_store::roster::Change;
 use co_store::roster::Roster;
@@ -20,7 +23,7 @@ use co_store::task::{Task, Tasks as _};
 use crate::fixture::{Desk, LATER, Outcome, Refused, question, unanswered};
 
 /// A plan with one row free for a developer.
-const PLAN: &str = "| row | owner | state | points |\n|---|---|---|---|\n| A. the gate | free (developer) | open | 3 |\n| B. the door | free (developer) | open | 3 |\n";
+const PLAN: &str = "| row | owner | state | points |\n|---|---|---|---|\n| A. the gate | free (developer) | open | 1 |\n| B. the door | free (developer) | open | 1 |\n";
 
 /// How far a member came, each part said.
 fn summary() -> HowFar {
@@ -39,7 +42,14 @@ fn desk() -> Outcome<Desk> {
     fs::write(desk.path("plan.md"), PLAN)?;
     desk.hire("dev-9", "developer", "claude")?;
     desk.hire("dev-10", "developer", "claude")?;
-    desk.co("dev-9").take(desk.id(), "A")?;
+    let alone = Wanted {
+        said: TakeSaid {
+            alone: Some("the door is another's".to_owned()),
+            ..TakeSaid::default()
+        },
+        ..Wanted::from("A")
+    };
+    desk.co("dev-9").take(desk.id(), alone)?;
     desk.co("dev-10").take(desk.id(), "B")?;
     Ok(desk)
 }

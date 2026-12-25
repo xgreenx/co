@@ -1350,7 +1350,7 @@ fn a_freed_row_is_offered_to_developers_with_no_row_to_work_on() {
         ("dev-down", "G"),
         ("dev-full", "H"),
     ] {
-        let ran = case.co(key, &["take", &case.task, row], "");
+        let ran = case.co(key, &["take", &case.task, row, "--whole", "one piece"], "");
         assert_eq!(ran.code, Some(0), "{}", ran.err);
     }
     case.commit_plan();
