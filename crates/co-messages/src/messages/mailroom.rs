@@ -866,8 +866,9 @@ impl Mailroom {
     }
 
     /// What `run`, which stands as `now` at `at`, appends: each item it ends taken off the owner's list, and one message
-    /// to each manager who added one and each member who joined it; then, once the run ended, one to each manager an approval was told to. An
-    /// approval's message rides, since the run goes on by itself; its end, or a rejection, wakes.
+    /// to each manager who added one and each member who joined it; then, once the run ended, one to each manager who
+    /// added an item that an approval took off. An approval's message rides, since the run goes on by itself; its end,
+    /// or a rejection, wakes.
     pub(crate) fn run_moved(&self, run: &RunRef, now: &RunNow, at: At) -> Vec<Record> {
         let mut records = Vec::new();
         let mut told: BTreeMap<(&str, RunEnding), Vec<&Awaited>> = BTreeMap::new();
@@ -934,8 +935,8 @@ impl Mailroom {
     }
 
     /// What an `ending` of `pr`, which came at `at`, appends: each item waiting on it taken off the owner's list, and
-    /// one message to each manager who added one and each member who joined it. An approval ends no item added after it, nor one
-    /// whose button merges: that waits for the merge.
+    /// one message to each manager who added one and each member who joined it. An approval ends no item added after it,
+    /// nor one whose button merges: that waits for the merge.
     pub(crate) fn ending(&self, pr: &PullRequestRef, ending: &Ending, at: At) -> Vec<Record> {
         let over = |item: &&Awaited| match ending {
             Ending::Approved(_) => item.at <= at && !matches!(item.button, Some(Act::Merge { .. })),
