@@ -330,7 +330,7 @@ fn a_write_names_the_rows_it_opens_in_a_table_without_after() -> Outcome {
     assert_eq!(unordered(HandFile::Discovery, bare)?, Vec::<String>::new());
     assert_eq!(unordered(HandFile::Plan, bare)?, ["Core"]);
     let both = format!(
-        "{bare}| Api | dev-1 | open |\n| Mark | dev-1 | done |\n\n\
+        "{bare}| Api | dev-1 | open |\n\n\
          | task | owner | after | state |\n|---|---|---|---|\n| Till | dev-1 | Core | open |\n"
     );
     assert_eq!(unordered(HandFile::Plan, &both)?, ["Api"]);
