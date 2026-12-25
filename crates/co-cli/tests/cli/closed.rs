@@ -549,6 +549,7 @@ fn a_pattern_in_a_program_s_text_counts_where_the_program_can_fill_it_in() -> Ou
         text(
             "import json\nwant = {'02:18': 'rest', '04:32': '~/**', '06:04': '/open/*/a'}\nprint(len(want), open('rows').read().split('\\n', 1))",
         ),
+        text("a = {'b': '/open/*/a'}\nprint(a.copy())"),
         "cd ~/w; python3 -c \"print('/open/*/a' in open('a.js').read())\" 2>/dev/null; ls | head".to_owned(),
     ] {
         assert!(!desk.refuses(&line)?, "refused: {line}");
@@ -603,6 +604,9 @@ fn a_pattern_in_a_program_s_text_counts_where_the_program_can_fill_it_in() -> Ou
         text("f = {0: open}[0]\nprint('/open/*/a')"),
         text("from pathlib import Path\nPath('a').replace('b')\nprint('/open/*/a')"),
         text("from pathlib import Path\nPath('a').chmod(511)\nprint('/open/*/a')"),
+        text("from pathlib import Path\nPath('a').copy('run.sh')\nprint('/open/*/a')"),
+        text("from pathlib import Path\nPath('a').move_into('w')\nprint('/open/*/a')"),
+        text("from pathlib import Path\nto = Path('a').copy\nto('b')\nprint('/open/*/a')"),
         text("import os\nx = os\nprint('/open/*/a')"),
         text("import random\nrandom._os.remove('a')\nprint('/open/*/a')"),
         text("ｏｐｅｎ('run.sh', 'w')\nprint('/open/*/a')"),

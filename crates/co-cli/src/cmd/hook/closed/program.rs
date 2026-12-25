@@ -44,7 +44,8 @@ static REACHES: LazyLock<Regex> = pattern!(
     | getattr | globals | locals | \bvars\b | builtins | modules | importlib | pickle | marshal | ctypes | \bpty\b | runpy
     | __ | \bsys\s*\.\s*path\b
     | write | \bdump\s*\( | \bfile\s*= | \bstd(?:out|err)\s*=[^=] | fileio | setattr | delattr
-    | rename | link | chmod | mkdir | rmdir | truncate | \btouch\b"#
+    | rename | link | chmod | mkdir | rmdir | truncate | \btouch\b
+    | \.\s*(?:copy|move)(?:_into)?\b\s*(?:$|[^\s(]|\(\s*[^\s)])"#
 );
 /// The function that opens a file, or a path's own; a folder of this name is none.
 static OPENS: LazyLock<Regex> = pattern!(r"(?:^|[^/\w])open\b");
