@@ -11,6 +11,7 @@ use co_core::{
     Account, AskedMethod, At, Build, ByHand, Changed, Config, ConfigError, Critical, GateName, Group, Groups,
     MergeTable, PushRef, Repo, RouteName, Ruling, SettingsReader, System, WATCHER, Waiting,
 };
+use jiff::SignedDuration;
 use serde::Deserialize;
 use tempfile::TempDir;
 use toml::Table;
@@ -70,17 +71,17 @@ impl Rewritten {
 
 /// Break: default to on, or need the line.
 #[test]
-fn a_plan_s_write_asks_about_its_split_only_where_the_routing_table_says_so() {
+fn a_plan_s_write_asks_for_its_split_and_its_steps_only_where_the_routing_table_says_so() {
     let company = Rewritten::new();
     let asks = || {
-        Config::load(&company.build())
-            .expect("the tables load")
-            .routing
-            .asks_split
+        let routing = Config::load(&company.build()).expect("the tables load").routing;
+        (routing.asks_split, routing.asks_steps)
     };
-    assert!(!asks());
+    assert_eq!(asks(), (false, false));
     company.rewrite("routing.toml", "", "asks_split = true\n");
-    assert!(asks());
+    assert_eq!(asks(), (true, false));
+    company.rewrite("routing.toml", "", "asks_steps = true\n");
+    assert_eq!(asks(), (true, true));
 }
 
 /// Break: take a missing line for every member, or read `all` as the name of one.
@@ -814,6 +815,9 @@ fn a_change_merges_by_itself_only_where_the_table_leaves_it_to_nobody() {
     let readme = [("README.md", None)];
 
     let config = with(table).expect("the table loads");
+    assert_eq!(config.approvals.merge.wait_by_itself(), SignedDuration::ZERO);
+    let waits = with(&format!("{table}wait = \"5m\"\n")).expect("the table loads");
+    assert_eq!(waits.approvals.merge.wait_by_itself(), SignedDuration::from_mins(5));
     assert_eq!(by_hand(&config, &app, &readme, &["design"]), None);
     assert_eq!(by_hand(&config, &app, &[], &[]), Some(ByHand::Unlisted));
     assert_eq!(by_hand(&config, &site, &readme, &[]), Some(ByHand::Repo(site)));
