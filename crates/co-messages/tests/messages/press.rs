@@ -768,7 +768,8 @@ fn a_press_that_waits_goes_on_after_a_restart() {
 /// alone; or by the item's number alone.
 #[test]
 fn a_press_ends_with_the_daemon_where_file_and_log_tell_two_things() {
-    let changes: [(&str, fn(String) -> Option<String>); 6] = [
+    type Change = fn(String) -> Option<String>;
+    let changes: [(&str, Change); 6] = [
         ("no file", |_| None),
         ("a file that does not read", |file| Some(file.replace('}', ""))),
         ("a later version", |file| Some(file.replace("\"v\":1", "\"v\":2"))),
