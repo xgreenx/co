@@ -628,7 +628,7 @@ fn only_the_owner_of_a_row_is_asked_what_went_wrong() -> Outcome {
 /// Break: take any text for an answer, and `nothing` ends every row again.
 #[test]
 fn an_answer_is_a_note_or_a_reason_of_a_few_words() {
-    for text in ["1=N-0012", "2=once the runner had no disk"] {
+    for text in ["1=N-0001", "2=once the runner had no disk"] {
         let answer: MetAnswer = text.parse().expect("an answer");
         assert_eq!(answer.to_string(), text);
     }
@@ -637,8 +637,8 @@ fn an_answer_is_a_note_or_a_reason_of_a_few_words() {
         "1=once",
         "1=once bad luck",
         "1=oncethe runner had none",
-        "N-0012",
-        "x=N-0012",
+        "N-0001",
+        "x=N-0001",
     ] {
         assert!(text.parse::<MetAnswer>().is_err(), "{text}");
     }

@@ -107,63 +107,118 @@ struct Open {
     after_yes: bool,
 }
 
-/// What of `red` and of the reviews of `prs` in a task's `events` is worth a question once the row's owner, the session `owner`,
-/// ends it. A no that no yes followed lasted until its pull request was settled, or until `now`. The dearest first,
-/// [`MOST`] at most.
-pub fn met(events: &[Event], owner: &str, prs: &[PullRequestRef], red: &[RedRun], now: Timestamp) -> Vec<Met> {
-    let mut met = reviews(events, owner, prs, now);
-    met.extend(runs(red));
-    met.sort_by_key(|met| std::cmp::Reverse(met.took));
-    met.truncate(MOST);
-    met
+/// The records of a row's work, as its owner ends it.
+#[derive(Clone, Copy, Debug)]
+pub struct Work<'w> {
+    /// The events of its task.
+    pub events: &'w [Event],
+    /// The owner's session.
+    pub owner: &'w str,
+    /// The pull requests it leaves.
+    pub prs: &'w [PullRequestRef],
+    /// Its red runs.
+    pub red: &'w [RedRun],
+    /// When it ends.
+    pub now: Timestamp,
 }
 
-fn reviews(events: &[Event], owner: &str, prs: &[PullRequestRef], now: Timestamp) -> Vec<Met> {
-    let mut met = Vec::new();
-    // Each reviewer's last word on each pull request: none after a yes.
-    let mut said: BTreeMap<(&PullRequestRef, &str), Option<Open>> = BTreeMap::new();
-    let mut names: BTreeMap<&str, &str> = BTreeMap::new();
-    let mut settled: BTreeMap<&PullRequestRef, Timestamp> = BTreeMap::new();
-    for event in events {
-        let at = Timestamp::from(event.at);
-        if let Body::PrSettled(end) = &event.body {
-            settled.insert(&end.url, at);
-        }
-        let Body::Verdict(verdict) = &event.body else { continue };
-        let Subject::PullRequest(pr) = &verdict.subject else {
-            continue;
-        };
-        if event.session == owner || !prs.contains(pr) || verdict.beside.is_some() {
-            continue;
-        }
-        if !verdict.name.is_empty() {
-            names.insert(&event.session, &verdict.name);
-        }
-        let place = (pr, event.session.as_str());
-        match verdict.decision {
-            Decision::Changes => {
-                let after_yes = matches!(said.get(&place), Some(None));
-                let open = said.entry(place).or_default().get_or_insert(Open {
-                    since: at,
-                    findings: 0,
-                    after_yes,
-                });
-                open.findings += verdict.findings.len();
+impl Work<'_> {
+    /// What of its reviews and runs is worth a question, the dearest first, [`MOST`] at most. A no that no yes followed
+    /// lasted until its pull request was settled, or until now.
+    pub fn met(self) -> Vec<Met> {
+        let mut met = self.reviews();
+        met.extend(self.runs());
+        met.sort_by_key(|met| std::cmp::Reverse(met.took));
+        met.truncate(MOST);
+        met
+    }
+
+    fn reviews(self) -> Vec<Met> {
+        let Work {
+            events,
+            owner,
+            prs,
+            now,
+            ..
+        } = self;
+        let mut met = Vec::new();
+        // Each reviewer's last word on each pull request: none after a yes.
+        let mut said: BTreeMap<(&PullRequestRef, &str), Option<Open>> = BTreeMap::new();
+        let mut names: BTreeMap<&str, &str> = BTreeMap::new();
+        let mut settled: BTreeMap<&PullRequestRef, Timestamp> = BTreeMap::new();
+        for event in events {
+            let at = Timestamp::from(event.at);
+            if let Body::PrSettled(end) = &event.body {
+                settled.insert(&end.url, at);
             }
-            Decision::Approve => {
-                if let Some(Some(open)) = said.insert(place, None) {
-                    met.extend(open.ended(place, &names, at));
+            let Body::Verdict(verdict) = &event.body else { continue };
+            let Subject::PullRequest(pr) = &verdict.subject else {
+                continue;
+            };
+            if event.session == owner || !prs.contains(pr) || verdict.beside.is_some() {
+                continue;
+            }
+            if !verdict.name.is_empty() {
+                names.insert(&event.session, &verdict.name);
+            }
+            let place = (pr, event.session.as_str());
+            match verdict.decision {
+                Decision::Changes => {
+                    let after_yes = matches!(said.get(&place), Some(None));
+                    let open = said.entry(place).or_default().get_or_insert(Open {
+                        since: at,
+                        findings: 0,
+                        after_yes,
+                    });
+                    open.findings += verdict.findings.len();
+                }
+                Decision::Approve => {
+                    if let Some(Some(open)) = said.insert(place, None) {
+                        met.extend(open.ended(place, &names, at));
+                    }
                 }
             }
         }
-    }
-    for (place, open) in said {
-        if let Some(open) = open {
-            let until = settled.get(place.0).copied().unwrap_or(now);
-            met.extend(open.ended(place, &names, until));
+        for (place, open) in said {
+            if let Some(open) = open {
+                let until = settled.get(place.0).copied().unwrap_or(now);
+                met.extend(open.ended(place, &names, until));
+            }
         }
+        met
     }
-    met
+
+    /// The commands that ended red again and again, and all other red runs together where they took long.
+    fn runs(self) -> Vec<Met> {
+        let mut by_command: BTreeMap<&str, (usize, SignedDuration)> = BTreeMap::new();
+        for run in self.red {
+            let (times, took) = by_command.entry(&run.command).or_default();
+            *times += 1;
+            *took = took.saturating_add(run.took);
+        }
+        let (again, rest): (Vec<_>, Vec<_>) = by_command.into_iter().partition(|(_, (times, _))| *times >= AGAIN);
+        let mut met: Vec<Met> = again
+            .into_iter()
+            .map(|(command, (times, took))| Met {
+                what: What::Again {
+                    command: command.to_owned(),
+                    times,
+                },
+                took,
+            })
+            .collect();
+        let times = rest.iter().map(|(_, (times, _))| times).sum();
+        let took = rest
+            .iter()
+            .fold(SignedDuration::ZERO, |all, (_, (_, took))| all.saturating_add(*took));
+        if took >= LONG {
+            met.push(Met {
+                what: What::Red { times },
+                took,
+            });
+        }
+        met
+    }
 }
 
 impl Open {
@@ -188,36 +243,4 @@ impl Open {
         };
         Some(Met { what, took })
     }
-}
-
-/// The commands that ended red again and again, and all other red runs together where they took long.
-fn runs(red: &[RedRun]) -> Vec<Met> {
-    let mut by_command: BTreeMap<&str, (usize, SignedDuration)> = BTreeMap::new();
-    for run in red {
-        let (times, took) = by_command.entry(&run.command).or_default();
-        *times += 1;
-        *took = took.saturating_add(run.took);
-    }
-    let (again, rest): (Vec<_>, Vec<_>) = by_command.into_iter().partition(|(_, (times, _))| *times >= AGAIN);
-    let mut met: Vec<Met> = again
-        .into_iter()
-        .map(|(command, (times, took))| Met {
-            what: What::Again {
-                command: command.to_owned(),
-                times,
-            },
-            took,
-        })
-        .collect();
-    let times = rest.iter().map(|(_, (times, _))| times).sum();
-    let took = rest
-        .iter()
-        .fold(SignedDuration::ZERO, |all, (_, (_, took))| all.saturating_add(*took));
-    if took >= LONG {
-        met.push(Met {
-            what: What::Red { times },
-            took,
-        });
-    }
-    met
 }

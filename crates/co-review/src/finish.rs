@@ -21,7 +21,7 @@ use co_store::{Plan, Row, Wait, Waits};
 use jiff::Timestamp;
 
 use crate::company::{Company, CompanyError, not_one};
-use crate::hindsight::{self, Met, RedRun, RedRuns, RunsOf};
+use crate::hindsight::{Met, RedRun, RedRuns, RunsOf, Work};
 use crate::plan::{HandFile, LastPlanned, Planned};
 
 mod met;
@@ -679,7 +679,14 @@ impl Company<'_> {
             return Vec::new();
         }
         let prs: Vec<PullRequestRef> = results.iter().filter_map(|result| result.parse().ok()).collect();
-        hindsight::met(&ending.task.events, own, &prs, red, now)
+        let work = Work {
+            events: &ending.task.events,
+            owner: own,
+            prs: &prs,
+            red,
+            now,
+        };
+        work.met()
     }
 
     /// The one row of `plan` that `words` name.

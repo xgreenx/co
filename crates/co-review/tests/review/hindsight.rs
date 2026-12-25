@@ -3,7 +3,7 @@
 use co_core::{At, Body, Decision, Event, Verdict};
 use co_fixtures::pr;
 use co_fixtures::tasks::pull;
-use co_review::hindsight::{Met, RedRun, met};
+use co_review::hindsight::{Met, RedRun, Work};
 use jiff::{SignedDuration, Timestamp};
 
 use crate::fixture::approve;
@@ -45,8 +45,14 @@ fn red(command: &str, times: usize, minutes: i64) -> Vec<RedRun> {
 
 /// What is told of a row that leaves [`ONE`] and ends 100 minutes after its take.
 fn told(events: &[Event], red: &[RedRun]) -> Vec<String> {
-    let met = met(events, OWNER, &[pull(ONE)], red, minute(100));
-    met.iter().map(Met::to_string).collect()
+    let work = Work {
+        events,
+        owner: OWNER,
+        prs: &[pull(ONE)],
+        red,
+        now: minute(100),
+    };
+    work.met().iter().map(Met::to_string).collect()
 }
 
 /// Break: count from the reviewer's last no, and a round of three noes is as short as its last.
