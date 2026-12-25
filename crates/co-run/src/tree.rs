@@ -66,8 +66,7 @@ impl Files {
     /// The lane of `command` over them. The build of one package that is of no repository and takes no code but the
     /// registry's is short; a program that it starts may take any time.
     pub fn lane(&self, command: &[String]) -> Lane {
-        let elsewhere = command.iter().any(|word| word.starts_with("--manifest-path"));
-        let cargo = matches!(command, [program, verb, ..] if program == "cargo" && verb != "run") && !elsewhere;
+        let cargo = Files::cargo_here(command) && command.get(1).is_some_and(|verb| verb != "run");
         let top = self.folder.as_os_str().is_empty();
         let small = cargo && top && self.repo.is_none() && Manifest::of(&self.clone).is_some_and(|its| its.alone());
         if small { Lane::Short } else { Lane::of(command) }
@@ -101,12 +100,16 @@ impl Files {
         })
     }
 
+    /// Whether `command` has cargo build what the folder it is asked in belongs to.
+    fn cargo_here(command: &[String]) -> bool {
+        let elsewhere = command.iter().any(|word| word.starts_with("--manifest-path"));
+        command.first().is_some_and(|program| program == "cargo") && !elsewhere
+    }
+
     /// Refuses a `cargo` command in a folder of the clone that no package holds.
     pub fn builds(&self, command: &[String]) -> Result<(), Refusal> {
-        let elsewhere = command.iter().any(|word| word.starts_with("--manifest-path"));
-        let cargo = command.first().is_some_and(|program| program == "cargo") && !elsewhere;
         let mut folders = self.folder.ancestors();
-        if !cargo || folders.any(|folder| self.clone.join(folder).join("Cargo.toml").is_file()) {
+        if !Files::cargo_here(command) || folders.any(|folder| self.clone.join(folder).join("Cargo.toml").is_file()) {
             return Ok(());
         }
         Err(Refusal::new(format!(
