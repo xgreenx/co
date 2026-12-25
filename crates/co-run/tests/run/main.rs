@@ -1148,6 +1148,70 @@ fn a_build_keeps_each_program_it_made_until_its_clone_builds_it_again_or_a_day_i
     assert!(programs(second).is_empty());
 }
 
+/// Breaks: let the programs stay on a full disk; remove them on one with room.
+#[test]
+fn programs_of_ended_runs_go_once_the_disk_has_too_little_room() {
+    let machine = Machine::new();
+    let run = machine.add(machine.what(&["true"]));
+    assert_eq!(machine.ended(run), State::Ended(End::Passed));
+    let folder = machine.path(&format!("runs/{run}.programs"));
+    fs::create_dir(&folder).expect("a folder");
+    fs::write(folder.join("tool"), "built").expect("a program");
+
+    machine.runs.spare_programs(0).expect("the disk");
+    assert_eq!(machine.runs.programs(run).expect("a folder").len(), 1);
+    machine.runs.spare_programs(u64::MAX).expect("the disk");
+    assert!(machine.runs.programs(run).expect("a folder").is_empty());
+}
+
+/// Breaks: take any clone without a repository for a small package; look past a path, a git or a workspace dependency.
+#[test]
+fn the_build_of_one_package_with_no_code_but_the_registry_s_is_short() {
+    let machine = Machine::new();
+    let clone = machine.clone();
+    let package = "[package]\nname = \"tool\"\nversion = \"0.1.0\"\n";
+    let build = ["cargo", "build"].map(str::to_owned);
+    let lane = |manifest: &str| {
+        fs::write(clone.join("Cargo.toml"), manifest).expect("a manifest");
+        Files::of(&clone).expect("its files").lane(&build)
+    };
+    for more in [
+        "",
+        "[workspace]\n",
+        "[dependencies]\nserde = \"1\"\njiff = { version = \"0.2\", features = [\"serde\"] }\n",
+    ] {
+        assert_eq!(lane(&format!("{package}{more}")), Lane::Short, "{more}");
+    }
+    for more in [
+        "[dependencies]\nengine = { path = \"../engine\" }\n",
+        "[build-dependencies]\nengine = { git = \"https://github.com/ada/engine\" }\n",
+        "[target.'cfg(unix)'.dev-dependencies]\nengine = { path = \"../engine\" }\n",
+        "[dependencies]\nengine.workspace = true\n[workspace.dependencies]\nengine.path = \"../engine\"\n",
+        "[workspace]\nmembers = [\"engine\"]\n",
+        "[patch.crates-io]\nserde = { path = \"../serde\" }\n",
+    ] {
+        assert_eq!(lane(&format!("{package}{more}")), Lane::Main, "{more}");
+    }
+    assert_eq!(lane("[workspace]\n"), Lane::Main);
+
+    fs::write(clone.join("Cargo.toml"), package).expect("a manifest");
+    let files = Files::of(&clone).expect("its files");
+    let main = [
+        "cargo build --manifest-path=../engine/Cargo.toml",
+        "cargo run --example turns",
+        "forge build",
+    ];
+    for line in main {
+        let command: Vec<String> = line.split(' ').map(str::to_owned).collect();
+        assert_eq!(files.lane(&command), Lane::Main, "{line}");
+    }
+    let ours = Files {
+        repo: "ada/engine".parse().ok(),
+        ..files
+    };
+    assert_eq!(ours.lane(&build), Lane::Main);
+}
+
 /// Break: keep an example where a program of its name stands.
 #[test]
 fn an_example_and_a_program_of_one_name_are_both_kept() {

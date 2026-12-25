@@ -383,6 +383,7 @@ impl AddArgs {
             Some(why) if self.mac.is_some() => return Err(Refusal::new(format!("no `--mac` here: {why}"))),
             why => self.server.or(why),
         };
+        let lane = files.lane(&self.command);
         let mut what = What {
             owner: Caller::of(queue.company)?.name,
             task: self.task,
@@ -392,7 +393,7 @@ impl AddArgs {
             folder: files.folder,
             commit: files.commit,
             tree: Some(files.tree),
-            lane: Lane::of(&self.command),
+            lane,
             command: self.command,
             front: self.front,
             alone: front.is_some_and(|front| front.alone),
@@ -634,12 +635,12 @@ impl TurnArgs {
             serde_json::from_str(&self.entry).map_err(|error| Refusal::new(format!("co run turn: no run: {error}")))?;
         let what = entry.what.clone();
         // A hold goes alone, so it needs no settings, and starts where they do not read.
-        let places = if what.command.is_empty() {
-            Places::default()
+        let (places, least) = if what.command.is_empty() {
+            (Places::default(), None)
         } else {
             let lanes = Lanes::of(queue.company.build())?;
             lanes.admits(&what.command)?;
-            lanes.places()
+            (lanes.places(), lanes.programs_need_gb())
         };
         let stop = StaffHold {
             store: Arc::clone(queue.company.reader()?),
@@ -655,6 +656,11 @@ impl TurnArgs {
                 }
                 Ok(_) => {}
                 Err(error) => tracing::warn!(%error, "co run: GitHub's answer did not read, so the command runs"),
+            }
+            if let Some(least) = least.filter(|_| turn.lane() != Lane::Away)
+                && let Err(error) = queue.runs.spare_programs(least)
+            {
+                tracing::warn!(%error, "co run: programs of ended runs stay");
             }
             let script = queue.script(what.repo.as_ref(), turn.lane())?;
             let Some(back) = turn.run(script, &SystemClock)? else {
