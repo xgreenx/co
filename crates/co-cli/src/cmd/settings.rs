@@ -1,4 +1,8 @@
-//! `settings`: the files of the company's `build/`, each read as the services, the hooks and the launchers read it.
+//! `settings`: the files of the company's `build/`, each read as the services, the hooks and the launchers read it, and
+//! `settings check`: what they and the company's texts must say.
+
+pub mod check;
+pub mod expected;
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -36,6 +40,7 @@ use co_watch::weekly::WeeklyRuns;
 use co_web::{WebPage, sample};
 use serde::de::IgnoredAny;
 
+use self::check::Found;
 use crate::cmd::hook::repaired::ShellToml;
 use crate::cmd::hook::triggers::Table;
 use crate::cmd::hook::unlisted::AsksToml;
@@ -58,6 +63,11 @@ enum Alone {
     Acts {
         /// The folder of `acts.toml`.
         folder: PathBuf,
+    },
+    /// Read a checkout's settings and texts, ask them each line of `build/expected.toml`, and list all that is wrong.
+    Check {
+        /// The checkout; without it the main one.
+        folder: Option<PathBuf>,
     },
     /// Read the owner's page from a folder, whole, as `co page` does at its start, and compare the answers it was built
     /// for with this program's.
@@ -100,6 +110,14 @@ impl Command for SettingsArgs {
                         .print(format_args!("{answers} answers have every field that the page reads\n"))?,
                 }
                 return Ok(ExitCode::SUCCESS);
+            }
+            Some(Alone::Check { folder }) => {
+                let found = Found::at(&folder.unwrap_or(main))?;
+                ctx.out.print(&found)?;
+                return Ok(match found.is_empty() {
+                    true => ExitCode::SUCCESS,
+                    false => ExitCode::FAILURE,
+                });
             }
             None => {}
         }

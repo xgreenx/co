@@ -147,6 +147,11 @@ impl Table {
 }
 
 impl Table {
+    /// Whether it has the rule `name`.
+    pub(crate) fn names(&self, name: &str) -> bool {
+        self.rule.iter().any(|rule| rule.name.as_str() == name)
+    }
+
     /// Its rules, in the table's order.
     pub fn rules(&self) -> &[Rule] {
         &self.rule
