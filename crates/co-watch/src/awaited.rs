@@ -11,8 +11,8 @@ use co_store::{Plan, What};
 
 /// A store whose plans name what their rows wait for.
 pub(crate) trait Awaited {
-    /// Each thing of one kind, as `pick` takes it, that an unfinished row of an open plan names, with the first task that
-    /// names it.
+    /// Each thing of one kind, as `pick` takes it, that an unfinished row of an open plan waits or is held for, with the
+    /// first task that names it.
     fn awaited<T: Ord>(&self, pick: impl Fn(What) -> Option<T>) -> Result<BTreeMap<T, String>, LoadError>;
 
     /// Writes into the log of `task` that it came.
@@ -24,7 +24,8 @@ impl Awaited for Store {
         let mut awaited = BTreeMap::new();
         for task in self.tasks()?.tasks.iter().filter(|task| task.open()) {
             let rows = Plan::from(self.text(&task.id, TaskFile::Plan)?.as_str()).rows();
-            let needs = rows.into_iter().filter(|row| !row.closed()).flat_map(|row| row.needs);
+            let open = rows.into_iter().filter(|row| !row.closed());
+            let needs = open.flat_map(|row| row.held_for().into_iter().chain(row.needs));
             for one in needs.filter_map(|need| pick(need.what)) {
                 awaited.entry(one).or_insert_with(|| task.id.clone());
             }
