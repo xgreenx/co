@@ -135,6 +135,13 @@ impl Item {
         })
     }
 
+    /// Whether `text` gives an answer that it offers: a choice or what is recommended. Whatever else the owner types
+    /// may be a question back, so it leaves the item open.
+    pub fn offers(&self, text: &str) -> bool {
+        let mut choices = self.details.iter().flat_map(|details| &details.choices);
+        self.recommend.is_given_by(text) || choices.any(|choice| choice.say.is_given_by(text))
+    }
+
     /// What it asks, with its link where the text holds none: a decision is found by the pull request it links.
     pub fn named(&self) -> String {
         match self.link.as_ref().filter(|link| !link.stands_in(&self.what)) {

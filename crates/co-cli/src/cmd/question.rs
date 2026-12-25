@@ -7,7 +7,7 @@ use std::str::FromStr;
 use clap::Args;
 use co_core::daemon::{Daemon, ask};
 use co_core::details::{Choice, Draft, Say};
-use co_core::{DecisionId, MemberName, QuestionId, Refusal};
+use co_core::{DecisionId, MemberName, QuestionId, Refusal, WordId};
 use co_messages::question::{About, AnswerRoute, Answered, Answering, AskRoute, Asking, Placed, Reply, Whom};
 use co_messages::queue::{QueueCheck, Stop};
 
@@ -98,10 +98,10 @@ pub struct AnswerArgs {
     /// The question, `Q-0001`.
     pub id: QuestionId,
     /// The answer: one of its choices, or your own words.
-    #[arg(required_unless_present_any = ["up", "take_back", "decision"], conflicts_with_all = ["up", "take_back", "decision"])]
+    #[arg(required_unless_present_any = ["up", "take_back", "decision", "word"], conflicts_with_all = ["up", "take_back", "decision", "word"])]
     pub answer: Option<String>,
     /// Somebody its asker named who doesn't get the answer; once for each.
-    #[arg(long, conflicts_with_all = ["up", "take_back", "decision"])]
+    #[arg(long, conflicts_with_all = ["up", "take_back", "decision", "word"])]
     pub strike: Vec<Whom>,
     /// Pass it to the next in line, with what you advise. A manager's goes on the owner's list, with `--step`, `--by`
     /// and `--undo`; the rest comes from the question where you leave it out.
@@ -116,6 +116,10 @@ pub struct AnswerArgs {
     /// End it with a decision the owner took elsewhere since it was asked; a manager's alone.
     #[arg(long, value_name = "P-…", conflicts_with_all = ["up", "take_back"])]
     pub decision: Option<DecisionId>,
+    /// End it with what the owner wrote to it on the page, where the words decide it though they are none of its
+    /// answers; for its asker or a manager.
+    #[arg(long, value_name = "W-…", conflicts_with_all = ["up", "take_back", "decision"])]
+    pub word: Option<WordId>,
     /// Take back your own question, or as a manager one that is with the owner; it is answered by nobody then.
     #[arg(long)]
     pub take_back: bool,
@@ -194,15 +198,16 @@ impl AnswerArgs {
                 "what the owner needs beside a question goes with `--up \"<your advice>\"`",
             ));
         }
-        let act = match (self.up, self.decision) {
-            (Some(advice), _) => Reply::Up {
+        let act = match (self.up, self.decision, self.word) {
+            (Some(advice), ..) => Reply::Up {
                 advice,
                 details: Box::new(details),
                 recommend: self.recommend,
             },
-            (None, Some(decision)) => Reply::Decision { decision },
-            (None, None) if self.take_back => Reply::TakeBack,
-            (None, None) => Reply::Answer {
+            (None, Some(decision), _) => Reply::Decision { decision },
+            (None, None, Some(word)) => Reply::Word { word },
+            (None, None, None) if self.take_back => Reply::TakeBack,
+            (None, None, None) => Reply::Answer {
                 words: self.answer.unwrap_or_default(),
                 strike: self.strike,
             },

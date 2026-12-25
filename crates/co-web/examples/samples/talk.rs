@@ -92,12 +92,12 @@ impl Desk {
         } = Config::load(&Build::compiled())?;
         let clock = Arc::new(Hand::at("2026-05-04T08:00:00Z")?);
         let room = company.room(Vec::new())?;
-        let words = Words::open(
+        let words = Arc::new(Words::open(
             &company.home.path().join("words"),
             Arc::new(Led),
             approvals.clone(),
             clock.clone(),
-        );
+        ));
         let limits = Arc::new(StaffLimits::default());
         let questions = Questioning {
             sending: Sending {
@@ -112,12 +112,12 @@ impl Desk {
             },
             store: Arc::clone(company.store().reading()),
             routing: routing.clone(),
-            deciding: Arc::new(Deciding::by(Arc::new(Unasked))),
+            deciding: Arc::new(Deciding::by(Arc::new(Unasked), Arc::clone(&words))),
             build: company.build(),
         };
         let mail = WordMail {
             store: company.store(),
-            words: Arc::new(words),
+            words,
             room: Arc::clone(&room),
             staff: company.staff(),
             limits,
