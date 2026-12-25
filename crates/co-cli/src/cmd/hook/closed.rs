@@ -219,6 +219,27 @@ static SEARCH: LazyLock<Regex> =
 static STARTED: LazyLock<Regex> = pattern!(r"^\s*cd\s+(?:/|~/)[A-Za-z0-9._/-]*[ \t]*(?:&&|;|\n)");
 /// A line that sets the variable `HOME`, or names it otherwise than to read it.
 static MOVES_HOME: LazyLock<Regex> = pattern!(r"(?:^|[^${\w])HOME\b");
+/// What may change the folder of the shell, or what a word of it does.
+const MOVERS: [&str; 18] = [
+    "-",
+    ".",
+    "alias",
+    "autoload",
+    "builtin",
+    "cd",
+    "chdir",
+    "emulate",
+    "enable",
+    "eval",
+    "nocorrect",
+    "noglob",
+    "popd",
+    "pushd",
+    "setopt",
+    "shopt",
+    "source",
+    "trap",
+];
 /// What ends a word of a line.
 const ENDS: &str = " \t\n;|&()<>";
 /// The programs that match a wildcard by rules of their own, where the shell hands it on as it stands.
@@ -984,6 +1005,8 @@ struct Asks {
     line: String,
     /// With its variables in place, but for those that hold what a command prints.
     filled: String,
+    /// Whether it begins with a `cd` that nothing runs in front of, a heredoc's text included.
+    starts: bool,
 }
 
 impl Asks {
@@ -1062,6 +1085,7 @@ impl Look<'_> {
             self.asks = Some(Asks {
                 line: Ran::without_heredocs(line),
                 filled: written(),
+                starts: STARTED.is_match(line),
             });
         }
         self.depth += 1;
@@ -1136,7 +1160,7 @@ impl Look<'_> {
         let ended = self.folder.clone();
         let within = self.within;
         // A line that begins with its one `cd` has left the folder it started in before anything else ran.
-        let started = Some(started).filter(|_| !self.settled);
+        let started = (!self.settled).then_some(started);
         let named = lines.iter().find_map(|Inner { line, as_file }| {
             self.within = within || !as_file || self.hands_on;
             let folders = [started, Some(&*ended).filter(|ended| Some(*ended) != started)];
@@ -1230,7 +1254,7 @@ impl Look<'_> {
         if named.is_some() {
             return named;
         }
-        if matches!(ran.program.as_str(), "." | "cd" | "eval" | "popd" | "pushd" | "source") {
+        if MOVERS.contains(&ran.program.as_str()) {
             self.moves += 1;
             self.settled = false;
         }
@@ -1245,7 +1269,7 @@ impl Look<'_> {
                 if ran.program == "pushd" {
                     self.pushed.push(left);
                 }
-                let started = self.asks.as_ref().is_some_and(|asks| STARTED.is_match(&asks.line));
+                let started = self.asks.as_ref().is_some_and(|asks| asks.starts);
                 self.settled =
                     started && self.moves == 1 && !to.is_some_and(|to| to.contains("..")) && self.folder.is_dir();
             }

@@ -26,11 +26,13 @@ static NOT_PLAIN: LazyLock<Regex> = pattern!(
 static REPEATS: LazyLock<Regex> = pattern!(r"\b(?:for|until|while)\b");
 /// The start of a command whose output stands in the line.
 static INNER: LazyLock<Regex> = pattern!(r"\$\(([^(]|$)");
+/// A searcher that a command's output may give an option.
+static GIVEN: LazyLock<Regex> = pattern!(r"\be?grep\b(?:[^;|&\n()]|>&|&>)*--include(?:[^;|&\n()]|>&|&>)*\$\(");
 /// The operator of a heredoc whose text the shell leaves as it is.
 static AS_WRITTEN: LazyLock<Regex> = pattern!(r#"<<-?\s*(?:'\w+'|"\w+")"#);
 /// The words of bash and zsh that may change the shell they stand in. Any other program runs beside it.
 const OWN: &str = "\
-    ! . [[ alias autoload bg bind bindkey break builtin bye case chdir command comparguments compadd compcall \
+    ! - . [[ alias autoload bg bind bindkey break builtin bye case chdir command comparguments compadd compcall \
     compctl compdescribe compfiles compgen compgroups complete compopt compquote compset comptags comptry \
     compvalues continue coproc declare dirs disable disown echotc echoti emulate enable eval exec exit export fc \
     fg float foreach function functions getln getopts hash help history integer let limit local log logout \
@@ -48,6 +50,9 @@ pub(crate) fn tells_all(line: &str, filled: &str) -> bool {
     let Some(end) = text.rfind("--include") else {
         return false;
     };
+    if GIVEN.find_iter(&text).any(|found| !found.as_str().contains(" -- ")) {
+        return false;
+    }
     // A loop may give a variable another value each time.
     let repeats = REPEATS.is_match(&text[..end]);
     let ran = Ran::all(if repeats { &line } else { filled });
@@ -75,7 +80,7 @@ pub(crate) fn tells_all(line: &str, filled: &str) -> bool {
 /// The searchers whose options [`kept_to`] reads.
 const READ: [&str; 2] = ["egrep", "grep"];
 /// Their short options that take no value and change nothing about which files are read.
-const PLAIN: &str = "EFGHILPRachilnoqrsvwx";
+const PLAIN: &str = "EFGHILPachilnoqrsvwx";
 /// Their short options that take a number.
 const COUNTS: &str = "ABCm";
 /// The same among the long ones.
