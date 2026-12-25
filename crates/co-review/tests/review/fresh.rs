@@ -1,6 +1,6 @@
 //! Whose memory still holds a row they ended, until they begin an empty conversation.
 
-use co_core::{Every, Finished, ForWhom, MANAGER};
+use co_core::{Every, Finished, ForWhom, MANAGER, TEAM_LEAD};
 use co_review::fresh::EndedRow;
 use co_store::roster::{Began, Change, Roster};
 
@@ -71,7 +71,7 @@ fn a_member_that_ended_a_row_waits_for_its_empty_conversation() -> Outcome {
     Ok(())
 }
 
-/// Breaks: leave out the settings' word, the manager's, or what `co` knows of the session, and one that nothing tells to
+/// Breaks: leave out the settings' word, the manager's or the team lead's role, or what `co` knows of the session, and one that nothing tells to
 /// begin anew hears of no work again.
 #[test]
 fn nobody_waits_who_is_not_told_to_begin_anew() -> Outcome {
@@ -79,6 +79,7 @@ fn nobody_waits_who_is_not_told_to_begin_anew() -> Outcome {
     for (served, role, known) in [
         (named("dev-two"), "developer", true),
         (named("dev-row"), MANAGER, true),
+        (named("dev-row"), TEAM_LEAD, true),
         (named("dev-row"), "developer", false),
     ] {
         let desk = desk(served)?;
