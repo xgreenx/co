@@ -58,15 +58,15 @@ impl RunsOver {
         Ok(awaited)
     }
 
-    /// How run `id` stands; none where its files do not read, which the next pass asks again.
-    fn stands(&self, id: u64) -> Option<Stands> {
+    /// Whether run `id` is over: one that the queue does not hold, or no more, is, since nothing would ever tell of its
+    /// end. One whose files do not read is not yet, and the next pass asks again.
+    fn over(&self, id: u64) -> bool {
         match self.runs.one(id) {
-            Ok(seen) if seen.state.open() => Some(Stands::Open),
-            Ok(_) => Some(Stands::Done),
-            Err(RunsError::Unknown(_)) => Some(Stands::Unknown),
+            Ok(seen) => !seen.state.open(),
+            Err(RunsError::Unknown(_)) => true,
             Err(error) => {
-                tracing::warn!(id, %error, "co_watch::runsover::RunsOver::stands: a run that is waited for does not read");
-                None
+                tracing::warn!(id, %error, "co_watch::runsover::RunsOver::over: a run that is waited for does not read");
+                false
             }
         }
     }
@@ -86,20 +86,16 @@ impl Duty for RunsOver {
         vec![self.runs.folder().to_owned()]
     }
 
-    /// A run that the queue does not hold, or no more, is over too: nothing would ever tell of its end.
     fn pass(&mut self, (): &mut (), now: Timestamp) -> Result<Vec<Tell>, RunsOverError> {
         let parked: Vec<Need> = self.room.read(|mailroom| mailroom.needs().cloned().collect());
-        let stands = |need: Need| match need.what {
-            What::Run(run) => Some(Needed {
-                stands: self.stands(run)?,
-                need,
-            }),
-            _ => None,
-        };
-        let looked: Vec<Needed> = parked.into_iter().filter_map(stands).collect();
-        self.room.meet(&looked, now.into())?;
+        let over = |need: &Need| matches!(need.what, What::Run(run) if self.over(run));
+        let ended = parked.into_iter().filter(over).map(|need| Needed {
+            need,
+            stands: Stands::Done,
+        });
+        self.room.meet(&ended.collect::<Vec<_>>(), now.into())?;
         for (run, task) in self.awaited()? {
-            if self.stands(run).is_some_and(|stands| stands != Stands::Open) {
+            if self.over(run) {
                 self.store.came(&task, RunOver { run }.into(), &self.routing)?;
             }
         }

@@ -1,8 +1,8 @@
 //! Whether nobody can start a row now, worked out from what it names each time it is asked.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
 use std::sync::{Arc, LazyLock};
+use std::{fmt, iter};
 
 use co_core::{Body, Finished, PrState, PullRequestRef, QuestionId, ReleaseRef, Repo, TaskId, pattern};
 use jiff::Timestamp;
@@ -392,6 +392,16 @@ pub enum Wait {
     For(Vec<Needed>),
 }
 
+impl Wait {
+    /// Whether `co` learns by itself that it is over: each name can still come, or the words of a hold name what does.
+    pub fn is_followed(&self) -> bool {
+        match self {
+            Wait::State(words) => !Need::named(words).is_empty(),
+            Wait::For(needed) => needed.iter().all(|one| !one.stands.never()),
+        }
+    }
+}
+
 impl fmt::Display for Wait {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -405,6 +415,21 @@ impl fmt::Display for Wait {
 }
 
 impl Need {
+    /// What the words of a hold name that ends without a word of anybody.
+    fn named(words: &str) -> Vec<Need> {
+        let names = words
+            .split_whitespace()
+            .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()));
+        let mut names = names.filter(|name| !name.is_empty()).peekable();
+        let needs = iter::from_fn(|| {
+            let name = names.next()?;
+            let run = name.eq_ignore_ascii_case("run");
+            let id = names.next_if(|next| run && next.bytes().all(|byte| byte.is_ascii_digit()));
+            Some(id.map_or_else(|| Need::of(name), |id| Need::of(&format!("{name} {id}"))))
+        });
+        needs.filter(|need| !matches!(need.what, What::Row { .. })).collect()
+    }
+
     /// How it stands: of its plan's rows `own`, of those `others` gives of another task's plan, and of `outside`.
     fn stands<'p>(&self, own: &[Row], others: &impl Fn(&TaskId) -> Option<&'p [Row]>, outside: &Outside) -> Stands {
         match &self.what {
@@ -430,10 +455,7 @@ impl Row {
     /// What the words of its hold name that ends without a word of anybody: requests, releases, runs, days and
     /// questions.
     pub fn held_for(&self) -> Vec<Need> {
-        let words = self.on_hold().unwrap_or_default().split_whitespace();
-        let names = words.map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()));
-        let names = names.filter(|name| !name.is_empty()).map(Need::of);
-        names.filter(|need| !matches!(need.what, What::Row { .. })).collect()
+        Need::named(self.on_hold().unwrap_or_default())
     }
 
     /// What it names to wait for: of its plan's rows `own`, of those `others` gives of another task's plan, and of

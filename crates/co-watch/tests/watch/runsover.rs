@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use co_core::{At, Build, Config, WATCHER};
 use co_fixtures::tasks::{TaskFolder, session};
+use co_messages::messages::mailroom::Mailroom;
 use co_run::{Lane, Place, Runs, What};
 use co_store::store::Store;
 use co_store::task::{TaskFile, Tasks as _};
@@ -13,7 +14,7 @@ use co_watch::runsover::RunsOver;
 use jiff::Timestamp;
 use tempfile::TempDir;
 
-use crate::duties;
+use crate::duties::{self, DEVELOPER};
 
 const TASK: &str = "T-0001";
 const NOW: &str = "2026-12-22T14:00:00Z";
@@ -27,16 +28,12 @@ struct Desk {
 }
 
 impl Desk {
-    /// One row for each run of `named`, and one that has ended, which waited for run 901.
-    fn open(named: &[u64]) -> Desk {
+    fn open(rows: &[&str]) -> Desk {
         let (tasks, company) = (TaskFolder::open(), duties::Desk::new());
         tasks.create("a tool", &session("local_lead"));
-        let rows: String = named
-            .iter()
-            .map(|run| format!("| Row{run} | dry-peer | run {run} | waiting |\n"))
-            .collect();
         let text = format!(
-            "| task | owner | after | state |\n|---|---|---|---|\n{rows}| Past | dry-peer | run 901 | done |\n"
+            "| task | owner | after | state |\n|---|---|---|---|\n{}\n",
+            rows.join("\n")
         );
         let plan = tasks.root().join(TASK).join(TaskFile::Plan.to_string());
         std::fs::write(plan, text).expect("a plan");
@@ -91,11 +88,16 @@ impl Desk {
     }
 }
 
-/// Breaks: record a run that still waits; record one again whose log has it; leave out one that the queue does not hold;
-/// or look for one that an ended row waited for.
+/// Breaks: record a run that still waits; record one again whose log has it; leave out one that the queue does not hold,
+/// or that a row is held for; or look for one that an ended row waited for.
 #[test]
 fn a_run_that_a_row_waits_for_is_recorded_once_it_is_over() {
-    let mut desk = Desk::open(&[1, 2, 900]);
+    let mut desk = Desk::open(&[
+        "| Bake | dry-peer | run 1 | waiting |",
+        "| Cool | dry-peer | | held (until run 2 is over) |",
+        "| Sell | dry-peer | run 900 | waiting |",
+        "| Past | dry-peer | run 901 | done |",
+    ]);
     let (first, second) = (desk.run(), desk.run());
     assert_eq!((first.id(), second.id()), (1, 2));
     assert_eq!(desk.pass(), [900]);
@@ -106,16 +108,31 @@ fn a_run_that_a_row_waits_for_is_recorded_once_it_is_over() {
     assert_eq!(desk.pass(), [1, 2, 900]);
 }
 
-/// Breaks: look only for the runs that rows name, and the ask stays out for good; bring back one whose run goes on.
+/// Breaks: look only for the runs that rows name, and the ask stays out for good; bring back one whose run goes on; or say
+/// that one the queue does not hold never comes.
 #[test]
 fn an_ask_parked_until_a_run_comes_back_at_its_end() {
     let mut desk = Desk::open(&[]);
     let (first, second) = (desk.run(), desk.run());
-    let [over, _] = [("M-200101", "run 1"), ("M-200102", "run 2")].map(|(id, need)| desk.company.parks(id, need));
+    let [over, _, unknown] = [("M-200101", "run 1"), ("M-200102", "run 2"), ("M-200103", "run 900")]
+        .map(|(id, need)| desk.company.parks(id, need));
     assert!(desk.pass().is_empty(), "no task records it");
-    assert_eq!(desk.company.queue(), []);
+    assert_eq!(desk.company.queue(), [unknown]);
     drop(first);
     assert!(desk.pass().is_empty());
-    assert_eq!(desk.company.queue(), [over]);
+    assert_eq!(desk.company.queue(), [over, unknown]);
     drop(second);
+    let told = |mailroom: &Mailroom| {
+        let unread = mailroom.inbox(DEVELOPER).unread();
+        unread
+            .filter(|sent| sent.sender == WATCHER)
+            .map(|sent| sent.text.clone())
+            .collect()
+    };
+    let told: Vec<String> = desk.company.room.read(told);
+    assert_eq!(
+        told,
+        [("900", unknown), ("1", over)]
+            .map(|(run, ask)| format!("`run {run}` is over. Back in your queue, parked until then: {ask}."))
+    );
 }

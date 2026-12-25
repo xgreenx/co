@@ -170,7 +170,7 @@ Every file of the settings, those it leaves out too, has an example in `crates/c
 | `budget.toml` | where the accounts' use of a weekly budget is read, for a word when it runs out early |
 | `times.toml` | how long a row may take, by its points: `[points]` with a line for each number, as `5 = "1h30m"`. `co take` tells it, rows taken together add up, and it names each row whose points have no time; a weekly run counts by points how long the rows took; without the file no time is told |
 | `triggers.toml` | the hints a session gets at a certain command or output |
-| `shell.toml` | the members whose Bash commands are put right where zsh would misread them, or without a list every standing member and the manager, and whether a command that names a path `.claude/settings.json` closes is refused, and with `refuse_crashed = true` one whose check crashes; without the file, none of it happens |
+| `shell.toml` | the members whose Bash commands are put right where zsh would misread them, or without a list every standing member and the manager, and whether a command that names a path `.claude/settings.json` closes is refused, and with `refuse_crashed = true` one whose check crashes; without the file, none of it happens; `[lock]` names the folders that macOS itself keeps members' commands out of, and `co settings lay --lock` writes its files |
 | `slack.toml` | who may ask and who may give tasks through the company's application in Slack, what an answer may draw on and what it may cost; without the file, the company has none |
 | `memory.toml`, `notes.toml`, `reader.toml` | the notes that members leave each other |
 | `outside.toml` | the questions about calls to other services: which lines of which languages are such a call, and what each kind of call is asked. `co pr link` prints them for the author, who answers with `--answers`, and one reviewer judges the answers in the findings of `co verdict`; `mode` is `off`, `told`, which refuses nothing, or `held`, where an approve and the merge wait for them; without the file, nobody is asked |
@@ -245,6 +245,8 @@ Every file of the settings, those it leaves out too, has an example in `crates/c
    mkdir -p .claude && bin/co hook settings > .claude/settings.json
    ```
    Commit and push it, with the two programs of step 6 if you have an App: a member in another clone or worktree has no hooks without them. A session reads its hooks when it starts, so end the first one and go on in it with `claude --resume <its session id>`: it keeps its id, and with it the task.
+
+   Is your `bin/co` a script that starts `bin/co-current`, the program of `co update`? Then a hook may start that at once: `CO_CHECKOUT="$HOME/your-company" "$HOME/your-company/bin/co-current"` in place of `"$HOME/your-company/bin/co"`, and for `roles hook` the same with `CO_CHECKOUT="$CLAUDE_PROJECT_DIR"`. `co settings check` takes both.
 8. **A developer:** start another Claude Code session in the repository, on its own and not from the first one: `co` takes a session that another one started for its parent. Then, in the first session, put it on the staff, give it a role on the task and write to it. Its id is what `echo ${CLAUDE_CODE_HOST_SESSION_ID:-$CLAUDE_CODE_SESSION_ID}` prints in it:
    ```sh
    bin/co staff hire <its session id> developer --name dev-1
@@ -302,7 +304,7 @@ Every file of the settings, those it leaves out too, has an example in `crates/c
       bin/co pr state <link>
       bin/co pr merge <link> --at <the head>
       ```
-      It stops at a check that failed or still runs and at what people wrote on the request. Once you have read them, add `--read` with the moment it printed: what came since stops it again. A merge that is the owner's takes `--decision` with the decision that holds their yes; one that does not link the request is shown first, and an architect and a security auditor, where the company has them, each name it before, in an approve of the very commit: `co verdict … --checks covers:P-0001`. A request that only takes back a merged one, `--reverts <its link>`, passes a red check by such a decision.
+      It stops at a check that failed or still runs and at what people wrote on the request. Once you have read them, add `--read` with the moment it printed: what came since stops it again. A merge that is the owner's takes `--decision` with the decision that holds their yes; one that does not link the request is shown first, and an architect and a security auditor beside its author, where the company has them, each name it before, in an approve of the very commit: `co verdict … --checks covers:P-0001`. A request that only takes back a merged one, `--reverts <its link>`, passes a red check by such a decision.
 10. **Search by meaning** (optional): `co recall` finds the members' notes by their words. To find them by meaning too, put `config.json`, `tokenizer.json` and `model.safetensors` of [bge-small-en-v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5/tree/5c38ec7c405ec4b44b94cc5a9bb96e735b38267a) into `~/.cache/co/memory/models/bge-small-en-v1.5-5c38ec7c`.
 
 ## Test

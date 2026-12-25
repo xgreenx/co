@@ -21,7 +21,7 @@ use co_store::called::called;
 use co_store::index::Index;
 use co_store::raised::TaskQuestions;
 use co_store::roster::Roster;
-use co_store::task::{Judge, MissingError, NoReviews, OwnChecks, Said, Task, Turn};
+use co_store::task::{ChangedPaths, Judge, MissingError, NoReviews, OwnChecks, Said, Task, Turn};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -137,7 +137,7 @@ impl Followed {
         &self,
         sha: &Sha,
         carry: &mut Carry<'_>,
-        own: &OwnChecks<'_, impl GitHub>,
+        own: &OwnChecks<'_, impl ChangedPaths>,
     ) -> Result<Option<Standing>, MissingError> {
         let subject = (&self.pr).into();
         let mut turns = self.task.turns(carry);
@@ -279,7 +279,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
                 } else {
                     let own = OwnChecks {
                         config: &self.config,
-                        github: &*self.github,
+                        files: &*self.github,
                         allowed: one.own,
                     };
                     match one.approved(&head.sha, &mut carry, &own) {
