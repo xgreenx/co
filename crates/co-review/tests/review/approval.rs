@@ -9,8 +9,8 @@ use co_core::{Account, Acts, At, Conclusion, Decision, Doer, PrLinked, PrState, 
 use co_fixtures::github::{FakeGitHub, Since, TRUNK};
 use co_fixtures::tasks::{HEAD, URL, commit_id, pull, subject, verdict_of};
 use co_github::{
-    Act, ActError, Acting, Before, GitHubReview, HeadRecord, HeadRun, HeldBack, Login, MainRow, MergeState,
-    MergeStatus, Push, PushKind, RequiredRun, ReviewDecision, ReviewState, Seen,
+    Act, ActError, Acting, Before, Ci, GitHubReview, HeadRecord, HeadRun, HeldBack, Login, MainRow, MergeState,
+    MergeStatus, Push, PushKind, RequiredRun, ReviewDecision, ReviewState, RollupState, Seen,
 };
 use co_ledger::decisions::{Ends, Level};
 use co_review::merge::{MergeRequest, Merging, Reading, Trunk};
@@ -18,12 +18,14 @@ use co_sys::FileLock;
 use tempfile::TempDir;
 
 use crate::by_itself::{job, pushed};
-use crate::fixture::{Desk, LATER, Outcome, SECOND_REPO, Told};
+use crate::fixture::{Desk, LATER, Outcome, SECOND_REPO, Told, approve};
 use crate::merge::{AT_ONCE, Merges, OLD, github, review};
 use crate::pins::{Case, DOCS, OF};
 
 /// The app the rules of the base take their check from.
 const RUNNER: u64 = 15;
+/// GitHub Actions, the app that a named check comes from.
+const ACTIONS: u64 = 15368;
 /// A commit that no push in GitHub's record brought.
 const UNSEEN: &str = "cccccccccccccccccccccccccccccccccccccccc";
 
@@ -33,6 +35,8 @@ struct Shop<'d> {
     pr: PullRequestRef,
     locks: TempDir,
     named: bool,
+    /// The checks the company names for the repository.
+    checks: Vec<&'static str>,
     /// Where it stands once it is approved.
     clean: MergeState,
     /// The head somebody pushes right after.
@@ -83,6 +87,7 @@ impl Shop<'_> {
             github,
             locks: TempDir::new()?,
             named: true,
+            checks: Vec::new(),
             clean,
             pushed: None,
             approval: done(&OWNER_LOGIN),
@@ -192,10 +197,13 @@ impl Merges for Shop<'_> {
     }
 
     fn merging(&self) -> Merging<'_, FakeGitHub, Self> {
-        let table = match self.named {
+        let mut table = match self.named {
             true => format!("[act]\napproves_as_owner = [\"{SECOND_REPO}\"]\n"),
             false => String::new(),
         };
+        if !self.checks.is_empty() {
+            table += &format!("[act.passed_checks]\n\"{SECOND_REPO}\" = {:?}\n", self.checks);
+        }
         let folder = self.locks.path();
         fs::write(folder.join("acts.toml"), table).expect("the table");
         Merging {
@@ -411,6 +419,14 @@ fn any_other_stop_refuses_first() -> Outcome {
     shop.github.ci.values_mut().for_each(|ci| ci.draft = true);
     let why = shop.refused(&shop.desk()?)?;
     assert!(why.contains("draft"), "{why}");
+
+    // As the verdicts on a changed workflow name them, which says what the checks run.
+    let shop = Shop::open()?;
+    let desk = shop.desk()?;
+    let needs = ["developer", "team-lead", "security-auditor"];
+    desk.write_as("team-lead", approve(&shop.pr.to_string(), "team-lead", &needs))?;
+    let why = shop.refused(&desk)?;
+    assert!(why.contains("security-auditor"), "{why}");
     Ok(())
 }
 
@@ -474,7 +490,7 @@ fn github_s_own_record_bears_the_commit_out() -> Outcome {
         ("ghost pushed", |record| record.pushes[1].by = None),
         ("who pushed", |record| record.pushes.truncate(1)),
         ("who pushed", |record| record.pushes[1].after = commit_id(UNSEEN)),
-        ("require no check", |record| record.required.clear()),
+        ("names none", |record| record.required.clear()),
         ("from any app", |record| record.required[0].app = None),
         ("hasn't passed", |record| record.runs[0].app = Some(RUNNER + 1)),
         ("hasn't passed", |record| {
@@ -485,6 +501,78 @@ fn github_s_own_record_bears_the_commit_out() -> Outcome {
         let shop = Shop::recording(change)?;
         let why = shop.refused(&shop.desk()?)?;
         assert!(why.contains(says), "{says}: {why}");
+    }
+    Ok(())
+}
+
+/// A branch without a required check, and one whose required check was skipped. Breaks: take a check that has not run yet
+/// for passed; take one from any app; or take a skipped one where the company names none.
+#[test]
+fn a_check_the_company_names_has_passed_at_this_commit() -> Outcome {
+    let run = |app, conclusion| HeadRun {
+        name: "Rust".to_owned(),
+        app: Some(app),
+        conclusion,
+    };
+    let skipped = |record: &mut HeadRecord| record.runs[0].conclusion = Some(Conclusion::Skipped);
+    for asks in [false, true] {
+        let shop = Shop {
+            checks: vec!["Rust"],
+            ..Shop::recording(|record| {
+                skipped(record);
+                record.runs.push(run(ACTIONS, Some(Conclusion::Success)));
+                if !asks {
+                    record.required.clear();
+                }
+            })?
+        };
+        let merged = shop.merged(&shop.desk()?, "manager", &shop.request()?)?;
+        assert_eq!(merged, Ok(true), "a rule asks: {asks}");
+    }
+    let passed = || run(ACTIONS, Some(Conclusion::Success));
+    for (says, ran) in [
+        ("didn't run", vec![]),
+        ("didn't run", vec![run(RUNNER, Some(Conclusion::Success))]),
+        ("still runs", vec![passed(), run(ACTIONS, None)]),
+        (
+            "ended as failure",
+            vec![passed(), run(ACTIONS, Some(Conclusion::Failure))],
+        ),
+        ("ended as skipped", vec![run(ACTIONS, Some(Conclusion::Skipped))]),
+    ] {
+        let shop = Shop {
+            checks: vec!["Rust"],
+            ..Shop::recording(|record| {
+                record.required.clear();
+                record.runs.extend(ran);
+            })?
+        };
+        let why = shop.refused(&shop.desk()?)?;
+        assert!(why.contains("\"Rust\", which") && why.contains(says), "{why}");
+    }
+    // A job is skipped too where the one it needs failed.
+    let shop = Shop {
+        checks: vec!["Rust"],
+        ..Shop::recording(|record| {
+            skipped(record);
+            record.runs.push(run(ACTIONS, Some(Conclusion::Failure)));
+        })?
+    };
+    let why = shop.refused(&shop.desk()?)?;
+    assert!(why.contains("ended as failure"), "{why}");
+    Ok(())
+}
+
+/// The merger read of it, and the check that the rules require passed. Break: ask what the merger has not read alone.
+#[test]
+fn no_check_failed_or_runs_where_he_approves() -> Outcome {
+    let failed: fn(&mut Ci) = |ci| ci.failing = vec!["lint".to_owned()];
+    let runs: fn(&mut Ci) = |ci| ci.state = Some(RollupState::Pending);
+    for (says, change) in [("lint", failed), ("still running", runs)] {
+        let mut shop = Shop::open()?;
+        shop.github.ci.values_mut().for_each(change);
+        let why = shop.refused(&shop.desk()?)?;
+        assert!(why.contains(says), "{why}");
     }
     Ok(())
 }
