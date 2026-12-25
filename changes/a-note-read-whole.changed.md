@@ -1,0 +1,1 @@
+- **An empty conversation reads its note once and looks for no message wait:** the text that asks for the note keeps it under 9 KB, the text that opens the conversation names the Read tool, and the card says that `co msg wait` itself tells of one that still runs.

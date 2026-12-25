@@ -103,8 +103,9 @@ impl Due {
              clears this one by itself once your note stands. Write {note} anew: the next conversation knows that file \
              and your card, nothing else. Into it go your standing duties, every limit you were given, by whom and until \
              when, such as a folder that stays closed, what you promised and to whom, your open rows with their next \
-             step, and each open request with its link and what is left on it. The note is a plain file: of a finding \
-             told by message alone it names the message's id, never the finding. Then end your turn."
+             step, and each open request with its link and what is left on it. Keep it under 9 KB, so that one read \
+             shows it whole. The note is a plain file: of a finding told by message alone it names the message's id, \
+             never the finding. Then end your turn."
         )
     }
 
@@ -125,7 +126,8 @@ impl Due {
         let (ended, note) = (&self.ended, self.note.0.display());
         format!(
             "This conversation is new: you ended {ended} in the last one, whose memory is gone. Read {note} first, \
-             which you wrote for yourself there, and go on from it.{}",
+             which you wrote for yourself there, with the Read tool, since `cat` cuts a long file, and go on from \
+             it.{}",
             self.missed()
         )
     }
