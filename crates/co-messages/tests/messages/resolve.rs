@@ -46,8 +46,6 @@ use serde::de::DeserializeOwned;
 use serde_json::value::to_raw_value;
 use tempfile::TempDir;
 
-use crate::press::merge;
-
 pub(crate) const ME: &str = "local_me";
 pub(crate) const LEAD: &str = "local_lead";
 pub(crate) const OTHER: &str = "local_other";
@@ -284,7 +282,7 @@ fn an_item_stays_on_the_list_while_a_press_of_it_is_open() {
         n: 1,
         at,
         browser: "the laptop".to_owned(),
-        button: Some(merge(false)),
+        button: Some(merge(13, 'a')),
         step: 0,
         before: nothing_before(at),
     });
