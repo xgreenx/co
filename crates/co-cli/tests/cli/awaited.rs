@@ -4,13 +4,14 @@ use crate::msg::Scripted;
 use clap::Parser;
 use co_cli::cmd::awaited::button::{Acts, ButtonArgs, Wanted};
 use co_cli::cmd::awaited::{DetailsArgs, WaitAdd, WaitCommand, WaitDone, WaitList, WaitShow};
+use co_cli::cmd::question::AlikeArgs;
 use co_core::daemon::Unanswered;
 use co_core::details::{Choice, Details, Draft, Say};
 use co_core::{Build, Refusal};
 use co_github::MergeMethod;
 use co_messages::awaited::{
-    Add, AddRoute, BlockerRef, DoneRoute, EditRoute, Follow, FollowRoute, Followed, Item, Line, Link, ListRoute,
-    OwnersBlocker,
+    Add, AddRoute, BlockerRef, DoneRoute, EditRoute, Follow, FollowRoute, Followed, Item, Join, JoinRoute, Line, Link,
+    ListRoute, OwnersBlocker,
 };
 use co_messages::button::fixed::Look;
 use co_messages::button::{Act, Meaning, Shown};
@@ -163,6 +164,7 @@ fn an_added_item_is_printed_with_what_ends_it() {
             pr: link.map(|link| link.parse().expect("a PR")),
             run: None,
             button: ButtonArgs::default(),
+            alike: AlikeArgs::default(),
         };
         let asked = Add {
             what: add.what.clone(),
@@ -170,6 +172,7 @@ fn an_added_item_is_printed_with_what_ends_it() {
             details: Draft::default(),
             link: add.pr.clone().map(Link::PullRequest),
             button: None,
+            unlike: Vec::new(),
         };
         let shown = link.map(|link| format!(" {link}")).unwrap_or_default();
         let said = format!(
@@ -609,4 +612,19 @@ fn an_item_is_shown_with_what_its_button_does_now() {
         closed.ends_with("\nbutton, closed now: the pull request is at another commit\n"),
         "{closed}"
     );
+}
+
+/// Break: send an item that the list asks already as a new one.
+#[test]
+fn an_item_that_the_list_asks_already_is_joined() {
+    let add = ["wait", "add", "Merge the menu.", "--recommend", "yes", "--same-as", "4"];
+    let typed = Typed::try_parse_from(add).expect("an item to join");
+    let daemon = Scripted::new().then(&item(4, None));
+    let said =
+        "nothing is added: item 4 of the owner's list asks it, and its answer goes to you too: Merge the menu.\n";
+    assert_eq!(daemon.printed(typed.command), Ok((ExitCode::SUCCESS, said.to_owned())));
+    assert_eq!(daemon.asked::<JoinRoute>(0).0, Join { n: 4, others: None });
+
+    let both = add.into_iter().chain(["--unlike", "5"]);
+    assert!(Typed::try_parse_from(both).is_err());
 }

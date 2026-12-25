@@ -52,6 +52,11 @@ impl SetName {
     pub(crate) fn once_more() -> SetName {
         SetName("once-more".to_owned())
     }
+
+    /// The name that the settings keep for the question which ends every review.
+    pub(crate) fn closing() -> SetName {
+        SetName("closing".to_owned())
+    }
 }
 
 /// A line of the file.

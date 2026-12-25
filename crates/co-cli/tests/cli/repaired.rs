@@ -292,3 +292,63 @@ fn a_command_whose_check_crashes_is_refused() -> Outcome {
     assert_eq!(by_broken("git show $REV:crates/a.rs"), b"", "the setting is off");
     Ok(())
 }
+
+/// Breaks: read the line's first command alone; judge a session that is no member's; let a list that does not read refuse.
+#[test]
+fn a_build_that_a_member_starts_past_the_queue_is_refused_with_the_line_that_queues_it() -> Outcome {
+    let mut desk = Desk::open("")?;
+    let lanes = desk.build.path().join("lanes.toml");
+    let settings = "programs = [\"cargo test\", \"cargo fmt\"]\n";
+    fs::write(&lanes, settings)?;
+    assert_eq!(desk.answer("cargo test")?, None, "no list, no refusal");
+    fs::write(&lanes, format!("{settings}by_hand = [\"cargo fmt\"]\n"))?;
+    for (line, queued) in [
+        (
+            "cd engine && cargo test -p engine 'a turn'",
+            "cargo test -p engine 'a turn'",
+        ),
+        ("bash -c \"cargo test\"", "cargo test"),
+        ("cargo test | tail -5", "cargo test"),
+        (
+            "/usr/local/bin/cargo +nightly --locked t engine",
+            "cargo test --locked engine",
+        ),
+        ("timeout -k 5 90 cargo test", "cargo test"),
+        ("ls crates | xargs -n 1 cargo test -p", "cargo test -p"),
+        ("rustup run nightly cargo test", "cargo test"),
+        ("zsh -lc 'cd engine && cargo test'", "cargo test"),
+    ] {
+        let decision = desk.answer(line)?.ok_or_else(|| format!("{line}: a refusal"))?;
+        assert_eq!(decision.permission_decision.as_deref(), Some("deny"), "{line}");
+        let why = decision.permission_decision_reason.ok_or("a reason")?;
+        assert!(
+            why.contains(&format!("`co run add --task <task> -- {queued}`")),
+            "{why}"
+        );
+    }
+    for line in [
+        "cargo fmt",
+        "co run add --task T-1 -- cargo test",
+        "timeout 90 co run add --task T-1 -- cargo test",
+        "ls | xargs -0 grep cargo test",
+        "cargo test --list",
+        "bash build/run.sh engine 'cargo test'",
+        "echo 'cargo test'",
+        "git commit -m 'cargo test'",
+    ] {
+        assert_eq!(desk.answer(line)?, None, "{line}");
+    }
+    let set = desk.answer("CI=1 SIZE='a b' cargo test")?.ok_or("a refusal")?;
+    let why = set.permission_decision_reason.ok_or("a reason")?;
+    assert!(
+        why.contains("`CI=1 SIZE='a b' co run add --task <task> -- cargo test`"),
+        "{why}"
+    );
+    assert!(why.contains("a run on this machine alone"), "{why}");
+    desk.session = "local_nobody";
+    assert_eq!(desk.answer("cargo test")?, None, "no member's session");
+    desk.session = "local_developer";
+    fs::write(&lanes, "programs = 1\n")?;
+    assert_eq!(desk.answer("cargo test")?, None, "a list that does not read");
+    Ok(())
+}

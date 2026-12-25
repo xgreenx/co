@@ -9,6 +9,7 @@ pub mod news;
 pub mod now;
 pub mod own_runs;
 pub mod parts;
+pub mod passing;
 pub mod pieces;
 pub mod present;
 pub mod pressing;
@@ -855,13 +856,18 @@ impl Daemon {
         Resolved {
             store: Arc::clone(self.store.reading()),
             room: Arc::clone(room),
-            offers: LiveOffers {
-                looks: self.looks(room, &self.github()),
-                build: self.build.clone(),
-                store: Arc::clone(&self.store),
-                machine: Machine::of(self.home.clone(), Arc::clone(kept), Arc::new(SystemClock)),
-                co: self.home.co(),
-            },
+            offers: self.offers(room, kept),
+        }
+    }
+
+    /// The offers of the free rows, over `room` and the members of `kept`.
+    fn offers(&self, room: &Arc<Room>, kept: &Arc<KeptStaff>) -> LiveOffers {
+        LiveOffers {
+            looks: self.looks(room, &self.github()),
+            build: self.build.clone(),
+            store: Arc::clone(&self.store),
+            machine: Machine::of(self.home.clone(), Arc::clone(kept), Arc::new(SystemClock)),
+            co: self.home.co(),
         }
     }
 

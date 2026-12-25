@@ -76,11 +76,11 @@ fn a_folder_that_holds_a_file_of_a_further_reviewer_stays_in() -> Outcome {
     Ok(())
 }
 
-/// Break: leave the bound on the rows out, and seven rows of no points go in one request.
+/// Break: bound the number of rows beside their points.
 #[test]
-fn rows_of_no_points_are_five_at_most() -> Outcome {
+fn rows_of_no_points_all_go_together() -> Outcome {
     let rows = ["A", "B", "C", "D", "E", "F", "G"].map(|id| [id, "free (developer)", "a.rs", "", "0"]);
-    assert_eq!(beside(&rows)?, ["B", "C", "D", "E"]);
+    assert_eq!(beside(&rows)?, ["B", "C", "D", "E", "F", "G"]);
     Ok(())
 }
 
