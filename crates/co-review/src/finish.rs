@@ -189,8 +189,7 @@ impl Kept<'_> {
         let names = |task: &str, row: &Row| {
             let needed = self.before.needed(task, row);
             needed.iter().any(|one| {
-                let of = one.need.task.as_ref().map_or(task, TaskId::as_str);
-                of == self.task && one.need.row == self.row.id()
+                one.need.row(task) == Some((self.task, self.row.id()))
             })
         };
         let rows = self

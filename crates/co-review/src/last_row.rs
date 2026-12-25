@@ -118,14 +118,16 @@ pub(crate) struct Board<'r> {
 }
 
 impl<'r> Board<'r> {
-    /// The open ones of `listing`, each with the plan that `text` reads for its id and the owners among `members`.
+    /// The open ones of `listing`, each with the plan that `text` reads for its id and the owners among `members`, at
+    /// `now`.
     pub(crate) fn of(
         members: &'r [Member],
         mut listing: Listing,
         text: impl Fn(&str) -> Result<String, StoreError>,
+        now: Timestamp,
     ) -> Result<Board<'r>, StoreError> {
         listing.tasks.sort_by(|one, other| one.by_orbit(other));
-        let waits = Waits::of(&listing.tasks, text)?;
+        let waits = Waits::of(&listing.tasks, text, now)?;
         let open = listing.tasks.into_iter().filter(|task| task.open());
         let sole = |row: &Row| {
             let mut owners = members.iter().filter(|one| row.owned_by(&one.name));

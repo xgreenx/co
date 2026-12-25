@@ -6,17 +6,18 @@ use std::io;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use co_core::{Body, FileStamp, Finished, MANAGER, Refusal, TaskId};
+use co_core::{Body, FileStamp, Finished, MANAGER, PrState, Refusal};
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::{Part, Room};
 use co_store::roster::{Roster, RosterError};
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Task, TaskFile, Tasks as _};
-use co_store::{Need, Row, Stands, Wait, Waits};
+use co_store::{Need, Row, Stands, Wait, Waits, What};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::day::NextDay as _;
 use crate::duty::{Duty, News, Tell};
 
 /// How long the duty sleeps where nothing it hears of brings a pass.
@@ -87,9 +88,9 @@ struct Look {
 }
 
 impl Look {
-    fn of(store: &ReadStore) -> Result<Look, ResolvedError> {
+    fn of(store: &ReadStore, now: Timestamp) -> Result<Look, ResolvedError> {
         let tasks = store.tasks()?.tasks;
-        let waits = Waits::of(&tasks, |id| store.text(id, TaskFile::Plan))?;
+        let waits = Waits::of(&tasks, |id| store.text(id, TaskFile::Plan), now)?;
         Ok(Look {
             roster: Roster::of(store)?,
             tasks,
@@ -154,11 +155,11 @@ impl Look {
 
     /// The last end of the row that `need` of a row of `task` names.
     fn end(&self, task: &Task, need: &Need) -> Option<&Finished> {
-        let of = need.task.as_ref().map_or(task.id.as_str(), TaskId::as_str);
+        let (of, id) = need.row(&task.id)?;
         let task = self.tasks.iter().find(|one| one.id == of)?;
         Look::ends(task)
             .rev()
-            .find(|(end, _)| end.row == need.row)
+            .find(|(end, _)| end.row == id)
             .map(|(end, _)| end)
     }
 
@@ -169,10 +170,15 @@ impl Look {
             return "The plan names nothing more to wait for.\n".to_owned();
         }
         let line = |need: &Need| {
+            let how = match need.what {
+                What::Row { .. } => "is done",
+                What::Request(_) => "is merged",
+                What::Day(_) => "has begun",
+            };
             let left = self.end(task, need).map(|end| end.results.join(", "));
             match left.filter(|left| !left.is_empty()) {
-                Some(left) => format!("- `{}` is done: {left}\n", need.text),
-                None => format!("- `{}` is done.\n", need.text),
+                Some(left) => format!("- `{}` {how}: {left}\n", need.text),
+                None => format!("- `{}` {how}.\n", need.text),
             }
         };
         needed.iter().map(|one| line(&one.need)).collect()
@@ -223,10 +229,14 @@ impl Look {
         }
         let ask = |((id, name, stands), rows): ((&str, &str, Stands), Vec<&str>)| {
             let task = self.open().find(|task| task.id == id)?;
+            let need = Need::of(name);
+            let request = matches!(need.what, What::Request(_));
             let why = match stands {
+                Stands::Dropped if request => "was closed without a merge".to_owned(),
+                Stands::Unknown if request => "is linked in no task, so nobody hears of its merge".to_owned(),
                 Stands::Left => "stands open in a closed task".to_owned(),
                 Stands::Open | Stands::Done | Stands::Unknown => "is a row of no plan".to_owned(),
-                Stands::Dropped => match self.end(task, &Need::of(name)).and_then(|end| end.dropped.as_deref()) {
+                Stands::Dropped => match self.end(task, &need).and_then(|end| end.dropped.as_deref()) {
                     Some(why) => format!("was given up ({why})"),
                     None => "was given up".to_owned(),
                 },
@@ -299,8 +309,9 @@ impl<O: Offering> Duty for Resolved<O> {
     type Told = ResolvedTold;
     type Error = ResolvedError;
 
-    fn every(&self, _: Timestamp) -> Duration {
-        PACE
+    /// A day that a row names begins with no change of the store.
+    fn every(&self, now: Timestamp) -> Duration {
+        PACE.min(now.until_next_day())
     }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
@@ -312,8 +323,8 @@ impl<O: Offering> Duty for Resolved<O> {
         })))
     }
 
-    fn pass(&mut self, told: &mut ResolvedTold, _: Timestamp) -> Result<Vec<Tell>, ResolvedError> {
-        let look = Look::of(&self.store)?;
+    fn pass(&mut self, told: &mut ResolvedTold, now: Timestamp) -> Result<Vec<Tell>, ResolvedError> {
+        let look = Look::of(&self.store, now)?;
         let (waiting, never) = (look.waiting(), look.never());
         let mut tells = Vec::new();
         match &told.waiting {
@@ -343,28 +354,45 @@ impl<O: Offering> Duty for Resolved<O> {
     }
 }
 
-/// How the open tasks' plans stand: each one's file, and whether the owner paused the task.
-type Plans = BTreeMap<String, (Option<FileStamp>, bool)>;
+/// What a pass reads, as far as a change of it is news.
+#[derive(PartialEq)]
+struct Seen {
+    /// Each open task's plan file, and whether the owner paused the task.
+    plans: BTreeMap<String, (Option<FileStamp>, bool)>,
+    /// How many pull requests the tasks link, how many of these are settled, and how many merged.
+    requests: [usize; 3],
+}
 
-/// What wakes the duty: another text of an open task's plan, or a task opened, closed, paused or let go on.
+/// What wakes the duty: another text of an open task's plan, a task opened, closed, paused or let go on, or a pull
+/// request linked, settled or opened again.
 struct PlanNews {
     store: Arc<ReadStore>,
     room: Arc<Room>,
     /// How many changes of the store the last look followed.
     moves: Option<u64>,
     /// None before the first look, and after one that failed, which the pass tells of.
-    seen: Option<Plans>,
+    seen: Option<Seen>,
 }
 
 impl PlanNews {
-    fn plans(&self) -> Result<Plans, StoreError> {
+    fn look(&self) -> Result<Seen, StoreError> {
         let stands = |task: &Arc<Task>| {
             let path = self.store.root().join(&task.id).join(TaskFile::Plan.to_string());
             let stamp = FileStamp::of(&path).map_err(|source| StoreError::Io { path, source })?;
             Ok((task.id.clone(), (stamp, task.paused.is_some())))
         };
         let tasks = self.store.tasks()?.tasks;
-        tasks.iter().filter(|task| task.open()).map(stands).collect()
+        let plans = tasks.iter().filter(|task| task.open()).map(stands);
+        let settled = tasks.iter().flat_map(|task| task.settled.values());
+        let merged = settled.clone().filter(|settled| settled.body.state == PrState::Merged);
+        Ok(Seen {
+            plans: plans.collect::<Result<_, StoreError>>()?,
+            requests: [
+                tasks.iter().map(|task| task.prs.len()).sum(),
+                settled.count(),
+                merged.count(),
+            ],
+        })
     }
 }
 
@@ -380,9 +408,9 @@ impl News for PlanNews {
                 continue;
             }
             self.moves = moves;
-            let plans = self.plans().ok();
-            if plans.is_none() || plans != self.seen {
-                self.seen = plans;
+            let look = self.look().ok();
+            if look.is_none() || look != self.seen {
+                self.seen = look;
                 return Ok(());
             }
         }
