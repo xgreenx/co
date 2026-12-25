@@ -299,9 +299,10 @@ fn a_build_that_a_member_starts_past_the_queue_is_refused_with_the_line_that_que
     let mut desk = Desk::open("")?;
     let lanes = desk.build.path().join("lanes.toml");
     let settings = "programs = [\"cargo test\", \"cargo fmt\"]\n";
+    let repo = "[repo.\"ada/engine\"]\nrun = \"build/run.sh\"\n";
     fs::write(&lanes, settings)?;
     assert_eq!(desk.answer("cargo test")?, None, "no list, no refusal");
-    fs::write(&lanes, format!("{settings}by_hand = [\"cargo fmt\"]\n"))?;
+    fs::write(&lanes, format!("{settings}by_hand = [\"cargo fmt\"]\n{repo}"))?;
     for (line, queued) in [
         (
             "cd engine && cargo test -p engine 'a turn'",
@@ -309,6 +310,13 @@ fn a_build_that_a_member_starts_past_the_queue_is_refused_with_the_line_that_que
         ),
         ("bash -c \"cargo test\"", "cargo test"),
         ("CI=1 cargo test | tail -5", "cargo test"),
+        (
+            "/usr/local/bin/cargo +nightly --locked t engine",
+            "cargo test --locked engine",
+        ),
+        ("timeout 90 cargo test", "cargo test"),
+        ("zsh -lc 'cd engine && cargo test'", "cargo test"),
+        ("bash build/run.sh engine 'cargo test'", "<command>"),
     ] {
         let decision = desk.answer(line)?.ok_or_else(|| format!("{line}: a refusal"))?;
         assert_eq!(decision.permission_decision.as_deref(), Some("deny"), "{line}");
