@@ -137,6 +137,7 @@ fn a_member_keeps_its_memory_while_it_writes_a_row_it_took_beside() -> Outcome {
     let plan = desk.file("plan.md");
     let (before, after) = plan.rsplit_once("| any |").ok_or("B waits for nothing")?;
     fs::write(desk.path("plan.md"), format!("{before}| Q-0001 |{after}"))?;
+    desk.questions.0.replace(None);
     begins().expect_err("nobody tells the questions");
     let open = Stands::Open {
         asker: "local_dev".to_owned(),
