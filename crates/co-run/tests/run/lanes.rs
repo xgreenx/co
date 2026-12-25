@@ -170,7 +170,8 @@ fn a_check_answers_the_programs_it_covers_in_its_repository_alone() {
     assert_eq!(check("ada/other", "cargo test -p engine"), None);
 }
 
-/// Breaks: let a measurement leave; or files that no commit holds.
+/// Breaks: let a measurement leave; or files that no commit holds; or a commit nobody pushed, which comes back and runs
+/// here.
 #[test]
 fn a_run_leaves_with_a_commit_s_files_where_its_repository_has_a_script_for_it() {
     let machine = Machine::new();
@@ -182,6 +183,8 @@ fn a_run_leaves_with_a_commit_s_files_where_its_repository_has_a_script_for_it()
         repo: Some("ada/engine".parse().expect("a repository")),
         ..machine.what(&["cargo", "test"])
     };
+    assert!(!leaves(&engine), "not pushed");
+    clone.run(&["update-ref", "refs/remotes/origin/brakes", "HEAD"]);
     assert!(leaves(&engine));
     for bound in [
         What {
