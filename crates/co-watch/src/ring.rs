@@ -128,8 +128,8 @@ pub struct Ringer {
 struct Kept {
     file: StateFile<RingState>,
     state: RingState,
-    /// When each member's last wake failed.
-    failed: BTreeMap<CompanySession, Timestamp>,
+    /// By member's session, its last wake, where that failed.
+    failed: BTreeMap<CompanySession, FailedWake>,
     /// The members named stranded and not found wakeable since.
     stranded: BTreeSet<MemberName>,
     /// The members whose wake an earlier ringer left in `ring.json`, claimed or running, until it ends.
@@ -141,6 +141,14 @@ struct Kept {
     resumed: BTreeMap<CompanySession, Timestamp>,
     /// When the last tick began; none before the first. It did what every timed rule due by then asks.
     ticked: Option<Timestamp>,
+}
+
+/// How a member's last wake failed.
+struct FailedWake {
+    at: Timestamp,
+    why: String,
+    /// Whether the team leads were told of it.
+    told: bool,
 }
 
 /// A down member's session to run headless, in its folder, for its unread messages.
@@ -583,7 +591,7 @@ impl Ringer {
             let failed = kept.failed.get(&member);
             if fresh.is_empty()
                 || cuts.get_or_init(|| self.processes.cuts()).cut(&member)
-                || failed.is_some_and(|at| self.clock.now().duration_since(*at) < RETRY)
+                || failed.is_some_and(|failed| self.clock.now().duration_since(failed.at) < RETRY)
             {
                 continue;
             }
@@ -755,7 +763,7 @@ impl Ringer {
     }
 
     /// Records that `wake`, claimed or launched at `since`, `ended`: hands it over before its record ends, and tells of
-    /// its size after. One whose end is not saved ends all the same.
+    /// its size or its failure after. One whose end is not saved ends all the same.
     fn ended(
         &self,
         wake: &Wake,
@@ -771,6 +779,7 @@ impl Ringer {
         if continued {
             self.sized(&wake.member);
         }
+        self.unwoken(&wake.member);
         saved.map(|_| ran)
     }
 
@@ -780,7 +789,10 @@ impl Ringer {
     pub fn next(&self) -> Option<Timestamp> {
         let (ticked, timed): (Option<Timestamp>, Vec<Timestamp>) = {
             let kept = self.kept();
-            let retries = kept.failed.values().filter_map(|at| at.checked_add(RETRY).ok());
+            let retries = kept
+                .failed
+                .values()
+                .filter_map(|failed| failed.at.checked_add(RETRY).ok());
             let limits = kept
                 .state
                 .wakes
@@ -1067,7 +1079,16 @@ impl Kept {
                         why,
                         "co_watch::ring: the wake failed; the member's messages wake it again after a wait"
                     );
-                    self.failed.insert(wake.member.clone(), now);
+                    let told = self
+                        .failed
+                        .get(&wake.member)
+                        .is_some_and(|last| last.told && last.why == *why);
+                    let failed = FailedWake {
+                        at: now,
+                        why: why.clone(),
+                        told,
+                    };
+                    self.failed.insert(wake.member.clone(), failed);
                 }
                 Ran::Ended(end)
             }

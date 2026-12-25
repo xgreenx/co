@@ -12,7 +12,8 @@ use co_fixtures::member_name;
 use co_fixtures::store::{command, repository};
 use co_messages::envelope::{
     COMPACT_WINDOW, HandedOver, HandoverAsk, HandoverRoute, LimitedAsk, LimitedRoute, MessageId, Recipient, SentTo,
-    SizedAsk, SizedRoute, UnheardAsk, UnheardRoute, UnpublishedAsk, UnpublishedRoute, WOKEN_LIMIT,
+    SizedAsk, SizedRoute, UnheardAsk, UnheardRoute, UnpublishedAsk, UnpublishedRoute, UnwokenAsk, UnwokenRoute,
+    WOKEN_LIMIT,
 };
 use co_messages::members::Reach;
 use co_messages::messages::WATCHER;
@@ -444,6 +445,27 @@ fn sized_tells_the_managers_of_a_wake_past_the_window() {
         }),
         Err(NoticeError::NoMember(_))
     ));
+}
+
+/// The leads are told of a failed wake; a stranger's is refused. Break: address the managers.
+#[test]
+fn unwoken_tells_the_leads_of_a_failed_wake() {
+    let desk = Desk::new();
+    let told: SentTo = desk
+        .wire::<UnwokenRoute>(&UnwokenAsk { member: session(ME) })
+        .unwrap_or_else(|why| panic!("{why}"));
+    assert_eq!(told.to, [recipient(LEAD, "lead-1")]);
+    let notice = desk.room.logged(told.id);
+    assert_eq!(
+        notice.text,
+        "The wake of me (local_me) failed, so its messages wait. The ringer's log holds the reason, at `the wake \
+         failed`. It is woken again every ten minutes; no further failure for the same reason is told until a wake runs."
+    );
+    assert_eq!((notice.sender.as_str(), notice.notice), (WATCHER, true));
+    let stranger = desk.notices.unwoken(UnwokenAsk {
+        member: session(STRANGER),
+    });
+    assert!(matches!(stranger, Err(NoticeError::NoMember(_))));
 }
 
 /// A member its plan's limit stopped is told to go on, in a notice from `co-watch` that prompts it; a stranger is

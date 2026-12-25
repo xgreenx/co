@@ -1,5 +1,5 @@
 //! The ringer's notices through the daemon. Once a wake ended: the hand-over to its member's session that ran beside
-//! it, and the managers' word of a wake that read more context than a compacted one does. For a live session that sits
+//! it, and the managers' word of a wake that read more context than a compacted one does, or the team leads' word of one that failed. For a live session that sits
 //! idle: the word to go on after a turn its plan's limit ended, and the word to the
 //! senders of messages it did not read.
 
@@ -9,7 +9,7 @@ use co_core::daemon;
 use co_core::{At, CompanySession};
 use co_messages::envelope::{
     COMPACT_WINDOW, HandoverAsk, HandoverRoute, LimitedAsk, LimitedRoute, SizedAsk, SizedRoute, UnheardAsk,
-    UnheardRoute, WOKEN_LIMIT,
+    UnheardRoute, UnwokenAsk, UnwokenRoute, WOKEN_LIMIT,
 };
 use jiff::Timestamp;
 
@@ -114,6 +114,39 @@ impl Ringer {
                 tokens,
                 %error,
                 "co_watch::ring: the managers were not told of the wake's context; its next wake past it asks again"
+            ),
+        }
+    }
+
+    /// Tells the team leads that `member`'s last wake failed, unless they know of one that failed for the same reason. A
+    /// notice the daemon did not answer is asked again after the member's next wake.
+    pub(crate) fn unwoken(&self, member: &CompanySession) {
+        let known = {
+            let kept = self.kept();
+            let Some(failed) = kept.failed.get(member) else {
+                return;
+            };
+            kept.failed.values().any(|other| other.told && other.why == failed.why)
+        };
+        if known {
+            return;
+        }
+        let ask = UnwokenAsk { member: member.clone() };
+        match daemon::ask::<UnwokenRoute>(&*self.daemon, &ask, NOTICE) {
+            Ok(sent) => {
+                tracing::info!(
+                    member = member.as_str(),
+                    notice = %sent.id,
+                    "co_watch::ring: told the team leads of the failed wake"
+                );
+                if let Some(failed) = self.kept().failed.get_mut(member) {
+                    failed.told = true;
+                }
+            }
+            Err(error) => tracing::warn!(
+                member = member.as_str(),
+                %error,
+                "co_watch::ring: the team leads were not told of the failed wake; its member's next wake asks again"
             ),
         }
     }

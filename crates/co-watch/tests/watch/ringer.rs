@@ -18,7 +18,7 @@ use co_fixtures::member_name;
 use co_fixtures::staff::held;
 use co_messages::envelope::{
     Due, DueAsk, DueSet, HandedOver, HandoverAsk, HandoverRoute, LimitedAsk, LimitedRoute, MessageId, Prompting,
-    SentTo, Seq, SizedAsk, SizedRoute, UnheardAsk, UnheardRoute, WaitRoute,
+    SentTo, Seq, SizedAsk, SizedRoute, UnheardAsk, UnheardRoute, UnwokenAsk, UnwokenRoute, WaitRoute,
 };
 use co_messages::messages::Ring;
 use co_session::session::SessionId;
@@ -342,6 +342,7 @@ impl Clock for Hands {
 struct Notices {
     handovers: Mutex<Vec<HandoverAsk>>,
     sized: Mutex<Vec<SizedAsk>>,
+    unwoken: Mutex<Vec<UnwokenAsk>>,
     limited: Mutex<Vec<LimitedAsk>>,
     unheard: Mutex<Vec<UnheardAsk>>,
     refuses: AtomicBool,
@@ -374,6 +375,12 @@ impl Daemon for Notices {
             }))
         } else if route == SizedRoute::NAME {
             self.sized
+                .lock()
+                .unwrap()
+                .push(serde_json::from_str(ask.get()).unwrap());
+            to_raw_value(&Reply::Answer(notice))
+        } else if route == UnwokenRoute::NAME {
+            self.unwoken
                 .lock()
                 .unwrap()
                 .push(serde_json::from_str(ask.get()).unwrap());

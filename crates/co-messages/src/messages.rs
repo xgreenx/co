@@ -93,9 +93,20 @@ impl WatcherNotice {
         at: At,
         wake: Wake,
     ) -> Result<WatcherNotice, Refusal> {
+        WatcherNotice::to_role(directory, MANAGER, text, at, wake)
+    }
+
+    /// One to each member that `role` reaches.
+    pub(crate) fn to_role(
+        directory: &Directory,
+        role: &str,
+        text: String,
+        at: At,
+        wake: Wake,
+    ) -> Result<WatcherNotice, Refusal> {
         Ok(WatcherNotice {
-            address: MANAGER.to_owned(),
-            to: directory.resolve(MANAGER)?,
+            address: role.to_owned(),
+            to: directory.resolve(role)?,
             text,
             at,
             wake,

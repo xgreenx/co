@@ -4,10 +4,13 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::Ordering;
 
 use co_core::At;
-use co_messages::envelope::{COMPACT_WINDOW, HandoverAsk, MessageId, SizedAsk, WOKEN_LIMIT};
-use co_watch::ring::{Ran, RingState, Ringer, WakeEnd};
+use co_messages::envelope::{COMPACT_WINDOW, HandoverAsk, MessageId, SizedAsk, UnwokenAsk, WOKEN_LIMIT};
+use co_watch::ring::{RETRY, Ran, RingState, Ringer, WakeEnd};
 
-use super::{Bench, CONVERSATION, PEER, conversation, id, launched_earlier, member};
+use super::{Bench, CONVERSATION, Doorbell, Machine, NEWER, PEER, Roster, conversation, id, launched_earlier, member};
+
+/// Another member's session.
+const OTHER: &str = "local_other";
 
 impl Bench {
     /// The app resumes `local_peer`'s session while the next wake's claude runs.
@@ -206,4 +209,83 @@ fn an_earlier_ringer_s_wake_that_answered_is_sized() {
     *bench.launch.sizes.lock().unwrap() = VecDeque::from([Some(400_000)]);
     bench.ringer().tick(None).unwrap();
     assert_eq!(*bench.notices.sized.lock().unwrap(), [Bench::sized(400_000)]);
+}
+
+impl Bench {
+    /// `local_peer`'s next wakes, each after the retry wait of the one before, which end as `ends` says: after each, the
+    /// members of whose failed wake the leads were told.
+    fn unwoken_after(&self, ringer: &Ringer, ends: &[Result<(), &str>]) -> Vec<usize> {
+        self.mail.owes("peer", &[("M-200001", false)]);
+        let mut told = Vec::new();
+        for (n, end) in (1..).zip(ends) {
+            let end = end.map(|()| None).map_err(|why| WakeEnd::Failed(why.to_owned()));
+            self.launch.ends.lock().unwrap().push_back(end);
+            self.mail.owes("peer", &[(&format!("M-{:06}", 200_000 + n), false)]);
+            assert_eq!(self.tick(ringer).len(), 1, "wake {n}");
+            *self.hands.0.lock().unwrap() += RETRY.as_secs();
+            told.push(self.notices.unwoken.lock().unwrap().len());
+        }
+        told
+    }
+}
+
+/// Breaks: tell of each failure; keep the failure after a wake that ran; tell of a new reason as of the old one.
+#[test]
+fn the_leads_hear_once_of_a_failed_wake_and_again_for_a_new_reason_or_after_one_that_ran() {
+    let bench = Bench::peer();
+    let (gone, signed_out) = (Err("no claude"), Err("signed out"));
+    let told = bench.unwoken_after(&bench.ringer(), &[Ok(()), gone, gone, signed_out, Ok(()), signed_out]);
+    assert_eq!(told, [0, 1, 1, 2, 2, 3]);
+    assert_eq!(
+        bench.notices.unwoken.lock().unwrap()[0],
+        UnwokenAsk { member: member(PEER) }
+    );
+}
+
+/// One fault that fails each wake is one notice. Break: look at the member's own failure alone.
+#[test]
+fn a_second_member_whose_wake_fails_for_the_same_reason_is_not_told_of() {
+    let staff = Roster {
+        sessions: BTreeMap::from([("peer".into(), PEER.into()), ("other".into(), OTHER.into())]),
+        ..Roster::default()
+    };
+    let machine = Machine::default();
+    machine.left(PEER, CONVERSATION);
+    machine.left(OTHER, NEWER);
+    let bench = Bench::new(staff, machine, Doorbell::default());
+    let ringer = bench.ringer();
+    for name in ["peer", "other"] {
+        let failed = WakeEnd::Failed("no claude".into());
+        bench.launch.ends.lock().unwrap().push_back(Err(failed.clone()));
+        bench.mail.owes(name, &[("M-200001", false)]);
+        assert_eq!(bench.tick(&ringer)[0].1, Ran::Ended(failed), "{name}");
+    }
+    assert_eq!(
+        *bench.notices.unwoken.lock().unwrap(),
+        [UnwokenAsk { member: member(PEER) }]
+    );
+}
+
+/// Break: count a notice as told that the daemon refused.
+#[test]
+fn a_failed_wake_the_daemon_did_not_tell_of_is_asked_again_at_the_next() {
+    let bench = Bench::peer();
+    let ringer = bench.ringer();
+    bench.notices.refuses.store(true, Ordering::SeqCst);
+    assert_eq!(bench.unwoken_after(&ringer, &[Err("no claude")]), [1]);
+    bench.notices.refuses.store(false, Ordering::SeqCst);
+    assert_eq!(
+        bench.unwoken_after(&ringer, &[Err("no claude"), Err("no claude")]),
+        [2, 2]
+    );
+}
+
+/// A restart of the Mac cuts a wake, which runs again at once. Break: tell of any wake that ended without a result.
+#[test]
+fn a_cut_wake_is_not_told_of() {
+    let bench = Bench::peer();
+    let cut = WakeEnd::Cut("claude was stopped".into());
+    bench.launch.ends.lock().unwrap().push_back(Err(cut.clone()));
+    assert_eq!(bench.wake_for(&bench.ringer(), 1), Ran::Ended(cut));
+    assert_eq!(*bench.notices.unwoken.lock().unwrap(), []);
 }
