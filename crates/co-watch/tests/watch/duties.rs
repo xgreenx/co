@@ -28,6 +28,7 @@ use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER};
 use co_store::store::Store;
 use co_watch::alertwatch::{AlertSource, AlertsTold, ClusterError, DailyLine, Kube, Kubectl, SiteAlerts};
+use co_watch::checks::ChecksTold;
 use co_watch::duty::{Duties, Duty, News, Passed, RETRY, Records, Running, Tell};
 use co_watch::runwatch::{Runs, RunsTold};
 use co_watch::tried::Tried;
@@ -36,6 +37,7 @@ use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
 
 use crate::alerts::source;
+use crate::checks::Checkout;
 use crate::runs::{Actions, REPO, row};
 
 /// `build/alerts.toml`'s shape, with two clusters and two names.
@@ -661,6 +663,22 @@ fn a_message_that_does_not_go_out_leaves_the_record_so_the_next_turn_tells_again
 }
 
 /// A turn that panics is a failed turn: the record stands, and the next turn runs.
+/// Break: keep the checks' record under the name an older co reads as times alone, and none of its checks runs after a way
+/// back.
+#[test]
+fn the_checks_leave_the_record_of_an_older_version_as_it_was() {
+    let desk = Desk::new();
+    let older = r#"{"told":{"disk":"2026-12-06T07:00:00Z"},"posted":[]}"#;
+    desk.saved("checks", older);
+    let checkout = Checkout::new();
+    checkout.program("disk", "true");
+    checkout.program("queue", "true");
+    desk.duties.turn(&mut checkout.duty());
+    assert_eq!(fs::read_to_string(desk.record_file("checks")).unwrap(), older);
+    let own = desk.record::<ChecksTold>("company-checks").expect("its own record");
+    assert_ne!(own.told, ChecksTold::default());
+}
+
 /// Break: no catch around the turn, and the panic ends the duty's thread.
 #[test]
 fn a_turn_that_panics_fails_and_the_record_stands() {

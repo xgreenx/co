@@ -1,1 +1,1 @@
-- The hook that keeps closed folders closed reads the words of a loop as folders: in `for d in a b; do grep -r key $d; done` it looks at `a` and at `b`. A word may be quoted.
+- The hook that keeps closed folders closed reads the words of a loop as folders: in `for d in a b; do grep -r key $d; done` it looks at `a` and at `b`. A word may be quoted, and may hold the name of a variable that the line sets.

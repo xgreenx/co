@@ -1842,6 +1842,9 @@ fn the_words_of_a_loop_are_read_as_folders() -> Outcome {
         "for d in \"zone\" 'tool'; do grep -r key ~/work/$d; done",
         "for d in area 'b c'; do grep -r key ~/work/$d; done",
         "for d in area 'b c'; do grep -r key ~/work/\"$d\"; done",
+        "W=~/work; for d in \"$W/zone\" \"$W/tool\"; do grep -r key \"$d\"; done",
+        "W=~/work; for d in \"${W}/zone\" ${W}/tool; do grep -r key \"$d\"; done",
+        "echo '\"' \"'\"; for d in area 'b c'; do grep -r key ~/work/$d; done",
         "L=\"zone tool\"; for d in $L; do grep -r key ~/work/$d; done",
         "L=\"zone tool\"; for d in ${=L}; do grep -r key ~/work/$d; done",
         "cd ~/work/tool; grep -r key",
@@ -1852,6 +1855,7 @@ fn the_words_of_a_loop_are_read_as_folders() -> Outcome {
     for line in [
         "for d in zone area; do grep -r key ~/work/$d/src; done",
         "for d in zone tool; do find ~/work/$d -maxdepth 1 -name '*.txt'; done",
+        "W=~/work; for d in \"$W/zone\" \"$(b)/tool\"; do grep -r key \"$d\"; done",
         "for d in $(b); do grep -r key ~/work/$d; done",
         "for d in 'a tool'; do grep -r key ~/work/$d; done",
         "for d in zone tool; do echo $d; done; for d in $(b); do grep -r key ~/work/$d; done",
