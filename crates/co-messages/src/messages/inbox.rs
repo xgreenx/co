@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use co_core::{At, PullRequestRef};
+use co_core::{At, PullRequestRef, WATCHER};
 
 use super::record::{MessageId, Sent, Until};
 use crate::envelope::Prompting;
@@ -146,6 +146,12 @@ impl Inbox {
         self.asks
             .iter()
             .any(|a| PullRequestRef::linked(&a.sent.text).any(|linked| linked == *pr))
+    }
+
+    /// The first open ask of the watcher's that says one of `texts`.
+    pub fn told(&self, texts: &[&str]) -> Option<&Sent> {
+        let mut asks = self.asks.iter().map(|ask| &ask.sent);
+        asks.find(|sent| sent.sender == WATCHER && texts.contains(&sent.text.as_str()))
     }
 
     /// Parks each ask parked until `event` until `instead`.
