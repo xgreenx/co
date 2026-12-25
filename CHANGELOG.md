@@ -4,6 +4,29 @@ What each version changes for a company, and what the company has to do. `co --v
 
 The middle number grows when a company has to do something: a settings file, a command or a stored line it relies on has changed or gone. The last one grows for all else.
 
+## 0.4.0
+
+**What you have to do**
+
+- **`co git` runs the real git for a shim before it.** It refuses a push that skips its search or that the owner's stop holds, and in the company's checkout what would change its settings or push to another address.
+- **`co` itself searches what your members send to repositories that strangers read.** It takes the place of your `build/names.sh`, which `co` starts no more. Write the words that name you into `build/company.words`, one a line, each a regular expression: without that file, or with a blank line in it, `co` sends no `gh` call to a public repository, and `co settings check` says so. `build/names.toml` may list files of others and what to write in place of a word. In git's `pre-push` hook of your public clones, `co names push "$1"` searches what a push sends; `co names text` reads a text and `co names tree <folder>` a folder.
+
+**What you may add**
+
+- **`co` marks a step by itself** where it begins with `request:`, `merged:` or `live:`: the first `merged:` with the row's first merged request, the second with the next, `live:` with `co finish --seen`. A member's own step before such a marked one counts as done too.
+- **`from T-0001/Page`** in place of a list of steps gives a row the steps and marks it had under another name or in another task: in `co plan steps`, in `--steps-file` and in a feature file. The requests linked to it there still count.
+- **`co plan steps T-0001/Menu --body-file -`** writes in which steps a row of a plan is built, a line each: 3 to 7, or 1 for a row of 0 or 1 point. The row's owner, the team lead and the manager write them. `--done 2` marks one as done, and without either the command prints them: `T-0001/Menu: 1 of 3 steps done`. A new list keeps the marks of the steps whose text stays.
+- **`--steps-file`** gives a new row its steps in the write that opens it: `co plan row … --below …` takes a line for each, `co plan` each row's name with its steps below it, and a row in `--features` takes `steps = ["…"]`. A write that takes an open row's name out of the plan prints the steps it leaves behind.
+
+**Changed**
+
+- **A duty that the daemon stops leaves no warning** that its news is heard no more, so a look at a new version does not stop there.
+- **`co version` tries a released program itself before it opens the request:** on a store of its own a manager and two
+  members send, wait, read and answer, the gate holds a take and the end of a turn, a request gets its verdict, and the
+  ringer ticks. No Claude starts and GitHub is not asked. The first step that fails is named, and its folder stays in
+  `~/.cache/co-trial`. The trials of `version.toml` run after it.
+- **On a full disk the oldest programs that the queue built go first,** one run's after another until there is room again. Those of the last two hours stay, so whoever built one can start it.
+
 ## 0.3.3
 
 **What you may add**

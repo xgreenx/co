@@ -10,12 +10,15 @@ use std::sync::Arc;
 use std::sync::mpsc;
 
 use clap::{Args, Subcommand};
+use co_command::names::{Going, Names};
+use co_core::company::PUBLIC_REPOSITORIES;
 use co_core::{At, Clock, MANAGER, Refusal, Repo, ShortSha as _, System, SystemClock, TEAM_LEAD, TaskId};
 use co_messages::queue::QueueCheck;
 use co_run::{
-    End, Entry, Files, Follow, GRACE, Goes, Lane, Lanes, Out, Parts, Place, Places, Runs, RunsError, Seen, State, Stop,
-    Turn, What,
+    End, Entry, Files, Follow, GRACE, Goes, Lane, Lanes, Out, Parts, Place, Places, Quiet, Runs, RunsError, Seen,
+    Starts, State, Stop, Turn, What,
 };
+use co_shown::PageFile;
 use co_store::Plan;
 use co_store::called::called;
 use co_store::roster::{CLAUDE, Directory, FOLDER, Roster};
@@ -337,6 +340,30 @@ impl<'c, 'e> Queue<'c, 'e> {
         Ok(script.map_or(Goes::There, |script| Goes::ask(&script, what, &System::default())))
     }
 
+    /// Refuses a run over files of a public repository that name this company: the push would refuse them after the wait.
+    /// Tests called by name, the step between two changes, go all the same.
+    fn unnamed(&self, files: &Files, command: &[String]) -> Result<(), Refusal> {
+        let public = |repo: &Repo| PUBLIC_REPOSITORIES.iter().any(|public| repo.to_string() == *public);
+        if !files.repo.as_ref().is_some_and(public) || files.lane(command) == Lane::Short {
+            return Ok(());
+        }
+        let names = Names::of(self.company.build(), self.company.home()?, self.company.env().clone())?;
+        let finds = names.files(&files.clone, files.paths()?)?;
+        if finds.is_empty() {
+            return Ok(());
+        }
+        Err(Refusal::new(format!("not queued: {}", names.told(&finds, Going::Kept))))
+    }
+
+    /// Where the runs of `repo` start in `lane`.
+    fn starts(&self, repo: Option<&Repo>, lane: Lane) -> Result<Starts, Refusal> {
+        let lanes = Lanes::of(self.company.build())?;
+        if let Some(copies) = repo.and_then(|repo| lanes.copies(repo, lane, &self.runs)) {
+            return Ok(Starts::Copy(Box::new(copies)));
+        }
+        Ok(self.script(repo, lane)?.map_or(Starts::Folder, Starts::Script))
+    }
+
     /// The script that starts the runs of `repo` in `lane`, in the company's main checkout.
     fn script(&self, repo: Option<&Repo>, lane: Lane) -> Result<Option<PathBuf>, Refusal> {
         let lanes = Lanes::of(self.company.build())?;
@@ -381,6 +408,12 @@ impl AddArgs {
         self.mac.as_deref().map(|reason| lanes.stays(reason)).transpose()?;
         let folder = std::env::current_dir().map_err(|error| Refusal::new(format!("no folder: {error}")))?;
         let files = Files::of(&folder)?;
+        // One sent back by the other machine runs in the main lane.
+        let back = queue.starts(files.repo.as_ref(), Lane::Main)?;
+        if matches!(back, Starts::Copy(_)) {
+            files.builds(&self.command)?;
+            queue.unnamed(&files, &self.command)?;
+        }
         let server = match queue.foreign(&files.clone)? {
             Some(why) if self.mac.is_some() => return Err(Refusal::new(format!("no `--mac` here: {why}"))),
             why => self.server.or(why),
@@ -413,16 +446,13 @@ impl AddArgs {
         }
         queue.stopped(&what)?;
         let lane = what.lane;
+        let first = queue.starts(what.repo.as_ref(), lane)?;
         // A repository's own script says where its runs start: at the top of the tree.
-        let starts = match what.repo.as_ref().and_then(|repo| lanes.script(repo, lane)) {
-            Some(_) => what.clone.clone(),
-            None => what.clone.join(&what.folder),
+        let starts = match first {
+            Starts::Script(_) => what.clone.clone(),
+            Starts::Folder | Starts::Copy(_) => what.clone.join(&what.folder),
         };
-        // One sent back by the other machine runs in the main lane.
-        let copied = [lane, Lane::Main].iter().all(|lane| {
-            let repo = what.repo.as_ref();
-            repo.is_some_and(|repo| lanes.script(repo, *lane).is_some())
-        });
+        let copied = ![&first, &back].contains(&&Starts::Folder);
         let keep = if copied {
             "on the files as they are now; keep the folder until it ends"
         } else {
@@ -525,6 +555,7 @@ impl fmt::Display for Listed<'_> {
             added,
             started,
             place,
+            quiet,
             shut,
             ended,
             ..
@@ -535,6 +566,9 @@ impl fmt::Display for Listed<'_> {
         write!(f, "{id} {} {minutes} min, {} lane", self.seen.state, what.lane)?;
         if let Some(place) = place.filter(|place| *place > 1) {
             write!(f, ", place {place}")?;
+        }
+        if *quiet {
+            f.write_str(", quiet")?;
         }
         if shut.is_some() {
             f.write_str(", until the other machine answers another run or a new one is added")?;
@@ -648,19 +682,20 @@ impl TurnArgs {
             serde_json::from_str(&self.entry).map_err(|error| Refusal::new(format!("co run turn: no run: {error}")))?;
         let what = entry.what.clone();
         // A hold goes alone, so it needs no settings, and starts where they do not read.
-        let (places, least) = if what.command.is_empty() {
-            (Places::default(), None)
+        let (places, least, quiet) = if what.command.is_empty() {
+            (Places::default(), None, Quiet::default())
         } else {
             let lanes = Lanes::of(queue.company.build())?;
             lanes.admits(&what.command)?;
-            (lanes.places(), lanes.programs_need_gb())
+            let quiet = lanes.quiet(PageFile::quiet(queue.company.build())?);
+            (lanes.places(), lanes.programs_need_gb(), quiet)
         };
         let stop = StaffHold {
             store: Arc::clone(queue.company.reader()?),
             what: what.clone(),
             said: Cell::new(false),
         };
-        let mut turn = Turn::take(queue.runs.clone(), entry, io::stdin())?;
+        let mut turn = Turn::take(queue.runs.clone(), entry, io::stdin())?.heeding(quiet);
         while turn.wait(places, &stop, &Changes, &SystemClock)? {
             match queue.github(&what) {
                 Ok(Some(Said::Answered(answer))) => {
@@ -677,8 +712,8 @@ impl TurnArgs {
             {
                 tracing::warn!(%error, "co run: programs of ended runs stay");
             }
-            let script = queue.script(what.repo.as_ref(), turn.lane())?;
-            let Some(back) = turn.run(script, &SystemClock)? else {
+            let starts = queue.starts(what.repo.as_ref(), turn.lane())?;
+            let Some(back) = turn.run(starts, &SystemClock)? else {
                 break;
             };
             turn = back;

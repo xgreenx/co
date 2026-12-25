@@ -193,7 +193,7 @@ impl Row {
     }
 
     /// Its state where that holds the row: `held (…)`, or any other word than those for work that goes on. Not
-    /// `waiting`, which [`Row::wait`] reads with what the row names.
+    /// `waiting`, which [`Row::held`] reads with what the row names.
     pub fn on_hold(&self) -> Option<&str> {
         let state = self.state.as_deref().filter(|state| !AT_WORK.is_match(state));
         state.filter(|_| !self.is_waiting())

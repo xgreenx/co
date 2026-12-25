@@ -38,6 +38,9 @@ reads "$@" || exec "${0%/*}/../co" git -- "$@"
 set -f
 IFS=:
 for folder in $PATH; do
+  # This file again, under any name of its folder.
+  [ "$folder/git" -ef "$0" ] && continue
+  folder=${folder%"${folder##*[!/]}"}
   mark=
   if [ "${folder##*/}" = shims ] && [ -f "$folder/git" ]; then { read -r mark; read -r mark; } <"$folder/git"; fi
   case "$mark" in "# co shim"*) continue ;; esac

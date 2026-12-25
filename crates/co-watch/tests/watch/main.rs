@@ -20,6 +20,7 @@ mod dockertests;
 mod drillwatch;
 mod duerows;
 mod duties;
+mod gripes;
 mod headchecks;
 mod hook;
 mod judge;

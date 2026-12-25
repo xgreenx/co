@@ -1,11 +1,10 @@
-//! `co push-stop`, which the git shim asks before a push: a push of a request or of a member's one row that the owner's
+//! The owner's stop on a push, as `co git` asks it: a push of a request or of a member's one row that the owner's
 //! stop holds is refused; one it lets go on, one it cannot place, and every other git command go.
 
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
-use co_cli::NO;
 use co_core::{At, PrRow};
 use co_fixtures::Program as _;
 use co_fixtures::github::Repo;
@@ -92,6 +91,10 @@ impl Case {
              *pulls*) echo '[]' ;;\n*) echo \"no stand-in for gh $*\" >&2; exit 1 ;;\nesac\n"
         );
         case.path("bin/gh").script(&gh).expect("the stand-in gh");
+        // It sends and commits nothing, and answers each question as the real one, the next on PATH.
+        let git = "#!/bin/sh\ncase \" $* \" in\n*' push '* | *' commit '*) exit 0 ;;\nesac\n\
+                   PATH=${PATH#*:} exec git \"$@\"\n";
+        case.path("bin/git").script(git).expect("the stand-in git");
         case
     }
 
@@ -117,9 +120,9 @@ impl Case {
         });
     }
 
-    /// `co push-stop -- <words>` by the member `name`, in the clone.
+    /// `co git -- <words>` by the member `name`, in the clone.
     fn ask(&self, name: &str, words: &[&str]) -> Output {
-        let words = [&["push-stop", "--"], words].concat();
+        let words = [&["git", "--"], words].concat();
         self.command(name, &words).output().expect("co runs")
     }
 
@@ -137,7 +140,7 @@ impl Case {
         co
     }
 
-    /// The words of standard error where `co push-stop` let the push go.
+    /// The words of standard error where git ran.
     #[track_caller]
     fn goes(&self, name: &str, words: &[&str]) -> String {
         let asked = self.ask(name, words);
@@ -151,7 +154,7 @@ impl Case {
     fn refused(&self, name: &str, words: &[&str]) -> String {
         let asked = self.ask(name, words);
         let said = String::from_utf8(asked.stderr).expect("text");
-        assert_eq!(asked.status.code(), Some(i32::from(NO)), "{words:?}: {said}");
+        assert_eq!(asked.status.code(), Some(1), "{words:?}: {said}");
         said
     }
 }
@@ -160,7 +163,7 @@ fn at() -> At {
     "2026-12-17T10:00:00+00:00".parse().expect("a moment")
 }
 
-/// Break: let `held` answer none for a linked request.
+/// Breaks: let `held` answer none for a linked request; leave the stop out of `co git`.
 #[test]
 fn a_push_of_a_request_whose_rows_the_stop_holds_is_refused() {
     let case = Case::new();
@@ -177,21 +180,6 @@ fn a_push_of_a_request_whose_rows_the_stop_holds_is_refused() {
             "{refused}"
         );
     }
-}
-
-/// Break: leave the stop out of `co git`, and git tries to send the branch.
-#[test]
-fn co_git_sends_no_push_that_the_stop_holds() {
-    let case = Case::new();
-    case.holds_but(&["Brakes"]);
-    let mut words = vec!["git", "--", "push", "origin", "lights"];
-    let asked = case.command("grace", &words).output().expect("co runs");
-    let said = String::from_utf8(asked.stderr).expect("text");
-    assert_eq!(asked.status.code(), Some(1), "{said}");
-    assert!(said.starts_with("co: nothing was sent: "), "{said}");
-    words[2..].copy_from_slice(&["symbolic-ref", "--short", "HEAD"]);
-    let asked = case.command("grace", &words).output().expect("co runs");
-    assert_eq!(String::from_utf8(asked.stdout).expect("text"), "lights\n");
 }
 
 /// Break: answer none for a stop of every row.

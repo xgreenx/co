@@ -115,6 +115,21 @@ impl Known {
         Ok(compared)
     }
 
+    /// Whether the two compares of `pairs`, each from a base to a head, hold the same lines. `github` is asked for both
+    /// at once.
+    fn alike(&self, github: &dyn GitHub, repo: &Repo, pairs: [(&Sha, &Sha); 2], whole: bool) -> Result<bool> {
+        let [one, other] = pairs;
+        let (one, other) = thread::scope(|scope| {
+            // The same pair twice is one question.
+            let ahead = (one != other).then(|| scope.spawn(|| self.compare(github, repo, other)));
+            let one = self.compare(github, repo, one);
+            let other = ahead.map_or_else(|| self.compare(github, repo, other), ScopedAnswer::joined);
+            (one, other)
+        });
+        let lines = |compared: Compared| Lines::of(&*compared.map_err(GitHubError::Kept)?, whole);
+        Ok(lines(one?)? == lines(other?)?)
+    }
+
     /// Keeps `parents` for `sha`, whole or not at all: a reader in another process never sees half a file.
     pub fn keep_parents(&self, repo: &Repo, sha: &Sha, parents: &[Sha]) {
         let path = self.path(repo, sha);
@@ -681,11 +696,16 @@ impl<'a> Carry<'a> {
         if let Some(judged) = JUDGED.enter().get(&key) {
             return Ok(judged.clone());
         }
-        if !self.in_branch(repo, &base, merged)? {
+        // Nearly every merge took the base in, so its lines are asked for beside that.
+        let (github, known) = (self.github, &self.known);
+        let (held, alike) = thread::scope(|scope| {
+            let alike = scope.spawn(|| known.alike(github, repo, [(merged, merge), (merged, head)], false));
+            (self.in_branch(repo, &base, merged), alike.joined())
+        });
+        if !held? {
             return Ok(None);
         }
-        let kept = self.alike(repo, [(merged, merge), (merged, head)], false)?
-            && self.alike(repo, [(head, merge), (head, merged)], false)?;
+        let kept = alike? && self.alike(repo, [(head, merge), (head, merged)], false)?;
         let judged = kept.then(|| head.clone());
         JUDGED.enter().insert(key, judged.clone());
         Ok(judged)
@@ -876,20 +896,8 @@ impl<'a> Carry<'a> {
         told(pr).map_err(GitHubError::Kept)
     }
 
-    /// Whether the two compares of `pairs`, each from a base to a head, hold the same lines. GitHub is asked for both at
-    /// once.
     fn alike(&self, repo: &Repo, pairs: [(&Sha, &Sha); 2], whole: bool) -> Result<bool> {
-        let (github, known) = (self.github, &self.known);
-        let [one, other] = pairs;
-        let (one, other) = thread::scope(|scope| {
-            // The same pair twice is one question.
-            let ahead = (one != other).then(|| scope.spawn(|| known.compare(github, repo, other)));
-            let one = known.compare(github, repo, one);
-            let other = ahead.map_or_else(|| known.compare(github, repo, other), ScopedAnswer::joined);
-            (one, other)
-        });
-        let lines = |compared: Compared| Lines::of(&*compared.map_err(GitHubError::Kept)?, whole);
-        Ok(lines(one?)? == lines(other?)?)
+        self.known.alike(self.github, repo, pairs, whole)
     }
 
     fn lines(&mut self, repo: &Repo, base: &Sha, head: &Sha, whole: bool) -> Result<Lines> {

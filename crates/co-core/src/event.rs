@@ -25,7 +25,7 @@ use crate::named;
 use crate::orbit::Orbit;
 use crate::pr_state::PrState;
 use crate::role::RoleKey;
-use crate::row_id::{DecisionId, NoteId, WordId};
+use crate::row_id::{DecisionId, NoteId, RowId, WordId};
 use crate::sha::Sha;
 use crate::subject::{PullRequestRef, PushRef, ReleaseRef, RunRef, Subject};
 
@@ -247,6 +247,30 @@ pub struct Finished {
     /// The sentences of its text, and which of them another row has now; none of a row that was given up.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<PartEnd>,
+    /// What went wrong in its work, by the company's records, with what its owner said of each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub met: Vec<MetEnd>,
+}
+
+/// One thing that went wrong in a row's work, and what its owner said of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MetEnd {
+    /// What it was, as the member read it.
+    pub what: String,
+    /// What the member said.
+    pub said: MetSaid,
+}
+
+/// What a member says of a thing that went wrong.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MetSaid {
+    /// It wrote this note for others.
+    Note(NoteId),
+    /// It is a fault, on the list of gripes by this id.
+    Fault(RowId<'G'>),
+    /// It was a single case, for this reason.
+    Once(String),
 }
 
 /// How a sentence of a row's text stood when the row ended.
@@ -713,20 +737,14 @@ impl Verdict {
             .collect()
     }
 
-    /// Whether it names any decision as covering its change, even where it names several.
-    pub fn claims_cover(&self) -> bool {
-        self.checks.iter().any(|c| c.starts_with(Self::COVERS))
-    }
-
-    /// The one decision an approve says covers the change; none for none, for several, or for a text that is no id.
-    pub fn covers(&self) -> Option<DecisionId> {
-        let mut named = self
-            .checks
+    /// The one decision that `checks` name as covering the change; none for none, for several, or for a text that is no id.
+    pub fn covers(checks: &[String]) -> Option<DecisionId> {
+        let mut named = checks
             .iter()
             .filter_map(|check| check.strip_prefix(Self::COVERS))
             .map(|id| id.parse::<DecisionId>().ok());
         let one = named.next()??;
-        (self.decision == Decision::Approve && named.all(|id| id == Some(one))).then_some(one)
+        named.all(|id| id == Some(one)).then_some(one)
     }
 
     /// The checks it claims as they stand behind its decision wherever that is shown, on one line: nothing without any.

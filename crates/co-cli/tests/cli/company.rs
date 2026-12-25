@@ -19,14 +19,14 @@ use co_core::Home;
 use co_core::company::{CHECKOUT, OWNER};
 use co_core::daemon::{Request, Route as _};
 use co_core::{
-    At, Blocker, Body, Build, Env, Pid, PieceNamed, PrLinked, PrSettled, PrState, PullRequestRef, Refusal,
+    At, Blocker, Body, Build, Env, Pid, PieceNamed, PrLinked, PrRow, PrSettled, PrState, PullRequestRef, Refusal,
     SessionRecord, SystemClock, TaskId, WATCHER,
 };
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::member_name;
 use co_fixtures::name;
 use co_fixtures::store::git;
-use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, commit_id, pull, session};
+use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, commit_id, linked, pull, session};
 use co_fixtures::transcript::StopMark;
 use co_github::{Carry, Known};
 use co_messages::envelope::{
@@ -751,6 +751,67 @@ fn a_finish_ends_the_row_says_what_starts_and_asks_what_the_member_learned() {
     assert_eq!(dropped.code, Some(2), "a row is given up for a reason: {}", dropped.err);
 }
 
+/// Breaks: count another member's runs, those of another row, those that ended before the take, or one that picks tests by
+/// name; or leave the queue out, and a row whose tests ended red five times ends without a word. Count a time in which two
+/// runs waited twice, or another's waits.
+#[test]
+fn a_finish_asks_about_the_red_runs_of_its_row_and_counts_what_its_runs_waited() {
+    let case = Case::new();
+    let _post = case.daemon();
+    case.hire("dev-9", "developer");
+    case.plan("| task | owner | state |\n|---|---|---|\n| A. the oven | free (developer) | open |\n");
+    let task = &case.task;
+    let took = case.co("dev-9", &["take", task, "A"], "");
+    assert_eq!(took.code, Some(0), "{}", took.err);
+    let runs = Home::at(case.home.path()).work().join("runs");
+    fs::create_dir_all(&runs).expect("the queue");
+    let now = Timestamp::now();
+    let red = |id: u64, owner: &str, row: &str, words: &str, added: Timestamp| {
+        let words: Vec<String> = words.split(' ').map(|word| format!("{word:?}")).collect();
+        let at = |minutes| At::from(added + SignedDuration::from_mins(minutes));
+        let (words, started, ended) = (words.join(","), at(4), at(7));
+        let entry = format!(
+            r#"{{"v":1,"id":{id},"owner":"{owner}","task":"{task}","row":"{row}","clone":"/clone","folder":"",
+                "command":[{words}],"lane":"main","alone":false,"added":"{}","started":"{started}","ended":"{ended}",
+                "end":{{"failed":101}}}}"#,
+            at(0)
+        );
+        fs::write(runs.join(format!("{id}.json")), entry).expect("a file");
+    };
+    red(1, "dev-9", "A", "cargo test", now - SignedDuration::from_hours(9));
+    for id in 2..=5 {
+        red(id, "dev-9", "A", "cargo test", now + SignedDuration::from_mins(1));
+    }
+    for id in 10..=15 {
+        red(id, "dev-9", "A", "cargo test bakes", now + SignedDuration::from_mins(1));
+    }
+    red(20, "dev-8", "A", "cargo test", now + SignedDuration::from_mins(30));
+    red(21, "dev-9", "B", "cargo test", now + SignedDuration::from_mins(30));
+    let report = case.saved("report.md", "what was found\n");
+    let end = ["finish", task, "A", "--result", &report, "--part", "1=done"];
+    red(22, "dev-9", "A", "cargo test", now + SignedDuration::from_mins(3));
+    let asked = case.co("dev-9", &end, "");
+    assert_eq!(asked.code, Some(1), "{}", asked.out);
+    assert!(
+        asked.err.contains("\n1. `cargo test` ended red 5 times: 15 min\n"),
+        "{}",
+        asked.err
+    );
+    let ended = case.co(
+        "dev-9",
+        &[&end[..], &["--met", "1=once the disk was full"]].concat(),
+        "",
+    );
+    assert_eq!(ended.code, Some(0), "{}", ended.err);
+    let asks = "\nWhat was bad or slow? co gripe \"<one line>\" --lost 40m\n";
+    assert!(ended.out.contains(asks), "{}", ended.out);
+    let gripes = case.co("dev-9", &["gripes"], "").out;
+    assert_eq!(
+        gripes,
+        "G-0001: waits in the queue of runs\n  named once by co; 6 min lost\n"
+    );
+}
+
 /// Break: write the plan before the rows it adds are read, and a typed `waiting` stands where `co` alone says it.
 #[test]
 fn a_plan_that_types_a_row_s_state_is_refused_with_the_line_as_it_should_read() {
@@ -866,6 +927,24 @@ fn a_turn_s_end_names_the_news_of_the_tasks_its_member_runs() {
     );
 }
 
+/// Break: hand over a row without the steps in which it is built.
+#[test]
+fn a_take_prints_the_steps_of_its_row() {
+    let case = Case::new();
+    let _post = case.daemon();
+    case.hire("dev-9", "developer");
+    fs::write(case.path("plan.md"), PLAN).expect("a plan");
+    let steps = r#"{"at":"2026-12-17T11:00:00+00:00","session":"local_a","row":"A","kind":"written","steps":["draft","merged: it"]}"#;
+    fs::write(case.path("steps.jsonl"), format!("{steps}\n")).expect("steps");
+    let ran = case.co("dev-9", &["take", &case.task, "A"], "");
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let told = format!(
+        "\n{}/A: 0 of 2 steps done\n1. open: draft\n2. open: merged: it\n",
+        case.task
+    );
+    assert!(ran.out.contains(&told), "{}", ran.out);
+}
+
 /// Breaks: print nothing on a take, and the taker reads neither its row nor who agrees the route; write no name in the
 /// owner cell, and the row stays free; print no open question, and the taker codes past what waits on the owner; ask for
 /// no decision, and it codes past what holds for the row; tell
@@ -912,7 +991,12 @@ fn a_take_names_its_taker_in_the_row_prints_what_to_read_before_code_and_tells_t
     let ask = ask_first();
     let closing = format!(
         "Open question: Q1 Should the courier pay?\n{ask}\
-         sent M-0001 to local_team-lead: dry-team-lead; rang the session of dry-team-lead\n"
+         {0}/A has no steps yet. Write how it is built: `co plan steps {0}/A --body-file -`, a line each. `co` marks \
+         those that begin with `request:`, `merged:` or `live:` itself.\n\
+         You have 45 min to finish this task. Choose the way of work that delivers the task in time or earlier, with best \
+         performance and perfect or almost perfect quality.\n\
+         sent M-0001 to local_team-lead: dry-team-lead; rang the session of dry-team-lead\n",
+        case.task
     );
     assert!(ran.out.starts_with(&opening), "{}", ran.out);
     assert!(ran.out.ends_with(&closing), "{}", ran.out);
@@ -1722,6 +1806,26 @@ impl Desk {
     /// Writes `text` as that plan, past the command.
     pub(crate) fn plans(&self, text: &str) {
         fs::write(self.case.path("plan.md"), text).expect("a plan");
+    }
+
+    /// Records the request `url` as one of `row` that merged, at the folder's clock, days before any command here.
+    pub(crate) fn merged(&self, url: &str, row: &str) {
+        let of = PrRow {
+            url: pull(url),
+            row: row.to_owned(),
+            beside: Vec::new(),
+        };
+        let settled = PrSettled {
+            url: pull(url),
+            state: PrState::Merged,
+        };
+        for body in [linked(url), of.into(), settled.into()] {
+            let written = self
+                .case
+                .folder
+                .append(&self.case.task, &session("local_developer"), body, None);
+            written.expect("an event");
+        }
     }
 
     /// Puts `now` where the routing table says `was`.

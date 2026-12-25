@@ -333,7 +333,10 @@ impl Folder {
             routing: &self.routing,
             carry: &mut NoCarry,
         };
-        Ok(self.store.create(title, &[repo.into()], writer, &self.build)?.id)
+        let task = self
+            .store
+            .write(|write| write.create(title, &[repo.into()], writer, &self.build))?;
+        Ok(task.id)
     }
 
     /// `body` appended to `task` by `who`, with `text` for its thread.
