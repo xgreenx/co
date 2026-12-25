@@ -54,7 +54,7 @@ pub struct NoteMomentArgs {
     /// no program sees it>`; - reads standard input.
     #[arg(long, requires = "id")]
     pub body_file: Option<BodyFile>,
-    /// Keep the event without another look at where it would have come.
+    /// Keep the event; where it would have come is shown all the same.
     #[arg(long, requires = "id")]
     pub save: bool,
 }
@@ -114,7 +114,7 @@ impl NoteCommand {
 }
 
 impl NoteMomentArgs {
-    /// Shows where the event would have come, and records it with `--save`; a reason is recorded at once.
+    /// Shows where the event would have come each time, and records it with `--save`; a reason is recorded at once.
     fn run(self, office: &Pen<'_>, told: impl FnOnce(&Event) -> Result<Told, Refusal>) -> Result<String, Refusal> {
         let (Some(id), Some(body)) = (self.id, self.body_file) else {
             let notes = Notes::of(office.store)?;
@@ -125,12 +125,15 @@ impl NoteMomentArgs {
         };
         let moment = Answers::from(body.read()?.as_str()).moment();
         let moment = moment.map_err(|wrong| Refusal::from(Back::from(wrong)))?;
-        if let (NoteMoment::Event(event), false) = (&moment, self.save) {
-            Notes::of(office.store)?.note(id)?;
+        Notes::of(office.store)?.note(id)?;
+        let places = match &moment {
+            NoteMoment::Event(event) => told(event)?.to_string(),
+            NoteMoment::Unseen { .. } => String::new(),
+        };
+        if let (NoteMoment::Event(_), false) = (&moment, self.save) {
             return Ok(format!(
-                "{}Did these need {id}? Then send it again with --save. If not, name in `has` what somebody does there, or \
-                 in `lacks` what tells these apart.\n",
-                told(event)?
+                "{places}Did these need {id}? Then send it again with --save. If not, name in `has` what somebody does \
+                 there, or in `lacks` what tells these apart.\n"
             ));
         }
         office.store.write(|write| {
@@ -142,7 +145,7 @@ impl NoteMomentArgs {
             let (standing, line) = Notes::of(write)?.give_moment(id, moment, signature, &office.config.approvals)?;
             write.add_rows(&[line], "note moment")?;
             Ok(match standing.event() {
-                Some(event) => format!("{id} comes by itself at its {}\n", event.on.what()),
+                Some(event) => format!("{places}{id} comes by itself at its {}\n", event.on.what()),
                 None => format!("{id} says why nothing brings it\n"),
             })
         })

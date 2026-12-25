@@ -8,6 +8,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use co_cli::cmd::hook::heard::Transcripts;
 use co_cli::cmd::ledger::decision::{
     Added, DecisionAdd, DecisionEnd, DecisionFix, DecisionList, DecisionShow, DecisionSort, DecisionWork, ReachFlags,
     Recorded, Replaces, Worked,
@@ -34,6 +35,7 @@ use co_ledger::{Day, Signature};
 use co_messages::awaited::{Item, Link, ListRoute};
 use co_messages::envelope::{Envelope, InboxAsk, InboxRoute, Kind, Message, Received, Sender};
 use co_messages::word::{self, ShowRoute, Word};
+use co_reader::Screen;
 use co_review::new_features::Touches;
 use co_store::log::LogRow as _;
 use co_store::store::Writer;
@@ -1321,7 +1323,7 @@ fn unasked(_: &Event) -> Result<Told, Refusal> {
     Err(Refusal::new("nobody looks for an event here"))
 }
 
-/// Breaks: record an event before its places were looked at; keep a note in the list that has its reason; or let a reason
+/// Breaks: record an event without `--save`, or without a word of where it would have come; keep a note in the list that has its reason; or let a reason
 /// stand beside an event.
 #[test]
 fn a_note_is_given_what_brings_it_or_why_nothing_can() -> Outcome {
@@ -1336,18 +1338,39 @@ fn a_note_is_given_what_brings_it_or_why_nothing_can() -> Outcome {
             body_file: id.map(|_| BodyFile::Path(file)),
             save,
         });
-        desk.by("developer", |office| command.run(office, unasked))
+        let transcripts = Transcripts {
+            projects: desk.folder.root().join("no transcripts"),
+            members: BTreeSet::new(),
+        };
+        let closed = Build::compiled().closed_tasks().expect("the closed tasks");
+        let screen = Screen {
+            approvals: &desk.config.approvals,
+            closed: &closed,
+        };
+        let told = |event: &Event| Told::of(event, &transcripts, &screen).map_err(|e| Refusal::new(e.to_string()));
+        desk.by("developer", |office| command.run(office, told))
     };
     assert_eq!(
         give(None, "", false)?,
         "N-0001 Quote zsh globs.\nN-0002 Keep the owner's tense.\n"
     );
     let event = "on: answer\nhas: no matches found";
+    let places = "In the last days it would have come at 0 of 0 calls, in 0 sessions.\n";
+    let looked = give(Some(glob), event, false)?;
     assert!(
-        give(Some(glob), event, false).is_err(),
-        "its places are looked at first"
+        looked.starts_with(&format!("{places}Did these need N-0001?")),
+        "{looked}"
     );
-    assert_eq!(give(Some(glob), event, true)?, "N-0001 comes by itself at its answer\n");
+    let bare = Notes::of(desk.folder.store())?;
+    assert_eq!(
+        bare.live().filter(|note| note.lacks_moment()).count(),
+        2,
+        "nothing is kept"
+    );
+    assert_eq!(
+        give(Some(glob), event, true)?,
+        format!("{places}N-0001 comes by itself at its answer\n")
+    );
     let why = "unseen: it is a judgement while one writes";
     assert!(give(Some(glob), why, false).is_err(), "an event brings it");
     assert_eq!(give(Some(tone), why, false)?, "N-0002 says why nothing brings it\n");
