@@ -874,7 +874,6 @@ fn each_command_meets_the_queue_as_it_says() {
                 "gh-app token ada/company",
                 "gh-app git-credential get",
                 "gh-app gh pr comment 1 --body b",
-                "push-stop -- push origin main",
                 "git -- -C clone push origin main",
                 "timeout 30 gh pr merge 1",
                 "claude -p hi",

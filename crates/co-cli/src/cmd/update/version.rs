@@ -62,8 +62,8 @@ pub struct VersionArgs {
     /// the look goes on.
     #[arg(long, value_name = "WHY")]
     pub seen: Option<String>,
-    /// The row of a task that its request is for, such as T-0001/Menu: the request is linked to it, and the questions on it
-    /// are printed. Named again with an open request, it prints those that are still open.
+    /// The row of a task that its request is for, such as T-0001/Menu: the call that opens the request links it there, with
+    /// its caller as the author, and prints the questions on it.
     #[arg(long)]
     pub row: Option<Subtask>,
 }
@@ -299,15 +299,6 @@ impl Way<'_> {
                     open.head_sha
                 );
                 return Err(why).at(Stage::Merge);
-            }
-            if let Some(row) = &args.row {
-                let offered = Offered {
-                    pr: &open.reference,
-                    branch: &next.branch,
-                    head: &open.head_sha,
-                };
-                let asked = self.requests.link(&offered, row).at(Stage::Request)?;
-                out.print(format_args!("{asked}"))?;
             }
             self.requests.merge(&open.reference, &open.head_sha).at(Stage::Merge)?;
             out.print(format_args!("merged {request}\n"))?;

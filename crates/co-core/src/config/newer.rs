@@ -33,10 +33,9 @@ impl Leaves {
     /// What the file `name` allows. One that isn't named here allows nothing.
     fn of(name: &str) -> Leaves {
         match name {
-            "alerts.toml" | "asks.toml" | "budget.toml" | "deploys.toml" | "issues.toml" | "outside.toml"
-            | "questions.toml" | "reader.toml" | "recall.toml" | "reviews.toml" | "scopes.toml" | "triggers.toml" => {
-                Leaves::Any
-            }
+            "alerts.toml" | "asks.toml" | "budget.toml" | "deploys.toml" | "fresh.toml" | "issues.toml"
+            | "outside.toml" | "questions.toml" | "reader.toml" | "recall.toml" | "reviews.toml" | "scopes.toml"
+            | "times.toml" | "triggers.toml" => Leaves::Any,
             super::ROUTING | "shell.toml" => Leaves::Switches,
             _ => Leaves::Nothing,
         }

@@ -1,0 +1,253 @@
+//! The copies of a repository's files that its runs go over, each with a build output of its own: the runs of one place
+//! of a lane build over each other's output, and a member's clone changes for none of them.
+
+use std::collections::BTreeMap;
+use std::ffi::OsStr;
+use std::num::NonZeroUsize;
+use std::path::{Path, PathBuf};
+use std::process;
+use std::{fs, io};
+
+use co_core::{Command, CommandRunner, Env, IfThere as _, Refuses, Replace as _, Repo, RunError, Sha, System};
+use serde::Deserialize;
+use toml::ser::Error as NotToml;
+use toml::{Table, Value};
+
+use crate::entry::What;
+use crate::lanes::Lane;
+use crate::room::{Output, Room, RoomError};
+use crate::runs::Runs;
+use crate::tree::DEADLINE;
+
+/// The folder of the copies, beside the queue's.
+const FOLDER: &str = "copies";
+/// How far a run steps back from the programs of the machine's user.
+const NICE: u8 = 5;
+/// The same for a run beside the first one of its lane.
+const NICE_BESIDE: u8 = 15;
+/// What the caller may have set for cargo that a copy's own settings say. A name of each kind stands with its `_`.
+const CALLERS: &[&str] = &[
+    "CARGO_TARGET_DIR",
+    "CARGO_INCREMENTAL",
+    "CARGO_BUILD_",
+    "CARGO_PROFILE_",
+];
+
+/// How a run over a copy builds.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Building {
+    /// How many jobs cargo starts at once, and how many tests one program runs; half as many beside the first run of a
+    /// lane. Without it cargo's own number.
+    jobs: Option<NonZeroUsize>,
+    /// Variables the command gets.
+    #[serde(default)]
+    env: BTreeMap<String, String>,
+    /// Settings of cargo, as its `config.toml` has them.
+    #[serde(default)]
+    cargo: Table,
+    /// What the build output leaves of the disk.
+    #[serde(default)]
+    room: Room,
+}
+
+/// Why a copy does not hold the files of a run.
+#[derive(Debug, thiserror::Error)]
+pub enum CopyError {
+    /// Git did not lay the files.
+    #[error(transparent)]
+    Git(#[from] RunError),
+    /// A file or a folder of the copy.
+    #[error("{path}: {source}", path = .path.display())]
+    Io {
+        /// Where.
+        path: PathBuf,
+        /// Why.
+        source: io::Error,
+    },
+    /// The disk has no room for the run.
+    #[error(transparent)]
+    Room(#[from] RoomError),
+    /// The settings for cargo are none.
+    #[error("the settings of cargo in `[copies]`: {0}")]
+    Cargo(#[from] NotToml),
+}
+
+impl CopyError {
+    fn io(path: &Path) -> impl FnOnce(io::Error) -> CopyError {
+        let path = path.to_owned();
+        move |source| CopyError::Io { path, source }
+    }
+}
+
+impl Refuses for CopyError {}
+
+/// The copies of one repository's files, one for each place of a lane.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Copies {
+    folder: PathBuf,
+    repo: Repo,
+    building: Building,
+}
+
+/// The copy at one place of a lane. The run whose turn it is there has it for itself.
+#[derive(Debug)]
+pub(crate) struct Copy {
+    /// Holds the files, cargo's settings above them, and the build output.
+    place: PathBuf,
+    files: PathBuf,
+    jobs: Option<NonZeroUsize>,
+    nice: u8,
+    building: Building,
+    output: Output,
+}
+
+impl Copies {
+    /// Those of `repo` beside the queue `runs`.
+    pub(crate) fn of(runs: &Runs, repo: &Repo, building: Building) -> Copies {
+        Copies {
+            folder: runs.folder().with_file_name(FOLDER),
+            repo: repo.clone(),
+            building,
+        }
+    }
+
+    pub(crate) fn at(&self, lane: Lane, place: usize) -> Copy {
+        let beside = place > 1;
+        let folder = self.folder.join(match beside {
+            true => format!("{lane}-{place}"),
+            false => lane.to_string(),
+        });
+        let half = |jobs: NonZeroUsize| NonZeroUsize::new(jobs.get() / 2).unwrap_or(NonZeroUsize::MIN);
+        Copy {
+            files: folder.join("files").join(self.repo.to_string()),
+            output: self.building.room.output(&folder, lane, beside),
+            place: folder,
+            jobs: self.building.jobs.map(|jobs| if beside { half(jobs) } else { jobs }),
+            nice: if beside { NICE_BESIDE } else { NICE },
+            building: self.building.clone(),
+        }
+    }
+}
+
+impl Copy {
+    /// Lays the files of `what` and gives the command that runs `words` over them.
+    pub(crate) fn command(&self, what: &What, tree: &Sha, words: &[String]) -> Result<process::Command, CopyError> {
+        self.output.make_room()?;
+        self.lay(&what.clone, tree)?;
+        self.set_cargo()?;
+        let mut command = process::Command::new("nice");
+        command.arg("-n").arg(self.nice.to_string()).args(words);
+        let env = Env::current().real().for_repo().0.into_iter();
+        let env = env.filter(|(name, _)| !Copy::is_callers(name));
+        command.env_clear().envs(env).envs(&self.building.env);
+        if let Some(jobs) = self.jobs {
+            command.env("RUST_TEST_THREADS", jobs.to_string());
+        }
+        command.current_dir(self.files.join(&what.folder));
+        Ok(command)
+    }
+
+    /// Its build output.
+    pub(crate) fn into_output(self) -> Output {
+        self.output
+    }
+
+    fn is_callers(name: &OsStr) -> bool {
+        name.to_str().is_some_and(|name| {
+            let is = |callers: &&str| name == *callers || callers.ends_with('_') && name.starts_with(callers);
+            CALLERS.iter().any(is)
+        })
+    }
+
+    /// Makes the copy hold the files of `tree`, a tree of `clone`, and no other. A file that is the same stays as it is,
+    /// so cargo builds again only what changed.
+    fn lay(&self, clone: &Path, tree: &Sha) -> Result<(), CopyError> {
+        // A clone that is gone by now, or has the tree no more, says nothing of the copy.
+        Copy::git(clone, &["rev-parse", "-q", "--verify", &format!("{tree}^{{tree}}")])?;
+        let objects = Copy::git(clone, &["rev-parse", "--path-format=absolute", "--git-path", "objects"])?;
+        let Err(error) = self.fill(&objects, tree) else {
+            return Ok(());
+        };
+        // A command may have broken the copy's git, and one that was killed leaves its lock there.
+        tracing::warn!(%error, copy = %self.files.display(), "co_run::copies::Copy::lay: the copy is made anew");
+        fs::remove_dir_all(&self.files)
+            .if_there()
+            .map_err(CopyError::io(&self.files))?;
+        self.fill(&objects, tree)
+    }
+
+    /// The same, with git's folder of objects at `objects`.
+    fn fill(&self, objects: &str, tree: &Sha) -> Result<(), CopyError> {
+        fs::create_dir_all(&self.files).map_err(CopyError::io(&self.files))?;
+        let own = self.files.join(".git");
+        if !own.exists() {
+            Copy::git(&self.files, &["init", "-q", "-b", "main", "--template="])?;
+        }
+        // The objects stay the clone's: the copy reads them there, and none piles up here.
+        let info = own.join("objects/info");
+        fs::create_dir_all(&info).map_err(CopyError::io(&info))?;
+        let borrowed = info.join("alternates");
+        borrowed
+            .replace_with(objects.as_bytes())
+            .map_err(CopyError::io(&borrowed))?;
+        let commit = self.own_git(&["commit-tree", "-m", "the files of a run", tree.as_str()])?;
+        let commit = commit.trim();
+        self.own_git(&["clean", "-ffdxq"])?;
+        // It writes a file again that a command changed, also where both trees hold the same one.
+        self.own_git(&["read-tree", "--reset", "-u", commit])?;
+        self.own_git(&["update-ref", "--no-deref", "HEAD", commit])?;
+        Ok(())
+    }
+
+    /// What git prints of the copy. Its own repository is named: where a command spoilt that, git would take the one
+    /// around the copy and write over its files.
+    fn own_git(&self, args: &[&str]) -> Result<String, CopyError> {
+        let git = format!("--git-dir={}", self.files.join(".git").display());
+        let files = format!("--work-tree={}", self.files.display());
+        Copy::git(&self.files, &[&[git.as_str(), files.as_str()], args].concat())
+    }
+
+    /// What `git <args>` prints in `folder`. No hook that a command left there runs.
+    fn git(folder: &Path, args: &[&str]) -> Result<String, CopyError> {
+        let own = [
+            "git",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "user.name=co",
+            "-c",
+            "user.email=co@localhost",
+            "-c",
+            "commit.gpgSign=false",
+        ];
+        let argv = own.iter().chain(args).map(|word| (*word).to_owned());
+        let env = Env::current().real().for_repo();
+        let done = System::default()
+            .run(&Command::new(argv, DEADLINE).cwd(folder).env(env))?
+            .checked()?;
+        Ok(String::from_utf8_lossy(&done.stdout).into_owned())
+    }
+
+    /// Writes cargo's settings above the files, where it reads them beside those of the repository. As variables they
+    /// would change the key under which a compiler's cache finds what another place built.
+    fn set_cargo(&self) -> Result<(), CopyError> {
+        let mut cargo = self.building.cargo.clone();
+        let build = cargo.entry("build").or_insert_with(|| Value::Table(Table::new()));
+        if let Value::Table(build) = build {
+            let target = self.output.folder().to_string_lossy().into_owned();
+            build.insert("target-dir".to_owned(), Value::String(target));
+            if let Some(jobs) = self.jobs {
+                let jobs = i64::try_from(jobs.get()).unwrap_or(i64::MAX);
+                build.insert("jobs".to_owned(), Value::Integer(jobs));
+            }
+        }
+        let folder = self.place.join(".cargo");
+        fs::create_dir_all(&folder).map_err(CopyError::io(&folder))?;
+        let file = folder.join("config.toml");
+        file.replace_with(toml::to_string(&cargo)?.as_bytes())
+            .map_err(CopyError::io(&file))
+    }
+}

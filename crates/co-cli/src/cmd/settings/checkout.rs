@@ -31,11 +31,17 @@ pub(crate) trait Within {
 
 impl Within for Path {
     fn read_within(&self, file: &str) -> io::Result<String> {
+        let outside = || io::Error::other("it lies outside the checkout");
         let path = self.join(file).realpath();
         if !path.starts_with(self.realpath()) {
-            return Err(io::Error::other("it lies outside the checkout"));
+            return Err(outside());
         }
-        fs::read_to_string(path)
+        // `realpath` leaves a link past its last hop as written: what the system resolves is what is read.
+        let resolved = path.canonicalize()?;
+        if !resolved.starts_with(self.canonicalize()?) {
+            return Err(outside());
+        }
+        fs::read_to_string(resolved)
     }
 }
 

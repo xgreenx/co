@@ -29,9 +29,11 @@ use crate::holds::Held;
 use crate::state::{LastVerdict, Quoted, Standing, State};
 use crate::verdict::Writer;
 
+pub use files::{Files, HeadFiles};
 pub use trunk::Trunk;
 
 mod approval;
+mod files;
 mod trunk;
 
 /// What keeps a request from merging inside a joint one.
@@ -92,6 +94,8 @@ pub struct Merging<'a, G, A> {
     pub again: AskAgain,
     /// Which main branches take no merge while they are red.
     pub trunk: Trunk<'a>,
+    /// The check of the files each request's merge makes; none where nothing checks them.
+    pub files: Option<&'a dyn HeadFiles>,
 }
 
 impl<G, A: Acting> Merging<'_, G, A> {
@@ -352,6 +356,7 @@ impl Mergeable<'_> {
                 yes,
                 approved: false,
                 trunk: None,
+                files: None,
             }),
             Seen::NotDone { why } | Seen::Waits { why, .. } => {
                 Err(Refusal::new(format!("{pr} is not merged as asked: {why}.")))
@@ -385,6 +390,8 @@ pub struct Merged {
     pub approved: bool,
     /// What [`Trunk`] tells of the branch it went into.
     pub trunk: Option<String>,
+    /// What [`HeadFiles`] tells of the files it made, where that did not stop it.
+    pub files: Option<String>,
 }
 
 /// What became of one request.
@@ -540,8 +547,9 @@ impl Company<'_, Store> {
         })
     }
 
-    /// Merges what `mergeable` holds: `before` hears how as it is about to start, then the store is read last for a stop,
-    /// and a pinned line that moves on its facts has them written into its thread.
+    /// Merges what `mergeable` holds once the files its merge makes pass, or their faults have the owner's yes: `before`
+    /// hears how as it is about to start, then the store is read last for a stop, and a pinned line that moves on its
+    /// facts has them written into its thread.
     fn land<G: GitHub, A: Acting>(
         &mut self,
         by: &Merging<'_, G, A>,
@@ -549,8 +557,9 @@ impl Company<'_, Store> {
         before: impl Fn(&MergeRequest, MergeMethod),
     ) -> Result<Merged, Refusal> {
         let request = mergeable.request;
+        let (files, over) = self.files_pass(by, request)?;
         let pinned = mergeable.pinned.clone();
-        mergeable.merge(by, |method, yes| {
+        let merged = mergeable.merge(by, |method, yes| {
             // It may take seconds, in which a stop can come.
             before(request, method);
             let yes = self.unstopped(by.github, request, yes)?;
@@ -558,7 +567,25 @@ impl Company<'_, Store> {
                 self.proven(request, &task_id, &proven)?;
             }
             Ok(yes)
-        })
+        })?;
+        let yes = merged.yes.or(over);
+        Ok(Merged { files, yes, ..merged })
+    }
+
+    /// What the check of the files `request`'s merge makes tells, and the owner's yes its faults merge by; refused where
+    /// they are faulty and no yes holds.
+    pub(crate) fn files_pass<G, A>(
+        &self,
+        by: &Merging<'_, G, A>,
+        request: &MergeRequest,
+    ) -> Result<(Option<String>, Option<Yes>), Refusal> {
+        match by.files.map_or(Ok(Files::Pass(None)), |files| files.lets(request))? {
+            Files::Pass(told) => Ok((told, None)),
+            Files::Faulty(why) => {
+                let yes = self.yes_over(request, &request.pr, &why)?;
+                Ok((Some(why), Some(yes)))
+            }
+        }
     }
 
     /// Writes into the thread of `request`'s PR in `task_id`, as this session, the facts its pinned line moves on.
