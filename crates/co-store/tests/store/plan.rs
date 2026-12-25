@@ -286,6 +286,7 @@ fn a_label_gives_its_name_and_a_whole_sentence() {
         told("Count v1.2 of the goods", "")
     );
     assert_eq!(parts("Cart the first"), told("Cart the first", ""));
+    assert_eq!(parts("PR 1: the till"), told("PR 1: the till", ""));
     let listed = format!("Read all: the cart; {}", "goods, ".repeat(40));
     assert_eq!(parts(&listed), told("Read all", ""));
     assert_eq!(

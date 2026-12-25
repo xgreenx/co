@@ -101,14 +101,14 @@ fn opened(name: &str, code: bool) -> String {
     }
 }
 
-/// Whether `word` is an id of the plan's own, as `D8`, `AF2.` or `T6b`, which tells a reader nothing.
+/// Whether `word` is an id of the plan's own, as `D8`, `AF2.` or `T6b`, which tells a reader nothing. Capitals alone may
+/// be a word, as in "PR 1".
 fn short_id(word: &str) -> bool {
     let id = word.trim_matches(['*', '_', '.', ':']);
     let capitals = id.chars().take_while(char::is_ascii_uppercase).count();
     let digits = id[capitals..].chars().take_while(char::is_ascii_digit).count();
     let last = &id[capitals + digits..];
-    (1..=3).contains(&capitals)
-        && (last.is_empty() || digits > 0 && last.len() == 1 && last.chars().all(|c| c.is_ascii_lowercase()))
+    (1..=3).contains(&capitals) && digits > 0 && last.len() <= 1 && last.chars().all(|c| c.is_ascii_lowercase())
 }
 
 /// `text` without the marks of bold and code.
