@@ -383,6 +383,7 @@ fn a_build_that_a_member_starts_past_the_queue_is_refused_with_the_line_that_que
         why.contains("`CI=1 SIZE='a b' co run add --task <task> -- cargo test`"),
         "{why}"
     );
+    assert!(why.contains("a run on this machine alone"), "{why}");
     let set = desk
         .answer("SIZE=2 cargo run --example turns -- 'a turn' 3")?
         .ok_or("a refusal")?;
@@ -394,7 +395,6 @@ fn a_build_that_a_member_starts_past_the_queue_is_refused_with_the_line_that_que
     ] {
         assert!(why.contains(said), "{why}");
     }
-    assert!(why.contains("a run on this machine alone"), "{why}");
     desk.session = "local_nobody";
     assert_eq!(desk.answer("cargo test")?, None, "no member's session");
     desk.session = "local_developer";
