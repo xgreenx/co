@@ -256,7 +256,7 @@
         "rev-1"
       ],
       "taken": null,
-      "state": "held",
+      "state": "waiting",
       "after": [],
       "elsewhere": [],
       "words": []

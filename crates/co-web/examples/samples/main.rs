@@ -101,12 +101,13 @@ fn main() -> Outcome<ExitCode> {
     let here = Path::new(env!("CARGO_MANIFEST_DIR"));
     let folder = here.join("answers");
     let company = Company::sample()?;
+    let room = company.room(Vec::new())?;
     let empty = Company::of(&[])?;
     let mut stale = false;
     let answers = [
         (MembersRoute::NAME, json(&company.crew()?)?),
-        (TasksRoute::NAME, json(&company.standing()?)?),
-        (RowsRoute::NAME, json(&company.plan()?)?),
+        (TasksRoute::NAME, json(&company.standing(&room)?)?),
+        (RowsRoute::NAME, json(&company.plan(&room)?)?),
         (MergesRoute::NAME, json(&merges::sample()?)?),
         (MergeTitlesRoute::NAME, json(&merges::titles()?)?),
         (RunsRoute::NAME, json(&runs::sample()?)?),
@@ -695,9 +696,9 @@ impl Company {
     }
 
     /// What `page.tasks` answers of it.
-    fn standing(&self) -> Outcome<Standing> {
+    fn standing(&self, room: &Arc<Room>) -> Outcome<Standing> {
         let route = OpenTasks {
-            questions: self.room(Vec::new())?,
+            questions: room.clone(),
             staff: self.staff(),
             screens: self.screens(),
             build: self.build(),
@@ -708,9 +709,9 @@ impl Company {
     }
 
     /// What `page.rows` answers of its first task.
-    fn plan(&self) -> Outcome<Rows> {
+    fn plan(&self, room: &Arc<Room>) -> Outcome<Rows> {
         let route = TaskPlan {
-            questions: self.room(Vec::new())?,
+            questions: room.clone(),
             staff: self.staff(),
             screens: self.screens(),
             store: Arc::clone(self.store().reading()),
