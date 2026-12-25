@@ -1,1 +1,2 @@
 - The page's answer on the open tasks gives the points of each task, open and done, and each open row's points and where it stands. A new word of the page asks to cancel a row; it goes to the manager, who gives the row up.
+- `co task show` says how many of the done subtasks have no points, as it does of the open ones.
