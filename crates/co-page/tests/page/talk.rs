@@ -1,5 +1,6 @@
 //! `page.talk`: what stands in the talk of a task, in which order and parts, and what it keeps off the page.
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 use co_core::company::OWNER;
@@ -12,7 +13,7 @@ use co_ledger::decisions::{Draft, Spoken};
 use co_messages::awaited::Item;
 use co_messages::button::Mark;
 use co_messages::doubles::{OpenPrs, Unasked};
-use co_messages::files::{Attached, FileKind};
+use co_messages::files::{Attached, FileKind, Sum};
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::questions::{Asked, PutToOwner, Question};
 use co_messages::messages::record::{Awaited, AwaitedDone, Ending, MessageId, Parked, Record, Sent, Until};
@@ -67,6 +68,10 @@ impl Company for Everybody {
 
     fn lead(&self, _: &TaskId) -> Result<Option<String>, Refusal> {
         Ok(None)
+    }
+
+    fn files(&self) -> BTreeSet<Sum> {
+        self.0.read(|mailroom| mailroom.files().clone())
     }
 }
 

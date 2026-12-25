@@ -18,7 +18,6 @@ use crate::awaited::{Item, NotListed};
 use crate::button::Mark;
 use crate::door::{Pass, SignIns, Through};
 use crate::files::{Attached, FileName, Files, MOST as MOST_FILES, Picked, Sum};
-use crate::messages::room::Room;
 
 /// The most characters the owner types into one form.
 pub const LONGEST: usize = 4_000;
@@ -60,6 +59,9 @@ pub trait Company: Send + Sync {
 
     /// The session of the team lead at work on the task; none without one, and none for a closed task.
     fn lead(&self, task: &TaskId) -> Result<Option<String>, Refusal>;
+
+    /// The files that go with the members' answers.
+    fn files(&self) -> BTreeSet<Sum>;
 }
 
 /// What the owner answered to an item of the list.
@@ -309,13 +311,13 @@ impl Words {
         picked.iter().map(held).collect()
     }
 
-    /// Deletes the files that waited too long for a word or an answer, but for those of `answers`, and says whether
-    /// there is room for one more.
-    pub fn room(&self, answers: &BTreeSet<Sum>) -> Result<bool, NotSaid> {
+    /// Deletes the files that waited too long for a word or an answer, and says whether there is room for one more.
+    pub fn room(&self) -> Result<bool, NotSaid> {
+        let answers = self.company.files();
         let log = self.log()?;
         let named = log.said().iter().flat_map(|said| &said.files).map(|file| &file.sum);
         self.files
-            .tidy(&named.chain(answers).collect(), self.clock.now())
+            .tidy(&named.chain(&answers).collect(), self.clock.now())
             .map_err(NotSaid::Files)
     }
 
@@ -427,8 +429,6 @@ pub struct FileRooms {
     pub door: Option<Arc<SignIns>>,
     /// The words that name the files.
     pub words: Arc<Words>,
-    /// The mailroom, whose answers name others.
-    pub room: Arc<Room>,
 }
 
 impl Serves for FileRooms {
@@ -442,8 +442,7 @@ impl Serves for FileRooms {
         if door.press(way, &pass)?.is_none() {
             return Ok(FileRoom::Stranger);
         }
-        let answers = self.room.read(|mailroom| mailroom.files().clone());
-        let room = self.words.room(&answers)?;
+        let room = self.words.room()?;
         Ok(if room { FileRoom::Free } else { FileRoom::Full })
     }
 }

@@ -1,5 +1,6 @@
 //! The owner's words as messages: whom each reaches, and the answer that alone goes back to the owner.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write as _;
 use std::sync::{Arc, Mutex};
@@ -9,7 +10,7 @@ use co_core::{Build, Config, Limit, MemberName, Never, Refusal, StaffLimits, Tas
 use co_fixtures::tasks::TaskFolder;
 use co_messages::awaited::Item;
 use co_messages::envelope::{Kind, MessageId, Outgoing, SendRoute};
-use co_messages::files::{Attached, Files, Picked};
+use co_messages::files::{Attached, Files, Picked, Sum};
 use co_messages::messages::record::Sent;
 use co_messages::queue::{Resolve, Resolved};
 use co_messages::word::{Came, Company, Form, PauseNotices, Word, WordMail, Words};
@@ -54,6 +55,10 @@ impl Company for Everybody {
     /// The first task has a team lead.
     fn lead(&self, task: &TaskId) -> Result<Option<String>, Refusal> {
         Ok((task.to_string() == "T-0001").then(|| ME.to_owned()))
+    }
+
+    fn files(&self) -> BTreeSet<Sum> {
+        BTreeSet::new()
     }
 }
 

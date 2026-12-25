@@ -11,7 +11,7 @@ use co_core::{At, Build, Config, MemberName, Orbit, Refusal, TaskId, Way, WordId
 use co_fixtures::clock::Hands;
 use co_messages::awaited::{Item, Link};
 use co_messages::button::Mark;
-use co_messages::files::{FileKind, Files, MOST, Picked};
+use co_messages::files::{FileKind, Files, MOST, Picked, Sum};
 use co_messages::word::{Came, Company, Form, FormId, NotSaid, Said, Word, Words};
 use co_store::called::called;
 use jiff::{SignedDuration, Timestamp};
@@ -23,6 +23,8 @@ const NOW: &str = "2026-12-23T18:00:00+00:00";
 /// A company of one member, one kind of worker, one open task and one item on its owner's list.
 struct Studio {
     item: Mutex<Option<Item>>,
+    /// The files of its members' answers.
+    answers: Mutex<BTreeSet<Sum>>,
 }
 
 impl Company for Studio {
@@ -50,6 +52,10 @@ impl Company for Studio {
     fn lead(&self, _: &TaskId) -> Result<Option<String>, Refusal> {
         Ok(None)
     }
+
+    fn files(&self) -> BTreeSet<Sum> {
+        self.answers.lock().expect("the files").clone()
+    }
 }
 
 /// The words of the studio in a folder of their own.
@@ -65,6 +71,7 @@ impl Desk {
         let folder = tempfile::tempdir().expect("a folder");
         let studio = Arc::new(Studio {
             item: Mutex::new(Some(question("Which colour?"))),
+            answers: Mutex::default(),
         });
         let clock = Arc::new(Hands::at(at(NOW).into()));
         let words = Desk::words(folder.path(), &studio, &clock);
@@ -709,7 +716,7 @@ fn a_file_of_a_later_co_s_kind_keeps_its_word_and_stays() {
     let words = desk.again();
     let said = words.get(id("W-0001")).expect("the word");
     assert_eq!((said.files[0].kind, &said.files[0].sum), (FileKind::Other, &sent.sum));
-    words.room(&BTreeSet::new()).expect("the files read");
+    words.room().expect("the files read");
     assert_eq!(desk.files().path(&sent.sum).expect("the folder reads"), Some(named));
 }
 
@@ -720,6 +727,11 @@ fn a_file_no_word_or_answer_names_goes_after_a_day() {
     let (sent, left) = (desk.picked("sent.txt", b"sent"), desk.picked("left.txt", b"left"));
     let answered = desk.picked("answered.txt", b"answered");
     desk.send(1, line("Look."), vec![sent.clone()]).expect("written");
+    desk.studio
+        .answers
+        .lock()
+        .expect("the files")
+        .insert(answered.sum.clone());
     let half = desk.folder.path().join("files/00.part");
     fs::write(&half, "half").expect("a file cut short");
     let age = |hours: i64| {
@@ -734,13 +746,12 @@ fn a_file_no_word_or_answer_names_goes_after_a_day() {
     };
     let held = |picked: &Picked| desk.files().get(&picked.sum).expect("the folder reads").is_some();
     age(0);
-    assert!(desk.words.room(&BTreeSet::new()).expect("the files read"));
+    assert!(desk.words.room().expect("the files read"));
     assert!(held(&sent) && held(&left) && half.exists());
     age(2);
-    desk.words.room(&BTreeSet::new()).expect("the files read");
+    desk.words.room().expect("the files read");
     assert!(held(&left) && !half.exists());
     age(25);
-    let answers = BTreeSet::from([answered.sum.clone()]);
-    desk.words.room(&answers).expect("the files read");
+    desk.words.room().expect("the files read");
     assert!(held(&sent) && held(&answered) && !held(&left));
 }

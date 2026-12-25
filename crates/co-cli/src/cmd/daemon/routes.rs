@@ -530,7 +530,6 @@ impl<'d> Routes<'d> {
                 Arc::new(FileRooms {
                     door: presses.door.clone(),
                     words: Arc::clone(&presses.words.words),
-                    room: Arc::clone(&self.room),
                 }),
                 Arc::new(presses),
             ],
