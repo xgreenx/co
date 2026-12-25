@@ -580,6 +580,29 @@ pub enum StepsError {
     },
 }
 
+/// Which rows have steps, where a company offers no row without them.
+#[derive(Clone, Debug, Default)]
+pub struct Listed(BTreeMap<String, RowSteps>);
+
+impl Listed {
+    /// Those of the open ones of `open`, tasks of `tasks`. A task whose steps do not read is left out.
+    pub fn of<'t>(tasks: &(impl Tasks + ?Sized), open: impl IntoIterator<Item = &'t Task>) -> Listed {
+        let read = open.into_iter().filter(|task| task.open()).filter_map(|task| {
+            let steps = RowSteps::written(tasks, &task.id);
+            let steps = steps.inspect_err(|error| {
+                tracing::warn!(task = task.id, %error, "its rows are offered whether they have steps or not");
+            });
+            Some((task.id.clone(), steps.ok()?))
+        });
+        Listed(read.collect())
+    }
+
+    /// Whether the row `row` of `task` has steps, or its task's steps do not read.
+    pub fn has(&self, task: &str, row: &str) -> bool {
+        self.0.get(task).is_none_or(|steps| steps.of_row(row).is_some())
+    }
+}
+
 /// The steps of a task's rows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RowSteps(BTreeMap<String, Steps>);
