@@ -7,7 +7,7 @@ use co_messages::button::fixed::{Fixed, Look};
 use co_messages::button::{Act, Buttons, Doing, Shown, ShownPart};
 use co_messages::queue::HeldPr;
 use co_store::store::ReadStore;
-use co_store::task::{Judge, Task, Tasks as _};
+use co_store::task::{Judge, NoReviews, Task, Tasks as _};
 
 use crate::company::{Company, CompanyError};
 use crate::merge::{MergeRequest, PartStop, Stop, StopKind};
@@ -253,7 +253,8 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
         }
         let table = &self.config.approvals.merge;
         let judge = Judge { table, github };
-        let mut needs = match judge.over(pr, &state.approved.said, Some(files))? {
+        let pin = |_: &[FileDiff]| state.pin(github, table, &NoReviews).cloned();
+        let mut needs = match judge.ruled(pr, &state.approved.said, Some(files), pin)? {
             Ruling::Owner(why) => vec![why.plain()],
             Ruling::Company => Vec::new(),
         };

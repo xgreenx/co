@@ -3,13 +3,16 @@
 
 use std::collections::BTreeSet;
 
-use co_core::{Build, Config, Critical, Decision, Group, HeldBy, Ruling, Sha};
+use co_core::company::OWNER_LOGIN;
+use co_core::{Build, Config, Critical, Decision, Group, HeldBy, PrLinked, PrState, Ruling, Sha};
 use co_fixtures::github::{FakeGitHub, opened};
 use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, pull, verdict_of};
-use co_github::{ActionsRun, Compare, Conclusion, FileDiff, JobAttempt, MergeMethod, RunEvent, RunStatus};
-use co_review::live::{Live, Read};
+use co_github::{
+    ActionsRun, Compare, Conclusion, FileDiff, JobAttempt, Landed, MergeMethod, RunEvent, RunStatus, Settlement, Title,
+};
+use co_review::live::{Live, Read, Reads};
 use co_review::merge::{MergeRequest, StopKind};
-use co_store::task::{Judge, Said, Task};
+use co_store::task::{Judge, NoReviews, Said, Task};
 
 use crate::fixture::{Desk, LATER, Outcome};
 use crate::merge::{Merge, github as merging};
@@ -22,6 +25,10 @@ pub(crate) const OF: &str = "acme/site";
 const WAS: &str = "1111111111111111111111111111111111111111";
 const NEW: &str = "2222222222222222222222222222222222222222";
 const BASE: &str = "3333333333333333333333333333333333333333";
+/// A commit on the line's main between the one it named and the one it names now.
+const BETWEEN: &str = "4444444444444444444444444444444444444444";
+/// A request merged into the line's main.
+const MERGED: &str = "https://github.com/acme/site/pull/5";
 const PINS: &str = r#"
 [[gate.merge.pins]]
 repo = "ada/company"
@@ -38,6 +45,9 @@ pub(crate) struct Case {
     main: Vec<&'static str>,
     follows: Vec<&'static str>,
     run: ActionsRun,
+    /// The merges after the named commit up to the new one, newest first: each one's request, none for a push, and
+    /// who merged it.
+    merges: Vec<(Option<&'static str>, &'static str)>,
 }
 
 impl Case {
@@ -65,6 +75,15 @@ impl Case {
                 id: 7,
                 attempt: 1,
             },
+            merges: Vec::new(),
+        }
+    }
+
+    /// The same move over `merges`.
+    fn over(merges: Vec<(Option<&'static str>, &'static str)>) -> Case {
+        Case {
+            merges,
+            ..Case::good().in_docs()
         }
     }
 
@@ -121,6 +140,32 @@ impl Case {
         github.attempts.insert((OF.to_owned(), self.run.id), vec![jobs]);
         let runs = vec![self.run.clone()];
         github.head_runs_at.insert((OF.to_owned(), NEW.to_owned()), runs);
+        let commits = [NEW, BETWEEN].into_iter().map(commit_id);
+        let landed = self.merges.iter().zip(commits).map(|((pr, _), commit)| Landed {
+            commit,
+            pr: pr.map(pull),
+        });
+        let named = Landed {
+            commit: commit_id(WAS),
+            pr: None,
+        };
+        github.merged_in.insert(OF.to_owned(), landed.chain([named]).collect());
+        for (pr, by) in &self.merges {
+            let settled = Settlement {
+                state: PrState::Merged,
+                title: Title {
+                    text: "Ship".to_owned(),
+                    outside: false,
+                },
+                at: None,
+                by: (*by).to_owned(),
+                branch: "ship".to_owned(),
+                fork: false,
+                head: commit_id(HEAD),
+                commit: None,
+            };
+            github.settled.extend(pr.map(|pr| (pr.to_owned(), settled)));
+        }
     }
 
     /// The groups it needs, and whose merge it is while nobody reviewed it.
@@ -136,12 +181,17 @@ impl Case {
         let config = config.with_merge_gate(&approvals, &build.text("routing.toml")?)?;
         let github = self.github();
         let head: Sha = commit_id(HEAD);
-        let live = Live::read(&github, &config, &pull(URL), Some(&head)).ok_or("no answer of GitHub")?;
+        let reads = Reads {
+            github: &github,
+            config: &config,
+            approvals: &NoReviews,
+        };
+        let live = Live::read(&reads, &pull(URL), Some(&head)).ok_or("no answer of GitHub")?;
         let judge = Judge {
             table: &config.approvals.merge,
             github: &github,
         };
-        let ruling = judge.over(&pull(URL), &Said::default(), Some(&self.files))?;
+        let ruling = judge.over(&pull(URL), &Said::default(), Some(&self.files), &NoReviews)?;
         let Read::Head(at) = live.read else {
             return Err("another head".into());
         };
@@ -330,6 +380,7 @@ fn a_pinned_line_that_asks_no_role_needs_no_approval_and_its_merge_writes_the_fa
         format!("{NEW} is on main of {OF}"),
         format!("it is only ahead of {WAS}"),
         "every check passed there".to_owned(),
+        format!("each merge since {WAS} had its reviews"),
     ] {
         assert!(thread.contains(&fact), "{fact} in {thread}");
     }
@@ -417,5 +468,56 @@ fn a_pinned_line_needs_its_approvals_while_github_is_silent_on_its_commit() -> O
         silent.contains("GitHub did not say whether its pinned line may move"),
         "{silent}"
     );
+    Ok(())
+}
+
+/// Breaks: leave out `Judge::unreviewed`, and each of these needs no approval; skip a merge on the owner's account, and
+/// the second does too.
+#[test]
+fn a_pinned_line_needs_its_approvals_over_a_merge_without_its_reviews_and_names_it() -> Outcome {
+    let desk = Desk::open()?.with_a_line_pinned(REPO, DOCS, OF, &[])?;
+    let after = || format!("{} merged without the reviews it needed", pull(MERGED));
+    for (merges, fact) in [
+        (vec![(Some(MERGED), "dev")], after()),
+        (vec![(Some(MERGED), &*OWNER_LOGIN)], after()),
+        (
+            vec![(None, "")],
+            format!("{} came to main through no pull request", commit_id(NEW)),
+        ),
+    ] {
+        let lacks = Case::over(merges).unreviewed(&desk)?.ok_or("no review stop")?;
+        assert!(
+            lacks.contains("no approval of its newest version") && lacks.contains(&fact),
+            "{lacks}"
+        );
+    }
+    Ok(())
+}
+
+/// Break: judge the pin in `Company::state` with `NoReviews`, and it needs an approval.
+#[test]
+fn a_pinned_line_moves_on_no_review_over_merges_the_company_approved() -> Outcome {
+    let desk = Desk::open()?.with_a_line_pinned(REPO, DOCS, OF, &[])?;
+    let linked = PrLinked {
+        url: pull(MERGED),
+        author: String::new(),
+    };
+    desk.write_as("developer", linked)?;
+    let desk = desk.approved(MERGED)?;
+    assert_eq!(Case::over(vec![(Some(MERGED), "dev")]).unreviewed(&desk)?, None);
+    Ok(())
+}
+
+/// Break: take reviews nobody read for given, and the move over a merge needs no review where no store is at hand.
+#[test]
+fn a_pinned_line_needs_its_approvals_where_the_reviews_of_a_merge_are_not_read() -> Outcome {
+    let unreviewed = PINS.replace(r#"requires = ["team-lead"]"#, "requires = []");
+    let case = Case {
+        merges: vec![(Some(MERGED), "dev")],
+        ..Case::good()
+    };
+    let (needs, ruling) = case.stands_by(&unreviewed)?;
+    assert!(needs.contains(&vec!["security-auditor".to_owned()]), "{needs:?}");
+    assert_ne!(ruling, Ruling::Company);
     Ok(())
 }
