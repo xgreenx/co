@@ -18,12 +18,15 @@ use co_core::company::{BOT_LOGIN, OWNER, REPOSITORY};
 use co_core::{Command, CommandRunner as _, Done, Env, GitDir, Refuses, RunError, System};
 use thiserror::Error;
 
+use super::GitSettings;
 use super::call::{GitCall, Kind};
 
 /// The transports git may use, as `GIT_ALLOW_PROTOCOL` takes them: it wins over each setting.
 const TRANSPORTS: (&str, &str) = ("GIT_ALLOW_PROTOCOL", "https:file");
 /// The variable that makes git's traces show credentials.
 const SHOWS: &str = "GIT_TRACE_REDACT";
+/// How each variable that gives git a setting, or another file of them, begins.
+const SETTINGS: &[u8] = b"GIT_CONFIG_";
 /// How long git has to tell a setting.
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// What the App's login ends with, which a name set by hand may lack.
@@ -110,7 +113,8 @@ impl GitShim<'_> {
 
     /// `call` as git runs it. It is refused where it may push past the search of a clone strangers read, and in the
     /// company's checkout, a worktree of it or the task store, where it would change what they share or push past the
-    /// check of the address; a push from there gets the hook that makes this check.
+    /// check of the address. A push from there gets the hook that makes this check, and one from a clone that strangers
+    /// read the hook that searches it, whatever the call says of hooks.
     pub fn judged(&self, call: GitCall) -> Result<GitCall, GitShimError> {
         let Some(kind) = call.kind() else {
             return Ok(call);
@@ -120,7 +124,11 @@ impl GitShim<'_> {
         let hookless = kind == Kind::Pusher || kind == Kind::Other && self.is_alias(&call)?;
         // git may take a mistyped command for a push.
         let skips = hookless || matches!(kind, Kind::Push | Kind::Other) && call.skips_hooks();
-        if skips && self.is_searched(&call)? {
+        let search = match skips || kind == Kind::Push {
+            true => self.search(&call)?,
+            false => None,
+        };
+        if skips && search.is_some() {
             return Err(GitShimError::Unsearched);
         }
         let command = call.command().unwrap_or_default().to_string_lossy().into_owned();
@@ -131,7 +139,10 @@ impl GitShim<'_> {
             _ => return Ok(call),
         };
         if !self.is_shared(&call)? {
-            return Ok(call);
+            return Ok(match search {
+                Some(hooks) => call.with_hooks(&hooks),
+                None => call,
+            });
         }
         if let Some(refused) = refused {
             return Err(refused);
@@ -140,9 +151,7 @@ impl GitShim<'_> {
         if let Err(source) = fs::metadata(hooks.join("pre-push")) {
             return Err(GitShimError::NoHook { hooks, source });
         }
-        let mut setting = OsString::from("core.hooksPath=");
-        setting.push(&hooks);
-        Ok(call.with_own("-c", setting))
+        Ok(call.with_hooks(&hooks))
     }
 
     /// Runs git with `call` in place of this process; returns only why it could not.
@@ -152,11 +161,24 @@ impl GitShim<'_> {
         GitShimError::Start(git.exec())
     }
 
-    /// Whether `call` runs in a clone whose pushes are searched.
-    fn is_searched(&self, call: &GitCall) -> Result<bool, GitShimError> {
-        let told = self.ask(call, &["config", "--type=path", "--get", "core.hooksPath"])?;
-        let hooks = PathBuf::from(String::from_utf8_lossy(&told.stdout).trim_end());
-        Ok(told.succeeded() && fs::canonicalize(hooks).is_ok_and(|hooks| hooks.ends_with("build/git-hooks/program")))
+    /// The folder of the hook that searches the pushes of the clone `call` runs in; none where nothing searches them. The
+    /// clone's files and the settings of a session say it, or else the call and its variables, which never hide what
+    /// those say.
+    fn search(&self, call: &GitCall) -> Result<Option<PathBuf>, GitShimError> {
+        let mut env = self.env.clone();
+        env.0.retain(|name, _| !name.as_encoded_bytes().starts_with(SETTINGS));
+        let session = GitSettings::SESSION.env().into_iter();
+        env.0.extend(session.map(|(name, value)| (name.into(), value.into())));
+        let session = GitShim { env: &env, ..*self };
+        for (git, call) in [(&session, &call.placed()), (self, call)] {
+            let told = git.ask(call, &["config", "--type=path", "--get", "core.hooksPath"])?;
+            let hooks = PathBuf::from(String::from_utf8_lossy(&told.stdout).trim_end());
+            let hooks = fs::canonicalize(hooks).ok().filter(|_| told.succeeded());
+            if let Some(hooks) = hooks.filter(|hooks| hooks.ends_with("build/git-hooks/program")) {
+                return Ok(Some(hooks));
+            }
+        }
+        Ok(None)
     }
 
     /// Whether the command is an alias, in either way git writes one.

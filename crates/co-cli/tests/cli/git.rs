@@ -344,6 +344,65 @@ fn a_push_that_skips_the_search_is_refused() -> Outcome {
     Ok(())
 }
 
+/// A clone that strangers read keeps the hook that searches its pushes, whatever the call or its variables say of hooks.
+/// The clone's own file names the hook, or the file that the settings of a session include. Breaks, each in turn: ask with
+/// the call's own options; ask with its variables; ask without a session's settings; or leave the hook's folder out.
+#[test]
+fn no_call_takes_the_search_from_a_push() -> Outcome {
+    let office = Office::open()?;
+    let program = office.path("build/git-hooks/program");
+    fs::create_dir_all(&program)?;
+    program
+        .join("pre-push")
+        .script("#!/bin/sh\necho 'the search ran' >&2\nexit 1\n")?;
+    fs::create_dir(office.path("none"))?;
+    let none = office.path("none").display().to_string();
+    let hooks = format!("core.hooksPath={none}");
+    fs::write(office.path("include"), format!("[core]\n\thooksPath = {none}\n"))?;
+    let include = format!("include.path={}", office.path("include").display());
+    let to = ["push", "-q", "../elsewhere.git", "HEAD:refs/heads/new"];
+    for file in ["clone/.git/config", "main/build/git-hooks/public.config"] {
+        let file = office.path(file);
+        let before = fs::read_to_string(&file).unwrap_or_default();
+        fs::write(
+            &file,
+            format!("{before}[core]\n\thooksPath = ~/build/git-hooks/program\n"),
+        )?;
+        for own in [
+            &[][..],
+            &["-c", &hooks],
+            &["--config-env=core.hooksPath=NONE"],
+            &["--config-env", "core.hooksPath=NONE"],
+            &["-c", &include],
+            &["-C", ".", "-c", &hooks, "--git-dir=.git"],
+        ] {
+            for given in [false, true] {
+                let mut git = office.command(office.path("main/bin/shims/git"), "clone", &[own, &to].concat());
+                git.env("NONE", &none);
+                if given {
+                    git.envs([
+                        ("GIT_CONFIG_COUNT", "1"),
+                        ("GIT_CONFIG_KEY_0", "core.hooksPath"),
+                        ("GIT_CONFIG_VALUE_0", &none),
+                    ]);
+                }
+                let out = git.output()?;
+                let said = String::from_utf8(out.stderr)?;
+                assert!(
+                    !out.status.success() && said.contains("the search ran"),
+                    "{own:?}, by variables too: {given}: {said}"
+                );
+            }
+        }
+        let skipping = [&["-c", &hooks], &to[..], &["--no-verify"]].concat();
+        let said = office.refused("clone", &skipping)?.unwrap_or_default();
+        assert!(said.contains("co: strangers read this repository"), "{said}");
+        fs::write(&file, before)?;
+    }
+    assert_eq!(office.arrived()?, "");
+    Ok(())
+}
+
 /// From the checkout and a worktree a push to another address sends nothing, whichever way the address came; a clone of
 /// its own pushes where it likes, though the owner's stop cannot be asked. Breaks, each in turn: leave the hook's folder
 /// out; put it before git's own options; let `--no-verify` through; let an alias through; judge the clone as the

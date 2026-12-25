@@ -14,6 +14,9 @@ const VALUED: [&str; 7] = [
     "--attr-source",
 ];
 
+/// git's own options that say which repository it runs in.
+const PLACES: [&str; 3] = ["-C", "--git-dir", "--work-tree"];
+
 /// The options of `git config` that make it a read.
 const CONFIG_READS: [&str; 10] = [
     "--get",
@@ -173,6 +176,25 @@ impl GitCall {
         folder
     }
 
+    /// Its own options that say which repository it runs in, and no more of it: without those that give a setting.
+    pub(crate) fn placed(&self) -> GitCall {
+        let mut own = Vec::new();
+        let mut options = self.own.iter();
+        while let Some(option) = options.next() {
+            let valued = VALUED.iter().any(|valued| option == *valued);
+            let value = valued.then(|| options.next()).flatten();
+            let joined = |place: &&str| option.as_encoded_bytes().starts_with(format!("{place}=").as_bytes());
+            if option == "--bare" || PLACES.iter().any(|place| option == *place || joined(place)) {
+                own.push(option.clone());
+                own.extend(value.cloned());
+            }
+        }
+        GitCall {
+            own,
+            ..GitCall::default()
+        }
+    }
+
     /// The command, or an alias; none where git gets options alone.
     pub fn command(&self) -> Option<&OsStr> {
         self.command.as_deref()
@@ -183,9 +205,11 @@ impl GitCall {
         &self.rest
     }
 
-    /// The call with one more of git's own options behind the others, where it wins over each of them.
-    pub(crate) fn with_own(mut self, option: &str, value: OsString) -> GitCall {
-        self.own.extend([OsString::from(option), value]);
+    /// The call with `hooks` as the folder of its hooks, behind git's other options, where it wins over each of them.
+    pub(crate) fn with_hooks(mut self, hooks: &Path) -> GitCall {
+        let mut setting = OsString::from("core.hooksPath=");
+        setting.push(hooks);
+        self.own.extend(["-c".into(), setting]);
         self
     }
 
