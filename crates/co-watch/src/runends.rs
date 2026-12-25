@@ -47,36 +47,37 @@ pub struct RunEndsTold {
     pub begun: BTreeSet<u64>,
 }
 
+/// What a run's output says of its end.
+#[derive(Default)]
+struct Said {
+    /// How many tests ended; none where no runner summed them up.
+    ran: Option<u64>,
+    /// What failed, as the message says it.
+    failed: Option<String>,
+}
+
 impl RunEnds {
-    /// What a run that ended tells beside that: how many tests ran, and what failed with where its output stands.
-    fn details(&self, seen: &Seen) -> (String, String) {
-        let id = seen.entry.id;
-        let output = format!("its output: {}", self.runs.log(id).display());
+    /// What the output of a run that passed or failed says; nothing of any other, or where it does not read.
+    fn said(&self, seen: &Seen) -> Said {
         let State::Ended(end @ (End::Passed | End::Failed(_))) = &seen.state else {
-            return (String::new(), output);
+            return Said::default();
         };
+        let id = seen.entry.id;
         let log = match self.runs.output(id) {
             Ok(log) => log,
             Err(error) => {
-                tracing::warn!(id, %error, "co_watch::runends::RunEnds::details: a run's output does not read");
-                return (String::new(), output);
+                tracing::warn!(id, %error, "co_watch::runends::RunEnds::said: a run's output does not read");
+                return Said::default();
             }
         };
         let log = JobLog(&log);
-        let ran = match log.tests_run() {
-            None => String::new(),
-            Some(0) => ", no test ran".to_owned(),
-            Some(1) => ", 1 test ran".to_owned(),
-            Some(tests) => format!(", {tests} tests ran"),
-        };
-        let failed = match end {
-            End::Failed(_) => RunEnds::failed(&seen.entry, &log),
-            _ => None,
-        };
-        (
-            ran,
-            failed.map_or(output.clone(), |failed| format!("{failed}; {output}")),
-        )
+        Said {
+            ran: log.tests_run(),
+            failed: match end {
+                End::Failed(_) => RunEnds::failed(&seen.entry, &log),
+                _ => None,
+            },
+        }
     }
 
     /// What failed in a run: its tests, else the compiler's first error. A run that has a reason to go ahead or to stay
@@ -120,14 +121,22 @@ impl RunEnds {
             State::Ended(End::Released) => return None,
             _ => {}
         }
-        let (ran, details) = self.details(seen);
+        let Said { ran, failed } = self.said(seen);
+        let ran = match ran {
+            None => String::new(),
+            Some(0) => ", no test ran".to_owned(),
+            Some(1) => ", 1 test ran".to_owned(),
+            Some(tests) => format!(", {tests} tests ran"),
+        };
         let ended = format!("**Run {} {}{ran}", entry.id, seen.state);
+        let failed = failed.map(|failed| format!("{failed}; ")).unwrap_or_default();
+        let output = format!("{failed}its output: {}", self.runs.log(entry.id).display());
         let command = entry.what.command.join(" ");
         Some(match command.split_once('\n') {
             _ if command.is_empty() => format!("{ended}.** It was your hold of the queue."),
             // A script stands in the run's file; a message has room for its first line.
-            Some((first, _)) => format!("{ended}:** `{first} …`; {details}"),
-            None => format!("{ended}:** `{command}`; {details}"),
+            Some((first, _)) => format!("{ended}:** `{first} …`; {output}"),
+            None => format!("{ended}:** `{command}`; {output}"),
         })
     }
 }
