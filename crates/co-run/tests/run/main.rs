@@ -62,6 +62,10 @@ impl Stop for FileStop {
             .map(drop)
             .map_err(|error| Refusal::new(error.to_string()))
     }
+
+    fn takes_out(&self) -> Option<Out> {
+        None
+    }
 }
 
 /// News of the queue's folder that come as a word on a pipe.
@@ -178,6 +182,7 @@ impl Machine {
         What {
             owner: "Ada".to_owned(),
             task: None,
+            row: None,
             repo: None,
             clone: files.clone,
             folder: files.folder,

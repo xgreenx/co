@@ -383,6 +383,12 @@ impl Runs {
         self.file(id, "waits")
     }
 
+    /// Takes run `id` out as `out` says, with no process to end: the caller holds the queue's order, or is that run's
+    /// own process.
+    pub(crate) fn put_out(&self, id: u64, out: &Out) -> Result<(), RunsError> {
+        Runs::json(&self.file(id, "out"), out)
+    }
+
     /// Who took run `id` out.
     pub(crate) fn taken_out(&self, id: u64) -> Result<Option<Out>, RunsError> {
         Runs::read(&self.file(id, "out"))
@@ -589,7 +595,7 @@ impl Runs {
         if !seen.state.open() {
             return Err(RunsError::Over { id, state: seen.state });
         }
-        Runs::json(&self.file(id, "out"), out)?;
+        self.put_out(id, out)?;
         drop(order);
         // A process that has not written its number yet finds the file at its turn.
         let Some(process) = seen.entry.process else {
