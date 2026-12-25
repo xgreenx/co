@@ -13,8 +13,7 @@ use co_command::git::{GitSettings, PublicClones};
 use co_command::push::PushSearch;
 use co_command::shim::{Advice, Opening, OpeningKind, Public, Shim};
 use co_core::company::PUBLIC_REPOSITORIES;
-use co_core::process::{Pid, Proc};
-use co_core::{Acts, Build, Env, Home, Refusal};
+use co_core::{Acts, Build, Env, Home, Pid, Proc, Refusal};
 use co_github::GitHub as _;
 use co_messages::queue::QueueCheck;
 
@@ -276,8 +275,8 @@ impl RealGh<'_> {
     }
 
     /// Why a call that opens a pull request to its reviewers does not run: its author has questions to answer first. A
-    /// person's call, that of [`PROGRAM`] and one in a repository where the caller has no open task run; so does one for which the
-    /// questions do not read, which standard error says.
+    /// person's call, that of [`PROGRAM`] and one in a repository where the caller has no open task run; so does one for
+    /// which the questions do not read, which standard error says.
     fn stays_draft(&self, opening: &Opening) -> Option<String> {
         if self.company.session().is_err() || Proc::started_by(&Pid::own().ancestors(), &PROGRAM) {
             return None;
