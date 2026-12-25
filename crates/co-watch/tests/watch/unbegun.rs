@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 use co_core::{
-    Body, CompanySession, Decision, Group, PrSettled, PrState, Presence, Refusal, StaffRow, TEAM_LEAD, Verdict,
+    Body, CompanySession, Decision, Group, PrSettled, PrState, Presence, Refusal, StaffRow, TEAM_LEAD, Verdict, WATCHER,
 };
 use co_fixtures::tasks::{URL, pull, session, verdict_of};
 use co_messages::members::{KeptStaff, Reach, Staff};
@@ -413,4 +413,20 @@ fn a_question_is_told_to_its_asker_alone() {
     assert_eq!((to.as_str(), *wake), (AUTHOR, Some(Wake::Ride)));
     assert!(text.ends_with(" after ten minutes and is waiting."), "{text}");
     assert_eq!(asks.queues(), vec![holding(FIRST, AUTHOR, None)]);
+}
+
+/// Breaks: read the author's asks alone, and a call waits for a reader who never begins; ask the watcher whether it
+/// reads what the move says; or move the lead's call, whose seat is the lead's alone.
+#[test]
+fn a_call_of_the_watchers_moves_as_an_authors_ask_does_but_for_the_leads() {
+    let mut asks = Asks::new();
+    asks.ask(WATCHER, &[FIRST], &review());
+    asks.ask(WATCHER, &[LEAD], &review());
+    asks.told("2026-12-18T10:00:00Z");
+    asks.told("2026-12-18T10:10:00Z");
+    let held = asks.queues();
+    assert!(held.contains(&holding(SECOND, WATCHER, Some(FIRST))), "{held:?}");
+    assert!(held.contains(&holding(LEAD, WATCHER, None)), "{held:?}");
+    let unread = asks.desk.room.read(|mailroom| mailroom.inbox(WATCHER).unread().count());
+    assert_eq!(unread, 0);
 }

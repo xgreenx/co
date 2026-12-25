@@ -461,3 +461,20 @@ fn an_ask_stays_while_github_cannot_tell_whose_turn_it_is() {
     assert_eq!(asks.told(), []);
     assert_eq!(asks.open(LEAD).0, 1);
 }
+
+/// Breaks: ask the lead beside the call that asks for the same verdict; take back the ask that stands as that call; or
+/// leave the changes to decide to nobody.
+#[test]
+fn a_request_whose_reviewers_are_called_asks_its_lead_for_the_decision_alone() {
+    let linked: jiff::Timestamp = "2026-12-17T10:00:00Z".parse().unwrap();
+    let mut asks = Asks::waiting();
+    assert_eq!(asks.told().len(), 1);
+    asks.duty.routing.reviewers_called = Some(linked.into());
+    assert_eq!(asks.told(), []);
+    assert_eq!(asks.open(LEAD).0, 1, "it stands as the lead's call");
+
+    let mut asks = Asks::contested();
+    asks.duty.routing.reviewers_called = Some(linked.into());
+    asks.desk.at(STOOD);
+    assert_eq!(asks.told().len(), 1);
+}
