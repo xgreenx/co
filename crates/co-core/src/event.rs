@@ -234,18 +234,10 @@ pub struct Left {
     /// The row's id.
     pub row: String,
     /// What the row waits for since, as the cell `after` names it: `Q-0012`.
-    #[serde(default)]
     pub waits: Vec<String>,
     /// The branch the work stands on, pushed; none for work in no clone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<PushRef>,
-    /// How far it came.
-    pub summary: Summary,
-}
-
-/// How far a member came with a row, in its own words, for the one who goes on with it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Summary {
     /// What is done, and where: the branch, the request, the files.
     pub done: String,
     /// What is left, the next step first.

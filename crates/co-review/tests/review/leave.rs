@@ -3,9 +3,9 @@
 
 use std::fs;
 
-use co_core::{Body, Left, PushRef, QuestionId, Summary, System};
+use co_core::{Body, Left, PushRef, QuestionId, System};
 use co_fixtures::store::git;
-use co_review::leave::Leaving;
+use co_review::leave::{HowFar, Leaving};
 use co_store::raised::{Answer, Stands};
 
 use crate::fixture::{Desk, LATER, Outcome, Refused, question, unanswered};
@@ -14,8 +14,8 @@ use crate::fixture::{Desk, LATER, Outcome, Refused, question, unanswered};
 const PLAN: &str = "| row | owner | state |\n|---|---|---|\n| A. the gate | free (developer) | open |\n| B. the door | free (developer) | open |\n";
 
 /// How far a member came, each part said.
-fn summary() -> Summary {
-    Summary {
+fn summary() -> HowFar {
+    HowFar {
         done: "the reader, on branch reader".to_owned(),
         left: "the writer".to_owned(),
         tried: "one file a day".to_owned(),
@@ -57,7 +57,11 @@ fn a_row_let_go_reads_free_again_and_keeps_its_summary() -> Outcome {
         row: "A".to_owned(),
         waits: vec!["Q-0012".to_owned()],
         branch: None,
-        summary: summary(),
+        done: "the reader, on branch reader".to_owned(),
+        left: "the writer".to_owned(),
+        tried: "one file a day".to_owned(),
+        known: "the store locks".to_owned(),
+        changes: "yes: one file; no: a file a task".to_owned(),
     };
     assert_eq!(task.row_lefts.get("A"), Some(&left));
     let last = task.events.last().map(|event| &event.body);
@@ -85,7 +89,7 @@ fn a_row_another_member_took_is_not_let_go() -> Outcome {
 /// A summary with a part left out is refused, naming each. Break: accept a blank part, and nothing is refused.
 #[test]
 fn a_summary_with_an_empty_part_is_refused() {
-    let blank = Summary {
+    let blank = HowFar {
         tried: " ".to_owned(),
         changes: String::new(),
         ..summary()

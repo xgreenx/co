@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Env, Left, PushRef, QuestionId, Refusal, Repo, Summary, TaskId};
+use co_core::{Command, CommandRunner, Env, Left, PushRef, QuestionId, Refusal, Repo, TaskId};
 use co_store::task::{Task, TaskFile, Tasks as _};
 use co_store::{Plan, Row};
 
@@ -15,19 +15,34 @@ use crate::plan::LastPlanned;
 /// How long git has for each question about the clone.
 const GIT_DEADLINE: Duration = Duration::from_secs(30);
 
+/// How far a member came with a row, in its own words, for the one who goes on with it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HowFar {
+    /// What is done, and where: the branch, the request, the files.
+    pub done: String,
+    /// What is left, the next step first.
+    pub left: String,
+    /// What was tried and failed.
+    pub tried: String,
+    /// What only the one who worked on it knows.
+    pub known: String,
+    /// What each answer it waits for changes.
+    pub changes: String,
+}
+
 /// A let-go of a row: how far its member came, where the work stands, and what the row waits for since, as the cell
 /// `after` names it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Leaving {
-    summary: Summary,
+    summary: HowFar,
     branch: Option<PushRef>,
     waits: Vec<String>,
 }
 
 impl Leaving {
     /// The let-go of `summary`, refused where a part of it is empty: the one who goes on reads nothing else.
-    pub fn of(summary: Summary) -> Result<Leaving, Refusal> {
-        let Summary {
+    pub fn of(summary: HowFar) -> Result<Leaving, Refusal> {
+        let HowFar {
             done,
             left,
             tried,
@@ -182,7 +197,11 @@ impl Company<'_> {
                 row: row.id().to_owned(),
                 waits,
                 branch,
-                summary,
+                done: summary.done,
+                left: summary.left,
+                tried: summary.tried,
+                known: summary.known,
+                changes: summary.changes,
             };
             Ok((self.append(write, task_id.as_str(), left.into(), None)?, row))
         })

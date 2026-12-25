@@ -17,7 +17,7 @@ use co_core::company::OWNER;
 use co_core::daemon::ask;
 use co_core::{
     Acts, Body, Config, Decision, DecisionId, Left, MANAGER, PullRequestRef, PushRef, QuestionId, Refusal, RoleKey,
-    Routing, Sha, ShortSha, Subject, Summary, System, TEAM_LEAD, TaskId, Verdict,
+    Routing, Sha, ShortSha, Subject, System, TEAM_LEAD, TaskId, Verdict,
 };
 use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known};
 use co_ledger::needs::Question;
@@ -38,7 +38,7 @@ use co_review::diff::DiffAsk;
 use co_review::findings::Findings;
 use co_review::finish::{Finish, How, Proof};
 use co_review::holds::Holds;
-use co_review::leave::Leaving;
+use co_review::leave::{HowFar, Leaving};
 use co_review::link::{Link, LinkedFrom, Linking};
 use co_review::live::Live;
 use co_review::merge::{Attempt, MergeRequest, Merged, Merging, Reading};
@@ -273,8 +273,8 @@ pub struct SummaryArgs {
     changes: String,
 }
 
-impl From<SummaryArgs> for Summary {
-    fn from(args: SummaryArgs) -> Summary {
+impl From<SummaryArgs> for HowFar {
+    fn from(args: SummaryArgs) -> HowFar {
         let SummaryArgs {
             done,
             left,
@@ -282,7 +282,7 @@ impl From<SummaryArgs> for Summary {
             known,
             changes,
         } = args;
-        Summary {
+        HowFar {
             done,
             left,
             tried,
@@ -622,13 +622,14 @@ struct BeforeCode<'a> {
 impl BeforeCode<'_> {
     /// How far `left`'s member came with the row, where the work stands and how each question it waited for ended.
     fn left(&self, f: &mut fmt::Formatter<'_>, left: &Left) -> fmt::Result {
-        let Summary {
+        let Left {
             done,
             left: rest,
             tried,
             known,
             changes,
-        } = &left.summary;
+            ..
+        } = left;
         writeln!(f, "{} let it go:", left.name)?;
         writeln!(f, "  Done: {done}")?;
         writeln!(f, "  Left: {rest}")?;
