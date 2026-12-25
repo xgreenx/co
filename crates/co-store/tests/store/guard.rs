@@ -162,3 +162,16 @@ fn co_writes_in_no_copy_whose_git_file_names_the_store() {
     assert!(matches!(refused, Err(StoreError::Borrowed { .. })), "{refused:?}");
     assert_eq!(git(&main, &["rev-parse", "refs/heads/tasks"]), head);
 }
+
+/// Packing shows the branch's unchanged head to the hook as an update, which passes. Break: refuse every update of the
+/// branch, and `git pack-refs` and `git gc` end with 128 in the whole repository.
+#[test]
+fn packing_the_refs_passes() {
+    let fixture = GitStore::open();
+    let store = fixture.store();
+    written(&store);
+
+    let packed = member_git(fixture.root(), &["pack-refs", "--all"], None);
+
+    assert!(packed.status.success(), "{}", String::from_utf8_lossy(&packed.stderr));
+}

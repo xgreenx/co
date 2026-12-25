@@ -129,7 +129,7 @@ fn hook() -> String {
 [ "$1" = prepared ] || exit 0
 [ -n "$CO_STORE_REPAIR" ] && exit 0
 while read -r old new ref; do
-    if [ "$ref" = "refs/heads/{BRANCH}" ]; then
+    if [ "$ref" = "refs/heads/{BRANCH}" ] && [ "$new" != "$(git rev-parse -q --verify "$ref")" ]; then
         echo "refused: refs/heads/{BRANCH} is the company's task store, which only co writes." >&2
         echo "If this folder is a copy of the store, its .git names the real one: make a copy with 'co task copy <folder>'." >&2
         echo "The manager's repair runs with CO_STORE_REPAIR=<why> in its environment." >&2
