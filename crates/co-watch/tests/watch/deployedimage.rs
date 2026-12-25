@@ -371,21 +371,22 @@ fn the_next_base_pr_has_8_days_to_come() {
         .tells(&["base: Dependabot opened none"]);
 }
 
-/// Break: take a list that was cut for all there is, and it is told that none was opened.
+/// Breaks: take a list that was cut for all there is, and it is told that none was opened, or that nothing is due.
 #[test]
-fn a_full_list_without_one_that_moves_the_base_does_not_read() {
+fn what_only_older_pull_requests_would_say_does_not_read() {
     let other = |number: usize| Opened {
         paths: vec!["package.json".to_owned()],
         ..open(u8::try_from(number).expect("a number"), BASE, 1)
     };
-    let why = "does not read: none of Dependabot's newest 20 moves it, and older ones are not read";
+    let why = "does not read: none of Dependabot's newest 20 says it, and older ones are not read";
     let lines = [format!("base: {why}"), format!("Google Chrome: {why}")];
     Testnet::sound()
         .prs((1..=Opened::MOST).map(other))
         .tells(&lines.each_ref().map(String::as_str));
 
-    let one_moves = (2..=Opened::MOST).map(other).chain([open(1, BASE, 1)]);
-    Testnet::sound().prs(one_moves).holds();
+    let with = |base: Opened| Testnet::sound().prs((2..=Opened::MOST).map(other).chain([base]));
+    with(open(1, BASE, 1)).tells(&[&lines[1]]);
+    with(open(1, BASE, days(4))).holds();
 }
 
 /// Break: compare the versions as text, and 158.0.8127.4 passes for newer than 158.0.8127.36.

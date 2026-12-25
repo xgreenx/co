@@ -134,8 +134,8 @@ enum Unread {
     /// The reads before took all the time.
     #[error("no time was left for it")]
     Late,
-    /// Dependabot opened more than a read lists, and none of them moves the base.
-    #[error("none of Dependabot's newest {0} moves it, and older ones are not read")]
+    /// Dependabot opened more than a read lists, and none of those says it.
+    #[error("none of Dependabot's newest {0} says it, and older ones are not read")]
     Among(usize),
     #[error("{0} has no pod")]
     NoPod(String),
@@ -232,6 +232,23 @@ struct Image {
     image_pushed_at: Timestamp,
 }
 
+/// The pull requests that move the base, the newest first, and whether the list they stand in was cut.
+struct Bases {
+    newest: Vec<Opened>,
+    cut: bool,
+}
+
+impl Bases {
+    /// `found`, which holds where no pull request says otherwise; one behind a cut may.
+    fn or_unread(&self, found: Option<String>) -> Result<Option<String>, Unread> {
+        if self.cut {
+            Err(Unread::Among(Opened::MOST))
+        } else {
+            Ok(found)
+        }
+    }
+}
+
 /// One look at a deployment.
 struct Look<'l> {
     of: &'l DeployedImage,
@@ -312,18 +329,15 @@ impl Look<'_> {
         Ok(image_details)
     }
 
-    /// Dependabot's pull requests that move the base, the newest first.
-    fn bases(&self) -> Result<Vec<Opened>, Unread> {
+    /// Dependabot's pull requests that move the base.
+    fn bases(&self) -> Result<Bases, Unread> {
         self.left()?;
         let Build { repo, base, .. } = &self.of.build;
         let mut opened = self.github.opened_by(repo, "app/dependabot")?;
-        let full = opened.len() >= Opened::MOST;
+        let cut = opened.len() >= Opened::MOST;
         opened.retain(|pr| pr.paths.contains(base));
-        if full && opened.is_empty() {
-            return Err(Unread::Among(Opened::MOST));
-        }
         opened.sort_by_key(|pr| Reverse(pr.opened));
-        Ok(opened)
+        Ok(Bases { newest: opened, cut })
     }
 
     /// The version that the newest completed build at `commit` prints; none where it prints none.
@@ -387,15 +401,15 @@ impl Look<'_> {
     }
 
     /// What is wrong with the pull requests that move the base.
-    fn base(&self, bases: &[Opened]) -> Option<String> {
-        let Some(last) = bases.first() else {
-            return Some("Dependabot opened none".to_owned());
+    fn base(&self, bases: &Bases) -> Result<Option<String>, Unread> {
+        let Some(last) = bases.newest.first() else {
+            return bases.or_unread(Some("Dependabot opened none".to_owned()));
         };
         let late = self.now >= last.opened + self.of.within.next_base;
-        late.then(|| {
+        Ok(late.then(|| {
             let opened = last.opened.strftime(MINUTE);
             format!("Dependabot opened the last, {}, at {opened}", last.pr)
-        })
+        }))
     }
 
     /// Whether the pods are to run by now what `base` brings.
@@ -409,10 +423,10 @@ impl Look<'_> {
         &self,
         served: &Result<String, Unread>,
         images: &Result<Vec<Image>, Unread>,
-        bases: &[Opened],
+        bases: &Bases,
     ) -> Result<Option<String>, Unread> {
         // A version only moves up, so the newest of the due ones holds the newest that is due.
-        for base in bases.iter().filter(|base| self.due(base)) {
+        for base in bases.newest.iter().filter(|base| self.due(base)) {
             // One closed with no image built brings no version; a newer one that took its place does.
             let brought = match self.built(&base.head)? {
                 None if base.state == PrState::Closed => continue,
@@ -438,7 +452,7 @@ impl Look<'_> {
             let behind = brought > runs;
             return Ok(behind.then(|| format!("the pods run {runs}; {} brought {brought}", base.pr)));
         }
-        Ok(None)
+        bases.or_unread(None)
     }
 }
 
@@ -459,7 +473,7 @@ impl DeployedImage {
             (Ok(served), Ok(images)) => Ok(look.image(served, images)),
             (Err(error), _) | (_, Err(error)) => Err(error.clone()),
         };
-        let base = bases.as_ref().map(|bases| look.base(bases)).map_err(Clone::clone);
+        let base = bases.as_ref().map_err(Clone::clone).and_then(|bases| look.base(bases));
         let version = bases.and_then(|bases| look.version(&served, &images, &bases));
         let program = &self.build.program.program;
         let values = [("image", image), ("base", base), (program.as_str(), version)];
