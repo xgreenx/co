@@ -1,1 +1,0 @@
-- **`co git` runs the real git for a shim before it.** It refuses a push that skips its search or that the owner's stop holds, and in the company's checkout what would change its settings or push to another address.

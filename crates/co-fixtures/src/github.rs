@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
+use co_core::company::APP_LOGIN;
 use co_core::{At, Doer, PrState, PullRequestRef, ReleaseRef, Repo as RepoName, RunRef, Sha, Whole as _};
 use co_github::github::Result;
 use co_github::{
@@ -35,13 +36,18 @@ pub const ALL_METHODS: MergeMethods = MergeMethods {
     squash: true,
 };
 
+/// The login of the company's App.
+pub fn app() -> Login {
+    Login::from(&*APP_LOGIN)
+}
+
 /// An open PR the App opened against `main`, at `head`, with nothing else read.
 pub fn opened(reference: PullRequestRef, head: impl AsRef<str>) -> PullRequest {
     PullRequest {
         reference,
         head_sha: commit_id(head.as_ref()),
         base: "main".into(),
-        author: Login::app(),
+        author: app(),
         bot: true,
         changed_count: 0,
         state: PrState::Open,
@@ -64,7 +70,7 @@ pub fn ci_at(head: impl AsRef<str>, state: Option<RollupState>, branch: &str, ba
         running: Vec::new(),
         required: Vec::new(),
         tests: Vec::new(),
-        opener: Login::app(),
+        opener: app(),
         branch: branch.into(),
         base: base.into(),
         title: String::new(),
@@ -249,6 +255,10 @@ pub enum Read {
     Search,
     /// A compare of two commits.
     Compare,
+    /// Whether a branch or a head holds a commit.
+    Contains,
+    /// A list of a PR's files.
+    Files,
     /// A batched read.
     Batch(Batch),
 }
@@ -800,7 +810,7 @@ impl GitHub for FakeGitHub {
                 .iter()
                 .find(|(url, _)| names(url))
                 .map(|(_, opener)| opener.clone());
-            let (author, bot) = opener.unwrap_or((Login::app(), true));
+            let (author, bot) = opener.unwrap_or((app(), true));
             let draft = self.drafts.iter().any(names);
             LinkState {
                 state,
@@ -862,6 +872,7 @@ impl GitHub for FakeGitHub {
 
     fn pr_files(&self, pr: &PullRequestRef) -> Result<Vec<FileDiff>> {
         self.file_reads.fetch_add(1, Ordering::Relaxed);
+        self.arrive(Read::Files)?;
         let url = pr.to_string();
         let files = self
             .files
@@ -926,6 +937,7 @@ impl GitHub for FakeGitHub {
     }
 
     fn contains(&self, repo: &RepoName, ancestor: &Sha, head: &str) -> Result<bool> {
+        self.arrive(Read::Contains)?;
         let local = self.read(Asked::Contains(repo.to_string(), ancestor.to_string(), head.to_owned()))?;
         if self
             .holds

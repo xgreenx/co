@@ -1,6 +1,5 @@
 //! `steps.jsonl` in a task's folder: in which steps each row of its plan is built, and which of them are done.
 
-use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::ops::RangeInclusive;
@@ -59,17 +58,17 @@ impl Sight {
         }
     }
 
-    /// Each time it was seen of a row under any of its `names`, the first one first, with who did it; a request once.
-    fn seen(self, names: &[(&Task, &str)]) -> Vec<Mark> {
+    /// Each time it was seen of a row under any of its `names`, the first one first; a request once.
+    fn seen<'t>(self, names: &[(&'t Task, &str)]) -> Vec<Sighted<'t>> {
         let mut seen: Vec<_> = names.iter().flat_map(|(task, row)| self.seen_as(task, row)).collect();
-        seen.sort_by_key(|(_, mark)| mark.at);
+        seen.sort_by_key(|seen| seen.mark.at);
         let mut told = BTreeSet::new();
-        seen.retain(|(pr, _)| pr.is_none_or(|pr| told.insert(pr)));
-        seen.into_iter().map(|(_, mark)| mark).collect()
+        seen.retain(|seen| seen.pr.is_none_or(|pr| told.insert(pr)));
+        seen
     }
 
-    /// Each time it was seen of `row` in `task`, with the request it was seen of.
-    fn seen_as<'t>(self, task: &'t Task, row: &str) -> Vec<(Option<&'t PullRequestRef>, Mark)> {
+    /// Each time it was seen of `row` in `task`.
+    fn seen_as<'t>(self, task: &'t Task, row: &str) -> Vec<Sighted<'t>> {
         let own = |pr: &&PullRequestRef| task.rows_of(pr).iter().any(|of| of == row);
         match self {
             Sight::Request => {
@@ -83,7 +82,11 @@ impl Sight {
                         at: task.linked_at(pr)?,
                         session: by.clone(),
                     };
-                    Some((Some(pr), mark))
+                    Some(Sighted {
+                        pr: Some(pr),
+                        mark,
+                        over: task.settled.get(pr).map(|settled| settled.at),
+                    })
                 };
                 links.filter_map(mark).collect()
             }
@@ -94,7 +97,11 @@ impl Sight {
                         at: settled.at,
                         session: settled.session.clone(),
                     };
-                    (Some(pr), mark)
+                    Sighted {
+                        pr: Some(pr),
+                        mark,
+                        over: Some(settled.at),
+                    }
                 };
                 merges.map(mark).collect()
             }
@@ -108,7 +115,11 @@ impl Sight {
                         at: event.at,
                         session: event.session.clone(),
                     };
-                    (None, mark)
+                    Sighted {
+                        pr: None,
+                        mark,
+                        over: None,
+                    }
                 };
                 ends.map(mark).collect()
             }
@@ -116,7 +127,22 @@ impl Sight {
     }
 }
 
+/// One time that `co` saw a row's request, its merge or the row's live end.
+struct Sighted<'t> {
+    /// The request.
+    pr: Option<&'t PullRequestRef>,
+    /// Who did it, and when.
+    mark: Mark,
+    /// When the request merged or closed.
+    over: Option<At>,
+}
+
 impl StepText {
+    /// The one request it names by its link, whose sight alone marks it.
+    fn request(&self) -> Option<PullRequestRef> {
+        PullRequestRef::sole_link(&self.0)
+    }
+
     /// What `co` has to see for it to be done; none for a step that a member marks.
     pub fn sight(&self) -> Option<Sight> {
         let (word, _) = self.0.split_once(':')?;
@@ -284,9 +310,14 @@ enum StepBody {
         /// The rows it was before, whose requests are its own too.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         was: Vec<Subtask>,
+        /// When the first list of the row it was before was written.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        since: Option<At>,
     },
     /// One of them is done.
     Done { step: StepText },
+    /// One of them is open again.
+    Reopened { step: StepText },
     /// A kind of a later version.
     #[serde(other)]
     Unknown,
@@ -302,6 +333,7 @@ impl StepRow {
             body: StepBody::Written {
                 steps: steps.0,
                 was: Vec::new(),
+                since: None,
             },
         }
     }
@@ -316,6 +348,7 @@ impl StepRow {
             body: StepBody::Written {
                 steps: steps.iter().map(|step| step.text.clone()).collect(),
                 was: [slice::from_ref(from), &steps.was].concat(),
+                since: steps.since,
             },
         };
         let marks = steps.iter().filter_map(|step| {
@@ -332,6 +365,16 @@ impl StepRow {
             session: session.to_owned(),
             row: row.to_owned(),
             body: StepBody::Done { step: step.clone() },
+        }
+    }
+
+    /// The word of `session` that `step` of the row named `row` is not done after all.
+    pub fn reopened(at: At, session: &str, row: &str, step: &StepText) -> StepRow {
+        StepRow {
+            at,
+            session: session.to_owned(),
+            row: row.to_owned(),
+            body: StepBody::Reopened { step: step.clone() },
         }
     }
 }
@@ -352,6 +395,8 @@ pub struct RowStep {
     pub text: StepText,
     /// Its mark; none while it is not done.
     pub mark: Option<Mark>,
+    /// The step of `co`'s that shows it done: itself, or one that stands behind it. Its mark is not a member's to take.
+    pub shown: Option<StepText>,
 }
 
 /// The steps of one row, in their order. Printed as `3 of 5`.
@@ -360,6 +405,10 @@ pub struct Steps {
     list: Vec<RowStep>,
     /// The rows it was before, the last one first.
     was: Vec<Subtask>,
+    /// When the first list was written: a request that was over by then is no part of it. None where nobody noted it.
+    since: Option<At>,
+    /// Of each sight, how many requests that were over by then no member's mark stands for yet.
+    earlier: Vec<(Sight, usize)>,
 }
 
 impl Steps {
@@ -378,6 +427,23 @@ impl Steps {
         self.list.get(number.checked_sub(1)?)
     }
 
+    /// Whether a member marks `step`, one that `co` marks: a request that was over before the first list stands for it.
+    pub fn takes_by_hand(&self, step: &RowStep) -> bool {
+        step.text.request().is_none() && step.text.sight().is_some_and(|sight| self.left(sight) > 0)
+    }
+
+    /// How many requests that merged before the first list a member can still mark an open step for.
+    pub fn merged_before(&self) -> usize {
+        let open = |step: &&RowStep| step.mark.is_none() && step.text.sight() == Some(Sight::Merged);
+        let open = self.list.iter().filter(open).filter(|step| self.takes_by_hand(step));
+        open.count().min(self.left(Sight::Merged))
+    }
+
+    fn left(&self, sight: Sight) -> usize {
+        let earlier = self.earlier.iter().find(|(of, _)| *of == sight);
+        earlier.map_or(0, |(_, left)| *left)
+    }
+
     /// How many are done.
     pub fn done(&self) -> usize {
         self.list.iter().filter(|step| step.mark.is_some()).count()
@@ -394,9 +460,9 @@ impl Steps {
         done.filter(|step| now.iter().all(|kept| kept.text != step.text))
     }
 
-    /// The steps `texts`, each with the mark that the same text has here; a row that was others `was` before, or that
-    /// was some already, stays theirs.
-    fn rewritten(&self, texts: Vec<StepText>, was: Vec<Subtask>) -> Steps {
+    /// The steps `texts` of a list written `at`, each with the mark that the same text has here; a row that was others
+    /// `was` before, with a first list from `since`, or that was some already, stays theirs.
+    fn rewritten(&self, at: At, texts: Vec<StepText>, was: Vec<Subtask>, since: Option<At>) -> Steps {
         let step = |text: StepText| RowStep {
             mark: self
                 .list
@@ -404,16 +470,26 @@ impl Steps {
                 .find(|step| step.text == text)
                 .and_then(|step| step.mark.clone()),
             text,
+            shown: None,
         };
+        let first = self.list.is_empty();
         Steps {
             list: texts.into_iter().map(step).collect(),
+            since: match was.is_empty() {
+                true if first => Some(at),
+                true => self.since,
+                false => since,
+            },
             was: if was.is_empty() { self.was.clone() } else { was },
+            earlier: Vec::new(),
         }
     }
 
-    /// Marks what `co` sees of the row under each of its `names`, a task and a row of it: the first step that waits for a merge with the row's first merge, the
-    /// second with its second, and likewise the others. The steps stand in the order they are done, so a member's own
-    /// before such a step is done as well, and with the row's live end each one is.
+    /// Marks what `co` sees of the row under each of its `names`, a task and a row of it. A step that names a request
+    /// waits for that one; of the others the first one open that waits for a merge gets the first merge, the second one
+    /// the second, and likewise for each sight. A request that was over before the first list counts for none of them.
+    /// The steps stand in the order they are done, so a member's own before such a step is done as well, and with the
+    /// row's live end each one is.
     fn see(&mut self, names: &[(&Task, &str)]) {
         for sight in Sight::ALL {
             let waiting: Vec<usize> = (0..self.list.len())
@@ -422,12 +498,49 @@ impl Steps {
             if waiting.is_empty() {
                 continue;
             }
-            for (at, mark) in waiting.into_iter().zip(sight.seen(names)) {
-                self.list[at].mark = Some(mark.clone());
-                let before = self.list[..at].iter_mut();
-                for step in before.filter(|step| sight == Sight::Live || step.text.sight().is_none()) {
-                    step.mark.get_or_insert_with(|| mark.clone());
+            let named: Vec<PullRequestRef> = waiting.iter().filter_map(|at| self.list[*at].text.request()).collect();
+            let (of_named, others): (Vec<_>, Vec<_>) = sight
+                .seen(names)
+                .into_iter()
+                .partition(|seen| seen.pr.is_some_and(|pr| named.contains(pr)));
+            let (earlier, mut others): (Vec<_>, Vec<_>) = others.into_iter().partition(|seen| self.begun_after(seen));
+            others.reverse();
+            let mut by_hand = 0;
+            for at in waiting {
+                let step = &self.list[at];
+                let seen = match step.text.request() {
+                    Some(pr) => of_named
+                        .iter()
+                        .find(|seen| seen.pr == Some(&pr))
+                        .map(|seen| &seen.mark)
+                        .cloned(),
+                    None if step.mark.is_some() => {
+                        by_hand += 1;
+                        None
+                    }
+                    None => others.pop().map(|seen| seen.mark),
+                };
+                if let Some(mark) = seen {
+                    self.show(at, sight, &mark);
                 }
+            }
+            self.earlier.push((sight, earlier.len().saturating_sub(by_hand)));
+        }
+    }
+
+    /// Whether the row's first list was begun after the request that `seen` tells of was over.
+    fn begun_after(&self, seen: &Sighted<'_>) -> bool {
+        self.since.zip(seen.over).is_some_and(|(since, over)| over < since)
+    }
+
+    /// Marks the step at `at`, which `co` saw done, and those before it that are done with it.
+    fn show(&mut self, at: usize, sight: Sight, mark: &Mark) {
+        let shown = self.list[at].text.clone();
+        self.list[at].mark = Some(mark.clone());
+        for step in &mut self.list[..=at] {
+            if sight == Sight::Live || step.text.sight().is_none() || step.text == shown {
+                step.mark.get_or_insert_with(|| mark.clone());
+                step.shown = Some(shown.clone());
             }
         }
     }
@@ -480,13 +593,22 @@ impl RowSteps {
         }
         let mut held = BTreeMap::from([(task_id.to_owned(), tasks.load(task_id)?)]);
         for was in rows.0.values().flat_map(|steps| &steps.was) {
-            if let Entry::Vacant(place) = held.entry(was.task.to_string()) {
-                place.insert(tasks.load(was.task.as_str())?);
+            if held.contains_key(was.task.as_str()) {
+                continue;
+            }
+            match tasks.load(was.task.as_str()) {
+                Ok(task) => {
+                    held.insert(was.task.to_string(), task);
+                }
+                // Only what `co` saw of the row there is then missing.
+                Err(error) => tracing::warn!(%was, %error, "a row's steps are read without the task it came from"),
             }
         }
         for (row, steps) in &mut rows.0 {
             let was = steps.was.clone();
-            let before = was.iter().map(|was| (&held[was.task.as_str()], was.row.as_str()));
+            let before = was
+                .iter()
+                .filter_map(|was| Some((held.get(was.task.as_str())?, was.row.as_str())));
             let names: Vec<(&Task, &str)> = [(&held[task_id], row.as_str())].into_iter().chain(before).collect();
             steps.see(&names);
         }
@@ -509,16 +631,41 @@ impl RowSteps {
         Ok(rows)
     }
 
+    /// These once `lines` are written.
+    pub fn with(&self, lines: &[StepRow]) -> RowSteps {
+        let mut rows = self.clone();
+        lines.iter().cloned().for_each(|line| rows.add(line));
+        rows
+    }
+
+    /// The steps that are done here and that their row does not have in `after`, each with its row.
+    pub fn lost_in(&self, after: &RowSteps) -> Vec<(String, RowStep)> {
+        let lost = |(row, steps): (&String, &Steps)| {
+            let now = after.0.get(row).cloned().unwrap_or_default();
+            let lost: Vec<_> = steps.undone_by(&now).map(|step| (row.clone(), step.clone())).collect();
+            lost
+        };
+        self.0.iter().flat_map(lost).collect()
+    }
+
     fn add(&mut self, row: StepRow) {
         let steps = self.0.entry(row.row).or_default();
         match row.body {
-            StepBody::Written { steps: texts, was } => *steps = steps.rewritten(texts, was),
+            StepBody::Written {
+                steps: texts,
+                was,
+                since,
+            } => *steps = steps.rewritten(row.at, texts, was, since),
             StepBody::Done { step } => {
                 let mark = Mark {
                     at: row.at,
                     session: row.session,
                 };
                 steps.marked(&step, mark);
+            }
+            StepBody::Reopened { step } => {
+                let named = steps.list.iter_mut().filter(|held| held.text == step);
+                named.for_each(|held| held.mark = None);
             }
             StepBody::Unknown => {}
         }

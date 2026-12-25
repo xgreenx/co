@@ -3,13 +3,13 @@
 use std::collections::BTreeSet;
 use std::fmt;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use clap::CommandFactory as _;
 use co_command::git::PublicClones;
 use co_core::company::Settings;
-use co_core::{Build, Config, Env, IfThere as _, Refusal, pattern};
+use co_core::{Build, Config, Env, Home, IfThere as _, Refusal, pattern};
 use co_ledger::Guide;
 use co_roles::roles::Templates;
 use co_web::{WebPage, sample};
@@ -43,12 +43,16 @@ static DOCUMENT: LazyLock<Regex> = pattern!(r"`(docs/[\w.-]+\.md)`");
 /// A step of the flow's table, and one of the short flow.
 static STEP: LazyLock<Regex> = pattern!(r"(?m)^\| (\d+) \| \*\*([^*]+)\*\*");
 static SHORT_STEP: LazyLock<Regex> = pattern!(r"(?m)^(\d+)\. \*\*([^*]+)\*\*");
+/// The line of a file that a fault names, `:12:`: lines above it that come or go move it.
+static LINE: LazyLock<Regex> = pattern!(r":\d+:");
 /// The title of a decision, and of its rule.
 static DECISION: LazyLock<Regex> = pattern!(r"(?m)^- \*\*(D-\d{3}) .*$");
 
 /// What a check found.
 #[derive(Debug, Default)]
 pub struct Found {
+    /// The checkout it looked at.
+    root: PathBuf,
     wrong: Vec<String>,
     told: Vec<String>,
     /// What is wrong in the skills of the home: none of the checkout's, so no fault of it.
@@ -56,13 +60,16 @@ pub struct Found {
 }
 
 impl Found {
-    /// What is wrong in the checkout `root` and in the skills below `skills`; the page it names is fetched with `env`.
-    pub fn at(root: &Path, env: &Env, skills: &Path) -> Result<Found, Refusal> {
+    /// What is wrong in the checkout `root` and in the skills of `home`; the page it names is fetched with `env`.
+    pub fn at(root: &Path, home: &Home, env: &Env) -> Result<Found, Refusal> {
         let root = root
             .canonicalize()
             .map_err(|e| Refusal::new(format!("{}: {e}", root.display())))?;
         let build = Build::at(root.join("build"));
-        let mut found = Found::default();
+        let mut found = Found {
+            root: root.clone(),
+            ..Found::default()
+        };
         let expected = match build.read::<Expected>(FILE) {
             Ok(expected) => Some(expected),
             Err(e) => {
@@ -74,8 +81,8 @@ impl Found {
         found.company(&root, &build);
         found.texts(&root, &build);
         found.page(&root, env);
-        found.commands(&root, expected.as_ref(), skills);
-        match Checkout::of(&root) {
+        found.commands(&root, expected.as_ref(), &home.claude_skills());
+        match Checkout::of(&root, home, env) {
             Ok(checkout) => {
                 found.briefs(&checkout);
                 let unmet = expected.map(|expected| expected.unmet(&checkout)).unwrap_or_default();
@@ -89,6 +96,19 @@ impl Found {
     /// Each thing that is wrong.
     pub fn wrong(&self) -> &[String] {
         &self.wrong
+    }
+
+    /// What is wrong here that `before` doesn't have, whatever line of a file and whatever checkout each names.
+    pub fn beyond(&self, before: &Found) -> Vec<&str> {
+        let had: BTreeSet<String> = before.wrong.iter().map(|fault| before.said(fault)).collect();
+        let new = self.wrong.iter().filter(|fault| !had.contains(&self.said(fault)));
+        new.map(String::as_str).collect()
+    }
+
+    /// `fault` without the checkout's folder and the line of a file it names.
+    fn said(&self, fault: &str) -> String {
+        let fault = fault.replace(&self.root.display().to_string(), "");
+        LINE.replace_all(&fault, ":").into_owned()
     }
 
     /// Notes what `checked` says is wrong with `what`.

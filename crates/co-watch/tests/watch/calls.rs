@@ -8,9 +8,9 @@ use std::time::Duration;
 use co_core::{
     Body, Build, Config, Decision, Group, PrRow, PrSettled, PrState, Presence, Refusal, StaffRow, Verdict, WATCHER,
 };
-use co_fixtures::github::{FakeGitHub, ci_at};
+use co_fixtures::github::{FakeGitHub, app, ci_at};
 use co_fixtures::tasks::{HEAD, URL, commit_id, linked, pull, session, verdict_of};
-use co_github::{Head, Login, RollupState};
+use co_github::{Head, RollupState};
 use co_messages::answer::Answer as _;
 use co_messages::doubles::{OpenPrs, Password, Unasked};
 use co_messages::envelope::{Asking, Kind, MessageId, Outgoing};
@@ -96,7 +96,7 @@ impl Told {
             state: told.state,
             draft: told.draft,
             fork: false,
-            author: Login::app(),
+            author: app(),
             member: false,
             base: "main".into(),
             deleted_base: None,

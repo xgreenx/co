@@ -28,6 +28,7 @@ pub mod cmd {
     pub mod listening;
     pub mod memory;
     pub mod msg;
+    pub mod names;
     pub mod note;
     pub mod offer;
     pub mod order;
@@ -59,6 +60,7 @@ pub mod about;
 mod landing;
 pub mod main_head;
 pub mod provenance;
+mod row_runs;
 pub mod unwound;
 pub mod wake;
 
@@ -78,11 +80,11 @@ use cmd::msg::outbox::Outbox;
 use cmd::{
     agent::AgentArgs, awaited::WaitCommand, claude::ClaudeArgs, company::CompanyArgs, daemon::DaemonArgs,
     disk::DiskArgs, docker::DockerArgs, hook::HookArgs, knowledge::KnowledgeArgs, ledger::LedgerArgs,
-    limits::LimitsArgs, memory::MemoryArgs, msg::MsgArgs, page::PageArgs, prs::PrsArgs, question::AnswerArgs,
-    question::AskArgs, roles::RolesArgs, run::RunCommand, self_merge::SelfMergeCommand, settings::SettingsArgs,
-    shims::ShimsArgs, slack::SlackArgs, staff::StaffArgs, task::TaskArgs, tell::TellArgs, timeout::TimeoutArgs,
-    update::CommandsArgs, update::UpdateArgs, update::version::VersionArgs, usage::UsageArgs, watch::WatchArgs,
-    word::WordCommand,
+    limits::LimitsArgs, memory::MemoryArgs, msg::MsgArgs, names::NamesArgs, page::PageArgs, prs::PrsArgs,
+    question::AnswerArgs, question::AskArgs, roles::RolesArgs, run::RunCommand, self_merge::SelfMergeCommand,
+    settings::SettingsArgs, shims::ShimsArgs, slack::SlackArgs, staff::StaffArgs, task::TaskArgs, tell::TellArgs,
+    timeout::TimeoutArgs, update::CommandsArgs, update::UpdateArgs, update::version::VersionArgs, usage::UsageArgs,
+    watch::WatchArgs, word::WordCommand,
 };
 use co_core::company::{Settings, SettingsError};
 use co_core::daemon::{self, Daemon, NoSocket, Socket, StoreId, StoreKind};
@@ -583,12 +585,14 @@ impl<'a> Company<'a> {
     }
 
     /// The Claude conversation the command runs in: the one the environment names beside a `CO_STORE` folder, else
-    /// the one the Claude Code process above runs, started or resumed; none outside one.
-    pub fn conversation(&self) -> Result<Option<String>, Refusal> {
+    /// the one the Claude Code process above runs, started, resumed or cleared, as `store`'s staff log knows it; none
+    /// outside one.
+    pub fn conversation(&self, store: &ReadStore) -> Result<Option<String>, Refusal> {
         if self.copy()?.is_some() {
             return Ok(self.session()?.claude.clone());
         }
-        Ok(Company::user_records()?.conversation(&Pid::own().ancestors()))
+        let records = Company::user_records()?;
+        Ok(Roster::of(store)?.conversation(&records, &Pid::own().ancestors()))
     }
 
     /// Whether the claude that runs the command was started inside another one; beside a `CO_STORE` folder, which the
@@ -856,6 +860,9 @@ pub enum Area {
     /// `shims` and `gh-app`: the gh and git shims and the GitHub App token.
     #[command(flatten)]
     Shims(ShimsArgs),
+    /// The search for the company in what strangers may read: a push, a text or a folder of code.
+    #[command(subcommand)]
+    Names(NamesArgs),
     /// Runs a command and stops it, with every process of its group, once it ran too long: exit 124 then, the
     /// command's own code otherwise. `bin/shims/timeout` hands its arguments over.
     Timeout(TimeoutArgs),
@@ -945,6 +952,7 @@ impl Command for Area {
             Area::Ledger(args) => args.queue(),
             Area::Limits(args) => args.queue(),
             Area::Shims(args) => args.queue(),
+            Area::Names(args) => args.queue(),
             Area::Timeout(args) => args.queue(),
             Area::Claude(args) => args.queue(),
             Area::Hook(args) => args.queue(),
@@ -998,6 +1006,7 @@ impl Command for Area {
             Area::Ledger(args) => checked.hand(ctx, args),
             Area::Limits(args) => checked.hand(ctx, args),
             Area::Shims(args) => checked.hand(ctx, args),
+            Area::Names(args) => checked.hand(ctx, args),
             Area::Timeout(args) => checked.hand(ctx, args),
             Area::Claude(args) => checked.hand(ctx, args),
             Area::Hook(args) => checked.hand(ctx, args),

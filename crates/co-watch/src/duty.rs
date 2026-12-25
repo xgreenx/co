@@ -336,7 +336,7 @@ impl Duties {
                 (passed, own.chain([whole(None)]).collect())
             }
             Err(error) => {
-                tracing::warn!(duty = D::NAME, %error, "duties: the turn failed; what it told stands");
+                tracing::warn!(%error, "duties: the turn of {} failed; what it told stands", D::NAME);
                 (Passed::Failed, vec![whole(Some(error.to_string()))])
             }
         };
@@ -445,13 +445,13 @@ impl Running {
         };
         for path in &paths {
             if let Some(Err(error)) = kernel.as_ref().map(|kernel| kernel.follow(path)) {
-                tracing::warn!(duty = D::NAME, %error, "duties: no change there brings a pass");
+                tracing::warn!(%error, "duties: no change there brings {} a pass", D::NAME);
             }
         }
         match duty.news() {
             Ok(Some(news)) => self.hear(news, bell.clone(), D::NAME)?,
             Ok(None) => {}
-            Err(error) => tracing::warn!(duty = D::NAME, %error, "duties: no news there brings a pass"),
+            Err(error) => tracing::warn!(%error, "duties: no news there brings {} a pass", D::NAME),
         }
         self.bells.push(bell);
         let thread = thread::Builder::new()
@@ -478,7 +478,7 @@ impl Running {
             loop {
                 if let Err(error) = news.wait() {
                     if !stopped.load(Ordering::Acquire) {
-                        tracing::warn!(duty, %error, "duties: its news is heard no more");
+                        tracing::warn!(%error, "duties: the news of {duty} is heard no more");
                     }
                     break;
                 }
@@ -494,6 +494,7 @@ impl Running {
     }
 
     /// Stops each duty at its next wait, and waits for its thread to end.
+    #[cfg(feature = "test-helpers")]
     pub fn stop(mut self) {
         self.ring();
         for thread in self.threads.drain(..) {

@@ -1,5 +1,7 @@
 //! `co plan steps`: the steps in which a row of a plan is built are written, marked and printed.
 
+use co_fixtures::pr;
+
 use crate::company::Desk;
 
 const PLAN: &str = "# The plan\n\n| task | owner | after | points | state |\n|---|---|---|---|---|\n\
@@ -31,7 +33,8 @@ impl Rows {
     }
 }
 
-/// Breaks: lose the mark of a step that stays, or say nothing of one that goes; or mark the step beside the one named.
+/// Breaks: lose the mark of a step that stays, or say nothing of one that goes; mark the step beside the one named; or
+/// keep a mark that was taken back.
 #[test]
 fn a_row_s_owner_writes_its_steps_and_marks_them() {
     let desk = Rows::new();
@@ -43,6 +46,8 @@ fn a_row_s_owner_writes_its_steps_and_marks_them() {
     let two = "2 of 3 steps done\n1. done: draw it\n2. done: print it\n3. open: see it live\n";
     assert_eq!(desk.steps("team-lead", "Page", &["--done", "1"]).as_deref(), Ok(two));
     assert_eq!(desk.steps("reviewer", "Page", &[]).as_deref(), Ok(two));
+    assert_eq!(desk.steps("developer", "Page", &["--open", "1"]).as_deref(), Ok(one));
+    assert_eq!(desk.steps("developer", "Page", &["--done", "1"]).as_deref(), Ok(two));
 
     let anew = desk.writes("team-lead", "Page", "draw it\nprint it in colour\nsee it live\n");
     let left = "1 of 3 steps done\n1. done: draw it\n2. open: print it in colour\n3. open: see it live\n\
@@ -150,7 +155,8 @@ fn a_new_row_comes_with_its_steps() {
     assert_eq!(desk.steps("developer", "Shelf", &[]).as_deref(), Ok(steps));
 }
 
-/// Breaks: give one row the steps of another; or write a plan whose steps name a row that it does not have.
+/// Breaks: give one row the steps of another; write a plan whose steps name a row that it does not have; or say nothing
+/// of a done step that a new list drops.
 #[test]
 fn a_whole_plan_comes_with_the_steps_of_its_rows() {
     let desk = Rows::new();
@@ -177,6 +183,15 @@ fn a_whole_plan_comes_with_the_steps_of_its_rows() {
     assert_eq!(desk.steps("developer", "Shelf", &[]).as_deref(), Ok(shelf));
     let lamp = "0 of 1 steps done\n1. open: see it shine\n";
     assert_eq!(desk.steps("developer", "Lamp", &[]).as_deref(), Ok(lamp));
+
+    desk.steps("team-lead", "Lamp", &["--done", "1"]).expect("a mark");
+    let file = desk.0.saved("steps.md", "Lamp\n- see it shine at night\n");
+    let told = desk.plans(&text.replace("a light", "one light"), &["--steps-file", &file]);
+    let told = told.expect("the plan with other steps");
+    assert!(
+        told.contains("no longer a step of Lamp, and its mark went with it: see it shine\n"),
+        "{told}"
+    );
 }
 
 /// Break: say nothing of the steps of a row that gets another name; or speak of a row that keeps its own.
@@ -281,4 +296,44 @@ fn a_row_that_gets_another_name_takes_its_steps_along() {
     assert!(!told.contains("stay behind"), "{told}");
     let steps = "1 of 3 steps done\n1. done: draw it\n2. open: print it\n3. open: see it live\n";
     assert_eq!(desk.steps("developer", "Sheet", &[]).as_deref(), Ok(steps));
+}
+
+/// Breaks: refuse the mark of a member where an earlier request stands for it, take one more than there are, or take one
+/// for the live end; say nothing of the earlier requests, or of one that is marked; or take back a mark of `co`'s, or say nothing of why it stays.
+#[test]
+fn a_member_marks_what_was_merged_before_the_list() {
+    let desk = Rows::new();
+    for url in [pr!(21), pr!(22)] {
+        desk.0.merged(url, "Page");
+    }
+    let list = "merged: the page\nmerged: the reader\ndraw it\nmerged: the bill\nlive: a guest pays";
+    let told = desk.writes("developer", "Page", list).expect("steps");
+    assert!(told.starts_with("0 of 5 steps done\n"), "{told}");
+    let before = "2 requests merged before these steps were written: mark each step they did with `--done`.\n";
+    assert!(told.ends_with(before), "{told}");
+    let done = |number| desk.steps("developer", "Page", &["--done", number]);
+    let one = done("1").expect("a mark");
+    assert!(
+        one.starts_with("1 of 5 steps done\n") && one.contains("\n1 request merged before"),
+        "{one}"
+    );
+    let two = done("2").expect("a mark");
+    assert!(
+        two.starts_with("2 of 5 steps done\n") && !two.contains("merged before"),
+        "{two}"
+    );
+    for number in ["4", "5"] {
+        let why = done(number).expect_err("a refusal");
+        assert!(why.contains("by itself") && why.contains("none is left"), "{why}");
+    }
+    let open = desk.steps("developer", "Page", &["--open", "2"]).expect("a mark");
+    assert!(open.starts_with("1 of 5 steps done\n"), "{open}");
+
+    let named = format!("draw it\nmerged: the page {}\nlive: a guest pays", pr!(21));
+    desk.writes("developer", "Page", &named).expect("steps");
+    let why = desk
+        .steps("developer", "Page", &["--open", "1"])
+        .expect_err("a refusal");
+    let saw = format!("`co` saw `merged: the page {}`, so `draw it` is done", pr!(21));
+    assert!(why.contains(&saw), "{why}");
 }

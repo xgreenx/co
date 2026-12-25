@@ -1,36 +1,26 @@
-//! `push-stop`: whether the owner's stop holds a push, asked by the git shim before git runs one. A push is refused
+//! Whether the owner's stop holds a push, asked by `co git` before git runs one. A push is refused
 //! where the open pull request of a branch it sends is for rows the stop holds, or, where no linked request has that
 //! branch, where its pusher owns one open row and the stop holds that row. A commit, a fetch and every other command go
 //! on. A push it cannot place is told and goes, and so does every push while the store or GitHub does not answer.
 
 use std::env;
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
 
-use clap::Args;
 use co_command::git::GitCall;
 use co_core::{GitDir, PullRequestRef, Refusal, Repo};
 use co_github::{GitHub as _, GitReads as _};
 use co_store::task::Tasks as _;
 
+use crate::Company;
 use crate::cmd::run::stopped::Stopped;
-use crate::{Company, NO};
 
 /// The options of `git push` that take the next word as their value.
 const VALUED_PUSH: [&str; 4] = ["-o", "--push-option", "--receive-pack", "--exec"];
 
 /// The options of `git push` that send branches no word names.
 const EVERY_BRANCH: [&str; 3] = ["--all", "--branches", "--mirror"];
-
-/// `push-stop`: asked by the git shim with git's words; refused where the owner's stop holds the push.
-#[derive(Debug, Args)]
-pub struct PushStopArgs {
-    /// git's words, as the shim got them.
-    #[arg(last = true)]
-    words: Vec<OsString>,
-}
 
 /// A push as git's words say it: the folder it runs in, the remote it names, and the branches it sends, each by its
 /// name, or none for the folder's own branch.
@@ -117,20 +107,6 @@ impl Words {
         }
         let to = to.strip_prefix("refs/heads/").unwrap_or(to);
         Some((to != "HEAD").then(|| to.to_owned()))
-    }
-}
-
-impl PushStopArgs {
-    /// Ends with [`NO`] where the stop holds the push; any other end lets git run it.
-    pub(crate) fn run(self, company: &Company<'_>) -> Result<ExitCode, Refusal> {
-        match Held::by_the_stop(company, &GitCall::of(self.words))? {
-            Some(refusal) => {
-                // Standard error may be closed; the answer is the exit code.
-                writeln!(io::stderr(), "co: {refusal}").ok();
-                Ok(ExitCode::from(NO))
-            }
-            None => Ok(ExitCode::SUCCESS),
-        }
     }
 }
 

@@ -3,10 +3,8 @@
 //! turn.
 
 use std::collections::BTreeSet;
-use std::time::Duration;
 
 use co_core::{At, PullRequestRef, Refusal};
-use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::{Hold, Roster, RosterError};
@@ -157,15 +155,6 @@ impl Standing {
         }
     }
 
-    /// Whether a hold stops `row` of `task`; an unread staff log stops every row.
-    pub fn holds(&self, task: &str, row: &str) -> bool {
-        match self {
-            Standing::Going => false,
-            Standing::Held(hold) => hold.holds(task, row),
-            Standing::Unread(_) => true,
-        }
-    }
-
     /// Whether a hold stops a pull request of `task` linked for `rows` ([`Hold::holds_request`]).
     pub fn holds_request(&self, task: &str, rows: &[String]) -> bool {
         match self {
@@ -216,23 +205,5 @@ impl Roster {
             ))),
             None => Ok(()),
         }
-    }
-
-    /// How long holds stopped `row` of `task` between `from` and `to`, the one that stands counted to `to`.
-    pub fn held_for(&self, task: &str, row: &str, from: Timestamp, to: Timestamp) -> Duration {
-        let standing = self
-            .hold
-            .iter()
-            .filter(|hold| hold.holds(task, row))
-            .filter_map(|_| self.stretch.map(|began| (Timestamp::from(began), to)));
-        let ended = self
-            .ended_holds
-            .iter()
-            .filter(|ended| ended.holds(task, row))
-            .map(|ended| (Timestamp::from(ended.began), Timestamp::from(ended.ended)));
-        ended
-            .chain(standing)
-            .filter_map(|(began, ended)| Duration::try_from(ended.min(to).duration_since(began.max(from))).ok())
-            .sum()
     }
 }

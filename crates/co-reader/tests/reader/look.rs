@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use co_core::company::OWNER;
 use co_core::{Approvals, At, Build, Config, DecisionId, Env, PrState, System};
-use co_fixtures::github::{FakeGitHub, Repo as _};
+use co_fixtures::github::{FakeGitHub, Repo as _, app};
 use co_fixtures::{Program as _, Suite};
 use co_github::github::pull_request::Account;
 use co_github::{Association, Head, Login, SearchHit, SearchKind};
@@ -373,7 +373,7 @@ fn a_pull_request_from_outside_is_not_shown() {
     let ours = PR.replace("/7", "/9");
     desk.github.head_states.insert(theirs.clone(), opened(false));
     let app = Head {
-        author: Login::app(),
+        author: app(),
         ..opened(false)
     };
     desk.github.head_states.insert(ours.clone(), app);

@@ -1,0 +1,199 @@
+//! What a push sends, read from the clone it leaves.
+
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::sync::LazyLock;
+use std::time::Duration;
+
+use co_core::{Command, CommandRunner as _, Done, Env, RunError, System, pattern};
+use regex::Regex;
+
+use super::{File, Finds, Names, NamesError};
+
+/// How long one git has: a first push of a branch reads all it adds.
+const TIMEOUT: Duration = Duration::from_secs(60);
+/// The mode of a submodule, whose commit lies elsewhere.
+const GITLINK: &str = "160000";
+
+/// Who made an object, in its head.
+static MADE: LazyLock<Regex> = pattern!(r"^(?<how>author|committer|tagger) (?<name>[^<>]*)<(?<address>[^<>]*)>");
+
+/// The git that answers.
+#[derive(Debug)]
+pub(crate) struct Git {
+    env: Env,
+}
+
+/// An object as `git cat-file --batch` gives it.
+struct Object<'o> {
+    sha: &'o str,
+    kind: &'o str,
+    held: &'o [u8],
+}
+
+impl Git {
+    pub(crate) fn new(env: Env) -> Git {
+        Git { env: env.real() }
+    }
+
+    fn run(&self, clone: &Path, args: &[&str], input: impl Into<Vec<u8>>) -> Result<Done, RunError> {
+        let argv = ["git", "--no-replace-objects"].iter().chain(args);
+        let command = Command::new(argv.map(|&arg| arg.to_owned()), TIMEOUT);
+        System::default().run(&command.cwd(clone).env(self.env.clone()).input(input))
+    }
+
+    fn told(&self, clone: &Path, args: &[&str], input: impl Into<Vec<u8>>) -> Result<Vec<u8>, RunError> {
+        Ok(self.run(clone, args, input)?.checked()?.stdout)
+    }
+
+    /// The setting `key` of the user's own; none where they have none.
+    pub(crate) fn global(&self, key: &str) -> Result<Option<String>, RunError> {
+        let told = self.run(Path::new("."), &["config", "--global", "--get", key], "")?;
+        let value = String::from_utf8_lossy(&told.stdout).trim().to_owned();
+        Ok((told.succeeded() && !value.is_empty()).then_some(value))
+    }
+
+    /// Whether `clone` holds the object `sha`.
+    fn holds(&self, clone: &Path, sha: &str) -> Result<bool, RunError> {
+        Ok(self.run(clone, &["cat-file", "-e", sha], "")?.succeeded())
+    }
+}
+
+/// Whether `sha` stands for no object.
+fn none(sha: &str) -> bool {
+    sha.bytes().all(|byte| byte == b'0')
+}
+
+impl Names {
+    /// What a push from `clone` to `remote` sends beyond what the remote is known to hold. `lines` are git's to a `pre-push` hook, each
+    /// a ref here, its commit, the ref there and that one's commit.
+    pub fn push(&self, clone: &Path, remote: &str, lines: &str) -> Result<Finds, NamesError> {
+        let mut finds = Finds::default();
+        for line in lines.lines() {
+            let mut words = line.split_whitespace();
+            let (Some(_), Some(new), Some(there), Some(old), None) =
+                (words.next(), words.next(), words.next(), words.next(), words.next())
+            else {
+                return Err(NamesError::Shape("line of a push"));
+            };
+            if none(new) {
+                continue;
+            }
+            self.read_text(there, there, &mut finds);
+            let remotes = format!("--remotes={remote}");
+            let mut range = vec![new, "--not", &remotes];
+            if !none(old) && self.git.holds(clone, old)? {
+                range.push(old);
+            }
+            self.read_range(clone, &range, &mut finds)?;
+        }
+        Ok(finds)
+    }
+
+    /// Takes what the commits of `range` add: each object, at every path a commit gives it.
+    fn read_range(&self, clone: &Path, range: &[&str], finds: &mut Finds) -> Result<(), NamesError> {
+        let mut paths: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let listed = self
+            .git
+            .told(clone, &[&["rev-list", "--objects"], range].concat(), "")?;
+        for entry in String::from_utf8_lossy(&listed).lines() {
+            let (sha, path) = entry.split_once(' ').unwrap_or((entry, ""));
+            paths.entry(sha.to_owned()).or_default().insert(path.to_owned());
+        }
+        let commits = self.git.told(clone, &[&["rev-list"], range].concat(), "")?;
+        for (path, sha) in self.placed(clone, commits)? {
+            self.read_path(&path, finds);
+            if let Some(sha) = sha {
+                paths.entry(sha).or_default().insert(path);
+            }
+        }
+        let asked: String = paths.keys().map(|sha| format!("{sha}\n")).collect();
+        let told = self.git.told(clone, &["cat-file", "--batch"], asked)?;
+        let mut rest = told.as_slice();
+        for (sha, paths) in &paths {
+            let object = Object::next(sha, &mut rest)?;
+            for path in paths {
+                self.read_object(&object, path, finds);
+            }
+        }
+        Ok(())
+    }
+
+    /// Each path at which one of `commits` holds a content that none of its parents has there, moved files too, with the
+    /// content's object; none for a submodule.
+    fn placed(&self, clone: &Path, commits: Vec<u8>) -> Result<Vec<(String, Option<String>)>, NamesError> {
+        let asks = "diff-tree --stdin -r -c --root --no-renames --no-commit-id --raw -z";
+        let told = self.git.told(clone, &asks.split(' ').collect::<Vec<_>>(), commits)?;
+        let told = String::from_utf8_lossy(&told);
+        let mut placed = Vec::new();
+        let mut fields = told.split_terminator('\0');
+        while let Some(meta) = fields.next() {
+            let shape = NamesError::Shape("list of changed files");
+            // `:` once for each parent, then the modes and the objects, the commit's own last, and the status.
+            let modes = meta.trim_start_matches(':');
+            let parents = meta.len() - modes.len();
+            let modes: Vec<&str> = modes.split(' ').collect();
+            let (Some(path), Some(&mode), Some(&sha)) = (fields.next(), modes.get(parents), modes.get(2 * parents + 1))
+            else {
+                return Err(shape);
+            };
+            if !none(sha) {
+                placed.push((path.to_owned(), (mode != GITLINK).then(|| sha.to_owned())));
+            }
+        }
+        Ok(placed)
+    }
+
+    fn read_object(&self, object: &Object<'_>, path: &str, finds: &mut Finds) {
+        let (sha, kind) = (object.sha, object.kind);
+        let short = sha.get(..10).unwrap_or(sha);
+        if kind == "tree" {
+            return;
+        }
+        let held = String::from_utf8_lossy(object.held);
+        if kind == "blob" {
+            self.read_path(path, finds);
+            let file = File {
+                path,
+                place: Cow::Owned(format!("{short} {path}")),
+                outside: self.outside(path, || sha.to_owned()),
+                sent: true,
+                text: held,
+            };
+            self.read_file(&file, finds);
+            return;
+        }
+        // Before the empty line stand the tree, the parents and who made it.
+        let (head, said) = held.split_once("\n\n").unwrap_or((&held, ""));
+        for made in head.lines().filter_map(|line| MADE.captures(line)) {
+            let place = format!("{kind} {short}, its {}", &made["how"]);
+            self.read_person(&place, &made["name"], &made["address"], finds);
+        }
+        let opening = self.merge.as_ref().filter(|_| kind == "commit");
+        let opening = opening
+            .and_then(|merge| merge.find(said))
+            .map_or(0, |found| found.end());
+        self.read_text(&format!("{kind} {short}, its text"), &said[opening..], finds);
+    }
+}
+
+impl<'o> Object<'o> {
+    /// The object `sha` from the start of `rest`, which then starts behind it.
+    fn next(sha: &'o str, rest: &mut &'o [u8]) -> Result<Object<'o>, NamesError> {
+        let shape = || NamesError::Shape("object");
+        let end = rest.iter().position(|&byte| byte == b'\n').ok_or_else(shape)?;
+        let head = std::str::from_utf8(&rest[..end]).map_err(|_| shape())?;
+        let mut words = head.split(' ');
+        let (Some(name), Some(kind), Some(size)) = (words.next(), words.next(), words.next()) else {
+            return Err(shape());
+        };
+        let size: usize = size.parse().map_err(|_| shape())?;
+        let held = rest.get(end + 1..end + 1 + size).ok_or_else(shape)?;
+        *rest = rest.get(end + size + 2..).ok_or_else(shape)?;
+        match name == sha {
+            true => Ok(Object { sha, kind, held }),
+            false => Err(shape()),
+        }
+    }
+}

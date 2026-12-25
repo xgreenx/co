@@ -5,6 +5,7 @@ pub mod check;
 mod checkout;
 mod commands;
 mod expected;
+pub mod head;
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -16,6 +17,7 @@ use std::process::ExitCode;
 use clap::{Args, Subcommand};
 use co_adapters::config::HarnessToml;
 use co_command::ghapp::AppConfig;
+use co_command::names::NamesFile;
 use co_core::company::claude_env;
 use co_core::{Acts, Approvals, Build, Config, Refusal, SettingsReader};
 use co_disk::DiskRules;
@@ -26,9 +28,11 @@ use co_memory::config::MemoryToml;
 use co_messages::button::Buttons;
 use co_messages::queue::QueueCheck;
 use co_reader::ReaderToml;
+use co_review::fresh_reviews::FreshReviews;
 use co_review::outside::OutsideCalls;
 use co_review::scope::Scopes;
 use co_review::sets::Questions;
+use co_review::time_given::Times;
 use co_run::Lanes;
 use co_shown::{PageList, PageLook};
 use co_slack::SlackSettings;
@@ -95,8 +99,8 @@ impl Command for SettingsArgs {
         if let Some(Alone::Check { folder }) = self.alone {
             let found = Found::at(
                 &folder.map_or_else(|| ctx.company.main_checkout(), Ok)?,
+                ctx.company.home()?,
                 ctx.company.env(),
-                &ctx.company.home()?.claude_skills(),
             )?;
             ctx.out.print(&found)?;
             return Ok(match found.wrong().is_empty() {
@@ -208,6 +212,8 @@ pub enum Setting {
     Disk,
     /// The virtual machine Docker runs in.
     Docker,
+    /// After how many reviews a member begins an empty conversation.
+    Fresh,
     /// The members that run another vendor's program.
     Harness,
     /// The issues somebody is told of.
@@ -218,6 +224,8 @@ pub enum Setting {
     Limits,
     /// Whether a note goes through `co memory propose` alone.
     Memory,
+    /// The files whose own words are no names of the company, and what to write in place of a word.
+    Names,
     /// Where the notes' small tasks go, and the tasks whose texts stay with their members.
     Notes,
     /// The questions about calls to other services.
@@ -246,6 +254,8 @@ pub enum Setting {
     Shell,
     /// Who may ask and give tasks through the application in Slack, and what an answer may draw on and cost.
     Slack,
+    /// How long a row may take, by its points.
+    Times,
     /// The hints a session gets at a certain command or output.
     Triggers,
     /// How a version of `co` is tried, and looked at once it serves.
@@ -256,7 +266,7 @@ pub enum Setting {
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 34] = [
+    pub const ALL: [Setting; 37] = [
         Setting::Acts,
         Setting::Alerts,
         Setting::App,
@@ -269,11 +279,13 @@ impl Setting {
         Setting::Deploys,
         Setting::Disk,
         Setting::Docker,
+        Setting::Fresh,
         Setting::Harness,
         Setting::Issues,
         Setting::Lanes,
         Setting::Limits,
         Setting::Memory,
+        Setting::Names,
         Setting::Notes,
         Setting::Outside,
         Setting::Page,
@@ -288,6 +300,7 @@ impl Setting {
         Setting::Scopes,
         Setting::Shell,
         Setting::Slack,
+        Setting::Times,
         Setting::Triggers,
         Setting::Version,
         Setting::Wake,
@@ -308,11 +321,13 @@ impl Setting {
             Setting::Deploys => "deploys.toml",
             Setting::Disk => "disk.toml",
             Setting::Docker => "docker.toml",
+            Setting::Fresh => "fresh.toml",
             Setting::Harness => "harness.toml",
             Setting::Issues => "issues.toml",
             Setting::Lanes => "lanes.toml",
             Setting::Limits => "limits.toml",
             Setting::Memory => "memory.toml",
+            Setting::Names => "names.toml",
             Setting::Notes => "notes.toml",
             Setting::Outside => "outside.toml",
             Setting::Page => "page.toml",
@@ -327,6 +342,7 @@ impl Setting {
             Setting::Scopes => "scopes.toml",
             Setting::Shell => "shell.toml",
             Setting::Slack => "slack.toml",
+            Setting::Times => "times.toml",
             Setting::Triggers => "triggers.toml",
             Setting::Version => "version.toml",
             Setting::Wake => "wake.toml",
@@ -345,6 +361,7 @@ impl Setting {
                 | Setting::Harness
                 | Setting::Lanes
                 | Setting::Memory
+                | Setting::Names
                 | Setting::Notes
                 | Setting::Outside
                 | Setting::Projects
@@ -353,6 +370,7 @@ impl Setting {
                 | Setting::Scopes
                 | Setting::Shell
                 | Setting::Slack
+                | Setting::Times
                 | Setting::Triggers
                 | Setting::Version
         )
@@ -412,11 +430,13 @@ impl Setting {
             Setting::Deploys => drop(DeployRow::all(build)?),
             Setting::Disk => drop(DiskRules::of(build)?),
             Setting::Docker => drop(DockerRules::of(build)?),
+            Setting::Fresh => drop(FreshReviews::of(build)?),
             Setting::Harness => drop(HarnessToml::of(build)?),
             Setting::Issues => drop(IssueWatch::all(build)?),
             Setting::Lanes => drop(Lanes::of(build)?),
             Setting::Limits => drop(build.limits()?),
             Setting::Memory => MemoryToml::of(build).map(|_| ())?,
+            Setting::Names => drop(NamesFile::of(build)?),
             Setting::Notes => drop(build.closed_tasks()?),
             Setting::Outside => drop(OutsideCalls::of(build)?),
             Setting::Scopes => drop(Scopes::of(build)?),
@@ -433,6 +453,7 @@ impl Setting {
             Setting::Runs => drop((Watched::all(build)?, MainRow::all(build)?)),
             Setting::Shell => drop(ShellToml::of(build)?),
             Setting::Slack => drop(build.read::<SlackSettings>(self.file())?),
+            Setting::Times => drop(Times::of(build)?),
             Setting::Triggers => drop(Table::of(build)?),
             Setting::Version => drop(Trials::of(build)?),
             Setting::Wake => drop(WakeServers::of(build)?),
