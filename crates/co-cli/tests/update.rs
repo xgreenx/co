@@ -37,8 +37,8 @@ use co_command::shim::Shim;
 use co_core::company::{PROGRAM_REPOSITORY, REPOSITORY};
 use co_core::daemon::{Route, Socket, Unanswered, ask};
 use co_core::{
-    Acts, At, Build, Env, Home, IfThere as _, PullRequestRef, Refusal, Repo as RepoName, Sha, ShortSha as _,
-    SystemClock, WATCHER, Whole as _,
+    Acts, At, Build, Env, Home, IfThere as _, PullRequestRef, Refusal, Sha, ShortSha as _, SystemClock, WATCHER,
+    Whole as _,
 };
 use co_fixtures::github::{FakeGitHub, Repo, opened};
 use co_fixtures::staff::hired;
