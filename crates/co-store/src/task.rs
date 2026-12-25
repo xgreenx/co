@@ -578,9 +578,11 @@ impl Task {
             Body::Chatted(chatted) => self.chatted = Some((**chatted).clone()),
             Body::ReposAdded(added) => self.repos.extend(added.repos.iter().cloned()),
             Body::ReposRemoved(removed) => self.repos.retain(|r| !removed.repos.contains(r)),
-            // A grant, a window, what they ran, what its leads or a member heard and an old landing order stay in `events`; the
+            // A grant, a window, what they ran, what its leads or a member heard, whether it is still needed and an old landing
+            // order stay in `events`; the
             // task's state does not turn on them.
             Body::Granted(_)
+            | Body::Needed(_)
             | Body::Dispatched(_)
             | Body::Merged(_)
             | Body::RunGranted(_)

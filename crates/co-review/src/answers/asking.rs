@@ -24,6 +24,7 @@ use crate::scope::InScope;
 use crate::sets::Questions;
 use crate::verdict::Judgment;
 
+mod early;
 mod pick;
 mod reviewing;
 
@@ -177,6 +178,18 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok((log, asked))
     }
 
+    /// How each question stands at the head of `texts`, one that was not asked there yet worked out and not recorded.
+    fn head_now<G: GitHub>(
+        &self,
+        texts: &mut HeadTexts<'_, G>,
+        questions: &Questions,
+    ) -> Result<Option<AskedHead>, CompanyError> {
+        let at = texts.at;
+        let (mut log, asked) = self.asked_at(texts, questions)?;
+        log.0.extend(asked.map(|asked| self.row(at, RowBody::Asked(asked))));
+        Ok(log.at(at.sha))
+    }
+
     /// Why the change at `at` can't merge yet: an answer its reviewer has not judged. None unless the settings hold
     /// approves back.
     pub(crate) fn unjudged(&self, github: &impl GitHub, at: AskedAt<'_>) -> Result<Option<String>, CompanyError> {
@@ -187,9 +200,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let Some(questions) = questions.filter(Questions::held) else {
             return Ok(None);
         };
-        let (mut log, asked) = self.asked_at(&mut HeadTexts::new(github, at), &questions)?;
-        log.0.extend(asked.map(|asked| self.row(at, RowBody::Asked(asked))));
-        let waits = log.at(at.sha).and_then(|head| head.waits());
+        let head = self.head_now(&mut HeadTexts::new(github, at), &questions)?;
+        let waits = head.and_then(|head| head.waits());
         Ok(waits.map(|waits| match waits {
             Waiting::Unanswered(open) => format!(
                 "{} question(s) on its calls to other services wait for the author's answers: co pr link {} {}",

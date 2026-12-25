@@ -6,6 +6,7 @@ pub mod fresh;
 mod givesback;
 pub mod hearing;
 pub mod managers;
+mod needing;
 pub mod news;
 pub mod now;
 pub mod own_runs;
@@ -46,6 +47,7 @@ use co_messages::messages::mailroom::{History, Mailroom, Writer};
 use co_messages::messages::room::Room;
 use co_messages::msg::begun::Begun;
 use co_messages::msg::notices::WatcherSends;
+use co_messages::msg::question::Questioning;
 use co_messages::queue::QueueCheck;
 use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
@@ -102,9 +104,12 @@ use co_watch::runends::RunEnds;
 use co_watch::runwatch::Runs;
 use co_watch::safeguards::Safeguards;
 use co_watch::selfmerge::Unmerged;
+use co_watch::stillneeded::StillNeeded;
 use co_watch::storelink::StoreLink;
 use co_watch::stuck::Stuck;
+use co_watch::toolless::{Read, Toolless};
 use co_watch::unbegun::{Clocks, Unbegun};
+use co_watch::unjudged::Unjudged;
 use co_watch::unnamed::{LostEntries, StoreScreens};
 use co_watch::weekly::WeeklyRuns;
 
@@ -119,13 +124,14 @@ use super::slack::shelf::{ShelfSources, TellsShelf};
 use super::slack::tasks::{CancelsTasks, ChatTasks, TakesTasks, TellsNews};
 use closedplaces::ClosedPlaces;
 use hearing::StoreHearing;
+use needing::Needing;
 use now::Now;
 use parts::Parts;
 use present::{AtLimits, Present};
 use pressing::Tended;
 use routes::{Followed, Routes};
 use spent::TallySpending;
-use staffed::StoreStaffed;
+use staffed::{StoreStaffed, WakeGiven};
 
 use crate::cmd::doers::FetchesAs as _;
 use crate::cmd::msg::Print;
@@ -407,6 +413,8 @@ struct Shared {
     calls: CallNews,
     board: CallBoard,
     sending: Sending,
+    /// The questions of the tasks, for the one whether a task is still needed.
+    questions: Questioning,
     /// What is heard of Docker; none without its keeper.
     docker: Option<DockerHeard>,
 }
@@ -553,6 +561,7 @@ impl Daemon {
             calls,
             board,
             sending: routes.sending(),
+            questions: routes.questioning(),
             docker: docker.as_ref().map(DockerKeep::heard),
         };
         let duties = self.duties(&room, shared)?;
@@ -896,6 +905,7 @@ impl Daemon {
             calls,
             board,
             sending,
+            questions,
             docker,
         } = shared;
         let runner: Arc<dyn CommandRunner + Send + Sync> = Arc::new(System::default());
@@ -958,7 +968,15 @@ impl Daemon {
             running.start(&duties, pace).map_err(started)?;
         }
         let list = PageFile::path(&Build::at(self.main.join(BUILD)));
-        running.start(&duties, LostEntries { screens, list }).map_err(started)?;
+        running
+            .start(
+                &duties,
+                LostEntries {
+                    screens: screens.clone(),
+                    list,
+                },
+            )
+            .map_err(started)?;
         let unbegun = Unbegun {
             sends: duties.sends.clone(),
             begun,
@@ -974,6 +992,12 @@ impl Daemon {
             due: None,
         };
         running.start(&duties, stuck).map_err(started)?;
+        let toolless = Toolless {
+            staff: StoreStaffed::of(&self.home, Arc::clone(&kept), Arc::clone(self.store.reading())),
+            given: WakeGiven(self.build.clone()),
+            read: Read::default(),
+        };
+        running.start(&duties, toolless).map_err(started)?;
         let leads = LeadLast {
             staff: Arc::clone(&kept),
             sends: duties.sends.clone(),
@@ -998,6 +1022,18 @@ impl Daemon {
             };
             running.start(&duties, calls).map_err(started)?;
         }
+        let needed = StillNeeded {
+            store: self.store.clone(),
+            sends: duties.sends.clone(),
+            routing: self.config.routing.clone(),
+            owner: Needing {
+                questions,
+                staff: Arc::clone(&kept),
+                screens: Arc::clone(&screens),
+                build: self.build.clone(),
+            },
+        };
+        running.start(&duties, needed).map_err(started)?;
         let last = LastMerge {
             staff: Arc::clone(&kept),
             store: Arc::clone(self.store.reading()),
@@ -1075,6 +1111,12 @@ impl Daemon {
             next: None,
         };
         running.start(&duties, overdue).map_err(started)?;
+        let unjudged = Unjudged {
+            store: Arc::clone(self.store.reading()),
+            sends: duties.sends.clone(),
+            attendance: Present(self.standings(room, self.limits()?)),
+        };
+        running.start(&duties, unjudged).map_err(started)?;
         let rowfree = Rowfree {
             store: Arc::clone(self.store.reading()),
             sends: duties.sends.clone(),

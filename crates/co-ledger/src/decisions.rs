@@ -21,7 +21,7 @@ mod spoken;
 mod unseen;
 mod wanted;
 
-pub use asker::Asker;
+pub use asker::{Asker, Work};
 pub use kept::{KeptLedger, ReadLedger};
 pub use page::{Held, Holding, PAGE, WORDS_DECIDE};
 pub use reach::{Ends, EndsError, Hold, Level, LevelError, Moment, Over, Reach, ReachError, RowName, RowNameError};
@@ -31,7 +31,8 @@ pub use saying::Saying;
 pub use settles::Settles;
 pub use source::{Source, SourceError};
 pub use spoken::Spoken;
-pub use unseen::{OwnRows, Since};
+use unseen::Told;
+pub use unseen::{Heard, OwnRows, Since};
 pub use wanted::Wanted;
 
 use std::cmp::Reverse;
@@ -86,6 +87,9 @@ pub struct Decision {
     /// The word from the owner's page that holds the words; none for words the owner said elsewhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub word: Option<Spoken>,
+    /// The member that recorded it; none where the owner's own answer did, and in lines written before this was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
     /// The line it was recorded with, where a later row gave it a new `settles`: often the question as it was asked,
     /// which a search finds it by. No row holds it.
     #[serde(skip)]
@@ -130,7 +134,21 @@ pub struct Sorting {
 /// store and whose store source quotes its words: the one form `Ledger::add` takes. The checks that may print the
 /// source run after the credential check.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Checked(Draft);
+pub struct Checked {
+    draft: Draft,
+    by: Option<String>,
+}
+
+impl Checked {
+    /// It as `member` records it.
+    #[must_use]
+    pub fn by(self, member: String) -> Checked {
+        Checked {
+            by: Some(member),
+            ..self
+        }
+    }
+}
 
 /// The current decisions by id, each superseded one under the id that replaced it and with the id of its successor, and
 /// how many were ever added.
@@ -141,8 +159,8 @@ pub struct Ledger {
     successors: BTreeMap<DecisionId, DecisionId>,
     ended: BTreeMap<DecisionId, String>,
     added: u32,
-    /// The last line that recorded or sorted each decision, from 1.
-    told: BTreeMap<DecisionId, u64>,
+    /// The last line that recorded or sorted each decision.
+    told: BTreeMap<DecisionId, Told>,
     lines: u64,
 }
 
@@ -167,7 +185,7 @@ impl Rows for Line {
 #[serde(tag = "kind", rename_all = "lowercase")]
 enum Row {
     /// A decision added.
-    Added(Decision),
+    Added(Box<Decision>),
     /// When the owner said decision `id`, corrected: the decision's own row stays as written.
     Corrected { at: At, id: DecisionId, said: Said },
     /// For whom decision `id` holds and what ends it, and what it settles where its own line does not say so. The last
@@ -217,7 +235,7 @@ impl Decision {
     pub fn log_line(&self) -> Line {
         Line {
             v: Version,
-            row: Row::Added(self.clone()),
+            row: Row::Added(Box::new(self.clone())),
         }
     }
 
@@ -284,12 +302,13 @@ impl Draft {
             return Err(Refusal::new(format!("{task} is no task")).into());
         }
         self.source.check(tasks, &words)?;
-        Ok(Checked(Draft {
+        let draft = Draft {
             words,
             settles,
             keeps,
             ..self
-        }))
+        };
+        Ok(Checked { draft, by: None })
     }
 }
 
@@ -300,22 +319,26 @@ impl FromStr for Ledger {
     fn from_str(log: &str) -> Result<Self, Self::Err> {
         let mut every: BTreeMap<DecisionId, Decision> = BTreeMap::new();
         let mut ended: BTreeMap<DecisionId, String> = BTreeMap::new();
-        let mut told: BTreeMap<DecisionId, u64> = BTreeMap::new();
+        let mut told: BTreeMap<DecisionId, Told> = BTreeMap::new();
         let mut lines = 0;
         for Line { row, .. } in Line::rows(log)? {
             lines += 1;
             match row {
                 Row::Added(decision) => {
-                    told.insert(decision.id, lines);
-                    every.insert(decision.id, decision);
+                    let by = decision.by.clone();
+                    told.insert(decision.id, Told { line: lines, by });
+                    every.insert(decision.id, *decision);
                 }
                 Row::Corrected { id, said, .. } => {
                     if let Some(decision) = every.get_mut(&id) {
                         decision.said = said;
                     }
                 }
-                Row::Sorted { id, reach, settles, .. } => {
-                    told.insert(id, lines);
+                Row::Sorted {
+                    id, reach, settles, by, ..
+                } => {
+                    let by = Some(by);
+                    told.insert(id, Told { line: lines, by });
                     if let Some(decision) = every.get_mut(&id) {
                         decision.reach = Some(reach);
                         if let Some(settles) = settles {
@@ -450,7 +473,7 @@ impl Ledger {
 
     /// The decision `draft` adds at `now`, and the line that records it; its id counts every decision ever added, so
     /// ids never change. A `supersedes` that is no current decision is refused.
-    pub fn add(&self, Checked(draft): Checked, now: At) -> Result<(Decision, Line), Refusal> {
+    pub fn add(&self, Checked { draft, by }: Checked, now: At) -> Result<(Decision, Line), Refusal> {
         if let Some(older) = draft.supersedes.filter(|id| !self.current.contains_key(id)) {
             let current: Vec<String> = self.current.keys().map(ToString::to_string).collect();
             let current = match current.is_empty() {
@@ -479,6 +502,7 @@ impl Ledger {
             keeps: draft.keeps,
             wanted: draft.wanted,
             word: draft.word,
+            by,
             asked: None,
         };
         let line = decision.log_line();

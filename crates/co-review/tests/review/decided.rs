@@ -46,6 +46,7 @@ impl Desk {
                 keeps: None,
                 wanted: None,
                 word: None,
+                by: None,
                 asked: None,
             };
             lines += &(decision.log_line().line()? + "\n");

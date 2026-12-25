@@ -7,24 +7,29 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use clap::{Args, Subcommand};
-use co_core::{ChatTaskId, DecisionId, Home, Refusal, TaskId, daemon};
+use co_core::company::OWNER;
+use co_core::{ChatTaskId, DecisionId, Home, MANAGER, Refusal, TaskId, daemon};
 use co_github::github::GitHub;
 use co_ledger::Projects;
+use co_messages::awaited::{Item, ListRoute};
 use co_messages::envelope::{UnpublishedAsk, UnpublishedRoute};
 use co_messages::queue::{QueueCheck, Stop};
 use co_review::company::{Merges, NewTask, Pin};
 use co_review::decided::Holdings as _;
 use co_review::split::{Splits as _, UNREAD};
+use co_store::Plan;
 use co_store::board::{BoardRoute, Form};
 use co_store::origin::Origin;
 use co_store::page::Page;
 use co_store::publish::{AppLogin, Pause, Publisher, Stall};
 use co_store::queue::{Queue, QueueRoute};
 use co_store::raised::TellsQuestions as _;
-use co_store::roster::Directory;
+use co_store::roster::{Directory, Roster};
 use co_store::store::{ReadStore, Store};
 use co_store::task::{NoCarry, Task, TaskFile, Tasks, Telling};
+use co_usage::stamp::UtcDay as _;
 use co_watch::kernel::Kernel;
+use co_watch::stillneeded::{Asking, Kept, Stops};
 use co_watch::watcher::{Input, Next, Watch};
 
 use crate::cmd::order::{MoveArgs, OrderArgs};
@@ -64,6 +69,10 @@ pub enum TaskCommand {
     List(ListArgs),
     /// one task on one screen: its step, members, open PRs, blockers and open rows
     Show(ShowArgs),
+    /// each open task without a move for five days, whose lead is asked whether it is still needed, then those spared
+    Quiet,
+    /// say whether an open task that nothing moves is still needed (its team lead or manager)
+    Needed(NeededArgs),
     /// put an open task first or last among the tasks, or an open row of one first or last in it (manager)
     Move(MoveArgs),
     /// let a task be told of in the chat (its manager or team lead)
@@ -242,6 +251,75 @@ impl ShowArgs {
     }
 }
 
+/// `co task quiet`: each open task as the question whether it is still needed reads it.
+struct Quieted(Vec<QuietTask>);
+
+/// An open task, its lead, and whether that lead is asked.
+struct QuietTask {
+    id: String,
+    lead: String,
+    asking: Asking,
+}
+
+impl Quieted {
+    /// Every open task of `store`, at its clock's now.
+    fn read(store: &ReadStore, listed: &[Item]) -> Result<Quieted, Refusal> {
+        let refused = |e: &dyn fmt::Display| Refusal::new(format!("co task quiet: {e}"));
+        let index = store.index().map_err(|e| refused(&e))?;
+        let roster = Roster::of(store).map_err(|e| refused(&e))?;
+        let (now, stops) = (store.now(), Stops::from(&roster));
+        let mut tasks = Vec::new();
+        for task in index.open() {
+            let text = store.text(&task.id, TaskFile::Plan).map_err(|e| refused(&e))?;
+            let plan = Plan::from(text.as_str());
+            let changed = Kept::changed(&store.root().join(&task.id)).map_err(|e| refused(&e))?;
+            let kept = Kept {
+                task,
+                plan: &plan,
+                changed,
+                listed: listed.iter().any(|item| {
+                    let of = item.details.as_ref().and_then(|details| details.task.as_ref());
+                    of.is_some_and(|of| of.as_str() == task.id)
+                }),
+            };
+            tasks.push(QuietTask {
+                id: task.id.clone(),
+                lead: task.standing_lead(&roster).unwrap_or(MANAGER).to_owned(),
+                asking: kept.asking(&stops, now),
+            });
+        }
+        tasks.sort_by_key(|task| match task.asking {
+            Asking::Due { last, .. } => (0, Some(last)),
+            Asking::Spared(_) => (1, None),
+            Asking::Moving { last } => (2, Some(last)),
+        });
+        Ok(Quieted(tasks))
+    }
+}
+
+impl fmt::Display for Quieted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for task in &self.0 {
+            let QuietTask { id, lead, asking } = task;
+            match asking {
+                Asking::Due { last, unsure: false } => {
+                    writeln!(f, "{id}: asks {lead}; last move {}", last.utc_day())?;
+                }
+                Asking::Due { last, unsure: true } => {
+                    writeln!(
+                        f,
+                        "{id}: asks {OWNER}, its lead can't say; last move {}",
+                        last.utc_day()
+                    )?;
+                }
+                Asking::Spared(spared) => writeln!(f, "{id}: not asked, {spared}")?,
+                Asking::Moving { last } => writeln!(f, "{id}: moves; last move {}", last.utc_day())?,
+            }
+        }
+        Ok(())
+    }
+}
+
 /// `co queue`.
 #[derive(Debug, Args)]
 pub struct QueueArgs {
@@ -297,6 +375,46 @@ impl TellArgs {
     }
 }
 
+/// `co task needed`.
+#[derive(Debug, Args)]
+pub struct NeededArgs {
+    /// the task
+    pub id: TaskId,
+    /// the answer
+    #[command(flatten)]
+    pub answer: NeededAnswer,
+}
+
+/// Whether a task is still needed, as its lead says it.
+#[derive(Debug, Args)]
+#[group(required = true, multiple = false)]
+pub struct NeededAnswer {
+    /// it is needed, and why: the owner's words or the open row that asks for it; you are asked again after two weeks at
+    /// the earliest
+    #[arg(long, value_name = "why")]
+    pub because: Option<String>,
+    /// you can't say: the owner is asked
+    #[arg(long)]
+    pub unsure: bool,
+}
+
+impl NeededArgs {
+    /// Records the answer through `ctx`'s store as the caller's and prints what follows.
+    fn run(self, ctx: &mut Context<'_>, checked: &Checked<TaskArgs>) -> Result<ExitCode, Refusal> {
+        let company = &ctx.company;
+        let mut co = company.acting(company.store(checked)?)?;
+        let follows = match self.answer.unsure {
+            true => format!("{OWNER} is asked whether {} is still needed", self.id),
+            false => format!("{} is needed", self.id),
+        };
+        co.needed(self.id.as_str(), self.answer.because)?;
+        ctx.out
+            .write_all(format!("{follows}\n").as_bytes())
+            .map_err(|e| Refusal::new(format!("co task needed: {e}")))?;
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
 /// `co task merges <id> on --by <decision>|off`.
 #[derive(Debug, Args)]
 pub struct MergesArgs {
@@ -341,6 +459,8 @@ impl Command for TaskArgs {
         match self {
             TaskArgs::Task(TaskCommand::List(_)) => QueueCheck::Read,
             TaskArgs::Task(TaskCommand::Show(_)) => QueueCheck::Read,
+            TaskArgs::Task(TaskCommand::Quiet) => QueueCheck::Read,
+            TaskArgs::Task(TaskCommand::Needed(_)) => QueueCheck::Resolve,
             TaskArgs::Queue(_) => QueueCheck::Read,
             TaskArgs::Order(order) => order.queue(),
             TaskArgs::Task(TaskCommand::Move(_)) => QueueCheck::Forward,
@@ -373,6 +493,17 @@ impl Command for TaskArgs {
                     .map_err(|e| Refusal::new(format!("co task show: {e}")))?;
                 Ok(ExitCode::SUCCESS)
             }
+            TaskArgs::Task(TaskCommand::Quiet) => {
+                let printed = {
+                    let listed = daemon::ask::<ListRoute>(ctx.company.daemon()?, &(), LIST)?;
+                    Quieted::read(ctx.company.reader()?, &listed)?
+                };
+                ctx.out
+                    .write_all(printed.to_string().as_bytes())
+                    .map_err(|e| Refusal::new(format!("co task quiet: {e}")))?;
+                Ok(ExitCode::SUCCESS)
+            }
+            TaskArgs::Task(TaskCommand::Needed(needed)) => needed.run(ctx, &checked),
             TaskArgs::Queue(args) => {
                 let printed = args.printed(&args.read(&ctx.company)?)?;
                 ctx.out

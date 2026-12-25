@@ -314,7 +314,7 @@ impl<'d> Routes<'d> {
     }
 
     /// What answers on the tasks' questions, by the members and by the owner.
-    fn questioning(&self) -> Questioning {
+    pub fn questioning(&self) -> Questioning {
         let decides = LedgerDecides {
             store: Arc::clone(&self.daemon.store),
             config: self.daemon.config.clone(),
@@ -511,6 +511,7 @@ impl<'d> Routes<'d> {
         let decisions = Arc::new(StoreDecisions::of(
             Arc::clone(self.daemon.store.reading()),
             self.staff.clone(),
+            self.daemon.build.clone(),
             self.room.clone(),
             self.clock.clone(),
         ));

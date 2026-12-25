@@ -232,6 +232,7 @@ fn a_closed_tasks_decision_stays_out_of_the_reader_s_prompt() -> Outcome {
             keeps: None,
             wanted: None,
             word: None,
+            by: None,
             asked: None,
         };
         fs::write(

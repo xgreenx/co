@@ -335,7 +335,7 @@ impl DecisionAdd {
                 wanted: Some(features.into()),
                 word: given.word.clone(),
             };
-            let checked = draft.checked(&office.config.approvals, &*write)?;
+            let checked = draft.checked(&office.config.approvals, &*write)?.by(office.caller()?);
             let ledger = Ledger::of(write)?;
             let (decision, line) = ledger.add(checked, office.now)?;
             write.add_rows(&[line], "decision")?;

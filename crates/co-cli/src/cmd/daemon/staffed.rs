@@ -5,13 +5,15 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use co_core::{Home, MANAGER, SessionRecords};
+use co_core::{Build, Home, MANAGER, SessionRecords};
 use co_messages::members::KeptStaff;
 use co_session::transcript::Transcript;
+use co_staff::servers::WakeServers;
 use co_store::Plan;
 use co_store::store::ReadStore;
 use co_watch::ring::RingState;
 use co_watch::safeguards::{Row, Staffed};
+use co_watch::toolless::Given;
 
 /// The company's members over its store, Claude Code's session records and transcripts, and the ringer's state.
 pub struct StoreStaffed {
@@ -138,5 +140,18 @@ impl Staffed for StoreStaffed {
             );
         }
         rows
+    }
+}
+
+/// The servers `wake.toml` in this build folder gives each member.
+pub struct WakeGiven(pub Build);
+
+impl Given for WakeGiven {
+    fn servers(&self) -> BTreeSet<String> {
+        let servers = WakeServers::of(&self.0).unwrap_or_else(|error| {
+            tracing::warn!(%error, "co daemon: the servers each member is given do not read");
+            WakeServers::default()
+        });
+        servers.names().map(str::to_owned).collect()
     }
 }
